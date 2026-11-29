@@ -1366,7 +1366,7 @@ services:
         identity: "caller authz_id (bearer first, body user_email only for a service's delegation)"
         gate: "program visibility (_require_visible) and the flow row's cells (_require_cell) BEFORE the dataset is read; the read is a ticketed read AS THE CALLER (asset grants, 403 access_denied); transport auth (OBSERVE)"
         exposes: dataset-rows-as-a-file
-        consumers: ["cortex-bff GET /answers/{id}/download"]
+        consumers: ["cortex-bff POST /finance/drill_rows/download"]
         class: gated
         justification: >-
           THE ONE ROUTE THAT CARRIES FILE BYTES (the answer path cannot). It takes the opaque

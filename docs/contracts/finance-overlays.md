@@ -1003,7 +1003,9 @@ anywhere when the receipt has no as-of.
 rows under one edge, or under the members of a sink, in the contract's grain order, read as the caller.
 `POST /drill_rows/download` (params `drill`, `format: csv`) serves all of them as a file; more than
 `FIN_DRILL_MAX_ROWS` is 422 `download_too_large`. The value names no column, URN or caller: the engine
-rebuilds the predicate from its own row declaration. A value it did not serve is 400 `drill_invalid`; one
+rebuilds the predicate from its own row declaration. `drill` is a `handle` slot: the caller hands back the
+value the answer served, and the router never fills it from a question; a call without one is 422 with the
+engine's own question. A value it did not serve is 400 `drill_invalid`; one
 for a measure that has changed is 409 `drill_stale`. The read cannot be pinned to an as-of, so it is made
 now and refused, with no rows, as 409 `as_of_moved` when its as-of is not the one inside the value.
 Series and state-kind answers and the variance-driver ranking serve no drill.

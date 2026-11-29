@@ -462,6 +462,26 @@ def test_the_verb_is_registered_and_its_class_declared():
     assert "rdfs:subClassOf mesh:Response" in block and "rdfs:comment" in block
 
 
+def test_the_drill_value_is_a_handle_the_router_never_fills(client, gate):
+    """The value is the engine's own, handed back: a question holds none, and a router that let a model
+    write one would turn "which amount?" into `drill_invalid`."""
+    from agent_fleet.utils.slot_declarations import SLOT_KINDS
+    from iagent_pure import slot_acceptance
+
+    (registered,) = [r for r in client.get("/verbs").json()["verbs"] if r["fn"] == drill.DRILL_FN]
+    kinds = {s["name"]: (s["kind"], s["required"]) for s in registered["slots"]}
+    assert kinds["drill"] == ("handle", True) and "handle" in SLOT_KINDS
+    assert {n: k for n, k in kinds.items() if n != "drill"} == {
+        "offset": ("spoken-optional", False), "limit": ("spoken-optional", False)}
+    got = slot_acceptance.accept_slots({"drill": "fd1.made-up", "limit": 5}, registered["slots"])
+    assert got.params == {"limit": 5}
+    assert [(r.name, r.reason) for r in got.refusals] == [("drill", slot_acceptance.ROUTE_SUPPLIED)]
+    before = list(gate.asked)
+    status, body = _as(client)(drill.DRILL_FN, got.params)
+    assert status == 422 and body["detail"]["needs_slots"] == ["drill"], body
+    assert body["detail"]["question"] and gate.asked == before
+
+
 def test_the_registration_names_the_measure_route():
     src = (SAMPLE_ROWS.parents[3] / "agent_fleet" / "finance_agent" / "main.py").read_text(encoding="utf-8")
     assert 'endpoint_url=f"{base}/measure/{_call[\'fn\']}"' in src, "every built-in registers at /measure/<fn>"
