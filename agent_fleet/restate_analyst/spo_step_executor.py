@@ -79,8 +79,9 @@ STEP_HTTP_TIMEOUT = float(os.getenv("STEP_HTTP_TIMEOUT", "1800"))
 
 def _with_deadline(headers: dict) -> dict:
     """The step's headers plus its own timeout: an engine run ends before the step stops waiting
-    (utils/restate_run_limit.py)."""
+    (utils/restate_run_limit.py). Only for an endpoint that can be an engine run."""
     return {**headers, "X-Run-Deadline-S": str(STEP_HTTP_TIMEOUT)}
+
 
 # A direct_call step with no human `user_jwt` attached is machine-initiated by construction
 # (item B, 2026-10-03). Its credential on the wire is the case runner's OWN minted token
@@ -394,8 +395,10 @@ def execute_direct_call(
     # miss: `{dispatch_endpoint}` reached this line unbound, `requests` raised MissingSchema
     # BEFORE any response, nothing caught it, and Restate retried a PERMANENT error 16 times and
     # counting. A malformed URL is not weather.
+    if capability not in INTERNAL_WRITE_CAPABILITIES:  # an internal write is never an engine run
+        headers = _with_deadline(headers)
     try:
-        resp = requests.post(endpoint, json=payload, headers=_with_deadline(headers),
+        resp = requests.post(endpoint, json=payload, headers=headers,
                              timeout=STEP_HTTP_TIMEOUT)
     except (requests.exceptions.MissingSchema,
             requests.exceptions.InvalidSchema,
@@ -478,7 +481,7 @@ def execute_declared_query(
             ) from exc
         headers["Authorization"] = f"Bearer {case_runner_token}"
     try:
-        resp = requests.post(endpoint, json=payload, headers=_with_deadline(headers),
+        resp = requests.post(endpoint, json=payload, headers=headers,
                              timeout=STEP_HTTP_TIMEOUT)
     except (requests.exceptions.MissingSchema,
             requests.exceptions.InvalidSchema,

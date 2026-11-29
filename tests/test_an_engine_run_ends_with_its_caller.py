@@ -927,7 +927,7 @@ CALLERS = [
     ("src/iagent/defs/dynamic_supervisor.py", "SPECIALIST_TIMEOUT_S", "_run_deadline(", 1),
     ("src/iagent/defs/dynamic_supervisor.py", "GENERALIST_TIMEOUT_S", "_run_deadline(", 1),
     ("src/iagent/defs/agent_routers.py", "_ENGINE_TIMEOUT_S", "_RUN_DEADLINE", 3),
-    ("agent_fleet/restate_analyst/spo_step_executor.py", "STEP_HTTP_TIMEOUT", "_with_deadline(", 3),
+    ("agent_fleet/restate_analyst/spo_step_executor.py", "STEP_HTTP_TIMEOUT", "headers", 3),
     ("agent_fleet/restate_analyst/orchestrator/discovery.py", "TOOL_HTTP_TIMEOUT_S", "headers", 1),
     ("agent_fleet/restate_analyst/main.py", "AGENT_HTTP_TIMEOUT", "headers", 1),
 ]
@@ -945,7 +945,9 @@ def test_each_caller_sends_the_timeout_it_waits_for(path, timeout, headers, coun
         assert headers in kw["headers"], kw
         if headers == "_run_deadline(":
             assert kw["headers"].rstrip(")").endswith(timeout), kw     # its own, not the other one's
-    if headers == "headers":
+    if path.endswith("spo_step_executor.py"):      # which of its posts can be an engine run: below
+        assert [kw["headers"] for kw in matched].count("_with_deadline(headers)") == 1
+    elif headers == "headers":
         assert f"headers['X-Run-Deadline-S'] = str({timeout})" in ast.unparse(ast.parse(_src(path)))
 
 
@@ -959,16 +961,47 @@ def test_the_triggers_header_is_their_timeout():
     assert ar._RUN_DEADLINE == {"X-Run-Deadline-S": str(ar._ENGINE_TIMEOUT_S)}
 
 
-def test_the_step_executors_header_is_its_timeout_and_keeps_the_others():
+@pytest.fixture
+def executor(monkeypatch):
     spec = importlib.util.spec_from_file_location(
         "spo_step_executor_seal", _REPO / "agent_fleet/restate_analyst/spo_step_executor.py")
     mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod                       # its dataclasses look their module up
-    try:
-        spec.loader.exec_module(mod)
-    finally:
-        del sys.modules[spec.name]
-    assert mod._with_deadline({"a": "b"}) == {"a": "b", "X-Run-Deadline-S": str(mod.STEP_HTTP_TIMEOUT)}
+    monkeypatch.setitem(sys.modules, spec.name, mod)   # its dataclasses look their module up
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_step_executors_header_is_its_timeout_and_keeps_the_others(executor):
+    assert executor._with_deadline({"a": "b"}) == {
+        "a": "b", "X-Run-Deadline-S": str(executor.STEP_HTTP_TIMEOUT)}
+
+
+@pytest.mark.parametrize("capability,sent", [("mesh:anything", True), ("origin.write", False)])
+@pytest.mark.parametrize("jwt", [None, "t"])
+def test_a_direct_call_says_how_long_it_waits_unless_it_is_an_internal_write(
+        executor, monkeypatch, capability, sent, jwt):
+    """A mesh verb's endpoint can be an engine run; an internal write's never is."""
+    posts = []
+
+    def post(url, **kw):
+        posts.append(kw)
+        raise RuntimeError("sent")
+
+    monkeypatch.setattr(executor, "check_can_invoke", lambda *a, **k: True)
+    monkeypatch.setattr(executor, "mint_case_runner_token", lambda: "t")
+    monkeypatch.setattr(executor.requests, "post", post)
+    with pytest.raises(RuntimeError, match="sent"):
+        executor.execute_direct_call({"id": "s", "capability": capability, "endpoint": "http://e/x"},
+                                     {"authz_id": "a@x", **({"user_jwt": jwt} if jwt else {})})
+    deadline = {"X-Run-Deadline-S": str(executor.STEP_HTTP_TIMEOUT)} if sent else {}
+    assert [p["headers"] for p in posts] == [{"Authorization": "Bearer t", **deadline}]
+    assert posts[0]["timeout"] == executor.STEP_HTTP_TIMEOUT
+
+
+def test_a_declared_query_is_no_engine_run_and_sends_no_deadline():
+    tree = ast.parse(_src("agent_fleet/restate_analyst/spo_step_executor.py"))
+    [fn] = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "execute_declared_query"]
+    assert "_with_deadline" not in ast.unparse(fn) and "/declared_query" in ast.unparse(fn)
 
 
 def test_a_callers_header_names_the_one_the_proxy_reads():
