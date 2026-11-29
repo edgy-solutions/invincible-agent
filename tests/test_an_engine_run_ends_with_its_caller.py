@@ -17,8 +17,10 @@ from __future__ import annotations
 import ast
 import asyncio
 import contextlib
+import importlib.util
 import json
 import socket
+import sys
 import threading
 import time
 import types
@@ -955,6 +957,18 @@ def test_the_supervisors_header_is_the_timeout_and_keeps_the_others():
 def test_the_triggers_header_is_their_timeout():
     from iagent.defs import agent_routers as ar
     assert ar._RUN_DEADLINE == {"X-Run-Deadline-S": str(ar._ENGINE_TIMEOUT_S)}
+
+
+def test_the_step_executors_header_is_its_timeout_and_keeps_the_others():
+    spec = importlib.util.spec_from_file_location(
+        "spo_step_executor_seal", _REPO / "agent_fleet/restate_analyst/spo_step_executor.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod                       # its dataclasses look their module up
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        del sys.modules[spec.name]
+    assert mod._with_deadline({"a": "b"}) == {"a": "b", "X-Run-Deadline-S": str(mod.STEP_HTTP_TIMEOUT)}
 
 
 def test_a_callers_header_names_the_one_the_proxy_reads():
