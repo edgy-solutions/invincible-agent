@@ -399,7 +399,7 @@ def _drive_live_tool(monkeypatch, client, request):
         async def run(self, _name, fn):
             return await fn()
 
-    async def _format(raw, domain):
+    async def _format(raw, domain, baml_options=None):
         return types.SimpleNamespace(model_dump=lambda: {"answer": raw})
 
     monkeypatch.setattr(s, "get_weaviate_client", lambda: client)

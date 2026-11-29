@@ -76,6 +76,12 @@ ENGINE_O_URL = os.getenv("ONTOLOGY_SERVICE_URL", "http://iagent-engine-o:8084")
 TOPAZ_DIRECTORY_URL = os.getenv("TOPAZ_DIRECTORY_URL", "")
 STEP_HTTP_TIMEOUT = float(os.getenv("STEP_HTTP_TIMEOUT", "1800"))
 
+
+def _with_deadline(headers: dict) -> dict:
+    """The step's headers plus its own timeout: an engine run ends before the step stops waiting
+    (utils/restate_run_limit.py)."""
+    return {**headers, "X-Run-Deadline-S": str(STEP_HTTP_TIMEOUT)}
+
 # A direct_call step with no human `user_jwt` attached is machine-initiated by construction
 # (item B, 2026-10-03). Its credential on the wire is the case runner's OWN minted token
 # (TRANSPORT only). Who the GATE asks about depends on the CAPABILITY (ruling 2026-10-16):
@@ -211,7 +217,8 @@ def dispatch_spo_step(
     if identity.get("user_jwt"):
         payload["user_jwt"] = identity["user_jwt"]
         headers["Authorization"] = f"Bearer {identity['user_jwt']}"
-    resp = requests.post(endpoint, json=payload, headers=headers, timeout=STEP_HTTP_TIMEOUT)
+    resp = requests.post(endpoint, json=payload, headers=_with_deadline(headers),
+                         timeout=STEP_HTTP_TIMEOUT)
     if resp.status_code in (401, 403):
         raise StepFailAndRelease(
             f"access denied ({resp.status_code}) dispatching {verb.get('verb_iri')!r} to "
@@ -388,7 +395,8 @@ def execute_direct_call(
     # BEFORE any response, nothing caught it, and Restate retried a PERMANENT error 16 times and
     # counting. A malformed URL is not weather.
     try:
-        resp = requests.post(endpoint, json=payload, headers=headers, timeout=STEP_HTTP_TIMEOUT)
+        resp = requests.post(endpoint, json=payload, headers=_with_deadline(headers),
+                             timeout=STEP_HTTP_TIMEOUT)
     except (requests.exceptions.MissingSchema,
             requests.exceptions.InvalidSchema,
             requests.exceptions.InvalidURL) as exc:
@@ -470,7 +478,8 @@ def execute_declared_query(
             ) from exc
         headers["Authorization"] = f"Bearer {case_runner_token}"
     try:
-        resp = requests.post(endpoint, json=payload, headers=headers, timeout=STEP_HTTP_TIMEOUT)
+        resp = requests.post(endpoint, json=payload, headers=_with_deadline(headers),
+                             timeout=STEP_HTTP_TIMEOUT)
     except (requests.exceptions.MissingSchema,
             requests.exceptions.InvalidSchema,
             requests.exceptions.InvalidURL) as exc:

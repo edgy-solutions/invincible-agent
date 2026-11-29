@@ -360,7 +360,14 @@ def retrieve_gated_chunks(weaviate_client, *, collection_name: str, domain_label
 # Initialize runtime BAML configuration
 b = init_baml_client(b)
 
-service = Service("WeaviateExpertService")
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_run_limit import RunSettings, add_cancel_handler, begin_run
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_run_limit import RunSettings, add_cancel_handler, begin_run
+
+RUN_SETTINGS = RunSettings.from_env(default_limit_s=300)
+service = Service("WeaviateExpertService", **RUN_SETTINGS.service_options())
+add_cancel_handler(service)
 
 # ---------------------------------------------------------------------------
 # GLOBAL SINGLETON: Persistent Weaviate Client
@@ -400,6 +407,7 @@ async def query_knowledge(ctx: Context, request: Dict[str, Any]) -> Dict[str, An
     Durable entrypoint for the Weaviate Semantic Expert (Engine W).
     Handles pure KNOWLEDGE_RETRIEVAL intents.
     """
+    ctx = await begin_run(ctx, request, RUN_SETTINGS)
     user_query = request.get("user_query")
     domain = request.get("domain", "MAINTENANCE").upper()
     domain_label = domain.replace(" ", "_").replace("-", "_")
@@ -784,7 +792,7 @@ final answer so the user knows where the information came from.
 """
 
         full_query = f"{system_prompt}\n{tool_reminder}\n\nUser Query: {user_query}"
-        agent_response = str(await asyncio.to_thread(agent.run, full_query))
+        agent_response = str(await ctx.agent_run(agent, full_query))
         if pdp_unavailable:
             raise TerminalError("the authorizer could not be asked, or its answer could not be read", status_code=503)
         # Both pieces of state cross the ctx.run boundary together. On
@@ -804,7 +812,8 @@ final answer so the user knows where the information came from.
     # --------------------------------------------------------------------------
     async def format_baml() -> Dict[str, Any]:
         # Use our new dedicated Knowledge format contract
-        baml_response = await b.FormatKnowledgeResponse(raw_agent_response, domain)
+        baml_response = await b.FormatKnowledgeResponse(
+            raw_agent_response, domain, baml_options=ctx.baml_options())
         return baml_response.model_dump()
         
     final_structured_dict = await ctx.run("format-baml", format_baml)

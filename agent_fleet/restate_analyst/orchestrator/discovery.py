@@ -11,6 +11,8 @@ from orchestrator.auth import current_user_token, current_trace_id
 
 logger = logging.getLogger("RestateAnalyst")
 
+TOOL_HTTP_TIMEOUT_S = 30.0
+
 DATAHUB_WRAPPER_URL = os.getenv("DATAHUB_WRAPPER_URL", "http://iagent-engine-d:8085")
 
 async def fetch_tools_from_wrapper() -> list[dict]:
@@ -83,14 +85,16 @@ class DynamicMeshTool(Tool):
         trace_id = current_trace_id.get()
         if trace_id:
             headers["X-Trace-Id"] = trace_id
-        
+        # An engine run ends before this wait does (utils/restate_run_limit.py).
+        headers["X-Run-Deadline-S"] = str(TOOL_HTTP_TIMEOUT_S)
+
         # smolagents Tool.forward is synchronous by default.
         with httpx.Client() as client:
             response = client.post(
                 self.endpoint_url, 
                 json=kwargs,
                 headers=headers,
-                timeout=30.0
+                timeout=TOOL_HTTP_TIMEOUT_S
             )
             response.raise_for_status()
             return response.text
