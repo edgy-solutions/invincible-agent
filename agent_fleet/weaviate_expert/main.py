@@ -26,14 +26,14 @@ except ImportError:
 
 try:
     # Standalone microservice mode (Workspace Root)
-    from service import service as expert_service
+    from service import RUN_SETTINGS, service as expert_service
 except ImportError:
     # Local dev mode (Imported as submodule)
     try:
-        from .service import service as expert_service
+        from .service import RUN_SETTINGS, service as expert_service
     except ImportError:
         # Fallback for parent-dir execution
-        from agent_fleet.weaviate_expert.service import service as expert_service
+        from agent_fleet.weaviate_expert.service import RUN_SETTINGS, service as expert_service
 
 # Engine W's lifespan registers it as a predicate in the mesh routing graph.
 # Engine W does Weaviate hybrid search over technical manuals for pure
@@ -394,6 +394,11 @@ async def _telemetry_join(request: Request, call_next):
 # Restate App Binding
 app.mount("/restate", restate.app(services=[expert_service]))
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_run_limit import RunGivenUp, run_engine
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_run_limit import RunGivenUp, run_engine
+
 # Read the Restate URL from env, default to the Docker Compose service name
 RESTATE_INGRESS_URL = os.getenv("RESTATE_INGRESS_URL", "http://restate:8080")
 
@@ -402,18 +407,15 @@ async def query_knowledge_proxy(request: Request) -> JSONResponse:
     """Proxy that forwards incoming requests to the Restate WeaviateExpertService."""
     try:
         payload = await request.json()
-        target_url = f"{RESTATE_INGRESS_URL}/WeaviateExpertService/query_knowledge"
-        
-        async with httpx.AsyncClient(timeout=300.0) as client:
-            resp = await client.post(
-                target_url,
-                json=payload,
-            )
-            # Bubble up the exact response and status code from Restate
-            return JSONResponse(
-                status_code=resp.status_code,
-                content=resp.json() if resp.text else {}
-            )
+        resp = await run_engine(request, RUN_SETTINGS, ingress=RESTATE_INGRESS_URL,
+                                service="WeaviateExpertService", handler="query_knowledge", payload=payload)
+        # Bubble up the exact response and status code from Restate
+        return JSONResponse(
+            status_code=resp.status_code,
+            content=resp.json() if resp.text else {}
+        )
+    except RunGivenUp as exc:
+        return JSONResponse(status_code=exc.status, content={"status": "FAILED", "summary": str(exc)})
     except httpx.ConnectError as exc:
         print(f"DEBUG: Failed to connect to Restate Server at {RESTATE_INGRESS_URL}: {exc}")
         return JSONResponse(
