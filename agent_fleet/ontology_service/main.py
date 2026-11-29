@@ -50,7 +50,8 @@ except IndexError:
     pass  # Running in CNB container — baml_client is already in /workspace/
 
 from baml_client import b  # noqa: E402  — BAML async client
-from baml_py.errors import BamlValidationError  # noqa: E402
+from baml_py import AbortController  # noqa: E402
+from baml_py.errors import BamlAbortError, BamlValidationError  # noqa: E402
 from baml_client.types import SemanticResolution as BamlSemanticResolution  # noqa: E402
 from baml_client.type_builder import TypeBuilder
 
@@ -2463,6 +2464,7 @@ try:
         DEFAULT_MIN_SCORE as _IR_DEFAULT_MIN,
         declared_id_namespaces as _ir_declared_namespaces,
         refuse_cross_namespace as _ir_refuse_cross_namespace,
+        rejected_match_note as _ir_rejected_match_note,
     )
 except ImportError:
     from instance_resolution import (  # noqa: E402
@@ -2478,6 +2480,7 @@ except ImportError:
         DEFAULT_MIN_SCORE as _IR_DEFAULT_MIN,
         declared_id_namespaces as _ir_declared_namespaces,
         refuse_cross_namespace as _ir_refuse_cross_namespace,
+        rejected_match_note as _ir_rejected_match_note,
     )
 
 # Canonical full-IRI form for the InstanceIdentifier subject. Session 2's
@@ -3699,8 +3702,8 @@ async def enumerate_instances(request: EnumerateInstancesRequest):
     """
     if _caller_session_expired():
         # REFUSED BEFORE THE BIND, as `/resolve_instance` is (ruled 2026-11-19, Q2): the SDK leaves an
-        # expired token unverified, so `_bound` would read it as no person and answer 422
-        # `no_person`. An expired session is reported as one, never as an absent caller.
+        # expired token unverified, so `_bound` would bind no person, and the `no_person` check
+        # below would answer 422. An expired session is reported as one, never as an absent caller.
         return _session_expired_response()
     request, _ = await _bound(request, route="enumerate_instances")
     # THIS VERB ANSWERS FOR A PERSON. Two rulings: Chris, 2026-10-10 (b) -- "scripts and
@@ -4520,6 +4523,11 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
             str(result.resolved_uri), result.confidence_score,
             candidates, result.reasoning, instance_provenance,
         )
+        # RULED 2026-11-21: a refused claimant is recorded with why, so the weak path says
+        # which match the gate turned away. Which subject is returned does not change.
+        _rejected_note = _ir_rejected_match_note(instance_provenance)
+        if _rejected_note:
+            _reason = f"{_reason} {_rejected_note}".strip()
         return SemanticResolutionResponse(
             resolved_uri=str(result.resolved_uri),
             confidence_score=_conf,
@@ -5771,6 +5779,28 @@ async def fill_slots(request: FillSlotsRequest):
     )
 
 
+def _route_intent_model_timeout_s(env=os.environ) -> float:
+    """How long /route_intent's model call (ExtractIntent) may run before BAML aborts it:
+    ROUTE_INTENT_MODEL_TIMEOUT_S, 150 s by default.
+
+    THE INNER OF TWO LIMITS. The BFF waits ROUTE_INTENT_TIMEOUT_S (180 s by default) for this
+    route, so this must be SHORTER: the model call then ends, and this route answers, while its
+    caller is still waiting. Unset, the call ran to BAML's own limit (300 s, as measured) and
+    could finish after the BFF had gone (2026-11-28: 204 s against 180 s). The chart refuses to
+    render the pair in the wrong order. Read at import: a value that is not a positive number
+    stops engine O at start."""
+    raw = env.get("ROUTE_INTENT_MODEL_TIMEOUT_S") or "150"
+    value = float(raw)
+    if not value > 0:
+        raise ValueError(
+            f"ROUTE_INTENT_MODEL_TIMEOUT_S must be a positive number of seconds, not {raw!r}"
+        )
+    return value
+
+
+_ROUTE_INTENT_MODEL_TIMEOUT_S = _route_intent_model_timeout_s()
+
+
 # ---------------------------------------------------------------------------
 # POST /route_and_plan
 # ---------------------------------------------------------------------------
@@ -5788,11 +5818,21 @@ async def route_intent(request: RouteIntentRequest) -> RouteIntentResponse:
     """
     request, _ = await _bound(request, route="route_intent", email_field=None)
     try:
-        intent = await b.ExtractIntent(user_query=request.query)
+        # A controller per call: BAML aborts the model request itself at the limit (the
+        # in-flight coalescer shields its task, so cancelling our await would not stop it).
+        intent = await b.ExtractIntent(
+            user_query=request.query,
+            baml_options={"abort_controller": AbortController(
+                timeout_ms=int(_ROUTE_INTENT_MODEL_TIMEOUT_S * 1000))},
+        )
     except Exception as exc:
+        reason = (
+            f"the model did not answer within ROUTE_INTENT_MODEL_TIMEOUT_S="
+            f"{_ROUTE_INTENT_MODEL_TIMEOUT_S:g} s" if isinstance(exc, BamlAbortError) else exc
+        )
         raise HTTPException(
             status_code=502,
-            detail=f"BAML ExtractIntent failed: {exc}",
+            detail=f"BAML ExtractIntent failed: {reason}",
         ) from exc
 
     # Silent-degrade detection (paired with /plan above). All-empty
