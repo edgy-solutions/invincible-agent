@@ -3244,7 +3244,8 @@ async def finance_measure(
     `needs_slots` is relayed unchanged (it is the declared refusal for a missing slot, not a
     policy refusal); every other >= 400 goes through `relay_refusal` as `export_package` does.
     A 200 is the engine's envelope, untouched."""
-    rr = await _finance_engine_post(f"/measure/{fn}", body, request, current_user, timeout_s=20.0)
+    rr = await _finance_engine_post(f"/measure/{fn}", body, request, timeout_s=20.0,
+                                    user_email=current_user.authz_id)
     return _engine_answer(rr, f"/measure/{fn}")
 
 
@@ -3263,8 +3264,8 @@ async def finance_drill_rows_download(
     mesh verb and not an MCP door: an answer cannot carry file bytes. The person's own bearer and
     `authz_id` go with it, so the engine reads the rows as the person. Refusals are
     `finance_measure`'s: the engine's own status and body."""
-    rr = await _finance_engine_post("/drill_rows/download", body, request, current_user,
-                                    timeout_s=60.0)
+    rr = await _finance_engine_post("/drill_rows/download", body, request, timeout_s=60.0,
+                                    user_email=current_user.authz_id)
     kind, disposition = rr.headers.get("content-type"), rr.headers.get("content-disposition", "")
     if rr.status_code != 200 or not kind or not _ATTACHMENT.match(disposition):
         raise HTTPException(status_code=502, detail={
@@ -3275,8 +3276,8 @@ async def finance_drill_rows_download(
         "X-Content-Type-Options": "nosniff"})
 
 
-async def _finance_engine_post(route: str, body: FinanceMeasureBody, request: Request,
-                               current_user: User, *, timeout_s: float) -> httpx.Response:
+async def _finance_engine_post(route: str, body: FinanceMeasureBody, request: Request, *,
+                               timeout_s: float, user_email: str) -> httpx.Response:
     """finance_agent's answer on `route`, asked as the person. A refusal is raised with the engine's
     own status and body; an engine that cannot be reached is a 502."""
     bearer = _user_bearer(request)
@@ -3284,7 +3285,7 @@ async def _finance_engine_post(route: str, body: FinanceMeasureBody, request: Re
         async with httpx.AsyncClient(timeout=timeout_s) as client:
             rr = await client.post(
                 f"{_ENGINE_FIN_URL}{route}",
-                json={"params": body.params, "user_email": current_user.authz_id},
+                json={"params": body.params, "user_email": user_email},
                 headers={"Authorization": f"Bearer {bearer}"},
             )
     except Exception as exc:
