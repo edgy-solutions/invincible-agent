@@ -566,6 +566,14 @@ def _measure_source(fn: str, params: dict[str, Any],
     return _asset_state(urn, params, receipts), {"kind": "asset", "urn": urn}
 
 
+def _state_params(params: dict[str, Any], source: Optional[dict[str, str]]) -> dict[str, Any]:
+    """`params` as the state an ASSET read built knows them: `_asset_state` narrowed it to the one
+    account at the path `ca_id` names, and the state calls that account by its own name. The seed's
+    accounts have bare ids, so a path is refused there as any unknown account is."""
+    path = asset_inputs.member_path(params.get("ca_id")) if source and source["kind"] == "asset" else None
+    return params if path is None else {**params, "ca_id": path[-1]}
+
+
 def _source_provenance(source: Optional[dict[str, str]], receipts: list[dict[str, Any]]) -> str:
     if source and source["kind"] == "asset":
         return asset_inputs.provenance(source["urn"], _the_receipt(receipts, source["urn"]))
@@ -1063,7 +1071,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str) -> dict[s
         # the asset as the caller (ruled 2026-11-08), unless its row declares `source: seed`.
         receipts: list[dict[str, Any]] = []
         state, source = _measure_source(fn, params, receipts)
-        rows = func(state, **params)
+        rows = func(state, **_state_params(params, source))
     except MethodRequired as exc:
         # THE SECOND GATE. Unreachable through this route (the declaration check above fires
         # first) and kept anyway, because ADR-0045 requires the refusal to live in the VERB
@@ -1252,7 +1260,8 @@ def _asset_state(urn: str, params: dict[str, Any], receipts: list[dict[str, Any]
     """The `FinanceState` of one program (and window) read from the catalogued asset, as the
     caller. Every outcome the spec tabulates leaves here as its own status; none degrades to the
     seed. `NotInModel` (an unknown period, no rows) is left to the caller's 422. The read's
-    ticket receipt is appended to `receipts` (`_ticketed_reader`)."""
+    ticket receipt is appended to `receipts` (`_ticketed_reader`). A `ca_id` that is a member's path
+    (what the resolver binds for an asset's control account) narrows the state to that account."""
     program_id = params.get("program_id")
     if not isinstance(program_id, str) or not program_id:
         raise NotInModel(f"unknown program {program_id!r}")
@@ -1261,7 +1270,8 @@ def _asset_state(urn: str, params: dict[str, Any], receipts: list[dict[str, Any]
     with _asset_read_errors(urn):
         contract = asset_inputs.dataset_contract()
         df = asset_inputs.read_rows(_ticketed_reader(receipts), urn, program_id, periods, contract)
-        return asset_inputs.state_from_rows(df, program_id, contract)
+        return asset_inputs.state_from_rows(df, program_id, contract,
+                                            account=asset_inputs.member_path(params.get("ca_id")))
 
 
 @contextmanager

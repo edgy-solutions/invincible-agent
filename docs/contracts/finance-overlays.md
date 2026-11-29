@@ -967,7 +967,10 @@ identity `fin_hierarchy_children` writes: its `instance_id` is the JSON array of
 values from the top level down to this level (`["B-1", "B-1.1", "B-1.1.1"]`, no program in it) and its
 `label` is the name. So a name that stands under two parents, or at two levels, is two members, and the
 resolver offers two candidates where the lookup refuses it as `element_ambiguous`; a row with a null or
-empty value at or above a level gives no member for that level. Any other dimension column's member has
+empty value at or above a level gives no member for that level. A measure that takes a control account
+(`fin_performance_indices`, `ca_id`) accepts that path and answers for the rows under it only; a path that
+names no control account of the read is refused. A bare name is accepted as before. Any other dimension
+column's member has
 its value for `instance_id` and `label`. The response carries one entry per (class, id): an asset or
 declared member comes back with `programs`, the sorted list of every program the caller may view it in,
 and no `program`; its `provenance` is the first member's, in program order. Null and empty values are
