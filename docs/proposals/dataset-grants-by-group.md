@@ -1,7 +1,8 @@
 # Dataset grants by group
 
-**Status: PROPOSED** (Lane 1, 2026-11-23). It needs the architect's rulings on the questions in §6,
-and the dag-tools owner's confirmation of §3.
+**Status: ACCEPTED, not built** (proposed by Lane 1, 2026-11-23). The architect accepted all four
+recommendations in §6 on 2026-11-26. The dag-tools owner confirmed §3 on 2026-11-28. The deployed
+Topaz was measured following `group#member` on 2026-11-29 (§3.1). The build is a separate PR (§7).
 
 **Origin.** fin found that a dataset read can be granted only to a user, one row per person. A
 team that reads a dataset needs one row per member, and a new member reads nothing until someone
@@ -50,7 +51,7 @@ adds their row.
      access.
 5. **Scope:** `dataset` only in the first PR. `document` would follow the same shape (§6 Q1).
 
-## 3. Enforcement: dag-tools needs no change (to confirm)
+## 3. Enforcement: dag-tools needs no change (confirmed)
 
 The only check that enforces a dataset read is dag-tools' central gateway,
 `dag_tools/central_gateway/main.py:238` `check_topaz_authz`. It posts `/api/v2/authz/is` with
@@ -58,9 +59,39 @@ The only check that enforces a dataset read is dag-tools' central gateway,
 `can_read`, not `check_relation`, so the directory resolves `group#member` once the manifest
 admits it.
 
-Nothing else checks a dataset read in Topaz: engine-fin, the BFF and the domain broker do not, and
-`check_payload` (dag-tools `main.py:325-337`) is unused. **The dag-tools owner is asked to confirm
-both points.**
+Nothing else checks a dataset read in Topaz: engine-fin, the BFF and the domain broker do not.
+**The dag-tools owner confirmed both points** (2026-11-28): only the central gateway asks, and it
+asks for `can_read`. The unused `check_payload` is removed in dag-tools #169, with a seal there. No per-user
+decision is cached.
+
+### 3.1 The deployed Topaz follows `group#member`
+
+**The manifest.** The deployed manifest already admits `group#member` on five relations:
+`ontology_class.viewer`, `task_audience.actor`, `capability.invoker`, `cell.assumable_by` and
+`program.member`. `dataset.reader` is still `user` only, as §1 says.
+
+**The measurement** (2026-11-29, 03:22Z). It used the deployed directory's own `check`: evaluation
+only, with no identity used, no token minted and nothing written. For each type it took six objects
+whose relation is granted to a group, and asked twice:
+
+- as a member of that group who has no relation of their own to the object;
+- as a person with no relation to it, through a group or directly (the control).
+
+Each question was asked of the permission and of the relation.
+
+| type | permission | member, through the group only | non-member (control) |
+| --- | --- | --- | --- |
+| `task_audience` | `can_act` | allowed, 6 of 6 | refused, 6 of 6 |
+| `capability` | `can_invoke` | allowed, 6 of 6 | refused, 6 of 6 |
+| `cell` | `can_assume` | allowed, 6 of 6 | refused, 6 of 6 |
+
+`ontology_class` has one relation, and none could be tested.
+
+**What this does not show.** The gateway asks through `/authz/is`, where the Rego calls `ds.check`.
+The measurement called the directory's `check` directly. `/authz/is` was not called, because that
+would mean asking as a named person. And `dataset` itself holds no group relation until the
+manifest line ships. The readback in §2.3 covers the directory's answer for `dataset`. The new seal
+in §5 covers the gateway: a member of a granted group reads, and a non-member does not.
 
 ## 4. Membership drift and audit
 
@@ -70,6 +101,10 @@ comment asks to have ruled. Proposed:
 
 - **Revocation follows membership.** Removing a person from the group removes their read at the
   next `topaz_sync`. Removing the row removes the read for every member at the next grant sync.
+- **A minted credential outlives the membership by up to 15 minutes.** The broker's credential
+  stays valid for its own lifetime (`BROKER_CREDENTIAL_TTL_SEC`, 900 s by default), so a person who
+  leaves a group can read until it expires. The delay is the same for a per-user grant today. The
+  dag-tools owner raised it.
 - **Every grant sync logs who can read.** For each group grant it logs the asset, the group, and
   the member count with a hash of the sorted member list, never the names. A change in the hash
   between syncs is the drift signal.
@@ -93,7 +128,10 @@ comment asks to have ruled. Proposed:
 
 No test pins `dataset` as user-only today.
 
-## 6. Questions for the architect
+## 6. Questions for the architect (all four recommendations accepted, 2026-11-26)
+
+So: dataset first; (b), a new kind of group that holds no cells; `svc:` members refused; and the
+logged count and hash.
 
 1. **Dataset only, or document too?** Lane 1 recommends dataset first and document in a follow-on
    PR, so that each has its own control.
@@ -115,4 +153,5 @@ No test pins `dataset` as user-only today.
 - **Code:** `grant_sync.py`, `validate_policy.py`, and the tests in §5.
 - **Order:** the manifest must be live before any `subject_group` row is synced. Otherwise the
   directory refuses the relation, and the sync fails loudly. That is safe, but it is noise.
-- Implemented after the rulings in §6, as a separate PR.
+- Implemented as a separate PR once the finance chain clears (the architect, 2026-11-26). This
+  proposal stays a draft until then, and it is the spec that PR builds from.
