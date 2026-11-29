@@ -13,9 +13,9 @@ Three limits, in order: the RUN ends first, then the PROXY stops waiting, then t
 - A caller sends its own timeout in `X-Run-Deadline-S`. A shorter one lowers the limit of that run;
   a longer one never raises it.
 - The proxy (`run_engine`) stamps the run's deadline into the payload. The handler (`begin_run`)
-  journals it, so a retry keeps the first attempt's deadline, and every `ctx.run` step is refused
-  once it has passed. The refusal is inside the step because a step is journaled: ending the
-  handler anywhere else would not replay.
+  reads it from there, so a retry keeps the first attempt's deadline, and every `ctx.run` step is
+  refused once it has passed. The refusal is inside the step because a step is journaled: ending
+  the handler anywhere else would not replay.
 - When the proxy's wait ends, or the caller hangs up, the proxy cancels the invocation. The ingress
   has no cancel, so the proxy asks for the invocation id by its idempotency key and hands it to the
   engine's own `cancel_run` handler.
@@ -220,29 +220,25 @@ class LimitedContext:
         return {**options, "abort_controller": controller}
 
 
-async def begin_run(ctx: Any, request: dict, settings: RunSettings,
-                    optional: tuple = ()) -> LimitedContext:
+def begin_run(ctx: Any, request: dict, settings: RunSettings,
+              optional: tuple = ()) -> LimitedContext:
     """The first thing an engine's run handler does: take the run's deadline.
 
-    The deadline is the one the proxy stamped, never later than the engine's own limit from now.
-    It is journaled, so every attempt of one run has the same one. `optional` names trailing steps
-    that are skipped past the deadline rather than failing the run.
+    The deadline is the one the proxy stamped, never later than the engine's own limit from now. The
+    stamp is part of the run's input, which Restate keeps, so every attempt has the same one and no
+    journal step is added. A run nobody stamped has no caller that waits, so it makes no step: that
+    ends a run left over from before this code. `optional` names trailing steps that are skipped
+    past the deadline rather than failing the run.
     """
     stamped = request.pop(DEADLINE_KEY, None)
-
-    async def run_deadline() -> float:
-        now = time.time()
-        try:
-            given = float(stamped) if stamped is not None else math.inf
-        except (TypeError, ValueError):
-            given = math.inf
-        deadline = now + settings.limit_s if math.isnan(given) else min(given, now + settings.limit_s)
-        if deadline <= now:
-            raise TerminalError("the run's caller had already given up", status_code=504)
-        return deadline
-
-    deadline = await ctx.run("run-deadline", run_deadline)
-    return LimitedContext(ctx, float(deadline), settings.limit_s, frozenset(optional))
+    try:
+        given = float(stamped) if stamped is not None else 0.0
+    except (TypeError, ValueError, OverflowError):
+        given = 0.0
+    if math.isnan(given):
+        given = 0.0
+    return LimitedContext(ctx, min(given, time.time() + settings.limit_s), settings.limit_s,
+                          frozenset(optional))
 
 
 def add_cancel_handler(service: Any) -> None:

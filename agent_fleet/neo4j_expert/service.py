@@ -237,7 +237,7 @@ async def query_graph(ctx: Context, request: Dict[str, Any]) -> Dict[str, Any]:
       "user_id": "mechanic_bob123"
     }
     """
-    ctx = await begin_run(ctx, request, RUN_SETTINGS, optional=("save-memory",))
+    ctx = begin_run(ctx, request, RUN_SETTINGS, optional=("save-memory",))
     user_query = request.get("user_query")
     # Per ADR-0009 persona split: Engine E's PERSONA_PROMPTS drives the
     # smolagent's *answerer* voice — what response shape and tone the engine

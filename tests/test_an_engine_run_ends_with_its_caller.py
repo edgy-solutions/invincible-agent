@@ -187,7 +187,7 @@ def test_each_run_handler_takes_its_limit_first_and_can_be_cancelled(name):
     fn = _function(path, handler)
     body = fn.body[1:] if ast.get_docstring(fn) else fn.body
     first = ast.unparse(body[0])
-    assert first.startswith("ctx = await begin_run(ctx, request, RUN_SETTINGS"), first
+    assert first.startswith("ctx = begin_run(ctx, request, RUN_SETTINGS"), first
     assert "add_cancel_handler(" in _src(path)
     # the model loop runs through the limited context, never in a bare thread
     assert "ctx.agent_run" in _names_called(fn)
@@ -250,7 +250,7 @@ class _Ctx:
 async def _begin(left_s, settings=None, optional=()):
     ctx = _Ctx()
     request = {"q": 1, "run_deadline_epoch_s": time.time() + left_s}
-    limited = await rl.begin_run(ctx, request, settings or rl.RunSettings(900), optional)
+    limited = rl.begin_run(ctx, request, settings or rl.RunSettings(900), optional)
     return ctx, limited, request
 
 
@@ -262,31 +262,42 @@ def test_the_stamped_deadline_is_taken_and_removed_from_the_request():
     ctx, limited, request = _run(_begin(50))
     assert 48 < limited.remaining() <= 50
     assert request == {"q": 1}                 # the engine's own request models never see it
-    assert list(ctx.steps) == ["run-deadline"]
 
 
-def test_the_deadline_is_journaled_so_a_retry_keeps_the_first_attempts():
-    class _Replay(_Ctx):
-        async def run(self, name, action, **_k):
-            return 1234.5 if name == "run-deadline" else await super().run(name, action)
+def test_a_retry_keeps_the_first_attempts_deadline_and_adds_no_journal_step(monkeypatch):
+    stamp, ctx = time.time() + 50, _Ctx()
+    first = rl.begin_run(ctx, {"run_deadline_epoch_s": stamp}, rl.RunSettings(900))
+    real = time.time
+    monkeypatch.setattr(rl.time, "time", lambda: real() + 40)
+    again = rl.begin_run(ctx, {"run_deadline_epoch_s": stamp}, rl.RunSettings(900))
+    assert first.deadline == again.deadline == stamp and again.remaining() < 11
+    assert ctx.steps == {}                     # a run in flight at an upgrade still replays
 
-    got = _run(rl.begin_run(_Replay(), {"run_deadline_epoch_s": time.time() + 900}, rl.RunSettings(900)))
-    assert got.deadline == 1234.5
 
-
-@pytest.mark.parametrize("stamp", [None, "soon", "nan", "inf", 9e12])
+@pytest.mark.parametrize("stamp", ["inf", 9e12])
 def test_a_direct_caller_cannot_extend_the_engines_own_limit(stamp):
-    request = {} if stamp is None else {"run_deadline_epoch_s": stamp}
-    limited = _run(rl.begin_run(_Ctx(), request, rl.RunSettings(60)))
+    limited = rl.begin_run(_Ctx(), {"run_deadline_epoch_s": stamp}, rl.RunSettings(60))
     assert 58 < limited.remaining() <= 60
 
 
-@pytest.mark.parametrize("stamp", [0, -5, 1.0])
-def test_a_run_whose_caller_had_gone_ends_before_any_work(stamp):
-    ctx = _Ctx()
-    with pytest.raises(restate.TerminalError) as caught:
-        _run(rl.begin_run(ctx, {"run_deadline_epoch_s": stamp}, rl.RunSettings(900)))
-    assert caught.value.status_code == 504 and ctx.steps == {}
+@pytest.mark.parametrize("stamp", [None, "soon", "nan", 10 ** 400, 0, -5, 1.0])
+@pytest.mark.parametrize("make", ["async", "sync"])
+def test_a_run_with_no_deadline_or_one_that_has_passed_makes_no_step(stamp, make):
+    ran = []
+
+    async def a():
+        ran.append(1)
+
+    async def go():
+        ctx = _Ctx()
+        request = {} if stamp is None else {"run_deadline_epoch_s": stamp}
+        limited = rl.begin_run(ctx, request, rl.RunSettings(900))
+        with pytest.raises(restate.TerminalError) as caught:
+            await limited.run("work", a if make == "async" else lambda: ran.append(1))
+        return ctx, caught.value
+
+    ctx, err = _run(go())
+    assert err.status_code == 504 and ctx.steps == {} and ran == []
 
 
 def test_a_step_still_running_at_the_deadline_is_ended_terminally():
@@ -654,12 +665,18 @@ def _engine(name):
     return mod
 
 
+@pytest.mark.parametrize("stamp", [{"run_deadline_epoch_s": 1}, {}], ids=["given-up", "left-over"])
 @pytest.mark.parametrize("name,handler", [("E", "query_graph"), ("W", "query_knowledge")])
-def test_a_retry_after_the_caller_gave_up_does_no_work(name, handler, monkeypatch):
+def test_a_retry_after_the_caller_gave_up_does_no_work(name, handler, stamp, monkeypatch):
     mod, ctx = _engine(name), _Ctx()
+    if name == "W":                            # its client is opened outside any step
+        monkeypatch.setattr(mod, "get_weaviate_client", lambda: None)
+        monkeypatch.setattr(mod, "fetch_weaviate_schema", lambda *a: pytest.fail("a step ran"))
+    else:
+        monkeypatch.setattr(mod, "fetch_dynamic_schema_from_neo4j", lambda *a: pytest.fail("a step ran"))
     monkeypatch.setattr(mod, "get_smolagent_model", lambda *a, **k: pytest.fail("the model loop started"))
     with pytest.raises(restate.TerminalError) as caught:
-        _run(getattr(mod, handler)(ctx, {"user_query": "q", "domain": "X", "run_deadline_epoch_s": 1}))
+        _run(getattr(mod, handler)(ctx, {"user_query": "q", "domain": "X", **stamp}))
     assert caught.value.status_code == 504 and ctx.steps == {}
 
 

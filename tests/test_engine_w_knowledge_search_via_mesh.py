@@ -407,7 +407,7 @@ def _drive_live_tool(monkeypatch, client, request):
     monkeypatch.setattr(s, "get_smolagent_model", lambda: None)
     monkeypatch.setattr(s, "ToolCallingAgent", _Agent)
     monkeypatch.setattr(s, "b", types.SimpleNamespace(FormatKnowledgeResponse=_format))
-    asyncio.run(s.query_knowledge(_Ctx(), request))
+    asyncio.run(s.query_knowledge(_Ctx(), {**request, "run_deadline_epoch_s": 9e12}))  # the proxy stamps it
     (answer,) = answers
     return answer
 

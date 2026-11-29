@@ -315,7 +315,7 @@ def _access_denied_response(assets: list, subject: str, sources: list) -> dict:
 
 @data_analyst_service.handler()
 async def analyze_data(ctx: Context, request: dict) -> dict:
-    ctx = await begin_run(ctx, request, RUN_SETTINGS)
+    ctx = begin_run(ctx, request, RUN_SETTINGS)
     # NB: require_topaz_auth_decorator was removed from this handler. It
     # was written for FastAPI (looks for a Request in args/kwargs) and
     # its `*args, **kwargs` wrapper signature blinds Restate's inspect-

@@ -773,7 +773,7 @@ async def analyze(ctx: Context, request: dict) -> dict:
     Every side-effectful operation is wrapped in ``ctx.run()`` so Restate
     can guarantee exactly-once execution even across pod restarts.
     """
-    ctx = await begin_run(ctx, request, RUN_SETTINGS, optional=("save-memory",))
+    ctx = begin_run(ctx, request, RUN_SETTINGS, optional=("save-memory",))
     # The supervisor sends `user_query` (and no `dataset_id` for analyst
     # tasks that aren't tied to a specific asset). AgentTask requires
     # task_description and dataset_id, so map defensively. Direct callers

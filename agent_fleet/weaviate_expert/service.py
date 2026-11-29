@@ -407,7 +407,7 @@ async def query_knowledge(ctx: Context, request: Dict[str, Any]) -> Dict[str, An
     Durable entrypoint for the Weaviate Semantic Expert (Engine W).
     Handles pure KNOWLEDGE_RETRIEVAL intents.
     """
-    ctx = await begin_run(ctx, request, RUN_SETTINGS)
+    ctx = begin_run(ctx, request, RUN_SETTINGS)
     user_query = request.get("user_query")
     domain = request.get("domain", "MAINTENANCE").upper()
     domain_label = domain.replace(" ", "_").replace("-", "_")
