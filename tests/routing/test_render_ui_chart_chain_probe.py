@@ -42,6 +42,8 @@ import os
 import httpx
 import pytest
 
+# Posts to a running engine (in-cluster service name by default).
+pytestmark = pytest.mark.live
 
 _ENGINE_F_BASE = os.getenv(
     "ROUTING_TEST_ENGINE_F_URL", "http://iagent-engine-f:8087"
