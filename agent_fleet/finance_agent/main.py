@@ -36,7 +36,7 @@ import sys
 from contextlib import asynccontextmanager, contextmanager
 import threading
 from datetime import datetime, timezone
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, NamedTuple, Optional
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -1112,6 +1112,19 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
     except TypeError as exc:
         raise HTTPException(status_code=400, detail=f"bad params for {fn}: {exc}") from exc
 
+    opens = fn in drill.BUILTIN_OPENS and source is not None and source["kind"] == "asset"
+    if opens:
+        # Each ranked row opens to the dataset rows its amount was computed from: counted from the
+        # frame the state's facts came from (one read), never a second one.
+        as_of = _the_receipt(receipts, source["urn"]).get("as_of")
+        as_of = as_of if isinstance(as_of, str) and as_of else None
+        window = params.get("window")
+        drill.annotate_builtin(
+            fn, rows, state.frame, asset_inputs.dataset_contract().scope, as_of=as_of, params=params,
+            window=None if window is None else periods_in(window))
+        if as_of is None:
+            log.info("fin.drill_unavailable measure=%s reason=as_of_unavailable", fn)
+
     return {
         "measure": fn,
         "output_uri": measures.OUTPUT_URI[fn],
@@ -1152,6 +1165,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
             measures.SUMMARY[fn](rows) or {}
             if fn in measures.SUMMARY else {}
         ),
+        **({"limits": {"max_rows": asset_inputs.drill_max_rows()}} if opens else {}),
         "rows": rows,
     }
 
@@ -1591,14 +1605,27 @@ def _drill_stale() -> HTTPException:
         "message": "The measure changed after this answer. Ask again for current figures."})
 
 
-def _drill_read(value: Any, caller: str) -> tuple[dict[str, Any], "measure_verbs.MeasureVerbRow", Any, dict[str, Any]]:
-    """`(doc, row, rows, receipt)`: the rows `value` names, read as `caller` and checked against the
-    answer's as-of (steps 1 to 5 of the drill's contract, the page's and the download's both).
-    `rows` is the selected frame, in one stable order; its count is `rows.height`."""
+class DrillRead(NamedTuple):
+    """What a drill value's read gives the page and the download, whichever kind of answer it names."""
+    doc: dict[str, Any]       # the value's document
+    measure: str              # the measure it names
+    urn: str                  # the asset read
+    contract: Any             # the contract the rows were read under
+    rows: Any                 # the selected frame, in one stable order; its count is `rows.height`
+    provenance: str           # the banner the answer it opens carried
+    receipt: dict[str, Any]   # the read's receipt
+
+
+def _drill_read(value: Any, caller: str) -> DrillRead:
+    """The rows `value` names, read as `caller` and checked against the answer's as-of (steps 1 to 5
+    of the drill's contract, the page's and the download's both). A flow answer's value and a
+    built-in's differ only in how the rows are read; neither route knows which it holds."""
     try:
         doc = drill.decode(value)
     except drill.DrillInvalid:
         raise _drill_invalid() from None
+    if doc["measure"] in drill.BUILTIN_OPENS:
+        return _drill_read_builtin(doc, caller)
     row = DECLARED.get(doc["measure"])
     if (row is None or row.kind != measure_verbs.KIND_DATASET or not row.levels
             or row.archetype == "MULTI_SERIES" or row.module_sha256 != doc["module_sha256"]):
@@ -1622,6 +1649,15 @@ def _drill_read(value: Any, caller: str) -> tuple[dict[str, Any], "measure_verbs
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     receipt = _the_receipt(receipts, urn)
+    _require_as_of(doc, receipt)
+    picked = drill.select(frame, row.levels, doc["path"], doc["members"])
+    return DrillRead(doc, row.measure_id, urn, row.contract, drill.ordered(picked, row.contract),
+                     asset_inputs.dataset_provenance(row.banner, urn, receipt, period=_drill_scope(row, doc)),
+                     receipt)
+
+
+def _require_as_of(doc: dict[str, Any], receipt: dict[str, Any]) -> None:
+    """The read was made now and cannot be pinned: it is refused when its as-of is not the value's."""
     if receipt.get("as_of") != doc["as_of"]:
         log.warning("fin.drill_refused reason=as_of_moved")
         got = receipt.get("as_of")
@@ -1629,8 +1665,48 @@ def _drill_read(value: Any, caller: str) -> tuple[dict[str, Any], "measure_verbs
             "error": "as_of_moved", "answer_as_of": doc["as_of"],
             "data_as_of": got if isinstance(got, str) and got else None,
             "message": "The data was reloaded after this answer. Ask again for current figures."})
-    picked = drill.select(frame, row.levels, doc["path"], doc["members"])
-    return doc, row, drill.ordered(picked, row.contract), receipt
+
+
+def _drill_read_builtin(doc: dict[str, Any], caller: str) -> DrillRead:
+    """`_drill_read` for a built-in's ranked row (`drill.BUILTIN_OPENS`): the rows of the asset whose
+    level column is the row's entity, in the answer's window. Everything the value claims is checked
+    before any read; a value is a claim about what was served, never a predicate."""
+    fn = doc["measure"]
+    params = doc["params"]
+    if (doc["module_sha256"] != drill.BUILTIN_MODULE_SHA256[fn]
+            or set(params) not in ({"program_id", "level"}, {"program_id", "level", "window"})):
+        raise _drill_stale()
+    levels = drill.BUILTIN_LEVELS[fn]
+    try:
+        if params["level"] not in levels or len(doc["path"]) != 1 or doc["members"] is not None:
+            raise drill.DrillInvalid
+        window = drill.window_periods(params["window"]) if "window" in params else None
+    except drill.DrillInvalid:
+        raise _drill_invalid() from None
+    program_id = params["program_id"]
+    _require_visible(program_id, caller)
+    _require_cell(fn, caller)
+    urn = asset_inputs.dataset_urn()
+    if urn is None or _seed_row(fn) is not None:
+        raise _drill_stale()
+    receipts: list[dict[str, Any]] = []
+    try:
+        periods = None
+        if window is not None:
+            periods = periods_in(window)
+            if drill.window_text(periods) != params["window"]:
+                raise _drill_invalid()
+        with _asset_read_errors(urn):
+            contract = asset_inputs.dataset_contract()
+            df = asset_inputs.read_rows(_ticketed_reader(receipts), urn, program_id, periods, contract)
+            asset_inputs.check_state_rows(df, program_id, contract)
+    except NotInModel as exc:
+        raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
+    receipt = _the_receipt(receipts, urn)
+    _require_as_of(doc, receipt)
+    picked = drill.select(df, [contract.scope, params["level"]], doc["path"], None)
+    return DrillRead(doc, fn, urn, contract, drill.ordered(picked, contract),
+                     asset_inputs.provenance(urn, receipt), receipt)
 
 
 def _row_frame(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any], receipts: list[dict[str, Any]]) -> Any:
@@ -1667,18 +1743,18 @@ def _drill_page(params: dict[str, Any], caller: str) -> dict[str, Any]:
             "question": "Which amount's rows? Open the amount to get its drill value."})
     offset = _drill_int(params, "offset", 0, 0, None)
     limit = _drill_int(params, "limit", 50, 1, drill.DRILL_PAGE_MAX)
-    doc, row, picked, receipt = _drill_read(params["drill"], caller)
-    urn = row.dataset_urn
+    read = _drill_read(params["drill"], caller)
+    urn, picked = read.urn, read.rows
     page = picked.slice(offset, limit)
-    rows = drill.rows_of(page, row.contract)
+    rows = drill.rows_of(page, read.contract)
     envelope = {
         "measure": drill.DRILL_FN,
         "output_uri": measures.OUTPUT_URI[drill.DRILL_FN],
         "artifact_id": _artifact_id(drill.DRILL_FN, {"offset": offset, "limit": limit, "drill": params["drill"]}, rows),
-        "data_provenance": asset_inputs.dataset_provenance(row.banner, urn, receipt, period=_drill_scope(row, doc)),
+        "data_provenance": read.provenance,
         "data_source": {"kind": "asset", "urn": urn},
-        "sources": _answer_sources(urn, receipt),
-        "columns": drill.columns_of(page, row.contract),
+        "sources": _answer_sources(urn, read.receipt),
+        "columns": drill.columns_of(page, read.contract),
         "rows": rows,
         "total_count": picked.height,
         "offset": offset,
@@ -1716,14 +1792,15 @@ def drill_rows_download(req: DrillDownloadRequest) -> Response:
             "error": "format_not_declared",
             "message": f"the formats this download declares are {sorted(drill.FORMATS)}"})
     caller = _verb_caller(req.user_email)
-    doc, row, picked, _receipt = _drill_read(req.params["drill"], caller)
+    read = _drill_read(req.params["drill"], caller)
+    picked = read.rows
     cap = asset_inputs.drill_max_rows()
     if picked.height > cap:
         raise HTTPException(status_code=422, detail={
             "error": "download_too_large", "row_count": picked.height, "max_rows": cap,
             "message": f"These rows number {picked.height}; a download holds at most {cap}."})
-    name = drill.filename(row.measure_id, doc["params"]["program_id"])
-    return Response(content=drill.csv_bytes(picked, row.contract), media_type="text/csv; charset=utf-8",
+    name = drill.filename(read.measure, read.doc["params"]["program_id"])
+    return Response(content=drill.csv_bytes(picked, read.contract), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 

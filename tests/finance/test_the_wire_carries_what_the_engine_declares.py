@@ -695,13 +695,18 @@ _NOT_FROM_A_TABLE = frozenset({"measure", "data_provenance", "rows", "artifact_i
 # absent for a seed answer, so it arrives through a conditional spread. Its one dict is composed
 # in `_ANSWER_SOURCES_COMPOSER`, which returns `[]` or a one-element list holding a literal dict
 # of exactly these members, `type` among them.
+#
+# `limits` joined 2026-11-29: a built-in whose rows open over the dataset carries the download's row
+# cap, as a flow answer does. Absent otherwise, its value a literal dict of exactly this member; the
+# value on the wire is asserted in test_a_ranked_driver_opens_to_its_rows.py.
 _COMPOSED_SPREAD = {
     "data_source": frozenset({"kind", "urn", "reason", "ratified_by"}),
     "sources": frozenset({"type", "label", "uri", "snippet", "data_as_of"}),
+    "limits": frozenset({"max_rows"}),
 }
 _SOURCE_COMPOSER = "_measure_source"
 _ANSWER_SOURCES_COMPOSER = "_answer_sources"
-_DISCRIMINATOR = {"data_source": "kind", "sources": "type"}
+_DISCRIMINATOR = {"data_source": "kind", "sources": "type", "limits": "max_rows"}
 
 
 def _answer_sources_dicts() -> list[ast.Dict]:
