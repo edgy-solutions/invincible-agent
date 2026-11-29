@@ -210,8 +210,14 @@ def test_each_proxy_hands_its_run_over_through_the_one_helper(name):
     # the innermost `try` around the hand-over decides which handler sees its exception
     tries = [n for n in ast.walk(fn) if isinstance(n, ast.Try)
              and any(call is c for b in n.body for c in ast.walk(b))]
-    handlers = [ast.unparse(h.type) for h in min(tries, key=lambda t: len(list(ast.walk(t)))).handlers]
+    inner = min(tries, key=lambda t: len(list(ast.walk(t)))).handlers
+    handlers = [ast.unparse(h.type) for h in inner]
     assert handlers.index("RunGivenUp") < handlers.index("Exception")
+    # and answers with its status: a 200 would read as an answer
+    given_up = inner[handlers.index("RunGivenUp")]
+    (reply,) = [n for n in ast.walk(given_up)
+                if isinstance(n, ast.Call) and ast.unparse(n.func) == "JSONResponse"]
+    assert {k.arg: ast.unparse(k.value) for k in reply.keywords}["status_code"] == f"{given_up.name}.status"
 
 
 def test_no_other_code_posts_an_engine_run_to_the_ingress():
@@ -595,7 +601,8 @@ def test_the_real_clients_stop_once_at_the_limit(route):
         time.sleep(0.05)
     srv.close()
     assert events == ["accept", "closed"], events
-    assert took < 4.0, took
+    # Wide: LiteLLM's first call is slow. Without the limit the call runs for the client's own 600 s.
+    assert took < 30.0, took
 
 
 def test_an_agent_whose_model_cannot_be_guarded_still_runs():
@@ -654,6 +661,8 @@ def test_the_engines_baml_calls_carry_the_runs_abort(path, call):
     for n in calls:
         kw = {k.arg: ast.unparse(k.value) for k in n.keywords}
         assert kw["baml_options"].startswith("ctx.baml_options("), kw
+        if "neo4j" in path:                    # its formatting trace is read from the collector
+            assert "collector=collector" in kw["baml_options"], kw
 
 
 def _engine(name):
@@ -709,9 +718,11 @@ def test_cancel_run_refuses_what_is_not_an_invocation_id(bad):
 class _Ingress:
     """The Restate ingress: holds a run until told, names it by its idempotency key, cancels it."""
 
-    def __init__(self, hold=None, status=200, fail=None, send_failures=0, body=b'{"ok": true}'):
+    def __init__(self, hold=None, status=200, fail=None, send_failures=0, body=b'{"ok": true}',
+                 cancel_failures=0):
         self.hold, self.status, self.fail, self.body = hold, status, fail, body
-        self.send_failures, self.calls = send_failures, []
+        self.send_failures, self.cancel_failures = send_failures, cancel_failures
+        self.calls, self.timeouts = [], []
 
     def transport(self):
         async def handle(request: httpx.Request) -> httpx.Response:
@@ -724,6 +735,9 @@ class _Ingress:
                     return httpx.Response(503)
                 return httpx.Response(202, json={"invocationId": "inv_42", "status": "PreviouslyAccepted"})
             if path.endswith("/cancel_run"):
+                if self.cancel_failures:
+                    self.cancel_failures -= 1
+                    return httpx.Response(503)
                 return httpx.Response(200, json={})
             if self.fail is not None:
                 raise self.fail
@@ -735,7 +749,12 @@ class _Ingress:
 
     def install(self, monkeypatch):
         real, transport = httpx.AsyncClient, self.transport()
-        monkeypatch.setattr(rl.httpx, "AsyncClient", lambda *a, **k: real(transport=transport, **k))
+
+        def client(*a, **k):
+            self.timeouts.append(k.get("timeout", 5.0))        # httpx's own default
+            return real(transport=transport, **k)
+
+        monkeypatch.setattr(rl.httpx, "AsyncClient", client)
         return self
 
     def kinds(self):
@@ -748,6 +767,7 @@ class _Request:
 
     async def receive(self):
         if self._broken:
+            await asyncio.sleep(self._gone or 0)
             raise RuntimeError("nothing to receive")
         if self._gone is None:
             await asyncio.sleep(3600)
@@ -773,6 +793,14 @@ def test_a_run_that_answers_is_relayed_and_never_cancelled(monkeypatch):
     assert path == "/Svc/go" and len(key) == 32
     # the proxy's deadline, not the one a client put in the body
     assert t0 + 85 < body["run_deadline_epoch_s"] < t0 + 100
+
+
+def test_the_client_waits_at_least_as_long_as_the_proxy(monkeypatch):
+    """httpx's default of 5 s would end, and so cancel, every longer run."""
+    ing = _Ingress().install(monkeypatch)
+    _run(_post(_Request()))
+    (timeout,) = ing.timeouts
+    assert timeout > rl.RunSettings(900).limits_for(None)[1] >= 900
 
 
 def test_each_run_has_its_own_key(monkeypatch):
@@ -843,6 +871,25 @@ def test_a_cancel_that_fails_is_tried_again(monkeypatch):
     with pytest.raises(rl.RunGivenUp):
         _run(_post(_Request(gone_after=0.1)))
     assert ing.kinds() == ["go", "send", "send", "send", "cancel_run"]
+
+
+def test_a_cancel_that_is_refused_is_tried_again(monkeypatch):
+    """`cancel_run` answering an error is a run still going, not a cancelled one."""
+    real_sleep = asyncio.sleep
+    ing = _Ingress(hold=30, cancel_failures=1).install(monkeypatch)
+    monkeypatch.setattr(rl.asyncio, "sleep", lambda s: real_sleep(min(s, 0.01) if s in (1, 2) else s))
+    with pytest.raises(rl.RunGivenUp):
+        _run(_post(_Request(gone_after=0.1)))
+    assert ing.kinds() == ["go", "send", "cancel_run", "send", "cancel_run"]
+
+
+def test_a_request_that_cannot_say_its_caller_left_does_not_start_the_wait_again(monkeypatch):
+    ing = _Ingress(hold=30).install(monkeypatch)
+    t0 = time.monotonic()
+    with pytest.raises(rl.RunGivenUp) as caught:
+        _run(_post(_Request({"X-Run-Deadline-S": "2"}, gone_after=1.2, broken=True)))
+    assert time.monotonic() - t0 < 2.7 and caught.value.status == 504
+    _assert_cancelled(ing)
 
 
 def test_a_request_that_cannot_say_its_caller_left_still_gets_its_answer(monkeypatch):
