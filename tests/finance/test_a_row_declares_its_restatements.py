@@ -119,6 +119,18 @@ def test_the_fill_names_the_first_SERVED_row_not_the_max():
     assert done[0]["text"] == f"favourable ca {MINUS}1.5K {MINUS}1500%; big ca small ca"
 
 
+def test_the_fill_reads_the_served_order_even_when_it_is_not_by_size():
+    """No ranking the engine serves is out of size order today; the fill must not depend on that."""
+    rows = _ranked(("small ca", "-100.00", "0.1"), ("big ca", "-900.00", "0.9"), total="-1000.00")
+    done, _ = _fill("{top_label} {top_share}; {rank2_label}", rows)
+    assert done[0]["text"] == "small ca 10%; big ca"
+
+
+def test_a_tie_at_the_tenth_rounds_up():
+    assert measures.prose_money(Decimal("1250")) == "1.3K"
+    assert measures.prose_money(Decimal("-1250")) == f"{MINUS}1.3K"
+
+
 # -- a sentence the rows cannot fill is withheld ------------------------------------------------
 
 def test_a_placeholder_with_no_row_withholds_the_sentence():

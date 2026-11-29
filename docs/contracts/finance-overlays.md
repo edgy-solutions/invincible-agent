@@ -123,6 +123,8 @@ matching `^[a-z0-9_]+$`. The platform ships one, on `fin_variance_drivers`:
   reason}]` for a sentence whose placeholder has no field (fewer ranked rows than named, no rows, no
   share): never a partly filled sentence. Money reads `-1.2M`, `350K`, `2.5B` (U+2212 for a minus, one
   decimal, half up); a share reads as a whole percent.
+- **An overlay row that replaces a measure's row replaces its `explanations` too.** Restate them in the overlay, or the
+  measure serves none.
 
 **A second kind of row: a dataset row.** A row whose `inputs` holds `dataset` instead of `state` is
 drawn one of two ways. Drawn as `FLOW_DECOMPOSITION`, it reads named columns of one asset and answers once,
