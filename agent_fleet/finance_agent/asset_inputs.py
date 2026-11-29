@@ -404,8 +404,45 @@ def dataset_contract() -> Any:
     return contract
 
 
-def state_from_rows(df: Any, program_id: str, contract: Any) -> FinanceState:
+def member_path(value: Any) -> Optional[tuple[str, ...]]:
+    """The path a hierarchy member's id spells (`dimension_members` writes it), or None: a bare name
+    is not a path, and neither is a JSON array that holds anything but non-empty strings."""
+    if not isinstance(value, str) or not value.startswith("["):
+        return None
+    try:
+        parts = json.loads(value)
+    except ValueError:
+        return None
+    if not isinstance(parts, list) or not parts or not all(isinstance(p, str) and p for p in parts):
+        return None
+    return tuple(parts)
+
+
+def _rows_under_account(df: Any, contract: Any, path: tuple[str, ...]) -> Any:
+    """The rows of the ONE control account at `path`, top hierarchy level down. `NotInModel` when the
+    contract's hierarchy puts no control account at that depth, or no row of this read stands there."""
+    import polars as pl
+
+    levels = hierarchy_levels(contract)
+    roles = [role for _, role in levels]
+    depth = roles.index(ROLE_CONTROL_ACCOUNT) + 1 if ROLE_CONTROL_ACCOUNT in roles else 0
+    unknown = f"unknown control account {' / '.join(path)!r}"
+    if len(path) != depth:
+        raise NotInModel(unknown)
+    under = df.filter(pl.all_horizontal(
+        [pl.col(column).cast(pl.Utf8) == name for (column, _), name in zip(levels, path)]))
+    if under.height == 0:
+        raise NotInModel(unknown)
+    return under
+
+
+def state_from_rows(df: Any, program_id: str, contract: Any,
+                    account: Optional[tuple[str, ...]] = None) -> FinanceState:
     """A real `FinanceState` from one program's rows. PURE over the frame.
+
+    `account` is a control account's path: the state then holds that account's rows only, under its
+    own name (`account[-1]`) and labelled with its path, so two accounts with one name under two
+    parents are never one figure. Every check below runs on the WHOLE read first.
 
     Raises `NotInModel` for an empty frame, `ContractViolation` for any rule broken. The values
     (`check_contract_values`), the key and the dependencies are the `contract`'s, as for a dataset
@@ -424,13 +461,15 @@ def state_from_rows(df: Any, program_id: str, contract: Any) -> FinanceState:
         raise ContractViolation("period_outside_calendar",
                                 "a period outside the fiscal calendar")
 
+    if account is not None:
+        df = _rows_under_account(df, contract, account)
     first = df.row(0, named=True)
     state = AssetState()
     state.programs.append(Program(program_id=program_id, name=first["program_name"],
                                   bac=first["program_bac"]))
     accounts: dict[str, str] = {}   # work_package -> control_account, first appearance order
     for r in df.iter_rows(named=True):
-        wp, ca = r["work_package"], r["control_account"]
+        wp, ca = r["work_package"], r["control_account"] if account is None else account[-1]
         if wp not in accounts:
             accounts[wp] = ca
         state.facts.append(PeriodFact(wp_id=wp, period=r["period"],
@@ -440,7 +479,8 @@ def state_from_rows(df: Any, program_id: str, contract: Any) -> FinanceState:
         if ca not in seen:
             seen.add(ca)
             state.control_accounts.append(ControlAccount(
-                ca_id=ca, name=ca, program_id=program_id, wbs_id=None, obs_id=None, bac=None))
+                ca_id=ca, name=ca if account is None else " / ".join(account),
+                program_id=program_id, wbs_id=None, obs_id=None, bac=None))
     for wp, ca in accounts.items():
         state.work_packages.append(WorkPackage(
             wp_id=wp, name=wp, ca_id=ca, bac=None, technique=None))
