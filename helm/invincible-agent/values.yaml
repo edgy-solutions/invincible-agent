@@ -1168,8 +1168,8 @@ domainBroker:
   # pgHost:            "iagent-postgresql"
   # chHost:            "iagent-clickhouse"
   # s3EndpointUrl:     "http://iagent-minio:9000"
-  # s3AccessKey:       "minio-sandbox"
-  # s3SecretKey:       "minio-sandbox-secret"
+  # s3AccessKey:       (defaults to minioBucketInit.accessKey)
+  # s3SecretKey:       (defaults to minioBucketInit.secretKey)
   pgPasswordSecretKey: "BPMN_POSTGRES_PASSWORD"
 
 # ==========================================================================

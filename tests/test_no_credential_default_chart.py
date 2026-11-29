@@ -22,6 +22,7 @@ Run: uv run --frozen pytest tests/test_no_credential_default_chart.py -v
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import re
 import shutil
@@ -78,9 +79,9 @@ def _without(doc: dict, dotted: str, blank: bool) -> dict:
 
 
 # ── the shape of the set ─────────────────────────────────────────────────────────────────────
-def test_the_set_is_sixteen_client_keys_and_seven_others():
+def test_the_set_is_sixteen_client_keys_and_six_others():
     assert len(CLIENT_KEYS) == 16, CLIENT_KEYS
-    assert len(KEYS) - len(CLIENT_KEYS) == 7, [k for k in KEYS if k not in CLIENT_KEYS]
+    assert len(KEYS) - len(CLIENT_KEYS) == 6, [k for k in KEYS if k not in CLIENT_KEYS]
 
 
 # ── control: it renders when every key is set; refuses when none is ──────────────────────────
@@ -181,7 +182,9 @@ def test_every_client_secret_reaches_the_realm_import_and_the_secret_agrees(tmp_
 # A leaf that is a Kubernetes object or key NAME is not a credential; the allowlist names those by
 # FULL PATH, never by leaf: `secretKey` names a key at keycloak.brokers.openddil.secretKey and is a
 # credential at minioBucketInit.secretKey.
-_CRED_LEAF = re.compile(r"(?i)(password|secret|accesskey|access_key|aws_\w*key)")
+# api_key / apikey and token leaves are credentials too (gov's item 2 on #586): K14a and K14b put a
+# literal under an openaiApiKey leaf and the seal passed. Widen the regex; exclude by FULL PATH.
+_CRED_LEAF = re.compile(r"(?i)(password|secret|accesskey|access_key|aws_\w*key|api_?key|token)")
 # Leaves that name a Secret object or a key in one, throughout the chart.
 _NAME_LEAVES = {"secretref", "secretname", "existingsecret", "pgpasswordsecretkey"}
 # Full paths whose value is a NAME.
@@ -197,7 +200,10 @@ _POSTGRES_PENDING = {
     "postgresql.auth.postgresPassword",
     "externalPostgresql.password",
 }
-_ALLOW = _NAME_PATHS | _POSTGRES_PENDING
+# Not a secret, by full path: the OpenAI-compatible client refuses to start without SOME api key, and
+# the model host ignores it, so the sandbox sends the public placeholder string.
+_PUBLIC_PLACEHOLDER = {"agentFleet.env.LLM_API_KEY"}
+_ALLOW = _NAME_PATHS | _POSTGRES_PENDING | _PUBLIC_PLACEHOLDER
 _TRACKED_VALUES = ("values.yaml", "values-sandbox.yaml")
 
 
@@ -306,13 +312,13 @@ def test_every_minio_consumer_takes_the_one_pair(tmp_path, monkeypatch):
     minioBucketInit.accessKey / .secretKey, so a rotation of two values moves all of them."""
     r = _render_files(["-f", str(_REPO / _CHART / "values-sandbox.yaml")], tmp_path, monkeypatch)
     assert r.returncode == 0, r.stderr[-400:]
-    assert "minio-sandbox" not in r.stdout, "a rendered object still carries the old MinIO literal"
+    assert not _retired_token_lines(r.stdout, _retired_pairs()), "a rendered object still carries a retired MinIO literal"
     acc = r.stdout.count("render-only-minioBucketInit-accessKey")
     sec = r.stdout.count("render-only-minioBucketInit-secretKey")
-    # access key: the bucket-init job + 7 sites; secret key: the job + the 6 env sites (the domain
-    # broker's secret has its own required key, domainBroker.s3SecretKey).
+    # access key: the bucket-init job + 7 sites; secret key: the job + the 6 env sites + the domain
+    # broker's S3_SECRET_KEY, which defaults to it.
     assert acc >= 8, f"access key reaches {acc} places, expected the job and seven consumers"
-    assert sec >= 7, f"secret key reaches {sec} places, expected the job and six consumers"
+    assert sec >= 8, f"secret key reaches {sec} places, expected the job and seven consumers"
 
 
 @pytest.mark.parametrize("key", ["accessKey", "secretKey"])
@@ -352,3 +358,144 @@ def test_with_reconcile_off_the_realm_import_alone_refuses_an_unset_doc_tools_se
     r = _render(doc, tmp_path, monkeypatch)
     assert r.returncode != 0, "reconcile off and an empty docToolsClientSecret still rendered"
     assert "keycloak.docToolsClientSecret is unset" in r.stderr, r.stderr[-300:]
+
+
+# ── the retired MinIO pair stays out of tracked text (gov's item 1 on #586) ─────────────────────
+# The class seal walks parsed YAML, so a comment can bring the retired pair back unseen. This one
+# hashes every token of the tracked text under helm/, scripts/ and tests/ against the retired
+# (length, sha256 prefix) pairs and fails with path:line. It never holds the values: this file
+# must not spell them either.
+#
+# Out of scope, named, and pending other owners (rotation packet, not this seal): the pair is the
+# os.getenv default of the cortex-bff image proxy in src/iagent/gateway.py (the `_MINIO_ACCESS_KEY`
+# and `_MINIO_SECRET_KEY` module constants), and the access key alone sits in a table header in
+# docs/plans/broker-advertises-unminted-credential.md. Neither file is scanned.
+_RETIRED_PAIRS = {(13, "08a8f62b"), (20, "37d0fd1b")}
+_SCAN_ROOTS = ("helm/", "scripts/", "tests/")
+_TOKEN = re.compile(r"[^\s\"'`,:;=()\[\]{}<>|]+|[A-Za-z0-9_]+")
+
+
+def _sha8(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:8]
+
+
+def _retired_pairs() -> set[tuple[int, str]]:
+    """The retired pairs, plus any `SEAL_EXTRA_RETIRED=<len>:<sha8>,...` a control registers.
+    The hook only ever ADDS pairs: it can make the seal stricter, never weaker."""
+    pairs = set(_RETIRED_PAIRS)
+    for item in filter(None, os.environ.get("SEAL_EXTRA_RETIRED", "").split(",")):
+        n, h = item.split(":")
+        pairs.add((int(n), h))
+    return pairs
+
+
+def _retired_token_lines(text: str, pairs: set[tuple[int, str]]) -> list[int]:
+    """1-based line numbers holding a token whose (length, sha8) is in `pairs`. Lines only."""
+    return [n for n, line in enumerate(text.split("\n"), 1)
+            if any((len(t), _sha8(t)) in pairs for t in _TOKEN.findall(line))]
+
+
+def _tracked_text_hits(pairs: set[tuple[int, str]]) -> list[str]:
+    files = subprocess.run(["git", "ls-files", *_SCAN_ROOTS], capture_output=True, text=True,
+                           cwd=str(_REPO), timeout=60, check=True).stdout.splitlines()
+    hits = []
+    for f in files:
+        try:
+            text = (_REPO / f).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        hits += [f"{f}:{n}" for n in _retired_token_lines(text, pairs)]
+    return hits
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+def test_no_tracked_text_carries_a_retired_minio_literal():
+    hits = _tracked_text_hits(_retired_pairs())
+    assert not hits, f"tracked text under {_SCAN_ROOTS} holds a retired MinIO literal at: {hits}"
+
+
+def test_the_hash_seal_fires_on_a_planted_token_and_on_no_other():
+    """CONTROL. The token is built here at run time and its own (length, sha8) is registered, so the
+    tree never holds a real literal. It must be found in a comment, a quoted value, an `=` pair and
+    a bare word; a clean line and a token of a different hash must not be."""
+    tok = "synthetic-" + "q" * 9
+    pairs = {(len(tok), _sha8(tok))}
+    text = "\n".join([
+        f"# a comment naming {tok} in prose",
+        f'  s3AccessKey: "{tok}"',
+        f"  AWS_ACCESS_KEY_ID={tok} \\",
+        "# a clean line",
+        f"# {tok}x is a longer word, a different token",
+    ])
+    assert _retired_token_lines(text, pairs) == [1, 2, 3]
+    assert _retired_token_lines(text, {(len(tok), "00000000")}) == []
+
+
+def test_the_retired_pairs_are_the_two_the_chart_retired():
+    """The registered pairs are what gov measured at b72e0922: an access key (13 chars) and a
+    secret key (20 chars). A hash that drifted would turn the seal into a no-op."""
+    assert sorted(_RETIRED_PAIRS) == [(13, "08a8f62b"), (20, "37d0fd1b")]
+
+
+# ── the class seal reads api-key and token leaves too (gov's item 2) ─────────────────────────────
+@pytest.mark.parametrize("path", [
+    "agentFleet.secrets.openaiApiKey",      # K14a
+    "secrets.openaiApiKey",                 # K14b
+    "secrets.hfToken",
+    "secrets.datahubToken",
+    "agentFleet.env.SUPERSET_ACCESS_TOKEN",
+])
+def test_the_class_seal_fires_on_an_api_key_or_token_leaf(path):
+    doc: dict = {}
+    node = doc
+    *parents, leaf = path.split(".")
+    for p in parents:
+        node = node.setdefault(p, {})
+    node[leaf] = "x"
+    assert _literal_credentials(doc) == [path]
+
+
+def test_the_public_placeholder_is_allowlisted_by_full_path_only():
+    assert _literal_credentials({"agentFleet": {"env": {"LLM_API_KEY": "x"}}}) == []
+    assert _literal_credentials({"other": {"env": {"LLM_API_KEY": "x"}}}) == ["other.env.LLM_API_KEY"]
+
+
+# ── an explicit value still wins over the derived one (gov's item 3, K7) ─────────────────────────
+def _configmap_data(stdout: str, name: str = "t-config") -> dict:
+    docs = [d for d in yaml.safe_load_all(stdout) if isinstance(d, dict)]
+    (cm,) = [d for d in docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == name]
+    return cm["data"]
+
+
+def test_an_explicit_minio_name_in_agent_fleet_env_wins_and_the_other_three_derive(tmp_path, monkeypatch):
+    explicit = "an-explicit-object-store-access-key"
+    r = _render_files(["--show-only", "templates/configmap.yaml",
+                       "-f", str(_REPO / _CHART / "values-sandbox.yaml")], tmp_path, monkeypatch,
+                      {"agentFleet": {"env": {"MINIO_ACCESS_KEY": explicit, "AWS_ACCESS_KEY_ID": "",
+                                              "AWS_SECRET_ACCESS_KEY": "", "MINIO_SECRET_KEY": ""}}})
+    assert r.returncode == 0, r.stderr[-400:]
+    data = _configmap_data(r.stdout)
+    assert data["MINIO_ACCESS_KEY"] == explicit, "an explicit value no longer wins over the derived pair"
+    assert data["AWS_ACCESS_KEY_ID"] == "render-only-minioBucketInit-accessKey"
+    assert data["AWS_SECRET_ACCESS_KEY"] == "render-only-minioBucketInit-secretKey"
+    assert data["MINIO_SECRET_KEY"] == "render-only-minioBucketInit-secretKey"
+
+
+# ── domainBroker.s3SecretKey defaults to the pair's secret, as the access key does (gov, not blocking) ──
+_BROKER_SECRET = re.compile(r"name: S3_SECRET_KEY\s+value: \"([^\"]*)\"")
+
+
+def _broker_s3_secret(tmp_path, monkeypatch, values: dict | None):
+    r = _render_files(["--show-only", "templates/domain-broker.yaml",
+                       "-f", str(_REPO / _CHART / "values-sandbox.yaml")], tmp_path, monkeypatch, values)
+    assert r.returncode == 0, r.stderr[-400:]
+    return _BROKER_SECRET.findall(r.stdout)
+
+
+def test_the_broker_s3_secret_defaults_to_the_pairs_secret(tmp_path, monkeypatch):
+    assert _broker_s3_secret(tmp_path, monkeypatch, None) == ["render-only-minioBucketInit-secretKey"]
+
+
+def test_an_explicit_broker_s3_secret_still_wins(tmp_path, monkeypatch):
+    assert _broker_s3_secret(tmp_path, monkeypatch,
+                             {"domainBroker": {"s3SecretKey": "an-explicit-broker-secret"}}) == ["an-explicit-broker-secret"]

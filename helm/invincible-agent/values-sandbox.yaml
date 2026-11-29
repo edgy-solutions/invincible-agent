@@ -832,9 +832,8 @@ cortexBff:
   # MinIO connection for the /federated_image endpoint (Option A: bff
   # proxies image reads from MinIO so they share the same JWT +
   # entitled_domains gate as the rest of the data path; the browser
-  # never speaks to MinIO directly). Credentials are minio-sandbox /
-  # minio-sandbox-secret per the cluster's iagent-minio StatefulSet
-  # root user/password env vars. Endpoint is the in-cluster service
+  # never speaks to MinIO directly). The credential pair is minioBucketInit's (the render fills
+  # the two empty names below from it). Endpoint is the in-cluster service
   # name; production would point at a TLS-terminated ingress.
   env:
     MINIO_ENDPOINT_URL: "http://iagent-minio:9000"

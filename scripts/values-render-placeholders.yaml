@@ -31,7 +31,6 @@ fuseki:
     adminPassword: render-only-fuseki-adminPassword
 domainBroker:
   chPassword: render-only-domainBroker-chPassword
-  s3SecretKey: render-only-domainBroker-s3SecretKey
 minioBucketInit:
   accessKey: render-only-minioBucketInit-accessKey
   secretKey: render-only-minioBucketInit-secretKey
