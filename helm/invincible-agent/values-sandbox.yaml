@@ -135,6 +135,9 @@ agentFleet:
     # A FISCAL CALENDAR IS DECLARED BY THE DEPLOYMENT (docs/contracts/finance-overlays.md section 8). This
     # is the sample FY26 calendar, so the sandbox's periods are unchanged. engine-fin reads it.
     FIN_CALENDAR_OVERLAY_DIRS: "/app/policy/overlays/sample/fin_calendar"
+    # A PROGRAM DECLARES ITS VARIANCE SELECTION (docs/contracts/finance-overlays.md, fin_variance_selection): the
+    # sample is the standard one for the synthetic EV program. engine-fin reads it.
+    FIN_VARIANCE_SELECTION_OVERLAY_DIRS: "/app/policy/overlays/sample/fin_variance_selection"
     CANVAS_OVERLAY_DIRS: "/app/policy/overlays/sample/canvases"
     # A CDRL IS AN EXPORT PROFILE (same proposal, Part 2). SANDBOX ONLY: the sample A001 profile
     # and its template are invented. engine-fin reads it.

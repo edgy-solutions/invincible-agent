@@ -52,6 +52,10 @@ except Exception:  # noqa: BLE001 -- leaf absent: no trace context can be valida
     def parse_tracestate(_v):  # type: ignore[misc]
         return None
 from restate import ObjectContext, VirtualObject, Workflow, WorkflowContext, WorkflowSharedContext
+try:
+    from spo_step_executor import workflow_options  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.restate_analyst.spo_step_executor import workflow_options
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +80,7 @@ def _case_workflow_retention() -> timedelta:
 CASE_WORKFLOW_RETENTION = _case_workflow_retention()
 
 #: FROZEN CONTRACT SURFACE — task rows name it, and ``/act`` and acks post to it.
-workflow_runner = Workflow("WorkflowRunner")
+workflow_runner = Workflow("WorkflowRunner", **workflow_options())
 
 #: One open case per episode. Keyed by ``case_routing.episode_key``.
 case_episode = VirtualObject("CaseEpisode")

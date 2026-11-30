@@ -238,7 +238,27 @@ global:
     # No contract change from 0.4.93 (snapshots still at 0.4.92 f7c3f5e6).
     # Measured before pinning: cortex read `0.4.3` and the full sha to this digest; its build run
     # 45942432901 and retag run 46023760922 were green.
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:6310307d9a1e5b57119add60bcb4da2aa0cabf0c39c8676a709e0150197bc299"
+    # RE-PINNED FOR 0.4.94 (architect via Chris, 2026-11-27): cortex-ui-0.4.3 -> cortex-ui-0.4.4 at
+    # 08ac484ead159c4cc867cc01a215f80c510897d2, index digest cb3d8509. 0ff8a4d (0.4.3) is its
+    # ancestor, so every 0ff8a4d line above still holds. It adds:
+    # - the `waiting` stage of #595, labelled "Waiting to start" and drawn where it was reported;
+    # - the elapsed time on the answers-panel strip, and the "longer than usual" and "may be stuck"
+    #   lines read from #595's `answer_timing`, drawn only for the values the server serves.
+    # Measured before pinning (2026-11-30, anonymous): `0.4.4` and the full sha both resolve to this
+    # digest; the unused `0.4.9` and the short sha answer 404; `0.4.3` is 6310307d (the control).
+    # 0ff8a4d..08ac484 changes no Dockerfile, package.json, entrypoint or workflow, and adds no
+    # import.meta.env read.
+    # RE-PINNED FOR 0.4.94 (2026-11-30): cortex-ui-0.4.4 -> cortex-ui-0.4.5 at
+    # 15666695c2ed3fd459b71e7bb58f72fe615fb0e4, index digest fb41d2c2. 08ac484 (0.4.4) is its
+    # ancestor, so every 08ac484 line above still holds. It adds:
+    # - a red block above a case's options that draws every warning the options serve, whole;
+    # - `drill`, the finance engine's opaque token, drawn nowhere, and `row_count` labelled;
+    # - a drill panel with no caller yet.
+    # Measured before pinning (2026-11-30, anonymous): `0.4.5` and the full sha both resolve to this
+    # digest; the unused `0.4.9` and the short sha answer 404; `0.4.4` is cb3d8509 (the control).
+    # 08ac484..15666695 changes no Dockerfile, package.json, entrypoint or workflow, and adds no
+    # import.meta.env read.
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:fb41d2c282155e4f05dd8d293e61abbcccc7041cce372f337cfc6d0f50246aa9"
     # v2.45.2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
     "docker.io/alpine/git": "sha256:16ad8e788e1d3b0c30f18da8dde5c0ace3b187445a62d8af893b003ca1e70592"
     # 17.5.0-debian-12-r2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
@@ -2832,6 +2852,7 @@ policyOverlay:
       - {dir: fin_export_profiles, env: FIN_EXPORT_PROFILE_OVERLAY_DIRS, optional: true}
       - {dir: fin_instances, env: FIN_INSTANCE_OVERLAY_DIRS, optional: true}
       - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS, optional: true}
+      - {dir: fin_variance_selection, env: FIN_VARIANCE_SELECTION_OVERLAY_DIRS, optional: true}
     cortex-bff:
       - {dir: canvases, env: CANVAS_OVERLAY_DIRS, optional: true}
       - {dir: exports, env: INGEST_EXPORT_PROFILE_OVERLAY_DIRS, optional: true}

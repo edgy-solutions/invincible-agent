@@ -117,6 +117,11 @@ CARRIED: tuple[str, ...] = ("programs", "control_accounts", "work_packages", "fa
 class AssetState(FinanceState):
     """A `FinanceState` the contract's columns filled. The collections they do not fill are `uncarried`."""
     uncarried = frozenset(f.name for f in dataclasses.fields(FinanceState) if f.name not in CARRIED)
+    #: The frame this state's facts came from (after any account narrowing), set by
+    #: `state_from_rows`. Not a dataclass field: equality, `uncarried` and `with_uncarried_from`
+    #: never see it. The drill counts a ranked row's rows from it, so a count and an amount are
+    #: from one read.
+    frame = None
 
 
 def with_uncarried_from(state: AssetState, seed: FinanceState) -> FinanceState:
@@ -453,19 +458,11 @@ def _rows_under_account(df: Any, contract: Any, path: tuple[str, ...]) -> Any:
     return under
 
 
-def state_from_rows(df: Any, program_id: str, contract: Any,
-                    account: Optional[tuple[str, ...]] = None) -> FinanceState:
-    """A real `FinanceState` from one program's rows. PURE over the frame.
-
-    `account` is a control account's path: the state then holds that account's rows only, under its
-    own name (`account[-1]`) and labelled with its path, so two accounts with one name under two
-    parents are never one figure. Every check below runs on the WHOLE read first.
-
-    Raises `NotInModel` for an empty frame, `ContractViolation` for any rule broken. The values
-    (`check_contract_values`), the key and the dependencies are the `contract`'s, as for a dataset
-    row's read.
-    The frame is expected to hold the asked program ONLY; a row of another program is a
-    violation, so a read that forgot its filter fails loudly rather than blending programs."""
+def check_state_rows(df: Any, program_id: str, contract: Any) -> None:
+    """The checks a state's rows pass before a state is built from them, on the WHOLE frame:
+    the schema, the values, an empty read (`NotInModel`), another program's rows, the key and
+    dependencies, and a period outside the calendar. Shared by `state_from_rows` and the drill's
+    read of a built-in's rows, so the two cannot disagree on what a sound read is."""
     check_contract_schema(df.schema, contract, COLUMNS)
     # Before other_program_rows, so a null outranks it; check_contract_rows reruns it, a no-op here.
     check_contract_values(df, contract)
@@ -482,10 +479,26 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
         raise ContractViolation("period_outside_calendar",
                                 "a period outside the fiscal calendar")
 
+
+def state_from_rows(df: Any, program_id: str, contract: Any,
+                    account: Optional[tuple[str, ...]] = None) -> FinanceState:
+    """A real `FinanceState` from one program's rows. PURE over the frame.
+
+    `account` is a control account's path: the state then holds that account's rows only, under its
+    own name (`account[-1]`) and labelled with its path, so two accounts with one name under two
+    parents are never one figure. Every check below runs on the WHOLE read first.
+
+    Raises `NotInModel` for an empty frame, `ContractViolation` for any rule broken. The values
+    (`check_contract_values`), the key and the dependencies are the `contract`'s, as for a dataset
+    row's read.
+    The frame is expected to hold the asked program ONLY; a row of another program is a
+    violation, so a read that forgot its filter fails loudly rather than blending programs."""
+    check_state_rows(df, program_id, contract)
     if account is not None:
         df = _rows_under_account(df, contract, account)
     first = df.row(0, named=True)
     state = AssetState()
+    state.frame = df
     state.programs.append(Program(program_id=program_id, name=first["program_name"],
                                   bac=first["program_bac"]))
     accounts: dict[str, str] = {}   # work_package -> control_account, first appearance order
@@ -783,6 +796,101 @@ def reduce_dataset_frame(df: Any, levels: tuple[str, ...], value_columns: tuple[
         paths=[(p, a.get(p, zero) - b.get(p, zero)) for p in {**a, **b}],
         total_a=sum(a.values(), zero), total_b=sum(b.values(), zero),
         only_in_a=len(a.keys() - b.keys()), only_in_b=len(b.keys() - a.keys()))
+
+
+def read_variance_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, ...], level: str,
+                       work_package: str, period_column: str, columns: Mapping[str, str],
+                       program_id: str, contract: Any, *, period: str,
+                       calendar_labels: tuple[str, ...]) -> list[dict[str, Any]]:
+    """The variance candidates' inputs: one dict per element at `level` (identified by its FULL path
+    below the scope), from the rows of ONE program, held to the row's `contract` as
+    `read_dataset_rows` holds them (schema, value rules, period inside the calendar, key and
+    dependencies). `columns` maps `planned`, `earned`, `actual` and optionally `budget` and
+    `estimate` to the contract's columns. Every sum is Decimal.
+
+    PERIODS are cut by position in `calendar_labels`, never by string order: `current` is the rows
+    whose period is `period`, `cumulative` the rows at or before it. A `period` that is not one of
+    the labels is `NotInModel` before any read, naming it; a program with no row in `period` is
+    `NotInModel` as the flow's `basis=period` read is. An element with no row in `period` still
+    carries its cumulative rows; an element with none at or before it is not an element of the read.
+
+    `vac` is the sum over the element's work packages of budget less estimate, each work package
+    taken from its LATEST row at or before `period` (a work package with no such row adds
+    nothing); None when the row names no budget and estimate."""
+    import polars as pl
+
+    if period not in calendar_labels:
+        raise NotInModel("period is not a period of the row's calendar")
+    order = {label: i for i, label in enumerate(calendar_labels)}
+    at = order[period]
+    keep = levels[1:levels.index(level) + 1]
+    value_columns = tuple(columns.values())
+    t0 = time.perf_counter()
+    try:
+        lf = read(urn)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _raise_for_read_failure(exc)
+    t1 = time.perf_counter()
+    try:
+        schema = lf.collect_schema()
+    except Exception as exc:
+        log.warning("asset scan failed: %s", type(exc).__name__)
+        raise AssetUnavailable("the asset could not be scanned") from None
+    selected = check_contract_schema(schema, contract, (*levels, work_package, period_column, *value_columns))
+    cap = max_rows()
+    try:
+        df = lf.filter(pl.col(levels[0]) == program_id).select(selected).head(cap + 1).collect()
+    except Exception as exc:
+        log.warning("asset scan failed: %s", type(exc).__name__)
+        raise AssetUnavailable("the asset could not be scanned") from None
+    t2 = time.perf_counter()
+    log.info("asset read ticket_ms=%d scan_ms=%d sql_ms=0 rows=%d bytes=%d urn=%s",
+             round((t1 - t0) * 1000), round((t2 - t1) * 1000), df.height, df.estimated_size(), urn)
+    if df.height > cap:
+        raise AssetTooLarge(cap)
+    check_contract_values(df, contract)
+    if not df[period_column].is_in(list(calendar_labels)).all():
+        raise ContractViolation(
+            "period_outside_calendar",
+            f"row(s) carry a period not in the row's calendar ({period_column})")
+    if df.height == 0:
+        raise NotInModel(f"the asset holds no rows for program {program_id!r}")
+    check_contract_rows(df, contract)
+    position = pl.col(period_column).replace_strict(order, return_dtype=pl.Int64)
+    df = df.filter(position <= at).with_columns(position.alias("__position"))
+    if df.filter(pl.col("__position") == at).height == 0:
+        raise NotInModel(f"the asset holds no rows for program {program_id!r} in period {period}")
+    zero = Decimal(0)
+    flow_keys = ("planned", "earned", "actual")
+    elements: dict[tuple[str, ...], dict[str, Any]] = {}
+    for r in df.select([*keep, work_package, "__position", *value_columns]).iter_rows(named=True):
+        path = tuple(str(r[c]) for c in keep)
+        el = elements.setdefault(path, {"path": path,
+                                        "current": dict.fromkeys(flow_keys, zero),
+                                        "cumulative": dict.fromkeys(flow_keys, zero),
+                                        "vac": None, "_wps": {}})
+        for key in flow_keys:
+            amount = Decimal(str(r[columns[key]]))
+            el["cumulative"][key] += amount
+            if r["__position"] == at:
+                el["current"][key] += amount
+        if "budget" in columns:
+            wp = r[work_package]  # its name is its path: the contract's dependencies, held above, say so
+            seen = el["_wps"].get(wp)
+            if seen is None or r["__position"] > seen[0]:
+                el["_wps"][wp] = (r["__position"], Decimal(str(r[columns["budget"]])),
+                                  Decimal(str(r[columns["estimate"]])))
+    out = []
+    for path in sorted(elements):
+        el = elements[path]
+        wps = el.pop("_wps")
+        if "budget" in columns:
+            el["vac"] = {"budget": sum((b for _, b, _e in wps.values()), zero),
+                         "estimate": sum((e for _, _b, e in wps.values()), zero)}
+        out.append(el)
+    return out
 
 
 class SeriesRead(NamedTuple):

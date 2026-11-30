@@ -9898,6 +9898,50 @@ async def _get_run_status(run_id: str) -> dict:
         logger.error("Failed to get run status: %s", exc)
         return {}
 
+_STOP_RUN_TRIES = 3
+_STOPPING_RUNS: set = set()
+
+_TERMINATE_RUN = """
+    mutation StopAnswerRun($runId: String!) {
+      terminateRun(runId: $runId) {
+        __typename
+        ... on TerminateRunFailure { message }
+        ... on RunNotFoundError { message }
+        ... on UnauthorizedError { message }
+        ... on PythonError { message }
+      }
+    }
+    """
+
+
+async def _terminate_run(run_id: str) -> bool:
+    """Ask Dagster to stop a run. Never raises. True when Dagster accepted the stop.
+
+    The default (safe) policy: Dagster interrupts the run's own process, so the engine call it is
+    waiting on is closed and that engine's run is cancelled in turn. The other policy only writes
+    CANCELED on the record and leaves the work going."""
+    said = ""
+    for attempt in range(1, _STOP_RUN_TRIES + 1):
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(
+                    f"{_DAGSTER_WEBSERVER_URL}/graphql",
+                    json={"query": _TERMINATE_RUN, "variables": {"runId": run_id}},
+                )
+                resp.raise_for_status()
+                got = (resp.json().get("data") or {}).get("terminateRun") or {}
+            if got.get("__typename") == "TerminateRunSuccess":
+                logger.warning("answer run %s stopped: nobody waits for it any more", run_id)
+                return True
+            said = f"{got.get('__typename')}: {got.get('message')}"
+        except Exception as exc:  # noqa: BLE001
+            said = repr(exc)
+        if attempt < _STOP_RUN_TRIES:
+            await asyncio.sleep(attempt)
+    logger.error("answer run %s NOT stopped after %d tries: %s", run_id, _STOP_RUN_TRIES, said)
+    return False
+
+
 async def _get_run_events(run_id: str) -> list:
     """Fetches materializations via both eventConnection (real-time) and stepStats (aggregated)."""
     
@@ -10529,7 +10573,19 @@ def _answer_backend():
         max_ticks=900,
         progress=None,
         stall_s=None,
+        stop=lambda rid: _terminate_run(rid),
     )
+
+
+def _stop_quietly(ab, run_id: str) -> None:
+    """Stop the run of an answer whose stream gave up on it, on a task of its own: the stream is
+    ending, and a person who leaves now must not take the stop with them."""
+    stop = getattr(ab, "stop", None)
+    if stop is None:
+        return
+    task = asyncio.get_running_loop().create_task(stop(run_id))
+    _STOPPING_RUNS.add(task)
+    task.add_done_callback(_STOPPING_RUNS.discard)
 
 
 def _withdraw_quietly(ab, run_id: str) -> None:
@@ -12209,6 +12265,12 @@ async def _generate_dagster_stream_inner(
                             detail={"step_key": "create_task_plan_dispatch"},
                         )
                         emitted_steps.add("retrieving_pre_started")
+
+        else:
+            # THE CEILING: every other end of the loop is a `break`. The answer is given up on, so
+            # its run stops too (architect, 2026-11-30), and the person's token goes with it.
+            _stop_quietly(_ab, run_id)
+            VAULT.close(run_id)
 
     except (GeneratorExit, asyncio.CancelledError):
         # A stream closed while its answer still WAITS: withdraw it, fire and forget (never
