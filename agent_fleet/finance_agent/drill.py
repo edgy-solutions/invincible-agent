@@ -90,7 +90,7 @@ def decode(value: Any) -> dict[str, Any]:
             raise DrillInvalid
     except DrillInvalid:
         raise
-    except (ValueError, TypeError, binascii.Error, UnicodeError):
+    except (ValueError, TypeError, binascii.Error, UnicodeError, RecursionError):
         raise DrillInvalid from None
     return doc
 
@@ -161,14 +161,27 @@ def select(df: Any, levels: Sequence[str], path: Sequence[str],
     """The rows of `df` under `path`, or under any of `members` when they are given."""
     import polars as pl
     keys = [_key(c) for c in levels[1:]]
-    prefixes = [list(path)] if members is None else [list(m) for m in members]
-    cond = pl.lit(False)
+    prefixes = {tuple(path)} if members is None else {tuple(m) for m in members}
+    by_length: dict[int, list[tuple[str, ...]]] = {}
     for prefix in prefixes:
-        one = pl.lit(True)
-        for i, v in enumerate(prefix):
-            one = one & (keys[i] == v)
-        cond = cond | one
-    return df.filter(cond)
+        by_length.setdefault(len(prefix), []).append(prefix)
+    if not by_length:
+        return df.clear()
+    if 0 in by_length:
+        return df
+    # One semi-join per prefix length: linear in the members plus the rows (an OR of one
+    # condition per member is quadratic). The row ORDER of `df` is kept, no row is taken twice.
+    index = "__drill_row"
+    probe = df.select(pl.int_range(pl.len(), dtype=pl.UInt32).alias(index),
+                      *[k.alias(f"__drill_k{i}") for i, k in enumerate(keys)])
+    hits = []
+    for n, group in by_length.items():
+        cols = [f"__drill_k{i}" for i in range(n)]
+        wanted = pl.DataFrame({c: [p[i] for p in group] for i, c in enumerate(cols)},
+                              schema={c: pl.String for c in cols})
+        hits.append(probe.join(wanted, on=cols, how="semi").get_column(index))
+    rows = pl.concat(hits).unique().sort()
+    return df[rows]
 
 
 def ordered(df: Any, contract: Any) -> Any:
