@@ -462,6 +462,26 @@ def test_the_hash_seal_fires_on_a_planted_token_and_on_no_other():
     assert _retired_token_lines("\n".join(forms), {(len(tok), "00000000")}) == []
 
 
+def test_the_walk_reaches_every_root_every_yaml_file_and_a_run_shorter_than_the_longest_literal(tmp_path, monkeypatch):
+    """CONTROL for the walk, not the hash (gov's follow-up on #586). Two lengths are registered and the
+    SHORTER token sits as a bare word in a `.yaml` file under each of the three roots, in a small git
+    tree of its own, with a decoy outside the roots. Exactly those three path:line hits must come back:
+    a walk that scans only `helm/`, that skips `.yaml`, or that skips a run shorter than the longest
+    registered literal each lose at least one of them."""
+    short = "synthetic-" + "q" * 5
+    long_ = "synthetic-" + "z" * 15
+    pairs = {(len(short), _sha8(short)), (len(long_), _sha8(long_))}
+    assert len(short) < len(long_)
+    for root in (*_SCAN_ROOTS, "docs/"):
+        (tmp_path / root).mkdir(parents=True)
+        (tmp_path / root / "x.yaml").write_text(f"{short}
+", encoding="utf-8")
+    for cmd in (["init", "-q"], ["add", "-A"]):
+        subprocess.run(["git", *cmd], cwd=str(tmp_path), check=True, capture_output=True, timeout=60)
+    monkeypatch.setitem(globals(), "_REPO", tmp_path)
+    assert sorted(_tracked_text_hits(pairs)) == ["helm/x.yaml:1", "scripts/x.yaml:1", "tests/x.yaml:1"]
+
+
 def test_the_retired_pairs_are_the_two_minio_and_the_four_postgres_the_chart_retired():
     """The registered pairs are what gov measured at b72e0922 (an access key of 13 characters and a
     secret key of 20) and the four Postgres passwords the values files carried (15, 17, 23, 25).
