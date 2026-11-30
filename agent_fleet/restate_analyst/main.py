@@ -432,7 +432,17 @@ def _select_verb_prompt_block(routed_verb_iri: str | None) -> dict:
 # ---------------------------------------------------------------------------
 # Restate Service — AnalystService
 # ---------------------------------------------------------------------------
-analyst_service = Service("AnalystService")
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_run_limit import (
+        RunGivenUp, RunSettings, add_cancel_handler, begin_run, run_engine)
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_run_limit import (
+        RunGivenUp, RunSettings, add_cancel_handler, begin_run, run_engine)
+
+# The supervisor waits 1800 s for a specialist: the loop can take many minutes on a slow model host.
+RUN_SETTINGS = RunSettings.from_env(default_limit_s=1800)
+analyst_service = Service("AnalystService", **RUN_SETTINGS.service_options())
+add_cancel_handler(analyst_service)
 
 
 # Deterministic ontology-class → DataHub entity_type mapping lives in
@@ -763,6 +773,7 @@ async def analyze(ctx: Context, request: dict) -> dict:
     Every side-effectful operation is wrapped in ``ctx.run()`` so Restate
     can guarantee exactly-once execution even across pod restarts.
     """
+    ctx = begin_run(ctx, request, RUN_SETTINGS, optional=("save-memory",))
     # The supervisor sends `user_query` (and no `dataset_id` for analyst
     # tasks that aren't tied to a specific asset). AgentTask requires
     # task_description and dataset_id, so map defensively. Direct callers
@@ -1305,7 +1316,7 @@ to decide the next call. Use only what the tools return — never invent data.
                 # litellm ollama_chat/ route (ollama/ dropped tool_calls).
                 agent = ToolCallingAgent(tools=all_tools, model=model)
                 
-                result = await asyncio.to_thread(agent.run, agent_prompt)
+                result = await ctx.agent_run(agent, agent_prompt)
 
                 formatted_trace = "--- Agent Execution Trace ---\n"
                 if hasattr(agent, 'logs'):
@@ -1366,7 +1377,8 @@ to decide the next call. Use only what the tools return — never invent data.
             #    A failure here degrades to "no filter" (full lineage), never
             #    to a wrong filter.
             try:
-                scope = await b.ExtractPlatformScope(user_query, _known_platforms_str())
+                scope = await b.ExtractPlatformScope(
+                    user_query, _known_platforms_str(), baml_options=ctx.baml_options())
                 platform_scope = {
                     "platforms": [str(p).strip().lower() for p in (scope.platforms or []) if str(p).strip()],
                     "platform_mentioned": bool(scope.platform_mentioned),
@@ -1688,6 +1700,8 @@ def _execute_service_task(task: dict) -> dict:
     # 401/403 that the denial handling above turns into a terminal fail-and-release.
     if isinstance(task.get("service_payload"), dict):
         payload.update(task["service_payload"])
+    # An engine run ends before this wait does (utils/restate_run_limit.py).
+    headers["X-Run-Deadline-S"] = str(AGENT_HTTP_TIMEOUT)
     resp = requests.post(agent_endpoint, json=payload, headers=headers, timeout=AGENT_HTTP_TIMEOUT)
     if resp.status_code in (401, 403):
         # TERMINAL — fail-and-release, do NOT retry-and-park. Situation C.
@@ -4408,24 +4422,18 @@ async def analyze_proxy(request: Request) -> JSONResponse:
         if session_id:
             payload["session_id"] = session_id
 
-        target_url = f"{RESTATE_INGRESS_URL}/AnalystService/analyze"
-
-        # Match the supervisor's per-engine call timeout (1800s post-
-        # ADR-0017). The Engine A smolagent loop can take many minutes
-        # per multi-step reasoning task on slow Ollama backends; 300s
-        # reliably timed out mid-loop, 900s started failing when
-        # per-verb prompts narrowed the agent into deeper recursive
-        # lineage walks (Q3 lineage_src, Q8 catalog_superset).
-        async with httpx.AsyncClient(timeout=1800.0) as client:
-            resp = await client.post(
-                target_url,
-                json=payload,
-            )
-            # Bubble up the exact response and status code from Restate
-            return JSONResponse(
-                status_code=resp.status_code,
-                content=resp.json() if resp.text else {}
-            )
+        resp = await run_engine(request, RUN_SETTINGS, ingress=RESTATE_INGRESS_URL,
+                                service="AnalystService", handler="analyze", payload=payload)
+        # Bubble up the exact response and status code from Restate
+        return JSONResponse(
+            status_code=resp.status_code,
+            content=resp.json() if resp.text else {}
+        )
+    except RunGivenUp as exc:
+        return JSONResponse(
+            content={"status": AgentStatus.FAILED.value, "summary": str(exc), "extracted_metrics": {}},
+            status_code=exc.status,
+        )
     except Exception as exc:
         print(f"DEBUG: Restate proxy call failed for AnalystService: {exc}")
         return JSONResponse(
