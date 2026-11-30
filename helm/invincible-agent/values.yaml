@@ -2014,8 +2014,8 @@ cortexBff:
   #     publishes to PUT /ingest/processable-kinds. OFF in 0.4.49 (registry behaviour unchanged); flipped
   #     ON after doc-tools publishes. ON is deny-by-default: 503 before the first publish, then 400.
   #   MINIO_ACCESS_KEY, MINIO_SECRET_KEY: cortex-bff refuses to start without both. Empty here means
-  #     agentFleet.env's value of that name if it sets one, and minioBucketInit.accessKey / .secretKey
-  #     if it does not. Set either here for a key of cortex-bff's own.
+  #     the value agentFleet.secrets or agentFleet.env sets for that name, and minioBucketInit.accessKey
+  #     / .secretKey if neither does. Set either here for a key of cortex-bff's own.
   env:
     MINIO_ACCESS_KEY: ""
     MINIO_SECRET_KEY: ""

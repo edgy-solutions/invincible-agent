@@ -65,10 +65,14 @@ def test_control_a_start_with_both_goes_on(monkeypatch):
 
 @pytest.mark.parametrize("name", _NAMES)
 def test_the_gateway_holds_no_default_for_either_key(name):
-    reads = [n for n in ast.walk(ast.parse(_SRC))
-             if isinstance(n, ast.Call) and ast.unparse(n.func) == "os.getenv"
+    """One read, and the constant is that read and nothing else: no default, no `or "..."` behind it."""
+    tree = ast.parse(_SRC)
+    reads = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) == "os.getenv"
              and ast.unparse(n.args[0]) == repr(name)]
-    assert [ast.literal_eval(n.args[1]) for n in reads] == [""]
+    (bound,) = [n.value for n in tree.body if isinstance(n, ast.Assign)
+                and [ast.unparse(x) for x in n.targets] == [f"_{name}"]]
+    assert ast.unparse(bound) == f"os.getenv({name!r}, '')"
+    assert reads == [bound]
 
 
 # The chart gives cortex-bff both names without an overlay naming them. Rendered from the BASE values.
@@ -113,12 +117,40 @@ def test_the_bffs_own_value_wins(tmp_path, monkeypatch):
 
 
 @_helm
+@pytest.mark.parametrize("source", ["env", "secrets"])
 @pytest.mark.parametrize("name", _NAMES)
-def test_a_value_the_fleet_sets_is_not_hidden_by_the_pair(tmp_path, monkeypatch, name):
-    """It reaches the pod through the configmap's envFrom, which a container env would beat."""
-    r, env = _rendered(tmp_path, monkeypatch, values={"agentFleet": {"env": {name: "the-fleets"}}})
+def test_a_value_the_fleet_sets_is_not_hidden_by_the_pair(tmp_path, monkeypatch, name, source):
+    """It reaches the pod through envFrom (the configmap, the release Secret), which a container env
+    would beat."""
+    r, env = _rendered(tmp_path, monkeypatch, values={"agentFleet": {source: {name: "the-fleets"}}})
     assert r.returncode == 0, r.stderr[-400:]
     assert env == {n: v for n, v in _FROM_PAIR.items() if n != name}
+
+
+@_helm
+def test_the_fleets_secret_stands_where_its_env_is_left_empty(tmp_path, monkeypatch):
+    """The sandbox's shape: agentFleet.env declares both names empty."""
+    r, env = _rendered(tmp_path, monkeypatch, values={"agentFleet": {
+        "env": {n: "" for n in _NAMES}, "secrets": {n: "the-fleets" for n in _NAMES}}})
+    assert r.returncode == 0, r.stderr[-400:]
+    assert env == {}
+
+
+@_helm
+def test_an_empty_fleet_secret_beats_the_fleets_env_so_the_pair_is_used(tmp_path, monkeypatch):
+    """envFrom takes the Secret last, so the env's value never reaches the pod."""
+    r, env = _rendered(tmp_path, monkeypatch, values={"agentFleet": {
+        "env": {n: "the-fleets" for n in _NAMES}, "secrets": {n: "" for n in _NAMES}}})
+    assert r.returncode == 0, r.stderr[-400:]
+    assert env == _FROM_PAIR
+
+
+@_helm
+def test_the_bff_takes_the_fleets_secret_after_its_configmap(tmp_path, monkeypatch):
+    r, _ = _rendered(tmp_path, monkeypatch)
+    (bff,) = [c for d in yaml.safe_load_all(r.stdout) if isinstance(d, dict) and d["kind"] == "Deployment"
+              for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "cortex-bff"]
+    assert [next(iter(s)) for s in bff["envFrom"]] == ["configMapRef", "secretRef"]
 
 
 @_helm
