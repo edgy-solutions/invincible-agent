@@ -4,6 +4,8 @@
 
 **Opened at the 0.4.94 cut** (the architect's order of 2026-11-22: after every cut, open the next version as not yet cut, as a small PR). Any PR that changes `helm/**` after the cut puts its bullet in this section, never in the dated 0.4.94 one. `Chart.yaml` stays at 0.4.94 until the cut: the chart seal reads this heading as the bump that is owed (`pending`).
 
+- **A program declares its variance selection; the engine ranks candidates and never chooses** (fin). **Chart change:** `policyOverlay.components.engine-fin` gains the row `{dir: fin_variance_selection, env: FIN_VARIANCE_SELECTION_OVERLAY_DIRS, optional: true}`, and the sandbox sets the variable to the sample standard selection. A new measure-row form (`render.shape: INSTANCES_BY_PROPERTY`, `value: {variances: {...}}`) lists every variance of a program ranked by size under the program's declared selection (`standard`, `count`, `named` or `threshold`); nothing is truncated or marked chosen, and a program with no declaration is refused `selection_not_declared`. **A private policy repo needs no directory unless it declares such a row.** Shape and rules: `docs/contracts/finance-overlays.md` section 9.
+
 ## 0.4.94 — 2026-11-30
 
 **0.4.94 is 0.4.93 (`44b59c14`) plus the 29 merges below, `44b59c14..ceeaf6b7`, merged by sha in this order.** The architect's order (2026-11-30, via Chris): "tag 0.4.94 on Chris's go with what's merged."

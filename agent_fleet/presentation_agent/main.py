@@ -1066,9 +1066,12 @@ _PROJECTED_ARCHETYPES: Dict[str, tuple] = {
     # fin:HierarchyChildren) read a declared asset as the caller, and the card must say which one
     # (ADR-0065:133; tests/finance/test_provenance_arrives_whole.py). Verbatim, like the series
     # archetypes'. A producer that sends none carries none.
+    #
+    # `selection` (variance candidates): the declaration the ranking was made under, verbatim, so the
+    # card states which selection it shows; the engine ranks and never chooses.
     "INSTANCES_BY_PROPERTY": ("rows", ("title", "target", "columns", "row_identity",
                                        "state_vocabulary", "group_by", "absent_reason",
-                                       "data_provenance")),
+                                       "data_provenance", "selection")),
 
     # ── FLOW_DECOMPOSITION (Lane 1; held from 0.4.81, opened 2026-11-23). Runbook site 2. ──
     #
