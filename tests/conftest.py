@@ -43,6 +43,11 @@ os.environ.setdefault(
     str(Path(__file__).resolve().parents[1] / "policy" / "overlays" / "sample" / "fin_calendar"),
 )
 
+# The BFF refuses to start without its document store's key pair (a test that wants it unset
+# monkeypatches the env). Nothing here connects with it.
+for _name in ("MINIO_ACCESS_KEY", "MINIO_SECRET_KEY"):
+    os.environ.setdefault(_name, "unit-test")
+
 # Loggers configured by ensure_stdout_logger that tests assert against. Adding a
 # name here is cheaper than rediscovering why caplog is empty.
 _NON_PROPAGATING = ("mesh_registration",)

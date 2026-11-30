@@ -546,10 +546,15 @@ def test_a_model_call_may_run_only_until_the_deadline_and_is_not_retried_past_it
         assert model.client.max_retries == 0 and "max_retries" not in kwargs
 
 
-@pytest.mark.parametrize("route", ["litellm-openai", "openai"])
-def test_the_real_clients_stop_once_at_the_limit(route):
+@pytest.mark.parametrize("route, timeout", [
+    ("litellm-openai", None), ("openai", None),
+    # LiteLLM's message holds the timeout's digits, and smolagents reads this one as a rate limit.
+    ("litellm-openai", 1.429),
+])
+def test_the_real_clients_stop_once_at_the_limit(route, timeout):
     """The smolagents models an engine can be configured with, against a socket that never answers:
-    ONE connection, ended at the deadline. Without `max_retries` each made three."""
+    ONE connection, ended at the deadline. Without `max_retries` each made three, and so did
+    smolagents' own retries when the timeout's text held "429"."""
     smol = pytest.importorskip("smolagents")
     events, srv = [], socket.socket()
     srv.bind(("127.0.0.1", 0))
@@ -579,13 +584,16 @@ def test_the_real_clients_stop_once_at_the_limit(route):
         pytest.importorskip("litellm")
         model = smol.LiteLLMModel(model_id="openai/m", api_base=url, api_key="x")
         import litellm  # noqa: F401, PLC0415 - its import is slow and is not the call's time
+    model.retryer.wait_seconds = 0          # an unfixed run sleeps minutes between its attempts
 
     class _One:
         def __init__(self):
             self.model = model
 
         def run(self, _prompt):
-            return self.model.generate([{"role": "user", "content": [{"type": "text", "text": "hi"}]}])
+            given = {"timeout": timeout} if timeout else {}
+            return self.model.generate(
+                [{"role": "user", "content": [{"type": "text", "text": "hi"}]}], **given)
 
     async def go():
         _ctx, limited, _ = await _begin(2.0)
@@ -603,6 +611,35 @@ def test_the_real_clients_stop_once_at_the_limit(route):
     assert events == ["accept", "closed"], events
     # Wide: LiteLLM's first call is slow. Without the limit the call runs for the client's own 600 s.
     assert took < 30.0, took
+
+
+@pytest.mark.parametrize("kind", ["LiteLLMModel", "OpenAIServerModel", "InferenceClientModel"])
+def test_a_rate_limited_call_is_not_waited_out_inside_the_thread(kind):
+    """Every smolagents client sleeps 2 to 16 minutes between three attempts of a real 429 too. It is
+    the run's attempts that repeat it, inside the deadline."""
+    smol = pytest.importorskip("smolagents")
+    calls = []
+
+    def limited_call(**_k):
+        calls.append(1)
+        raise RuntimeError("Error code: 429 - too many requests")
+
+    chat = types.SimpleNamespace(completions=types.SimpleNamespace(create=limited_call))
+    client = types.SimpleNamespace(completion=limited_call, chat=chat, chat_completion=limited_call)
+    key = "token" if kind == "InferenceClientModel" else "api_key"
+    model = getattr(smol, kind)(model_id="m", **{key: "x"})
+    model.client = client
+    model.retryer.wait_seconds = 0
+    agent = types.SimpleNamespace(model=model, run=lambda _p: model.generate(
+        [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]))
+
+    async def go():
+        _ctx, limited, _ = await _begin(30)
+        with pytest.raises(RuntimeError, match="429"):
+            await limited.agent_run(agent, "q")
+
+    _run(go())
+    assert calls == [1]
 
 
 def test_an_agent_whose_model_cannot_be_guarded_still_runs():

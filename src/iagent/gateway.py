@@ -611,6 +611,8 @@ async def lifespan(application: FastAPI):
     # IAGENT_ANSWER_PATH: a value other than the two names refuses the start (ADR-0072 §4, amended
     # 2026-11-24), so a mistyped flag can never quietly measure the Dagster path.
     _answer_path()
+    # MINIO_ACCESS_KEY and MINIO_SECRET_KEY: no default, so a BFF with none refuses the start.
+    _require_minio_keys()
     await init_db()
     # A content kind's `on_promotion` row must name a workflow that declares a start this BFF can
     # build; a misdeclared row refuses the start (rows without it are skipped).
@@ -9897,13 +9899,22 @@ async def _get_run_status(run_id: str) -> dict:
         return {}
 
 _STOP_RUN_TRIES = 3
+# Dagster's web server waits 60 s for the run's code location. Listening for less would lose the
+# answer that says the run's process was never told.
+_STOP_READ_S = 75.0
+# Dagster's run monitoring fails a run that has not started in `startTimeoutSeconds` (the chart: 600),
+# so one that is still starting after this long is over soon whatever we do.
+_STOP_STARTING_POLL_S = 5
+_STOP_STARTING_TRIES = 132          # 660 s
+_RUN_STARTING = ("NOT_STARTED", "STARTING")
+_RUN_OVER = ("SUCCESS", "FAILURE", "CANCELED")
 _STOPPING_RUNS: set = set()
 
 _TERMINATE_RUN = """
     mutation StopAnswerRun($runId: String!) {
       terminateRun(runId: $runId) {
         __typename
-        ... on TerminateRunFailure { message }
+        ... on TerminateRunFailure { message run { status } }
         ... on RunNotFoundError { message }
         ... on UnauthorizedError { message }
         ... on PythonError { message }
@@ -9913,30 +9924,56 @@ _TERMINATE_RUN = """
 
 
 async def _terminate_run(run_id: str) -> bool:
-    """Ask Dagster to stop a run. Never raises. True when Dagster accepted the stop.
+    """Ask Dagster to stop a run. Never raises. True when Dagster took the stop or the run is over.
 
     The default (safe) policy: Dagster interrupts the run's own process, so the engine call it is
     waiting on is closed and that engine's run is cancelled in turn. The other policy only writes
-    CANCELED on the record and leaves the work going."""
-    said = ""
-    for attempt in range(1, _STOP_RUN_TRIES + 1):
+    CANCELED on the record and leaves the work going.
+
+    Dagster cancels a QUEUED or a STARTED run and refuses one that is between the two, so a run that
+    is starting is asked again until it has started.
+
+    CANCELING is written BEFORE the process is told. Seen after a lost response, the stop was asked for
+    and nothing confirms it; asking again is refused either way. Seen after Dagster said it could not
+    stop the run, it is that failed stop, and the run is NOT stopped."""
+    said, failed, starting, could_not = "", 0, 0, False
+    while True:
+        status = None
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(timeout=_STOP_READ_S) as client:
                 resp = await client.post(
                     f"{_DAGSTER_WEBSERVER_URL}/graphql",
                     json={"query": _TERMINATE_RUN, "variables": {"runId": run_id}},
                 )
                 resp.raise_for_status()
                 got = (resp.json().get("data") or {}).get("terminateRun") or {}
-            if got.get("__typename") == "TerminateRunSuccess":
+            kind = got.get("__typename")
+            if kind == "TerminateRunSuccess":
                 logger.warning("answer run %s stopped: nobody waits for it any more", run_id)
                 return True
-            said = f"{got.get('__typename')}: {got.get('message')}"
+            status = (got.get("run") or {}).get("status")
+            if status in _RUN_OVER:
+                logger.warning("answer run %s needs no further stop: it is %s", run_id, status)
+                return True
+            if status == "CANCELING" and not could_not:
+                logger.warning("answer run %s was asked to stop, not confirmed: it is CANCELING", run_id)
+                return True
+            if status != "CANCELING":
+                said = f"{kind}: {got.get('message')}"
+            could_not = could_not or kind == "PythonError" or status in ("STARTED", "QUEUED")
         except Exception as exc:  # noqa: BLE001
             said = repr(exc)
-        if attempt < _STOP_RUN_TRIES:
-            await asyncio.sleep(attempt)
-    logger.error("answer run %s NOT stopped after %d tries: %s", run_id, _STOP_RUN_TRIES, said)
+        if status in _RUN_STARTING:
+            starting, failed = starting + 1, 0
+            if starting > _STOP_STARTING_TRIES:
+                break
+            await asyncio.sleep(_STOP_STARTING_POLL_S)
+            continue
+        failed += 1
+        if failed >= _STOP_RUN_TRIES:
+            break
+        await asyncio.sleep(failed)
+    logger.error("answer run %s NOT stopped after %d tries: %s", run_id, starting + failed, said)
     return False
 
 
@@ -14427,9 +14464,23 @@ from fastapi import HTTPException, Query
 from urllib.parse import urlparse
 
 _MINIO_ENDPOINT_URL = os.getenv("MINIO_ENDPOINT_URL", "http://iagent-minio:9000")
-_MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "minio-sandbox")
-_MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "minio-sandbox-secret")
+# From configuration only: the lifespan refuses to start without both (`_require_minio_keys`).
+_MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "")
+_MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "")
 _MINIO_REGION = os.getenv("MINIO_REGION", "us-east-1")
+
+
+def _require_minio_keys(environ=None) -> None:
+    """Refuse the BFF's start without its document store's key pair.
+
+    The pair used to default to a literal in this file. A literal here is a credential in source,
+    and a BFF that starts on it signs every document read with a key nobody configured.
+    """
+    env = os.environ if environ is None else environ
+    missing = [n for n in ("MINIO_ACCESS_KEY", "MINIO_SECRET_KEY") if not (env.get(n) or "").strip()]
+    if missing:
+        raise RuntimeError(f"{' and '.join(missing)} must be set: the document store's key pair has "
+                           "no default")
 
 #: Bucket-name convention: doc-tools writes per-domain buckets like
 #: ``doc-tools-maintenance`` / ``doc-tools-manufacturing``. The portion
