@@ -222,6 +222,7 @@ def test_what_is_no_call_passes_through():
     assert client.version == "v" and client.request is inner.request
     inner.VERSION = "V"
     assert client.VERSION == "V" and client.with_options == inner.with_options
+    assert client.Draw.__name__ == "Draw"
 
 
 def test_the_engine_chooses_what_is_raised():
@@ -481,6 +482,14 @@ def test_the_rest_is_shown_though_the_summary_has_a_fence_of_its_own(f, monkeypa
         "data": _CHART["data"], key: "```json\n{}\n```"})
     text = out["components"][0]["markdown_content"]
     assert json.loads(text.split("```json\n")[-1].split("\n```")[0]) == {"data": _CHART["data"]}
+
+
+def test_structured_data_is_the_one_fence_where_an_answer_has_it(f, monkeypatch):
+    """The card reads the last fence, so the rest after it would be drawn in its place."""
+    _, out, _ = _draw(f, monkeypatch, "metric", 5, body=dict(_BODY, data=_CHART["data"]))
+    text = out["components"][0]["markdown_content"]
+    assert text.count("```json") == 1
+    assert json.loads(text.split("```json\n")[1].split("\n```")[0]) == _BODY["structured_data"]
 
 
 def test_an_answer_the_composer_shows_whole_is_not_shown_twice(f, monkeypatch):
@@ -747,6 +756,12 @@ def _steps(run, step, capsys):
     """The engine's own step limit: the calls a model that never answers gets, less the last one."""
     run(_model([step] * 60))
     return len(_sizes(capsys)) - 1
+
+
+def test_engine_das_refusal_is_in_the_line_its_runs_are_counted_by(da, capsys):
+    _refusal(da(_model([CODE_DONE]), ceiling=200), LOOPS["da"][2])
+    [line] = [x for x in capsys.readouterr().out.splitlines() if x.startswith("DA_FUMBLE_METRIC")]
+    assert " outcome=prompt_over_ceiling " in line
 
 
 @pytest.mark.parametrize("name", ["w", "a"])
