@@ -1412,9 +1412,14 @@ def _dataset_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any
     receipt = _the_receipt(receipts, urn)
     as_of = receipt.get("as_of")
     as_of = as_of if isinstance(as_of, str) and as_of else None
+    value_params = {"program_id": program_id, **{n: str(v) for n, v in _row_read_params(row, params).items()}}
     drill.annotate(rows, frame, row.levels, as_of=as_of, measure=fn, module_sha256=row.module_sha256,
-                   params={"program_id": program_id,
-                           **{n: str(v) for n, v in _row_read_params(row, params).items()}})
+                   params=value_params)
+    if walk is not None:
+        drill.annotate_walk(
+            walk, frame, as_of=as_of, measure=fn, module_sha256=row.module_sha256, params=value_params,
+            version_column=row.contract.version_column,
+            versions={"start": params["version_b"], "end": params["version_a"]} if compare is not None else None)
     if as_of is None:
         log.info("fin.drill_unavailable measure=%s reason=as_of_unavailable", fn)
     envelope = {
@@ -1464,17 +1469,30 @@ def _dataset_series_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[s
     ASSET says the program is reported through, served from data and never from the row."""
     urn, program_id = row.dataset_urn, params["program_id"]
     receipts: list[dict[str, Any]] = []
+    calendar = _row_calendar_labels(row)
     try:
         with _asset_read_errors(urn):
-            read = asset_inputs.read_dataset_series(
-                _ticketed_reader(receipts), urn, scope=row.scope_column, period=row.period_column,
-                status=row.status_column, per_period=tuple(row.per_period.values()),
-                per_program=tuple(row.per_program.values()), program_id=program_id,
-                contract=row.contract, calendar=_row_calendar_labels(row))
+            frame = _series_frame(row, program_id, receipts)
+            read = asset_inputs.reduce_series_frame(
+                frame, period=row.period_column, status=row.status_column,
+                per_period=tuple(row.per_period.values()), per_program=tuple(row.per_program.values()),
+                calendar=calendar)
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     rows = measure_verbs.run_dataset_series(read, row)
     fn = row.measure_id
+    # A point opens to rows only where its series declares `evidence`; the counts come from the frame
+    # the points were reduced from. An answer that declares none carries none of it.
+    evidence = {s["key"]: s["evidence"] for s in row.series if "evidence" in s}
+    as_of = None
+    if evidence:
+        as_of = _the_receipt(receipts, urn).get("as_of")
+        as_of = as_of if isinstance(as_of, str) and as_of else None
+        drill.annotate_series(rows, frame, period_column=row.period_column, calendar=calendar or (),
+                              evidence=evidence, as_of=as_of, measure=fn, module_sha256=row.module_sha256,
+                              program_id=program_id)
+        if as_of is None:
+            log.info("fin.drill_unavailable measure=%s reason=as_of_unavailable", fn)
     envelope = {
         "measure": fn,
         "output_uri": measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
@@ -1491,9 +1509,21 @@ def _dataset_series_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[s
                    "module_sha256": row.module_sha256},
         **({"verdict": _v} if (_v := measure_verbs.dataset_series_verdict(row, rows, read.status))
            is not None else {}),
+        **({"limits": {"max_rows": asset_inputs.drill_max_rows()}} if evidence else {}),
+        **({"drill_unavailable": "as_of_unavailable"} if evidence and as_of is None else {}),
         "rows": rows,
     }
     return envelope
+
+
+def _series_frame(row: "measure_verbs.MeasureVerbRow", program_id: str, receipts: list[dict[str, Any]]) -> Any:
+    """The selected frame of a dataset series row (`asset_inputs.series_frame`), read as the caller;
+    to be called inside `_asset_read_errors`. The answer's and the drill's one read."""
+    return asset_inputs.series_frame(
+        _ticketed_reader(receipts), row.dataset_urn, scope=row.scope_column, period=row.period_column,
+        status=row.status_column, per_period=tuple(row.per_period.values()),
+        per_program=tuple(row.per_program.values()), program_id=program_id,
+        contract=row.contract, calendar=_row_calendar_labels(row))
 
 
 def _asset_reads(fns: Iterable[str]) -> dict[str, str]:
@@ -1627,15 +1657,23 @@ def _drill_read(value: Any, caller: str) -> DrillRead:
     if doc["measure"] in drill.BUILTIN_OPENS:
         return _drill_read_builtin(doc, caller)
     row = DECLARED.get(doc["measure"])
+    if row is not None and row.kind == measure_verbs.KIND_DATASET and row.archetype == "MULTI_SERIES":
+        return _drill_read_series(doc, row, caller)
     if (row is None or row.kind != measure_verbs.KIND_DATASET or not row.levels
-            or row.archetype == "MULTI_SERIES" or row.module_sha256 != doc["module_sha256"]):
+            or row.module_sha256 != doc["module_sha256"]):
         raise _drill_stale()
     wanted = {"program_id", *(n for n in (*measure_verbs._VERSION_PARAMS, *measure_verbs._PERIOD_PARAMS)
                               if n in row.params)}
+    # `walk_end` names one end of a comparison's walk: a row that takes both versions has it, no other.
+    if {"version_a", "version_b"} <= set(row.params) and "walk_end" in doc["params"]:
+        wanted.add("walk_end")
     if set(doc["params"]) != wanted:
         raise _drill_stale()
     try:
         drill.check_depth(doc, row.levels)
+        if "walk_end" in doc["params"] and (doc["params"]["walk_end"] not in drill.WALK_ENDS
+                                            or doc["path"] or doc["members"] is not None):
+            raise drill.DrillInvalid
     except drill.DrillInvalid:
         raise _drill_invalid() from None
     program_id = doc["params"]["program_id"]
@@ -1650,10 +1688,52 @@ def _drill_read(value: Any, caller: str) -> DrillRead:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     receipt = _the_receipt(receipts, urn)
     _require_as_of(doc, receipt)
-    picked = drill.select(frame, row.levels, doc["path"], doc["members"])
+    if "walk_end" in doc["params"]:
+        picked = drill.walk_end_rows(frame, row.contract.version_column, doc["params"])
+    else:
+        picked = drill.select(frame, row.levels, doc["path"], doc["members"])
     return DrillRead(doc, row.measure_id, urn, row.contract, drill.ordered(picked, row.contract),
                      asset_inputs.dataset_provenance(row.banner, urn, receipt, period=_drill_scope(row, doc)),
                      receipt)
+
+
+def _drill_read_series(doc: dict[str, Any], row: "measure_verbs.MeasureVerbRow", caller: str) -> DrillRead:
+    """`_drill_read` for a series point: the rows the row's declaration says the point was computed
+    from (`period`, `through` or `program`), read once through `series_frame`. Everything the value
+    claims is checked before any read: the module, the param set, and that the series is still
+    declared with the word the value was served with."""
+    params = doc["params"]
+    if (row.module_sha256 != doc["module_sha256"]
+            or set(params) != {"program_id", "period", "series", "evidence"}):
+        raise _drill_stale()
+    declared = {s["key"]: s.get("evidence") for s in row.series}
+    if declared.get(params["series"]) is None or declared[params["series"]] != params["evidence"]:
+        raise _drill_stale()
+    if doc["path"] or doc["members"] is not None:
+        raise _drill_invalid()
+    calendar = _row_calendar_labels(row) or ()
+    if params["period"] not in calendar:
+        raise HTTPException(status_code=422, detail={
+            "not_in_model": "period is not a period of the row's calendar"})
+    program_id = params["program_id"]
+    _require_visible(program_id, caller)
+    _require_cell(row.measure_id, caller)
+    urn = row.dataset_urn
+    receipts: list[dict[str, Any]] = []
+    try:
+        with _asset_read_errors(urn):
+            frame = _series_frame(row, program_id, receipts)
+    except NotInModel as exc:
+        raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
+    receipt = _the_receipt(receipts, urn)
+    _require_as_of(doc, receipt)
+    picked = drill.series_rows(frame, row.period_column, calendar, params["evidence"], params["period"])
+    if picked.height == 0:
+        raise HTTPException(status_code=422, detail={"not_in_model": (
+            f"the asset holds no rows for program {program_id!r} in the point's period")})
+    scope = drill.series_scope(params["evidence"], params["period"])
+    return DrillRead(doc, row.measure_id, urn, row.contract, drill.ordered(picked, row.contract),
+                     asset_inputs.dataset_provenance(row.banner, urn, receipt, period=scope), receipt)
 
 
 def _require_as_of(doc: dict[str, Any], receipt: dict[str, Any]) -> None:

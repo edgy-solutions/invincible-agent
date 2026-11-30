@@ -71,6 +71,11 @@ DRILL_MAX_ROWS_ENV = "FIN_DRILL_MAX_ROWS"    # the most rows one drill DOWNLOAD 
 DEFAULT_DRILL_MAX_ROWS = 10_000
 URN_PREFIX = "urn:li:dataset:"
 PERIOD_BASES = ("period", "cumulative")    # a flow row's `basis`: the one period, or the program through it
+#: What a series point's figure was computed from, as a row's `render.series[].evidence` declares it
+#: (only a declaration can name it): the point's own period's rows, every row of the calendar up to
+#: and including it, or all the program's rows in the read.
+EVIDENCE_PERIOD, EVIDENCE_THROUGH, EVIDENCE_PROGRAM = "period", "through", "program"
+EVIDENCE_WORDS = (EVIDENCE_PERIOD, EVIDENCE_THROUGH, EVIDENCE_PROGRAM)
 #: The finance namespace, STATED ONCE: `main.FIN` is this, and a contract's `fin:X` CURIE expands with it.
 FIN = "http://invincible-agent/fin#"
 FIN_CURIE = "fin:"
@@ -809,8 +814,22 @@ def read_dataset_series(read: Callable[[str], Any], urn: str, *, scope: str, per
                         status: str, per_period: tuple[str, ...], per_program: tuple[str, ...],
                         program_id: str, contract: Any,
                         calendar: tuple[str, ...] | None = None) -> SeriesRead:
-    """`read_rows` for a dataset row drawn as MULTI_SERIES: the rows of ONE program of the ROW'S
-    columns, reduced the two ways the row may ask and no other.
+    """`read_rows` for a dataset row drawn as MULTI_SERIES: `series_frame`, reduced by
+    `reduce_series_frame`. The two are split as `dataset_frame` and `reduce_dataset_frame` are: the
+    drill pages the frame's rows, and a point's count is read off the frame its figure came from."""
+    df = series_frame(read, urn, scope=scope, period=period, status=status, per_period=per_period,
+                      per_program=per_program, program_id=program_id, contract=contract,
+                      calendar=calendar)
+    return reduce_series_frame(df, period=period, status=status, per_period=per_period,
+                               per_program=per_program, calendar=calendar)
+
+
+def series_frame(read: Callable[[str], Any], urn: str, *, scope: str, period: str,
+                 status: str, per_period: tuple[str, ...], per_program: tuple[str, ...],
+                 program_id: str, contract: Any,
+                 calendar: tuple[str, ...] | None = None) -> Any:
+    """The ROWS a dataset row drawn as MULTI_SERIES reads: the rows of ONE program of the ROW'S
+    columns, selected.
 
     The schema is checked against the row's `contract` before a row is collected, as
     `read_dataset_rows` checks it. The filter keeps the rows whose `scope` column is `program_id`;
@@ -819,11 +838,9 @@ def read_dataset_series(read: Callable[[str], Any], urn: str, *, scope: str, per
     contract's value rules, key and dependencies are checked over every contract column the frame
     carries (`check_contract_rows`).
 
-    A `per_period` column is summed over the program's rows at each period (exactly, as Decimal).
-    A `per_program` column, and the `status` column when the row names one, is declared determined
-    by the scope (held at load), so the dependency check leaves it one value across the program's
-    rows. A period, or the status, outside the fiscal calendar is `period_outside_calendar`. A
-    message names the rule and the column, never a row's value.
+    A period, or the status, outside the fiscal calendar is `period_outside_calendar`. A message
+    names the rule and the column, never a row's value. The frame is every row of the program,
+    collected; `reduce_series_frame` reduces it.
 
     `calendar` is the labels of the row's declared calendar, in order, looked up by the caller. None
     (the row's calendar is no longer declared) is the empty calendar: every period is outside it."""
@@ -863,6 +880,19 @@ def read_dataset_series(read: Callable[[str], Any], urn: str, *, scope: str, per
     calendar = list(calendar or ())
     if not df[period].is_in(calendar).all() or (status and df[status][0] not in calendar):
         raise ContractViolation("period_outside_calendar", "a period outside the fiscal calendar")
+    return df
+
+
+def reduce_series_frame(df: Any, *, period: str, status: str, per_period: tuple[str, ...],
+                        per_program: tuple[str, ...],
+                        calendar: tuple[str, ...] | None = None) -> SeriesRead:
+    """`series_frame`'s rows as `read_dataset_series` returns them.
+
+    A `per_period` column is summed over the program's rows at each period (exactly, as Decimal).
+    A `per_program` column, and the `status` column when the row names one, is declared determined
+    by the scope (held at load), so the dependency check leaves it one value across the program's
+    rows."""
+    calendar = list(calendar or ())
     sums: dict[str, dict[str, Decimal]] = {}
     for r in df.select([period, *per_period]).iter_rows():
         at = sums.setdefault(r[0], {c: Decimal(0) for c in per_period})
