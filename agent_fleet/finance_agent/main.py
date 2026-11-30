@@ -1745,7 +1745,7 @@ def _drill_page(params: dict[str, Any], caller: str) -> dict[str, Any]:
     limit = _drill_int(params, "limit", 50, 1, drill.DRILL_PAGE_MAX)
     read = _drill_read(params["drill"], caller)
     urn, picked = read.urn, read.rows
-    page = picked.slice(offset, limit)
+    page = picked.slice(offset, limit) if offset < picked.height else picked.clear()
     rows = drill.rows_of(page, read.contract)
     envelope = {
         "measure": drill.DRILL_FN,
@@ -1787,7 +1787,7 @@ def drill_rows_download(req: DrillDownloadRequest) -> Response:
             "needs_slots": ["drill"],
             "question": "Which amount's rows? Open the amount to get its drill value."})
     fmt = req.params.get("format", "csv")
-    if fmt not in drill.FORMATS:
+    if not isinstance(fmt, str) or fmt not in drill.FORMATS:
         raise HTTPException(status_code=400, detail={
             "error": "format_not_declared",
             "message": f"the formats this download declares are {sorted(drill.FORMATS)}"})

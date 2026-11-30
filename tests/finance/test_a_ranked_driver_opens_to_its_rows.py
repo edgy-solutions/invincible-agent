@@ -34,6 +34,7 @@ from tests.finance.test_a_flow_row_draws_to_its_declared_depth import b_frame  #
 from tests.finance.test_an_amount_opens_to_the_rows_it_was_computed_from import (  # noqa: E402
     AS_OF, LATER, MovingGate,
 )
+from tests.finance.test_the_built_ins_read_the_contracts_calendar import CALS, declare  # noqa: E402
 
 FN = "fin_variance_drivers"
 LEVELS = ("control_account", "work_package")
@@ -441,3 +442,29 @@ def test_12_a_duplicate_key_is_refused_by_the_drill_as_the_measure_refuses_it(se
     assert got == (status, body)
     dl = download(served, ALICE, value)
     assert (dl.status_code, dl.json()) == (status, body)
+
+
+# -- 13. the calendar is the contract's, and a page past the rows is empty ---------------------------------
+
+@pytest.mark.parametrize("other_first", [False, True])
+def test_13_with_several_calendars_declared_a_row_opens_to_the_rows_it_opened_to_with_one(
+        served, monkeypatch, other_first):
+    """#604: a contract names its calendar. The answer and the drill read the rows in it, so a second
+    declared calendar changes neither, with and without a window."""
+    two = [served.periods[3], served.periods[1]]
+    asked = [("work_package", "cost", w, 1000) for w in (None, two)]
+    alone = [[(r, walk(served, r["drill"], 500)) for r in ask(served, *a)["rows"]] for a in asked]
+    assert all(got and all(n for _, (_, n) in got) for got in alone), "the control: every answer opens to rows"
+    (other,) = set(CALS) - {served.contract.calendar}
+    ids = [served.contract.calendar, other]
+    declare(monkeypatch, *(reversed(ids) if other_first else ids))
+    for a, want in zip(asked, alone):
+        assert [(r, walk(served, r["drill"], 500)) for r in ask(served, *a)["rows"]] == want
+
+
+@pytest.mark.parametrize("offset", [2 ** 63, 10 ** 30])
+def test_13_an_offset_past_a_rows_rows_is_an_empty_page(served, offset):
+    row = answer(served)["rows"][0]
+    status, got = page(served, row["drill"], offset, 5)
+    assert status == 200 and got["rows"] == [] and got["total_count"] == row["row_count"], got
+    assert page(served, row["drill"], 0, 5)[1]["rows"], "the control: offset 0 serves rows"

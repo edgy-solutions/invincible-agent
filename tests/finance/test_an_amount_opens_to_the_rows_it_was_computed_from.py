@@ -486,3 +486,352 @@ def test_the_registration_names_the_measure_route():
     src = (SAMPLE_ROWS.parents[3] / "agent_fleet" / "finance_agent" / "main.py").read_text(encoding="utf-8")
     assert 'endpoint_url=f"{base}/measure/{_call[\'fn\']}"' in src, "every built-in registers at /measure/<fn>"
     assert os.path.exists(SAMPLE_ROWS.parents[3] / "policy" / "measure_verbs" / "fin_drill_rows.yaml")
+
+
+# -- 8. the filter is linear in the members (gov's #590: it was quadratic: 45 s at 3,000) ----------
+
+import base64  # noqa: E402
+import dataclasses  # noqa: E402
+import itertools  # noqa: E402
+import time  # noqa: E402
+
+BOUND = 5.0     # seconds, generous for a loaded machine; the OR-per-member loop took 45 s at 3,000 members
+
+
+def _plain_oracle(df, levels, prefixes):
+    """The plain-Python oracle: a row is in when its tuple of level texts starts with any prefix."""
+    def key(row):
+        return tuple("None" if row[c] is None else str(row[c]) for c in levels[1:])
+    keep = [any(key(r)[:len(p)] == tuple(p) for p in prefixes) for r in df.iter_rows(named=True)]
+    return df.filter(pl.Series(keep, dtype=pl.Boolean))
+
+
+def _sink_frame(n):
+    return pl.DataFrame({"root": ["R"] * n, "a": [f"A{i % 50}" for i in range(n)], "b": [f"B{i}" for i in range(n)],
+                         "amount": [float(i) for i in range(n)], "tags": [[str(i)] for i in range(n)]})
+
+
+def test_select_under_3000_members_is_exact_and_is_not_quadratic():
+    df = _sink_frame(3200)
+    members = [(f"A{i % 50}", f"B{i}") for i in range(3000)]
+    t0 = time.perf_counter()
+    got = drill.select(df, ["root", "a", "b"], [], members)
+    took = time.perf_counter() - t0
+    assert got.equals(df.head(3000)), "exactly the rows under the members, in the frame's order"
+    assert took < BOUND, f"{took:.1f} s for 3,000 members"
+    # the control: a shorter member list leaves the other rows out
+    assert drill.select(df, ["root", "a", "b"], [], members[:10]).height == 10
+
+
+def test_a_sink_of_3000_members_pages_through_the_route_in_bounded_time(monkeypatch, tmp_path):
+    big = pl.concat([b_frame()] * 7)
+    big = big.with_columns(pl.format("WP-{}", pl.int_range(pl.len())).alias("work_package"))
+    assert big.height > 3000
+    g = _world(monkeypatch, tmp_path, _rows(), {URN_B: big, ROW_URN: frame_of()})
+    row = g.declared[FN_PLAIN]
+    members = [[str(v) for v in r] for r in big.select(list(row.levels[1:])).iter_rows()][:3000]
+    value = drill.encode(as_of=AS_OF, measure=FN_PLAIN, module_sha256=row.module_sha256,
+                         params={"program_id": PROG_B}, path=(), members=members)
+    with TestClient(engine.app) as c:
+        t0 = time.perf_counter()
+        status, page = _page(c, value, 0, 500)
+        took = time.perf_counter() - t0
+    assert status == 200, page
+    assert page["total_count"] == 3000 and len(page["rows"]) == 500
+    assert took < BOUND, f"{took:.1f} s for 3,000 members through the page route"
+
+
+@pytest.mark.parametrize("name, path, members", [
+    ("the empty path", [], None),
+    ("one deep path", ["x"], None),
+    ("a two-deep path", ["x", "1"], None),
+    ("an empty list", [], []),
+    ("duplicates", [], [("x",), ("x",), ("y", "2")]),
+    ("nested: a member under a member", [], [("x",), ("x", "1"), ("x", "1", "p")]),
+    ("mixed lengths", [], [("y", "2"), ("x",), ("z", "None", "q")]),
+    ("a null level", [], [("None",), ("z", "None")]),
+    ("under a path", ["x"], [("x", "1"), ("x", "2", "q")]),
+    ("the root member", [], [()]),
+    ("the root with others", [], [(), ("x",)]),
+])
+def test_select_equals_the_plain_oracle(name, path, members):
+    rows = list(itertools.product(["x", "y", "z", None], ["1", "2", None], ["p", "q", None]))[::-1] * 2   # reversed, each twice
+    df = pl.DataFrame({"root": ["R"] * len(rows), "a": [r[0] for r in rows], "b": [r[1] for r in rows],
+                       "c": [r[2] for r in rows], "n": list(range(len(rows))), "l": [[i] for i in range(len(rows))]})
+    levels = ["root", "a", "b", "c"]
+    prefixes = [tuple(path)] if members is None else [tuple(m) for m in members]
+    want = _plain_oracle(df, levels, prefixes)
+    got = drill.select(df, levels, path, None if members is None else [list(m) for m in members])
+    assert got.equals(want) and got.schema == df.schema and got.columns == df.columns, name
+    assert got["n"].to_list() == sorted(set(got["n"].to_list())), "the frame's order, no row twice"
+    assert (got.height == 0) == (members == []) and got.height <= df.height
+
+
+def test_a_null_level_is_the_paths_None():
+    df = pl.DataFrame({"root": ["R", "R", "R"], "a": ["x", None, "y"], "b": [None, "1", "2"]})
+    levels = ["root", "a", "b"]
+    assert drill.select(df, levels, ["None"], None)["a"].to_list() == [None]
+    assert drill.select(df, levels, ["x", "None"], None).height == 1
+    counts = drill.prefix_counts(df, levels)
+    assert counts[("None",)] == 1 and counts[("x", "None")] == 1
+
+
+# -- 9. forged input is a 4xx, never a 500 ----------------------------------------------------------
+
+@pytest.fixture
+def quiet(gate):
+    with TestClient(engine.app, raise_server_exceptions=False) as c:
+        yield c
+
+
+def _download_of(client, value, **params):
+    return client.post("/drill_rows/download", json={"params": {"drill": value, **params}, "user_email": ALLOWED},
+                       headers={"Authorization": f"Bearer {token(ALLOWED)}"})
+
+
+def _a_value(client, kind="member"):
+    env = _answer(client, FN_B, period="P10", basis="period")
+    return next(v for _, k, v, *_ in _drills(env) if k == kind)
+
+
+@pytest.mark.parametrize("offset", [2 ** 63, 10 ** 30, 2 ** 64 - 1])
+def test_an_offset_past_the_rows_is_an_empty_page_not_a_500(quiet, gate, offset):
+    value = _a_value(quiet)
+    status, first = _page(quiet, value, 0, 5)
+    assert status == 200 and first["rows"], "the control: offset 0 serves rows"
+    status, page = _page(quiet, value, offset, 5)
+    assert status == 200, page
+    assert page["rows"] == [] and page["total_count"] == first["total_count"] and page["offset"] == offset
+    assert page["columns"] == first["columns"]
+
+
+def test_an_offset_at_the_total_is_an_empty_page_and_one_below_is_one_row(quiet, gate):
+    value = _a_value(quiet)
+    _, first = _page(quiet, value, 0, 5)
+    total = first["total_count"]
+    status, page = _page(quiet, value, total, 5)
+    assert status == 200 and page["rows"] == [] and page["total_count"] == total and page["columns"] == first["columns"]
+    status, last = _page(quiet, value, total - 1, 5)
+    assert status == 200 and len(last["rows"]) == 1, "the control: one row remains"
+
+
+@pytest.mark.parametrize("fmt", [["csv"], {"a": 1}, 5, None, True, 1.5, [], {}])
+def test_a_format_that_is_not_a_string_is_400_format_not_declared(quiet, gate, fmt):
+    value = _a_value(quiet)
+    before = list(gate.asked)
+    r = _download_of(quiet, value, format=fmt)
+    assert r.status_code == 400 and r.json()["detail"]["error"] == "format_not_declared", r.text
+    assert gate.asked == before, "a refused format reads nothing"
+    assert _download_of(quiet, value, format="csv").status_code == 200, "the control: csv"
+
+
+def test_a_value_200000_levels_deep_is_drill_invalid_and_reads_nothing(quiet, gate):
+    deep = "fd1." + base64.urlsafe_b64encode(("[" * 200_000 + "]" * 200_000).encode()).decode().rstrip("=")
+    before = list(gate.asked)
+    status, body = _page(quiet, deep)
+    assert (status, body["detail"]["error"]) == (400, "drill_invalid"), body
+    r = _download_of(quiet, deep)
+    assert (r.status_code, r.json()["detail"]["error"]) == (400, "drill_invalid")
+    assert gate.asked == before
+
+
+def _raw_post(client, route, params):
+    """The body with the standard encoder (a lone surrogate and NaN go out as the wire has them)."""
+    return client.post(route, content=json.dumps({"params": params, "user_email": ALLOWED}).encode(),
+                       headers={"Authorization": f"Bearer {token(ALLOWED)}", "content-type": "application/json"})
+
+
+def test_every_other_odd_input_type_is_a_4xx_and_reads_nothing(quiet, gate):
+    """The census of what the routes take: a drill of every JSON type, an offset or limit of every type,
+    a huge int, NaN, a number of 4,000 digits, a lone surrogate, a non-ASCII value."""
+    value = _a_value(quiet)
+    before = list(gate.asked)
+    shapes = [{"drill": None}, {"drill": 5}, {"drill": [value]}, {"drill": {"a": 1}}, {"drill": True}, {"drill": 1.5},
+              {"drill": value, "offset": 1.5}, {"drill": value, "offset": "0"}, {"drill": value, "offset": None},
+              {"drill": value, "offset": float("nan")}, {"drill": value, "offset": -1}, {"drill": value, "offset": [0]},
+              {"drill": value, "offset": {}}, {"drill": value, "limit": 10 ** 30}, {"drill": value, "limit": 1.0},
+              {"drill": value, "limit": float("nan")}, {"drill": value, "limit": None}, {"drill": value, "limit": True},
+              {"drill": "fd1." + "A" * 5000}, {"drill": "fd1.\ud800"}, {"drill": "fd1." + "é" * 10}]
+    for params in shapes:
+        routes = [("/measure/fin_drill_rows", params)]
+        if params["drill"] != value:
+            routes.append(("/drill_rows/download", {"drill": params["drill"]}))
+        for route, body in routes:
+            r = _raw_post(quiet, route, body)
+            assert 400 <= r.status_code < 500, (route, sorted(body), r.status_code)
+    assert gate.asked == before
+    r = _raw_post(quiet, "/measure/fin_drill_rows", {"drill": value, "offset": int("9" * 4000)})
+    assert r.status_code == 200 and r.json()["rows"] == [], "a 4,000-digit offset is past the rows"
+
+
+def test_a_5000_digit_number_in_a_drill_value_is_drill_invalid(quiet, gate):
+    value, doc = _value_of(quiet, gate)
+    body = base64.urlsafe_b64decode(value[4:] + "=" * (-len(value[4:]) % 4)).decode()
+    forged = "fd1." + base64.urlsafe_b64encode(body.replace('"members":null', '"members":null,"n":' + "9" * 5000).encode()).decode().rstrip("=")
+    assert forged != value
+    before = list(gate.asked)
+    status, out = _page(quiet, forged)
+    assert (status, out["detail"]["error"]) == (400, "drill_invalid"), out
+    assert gate.asked == before
+
+
+# -- 10. the cell, the path, the order, the page limit ----------------------------------------------
+
+def test_a_caller_with_no_cell_for_the_measure_is_refused_on_both_routes_before_any_read(client, gate, monkeypatch):
+    value, _ = _value_of(client, gate)
+    assert _page(client, value)[0] == 200 and _download(client, value).status_code == 200, "the control: with the cell"
+    before = list(gate.asked)
+    monkeypatch.setattr(engine, "_held_domains", lambda caller: frozenset())
+    status, body = _page(client, value)
+    assert (status, body["detail"]["error"]) == (403, "measure_not_in_cell"), body
+    r = _download(client, value)
+    assert (r.status_code, r.json()["detail"]["error"]) == (403, "measure_not_in_cell"), r.text
+    assert gate.asked == before, "nothing was read"
+
+
+def test_a_member_outside_the_path_is_drill_invalid_and_reads_nothing(client, gate):
+    value, doc = _value_of(client, gate)
+    before = list(gate.asked)
+    for name, forged in {"outside the path": {**doc, "path": ["X"], "members": [["Y"]]},
+                         "the root is not under a path": {**doc, "path": ["X"], "members": [[]]},
+                         "a shorter member than the path": {**doc, "path": ["X", "Y"], "members": [["X"]]}}.items():
+        status, body = _page(client, _recode(forged))
+        assert (status, body["detail"]["error"]) == (400, "drill_invalid"), name
+        assert _download(client, _recode(forged)).status_code == 400, name
+    assert gate.asked == before
+    status, page = _page(client, _recode({**doc, "path": ["X"], "members": [["X", "Y"]]}))
+    assert status == 200 and page["rows"] == [], "the control: a member under the path is read (and finds none)"
+
+
+def _everything(client, value):
+    rows, _ = _walk(client, value, 500)
+    return rows, _download(client, value).content
+
+
+def test_the_rows_come_in_one_full_order_whatever_order_the_read_returns(client, gate):
+    root = next(v for t, k, v, *_ in _drills(_answer(client, FN_B, period="P3", basis="cumulative")) if len(t) == 1)
+    original = gate.frames[URN_B]
+    base_rows, base_file = _everything(client, root)
+    assert len(base_rows) == original.filter(pl.col("period").is_in(["P1", "P2", "P3"])).height
+    for name, other in {"reversed": original.reverse(), "shuffled": original.sample(fraction=1.0, shuffle=True, seed=11)}.items():
+        assert other.select("work_package", "period").rows() != original.select("work_package", "period").rows(), \
+            f"the control: the {name} read differs from the original"
+        gate.frames[URN_B] = other
+        rows, file = _everything(client, root)
+        assert rows == base_rows, f"{name}: the pages are not in the one order"
+        assert file == base_file, f"{name}: the file is not in the one order"
+    gate.frames[URN_B] = original
+    # rows equal on the grain's first column are told apart: a work package has twelve periods
+    keys = [(r["work_package"], r["period"]) for r in base_rows]
+    assert any(a[0] == b[0] for a, b in zip(keys, keys[1:])) and keys == sorted(keys)
+
+
+def test_the_page_limit_is_500(client, gate):
+    value = _a_value(client)
+    assert _page(client, value, 0, 500)[0] == 200
+    for bad in (501, 0, -1, 10 ** 9):
+        status, body = _page(client, value, 0, bad)
+        assert (status, body["detail"]["error"]) == (400, "bad_page"), bad
+
+
+# -- 11. the rest of gov's list, a line each ---------------------------------------------------------
+
+def test_a_comparison_drills_only_its_two_versions_of_three_held(monkeypatch, tmp_path):
+    """H15. A third version is held: the counts and the drilled rows hold the two compared only."""
+    import tests.finance.test_the_version_is_a_declared_dimension as ver
+    from tests.finance.test_a_flow_total_reads_one_period_or_through_it import FN_CMP, _compare_world
+    _compare_world(monkeypatch, tmp_path)
+    all_rows = ver.b_frame()
+    assert set(all_rows["version"].unique().to_list()) == {"PMB", "EAC-CTR", "EAC-GOV"}, "the control: three versions are held"
+    two = all_rows.filter(pl.col("version").is_in(["PMB", "EAC-GOV"]) & pl.col("period").is_in(["P1", "P2"]))
+    assert two.height < all_rows.filter(pl.col("period").is_in(["P1", "P2"])).height
+    with TestClient(engine.app) as c:
+        env = _answer(c, FN_CMP, version_a="EAC-GOV", version_b="PMB", period="P2", basis="cumulative")
+        population = _drills(env)
+        (root,) = [d for d in population if len(d[0]) == 1]
+        assert root[3] == two.height
+        for _, _, value, count, _ in population:
+            rows, total = _walk(c, value, 500)
+            assert total == count == len(rows)
+            assert {r["version"] for r in rows} <= {"PMB", "EAC-GOV"}
+
+
+def test_a_drill_is_no_panel_of_a_package():
+    """H4."""
+    with pytest.raises(engine.HTTPException) as e:
+        engine._measure_envelope(drill.DRILL_FN, {"drill": "fd1.x"}, caller=ALLOWED)
+    assert e.value.status_code == 404
+
+
+def test_a_value_for_a_series_row_or_a_row_that_is_not_a_dataset_is_stale(client, gate, monkeypatch):
+    """H5, H6."""
+    value, _ = _value_of(client, gate)
+    row = gate.declared[FN_B]
+    before = list(gate.asked)
+    for name, changed in {"a series row": dataclasses.replace(row, archetype="MULTI_SERIES"),
+                          "a state row": dataclasses.replace(row, kind="state"),
+                          "a row with no levels": dataclasses.replace(row, levels=())}.items():
+        monkeypatch.setitem(engine.DECLARED, FN_B, changed)
+        status, body = _page(client, value)
+        assert (status, body["detail"]["error"]) == (409, "drill_stale"), name
+    assert gate.asked == before
+    monkeypatch.setitem(engine.DECLARED, FN_B, row)
+    assert _page(client, value)[0] == 200, "the control: the row as declared"
+
+
+def test_a_spreadsheet_formula_leader_is_prefixed_in_every_form(gate):
+    """H11, H12. Every leader, alone; a leader inside a cell and a plain cell are not touched."""
+    contract = gate.declared[FN_B].contract
+    cells = ["=1+1", "+1", "-1", "@SUM(A1)", "\t1", "\r1", "a=b", "ok", "x-y", ""]
+    df = frame().head(len(cells)).with_columns(pl.Series("program_name", cells))
+    table = list(csv.reader(io.StringIO(drill.csv_bytes(df, contract).decode("utf-8"), newline="")))
+    col = table[0].index("program_name")
+    assert [line[col] for line in table[1:]] == ["'" + c if c and c[0] in "=+-@\t\r" else c for c in cells]
+
+
+def test_the_filename_holds_no_unsafe_character():
+    """H13."""
+    assert drill.filename('fin/../x y"', 'P<1>\r\nq') == "fin_.._x_y_-P_1___q-rows.csv"
+    assert drill.filename("fin_ok.v-2", "PRG-B") == "fin_ok.v-2-PRG-B-rows.csv"
+
+
+def test_the_file_ends_its_rows_with_crlf(gate):
+    """H14."""
+    body = drill.csv_bytes(frame().head(3), gate.declared[FN_B].contract)
+    assert body.count(b"\r\n") == 4 and body.endswith(b"\r\n") and body.replace(b"\r\n", b"").count(b"\n") == 0
+
+
+def test_a_param_the_route_does_not_know_is_refused_and_offset_true_is_no_integer(client, gate):
+    """H17, H18, H19."""
+    value = _a_value(client)
+    before = list(gate.asked)
+    status, body = _as(client)("fin_drill_rows", {"drill": value, "offset": True})
+    assert (status, body["detail"]["error"]) == (400, "bad_page")
+    status, body = _as(client)("fin_drill_rows", {"drill": value, "sort": "x"})
+    assert status == 400 and "sort" in json.dumps(body)
+    r = _download(client, value, sort="x")
+    assert r.status_code == 400 and "sort" in r.text
+    assert gate.asked == before
+    assert _page(client, value)[0] == 200 and _download(client, value).status_code == 200, "the control"
+
+
+def test_a_value_with_fewer_params_than_the_row_or_an_empty_as_of_is_refused_before_a_read(client, gate):
+    """H20, H22."""
+    value, doc = _value_of(client, gate)
+    before = list(gate.asked)
+    for dropped in ("period", "basis"):
+        params = {k: v for k, v in doc["params"].items() if k != dropped}
+        status, body = _page(client, _recode({**doc, "params": params}))
+        assert (status, body["detail"]["error"]) == (409, "drill_stale"), dropped
+    status, body = _page(client, _recode({**doc, "as_of": ""}))
+    assert (status, body["detail"]["error"]) == (400, "drill_invalid")
+    assert gate.asked == before
+
+
+def test_the_page_names_the_period_it_read_and_a_periodless_row_names_none(client, gate):
+    """H23."""
+    _, page = _page(client, _a_value(client))
+    assert asset_inputs.period_phrase("P10", "period") in page["data_provenance"]
+    plain = next(v for _, k, v, *_ in _drills(_answer(client, FN_PLAIN)) if v)
+    _, page = _page(client, plain)
+    assert " Read: " not in page["data_provenance"], "the control: a row with no period names none"

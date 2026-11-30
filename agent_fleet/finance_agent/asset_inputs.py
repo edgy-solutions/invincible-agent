@@ -32,11 +32,11 @@ from fastapi import HTTPException, Request
 
 try:  # flat in the image (/app), packaged in the repo — the same two-way import `main` uses
     from entities import (
-        ControlAccount, FinanceState, NotInModel, PeriodFact, Program, WorkPackage, fiscal_periods,
+        ControlAccount, FinanceState, NotInModel, PeriodFact, Program, WorkPackage,
     )
 except ImportError:
     from agent_fleet.finance_agent.entities import (
-        ControlAccount, FinanceState, NotInModel, PeriodFact, Program, WorkPackage, fiscal_periods,
+        ControlAccount, FinanceState, NotInModel, PeriodFact, Program, WorkPackage,
     )
 
 try:  # the declared fiscal calendars, with the same two-way import
@@ -271,6 +271,7 @@ def check_config() -> None:
     if urn is None:
         return
     problems: list[str] = []
+    declared: list[str] = []
     try:
         declared = sorted(_fiscal_calendar.declared_calendars())
     except _fiscal_calendar.FiscalCalendarError as exc:
@@ -279,9 +280,6 @@ def check_config() -> None:
         if not declared:
             problems.append(f"no fiscal calendar is declared ({_fiscal_calendar._ENV}); "
                             "the dataset's periods are read in one")
-        elif len(declared) > 1:
-            problems.append(f"{len(declared)} fiscal calendars are declared ({declared}) and this read "
-                            "names none (its contract is not read yet)")
     if not urn.startswith(URN_PREFIX) or len(urn) == len(URN_PREFIX):
         problems.append(f"{URN_ENV} is not a '{URN_PREFIX}...' URN")
     if not dataset_banner():
@@ -312,6 +310,11 @@ def check_config() -> None:
             problems.append(f"{CONTRACT_ENV} {contract_id!r} cannot be loaded ({type(exc).__name__}: {exc})")
         else:
             problems.extend(contract_problems(contract))
+            if declared:  # none, or a broken file, is already a problem above
+                try:
+                    _fiscal_calendar.calendar_for(contract.calendar)
+                except _fiscal_calendar.FiscalCalendarError as exc:
+                    problems.append(f"contract {contract_id!r}: {exc}")
     try:
         _load_client()
     except Exception as exc:  # ImportError, or a transitive import failing
@@ -409,6 +412,20 @@ def dataset_contract() -> Any:
     return contract
 
 
+def dataset_calendar_labels() -> tuple[str, ...]:
+    """The period labels, in order, of the calendar the deployment's dataset contract names.
+
+    Empty when no dataset is configured, or its contract or that calendar cannot be read: every
+    reader of an empty calendar refuses, and boot has already refused that deployment
+    (`check_config`)."""
+    if dataset_urn() is None:
+        return ()
+    try:
+        return _fiscal_calendar.calendar_for(dataset_contract().calendar).labels
+    except (AssetUnavailable, _fiscal_calendar.FiscalCalendarError):
+        return ()
+
+
 def member_path(value: Any) -> Optional[tuple[str, ...]]:
     """The path a hierarchy member's id spells (`dimension_members` writes it), or None: a bare name
     is not a path, and neither is a JSON array that holds anything but non-empty strings."""
@@ -454,7 +471,11 @@ def check_state_rows(df: Any, program_id: str, contract: Any) -> None:
     if (df["program_id"] != program_id).any():
         raise ContractViolation("other_program_rows", "rows of another program in the read")
     check_contract_rows(df, contract)
-    if not df["period"].is_in(list(fiscal_periods())).all():
+    try:  # the calendar the CONTRACT names, whatever else the deployment declares
+        labels = _fiscal_calendar.calendar_for(contract.calendar).labels
+    except _fiscal_calendar.FiscalCalendarError:
+        labels = ()
+    if not df["period"].is_in(list(labels)).all():
         raise ContractViolation("period_outside_calendar",
                                 "a period outside the fiscal calendar")
 
