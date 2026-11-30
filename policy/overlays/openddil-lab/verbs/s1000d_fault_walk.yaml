@@ -138,6 +138,73 @@ selects:
                 rdfs:label ?dmc .
         ?iv rdfs:label ?interval .
       }
+  # ADDED 2026-11-30 (R1 to R3 of docs/measurements/2026-10-25-ask-the-manual-mrad-arr-0417.md).
+  # They and `warnings` are `added_later`: a case that walked before they existed has no answer for
+  # them, and renders them as null ("not asked") instead of being refused when it resumes. Each
+  # orders by every projected variable, so no row's place is the store's.
+  # R1: the support equipment each cited procedure requires.
+  tools:
+    cardinality: many
+    added_later: true
+    sparql: |
+      PREFIX mil: <http://edgy-solutions.com/ontology/mil#>
+      PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+      SELECT DISTINCT ?dmc ?part_number WHERE {
+        ?fi a mil:FaultIsolationDataModule ;
+            mil:hasFaultCode ?fc ;
+            mil:refersToDataModule ?procDm .
+        ?fc mil:hasFaultCodeValue ?fault_code .
+        ?procDm a mil:ProcedureDataModule ;
+            rdfs:label ?dmc ;
+            mil:requiresTool ?tool .
+        ?tool mil:hasPartNumber ?part_number .
+      } ORDER BY ?dmc ?part_number
+  # R2 and R3: every catalog item of the illustrated parts module a cited procedure refers to, with
+  # its figure's title. `ipd` above stays: it is the one part the procedure itself draws.
+  # `quantity` is the manual's own words, or null: an item nobody draws may say "AR" or "REF",
+  # or nothing, and that may not refuse the walk. `ipd`, which a work order draws, keeps its check.
+  ipd_items:
+    cardinality: many
+    added_later: true
+    sparql: |
+      PREFIX mil: <http://edgy-solutions.com/ontology/mil#>
+      PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+      SELECT DISTINCT ?dmc ?part_number ?quantity ?name ?figure_title WHERE {
+        ?fi a mil:FaultIsolationDataModule ;
+            mil:hasFaultCode ?fc ;
+            mil:refersToDataModule ?procDm .
+        ?fc mil:hasFaultCodeValue ?fault_code .
+        ?procDm a mil:ProcedureDataModule ;
+            mil:refersToDataModule ?ipdDm .
+        ?ipdDm a mil:IllustratedPartsDataModule ;
+            rdfs:label ?dmc ;
+            mil:hasCatalogItem ?item .
+        ?item mil:hasPartNumber ?part_number .
+        OPTIONAL { ?item mil:hasQuantity ?quantity . }
+        OPTIONAL { ?item rdfs:label ?name . }
+        OPTIONAL { ?ipdDm mil:hasFigure ?fig . ?fig rdfs:label ?figure_title . }
+      } ORDER BY ?dmc ?part_number ?quantity ?name ?figure_title
+  # A MAINTAINER'S QUESTION (Q8, SAFETY): "Any warning before I start?" Every safety warning of the
+  # isolation module and of each module it refers to, whatever kind of module that is. `text` is the
+  # module's own literal, so a warning with no node of its own is still returned. `warning` is its
+  # place in the module ("warning 1"), null where the graph does not say. [] says the GRAPH holds no
+  # warning, and a graph ingested before doc-tools #170 holds none: re-ingest before relying on it.
+  warnings:
+    cardinality: many
+    added_later: true
+    sparql: |
+      PREFIX mil: <http://edgy-solutions.com/ontology/mil#>
+      PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+      SELECT DISTINCT ?dmc ?warning ?text WHERE {
+        ?fi a mil:FaultIsolationDataModule ;
+            mil:hasFaultCode ?fc .
+        ?fc mil:hasFaultCodeValue ?fault_code .
+        ?fi mil:refersToDataModule? ?dm .
+        ?dm rdfs:label ?dmc ;
+            mil:hasWarning ?text .
+        OPTIONAL { ?dm mil:hasWarningNode ?node .
+                   ?node mil:hasWarningText ?text ; rdfs:label ?warning . }
+      } ORDER BY ?dmc STRLEN(COALESCE(?warning, "")) ?warning ?text
 returns:
   bit_code: "{params.fault_code}"
   bit_text: "{fault_isolation.text}"
@@ -155,3 +222,8 @@ returns:
     fault_isolation: "{fault_isolation_node.fi}"
     remove_install: "{remove_install_nodes}"
     planning_interval: "{planning_interval.planDm}"
+  # Beside `citations`, as `node_uris` is, so `citations` keeps the shape the cross-repo
+  # contract pins.
+  tools: "{tools}"
+  ipd_items: "{ipd_items}"
+  warnings: "{warnings}"
