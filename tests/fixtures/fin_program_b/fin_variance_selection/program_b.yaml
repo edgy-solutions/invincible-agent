@@ -1,0 +1,9 @@
+# TEST FIXTURE -- synthetic program B's variance selection (a threshold declaration), never shipped.
+# One category is amount-only, one percent-only, one `both`, one `either`; the others are not declared.
+program_id: PRG-B
+form: threshold
+thresholds:
+  cv_current: {amount: "50000"}
+  cv_cumulative: {percent: "10"}
+  sv_current: {amount: "25000", percent: "5", rule: both}
+  sv_cumulative: {amount: "100000", percent: "10", rule: either}

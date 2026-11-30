@@ -46,7 +46,7 @@ from rdflib.namespace import RDF, RDFS
 
 from tests.test_a_case_runs_from_trigger_to_terminal import wd
 from tests.test_the_maintenance_fault_runs_as_a_case import (  # noqa: F401 -- fixtures by name
-    DECIDE, _MRAD_TTL, _NEAREST, _Resp, _event, _options, _real_policy, _run, _shaped_walk,
+    DECIDE, _MRAD_TTL, _NEAREST, _Resp, _emitted, _event, _options, _real_policy, _run, _shaped_walk,
     registered,
 )
 import spo_step_executor as ex  # noqa: E402 -- the SAME module object main imports the call from
@@ -575,6 +575,48 @@ async def test_O_A_FAULT_WITH_NO_TOOL_ITEM_OR_WARNING_WALKS_WITH_EMPTY_LISTS(
     monkeypatch.setattr(ex.requests, "post", _post)
     _, c = await _run(_event(), [(DECIDE, "replace_now")])
     assert {k: _walk(c)[k] for k in _ADDED} == {k: [] for k in _ADDED}
+
+
+# ── Q. THE WARNINGS RIDE ON THE OPTIONS ─────────────────────────────────────────────────────
+# The walk's outputs reach no screen; an option's fields do. All four options carry the list,
+# since a maintainer reads a warning before choosing any of them.
+
+def _on_options(c):
+    return [o.get("warnings", "ABSENT") for o in _options(c)]
+
+
+@pytest.mark.asyncio
+async def test_Q_EVERY_OPTION_CARRIES_THE_WALKS_WARNINGS_WHOLE(registered):
+    want = _shaped_walk(WALK_VERB, {"fault_code": KNOWN})[1]["warnings"]
+    assert want and all(w["text"] for w in want), want
+    _, c = await _run(_event(), [(DECIDE, "replace_now")])
+    assert _on_options(c) == [want] * 4
+
+
+@pytest.mark.asyncio
+async def test_Q_NOT_ASKED_STAYS_NULL_AND_NONE_FOUND_STAYS_EMPTY(registered, wire, monkeypatch):
+    _answer_without(monkeypatch, "warnings")
+    _, c = await _run(_event(), [(DECIDE, "replace_now")])
+    assert _on_options(c) == [None] * 4
+
+    def _post(url, json, headers, timeout):
+        if "/internal/cases/" in url:
+            return _Resp({})
+        decl, shaped = _shaped_walk(json["verb"], json["params"])
+        return _Resp({"verb": decl.verb, "domain": decl.domain,
+                      "selects": {**shaped, "warnings": []}})
+    monkeypatch.setattr(ex.requests, "post", _post)
+    _, c = await _run(_event(), [(DECIDE, "replace_now")])
+    assert _on_options(c) == [[]] * 4
+
+
+@pytest.mark.asyncio
+async def test_Q_THE_ACTION_RECORD_DOES_NOT_CARRY_THEM(registered):
+    """The record's schema is the other repo's. What the option gained stays on the option."""
+    _, c = await _run(_event(), [(DECIDE, "replace_now")])
+    assert _on_options(c) != ["ABSENT"] * 4
+    [rec] = _emitted(c)
+    assert rec["work_order"]["parts"] and "warnings" not in json.dumps(rec), rec
 
 
 # ── P. A BUSIER MANUAL ──────────────────────────────────────────────────────────────────────

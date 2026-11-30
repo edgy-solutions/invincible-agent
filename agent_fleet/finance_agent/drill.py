@@ -19,15 +19,21 @@ from __future__ import annotations
 import base64
 import binascii
 import csv
+import hashlib
+import inspect
 import io
 import json
 import re
+import typing
 from decimal import Decimal
-from typing import Any, Optional, Sequence
+from pathlib import Path
+from typing import Any, NamedTuple, Optional, Sequence
 
 try:  # flat in the image (/app), packaged in the repo
+    import asset_inputs as _asset_inputs
     import measures as _measures
 except ImportError:
+    from agent_fleet.finance_agent import asset_inputs as _asset_inputs
     from agent_fleet.finance_agent import measures as _measures
 
 DRILL_FN = "fin_drill_rows"
@@ -105,6 +111,83 @@ def check_depth(doc: dict[str, Any], levels: Sequence[str]) -> None:
     if len(doc["path"]) > deepest or any(len(m) > deepest or m[:len(doc["path"])] != doc["path"]
                                           for m in members or ()):
         raise DrillInvalid
+
+
+# ── a built-in that opens ───────────────────────────────────────────────────────────────────
+
+class Opens(NamedTuple):
+    """How a built-in's ranked rows open to dataset rows: the parameter that names the level, the
+    row key that names the entity at it, and the module whose bytes the value pins."""
+    level_param: str
+    key: str
+    module: Any
+
+
+#: The built-ins whose amounts are computed from the dataset rows whose level column is the row's
+#: entity, over the asset. A built-in not here opens nothing.
+BUILTIN_OPENS: dict[str, Opens] = {
+    "fin_variance_drivers": Opens(level_param="level", key="entity_id",
+                                  module=_measures.variance_driver_ranking),
+}
+
+
+def _declared_levels(fn: str) -> tuple[str, ...]:
+    """The levels `fn` accepts, read from its signature: the `Literal` of its level parameter."""
+    func = getattr(_measures, fn)
+    return typing.get_args(typing.get_type_hints(func)[BUILTIN_OPENS[fn].level_param])
+
+
+#: `{fn: its accepted levels}`; a level's dataset column is the level's own name.
+BUILTIN_LEVELS: dict[str, tuple[str, ...]] = {fn: _declared_levels(fn) for fn in BUILTIN_OPENS}
+#: `{fn: the sha256 of its module's bytes}`, once: the value pins it, and a changed module is stale.
+BUILTIN_MODULE_SHA256: dict[str, str] = {
+    fn: hashlib.sha256(Path(o.module.__file__).read_bytes()).hexdigest() for fn, o in BUILTIN_OPENS.items()}
+
+for _fn, _levels in BUILTIN_LEVELS.items():
+    if not _levels or any(level not in _asset_inputs.COLUMNS for level in _levels):
+        raise RuntimeError(f"{_fn}: a level that is not a dataset column cannot open to its rows")
+
+
+def builtin_level(fn: str, params: dict[str, Any]) -> str:
+    """The level `fn` answers at: the param given, else the signature's own default."""
+    name = BUILTIN_OPENS[fn].level_param
+    default = inspect.signature(getattr(_measures, fn)).parameters[name].default
+    return params.get(name, default)
+
+
+def window_text(periods: Sequence[str]) -> str:
+    """A window as the value carries it: the canonical JSON of its periods, ordered and unique."""
+    return json.dumps(list(periods), separators=(",", ":"))
+
+
+def window_periods(text: Any) -> list[str]:
+    """The periods a value's window names, or `DrillInvalid`: a non-empty JSON list of strings
+    written exactly as `window_text` writes it."""
+    try:
+        got = json.loads(text) if isinstance(text, str) else None
+    except (ValueError, RecursionError):
+        got = None
+    if not _strings(got) or not got or window_text(got) != text:
+        raise DrillInvalid
+    return got
+
+
+def annotate_builtin(fn: str, rows: list[dict[str, Any]], frame: Any, scope: str, *, as_of: Optional[str],
+                     params: dict[str, Any], window: Optional[Sequence[str]]) -> None:
+    """In place: `row_count` on every ranked row, counted from `frame` (the frame the amounts were
+    reduced from) under the row's entity at the answer's level, and a `drill` when `as_of` is a string."""
+    opens = BUILTIN_OPENS[fn]
+    level = builtin_level(fn, params)
+    counts = prefix_counts(frame, [scope, level])
+    value_params = {"program_id": params["program_id"], "level": level}
+    if window is not None:
+        value_params["window"] = window_text(window)
+    for row in rows:
+        path = (str(row[opens.key]),)
+        row["row_count"] = counts.get(path, 0)
+        if as_of is not None:
+            row["drill"] = encode(as_of=as_of, measure=fn, module_sha256=BUILTIN_MODULE_SHA256[fn],
+                                  params=value_params, path=path, members=None)
 
 
 # ── the rows under a path ───────────────────────────────────────────────────────────────────
