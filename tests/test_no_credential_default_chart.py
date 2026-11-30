@@ -805,3 +805,20 @@ def test_an_external_postgres_without_its_own_password_refuses_and_names_it(styl
     assert r.returncode != 0
     assert "externalPostgresql.password is unset" in r.stderr, r.stderr[-300:]
     assert _PG_APP not in r.stderr and _PG_SUP not in r.stderr
+
+
+@pytest.mark.parametrize("mode", ["grant", "role"])
+@pytest.mark.parametrize("style", ["bitnami", "postgres"])
+def test_an_external_postgres_with_only_the_superuser_password_set(style, mode, tmp_path, monkeypatch):
+    """`postgresPassword` set, `password` unset, on an external database. The bitnami image has a `postgres`
+    role and that key is its password, so Electric's hooks connect as `postgres` with it. The plain image has
+    no such role, so the key does not apply and the hooks use the external pair. `db-init` has no
+    `auth.password`, so it uses the external pair in both styles. No rendering splits a pair (the user from
+    one source and the password from another), and the application password never appears."""
+    r = _render_ext(tmp_path, monkeypatch, style, mode, {"postgresPassword": _PG_SUP})
+    assert r.returncode == 0, r.stderr[-400:]
+    got = _ext_pairs(r.stdout)
+    site = "Job/t-electric-role/electric-role" if mode == "role" else "Deployment/t-electric/grant-replication"
+    assert got["Job/t-db-init/apply-schema"] == (_EXT_USER, _EXT_PW)
+    assert got[site] == (("postgres", _PG_SUP) if style == "bitnami" else (_EXT_USER, _EXT_PW))
+    assert _PG_APP not in r.stdout
