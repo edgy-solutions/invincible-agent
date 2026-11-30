@@ -108,6 +108,7 @@ nothing, and raises no error.
 | item | needed |
 |---|---|
 | a `fin_calendar` file: `calendar_id` and the `periods` list, in `FIN_CALENDAR_OVERLAY_DIRS` | yes. With none declared, every period is refused (`period_outside_calendar`); with a dataset configured the engine does not boot either (next row) |
+| a `fin_variance_selection` file per program: `program_id`, `form`, and what the form takes, in `FIN_VARIANCE_SELECTION_OVERLAY_DIRS` | only for a deployment that declares a variance-candidates measure row. A program with no file is refused `selection_not_declared` (422) on that row; the engine holds no default. A bad file stops boot |
 | a configured dataset needs a declared calendar | with none declared the engine does not boot (not ready). With several declared, every contract names one in `period.calendar` |
 
 A private policy repo delivered by `policyOverlay` needs a `fin_calendar` directory before it rolls

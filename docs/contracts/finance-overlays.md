@@ -41,6 +41,7 @@ The rules, the same for every kind:
 | export profile | `policy/fin_export_profiles/` (ships none) | `FIN_EXPORT_PROFILE_OVERLAY_DIRS` | `name` |
 | declared instance | none (the seed holds one program) | `FIN_INSTANCE_OVERLAY_DIRS` | `class` and `instance_id` (section 7) |
 | fiscal calendar | none (the engine holds no calendar) | `FIN_CALENDAR_OVERLAY_DIRS` | `calendar_id` (section 8) |
+| variance selection | none (the engine holds no default) | `FIN_VARIANCE_SELECTION_OVERLAY_DIRS` | `program_id` (section 9) |
 
 **Two variables with "measure" in the name.** `MEASURE_VERB_OVERLAY_DIRS` carries measure rows: the
 measures people can ask for and see charted (section 2). `MEASURE_OVERLAY_DIRS` carries method rows:
@@ -917,6 +918,50 @@ period outside a declared calendar is refused with the same rule id.
 
 **The template names this kind.** `contracts/ev_fixture.yaml` gives `period.calendar`: the
 `calendar_id` of the declared `fin_calendar` the dataset's periods are drawn from.
+
+## 9. The variance selection: declared by the program, never chosen by the engine
+
+A variance-candidates measure row (`render.shape: INSTANCES_BY_PROPERTY`, `inputs.dataset.value: {variances: {...}}`)
+RANKS every variance of a program by size and chooses none: which candidates the program reviews is the
+program's own declaration, and the engine holds no default. The declaration is one file per program in a
+directory named by `FIN_VARIANCE_SELECTION_OVERLAY_DIRS` (separated by `:`). The repo ships one SAMPLE under
+`policy/overlays/sample/fin_variance_selection/`, the standard form for the synthetic EV program.
+
+```yaml
+program_id: PROG-X
+form: threshold            # standard | count | named | threshold
+level: wbs_3               # optional (not with `standard`): a column of the row's `levels` at or above the control account
+thresholds:
+  cv_current: {amount: "50000"}
+  sv_cumulative: {amount: "100000", percent: "10", rule: either}
+```
+
+- **`standard`** carries no other key: the standard's own selection, 15 candidates in total, at the control
+  account. The number and the level are the standard's, in code once.
+- **`count`** takes `count` (an integer of at least 1; a boolean is refused) and an optional `level`.
+- **`named`** takes `elements`, a non-empty list of paths (from the first hierarchy column down to the level, no
+  duplicates) and an optional `level`.
+- **`threshold`** takes `thresholds`: a non-empty mapping from a category to a bound, and an optional `level`.
+  The categories are `cv_current`, `cv_cumulative`, `sv_current`, `sv_cumulative` and `vac`. A bound holds
+  `amount`, `percent` or both: each a decimal STRING above zero (a YAML number is refused). `rule` (`both` or
+  `either`) is required when both bounds are given and refused when only one is.
+- A key the form does not allow is refused naming the key and the form.
+
+**What the answer holds.** One row per element at the level and category whose amount is not exactly zero, ranked
+together by absolute amount (equal amounts share a rank: 1, 2, 2, 4), with `amount` and `percent` (exact beside
+rounded; null, never 0, where the base is zero), `favourable`, and for `named` and `threshold` a `meets` flag
+(a threshold compares at or above, either sign; `either` and `both` combine three-valued, a null percent being
+unknown). Nothing is truncated, for any form and any count, and nothing is marked selected. The `selection` block
+restates the declaration, and the verdict says that choosing among the candidates is left to the people
+responsible for the program.
+
+**Refusals** (HTTP 422, an `error` code): `selection_not_declared` (the program has no file), then, after the
+calendar period is checked, `selection_level_not_held` (the level is not one of the row's levels below the
+scope, or is below the control account) and `selection_elements_not_paths` (a named path of the wrong length).
+Program visibility and the cell are checked first, as for every measure.
+
+**Composition and boot.** As the fiscal calendar's: a later directory's row for a program replaces the earlier
+one whole; one `program_id` twice in a directory is refused naming both files; a bad file stops boot, naming it.
 
 ## The two built-in lookups, and the contract keys they read
 

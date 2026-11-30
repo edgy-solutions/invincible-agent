@@ -37,7 +37,7 @@ PROGRAM = seed.PROGRAM_ID
 ALLOWED, DENIED = "alice@example.com", "mallory@example.com"
 THRESHOLD = Decimal("0.05")
 OTHERS = ["fin_eac_trend", "fin_ev_cumulative", "fin_flow_acwp", "fin_flow_eac_variance", "fin_tcpi",
-          "fin_vac_cpi"]
+          "fin_vac_cpi", "fin_variance_candidates"]
 
 
 class Gate:
