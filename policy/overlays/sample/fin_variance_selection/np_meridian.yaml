@@ -1,0 +1,6 @@
+# SAMPLE variance selection for the synthetic EV program. A program DECLARES which variance
+# candidates it reviews; the engine ranks them and chooses none, and holds no default
+# (docs/contracts/finance-overlays.md, the fin_variance_selection section). `standard` is the
+# standard's own selection: 15 candidates in total, at the control account.
+program_id: NP-MERIDIAN
+form: standard
