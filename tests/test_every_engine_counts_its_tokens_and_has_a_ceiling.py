@@ -186,7 +186,8 @@ def _pc():
     ({"messages": [{"role": "system", "content": "a" * 6}, {"role": "user", "content": "b" * 4}]}, 10),
     ({"messages": [{"role": "user", "content": [{"type": "text", "text": "c" * 10}]}]}, 10),
     ({"prompt": "x"}, len('{"prompt": "x"}')),
-], ids=["args", "two-messages", "parts", "no-messages"])
+    (["x" * 10], len('["xxxxxxxxxx"]')),
+], ids=["args", "two-messages", "parts", "no-messages", "not-an-object"])
 def test_a_call_at_the_ceiling_is_sent_and_one_over_is_not(rendered, size, capsys):
     pc = _pc()
     for ceiling, sends in ((size, True), (size - 1, False)):
@@ -219,6 +220,8 @@ def test_what_is_no_call_passes_through():
     inner = _Baml()
     client = _pc().CeilingClient(inner, 1, "F")
     assert client.version == "v" and client.request is inner.request
+    inner.VERSION = "V"
+    assert client.VERSION == "V" and client.with_options == inner.with_options
 
 
 def test_the_engine_chooses_what_is_raised():
