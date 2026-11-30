@@ -88,6 +88,8 @@ def decode(value: Any) -> dict[str, Any]:
                    or (isinstance(doc["members"], list) and all(_strings(m) for m in doc["members"]))))
         if not ok or _canonical(doc) != value:
             raise DrillInvalid
+        # A lone surrogate is a JSON string but no text: a frame cannot hold one (`UnicodeEncodeError`).
+        json.dumps(doc, ensure_ascii=False).encode("utf-8")
     except DrillInvalid:
         raise
     except (ValueError, TypeError, binascii.Error, UnicodeError, RecursionError):
