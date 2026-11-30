@@ -21,6 +21,7 @@ Three limits, in order: the RUN ends first, then the PROXY stops waiting, then t
   engine's own `cancel_run` handler.
 """
 import asyncio
+import concurrent.futures
 import functools
 import inspect
 import logging
@@ -31,7 +32,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 import httpx
 from restate import Context, TerminalError
@@ -113,7 +114,43 @@ class RunSettings:
 
 
 class RunStopped(RuntimeError):
-    """Raised in place of a model call once the run has been stopped or is past its limit."""
+    """Raised in place of a model or tool call once the run has been stopped or is past its limit."""
+
+
+class _CutClient:
+    """A LiteLLM client whose completion can be cut off from another thread.
+
+    A thread blocked on a socket cannot be told to stop. So the call is awaited on the engine's own
+    event loop, and the loop's thread waits for it: cancelling the await closes the connection, and
+    the model host sees its caller leave.
+    """
+
+    _POLL_S = 0.2
+
+    def __init__(self, client: Any, loop: asyncio.AbstractEventLoop, stop: threading.Event):
+        self._client, self._loop, self._stop = client, loop, stop
+        # The async client LiteLLM picks by default reads neither the proxy settings nor the
+        # certificate settings the sync one does. This is the same HTTP client for both.
+        client.disable_aiohttp_transport = True
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+    def completion(self, *args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("stream"):
+            return self._client.completion(*args, **kwargs)
+        call = asyncio.run_coroutine_threadsafe(self._client.acompletion(*args, **kwargs), self._loop)
+        while True:
+            try:
+                return call.result(timeout=self._POLL_S)
+            except concurrent.futures.CancelledError:
+                raise RunStopped("the run was stopped; its model call was cut off") from None
+            except concurrent.futures.TimeoutError:
+                if call.done():
+                    return call.result()           # the call's own timeout, not the poll's
+                if self._stop.is_set() or self._loop.is_closed():
+                    call.cancel()
+                    raise RunStopped("the run was stopped; its model call was cut off") from None
 
 
 class LimitedContext:
@@ -122,12 +159,18 @@ class LimitedContext:
     def __init__(self, ctx: Any, deadline: float, limit_s: float, optional: frozenset):
         self._ctx, self.deadline, self._limit_s, self._optional = ctx, deadline, limit_s, optional
         self._aborts: list = []
+        self._cut = threading.Event()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._ctx, name)
 
     def remaining(self) -> float:
         return self.deadline - time.time()
+
+    def check(self) -> None:
+        """Raise when the run was stopped or is past its limit: for work inside a tool."""
+        if self._cut.is_set() or self.remaining() <= 0:
+            raise RunStopped("the run was stopped; no further work is done for it")
 
     def _over(self, step: str) -> str:
         if step in self._optional:
@@ -138,6 +181,7 @@ class LimitedContext:
             status_code=504)
 
     def _abort_models(self) -> None:
+        self._cut.set()
         for controller in self._aborts:
             controller.abort()
 
@@ -170,15 +214,20 @@ class LimitedContext:
                 return self._over(name) if self.remaining() <= 0 else action(*a, **k)
         return self._ctx.run(name, step, *args, **kwargs)
 
-    async def agent_run(self, agent: Any, prompt: str) -> Any:
+    async def agent_run(self, agent: Any, prompt: str,
+                        before_call: Optional[Callable[[Any, Any], None]] = None) -> Any:
         """`agent.run(prompt)` in a worker thread that stops when the run does.
 
-        Cancelling the await alone leaves the thread running the model loop. A model call already
-        in flight is not cut off by a cancel: it ends when it returns or at the run's deadline, and
-        no further call is made after it.
+        Cancelling the await alone leaves the thread running the model loop. On a cancel the model
+        call in flight is cut off (LiteLLM's; another client's ends when it returns or at the run's
+        deadline), and no further model call or tool call starts.
+
+        `before_call(messages, tools)` runs in front of every model call; what it raises is raised
+        in place of the call.
         """
         stop = threading.Event()
-        self._guard_model(getattr(agent, "model", None), stop)
+        self._guard_model(getattr(agent, "model", None), stop, before_call)
+        self._guard_tools(agent, stop)
         try:
             return await asyncio.to_thread(agent.run, prompt)
         except asyncio.CancelledError:
@@ -188,9 +237,24 @@ class LimitedContext:
                 interrupt()
             raise
 
-    def _guard_model(self, model: Any, stop: threading.Event) -> None:
+    def _guard_tools(self, agent: Any, stop: threading.Event) -> None:
+        original = getattr(agent, "execute_tool_call", None)
+        if original is None:
+            return
+
+        def guarded(*a: Any, **k: Any) -> Any:
+            if stop.is_set() or self.remaining() <= 0:
+                raise RunStopped("the run was stopped; no further tool call is made")
+            return original(*a, **k)
+
+        agent.execute_tool_call = guarded
+
+    def _guard_model(self, model: Any, stop: threading.Event,
+                     before_call: Optional[Callable[[Any, Any], None]] = None) -> None:
         classes = {c.__name__ for c in type(model).__mro__}
         litellm, openai = bool(classes & _LITELLM_MODELS), bool(classes & _OPENAI_MODELS)
+        if litellm and hasattr(getattr(model, "client", None), "acompletion"):
+            model.client = _CutClient(model.client, asyncio.get_running_loop(), stop)
         # Both clients retry a timed-out call twice, each with the whole timeout again, so a call
         # with 1 s left took over 3 s. The run has its own attempts.
         if openai and hasattr(getattr(model, "client", None), "max_retries"):
@@ -204,6 +268,8 @@ class LimitedContext:
                 left = self.remaining()
                 if stop.is_set() or left <= 0:
                     raise RunStopped("the run was stopped; no further model call is made")
+                if before_call is not None:
+                    before_call(a[0] if a else k.get("messages"), k.get("tools_to_call_from"))
                 if litellm or openai:
                     k["timeout"] = min(left, k.get("timeout") or left)
                 if litellm:
