@@ -1087,4 +1087,11 @@ value the answer served, and the router never fills it from a question; a call w
 engine's own question. A value it did not serve is 400 `drill_invalid`; one
 for a measure that has changed is 409 `drill_stale`. The read cannot be pinned to an as-of, so it is made
 now and refused, with no rows, as 409 `as_of_moved` when its as-of is not the one inside the value.
-Series and state-kind answers and the variance-driver ranking serve no drill.
+Series and state-kind answers serve no drill, except as follows.
+
+Over the dataset, every RANKED row of `fin_variance_drivers` carries `row_count` and `drill`, and the
+answer carries `limits.max_rows`: the rows are those whose `control_account` (or `work_package`, by
+`level`) is the row's `entity_id`, in the answer's window, counted from the one frame the amounts were
+reduced from. The value names the function, the level and the window, never a column; a changed
+`variance_driver_ranking` module makes it 409 `drill_stale`. The withheld tail does not open yet.
+On the seed (no dataset, or a `source: seed` row) the answer is as it was, with none of the three.
