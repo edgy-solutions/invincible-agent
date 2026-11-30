@@ -637,8 +637,9 @@ def test_the_external_postgres_password_is_required_when_the_bundled_one_is_off(
 
 def test_an_external_postgres_still_needs_the_bundled_application_password_for_the_db_init_job(tmp_path, monkeypatch):
     """NAMED BEHAVIOUR, not a design. The db-init hook (jobs.yaml) reads `postgresql.auth.password`
-    on its non-bitnami branch, which an external database takes. It always did (it rendered an empty
-    PGPASSWORD); now the render refuses and names the key. Pinned so a change is seen."""
+    on its non-bitnami branch, which an external database takes. It always did: on master it renders the
+    tracked base literal of that bundled password (sent to the external host) unless the key is emptied;
+    now the render refuses and names the key. Pinned so a change is seen."""
     values = {"postgresql": {"enabled": False}, "externalPostgresql": {"host": "pg.example.invalid",
                                                                       "password": "an-explicit-external-pw"}}
     r = _render_pg(tmp_path, monkeypatch, values, overlay_pg=False)
