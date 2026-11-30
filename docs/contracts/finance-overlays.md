@@ -907,8 +907,11 @@ The service refuses to start, naming the file and the reason, when:
 whole; nothing is merged. Calendars are named: several `calendar_id`s may be declared, and a
 contract names the one it uses in `period.calendar`. One declared calendar is the default, so a
 contract may omit `period.calendar`; with several declared, every contract names one. The same
-`calendar_id` in two files of one directory is refused, naming both files. A configured dataset
-with no calendar declared fails at boot (not ready), not on each answer.
+`calendar_id` in two files of one directory is refused, naming both files. With several declared,
+the built-in measures read the calendar the dataset's contract names (`FIN_DATASET_CONTRACT`), and
+so do their period names. A configured dataset with no calendar declared, or whose contract names
+a calendar that is not declared (or names none when several are), fails at boot (not ready), not on
+each answer.
 
 **No calendar means every period is refused.** With the variable unset, or pointing at no file, the
 calendar is empty. A read of a dataset refuses with the rule id `period_outside_calendar`, and a
