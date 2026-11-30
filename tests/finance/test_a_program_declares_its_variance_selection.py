@@ -697,28 +697,12 @@ def _moved(df):
 
 @pytest.mark.parametrize("spoil,rule", [(_doubled, "duplicate_key"), (_moved, "not_determined_by")])
 def test_the_rows_read_are_held_to_the_contracts_key_and_dependencies(world, spoil, rule):
+    """`_moved` puts one work package name under two control accounts. `vac` is read per work package
+    NAME, so this refusal is what makes a name one work package (no hierarchy loads without it)."""
     b(world)                                                       # control: the same data answers
     world.gate.frames[URN_B] = spoil(b_frame())
     status, env = world.ask(FN_B, PROG_B, "P10")
     assert status not in (200, 422) and rule in json.dumps(env), env
-
-
-def test_two_work_packages_of_one_name_under_different_accounts_each_add_their_vac(monkeypatch, tmp_path):
-    """Program B's contract without its work package dependency, so one name may sit under two accounts."""
-    rows = declare(monkeypatch, tmp_path, {FN_B: _b_row()},
-                   contracts_raw(dependencies=[{"by": "program_id", "determines": ["program_name", "program_bac"]}]))
-    row = rows[FN_B]
-    one = b_frame().filter(pl.col("work_package") == "WP-A").head(1)
-
-    def at(ca, period, budget, estimate):
-        return one.with_columns(pl.lit(ca).alias("control_account"), pl.lit(period).alias("period"),
-                                pl.lit(budget).alias("bcws"), pl.lit(estimate).alias("acwp"))
-    df = pl.concat([at("CA-A", "P1", 100.0, 10.0), at("CA-B", "P2", 1000.0, 400.0)])
-    (element,) = engine.asset_inputs.read_variance_rows(
-        lambda urn: df.lazy(), URN_B, row.levels, "wbs_4", "work_package", "period",
-        {**row.variances, "budget": "bcws", "estimate": "acwp"}, PROG_B, row.contract,
-        period="P2", calendar_labels=tuple(B_LABELS))
-    assert element["vac"] == {"budget": Decimal("1100"), "estimate": Decimal("410")}
 
 
 def test_named_elements_of_the_wrong_length_are_refused_before_the_read(world, monkeypatch):

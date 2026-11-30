@@ -811,7 +811,6 @@ def read_variance_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, 
     order = {label: i for i, label in enumerate(calendar_labels)}
     at = order[period]
     keep = levels[1:levels.index(level) + 1]
-    work = tuple(dict.fromkeys((*levels[1:], work_package)))
     value_columns = tuple(columns.values())
     t0 = time.perf_counter()
     try:
@@ -853,8 +852,7 @@ def read_variance_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, 
     zero = Decimal(0)
     flow_keys = ("planned", "earned", "actual")
     elements: dict[tuple[str, ...], dict[str, Any]] = {}
-    latest: dict[tuple[str, ...], tuple[int, tuple[str, ...], Decimal, Decimal]] = {}
-    for r in df.select([*work, "__position", *value_columns]).iter_rows(named=True):
+    for r in df.select([*keep, work_package, "__position", *value_columns]).iter_rows(named=True):
         path = tuple(str(r[c]) for c in keep)
         el = elements.setdefault(path, {"path": path,
                                         "current": dict.fromkeys(flow_keys, zero),
@@ -866,7 +864,7 @@ def read_variance_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, 
             if r["__position"] == at:
                 el["current"][key] += amount
         if "budget" in columns:
-            wp = tuple(str(r[c]) for c in work)
+            wp = r[work_package]  # its name is its path: the contract's dependencies, held above, say so
             seen = el["_wps"].get(wp)
             if seen is None or r["__position"] > seen[0]:
                 el["_wps"][wp] = (r["__position"], Decimal(str(r[columns["budget"]])),
