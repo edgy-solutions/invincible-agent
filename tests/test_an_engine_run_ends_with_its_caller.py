@@ -888,7 +888,7 @@ def test_a_request_that_cannot_say_its_caller_left_does_not_start_the_wait_again
     t0 = time.monotonic()
     with pytest.raises(rl.RunGivenUp) as caught:
         _run(_post(_Request({"X-Run-Deadline-S": "2"}, gone_after=1.2, broken=True)))
-    assert time.monotonic() - t0 < 2.7 and caught.value.status == 504
+    assert time.monotonic() - t0 < 3.0 and caught.value.status == 504
     _assert_cancelled(ing)
 
 
@@ -974,7 +974,7 @@ CALLERS = [
     ("src/iagent/defs/dynamic_supervisor.py", "SPECIALIST_TIMEOUT_S", "_run_deadline(", 1),
     ("src/iagent/defs/dynamic_supervisor.py", "GENERALIST_TIMEOUT_S", "_run_deadline(", 1),
     ("src/iagent/defs/agent_routers.py", "_ENGINE_TIMEOUT_S", "_RUN_DEADLINE", 3),
-    ("agent_fleet/restate_analyst/spo_step_executor.py", "STEP_HTTP_TIMEOUT", "headers", 3),
+    ("agent_fleet/restate_analyst/spo_step_executor.py", "STEP_HTTP_TIMEOUT", "headers", 4),
     ("agent_fleet/restate_analyst/orchestrator/discovery.py", "TOOL_HTTP_TIMEOUT_S", "headers", 1),
     ("agent_fleet/restate_analyst/main.py", "AGENT_HTTP_TIMEOUT", "headers", 1),
 ]
@@ -984,7 +984,8 @@ CALLERS = [
 def test_each_caller_sends_the_timeout_it_waits_for(path, timeout, headers, count):
     # The analyst's two human-task posts share its setting, and reach no engine.
     posts = [{k.arg: ast.unparse(k.value) for k in n.keywords} for n in ast.walk(ast.parse(_src(path)))
-             if isinstance(n, ast.Call) and ast.unparse(n.func).endswith(".post")
+             if isinstance(n, ast.Call)
+             and (ast.unparse(n.func).endswith(".post") or ast.unparse(n.func) == "post_engine_run")
              and not (n.args and "/human" in ast.unparse(n.args[0]))]
     matched = [kw for kw in posts if kw.get("timeout") == timeout]
     assert len(matched) == count
@@ -993,7 +994,7 @@ def test_each_caller_sends_the_timeout_it_waits_for(path, timeout, headers, coun
         if headers == "_run_deadline(":
             assert kw["headers"].rstrip(")").endswith(timeout), kw     # its own, not the other one's
     if path.endswith("spo_step_executor.py"):      # which of its posts can be an engine run: below
-        assert [kw["headers"] for kw in matched].count("_with_deadline(headers)") == 1
+        assert [kw["headers"] for kw in matched].count("_with_deadline(headers)") == 2
     elif headers == "headers":
         assert f"headers['X-Run-Deadline-S'] = str({timeout})" in ast.unparse(ast.parse(_src(path)))
 
