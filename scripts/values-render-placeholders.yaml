@@ -38,3 +38,4 @@ minioBucketInit:
 postgresql:
   auth:
     password: render-only-postgresql-auth-password
+    postgresPassword: render-only-postgresql-auth-postgresPassword

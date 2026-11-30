@@ -79,9 +79,9 @@ def _without(doc: dict, dotted: str, blank: bool) -> dict:
 
 
 # ── the shape of the set ─────────────────────────────────────────────────────────────────────
-def test_the_set_is_sixteen_client_keys_and_seven_others():
+def test_the_set_is_sixteen_client_keys_and_eight_others():
     assert len(CLIENT_KEYS) == 16, CLIENT_KEYS
-    assert len(KEYS) - len(CLIENT_KEYS) == 7, [k for k in KEYS if k not in CLIENT_KEYS]
+    assert len(KEYS) - len(CLIENT_KEYS) == 8, [k for k in KEYS if k not in CLIENT_KEYS]
 
 
 # ── control: it renders when every key is set; refuses when none is ──────────────────────────
@@ -584,33 +584,47 @@ def _render_pg(tmp_path, monkeypatch, values: dict | None = None, *, overlay_pg:
     return _render(doc, tmp_path, monkeypatch)
 
 
-def test_the_pg_superuser_password_may_fall_back_to_the_application_password(tmp_path, monkeypatch):
-    """DELIBERATE. `postgresql.auth.postgresPassword` stays optional and falls back to the application
-    password, which is itself required. An explicit value still wins."""
+def test_an_empty_superuser_password_refuses_and_names_it_even_with_the_application_password_set(tmp_path, monkeypatch):
+    """`postgresql.auth.postgresPassword` is required and does not fall back to the application
+    password: the `postgres` role's password need not equal it, and the hooks connect with this one."""
     r = _render_pg(tmp_path, monkeypatch)
     assert r.returncode == 0, r.stderr[-400:]
-    assert "render-only-postgresql-auth-password" in r.stdout
-    r = _render_pg(tmp_path, monkeypatch, {"postgresql": {"auth": {"postgresPassword": "an-explicit-superuser-pw"}}})
-    assert r.returncode == 0, r.stderr[-400:]
-    assert "an-explicit-superuser-pw" in r.stdout
+    for blank in ("", None):
+        doc = copy.deepcopy(_OVERLAY_DOC)
+        if blank is None:
+            del doc["postgresql"]["auth"]["postgresPassword"]
+        else:
+            doc["postgresql"]["auth"]["postgresPassword"] = blank
+        r = _render(doc, tmp_path, monkeypatch)
+        assert r.returncode != 0, "an unset postgresql.auth.postgresPassword rendered"
+        assert "postgresql.auth.postgresPassword is unset" in r.stderr, r.stderr[-300:]
 
 
 def test_an_empty_application_password_refuses_even_with_a_superuser_password_set(tmp_path, monkeypatch):
-    r = _render_pg(tmp_path, monkeypatch, {"postgresql": {"auth": {"postgresPassword": "an-explicit-superuser-pw"}}},
-                   overlay_pg=False)
+    r = _render_pg(tmp_path, monkeypatch, overlay_pg=False)
     assert r.returncode != 0, "an unset postgresql.auth.password rendered"
     assert "postgresql.auth.password is unset" in r.stderr, r.stderr[-300:]
 
 
 def test_the_external_postgres_password_is_required_when_the_bundled_one_is_off(tmp_path, monkeypatch):
     values = {"postgresql": {"enabled": False}, "externalPostgresql": {"host": "pg.example.invalid"}}
-    r = _render_pg(tmp_path, monkeypatch, values, overlay_pg=False)
+    r = _render_pg(tmp_path, monkeypatch, values)
     assert r.returncode != 0, "externalPostgresql.password unset still rendered"
     assert "externalPostgresql.password is unset" in r.stderr, r.stderr[-300:]
     r = _render_pg(tmp_path, monkeypatch, {**values, "externalPostgresql": {"host": "pg.example.invalid",
-                                                                           "password": "an-explicit-external-pw"}},
-                   overlay_pg=False)
+                                                                           "password": "an-explicit-external-pw"}})
     assert r.returncode == 0, r.stderr[-400:]
+
+
+def test_an_external_postgres_still_needs_the_bundled_application_password_for_the_db_init_job(tmp_path, monkeypatch):
+    """NAMED BEHAVIOUR, not a design. The db-init hook (jobs.yaml) reads `postgresql.auth.password`
+    on its non-bitnami branch, which an external database takes. It always did (it rendered an empty
+    PGPASSWORD); now the render refuses and names the key. Pinned so a change is seen."""
+    values = {"postgresql": {"enabled": False}, "externalPostgresql": {"host": "pg.example.invalid",
+                                                                      "password": "an-explicit-external-pw"}}
+    r = _render_pg(tmp_path, monkeypatch, values, overlay_pg=False)
+    assert r.returncode != 0
+    assert "postgresql.auth.password is unset" in r.stderr, r.stderr[-300:]
 
 
 _PG_DIRECT = re.compile(r"\.Values\.(postgresql\.auth\.(password|postgresPassword)|externalPostgresql\.password)")

@@ -224,9 +224,9 @@ spec:
             {{- if and .Values.postgresql.enabled (eq (default "postgres" .Values.postgresql.imageStyle) "bitnami") }}
             # Bitnami: separate `postgres` superuser role with the
             # POSTGRESQL_POSTGRES_PASSWORD from the Bitnami image
-            # env. Fall back to the app password only if the overlay
-            # didn't set postgresPassword — same shape as the Postgres
-            # container's env logic.
+            # env. `postgresql.auth.postgresPassword` is required (no
+            # fallback to the app password): the `postgres` role may hold a
+            # different one, and this hook connects as that role.
             - name: PGUSER
               value: "postgres"
             - name: PGPASSWORD

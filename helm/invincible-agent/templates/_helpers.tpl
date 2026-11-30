@@ -437,13 +437,13 @@ and names the key (never a value).
 {{- end }}
 
 {{/*
-The bundled Postgres' superuser password. It may stay unset and then FALLS BACK to the application
-password (ruled deliberately, not by accident: a deployment that never gave the `postgres` role its
-own password has always run it on `auth.password`). The application password itself is required, so
-the fallback can never reach an empty string.
+The bundled Postgres' superuser password. No default is shipped and it does not fall back to the
+application password: the `postgres` role's password need not equal `auth.password` (the tracked
+values files shipped two different ones), and the db-init and electric-role hooks connect as
+`postgres` with this value. An unset one stops the render and names the key (never a value).
 */}}
 {{- define "invincible-agent.pgSuperPassword" -}}
-{{- .Values.postgresql.auth.postgresPassword | default (include "invincible-agent.pgAuthPassword" .) -}}
+{{- .Values.postgresql.auth.postgresPassword | required "postgresql.auth.postgresPassword is unset: the chart ships no default for this credential" -}}
 {{- end }}
 
 {{/*
