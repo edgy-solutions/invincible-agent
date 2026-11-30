@@ -19,7 +19,8 @@ File shape (`*.yaml`, any number per directory): one row, one program.
 `standard` carries no other key: it is the standard's own selection, `STANDARD_COUNT` candidates in
 total at the control account, and the number and the level are the standard's, held here once.
 A threshold holds `amount`, `percent` or both: each a decimal STRING (a YAML number is refused,
-never a float), finite, above zero and within `MAX_DIGITS` places either side of the point; `rule` is required when both are given and refused when one is.
+never a float), finite, above zero and within `MAX_DIGITS` places either side of the point; `rule`
+is required when both are given and refused when one is.
 A key the form does not allow is refused naming the key and the form, and a key given twice is
 refused (YAML itself keeps the last one, silently).
 

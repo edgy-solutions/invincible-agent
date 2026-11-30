@@ -38,12 +38,14 @@ import yaml
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from agent_fleet.finance_agent import drill  # noqa: E402
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from agent_fleet.finance_agent import variance_selection as vs  # noqa: E402
 from agent_fleet.finance_agent.measure_modules import variance_candidates as vc  # noqa: E402
 from tests.finance.test_a_flow_total_reads_one_period_or_through_it import (  # noqa: E402
     Gate, call_of, contracts_raw, declare, serve,
 )
+from tests.finance import test_an_amount_opens_to_the_rows_it_was_computed_from as opens  # noqa: E402
 from tests.finance.test_fin_inputs_resolver import _clean_env  # noqa: E402,F401
 from tests.finance.test_variance_decomposition_over_the_ev_fixture import (  # noqa: E402
     ALLOWED, DENIED, PROGRAM, ROW_URN,
@@ -885,6 +887,29 @@ def test_the_envelope_is_the_declared_shape(world):
     assert {r["identity"] for r in env["rows"]} and len({r["identity"] for r in env["rows"]}) == len(env["rows"])
     assert [c["key"] for c in env["columns"]][:3] == ["rank", "element", "category"]
     assert all(c["key"] in env["rows"][0] for c in env["columns"])
+
+
+def test_a_drill_value_naming_a_variance_row_is_refused_before_a_read(monkeypatch, tmp_path):
+    """A variance row holds levels and a module hash, so a value can be forged for one. No amount of
+    its answer was computed from the rows a path names: the page and the download both refuse it."""
+    raw = {opens.FN_B: opens.b_row(), FN_B: _yaml(B_DIR / "measure_verbs" / f"{FN_B}.yaml")}
+    gate = opens._world(monkeypatch, tmp_path, raw, {URN_B: opens.b_frame()})
+    monkeypatch.setenv(vs._ENV, str(B_SEL))
+    row = gate.declared[FN_B]
+    assert row.levels and "period" in row.params
+    with TestClient(engine.app) as client:
+        own = opens._a_value(client)
+        forged = drill.encode(**{**drill.decode(own), "measure": FN_B, "module_sha256": row.module_sha256,
+                                 "params": {"program_id": PROG_B, "period": "P10"}, "path": [], "members": None})
+        reads = len(gate.asked)
+        status, body = opens._page(client, forged)
+        assert status == 409 and body["detail"]["error"] == "drill_stale", body
+        r = opens._download(client, forged, format="csv")
+        assert r.status_code == 409 and r.json()["detail"]["error"] == "drill_stale", r.text
+        assert len(gate.asked) == reads, "refused before any read"
+        assert opens._page(client, own)[0] == 200                      # the control: a flow's own opens
+        assert opens._download(client, own, format="csv").status_code == 200
+        assert len(gate.asked) == reads + 2
 
 
 # -- 12. presentation --------------------------------------------------------------------------
