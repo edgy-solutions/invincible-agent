@@ -18,10 +18,13 @@ import ast
 import asyncio
 import importlib
 import json
+import logging
+import os
 import re
 import sys
 import threading
 import types
+import warnings
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -917,14 +920,37 @@ def test_engine_das_access_denial_comes_before_its_refusal(da, capsys):
 # engine C --------------------------------------------------------------------------------------------
 
 
+def _import_swarms(workspace):
+    """Importing swarms gives the root logger a file in the working directory in place of its handlers,
+    sets logger levels and warning filters, and loads `.env`. The suite gets back what it had."""
+    root, cwd = logging.getLogger(), os.getcwd()
+    handlers, filters, env = root.handlers, warnings.filters[:], dict(os.environ)
+    levels = {g: (g.level, g.propagate) for g in [root, *root.manager.loggerDict.values()]
+              if isinstance(g, logging.Logger)}
+    os.chdir(workspace)
+    try:
+        pytest.importorskip("swarms")
+    finally:
+        os.chdir(cwd)
+        for h in [h for h in root.handlers if h not in handlers]:
+            h.close()
+        root.handlers, warnings.filters[:] = handlers, filters
+        for g, (level, propagate) in levels.items():
+            g.setLevel(level)
+            g.propagate = propagate
+        os.environ.clear()
+        os.environ.update(env)
+
+
 @pytest.fixture(scope="module")
 def c(tmp_path_factory):
     """Engine C imported afresh over a doubled LiteLLM, so its own wrap is what runs."""
-    pytest.importorskip("swarms")
     main, mp, state = "agent_fleet.swarms_scraper.main", pytest.MonkeyPatch(), types.SimpleNamespace()
+    workspace = tmp_path_factory.mktemp("swarms")
     mp.setenv("SWARMS_TELEMETRY_ON", "false")
-    mp.setenv("WORKSPACE_DIR", str(tmp_path_factory.mktemp("swarms")))
+    mp.setenv("WORKSPACE_DIR", str(workspace))
     mp.setenv("OPENAI_API_KEY", "unused")
+    _import_swarms(workspace)
     wrapper = importlib.import_module("swarms.utils.litellm_wrapper")
     state.sent, state.recs = [], []
 
@@ -968,6 +994,13 @@ def _scrape(c, text="q"):
     out = asyncio.run(c.mod.scrape(types.SimpleNamespace(
         task_description=text, dataset_id="d", semantic_context=None)))
     return out if isinstance(out, dict) else out.model_dump()
+
+
+def test_engine_cs_import_leaves_the_suites_logging_as_it_was(c):
+    assert "swarms" in sys.modules, "control"
+    files = [h.baseFilename for h in logging.getLogger().handlers if isinstance(h, logging.FileHandler)]
+    assert not [f for f in files if f.endswith("error.txt")]
+    assert logging.getLogger("urllib3").level != logging.CRITICAL
 
 
 def test_engine_cs_model_calls_are_recorded_with_their_tokens(c, capsys):
