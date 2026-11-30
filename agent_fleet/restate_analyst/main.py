@@ -2748,7 +2748,8 @@ async def _run_definition(
                     raise restate.TerminalError(str(e), status_code=e.status_code)
             _selects = await ctx.run(f"exec_{step.id}", _do_query)
             result = _render(
-                _decl.returns, {"params": _params, **_selects},
+                # An answer journalled before a select was added has no entry for it.
+                _decl.returns, {"params": _params, **_decl.not_asked, **_selects},
                 where=f"declared query {step.verb}.returns",
             )
             outputs[wf.id][step.id] = result

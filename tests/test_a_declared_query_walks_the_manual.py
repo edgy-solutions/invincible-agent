@@ -26,6 +26,8 @@ What this file seals, and what each expectation is derived from:
   journaled `ctx.run`.
 * L-N. A refused capability is terminal 403. A user caller is asked as itself and sends its own
   token. A 4xx is terminal; a 5xx is left to retry.
+* O. A select added to a verb after cases had walked it: an answer taken before it existed renders
+  null for it ("not asked") and the case goes on. A select without the mark is still refused.
 * G (shape). An answer that does not fit its declared cardinality is 422, never the store's
   first row.
 """
@@ -506,3 +508,68 @@ def test_G_AN_ANSWER_THAT_DOES_NOT_FIT_ITS_SHAPE_IS_422_NOT_THE_STORES_FIRST_ROW
     r = client.post("/declared_query", json={"verb": WALK_VERB, "params": {"fault_code": KNOWN}})
     assert r.status_code == 422, r.text
     assert "declared `one` and matched 2 rows" in r.json()["detail"], r.text
+
+
+# ── O. A SELECT ADDED LATER ─────────────────────────────────────────────────────────────────
+
+_ADDED = {"tools", "ipd_items"}
+
+
+def _answer_without(monkeypatch, *missing):
+    """The answer a case's journal holds when these selects did not exist yet. The runner reads a
+    journalled answer and a fresh one at the same place, so the wire is where the arm takes it."""
+    def _post(url, json, headers, timeout):
+        if "/internal/cases/" in url:
+            return _Resp({})
+        decl, shaped = _shaped_walk(json["verb"], json["params"])
+        return _Resp({"verb": decl.verb, "domain": decl.domain,
+                      "selects": {k: v for k, v in shaped.items() if k not in missing}})
+    monkeypatch.setattr(ex.requests, "post", _post)
+
+
+def test_O_THE_MARKED_SELECTS_ARE_THE_ADDED_ONES_AND_NO_OTHERS():
+    assert set(wd.load_query_verbs()[WALK_VERB].not_asked) == _ADDED
+
+
+@pytest.mark.asyncio
+async def test_O_AN_ANSWER_TAKEN_BEFORE_THE_SELECTS_EXISTED_IS_NULL_AND_THE_CASE_GOES_ON(
+        registered, wire, monkeypatch):
+    _answer_without(monkeypatch, *_ADDED)
+    _, c = await _run(_event(), [(DECIDE, "replace_now")])
+    walk = _walk(c)
+    # None says the question was not asked; [] would say it was asked and nothing was found.
+    assert {k: walk[k] for k in _ADDED} == dict.fromkeys(_ADDED), walk
+    assert walk["citations"] == _strip(GT["citations"]), walk
+    assert len(_options(c)) == 4
+
+
+@pytest.mark.asyncio
+async def test_O_AN_ANSWER_THAT_HAS_THEM_IS_WHAT_IT_SAYS(registered):
+    """The mark is only a floor: a present answer, an empty list included, is never replaced."""
+    _, c = await _run(_event(), [(DECIDE, "replace_now")])
+    want = _shaped_walk(WALK_VERB, {"fault_code": KNOWN})[1]
+    assert all(want[k] for k in _ADDED)
+    assert {k: _walk(c)[k] for k in _ADDED} == {k: want[k] for k in _ADDED}
+
+
+@pytest.mark.asyncio
+async def test_O_A_MISSING_ANSWER_FOR_AN_UNMARKED_SELECT_IS_STILL_REFUSED(
+        registered, wire, monkeypatch):
+    _answer_without(monkeypatch, "remove_install")
+    with pytest.raises(AssertionError, match=r"declared query s1000d_fault_walk\.returns"):
+        await _run(_event(), [(DECIDE, "replace_now")])
+    assert _offered(registered) == [], registered
+
+
+@pytest.mark.asyncio
+async def test_O_A_FAULT_WHOSE_PROCEDURES_NEED_NO_TOOL_WALKS_WITH_AN_EMPTY_LIST(
+        registered, wire, monkeypatch):
+    def _post(url, json, headers, timeout):
+        if "/internal/cases/" in url:
+            return _Resp({})
+        decl, shaped = _shaped_walk(json["verb"], json["params"])
+        return _Resp({"verb": decl.verb, "domain": decl.domain,
+                      "selects": {**shaped, "tools": [], "ipd_items": []}})
+    monkeypatch.setattr(ex.requests, "post", _post)
+    _, c = await _run(_event(), [(DECIDE, "replace_now")])
+    assert {k: _walk(c)[k] for k in _ADDED} == {"tools": [], "ipd_items": []}

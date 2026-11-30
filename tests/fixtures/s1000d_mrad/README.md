@@ -6,9 +6,17 @@ source. The third is authored, and changes only by ruling.
 ## `mrad.ttl`
 
 Six sample S1000D data modules for the array-module fault (`MRAD-ARR-0417`), turned into `mil:`
-triples by doc-tools PR #63 (head `4a6df088`, open/unmerged at the time this copy was made). This
-is a SAMPLE corpus over six sample MRAD XML data modules, not the whole MRAD manual. Regenerate it
-from PR #63's parser output when that PR's parsing rules change — never edit the triples by hand.
+triples by doc-tools' parser at main `ee377e0a` (`doc_tools/parsers/s1000d_rdf.py`, last changed by
+`5027cc8f`, doc-tools #170; `5027cc8f` gives the same file). This is a SAMPLE corpus over six sample
+MRAD XML data modules, not the whole MRAD manual.
+
+Regenerate it from the parser's output when its rules change, and never edit the triples by hand. For
+each of the six XML files in doc-tools `tests/fixtures/s1000d/mrad/`, in name order, run
+`S1000dGraphBuilder(doc_id=<the file's name>).parse_data_module(<its bytes>)`, parse each output into
+one `rdflib.Graph` with `mil` bound, serialize that as turtle, and put the provenance comment on top.
+Run over doc-tools `4a6df088`, those steps give a graph isomorphic to the copy this one replaced
+(99 triples). This copy has 209. Only two old triples are gone: the tool's label on 520A and 720A was
+its part number, and is now its name.
 
 ## `GROUND-TRUTH.json`
 
@@ -27,6 +35,9 @@ carry cited values `{value, evidence_ref}`.
 
 - `citations` is the real `s1000d_fault_walk` rendered over `mrad.ttl`, not a transcription.
   DMCs are canonical labels, with no `DMC-` prefix. `bit_text` is the module's own text.
+- `tools` and `ipd_items` (ordered by the architect, 2026-11-30) are the same walk's, beside
+  `citations` so that `citations` stays what `GROUND-TRUTH.json` pins: the support equipment each cited
+  procedure requires, and every catalog item of the illustrated parts module with its figure's title.
 - `options` are `GROUND-TRUTH.json`'s four. Each one's `dmcs` is split by what it is
   (OVERRULED, architect 2026-10-17: 421A is the module an option comes FROM, not a procedure):
   - `procedures[]` holds only the procedural modules: `520A` then `720A` for the two replace
@@ -39,6 +50,5 @@ carry cited values `{value, evidence_ref}`.
     (the value is the label of 320A's `Periodic_Array_Inspection` planning interval).
 
 `tests/test_the_mrad_walk_contract_agrees_with_its_fixture.py` seals it against `mrad.ttl`. The
-procedure ORDER is not in `mrad.ttl` (`refersToDataModule` is a set), so no arm checks it yet: 7f's
-output carries it (an `rdf:List` or an explicit `mil:stepIndex`), and the order arm goes in once 7f
-says which.
+order of the PROCEDURES is not in `mrad.ttl` (`refersToDataModule` is a set), so no arm checks it. The
+steps within each procedure are an `rdf:List` since the regeneration of 2026-11-30.

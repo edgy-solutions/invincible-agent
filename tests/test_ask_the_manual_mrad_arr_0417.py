@@ -11,24 +11,21 @@ in doc-tools `tests/fixtures/s1000d/mrad/`. They carry no `id=` attribute anywhe
 paragraph can only be cited by position (the nth step, the nth answer), and `ANCHOR` below gives
 that position for each answer. No arm can check it against the XML, which is not in this repo.
 
-EVERY MISS IS ONE OF THREE KINDS, and each kind has its own arm:
-  * RETRIEVAL: the triples carry the answer, and the walk has no select that returns it. The arm
-    asserts the triples carry it, which passes. It also asserts the walk returns it, a strict
-    xfail.
-  * EXTRACTION: the answer is in the source XML, and doc-tools' parser does not emit it. The arm
-    asserts the triples carry it: a strict xfail. Its positive control proves that the same
-    matcher finds a literal the triples do carry.
-  * FIXTURE LAG: doc-tools' parser on its main branch emits it, and `mrad.ttl` was copied before
-    it did (README: PR #63 at 4a6df088; procedure steps arrived in #131, 2a1c9fa). Ours to
-    regenerate, not 7f's.
+EVERY MISS RECORDED ON 2026-10-25 IS CLOSED, and no arm carries an xfail any more:
+  * RETRIEVAL (Q5 tools, Q7 items, Q9 figure title): the walk's `tools` and `ipd_items` selects
+    return them, since 2026-11-30.
+  * EXTRACTION (Q2, Q3's condition, Q5's tool name, Q8's warning, Q10's prose): doc-tools #170
+    emits them, and `mrad.ttl` was regenerated from its merged output on 2026-11-30.
+  * FIXTURE LAG (Q4's steps): the same regeneration.
+IN THE TRIPLES IS NOT IN THE WALK. The arms of the last two kinds ask the triples only. No select
+of the walk returns the isolation steps, the procedure steps, the warning, the tool's name or the
+planning prose, and nothing here says it does. Q8 is the SAFETY one.
+
 An answer is citable below the data module exactly when its text sits on its own node, so each
 text arm also measures whether its paragraph can be cited.
-A defect arm is `xfail(strict=True, raises=AssertionError)`. When the defect is fixed the arm
-XPASSes and goes red, so its marker has to come off. A crash is not a recorded miss.
 
-The walk's own contract (`walk-MRAD-ARR-0417.json`) changes only by ruling. So the retrieval
-fixes are proposed in docs/measurements/2026-10-25-ask-the-manual-mrad-arr-0417.md, not applied
-here.
+The walk's own contract (`walk-MRAD-ARR-0417.json`) changes only by ruling. Its `tools` and
+`ipd_items` were ordered by the architect, for 2026-11-30.
 
 Run: uv run --frozen pytest tests/test_ask_the_manual_mrad_arr_0417.py -q
 """
@@ -118,14 +115,6 @@ def _walk_says(walk, *values) -> bool:
     return all(str(v) in got for v in values)
 
 
-RETRIEVAL = pytest.mark.xfail(strict=True, raises=AssertionError,
-                              reason="DEFECT retrieval: in the triples, no walk select returns it")
-EXTRACTION = pytest.mark.xfail(strict=True, raises=AssertionError,
-                               reason="DEFECT extraction: in the source XML, not in the triples")
-FIXTURE_LAG = pytest.mark.xfail(strict=True, raises=AssertionError,
-                                reason="DEFECT fixture lag: doc-tools main emits it, mrad.ttl predates")
-
-
 # --- the matchers can see what is there ---------------------------------------------------------
 
 def test_control_the_walk_matcher_finds_what_the_walk_returns(walk):
@@ -163,7 +152,7 @@ def test_Q10_how_often_is_the_array_inspected(walk):
     assert _walk_says(walk, PLAN, "180 days")
 
 
-# --- retrieval: the triples carry it, the walk does not return it --------------------------------
+# --- retrieval: the triples carry it, and the walk returns it ------------------------------------
 
 _TOOLS = """PREFIX mil: <http://edgy-solutions.com/ontology/mil#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
@@ -180,7 +169,6 @@ def test_Q5_the_triples_name_the_tool_for_both_procedures(graph):
     assert got == {(RM, "ODM-SE-0001"), (INS, "ODM-SE-0001")}
 
 
-@RETRIEVAL
 def test_Q5_what_tools_do_i_need(walk):
     """Q5. What tools do I need for the remove and the install?"""
     assert _walk_says(walk, "ODM-SE-0001")
@@ -191,7 +179,6 @@ def test_Q7_the_triples_list_the_gasket_and_the_screws(graph):
     assert {("ODM-GS-0002", 1), ("ODM-SC-0003", 2)} <= got
 
 
-@RETRIEVAL
 def test_Q7_do_i_need_a_new_gasket_or_screws(walk):
     """Q7. What else is in the assembly: the connector gasket, the two screws?"""
     assert _walk_says(walk, "ODM-GS-0002", "ODM-SC-0003")
@@ -201,49 +188,42 @@ def test_Q9_the_triples_carry_the_figure_title(graph):
     assert _in_triples(graph, "Array Module Assembly")
 
 
-@RETRIEVAL
 def test_Q9_the_walk_names_the_figure(walk):
     assert _walk_says(walk, "Array Module Assembly")
 
 
-# --- extraction: in the source XML, not in the triples -------------------------------------------
+# --- extraction: in the triples (no walk select returns it) -----------------------------------------
 
-@EXTRACTION
 def test_Q2_what_do_i_check_first(graph):
     """Q2. What do I check first, and then what? 421A's isolation tests."""
     assert _in_triples(graph, "Re-run BIT. Does fault code MRAD-ARR-0417 report again?")
     assert _in_triples(graph, "Check the array module power LED")
 
 
-@EXTRACTION
 def test_Q3_on_what_condition_do_i_replace(graph):
     """Q3, the condition: the replace action is the 'yes' answer of the reseat test."""
     assert _in_triples(graph, "Replace array module.")
 
 
-@FIXTURE_LAG
 def test_Q4_in_what_order(graph):
     """Q4. In what order? The steps of 520A, then 720A. `refersToDataModule` is a set, so the
-    walk's ORDER BY ?dmc puts 520A first only because of the codes' spelling. doc-tools #131
-    emits each procedure's steps as an rdf:List of `mil:ProceduralStep` with `mil:hasStepText`."""
+    walk's ORDER BY ?dmc puts 520A first only because of the codes' spelling. Within each
+    procedure the steps are an rdf:List of `mil:ProceduralStep` with `mil:hasStepText`."""
     assert _in_triples(graph, "Disconnect the array module connector")
     preds = {str(p).rsplit("#", 1)[-1] for p in graph.predicates()}
     assert preds & {"stepIndex", "first", "rest"}
 
 
-@EXTRACTION
 def test_Q5_what_the_tool_is_called(graph):
-    """Q5, the name: the triples label the tool with its part number only."""
+    """Q5, the name: the tool node's label."""
     assert _in_triples(graph, "array module extraction tool")
 
 
-@EXTRACTION
 def test_Q8_any_warning_before_i_start(graph):
     """Q8. Any warning before I start? SAFETY: both 520A and 720A warn 'Disconnect power before
-    removal.', and the walk sends a mechanic to 520A without it."""
+    removal.' The triples carry it; the walk still sends a mechanic to 520A without it."""
     assert _in_triples(graph, "Disconnect power before removal.")
 
 
-@EXTRACTION
 def test_Q10_what_the_inspection_involves(graph):
     assert _in_triples(graph, "inspect the array face for physical damage")
