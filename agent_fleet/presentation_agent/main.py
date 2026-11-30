@@ -1061,8 +1061,14 @@ _PROJECTED_ARCHETYPES: Dict[str, tuple] = {
     #
     # `absent_reason` ({column key: short phrase}): envelope-level, served so cortex draws the
     # producer's words in a null cell instead of "-". Ruled by Chris 11-19; never a 0.
+    #
+    # `data_provenance` (2026-11-25): the two fin lookups (fin:FiscalCalendarPeriods,
+    # fin:HierarchyChildren) read a declared asset as the caller, and the card must say which one
+    # (ADR-0065:133; tests/finance/test_provenance_arrives_whole.py). Verbatim, like the series
+    # archetypes'. A producer that sends none carries none.
     "INSTANCES_BY_PROPERTY": ("rows", ("title", "target", "columns", "row_identity",
-                                       "state_vocabulary", "group_by", "absent_reason")),
+                                       "state_vocabulary", "group_by", "absent_reason",
+                                       "data_provenance")),
 
     # ── FLOW_DECOMPOSITION (Lane 1; held from 0.4.81, opened 2026-11-23). Runbook site 2. ──
     #
@@ -1081,6 +1087,18 @@ _PROJECTED_ARCHETYPES: Dict[str, tuple] = {
     # carries a passthrough key only when the producer supplied it, so a column card is unchanged.
     # The seal is tests/finance/test_the_flow_table_reaches_the_card.py.
     "FLOW_DECOMPOSITION": ("rows", ("value_label", "render", "verdict", "data_provenance", "walk")),
+
+    # ── WATERFALL (Lane 1; the architect's order, via Chris, 2026-11-26). Runbook site 2. ──
+    #
+    # The walk over a flow decomposition's level-1 edges. #553 admitted the archetype and declared
+    # `mesh:Waterfall` but left this row out, so a WATERFALL answer degraded to KNOWLEDGE_DOCUMENT
+    # and cortex's Waterfall card never received its fields. The passthrough is cortex-ui's
+    # `WATERFALL_ENVELOPE_FIELDS` (src/archetypes/waterfall/contract.ts), in its order. `walk` is
+    # REQUIRED by that contract (a missing walk is the card's `walk_missing` refusal), but it is
+    # carried here like every passthrough key: only when the producer supplied it. The card draws
+    # the refusal; the projector does not invent a walk. The seal is
+    # tests/finance/test_the_waterfall_reaches_the_card.py.
+    "WATERFALL": ("rows", ("walk", "value_label", "render", "verdict", "data_provenance")),
 }
 
 

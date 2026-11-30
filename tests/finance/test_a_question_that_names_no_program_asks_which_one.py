@@ -151,6 +151,43 @@ def test_control_a_param_that_is_not_a_version_still_follows_its_row(tmp_path, m
     assert engine._declared_param_required(row, "program_id") is False
 
 
+# -- (c3) a period the row lists is required whatever its declaration says --------------------------
+# Merged with master's ("A flow row can read one fiscal period, or the program through it"): a
+# read that names no period sums every period, so the row's `required` cannot waive it either.
+
+def _period_row_declared_not_required(tmp_path, monkeypatch):
+    from tests.finance.test_a_flow_total_reads_one_period_or_through_it import (
+        FN_EV, contracts_raw, declare, ev_row)
+    raw = ev_row()
+    for name in measure_verbs._PERIOD_PARAMS:
+        raw["inputs"]["params"][name] = {"required": False}
+    row = declare(monkeypatch, tmp_path, {FN_EV: raw}, contracts_raw())[FN_EV]
+    assert not set(measure_verbs._PERIOD_PARAMS) & set(row.required_params), "the fixture must declare them not required"
+    return row
+
+
+def test_a_listed_period_is_required_even_when_its_row_says_not(tmp_path, monkeypatch):
+    row = _period_row_declared_not_required(tmp_path, monkeypatch)
+    with pytest.raises(HTTPException) as e:
+        engine._declared_envelope(row, {"program_id": "NP-ALPHA"})
+    assert e.value.status_code == 422
+    assert e.value.detail["needs_slots"] == list(measure_verbs._PERIOD_PARAMS)
+
+
+def test_a_listed_period_declared_not_required_is_registered_mandatory(tmp_path, monkeypatch):
+    registered = _registered(monkeypatch, _period_row_declared_not_required(tmp_path, monkeypatch))
+    assert {registered[n] for n in measure_verbs._PERIOD_PARAMS} == {_asked(True)}
+
+
+def test_control_program_id_of_the_same_period_row_follows_its_declaration(tmp_path, monkeypatch):
+    from tests.finance.test_a_flow_total_reads_one_period_or_through_it import (
+        FN_EV, contracts_raw, declare, ev_row)
+    raw = ev_row()
+    raw["inputs"]["params"]["program_id"] = {"required": False}
+    row = declare(monkeypatch, tmp_path, {FN_EV: raw}, contracts_raw())[FN_EV]
+    assert engine._declared_param_required(row, "program_id") is False
+
+
 # -- (d) the route's refusal --------------------------------------------------------------------
 
 def test_a_declared_row_missing_its_required_param_is_a_422_naming_it(tmp_path):
