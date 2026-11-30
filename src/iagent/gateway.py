@@ -3244,12 +3244,48 @@ async def finance_measure(
     `needs_slots` is relayed unchanged (it is the declared refusal for a missing slot, not a
     policy refusal); every other >= 400 goes through `relay_refusal` as `export_package` does.
     A 200 is the engine's envelope, untouched."""
+    rr = await _finance_engine_post(f"/measure/{fn}", body, request, timeout_s=20.0,
+                                    user_email=current_user.authz_id)
+    return _engine_answer(rr, f"/measure/{fn}")
+
+
+# What of an engine's `Content-Disposition` a browser is handed: a plain name, nothing else.
+_ATTACHMENT = re.compile(r'^attachment; filename="[A-Za-z0-9_.-]+"$')
+
+
+@app.post("/finance/drill_rows/download")
+async def finance_drill_rows_download(
+    body: FinanceMeasureBody,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    """The rows a drill value names, as a file: a thin relay to finance_agent
+    `/drill_rows/download` (the page is `fin_drill_rows`, through `finance_measure` above). Not a
+    mesh verb and not an MCP door: an answer cannot carry file bytes. The person's own bearer and
+    `authz_id` go with it, so the engine reads the rows as the person. Refusals are
+    `finance_measure`'s: the engine's own status and body."""
+    rr = await _finance_engine_post("/drill_rows/download", body, request, timeout_s=60.0,
+                                    user_email=current_user.authz_id)
+    kind, disposition = rr.headers.get("content-type"), rr.headers.get("content-disposition", "")
+    if rr.status_code != 200 or not kind or not _ATTACHMENT.match(disposition):
+        raise HTTPException(status_code=502, detail={
+            "error": "fin_download_not_a_file", "engine_status": rr.status_code,
+            "message": f"the engine answered {rr.status_code} on /drill_rows/download with no file."})
+    return Response(content=rr.content, headers={
+        "Content-Type": kind, "Content-Disposition": disposition,
+        "X-Content-Type-Options": "nosniff"})
+
+
+async def _finance_engine_post(route: str, body: FinanceMeasureBody, request: Request, *,
+                               timeout_s: float, user_email: str) -> httpx.Response:
+    """finance_agent's answer on `route`, asked as the person. A refusal is raised with the engine's
+    own status and body; an engine that cannot be reached is a 502."""
     bearer = _user_bearer(request)
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with httpx.AsyncClient(timeout=timeout_s) as client:
             rr = await client.post(
-                f"{_ENGINE_FIN_URL}/measure/{fn}",
-                json={"params": body.params, "user_email": current_user.authz_id},
+                f"{_ENGINE_FIN_URL}{route}",
+                json={"params": body.params, "user_email": user_email},
                 headers={"Authorization": f"Bearer {bearer}"},
             )
     except Exception as exc:
@@ -3258,8 +3294,7 @@ async def finance_measure(
         })
 
     if rr.status_code == 422:
-        raise HTTPException(status_code=422,
-                            detail=_engine_refusal_detail(rr, f"/measure/{fn}"))
+        raise HTTPException(status_code=422, detail=_engine_refusal_detail(rr, route))
     if rr.status_code >= 400:
         try:
             body_json = rr.json()
@@ -3268,8 +3303,7 @@ async def finance_measure(
             detail = getattr(rr, "text", "engine refused")
         raise HTTPException(status_code=rr.status_code,
                             detail=_detail_with_message(rr.status_code, relay_refusal(detail)))
-
-    return _engine_answer(rr, f"/measure/{fn}")
+    return rr
 
 
 @app.get("/plan/state_version")

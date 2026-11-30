@@ -1497,6 +1497,18 @@ def _classify_route(
     return _ROUTING_MATCHED, predicate, telemetry
 
 
+#: How long an ask waits for a specialist engine, and for the generalist. An engine run handed to
+#: Restate must end before its caller stops waiting (the architect, 2026-11-28), so each is also
+#: sent to the engine.
+SPECIALIST_TIMEOUT_S = 1800
+GENERALIST_TIMEOUT_S = 300
+
+
+def _run_deadline(headers: Dict[str, str], timeout_s: float) -> Dict[str, str]:
+    """`headers` plus this caller's own timeout: the engine stops the run before it."""
+    return {**headers, "X-Run-Deadline-S": str(timeout_s)}
+
+
 def _telemetry_headers(config, caller_token: str = "") -> Dict[str, str]:
     """The ADR-0038 trace/session headers the supervisor puts on every outbound engine call.
 
@@ -2059,8 +2071,8 @@ def _call_engine_a_fallback(
     response = requests.post(
         f"{RESTATE_ANALYST_URL}/analyze",
         json=payload,
-        headers=_tele_headers or None,
-        timeout=300,
+        headers=_run_deadline(_tele_headers, GENERALIST_TIMEOUT_S),
+        timeout=GENERALIST_TIMEOUT_S,
     )
     response.raise_for_status()
     data = response.json()
@@ -3795,8 +3807,9 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
         response = requests.post(
             endpoint,
             json=payload,
-            headers=_telemetry_headers(config, caller_token=_caller_token) or None,
-            timeout=1800,
+            headers=_run_deadline(
+                _telemetry_headers(config, caller_token=_caller_token), SPECIALIST_TIMEOUT_S),
+            timeout=SPECIALIST_TIMEOUT_S,
         )
         # A REFUSAL IS AN ANSWER. An engine that says "this caller lacks the grant" has
         # answered correctly; reading its 401/403/409 as an outage tells the user the system
