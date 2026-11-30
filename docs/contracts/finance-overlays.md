@@ -1087,7 +1087,31 @@ value the answer served, and the router never fills it from a question; a call w
 engine's own question. A value it did not serve is 400 `drill_invalid`; one
 for a measure that has changed is 409 `drill_stale`. The read cannot be pinned to an as-of, so it is made
 now and refused, with no rows, as 409 `as_of_moved` when its as-of is not the one inside the value.
-Series and state-kind answers serve no drill, except as follows.
+State-kind answers serve no drill, and a series answer serves one only where a series declares
+`evidence`. Besides a flow's edges, these amounts open:
+
+**A walk's two totals.** `walk.start` and `walk.end` of a dataset flow answer each carry `row_count` and,
+with an as-of, a `drill`. On a `minus` row both ends carry the root's count and the root's value (path
+`[]`): each end was summed over every row. On a `compare` row the value adds the param `walk_end`
+(`"start"` or `"end"`); start is `version_b`, end is `version_a`, and the rows are those of that version
+(`contract.version_column`), so a third held version is in neither end. `walk_end` is taken only by a row
+that takes `version_a` and `version_b`, only as exactly `start` or `end`, and only with path `[]` and no
+members. A param set the row does not take is 409 `drill_stale`; a bad value or path is 400
+`drill_invalid`; both before any read. An end's rows, summed with the row's op, equal that end's
+`value_exact`.
+
+**A series point.** An entry of `render.series` on a dataset `MULTI_SERIES` row may declare `evidence`:
+`period` (the rows of the point's own period), `through` (every row up to and including it, in the
+declared calendar's order; the series must say `cumulative: true`) or `program` (every row of the
+program, for a constant such as BAC). A series that declares none opens nothing. A state row or a flow
+row refuses `evidence` at load, as does a word outside the three, `through` without `cumulative: true`,
+and `period` or `program` with it; each refusal names the file. Each served row then carries
+`evidence: {<series key>: {row_count, drill}}` (no `drill` with no as-of), the answer carries
+`limits.max_rows`, and `drill_unavailable` when there is no as-of; a row that declares none serves none
+of these, byte for byte as before. The served `series` entries carry `evidence` as declared. The value
+names `program_id`, `period`, `series` and `evidence`, path `[]`, no members; the series is checked to
+be declared with that word (else 409 `drill_stale`), the period to be one of the row's calendar, and the
+counts come from the one read the points were reduced from.
 
 Over the dataset, every RANKED row of `fin_variance_drivers` carries `row_count` and `drill`, and the
 answer carries `limits.max_rows`: the rows are those whose `control_account` (or `work_package`, by

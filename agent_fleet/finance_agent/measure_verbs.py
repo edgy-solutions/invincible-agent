@@ -90,13 +90,13 @@ try:  # the declared fiscal calendars, with the same two-way import
 except ImportError:
     from agent_fleet.finance_agent import fiscal_calendar as _fiscal_calendar
 try:  # engine-fin's own rule ids, with the same two-way import
-    from asset_inputs import (RULES as _FIN_RULES, period_phrase as _period_phrase,
-                              hierarchy_levels as _hierarchy_levels, ROLE_CONTROL_ACCOUNT as _ROLE_CA,
-                              ROLE_WORK_PACKAGE as _ROLE_WP)
+    from asset_inputs import (EVIDENCE_THROUGH, EVIDENCE_WORDS, RULES as _FIN_RULES,
+                              period_phrase as _period_phrase, hierarchy_levels as _hierarchy_levels,
+                              ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
 except ImportError:
     from agent_fleet.finance_agent.asset_inputs import (
-        RULES as _FIN_RULES, period_phrase as _period_phrase, hierarchy_levels as _hierarchy_levels,
-        ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
+        EVIDENCE_THROUGH, EVIDENCE_WORDS, RULES as _FIN_RULES, period_phrase as _period_phrase,
+        hierarchy_levels as _hierarchy_levels, ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
 
 def _default_seed_dir() -> Path:
     """`<repo>/policy/measure_verbs`, found by walking up rather than counting levels: in the
@@ -728,19 +728,50 @@ def _check_period(ds: dict, params: tuple[str, ...]) -> None:
                              f"({column!r} is not in their `additive_over`)")
 
 
+def _check_evidence(raw: Any, *, refused_on: str = "") -> None:
+    """The `evidence` a series of `render.series` may declare: the rows its points were computed
+    from, which only the declaration can name (`asset_inputs.EVIDENCE_WORDS`). `refused_on` names
+    the row that cannot carry one (a state row, a flow row); "" is a dataset series row. A running
+    series says `through` and no other does: a `through` figure is a sum that grows with the
+    period, and a `period` or `program` one is not. ValueError."""
+    if not isinstance(raw, list):
+        return
+    for s in raw:
+        if not isinstance(s, dict) or "evidence" not in s:
+            continue
+        key, word = s.get("key"), s["evidence"]
+        if refused_on:
+            raise ValueError(f"render.series {key!r} declares evidence; only a dataset series row's points "
+                             f"open to rows, and this is {refused_on}")
+        if not isinstance(word, str) or word not in EVIDENCE_WORDS:
+            raise ValueError(f"render.series {key!r} evidence {word!r} is not one of {list(EVIDENCE_WORDS)}")
+        running = s.get("cumulative") is True
+        if word == EVIDENCE_THROUGH and not running:
+            raise ValueError(f"render.series {key!r} evidence is 'through', which a running series only has; "
+                             f"declare cumulative: true")
+        if word != EVIDENCE_THROUGH and running:
+            raise ValueError(f"render.series {key!r} is cumulative: true, so its evidence is 'through', "
+                             f"not {word!r}")
+
+
 def _check_series(rnd: dict, *, single: bool) -> tuple[tuple[dict[str, Any], ...], Optional[dict[str, Any]]]:
     """`render.series` and `render.target` of a MULTI_SERIES row, validated on the SDK's shared
     models (Fork A1, ruled 2026-11-05): each series a `MeasureSeries`, the target a
     `MeasureSeriesReference`. Served as written; the models only refuse. ValueError.
 
     `single` is a state row: its function returns one value per period, so it declares one series,
-    and its reference is a constant (a reference series would be the series itself)."""
+    and its reference is a constant (a reference series would be the series itself).
+
+    A series' `evidence` is the engine's own key, not the SDK model's (which forbids extras): it is
+    held by `_check_evidence`, and the model is given the series without it."""
     raw = rnd["series"]
     if not isinstance(raw, list) or not raw:
         raise ValueError("render.series must be a non-empty list")
+    _check_evidence(raw, refused_on="a state row" if single else "")
     try:
         for s in raw:
-            MeasureSeries.model_validate(s)
+            MeasureSeries.model_validate({k: v for k, v in s.items() if k != "evidence"}
+                                         if isinstance(s, dict) else s)
     except ValueError as exc:  # pydantic's ValidationError is one
         raise ValueError(f"render.series is not the SDK's MeasureSeries shape: {exc}") from None
     series = tuple(dict(s) for s in raw)
@@ -987,6 +1018,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         _need(raw, "render.series")
         series, reference = _check_series(rnd, single=kind == KIND_STATE)
     else:
+        _check_evidence(rnd.get("series"), refused_on="a flow row" if kind == KIND_DATASET else "a state row")
         series, reference = (), dict(rnd["target"]) if rnd.get("target") else None
     if pol["status"] not in _STATUSES:
         raise ValueError(f"policy.status {pol['status']!r} is not one of {sorted(_STATUSES)}")
