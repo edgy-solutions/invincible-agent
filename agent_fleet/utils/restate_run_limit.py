@@ -268,6 +268,11 @@ class LimitedContext:
         # with 1 s left took over 3 s. The run has its own attempts.
         if openai and hasattr(getattr(model, "client", None), "max_retries"):
             model.client.max_retries = 0
+        # smolagents retries what it reads as a rate limit: any error with "429" in its text, and a
+        # timeout's text holds the digits of its own value. It sleeps minutes, past the deadline,
+        # then calls the model for a caller that has left.
+        if hasattr(getattr(model, "retryer", None), "max_attempts"):
+            model.retryer.max_attempts = 1
         for name in ("generate", "generate_stream"):
             original = getattr(model, name, None)
             if original is None:

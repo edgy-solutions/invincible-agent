@@ -39,8 +39,9 @@ carry cited values `{value, evidence_ref}`.
 - `tools`, `ipd_items` and `warnings` (ordered by the architect, 2026-11-30) are the same walk's, beside
   `citations` so that `citations` stays what `GROUND-TRUTH.json` pins: the support equipment each cited
   procedure requires; every catalog item of the illustrated parts module with its figure's title, its
-  quantity as the manual's own text; and every safety warning of the isolation module and the modules it
-  refers to, with its place in the module.
+  quantity as the manual's own text; and every warning in the required-safety section of the isolation
+  module and of the modules it refers to, with its place in the module. A warning inside a procedure's step
+  is not in the graph, so the walk does not return it.
 - `options` are `GROUND-TRUTH.json`'s four. Each one's `dmcs` is split by what it is
   (OVERRULED, architect 2026-10-17: 421A is the module an option comes FROM, not a procedure):
   - `procedures[]` holds only the procedural modules: `520A` then `720A` for the two replace

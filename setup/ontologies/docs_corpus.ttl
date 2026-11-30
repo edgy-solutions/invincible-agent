@@ -94,9 +94,9 @@ docs:runbook-rolling-a-service a mesh:DocPage ;
   rdfs:label "Rolling a service" ;
   mesh:doc_kind "how-to" ;
   mesh:audience_hint "ARCHITECT" ;
-  mesh:source "docs/pages/697e892a38020c7d764817696f3f56c2fa5236074a82a4a0378ddc71ef7c346e/rolling-a-service.md" ;
-  mesh:source_committed_at "2026-11-24T15:45:51-06:00" ;
-  mesh:body_sha "697e892a38020c7d764817696f3f56c2fa5236074a82a4a0378ddc71ef7c346e" .
+  mesh:source "docs/pages/d47e047a1cb575f5328f265e2428dab37832724231dd95706f650e6ffb6b3877/rolling-a-service.md" ;
+  mesh:source_committed_at "2026-11-29T22:23:20-06:00" ;
+  mesh:body_sha "d47e047a1cb575f5328f265e2428dab37832724231dd95706f650e6ffb6b3877" .
 # rolling-a-service.md: explains none — an honest row, not an omission.
 
 docs:runbook-writing-a-walk-sheet a mesh:DocPage ;
