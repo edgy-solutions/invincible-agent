@@ -611,6 +611,8 @@ async def lifespan(application: FastAPI):
     # IAGENT_ANSWER_PATH: a value other than the two names refuses the start (ADR-0072 §4, amended
     # 2026-11-24), so a mistyped flag can never quietly measure the Dagster path.
     _answer_path()
+    # MINIO_ACCESS_KEY and MINIO_SECRET_KEY: no default, so a BFF with none refuses the start.
+    _require_minio_keys()
     await init_db()
     # A content kind's `on_promotion` row must name a workflow that declares a start this BFF can
     # build; a misdeclared row refuses the start (rows without it are skipped).
@@ -14427,9 +14429,23 @@ from fastapi import HTTPException, Query
 from urllib.parse import urlparse
 
 _MINIO_ENDPOINT_URL = os.getenv("MINIO_ENDPOINT_URL", "http://iagent-minio:9000")
-_MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "minio-sandbox")
-_MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "minio-sandbox-secret")
+# From configuration only: the lifespan refuses to start without both (`_require_minio_keys`).
+_MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "")
+_MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "")
 _MINIO_REGION = os.getenv("MINIO_REGION", "us-east-1")
+
+
+def _require_minio_keys(environ=None) -> None:
+    """Refuse the BFF's start without its document store's key pair.
+
+    The pair used to default to a literal in this file. A literal here is a credential in source,
+    and a BFF that starts on it signs every document read with a key nobody configured.
+    """
+    env = os.environ if environ is None else environ
+    missing = [n for n in ("MINIO_ACCESS_KEY", "MINIO_SECRET_KEY") if not (env.get(n) or "").strip()]
+    if missing:
+        raise RuntimeError(f"{' and '.join(missing)} must be set: the document store's key pair has "
+                           "no default")
 
 #: Bucket-name convention: doc-tools writes per-domain buckets like
 #: ``doc-tools-maintenance`` / ``doc-tools-manufacturing``. The portion
