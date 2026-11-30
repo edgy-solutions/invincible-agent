@@ -487,3 +487,18 @@ def test_13_an_offset_past_a_rows_rows_is_an_empty_page(served, offset):
     status, got = page(served, row["drill"], offset, 5)
     assert status == 200 and got["rows"] == [] and got["total_count"] == row["row_count"], got
     assert page(served, row["drill"], 0, 5)[1]["rows"], "the control: offset 0 serves rows"
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_14_the_restatements_are_the_ones_served_without_the_drill(served, monkeypatch, level):
+    """The shipped row declares a restatement (Q6). Over the dataset one answer carries it beside
+    `limits` and the drills, and opening the rows changes no word of it."""
+    assert engine.SOURCES[FN].explanations, "the control: the shipped row declares a restatement"
+    env = answer(served, level=level, top_n=1000)
+    assert env["limits"]["max_rows"] and env["explanations"], env
+    assert env["rows"] and all(r["row_count"] and r["drill"] for r in env["rows"])
+    monkeypatch.setattr(drill, "annotate_builtin", lambda *a, **k: None)
+    bare = answer(served, level=level, top_n=1000)
+    assert all("drill" not in r for r in bare["rows"]), "the control: nothing opens here"
+    assert bare["explanations"] == env["explanations"]
+    assert "explanations_withheld" not in env and "explanations_withheld" not in bare
