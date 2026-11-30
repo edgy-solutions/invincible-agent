@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 from iagent import gateway as gw
 
@@ -66,3 +69,60 @@ def test_the_gateway_holds_no_default_for_either_key(name):
              if isinstance(n, ast.Call) and ast.unparse(n.func) == "os.getenv"
              and ast.unparse(n.args[0]) == repr(name)]
     assert [ast.literal_eval(n.args[1]) for n in reads] == [""]
+
+
+# The chart gives cortex-bff both names without an overlay naming them. Rendered from the BASE values.
+_REPO = Path(__file__).resolve().parents[1]
+_CHART = _REPO / "helm" / "invincible-agent"
+_FROM_PAIR = {"MINIO_ACCESS_KEY": "render-only-minioBucketInit-accessKey",
+              "MINIO_SECRET_KEY": "render-only-minioBucketInit-secretKey"}
+
+
+def _rendered(tmp_path, monkeypatch, *, values=None):
+    """cortex-bff's own env for the two names, and the render itself."""
+    monkeypatch.setenv("IAGENT_NO_RENDER_OVERLAY", "1")
+    cmd = ["helm", "template", "t", str(_CHART), "-f", str(_REPO / "scripts" / "values-render-placeholders.yaml"),
+           "--show-only", "templates/frontend.yaml"]
+    if values is not None:
+        (tmp_path / "v.yaml").write_text(yaml.safe_dump(values), encoding="utf-8")
+        cmd += ["-f", str(tmp_path / "v.yaml")]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    pods = [d for d in yaml.safe_load_all(r.stdout) if isinstance(d, dict) and d["kind"] == "Deployment"]
+    containers = [c for d in pods for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "cortex-bff"]
+    assert len(containers) == (1 if r.returncode == 0 else 0)
+    return r, {e["name"]: e["value"] for c in containers for e in c["env"] if e["name"] in _NAMES}
+
+
+_helm = pytest.mark.skipif(shutil.which("helm") is None, reason="helm not installed")
+
+
+@_helm
+def test_the_base_chart_gives_the_bff_both_names_from_the_one_pair(tmp_path, monkeypatch):
+    r, env = _rendered(tmp_path, monkeypatch)
+    assert r.returncode == 0, r.stderr[-400:]
+    assert env == _FROM_PAIR
+
+
+@_helm
+def test_the_bffs_own_value_wins(tmp_path, monkeypatch):
+    r, env = _rendered(tmp_path, monkeypatch, values={
+        "cortexBff": {"env": {"MINIO_ACCESS_KEY": "its-own"}},
+        "agentFleet": {"env": {"MINIO_ACCESS_KEY": "the-fleets"}}})
+    assert r.returncode == 0, r.stderr[-400:]
+    assert env == {**_FROM_PAIR, "MINIO_ACCESS_KEY": "its-own"}
+
+
+@_helm
+@pytest.mark.parametrize("name", _NAMES)
+def test_a_value_the_fleet_sets_is_not_hidden_by_the_pair(tmp_path, monkeypatch, name):
+    """It reaches the pod through the configmap's envFrom, which a container env would beat."""
+    r, env = _rendered(tmp_path, monkeypatch, values={"agentFleet": {"env": {name: "the-fleets"}}})
+    assert r.returncode == 0, r.stderr[-400:]
+    assert env == {n: v for n, v in _FROM_PAIR.items() if n != name}
+
+
+@_helm
+def test_an_empty_fleet_value_is_not_a_value(tmp_path, monkeypatch):
+    r, env = _rendered(tmp_path, monkeypatch, values={"agentFleet": {"env": {n: "" for n in _NAMES}}})
+    assert r.returncode == 0, r.stderr[-400:]
+    assert env == _FROM_PAIR

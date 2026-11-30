@@ -189,12 +189,17 @@ spec:
             {{- end }}
             {{- if .Values.cortexBff.env }}
             {{- range $k, $v := .Values.cortexBff.env }}
+            {{- $derived := include "invincible-agent.minioEnvIsDerived" (dict "k" $k "v" $v) }}
+            {{- /* A container env beats the configmap's envFrom, so a derived value would hide the one
+            agentFleet.env sets by hand. That one is left to arrive through envFrom. */}}
+            {{- if not (and $derived (get ($.Values.agentFleet.env | default dict) $k)) }}
             - name: {{ $k }}
-              {{- if include "invincible-agent.minioEnvIsDerived" (dict "k" $k "v" $v) }}
+              {{- if $derived }}
               value: {{ include "invincible-agent.minioEnvValue" (dict "k" $k "root" $) | quote }}
               {{- else }}
               value: {{ $v | quote }}
               {{- end }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- with .Values.cortexBff.answerPath }}

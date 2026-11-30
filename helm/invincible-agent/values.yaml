@@ -2003,7 +2003,7 @@ cortexBff:
     limits:
       cpu: 500m
       memory: 512Mi
-  # Extra env for the pod; maps MERGE with an overlay's own `env:` (values-sandbox adds MinIO).
+  # Extra env for the pod; maps MERGE with an overlay's own `env:`.
   #   INGEST_RECEIVED_TIMEOUT_SECONDS: a document row that sits at `received` this long is failed
   #     `timeout` by the watchdog. The 600 s bound is the architect's 2026-10-12 ruling. It is
   #     deliberately longer than doc-tools' 30 s sensor tick, because a run queued behind
@@ -2013,7 +2013,12 @@ cortexBff:
   #   INGEST_DOOR_READS_PROCESSABLE_KINDS: POST /ingest refuses a kind absent from the list doc-tools
   #     publishes to PUT /ingest/processable-kinds. OFF in 0.4.49 (registry behaviour unchanged); flipped
   #     ON after doc-tools publishes. ON is deny-by-default: 503 before the first publish, then 400.
+  #   MINIO_ACCESS_KEY, MINIO_SECRET_KEY: cortex-bff refuses to start without both. Empty here means
+  #     agentFleet.env's value of that name if it sets one, and minioBucketInit.accessKey / .secretKey
+  #     if it does not. Set either here for a key of cortex-bff's own.
   env:
+    MINIO_ACCESS_KEY: ""
+    MINIO_SECRET_KEY: ""
     INGEST_RECEIVED_TIMEOUT_SECONDS: "600"
     INGEST_WATCHDOG_INTERVAL_SECONDS: "30"
     INGEST_DOOR_READS_PROCESSABLE_KINDS: "false"
