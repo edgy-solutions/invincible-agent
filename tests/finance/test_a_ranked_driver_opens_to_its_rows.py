@@ -34,6 +34,7 @@ from tests.finance.test_a_flow_row_draws_to_its_declared_depth import b_frame  #
 from tests.finance.test_an_amount_opens_to_the_rows_it_was_computed_from import (  # noqa: E402
     AS_OF, LATER, MovingGate,
 )
+from tests.finance.test_fin_inputs_resolver import _BUILT_IN_PARAMS  # noqa: E402
 from tests.finance.test_the_built_ins_read_the_contracts_calendar import CALS, declare  # noqa: E402
 
 FN = "fin_variance_drivers"
@@ -165,6 +166,23 @@ def test_1_every_ranked_row_opens_to_rows_that_sum_to_its_amounts(served):
     assert outside, "the control: with no window, rows outside the two-period window are drilled"
 
 
+def test_1_a_page_cites_the_read_it_was_served_from(served):
+    value = answer(served)["rows"][0]["drill"]
+    status, got = page(served, value)
+    assert status == 200 and got["data_source"] == {"kind": "asset", "urn": ROW_URN}
+    assert f"Source: {ROW_URN}" in got["data_provenance"] and AS_OF in got["data_provenance"]
+
+
+def test_1_a_built_in_that_does_not_open_carries_no_limits(served):
+    quiet = 0
+    for fn in sorted(set(measures.OUTPUT_URI) - {drill.DRILL_FN, FN}):
+        status, env = call(served, ALICE, fn, {"program_id": ONE, **_BUILT_IN_PARAMS.get(fn, {})})
+        if status == 200 and env["data_source"]["kind"] == "asset":
+            quiet += 1
+            assert "limits" not in env, fn
+    assert quiet and "limits" in answer(served), "the control: built-ins answered from the asset, and the one that opens has it"
+
+
 # -- 2. the seed is as it was ------------------------------------------------------------------------
 
 def _seed_row():
@@ -263,6 +281,7 @@ def test_5_a_value_the_engine_did_not_serve_is_refused_before_any_read(served, m
         "a window that is not a list": _tamper(_doc(windowed), params={"window": json.dumps(a)}),
         "a window of non-strings": _tamper(_doc(windowed), params={"window": "[1]"}),
         "a window that is not JSON": _tamper(_doc(windowed), params={"window": "["}),
+        "a window nested past the parser's depth": _tamper(_doc(windowed), params={"window": "[" * 5000 + "]" * 5000}),
     }
     stale = {
         "an extra param": _tamper(_doc(plain), params={"top_n": "3"}),
