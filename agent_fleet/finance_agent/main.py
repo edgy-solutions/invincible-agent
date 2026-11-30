@@ -36,6 +36,7 @@ import sys
 from contextlib import asynccontextmanager, contextmanager
 import threading
 from datetime import datetime, timezone
+from decimal import Context, Decimal
 from typing import Any, Callable, Iterable, Optional
 
 import httpx
@@ -55,6 +56,7 @@ try:  # flat in the image (/app), packaged in the repo — see §5 of the engine
     import measure_verbs
     import measures
     import state_codec
+    import variance_selection
     from entities import (
         MethodRequired, NotInModel, SourceUnavailable, Unentitled, fiscal_periods, periods_in,
     )
@@ -72,6 +74,7 @@ except ImportError:
     from agent_fleet.finance_agent import measure_verbs
     from agent_fleet.finance_agent import measures
     from agent_fleet.finance_agent import state_codec
+    from agent_fleet.finance_agent import variance_selection
     from agent_fleet.finance_agent.entities import (
         MethodRequired, NotInModel, SourceUnavailable, Unentitled, fiscal_periods, periods_in,
     )
@@ -706,6 +709,7 @@ async def lifespan(app: FastAPI):
     a unit test does not need the mesh to exist.
     """
     asset_inputs.check_config()  # FIN_DATASET_URN set but not honourable: fail here, not on a request
+    variance_selection.declared_selections()  # a bad declared selection stops boot, naming its file
     problems = check_consistency(STATE)
     if problems:
         # FAIL LOUD AT BOOT. A seed with dangling references or a broken funding ladder
@@ -1246,6 +1250,8 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
     if row.kind == measure_verbs.KIND_DATASET:
         if row.archetype == "MULTI_SERIES":
             return _dataset_series_envelope(row, params)
+        if row.archetype == "INSTANCES_BY_PROPERTY":
+            return _variance_envelope(row, params)
         return _dataset_envelope(row, params)
     try:
         # THE ONE SELECTION OF THE STATE (`_measure_source`): unset, the seed; set, the asset as
@@ -1445,6 +1451,161 @@ def _dataset_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any
     return envelope
 
 
+def _variance_refused(code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=422, detail={"error": code, "message": message})
+
+
+def _variance_verdict(sel: "variance_selection.VarianceSelection", out: dict[str, Any], *, n: int,
+                      level_words: str, not_declared: list[str]) -> str:
+    """A MECHANICAL statement of what was ranked and under which declaration. It never says a row
+    was chosen, and never says why a variance happened: choosing is for the people responsible."""
+    if sel.form == "standard":
+        decl = f"the standard's {variance_selection.STANDARD_COUNT} in total at {variance_selection.STANDARD_LEVEL_WORDS}"
+    elif sel.form == "count":
+        decl = f"the program declares {sel.count} in total at {level_words}"
+    elif sel.form == "named":
+        decl = f"the program names {len(sel.elements)} element(s) at {level_words}"
+    else:
+        decl = f"the program declares thresholds at {level_words}"
+    text = (f"{n} candidate(s) are ranked by size, none dropped, under the declaration: {decl}. "
+            f"Choosing among them is left to the people responsible for the program.")
+    if "meets_count" in out:
+        text += (f" {out['meets_count']} meet the declaration and {out['unknown_count']} are unknown "
+                 f"(a percent with a zero base).")
+    if out["at_zero"]:
+        text += f" {out['at_zero']} figure(s) are exactly zero and are not listed."
+    if out["not_carried"]:
+        text += (f" Not carried by the dataset: {', '.join(out['not_carried'])} "
+                 f"(it names no budget and estimate columns).")
+    if not_declared:
+        text += f" Not declared by the program: {', '.join(not_declared)}."
+    if out.get("named_absent"):
+        text += (f" {len(out['named_absent'])} named element(s) are absent from the read: "
+                 + "; ".join(" / ".join(p) for p in out["named_absent"]) + ".")
+    return text
+
+
+def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any]) -> dict[str, Any]:
+    """The envelope of a variance-candidates row (INSTANCES_BY_PROPERTY): the declared selection
+    looked up AFTER program visibility and the cell check (the caller of this function), then the
+    calendar label, then the level, all before the read; a governed read of the ROW'S URN as the
+    caller; the module run once; every candidate ranked and listed, none truncated."""
+    urn, program_id, period = row.dataset_urn, params["program_id"], params["period"]
+    sel = variance_selection.selection_for(program_id)
+    if sel is None:
+        raise _variance_refused("selection_not_declared", variance_selection.not_declared_message(program_id))
+    labels = _row_calendar_labels(row)
+    if labels is None or period not in labels:
+        raise HTTPException(status_code=422, detail={
+            "not_in_model": "period is not a period of the row's calendar"})
+    hierarchy = [c for c, _ in asset_inputs.hierarchy_levels(row.contract)]
+    ca = [c for c, r in asset_inputs.hierarchy_levels(row.contract) if r == asset_inputs.ROLE_CONTROL_ACCOUNT][0]
+    wp = [c for c, r in asset_inputs.hierarchy_levels(row.contract) if r == asset_inputs.ROLE_WORK_PACKAGE][0]
+    level = sel.level or ca
+    below = list(row.levels[1:])
+    if level not in below or hierarchy.index(level) > hierarchy.index(ca):
+        raise _variance_refused(
+            "selection_level_not_held",
+            f"the program's declared level {level!r} is not one of the row's levels at or above the "
+            f"control account ({[c for c in below if c in hierarchy[:hierarchy.index(ca) + 1]]})")
+    depth = below.index(level) + 1
+    bad = [list(p) for p in sel.elements if len(p) != depth]
+    if bad:
+        raise _variance_refused(
+            "selection_elements_not_paths",
+            f"{len(bad)} named element(s) are not paths of {depth} name(s), the depth of level "
+            f"{level!r} below the scope; first: {bad[0]}")
+    receipts: list[dict[str, Any]] = []
+    try:
+        with _asset_read_errors(urn):
+            elements = asset_inputs.read_variance_rows(
+                _ticketed_reader(receipts), urn, row.levels, level, wp,
+                row.contract.period_column, row.variances, program_id, row.contract,
+                period=period, calendar_labels=labels)
+            try:
+                out = measure_verbs.run_variances(elements, row, sel)
+            except ValueError as exc:
+                log.warning("variance measure %s refused the rows: %s", row.measure_id, type(exc).__name__)
+                raise asset_inputs.ContractViolation(
+                    "refused_by_module", "the measure's module refused the asset's rows") from None
+    except NotInModel as exc:
+        raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
+    cats = {c.id: c for c in variance_selection.CATEGORIES}
+    rows: list[dict[str, Any]] = []
+    for r in out["rows"]:
+        path = r["path"]
+        pct = r["percent"]
+        item: dict[str, Any] = {"identity": json.dumps([*path, r["category_id"]], ensure_ascii=False),
+                                "rank": r["rank"], "element": path[-1]}
+        if len(path) > 1:
+            item["under"] = " / ".join(path[:-1])
+        item.update({"category": cats[r["category_id"]].label, "category_id": r["category_id"],
+                     "amount": r["amount"],
+                     # a percent is a ratio: the exact Decimal is what was compared, the float shown is
+                     # rounded to two places; None (never 0) where the base is zero
+                     "percent": None if pct is None else float(pct.quantize(Decimal("0.01"))),
+                     "percent_exact": None if pct is None else format(Context(prec=28).create_decimal(pct), "f"),
+                     "favourable": r["amount"] > 0})
+        if "meets" in r:
+            item["meets"] = r["meets"]
+        rows.append(item)
+    measures._emit_money(rows, money_fields=("amount",))
+    chosen = {c.id for c in sel.categories}
+    not_declared = [c.id for c in variance_selection.CATEGORIES if c.id not in chosen]
+    at_ca = level == ca
+    level_words = variance_selection.STANDARD_LEVEL_WORDS if at_ca else level
+    columns = [{"key": "rank", "label": "Rank"}, {"key": "element", "label": level}]
+    if depth > 1:
+        columns.append({"key": "under", "label": "Under"})
+    columns += [{"key": "category", "label": "Category"}, {"key": "amount", "label": "Amount"},
+                {"key": "percent", "label": "Percent"}]
+    if sel.form in ("threshold", "named"):
+        columns.append({"key": "meets", "label": "Meets the declaration"})
+    declared: dict[str, Any] = {"form": sel.form, "level": level, "at_control_account": at_ca}
+    if sel.form == "standard":
+        declared["standard"] = {"count": variance_selection.STANDARD_COUNT,
+                                "level": variance_selection.STANDARD_LEVEL_WORDS}
+    if sel.form == "count":
+        declared["count"] = sel.count
+    if sel.form == "named":
+        declared["elements"] = [list(p) for p in sel.elements]
+    bounds = dict(sel.thresholds)
+    declared["categories"] = [
+        {"id": c.id, "label": c.label,
+         **({k: (format(v, "f") if k != "rule" else v) for k, v in
+             (("amount", bounds[c.id].amount), ("percent", bounds[c.id].percent), ("rule", bounds[c.id].rule))
+             if v is not None} if sel.form == "threshold" else {})}
+        for c in sel.categories]
+    declared.update({"period": period, "candidates": len(rows), "at_zero": out["at_zero"],
+                     "not_carried": out["not_carried"], "not_declared": not_declared,
+                     **{k: out[k] for k in ("named_absent", "meets_count", "unknown_count") if k in out}})
+    fn = row.measure_id
+    receipt = _the_receipt(receipts, urn)
+    envelope = {
+        "measure": fn,
+        "output_uri": measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
+        "artifact_id": _artifact_id(fn, params, rows),
+        "value_label": row.render.get("value_label", row.name),
+        "render": copy.deepcopy(row.render),
+        "data_provenance": asset_inputs.dataset_provenance(row.banner, urn, receipt, period=(period, "cumulative")),
+        "data_source": {"kind": "asset", "urn": urn},
+        "sources": _answer_sources(urn, receipt),
+        "method": {"measure_id": row.measure_id, "name": row.name, "version": row.version,
+                   "module_sha256": row.module_sha256},
+        "verdict": _variance_verdict(sel, out, n=len(rows), level_words=level_words, not_declared=not_declared),
+        "title": variance_selection.title(sel, period, level, at_ca, len(rows)),
+        "target": {"domain": lookups.DOMAIN},
+        "columns": columns,
+        "row_identity": {"key": "identity"},
+        # a null `meets` is a null percent the declaration compares (threshold only)
+        "absent_reason": {"percent": "the base is zero",
+                          **({"meets": "the base is zero"} if sel.form == "threshold" else {})},
+        "selection": declared,
+        "rows": rows,
+    }
+    return envelope
+
+
 def _row_read_params(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any]) -> dict[str, Any]:
     """The version/period arguments of the row's read: exactly the ones the row takes. The drill
     value carries these and the drill read passes them, so the two cannot disagree."""
@@ -1607,6 +1768,11 @@ def _drill_stale() -> HTTPException:
         "message": "The measure changed after this answer. Ask again for current figures."})
 
 
+#: The shapes whose edges are served a drill value. A value naming a row of any other is refused
+#: before a read: no amount of that answer was computed from the rows the value's path would name.
+_DRILLED_SHAPES = frozenset({"FLOW_DECOMPOSITION", "WATERFALL"})
+
+
 def _drill_read(value: Any, caller: str) -> tuple[dict[str, Any], "measure_verbs.MeasureVerbRow", Any, dict[str, Any]]:
     """`(doc, row, rows, receipt)`: the rows `value` names, read as `caller` and checked against the
     answer's as-of (steps 1 to 5 of the drill's contract, the page's and the download's both).
@@ -1617,7 +1783,7 @@ def _drill_read(value: Any, caller: str) -> tuple[dict[str, Any], "measure_verbs
         raise _drill_invalid() from None
     row = DECLARED.get(doc["measure"])
     if (row is None or row.kind != measure_verbs.KIND_DATASET or not row.levels
-            or row.archetype == "MULTI_SERIES" or row.module_sha256 != doc["module_sha256"]):
+            or row.archetype not in _DRILLED_SHAPES or row.module_sha256 != doc["module_sha256"]):
         raise _drill_stale()
     wanted = {"program_id", *(n for n in (*measure_verbs._VERSION_PARAMS, *measure_verbs._PERIOD_PARAMS)
                               if n in row.params)}
