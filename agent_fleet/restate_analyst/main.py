@@ -1663,7 +1663,12 @@ to decide the next call. Use only what the tools return — never invent data.
 # ---------------------------------------------------------------------------
 # Restate Workflow — BPMNWorkflowRunner
 # ---------------------------------------------------------------------------
-bpmn_workflow = Workflow("BPMNWorkflowRunner")
+try:
+    from spo_step_executor import workflow_options  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.restate_analyst.spo_step_executor import workflow_options
+
+bpmn_workflow = Workflow("BPMNWorkflowRunner", **workflow_options(AGENT_HTTP_TIMEOUT))
 
 
 def _execute_service_task(task: dict) -> dict:
@@ -1681,7 +1686,8 @@ def _execute_service_task(task: dict) -> dict:
     workflows that hit denials could accumulate parked state). A denial is NOT the
     designed-await that legitimately suspends (that's the UserTask branch); it's a
     failure, and failures release state. Transient errors (5xx / network) stay
-    RETRYABLE via raise_for_status — those SHOULD retry.
+    RETRYABLE via raise_for_status — those SHOULD retry. A timeout is not one of
+    them: see `post_engine_run`.
     """
     agent_endpoint = task["agent_endpoint"]
     payload = {
@@ -1702,7 +1708,15 @@ def _execute_service_task(task: dict) -> dict:
         payload.update(task["service_payload"])
     # An engine run ends before this wait does (utils/restate_run_limit.py).
     headers["X-Run-Deadline-S"] = str(AGENT_HTTP_TIMEOUT)
-    resp = requests.post(agent_endpoint, json=payload, headers=headers, timeout=AGENT_HTTP_TIMEOUT)
+    try:
+        from spo_step_executor import StepFailAndRelease, post_engine_run  # type: ignore[no-redef]  # noqa: PLC0415
+    except ImportError:  # pragma: no cover — import path differs by runtime
+        from agent_fleet.restate_analyst.spo_step_executor import StepFailAndRelease, post_engine_run  # noqa: PLC0415
+    try:
+        resp = post_engine_run(agent_endpoint, payload=payload, headers=headers,
+                               timeout=AGENT_HTTP_TIMEOUT, what=f"service task {task['id']!r}")
+    except StepFailAndRelease as exc:
+        raise restate.TerminalError(str(exc), status_code=exc.status_code) from exc
     if resp.status_code in (401, 403):
         # TERMINAL — fail-and-release, do NOT retry-and-park. Situation C.
         raise restate.TerminalError(
@@ -1710,7 +1724,7 @@ def _execute_service_task(task: dict) -> dict:
             f"{task['id']!r} -> {agent_endpoint}; failing workflow (state released)",
             status_code=403,
         )
-    resp.raise_for_status()  # 5xx / network stay RETRYABLE (transient, should retry)
+    resp.raise_for_status()  # other 5xx / network stay RETRYABLE (transient, should retry)
     return resp.json()
 
 
@@ -2748,7 +2762,8 @@ async def _run_definition(
                     raise restate.TerminalError(str(e), status_code=e.status_code)
             _selects = await ctx.run(f"exec_{step.id}", _do_query)
             result = _render(
-                _decl.returns, {"params": _params, **_selects},
+                # An answer journalled before a select was added has no entry for it.
+                _decl.returns, {"params": _params, **_decl.not_asked, **_selects},
                 where=f"declared query {step.verb}.returns",
             )
             outputs[wf.id][step.id] = result

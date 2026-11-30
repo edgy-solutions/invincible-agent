@@ -176,7 +176,7 @@ def window_periods(text: Any) -> list[str]:
     written exactly as `window_text` writes it."""
     try:
         got = json.loads(text) if isinstance(text, str) else None
-    except ValueError:
+    except (ValueError, RecursionError):
         got = None
     if not _strings(got) or not got or window_text(got) != text:
         raise DrillInvalid
