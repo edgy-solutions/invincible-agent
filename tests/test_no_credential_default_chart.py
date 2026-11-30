@@ -362,9 +362,11 @@ def test_with_reconcile_off_the_realm_import_alone_refuses_an_unset_doc_tools_se
 
 # ── the retired MinIO pair stays out of tracked text (gov's item 1 on #586) ─────────────────────
 # The class seal walks parsed YAML, so a comment can bring the retired pair back unseen. This one
-# hashes every token of the tracked text under helm/, scripts/ and tests/ against the retired
-# (length, sha256 prefix) pairs and fails with path:line. It never holds the values: this file
-# must not spell them either.
+# slides a window of each retired literal's length over every line of the tracked text under
+# helm/, scripts/ and tests/, hashes each window, and compares (length, sha256 prefix) with the
+# retired pairs; it fails with path:line. There is no tokenizer, so no form of a line (a shell
+# default, URL userinfo, markdown, trailing punctuation) can hide a literal. A window never spans
+# whitespace: a credential holds none. It never holds the values: this file must not spell them.
 #
 # Out of scope, named, and pending other owners (rotation packet, not this seal): the pair is the
 # os.getenv default of the cortex-bff image proxy in src/iagent/gateway.py (the `_MINIO_ACCESS_KEY`
@@ -372,7 +374,7 @@ def test_with_reconcile_off_the_realm_import_alone_refuses_an_unset_doc_tools_se
 # docs/plans/broker-advertises-unminted-credential.md. Neither file is scanned.
 _RETIRED_PAIRS = {(13, "08a8f62b"), (20, "37d0fd1b")}
 _SCAN_ROOTS = ("helm/", "scripts/", "tests/")
-_TOKEN = re.compile(r"[^\s\"'`,:;=()\[\]{}<>|]+|[A-Za-z0-9_]+")
+_WS = re.compile(r"\s+")
 
 
 def _sha8(token: str) -> str:
@@ -390,9 +392,15 @@ def _retired_pairs() -> set[tuple[int, str]]:
 
 
 def _retired_token_lines(text: str, pairs: set[tuple[int, str]]) -> list[int]:
-    """1-based line numbers holding a token whose (length, sha8) is in `pairs`. Lines only."""
-    return [n for n, line in enumerate(text.split("\n"), 1)
-            if any((len(t), _sha8(t)) in pairs for t in _TOKEN.findall(line))]
+    """1-based line numbers where a window of a retired literal's length hashes to a retired pair.
+    The window slides inside each whitespace-free run, one hash per window. A literal embedded in a
+    longer word (`xLITERALx`) is a hit too: deliberate, an embedding is still the literal."""
+    lengths = sorted({n for n, _ in pairs})
+    return [lineno for lineno, line in enumerate(text.split("\n"), 1)
+            if any((n, _sha8(run[i:i + n])) in pairs
+                   for run in _WS.split(line) if len(run) >= lengths[0]
+                   for n in lengths if len(run) >= n
+                   for i in range(len(run) - n + 1))]
 
 
 def _tracked_text_hits(pairs: set[tuple[int, str]]) -> list[str]:
@@ -400,8 +408,13 @@ def _tracked_text_hits(pairs: set[tuple[int, str]]) -> list[str]:
                            cwd=str(_REPO), timeout=60, check=True).stdout.splitlines()
     hits = []
     for f in files:
+        if f.endswith(".lock"):
+            continue
         try:
-            text = (_REPO / f).read_text(encoding="utf-8")
+            raw = (_REPO / f).read_bytes()
+            if b"\0" in raw:
+                continue
+            text = raw.decode("utf-8")
         except (UnicodeDecodeError, OSError):
             continue
         hits += [f"{f}:{n}" for n in _retired_token_lines(text, pairs)]
@@ -416,19 +429,35 @@ def test_no_tracked_text_carries_a_retired_minio_literal():
 
 def test_the_hash_seal_fires_on_a_planted_token_and_on_no_other():
     """CONTROL. The token is built here at run time and its own (length, sha8) is registered, so the
-    tree never holds a real literal. It must be found in a comment, a quoted value, an `=` pair and
-    a bare word; a clean line and a token of a different hash must not be."""
+    tree never holds a real literal. Every form gov measured must fire: bare, quoted, `K=tok`, a
+    comma list, `{{ tok }}`, `${X:-tok}`, URL userinfo as the user and as the password,
+    `tok/bucket`, `tok.`, `tok!`, `**tok**` and `_tok_`. A token one character short, a different
+    token, or one split by whitespace must not. A token embedded in a longer word (`xtokx`) DOES
+    fire, on purpose: an embedding is still the literal."""
     tok = "synthetic-" + "q" * 9
     pairs = {(len(tok), _sha8(tok))}
-    text = "\n".join([
+    forms = [
         f"# a comment naming {tok} in prose",
+        f"{tok}",
         f'  s3AccessKey: "{tok}"',
         f"  AWS_ACCESS_KEY_ID={tok} \\",
-        "# a clean line",
-        f"# {tok}x is a longer word, a different token",
-    ])
-    assert _retired_token_lines(text, pairs) == [1, 2, 3]
-    assert _retired_token_lines(text, {(len(tok), "00000000")}) == []
+        f"a, b, {tok}, c",
+        f"value: {{{{ {tok} }}}}",
+        f"KEY=${{X:-{tok}}}",
+        f"http://{tok}:pw@host/",
+        f"http://user:{tok}@host/",
+        f"s3://{tok}/bucket",
+        f"the key is {tok}.",
+        f"never {tok}!",
+        f"**{tok}**",
+        f"_{tok}_",
+        f"x{tok}x is embedded and still the literal",
+    ]
+    assert _retired_token_lines("\n".join(forms), pairs) == list(range(1, len(forms) + 1))
+    clean = ["# a clean line", f"# {tok[:-1]} is one character short",
+             f"# {tok[:-1]}z is a different token", f"# {tok[:5]} {tok[5:]} is split on whitespace"]
+    assert _retired_token_lines("\n".join(clean), pairs) == []
+    assert _retired_token_lines("\n".join(forms), {(len(tok), "00000000")}) == []
 
 
 def test_the_retired_pairs_are_the_two_the_chart_retired():
@@ -499,3 +528,35 @@ def test_the_broker_s3_secret_defaults_to_the_pairs_secret(tmp_path, monkeypatch
 def test_an_explicit_broker_s3_secret_still_wins(tmp_path, monkeypatch):
     assert _broker_s3_secret(tmp_path, monkeypatch,
                              {"domainBroker": {"s3SecretKey": "an-explicit-broker-secret"}}) == ["an-explicit-broker-secret"]
+
+
+def _empty_minio_secret_env_entries(node, path=()):
+    """Every `MINIO_SECRET_KEY` / `AWS_SECRET_ACCESS_KEY` entry a values file declares empty (it
+    would derive from the pair), as {path: ...} so a test can give each an explicit value."""
+    out: dict = {}
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k in ("MINIO_SECRET_KEY", "AWS_SECRET_ACCESS_KEY") and not v:
+                out[path + (k,)] = "an-explicit-env-secret"
+            else:
+                out.update(_empty_minio_secret_env_entries(v, path + (k,)))
+    return out
+
+
+def test_the_brokers_own_required_refuses_when_the_bucket_job_is_off_and_the_pair_is_empty(tmp_path, monkeypatch):
+    """S3 SEAL. With `minioBucketInit.enabled` true, the bucket job's own `required` refuses first and
+    the broker's is never reached. An installation with its own MinIO runs with the job off; there
+    the broker's `required` is the only guard, so it is sealed alone: job off, the pair's secret
+    empty, every env entry that would derive from it given an explicit value, the broker on. The
+    render must refuse and name `domainBroker.s3SecretKey`."""
+    values: dict = {"minioBucketInit": {"enabled": False, "secretKey": ""}, "domainBroker": {"enabled": True, "s3SecretKey": ""}}
+    for f in ("values.yaml", "values-sandbox.yaml"):
+        doc = yaml.safe_load((_REPO / _CHART / f).read_text(encoding="utf-8"))
+        for path, v in _empty_minio_secret_env_entries(doc).items():
+            node = values
+            for p in path[:-1]:
+                node = node.setdefault(p, {})
+            node[path[-1]] = v
+    r = _render_files(["-f", str(_REPO / _CHART / "values-sandbox.yaml")], tmp_path, monkeypatch, values)
+    assert r.returncode != 0, "the broker rendered with no secret at all"
+    assert "domainBroker.s3SecretKey is unset" in r.stderr, r.stderr[-400:]
