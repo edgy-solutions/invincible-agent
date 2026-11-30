@@ -773,8 +773,8 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
             # HONEST LIMIT OF THIS BOUND: `wait_for` cancels the AWAIT, not the
             # thread. Python cannot kill a running thread, so `ctx.agent_run`
             # stops it from inside instead: the agent makes no further model call.
-            # The call in flight is not cut off; it ends when it returns, or at
-            # the run's own deadline (utils/restate_run_limit.py).
+            # LiteLLM's call in flight is cut off; another client's ends when it
+            # returns, or at the run's own deadline (utils/restate_run_limit.py).
             result = await asyncio.wait_for(
                 ctx.agent_run(agent, augmented_prompt),
                 timeout=_AGENT_TIMEOUT_S,
