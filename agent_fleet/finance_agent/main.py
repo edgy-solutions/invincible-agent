@@ -1550,12 +1550,13 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         "method": {"measure_id": row.measure_id, "name": row.name, "version": row.version,
                    "module_sha256": row.module_sha256},
         "verdict": _variance_verdict(sel, out, n=len(rows), level_words=level_words, not_declared=not_declared),
-        "title": f"Variance candidates, {period}: "
-                 + variance_selection.declaration_words(sel, period, level, at_ca),
+        "title": variance_selection.title(sel, period, level, at_ca, len(rows)),
         "target": {"domain": lookups.DOMAIN},
         "columns": columns,
         "row_identity": {"key": "identity"},
-        "absent_reason": {"percent": "the base is zero"},
+        # a null `meets` is a null percent the declaration compares (threshold only)
+        "absent_reason": {"percent": "the base is zero",
+                          **({"meets": "the base is zero"} if sel.form == "threshold" else {})},
         "selection": declared,
         "rows": rows,
     }

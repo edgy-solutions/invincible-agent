@@ -495,14 +495,10 @@ def _check_variances_form(inputs: dict) -> dict:
             "variances": {k: v[k] for k in _VARIANCE_ROLES if k in v}}
 
 
-def _check_variances(ds: dict, params: tuple[str, ...]) -> None:
-    """A variance-candidates row held to its contract and its params, after the join. ValueError."""
+def _check_variances(ds: dict) -> None:
+    """A variance-candidates row held to its contract, after the join. ValueError."""
     contract = ds["contract"]
     cid = contract.contract_id
-    if set(params) != _VARIANCE_PARAMS or len(params) != 2:
-        raise ValueError(f"inputs.params lists {sorted(params)}; a variance-candidates row lists exactly "
-                         f"{sorted(_VARIANCE_PARAMS)}: no basis (the candidates are one period and the "
-                         f"program through it), no version, no window")
     if contract.version_column or contract.versions:
         raise ValueError(f"contract {cid!r} declares a version ({contract.version_column!r}); a variance-"
                          f"candidates row reads one version only, so it cannot read a versioned contract")
@@ -898,7 +894,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
                    else _check_variances_form(inputs) if variance_kind else _check_dataset(inputs))
         dataset["contract"] = _join_contract(dataset, series_kind)
         if variance_kind:
-            _check_variances(dataset, params)
+            _check_variances(dataset)
         else:
             _check_versions(dataset, params, series_kind)
         if not series_kind and not variance_kind:

@@ -426,6 +426,13 @@ def test_a_threshold_compares_at_or_above_by_absolute_size_either_sign():
         assert out["rows"][0]["meets"] is want, v
 
 
+def test_a_percent_exactly_at_its_bound_meets_it():
+    bound = {"cv_current": {"amount": None, "percent": Decimal("10"), "rule": None}}
+    for actual, want in (("900", True), ("1100", True), ("900.01", False), ("1099.99", False), ("899.99", True)):
+        out = run([el(["x"], (0, 1000, actual))], form="threshold", thresholds=bound)
+        assert out["rows"][0]["meets"] is want, actual
+
+
 def test_vac_is_not_carried_when_the_dataset_has_no_estimate_and_is_named_so():
     out = run([el(["x"], (0, 5, 1))], ids=("cv_current", "vac"), carries_vac=False)
     assert out["not_carried"] == ["vac"] and [r["category_id"] for r in out["rows"]] == ["cv_current"]
@@ -552,6 +559,15 @@ _BAD = [
     ("program_id: P\nform: threshold\nthresholds: {vac: {amount: '1', percent: '2', rule: some}}\n", "`rule` must be one of"),
     ("program_id: P\nform: threshold\nthresholds: {vac: {amount: '1', unit: usd}}\n", "unknown key"),
     ("program_id: [\n", "not valid YAML"),
+    ("program_id: P\nform: threshold\nthresholds: {vac: {amount: '1_000'}}\n", "decimal STRING"),
+    ("program_id: P\nform: threshold\nthresholds: {vac: {amount: ' 5'}}\n", "decimal STRING"),
+    ("program_id: P\nform: threshold\nthresholds: {vac: {amount: '5 '}}\n", "decimal STRING"),
+    ("program_id: P\nform: threshold\nthresholds: {vac: {amount: '1e30'}}\n", "more than 30 digits"),
+    ("program_id: P\nform: threshold\nthresholds: {vac: {amount: '1e99999'}}\n", "more than 30 digits"),
+    ("program_id: P\nform: threshold\nthresholds: {vac: {percent: '1e-31'}}\n", "more than 30 digits"),
+    ("program_id: P\nprogram_id: Q\nform: standard\n", "'program_id' is given twice"),
+    ("program_id: P\nform: threshold\nthresholds: {vac: {amount: '1'}, vac: {amount: '2'}}\n", "'vac' is given twice"),
+    ("program_id: P\nform: threshold\nthresholds: {vac: {amount: '1', amount: '2'}}\n", "'amount' is given twice"),
 ]
 
 
@@ -567,9 +583,26 @@ def test_a_bad_declaration_is_refused_naming_its_file(tmp_path, text, message):
     "program_id: P\nform: standard\n", "program_id: P\nform: count\ncount: 1\nlevel: wbs_2\n",
     "program_id: P\nform: named\nelements: [[a, b]]\n",
     "program_id: P\nform: threshold\nthresholds: {vac: {percent: '0.5'}}\n",
+    f"program_id: P\nform: threshold\nthresholds: {{vac: {{amount: '{'9' * 30}', percent: '1e-30', rule: both}}}}\n",
     "program_id: P\nform: threshold\nthresholds: {vac: {amount: '1', percent: '2', rule: either}}\n"])
 def test_the_controls_of_the_refusals_load(tmp_path, text):
     assert list(vs.load_selections([_write(tmp_path, text)])) == ["P"]
+
+
+def test_a_file_that_is_not_utf8_is_refused_naming_it(tmp_path):
+    d = _write(tmp_path, "", name="the_bad_one.yaml")
+    (d / "the_bad_one.yaml").write_bytes(b"program_id: \xff\nform: standard\n")
+    with pytest.raises(vs.VarianceSelectionError, match=r"the_bad_one\.yaml: not UTF-8"):
+        vs.load_selections([d])
+
+
+def test_a_directory_that_does_not_exist_is_empty_and_is_logged(tmp_path, caplog):
+    here = _write(tmp_path, "program_id: P\nform: standard\n")
+    with caplog.at_level("WARNING", logger=vs.log.name):
+        assert list(vs.load_selections([here])) == ["P"] and not caplog.records, "control"
+        assert list(vs.load_selections([tmp_path / "misspelt", here])) == ["P"]
+    (line,) = [r.getMessage() for r in caplog.records]
+    assert vs._ENV in line and "misspelt" in line
 
 
 def test_one_program_twice_in_one_directory_is_refused_naming_both_files(tmp_path):
@@ -634,6 +667,56 @@ def test_a_level_the_row_does_not_hold_is_refused_before_the_read(world, monkeyp
 def test_a_level_above_the_control_account_is_held_and_the_control_is_served(world, monkeypatch):
     use_selection(monkeypatch, world.tmp / "sel", {"b.yaml": "program_id: PRG-B\nform: count\ncount: 2\nlevel: wbs_4\n"})
     assert b(world)["selection"]["level"] == "wbs_4"
+
+
+def test_a_level_the_row_holds_below_the_control_account_is_refused_before_the_read(monkeypatch, tmp_path):
+    rows = declare(monkeypatch, tmp_path, {FN_B: _b_row(_set(
+        ["inputs", "dataset", "levels"], ["program_id", *B_COLS, "work_package"]))}, contracts_raw())
+    gate = serve(monkeypatch, rows, {URN_B: b_frame()})
+    text = "program_id: PRG-B\nform: count\ncount: 2\nlevel: "
+    with TestClient(engine.app) as client:
+        use_selection(monkeypatch, tmp_path / "ca", {"b.yaml": text + "control_account\n"})
+        assert call_of(client)(FN_B, PROG_B, period="P10")[0] == 200 and gate.asked, "control: that row answers"
+        gate.asked.clear()
+        use_selection(monkeypatch, tmp_path / "wp", {"b.yaml": text + "work_package\n"})
+        status, env = call_of(client)(FN_B, PROG_B, period="P10")
+    assert status == 422 and env["detail"]["error"] == "selection_level_not_held", env
+    assert gate.asked == []
+
+
+def _doubled(df):
+    return pl.concat([df, df.head(1)])
+
+
+def _moved(df):
+    return df.with_columns(pl.when(pl.int_range(pl.len()) == 0).then(pl.lit("CA-OTHER"))
+                           .otherwise(pl.col("control_account")).alias("control_account"))
+
+
+@pytest.mark.parametrize("spoil,rule", [(_doubled, "duplicate_key"), (_moved, "not_determined_by")])
+def test_the_rows_read_are_held_to_the_contracts_key_and_dependencies(world, spoil, rule):
+    b(world)                                                       # control: the same data answers
+    world.gate.frames[URN_B] = spoil(b_frame())
+    status, env = world.ask(FN_B, PROG_B, "P10")
+    assert status not in (200, 422) and rule in json.dumps(env), env
+
+
+def test_two_work_packages_of_one_name_under_different_accounts_each_add_their_vac(monkeypatch, tmp_path):
+    """Program B's contract without its work package dependency, so one name may sit under two accounts."""
+    rows = declare(monkeypatch, tmp_path, {FN_B: _b_row()},
+                   contracts_raw(dependencies=[{"by": "program_id", "determines": ["program_name", "program_bac"]}]))
+    row = rows[FN_B]
+    one = b_frame().filter(pl.col("work_package") == "WP-A").head(1)
+
+    def at(ca, period, budget, estimate):
+        return one.with_columns(pl.lit(ca).alias("control_account"), pl.lit(period).alias("period"),
+                                pl.lit(budget).alias("bcws"), pl.lit(estimate).alias("acwp"))
+    df = pl.concat([at("CA-A", "P1", 100.0, 10.0), at("CA-B", "P2", 1000.0, 400.0)])
+    (element,) = engine.asset_inputs.read_variance_rows(
+        lambda urn: df.lazy(), URN_B, row.levels, "wbs_4", "work_package", "period",
+        {**row.variances, "budget": "bcws", "estimate": "acwp"}, PROG_B, row.contract,
+        period="P2", calendar_labels=tuple(B_LABELS))
+    assert element["vac"] == {"budget": Decimal("1100"), "estimate": Decimal("410")}
 
 
 def test_named_elements_of_the_wrong_length_are_refused_before_the_read(world, monkeypatch):
@@ -756,7 +839,7 @@ _CHOSE = re.compile(r"\b(selected|chosen|chose|picked|recommend\w*|should|becaus
 
 
 def test_the_verdict_never_says_a_row_was_chosen_or_why_a_variance_happened(world, monkeypatch):
-    texts = [ev(world)["verdict"]]
+    texts = [ev(world)["verdict"], ev(world)["title"]]
     for form, text in (("count", "program_id: PRG-B\nform: count\ncount: 3\n"),
                        ("named", "program_id: PRG-B\nform: named\nelements: [[B-1, B-1.1, B-1.1.1, B-1.1.1.1, CA-A]]\n"),
                        ("threshold", (B_SEL / "program_b.yaml").read_text(encoding="utf-8"))):
@@ -768,11 +851,37 @@ def test_the_verdict_never_says_a_row_was_chosen_or_why_a_variance_happened(worl
         assert not _CHOSE.search(t), t
 
 
+@pytest.mark.parametrize("fn,text,declared", [
+    (FN_EV, "form: standard", "the standard's 15 in total, at the control account"),
+    (FN_EV, "form: count\ncount: 3", "3 in total, at the control account"),
+    (FN_B, "form: count\ncount: 4\nlevel: wbs_2", "4 in total, at wbs_2"),
+    (FN_B, "form: named\nelements: [[B-1, B-1.1, B-1.1.1, B-1.1.1.1, CA-A]]", "1 named element(s), at the control account"),
+    (FN_B, "form: threshold\nthresholds: {cv_current: {amount: '50000'}}",
+     "at or above the program's thresholds, at the control account"),
+], ids=["standard", "count", "count-level", "named", "threshold"])
+def test_the_title_says_all_are_listed_and_the_declaration_as_one(world, monkeypatch, fn, text, declared):
+    program, ask = (PROGRAM, ev) if fn == FN_EV else (PROG_B, b)
+    use_selection(monkeypatch, world.tmp / "sel", {"s.yaml": f"program_id: {program}\n{text}\n"})
+    env = ask(world)
+    sel, n = env["selection"], len(env["rows"])
+    other = {sel.get("count"), 15, len(sel.get("elements", ())), sel.get("meets_count")}
+    assert n == sel["candidates"] and n not in other, "no number of the declaration's is the number listed"
+    head, _, tail = env["title"].partition("; declared: ")       # what is listed, then what is declared
+    assert head == f"Variance candidates, {sel['period']}: all {n}, ranked" and tail == declared, env["title"]
+
+
+def test_the_title_of_an_answer_with_no_candidate_says_none():
+    sel = vs._parse(SAMPLE_SEL / "np_meridian.yaml")
+    assert vs.title(sel, "P1", "control_account", True, 0) == (
+        "Variance candidates, P1: none; declared: the standard's 15 in total, at the control account")
+
+
 def test_the_envelope_is_the_declared_shape(world):
     env = ev(world)
     assert env["render"]["shape"] == "INSTANCES_BY_PROPERTY" and env["row_identity"] == {"key": "identity"}
     assert env["target"] == {"domain": "PROGRAM_FINANCE"} or "domain" in env["target"]
     assert env["absent_reason"] == {"percent": "the base is zero"}
+    assert b(world)["absent_reason"] == {"percent": "the base is zero", "meets": "the base is zero"}
     assert {r["identity"] for r in env["rows"]} and len({r["identity"] for r in env["rows"]}) == len(env["rows"])
     assert [c["key"] for c in env["columns"]][:3] == ["rank", "element", "category"]
     assert all(c["key"] in env["rows"][0] for c in env["columns"])

@@ -946,16 +946,18 @@ thresholds:
   duplicates) and an optional `level`.
 - **`threshold`** takes `thresholds`: a non-empty mapping from a category to a bound, and an optional `level`.
   The categories are `cv_current`, `cv_cumulative`, `sv_current`, `sv_cumulative` and `vac`. A bound holds
-  `amount`, `percent` or both: each a decimal STRING above zero (a YAML number is refused). `rule` (`both` or
+  `amount`, `percent` or both: each a decimal STRING above zero (a YAML number is refused, and so is a bound
+  of more than 30 digits on one side of the point). `rule` (`both` or
   `either`) is required when both bounds are given and refused when only one is.
-- A key the form does not allow is refused naming the key and the form.
+- A key the form does not allow is refused naming the key and the form. A key given twice is refused.
 
 **What the answer holds.** One row per element at the level and category whose amount is not exactly zero, ranked
 together by absolute amount (equal amounts share a rank: 1, 2, 2, 4), with `amount` and `percent` (exact beside
 rounded; null, never 0, where the base is zero), `favourable`, and for `named` and `threshold` a `meets` flag
 (a threshold compares at or above, either sign; `either` and `both` combine three-valued, a null percent being
 unknown). Nothing is truncated, for any form and any count, and nothing is marked selected. The `selection` block
-restates the declaration, and the verdict says that choosing among the candidates is left to the people
+restates the declaration, the title says how many candidates are listed (all of them) and then what is
+declared, and the verdict says that choosing among the candidates is left to the people
 responsible for the program.
 
 **Refusals** (HTTP 422, an `error` code): `selection_not_declared` (the program has no file), then, after the
@@ -965,6 +967,7 @@ Program visibility and the cell are checked first, as for every measure.
 
 **Composition and boot.** As the fiscal calendar's: a later directory's row for a program replaces the earlier
 one whole; one `program_id` twice in a directory is refused naming both files; a bad file stops boot, naming it.
+A directory that does not exist is an empty one, and is logged: the overlay is optional.
 
 ## The two built-in lookups, and the contract keys they read
 

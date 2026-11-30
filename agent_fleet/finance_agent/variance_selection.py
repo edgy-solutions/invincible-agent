@@ -19,16 +19,18 @@ File shape (`*.yaml`, any number per directory): one row, one program.
 `standard` carries no other key: it is the standard's own selection, `STANDARD_COUNT` candidates in
 total at the control account, and the number and the level are the standard's, held here once.
 A threshold holds `amount`, `percent` or both: each a decimal STRING (a YAML number is refused,
-never a float), finite and above zero; `rule` is required when both are given and refused when one is.
-A key the form does not allow is refused naming the key and the form.
+never a float), finite, above zero and within `MAX_DIGITS` places either side of the point; `rule` is required when both are given and refused when one is.
+A key the form does not allow is refused naming the key and the form, and a key given twice is
+refused (YAML itself keeps the last one, silently).
 
 COMPOSITION, as the fiscal calendar's: a row for a program in a later directory replaces the
 earlier one WHOLE; one `program_id` twice in ONE directory is refused naming both files; every
 failure raises `VarianceSelectionError` naming the file, so the engine does not boot half a
-declaration.
+declaration. A directory that does not exist is an empty one (the overlay is optional) and is logged.
 """
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -37,6 +39,8 @@ from typing import Any, Optional
 
 import yaml
 
+log = logging.getLogger("engine_fin.variance_selection")
+
 _ENV = "FIN_VARIANCE_SELECTION_OVERLAY_DIRS"
 KIND = "fin_variance_selection"
 
@@ -44,6 +48,9 @@ KIND = "fin_variance_selection"
 #: the number and the level word are written; every answer reads them from here.
 STANDARD_COUNT = 15
 STANDARD_LEVEL_WORDS = "the control account"
+
+#: A bound's digits either side of the point. A longer one is a slip, and would be served in full.
+MAX_DIGITS = 30
 
 FORMS = ("standard", "count", "named", "threshold")
 RULES = ("both", "either")
@@ -124,12 +131,29 @@ def _decimal(f: Path, where: str, v: Any) -> Decimal:
         raise VarianceSelectionError(f"{f.name}: {where} is not a decimal string") from None
     if not d.is_finite() or d <= 0:
         raise VarianceSelectionError(f"{f.name}: {where} must be finite and above zero")
+    if d.adjusted() >= MAX_DIGITS or d.as_tuple().exponent < -MAX_DIGITS:
+        raise VarianceSelectionError(f"{f.name}: {where} holds more than {MAX_DIGITS} digits on one side of the point")
     return d
+
+
+class _OnceLoader(yaml.SafeLoader):
+    """`SafeLoader` that refuses a key given twice in one mapping."""
+
+    def construct_mapping(self, node, deep=False):
+        keys = [(k.tag, k.value) for k, _ in node.value if isinstance(k, yaml.ScalarNode)]
+        for k in keys:
+            if keys.count(k) > 1:
+                raise yaml.constructor.ConstructorError(None, None, f"the key {k[1]!r} is given twice", node.start_mark)
+        return super().construct_mapping(node, deep)
 
 
 def _parse(f: Path) -> VarianceSelection:
     try:
-        raw = yaml.safe_load(f.read_text(encoding="utf-8"))
+        raw = yaml.load(f.read_text(encoding="utf-8"), Loader=_OnceLoader)  # a SafeLoader
+    except UnicodeDecodeError as e:
+        raise VarianceSelectionError(f"{f.name}: not UTF-8 text") from e
+    except yaml.constructor.ConstructorError as e:
+        raise VarianceSelectionError(f"{f.name}: not valid YAML ({e.problem})") from e
     except yaml.YAMLError as e:
         raise VarianceSelectionError(f"{f.name}: not valid YAML ({type(e).__name__})") from e
     if not isinstance(raw, dict):
@@ -220,6 +244,8 @@ def load_selections(overlay_dirs: Optional[list[Path]] = None) -> dict[str, Vari
     dirs = overlay_dirs if overlay_dirs is not None else _overlay_dirs()
     out: dict[str, VarianceSelection] = {}
     for d in dirs:
+        if not Path(d).is_dir():
+            log.warning("%s names a directory that does not exist: %s", _ENV, d)
         here: dict[str, VarianceSelection] = {}
         for f in sorted(Path(d).glob("*.yaml")):
             sel = _parse(f)
@@ -253,13 +279,16 @@ def not_declared_message(program_id: str) -> str:
             f"candidates it reviews in a `{KIND}` overlay row ({_ENV}), and the engine holds no default")
 
 
-def declaration_words(sel: VarianceSelection, period: str, level_column: str, at_control_account: bool) -> str:
-    """The declared selection in words, for a title: `Variance candidates, <period>: <this>`."""
+def title(sel: VarianceSelection, period: str, level_column: str, at_control_account: bool, listed: int) -> str:
+    """The answer's heading: how many candidates are listed (all of them), then the declaration AS a
+    declaration. The rows are never the declaration's own: every form lists every candidate."""
     at = STANDARD_LEVEL_WORDS if at_control_account else level_column
     if sel.form == "standard":
-        return f"the standard's {STANDARD_COUNT} in total at {STANDARD_LEVEL_WORDS}"
-    if sel.form == "count":
-        return f"the {sel.count} the program declares, at {at}"
-    if sel.form == "named":
-        return f"the elements the program names, at {at}"
-    return f"at or above the program's declared thresholds, at {at}"
+        declared = f"the standard's {STANDARD_COUNT} in total, at {STANDARD_LEVEL_WORDS}"
+    elif sel.form == "count":
+        declared = f"{sel.count} in total, at {at}"
+    elif sel.form == "named":
+        declared = f"{len(sel.elements)} named element(s), at {at}"
+    else:
+        declared = f"at or above the program's thresholds, at {at}"
+    return f"Variance candidates, {period}: {f'all {listed}, ranked' if listed else 'none'}; declared: {declared}"
