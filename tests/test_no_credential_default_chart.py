@@ -474,8 +474,7 @@ def test_the_walk_reaches_every_root_every_yaml_file_and_a_run_shorter_than_the_
     assert len(short) < len(long_)
     for root in (*_SCAN_ROOTS, "docs/"):
         (tmp_path / root).mkdir(parents=True)
-        (tmp_path / root / "x.yaml").write_text(f"{short}
-", encoding="utf-8")
+        (tmp_path / root / "x.yaml").write_text(short + "\n", encoding="utf-8")
     for cmd in (["init", "-q"], ["add", "-A"]):
         subprocess.run(["git", *cmd], cwd=str(tmp_path), check=True, capture_output=True, timeout=60)
     monkeypatch.setitem(globals(), "_REPO", tmp_path)
