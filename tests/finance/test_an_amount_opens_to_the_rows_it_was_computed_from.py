@@ -675,6 +675,24 @@ def test_a_5000_digit_number_in_a_drill_value_is_drill_invalid(quiet, gate):
     assert gate.asked == before
 
 
+@pytest.mark.parametrize("where", [
+    {"path": ["\ud800"]}, {"path": ["a\udfffb"]}, {"path": [], "members": [["\ud800"]]},
+    {"path": [], "members": [["a"], ["\udc00"]]}, {"as_of": "\ud800"}, {"measure": "\ud800"}],
+    ids=["path", "inside-a-path", "members", "a-later-member", "as-of", "measure"])
+def test_a_lone_surrogate_in_a_drill_value_is_drill_invalid_on_both_routes(quiet, gate, where):
+    _, doc = _value_of(quiet, gate)
+    forged = drill.encode(**{**doc, **where})
+    pair = drill.encode(**{**doc, "path": ["\U0001f600"], "members": None})
+    before = list(gate.asked)
+    status, out = _page(quiet, forged)
+    assert (status, out["detail"]["error"]) == (400, "drill_invalid"), out
+    r = _download_of(quiet, forged)
+    assert (r.status_code, r.json()["detail"]["error"]) == (400, "drill_invalid"), r.text
+    assert gate.asked == before
+    status, out = _page(quiet, pair)
+    assert status == 200 and out["rows"] == [], "the control: a paired surrogate is text, and no row is under it"
+
+
 # -- 10. the cell, the path, the order, the page limit ----------------------------------------------
 
 def test_a_caller_with_no_cell_for_the_measure_is_refused_on_both_routes_before_any_read(client, gate, monkeypatch):
