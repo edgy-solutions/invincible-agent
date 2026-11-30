@@ -232,7 +232,16 @@ def test_the_stop_asks_dagster_for_this_run_and_no_other(monkeypatch):
     [(url, body)] = asked
     assert url == f"{gw._DAGSTER_WEBSERVER_URL}/graphql"
     assert body == {"query": gw._TERMINATE_RUN, "variables": {"runId": RUN}} and waits == []
-    assert asked_within == [{30.0}]
+    assert asked_within == [{gw._STOP_READ_S}]
+
+
+def test_the_stop_listens_for_longer_than_dagster_waits_for_the_runs_process():
+    """Else a code location that hangs is read as a stop: CANCELING is already written."""
+    from dagster._grpc.client import DEFAULT_GRPC_TIMEOUT
+
+    assert gw._STOP_READ_S > DEFAULT_GRPC_TIMEOUT == 60
+    values = (ROOT / "helm/invincible-agent/values.yaml").read_text(encoding="utf-8")
+    assert "DAGSTER_GRPC_TIMEOUT" not in values
 
 
 def test_the_mutation_is_one_dagster_accepts_and_lets_the_run_stop_itself():
@@ -313,9 +322,17 @@ def test_a_run_that_never_starts_is_given_up_on_and_says_so(monkeypatch, caplog)
 
 def test_a_lost_answer_while_the_run_starts_does_not_use_up_the_tries(monkeypatch):
     lost = httpx.ReadTimeout("lost")
-    asked, _ = _answering(
+    asked, waits = _answering(
         monkeypatch, lost, lost, _refused("STARTING"), lost, lost, _refused("STARTING"), lost, lost, OK)
     assert asyncio.run(gw._terminate_run(RUN)) is True and len(asked) == 9
+    poll = gw._STOP_STARTING_POLL_S
+    assert waits == [1, 2, poll, 1, 2, poll, 1, 2]
+
+
+def test_a_dagster_that_goes_away_while_the_run_starts_is_asked_three_more_times(monkeypatch):
+    asked, waits = _answering(monkeypatch, _refused("STARTING"), httpx.ConnectError("no way in"))
+    assert asyncio.run(gw._terminate_run(RUN)) is False
+    assert len(asked) == 4 and waits == [gw._STOP_STARTING_POLL_S, 1, 2]
 
 
 @pytest.mark.parametrize("status", ["CANCELING", "CANCELED", "SUCCESS", "FAILURE"])
@@ -325,6 +342,9 @@ def test_a_stop_taken_whose_answer_was_lost_is_not_called_NOT_stopped(monkeypatc
         assert asyncio.run(gw._terminate_run(RUN)) is True
     level, text = _only_line(caplog)
     assert len(asked) == 2 and level == "WARNING" and status in text and "NOT stopped" not in text
+    # CANCELING is what Dagster wrote before it told the process, so it confirms no stop.
+    assert ("not confirmed" in text) is (status == "CANCELING")
+    assert ("needs no further stop" in text) is (status != "CANCELING")
 
 
 @pytest.mark.parametrize("first", [

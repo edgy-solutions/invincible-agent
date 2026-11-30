@@ -9897,6 +9897,9 @@ async def _get_run_status(run_id: str) -> dict:
         return {}
 
 _STOP_RUN_TRIES = 3
+# Dagster's web server waits 60 s for the run's code location. Listening for less would lose the
+# answer that says the run's process was never told.
+_STOP_READ_S = 75.0
 # Dagster's run monitoring fails a run that has not started in `startTimeoutSeconds` (the chart: 600),
 # so one that is still starting after this long is over soon whatever we do.
 _STOP_STARTING_POLL_S = 5
@@ -9928,13 +9931,14 @@ async def _terminate_run(run_id: str) -> bool:
     Dagster cancels a QUEUED or a STARTED run and refuses one that is between the two, so a run that
     is starting is asked again until it has started.
 
-    CANCELING is written BEFORE the process is told. Seen after a lost response, it is our stop. Seen
-    after Dagster said it could not stop the run, it is that failed stop, and the run is NOT stopped."""
+    CANCELING is written BEFORE the process is told. Seen after a lost response, the stop was asked for
+    and nothing confirms it; asking again is refused either way. Seen after Dagster said it could not
+    stop the run, it is that failed stop, and the run is NOT stopped."""
     said, failed, starting, could_not = "", 0, 0, False
     while True:
         status = None
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(timeout=_STOP_READ_S) as client:
                 resp = await client.post(
                     f"{_DAGSTER_WEBSERVER_URL}/graphql",
                     json={"query": _TERMINATE_RUN, "variables": {"runId": run_id}},
@@ -9946,8 +9950,11 @@ async def _terminate_run(run_id: str) -> bool:
                 logger.warning("answer run %s stopped: nobody waits for it any more", run_id)
                 return True
             status = (got.get("run") or {}).get("status")
-            if status in _RUN_OVER or (status == "CANCELING" and not could_not):
+            if status in _RUN_OVER:
                 logger.warning("answer run %s needs no further stop: it is %s", run_id, status)
+                return True
+            if status == "CANCELING" and not could_not:
+                logger.warning("answer run %s was asked to stop, not confirmed: it is CANCELING", run_id)
                 return True
             if status != "CANCELING":
                 said = f"{kind}: {got.get('message')}"
