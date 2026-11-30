@@ -71,18 +71,13 @@ spec:
             - name: PGPORT
               value: {{ include "invincible-agent.pgPort" . | default "5432" | quote }}
             - name: PGUSER
-              value: "postgres"
+              value: {{ include "invincible-agent.pgAdminUser" . | quote }}
             - name: PGDATABASE
               value: {{ include "invincible-agent.pgDatabase" . }}
             - name: TARGET_ROLE
               value: {{ include "invincible-agent.pgUser" . }}
-            {{- if eq (default "postgres" .Values.postgresql.imageStyle) "bitnami" }}
             - name: PGPASSWORD
-              value: {{ include "invincible-agent.pgSuperPassword" . | quote }}
-            {{- else }}
-            - name: PGPASSWORD
-              value: {{ include "invincible-agent.pgAuthPassword" . | quote }}
-            {{- end }}
+              value: {{ include "invincible-agent.pgAdminPassword" . | quote }}
           command:
             - sh
             - -c

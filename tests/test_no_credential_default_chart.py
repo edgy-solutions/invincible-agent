@@ -635,18 +635,6 @@ def test_the_external_postgres_password_is_required_when_the_bundled_one_is_off(
     assert r.returncode == 0, r.stderr[-400:]
 
 
-def test_an_external_postgres_still_needs_the_bundled_application_password_for_the_db_init_job(tmp_path, monkeypatch):
-    """NAMED BEHAVIOUR, not a design. The db-init hook (jobs.yaml) reads `postgresql.auth.password`
-    on its non-bitnami branch, which an external database takes. It always did: on master it renders the
-    tracked base literal of that bundled password (sent to the external host) unless the key is emptied;
-    now the render refuses and names the key. Pinned so a change is seen."""
-    values = {"postgresql": {"enabled": False}, "externalPostgresql": {"host": "pg.example.invalid",
-                                                                      "password": "an-explicit-external-pw"}}
-    r = _render_pg(tmp_path, monkeypatch, values, overlay_pg=False)
-    assert r.returncode != 0
-    assert "postgresql.auth.password is unset" in r.stderr, r.stderr[-300:]
-
-
 _PG_DIRECT = re.compile(r"\.Values\.(postgresql\.auth\.(password|postgresPassword)|externalPostgresql\.password)")
 
 
@@ -661,3 +649,159 @@ def test_no_template_reads_a_postgres_password_except_the_helpers():
             if _PG_DIRECT.search(line) and not line.lstrip().startswith(("#", "{{/*", "*")):
                 hits.append(f"{f.name}:{n}")
     assert not hits, f"a template reads a Postgres password directly, past the required: {hits}"
+
+
+# ── which password each site gets (gov's P5 to P10 on #606) ───────────────────────────────────────
+# Every test above asks whether a key refuses. None asked WHICH value a container receives, and
+# swapping the two is the mistake that locks a deployment out of its own database. Render with two
+# different, obviously-test values and compare each site.
+_PG_APP = "test-app-password-AAAA1111"
+_PG_SUP = "test-super-password-BBBB2222"
+_PG_ENVS = {"PGPASSWORD", "POSTGRESQL_PASSWORD", "POSTGRESQL_POSTGRES_PASSWORD", "POSTGRES_PASSWORD"}
+
+
+def _containers(node):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k in ("containers", "initContainers") and isinstance(v, list):
+                yield from v
+            else:
+                yield from _containers(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _containers(v)
+
+
+def _pg_sites(stdout: str) -> dict[str, str]:
+    """site -> 'APP' | 'SUP' (or 'OTHER'), for every container env, the fleet secret, and the two URIs."""
+    label = {_PG_APP: "APP", _PG_SUP: "SUP"}
+    out: dict[str, str] = {}
+    for d in yaml.safe_load_all(stdout):
+        if not isinstance(d, dict):
+            continue
+        kind, name = d.get("kind"), d["metadata"]["name"]
+        for c in _containers(d):
+            for e in c.get("env") or []:
+                if e.get("name") in _PG_ENVS and "value" in e:
+                    out[f"{kind}/{name}/{c['name']}/{e['name']}"] = label.get(e["value"], "OTHER")
+        data = d.get("stringData") or d.get("data") or {}
+        if kind == "Secret" and "BPMN_POSTGRES_PASSWORD" in data:
+            out[f"Secret/{name}/BPMN_POSTGRES_PASSWORD"] = label.get(data["BPMN_POSTGRES_PASSWORD"], "OTHER")
+        if kind == "ConfigMap":
+            for k in ("LANGGRAPH_POSTGRES_URI", "DATABASE_URL"):
+                if k in (d.get("data") or {}):
+                    v = d["data"][k]
+                    out[f"ConfigMap/{name}/{k}"] = ("APP" if _PG_APP in v else "?") + ("+SUP" if _PG_SUP in v else "")
+    return out
+
+
+_PG_SITES_BITNAMI = {
+    "StatefulSet/t-postgresql/postgresql/POSTGRESQL_PASSWORD": "APP",
+    "StatefulSet/t-postgresql/postgresql/POSTGRESQL_POSTGRES_PASSWORD": "SUP",
+}
+_PG_SITES_POSTGRES = {
+    "StatefulSet/t-postgresql/postgresql/POSTGRES_PASSWORD": "APP",
+}
+
+
+# Electric's superuser connection is made by the Deployment's `grant-replication` init container, or, when
+# `electric.db.enabled`, by the `electric-role` Job instead (and the init container goes away).
+@pytest.mark.parametrize("mode", ["grant", "role"])
+@pytest.mark.parametrize("style", ["bitnami", "postgres"])
+def test_each_postgres_site_gets_its_own_password_not_the_other(style, mode, tmp_path, monkeypatch):
+    r = _render_pg(tmp_path, monkeypatch, {"postgresql": {"imageStyle": style,
+                   "auth": {"password": _PG_APP, "postgresPassword": _PG_SUP}},
+                   "electric": {"db": {"enabled": mode == "role"}}})
+    assert r.returncode == 0, r.stderr[-300:]
+    got = _pg_sites(r.stdout)
+    # the superuser connections (Electric, its role hook, db-init) take the superuser value on the
+    # bitnami image and the application value on the plain one, where there is no separate role.
+    sup = "SUP" if style == "bitnami" else "APP"
+    expected = dict(_PG_SITES_BITNAMI if style == "bitnami" else _PG_SITES_POSTGRES)
+    expected.update({
+        "Job/t-db-init/apply-schema/PGPASSWORD": sup,
+        ("Job/t-electric-role/electric-role/PGPASSWORD" if mode == "role"
+         else "Deployment/t-electric/grant-replication/PGPASSWORD"): sup,
+        "Secret/t-secrets/BPMN_POSTGRES_PASSWORD": "APP",
+        "ConfigMap/t-config/LANGGRAPH_POSTGRES_URI": "APP",
+        "ConfigMap/t-config/DATABASE_URL": "APP",
+    })
+    diff = {k: (got.get(k), expected.get(k)) for k in sorted(set(got) | set(expected)) if got.get(k) != expected.get(k)}
+    assert got == expected, f"differs (got, expected): {diff}; population: {sorted(got.items())}"
+
+
+# ── an external Postgres: the external keys alone are enough, an explicit `auth` pair keeps its meaning ──
+_EXT_USER, _EXT_PW, _AUTH_USER = "ext-user", "test-external-password-CCCC3333", "auth-user"
+
+
+def _envs(stdout: str) -> dict[str, dict[str, str]]:
+    out: dict[str, dict[str, str]] = {}
+    for d in yaml.safe_load_all(stdout):
+        if isinstance(d, dict):
+            for c in _containers(d):
+                out[f"{d.get('kind')}/{d['metadata']['name']}/{c['name']}"] = {
+                    e["name"]: e["value"] for e in (c.get("env") or []) if "value" in e}
+    return out
+
+
+def _render_ext(tmp_path, monkeypatch, style, mode, auth=None, ext_pw=_EXT_PW):
+    doc = copy.deepcopy(_OVERLAY_DOC)
+    doc["postgresql"]["auth"].pop("password", None)
+    doc["postgresql"]["auth"].pop("postgresPassword", None)
+    doc["postgresql"].update({"enabled": False, "imageStyle": style})
+    doc["postgresql"]["auth"].update(auth or {})
+    doc["electric"] = {**doc.get("electric", {}), "enabled": mode != "off", "db": {"enabled": mode == "role"}}
+    doc["externalPostgresql"] = {"host": "pg.example.invalid", "username": _EXT_USER, "database": "iagent",
+                                 **({"password": ext_pw} if ext_pw else {})}
+    return _render(doc, tmp_path, monkeypatch)
+
+
+def _ext_pairs(stdout: str) -> dict[str, tuple[str, str]]:
+    """(PGUSER, PGPASSWORD) at each hook that connects with one."""
+    got = {}
+    for k, env in _envs(stdout).items():
+        if "PGPASSWORD" in env and ("db-init" in k or "electric" in k):
+            got[k] = (env["PGUSER"], env["PGPASSWORD"])
+    return got
+
+
+@pytest.mark.parametrize("mode", ["off", "grant", "role"])
+@pytest.mark.parametrize("style", ["bitnami", "postgres"])
+def test_an_external_postgres_renders_on_the_external_keys_alone(style, mode, tmp_path, monkeypatch):
+    r = _render_ext(tmp_path, monkeypatch, style, mode)
+    assert r.returncode == 0, r.stderr[-400:]
+    got = _ext_pairs(r.stdout)
+    want = {"Job/t-db-init/apply-schema": (_EXT_USER, _EXT_PW)}
+    if mode == "grant":
+        want["Deployment/t-electric/grant-replication"] = (_EXT_USER, _EXT_PW)
+    if mode == "role":
+        want["Job/t-electric-role/electric-role"] = (_EXT_USER, _EXT_PW)
+    assert {k: v for k, v in got.items() if k in want} == want, sorted(got)
+    assert _PG_APP not in r.stdout and _PG_SUP not in r.stdout
+
+
+@pytest.mark.parametrize("mode", ["grant", "role"])
+@pytest.mark.parametrize("style,auth,electric_pw", [
+    ("bitnami", {"password": _PG_APP, "postgresPassword": _PG_SUP}, _PG_SUP),
+    ("bitnami", {"password": _PG_APP}, _PG_APP),
+    ("postgres", {"password": _PG_APP, "postgresPassword": _PG_SUP}, _PG_APP),
+])
+def test_an_external_postgres_with_the_auth_pair_set_renders_what_master_did(style, auth, electric_pw, mode,
+                                                                            tmp_path, monkeypatch):
+    """c6496fae: db-init connected as `auth.username` with `auth.password`; Electric's two hooks as `postgres`
+    with `auth.postgresPassword` (bitnami style) else `auth.password`."""
+    r = _render_ext(tmp_path, monkeypatch, style, mode, {**auth, "username": _AUTH_USER})
+    assert r.returncode == 0, r.stderr[-400:]
+    got = _ext_pairs(r.stdout)
+    assert got["Job/t-db-init/apply-schema"] == (_AUTH_USER, _PG_APP)
+    site = "Job/t-electric-role/electric-role" if mode == "role" else "Deployment/t-electric/grant-replication"
+    assert got[site] == ("postgres", electric_pw)
+
+
+@pytest.mark.parametrize("style", ["bitnami", "postgres"])
+@pytest.mark.parametrize("auth", [None, {"password": _PG_APP, "postgresPassword": _PG_SUP}])
+def test_an_external_postgres_without_its_own_password_refuses_and_names_it(style, auth, tmp_path, monkeypatch):
+    r = _render_ext(tmp_path, monkeypatch, style, "grant", auth, ext_pw="")
+    assert r.returncode != 0
+    assert "externalPostgresql.password is unset" in r.stderr, r.stderr[-300:]
+    assert _PG_APP not in r.stderr and _PG_SUP not in r.stderr

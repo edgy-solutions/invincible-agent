@@ -447,6 +447,72 @@ values files shipped two different ones), and the db-init and electric-role hook
 {{- end }}
 
 {{/*
+The user and password a hook uses to connect as the APPLICATION role (jobs.yaml `db-init`, its
+non-bitnami branch). They move as a PAIR.
+  - bundled database (`postgresql.enabled`): `auth.username` with the required `auth.password`.
+  - external database, `postgresql.auth.password` set: the same pair as the bundled one. jobs.yaml has
+    always documented that an external deployment may set `auth.username` to the remote superuser, so a
+    deployment that followed it renders unchanged.
+  - external database, `postgresql.auth.password` not set: `externalPostgresql.username` with the
+    required `externalPostgresql.password`. No `postgresql.auth.*` key is required.
+*/}}
+{{- define "invincible-agent.pgInitUser" -}}
+{{- if or .Values.postgresql.enabled .Values.postgresql.auth.password -}}
+{{ .Values.postgresql.auth.username }}
+{{- else -}}
+{{ .Values.externalPostgresql.username }}
+{{- end -}}
+{{- end }}
+
+{{- define "invincible-agent.pgInitPassword" -}}
+{{- if .Values.postgresql.enabled -}}
+{{ include "invincible-agent.pgAuthPassword" . }}
+{{- else if .Values.postgresql.auth.password -}}
+{{ .Values.postgresql.auth.password }}
+{{- else -}}
+{{ include "invincible-agent.pgPassword" . }}
+{{- end -}}
+{{- end }}
+
+{{/*
+The user and password the Electric hooks use to connect as a SUPERUSER (grant-replication, and the
+electric-role job). They move as a pair.
+  - bundled database: the `postgres` role. With the bitnami image its password is the required
+    `auth.postgresPassword`; with the plain image there is no separate role and it is the required
+    `auth.password`.
+  - external database: `postgres` with whichever of `auth.postgresPassword` (bitnami style only) and
+    `auth.password` is set, in that order, as before; if neither is set, the external pair
+    (`externalPostgresql.username`, the required `externalPostgresql.password`). Granting REPLICATION
+    needs a superuser at the remote database, so that last case can fail at run time if the external
+    user is not one.
+*/}}
+{{- define "invincible-agent.pgAdminUser" -}}
+{{- if or .Values.postgresql.enabled (include "invincible-agent.pgAdminExplicit" .) -}}
+postgres
+{{- else -}}
+{{ .Values.externalPostgresql.username }}
+{{- end -}}
+{{- end }}
+
+{{- define "invincible-agent.pgAdminPassword" -}}
+{{- $bitnami := eq (default "postgres" .Values.postgresql.imageStyle) "bitnami" -}}
+{{- if .Values.postgresql.enabled -}}
+{{- if $bitnami -}}{{ include "invincible-agent.pgSuperPassword" . }}{{- else -}}{{ include "invincible-agent.pgAuthPassword" . }}{{- end -}}
+{{- else if and $bitnami .Values.postgresql.auth.postgresPassword -}}
+{{ .Values.postgresql.auth.postgresPassword }}
+{{- else if .Values.postgresql.auth.password -}}
+{{ .Values.postgresql.auth.password }}
+{{- else -}}
+{{ include "invincible-agent.pgPassword" . }}
+{{- end -}}
+{{- end }}
+
+{{/* "x" when an external deployment set one of the keys the Electric hooks used before; empty otherwise. */}}
+{{- define "invincible-agent.pgAdminExplicit" -}}
+{{- if or (and (eq (default "postgres" .Values.postgresql.imageStyle) "bitnami") .Values.postgresql.auth.postgresPassword) .Values.postgresql.auth.password -}}x{{- end -}}
+{{- end }}
+
+{{/*
 PostgreSQL connection URI
 */}}
 {{- define "invincible-agent.pgUri" -}}

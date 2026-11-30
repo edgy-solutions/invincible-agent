@@ -236,13 +236,18 @@ spec:
             # sole superuser via `POSTGRES_USER` at initdb time. Its
             # password is `auth.password`. `auth.postgresPassword` is
             # NOT applicable on this path — there is no separate
-            # `postgres` role. External Postgres deployments should
-            # ALSO set `auth.username` to whichever user is a
-            # superuser at the remote DB.
+            # `postgres` role. The user and password move as a pair
+            # (pgInitUser, pgInitPassword in _helpers.tpl). External
+            # Postgres: if `auth.password` is set, the pair is
+            # `auth.username` with it (set `auth.username` to whichever
+            # user is a superuser at the remote DB, as before); if not,
+            # it is `externalPostgresql.username` with
+            # `externalPostgresql.password`, and no `postgresql.auth.*`
+            # key is required.
             - name: PGUSER
-              value: {{ .Values.postgresql.auth.username | quote }}
+              value: {{ include "invincible-agent.pgInitUser" . | quote }}
             - name: PGPASSWORD
-              value: {{ include "invincible-agent.pgAuthPassword" . | quote }}
+              value: {{ include "invincible-agent.pgInitPassword" . | quote }}
             {{- end }}
           command:
             - sh
