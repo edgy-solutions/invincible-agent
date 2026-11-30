@@ -439,6 +439,18 @@ except ImportError:  # pragma: no cover
     from agent_fleet.utils.restate_run_limit import (
         RunGivenUp, RunSettings, add_cancel_handler, begin_run, run_engine)
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, refusal_body
+    from utils.model_generations import GenerationRecordingClient
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, refusal_body
+    from agent_fleet.utils.model_generations import GenerationRecordingClient
+
+#: Read once, so a bad value stops the engine here rather than a run later.
+PROMPT_CEILING_CHARS = ceiling_from_env("A")
+b = CeilingClient(GenerationRecordingClient(b, text_enabled=False), PROMPT_CEILING_CHARS, "A",
+                  refuse=lambda reason: restate.TerminalError(reason, status_code=REFUSED_PROMPT))
+
 # The supervisor waits 1800 s for a specialist: the loop can take many minutes on a slow model host.
 RUN_SETTINGS = RunSettings.from_env(default_limit_s=1800)
 analyst_service = Service("AnalystService", **RUN_SETTINGS.service_options())
@@ -1260,6 +1272,7 @@ async def analyze(ctx: Context, request: dict) -> dict:
                     f"itself the tool call."
                 )
 
+                memory_strings = ""
                 if user_id:
                     # Bridge to a worker thread — m.search() is sync gRPC and
                     # must not block the asyncio loop.
@@ -1316,7 +1329,17 @@ to decide the next call. Use only what the tools return — never invent data.
                 # litellm ollama_chat/ route (ollama/ dropped tool_calls).
                 agent = ToolCallingAgent(tools=all_tools, model=model)
                 
-                result = await ctx.agent_run(agent, agent_prompt)
+                # A prompt over the ceiling is refused in front of the call. smolagents wraps that
+                # raise, or at its last step turns it into an answer, so the refusal is read here.
+                ceiling = PromptCeiling(
+                    PROMPT_CEILING_CHARS, "A", schema=str(dynamic_schema_map or ""), past=memory_strings)
+                try:
+                    result = await ctx.agent_run(agent, agent_prompt, before_call=ceiling.check)
+                except Exception:
+                    if not ceiling.refusal:
+                        raise
+                if ceiling.refusal:
+                    raise restate.TerminalError(ceiling.refusal, status_code=REFUSED_PROMPT)
 
                 formatted_trace = "--- Agent Execution Trace ---\n"
                 if hasattr(agent, 'logs'):
@@ -1524,13 +1547,21 @@ to decide the next call. Use only what the tools return — never invent data.
                 subject_class=(semantic_ctx.get("resolved_uri") or None),
                 resolved_via=("supervisor" if semantic_ctx.get("from_supervisor") else "engine_o"),
             )
+            refused_prompt = None
             with boundary_parent(_boundary_ids, mapping=MAPPING, values=_boundary_values) as _boundary_timing:
-                raw_agent_response, execution_trace, conf = await ctx.run("run-smolagent", run_smolagent)
+                try:
+                    raw_agent_response, execution_trace, conf = await ctx.run("run-smolagent", run_smolagent)
+                except restate.TerminalError as exc:
+                    if exc.status_code != REFUSED_PROMPT:
+                        raise
+                    refused_prompt = exc.message
             await ctx.run(
                 "emit-analyst-boundary",
                 lambda: emit_boundary(MAPPING, _boundary_values, ids=_boundary_ids,
                                       name="analyst", timing=_boundary_timing),
             )
+            if refused_prompt is not None:
+                return refusal_body(refused_prompt)
 
             # REPLAY SEAL — placement is load-bearing. AFTER the work and AFTER the
             # boundary emit, so on replay both ctx.run steps are memoized and the only

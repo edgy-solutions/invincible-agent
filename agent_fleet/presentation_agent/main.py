@@ -23,6 +23,9 @@ PRESENTATION_PATH_FALLBACK_NO_OUTPUT_URI = "fallback-no-output-uri"
 # inference path keeps firing after the engines declare, something upstream is still silent.
 PRESENTATION_PATH_DECLARED_UNGROUNDED = "declared-ungrounded"
 PRESENTATION_PATH_REFUSAL_ENVELOPE = "refusal-envelope"
+# The card's prompt was over the engine's ceiling, so no model was asked to draw it: the answer is
+# shown as text.
+PRESENTATION_PATH_PROMPT_OVER_CEILING = "prompt-over-ceiling"
 
 # Statuses that mean "no answer was produced, and the producer SAYS SO". Rendered deliberately
 # rather than inferred from an empty payload.
@@ -51,6 +54,17 @@ except ImportError:
         b = init_baml_client(b)
     except ImportError:
         pass
+
+try:  # pragma: no cover - import path differs by runtime
+    from utils.prompt_ceiling import CeilingClient, PromptOverCeiling, ceiling_from_env
+    from utils.model_generations import GenerationRecordingClient
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.prompt_ceiling import CeilingClient, PromptOverCeiling, ceiling_from_env
+    from agent_fleet.utils.model_generations import GenerationRecordingClient
+
+#: Read once, so a bad value stops the engine here rather than a card later.
+PROMPT_CEILING_CHARS = ceiling_from_env("F")
+b = CeilingClient(GenerationRecordingClient(b, text_enabled=False), PROMPT_CEILING_CHARS, "F")
 
 # Mesh-registration helper — Engine F advertises its presentation
 # capabilities as (output_uri, mesh:rendersAs, archetype) triples in
@@ -405,6 +419,32 @@ def _with_document_refusal(card: Dict[str, Any], raw_data: Any) -> Dict[str, Any
         for c in card.get("components") or []:
             if isinstance(c, dict) and c.get("archetype") == "KNOWLEDGE_DOCUMENT":
                 c[REFUSAL_FIELD] = _refusal_envelope(body)
+    return card
+
+
+def _over_the_ceiling_document(
+    raw_data: Any, persona: str, subject_concept: Optional[str], cause: str
+) -> Dict[str, Any]:
+    """The answer as text, when the prompt for its card was refused.
+
+    The answer is already computed and a failed render loses it, so it is shown whole, with the cause
+    in front. Not as a refusal envelope: the card draws an envelope in place of its text. In front,
+    because the card reads the fenced answer only when the fence is last.
+    """
+    card = _with_document_refusal(
+        _render_document_deterministic(raw_data, persona, subject_concept=subject_concept), raw_data)
+    component = card["components"][0]
+    # Beside a summary the composer reads only `structured_data`; a chart's rows are in neither.
+    body = _extract_agent_response(raw_data) or {}
+    rest = {k: v for k, v in body.items()
+            if v and k not in ("summary", "summary_text", "structured_data", "status")}
+    if rest and body.get("structured_data") is None and (
+            body.get("summary") or body.get("summary_text")) and not _docs_explanation_passthrough(body):
+        component["markdown_content"] += (
+            "\n\n```json\n" + json.dumps(rest, indent=2, default=str) + "\n```")
+    component["markdown_content"] = (
+        f"This answer is shown as text because no card was drawn. {cause}\n\n"
+        f"{component['markdown_content']}")
     return card
 
 
@@ -1362,6 +1402,8 @@ async def _render_archetype_hardened(
             ui = await b.RenderAsChart(str_raw_data, persona)
         else:
             return None, False
+    except PromptOverCeiling:
+        raise  # DesignUI's prompt holds the same answer, so it would be refused too
     except Exception as exc:  # noqa: BLE001 - cosmetic layer, never fatal
         logger.warning(
             "render_ui: hardened renderer for archetype=%s FAILED "
@@ -1597,6 +1639,12 @@ def _render_abstain_menu(abst: Dict[str, Any], cands: "list",
 # simply never reached. A decorator binds to THE NEXT DEFINITION, so inserting a function
 # under one silently re-points a route; nothing errors, and the symptom is a 422 that reads
 # like a producer sending the wrong shape.
+def _over_the_ceiling(request, response, persona: str, exc: Exception) -> Dict[str, Any]:
+    logger.warning("render_ui: output_uri=%s is shown as text: %s", request.output_uri, exc)
+    response.headers["X-Presentation-Path"] = PRESENTATION_PATH_PROMPT_OVER_CEILING
+    return _over_the_ceiling_document(request.raw_data, persona, request.output_uri, str(exc))
+
+
 @app.post("/render_ui")
 async def render_ui(request: RenderRequest, response: Response) -> Any:
     """Render the agent's response into a UI shape.
@@ -1829,10 +1877,14 @@ async def render_ui(request: RenderRequest, response: Response) -> Any:
                     effective_persona,
                     subject_concept=request.output_uri,
                 ), request.raw_data), _sel_prov)
-            hardened, handled = await _render_archetype_hardened(
-                archetype, str_raw_data, effective_persona,
-                raw_data=request.raw_data,
-            )
+            try:
+                hardened, handled = await _render_archetype_hardened(
+                    archetype, str_raw_data, effective_persona,
+                    raw_data=request.raw_data,
+                )
+            except PromptOverCeiling as exc:
+                return _with_selection_provenance(
+                    _over_the_ceiling(request, response, effective_persona, exc), _sel_prov)
             if handled:
                 _comps = (hardened or {}).get("components") or [{}]
                 if isinstance(_comps[0], dict) and REFUSAL_FIELD in _comps[0]:
@@ -1857,12 +1909,20 @@ async def render_ui(request: RenderRequest, response: Response) -> Any:
                 request.output_uri,
             )
         response.headers["X-Presentation-Path"] = PRESENTATION_PATH_FALLBACK_DESIGNUI
-        baml_response = await b.DesignUI(str_raw_data, effective_persona)
+        try:
+            baml_response = await b.DesignUI(str_raw_data, effective_persona)
+        except PromptOverCeiling as exc:
+            return _with_selection_provenance(
+                _over_the_ceiling(request, response, effective_persona, exc), _sel_prov)
         return _with_selection_provenance(baml_response.model_dump(), _sel_prov)
 
     # 4. No output_uri at all. Legacy callers; LLM decides archetype.
     response.headers["X-Presentation-Path"] = PRESENTATION_PATH_FALLBACK_NO_OUTPUT_URI
-    baml_response = await b.DesignUI(str_raw_data, effective_persona)
+    try:
+        baml_response = await b.DesignUI(str_raw_data, effective_persona)
+    except PromptOverCeiling as exc:
+        return _with_selection_provenance(  # no selection ran
+            _over_the_ceiling(request, response, effective_persona, exc), None)
     return baml_response.model_dump()
 
 @app.get("/health")
