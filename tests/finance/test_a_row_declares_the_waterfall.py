@@ -2,7 +2,8 @@
 
 A WATERFALL row is a flow row (the flow form of `inputs.dataset`) drawn between the walk's start and end,
 so the engine refuses at LOAD a row that serves no walk: only `{minus: [a, b]}` and a compare row serve
-one. The served envelope is the same as the row's FLOW_DECOMPOSITION twin's, but for `render.shape`.
+one. The served envelope is the same as the row's FLOW_DECOMPOSITION twin's, but for `render.shape` and
+the row each drill value names: an amount's value names the waterfall row, and opens the twin's rows.
 CONTROL throughout: the twin as FLOW_DECOMPOSITION.
 
 Run: uv run --no-sync pytest -c pyproject.toml --rootdir=. -q -p no:cacheprovider tests/finance/test_a_row_declares_the_waterfall.py
@@ -20,7 +21,7 @@ pl = pytest.importorskip("polars")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from agent_fleet.finance_agent import main as engine  # noqa: E402
+from agent_fleet.finance_agent import drill, main as engine  # noqa: E402
 from agent_fleet.finance_agent import measure_verbs  # noqa: E402
 from tests.finance.test_a_dataset_measure_row_loads import (  # noqa: E402
     RAW, STATE_ROW, load as load_one,
@@ -51,6 +52,35 @@ def waterfall_of(raw, measure_id):
     return raw
 
 
+def amounts(env):
+    """Every edge and sink member of the answer, in order."""
+    return [a for e in env["rows"] for a in (e, *e.get("members", ()))]
+
+
+def undrilled(env):
+    return [{**{k: v for k, v in e.items() if k != "drill"},
+             **({"members": [{k: v for k, v in m.items() if k != "drill"} for m in e["members"]]}
+                if "members" in e else {})} for e in env["rows"]]
+
+
+def assert_the_twins_rows(call, declared, fn, env, twin_fn, twin):
+    """The same rows; each value is the twin's but for the row it names, and opens the twin's rows."""
+    assert undrilled(env) == undrilled(twin)                         # the module's order, never re-sorted
+    ours, theirs = amounts(env), amounts(twin)
+    assert ours and len(ours) == len(theirs)
+    for a, b in zip(ours, theirs):
+        own = {"measure": fn, "module_sha256": declared[fn].module_sha256}
+        assert drill.decode(a["drill"]) == {**drill.decode(b["drill"]), **own}
+        assert drill.decode(b["drill"])["measure"] == twin_fn         # CONTROL
+        pages = []
+        for value in (a["drill"], b["drill"]):
+            status, page = call("fin_drill_rows", {"drill": value, "limit": 20})
+            assert status == 200, page
+            pages.append(page)
+        assert pages[0]["total_count"] == a["row_count"] > 0 and pages[0]["rows"]
+        assert pages[0]["rows"] == pages[1]["rows"] and pages[0]["total_count"] == pages[1]["total_count"]
+
+
 # -- a minus row ---------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -74,8 +104,8 @@ def mpost(minus_world, members, monkeypatch):
     monkeypatch.setattr(engine.asset_inputs, "_load_client", g.load)
     monkeypatch.setenv("CENTRAL_GATEWAY_URL", "http://gateway.test")
     with TestClient(engine.app) as c:
-        def call(fn):
-            r = c.post(f"/measure/{fn}", json={"params": {"program_id": PROG_B}, "user_email": ALLOWED},
+        def call(fn, params=None):
+            r = c.post(f"/measure/{fn}", json={"params": params or {"program_id": PROG_B}, "user_email": ALLOWED},
                        headers={"Authorization": f"Bearer {token(ALLOWED)}"})
             return r.status_code, r.json()
         yield call
@@ -91,7 +121,7 @@ def test_a_waterfall_over_a_minus_value_serves_its_shape_a_walk_and_the_twins_ro
     assert env["render"]["shape"] == "WATERFALL"
     assert twin["render"]["shape"] == "FLOW_DECOMPOSITION"          # CONTROL
     assert env["walk"] and env["walk"] == twin["walk"]
-    assert env["rows"] == twin["rows"]                               # the module's order, never re-sorted
+    assert_the_twins_rows(mpost, minus_world, FN_CV_WF, env, FN_CV, twin)
     assert env["render"]["other_label"] == twin["render"]["other_label"]
     assert env.get("verdict") == twin.get("verdict")
     ticket = re.compile(r"tkt-[0-9]+")                                   # the double counts its calls
@@ -141,17 +171,18 @@ def compare_world(monkeypatch, tmp_path):
 def test_a_waterfall_over_a_compare_loads_and_serves_a_balanced_walk(compare_world):
     assert compare_world[FN_CMP_WF].archetype == "WATERFALL" and compare_world[FN_CMP_WF].value_op == "compare"
     with TestClient(engine.app) as c:
-        def call(fn):
-            r = c.post(f"/measure/{fn}", json={"params": {"program_id": PROG_VB, "version_a": GOV,
-                                                          "version_b": PMB}, "user_email": ALLOWED},
+        def call(fn, params=None):
+            r = c.post(f"/measure/{fn}", json={"params": params or {"program_id": PROG_VB, "version_a": GOV,
+                                                                    "version_b": PMB}, "user_email": ALLOWED},
                        headers={"Authorization": f"Bearer {token(ALLOWED)}"})
             return r.status_code, r.json()
         status, env = call(FN_CMP_WF)
         assert status == 200, env
         c_status, twin = call(FN_B)
         assert c_status == 200, twin
+        assert_the_twins_rows(call, compare_world, FN_CMP_WF, env, FN_B, twin)
     assert env["render"]["shape"] == "WATERFALL" and twin["render"]["shape"] == "FLOW_DECOMPOSITION"
-    assert env["walk"] and env["walk"] == twin["walk"] and env["rows"] == twin["rows"]
+    assert env["walk"] and env["walk"] == twin["walk"]
     walk = env["walk"]
     assert Decimal(walk["start"]["value_exact"]) + level1_signed(env) == Decimal(walk["end"]["value_exact"])
 
