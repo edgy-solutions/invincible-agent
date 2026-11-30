@@ -1632,7 +1632,7 @@ def _engine_e(monkeypatch, seen, uris=("u-1",)):
 
     monkeypatch.setattr(e, "ENABLE_AGENTIC_AUTH", True)
     monkeypatch.setattr(e, "TOPAZ_DIRECTORY_URL", URL)
-    monkeypatch.setattr(e, "fetch_dynamic_schema_from_neo4j", lambda: "schema")
+    monkeypatch.setattr(e, "fetch_dynamic_schema_from_neo4j", lambda *a: "schema")
     monkeypatch.setattr(e, "get_weaviate_client", lambda: object())
     monkeypatch.setattr(e, "get_mem0_memory", _mem0)
     monkeypatch.setattr(e, "fetch_weaviate_schema", lambda *a: "schema")
