@@ -135,6 +135,9 @@ agentFleet:
     # A FISCAL CALENDAR IS DECLARED BY THE DEPLOYMENT (docs/contracts/finance-overlays.md section 8). This
     # is the sample FY26 calendar, so the sandbox's periods are unchanged. engine-fin reads it.
     FIN_CALENDAR_OVERLAY_DIRS: "/app/policy/overlays/sample/fin_calendar"
+    # A PROGRAM DECLARES ITS VARIANCE SELECTION (docs/contracts/finance-overlays.md, fin_variance_selection): the
+    # sample is the standard one for the synthetic EV program. engine-fin reads it.
+    FIN_VARIANCE_SELECTION_OVERLAY_DIRS: "/app/policy/overlays/sample/fin_variance_selection"
     CANVAS_OVERLAY_DIRS: "/app/policy/overlays/sample/canvases"
     # A CDRL IS AN EXPORT PROFILE (same proposal, Part 2). SANDBOX ONLY: the sample A001 profile
     # and its template are invented. engine-fin reads it.
@@ -156,8 +159,8 @@ agentFleet:
     # http://localhost:9000/ontologies". iagent-minio is the in-cluster svc; these
     # are sandbox test creds (same values cortexBff.env already carries in plaintext).
     MINIO_ENDPOINT_URL: "http://iagent-minio:9000"
-    MINIO_ACCESS_KEY: "minio-sandbox"
-    MINIO_SECRET_KEY: "minio-sandbox-secret"
+    MINIO_ACCESS_KEY: ""
+    MINIO_SECRET_KEY: ""
 
     # External DataHub web UI (Phase 3 follow-up 2026-06-24).
     # When set, datahub_wrapper's /query_metadata response includes
@@ -446,7 +449,7 @@ neo4j:
   enabled: true
   auth:
     username: "neo4j"
-    password: "changeme-neo4j-sandbox"  # CHANGE — must match agentFleet.secrets.NEO4J_PASSWORD
+    # password: in values-sandbox.secret.yaml (neo4j.auth.password); the chart ships no default (0.4.94 upgrade note).
   persistence:
     size: 5Gi  # sandbox — half the default
 
@@ -457,8 +460,7 @@ weaviate:
 
 fuseki:
   enabled: true
-  auth:
-    adminPassword: "changeme-fuseki-sandbox"
+  # auth.adminPassword: in values-sandbox.secret.yaml (fuseki.auth.adminPassword); the chart ships no default.
   persistence:
     size: 2Gi
 
@@ -611,11 +613,9 @@ keycloak:
       onBehalfOf:
         - user: platform-registrar
           role: operator
-  # Case runner's client secret — read by templates/secrets.yaml's CASE_RUNNER_CLIENT_SECRET
-  # projection (hasKey-guarded, same fallback literal) and by the realm reconcile/configmap
-  # templates via secretRef above (`get $.Values.keycloak $c.secretRef`), so both sides of the
-  # mint agree on one value rather than drifting.
-  caseRunnerClientSecret: "sandbox-case-runner-secret"
+  # Case runner's client secret (keycloak.caseRunnerClientSecret) is NOT here: the chart ships no default, so it is
+  # declared in values-sandbox.secret.yaml with the other client secrets and credentials (see the 0.4.94 upgrade note).
+  # templates/secrets.yaml's CASE_RUNNER_CLIENT_SECRET projection and the realm import both read that one value.
   # ADMIN CREDENTIALS ARE DECLARED IN values-sandbox.secret.yaml — NOT HERE.
   #
   # This block used to say `adminPassword: "changeme-keycloak-sandbox"  # CHANGE`, and that
@@ -845,14 +845,13 @@ cortexBff:
   # MinIO connection for the /federated_image endpoint (Option A: bff
   # proxies image reads from MinIO so they share the same JWT +
   # entitled_domains gate as the rest of the data path; the browser
-  # never speaks to MinIO directly). Credentials are minio-sandbox /
-  # minio-sandbox-secret per the cluster's iagent-minio StatefulSet
-  # root user/password env vars. Endpoint is the in-cluster service
+  # never speaks to MinIO directly). The credential pair is minioBucketInit's (the render fills
+  # the two empty names below from it). Endpoint is the in-cluster service
   # name; production would point at a TLS-terminated ingress.
   env:
     MINIO_ENDPOINT_URL: "http://iagent-minio:9000"
-    MINIO_ACCESS_KEY: "minio-sandbox"
-    MINIO_SECRET_KEY: "minio-sandbox-secret"
+    MINIO_ACCESS_KEY: ""
+    MINIO_SECRET_KEY: ""
     MINIO_REGION: "us-east-1"
     # Steward corrections (row_edits) on a document_promotion. OFF until one live correction is
     # proven; then this and cortexUi.env.VITE_REVIEW_ROW_EDITS go "true" together. Only the exact

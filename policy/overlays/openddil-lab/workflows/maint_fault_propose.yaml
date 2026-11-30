@@ -15,6 +15,11 @@
 # case opened on). A return to proposed re-reads the picture, so two proposals in one case may
 # rest on different pictures, and the record says which.
 #
+# EVERY OPTION CARRIES THE WALK'S `warnings`, the same list on all four: they qualify the fault, and
+# a maintainer reads them before choosing anything. The list is the manual's, raw. null says the
+# walk was not asked (its answer predates the select), [] that the graph holds none. The card draws
+# it; the ActionRecord does not carry it.
+#
 # WHO DECIDES: "the reporting maintainer or the tier's maintainer role". The substrate routes to a
 # declared AUDIENCE, not to an actor derived from the event, so the row goes to the tier's
 # maintainer audience, which the reporting maintainer is in. Per-instance routing to the reporter
@@ -63,6 +68,7 @@ steps:
             source_site: here
         spares: "{trigger.picture.spares}"
         input_revision: "{input.revision}"
+        warnings: "{outputs.maint_fault_propose.walk.warnings}"
         # THE ONE OPTION WHOSE SECOND APPROVAL TURNS ON MISSION-ESSENTIAL cites the fact and its
         # basis {rule, observed_at}, so the card shows why a supervisor is or is not asked.
         battle_condition: "{trigger.picture.battle_condition}"
@@ -90,6 +96,7 @@ steps:
             lead_time_source: "{trigger.picture.nearest_spare?.lead_time_source}"
         spares: "{trigger.picture.spares}"
         input_revision: "{input.revision}"
+        warnings: "{outputs.maint_fault_propose.walk.warnings}"
         # THE ROW THE RESUPPLY READS, WHOLE: its site, stock, lead_time_days and lead_time_source
         # (stand-in | supply-system) travel together, so the lead time is never shown without the
         # source that says how far to trust it. NULL when no site has stock -- the card renders
@@ -107,6 +114,7 @@ steps:
         parts: []
         spares: "{trigger.picture.spares}"
         input_revision: "{input.revision}"
+        warnings: "{outputs.maint_fault_propose.walk.warnings}"
       - verb: evacuate_for_depot
         label: "Evacuate for depot"
         readiness: NMC
@@ -117,6 +125,7 @@ steps:
         parts: []
         spares: "{trigger.picture.spares}"
         input_revision: "{input.revision}"
+        warnings: "{outputs.maint_fault_propose.walk.warnings}"
 
   - kind: human_await
     id: decide

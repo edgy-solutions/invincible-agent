@@ -5,10 +5,8 @@ B carries `program_name` and `program_bac`, required and determined by `program_
 for B. Two assertions: the contract check is clean, and the consumer (`state_from_rows`) reads
 `b_frame()` without raising.
 
-The consumer case declares B's calendar as the only one in force. The state read holds periods to
-the calendar in force (`entities.fiscal_periods()`), not to the contract's `period.calendar`; with
-two calendars declared none is in force and every state read refuses. That is reported, not fixed
-here.
+The consumer case declares B's calendar as the only one. With several declared the state read holds
+periods to the one the contract names: `test_the_built_ins_read_the_contracts_calendar.py`.
 
 Run: uv run --no-sync pytest -c pyproject.toml --rootdir=. -p no:cacheprovider -p no:langsmith_plugin tests/finance/test_program_b_carries_the_state_roles.py
 """

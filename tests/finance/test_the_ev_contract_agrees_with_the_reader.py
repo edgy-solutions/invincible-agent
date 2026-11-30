@@ -121,7 +121,10 @@ def test_the_dataset_overlays_name_this_contracts_urn_and_banner(contract):
             assert set(named) <= set(cols), ds
             continue
         value = ds["value"]
-        named = value["minus"] if isinstance(value, dict) else [value]
+        if "variances" in value:        # the variance-candidates row: its columns are the values of the map
+            named = list(value["variances"].values())
+        else:
+            named = value["minus"] if isinstance(value, dict) else [value]
         assert set(ds["levels"]) | set(named) <= set(cols), ds
 
 
