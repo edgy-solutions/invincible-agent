@@ -157,11 +157,15 @@ except ImportError:  # pragma: no cover
     from agent_fleet.utils.pdp_answer import check_answer
 
 try:
-    from tools import execute_cypher as _module_execute_cypher, get_graph_schema, get_neo4j_driver
+    from tools import execute_cypher as _module_execute_cypher, get_neo4j_driver, read_rows
     from prompts import PERSONA_PROMPTS
+    import graph_schema
+    from prompt_ceiling import OUTCOME as PROMPT_OVER_CEILING, PromptCeiling, ceiling_from_env, past_answers_within
 except ImportError:
-    from .tools import execute_cypher as _module_execute_cypher, get_graph_schema, get_neo4j_driver
+    from .tools import execute_cypher as _module_execute_cypher, get_neo4j_driver, read_rows
     from .prompts import PERSONA_PROMPTS
+    from . import graph_schema
+    from .prompt_ceiling import OUTCOME as PROMPT_OVER_CEILING, PromptCeiling, ceiling_from_env, past_answers_within
 
 # Phase 3 source attribution wraps `execute_cypher` inside the request
 # handler so each Cypher result's URI/IRI fields flow into
@@ -192,21 +196,27 @@ except ImportError:  # pragma: no cover
 
 # The Cypher-writing loop can take several minutes per question on a slow model host.
 RUN_SETTINGS = RunSettings.from_env(default_limit_s=900)
+#: Read once, so a bad value stops the engine here rather than a run later.
+PROMPT_CEILING_CHARS = ceiling_from_env()
+#: The status a run step ends with when its prompt was refused; the handler answers the refusal.
+_REFUSED_PROMPT = 413
+#: A schema read that takes longer is given up on, and the run goes on without one.
+_SCHEMA_READ_S = 30.0
 service = Service("Neo4jExpertService", **RUN_SETTINGS.service_options())
 add_cancel_handler(service)
 
-def fetch_dynamic_schema_from_neo4j() -> str:
-    """Fetches the live Neo4j database schema at boot-time."""
+def _read_schema(cypher: str, params: Dict[str, Any]) -> list:
+    return read_rows(get_neo4j_driver(), cypher, params, _SCHEMA_READ_S)
+
+
+def fetch_dynamic_schema_from_neo4j(domain_label: str, instance_id=None, class_uri=None) -> str:
+    """The part of the live graph's schema this question needs (see graph_schema), or "" when it
+    could not be read. The error stays here: its text is nothing the model can use."""
     try:
-        from tools import get_neo4j_driver
-        driver = get_neo4j_driver()
-        with driver.session() as session:
-            result = session.execute_read(lambda tx: list(tx.run("CALL apoc.meta.schema() YIELD value RETURN value")))
-            if not result:
-                return "Schema not available."
-            return json.dumps(result[0]["value"], indent=2)
-    except Exception as e:
-        return f"Error fetching schema: {e}"
+        return graph_schema.for_question(_read_schema, domain_label, instance_id, class_uri)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("the graph schema could not be read: %s", e, exc_info=True)
+        return ""
 
 def fetch_weaviate_schema(weaviate_client, collection_name: str) -> str:
     """Fetches the live metadata properties available in Weaviate."""
@@ -262,23 +272,27 @@ async def query_graph(ctx: Context, request: Dict[str, Any]) -> Dict[str, Any]:
 
     system_prompt = PERSONA_PROMPTS.get(persona_str, PERSONA_PROMPTS["MECHANIC"])
     
-    # Fetch schema dynamically via Restate to ensure durability
-    async def fetch_schema() -> str:
-        return fetch_dynamic_schema_from_neo4j()
-        
-    db_schema_string = await ctx.run("fetch-schema", fetch_schema)
-    
-    schema_injection = f"""
-CRITICAL GRAPH SCHEMA:
-You must ONLY use the following Nodes, Properties, and Relationships. Do not guess.
-{db_schema_string}
-"""
-    
     # 🔗 DOMAIN-SPECIFIC NODE LABEL CONSTRAINTS (Strict Data Segregation)
     domain = request.get("domain", "MAINTENANCE").upper()
-    
+
     # Sanitize the domain string for safe Neo4j label usage
     domain_label = domain.replace(" ", "_").replace("-", "_")
+
+    # Fetch schema dynamically via Restate to ensure durability. On a thread: a read on the event
+    # loop would hold back a cancel until it returned.
+    async def fetch_schema() -> str:
+        return await asyncio.to_thread(
+            fetch_dynamic_schema_from_neo4j, domain_label,
+            request.get("resolved_instance_id"), request.get("resolved_subject_uri"))
+
+    db_schema_string = await ctx.run("fetch-schema", fetch_schema)
+
+    schema_injection = f"""
+CRITICAL GRAPH SCHEMA:
+You must ONLY use labels and relationship types that are named here or that
+get_graph_schema returns. Do not guess.
+{db_schema_string or "It could not be read for this question. Call get_graph_schema(label) for the labels you need."}
+"""
 
     domain_constraints = f"""
 {schema_injection}
@@ -299,9 +313,10 @@ You must ONLY use the following Nodes, Properties, and Relationships. Do not gue
       • count_accessible(label, name_contains) — count nodes you can read.
 
     THE WORKFLOW: find_nodes / traverse to DISCOVER identities → fetch_content
-    with those uris to READ the content you're permitted. Use get_graph_schema
-    to see available labels (e.g. Procedure, Part, Tool, Hazard, DataModule,
-    WorkInstruction, WorkPackage). Use search_manual_text for conceptual,
+    with those uris to READ the content you're permitted. Use
+    get_graph_schema(label) to see what one label connects to (e.g. Procedure,
+    Part, Tool, Hazard, DataModule, WorkInstruction, WorkPackage). Use
+    search_manual_text for conceptual,
     symptom, or how-to questions where the answer is in unstructured manual text.
     """
     
@@ -483,6 +498,7 @@ You must ONLY use the following Nodes, Properties, and Relationships. Do not gue
             return bool(s) and bool(_LABEL_RE.match(str(s)))
 
         def _run_read(cypher: str, params: dict):
+            ctx.check()
             drv = get_neo4j_driver()
             with drv.session() as session:
                 return session.execute_read(
@@ -524,6 +540,7 @@ You must ONLY use the following Nodes, Properties, and Relationships. Do not gue
         pdp_unavailable: list = []
 
         def _may_read(uri) -> bool:
+            ctx.check()                 # one tool call can ask 500 of these
             if pdp_unavailable:
                 return False
             try:
@@ -542,6 +559,27 @@ You must ONLY use the following Nodes, Properties, and Relationships. Do not gue
                 "denied_uris", "kept_n", "dropped_n", "accessible_count", "error",
             }
             calib_events.append({k: v for k, v in event.items() if k in _ALLOWED})
+
+        @tool
+        def get_graph_schema(label: str) -> str:
+            """Returns what ONE node type connects to: the relationship types that
+            leave or reach it, and the types at their other ends. Use it to find a
+            relationship or label for traverse() and find_nodes().
+
+            Args:
+                label: the node type — e.g. "Procedure".
+            Returns: lines of the form "Procedure -[RELATIONSHIP]-> Part, Tool".
+            """
+            if not _valid_ident(label) or not _valid_ident(domain_label):
+                _calib(op="get_graph_schema", label=label, error=True)
+                return f"Invalid label {label!r} — use one node type like 'Procedure'."
+            try:
+                hop = graph_schema.read_one_hop(_run_read, domain_label, label)
+                _calib(op="get_graph_schema", label=label, result_n=len(hop.edges))
+                return graph_schema.compact(hop)
+            except Exception as e:  # noqa: BLE001
+                _calib(op="get_graph_schema", label=label, error=True)
+                return f"get_graph_schema error: {type(e).__name__}"
 
         @tool
         def find_nodes(label: str, name_contains: str = None) -> list:
@@ -803,6 +841,7 @@ You must ONLY use the following Nodes, Properties, and Relationships. Do not gue
         # --------------------------------------------------------------------------
         @safe_observe(name="smolagents_neo4j_execution")
         async def run_smolagent() -> tuple[str, str]:
+            past_experience = ""
             try:
                 # Retrieve past successful memories to inject into the system prompt.
                 # Bridge to a worker thread — m.search() is sync gRPC and must
@@ -818,8 +857,11 @@ You must ONLY use the following Nodes, Properties, and Relationships. Do not gue
                         past_memories = past_memories_response
                         
                     if past_memories:
-                        memory_strings = "\n".join([f"- {mem.get('memory', mem.get('text', ''))}" for mem in past_memories if isinstance(mem, dict)])
-                        prompt_extension = f"\n\n### Relevant Past Experience\n{memory_strings}"
+                        past_experience = "\n".join(past_answers_within(
+                            [f"- {mem.get('memory', mem.get('text', ''))}" for mem in past_memories if isinstance(mem, dict)],
+                            PROMPT_CEILING_CHARS))
+                    if past_experience:
+                        prompt_extension = f"\n\n### Relevant Past Experience\n{past_experience}"
                         system_prompt_with_memory = system_prompt_with_segregation + prompt_extension
                     else:
                         system_prompt_with_memory = system_prompt_with_segregation
@@ -885,9 +927,18 @@ paths and titles in your final_answer so the downstream formatter can render the
                 # separate one. The parent is AMBIENT and non-recording, so nothing here
                 # changes: these spans nest through the ordinary OTel context either way.
                 # Mirrors Engine A, the reference impl, which uses the same primitives.
-                result = await ctx.agent_run(agent, final_prompt)
+                # A prompt over the ceiling is refused in front of the call. smolagents wraps that
+                # raise, or at its last step turns it into an answer, so the refusal is read here.
+                ceiling = PromptCeiling(PROMPT_CEILING_CHARS, schema=db_schema_string, past=past_experience)
+                try:
+                    result = await ctx.agent_run(agent, final_prompt, before_call=ceiling.check)
+                except Exception:
+                    if not ceiling.refusal:
+                        raise
                 if pdp_unavailable:
                     raise TerminalError("the authorizer could not be asked, or its answer could not be read", status_code=503)
+                if ceiling.refusal:
+                    raise TerminalError(ceiling.refusal, status_code=_REFUSED_PROMPT)
                 
                 # Build the UI trace from `agent.memory.steps` (smolagents 1.24;
                 # the old `agent.logs` attribute is gone — the previous block
@@ -961,6 +1012,7 @@ paths and titles in your final_answer so the downstream formatter can render the
                 print(f"[Engine E CALIB] emit skipped: {_calib_err}")
 
         # Standard 120s timeout from the orchestrator allows for extended searching
+        refused_prompt = None
         try:
             # ADR-0038 — the analyst→E JOIN boundary, opened OUTERMOST (mirroring Engine A's
             # boundary around its own ctx.run) so E's whole trace nests under ONE trace
@@ -988,7 +1040,12 @@ paths and titles in your final_answer so the downstream formatter can render the
                 join_status=("join:pending-proxy" if not request.get("trace_id") else None),
             )
             with boundary_parent(_boundary_ids, mapping=MAPPING, values=_boundary_values) as _boundary_timing:
-                raw_agent_response, execution_trace = await ctx.run("run-smolagent", run_smolagent)
+                try:
+                    raw_agent_response, execution_trace = await ctx.run("run-smolagent", run_smolagent)
+                except TerminalError as exc:
+                    if exc.status_code != _REFUSED_PROMPT:
+                        raise
+                    refused_prompt = exc.message
             await ctx.run(
                 "emit-engine-e-boundary",
                 lambda: emit_boundary(MAPPING, _boundary_values, ids=_boundary_ids,
@@ -997,6 +1054,9 @@ paths and titles in your final_answer so the downstream formatter can render the
             )
         finally:
             _emit_calib()
+        if refused_prompt is not None:
+            # The run's answer, so nothing retries it, in the form the card draws a refusal from.
+            return {"refused": True, "outcome": PROMPT_OVER_CEILING, "reason": refused_prompt}
 
         # REPLAY SEAL — see the block comment at _SEAL_FAIL_AFTER_WORK. Placed AFTER the
         # try/finally so _emit_calib still runs, and after both ctx.run steps, so a replay

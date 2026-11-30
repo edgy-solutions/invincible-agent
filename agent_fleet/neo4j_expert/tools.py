@@ -1,6 +1,6 @@
 import os
 import json
-from neo4j import GraphDatabase
+from neo4j import GraphDatabase, unit_of_work
 from smolagents import tool
 
 def get_neo4j_driver():
@@ -9,6 +9,17 @@ def get_neo4j_driver():
     user = os.getenv("NEO4J_USERNAME", "neo4j")
     password = os.getenv("NEO4J_PASSWORD", "changeme")
     return GraphDatabase.driver(uri, auth=(user, password))
+
+
+def read_rows(driver, cypher: str, params: dict, timeout_s: float) -> list:
+    """The rows of one read, given up on by the database after `timeout_s`."""
+    @unit_of_work(timeout=timeout_s)
+    def rows(tx):
+        return [dict(r) for r in tx.run(cypher, **params)]
+
+    with driver.session() as session:
+        return session.execute_read(rows)
+
 
 @tool
 def execute_cypher(query: str) -> str:
@@ -49,50 +60,3 @@ def execute_cypher(query: str) -> str:
             return json.dumps(records, default=str)
     except Exception as e:
         return f"Neo4j Query Error: {str(e)}"
-
-@tool
-def get_graph_schema() -> str:
-    """
-    Returns the visual layout of the current Neo4j database schema.
-    
-    Use this tool if your `execute_cypher` query fails due to a missing property
-    or relationship, so you can inspect the live database schema and correct your query.
-    
-    Returns:
-        A JSON stringified representation of all specific labels, relationships,
-        and properties present in the live graph.
-    """
-    try:
-        driver = get_neo4j_driver()
-        with driver.session() as session:
-            result = session.execute_read(lambda tx: list(tx.run("CALL db.schema.visualization()")))
-            
-            if not result:
-                return "Schema visualization returned no results."
-                
-            record = result[0]
-            
-            # Nodes
-            nodes = []
-            for node in record.get("nodes", []):
-                nodes.append({
-                    "labels": list(node.labels),
-                    "element_id": node.element_id
-                })
-                
-            # Relationships
-            relationships = []
-            for rel in record.get("relationships", []):
-                relationships.append({
-                    "type": rel.type,
-                    "start_labels": list(rel.start_node.labels),
-                    "end_labels": list(rel.end_node.labels)
-                })
-                
-            schema = {
-                "available_labels": nodes,
-                "available_relationships": relationships
-            }
-            return json.dumps(schema, indent=2)
-    except Exception as e:
-        return f"Neo4j Schema Error: {str(e)}"
