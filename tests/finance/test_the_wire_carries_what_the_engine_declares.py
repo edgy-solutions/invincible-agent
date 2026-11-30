@@ -696,6 +696,10 @@ _NOT_FROM_A_TABLE = frozenset({"measure", "data_provenance", "rows", "artifact_i
 # in `_ANSWER_SOURCES_COMPOSER`, which returns `[]` or a one-element list holding a literal dict
 # of exactly these members, `type` among them.
 #
+# `limits` joined 2026-11-29: a built-in whose rows open over the dataset carries the download's row
+# cap, as a flow answer does. Absent otherwise, its value a literal dict of exactly this member; the
+# value on the wire is asserted in test_a_ranked_driver_opens_to_its_rows.py.
+#
 # `explanations` and `explanations_withheld` joined 2026-11-27 (the architect's Q6 ruling: a
 # built-in's row may declare sentences restating its own computed ranking). Absent unless the row
 # declares one, so each arrives through its own conditional spread. Their dicts are composed in
@@ -704,6 +708,7 @@ _NOT_FROM_A_TABLE = frozenset({"measure", "data_provenance", "rows", "artifact_i
 _COMPOSED_SPREAD = {
     "data_source": frozenset({"kind", "urn", "reason", "ratified_by"}),
     "sources": frozenset({"type", "label", "uri", "snippet", "data_as_of"}),
+    "limits": frozenset({"max_rows"}),
     "explanations": frozenset({"id", "text", "filled_from"}),
     "explanations_withheld": frozenset({"id", "reason"}),
 }
@@ -711,8 +716,8 @@ _SOURCE_COMPOSER = "_measure_source"
 _ANSWER_SOURCES_COMPOSER = "_answer_sources"
 _EXPLANATIONS_COMPOSER = "explanations_for"
 _EXPLANATION_LISTS = {"explanations": "done", "explanations_withheld": "withheld"}
-_DISCRIMINATOR = {"data_source": "kind", "sources": "type", "explanations": "id",
-                  "explanations_withheld": "id"}
+_DISCRIMINATOR = {"data_source": "kind", "sources": "type", "limits": "max_rows",
+                  "explanations": "id", "explanations_withheld": "id"}
 
 
 def _explanation_dicts(key: str) -> list[ast.Dict]:

@@ -117,6 +117,11 @@ CARRIED: tuple[str, ...] = ("programs", "control_accounts", "work_packages", "fa
 class AssetState(FinanceState):
     """A `FinanceState` the contract's columns filled. The collections they do not fill are `uncarried`."""
     uncarried = frozenset(f.name for f in dataclasses.fields(FinanceState) if f.name not in CARRIED)
+    #: The frame this state's facts came from (after any account narrowing), set by
+    #: `state_from_rows`. Not a dataclass field: equality, `uncarried` and `with_uncarried_from`
+    #: never see it. The drill counts a ranked row's rows from it, so a count and an amount are
+    #: from one read.
+    frame = None
 
 
 def with_uncarried_from(state: AssetState, seed: FinanceState) -> FinanceState:
@@ -453,19 +458,11 @@ def _rows_under_account(df: Any, contract: Any, path: tuple[str, ...]) -> Any:
     return under
 
 
-def state_from_rows(df: Any, program_id: str, contract: Any,
-                    account: Optional[tuple[str, ...]] = None) -> FinanceState:
-    """A real `FinanceState` from one program's rows. PURE over the frame.
-
-    `account` is a control account's path: the state then holds that account's rows only, under its
-    own name (`account[-1]`) and labelled with its path, so two accounts with one name under two
-    parents are never one figure. Every check below runs on the WHOLE read first.
-
-    Raises `NotInModel` for an empty frame, `ContractViolation` for any rule broken. The values
-    (`check_contract_values`), the key and the dependencies are the `contract`'s, as for a dataset
-    row's read.
-    The frame is expected to hold the asked program ONLY; a row of another program is a
-    violation, so a read that forgot its filter fails loudly rather than blending programs."""
+def check_state_rows(df: Any, program_id: str, contract: Any) -> None:
+    """The checks a state's rows pass before a state is built from them, on the WHOLE frame:
+    the schema, the values, an empty read (`NotInModel`), another program's rows, the key and
+    dependencies, and a period outside the calendar. Shared by `state_from_rows` and the drill's
+    read of a built-in's rows, so the two cannot disagree on what a sound read is."""
     check_contract_schema(df.schema, contract, COLUMNS)
     # Before other_program_rows, so a null outranks it; check_contract_rows reruns it, a no-op here.
     check_contract_values(df, contract)
@@ -482,10 +479,26 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
         raise ContractViolation("period_outside_calendar",
                                 "a period outside the fiscal calendar")
 
+
+def state_from_rows(df: Any, program_id: str, contract: Any,
+                    account: Optional[tuple[str, ...]] = None) -> FinanceState:
+    """A real `FinanceState` from one program's rows. PURE over the frame.
+
+    `account` is a control account's path: the state then holds that account's rows only, under its
+    own name (`account[-1]`) and labelled with its path, so two accounts with one name under two
+    parents are never one figure. Every check below runs on the WHOLE read first.
+
+    Raises `NotInModel` for an empty frame, `ContractViolation` for any rule broken. The values
+    (`check_contract_values`), the key and the dependencies are the `contract`'s, as for a dataset
+    row's read.
+    The frame is expected to hold the asked program ONLY; a row of another program is a
+    violation, so a read that forgot its filter fails loudly rather than blending programs."""
+    check_state_rows(df, program_id, contract)
     if account is not None:
         df = _rows_under_account(df, contract, account)
     first = df.row(0, named=True)
     state = AssetState()
+    state.frame = df
     state.programs.append(Program(program_id=program_id, name=first["program_name"],
                                   bac=first["program_bac"]))
     accounts: dict[str, str] = {}   # work_package -> control_account, first appearance order
