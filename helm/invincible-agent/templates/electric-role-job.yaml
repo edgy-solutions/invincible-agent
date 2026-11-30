@@ -72,10 +72,10 @@ spec:
               value: {{ include "invincible-agent.pgDatabase" . }}
             {{- if eq (default "postgres" .Values.postgresql.imageStyle) "bitnami" }}
             - name: PGPASSWORD
-              value: {{ .Values.postgresql.auth.postgresPassword | default .Values.postgresql.auth.password | quote }}
+              value: {{ include "invincible-agent.pgSuperPassword" . | quote }}
             {{- else }}
             - name: PGPASSWORD
-              value: {{ .Values.postgresql.auth.password | quote }}
+              value: {{ include "invincible-agent.pgAuthPassword" . | quote }}
             {{- end }}
             - name: ELECTRIC_DB_PASSWORD
               valueFrom:

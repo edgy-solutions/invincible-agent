@@ -230,7 +230,7 @@ spec:
             - name: PGUSER
               value: "postgres"
             - name: PGPASSWORD
-              value: {{ .Values.postgresql.auth.postgresPassword | default .Values.postgresql.auth.password | quote }}
+              value: {{ include "invincible-agent.pgSuperPassword" . | quote }}
             {{- else }}
             # Official postgres image: `auth.username` becomes the
             # sole superuser via `POSTGRES_USER` at initdb time. Its
@@ -242,7 +242,7 @@ spec:
             - name: PGUSER
               value: {{ .Values.postgresql.auth.username | quote }}
             - name: PGPASSWORD
-              value: {{ .Values.postgresql.auth.password | quote }}
+              value: {{ include "invincible-agent.pgAuthPassword" . | quote }}
             {{- end }}
           command:
             - sh

@@ -65,11 +65,11 @@ spec:
             - name: POSTGRESQL_USERNAME
               value: {{ .Values.postgresql.auth.username | quote }}
             - name: POSTGRESQL_PASSWORD
-              value: {{ .Values.postgresql.auth.password | quote }}
+              value: {{ include "invincible-agent.pgAuthPassword" . | quote }}
             - name: POSTGRESQL_DATABASE
               value: {{ .Values.postgresql.auth.database | quote }}
             - name: POSTGRESQL_POSTGRES_PASSWORD
-              value: {{ .Values.postgresql.auth.postgresPassword | default .Values.postgresql.auth.password | quote }}
+              value: {{ include "invincible-agent.pgSuperPassword" . | quote }}
             - name: POSTGRESQL_WAL_LEVEL
               value: "logical"
             - name: POSTGRESQL_MAX_REPLICATION_SLOTS
@@ -80,7 +80,7 @@ spec:
             - name: POSTGRES_USER
               value: {{ .Values.postgresql.auth.username | quote }}
             - name: POSTGRES_PASSWORD
-              value: {{ .Values.postgresql.auth.password | quote }}
+              value: {{ include "invincible-agent.pgAuthPassword" . | quote }}
             - name: POSTGRES_DB
               value: {{ .Values.postgresql.auth.database | quote }}
             - name: PGDATA

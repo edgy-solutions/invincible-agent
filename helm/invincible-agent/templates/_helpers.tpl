@@ -422,10 +422,28 @@ PostgreSQL password
 */}}
 {{- define "invincible-agent.pgPassword" -}}
 {{- if .Values.postgresql.enabled -}}
-{{ .Values.postgresql.auth.password }}
+{{ include "invincible-agent.pgAuthPassword" . }}
 {{- else -}}
-{{ .Values.externalPostgresql.password }}
+{{ .Values.externalPostgresql.password | required "externalPostgresql.password is unset: the chart ships no default for this credential" }}
 {{- end -}}
+{{- end }}
+
+{{/*
+The bundled Postgres' application password. No default is shipped: an unset one stops the render
+and names the key (never a value).
+*/}}
+{{- define "invincible-agent.pgAuthPassword" -}}
+{{- .Values.postgresql.auth.password | required "postgresql.auth.password is unset: the chart ships no default for this credential" -}}
+{{- end }}
+
+{{/*
+The bundled Postgres' superuser password. It may stay unset and then FALLS BACK to the application
+password (ruled deliberately, not by accident: a deployment that never gave the `postgres` role its
+own password has always run it on `auth.password`). The application password itself is required, so
+the fallback can never reach an empty string.
+*/}}
+{{- define "invincible-agent.pgSuperPassword" -}}
+{{- .Values.postgresql.auth.postgresPassword | default (include "invincible-agent.pgAuthPassword" .) -}}
 {{- end }}
 
 {{/*

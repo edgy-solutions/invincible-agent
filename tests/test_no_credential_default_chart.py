@@ -79,9 +79,9 @@ def _without(doc: dict, dotted: str, blank: bool) -> dict:
 
 
 # ── the shape of the set ─────────────────────────────────────────────────────────────────────
-def test_the_set_is_sixteen_client_keys_and_six_others():
+def test_the_set_is_sixteen_client_keys_and_seven_others():
     assert len(CLIENT_KEYS) == 16, CLIENT_KEYS
-    assert len(KEYS) - len(CLIENT_KEYS) == 6, [k for k in KEYS if k not in CLIENT_KEYS]
+    assert len(KEYS) - len(CLIENT_KEYS) == 7, [k for k in KEYS if k not in CLIENT_KEYS]
 
 
 # ── control: it renders when every key is set; refuses when none is ──────────────────────────
@@ -123,7 +123,7 @@ def test_values_yaml_carries_no_value_for_any_key():
 
 
 def test_the_tracked_sandbox_values_carry_no_credential():
-    """Not a client secret, not the neo4j or fuseki password: the sandbox sets all 23 in its
+    """Not a client secret, not the neo4j or fuseki password: the sandbox sets them all in its
     secret file (values-sandbox.secret.yaml), which is never tracked."""
     doc = yaml.safe_load((_REPO / _CHART / "values-sandbox.yaml").read_text(encoding="utf-8"))
     set_ = [k for k in KEYS if _get(doc, k) not in (None, "")]
@@ -193,17 +193,10 @@ _NAME_PATHS = {
     "cortexBff.tlsTrust.secretKey",
     "keycloak.brokers.openddil.secretKey",
 }
-# Full paths that ARE credentials with a literal, exempt BY NAME, for one stated reason: the
-# Postgres literals are the Postgres-literals PR, which follows #586. Remove these three when it lands.
-_POSTGRES_PENDING = {
-    "postgresql.auth.password",
-    "postgresql.auth.postgresPassword",
-    "externalPostgresql.password",
-}
 # Not a secret, by full path: the OpenAI-compatible client refuses to start without SOME api key, and
 # the model host ignores it, so the sandbox sends the public placeholder string.
 _PUBLIC_PLACEHOLDER = {"agentFleet.env.LLM_API_KEY"}
-_ALLOW = _NAME_PATHS | _POSTGRES_PENDING | _PUBLIC_PLACEHOLDER
+_ALLOW = _NAME_PATHS | _PUBLIC_PLACEHOLDER
 _TRACKED_VALUES = ("values.yaml", "values-sandbox.yaml")
 
 
@@ -372,7 +365,16 @@ def test_with_reconcile_off_the_realm_import_alone_refuses_an_unset_doc_tools_se
 # os.getenv default of the cortex-bff image proxy in src/iagent/gateway.py (the `_MINIO_ACCESS_KEY`
 # and `_MINIO_SECRET_KEY` module constants), and the access key alone sits in a table header in
 # docs/plans/broker-advertises-unminted-credential.md. Neither file is scanned.
-_RETIRED_PAIRS = {(13, "08a8f62b"), (20, "37d0fd1b")}
+# The base Postgres password is also the default of PROJECTOR_POSTGRES_DSN in
+# src/iagent/projector/apply_loop.py (a DSN with userinfo); src/ is outside the scan roots and is
+# listed in the PR for its owner.
+_RETIRED_MINIO = {(13, "08a8f62b"), (20, "37d0fd1b")}
+# The four Postgres literals values.yaml and values-sandbox.yaml carried (application and superuser
+# password, base and sandbox). None is left out: each is 15 characters or more and the census found
+# no unrelated text that hashes to one. The user name and the database name (6 characters) are not
+# credentials and are too short for a window table.
+_RETIRED_POSTGRES = {(15, "42584588"), (17, "c2b00a3f"), (23, "08423f02"), (25, "04570734")}
+_RETIRED_PAIRS = _RETIRED_MINIO | _RETIRED_POSTGRES
 _SCAN_ROOTS = ("helm/", "scripts/", "tests/")
 _WS = re.compile(r"\s+")
 
@@ -424,7 +426,7 @@ def _tracked_text_hits(pairs: set[tuple[int, str]]) -> list[str]:
 @pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
 def test_no_tracked_text_carries_a_retired_minio_literal():
     hits = _tracked_text_hits(_retired_pairs())
-    assert not hits, f"tracked text under {_SCAN_ROOTS} holds a retired MinIO literal at: {hits}"
+    assert not hits, f"tracked text under {_SCAN_ROOTS} holds a retired credential literal at: {hits}"
 
 
 def test_the_hash_seal_fires_on_a_planted_token_and_on_no_other():
@@ -460,10 +462,13 @@ def test_the_hash_seal_fires_on_a_planted_token_and_on_no_other():
     assert _retired_token_lines("\n".join(forms), {(len(tok), "00000000")}) == []
 
 
-def test_the_retired_pairs_are_the_two_the_chart_retired():
-    """The registered pairs are what gov measured at b72e0922: an access key (13 chars) and a
-    secret key (20 chars). A hash that drifted would turn the seal into a no-op."""
-    assert sorted(_RETIRED_PAIRS) == [(13, "08a8f62b"), (20, "37d0fd1b")]
+def test_the_retired_pairs_are_the_two_minio_and_the_four_postgres_the_chart_retired():
+    """The registered pairs are what gov measured at b72e0922 (an access key of 13 characters and a
+    secret key of 20) and the four Postgres passwords the values files carried (15, 17, 23, 25).
+    A hash that drifted would turn the seal into a no-op."""
+    assert sorted(_RETIRED_MINIO) == [(13, "08a8f62b"), (20, "37d0fd1b")]
+    assert sorted(_RETIRED_POSTGRES) == [(15, "42584588"), (17, "c2b00a3f"), (23, "08423f02"), (25, "04570734")]
+    assert _RETIRED_PAIRS == _RETIRED_MINIO | _RETIRED_POSTGRES
 
 
 # ── the class seal reads api-key and token leaves too (gov's item 2) ─────────────────────────────
@@ -560,3 +565,65 @@ def test_the_brokers_own_required_refuses_when_the_bucket_job_is_off_and_the_pai
     r = _render_files(["-f", str(_REPO / _CHART / "values-sandbox.yaml")], tmp_path, monkeypatch, values)
     assert r.returncode != 0, "the broker rendered with no secret at all"
     assert "domainBroker.s3SecretKey is unset" in r.stderr, r.stderr[-400:]
+
+
+# ── the Postgres passwords: required where read, and no template reads the value directly ──────────
+def _render_pg(tmp_path, monkeypatch, values: dict | None = None, *, overlay_pg: bool = True):
+    """The chart under the render-only overlay, then `values` on top. `overlay_pg=False` removes the
+    overlay's application password first, so a case can leave it unset."""
+    doc = copy.deepcopy(_OVERLAY_DOC)
+    if not overlay_pg:
+        doc["postgresql"]["auth"].pop("password")
+    for k, v in (values or {}).items():
+        doc.setdefault(k, {})
+        for k2, v2 in v.items():
+            if isinstance(v2, dict):
+                doc[k].setdefault(k2, {}).update(v2)
+            else:
+                doc[k][k2] = v2
+    return _render(doc, tmp_path, monkeypatch)
+
+
+def test_the_pg_superuser_password_may_fall_back_to_the_application_password(tmp_path, monkeypatch):
+    """DELIBERATE. `postgresql.auth.postgresPassword` stays optional and falls back to the application
+    password, which is itself required. An explicit value still wins."""
+    r = _render_pg(tmp_path, monkeypatch)
+    assert r.returncode == 0, r.stderr[-400:]
+    assert "render-only-postgresql-auth-password" in r.stdout
+    r = _render_pg(tmp_path, monkeypatch, {"postgresql": {"auth": {"postgresPassword": "an-explicit-superuser-pw"}}})
+    assert r.returncode == 0, r.stderr[-400:]
+    assert "an-explicit-superuser-pw" in r.stdout
+
+
+def test_an_empty_application_password_refuses_even_with_a_superuser_password_set(tmp_path, monkeypatch):
+    r = _render_pg(tmp_path, monkeypatch, {"postgresql": {"auth": {"postgresPassword": "an-explicit-superuser-pw"}}},
+                   overlay_pg=False)
+    assert r.returncode != 0, "an unset postgresql.auth.password rendered"
+    assert "postgresql.auth.password is unset" in r.stderr, r.stderr[-300:]
+
+
+def test_the_external_postgres_password_is_required_when_the_bundled_one_is_off(tmp_path, monkeypatch):
+    values = {"postgresql": {"enabled": False}, "externalPostgresql": {"host": "pg.example.invalid"}}
+    r = _render_pg(tmp_path, monkeypatch, values, overlay_pg=False)
+    assert r.returncode != 0, "externalPostgresql.password unset still rendered"
+    assert "externalPostgresql.password is unset" in r.stderr, r.stderr[-300:]
+    r = _render_pg(tmp_path, monkeypatch, {**values, "externalPostgresql": {"host": "pg.example.invalid",
+                                                                           "password": "an-explicit-external-pw"}},
+                   overlay_pg=False)
+    assert r.returncode == 0, r.stderr[-400:]
+
+
+_PG_DIRECT = re.compile(r"\.Values\.(postgresql\.auth\.(password|postgresPassword)|externalPostgresql\.password)")
+
+
+def test_no_template_reads_a_postgres_password_except_the_helpers():
+    """Every read goes through `pgAuthPassword`, `pgSuperPassword` or `pgPassword` in _helpers.tpl,
+    which carry the `required`. A new direct read would bring back a silent empty (or a default)."""
+    hits = []
+    for f in sorted((_REPO / _CHART / "templates").glob("*")):
+        if f.name == "_helpers.tpl" or not f.is_file():
+            continue
+        for n, line in enumerate(f.read_text(encoding="utf-8").split("\n"), 1):
+            if _PG_DIRECT.search(line) and not line.lstrip().startswith(("#", "{{/*", "*")):
+                hits.append(f"{f.name}:{n}")
+    assert not hits, f"a template reads a Postgres password directly, past the required: {hits}"
