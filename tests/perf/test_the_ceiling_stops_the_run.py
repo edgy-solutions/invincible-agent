@@ -220,15 +220,19 @@ def test_the_stop_asks_dagster_for_this_run_and_no_other(monkeypatch):
 
 
 def test_the_mutation_is_one_dagster_accepts_and_lets_the_run_stop_itself():
-    from dagster_graphql.schema import create_schema
-    from graphql import get_named_type, parse, validate
+    from dagster_webserver.webserver import DagsterWebserver
 
-    schema = create_schema().graphql_schema
-    assert validate(schema, parse(gw._TERMINATE_RUN)) == []
+    served = DagsterWebserver.build_graphql_schema(None)       # what the webserver answers with
+    schema = served.graphql_schema
+    call = "terminateRun(runId: $runId)"
+    assert gw._TERMINATE_RUN.count(call) == 1
+    skipped = gw._TERMINATE_RUN.replace(call, call + " @skip(if: true)")      # checked, never run
+    result = served.execute(skipped, variables={"runId": RUN})
+    assert result.errors is None and result.data == {}
     field = schema.mutation_type.fields["terminateRun"]
     # `terminateRun` also takes a policy that writes CANCELED at once and stops nothing.
     assert "terminatePolicy" in field.args and "olicy" not in gw._TERMINATE_RUN
-    said = {t.name for t in schema.get_possible_types(get_named_type(field.type))}
+    said = {t.name for t in schema.get_possible_types(field.type.of_type)}
     assert "TerminateRunSuccess" in said and len(said) > 1
     for name in said - {"TerminateRunSuccess"}:
         assert f"... on {name} {{ message }}" in gw._TERMINATE_RUN
