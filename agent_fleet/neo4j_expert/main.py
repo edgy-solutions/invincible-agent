@@ -47,14 +47,14 @@ except ImportError:
 
 try:
     # Standalone microservice mode (Workspace Root)
-    from service import service as expert_service
+    from service import RUN_SETTINGS, service as expert_service
 except ImportError:
     # Local dev mode (Imported as submodule)
     try:
-        from .service import service as expert_service
+        from .service import RUN_SETTINGS, service as expert_service
     except ImportError:
         # Fallback for parent-dir execution
-        from agent_fleet.neo4j_expert.service import service as expert_service
+        from agent_fleet.neo4j_expert.service import RUN_SETTINGS, service as expert_service
 
 # Engine E's lifespan registers it as a predicate in the mesh routing graph.
 # Engine E queries a Neo4j military-technical-manual graph using Cypher +
@@ -371,6 +371,11 @@ _mount_version(app, "engine-e")
 # Using app.mount is the standard way to integrate Restate with FastAPI.
 app.mount("/restate", restate.app(services=[expert_service]))
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_run_limit import RunGivenUp, run_engine
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_run_limit import RunGivenUp, run_engine
+
 # Read the Restate URL from env, default to the Docker Compose service name
 RESTATE_INGRESS_URL = os.getenv("RESTATE_INGRESS_URL", "http://restate:8080")
 
@@ -401,21 +406,15 @@ async def query_graph_proxy(request: Request) -> JSONResponse:
         if not payload.get("trace_id"):
             payload["trace_id"] = request.headers.get("X-Trace-Id") or str(_uuid.uuid4())
 
-        target_url = f"{RESTATE_INGRESS_URL}/Neo4jExpertService/query_graph"
-
-        # Match the supervisor's per-engine call timeout. The Cypher-writing
-        # smolagent loop can take several minutes per multi-step query on
-        # slow Ollama backends; 300s reliably timed out mid-loop.
-        async with httpx.AsyncClient(timeout=900.0) as client:
-            resp = await client.post(
-                target_url,
-                json=payload,
-            )
-            # Bubble up the exact response and status code from Restate
-            return JSONResponse(
-                status_code=resp.status_code,
-                content=resp.json() if resp.text else {}
-            )
+        resp = await run_engine(request, RUN_SETTINGS, ingress=RESTATE_INGRESS_URL,
+                                service="Neo4jExpertService", handler="query_graph", payload=payload)
+        # Bubble up the exact response and status code from Restate
+        return JSONResponse(
+            status_code=resp.status_code,
+            content=resp.json() if resp.text else {}
+        )
+    except RunGivenUp as exc:
+        return JSONResponse(status_code=exc.status, content={"status": "FAILED", "summary": str(exc)})
     except httpx.ConnectError as exc:
         print(f"DEBUG: Failed to connect to Restate Server at {RESTATE_INGRESS_URL}: {exc}")
         return JSONResponse(
