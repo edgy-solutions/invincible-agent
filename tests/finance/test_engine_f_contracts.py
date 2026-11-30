@@ -454,8 +454,8 @@ def test_every_response_discloses_that_the_data_is_notional(member):
     from fastapi.testclient import TestClient
     with TestClient(engine.app) as client:
         for fn in measures.OUTPUT_URI:
-            if fn in lookups.LOOKUP_FNS:
-                continue  # asset-only lookups (ruled 2026-11-25): the asset's own banner, never the seed's
+            if fn in lookups.LOOKUP_FNS | {"fin_drill_rows"}:
+                continue  # (fin_drill_rows: a page of rows, no program, its own seals) asset-only lookups (ruled 2026-11-25): the asset's own banner, never the seed's
             params = {"program_id": "NP-MERIDIAN"}
             if fn == "fin_eac_calculation":
                 params["method"] = "CPI"
@@ -759,8 +759,14 @@ def test_a_declared_verbs_slots_equal_its_subject_verbs_and_name_referents_when_
     declared = engine._load_declared()
     monkeypatch.setattr(engine, "DECLARED", declared)
     twin = {s["name"]: s for s in slots.slots_for("fin_performance_indices")}
+    (method,) = [s for s in slots.slots_for("fin_eac_calculation") if s["name"] == "method"]
     for row in declared.values():
         for s in engine._declared_slots(row):
+            if s["name"] in engine.measure_verbs._PERIOD_PARAMS:
+                # no twin: the ROW'S calendar, in its order, in the shape of an existing required enum
+                assert s == {**method, "name": "period", "values": list(engine._row_calendar_labels(row))}
+                assert s["values"], row.measure_id
+                continue
             assert s == twin[s["name"]], f"{row.measure_id}.{s['name']} drifted from its twin"
             if s["name"].endswith("_id") and s["kind"].startswith("spoken"):
                 assert s.get("referent", "").startswith(FIN), f"{row.measure_id}.{s['name']}"
