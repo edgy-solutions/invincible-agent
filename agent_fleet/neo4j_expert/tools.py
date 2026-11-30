@@ -1,6 +1,6 @@
 import os
 import json
-from neo4j import GraphDatabase
+from neo4j import GraphDatabase, unit_of_work
 from smolagents import tool
 
 def get_neo4j_driver():
@@ -9,6 +9,17 @@ def get_neo4j_driver():
     user = os.getenv("NEO4J_USERNAME", "neo4j")
     password = os.getenv("NEO4J_PASSWORD", "changeme")
     return GraphDatabase.driver(uri, auth=(user, password))
+
+
+def read_rows(driver, cypher: str, params: dict, timeout_s: float) -> list:
+    """The rows of one read, given up on by the database after `timeout_s`."""
+    @unit_of_work(timeout=timeout_s)
+    def rows(tx):
+        return [dict(r) for r in tx.run(cypher, **params)]
+
+    with driver.session() as session:
+        return session.execute_read(rows)
+
 
 @tool
 def execute_cypher(query: str) -> str:

@@ -157,12 +157,12 @@ except ImportError:  # pragma: no cover
     from agent_fleet.utils.pdp_answer import check_answer
 
 try:
-    from tools import execute_cypher as _module_execute_cypher, get_neo4j_driver
+    from tools import execute_cypher as _module_execute_cypher, get_neo4j_driver, read_rows
     from prompts import PERSONA_PROMPTS
     import graph_schema
     from prompt_ceiling import OUTCOME as PROMPT_OVER_CEILING, PromptCeiling, ceiling_from_env, past_answers_within
 except ImportError:
-    from .tools import execute_cypher as _module_execute_cypher, get_neo4j_driver
+    from .tools import execute_cypher as _module_execute_cypher, get_neo4j_driver, read_rows
     from .prompts import PERSONA_PROMPTS
     from . import graph_schema
     from .prompt_ceiling import OUTCOME as PROMPT_OVER_CEILING, PromptCeiling, ceiling_from_env, past_answers_within
@@ -206,14 +206,7 @@ service = Service("Neo4jExpertService", **RUN_SETTINGS.service_options())
 add_cancel_handler(service)
 
 def _read_schema(cypher: str, params: Dict[str, Any]) -> list:
-    from neo4j import unit_of_work
-
-    @unit_of_work(timeout=_SCHEMA_READ_S)
-    def rows(tx):
-        return [dict(r) for r in tx.run(cypher, **params)]
-
-    with get_neo4j_driver().session() as session:
-        return session.execute_read(rows)
+    return read_rows(get_neo4j_driver(), cypher, params, _SCHEMA_READ_S)
 
 
 def fetch_dynamic_schema_from_neo4j(domain_label: str, instance_id=None, class_uri=None) -> str:

@@ -209,12 +209,13 @@ def test_the_deadline_cuts_it_too(host):
     assert asyncio.run(go()) == (504, 1)
 
 
-def test_a_call_that_fails_fails_as_the_client_says(host):
-    h = host()
-    h.close()                                       # nothing listens
+def test_a_call_that_fails_fails_as_the_client_says():
+    # Bound and closed, never accepted on: on Linux a close does not end another thread's accept().
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        url = f"http://127.0.0.1:{s.getsockname()[1]}/v1"
 
     with pytest.raises(Exception) as caught:
-        asyncio.run(_limited().agent_run(_agent(h.url), "q"))
+        asyncio.run(_limited().agent_run(_agent(url), "q"))
     assert "Connection error" in str(caught.value) or "InternalServerError" in str(caught.value)
 
 
