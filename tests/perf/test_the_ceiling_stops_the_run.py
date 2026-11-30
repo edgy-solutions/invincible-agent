@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -26,6 +27,7 @@ from tests.perf.test_a_stalled_durable_answer_ends_with_a_card import (  # noqa:
 import iagent.gateway as gw  # noqa: E402
 
 _REAL_SLEEP = asyncio.sleep
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
@@ -184,11 +186,16 @@ async def test_a_durable_answer_at_its_ceiling_closes_its_token_and_stops_no_dag
 
 # the mutation ----------------------------------------------------------------------------------------
 
+asked_within: list = []               # the timeouts each ask in the test was sent with
+
+
 def _answering(monkeypatch, *answers):
-    asked, left, waits = [], list(answers), []
+    asked, left, waits, limits = [], list(answers), [], asked_within
+    limits.clear()
 
     def h(req):
         asked.append((str(req.url), json.loads(req.content)))
+        limits.append(set(req.extensions["timeout"].values()))
         got = left.pop(0) if len(left) > 1 else left[0]
         if isinstance(got, Exception):
             raise got
@@ -197,11 +204,19 @@ def _answering(monkeypatch, *answers):
 
     async def _sleep(s=0, *a, **k):
         waits.append(s)
+        if len(waits) > 1_000:
+            pytest.fail("the stop never gives up")
 
     monkeypatch.setattr(gw.httpx, "AsyncClient", lambda **kw: _RealAsyncClient(
         transport=httpx.MockTransport(h), timeout=kw["timeout"]))
     monkeypatch.setattr(gw.asyncio, "sleep", _sleep)
     return asked, waits
+
+
+def _refused(status, message=None):
+    """What Dagster answers when it does not stop a run: the run's status BEFORE the stop, and why."""
+    return _said("TerminateRunFailure", run={"status": status},
+                 message=message or f"could not be terminated due to having status {status}.")
 
 
 def _said(typename, **more):
@@ -217,6 +232,7 @@ def test_the_stop_asks_dagster_for_this_run_and_no_other(monkeypatch):
     [(url, body)] = asked
     assert url == f"{gw._DAGSTER_WEBSERVER_URL}/graphql"
     assert body == {"query": gw._TERMINATE_RUN, "variables": {"runId": RUN}} and waits == []
+    assert asked_within == [{30.0}]
 
 
 def test_the_mutation_is_one_dagster_accepts_and_lets_the_run_stop_itself():
@@ -235,7 +251,30 @@ def test_the_mutation_is_one_dagster_accepts_and_lets_the_run_stop_itself():
     said = {t.name for t in schema.get_possible_types(field.type.of_type)}
     assert "TerminateRunSuccess" in said and len(said) > 1
     for name in said - {"TerminateRunSuccess"}:
-        assert f"... on {name} {{ message }}" in gw._TERMINATE_RUN
+        assert f"... on {name} {{ message " in gw._TERMINATE_RUN
+    assert "... on TerminateRunFailure { message run { status } }" in gw._TERMINATE_RUN
+
+
+def test_the_statuses_the_stop_reads_are_dagsters():
+    """Read from Dagster, so a status it adds or renames is a red here."""
+    from dagster import DagsterRunStatus
+    from dagster._core.storage.dagster_run import CANCELABLE_RUN_STATUSES, FINISHED_STATUSES
+
+    every = {s.value for s in DagsterRunStatus}
+    cancelable = {s.value for s in CANCELABLE_RUN_STATUSES}
+    assert cancelable == {"STARTED", "QUEUED"}
+    assert set(gw._RUN_OVER) == {s.value for s in FINISHED_STATUSES}
+    assert set(gw._RUN_STARTING) == every - cancelable - set(gw._RUN_OVER) - {"CANCELING", "MANAGED"}
+
+
+def test_the_wait_for_a_start_outlasts_dagsters_own():
+    import yaml
+
+    values = yaml.safe_load((ROOT / "helm/invincible-agent/values.yaml").read_text(encoding="utf-8"))
+    monitoring = values["dagster"]["runMonitoring"]
+    assert monitoring["enabled"] is True
+    assert gw._STOP_STARTING_POLL_S * gw._STOP_STARTING_TRIES >= (
+        monitoring["startTimeoutSeconds"] + monitoring["pollIntervalSeconds"])
 
 
 @pytest.mark.parametrize("first", [
@@ -248,13 +287,76 @@ def test_a_stop_that_was_not_taken_is_asked_again(monkeypatch, first):
     assert len(asked) == 2 and waits == [1]
 
 
-@pytest.mark.parametrize("always", [
-    httpx.ConnectError("no"), (200, b"[]"), _said("TerminateRunFailure", message="it ended")],
-    ids=["unreachable", "not-an-object", "refused"])
-def test_a_stop_never_taken_is_logged_and_never_raises(monkeypatch, caplog, always):
+def _only_line(caplog):
+    [line] = [r for r in caplog.records if RUN in r.getMessage()]
+    return line.levelname, line.getMessage()
+
+
+@pytest.mark.parametrize("starting", ["STARTING", "NOT_STARTED"])
+def test_a_run_that_is_starting_is_stopped_once_it_has_started(monkeypatch, caplog, starting):
+    asked, waits = _answering(monkeypatch, *[_refused(starting)] * 9, OK)
+    with caplog.at_level("INFO"):
+        assert asyncio.run(gw._terminate_run(RUN)) is True
+    assert len(asked) == 10 and waits == [gw._STOP_STARTING_POLL_S] * 9
+    assert _only_line(caplog)[0] == "WARNING"
+
+
+def test_a_run_that_never_starts_is_given_up_on_and_says_so(monkeypatch, caplog):
+    asked, waits = _answering(monkeypatch, _refused("STARTING"))
+    with caplog.at_level("INFO"):
+        assert asyncio.run(gw._terminate_run(RUN)) is False
+    assert waits == [gw._STOP_STARTING_POLL_S] * gw._STOP_STARTING_TRIES
+    level, text = _only_line(caplog)
+    assert level == "ERROR" and "NOT stopped" in text and "STARTING" in text
+    assert f"after {len(asked)} tries" in text
+
+
+def test_a_lost_answer_while_the_run_starts_does_not_use_up_the_tries(monkeypatch):
+    lost = httpx.ReadTimeout("lost")
+    asked, _ = _answering(
+        monkeypatch, lost, lost, _refused("STARTING"), lost, lost, _refused("STARTING"), lost, lost, OK)
+    assert asyncio.run(gw._terminate_run(RUN)) is True and len(asked) == 9
+
+
+@pytest.mark.parametrize("status", ["CANCELING", "CANCELED", "SUCCESS", "FAILURE"])
+def test_a_stop_taken_whose_answer_was_lost_is_not_called_NOT_stopped(monkeypatch, caplog, status):
+    asked, _ = _answering(monkeypatch, httpx.ReadTimeout("lost"), _refused(status))
+    with caplog.at_level("INFO"):
+        assert asyncio.run(gw._terminate_run(RUN)) is True
+    level, text = _only_line(caplog)
+    assert len(asked) == 2 and level == "WARNING" and status in text and "NOT stopped" not in text
+
+
+@pytest.mark.parametrize("first", [
+    _refused("STARTED", "Unable to terminate it"), _refused("QUEUED", "Unable to terminate it"),
+    _said("PythonError", message="Unable to terminate it")], ids=["STARTED", "QUEUED", "python-error"])
+def test_a_stop_dagster_could_not_deliver_is_NOT_stopped_though_it_wrote_CANCELING(
+        monkeypatch, caplog, first):
+    """Dagster writes CANCELING and then asks the run's process. When it cannot, the work goes on."""
+    asked, waits = _answering(monkeypatch, first, _refused("CANCELING"))
+    with caplog.at_level("INFO"):
+        assert asyncio.run(gw._terminate_run(RUN)) is False
+    level, text = _only_line(caplog)
+    assert len(asked) == 3 and waits == [1, 2]
+    assert level == "ERROR" and "NOT stopped" in text and "Unable to terminate it" in text
+
+
+def test_a_run_that_ended_after_a_stop_failed_is_over(monkeypatch, caplog):
+    _answering(monkeypatch, _refused("STARTED", "Unable to terminate it"), _refused("SUCCESS"))
+    with caplog.at_level("INFO"):
+        assert asyncio.run(gw._terminate_run(RUN)) is True
+    assert _only_line(caplog)[0] == "WARNING"
+
+
+@pytest.mark.parametrize("always, why", [
+    (httpx.ConnectError("no way in"), "no way in"), ((200, b"[]"), "AttributeError"),
+    (_refused("STARTED", "Unable to terminate it"), "TerminateRunFailure: Unable to terminate it"),
+    (_said("RunNotFoundError", message="no such run"), "RunNotFoundError: no such run")],
+    ids=["unreachable", "not-an-object", "refused", "no-such-run"])
+def test_a_stop_never_taken_is_logged_and_never_raises(monkeypatch, caplog, always, why):
     asked, waits = _answering(monkeypatch, always)
     with caplog.at_level("INFO"):
         assert asyncio.run(gw._terminate_run(RUN)) is False
     assert len(asked) == 3 and waits == [1, 2]
-    [line] = [r for r in caplog.records if RUN in r.getMessage()]
-    assert line.levelname == "ERROR" and "NOT stopped" in line.getMessage()
+    level, text = _only_line(caplog)
+    assert level == "ERROR" and "NOT stopped after 3 tries" in text and why in text

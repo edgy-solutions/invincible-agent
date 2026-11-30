@@ -37,6 +37,7 @@ from typing import Any, Optional
 
 import httpx
 import requests
+from urllib3.exceptions import ReadTimeoutError
 
 # Module-level, not function-local: engine-a's image flattens agent_fleet/utils -> /app/utils.
 try:  # pragma: no cover - import path differs by runtime
@@ -99,13 +100,21 @@ def post_engine_run(endpoint: str, *, payload: dict, headers: dict, timeout: flo
 
     Restate retries a step that raises, and each retry of this POST is a NEW run. So a timeout, ours
     or the engine's own 504, is terminal: the run had the whole of the time it was given, and the
-    engine has already stopped it (utils/restate_run_limit.py). Every other failure is as before."""
+    engine has already stopped it (utils/restate_run_limit.py). A read that stalls after the headers
+    is the same timeout under another name: requests raises ConnectionError around it. Every other
+    failure is as before."""
     try:
         resp = requests.post(endpoint, json=payload, headers=headers, timeout=timeout)
     except requests.exceptions.ReadTimeout as exc:
         raise StepFailAndRelease(
             f"{what} -> {endpoint} did not answer within {timeout:g} s; it is not started again.",
             status_code=504) from exc
+    except requests.exceptions.ConnectionError as exc:
+        if not any(isinstance(cause, ReadTimeoutError) for cause in exc.args):
+            raise
+        raise StepFailAndRelease(
+            f"{what} -> {endpoint} began an answer and then sent nothing for {timeout:g} s; it is not "
+            "started again.", status_code=504) from exc
     if resp.status_code == 504:
         raise StepFailAndRelease(
             f"{what} -> {endpoint} timed out: {resp.text[:300]}; it is not started again.",
