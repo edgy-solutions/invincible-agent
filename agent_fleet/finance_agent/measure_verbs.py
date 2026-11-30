@@ -90,9 +90,13 @@ try:  # the declared fiscal calendars, with the same two-way import
 except ImportError:
     from agent_fleet.finance_agent import fiscal_calendar as _fiscal_calendar
 try:  # engine-fin's own rule ids, with the same two-way import
-    from asset_inputs import RULES as _FIN_RULES, period_phrase as _period_phrase
+    from asset_inputs import (RULES as _FIN_RULES, period_phrase as _period_phrase,
+                              hierarchy_levels as _hierarchy_levels, ROLE_CONTROL_ACCOUNT as _ROLE_CA,
+                              ROLE_WORK_PACKAGE as _ROLE_WP)
 except ImportError:
-    from agent_fleet.finance_agent.asset_inputs import RULES as _FIN_RULES, period_phrase as _period_phrase
+    from agent_fleet.finance_agent.asset_inputs import (
+        RULES as _FIN_RULES, period_phrase as _period_phrase, hierarchy_levels as _hierarchy_levels,
+        ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
 
 def _default_seed_dir() -> Path:
     """`<repo>/policy/measure_verbs`, found by walking up rather than counting levels: in the
@@ -156,13 +160,13 @@ _LISTING_KEYS = ("example_ask", "group_label")
 #: The render shapes this engine's runner fills: one declared series per period. A MECHANISM list,
 #: not a vocabulary: the archetype vocabulary is `capability_admission.KNOWN_ARCHETYPES`, which the
 #: flattened image cannot import, so a test ties this set to it (this set must be a subset).
-COMPUTED_SHAPES = frozenset({"MULTI_SERIES", "FLOW_DECOMPOSITION", "WATERFALL"})
+COMPUTED_SHAPES = frozenset({"MULTI_SERIES", "FLOW_DECOMPOSITION", "WATERFALL", "INSTANCES_BY_PROPERTY"})
 #: The two kinds of row, told apart by `inputs.dataset`, and the shapes each kind draws as. A
 #: dataset row's shape selects its `inputs.dataset` form: levels and a value for a flow
 #: (`_check_dataset`), a period column and named columns for a series (`_check_dataset_series`).
 KIND_STATE, KIND_DATASET = "state", "dataset"
 _SHAPES_OF_KIND = {KIND_STATE: frozenset({"MULTI_SERIES"}),
-                   KIND_DATASET: frozenset({"FLOW_DECOMPOSITION", "MULTI_SERIES", "WATERFALL"})}
+                   KIND_DATASET: frozenset({"FLOW_DECOMPOSITION", "MULTI_SERIES", "WATERFALL", "INSTANCES_BY_PROPERTY"})}
 # `window` is refused: a read is the whole program, or (a flow row listing `period` and `basis`) one period of it.
 _DATASET_PARAMS = frozenset({"program_id", "version", "version_a", "version_b", "period", "basis"})
 _VERSION_PARAMS = ("version", "version_a", "version_b")
@@ -170,6 +174,8 @@ _PERIOD_PARAMS = ("period", "basis")      # a flow row lists both or neither
 _URN_PREFIX = "urn:li:dataset:"               # `asset_inputs.URN_PREFIX`; the flat image cannot import it
 _DATASET_FN_KEYWORDS = frozenset({"root", "paths", "other_threshold"})
 _SERIES_FN_KEYWORDS = frozenset({"periods"})  # a dataset row drawn as MULTI_SERIES
+_VARIANCE_FN_KEYWORDS = frozenset({"elements", "selection"})   # a dataset row drawn as INSTANCES_BY_PROPERTY
+_VARIANCE_PARAMS = frozenset({"program_id", "period"})         # exactly these two, both required
 _KEYWORD_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 #: Old layout key -> the key that replaced it. Refused, never silently accepted.
 _MOVED_OUTPUT_KEYS = {
@@ -277,6 +283,7 @@ class MeasureVerbRow:
     per_path: str = "sum"                 # "sum" (rows add) or "once" (a path's amount counted once)
     depth: Optional[int] = None           # a flow drawn to its first k levels below the root; None: full depth
     other_threshold: Optional[Decimal] = None
+    variances: dict[str, str] = field(default_factory=dict)   # a variance-candidates row: role -> column
     # A dataset row drawn as MULTI_SERIES (`_check_dataset_series`); every other row the defaults.
     scope_column: str = ""
     period_column: str = ""
@@ -293,6 +300,9 @@ class MeasureVerbRow:
     compare_by: str = ""                  # a compare row's version column; "" for every other row
     example_ask: str = ""     # optional: a question that routes to this measure; "" = undeclared
     group_label: str = ""     # optional: the heading the measure is grouped under; "" = undeclared
+    # The params whose declaration in `inputs.params` says `required: true`. `params` keeps only
+    # the names; what the row SAYS about each is here, so no engine decides it by a name.
+    required_params: tuple[str, ...] = ()
 
     @property
     def series_key(self) -> str:
@@ -448,6 +458,92 @@ def _check_urn_banner(ds: dict) -> tuple[str, str]:
     return urn, banner.strip()
 
 
+_VARIANCE_ROLES = ("planned", "earned", "actual", "budget", "estimate")
+
+
+def _check_variances_form(inputs: dict) -> dict:
+    """The validated `inputs.dataset` of a variance-candidates row (`value: {variances: {...}}`). ValueError.
+
+    The row names the columns the candidates are computed from: planned, earned and actual, and
+    budget and estimate together (a row without the pair cannot carry the completion variance).
+    A flow's `other_threshold`, `depth`, `per_path`, `minus` and `compare` collapse or compare a
+    table; a candidate list does neither, so each is refused here."""
+    ds = inputs["dataset"]
+    if not isinstance(ds, dict):
+        raise ValueError("inputs.dataset must be a mapping")
+    unknown = sorted(set(ds) - {"urn", "banner", "contract", "levels", "value"})
+    if unknown:
+        raise ValueError(f"inputs.dataset carries {unknown}; a variance-candidates row holds urn, banner, "
+                         f"contract, levels and value only (no per_path or depth)")
+    urn, banner = _check_urn_banner(ds)
+    levels = ds.get("levels")
+    if (not isinstance(levels, list) or len(levels) < 2
+            or not all(isinstance(c, str) and c.strip() for c in levels)
+            or len(set(levels)) != len(levels)):
+        raise ValueError("inputs.dataset.levels must be a list of at least two distinct, non-empty column names")
+    value = ds.get("value")
+    if not isinstance(value, dict) or set(value) != {"variances"} or not isinstance(value["variances"], dict):
+        raise ValueError("inputs.dataset.value of a variance-candidates row must be exactly "
+                         "{variances: {planned, earned, actual, [budget, estimate]}}")
+    v = value["variances"]
+    if (not {"planned", "earned", "actual"} <= set(v) or not set(v) <= set(_VARIANCE_ROLES)
+            or ("budget" in v) != ("estimate" in v)):
+        raise ValueError("inputs.dataset.value.variances must name planned, earned and actual, and budget and "
+                         "estimate together or neither; it has " + str(sorted(map(str, v))))
+    cols = [v[k] for k in _VARIANCE_ROLES if k in v]
+    if not all(isinstance(c, str) and c.strip() for c in cols) or len(set(cols)) != len(cols):
+        raise ValueError("inputs.dataset.value.variances columns must be distinct, non-empty column names")
+    for c in cols:
+        if c in levels:
+            raise ValueError(f"inputs.dataset.value.variances column {c!r} is also one of the levels")
+    return {"urn": urn, "banner": banner, "contract": ds["contract"], "levels": tuple(levels),
+            "value_columns": tuple(cols), "value_op": "variances",
+            "variances": {k: v[k] for k in _VARIANCE_ROLES if k in v}}
+
+
+def _check_variances(ds: dict) -> None:
+    """A variance-candidates row held to its contract, after the join. ValueError."""
+    contract = ds["contract"]
+    cid = contract.contract_id
+    if contract.version_column or contract.versions:
+        raise ValueError(f"contract {cid!r} declares a version ({contract.version_column!r}); a variance-"
+                         f"candidates row reads one version only, so it cannot read a versioned contract")
+    period = contract.period_column
+    if not period:
+        raise ValueError(f"contract {cid!r} declares no period column (`period.column`); the candidates are "
+                         f"cut by period")
+    levels = _hierarchy_levels(contract)
+    if not levels:
+        raise ValueError(f"contract {cid!r} declares no hierarchy; the candidates are ranked at a level of it")
+    wp = next(c for c, r in levels if r == _ROLE_WP)
+    ca = next((c for c, r in levels if r == _ROLE_CA), None)
+    if ca is None:
+        raise ValueError(f"contract {cid!r}'s hierarchy holds no control account level (its second-last column)")
+    if set(contract.key) != {wp, period}:
+        raise ValueError(f"contract {cid!r} declares grain {list(contract.key)}; a variance-candidates read "
+                         f"needs one row per work package ({wp!r}) and period ({period!r}), no more")
+    want = [contract.scope, *contract.hierarchy]
+    given = list(ds["levels"])
+    if given != want[:len(given)]:
+        raise ValueError(f"inputs.dataset.levels {given} are not the scope then the hierarchy columns in "
+                         f"the contract's order, consecutive from the first: {want}")
+    if ca not in given:
+        raise ValueError(f"inputs.dataset.levels {given} stop above the control account {ca!r}; they reach "
+                         f"it at least")
+    v = ds["variances"]
+    flows = [v[k] for k in ("planned", "earned", "actual")]
+    stocks = [v[k] for k in ("budget", "estimate") if k in v]
+    short = sorted(c for c in flows if not {wp, period} <= set(contract.additive_over.get(c, ())))
+    if short:
+        raise ValueError(f"{short} are summed over periods and work packages; contract {cid!r} does not "
+                         f"declare them additive over {wp!r} and {period!r}")
+    short = sorted(c for c in stocks if wp not in contract.additive_over.get(c, ()))
+    if short:
+        raise ValueError(f"{short} are summed over work packages; contract {cid!r} does not declare them "
+                         f"additive over {wp!r}")
+    ds["work_package_column"], ds["control_account_column"], ds["period_column"] = wp, ca, period
+
+
 def _check_dataset_series(inputs: dict) -> dict:
     """The validated `inputs.dataset` of a dataset row drawn as MULTI_SERIES. ValueError.
 
@@ -538,6 +634,10 @@ def _join_contract(ds: dict, series_kind: bool) -> Any:
     else:
         once, scope = [], ds["levels"][0]
         strings, numbers = list(ds["levels"]), list(ds["value_columns"])
+        if ds.get("variances"):
+            # the candidates are cut by period and summed over work packages: both read as strings too
+            wp = [c for c, r in _hierarchy_levels(contract) if r == _ROLE_WP]
+            strings += [c for c in (contract.period_column, *wp) if c and c not in strings]
     undeclared = _contracts.undeclared(contract, (*strings, *numbers))
     if undeclared:
         raise ValueError(f"inputs.dataset names {undeclared}, which contract {cid!r} does not declare")
@@ -788,18 +888,24 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
 
     inputs = raw["inputs"]
     series_kind = kind == KIND_DATASET and raw["render"]["shape"] == "MULTI_SERIES"
+    variance_kind = kind == KIND_DATASET and raw["render"]["shape"] == "INSTANCES_BY_PROPERTY"
     if kind == KIND_DATASET:
         if "state" in inputs:
             raise ValueError(
                 "inputs carries both `dataset` and `state`; a row is one kind or the other: "
                 "`state` names engine quantities per period, `dataset` names columns of an asset")
-        extra = sorted(set(inputs) - {"params", "dataset", *(() if series_kind else ("other_threshold",))})
+        extra = sorted(set(inputs) - {"params", "dataset",
+                                      *(() if series_kind or variance_kind else ("other_threshold",))})
     else:
         extra = sorted(set(inputs) - {"params", "state"})
     if series_kind and "other_threshold" in extra:
         raise ValueError(
             "inputs carries ['other_threshold']; a dataset row drawn as MULTI_SERIES names a period "
             "column and per-period columns, and collapses nothing")
+    if variance_kind and "other_threshold" in extra:
+        raise ValueError(
+            "inputs carries ['other_threshold']; a variance-candidates row ranks every candidate and "
+            "collapses nothing")
     if extra:
         raise ValueError(
             f"inputs carries {extra}; a row names quantities from the vocabulary and holds no "
@@ -810,15 +916,37 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
     if unknown_params:
         raise ValueError(f"inputs.params names {unknown_params}; this engine fills only {sorted(allowed_params)}"
                          + (" for a dataset row (a read is the whole program)" if kind == KIND_DATASET else ""))
+    for n, decl in inputs["params"].items():
+        # A declaration is read for `required` alone; anything else would make the param optional
+        # without saying so, so the loader refuses it (the file is named by `compose_rows`).
+        if not isinstance(decl, dict) or not decl:
+            raise ValueError(f"inputs.params.{n} is {decl!r}; a param is declared as a mapping, "
+                             f"e.g. `{n}: {{required: true}}`")
+        other_keys = sorted(set(decl) - {"required"}, key=str)
+        if other_keys:
+            raise ValueError(f"inputs.params.{n} declares {other_keys}; a param declares `required` "
+                             f"and nothing else")
+        if "required" in decl and not isinstance(decl["required"], bool):
+            raise ValueError(f"inputs.params.{n}.required is {decl['required']!r}; it is true or "
+                             f"false, unquoted")
+    required_params = tuple(n for n, decl in inputs["params"].items() if decl.get("required") is True)
+    if variance_kind and set(params) != _VARIANCE_PARAMS:
+        raise ValueError(f"inputs.params lists {sorted(params)}; a variance-candidates row lists exactly "
+                         f"{sorted(_VARIANCE_PARAMS)}: no basis (the candidates are one period and the "
+                         f"program through it), no version, no window")
     if series_kind and [p for p in _PERIOD_PARAMS if p in params]:
         raise ValueError(f"inputs.params lists {[p for p in _PERIOD_PARAMS if p in params]}; a series row draws "
                          f"every period of the program, so `period` and `basis` are a flow row's only")
     dataset: dict = {}
     if kind == KIND_DATASET:
-        dataset = _check_dataset_series(inputs) if series_kind else _check_dataset(inputs)
+        dataset = (_check_dataset_series(inputs) if series_kind
+                   else _check_variances_form(inputs) if variance_kind else _check_dataset(inputs))
         dataset["contract"] = _join_contract(dataset, series_kind)
-        _check_versions(dataset, params, series_kind)
-        if not series_kind:
+        if variance_kind:
+            _check_variances(dataset)
+        else:
+            _check_versions(dataset, params, series_kind)
+        if not series_kind and not variance_kind:
             _check_period(dataset, params)
         state: dict = {}
     else:
@@ -921,6 +1049,11 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
             raise ValueError(
                 f"{comp['function']} returns series {sorted(returns)}; render.series declares "
                 f"{sorted(s['key'] for s in series)}; they must be the same set")
+    elif variance_kind:
+        if kw_only != _VARIANCE_FN_KEYWORDS or len(sig.parameters) != len(kw_only):
+            raise ValueError(
+                f"{comp['function']} takes keyword-only {sorted(sig.parameters)}; a variance-candidates "
+                f"row's function takes exactly {sorted(_VARIANCE_FN_KEYWORDS)}")
     elif kind == KIND_DATASET:
         if kw_only != _DATASET_FN_KEYWORDS or len(sig.parameters) != len(kw_only):
             raise ValueError(
@@ -960,7 +1093,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         levels=dataset.get("levels", ()), value_columns=dataset.get("value_columns", ()),
         value_op=dataset.get("value_op", "column"), per_path=dataset.get("per_path", "sum"),
         depth=dataset.get("depth"),
-        other_threshold=dataset.get("other_threshold"),
+        other_threshold=dataset.get("other_threshold"), variances=dataset.get("variances", {}),
         scope_column=dataset.get("scope_column", ""),
         period_column=dataset.get("period_column") or getattr(dataset.get("contract"), "period_column", None) or "",
         status_column=dataset.get("status_column", ""), per_period=dataset.get("per_period", {}),
@@ -969,6 +1102,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         menu=menu,
         source=source, source_reason=source_reason, ratified_by=ratified_by,
         compare_by=dataset.get("compare_by", ""),
+        required_params=required_params,
         **_listing_fields(raw),
     )
 
@@ -1176,6 +1310,22 @@ def dataset_verdict(row: MeasureVerbRow, rows: list[dict[str, Any]], *,
         text += (f"{pct} of {b}" if pct is not None
                  else f"its percent of {b} undefined because {b}'s total is zero")
     return text
+
+
+def run_variances(elements, row: MeasureVerbRow, selection) -> dict[str, Any]:
+    """The variance candidates of one program's elements, ranked and none chosen. Pure over
+    `elements` (what `asset_inputs.read_variance_rows` returns) and `selection` (a declared
+    `variance_selection.VarianceSelection`); no I/O. The module is called once; every figure it
+    returns is a Decimal, and the caller emits it."""
+    bounds = {cat: {"amount": b.amount, "percent": b.percent, "rule": b.rule}
+              for cat, b in selection.thresholds}
+    return row.resolve()(
+        elements=[dict(e) for e in elements],
+        selection={"form": selection.form,
+                   "categories": [{"id": c.id, "measure": c.measure, "range": c.range}
+                                  for c in selection.categories],
+                   "thresholds": bounds, "named": [list(p) for p in selection.elements],
+                   "carries_vac": "budget" in row.variances})
 
 
 def run_dataset_series(read, row: MeasureVerbRow) -> list[dict[str, Any]]:
