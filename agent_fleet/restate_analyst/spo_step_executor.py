@@ -32,6 +32,7 @@ that to ``restate.TerminalError`` at the (reviewable) cutover seam. That keeps t
 executor unit-testable without the Restate SDK.
 """
 import os
+from datetime import timedelta
 from typing import Any, Optional
 
 import httpx
@@ -77,10 +78,39 @@ TOPAZ_DIRECTORY_URL = os.getenv("TOPAZ_DIRECTORY_URL", "")
 STEP_HTTP_TIMEOUT = float(os.getenv("STEP_HTTP_TIMEOUT", "1800"))
 
 
+def workflow_options(wait_s: float = STEP_HTTP_TIMEOUT) -> dict:
+    """What a workflow whose steps wait for an engine declares to Restate.
+
+    Restate aborts an attempt that stays silent past its own default (10 minutes) and starts the step
+    again, a NEW engine run, while the first still waits. So it must outlast the wait. The inactivity
+    timeout is left alone: a step in flight survives it, and a workflow that waits for a person is
+    still suspended at once."""
+    return {"abort_timeout": timedelta(seconds=max(600.0, wait_s + 60))}
+
+
 def _with_deadline(headers: dict) -> dict:
     """The step's headers plus its own timeout: an engine run ends before the step stops waiting
     (utils/restate_run_limit.py). Only for an endpoint that can be an engine run."""
     return {**headers, "X-Run-Deadline-S": str(STEP_HTTP_TIMEOUT)}
+
+
+def post_engine_run(endpoint: str, *, payload: dict, headers: dict, timeout: float, what: str):
+    """POST that starts an engine run. A run that timed out is never started again.
+
+    Restate retries a step that raises, and each retry of this POST is a NEW run. So a timeout, ours
+    or the engine's own 504, is terminal: the run had the whole of the time it was given, and the
+    engine has already stopped it (utils/restate_run_limit.py). Every other failure is as before."""
+    try:
+        resp = requests.post(endpoint, json=payload, headers=headers, timeout=timeout)
+    except requests.exceptions.ReadTimeout as exc:
+        raise StepFailAndRelease(
+            f"{what} -> {endpoint} did not answer within {timeout:g} s; it is not started again.",
+            status_code=504) from exc
+    if resp.status_code == 504:
+        raise StepFailAndRelease(
+            f"{what} -> {endpoint} timed out: {resp.text[:300]}; it is not started again.",
+            status_code=504)
+    return resp
 
 
 # A direct_call step with no human `user_jwt` attached is machine-initiated by construction
@@ -195,7 +225,7 @@ def dispatch_spo_step(
 ) -> dict:
     """Dispatch a VERIFIED spo_operation to its engine. Threads the caller identity
     so the engine's OWN gate enforces the PERMISSION dimension — a 401/403 is a
-    denial → fail-and-release (Situation C); a 5xx is transient → raised for retry.
+    denial → fail-and-release (Situation C); a 5xx other than a timeout is transient → raised for retry.
     The step's ``user_query`` is a templated INTENT, not a user's NL question (the
     verb is already chosen — no re-classification)."""
     endpoint = verb.get("endpoint_url")
@@ -218,8 +248,8 @@ def dispatch_spo_step(
     if identity.get("user_jwt"):
         payload["user_jwt"] = identity["user_jwt"]
         headers["Authorization"] = f"Bearer {identity['user_jwt']}"
-    resp = requests.post(endpoint, json=payload, headers=_with_deadline(headers),
-                         timeout=STEP_HTTP_TIMEOUT)
+    resp = post_engine_run(endpoint, payload=payload, headers=_with_deadline(headers),
+                           timeout=STEP_HTTP_TIMEOUT, what=f"verb {verb.get('verb_iri')!r}")
     if resp.status_code in (401, 403):
         raise StepFailAndRelease(
             f"access denied ({resp.status_code}) dispatching {verb.get('verb_iri')!r} to "
@@ -395,11 +425,14 @@ def execute_direct_call(
     # miss: `{dispatch_endpoint}` reached this line unbound, `requests` raised MissingSchema
     # BEFORE any response, nothing caught it, and Restate retried a PERMANENT error 16 times and
     # counting. A malformed URL is not weather.
-    if capability not in INTERNAL_WRITE_CAPABILITIES:  # an internal write is never an engine run
-        headers = _with_deadline(headers)
     try:
-        resp = requests.post(endpoint, json=payload, headers=headers,
-                             timeout=STEP_HTTP_TIMEOUT)
+        if capability in INTERNAL_WRITE_CAPABILITIES:  # an internal write is never an engine run
+            resp = requests.post(endpoint, json=payload, headers=headers,
+                                 timeout=STEP_HTTP_TIMEOUT)
+        else:
+            resp = post_engine_run(endpoint, payload=payload, headers=_with_deadline(headers),
+                                   timeout=STEP_HTTP_TIMEOUT,
+                                   what=f"direct_call {step.get('id')!r}")
     except (requests.exceptions.MissingSchema,
             requests.exceptions.InvalidSchema,
             requests.exceptions.InvalidURL) as exc:
@@ -432,8 +465,8 @@ def execute_direct_call(
             f"the same one again.",
             status_code=resp.status_code,
         )
-    # 5xx and network errors fall through to raise_for_status / propagate — genuinely transient,
-    # genuinely worth retrying. That distinction is the whole point of the two branches above.
+    # Other 5xx and network errors fall through to raise_for_status / propagate — genuinely transient,
+    # genuinely worth retrying. That distinction is the whole point of the branches above.
     resp.raise_for_status()
     return resp.json()
 
