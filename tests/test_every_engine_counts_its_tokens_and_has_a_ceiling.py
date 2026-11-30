@@ -207,13 +207,14 @@ def test_a_call_at_the_ceiling_is_sent_and_one_over_is_not(rendered, size, capsy
 
 
 def test_the_call_keeps_its_options_and_its_render_takes_none_of_the_calls_own():
-    inner, registry, controller, collector = _Baml("a"), object(), object(), object()
-    options = {"client_registry": registry, "abort_controller": controller, "collector": collector}
+    inner, registry, builder, controller, collector = _Baml("a"), object(), object(), object(), object()
+    options = {"client_registry": registry, "tb": builder, "abort_controller": controller,
+               "collector": collector}
     kept = dict(options)
     asyncio.run(_pc().CeilingClient(inner, 100, "F").Draw("q", persona="p", baml_options=options))
     assert inner.sent == [("Draw", ("q",), {"persona": "p"})]
     assert inner.options == [kept] and options == kept
-    assert inner.rendered_with == [{"client_registry": registry}]
+    assert inner.rendered_with == [{"client_registry": registry, "tb": builder}]
 
 
 def test_what_is_no_call_passes_through():
