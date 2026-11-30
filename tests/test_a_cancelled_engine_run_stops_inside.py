@@ -14,6 +14,8 @@ Run: uv run pytest tests/test_a_cancelled_engine_run_stops_inside.py -q
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import contextvars
 import json
 import socket
 import struct
@@ -266,6 +268,90 @@ def test_the_async_call_uses_the_sync_calls_http_client():
         assert AsyncHTTPHandler._should_use_aiohttp_transport() is False
     finally:
         litellm.disable_aiohttp_transport = was
+
+
+def _at_once(host, runs, pool=None):
+    """Answers of `runs` runs started together, and the requests their hosts saw."""
+    async def go():
+        if pool is not None:
+            asyncio.get_running_loop().set_default_executor(concurrent.futures.ThreadPoolExecutor(pool))
+        hosts = [host([_call("final_answer", answer="DONE")]) for _ in range(runs)]
+
+        async def one(h):
+            limited, agent = _limited(8.0), _agent(h.url)
+
+            async def step():
+                return await limited.agent_run(agent, "q")
+
+            return await limited.run("run-smolagent", step)
+
+        answers = await asyncio.gather(*map(one, hosts), return_exceptions=True)
+        return answers, [h.asked for h in hosts]
+
+    return asyncio.run(go())
+
+
+@pytest.mark.parametrize("pool,runs", [(1, 1), (2, 2), (2, 5), (4, 4)])
+def test_runs_at_once_do_not_take_the_threads_their_calls_need(host, pool, runs):
+    assert _at_once(host, runs, pool) == (["DONE"] * runs, [1] * runs)
+
+
+def test_runs_past_the_number_of_threads_wait_their_turn(host, monkeypatch):
+    monkeypatch.setattr(rl, "_RUN_THREADS", concurrent.futures.ThreadPoolExecutor(2))
+    assert _at_once(host, 5) == (["DONE"] * 5, [1] * 5)
+
+
+def test_as_many_runs_go_at_once_as_before():
+    assert rl._RUN_THREADS._max_workers == concurrent.futures.ThreadPoolExecutor()._max_workers
+
+
+def test_a_run_has_its_callers_context():
+    var = contextvars.ContextVar("var", default="none")
+    agent = types.SimpleNamespace(model=None, run=lambda p: (p, var.get()))
+
+    async def go():
+        var.set("the caller's")
+        return await _limited().agent_run(agent, "q")
+
+    assert asyncio.run(go()) == ("q", "the caller's")
+
+
+def test_a_run_cancelled_in_the_line_never_starts(monkeypatch):
+    threads = concurrent.futures.ThreadPoolExecutor(1)
+    monkeypatch.setattr(rl, "_RUN_THREADS", threads)
+    started, go_on = [], threading.Event()
+    first = types.SimpleNamespace(model=None, run=lambda p: started.append(p) or go_on.wait(10))
+    second = types.SimpleNamespace(model=None, run=started.append)
+
+    async def go():
+        one = asyncio.ensure_future(_limited().agent_run(first, "first"))
+        two = asyncio.ensure_future(_limited().agent_run(second, "second"))
+        await asyncio.sleep(0.2)
+        two.cancel()
+        await asyncio.gather(two, return_exceptions=True)
+        go_on.set()
+        return await one
+
+    assert asyncio.run(go()) is True
+    threads.shutdown(wait=True)
+    assert started == ["first"]
+
+
+def test_no_tool_starts_past_the_deadline(host):
+    asked = []
+    h = host([_call("look", q="x")])
+    limited, agent = _limited(5.0), _agent(h.url, [_tool(lambda q: asked.append(q) or "found")])
+    generate = agent.model.generate
+
+    def late(*a, **k):                              # it answers in time, and the deadline passes after it
+        out = generate(*a, **k)
+        limited.deadline = time.time() - 1
+        return out
+
+    agent.model.generate = late
+    with pytest.raises(Exception, match="the run was stopped"):
+        asyncio.run(limited.agent_run(agent, "q"))
+    assert h.asked == 1 and asked == []
 
 
 def test_no_tool_starts_after_a_cancel(host):

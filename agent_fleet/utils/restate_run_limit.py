@@ -22,6 +22,7 @@ Three limits, in order: the RUN ends first, then the PROXY stops waiting, then t
 """
 import asyncio
 import concurrent.futures
+import contextvars
 import functools
 import inspect
 import logging
@@ -111,6 +112,12 @@ class RunSettings:
 
 
 # The handler's half ---------------------------------------------------------------------------
+
+
+#: The agent runs' own threads, as many as the event loop's default pool has. Not that pool: a run's
+#: thread waits for calls that themselves need one of its threads (LiteLLM's and the OpenAI client's),
+#: so a pool full of runs would send nothing and end none.
+_RUN_THREADS = concurrent.futures.ThreadPoolExecutor(thread_name_prefix="agent-run")
 
 
 class RunStopped(RuntimeError):
@@ -229,7 +236,9 @@ class LimitedContext:
         self._guard_model(getattr(agent, "model", None), stop, before_call)
         self._guard_tools(agent, stop)
         try:
-            return await asyncio.to_thread(agent.run, prompt)
+            # As `asyncio.to_thread` does, with the caller's context, on threads of its own.
+            return await asyncio.get_running_loop().run_in_executor(
+                _RUN_THREADS, contextvars.copy_context().run, agent.run, prompt)
         except asyncio.CancelledError:
             stop.set()
             interrupt = getattr(agent, "interrupt", None)

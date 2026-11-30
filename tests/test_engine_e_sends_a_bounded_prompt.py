@@ -102,6 +102,12 @@ def test_a_question_with_a_subject_gets_the_part_around_it(subject):
     assert gs.for_question(Graph(), "M", **subject) == AROUND_PROCEDURE
 
 
+def test_what_points_at_the_subject_is_around_it_too():
+    assert gs.for_question(Graph(), "M", "part-1").split("\n")[1:] == [
+        "Labels: Part, Procedure, Tool, Vendor", "Part -[SOLD_BY]-> Vendor", "Procedure -[NEXT]-> Procedure",
+        "Procedure -[REQUIRES]-> Part, Tool", "Tool -[FITS]-> Part"]
+
+
 @pytest.mark.parametrize("subject", [
     {}, {"instance_id": ""}, {"instance_id": "gone"}, {"class_uri": "http://x#Ledger"},
     {"instance_id": "cost-2"},                               # its label is the domain's, the node is not
@@ -148,6 +154,12 @@ def test_a_label_that_is_no_label_is_not_read(label):
 ])
 def test_one_label_is_answered_with_one_hop_of_it(label, text):
     assert gs.compact(gs.read_one_hop(Graph(), "M", label)) == text
+
+
+def test_a_hop_of_one_label_is_not_one_of_its_nodes_other_labels():
+    graph = Graph({"two-1": ["Resource", "M", "A", "B"], "one-1": ["Resource", "M", "C"]},
+                  [("two-1", "R", "one-1"), ("one-1", "S", "two-1")])
+    assert gs.compact(gs.read_one_hop(graph, "M", "A")) == "Labels: A, C\nA -[R]-> C\nC -[S]-> A"
 
 
 # the ceiling -------------------------------------------------------------------------------------------
