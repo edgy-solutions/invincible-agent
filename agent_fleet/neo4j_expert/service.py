@@ -185,7 +185,15 @@ except ImportError:
 _SEAL_FAIL_AFTER_WORK = int(os.getenv("E_SEAL_FAIL_AFTER_WORK", "0") or 0)
 _seal_failures_used = 0
 
-service = Service("Neo4jExpertService")
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_run_limit import RunSettings, add_cancel_handler, begin_run
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_run_limit import RunSettings, add_cancel_handler, begin_run
+
+# The Cypher-writing loop can take several minutes per question on a slow model host.
+RUN_SETTINGS = RunSettings.from_env(default_limit_s=900)
+service = Service("Neo4jExpertService", **RUN_SETTINGS.service_options())
+add_cancel_handler(service)
 
 def fetch_dynamic_schema_from_neo4j() -> str:
     """Fetches the live Neo4j database schema at boot-time."""
@@ -229,6 +237,7 @@ async def query_graph(ctx: Context, request: Dict[str, Any]) -> Dict[str, Any]:
       "user_id": "mechanic_bob123"
     }
     """
+    ctx = begin_run(ctx, request, RUN_SETTINGS, optional=("save-memory",))
     user_query = request.get("user_query")
     # Per ADR-0009 persona split: Engine E's PERSONA_PROMPTS drives the
     # smolagent's *answerer* voice — what response shape and tone the engine
@@ -876,7 +885,7 @@ paths and titles in your final_answer so the downstream formatter can render the
                 # separate one. The parent is AMBIENT and non-recording, so nothing here
                 # changes: these spans nest through the ordinary OTel context either way.
                 # Mirrors Engine A, the reference impl, which uses the same primitives.
-                result = await asyncio.to_thread(agent.run, final_prompt)
+                result = await ctx.agent_run(agent, final_prompt)
                 if pdp_unavailable:
                     raise TerminalError("the authorizer could not be asked, or its answer could not be read", status_code=503)
                 
@@ -1015,7 +1024,7 @@ paths and titles in your final_answer so the downstream formatter can render the
             baml_response = await b.FormatGraphResponse(
                 raw_agent_response, 
                 persona_str,
-                baml_options={"collector": collector}
+                baml_options=ctx.baml_options(collector=collector)
             )
             
             # Extract the BAML logs

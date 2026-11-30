@@ -1607,7 +1607,8 @@ def _engine_w(monkeypatch, seen, search=None):
     monkeypatch.setattr(w, "ToolCallingAgent", _agent_double(
         {"search_knowledge_base_local": {"semantic_query": "q"}}, seen))
     ctx = _SdkCtx("format-baml")
-    asyncio.run(w.query_knowledge(ctx, {"user_query": "q", "domain": "X", "user_email": "a@x"}))
+    asyncio.run(w.query_knowledge(ctx, {"user_query": "q", "domain": "X", "user_email": "a@x",
+                                       "run_deadline_epoch_s": 9e12}))   # the proxy stamps it
     return ctx
 
 
@@ -1641,7 +1642,8 @@ def _engine_e(monkeypatch, seen, uris=("u-1",)):
     monkeypatch.setattr(e, "ToolCallingAgent", _agent_double({"fetch_content": {"uris": list(uris)}}, seen))
     monkeypatch.setattr(e, "emit_boundary", lambda *a, **k: None)
     ctx = _SdkCtx("emit-engine-e-boundary")
-    asyncio.run(e.query_graph(ctx, {"user_query": "q", "domain": "X", "user_email": "a@x"}))
+    asyncio.run(e.query_graph(ctx, {"user_query": "q", "domain": "X", "user_email": "a@x",
+                                   "run_deadline_epoch_s": 9e12}))       # the proxy stamps it
     return ctx
 
 
