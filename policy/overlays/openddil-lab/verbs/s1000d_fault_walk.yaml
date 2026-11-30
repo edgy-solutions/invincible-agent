@@ -184,11 +184,13 @@ selects:
         OPTIONAL { ?item rdfs:label ?name . }
         OPTIONAL { ?ipdDm mil:hasFigure ?fig . ?fig rdfs:label ?figure_title . }
       } ORDER BY ?dmc ?part_number ?quantity ?name ?figure_title
-  # A MAINTAINER'S QUESTION (Q8, SAFETY): "Any warning before I start?" Every safety warning of the
-  # isolation module and of each module it refers to, whatever kind of module that is. `text` is the
-  # module's own literal, so a warning with no node of its own is still returned. `warning` is its
-  # place in the module ("warning 1"), null where the graph does not say. [] says the GRAPH holds no
-  # warning, and a graph ingested before doc-tools #170 holds none: re-ingest before relying on it.
+  # A MAINTAINER'S QUESTION (Q8, SAFETY): "Any warning before I start?" Every warning in the
+  # required-safety section of the isolation module and of each module it refers to, whatever kind of
+  # module that is. A warning written inside a procedure's step is NOT in the graph, so it is not in
+  # this list. `text` is the module's own literal, so a warning with no node of its own is still
+  # returned. `warning` is its place in the module ("warning 1"), and `dmc` the module's label; each is
+  # null where the graph does not say. [] says the GRAPH holds no warning, and a graph ingested before
+  # doc-tools #170 holds none: re-ingest before relying on it.
   warnings:
     cardinality: many
     added_later: true
@@ -200,8 +202,8 @@ selects:
             mil:hasFaultCode ?fc .
         ?fc mil:hasFaultCodeValue ?fault_code .
         ?fi mil:refersToDataModule? ?dm .
-        ?dm rdfs:label ?dmc ;
-            mil:hasWarning ?text .
+        ?dm mil:hasWarning ?text .
+        OPTIONAL { ?dm rdfs:label ?dmc . }
         OPTIONAL { ?dm mil:hasWarningNode ?node .
                    ?node mil:hasWarningText ?text ; rdfs:label ?warning . }
       } ORDER BY ?dmc STRLEN(COALESCE(?warning, "")) ?warning ?text
