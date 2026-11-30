@@ -7,7 +7,7 @@ not a procedure the mechanic performs, so `procedures[]` holds only procedural m
 stays in `citations`; option 4 cites the 320A interval. These arms keep the file honest against
 the graph it is a contract over:
 
-- its `citations`, `tools` and `ipd_items` are what the REAL walk renders over `mrad.ttl` today, not
+- its `citations`, `tools`, `ipd_items` and `warnings` are what the REAL walk renders over `mrad.ttl` today, not
   a transcription;
 - every procedure is a procedural module the fault-isolation module refers to, never 421A itself,
   and a replace option's procedures are the remove/install citation's modules;
@@ -66,13 +66,15 @@ def test_the_contracts_citations_are_what_the_real_walk_renders():
     assert (r["bit_code"], r["bit_text"], r["citations"]) == (c["bit_code"], c["bit_text"], c["citations"])
 
 
-def test_the_contracts_tools_and_items_are_what_the_real_walk_renders():
+def test_the_contracts_tools_items_and_warnings_are_what_the_real_walk_renders():
     r, c = _rendered(), _contract()
-    assert c["tools"] and c["ipd_items"], "an empty list would agree with a walk that finds nothing"
-    assert (r["tools"], r["ipd_items"]) == (c["tools"], c["ipd_items"])
-    # The part the procedure draws is one of the module's items, with the same quantity.
+    for key in ("tools", "ipd_items", "warnings"):
+        assert c[key], f"an empty {key} would agree with a walk that finds nothing"
+        assert r[key] == c[key], key
+    # The part the procedure draws is one of the module's items, with the same quantity. An item's
+    # quantity is the manual's text; the drawn part's is checked to be a whole number.
     ipd = c["citations"]["ipd"]
-    assert (ipd["dmc"], ipd["part_number"], ipd["quantity"]) in [
+    assert (ipd["dmc"], ipd["part_number"], str(ipd["quantity"])) in [
         (i["dmc"], i["part_number"], i["quantity"]) for i in c["ipd_items"]]
 
 

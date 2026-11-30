@@ -28,6 +28,8 @@ What this file seals, and what each expectation is derived from:
   token. A 4xx is terminal; a 5xx is left to retry.
 * O. A select added to a verb after cases had walked it: an answer taken before it existed renders
   null for it ("not asked") and the case goes on. A select without the mark is still refused.
+* P. The added selects over a busier manual than the fixture: quantities that are not numbers, items
+  with no quantity or name, a module with no figure, doubled paths, and warnings in their order.
 * G (shape). An answer that does not fit its declared cardinality is 422, never the store's
   first row.
 """
@@ -48,7 +50,7 @@ from tests.test_the_maintenance_fault_runs_as_a_case import (  # noqa: F401 -- f
     registered,
 )
 import spo_step_executor as ex  # noqa: E402 -- the SAME module object main imports the call from
-from agent_fleet.utils.declared_query import build_selects
+from agent_fleet.utils.declared_query import build_selects, shape_rows
 
 REPO = Path(__file__).resolve().parents[1]
 GT = json.loads((_MRAD_TTL.parent / "GROUND-TRUTH.json").read_text(encoding="utf-8"))
@@ -512,7 +514,7 @@ def test_G_AN_ANSWER_THAT_DOES_NOT_FIT_ITS_SHAPE_IS_422_NOT_THE_STORES_FIRST_ROW
 
 # ── O. A SELECT ADDED LATER ─────────────────────────────────────────────────────────────────
 
-_ADDED = {"tools", "ipd_items"}
+_ADDED = {"tools", "ipd_items", "warnings"}
 
 
 def _answer_without(monkeypatch, *missing):
@@ -562,14 +564,109 @@ async def test_O_A_MISSING_ANSWER_FOR_AN_UNMARKED_SELECT_IS_STILL_REFUSED(
 
 
 @pytest.mark.asyncio
-async def test_O_A_FAULT_WHOSE_PROCEDURES_NEED_NO_TOOL_WALKS_WITH_AN_EMPTY_LIST(
+async def test_O_A_FAULT_WITH_NO_TOOL_ITEM_OR_WARNING_WALKS_WITH_EMPTY_LISTS(
         registered, wire, monkeypatch):
     def _post(url, json, headers, timeout):
         if "/internal/cases/" in url:
             return _Resp({})
         decl, shaped = _shaped_walk(json["verb"], json["params"])
         return _Resp({"verb": decl.verb, "domain": decl.domain,
-                      "selects": {**shaped, "tools": [], "ipd_items": []}})
+                      "selects": {**shaped, **{k: [] for k in _ADDED}}})
     monkeypatch.setattr(ex.requests, "post", _post)
     _, c = await _run(_event(), [(DECIDE, "replace_now")])
-    assert {k: _walk(c)[k] for k in _ADDED} == {"tools": [], "ipd_items": []}
+    assert {k: _walk(c)[k] for k in _ADDED} == {k: [] for k in _ADDED}
+
+
+# ── P. A BUSIER MANUAL ──────────────────────────────────────────────────────────────────────
+# The fixture is small enough to hide what these selects would do with real data. The triples
+# below are INVENTED and added to it in memory, never written to `mrad.ttl`.
+
+_BUSY = """
+@prefix mil: <http://edgy-solutions.com/ontology/mil#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix x: <urn:test:> .
+
+# The same fault code on a second node of the same module: every path is walked twice.
+mil:dmc-ODMRAD-A-34-10-01-00A-421A-A mil:hasFaultCode x:fc ; mil:hasWarning "Isolation warning." ;
+    mil:refersToDataModule x:desc , x:many .
+x:fc mil:hasFaultCodeValue "MRAD-ARR-0417" ; mil:hasFaultCodeText "Array module fault, section 3." .
+
+# A module that is no procedure: its tool is not asked for, its warning is.
+x:desc a mil:DataModule ; rdfs:label "X-DESC" ; mil:requiresTool x:t9 ; mil:hasWarning "No node." .
+x:t9 mil:hasPartNumber "T-9" .
+
+# Tools on both procedures, so an order by part number alone interleaves the modules.
+mil:dmc-ODMRAD-A-34-10-01-00A-520A-A mil:requiresTool x:t1 , x:t2 .
+mil:dmc-ODMRAD-A-34-10-01-00A-720A-A mil:requiresTool x:t1 , x:t2 ; mil:refersToDataModule x:ipd .
+x:t1 mil:hasPartNumber "T-1" .
+x:t2 mil:hasPartNumber "T-2" .
+
+# A second parts module, with no figure, reached from 720A. Its items are written in no order.
+x:ipd a mil:IllustratedPartsDataModule ; rdfs:label "X-IPD" ;
+    mil:hasCatalogItem x:i6 , x:i3 , x:i5 , x:i1 , x:i4 , x:i2 .
+x:i1 mil:hasPartNumber "P-1" ; mil:hasQuantity "AR" ; rdfs:label "as required" .
+x:i2 mil:hasPartNumber "P-2" ; rdfs:label "no quantity" .
+x:i3 mil:hasPartNumber "P-3" ; mil:hasQuantity 3 .
+x:i4 mil:hasPartNumber "P-4" ; mil:hasQuantity "REF" ; rdfs:label "reference" .
+x:i5 mil:hasPartNumber "P-5" ; mil:hasQuantity "0.5" ; rdfs:label "half" .
+x:i6 mil:hasPartNumber "P-6" ; mil:hasQuantity 6 ; rdfs:label "six" .
+
+# A module with many warnings, two of them the same words.
+x:many a mil:DataModule ; rdfs:label "X-MANY" ; mil:hasWarning "w2" , "w3" , "same" ;
+    mil:hasWarningNode x:w10 , x:w2 , x:w1 , x:w3 .
+x:w1 rdfs:label "warning 1" ; mil:hasWarningText "same" .
+x:w2 rdfs:label "warning 2" ; mil:hasWarningText "w2" .
+x:w3 rdfs:label "warning 3" ; mil:hasWarningText "w3" .
+x:w10 rdfs:label "warning 10" ; mil:hasWarningText "same" .
+
+# A module the isolation module does not refer to.
+x:far a mil:DataModule ; rdfs:label "X-FAR" ; mil:hasWarning "far away" .
+"""
+
+
+def _busy(name):
+    """One select of the real declaration over the fixture plus `_BUSY`, shaped."""
+    decl = wd.load_query_verbs()[WALK_VERB]
+    ds = rdflib.Dataset(default_union=True)
+    ds.parse(str(_MRAD_TTL), format="turtle")
+    ds.parse(data=_BUSY, format="turtle")
+    res = ds.query(build_selects(decl, {"fault_code": KNOWN})[name])
+    cols = [str(v) for v in res.vars]
+    rows = [{v: (str(r[v]) if r[v] is not None else None) for v in cols} for r in res]
+    return shape_rows(name, decl.selects[name], rows)
+
+
+_RM, _INS = "ODMRAD-A-34-10-01-00A-520A-A", "ODMRAD-A-34-10-01-00A-720A-A"
+
+
+def test_P_THE_TOOLS_ARE_THE_PROCEDURES_ONCE_EACH_IN_MODULE_ORDER():
+    assert [(r["dmc"], r["part_number"]) for r in _busy("tools")] == [
+        (_RM, "ODM-SE-0001"), (_RM, "T-1"), (_RM, "T-2"),
+        (_INS, "ODM-SE-0001"), (_INS, "T-1"), (_INS, "T-2")]
+
+
+def test_P_AN_ITEM_IS_LISTED_WITH_WHATEVER_THE_MANUAL_SAYS_OF_IT():
+    """AR, REF and 0.5 are the manual's quantities, and an item may have no quantity or no name and
+    a module no figure. None of them may refuse the walk or drop the item."""
+    got = [(r["part_number"], r["quantity"], r["name"], r["figure_title"])
+           for r in _busy("ipd_items") if r["dmc"] == "X-IPD"]
+    assert got == [("P-1", "AR", "as required", None), ("P-2", None, "no quantity", None),
+                   ("P-3", "3", None, None), ("P-4", "REF", "reference", None),
+                   ("P-5", "0.5", "half", None), ("P-6", "6", "six", None)]
+
+
+def test_P_EVERY_ITEM_IS_LISTED_ONCE():
+    pns = [(r["dmc"], r["part_number"]) for r in _busy("ipd_items")]
+    assert len(pns) == len(set(pns)) == 9, pns
+
+
+def test_P_ANY_WARNING_BEFORE_I_START_IS_EVERY_WARNING_OF_THE_MODULE_AND_THOSE_IT_REFERS_TO():
+    """The maintainer's question. Every warning is returned, with a null paragraph where the graph
+    has only its words, and in the order the manual numbers them."""
+    cut = "Disconnect power before removal."
+    assert [(r["dmc"], r["warning"], r["text"]) for r in _busy("warnings")] == [
+        ("ODMRAD-A-34-10-01-00A-421A-A", None, "Isolation warning."),
+        (_RM, "warning 1", cut), (_INS, "warning 1", cut),
+        ("X-DESC", None, "No node."),
+        ("X-MANY", "warning 1", "same"), ("X-MANY", "warning 2", "w2"),
+        ("X-MANY", "warning 3", "w3"), ("X-MANY", "warning 10", "same")]

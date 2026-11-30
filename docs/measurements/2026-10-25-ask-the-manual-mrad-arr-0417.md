@@ -5,7 +5,7 @@
 - **Brief:** architect, overnight item 6. Ten questions a maintainer would ask about MRAD-ARR-0417, each answer citing a data module and a paragraph. Misses are recorded as defects; the retrieval ones get a fix, and the extraction ones go to `doc-tools/lane/7f`.
 - **Seal:** `tests/test_ask_the_manual_mrad_arr_0417.py` (19 arms: 10 pass, 9 strict xfail).
 
-> **2026-11-30: every defect below is closed, and the nine markers are off.** R1 to R3: the walk has the two selects drafted here, `tools` and `ipd_items`, under its own keys beside `citations`. `ipd_items` orders by every projected variable, where the draft ordered by two. E1, E3, E5, E6 and F1: `mrad.ttl` was regenerated from doc-tools main (`ee377e0a`, parser `5027cc8f`, #170). E7 stays as it was. **The walk still returns none of the E or F text: the Q8 warning (SAFETY) is in the triples, and no select reads it.** The rest of this note is the 2026-10-25 measurement, unchanged.
+> **2026-11-30: every defect below is closed, and the nine markers are off.** R1 to R3: the walk has the two selects drafted here, `tools` and `ipd_items`, under its own keys beside `citations`. `ipd_items` orders by every projected variable, where the draft ordered by two. E1, E3, E5, E6 and F1: `mrad.ttl` was regenerated from doc-tools main (`ee377e0a`, parser `5027cc8f`, #170). E7 stays as it was. `ipd_items` gives the quantity as the manual's own text, where the draft required a whole number. **Q8 (SAFETY) is returned too:** the walk's `warnings` select, ordered by the architect the same day. **The walk still returns none of the other E or F text, and no card draws the warning yet.** The rest of this note is the 2026-10-25 measurement, unchanged.
 
 ## What was asked, and of what
 

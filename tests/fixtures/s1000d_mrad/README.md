@@ -12,8 +12,9 @@ MRAD XML data modules, not the whole MRAD manual.
 
 Regenerate it from the parser's output when its rules change, and never edit the triples by hand. For
 each of the six XML files in doc-tools `tests/fixtures/s1000d/mrad/`, in name order, run
-`S1000dGraphBuilder(doc_id=<the file's name>).parse_data_module(<its bytes>)`, parse each output into
-one `rdflib.Graph` with `mil` bound, serialize that as turtle, and put the provenance comment on top.
+`S1000dGraphBuilder(doc_id=<the file's name>).parse_data_module(<its bytes>)` (it returns the module's
+URI), parse that builder's `serialize()` turtle into one `rdflib.Graph` with `mil` bound, serialize the
+whole graph as turtle, and put the provenance comment on top.
 Run over doc-tools `4a6df088`, those steps give a graph isomorphic to the copy this one replaced
 (99 triples). This copy has 209. Only two old triples are gone: the tool's label on 520A and 720A was
 its part number, and is now its name.
@@ -35,9 +36,11 @@ carry cited values `{value, evidence_ref}`.
 
 - `citations` is the real `s1000d_fault_walk` rendered over `mrad.ttl`, not a transcription.
   DMCs are canonical labels, with no `DMC-` prefix. `bit_text` is the module's own text.
-- `tools` and `ipd_items` (ordered by the architect, 2026-11-30) are the same walk's, beside
+- `tools`, `ipd_items` and `warnings` (ordered by the architect, 2026-11-30) are the same walk's, beside
   `citations` so that `citations` stays what `GROUND-TRUTH.json` pins: the support equipment each cited
-  procedure requires, and every catalog item of the illustrated parts module with its figure's title.
+  procedure requires; every catalog item of the illustrated parts module with its figure's title, its
+  quantity as the manual's own text; and every safety warning of the isolation module and the modules it
+  refers to, with its place in the module.
 - `options` are `GROUND-TRUTH.json`'s four. Each one's `dmcs` is split by what it is
   (OVERRULED, architect 2026-10-17: 421A is the module an option comes FROM, not a procedure):
   - `procedures[]` holds only the procedural modules: `520A` then `720A` for the two replace

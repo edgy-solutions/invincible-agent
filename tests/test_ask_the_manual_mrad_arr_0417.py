@@ -15,17 +15,19 @@ EVERY MISS RECORDED ON 2026-10-25 IS CLOSED, and no arm carries an xfail any mor
   * RETRIEVAL (Q5 tools, Q7 items, Q9 figure title): the walk's `tools` and `ipd_items` selects
     return them, since 2026-11-30.
   * EXTRACTION (Q2, Q3's condition, Q5's tool name, Q8's warning, Q10's prose): doc-tools #170
-    emits them, and `mrad.ttl` was regenerated from its merged output on 2026-11-30.
+    emits them, and `mrad.ttl` was regenerated from its merged output on 2026-11-30. The walk's
+    `warnings` select returns Q8's (SAFETY), by the architect's order of the same day.
   * FIXTURE LAG (Q4's steps): the same regeneration.
-IN THE TRIPLES IS NOT IN THE WALK. The arms of the last two kinds ask the triples only. No select
-of the walk returns the isolation steps, the procedure steps, the warning, the tool's name or the
-planning prose, and nothing here says it does. Q8 is the SAFETY one.
+IN THE TRIPLES IS NOT IN THE WALK. The arms of the last two kinds, but for Q8, ask the triples only.
+No select of the walk returns the isolation steps, the procedure steps, the tool's name or the
+planning prose, and nothing here says it does. Nor does the walk putting Q8's warning in its answer
+put it on a screen: no card draws it yet.
 
 An answer is citable below the data module exactly when its text sits on its own node, so each
 text arm also measures whether its paragraph can be cited.
 
-The walk's own contract (`walk-MRAD-ARR-0417.json`) changes only by ruling. Its `tools` and
-`ipd_items` were ordered by the architect, for 2026-11-30.
+The walk's own contract (`walk-MRAD-ARR-0417.json`) changes only by ruling. Its `tools`,
+`ipd_items` and `warnings` were ordered by the architect, for 2026-11-30.
 
 Run: uv run --frozen pytest tests/test_ask_the_manual_mrad_arr_0417.py -q
 """
@@ -192,6 +194,18 @@ def test_Q9_the_walk_names_the_figure(walk):
     assert _walk_says(walk, "Array Module Assembly")
 
 
+def test_Q8_the_triples_carry_the_warning(graph):
+    assert _in_triples(graph, "Disconnect power before removal.")
+
+
+def test_Q8_any_warning_before_i_start(walk):
+    """Q8. Any warning before I start? SAFETY: both 520A and 720A warn 'Disconnect power before
+    removal.', and the walk that sends a mechanic to them says so, citing the paragraph."""
+    said = [(w["dmc"], w["warning"], w["text"]) for w in walk["warnings"]]
+    assert said == [(RM, "warning 1", "Disconnect power before removal."),
+                    (INS, "warning 1", "Disconnect power before removal.")]
+
+
 # --- extraction: in the triples (no walk select returns it) -----------------------------------------
 
 def test_Q2_what_do_i_check_first(graph):
@@ -217,12 +231,6 @@ def test_Q4_in_what_order(graph):
 def test_Q5_what_the_tool_is_called(graph):
     """Q5, the name: the tool node's label."""
     assert _in_triples(graph, "array module extraction tool")
-
-
-def test_Q8_any_warning_before_i_start(graph):
-    """Q8. Any warning before I start? SAFETY: both 520A and 720A warn 'Disconnect power before
-    removal.' The triples carry it; the walk still sends a mechanic to 520A without it."""
-    assert _in_triples(graph, "Disconnect power before removal.")
 
 
 def test_Q10_what_the_inspection_involves(graph):

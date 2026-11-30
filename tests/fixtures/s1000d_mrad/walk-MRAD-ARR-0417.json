@@ -18,12 +18,18 @@
     {"dmc": "ODMRAD-A-34-10-01-00A-720A-A", "part_number": "ODM-SE-0001"}
   ],
   "ipd_items": [
-    {"dmc": "ODMRAD-A-34-10-01-00A-941A-A", "part_number": "ODM-AM-0001", "quantity": 1,
+    {"dmc": "ODMRAD-A-34-10-01-00A-941A-A", "part_number": "ODM-AM-0001", "quantity": "1",
      "name": "array module", "figure_title": "Array Module Assembly"},
-    {"dmc": "ODMRAD-A-34-10-01-00A-941A-A", "part_number": "ODM-GS-0002", "quantity": 1,
+    {"dmc": "ODMRAD-A-34-10-01-00A-941A-A", "part_number": "ODM-GS-0002", "quantity": "1",
      "name": "connector gasket", "figure_title": "Array Module Assembly"},
-    {"dmc": "ODMRAD-A-34-10-01-00A-941A-A", "part_number": "ODM-SC-0003", "quantity": 2,
+    {"dmc": "ODMRAD-A-34-10-01-00A-941A-A", "part_number": "ODM-SC-0003", "quantity": "2",
      "name": "screw", "figure_title": "Array Module Assembly"}
+  ],
+  "warnings": [
+    {"dmc": "ODMRAD-A-34-10-01-00A-520A-A", "warning": "warning 1",
+     "text": "Disconnect power before removal."},
+    {"dmc": "ODMRAD-A-34-10-01-00A-720A-A", "warning": "warning 1",
+     "text": "Disconnect power before removal."}
   ],
   "options": [
     {
