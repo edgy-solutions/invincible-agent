@@ -18,7 +18,7 @@ import pytest
 
 pl = pytest.importorskip("polars")
 
-from agent_fleet.finance_agent import asset_inputs  # noqa: E402
+from agent_fleet.finance_agent import asset_inputs, measure_verbs  # noqa: E402
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import (  # noqa: E402,F401
     ALICE, ONE, _clean_env, token, world,
@@ -127,7 +127,11 @@ def test_a_path_that_names_no_account_is_refused_whatever_its_last_name(b_world,
     frame = serve(b_world, b_frame(), tmp_path)
     path = path_of(frame, b_world.contract, "CA-03")
     assert measure(b_world, json.dumps(path)).status_code == 200  # the control
-    for bad in ([*path[:-2], "B-NONE", path[-1]], path[:-1], [path[-1]], [*path, "WP-0001"]):
+    # One wrong name at each level in turn, and a path that is sound but goes on into a work package
+    # the account really has: its length is all that is wrong with it.
+    package = sorted(rows_at(frame, b_world.contract, path)["work_package"].unique().to_list())[0]
+    wrong = [[*path[:i], "B-NONE", *path[i + 1:]] for i in range(len(path))]
+    for bad in (*wrong, path[:-1], [path[-1]], [*path, package]):
         response = measure(b_world, json.dumps(bad))
         assert response.status_code == 422, (bad, response.text)
         assert response.json()["detail"] == {"not_in_model": f"unknown control account {' / '.join(bad)!r}"}
@@ -139,13 +143,20 @@ def test_a_bare_name_still_names_an_account(world):
     assert figures(measure(world, name)) == by_period(frame.filter(pl.col("control_account") == name))
 
 
-def test_a_path_never_reaches_the_seeds_accounts(world, monkeypatch):
-    """With no dataset the seed answers, and its accounts have bare ids: a path ending in one of
-    them is an unknown account, not that account."""
-    monkeypatch.delenv("FIN_DATASET_URN")
+@pytest.mark.parametrize("by", ["no dataset", "a row that says source: seed"])
+def test_a_path_never_reaches_the_seeds_accounts(world, monkeypatch, by):
+    """Where the seed answers, its accounts have bare ids: a path ending in one of them is an unknown
+    account, not that account. A row may say `source: seed` while the dataset is configured."""
+    if by == "no dataset":
+        monkeypatch.delenv("FIN_DATASET_URN")
+    else:
+        monkeypatch.setitem(engine.SOURCES, FN, measure_verbs.SourceRow(
+            measure_id=FN, source=measure_verbs.SOURCE_SEED, source_reason="a test reason", ratified_by="a test"))
     seed_program = world.seed_program.program_id
     bare = next(c.ca_id for c in engine.STATE.control_accounts if c.program_id == seed_program)
-    assert measure(world, bare, seed_program).status_code == 200  # the control
+    control = measure(world, bare, seed_program)
+    assert control.status_code == 200, control.text
+    assert (control.json().get("data_source") or {}).get("kind") == (None if by == "no dataset" else "seed")
     response = measure(world, json.dumps(["ANY", bare]), seed_program)
     assert response.status_code == 422 and "not_in_model" in response.json()["detail"], response.text
 
