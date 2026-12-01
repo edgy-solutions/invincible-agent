@@ -16,7 +16,7 @@
 - `minioBucketInit.accessKey`, `minioBucketInit.secretKey`
 - `neo4j.auth.password`
 - `fuseki.auth.adminPassword`
-- `domainBroker.chPassword`
+- `domainBroker.chPassword`, unless `domainBroker.enabled` is false
 - `keycloak.auth.adminPassword`
 - sixteen under `keycloak.`: `caseRunnerClientSecret`, `costAgentClientSecret`, `dataAnalystClientSecret`, `docToolsClientSecret`, `docsAgentClientSecret`, `engineAClientSecret`, `engineDClientSecret`, `engineEClientSecret`, `engineOClientSecret`, `engineWClientSecret`, `financeAgentClientSecret`, `graphHostClientSecret`, `planningAgentClientSecret`, `reviewStarterClientSecret`, `safetyAgentClientSecret`, `supervisorClientSecret`
 - `externalNeo4j.password` as well, when `neo4j.enabled` is false
