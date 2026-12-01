@@ -514,6 +514,8 @@ def test_4_the_fields_the_engine_writes_are_the_ones_the_refusal_holds(sw, monke
             assert {k + measure_verbs._EXACT_SUFFIX for k in keys} <= set(r), "each key has its exact string"
             seen[measure_verbs.KIND_DATASET] |= set(r) - keys - {k + measure_verbs._EXACT_SUFFIX for k in keys}
     monkeypatch.setenv("FIN_CALENDAR_OVERLAY_DIRS", str(SAMPLE_CAL))      # one calendar, so it is the one in force
+    for env in ("MEASURE_VERB_OVERLAY_DIRS", "DATASET_CONTRACT_DIR"):     # and the sample's rows alone, on its contracts
+        monkeypatch.delenv(env)
     state = [r for r in measure_verbs.load_measure_verbs(SAMPLE_ROWS) if r.kind == measure_verbs.KIND_STATE]
     real = seed.build_seed()
     nothing_earned = dataclasses.replace(real, facts=[dataclasses.replace(f, bcwp=0.0) for f in real.facts])
