@@ -283,8 +283,10 @@ worked examples. The differences from a flow row:
   running sum is the module's: the reader sums only within a period.
 - `render.series` is required, and each entry is the SDK's `MeasureSeries` (`key`, `label`,
   optional `unit`, `cumulative`). The series share one unit. `cumulative: true` says the module
-  served a running total, so a renderer must not sum it again. `render.target` is the SDK's
-  `MeasureSeriesReference`: a constant `value`, or `series` naming a declared key (a state row's
+  served a running total, so a renderer must not sum it again. A key is refused at load when it is
+  a field the engine writes on the same row: `period`, `inputs`, `evidence` or another series'
+  `<key>_exact` (on a state row: `period`, `scope_label`, `inputs` or `undefined`). `render.target`
+  is the SDK's `MeasureSeriesReference`: a constant `value`, or `series` naming a declared key (a state row's
   target is always a value).
 - Each served row carries `period`, each series key (money as a cent float with `<key>_exact`
   beside it when the series has a unit, a ratio when it has none) and `inputs`. The envelope adds
