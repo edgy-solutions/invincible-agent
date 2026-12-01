@@ -2476,7 +2476,10 @@ def test_a_declared_measure_carries_its_rows_declaration_on_the_wire(monkeypatch
     # The two series rows are served in test_a_dataset_series_row_draws_from_the_asset.
     # The variance-candidates row is served in test_a_program_declares_its_variance_selection.
     assert dataset == {"fin_flow_acwp", "fin_flow_eac_variance", "fin_flow_cost_variance",
-                       "fin_ev_cumulative", "fin_eac_trend", "fin_variance_candidates"}, dataset
+                       "fin_ev_cumulative", "fin_eac_trend", "fin_variance_candidates",
+                       # served in tests/finance/test_every_flow_function_has_a_sample.py:
+                       "fin_flow_acwp_for_period", "fin_flow_version_amount",
+                       "fin_flow_version_difference", "fin_waterfall_cost_variance"}, dataset
     monkeypatch.setattr(fmain, "DECLARED", declared)
     for fn, row in declared.items():
         if fn in dataset:
