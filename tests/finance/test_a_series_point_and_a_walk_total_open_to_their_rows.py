@@ -35,7 +35,7 @@ from tests.finance.test_a_dataset_series_row_draws_from_the_asset import (  # no
 )
 from tests.finance.test_a_flow_row_draws_to_its_declared_depth import b_frame  # noqa: E402
 from tests.finance.test_a_flow_total_reads_one_period_or_through_it import (  # noqa: E402
-    B_DIR, PROG_B, URN_B, _yaml, contracts_raw, declare,
+    B_DIR, PROG_B, SAMPLE_CAL, URN_B, _yaml, contracts_raw, declare,
 )
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import ONE, world  # noqa: E402,F401
 from tests.finance.test_a_ranked_driver_opens_to_its_rows import FN as FN_RANKED  # noqa: E402
@@ -484,14 +484,14 @@ def test_4_a_state_row_and_a_flow_row_refuse_evidence_naming_the_file(tmp_path):
     assert load_one(ok, tmp_path), "the control: the same state row loads without it"
 
 
-WRITTEN = [(FN_BS, k) for k in ("period", "inputs", "evidence", "ev_exact")] + [
+WRITTEN = [(CUM, k) for k in ("period", "inputs", "evidence", "ev_exact")] + [
     ("fin_tcpi", k) for k in ("period", "scope_label", "inputs", "undefined")]
 
 
 @pytest.mark.parametrize("fn, key", WRITTEN)
 def test_4_a_series_key_the_engine_writes_on_a_row_is_refused_naming_the_file_and_the_key(fn, key, tmp_path):
     def loaded(new):
-        raw = _series_row(FN_BS) if fn == FN_BS else raw_of(fn)
+        raw = raw_of(fn)
         at = next(i for i, s in enumerate(raw["render"]["series"]) if s["key"] != "ev")
         raw["render"]["series"][at]["key"] = new
         try:
@@ -504,7 +504,7 @@ def test_4_a_series_key_the_engine_writes_on_a_row_is_refused_naming_the_file_an
     assert "the engine writes" not in loaded("xx_" + key), "the control: the same row, a name nothing writes"
 
 
-def test_4_the_fields_the_engine_writes_are_the_ones_the_refusal_holds(sw):
+def test_4_the_fields_the_engine_writes_are_the_ones_the_refusal_holds(sw, monkeypatch):
     """Every field of every served row that is neither a declared key nor its `_exact` is one the loader refuses,
     and every one it refuses is served: the list neither misses a field nor outlives one."""
     seen = {measure_verbs.KIND_DATASET: set(), measure_verbs.KIND_STATE: set()}
@@ -513,6 +513,7 @@ def test_4_the_fields_the_engine_writes_are_the_ones_the_refusal_holds(sw):
             keys = {s["key"] for s in sw.declared[fn].series}
             assert {k + measure_verbs._EXACT_SUFFIX for k in keys} <= set(r), "each key has its exact string"
             seen[measure_verbs.KIND_DATASET] |= set(r) - keys - {k + measure_verbs._EXACT_SUFFIX for k in keys}
+    monkeypatch.setenv("FIN_CALENDAR_OVERLAY_DIRS", str(SAMPLE_CAL))      # one calendar, so it is the one in force
     state = [r for r in measure_verbs.load_measure_verbs(SAMPLE_ROWS) if r.kind == measure_verbs.KIND_STATE]
     real = seed.build_seed()
     nothing_earned = dataclasses.replace(real, facts=[dataclasses.replace(f, bcwp=0.0) for f in real.facts])
