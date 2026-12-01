@@ -167,6 +167,11 @@ COMPUTED_SHAPES = frozenset({"MULTI_SERIES", "FLOW_DECOMPOSITION", "WATERFALL", 
 KIND_STATE, KIND_DATASET = "state", "dataset"
 _SHAPES_OF_KIND = {KIND_STATE: frozenset({"MULTI_SERIES"}),
                    KIND_DATASET: frozenset({"FLOW_DECOMPOSITION", "MULTI_SERIES", "WATERFALL", "INSTANCES_BY_PROPERTY"})}
+#: The fields the engine itself writes on a served series row, by kind. A series key is a field of the same
+#: row, so a key with one of these names would overwrite it or be overwritten; `_check_series` refuses it.
+_SERIES_ROW_FIELDS = {KIND_STATE: frozenset({"period", "scope_label", "inputs", "undefined"}),
+                      KIND_DATASET: frozenset({"period", "inputs", "evidence"})}
+_EXACT_SUFFIX = "_exact"                # `measures._emit_money` writes `<key>_exact` beside each series key
 # `window` is refused: a read is the whole program, or (a flow row listing `period` and `basis`) one period of it.
 _DATASET_PARAMS = frozenset({"program_id", "version", "version_a", "version_b", "period", "basis"})
 _VERSION_PARAMS = ("version", "version_a", "version_b")
@@ -762,6 +767,9 @@ def _check_series(rnd: dict, *, single: bool) -> tuple[tuple[dict[str, Any], ...
     `single` is a state row: its function returns one value per period, so it declares one series,
     and its reference is a constant (a reference series would be the series itself).
 
+    A key the engine writes on a served row itself (`_SERIES_ROW_FIELDS`, or another series'
+    `<key>_exact`) is refused: one field cannot hold both.
+
     A series' `evidence` is the engine's own key, not the SDK model's (which forbids extras): it is
     held by `_check_evidence`, and the model is given the series without it."""
     raw = rnd["series"]
@@ -784,6 +792,11 @@ def _check_series(rnd: dict, *, single: bool) -> tuple[tuple[dict[str, Any], ...
     keys = [s["key"] for s in series]
     if len(set(keys)) != len(keys):
         raise ValueError(f"render.series repeats a key: {keys}")
+    written = _SERIES_ROW_FIELDS[KIND_STATE if single else KIND_DATASET] | {k + _EXACT_SUFFIX for k in keys}
+    taken = [k for k in keys if k in written]
+    if taken:
+        raise ValueError(f"render.series key {taken[0]!r} is a field the engine writes on every row it serves; "
+                         f"give the series another key")
     target = rnd.get("target")
     if not target:
         return series, None
