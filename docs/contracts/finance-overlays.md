@@ -471,8 +471,10 @@ has a question that answers. The question is the row's own `# ASK:` line:
 
 The two version rows read `ev_versions`, a notional program (`NP-BOREAL`) with three declared versions:
 `contracts/ev_versions.yaml` is its contract and `tests/fixtures/ev_versions/ev_versions.csv` its 162 rows. They
-answer where that dataset is materialized and the caller holds the reader grant on it, and refuse with 403
-`access_denied` otherwise. The waterfall row answers wherever its siblings do; its card is on a menu only where the
+answer where that dataset is materialized and the caller holds the reader grant on it. A caller without the grant
+gets 403 `access_denied`; where the dataset cannot be read at all, the answer is the engine's unavailable one.
+Grant a dataset only once it is in the directory: the grant sync refuses the whole file while one row names a
+dataset that is not there. The waterfall row answers wherever its siblings do; its card is on a menu only where the
 frontend offers `mesh:Waterfall`.
 
 What differs from TCPI:

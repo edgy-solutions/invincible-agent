@@ -248,6 +248,30 @@ def test_no_phrase_of_the_row_is_another_sample_rows(fn):
             assert not mine & {s.lower() for s in raw(path).get("synonyms", ())}, path.name
 
 
+@pytest.mark.parametrize("fn", sorted(NEW))
+def test_a_sample_row_whose_phrase_the_question_holds_names_the_question_as_not_its_own(fn):
+    """`actual cost flow for a period` holds `actual cost flow`: the row that phrase belongs to says so."""
+    ask = ask_of(fn).lower()
+    for path in sorted(SAMPLE.glob("*.yaml")):
+        row = raw(path)
+        held = [s for s in row["synonyms"] if s.lower() in ask]
+        not_mine = [s for s in row.get("anti_synonyms") or () if s.lower() in ask]
+        if path.stem == fn:
+            assert held and not not_mine
+        elif held:
+            assert not_mine, f"{path.name} holds {held} and disowns no phrase of {ask!r}"
+
+
+def test_every_sample_flow_row_over_another_dataset_is_served_here():
+    """The rows over `ev_fixture` are served in `test_one_engine_build_answers_two_programs.py` and by this
+    file; a row over any other dataset is served only here, so one that is not listed is in neither."""
+    rows = {p.stem: raw(p) for p in SAMPLE.glob("*.yaml")}
+    other = {fn: r["inputs"]["dataset"]["urn"] for fn, r in rows.items()
+             if r["render"]["shape"] in ("FLOW_DECOMPOSITION", "WATERFALL")
+             and r["inputs"]["dataset"]["urn"] != URN_EV}
+    assert other == {fn: urn for fn, (_, urn) in NEW.items() if urn != URN_EV} and other
+
+
 def test_every_function_is_held_by_a_shipped_row(world):
     """Derived from the rows themselves: which of the four forms a sample declares."""
     forms = {}
@@ -271,12 +295,18 @@ def test_the_csv_is_what_the_contract_declares():
     assert set(frame["version"]) == set(contract.versions) == set(VERSIONS)
     assert set(frame["program_id"]) == {BOREAL} and set(frame["period"]) <= set(PERIODS)
     assert CSV.read_bytes().count(b"\r") == 0
+    (amount,) = [c for c in doc["columns"] if c["type"] == "numeric"]
+    assert set(amount["additive_over"]) == set(doc["grain"]) - {doc["version_dimension"]["column"]}, \
+        "an amount never adds across versions"
 
 
-def test_the_sandbox_names_the_program_and_grants_the_dataset():
+def test_the_sandbox_names_the_program_and_erin_is_never_a_reader():
+    """The reader grant is not here until the dataset is in the directory: the sync refuses the whole grant
+    file while one row names a dataset that is not. When it lands, alice reads and erin does not."""
     declared = [i for p in sorted(INSTANCES.glob("*.yaml")) for i in raw(p)["instances"]]
     assert [i["class"] for i in declared if i["instance_id"] == BOREAL] == ["Program"]
     members = raw(REPO / "policy" / "program_members.yaml")["programs"][BOREAL]["grant_to"]
     grants = raw(REPO / "policy" / "asset_grants.yaml")["grants"]
     readers = [g["subject"] for g in grants if g["asset"] == URN_VER]
-    assert readers and set(readers) <= set(members)
+    assert set(members) == {"alice@example.com", "erin@example.com"}
+    assert set(readers) <= {"alice@example.com"}
