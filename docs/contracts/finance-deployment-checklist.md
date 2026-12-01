@@ -22,6 +22,7 @@ Sections 3 and 4 are not checked at startup. They fail at the first read, as a 4
 | `FIN_DATASET_BANNER` | yes, with the URN | must be non-empty. It is the line that stops a synthetic asset from reading as real |
 | `FIN_DATASET_CONTRACT` | yes, with the URN | must name a contract that loads and passes section 2 |
 | `FIN_ASSET_MAX_ROWS` | no (default 100000) | if set, a positive integer. A larger read is a 422 `asset_too_large` |
+| `FIN_DRILL_MAX_ROWS` | no (default 10000, or `FIN_ASSET_MAX_ROWS` when that is lower) | if set, a positive integer no larger than `FIN_ASSET_MAX_ROWS`; boot refuses otherwise. More rows under a drill than this is a 422 `download_too_large` on the download; a page has no cap |
 | `CENTRAL_GATEWAY_URL` | yes, with the URN | must be non-empty. It comes from the chart's shared configmap, not from `engineFinance.env` |
 
 The base `values.yaml` sets none of the `FIN_` keys.
@@ -81,8 +82,11 @@ The contract's `tags.required` is empty for the sample asset.
 ## 6. The as-of source
 
 There is **no deployment key** for this. What engine-fin cites is whatever the routing ticket carries:
-- **As of dag-tools 0.17.0, no as-of reader is registered** (`AS_OF_READERS` is empty), so nothing
-  reads an as-of when the read is authorized.
+- **As of dag-tools 0.20.0, the broker ships as-of readers for `postgres` and `s3_parquet`, and
+  selects none by default** (`userDeployments.dag-tools.broker.asOf.readers: []`, so
+  `DAG_TOOLS_AS_OF_READERS` is unset). Until a deployment names a type there, nothing reads an
+  as-of when the read is authorized.
+- **dag-tools is now 0.20.0, and an unknown key in a dlt asset-group config is refused.** A dlt asset-group config (`DltAssetGroupConfig`) with an unknown key is refused at load rather than ignored, so a config with a stale or misspelt key fails where it used to pass silently. Check a deployment's dlt config keys before moving to this pin.
 - **When the ticket carries one, it was advertised when the asset was published.** That is, the
   ticket has a top-level `as_of`, `snapshot_id` or `version`, put there by the IO manager's
   `mesh_extra()`. No shipped IO manager adds one.
@@ -105,6 +109,7 @@ nothing, and raises no error.
 | item | needed |
 |---|---|
 | a `fin_calendar` file: `calendar_id` and the `periods` list, in `FIN_CALENDAR_OVERLAY_DIRS` | yes. With none declared, every period is refused (`period_outside_calendar`); with a dataset configured the engine does not boot either (next row) |
+| a `fin_variance_selection` file per program: `program_id`, `form`, and what the form takes, in `FIN_VARIANCE_SELECTION_OVERLAY_DIRS` | only for a deployment that declares a variance-candidates measure row. A program with no file is refused `selection_not_declared` (422) on that row; the engine holds no default. A bad file stops boot |
 | a configured dataset needs a declared calendar | with none declared the engine does not boot (not ready). With several declared, every contract names one in `period.calendar` |
 
 A private policy repo delivered by `policyOverlay` needs a `fin_calendar` directory before it rolls

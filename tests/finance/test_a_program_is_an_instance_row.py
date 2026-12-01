@@ -167,6 +167,21 @@ def client():
         yield c
 
 
+class _Who:
+    def __init__(self, authz_id):
+        self.authz_id, self.verified, self.reason, self.raw = authz_id, True, "verified", {}
+
+
+def _bearer(monkeypatch, who):
+    """A listing decides for the verified bearer's person (ruled 2026-11-25), not the body."""
+    monkeypatch.setattr(engine, "_current_caller", lambda: _Who(who))
+
+
+@pytest.fixture(autouse=True)
+def _alice_bearer(monkeypatch):
+    _bearer(monkeypatch, ALICE)
+
+
 @pytest.fixture
 def allow_all(monkeypatch):
     monkeypatch.setattr(engine, "can_view_program", lambda program, caller, **kw: True)
@@ -207,6 +222,7 @@ def test_a_declared_program_is_listed_to_a_member_and_not_to_a_non_member(monkey
         lambda program, caller, **kw: caller in members.get(program, {}).get("grant_to", []))
 
     def listed(who):
+        _bearer(monkeypatch, who)
         r = client.post("/enumerate_instances", json={
             "class_uri": engine.FIN + "Program", "limit": 100, "user_email": who})
         assert r.status_code == 200, r.text
@@ -281,3 +297,19 @@ def test_the_seed_is_unchanged(monkeypatch):
     monkeypatch.setattr(engine, "INSTANCES", engine._load_instances())
     assert [p.program_id for p in engine.STATE.programs] == [p.program_id for p in build_seed().programs]
     assert len(engine.STATE.programs) == 1
+
+
+# -- a declared instance may name its program (dimension members) ---------------------------------
+
+def test_a_non_program_row_may_name_its_program_and_a_program_row_may_not(tmp_path):
+    ok = _write(tmp_path, ("ok.yaml", {"instances": [_row(**{"class": "WorkPackage", "program": "PRG-ONE"})]}))
+    assert [r.program for r in _load(ok)] == ["PRG-ONE"]
+    plain = _write(tmp_path, ("plain.yaml", {"instances": [_row(**{"class": "WorkPackage"})]}), sub="p")
+    assert [r.program for r in _load(plain)] == [None]
+    for sub, bad, reason in (("e", _row(**{"class": "WorkPackage", "program": "  "}), "non-empty"),
+                             ("n", _row(**{"class": "WorkPackage", "program": 7}), "non-empty"),
+                             ("g", _row(program="PRG-ONE"), "Program")):
+        d = _write(tmp_path, ("bad.yaml", {"instances": [bad]}), sub=sub)
+        with pytest.raises(io.InstanceOverlayError) as e:
+            _load(d)
+        assert "bad.yaml" in str(e.value) and reason in str(e.value), str(e.value)

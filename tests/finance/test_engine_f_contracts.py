@@ -32,7 +32,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from agent_fleet.finance_agent import main as engine  # noqa: E402
-from agent_fleet.finance_agent import measures, slots  # noqa: E402
+from agent_fleet.finance_agent import lookups, measures, slots  # noqa: E402
 from agent_fleet.finance_agent.entities import MethodRequired  # noqa: E402
 from agent_fleet.finance_agent.seed import build_seed, check_consistency  # noqa: E402
 
@@ -46,6 +46,11 @@ CALLER = "alice@example.com"
 
 @pytest.fixture
 def member(monkeypatch):
+    """A caller every program admits, presented as the listings now require (ruled 2026-11-25):
+    a VERIFIED bearer whose subject is the body's `user_email`."""
+    class _Who:
+        authz_id, verified, reason, raw = CALLER, True, "verified", {}
+    monkeypatch.setattr(engine, "_current_caller", lambda: _Who())
     monkeypatch.setattr(engine, "can_view_program", lambda program, caller_id, **kw: True)
 
 
@@ -449,6 +454,8 @@ def test_every_response_discloses_that_the_data_is_notional(member):
     from fastapi.testclient import TestClient
     with TestClient(engine.app) as client:
         for fn in measures.OUTPUT_URI:
+            if fn in lookups.LOOKUP_FNS | {"fin_drill_rows"}:
+                continue  # (fin_drill_rows: a page of rows, no program, its own seals) asset-only lookups (ruled 2026-11-25): the asset's own banner, never the seed's
             params = {"program_id": "NP-MERIDIAN"}
             if fn == "fin_eac_calculation":
                 params["method"] = "CPI"
@@ -752,8 +759,14 @@ def test_a_declared_verbs_slots_equal_its_subject_verbs_and_name_referents_when_
     declared = engine._load_declared()
     monkeypatch.setattr(engine, "DECLARED", declared)
     twin = {s["name"]: s for s in slots.slots_for("fin_performance_indices")}
+    (method,) = [s for s in slots.slots_for("fin_eac_calculation") if s["name"] == "method"]
     for row in declared.values():
         for s in engine._declared_slots(row):
+            if s["name"] in engine.measure_verbs._PERIOD_PARAMS:
+                # no twin: the ROW'S calendar, in its order, in the shape of an existing required enum
+                assert s == {**method, "name": "period", "values": list(engine._row_calendar_labels(row))}
+                assert s["values"], row.measure_id
+                continue
             assert s == twin[s["name"]], f"{row.measure_id}.{s['name']} drifted from its twin"
             if s["name"].endswith("_id") and s["kind"].startswith("spoken"):
                 assert s.get("referent", "").startswith(FIN), f"{row.measure_id}.{s['name']}"

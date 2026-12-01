@@ -217,7 +217,17 @@ _mount_version(app, "engine-da")
 
 
 # Define the Restate Service
-data_analyst_service = Service("DataAnalystService")
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_run_limit import (
+        RunGivenUp, RunSettings, add_cancel_handler, begin_run, run_engine)
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_run_limit import (
+        RunGivenUp, RunSettings, add_cancel_handler, begin_run, run_engine)
+
+# The supervisor waits 1800 s for a specialist.
+RUN_SETTINGS = RunSettings.from_env(default_limit_s=1800)
+data_analyst_service = Service("DataAnalystService", **RUN_SETTINGS.service_options())
+add_cancel_handler(data_analyst_service)
 
 # ---------------------------------------------------------------------------
 # REPLAY-SEAL SCAFFOLDING (env-gated, default 0 = no-op; never fires in normal operation)
@@ -305,6 +315,7 @@ def _access_denied_response(assets: list, subject: str, sources: list) -> dict:
 
 @data_analyst_service.handler()
 async def analyze_data(ctx: Context, request: dict) -> dict:
+    ctx = begin_run(ctx, request, RUN_SETTINGS)
     # NB: require_topaz_auth_decorator was removed from this handler. It
     # was written for FastAPI (looks for a Request in args/kwargs) and
     # its `*args, **kwargs` wrapper signature blinds Restate's inspect-
@@ -760,13 +771,12 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
             # still going — a slow silent failure is worse than a fast loud one.
             #
             # HONEST LIMIT OF THIS BOUND: `wait_for` cancels the AWAIT, not the
-            # thread. Python cannot kill a running thread, so `agent.run` keeps
-            # burning its worker (and its tokens) until it returns on its own.
-            # What this buys is a bounded RESPONSE — the invocation fails as a
-            # RESULT at a known time instead of hanging until infrastructure
-            # aborts it. Do not read it as a bound on the WORK.
+            # thread. Python cannot kill a running thread, so `ctx.agent_run`
+            # stops it from inside instead: the agent makes no further model call.
+            # LiteLLM's call in flight is cut off; another client's ends when it
+            # returns, or at the run's own deadline (utils/restate_run_limit.py).
             result = await asyncio.wait_for(
-                asyncio.to_thread(agent.run, augmented_prompt),
+                ctx.agent_run(agent, augmented_prompt),
                 timeout=_AGENT_TIMEOUT_S,
             )
             # STEP 4 — the metric follows the SAME distinction as the envelope. It previously
@@ -925,7 +935,6 @@ async def analyze_data_proxy(request: Request):
     """Forward the supervisor's POST to the Restate ingress so the
     durable handler runs and the response is returned to Dagster.
     """
-    import httpx
     import uuid as _uuid
     from fastapi.responses import JSONResponse
     try:
@@ -936,16 +945,18 @@ async def analyze_data_proxy(request: Request):
         trace_id = request.headers.get("X-Trace-Id") or str(_uuid.uuid4())
         payload["trace_id"] = trace_id
         restate_ingress = os.getenv("RESTATE_INGRESS_URL", "http://iagent-restate:8080")
-        target_url = f"{restate_ingress}/DataAnalystService/analyze_data"
-        # Match the supervisor's per-engine 1800s ceiling so a slow
-        # smolagent loop on a busy Ollama backend doesn't get truncated
-        # mid-step.
-        async with httpx.AsyncClient(timeout=1800.0) as client:
-            resp = await client.post(target_url, json=payload)
-            return JSONResponse(
-                status_code=resp.status_code,
-                content=resp.json() if resp.text else {},
-            )
+        resp = await run_engine(request, RUN_SETTINGS, ingress=restate_ingress,
+                                service="DataAnalystService", handler="analyze_data",
+                                payload=payload)
+        return JSONResponse(
+            status_code=resp.status_code,
+            content=resp.json() if resp.text else {},
+        )
+    except RunGivenUp as exc:
+        return JSONResponse(
+            content={"status": "error", "message": str(exc), "sources": []},
+            status_code=exc.status,
+        )
     except Exception as exc:
         print(f"DEBUG: Restate proxy call failed for DataAnalystService: {exc}")
         return JSONResponse(
