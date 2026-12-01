@@ -135,6 +135,9 @@ agentFleet:
     # A FISCAL CALENDAR IS DECLARED BY THE DEPLOYMENT (docs/contracts/finance-overlays.md section 8). This
     # is the sample FY26 calendar, so the sandbox's periods are unchanged. engine-fin reads it.
     FIN_CALENDAR_OVERLAY_DIRS: "/app/policy/overlays/sample/fin_calendar"
+    # A PROGRAM DECLARES ITS VARIANCE SELECTION (docs/contracts/finance-overlays.md, fin_variance_selection): the
+    # sample is the standard one for the synthetic EV program. engine-fin reads it.
+    FIN_VARIANCE_SELECTION_OVERLAY_DIRS: "/app/policy/overlays/sample/fin_variance_selection"
     CANVAS_OVERLAY_DIRS: "/app/policy/overlays/sample/canvases"
     # A CDRL IS AN EXPORT PROFILE (same proposal, Part 2). SANDBOX ONLY: the sample A001 profile
     # and its template are invented. engine-fin reads it.
@@ -156,8 +159,8 @@ agentFleet:
     # http://localhost:9000/ontologies". iagent-minio is the in-cluster svc; these
     # are sandbox test creds (same values cortexBff.env already carries in plaintext).
     MINIO_ENDPOINT_URL: "http://iagent-minio:9000"
-    MINIO_ACCESS_KEY: "minio-sandbox"
-    MINIO_SECRET_KEY: "minio-sandbox-secret"
+    MINIO_ACCESS_KEY: ""
+    MINIO_SECRET_KEY: ""
 
     # External DataHub web UI (Phase 3 follow-up 2026-06-24).
     # When set, datahub_wrapper's /query_metadata response includes
@@ -200,6 +203,16 @@ agentFleet:
     # are RESERVED for goat-yard-archive production work and MUST NOT
     # appear in this project's values files. Only ai1 (.126) and ai2
     # (.169) are valid LLM hosts here. See memory/project_inference_hosts.md.
+    #
+    # LARGE-MODEL RULE (the architect, via Chris, 2026-11-28): a model of
+    # 14 GB or more is not called on the mem0 host (MEM0_OLLAMA_BASE_URL)
+    # without Chris's word first. That server is shared, and a model that
+    # size evicts another project's model. phi4-16k:14b is such a model
+    # (Chris's figure, 14 GB; the ~9 GB above is superseded). Today mem0
+    # calls only the embedder there: every fleet m.add passes infer=False
+    # and no search reranks, so MEM0_LLM_MODEL is configured but never
+    # called. tests/test_mem0_never_calls_its_llm.py holds that. A change
+    # that would call it goes to Chris before it merges.
     MEM0_LLM_MODEL: "phi4-16k:14b"
     MEM0_LLM_PROVIDER: "ollama"
     MEM0_OLLAMA_BASE_URL: "http://192.168.1.169:11434"
@@ -436,7 +449,7 @@ neo4j:
   enabled: true
   auth:
     username: "neo4j"
-    password: "changeme-neo4j-sandbox"  # CHANGE — must match agentFleet.secrets.NEO4J_PASSWORD
+    # password: in values-sandbox.secret.yaml (neo4j.auth.password); the chart ships no default (0.4.94 upgrade note).
   persistence:
     size: 5Gi  # sandbox — half the default
 
@@ -447,8 +460,7 @@ weaviate:
 
 fuseki:
   enabled: true
-  auth:
-    adminPassword: "changeme-fuseki-sandbox"
+  # auth.adminPassword: in values-sandbox.secret.yaml (fuseki.auth.adminPassword); the chart ships no default.
   persistence:
     size: 2Gi
 
@@ -601,11 +613,9 @@ keycloak:
       onBehalfOf:
         - user: platform-registrar
           role: operator
-  # Case runner's client secret — read by templates/secrets.yaml's CASE_RUNNER_CLIENT_SECRET
-  # projection (hasKey-guarded, same fallback literal) and by the realm reconcile/configmap
-  # templates via secretRef above (`get $.Values.keycloak $c.secretRef`), so both sides of the
-  # mint agree on one value rather than drifting.
-  caseRunnerClientSecret: "sandbox-case-runner-secret"
+  # Case runner's client secret (keycloak.caseRunnerClientSecret) is NOT here: the chart ships no default, so it is
+  # declared in values-sandbox.secret.yaml with the other client secrets and credentials (see the 0.4.94 upgrade note).
+  # templates/secrets.yaml's CASE_RUNNER_CLIENT_SECRET projection and the realm import both read that one value.
   # ADMIN CREDENTIALS ARE DECLARED IN values-sandbox.secret.yaml — NOT HERE.
   #
   # This block used to say `adminPassword: "changeme-keycloak-sandbox"  # CHANGE`, and that
@@ -716,7 +726,7 @@ centralGateway:
   # in its hypercorn invocation). Chart default of 8000 caused
   # readiness/liveness probes to hit a closed port — pod stuck 0/1 Running.
   port: 8090
-  # PINNED BY DIGEST in values.yaml `global.imageDigests` (dag-tools v0.17.0); no image override here.
+  # PINNED BY DIGEST in values.yaml `global.imageDigests` (dag-tools v0.20.0); no image override here.
   env:
     # The gateway's verified identity (dag-tools PR #6). The issuer is what a realm token carries,
     # so it is the public realm URL. JWKS is fetched inside the cluster, like every other realm read.
@@ -835,14 +845,13 @@ cortexBff:
   # MinIO connection for the /federated_image endpoint (Option A: bff
   # proxies image reads from MinIO so they share the same JWT +
   # entitled_domains gate as the rest of the data path; the browser
-  # never speaks to MinIO directly). Credentials are minio-sandbox /
-  # minio-sandbox-secret per the cluster's iagent-minio StatefulSet
-  # root user/password env vars. Endpoint is the in-cluster service
+  # never speaks to MinIO directly). The credential pair is minioBucketInit's (the render fills
+  # the two empty names below from it). Endpoint is the in-cluster service
   # name; production would point at a TLS-terminated ingress.
   env:
     MINIO_ENDPOINT_URL: "http://iagent-minio:9000"
-    MINIO_ACCESS_KEY: "minio-sandbox"
-    MINIO_SECRET_KEY: "minio-sandbox-secret"
+    MINIO_ACCESS_KEY: ""
+    MINIO_SECRET_KEY: ""
     MINIO_REGION: "us-east-1"
     # Steward corrections (row_edits) on a document_promotion. OFF until one live correction is
     # proven; then this and cortexUi.env.VITE_REVIEW_ROW_EDITS go "true" together. Only the exact

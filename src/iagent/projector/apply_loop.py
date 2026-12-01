@@ -781,23 +781,24 @@ def build_loop_from_env() -> ApplyLoop:
     """Construct an ApplyLoop from environment variables. Used by the
     FastAPI app at startup.
 
-    Env vars (all required in a real deployment; defaults match the
-    sandbox cluster's config-map values for ergonomic local-run):
+    Env vars (all required in a real deployment; the other defaults match
+    the sandbox cluster's config-map values for ergonomic local-run):
 
       NEO4J_URI                 (default: bolt://iagent-neo4j:7687)
       NEO4J_USERNAME            (default: neo4j)
       NEO4J_PASSWORD            (required for non-default password)
-      PROJECTOR_POSTGRES_DSN    (default: in-cluster iagent postgres)
+      PROJECTOR_POSTGRES_DSN    (required: no default, the start is refused without it)
       PROJECTOR_POLL_INTERVAL_SECONDS  (default: 0.5)
       PROJECTOR_BATCH_LIMIT     (default: 100)
     """
     neo4j_uri = os.getenv("NEO4J_URI", "bolt://iagent-neo4j:7687")
     neo4j_user = os.getenv("NEO4J_USERNAME", "neo4j")
     neo4j_password = os.getenv("NEO4J_PASSWORD", "changeme")
-    postgres_dsn = os.getenv(
-        "PROJECTOR_POSTGRES_DSN",
-        "postgresql://iagent:changeme-iagent@iagent-postgresql:5432/iagent",
-    )
+    # No default: a DSN carries the database password, and a projector that starts on a literal
+    # writes to a database nobody configured.
+    postgres_dsn = os.getenv("PROJECTOR_POSTGRES_DSN", "").strip()
+    if not postgres_dsn:
+        raise RuntimeError("PROJECTOR_POSTGRES_DSN must be set: the projector's database has no default")
     poll_interval = float(
         os.getenv(
             "PROJECTOR_POLL_INTERVAL_SECONDS",
