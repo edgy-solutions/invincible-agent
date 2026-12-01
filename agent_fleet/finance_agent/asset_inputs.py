@@ -20,6 +20,7 @@ the money or the identifier that broke it.
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 import os
 import time
@@ -31,11 +32,11 @@ from fastapi import HTTPException, Request
 
 try:  # flat in the image (/app), packaged in the repo — the same two-way import `main` uses
     from entities import (
-        ControlAccount, FinanceState, NotInModel, PeriodFact, Program, WorkPackage, fiscal_periods,
+        ControlAccount, FinanceState, NotInModel, PeriodFact, Program, WorkPackage,
     )
 except ImportError:
     from agent_fleet.finance_agent.entities import (
-        ControlAccount, FinanceState, NotInModel, PeriodFact, Program, WorkPackage, fiscal_periods,
+        ControlAccount, FinanceState, NotInModel, PeriodFact, Program, WorkPackage,
     )
 
 try:  # the declared fiscal calendars, with the same two-way import
@@ -66,7 +67,34 @@ BANNER_ENV = "FIN_DATASET_BANNER"
 GATEWAY_ENV = "CENTRAL_GATEWAY_URL"
 MAX_ROWS_ENV = "FIN_ASSET_MAX_ROWS"
 DEFAULT_MAX_ROWS = 100_000
+DRILL_MAX_ROWS_ENV = "FIN_DRILL_MAX_ROWS"    # the most rows one drill DOWNLOAD serves (a page has no cap)
+DEFAULT_DRILL_MAX_ROWS = 10_000
 URN_PREFIX = "urn:li:dataset:"
+PERIOD_BASES = ("period", "cumulative")    # a flow row's `basis`: the one period, or the program through it
+#: What a series point's figure was computed from, as a row's `render.series[].evidence` declares it
+#: (only a declaration can name it): the point's own period's rows, every row of the calendar up to
+#: and including it, or all the program's rows in the read.
+EVIDENCE_PERIOD, EVIDENCE_THROUGH, EVIDENCE_PROGRAM = "period", "through", "program"
+EVIDENCE_WORDS = (EVIDENCE_PERIOD, EVIDENCE_THROUGH, EVIDENCE_PROGRAM)
+#: The finance namespace, STATED ONCE: `main.FIN` is this, and a contract's `fin:X` CURIE expands with it.
+FIN = "http://invincible-agent/fin#"
+FIN_CURIE = "fin:"
+
+#: The classes the engine can resolve (`main._RESOLVABLE`'s keys), registered by `main` when it
+#: builds the map: this module cannot import `main`. A contract's `dimensions` class must be one.
+_resolvable: frozenset[str] = frozenset()
+
+
+def register_resolvable(classes) -> None:
+    """Called once by `main`, with the keys of its `_RESOLVABLE` map."""
+    global _resolvable
+    _resolvable = frozenset(classes)
+
+
+def expand_class(curie: str) -> str:
+    """`fin:X` as the full class URI `_RESOLVABLE` is keyed by; any other string is returned as it
+    is, so it names no resolvable class and is refused where it is checked."""
+    return FIN + curie[len(FIN_CURIE):] if curie.startswith(FIN_CURIE) else curie
 
 #: engine-fin's ROLES: the columns its `FinanceState` is built from. The contract the deployment
 #: names (`FIN_DATASET_CONTRACT`) must declare them (`contract_problems`); they no longer fix what
@@ -94,6 +122,11 @@ CARRIED: tuple[str, ...] = ("programs", "control_accounts", "work_packages", "fa
 class AssetState(FinanceState):
     """A `FinanceState` the contract's columns filled. The collections they do not fill are `uncarried`."""
     uncarried = frozenset(f.name for f in dataclasses.fields(FinanceState) if f.name not in CARRIED)
+    #: The frame this state's facts came from (after any account narrowing), set by
+    #: `state_from_rows`. Not a dataclass field: equality, `uncarried` and `with_uncarried_from`
+    #: never see it. The drill counts a ranked row's rows from it, so a count and an amount are
+    #: from one read.
+    frame = None
 
 
 def with_uncarried_from(state: AssetState, seed: FinanceState) -> FinanceState:
@@ -155,6 +188,15 @@ def max_rows() -> int:
     return int(raw) if raw else DEFAULT_MAX_ROWS
 
 
+def drill_max_rows() -> int:
+    """The cap on one drill download (`FIN_DRILL_MAX_ROWS`, default 10000). Unset, it is the default
+    or, where the read cap is set lower, the read cap: a default must not refuse a deployment that
+    only lowered `FIN_ASSET_MAX_ROWS`. It is separate from the read cap because a download cap equal
+    to the read cap could never fire: the read refuses first."""
+    raw = (os.environ.get(DRILL_MAX_ROWS_ENV) or "").strip()
+    return int(raw) if raw else min(DEFAULT_DRILL_MAX_ROWS, max_rows())
+
+
 #: ADR-0065:133 rules that `data_provenance` carries the dataset URN, an as-of and a ticket id.
 #: The broker's ticket carries `ticket_id`, `issued_at` and `as_of` (dag-tools 0.13.0, #31), and
 #: `get_dataframe_with_ticket` hands back its receipt beside the frame. `main.mesh_ticketed_read`
@@ -201,9 +243,18 @@ def provenance(urn: str, receipt: Mapping[str, Any]) -> str:
     return f"{dataset_banner()} {ticket_clause(receipt)} Source: {urn}"
 
 
-def dataset_provenance(banner: str, urn: str, receipt: Mapping[str, Any]) -> str:
-    """`provenance` for a dataset-kind row, whose banner is the row's own, not the environment's."""
-    return f"{banner} {ticket_clause(receipt)} Source: {urn}"
+def period_phrase(period: str, basis: str) -> str:
+    """How an answer states the periods it read: "period P7 alone", or "period P7, cumulative"."""
+    return f"period {period} alone" if basis == "period" else f"period {period}, {basis}"
+
+
+def dataset_provenance(banner: str, urn: str, receipt: Mapping[str, Any],
+                       period: "tuple[str, str] | None" = None) -> str:
+    """`provenance` for a dataset-kind row, whose banner is the row's own, not the environment's.
+    A row that read one period, or the program through it, says so (`period` is `(period, basis)`),
+    so a period total is never read as the whole program's."""
+    read = f" Read: {period_phrase(*period)}." if period else ""
+    return f"{banner} {ticket_clause(receipt)}{read} Source: {urn}"
 
 
 def _load_client() -> tuple[Any, type, type]:
@@ -225,6 +276,7 @@ def check_config() -> None:
     if urn is None:
         return
     problems: list[str] = []
+    declared: list[str] = []
     try:
         declared = sorted(_fiscal_calendar.declared_calendars())
     except _fiscal_calendar.FiscalCalendarError as exc:
@@ -233,9 +285,6 @@ def check_config() -> None:
         if not declared:
             problems.append(f"no fiscal calendar is declared ({_fiscal_calendar._ENV}); "
                             "the dataset's periods are read in one")
-        elif len(declared) > 1:
-            problems.append(f"{len(declared)} fiscal calendars are declared ({declared}) and this read "
-                            "names none (its contract is not read yet)")
     if not urn.startswith(URN_PREFIX) or len(urn) == len(URN_PREFIX):
         problems.append(f"{URN_ENV} is not a '{URN_PREFIX}...' URN")
     if not dataset_banner():
@@ -249,6 +298,13 @@ def check_config() -> None:
                 raise ValueError
         except ValueError:
             problems.append(f"{MAX_ROWS_ENV} must be a positive integer")
+    raw = (os.environ.get(DRILL_MAX_ROWS_ENV) or "").strip()
+    if raw:
+        try:
+            if not 1 <= int(raw) <= max_rows():
+                raise ValueError
+        except ValueError:
+            problems.append(f"{DRILL_MAX_ROWS_ENV} must be a positive integer no larger than {MAX_ROWS_ENV}")
     contract_id = dataset_contract_id()
     if contract_id is None:
         problems.append(f"{CONTRACT_ENV} is required: it names the contract the read is held to")
@@ -259,6 +315,11 @@ def check_config() -> None:
             problems.append(f"{CONTRACT_ENV} {contract_id!r} cannot be loaded ({type(exc).__name__}: {exc})")
         else:
             problems.extend(contract_problems(contract))
+            if declared:  # none, or a broken file, is already a problem above
+                try:
+                    _fiscal_calendar.calendar_for(contract.calendar)
+                except _fiscal_calendar.FiscalCalendarError as exc:
+                    problems.append(f"contract {contract_id!r}: {exc}")
     try:
         _load_client()
     except Exception as exc:  # ImportError, or a transitive import failing
@@ -313,6 +374,21 @@ def contract_problems(contract: Any) -> list[str]:
         problems.append(f"contract {cid!r} does not type column(s) as numbers: " + ", ".join(wrong))
     if contract.scope != SCOPE_ROLE:
         problems.append(f"contract {cid!r} is not scoped by {SCOPE_ROLE}, the column the read filters on")
+    # A dimension's members belong to programs, so a dimension with no scope has no program to
+    # place them in. Refused here, on its own id, so no contract reaches a read that withholds them all.
+    scopeless = [k for k, v in (("dimensions", contract.dimensions), ("hierarchy", contract.hierarchy),
+                                ("version_dimension", contract.version_column)) if v]
+    if contract.scope is None and scopeless:
+        problems.append(f"dimension_without_scope: contract {cid!r} declares {', '.join(scopeless)} under "
+                        "`scope: none`; a dimension's members are a program's, so the contract names its scope")
+    try:
+        dimension_columns(contract)
+    except ValueError as exc:
+        problems.append(str(exc))
+    for column, cls in contract.dimensions:
+        if expand_class(cls) not in _resolvable:
+            problems.append(f"contract {cid!r} dimension {column!r} names the class {cls!r}, which "
+                            "engine-fin does not resolve")
     if not contract.key or not set(contract.key) <= GRAIN_ROLES:
         problems.append(f"contract {cid!r} grain is not one row per ({', '.join(sorted(GRAIN_ROLES))})")
     for column, by in DETERMINED_ROLES:
@@ -341,14 +417,57 @@ def dataset_contract() -> Any:
     return contract
 
 
-def state_from_rows(df: Any, program_id: str, contract: Any) -> FinanceState:
-    """A real `FinanceState` from one program's rows. PURE over the frame.
+def dataset_calendar_labels() -> tuple[str, ...]:
+    """The period labels, in order, of the calendar the deployment's dataset contract names.
 
-    Raises `NotInModel` for an empty frame, `ContractViolation` for any rule broken. The values
-    (`check_contract_values`), the key and the dependencies are the `contract`'s, as for a dataset
-    row's read.
-    The frame is expected to hold the asked program ONLY; a row of another program is a
-    violation, so a read that forgot its filter fails loudly rather than blending programs."""
+    Empty when no dataset is configured, or its contract or that calendar cannot be read: every
+    reader of an empty calendar refuses, and boot has already refused that deployment
+    (`check_config`)."""
+    if dataset_urn() is None:
+        return ()
+    try:
+        return _fiscal_calendar.calendar_for(dataset_contract().calendar).labels
+    except (AssetUnavailable, _fiscal_calendar.FiscalCalendarError):
+        return ()
+
+
+def member_path(value: Any) -> Optional[tuple[str, ...]]:
+    """The path a hierarchy member's id spells (`dimension_members` writes it), or None: a bare name
+    is not a path, and neither is a JSON array that holds anything but non-empty strings."""
+    if not isinstance(value, str) or not value.startswith("["):
+        return None
+    try:
+        parts = json.loads(value)
+    except ValueError:
+        return None
+    if not isinstance(parts, list) or not parts or not all(isinstance(p, str) and p for p in parts):
+        return None
+    return tuple(parts)
+
+
+def _rows_under_account(df: Any, contract: Any, path: tuple[str, ...]) -> Any:
+    """The rows of the ONE control account at `path`, top hierarchy level down. `NotInModel` when the
+    contract's hierarchy puts no control account at that depth, or no row of this read stands there."""
+    import polars as pl
+
+    levels = hierarchy_levels(contract)
+    roles = [role for _, role in levels]
+    depth = roles.index(ROLE_CONTROL_ACCOUNT) + 1 if ROLE_CONTROL_ACCOUNT in roles else 0
+    unknown = f"unknown control account {' / '.join(path)!r}"
+    if len(path) != depth:
+        raise NotInModel(unknown)
+    under = df.filter(pl.all_horizontal(
+        [pl.col(column).cast(pl.Utf8) == name for (column, _), name in zip(levels, path)]))
+    if under.height == 0:
+        raise NotInModel(unknown)
+    return under
+
+
+def check_state_rows(df: Any, program_id: str, contract: Any) -> None:
+    """The checks a state's rows pass before a state is built from them, on the WHOLE frame:
+    the schema, the values, an empty read (`NotInModel`), another program's rows, the key and
+    dependencies, and a period outside the calendar. Shared by `state_from_rows` and the drill's
+    read of a built-in's rows, so the two cannot disagree on what a sound read is."""
     check_contract_schema(df.schema, contract, COLUMNS)
     # Before other_program_rows, so a null outranks it; check_contract_rows reruns it, a no-op here.
     check_contract_values(df, contract)
@@ -357,17 +476,39 @@ def state_from_rows(df: Any, program_id: str, contract: Any) -> FinanceState:
     if (df["program_id"] != program_id).any():
         raise ContractViolation("other_program_rows", "rows of another program in the read")
     check_contract_rows(df, contract)
-    if not df["period"].is_in(list(fiscal_periods())).all():
+    try:  # the calendar the CONTRACT names, whatever else the deployment declares
+        labels = _fiscal_calendar.calendar_for(contract.calendar).labels
+    except _fiscal_calendar.FiscalCalendarError:
+        labels = ()
+    if not df["period"].is_in(list(labels)).all():
         raise ContractViolation("period_outside_calendar",
                                 "a period outside the fiscal calendar")
 
+
+def state_from_rows(df: Any, program_id: str, contract: Any,
+                    account: Optional[tuple[str, ...]] = None) -> FinanceState:
+    """A real `FinanceState` from one program's rows. PURE over the frame.
+
+    `account` is a control account's path: the state then holds that account's rows only, under its
+    own name (`account[-1]`) and labelled with its path, so two accounts with one name under two
+    parents are never one figure. Every check below runs on the WHOLE read first.
+
+    Raises `NotInModel` for an empty frame, `ContractViolation` for any rule broken. The values
+    (`check_contract_values`), the key and the dependencies are the `contract`'s, as for a dataset
+    row's read.
+    The frame is expected to hold the asked program ONLY; a row of another program is a
+    violation, so a read that forgot its filter fails loudly rather than blending programs."""
+    check_state_rows(df, program_id, contract)
+    if account is not None:
+        df = _rows_under_account(df, contract, account)
     first = df.row(0, named=True)
     state = AssetState()
+    state.frame = df
     state.programs.append(Program(program_id=program_id, name=first["program_name"],
                                   bac=first["program_bac"]))
     accounts: dict[str, str] = {}   # work_package -> control_account, first appearance order
     for r in df.iter_rows(named=True):
-        wp, ca = r["work_package"], r["control_account"]
+        wp, ca = r["work_package"], r["control_account"] if account is None else account[-1]
         if wp not in accounts:
             accounts[wp] = ca
         state.facts.append(PeriodFact(wp_id=wp, period=r["period"],
@@ -377,7 +518,8 @@ def state_from_rows(df: Any, program_id: str, contract: Any) -> FinanceState:
         if ca not in seen:
             seen.add(ca)
             state.control_accounts.append(ControlAccount(
-                ca_id=ca, name=ca, program_id=program_id, wbs_id=None, obs_id=None, bac=None))
+                ca_id=ca, name=ca if account is None else " / ".join(account),
+                program_id=program_id, wbs_id=None, obs_id=None, bac=None))
     for wp, ca in accounts.items():
         state.work_packages.append(WorkPackage(
             wp_id=wp, name=wp, ca_id=ca, bac=None, technique=None))
@@ -454,6 +596,8 @@ def read_dataset_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, .
                       program_id: str, contract: Any, *, version: Optional[str] = None,
                       version_a: Optional[str] = None, version_b: Optional[str] = None,
                       version_column: Optional[str] = None, versions: tuple[str, ...] = (),
+                      period: Optional[str] = None, basis: Optional[str] = None,
+                      period_column: Optional[str] = None, calendar_labels: tuple[str, ...] = (),
                       ) -> "list[tuple[tuple[str, ...], Any]] | CompareRead | MinusRead":
     """`read_rows` for a dataset-kind row: the rows of ONE program, held to the row's `contract`.
 
@@ -480,7 +624,44 @@ def read_dataset_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, .
     the list (`null_value`, `version_outside_list`, naming the column, never a value). `version`
     keeps that version's rows and proceeds as above. `version_a`/`version_b` reduce each version's
     rows per `(path, version)` by `per_path`, then return a `CompareRead`: for every path in either
-    version, a's amount less b's, a path absent from one version counting as zero there."""
+    version, a's amount less b's, a path absent from one version counting as zero there.
+
+    PERIOD AND BASIS (`period_column`, the contract's period column; `calendar_labels`, the row's
+    calendar in CALENDAR ORDER). A row that lists them reads one fiscal period, or the program
+    through it. The engine refuses an argument itself, before any read: a `period` that is not one
+    of `calendar_labels`, or a `basis` other than `period` or `cumulative`, is `NotInModel`, naming
+    the argument and never the labels. Every row's period is held to the calendar (`null_value`,
+    `period_outside_calendar`, naming the column, never a value). Then, before the version split
+    (so both sides of a comparison read the same periods), `basis == "period"` keeps the rows whose
+    period is `period`, and `"cumulative"` keeps the rows whose position in the calendar is at or
+    before `period`'s. The cut is by position in `calendar_labels`, never by comparing the labels
+    as strings: `P10` sorts before `P2`. A cut that leaves no row is `NotInModel`, naming the
+    period and the basis.
+
+    THE SELECTION IS `dataset_frame`, THE REDUCTION IS `reduce_dataset_frame`: the drill reads the rows
+    an amount was computed from through the same `dataset_frame`, so the two cannot drift."""
+    return reduce_dataset_frame(
+        dataset_frame(read, urn, levels, value_columns, program_id, contract, version=version,
+                      version_a=version_a, version_b=version_b, version_column=version_column,
+                      versions=versions, period=period, basis=basis, period_column=period_column,
+                      calendar_labels=calendar_labels),
+        levels, value_columns, value_op, per_path, program_id, version_a=version_a,
+        version_b=version_b, version_column=version_column)
+
+
+def dataset_frame(read: Callable[[str], Any], urn: str, levels: tuple[str, ...],
+                  value_columns: tuple[str, ...], program_id: str, contract: Any, *,
+                  version: Optional[str] = None, version_a: Optional[str] = None,
+                  version_b: Optional[str] = None, version_column: Optional[str] = None,
+                  versions: tuple[str, ...] = (), period: Optional[str] = None,
+                  basis: Optional[str] = None, period_column: Optional[str] = None,
+                  calendar_labels: tuple[str, ...] = ()) -> Any:
+    """The ROWS a dataset-kind row reads, selected: one program's, held to the contract, cut to the
+    period and the version(s) the row names, as a collected frame (every contract column the asset
+    carries, in contract order). Every argument check, the schema check, the row cap, the value,
+    key and dependency checks and every filter are `read_dataset_rows`'s, described there; a
+    comparison keeps the rows of its two versions only. The ONE selection: `read_dataset_rows`
+    reduces this frame to paths, and the drill pages this frame's rows."""
     import polars as pl
 
     for name, given in (("version", version), ("version_a", version_a), ("version_b", version_b)):
@@ -488,7 +669,17 @@ def read_dataset_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, .
             raise NotInModel(f"{name} is not one of the declared versions {list(versions)}")
     if version_a is not None and version_a == version_b:
         raise NotInModel("version_a and version_b are the same version; a comparison needs two")
+    if period is not None or basis is not None:
+        if period not in calendar_labels:
+            raise NotInModel("period is not a period of the row's calendar")
+        if basis not in PERIOD_BASES:
+            raise NotInModel(f"basis is not one of {list(PERIOD_BASES)}")
+        if not period_column:
+            raise NotInModel("the row's contract declares no period column")
     named_version = (version_column,) if version_column else ()
+    # Named so a contract whose period column is not `required` still gets the `missing_column` check;
+    # `check_contract_schema` already selects every declared column the asset carries.
+    named_period = (period_column,) if period is not None else ()
 
     t0 = time.perf_counter()
     try:
@@ -503,7 +694,7 @@ def read_dataset_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, .
     except Exception as exc:
         log.warning("asset scan failed: %s", type(exc).__name__)
         raise AssetUnavailable("the asset could not be scanned") from None
-    selected = check_contract_schema(schema, contract, (*levels, *value_columns, *named_version))
+    selected = check_contract_schema(schema, contract, (*levels, *value_columns, *named_version, *named_period))
     cap = max_rows()
     q = lf.filter(pl.col(levels[0]) == program_id)
     try:
@@ -524,6 +715,10 @@ def read_dataset_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, .
         raise ContractViolation(
             "version_outside_list",
             f"row(s) carry a version not in the contract's declared list ({version_column})")
+    if period is not None and not df[period_column].is_in(list(calendar_labels)).all():
+        raise ContractViolation(
+            "period_outside_calendar",
+            f"row(s) carry a period not in the row's calendar ({period_column})")
     if df.height == 0:
         raise NotInModel(f"the asset holds no rows for program {program_id!r}")
     # The key and the dependencies are checked across EVERY version, before the filter, on purpose: this
@@ -531,10 +726,31 @@ def read_dataset_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, .
     # it; a declared dependency holds across versions, and a broken row in a version nobody asked for
     # still refuses the read.
     check_contract_rows(df, contract)
+    if period is not None:
+        order = {label: i for i, label in enumerate(calendar_labels)}
+        at = order[period]
+        position = pl.col(period_column).replace_strict(order, return_dtype=pl.Int64)
+        df = df.filter(position == at if basis == "period" else position <= at)
+        if df.height == 0:
+            raise NotInModel(f"the asset holds no rows for program {program_id!r} "
+                             + (f"in period {period}" if basis == "period" else f"through period {period}"))
     if version is not None:
         df = df.filter(pl.col(version_column) == version)
         if df.height == 0:
             raise NotInModel(f"the asset holds no rows for program {program_id!r} in that version")
+    if version_a is not None:
+        df = df.filter(pl.col(version_column).is_in([version_a, version_b]))
+    return df
+
+
+def reduce_dataset_frame(df: Any, levels: tuple[str, ...], value_columns: tuple[str, ...],
+                         value_op: str, per_path: str, program_id: str, *,
+                         version_a: Optional[str] = None, version_b: Optional[str] = None,
+                         version_column: Optional[str] = None,
+                         ) -> "list[tuple[tuple[str, ...], Any]] | CompareRead | MinusRead":
+    """`dataset_frame`'s rows as `read_dataset_rows` returns them: one `(path, amount)` per path
+    (see there), a `MinusRead` for `minus`, a `CompareRead` for a comparison."""
+    named_version = (version_column,) if version_column else ()
     n = len(levels) - 1
     compare = version_a is not None
 
@@ -587,6 +803,101 @@ def read_dataset_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, .
         only_in_a=len(a.keys() - b.keys()), only_in_b=len(b.keys() - a.keys()))
 
 
+def read_variance_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, ...], level: str,
+                       work_package: str, period_column: str, columns: Mapping[str, str],
+                       program_id: str, contract: Any, *, period: str,
+                       calendar_labels: tuple[str, ...]) -> list[dict[str, Any]]:
+    """The variance candidates' inputs: one dict per element at `level` (identified by its FULL path
+    below the scope), from the rows of ONE program, held to the row's `contract` as
+    `read_dataset_rows` holds them (schema, value rules, period inside the calendar, key and
+    dependencies). `columns` maps `planned`, `earned`, `actual` and optionally `budget` and
+    `estimate` to the contract's columns. Every sum is Decimal.
+
+    PERIODS are cut by position in `calendar_labels`, never by string order: `current` is the rows
+    whose period is `period`, `cumulative` the rows at or before it. A `period` that is not one of
+    the labels is `NotInModel` before any read, naming it; a program with no row in `period` is
+    `NotInModel` as the flow's `basis=period` read is. An element with no row in `period` still
+    carries its cumulative rows; an element with none at or before it is not an element of the read.
+
+    `vac` is the sum over the element's work packages of budget less estimate, each work package
+    taken from its LATEST row at or before `period` (a work package with no such row adds
+    nothing); None when the row names no budget and estimate."""
+    import polars as pl
+
+    if period not in calendar_labels:
+        raise NotInModel("period is not a period of the row's calendar")
+    order = {label: i for i, label in enumerate(calendar_labels)}
+    at = order[period]
+    keep = levels[1:levels.index(level) + 1]
+    value_columns = tuple(columns.values())
+    t0 = time.perf_counter()
+    try:
+        lf = read(urn)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _raise_for_read_failure(exc)
+    t1 = time.perf_counter()
+    try:
+        schema = lf.collect_schema()
+    except Exception as exc:
+        log.warning("asset scan failed: %s", type(exc).__name__)
+        raise AssetUnavailable("the asset could not be scanned") from None
+    selected = check_contract_schema(schema, contract, (*levels, work_package, period_column, *value_columns))
+    cap = max_rows()
+    try:
+        df = lf.filter(pl.col(levels[0]) == program_id).select(selected).head(cap + 1).collect()
+    except Exception as exc:
+        log.warning("asset scan failed: %s", type(exc).__name__)
+        raise AssetUnavailable("the asset could not be scanned") from None
+    t2 = time.perf_counter()
+    log.info("asset read ticket_ms=%d scan_ms=%d sql_ms=0 rows=%d bytes=%d urn=%s",
+             round((t1 - t0) * 1000), round((t2 - t1) * 1000), df.height, df.estimated_size(), urn)
+    if df.height > cap:
+        raise AssetTooLarge(cap)
+    check_contract_values(df, contract)
+    if not df[period_column].is_in(list(calendar_labels)).all():
+        raise ContractViolation(
+            "period_outside_calendar",
+            f"row(s) carry a period not in the row's calendar ({period_column})")
+    if df.height == 0:
+        raise NotInModel(f"the asset holds no rows for program {program_id!r}")
+    check_contract_rows(df, contract)
+    position = pl.col(period_column).replace_strict(order, return_dtype=pl.Int64)
+    df = df.filter(position <= at).with_columns(position.alias("__position"))
+    if df.filter(pl.col("__position") == at).height == 0:
+        raise NotInModel(f"the asset holds no rows for program {program_id!r} in period {period}")
+    zero = Decimal(0)
+    flow_keys = ("planned", "earned", "actual")
+    elements: dict[tuple[str, ...], dict[str, Any]] = {}
+    for r in df.select([*keep, work_package, "__position", *value_columns]).iter_rows(named=True):
+        path = tuple(str(r[c]) for c in keep)
+        el = elements.setdefault(path, {"path": path,
+                                        "current": dict.fromkeys(flow_keys, zero),
+                                        "cumulative": dict.fromkeys(flow_keys, zero),
+                                        "vac": None, "_wps": {}})
+        for key in flow_keys:
+            amount = Decimal(str(r[columns[key]]))
+            el["cumulative"][key] += amount
+            if r["__position"] == at:
+                el["current"][key] += amount
+        if "budget" in columns:
+            wp = r[work_package]  # its name is its path: the contract's dependencies, held above, say so
+            seen = el["_wps"].get(wp)
+            if seen is None or r["__position"] > seen[0]:
+                el["_wps"][wp] = (r["__position"], Decimal(str(r[columns["budget"]])),
+                                  Decimal(str(r[columns["estimate"]])))
+    out = []
+    for path in sorted(elements):
+        el = elements[path]
+        wps = el.pop("_wps")
+        if "budget" in columns:
+            el["vac"] = {"budget": sum((b for _, b, _e in wps.values()), zero),
+                         "estimate": sum((e for _, _b, e in wps.values()), zero)}
+        out.append(el)
+    return out
+
+
 class SeriesRead(NamedTuple):
     """What `read_dataset_series` returns, and `measure_verbs.run_dataset_series` takes."""
     periods: list[tuple[str, dict[str, Decimal]]]   # in period order: (period, {column: sum})
@@ -598,8 +909,22 @@ def read_dataset_series(read: Callable[[str], Any], urn: str, *, scope: str, per
                         status: str, per_period: tuple[str, ...], per_program: tuple[str, ...],
                         program_id: str, contract: Any,
                         calendar: tuple[str, ...] | None = None) -> SeriesRead:
-    """`read_rows` for a dataset row drawn as MULTI_SERIES: the rows of ONE program of the ROW'S
-    columns, reduced the two ways the row may ask and no other.
+    """`read_rows` for a dataset row drawn as MULTI_SERIES: `series_frame`, reduced by
+    `reduce_series_frame`. The two are split as `dataset_frame` and `reduce_dataset_frame` are: the
+    drill pages the frame's rows, and a point's count is read off the frame its figure came from."""
+    df = series_frame(read, urn, scope=scope, period=period, status=status, per_period=per_period,
+                      per_program=per_program, program_id=program_id, contract=contract,
+                      calendar=calendar)
+    return reduce_series_frame(df, period=period, status=status, per_period=per_period,
+                               per_program=per_program, calendar=calendar)
+
+
+def series_frame(read: Callable[[str], Any], urn: str, *, scope: str, period: str,
+                 status: str, per_period: tuple[str, ...], per_program: tuple[str, ...],
+                 program_id: str, contract: Any,
+                 calendar: tuple[str, ...] | None = None) -> Any:
+    """The ROWS a dataset row drawn as MULTI_SERIES reads: the rows of ONE program of the ROW'S
+    columns, selected.
 
     The schema is checked against the row's `contract` before a row is collected, as
     `read_dataset_rows` checks it. The filter keeps the rows whose `scope` column is `program_id`;
@@ -608,11 +933,9 @@ def read_dataset_series(read: Callable[[str], Any], urn: str, *, scope: str, per
     contract's value rules, key and dependencies are checked over every contract column the frame
     carries (`check_contract_rows`).
 
-    A `per_period` column is summed over the program's rows at each period (exactly, as Decimal).
-    A `per_program` column, and the `status` column when the row names one, is declared determined
-    by the scope (held at load), so the dependency check leaves it one value across the program's
-    rows. A period, or the status, outside the fiscal calendar is `period_outside_calendar`. A
-    message names the rule and the column, never a row's value.
+    A period, or the status, outside the fiscal calendar is `period_outside_calendar`. A message
+    names the rule and the column, never a row's value. The frame is every row of the program,
+    collected; `reduce_series_frame` reduces it.
 
     `calendar` is the labels of the row's declared calendar, in order, looked up by the caller. None
     (the row's calendar is no longer declared) is the empty calendar: every period is outside it."""
@@ -652,6 +975,19 @@ def read_dataset_series(read: Callable[[str], Any], urn: str, *, scope: str, per
     calendar = list(calendar or ())
     if not df[period].is_in(calendar).all() or (status and df[status][0] not in calendar):
         raise ContractViolation("period_outside_calendar", "a period outside the fiscal calendar")
+    return df
+
+
+def reduce_series_frame(df: Any, *, period: str, status: str, per_period: tuple[str, ...],
+                        per_program: tuple[str, ...],
+                        calendar: tuple[str, ...] | None = None) -> SeriesRead:
+    """`series_frame`'s rows as `read_dataset_series` returns them.
+
+    A `per_period` column is summed over the program's rows at each period (exactly, as Decimal).
+    A `per_program` column, and the `status` column when the row names one, is declared determined
+    by the scope (held at load), so the dependency check leaves it one value across the program's
+    rows."""
+    calendar = list(calendar or ())
     sums: dict[str, dict[str, Decimal]] = {}
     for r in df.select([period, *per_period]).iter_rows():
         at = sums.setdefault(r[0], {c: Decimal(0) for c in per_period})
@@ -662,6 +998,206 @@ def read_dataset_series(read: Callable[[str], Any], urn: str, *, scope: str, per
         periods=sorted(sums.items(), key=lambda kv: calendar.index(kv[0])),
         constants={c: Decimal(str(first[c])) for c in per_program},
         status=first[status] if status else None)
+
+
+#: The roles of a contract's `hierarchy` levels (Q4, ruled 2026-11-25): the last column is the work
+#: package and the one above it the control account, both shipped; every column above those is the
+#: deployment's declared WBS depth, which may be none.
+ROLE_WBS, ROLE_CONTROL_ACCOUNT, ROLE_WORK_PACKAGE, ROLE_SCOPE = (
+    "wbs", "control_account", "work_package", "scope")
+
+
+def hierarchy_levels(contract: Any) -> tuple[tuple[str, str], ...]:
+    """`(column, role)` of each level the contract's `hierarchy` declares, top first; empty when it
+    declares none. The ONE place the roles are read: the last two columns are the control account
+    and the work package, every column above them is a WBS level."""
+    columns = tuple(contract.hierarchy)
+    if not columns:
+        return ()
+    roles = [ROLE_WBS] * max(len(columns) - 2, 0) + [ROLE_CONTROL_ACCOUNT, ROLE_WORK_PACKAGE]
+    return tuple(zip(columns, roles[-len(columns):]))
+
+
+#: The class each hierarchy role's members are, shipped standard terms (Q4: the control account and the
+#: work package are shipped levels; the WBS depth above them is declared).
+_ROLE_CLASS: Mapping[str, str] = {
+    ROLE_WBS: "WBSElement", ROLE_CONTROL_ACCOUNT: "ControlAccount", ROLE_WORK_PACKAGE: "WorkPackage",
+}
+
+
+def dimension_columns(contract: Any) -> tuple[tuple[str, str], ...]:
+    """`(column, class URI)` of every column whose values are members of a class: the hierarchy's
+    columns first (their class from their role, `hierarchy_levels`), then the contract's `dimensions`,
+    deduped by column, in order. A column declared twice with two classes is a ValueError."""
+    out: dict[str, str] = {}
+    for column, role in hierarchy_levels(contract):
+        out[column] = FIN + _ROLE_CLASS[role]
+    for column, cls in contract.dimensions:
+        uri = expand_class(cls)
+        if out.setdefault(column, uri) != uri:
+            raise ValueError(f"contract {contract.contract_id!r} column {column!r} is declared a member of "
+                             f"{out[column]!r} by its hierarchy and of {uri!r} by its dimensions")
+    return tuple(out.items())
+
+
+def _read_projection(read: Callable[[str], Any], urn: str, *, program_id: Optional[str], contract: Any,
+                     columns: tuple[str, ...]) -> Any:
+    """The rows of ONE program, of the named `columns` and no others, collected under `max_rows()`.
+    With `program_id=None`, the DISTINCT rows of EVERY program, and an empty frame is an answer
+    (`read_dimension_rows`).
+
+    The schema is checked against the contract before a row is collected (`check_contract_schema`),
+    the filter keeps the rows whose scope column is `program_id`, the cap applies before collect,
+    and the contract's value rules are checked after (`check_contract_rows`). Every outcome maps as
+    `read_dataset_series` maps it; an empty frame is `NotInModel`."""
+    import polars as pl
+
+    t0 = time.perf_counter()
+    try:
+        lf = read(urn)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _raise_for_read_failure(exc)
+    t1 = time.perf_counter()
+    try:
+        schema = lf.collect_schema()
+    except Exception as exc:
+        log.warning("asset scan failed: %s", type(exc).__name__)
+        raise AssetUnavailable("the asset could not be scanned") from None
+    named = list(dict.fromkeys(columns))
+    check_contract_schema(schema, contract, tuple(named))
+    cap = max_rows()
+    try:
+        if program_id is None:
+            df = lf.select(named).unique().head(cap + 1).collect()
+        else:
+            df = lf.filter(pl.col(contract.scope) == program_id).select(named).head(cap + 1).collect()
+    except Exception as exc:
+        log.warning("asset scan failed: %s", type(exc).__name__)
+        raise AssetUnavailable("the asset could not be scanned") from None
+    t2 = time.perf_counter()
+    log.info("asset read ticket_ms=%d scan_ms=%d sql_ms=0 rows=%d bytes=%d urn=%s",
+             round((t1 - t0) * 1000), round((t2 - t1) * 1000), df.height, df.estimated_size(), urn)
+    if df.height > cap:
+        raise AssetTooLarge(cap)
+    if df.height == 0 and program_id is not None:
+        raise NotInModel(f"the asset holds no rows for program {program_id!r}")
+    check_contract_rows(df, contract, projected=True)
+    return df
+
+
+class CalendarRead(NamedTuple):
+    """What `read_calendar_status` returns: the declared calendar, and the status period the data
+    reports (None when the contract declares no status column)."""
+    calendar: Any
+    status: Optional[str]
+    status_column: Optional[str]
+
+
+def read_calendar_status(read: Callable[[str], Any], urn: str, *, program_id: str,
+                         contract: Any) -> CalendarRead:
+    """ONE governed read for the calendar lookup, as the caller: the scope column, and the
+    contract's status column when it declares one. The read is made even when it declares none,
+    because the caller's access to the program's data is what the answer is gated on. A status
+    value outside the declared calendar is `period_outside_calendar`; an undeclared calendar is
+    `NotInModel`, naming the declaration."""
+    try:
+        calendar = _fiscal_calendar.calendar_for(contract.calendar)
+    except _fiscal_calendar.FiscalCalendarError as exc:
+        raise NotInModel(str(exc)) from None
+    sc = contract.status_column
+    df = _read_projection(read, urn, program_id=program_id, contract=contract,
+                          columns=(contract.scope, *((sc,) if sc else ())))
+    status = df[sc][0] if sc else None
+    if status is not None and status not in calendar.labels:
+        raise ContractViolation("period_outside_calendar", "a period outside the fiscal calendar")
+    return CalendarRead(calendar, status, sc)
+
+
+def read_hierarchy_rows(read: Callable[[str], Any], urn: str, *, program_id: str,
+                        contract: Any) -> tuple[tuple[str, ...], ...]:
+    """ONE governed read for the hierarchy lookup, as the caller: the scope column and the
+    contract's hierarchy columns, and no other (no amount is selected). Returns the distinct
+    tuples of the hierarchy columns, top level first."""
+    df = _read_projection(read, urn, program_id=program_id, contract=contract,
+                          columns=(contract.scope, *contract.hierarchy))
+    return tuple(df.select(list(contract.hierarchy)).unique().iter_rows())
+
+
+def read_dimension_rows(read: Callable[[str], Any], urn: str, *, contract: Any) -> Any:
+    """ONE governed read for the dimension members, as the caller: the scope column and every
+    dimension column (`dimension_columns`), and no other (no amount is selected). The DISTINCT rows
+    of EVERY program the caller's ticket lets them read (no program filter), capped by `max_rows()`,
+    and checked against the contract."""
+    return _read_projection(read, urn, program_id=None, contract=contract,
+                            columns=(contract.scope, *(c for c, _ in dimension_columns(contract))))
+
+
+def dimension_members(df: Any, urn: str, contract: Any, as_of: Any, *,
+                      versions: tuple[tuple[str, tuple[str, ...]], ...] = ()
+                      ) -> dict[str, list[dict[str, Any]]]:
+    """The members the declarations and the asset's distinct rows give, by class URI. NO I/O.
+
+    One member per (class, id, program), null and empty values skipped. A DIMENSION COLUMN's
+    values come from the rows (`df`, as `read_dimension_rows` returns them). A column that is a
+    HIERARCHY level has the node's PATH for its id, `json.dumps([top, ..., this], ensure_ascii=False)`
+    of the row's hierarchy values (the identity `lookups.hierarchy_answer` writes, no program in it),
+    and the name for its label; a null or empty component at or above the level gives no member. Any
+    other column's id and label are its value. A VERSION or a PERIOD
+    never does: they are the declared version lists and the declared calendar's labels, one member
+    per program present in the scope column, so a caller sees one exactly when they can view at
+    least one of the dataset's programs. A version comes from the dataset rows' declared contracts
+    (`versions`: (contract_id, labels) pairs), because the deployment contract is one row per
+    (work_package, period) and cannot hold a version column. A label two row contracts declare is
+    ONE member per program, its provenance naming the first contract in `contract_id` order: an
+    order of provenance, not a choice of figures. A value the data carries and no declaration
+    lists resolves to nothing."""
+    scope = contract.scope
+    programs = sorted({p for p in df[scope].to_list() if isinstance(p, str) and p})
+    out: dict[str, list[dict[str, Any]]] = {}
+    hierarchy = tuple(c for c, _ in hierarchy_levels(contract))
+    for column, cls in dimension_columns(contract):
+        # A hierarchy level's member is its PATH (`lookups.hierarchy_answer`'s identity): the row's values
+        # of the hierarchy columns from the top level down to this one. Any other column's is its value.
+        path_columns = list(hierarchy[:hierarchy.index(column) + 1]) if column in hierarchy else [column]
+        seen: set[tuple[str, str]] = set()
+        for program, *values in df.select([scope, *path_columns]).iter_rows():
+            parts = ["" if v is None else str(v) for v in values]
+            if not all(parts) or not isinstance(program, str) or not program:
+                continue
+            ident = json.dumps(parts, ensure_ascii=False) if column in hierarchy else parts[0]
+            if (ident, program) in seen:
+                continue
+            seen.add((ident, program))
+            out.setdefault(cls, []).append({
+                "instance_id": ident, "label": parts[-1], "class_uri": cls, "program": program,
+                "provenance": {"dataset": urn, "column": column, "as_of": as_of}})
+    declared: list[tuple[str, tuple[str, ...], dict[str, Any]]] = []
+    first: dict[str, str] = {}
+    for cid, labels in sorted(versions, key=lambda v: v[0]):
+        for label in labels:
+            first.setdefault(label, cid)
+    for cid in sorted(set(first.values())):
+        declared.append((FIN + "Version", tuple(l for l, c in first.items() if c == cid),
+                         {"contract": cid, "declaration": "version_dimension"}))
+    try:
+        calendar = _fiscal_calendar.calendar_for(contract.calendar)
+    except _fiscal_calendar.FiscalCalendarError:
+        calendar = None
+    if calendar is not None and calendar.labels:
+        declared.append((FIN + "FiscalPeriod", calendar.labels,
+                         {"contract": contract.contract_id, "declaration": "calendar",
+                          "calendar_id": calendar.calendar_id}))
+    for cls, labels, provenance in declared:
+        for program in programs:
+            for label in labels:
+                out.setdefault(cls, []).append({
+                    "instance_id": label, "label": label, "class_uri": cls, "program": program,
+                    "provenance": dict(provenance)})
+    for members in out.values():
+        members.sort(key=lambda m: (m["instance_id"], m["program"]))
+    return out
 
 
 def require_grant(read: Callable[[str], Any], urn: str) -> None:

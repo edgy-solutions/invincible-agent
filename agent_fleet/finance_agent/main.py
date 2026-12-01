@@ -36,23 +36,27 @@ import sys
 from contextlib import asynccontextmanager, contextmanager
 import threading
 from datetime import datetime, timezone
-from typing import Any, Callable, Iterable, Optional
+from decimal import Context, Decimal
+from typing import Any, Callable, Iterable, NamedTuple, Optional
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
 try:  # flat in the image (/app), packaged in the repo — see §5 of the engine runbook
     import asset_inputs
     import cdrl
     import export
+    import drill
     import export_dates
     import export_profiles
     import instance_overlays
+    import lookups
     import measure_verbs
     import measures
     import state_codec
+    import variance_selection
     from entities import (
         MethodRequired, NotInModel, SourceUnavailable, Unentitled, fiscal_periods, periods_in,
     )
@@ -62,12 +66,15 @@ except ImportError:
     from agent_fleet.finance_agent import asset_inputs
     from agent_fleet.finance_agent import cdrl
     from agent_fleet.finance_agent import export
+    from agent_fleet.finance_agent import drill
     from agent_fleet.finance_agent import export_dates
     from agent_fleet.finance_agent import export_profiles
     from agent_fleet.finance_agent import instance_overlays
+    from agent_fleet.finance_agent import lookups
     from agent_fleet.finance_agent import measure_verbs
     from agent_fleet.finance_agent import measures
     from agent_fleet.finance_agent import state_codec
+    from agent_fleet.finance_agent import variance_selection
     from agent_fleet.finance_agent.entities import (
         MethodRequired, NotInModel, SourceUnavailable, Unentitled, fiscal_periods, periods_in,
     )
@@ -148,7 +155,7 @@ _ensure_reasons_visible()
 # case; the rows are the rail's.
 _FIN_OWNER = "finance"
 
-FIN = "http://invincible-agent/fin#"
+FIN = asset_inputs.FIN  # stated once, where a contract's `fin:` CURIE expands
 MESH = "http://invincible-agent/mesh#"
 
 #: THE SEMANTIC DOMAIN, STATED ONCE. It appears on every registration below AND on this
@@ -472,6 +479,62 @@ VERBS: list[dict[str, Any]] = [
         "anti_synonyms": ["what will it cost", "why are we over", "CPI",
                           "which account is worst"],
     },
+    {
+        "fn": "fin_calendar_periods",
+        "verb": "mesh:finCalendarPeriods",
+        "input_uri": FIN + "Program",
+        "also_askable_of": [],
+        "desc": (
+            "The periods of the program's declared fiscal calendar, in the calendar's own order, "
+            "each with its start and end dates, fiscal year, quarter and half, and the status "
+            "period the data is reported through marked. A LOOKUP: no amount and no verdict. "
+            "NOT what anything cost in a period - that is finVarianceAnalysis. NOT the structure "
+            "of the work - that is finHierarchyChildren. OWNS the phrasings: fiscal calendar, "
+            "reporting periods, which period, what period are we in, status period, period "
+            "list, quarter of a period."
+        ),
+        "synonyms": ["fiscal calendar", "reporting periods", "which period", "what period are we in",
+                     "status period", "period list", "what quarter is this period"],
+        "anti_synonyms": ["what is under this account", "children of", "WBS breakdown",
+                          "what did it cost", "cost variance", "EAC"],
+    },
+    {
+        "fn": "fin_hierarchy_children",
+        "verb": "mesh:finHierarchyChildren",
+        "input_uri": FIN + "Program",
+        "also_askable_of": [],
+        "desc": (
+            "The children of a named element of the program's declared breakdown, down one level "
+            "or to a stated depth and no further than the work package: the WBS levels, the "
+            "control accounts and the work packages. A LOOKUP: no amount and no verdict. NOT the "
+            "periods of the calendar - that is finCalendarPeriods. NOT what an account cost or "
+            "who is driving a variance - that is finVarianceDrivers. OWNS the phrasings: what "
+            "is under, children of, WBS breakdown, which control accounts are under, work "
+            "packages of, the structure below."
+        ),
+        "synonyms": ["what is under", "children of", "WBS breakdown",
+                     "which control accounts are under", "work packages of", "the structure below"],
+        "anti_synonyms": ["which period", "fiscal calendar", "status period",
+                          "what did it cost", "cost variance", "EAC"],
+    },
+    {
+        "fn": "fin_drill_rows",
+        "verb": "mesh:finDrillRows",
+        "input_uri": FIN + "Program",
+        "also_askable_of": [],
+        "desc": (
+            "One page of the dataset rows a flow amount was computed from, opened from the amount: "
+            "the rows under one edge of a flow answer, or under the members of its 'All other' "
+            "sink, read at the answer's as-of. Takes the `drill` value the answer served on that "
+            "edge, with an offset and a limit. A LOOKUP of rows: no amount and no verdict. NOT a "
+            "new question about cost - that is finVarianceAnalysis. OWNS the phrasings: show the "
+            "rows behind this, drill into this amount, the underlying rows, next page of rows."
+        ),
+        "synonyms": ["show the rows behind this", "drill into this amount", "the underlying rows",
+                     "next page of rows", "what makes up this amount"],
+        "anti_synonyms": ["what did it cost", "cost variance", "EAC", "fiscal calendar",
+                          "children of"],
+    },
 ]
 
 #: Verbs by function name, so the routes and the catalogue cannot drift.
@@ -526,6 +589,14 @@ def _measure_source(fn: str, params: dict[str, Any],
     return _asset_state(urn, params, receipts), {"kind": "asset", "urn": urn}
 
 
+def _state_params(params: dict[str, Any], source: Optional[dict[str, str]]) -> dict[str, Any]:
+    """`params` as the state an ASSET read built knows them: `_asset_state` narrowed it to the one
+    account at the path `ca_id` names, and the state calls that account by its own name. The seed's
+    accounts have bare ids, so a path is refused there as any unknown account is."""
+    path = asset_inputs.member_path(params.get("ca_id")) if source and source["kind"] == "asset" else None
+    return params if path is None else {**params, "ca_id": path[-1]}
+
+
 def _source_provenance(source: Optional[dict[str, str]], receipts: list[dict[str, Any]]) -> str:
     if source and source["kind"] == "asset":
         return asset_inputs.provenance(source["urn"], _the_receipt(receipts, source["urn"]))
@@ -562,13 +633,27 @@ def _declared_slots(row: "measure_verbs.MeasureVerbRow") -> list[dict[str, Any]]
     A dataset row that lists a version param (`version`, `version_a`, `version_b`) gets one more
     slot each, with the shape of `fin_eac_calculation`'s `method`, an existing required enum: its
     `values` are the row's contract's declared versions, in declared order. The list is the
-    contract's, never read from the data."""
+    contract's, never read from the data.
+
+    A flow row that lists `period` and `basis` gets the same shape for each: `period`'s `values`
+    are the labels of the ROW'S calendar in calendar order (never `fiscal_periods()`, which is the
+    default calendar), `basis`'s are `period` and `cumulative`."""
     slots = [s for s in slots_for("fin_performance_indices") if s["name"] in row.params]
     if row.contract is not None and row.contract.versions:
         (enum,) = [s for s in slots_for("fin_eac_calculation") if s["name"] == "method"]
         slots += [{**enum, "name": n, "values": list(row.contract.versions)}
                   for n in measure_verbs._VERSION_PARAMS if n in row.params]
-    return slots
+    if any(n in row.params for n in measure_verbs._PERIOD_PARAMS):
+        (enum,) = [s for s in slots_for("fin_eac_calculation") if s["name"] == "method"]
+        values = {"period": list(_row_calendar_labels(row) or ()),
+                  "basis": list(asset_inputs.PERIOD_BASES)}
+        slots += [{**enum, "name": n, "values": values[n]}
+                  for n in measure_verbs._PERIOD_PARAMS if n in row.params]
+    # Whether a slot is asked for is the row's, not the copied built-in's: the registration and
+    # the route read the same rule (`_declared_param_required`), so the ask never omits a param
+    # the engine then refuses for, nor demands one the row waived.
+    return [{**s, "required": req, "kind": "spoken-mandatory" if req else "spoken-optional"}
+            for s in slots for req in (_declared_param_required(row, s["name"]),)]
 
 
 def _registration_calls() -> list[dict[str, Any]]:
@@ -628,6 +713,7 @@ async def lifespan(app: FastAPI):
     a unit test does not need the mesh to exist.
     """
     asset_inputs.check_config()  # FIN_DATASET_URN set but not honourable: fail here, not on a request
+    variance_selection.declared_selections()  # a bad declared selection stops boot, naming its file
     problems = check_consistency(STATE)
     if problems:
         # FAIL LOUD AT BOOT. A seed with dangling references or a broken funding ladder
@@ -956,7 +1042,7 @@ def _source_sources(source: Optional[dict[str, str]], receipts: list[dict[str, A
     return []
 
 
-def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str) -> dict[str, Any]:
+def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bool = False) -> dict[str, Any]:
     """Execute one verb and build the envelope `/measure/{fn}` serves.
 
     `caller` IS REQUIRED, AND HAS NO DEFAULT, so that no route can reach a declared measure
@@ -978,6 +1064,10 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str) -> dict[s
     registered menu (ADR-0042 §2). An engine that named a view here would re-open
     `archetype-chosen-before-data` from the other end.
     """
+    if fn == drill.DRILL_FN:
+        if not route:  # a drill is a follow-up on one answer, never a panel of a package
+            raise HTTPException(status_code=404, detail=f"unknown measure {fn!r}")
+        return _drill_page(params, caller)  # names no program: the value does, and the page checks the caller against it
     _require_cell(fn, caller)
     if fn in DECLARED:
         return _declared_envelope(DECLARED[fn], params)
@@ -1005,12 +1095,15 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str) -> dict[s
             "slots": missing,
         })
 
+    if fn in lookups.LOOKUP_FNS:
+        return _lookup_envelope(fn, params)
+
     try:
         # THE SAME SELECTION `_declared_envelope` makes: with the flag set a built-in computes over
         # the asset as the caller (ruled 2026-11-08), unless its row declares `source: seed`.
         receipts: list[dict[str, Any]] = []
         state, source = _measure_source(fn, params, receipts)
-        rows = func(state, **params)
+        rows = func(state, **_state_params(params, source))
     except MethodRequired as exc:
         # THE SECOND GATE. Unreachable through this route (the declaration check above fires
         # first) and kept anyway, because ADR-0045 requires the refusal to live in the VERB
@@ -1026,6 +1119,19 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str) -> dict[s
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     except TypeError as exc:
         raise HTTPException(status_code=400, detail=f"bad params for {fn}: {exc}") from exc
+
+    opens = fn in drill.BUILTIN_OPENS and source is not None and source["kind"] == "asset"
+    if opens:
+        # Each ranked row opens to the dataset rows its amount was computed from: counted from the
+        # frame the state's facts came from (one read), never a second one.
+        as_of = _the_receipt(receipts, source["urn"]).get("as_of")
+        as_of = as_of if isinstance(as_of, str) and as_of else None
+        window = params.get("window")
+        drill.annotate_builtin(
+            fn, rows, state.frame, asset_inputs.dataset_contract().scope, as_of=as_of, params=params,
+            window=None if window is None else periods_in(window))
+        if as_of is None:
+            log.info("fin.drill_unavailable measure=%s reason=as_of_unavailable", fn)
 
     return {
         "measure": fn,
@@ -1067,8 +1173,74 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str) -> dict[s
             measures.SUMMARY[fn](rows) or {}
             if fn in measures.SUMMARY else {}
         ),
+        **({"limits": {"max_rows": asset_inputs.drill_max_rows()}} if opens else {}),
+        # A BUILT-IN ROW'S RESTATEMENTS (Q6), filled from the rows above and ABSENT WHEN THE ROW
+        # DECLARES NONE: same absent-means-silent rule. A sentence the rows cannot fill is named
+        # under `explanations_withheld`, never served partly filled.
+        # Two literal keys, each its own conditional spread, so the wire census reads both names
+        # (an opaque `**helper()` is a key source it cannot see).
+        **({"explanations": _ex} if (_ex := (_exw := _explanations_of(fn, rows))[0]) else {}),
+        **({"explanations_withheld": _wh} if (_wh := _exw[1]) else {}),
         "rows": rows,
     }
+
+
+def _lookup_envelope(fn: str, params: dict[str, Any]) -> dict[str, Any]:
+    """The envelope of a built-in LOOKUP (`lookups.LOOKUP_FNS`): a governed read of the deployment's
+    declared dataset as the caller, shaped as INSTANCES_BY_PROPERTY with the answer's own keys beside
+    it. No amount, unit or verdict. Asset only: with no dataset configured the verb refuses (422
+    `no_dataset`) and never answers from the seed. A refusal is a 422 with its own `error` code."""
+    unknown = sorted(set(params) - set(lookups.LOOKUP_PARAMS[fn]))
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"bad params for {fn}: {unknown}")
+    try:
+        depth = lookups.check_depth(1 if params.get("depth") is None else params["depth"]) if fn == "fin_hierarchy_children" else None
+        urn = asset_inputs.dataset_urn()
+        if urn is None:
+            raise lookups.LookupRefused(
+                "no_dataset", "this lookup reads the deployment's declared dataset; none is configured")
+        program_id = params["program_id"]
+        receipts: list[dict[str, Any]] = []
+        with _asset_read_errors(urn):
+            contract = asset_inputs.dataset_contract()
+            read = _ticketed_reader(receipts)
+            if fn == "fin_calendar_periods":
+                got = asset_inputs.read_calendar_status(read, urn, program_id=program_id, contract=contract)
+                answer = lookups.calendar_answer(got.calendar, got.status, got.status_column)
+            else:
+                levels = asset_inputs.hierarchy_levels(contract)
+                if not levels:
+                    raise lookups.LookupRefused(
+                        "hierarchy_not_declared",
+                        "the dataset contract declares no hierarchy; the lookup needs its level columns")
+                rows = asset_inputs.read_hierarchy_rows(read, urn, program_id=program_id, contract=contract)
+                answer = lookups.hierarchy_answer(
+                    program_id, params["element"], depth, contract.scope,
+                    [(contract.scope, asset_inputs.ROLE_SCOPE), *levels], rows)
+    except lookups.LookupRefused as exc:
+        raise HTTPException(status_code=422, detail={"error": exc.code, "message": exc.message}) from exc
+    except NotInModel as exc:
+        raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
+    receipt = _the_receipt(receipts, urn)
+    envelope = {  # not `return {`: the wire seals select the built-in builder by that anchor
+        "measure": fn,
+        "output_uri": measures.OUTPUT_URI[fn],
+        "artifact_id": _artifact_id(fn, params, answer["rows"]),
+        "data_provenance": asset_inputs.provenance(urn, receipt),
+        "data_source": {"kind": "asset", "urn": urn},
+        "sources": _answer_sources(urn, receipt),
+        **answer,
+    }
+    return envelope
+
+
+def _explanations_of(fn: str, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """`(explanations, withheld)` of a built-in's row over its served rows; `([], [])` when the row
+    declares none. The envelope spreads each only when it is non-empty."""
+    row = SOURCES.get(fn)
+    if row is None or not row.explanations:
+        return [], []
+    return measures.explanations_for(fn, row.explanations, rows)
 
 
 def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any]) -> dict[str, Any]:
@@ -1096,6 +1268,8 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
     if row.kind == measure_verbs.KIND_DATASET:
         if row.archetype == "MULTI_SERIES":
             return _dataset_series_envelope(row, params)
+        if row.archetype == "INSTANCES_BY_PROPERTY":
+            return _variance_envelope(row, params)
         return _dataset_envelope(row, params)
     try:
         # THE ONE SELECTION OF THE STATE (`_measure_source`): unset, the seed; set, the asset as
@@ -1150,7 +1324,8 @@ def _asset_state(urn: str, params: dict[str, Any], receipts: list[dict[str, Any]
     """The `FinanceState` of one program (and window) read from the catalogued asset, as the
     caller. Every outcome the spec tabulates leaves here as its own status; none degrades to the
     seed. `NotInModel` (an unknown period, no rows) is left to the caller's 422. The read's
-    ticket receipt is appended to `receipts` (`_ticketed_reader`)."""
+    ticket receipt is appended to `receipts` (`_ticketed_reader`). A `ca_id` that is a member's path
+    (what the resolver binds for an asset's control account) narrows the state to that account."""
     program_id = params.get("program_id")
     if not isinstance(program_id, str) or not program_id:
         raise NotInModel(f"unknown program {program_id!r}")
@@ -1159,7 +1334,8 @@ def _asset_state(urn: str, params: dict[str, Any], receipts: list[dict[str, Any]
     with _asset_read_errors(urn):
         contract = asset_inputs.dataset_contract()
         df = asset_inputs.read_rows(_ticketed_reader(receipts), urn, program_id, periods, contract)
-        return asset_inputs.state_from_rows(df, program_id, contract)
+        return asset_inputs.state_from_rows(df, program_id, contract,
+                                            account=asset_inputs.member_path(params.get("ca_id")))
 
 
 @contextmanager
@@ -1214,13 +1390,17 @@ def _dataset_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any
     Same keys as `_declared_envelope` minus `series`/`reference`, which a flow has no use for."""
     urn, program_id = row.dataset_urn, params["program_id"]
     receipts: list[dict[str, Any]] = []
+    reads_period = "period" in row.params
+    scope = (params["period"], params["basis"]) if reads_period else None
     try:
         with _asset_read_errors(urn):
-            read = asset_inputs.read_dataset_rows(
-                _ticketed_reader(receipts), urn, row.levels, row.value_columns, row.value_op,
-                row.per_path, program_id, row.contract,
-                **{n: params.get(n) for n in measure_verbs._VERSION_PARAMS if n in row.params},
-                version_column=row.contract.version_column, versions=row.contract.versions)
+            # The row's calendar no longer declared (the env changed after load) is `_row_frame`'s refusal.
+            frame = _row_frame(row, params, receipts)
+            read = asset_inputs.reduce_dataset_frame(
+                frame, row.levels, row.value_columns, row.value_op, row.per_path, program_id,
+                version_a=params.get("version_a") if "version_a" in row.params else None,
+                version_b=params.get("version_b") if "version_b" in row.params else None,
+                version_column=row.contract.version_column)
             compare = walk = None
             if isinstance(read, asset_inputs.CompareRead):
                 paths = read.paths
@@ -1255,6 +1435,19 @@ def _dataset_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     fn = row.measure_id
+    receipt = _the_receipt(receipts, urn)
+    as_of = receipt.get("as_of")
+    as_of = as_of if isinstance(as_of, str) and as_of else None
+    value_params = {"program_id": program_id, **{n: str(v) for n, v in _row_read_params(row, params).items()}}
+    drill.annotate(rows, frame, row.levels, as_of=as_of, measure=fn, module_sha256=row.module_sha256,
+                   params=value_params)
+    if walk is not None:
+        drill.annotate_walk(
+            walk, frame, as_of=as_of, measure=fn, module_sha256=row.module_sha256, params=value_params,
+            version_column=row.contract.version_column,
+            versions={"start": params["version_b"], "end": params["version_a"]} if compare is not None else None)
+    if as_of is None:
+        log.info("fin.drill_unavailable measure=%s reason=as_of_unavailable", fn)
     envelope = {
         "measure": fn,
         "output_uri": measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
@@ -1262,18 +1455,185 @@ def _dataset_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any
         "value_label": row.render.get("value_label", row.name),
         "render": {**copy.deepcopy(row.render),
                    "other_label": importlib.import_module(row.resolved_module).OTHER_LABEL},
-        "data_provenance": asset_inputs.dataset_provenance(row.banner, urn, _the_receipt(receipts, urn)),
+        "data_provenance": asset_inputs.dataset_provenance(row.banner, urn, _the_receipt(receipts, urn),
+                                                           period=scope),
         "data_source": {"kind": "asset", "urn": urn},
         "sources": _answer_sources(urn, _the_receipt(receipts, urn)),
         "method": {"measure_id": row.measure_id, "name": row.name, "version": row.version,
                    "module_sha256": row.module_sha256},
-        **({"verdict": _v} if (_v := measure_verbs.dataset_verdict(row, rows, compare=compare)) is not None else {}),
+        **({"verdict": _v} if (_v := measure_verbs.dataset_verdict(row, rows, compare=compare, period=scope))
+           is not None else {}),
         **({"version": params["version"]} if "version" in row.params else {}),
+        **({"period": params["period"], "basis": params["basis"]} if reads_period else {}),
         **({"compare": compare} if compare is not None else {}),
         **({"walk": walk} if walk is not None else {}),
+        "limits": {"max_rows": asset_inputs.drill_max_rows()},
+        **({"drill_unavailable": "as_of_unavailable"} if as_of is None else {}),
         "rows": rows,
     }
     return envelope
+
+
+def _variance_refused(code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=422, detail={"error": code, "message": message})
+
+
+def _variance_verdict(sel: "variance_selection.VarianceSelection", out: dict[str, Any], *, n: int,
+                      level_words: str, not_declared: list[str]) -> str:
+    """A MECHANICAL statement of what was ranked and under which declaration. It never says a row
+    was chosen, and never says why a variance happened: choosing is for the people responsible."""
+    if sel.form == "standard":
+        decl = f"the standard's {variance_selection.STANDARD_COUNT} in total at {variance_selection.STANDARD_LEVEL_WORDS}"
+    elif sel.form == "count":
+        decl = f"the program declares {sel.count} in total at {level_words}"
+    elif sel.form == "named":
+        decl = f"the program names {len(sel.elements)} element(s) at {level_words}"
+    else:
+        decl = f"the program declares thresholds at {level_words}"
+    text = (f"{n} candidate(s) are ranked by size, none dropped, under the declaration: {decl}. "
+            f"Choosing among them is left to the people responsible for the program.")
+    if "meets_count" in out:
+        text += (f" {out['meets_count']} meet the declaration and {out['unknown_count']} are unknown "
+                 f"(a percent with a zero base).")
+    if out["at_zero"]:
+        text += f" {out['at_zero']} figure(s) are exactly zero and are not listed."
+    if out["not_carried"]:
+        text += (f" Not carried by the dataset: {', '.join(out['not_carried'])} "
+                 f"(it names no budget and estimate columns).")
+    if not_declared:
+        text += f" Not declared by the program: {', '.join(not_declared)}."
+    if out.get("named_absent"):
+        text += (f" {len(out['named_absent'])} named element(s) are absent from the read: "
+                 + "; ".join(" / ".join(p) for p in out["named_absent"]) + ".")
+    return text
+
+
+def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any]) -> dict[str, Any]:
+    """The envelope of a variance-candidates row (INSTANCES_BY_PROPERTY): the declared selection
+    looked up AFTER program visibility and the cell check (the caller of this function), then the
+    calendar label, then the level, all before the read; a governed read of the ROW'S URN as the
+    caller; the module run once; every candidate ranked and listed, none truncated."""
+    urn, program_id, period = row.dataset_urn, params["program_id"], params["period"]
+    sel = variance_selection.selection_for(program_id)
+    if sel is None:
+        raise _variance_refused("selection_not_declared", variance_selection.not_declared_message(program_id))
+    labels = _row_calendar_labels(row)
+    if labels is None or period not in labels:
+        raise HTTPException(status_code=422, detail={
+            "not_in_model": "period is not a period of the row's calendar"})
+    hierarchy = [c for c, _ in asset_inputs.hierarchy_levels(row.contract)]
+    ca = [c for c, r in asset_inputs.hierarchy_levels(row.contract) if r == asset_inputs.ROLE_CONTROL_ACCOUNT][0]
+    wp = [c for c, r in asset_inputs.hierarchy_levels(row.contract) if r == asset_inputs.ROLE_WORK_PACKAGE][0]
+    level = sel.level or ca
+    below = list(row.levels[1:])
+    if level not in below or hierarchy.index(level) > hierarchy.index(ca):
+        raise _variance_refused(
+            "selection_level_not_held",
+            f"the program's declared level {level!r} is not one of the row's levels at or above the "
+            f"control account ({[c for c in below if c in hierarchy[:hierarchy.index(ca) + 1]]})")
+    depth = below.index(level) + 1
+    bad = [list(p) for p in sel.elements if len(p) != depth]
+    if bad:
+        raise _variance_refused(
+            "selection_elements_not_paths",
+            f"{len(bad)} named element(s) are not paths of {depth} name(s), the depth of level "
+            f"{level!r} below the scope; first: {bad[0]}")
+    receipts: list[dict[str, Any]] = []
+    try:
+        with _asset_read_errors(urn):
+            elements = asset_inputs.read_variance_rows(
+                _ticketed_reader(receipts), urn, row.levels, level, wp,
+                row.contract.period_column, row.variances, program_id, row.contract,
+                period=period, calendar_labels=labels)
+            try:
+                out = measure_verbs.run_variances(elements, row, sel)
+            except ValueError as exc:
+                log.warning("variance measure %s refused the rows: %s", row.measure_id, type(exc).__name__)
+                raise asset_inputs.ContractViolation(
+                    "refused_by_module", "the measure's module refused the asset's rows") from None
+    except NotInModel as exc:
+        raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
+    cats = {c.id: c for c in variance_selection.CATEGORIES}
+    rows: list[dict[str, Any]] = []
+    for r in out["rows"]:
+        path = r["path"]
+        pct = r["percent"]
+        item: dict[str, Any] = {"identity": json.dumps([*path, r["category_id"]], ensure_ascii=False),
+                                "rank": r["rank"], "element": path[-1]}
+        if len(path) > 1:
+            item["under"] = " / ".join(path[:-1])
+        item.update({"category": cats[r["category_id"]].label, "category_id": r["category_id"],
+                     "amount": r["amount"],
+                     # a percent is a ratio: the exact Decimal is what was compared, the float shown is
+                     # rounded to two places; None (never 0) where the base is zero
+                     "percent": None if pct is None else float(pct.quantize(Decimal("0.01"))),
+                     "percent_exact": None if pct is None else format(Context(prec=28).create_decimal(pct), "f"),
+                     "favourable": r["amount"] > 0})
+        if "meets" in r:
+            item["meets"] = r["meets"]
+        rows.append(item)
+    measures._emit_money(rows, money_fields=("amount",))
+    chosen = {c.id for c in sel.categories}
+    not_declared = [c.id for c in variance_selection.CATEGORIES if c.id not in chosen]
+    at_ca = level == ca
+    level_words = variance_selection.STANDARD_LEVEL_WORDS if at_ca else level
+    columns = [{"key": "rank", "label": "Rank"}, {"key": "element", "label": level}]
+    if depth > 1:
+        columns.append({"key": "under", "label": "Under"})
+    columns += [{"key": "category", "label": "Category"}, {"key": "amount", "label": "Amount"},
+                {"key": "percent", "label": "Percent"}]
+    if sel.form in ("threshold", "named"):
+        columns.append({"key": "meets", "label": "Meets the declaration"})
+    declared: dict[str, Any] = {"form": sel.form, "level": level, "at_control_account": at_ca}
+    if sel.form == "standard":
+        declared["standard"] = {"count": variance_selection.STANDARD_COUNT,
+                                "level": variance_selection.STANDARD_LEVEL_WORDS}
+    if sel.form == "count":
+        declared["count"] = sel.count
+    if sel.form == "named":
+        declared["elements"] = [list(p) for p in sel.elements]
+    bounds = dict(sel.thresholds)
+    declared["categories"] = [
+        {"id": c.id, "label": c.label,
+         **({k: (format(v, "f") if k != "rule" else v) for k, v in
+             (("amount", bounds[c.id].amount), ("percent", bounds[c.id].percent), ("rule", bounds[c.id].rule))
+             if v is not None} if sel.form == "threshold" else {})}
+        for c in sel.categories]
+    declared.update({"period": period, "candidates": len(rows), "at_zero": out["at_zero"],
+                     "not_carried": out["not_carried"], "not_declared": not_declared,
+                     **{k: out[k] for k in ("named_absent", "meets_count", "unknown_count") if k in out}})
+    fn = row.measure_id
+    receipt = _the_receipt(receipts, urn)
+    envelope = {
+        "measure": fn,
+        "output_uri": measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
+        "artifact_id": _artifact_id(fn, params, rows),
+        "value_label": row.render.get("value_label", row.name),
+        "render": copy.deepcopy(row.render),
+        "data_provenance": asset_inputs.dataset_provenance(row.banner, urn, receipt, period=(period, "cumulative")),
+        "data_source": {"kind": "asset", "urn": urn},
+        "sources": _answer_sources(urn, receipt),
+        "method": {"measure_id": row.measure_id, "name": row.name, "version": row.version,
+                   "module_sha256": row.module_sha256},
+        "verdict": _variance_verdict(sel, out, n=len(rows), level_words=level_words, not_declared=not_declared),
+        "title": variance_selection.title(sel, period, level, at_ca, len(rows)),
+        "target": {"domain": lookups.DOMAIN},
+        "columns": columns,
+        "row_identity": {"key": "identity"},
+        # a null `meets` is a null percent the declaration compares (threshold only)
+        "absent_reason": {"percent": "the base is zero",
+                          **({"meets": "the base is zero"} if sel.form == "threshold" else {})},
+        "selection": declared,
+        "rows": rows,
+    }
+    return envelope
+
+
+def _row_read_params(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any]) -> dict[str, Any]:
+    """The version/period arguments of the row's read: exactly the ones the row takes. The drill
+    value carries these and the drill read passes them, so the two cannot disagree."""
+    return {n: params.get(n) for n in (*measure_verbs._VERSION_PARAMS, *measure_verbs._PERIOD_PARAMS)
+            if n in row.params}
 
 
 def _row_calendar_labels(row: "measure_verbs.MeasureVerbRow") -> Optional[tuple[str, ...]]:
@@ -1290,17 +1650,30 @@ def _dataset_series_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[s
     ASSET says the program is reported through, served from data and never from the row."""
     urn, program_id = row.dataset_urn, params["program_id"]
     receipts: list[dict[str, Any]] = []
+    calendar = _row_calendar_labels(row)
     try:
         with _asset_read_errors(urn):
-            read = asset_inputs.read_dataset_series(
-                _ticketed_reader(receipts), urn, scope=row.scope_column, period=row.period_column,
-                status=row.status_column, per_period=tuple(row.per_period.values()),
-                per_program=tuple(row.per_program.values()), program_id=program_id,
-                contract=row.contract, calendar=_row_calendar_labels(row))
+            frame = _series_frame(row, program_id, receipts)
+            read = asset_inputs.reduce_series_frame(
+                frame, period=row.period_column, status=row.status_column,
+                per_period=tuple(row.per_period.values()), per_program=tuple(row.per_program.values()),
+                calendar=calendar)
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     rows = measure_verbs.run_dataset_series(read, row)
     fn = row.measure_id
+    # A point opens to rows only where its series declares `evidence`; the counts come from the frame
+    # the points were reduced from. An answer that declares none carries none of it.
+    evidence = {s["key"]: s["evidence"] for s in row.series if "evidence" in s}
+    as_of = None
+    if evidence:
+        as_of = _the_receipt(receipts, urn).get("as_of")
+        as_of = as_of if isinstance(as_of, str) and as_of else None
+        drill.annotate_series(rows, frame, period_column=row.period_column, calendar=calendar or (),
+                              evidence=evidence, as_of=as_of, measure=fn, module_sha256=row.module_sha256,
+                              program_id=program_id)
+        if as_of is None:
+            log.info("fin.drill_unavailable measure=%s reason=as_of_unavailable", fn)
     envelope = {
         "measure": fn,
         "output_uri": measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
@@ -1317,9 +1690,21 @@ def _dataset_series_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[s
                    "module_sha256": row.module_sha256},
         **({"verdict": _v} if (_v := measure_verbs.dataset_series_verdict(row, rows, read.status))
            is not None else {}),
+        **({"limits": {"max_rows": asset_inputs.drill_max_rows()}} if evidence else {}),
+        **({"drill_unavailable": "as_of_unavailable"} if evidence and as_of is None else {}),
         "rows": rows,
     }
     return envelope
+
+
+def _series_frame(row: "measure_verbs.MeasureVerbRow", program_id: str, receipts: list[dict[str, Any]]) -> Any:
+    """The selected frame of a dataset series row (`asset_inputs.series_frame`), read as the caller;
+    to be called inside `_asset_read_errors`. The answer's and the drill's one read."""
+    return asset_inputs.series_frame(
+        _ticketed_reader(receipts), row.dataset_urn, scope=row.scope_column, period=row.period_column,
+        status=row.status_column, per_period=tuple(row.per_period.values()),
+        per_program=tuple(row.per_program.values()), program_id=program_id,
+        contract=row.contract, calendar=_row_calendar_labels(row))
 
 
 def _asset_reads(fns: Iterable[str]) -> dict[str, str]:
@@ -1389,7 +1774,12 @@ def _package_provenance(program_source: Optional[dict[str, Any]],
 
 
 def _declared_param_required(row: "measure_verbs.MeasureVerbRow", name: str) -> bool:
-    return name == "program_id" or name in measure_verbs._VERSION_PARAMS
+    """Whether a read must name the param: the ROW declares it required
+    (`inputs.params.<name>.required: true`), or it is a version or a period the row lists.
+    A read that named no version would sum every version together, and one that named no period
+    would sum every period, so a listed one is required whatever the row's declaration says."""
+    return (name in row.required_params or name in measure_verbs._VERSION_PARAMS
+            or name in measure_verbs._PERIOD_PARAMS)
 
 
 @app.post("/measure/{fn}")
@@ -1404,8 +1794,285 @@ def run_measure(fn: str, req: MeasureRequest) -> dict[str, Any]:
     if fn not in measures.OUTPUT_URI and fn not in DECLARED:  # a verb name is not a program secret: 404 stays first
         raise HTTPException(status_code=404, detail=f"unknown measure {fn!r}")
     caller = _verb_caller(req.user_email)
-    _require_visible(req.params.get("program_id"), caller)
-    return _measure_envelope(fn, dict(req.params), caller=caller)
+    if fn != drill.DRILL_FN:
+        _require_visible(req.params.get("program_id"), caller)
+    return _measure_envelope(fn, dict(req.params), caller=caller, route=True)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# fin_drill_rows and POST /drill_rows/download -- the rows an amount was computed from
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# PHASE 1: the edges and sink members of a dataset FLOW answer. The value is a claim about what an
+# answer served (`drill.py`); every rule here is that claim's check on the way back. The read cannot
+# be pinned to an as-of (`mesh_ticketed_read` takes only the URN), so it is made now and REFUSED when
+# its receipt's as-of is not the value's, byte for byte. Never logged: a row, a path or a member value.
+
+def _drill_invalid() -> HTTPException:
+    log.warning("fin.drill_refused reason=drill_invalid")
+    return HTTPException(status_code=400, detail={
+        "error": "drill_invalid", "message": "The drill value is not one this engine served."})
+
+
+def _drill_stale() -> HTTPException:
+    log.warning("fin.drill_refused reason=drill_stale")
+    return HTTPException(status_code=409, detail={
+        "error": "drill_stale",
+        "message": "The measure changed after this answer. Ask again for current figures."})
+
+
+#: The shapes whose edges are served a drill value. A value naming a row of any other is refused
+#: before a read: no amount of that answer was computed from the rows the value's path would name.
+_DRILLED_SHAPES = frozenset({"FLOW_DECOMPOSITION", "WATERFALL"})
+
+
+class DrillRead(NamedTuple):
+    """What a drill value's read gives the page and the download, whichever kind of answer it names."""
+    doc: dict[str, Any]       # the value's document
+    measure: str              # the measure it names
+    urn: str                  # the asset read
+    contract: Any             # the contract the rows were read under
+    rows: Any                 # the selected frame, in one stable order; its count is `rows.height`
+    provenance: str           # the banner the answer it opens carried
+    receipt: dict[str, Any]   # the read's receipt
+
+
+def _drill_read(value: Any, caller: str) -> DrillRead:
+    """The rows `value` names, read as `caller` and checked against the answer's as-of (steps 1 to 5
+    of the drill's contract, the page's and the download's both). A flow answer's value and a
+    built-in's differ only in how the rows are read; neither route knows which it holds."""
+    try:
+        doc = drill.decode(value)
+    except drill.DrillInvalid:
+        raise _drill_invalid() from None
+    if doc["measure"] in drill.BUILTIN_OPENS:
+        return _drill_read_builtin(doc, caller)
+    row = DECLARED.get(doc["measure"])
+    if row is not None and row.kind == measure_verbs.KIND_DATASET and row.archetype == "MULTI_SERIES":
+        return _drill_read_series(doc, row, caller)
+    if (row is None or row.kind != measure_verbs.KIND_DATASET or not row.levels
+            or row.archetype not in _DRILLED_SHAPES or row.module_sha256 != doc["module_sha256"]):
+        raise _drill_stale()
+    wanted = {"program_id", *(n for n in (*measure_verbs._VERSION_PARAMS, *measure_verbs._PERIOD_PARAMS)
+                              if n in row.params)}
+    # `walk_end` names one end of a comparison's walk: a row that takes both versions has it, no other.
+    if {"version_a", "version_b"} <= set(row.params) and "walk_end" in doc["params"]:
+        wanted.add("walk_end")
+    if set(doc["params"]) != wanted:
+        raise _drill_stale()
+    try:
+        drill.check_depth(doc, row.levels)
+        if "walk_end" in doc["params"] and (doc["params"]["walk_end"] not in drill.WALK_ENDS
+                                            or doc["path"] or doc["members"] is not None):
+            raise drill.DrillInvalid
+    except drill.DrillInvalid:
+        raise _drill_invalid() from None
+    program_id = doc["params"]["program_id"]
+    _require_visible(program_id, caller)
+    _require_cell(row.measure_id, caller)
+    urn = row.dataset_urn
+    receipts: list[dict[str, Any]] = []
+    try:
+        with _asset_read_errors(urn):
+            frame = _row_frame(row, doc["params"], receipts)
+    except NotInModel as exc:
+        raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
+    receipt = _the_receipt(receipts, urn)
+    _require_as_of(doc, receipt)
+    if "walk_end" in doc["params"]:
+        picked = drill.walk_end_rows(frame, row.contract.version_column, doc["params"])
+    else:
+        picked = drill.select(frame, row.levels, doc["path"], doc["members"])
+    return DrillRead(doc, row.measure_id, urn, row.contract, drill.ordered(picked, row.contract),
+                     asset_inputs.dataset_provenance(row.banner, urn, receipt, period=_drill_scope(row, doc)),
+                     receipt)
+
+
+def _drill_read_series(doc: dict[str, Any], row: "measure_verbs.MeasureVerbRow", caller: str) -> DrillRead:
+    """`_drill_read` for a series point: the rows the row's declaration says the point was computed
+    from (`period`, `through` or `program`), read once through `series_frame`. Everything the value
+    claims is checked before any read: the module, the param set, and that the series is still
+    declared with the word the value was served with."""
+    params = doc["params"]
+    if (row.module_sha256 != doc["module_sha256"]
+            or set(params) != {"program_id", "period", "series", "evidence"}):
+        raise _drill_stale()
+    declared = {s["key"]: s.get("evidence") for s in row.series}
+    if declared.get(params["series"]) is None or declared[params["series"]] != params["evidence"]:
+        raise _drill_stale()
+    if doc["path"] or doc["members"] is not None:
+        raise _drill_invalid()
+    calendar = _row_calendar_labels(row) or ()
+    if params["period"] not in calendar:
+        raise HTTPException(status_code=422, detail={
+            "not_in_model": "period is not a period of the row's calendar"})
+    program_id = params["program_id"]
+    _require_visible(program_id, caller)
+    _require_cell(row.measure_id, caller)
+    urn = row.dataset_urn
+    receipts: list[dict[str, Any]] = []
+    try:
+        with _asset_read_errors(urn):
+            frame = _series_frame(row, program_id, receipts)
+    except NotInModel as exc:
+        raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
+    receipt = _the_receipt(receipts, urn)
+    _require_as_of(doc, receipt)
+    picked = drill.series_rows(frame, row.period_column, calendar, params["evidence"], params["period"])
+    if picked.height == 0:
+        raise HTTPException(status_code=422, detail={"not_in_model": (
+            f"the asset holds no rows for program {program_id!r} in the point's period")})
+    scope = drill.series_scope(params["evidence"], params["period"])
+    return DrillRead(doc, row.measure_id, urn, row.contract, drill.ordered(picked, row.contract),
+                     asset_inputs.dataset_provenance(row.banner, urn, receipt, period=scope), receipt)
+
+
+def _require_as_of(doc: dict[str, Any], receipt: dict[str, Any]) -> None:
+    """The read was made now and cannot be pinned: it is refused when its as-of is not the value's."""
+    if receipt.get("as_of") != doc["as_of"]:
+        log.warning("fin.drill_refused reason=as_of_moved")
+        got = receipt.get("as_of")
+        raise HTTPException(status_code=409, detail={
+            "error": "as_of_moved", "answer_as_of": doc["as_of"],
+            "data_as_of": got if isinstance(got, str) and got else None,
+            "message": "The data was reloaded after this answer. Ask again for current figures."})
+
+
+def _drill_read_builtin(doc: dict[str, Any], caller: str) -> DrillRead:
+    """`_drill_read` for a built-in's ranked row (`drill.BUILTIN_OPENS`): the rows of the asset whose
+    level column is the row's entity, in the answer's window. Everything the value claims is checked
+    before any read; a value is a claim about what was served, never a predicate."""
+    fn = doc["measure"]
+    params = doc["params"]
+    if (doc["module_sha256"] != drill.BUILTIN_MODULE_SHA256[fn]
+            or set(params) not in ({"program_id", "level"}, {"program_id", "level", "window"})):
+        raise _drill_stale()
+    levels = drill.BUILTIN_LEVELS[fn]
+    try:
+        if params["level"] not in levels or len(doc["path"]) != 1 or doc["members"] is not None:
+            raise drill.DrillInvalid
+        window = drill.window_periods(params["window"]) if "window" in params else None
+    except drill.DrillInvalid:
+        raise _drill_invalid() from None
+    program_id = params["program_id"]
+    _require_visible(program_id, caller)
+    _require_cell(fn, caller)
+    urn = asset_inputs.dataset_urn()
+    if urn is None or _seed_row(fn) is not None:
+        raise _drill_stale()
+    receipts: list[dict[str, Any]] = []
+    try:
+        periods = None
+        if window is not None:
+            periods = periods_in(window)
+            if drill.window_text(periods) != params["window"]:
+                raise _drill_invalid()
+        with _asset_read_errors(urn):
+            contract = asset_inputs.dataset_contract()
+            df = asset_inputs.read_rows(_ticketed_reader(receipts), urn, program_id, periods, contract)
+            asset_inputs.check_state_rows(df, program_id, contract)
+    except NotInModel as exc:
+        raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
+    receipt = _the_receipt(receipts, urn)
+    _require_as_of(doc, receipt)
+    picked = drill.select(df, [contract.scope, params["level"]], doc["path"], None)
+    return DrillRead(doc, fn, urn, contract, drill.ordered(picked, contract),
+                     asset_inputs.provenance(urn, receipt), receipt)
+
+
+def _row_frame(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any], receipts: list[dict[str, Any]]) -> Any:
+    """The selected frame of a dataset flow row (`asset_inputs.dataset_frame`) for `params`, read as
+    the caller; to be called inside `_asset_read_errors`."""
+    reads_period = "period" in row.params
+    calendar_labels = _row_calendar_labels(row)
+    if reads_period and calendar_labels is None:
+        raise asset_inputs.ContractViolation("period_outside_calendar", "a period outside the fiscal calendar")
+    return asset_inputs.dataset_frame(
+        _ticketed_reader(receipts), row.dataset_urn, row.levels, row.value_columns, params["program_id"],
+        row.contract, **_row_read_params(row, params),
+        version_column=row.contract.version_column, versions=row.contract.versions,
+        period_column=row.contract.period_column, calendar_labels=(calendar_labels or ()))
+
+
+def _drill_int(params: dict[str, Any], name: str, default: int, low: int, high: Optional[int]) -> int:
+    v = params.get(name, default)
+    if isinstance(v, bool) or not isinstance(v, int) or v < low or (high is not None and v > high):
+        raise HTTPException(status_code=400, detail={
+            "error": "bad_page", "message": f"{name} must be an integer from {low}"
+            + (f" to {high}" if high is not None else "")})
+    return v
+
+
+def _drill_page(params: dict[str, Any], caller: str) -> dict[str, Any]:
+    """`fin_drill_rows`: one page of the rows under the edge a drill value names."""
+    unknown = sorted(set(params) - set(drill.PAGE_PARAMS))
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"bad params for {drill.DRILL_FN}: {unknown}")
+    if "drill" not in params:
+        raise HTTPException(status_code=422, detail={
+            "needs_slots": ["drill"],
+            "question": "Which amount's rows? Open the amount to get its drill value."})
+    offset = _drill_int(params, "offset", 0, 0, None)
+    limit = _drill_int(params, "limit", 50, 1, drill.DRILL_PAGE_MAX)
+    read = _drill_read(params["drill"], caller)
+    urn, picked = read.urn, read.rows
+    page = picked.slice(offset, limit) if offset < picked.height else picked.clear()
+    rows = drill.rows_of(page, read.contract)
+    envelope = {
+        "measure": drill.DRILL_FN,
+        "output_uri": measures.OUTPUT_URI[drill.DRILL_FN],
+        "artifact_id": _artifact_id(drill.DRILL_FN, {"offset": offset, "limit": limit, "drill": params["drill"]}, rows),
+        "data_provenance": read.provenance,
+        "data_source": {"kind": "asset", "urn": urn},
+        "sources": _answer_sources(urn, read.receipt),
+        "columns": drill.columns_of(page, read.contract),
+        "rows": rows,
+        "total_count": picked.height,
+        "offset": offset,
+        "limit": limit,
+        "limits": {"max_rows": asset_inputs.drill_max_rows()},
+        "downloads": [dict(d) for d in drill.DOWNLOADS],
+    }
+    return envelope
+
+
+def _drill_scope(row: "measure_verbs.MeasureVerbRow", doc: dict[str, Any]) -> Optional[tuple[str, str]]:
+    """`(period, basis)` as `_dataset_envelope` passes it to `dataset_provenance`, from the value."""
+    return (doc["params"]["period"], doc["params"]["basis"]) if "period" in row.params else None
+
+
+class DrillDownloadRequest(BaseModel):
+    params: dict[str, Any] = Field(default_factory=dict)
+    user_email: str = ""
+
+
+@app.post("/drill_rows/download")
+def drill_rows_download(req: DrillDownloadRequest) -> Response:
+    """The rows a drill value names, as a file. NOT A MESH VERB: the answer path cannot carry file
+    bytes (ruled), so this is the one route that does. Same caller and steps as the page, all rows."""
+    unknown = sorted(set(req.params) - set(drill.DOWNLOAD_PARAMS))
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"bad params for drill download: {unknown}")
+    if "drill" not in req.params:
+        raise HTTPException(status_code=422, detail={
+            "needs_slots": ["drill"],
+            "question": "Which amount's rows? Open the amount to get its drill value."})
+    fmt = req.params.get("format", "csv")
+    if not isinstance(fmt, str) or fmt not in drill.FORMATS:
+        raise HTTPException(status_code=400, detail={
+            "error": "format_not_declared",
+            "message": f"the formats this download declares are {sorted(drill.FORMATS)}"})
+    caller = _verb_caller(req.user_email)
+    read = _drill_read(req.params["drill"], caller)
+    picked = read.rows
+    cap = asset_inputs.drill_max_rows()
+    if picked.height > cap:
+        raise HTTPException(status_code=422, detail={
+            "error": "download_too_large", "row_count": picked.height, "max_rows": cap,
+            "message": f"These rows number {picked.height}; a download holds at most {cap}."})
+    name = drill.filename(read.measure, read.doc["params"]["program_id"])
+    return Response(content=drill.csv_bytes(picked, read.contract), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1967,7 +2634,7 @@ class ResolveRequest(BaseModel):
 #: `input_uri` in VERBS present here" — the enumerable set is DERIVED FROM WHAT THE ENGINE
 #: ROUTES ON, not from what looked worth listing. `_unroutable_classes()` below asserts it
 #: at boot, so a seventh verb on a new class fails at start rather than at an elicitation.
-_RESOLVABLE: dict[str, tuple[str, str, str]] = {
+_RESOLVABLE: dict[str, Optional[tuple[str, str, str]]] = {
     FIN + "Program":        ("programs", "program_id", "name"),
     FIN + "ControlAccount": ("control_accounts", "ca_id", "name"),
     FIN + "WorkPackage":    ("work_packages", "wp_id", "name"),
@@ -1978,7 +2645,13 @@ _RESOLVABLE: dict[str, tuple[str, str, str]] = {
     # `_members_of` dedupes on the id field, which is why both the resolver and the
     # enumerator go through it rather than iterating the collections themselves.
     FIN + "FundingLine":    ("funding", "line_id", "name"),
+    # NO SEED COLLECTION (`None`): a version and a period are NEVER searched in the data. Their
+    # members are the contract's declared version list and its declared calendar's labels
+    # (`asset_inputs.dimension_members`), one per program the caller can read.
+    FIN + "Version":        None,
+    FIN + "FiscalPeriod":   None,
 }
+asset_inputs.register_resolvable(_RESOLVABLE)
 
 #: fin:PerformanceMeasurementBaseline is the `input_uri` of two verbs and is DELIBERATELY
 #: absent above: it names a series, not a set of addressable things, so there is no menu to
@@ -1993,7 +2666,7 @@ def _load_instances() -> tuple["instance_overlays.InstanceRow", ...]:
     None declared is the default and the empty tuple. A malformed set RAISES. The seed's ids and
     labels are passed in so a row cannot collide with them.
     """
-    names = [getattr(i, f) for attr, idf, lf in _RESOLVABLE.values()
+    names = [getattr(i, f) for attr, idf, lf in (s for s in _RESOLVABLE.values() if s is not None)
              for i in getattr(STATE, attr) for f in (idf, lf)]
     return instance_overlays.load_instances({u[len(FIN):]: u for u in _RESOLVABLE}, names)
 
@@ -2004,7 +2677,8 @@ def _load_instances() -> tuple["instance_overlays.InstanceRow", ...]:
 INSTANCES: tuple["instance_overlays.InstanceRow", ...] = _load_instances()
 
 
-def _members_of(class_uri: str) -> list[dict[str, Any]]:
+def _members_of(class_uri: str, declared: Optional[dict[str, list[dict[str, Any]]]] = None
+                ) -> list[dict[str, Any]]:
     """The distinct members of one class, deduped by identity, in a stable order.
 
     ONE IMPLEMENTATION FOR BOTH PROVIDERS. The resolver scores against these and the
@@ -2012,13 +2686,18 @@ def _members_of(class_uri: str) -> list[dict[str, Any]]:
     ends up holding a stale idea of what this engine offers.
 
     Plus the instances a deployment declared of this class (`INSTANCES`); the seed wins an id.
+    Then `declared.get(class_uri)`: the members one request read from the asset and the contract's
+    declarations (`_declared_members`), each carrying its own `program`. A seed id wins an asset
+    member of the same id; two asset members of one id under two programs stay two members here, each
+    carrying its `program` (`_visible_to` filters, then folds them into one entry naming every program
+    the caller may view it in).
     """
-    spec = _RESOLVABLE.get(class_uri)
-    if spec is None:
+    if class_uri not in _RESOLVABLE:
         return []
-    attr, id_field, label_field = spec
+    spec = _RESOLVABLE[class_uri]
     seen: dict[str, dict[str, Any]] = {}
-    for item in getattr(STATE, attr):
+    attr, id_field, label_field = spec if spec is not None else ("", "", "")
+    for item in (getattr(STATE, attr) if spec is not None else ()):
         ident = getattr(item, id_field)
         if ident not in seen:
             seen[ident] = {
@@ -2036,8 +2715,12 @@ def _members_of(class_uri: str) -> list[dict[str, Any]]:
         if row.class_uri == class_uri and row.instance_id not in seen:
             seen[row.instance_id] = {
                 "instance_id": row.instance_id, "label": row.label, "class_uri": class_uri,
+                # A declared instance that names its program carries it (and where it came from).
+                **({"program": row.program, "provenance": {"declaration": "instance_overlay"}}
+                   if row.program is not None else {}),
             }
-    return [seen[k] for k in sorted(seen)]
+    return [seen[k] for k in sorted(seen)] + [
+        m for m in (declared or {}).get(class_uri, []) if m["instance_id"] not in seen]
 
 
 #: Classes this engine RESOLVES but no verb ROUTES ON, declared as deliberate.
@@ -2061,6 +2744,10 @@ _NO_VERB_BY_DESIGN = {
     FIN + "OBSElement",
     FIN + "WBSElement",
     FIN + "WorkPackage",
+    # A version and a period are FILTERS a question names ("through P7", "on the PMB baseline"),
+    # not subjects a verb is asked about.
+    FIN + "Version",
+    FIN + "FiscalPeriod",
 }
 
 #: A REAL SUBJECT NOBODY SERVES YET. Kept apart from `_NO_VERB_BY_DESIGN` deliberately, and
@@ -2133,25 +2820,30 @@ def _unroutable_classes() -> list[str]:
 #: `_RESOLVABLE`'s keys, so a class added to the map cannot arrive unfiltered.
 _PROGRAM_OF_CLASSES = frozenset({
     FIN + "Program", FIN + "OBSElement", FIN + "WBSElement", FIN + "ControlAccount",
-    FIN + "FundingLine", FIN + "WorkPackage",
+    FIN + "FundingLine", FIN + "WorkPackage", FIN + "Version", FIN + "FiscalPeriod",
 })
 
 
 def _program_of(class_uri: str, instance_id: str) -> str | None:
     """The program one member belongs to, or None when it cannot be decided (withheld)."""
-    spec = _RESOLVABLE.get(class_uri)
-    if spec is None or class_uri not in _PROGRAM_OF_CLASSES:
+    if class_uri not in _RESOLVABLE or class_uri not in _PROGRAM_OF_CLASSES:
         return None
-    attr, id_field, _label = spec
-    item = next((i for i in getattr(STATE, attr) if getattr(i, id_field) == instance_id), None)
+    spec = _RESOLVABLE[class_uri]
+    attr, id_field, _label = spec if spec is not None else ("", "", "")
+    item = None if spec is None else next(
+        (i for i in getattr(STATE, attr) if getattr(i, id_field) == instance_id), None)
     if item is None:
         # A DECLARED Program is its own program: its id IS the `program_members` key, so the
-        # membership check decides it like the seed program's. Any other declared class has
-        # no program here and stays withheld (deny by default).
-        if class_uri == FIN + "Program" and any(
-                r.class_uri == class_uri and r.instance_id == instance_id for r in INSTANCES):
-            return instance_id
-        return None
+        # membership check decides it like the seed program's. Any other declared instance has
+        # the program its row names, and with none it stays withheld (deny by default).
+        row = next((r for r in INSTANCES
+                    if r.class_uri == class_uri and r.instance_id == instance_id), None)
+        if row is None:
+            return None
+        # The non-Program branch below is unreachable by reach: `_members_of` always attaches `program`
+        # to a declared member that names one, and `_visible_to`, this function's only caller, reads
+        # `m["program"]` before it asks. Kept as the fail-closed answer for a caller that is not it.
+        return instance_id if class_uri == FIN + "Program" else row.program
     if class_uri == FIN + "Program":
         return item.program_id or None
     if class_uri == FIN + "WorkPackage":
@@ -2345,7 +3037,9 @@ def _why_refused(caller: str) -> str:
 
 def _visible_to(caller: str, members: list[dict[str, Any]],
                 why: Optional[collections.Counter] = None) -> list[dict[str, Any]]:
-    """The members whose program the caller may view. Withheld is unknown: no marker is added.
+    """The members whose program the caller may view, one entry per (class, id). Withheld is unknown:
+    no marker is added. An asset or declared member that carries a `program` comes back with
+    `programs`, the sorted list of every program the caller may view it in, and no `program`.
 
     One check per distinct program, through `_can_view` (which holds the svc/empty rules).
     `httpx.HTTPError` propagates. `why`, when given, counts one reason per WITHHELD member; it
@@ -2355,7 +3049,8 @@ def _visible_to(caller: str, members: list[dict[str, Any]],
     refusal: dict[str, str] = {}
     out: list[dict[str, Any]] = []
     for m in members:
-        prog = _program_of(m["class_uri"], m["instance_id"])
+        # An asset or declared member carries its own program; any other is decided as before.
+        prog = m["program"] if m.get("program") else _program_of(m["class_uri"], m["instance_id"])
         if prog is None:
             if why is not None:
                 why["program_undecidable"] += 1
@@ -2368,10 +3063,25 @@ def _visible_to(caller: str, members: list[dict[str, Any]],
             out.append(m)
         elif why is not None:
             why[refusal[prog]] += 1
-    return out
+    # One entry per (class, id). A member that carries a program is offered ONCE, naming every program
+    # the caller may view it in (`programs`, sorted, and no `program`): Engine O reads only
+    # `instance_id/class_uri/label/score/matched_on`, so one entry per program would reach the router
+    # as identical candidates. Its provenance is the first member's, in program order. A member whose
+    # program `_program_of` decides (the seed) is unchanged.
+    first: dict[tuple[str, str], dict[str, Any]] = {}
+    programs: dict[tuple[str, str], set[str]] = {}
+    for m in out:
+        key = (m["class_uri"], m["instance_id"])
+        first.setdefault(key, m)
+        if m.get("program"):
+            programs.setdefault(key, set()).add(m["program"])
+    return [{**{k: v for k, v in m.items() if k != "program"}, "programs": sorted(programs[key])}
+            if key in programs else m for key, m in first.items()]
 
 
-def _candidates(text: str, class_uri: Optional[str]) -> list[dict[str, Any]]:
+def _candidates(text: str, class_uri: Optional[str],
+                members_by_class: Optional[dict[str, list[dict[str, Any]]]] = None
+                ) -> list[dict[str, Any]]:
     """Exact, then case-insensitive, then contained phrase, then token overlap.
 
     DETERMINISTIC, NO MODEL, and each tier carries a DISTINCT score so the caller's gate can
@@ -2397,7 +3107,8 @@ def _candidates(text: str, class_uri: Optional[str]) -> list[dict[str, Any]]:
     for uri in _RESOLVABLE:
         if class_uri and class_uri != uri:
             continue
-        for member in _members_of(uri):
+        for member in (members_by_class[uri] if members_by_class is not None
+                       else _members_of(uri)):
             # `_members_of` now emits `instance_id`; this is its INTERNAL consumer and it
             # broke with the rename. The law that caught it is the same one that produced the
             # rename: read the consumer of what you fixed — including the ones inside your
@@ -2460,6 +3171,8 @@ def _candidates(text: str, class_uri: Optional[str]) -> list[dict[str, Any]]:
                 # produced candidates that resolved "successfully" with no usable id.
                 "instance_id": ident, "label": label,
                 "class_uri": uri, "score": round(score, 3),
+                # An asset or declared member says which program it is of and where it came from.
+                **{k: member[k] for k in ("program", "provenance") if k in member},
             })
     out.sort(key=lambda c: (-c["score"], c["instance_id"]))
     return out
@@ -2478,7 +3191,8 @@ def _local_name(uri: Optional[str]) -> str:
 
 
 def _empty_reason(*, identifier: Optional[str], class_uri: Optional[str], seen: int,
-                  withheld: "collections.Counter") -> str:
+                  withheld: "collections.Counter",
+                  declared: Optional[dict[str, list[dict[str, Any]]]] = None) -> str:
     """The first cause, in pipeline order, that explains an empty answer."""
     if identifier is not None:
         needle = identifier.strip()
@@ -2489,7 +3203,7 @@ def _empty_reason(*, identifier: Optional[str], class_uri: Optional[str], seen: 
     if class_uri is not None:
         if class_uri not in _RESOLVABLE:
             return "class_not_held"
-        if not _members_of(class_uri):
+        if not _members_of(class_uri, declared):
             return "class_has_no_members"
     if seen == 0:
         return "no_match"
@@ -2503,12 +3217,14 @@ def _empty_reason(*, identifier: Optional[str], class_uri: Optional[str], seen: 
 # one, and the directory unset or unreachable. `service_caller` is "no person identity on a call
 # that needs one": the body names a service and no person.
 _EMPTY_FAULTS = frozenset({"no_identity", "service_caller", "directory_unconfigured",
-                           "directory_unreachable"})
+                           "directory_unreachable", "asset_unread"})
 
 
 def _log_empty(event: str, *, identifier: Optional[str], class_uri: Optional[str], seen: int,
                withheld: "collections.Counter", user_email: str,
-               reason: Optional[str] = None) -> None:
+               reason: Optional[str] = None,
+               declared: Optional[dict[str, list[dict[str, Any]]]] = None,
+               code: Optional[str] = None) -> None:
     """One line saying why an answer came back empty (an empty answer says why, in the
     log; the architect, 2026-11-24).
 
@@ -2523,7 +3239,7 @@ def _log_empty(event: str, *, identifier: Optional[str], class_uri: Optional[str
     """
     if reason is None:
         reason = _empty_reason(identifier=identifier, class_uri=class_uri, seen=seen,
-                               withheld=withheld)
+                               withheld=withheld, declared=declared)
     fault = reason in _EMPTY_FAULTS or (
         reason == "withheld_mixed" and any(k in _EMPTY_FAULTS for k in withheld))
     level = logging.WARNING if fault else logging.INFO
@@ -2542,23 +3258,82 @@ def _log_empty(event: str, *, identifier: Optional[str], class_uri: Optional[str
     else:
         body_caller = "matches_bearer" if body == bearer_id.casefold() else "differs_from_bearer"
     classes = [class_uri] if class_uri in _RESOLVABLE else ([] if class_uri else list(_RESOLVABLE))
-    declared = sum(1 for r in INSTANCES if r.class_uri in classes)
+    declared_n = sum(1 for r in INSTANCES if r.class_uri in classes)
     tally = ",".join(f"{k}:{withheld[k]}" for k in sorted(withheld)) or "-"
     count_name = "matched" if event == "fin.resolve_empty" else "members"
     _reason_log.log(
         level,
         "%s reason=%s class=%s %s=%d withheld=%s bearer=%s verified=%s body_caller=%s "
-        "dataset_urn_set=%s declared_instances=%d",
+        "dataset_urn_set=%s declared_instances=%d%s",
         event, reason, _local_name(class_uri), count_name, seen, tally, bearer, verified,
-        body_caller, "true" if asset_inputs.dataset_urn() else "false", declared,
+        body_caller, "true" if asset_inputs.dataset_urn() else "false", declared_n,
+        f" code={_local_name(code)}" if code else "",
     )
+
+
+def _declared_versions() -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """(contract_id, labels) for every declared dataset row whose contract declares a version
+    dimension, one per contract, by contract_id. `DECLARED` is read at call time."""
+    found = {r.contract.contract_id: tuple(r.contract.versions) for r in DECLARED.values()
+             if r.contract is not None and r.contract.versions}
+    return tuple(sorted(found.items()))
+
+
+def _declared_members(read: Callable[[str], Any], urn: str, contract: Any,
+                      receipts: Optional[list[dict[str, Any]]] = None
+                      ) -> dict[str, list[dict[str, Any]]]:
+    """The members the contract's declarations and the asset give, by class: ONE governed read as
+    the caller (`asset_inputs.read_dimension_rows`), then the pure `dimension_members`. A read that
+    refuses or fails gives NO declared members and one `asset_unread` line naming the refusal's
+    code (never a row value); it is never a 500."""
+    try:
+        with _asset_read_errors(urn):
+            df = asset_inputs.read_dimension_rows(read, urn, contract=contract)
+    except HTTPException as exc:
+        d = exc.detail
+        code = (d.get("status") or d.get("error")) if isinstance(d, dict) else None
+        _log_empty("fin.asset_unread", identifier=None, class_uri=None, seen=0,
+                   withheld=collections.Counter(), user_email="", reason="asset_unread",
+                   code=str(code or f"http_{exc.status_code}"))
+        return {}
+    except Exception as exc:  # a reader fault is not a request fault
+        _log_empty("fin.asset_unread", identifier=None, class_uri=None, seen=0,
+                   withheld=collections.Counter(), user_email="", reason="asset_unread",
+                   code=type(exc).__name__)
+        return {}
+    as_of = (receipts[-1].get("as_of") if receipts else None)
+    return asset_inputs.dimension_members(df, urn, contract, as_of, versions=_declared_versions())
+
+
+def _declared_for(caller: str) -> dict[str, list[dict[str, Any]]]:
+    """`_declared_members` for one listing request: nothing when no dataset is configured (and no
+    read), and an `asset_unread` line, no read, when there is no caller to read as."""
+    urn = asset_inputs.dataset_urn()
+    if not urn:
+        return {}
+    if not caller:
+        _log_empty("fin.asset_unread", identifier=None, class_uri=None, seen=0,
+                   withheld=collections.Counter(), user_email="", reason="asset_unread",
+                   code="no_bearer")
+        return {}
+    receipts: list[dict[str, Any]] = []
+    try:
+        contract = asset_inputs.dataset_contract()
+    except Exception as exc:
+        _log_empty("fin.asset_unread", identifier=None, class_uri=None, seen=0,
+                   withheld=collections.Counter(), user_email="", reason="asset_unread",
+                   code=type(exc).__name__)
+        return {}
+    return _declared_members(_ticketed_reader(receipts), urn, contract, receipts)
 
 
 @app.post("/resolve_instance")
 def resolve_instance(req: ResolveRequest) -> dict[str, Any]:
     """Resolve a spoken finance name to an identifier in this model."""
     caller = _listing_caller(req.user_email, "resolve")
-    cands = [c for c in _candidates(req.identifier, req.class_uri)
+    declared = _declared_for(caller)
+    members_by_class = {uri: _members_of(uri, declared) for uri in _RESOLVABLE}
+    cands = [c for c in _candidates(req.identifier, req.class_uri, members_by_class)
              if c["score"] >= _RESOLVE_FLOOR]
     seen = len(cands)
     withheld: collections.Counter = collections.Counter()
@@ -2571,7 +3346,7 @@ def resolve_instance(req: ResolveRequest) -> dict[str, Any]:
         raise HTTPException(503, f"program membership check failed: {e}") from e
     if not cands:
         _log_empty("fin.resolve_empty", identifier=req.identifier, class_uri=req.class_uri,
-                   seen=seen, withheld=withheld, user_email=req.user_email)
+                   seen=seen, withheld=withheld, user_email=req.user_email, declared=declared)
     return {
         "output_uri": MESH + "InstanceResolution",
         "query": req.identifier,
@@ -2626,8 +3401,9 @@ def enumerate_instances(req: EnumerateRequest) -> dict[str, Any]:
         }
     held: list[dict[str, Any]] = []
     withheld: collections.Counter = collections.Counter()
+    declared = _declared_for(caller)
     try:
-        held = _members_of(req.class_uri)
+        held = _members_of(req.class_uri, declared)
         members = _visible_to(caller, held, withheld)
     except httpx.HTTPError as e:
         _log_empty("fin.enumerate_empty", identifier=None, class_uri=req.class_uri,
@@ -2636,7 +3412,8 @@ def enumerate_instances(req: EnumerateRequest) -> dict[str, Any]:
         raise HTTPException(503, f"program membership check failed: {e}") from e
     if not members:
         _log_empty("fin.enumerate_empty", identifier=None, class_uri=req.class_uri,
-                   seen=len(held), withheld=withheld, user_email=req.user_email)
+                   seen=len(held), withheld=withheld, user_email=req.user_email,
+                   declared=declared)
     if len(members) > req.limit:
         return {
             "output_uri": MESH + "InstanceEnumeration",

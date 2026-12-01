@@ -7978,6 +7978,48 @@
         "summary": "Federated Image"
       }
     },
+    "/finance/drill_rows/download": {
+      "post": {
+        "description": "The rows a drill value names, as a file: a thin relay to finance_agent\n`/drill_rows/download` (the page is `fin_drill_rows`, through `finance_measure` above). Not a\nmesh verb and not an MCP door: an answer cannot carry file bytes. The person's own bearer and\n`authz_id` go with it, so the engine reads the rows as the person. Refusals are\n`finance_measure`'s: the engine's own status and body.",
+        "operationId": "finance_drill_rows_download_finance_drill_rows_download_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinanceMeasureBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Finance Drill Rows Download"
+      }
+    },
     "/finance/measure/{fn}": {
       "post": {
         "description": "A thin relay to finance_agent `/measure/{fn}` (architect ruling 10-30, ruling 1: \"add a\nthin BFF relay for /measure/{fn} (it's what cortex calls anyway). No engine route is exposed\ndirectly.\").\n\nUnlike `plan_measure`, this relay forwards the caller's bearer and `authz_id`, so the engine's\nprogram-visibility check (`_require_visible`) decides for the real caller. The engine's 422\n`needs_slots` is relayed unchanged (it is the declared refusal for a missing slot, not a\npolicy refusal); every other >= 400 goes through `relay_refusal` as `export_package` does.\nA 200 is the engine's envelope, untouched.",

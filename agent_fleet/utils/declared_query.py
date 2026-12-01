@@ -65,13 +65,21 @@ class Select(BaseModel):
 
     ``one`` -- None for no row, the row for one, REFUSED for more (picking would be the store's order).
     ``many`` -- every row, each with every projected variable (None where unbound).
-    ``values`` -- the single projected variable's value from every row, none of them unbound."""
+    ``values`` -- the single projected variable's value from every row, none of them unbound.
+
+    ``added_later`` -- this select joined a verb that runs already journalled an answer for. A run's
+    answer is read back from its journal, so an answer taken before the select existed has no entry
+    for it, and ``returns`` would refuse the run when it next resumes. Declared here, that missing
+    entry is None: the question was not asked. It is never an empty list, which would say it was
+    asked and nothing was found. A select without the mark is still refused when its answer is
+    missing."""
 
     model_config = ConfigDict(extra="forbid")
 
     sparql: str = Field(..., min_length=1)
     cardinality: Literal["one", "many", "values"]
     integers: list[str] = Field(default_factory=list)
+    added_later: bool = False
 
     @model_validator(mode="after")
     def _shape(self) -> "Select":
@@ -146,6 +154,11 @@ class QueryVerb(BaseModel):
             if clash:
                 raise ValueError(f"select {name!r} projects its own parameter(s) {clash}")
         return self
+
+    @property
+    def not_asked(self) -> dict[str, None]:
+        """What an answer journalled before a select existed says for it (``Select.added_later``)."""
+        return {name: None for name, s in self.selects.items() if s.added_later}
 
 
 def candidate_policy_roots(module_path: Path) -> list[Path]:

@@ -90,18 +90,17 @@ def _ollama_reachable() -> bool:
         return False
 
 
-pytestmark = [
-    pytest.mark.live,
-    pytest.mark.skipif(
-        not _docker_available(),
-        reason="Docker not available — LLM connectivity smoke test skipped.",
-    ),
-    pytest.mark.skipif(
-        not _ollama_reachable(),
-        reason=f"Ollama endpoint {_OLLAMA_BASE_URL} not reachable from this "
-               f"host — LLM connectivity smoke test skipped.",
-    ),
-]
+pytestmark = pytest.mark.live
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _requires_docker_and_ollama():
+    """Asked when a live test runs, never at import: the live mark deselects after import."""
+    if not _docker_available():
+        pytest.skip("Docker not available — LLM connectivity smoke test skipped.")
+    if not _ollama_reachable():
+        pytest.skip(f"Ollama endpoint {_OLLAMA_BASE_URL} not reachable from this "
+                    f"host — LLM connectivity smoke test skipped.")
 
 
 def _require_image(image: str) -> None:
