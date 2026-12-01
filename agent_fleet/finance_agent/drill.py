@@ -1,9 +1,10 @@
-"""The drill: the dataset rows a flow amount was computed from, opened from the amount.
+"""The drill: the dataset rows an amount was computed from, opened from the amount.
 
-A flow edge (and a sink member) carries `row_count` and, when the read's receipt has an as-of, an
-opaque `drill` value. `fin_drill_rows` pages the rows the value names; `POST /drill_rows/download`
-serves them as a file. This module is PURE over frames and values: it reads nothing, and every
-rule that needs the engine (the caller, the read, the receipt) is `main`'s.
+A flow edge (and a sink member), a ranked built-in row, a walk's two totals and a series point
+(one that declares its `evidence`) each carry `row_count` and, when the read's receipt has an
+as-of, an opaque `drill` value. `fin_drill_rows` pages the rows the value names; `POST
+/drill_rows/download` serves them as a file. This module is PURE over frames and values: it reads
+nothing, and every rule that needs the engine (the caller, the read, the receipt) is `main`'s.
 
 THE VALUE. `"fd1." + base64url(compact JSON, sorted keys, no padding)` of `{as_of, measure,
 module_sha256, params, path, members}`. It names NO column, NO URN and NO caller: the engine
@@ -13,21 +14,35 @@ claim about what the engine served, checked on the way back and never trusted. `
 end to end (ruled 2026-11-23/24): it rides inside the value and is compared byte for byte.
 `members` is set only on a sink edge: the drill is then the rows under those members, never "the
 parent less what is shown". A value is accepted only in the one canonical encoding `encode` writes.
+
+A walk's end on a `minus` row is the root's value: both ends were summed over every row. On a
+`compare` row an end was summed over ONE version's rows, and its value adds `walk_end: start|end`
+to the edge's params (start is `version_b`, end is `version_a`); the engine rebuilds the version
+predicate from its own declaration and the two version params, so the value names no column. A series
+point's value has `params = {program_id, period, series, evidence}`: the row declares, per series,
+which rows a point was computed from (`period`, `through` or `program`), and the value restates
+the word it was served with, so a changed declaration is stale and never a different set of rows.
 """
 from __future__ import annotations
 
 import base64
 import binascii
 import csv
+import hashlib
+import inspect
 import io
 import json
 import re
+import typing
 from decimal import Decimal
-from typing import Any, Optional, Sequence
+from pathlib import Path
+from typing import Any, NamedTuple, Optional, Sequence
 
 try:  # flat in the image (/app), packaged in the repo
+    import asset_inputs as _asset_inputs
     import measures as _measures
 except ImportError:
+    from agent_fleet.finance_agent import asset_inputs as _asset_inputs
     from agent_fleet.finance_agent import measures as _measures
 
 DRILL_FN = "fin_drill_rows"
@@ -37,6 +52,8 @@ DRILL_PAGE_MAX = 500
 #: The formats the drill declares, served in `downloads` (cortex has no button of its own).
 DOWNLOADS = ({"label": "CSV", "format": "csv"},)
 FORMATS = frozenset(d["format"] for d in DOWNLOADS)
+#: The ends of a walk, as a compare row's drill value names them (`walk_end`).
+WALK_ENDS = ("start", "end")
 PAGE_PARAMS = ("drill", "offset", "limit")
 DOWNLOAD_PARAMS = ("drill", "format")
 _KEYS = frozenset({"as_of", "measure", "module_sha256", "params", "path", "members"})
@@ -105,6 +122,160 @@ def check_depth(doc: dict[str, Any], levels: Sequence[str]) -> None:
     if len(doc["path"]) > deepest or any(len(m) > deepest or m[:len(doc["path"])] != doc["path"]
                                           for m in members or ()):
         raise DrillInvalid
+
+
+# ── a built-in that opens ───────────────────────────────────────────────────────────────────
+
+class Opens(NamedTuple):
+    """How a built-in's ranked rows open to dataset rows: the parameter that names the level, the
+    row key that names the entity at it, and the module whose bytes the value pins."""
+    level_param: str
+    key: str
+    module: Any
+
+
+#: The built-ins whose amounts are computed from the dataset rows whose level column is the row's
+#: entity, over the asset. A built-in not here opens nothing.
+BUILTIN_OPENS: dict[str, Opens] = {
+    "fin_variance_drivers": Opens(level_param="level", key="entity_id",
+                                  module=_measures.variance_driver_ranking),
+}
+
+
+def _declared_levels(fn: str) -> tuple[str, ...]:
+    """The levels `fn` accepts, read from its signature: the `Literal` of its level parameter."""
+    func = getattr(_measures, fn)
+    return typing.get_args(typing.get_type_hints(func)[BUILTIN_OPENS[fn].level_param])
+
+
+#: `{fn: its accepted levels}`; a level's dataset column is the level's own name.
+BUILTIN_LEVELS: dict[str, tuple[str, ...]] = {fn: _declared_levels(fn) for fn in BUILTIN_OPENS}
+#: `{fn: the sha256 of its module's bytes}`, once: the value pins it, and a changed module is stale.
+BUILTIN_MODULE_SHA256: dict[str, str] = {
+    fn: hashlib.sha256(Path(o.module.__file__).read_bytes()).hexdigest() for fn, o in BUILTIN_OPENS.items()}
+
+for _fn, _levels in BUILTIN_LEVELS.items():
+    if not _levels or any(level not in _asset_inputs.COLUMNS for level in _levels):
+        raise RuntimeError(f"{_fn}: a level that is not a dataset column cannot open to its rows")
+
+
+def builtin_level(fn: str, params: dict[str, Any]) -> str:
+    """The level `fn` answers at: the param given, else the signature's own default."""
+    name = BUILTIN_OPENS[fn].level_param
+    default = inspect.signature(getattr(_measures, fn)).parameters[name].default
+    return params.get(name, default)
+
+
+def window_text(periods: Sequence[str]) -> str:
+    """A window as the value carries it: the canonical JSON of its periods, ordered and unique."""
+    return json.dumps(list(periods), separators=(",", ":"))
+
+
+def window_periods(text: Any) -> list[str]:
+    """The periods a value's window names, or `DrillInvalid`: a non-empty JSON list of strings
+    written exactly as `window_text` writes it."""
+    try:
+        got = json.loads(text) if isinstance(text, str) else None
+    except (ValueError, RecursionError):
+        got = None
+    if not _strings(got) or not got or window_text(got) != text:
+        raise DrillInvalid
+    return got
+
+
+def annotate_builtin(fn: str, rows: list[dict[str, Any]], frame: Any, scope: str, *, as_of: Optional[str],
+                     params: dict[str, Any], window: Optional[Sequence[str]]) -> None:
+    """In place: `row_count` on every ranked row, counted from `frame` (the frame the amounts were
+    reduced from) under the row's entity at the answer's level, and a `drill` when `as_of` is a string."""
+    opens = BUILTIN_OPENS[fn]
+    level = builtin_level(fn, params)
+    counts = prefix_counts(frame, [scope, level])
+    value_params = {"program_id": params["program_id"], "level": level}
+    if window is not None:
+        value_params["window"] = window_text(window)
+    for row in rows:
+        path = (str(row[opens.key]),)
+        row["row_count"] = counts.get(path, 0)
+        if as_of is not None:
+            row["drill"] = encode(as_of=as_of, measure=fn, module_sha256=BUILTIN_MODULE_SHA256[fn],
+                                  params=value_params, path=path, members=None)
+
+
+# ── a walk's two totals ─────────────────────────────────────────────────────────────────────
+
+def annotate_walk(walk: dict[str, dict[str, Any]], df: Any, *, versions: Optional[dict[str, str]],
+                  version_column: Optional[str], as_of: Optional[str], measure: str, module_sha256: str,
+                  params: dict[str, str]) -> None:
+    """In place: `row_count` on each end of `walk` ({start, end}), counted from `df` (the frame the
+    totals were summed from), and a `drill` when `as_of` is a string. `versions` is None for a
+    `minus` row, whose two ends were summed over EVERY row: each carries the root's count and the
+    root's value. For a `compare` row it is `{"start": version_b, "end": version_a}`: an end counts
+    the rows of its own version and its value adds `walk_end`."""
+    counts = (dict(df.group_by(version_column).len().iter_rows()) if versions is not None else {})
+    for name, end in walk.items():
+        value_params = params if versions is None else {**params, "walk_end": name}
+        end["row_count"] = df.height if versions is None else counts.get(versions[name], 0)
+        if as_of is not None:
+            end["drill"] = encode(as_of=as_of, measure=measure, module_sha256=module_sha256,
+                                  params=value_params, path=(), members=None)
+
+
+def walk_end_rows(df: Any, version_column: str, params: dict[str, str]) -> Any:
+    """The rows of `df` a compare row's end was summed over: its version's. `params` is the value's,
+    already checked to hold `walk_end` as "start" or "end"."""
+    import polars as pl
+    version = params["version_b"] if params["walk_end"] == "start" else params["version_a"]
+    return df.filter(pl.col(version_column) == version)
+
+
+# ── a series point ──────────────────────────────────────────────────────────────────────────
+
+def annotate_series(rows: list[dict[str, Any]], df: Any, *, period_column: str, calendar: Sequence[str],
+                    evidence: dict[str, str], as_of: Optional[str], measure: str, module_sha256: str,
+                    program_id: str) -> None:
+    """In place: on each row (a period), `evidence: {<series key>: {row_count, drill}}` for the series
+    in `evidence` ({key: word}), counted from `df` (the frame the points were reduced from) in ONE
+    pass over it; `drill` only when `as_of` is a string. `calendar` is the row's labels in order, so
+    `through` runs in calendar order."""
+    per_period = dict(df.group_by(period_column).len().iter_rows())
+    through: dict[str, int] = {}
+    running = 0
+    for label in calendar:
+        running += per_period.get(label, 0)
+        through[label] = running
+    for row in rows:
+        period = row["period"]
+        counts = {_asset_inputs.EVIDENCE_PERIOD: per_period.get(period, 0),
+                  _asset_inputs.EVIDENCE_THROUGH: through.get(period, 0),
+                  _asset_inputs.EVIDENCE_PROGRAM: df.height}
+        row["evidence"] = {}
+        for key, word in evidence.items():
+            row["evidence"][key] = {"row_count": counts[word]}
+            if as_of is not None:
+                row["evidence"][key]["drill"] = encode(
+                    as_of=as_of, measure=measure, module_sha256=module_sha256,
+                    params={"program_id": program_id, "period": period, "series": key, "evidence": word},
+                    path=(), members=None)
+
+
+def series_rows(df: Any, period_column: str, calendar: Sequence[str], word: str, period: str) -> Any:
+    """The rows of `df` a series point was computed from: its own period's, every row up to and
+    including it in the CALENDAR's order (never the labels', which sort P10 before P2), or all of them."""
+    import polars as pl
+    if word == _asset_inputs.EVIDENCE_PROGRAM:
+        return df
+    if word == _asset_inputs.EVIDENCE_PERIOD:
+        return df.filter(pl.col(period_column) == period)
+    order = {label: i for i, label in enumerate(calendar)}
+    position = pl.col(period_column).replace_strict(order, return_dtype=pl.Int64)
+    return df.filter(position <= order[period])
+
+
+def series_scope(word: str, period: str) -> Optional[tuple[str, str]]:
+    """`(period, basis)` for `dataset_provenance`, as the point's rows read: a `program` read names no period."""
+    if word == _asset_inputs.EVIDENCE_PROGRAM:
+        return None
+    return (period, "period" if word == _asset_inputs.EVIDENCE_PERIOD else "cumulative")
 
 
 # ── the rows under a path ───────────────────────────────────────────────────────────────────

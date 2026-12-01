@@ -71,6 +71,11 @@ DRILL_MAX_ROWS_ENV = "FIN_DRILL_MAX_ROWS"    # the most rows one drill DOWNLOAD 
 DEFAULT_DRILL_MAX_ROWS = 10_000
 URN_PREFIX = "urn:li:dataset:"
 PERIOD_BASES = ("period", "cumulative")    # a flow row's `basis`: the one period, or the program through it
+#: What a series point's figure was computed from, as a row's `render.series[].evidence` declares it
+#: (only a declaration can name it): the point's own period's rows, every row of the calendar up to
+#: and including it, or all the program's rows in the read.
+EVIDENCE_PERIOD, EVIDENCE_THROUGH, EVIDENCE_PROGRAM = "period", "through", "program"
+EVIDENCE_WORDS = (EVIDENCE_PERIOD, EVIDENCE_THROUGH, EVIDENCE_PROGRAM)
 #: The finance namespace, STATED ONCE: `main.FIN` is this, and a contract's `fin:X` CURIE expands with it.
 FIN = "http://invincible-agent/fin#"
 FIN_CURIE = "fin:"
@@ -117,6 +122,11 @@ CARRIED: tuple[str, ...] = ("programs", "control_accounts", "work_packages", "fa
 class AssetState(FinanceState):
     """A `FinanceState` the contract's columns filled. The collections they do not fill are `uncarried`."""
     uncarried = frozenset(f.name for f in dataclasses.fields(FinanceState) if f.name not in CARRIED)
+    #: The frame this state's facts came from (after any account narrowing), set by
+    #: `state_from_rows`. Not a dataclass field: equality, `uncarried` and `with_uncarried_from`
+    #: never see it. The drill counts a ranked row's rows from it, so a count and an amount are
+    #: from one read.
+    frame = None
 
 
 def with_uncarried_from(state: AssetState, seed: FinanceState) -> FinanceState:
@@ -453,19 +463,11 @@ def _rows_under_account(df: Any, contract: Any, path: tuple[str, ...]) -> Any:
     return under
 
 
-def state_from_rows(df: Any, program_id: str, contract: Any,
-                    account: Optional[tuple[str, ...]] = None) -> FinanceState:
-    """A real `FinanceState` from one program's rows. PURE over the frame.
-
-    `account` is a control account's path: the state then holds that account's rows only, under its
-    own name (`account[-1]`) and labelled with its path, so two accounts with one name under two
-    parents are never one figure. Every check below runs on the WHOLE read first.
-
-    Raises `NotInModel` for an empty frame, `ContractViolation` for any rule broken. The values
-    (`check_contract_values`), the key and the dependencies are the `contract`'s, as for a dataset
-    row's read.
-    The frame is expected to hold the asked program ONLY; a row of another program is a
-    violation, so a read that forgot its filter fails loudly rather than blending programs."""
+def check_state_rows(df: Any, program_id: str, contract: Any) -> None:
+    """The checks a state's rows pass before a state is built from them, on the WHOLE frame:
+    the schema, the values, an empty read (`NotInModel`), another program's rows, the key and
+    dependencies, and a period outside the calendar. Shared by `state_from_rows` and the drill's
+    read of a built-in's rows, so the two cannot disagree on what a sound read is."""
     check_contract_schema(df.schema, contract, COLUMNS)
     # Before other_program_rows, so a null outranks it; check_contract_rows reruns it, a no-op here.
     check_contract_values(df, contract)
@@ -482,10 +484,26 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
         raise ContractViolation("period_outside_calendar",
                                 "a period outside the fiscal calendar")
 
+
+def state_from_rows(df: Any, program_id: str, contract: Any,
+                    account: Optional[tuple[str, ...]] = None) -> FinanceState:
+    """A real `FinanceState` from one program's rows. PURE over the frame.
+
+    `account` is a control account's path: the state then holds that account's rows only, under its
+    own name (`account[-1]`) and labelled with its path, so two accounts with one name under two
+    parents are never one figure. Every check below runs on the WHOLE read first.
+
+    Raises `NotInModel` for an empty frame, `ContractViolation` for any rule broken. The values
+    (`check_contract_values`), the key and the dependencies are the `contract`'s, as for a dataset
+    row's read.
+    The frame is expected to hold the asked program ONLY; a row of another program is a
+    violation, so a read that forgot its filter fails loudly rather than blending programs."""
+    check_state_rows(df, program_id, contract)
     if account is not None:
         df = _rows_under_account(df, contract, account)
     first = df.row(0, named=True)
     state = AssetState()
+    state.frame = df
     state.programs.append(Program(program_id=program_id, name=first["program_name"],
                                   bac=first["program_bac"]))
     accounts: dict[str, str] = {}   # work_package -> control_account, first appearance order
@@ -891,8 +909,22 @@ def read_dataset_series(read: Callable[[str], Any], urn: str, *, scope: str, per
                         status: str, per_period: tuple[str, ...], per_program: tuple[str, ...],
                         program_id: str, contract: Any,
                         calendar: tuple[str, ...] | None = None) -> SeriesRead:
-    """`read_rows` for a dataset row drawn as MULTI_SERIES: the rows of ONE program of the ROW'S
-    columns, reduced the two ways the row may ask and no other.
+    """`read_rows` for a dataset row drawn as MULTI_SERIES: `series_frame`, reduced by
+    `reduce_series_frame`. The two are split as `dataset_frame` and `reduce_dataset_frame` are: the
+    drill pages the frame's rows, and a point's count is read off the frame its figure came from."""
+    df = series_frame(read, urn, scope=scope, period=period, status=status, per_period=per_period,
+                      per_program=per_program, program_id=program_id, contract=contract,
+                      calendar=calendar)
+    return reduce_series_frame(df, period=period, status=status, per_period=per_period,
+                               per_program=per_program, calendar=calendar)
+
+
+def series_frame(read: Callable[[str], Any], urn: str, *, scope: str, period: str,
+                 status: str, per_period: tuple[str, ...], per_program: tuple[str, ...],
+                 program_id: str, contract: Any,
+                 calendar: tuple[str, ...] | None = None) -> Any:
+    """The ROWS a dataset row drawn as MULTI_SERIES reads: the rows of ONE program of the ROW'S
+    columns, selected.
 
     The schema is checked against the row's `contract` before a row is collected, as
     `read_dataset_rows` checks it. The filter keeps the rows whose `scope` column is `program_id`;
@@ -901,11 +933,9 @@ def read_dataset_series(read: Callable[[str], Any], urn: str, *, scope: str, per
     contract's value rules, key and dependencies are checked over every contract column the frame
     carries (`check_contract_rows`).
 
-    A `per_period` column is summed over the program's rows at each period (exactly, as Decimal).
-    A `per_program` column, and the `status` column when the row names one, is declared determined
-    by the scope (held at load), so the dependency check leaves it one value across the program's
-    rows. A period, or the status, outside the fiscal calendar is `period_outside_calendar`. A
-    message names the rule and the column, never a row's value.
+    A period, or the status, outside the fiscal calendar is `period_outside_calendar`. A message
+    names the rule and the column, never a row's value. The frame is every row of the program,
+    collected; `reduce_series_frame` reduces it.
 
     `calendar` is the labels of the row's declared calendar, in order, looked up by the caller. None
     (the row's calendar is no longer declared) is the empty calendar: every period is outside it."""
@@ -945,6 +975,19 @@ def read_dataset_series(read: Callable[[str], Any], urn: str, *, scope: str, per
     calendar = list(calendar or ())
     if not df[period].is_in(calendar).all() or (status and df[status][0] not in calendar):
         raise ContractViolation("period_outside_calendar", "a period outside the fiscal calendar")
+    return df
+
+
+def reduce_series_frame(df: Any, *, period: str, status: str, per_period: tuple[str, ...],
+                        per_program: tuple[str, ...],
+                        calendar: tuple[str, ...] | None = None) -> SeriesRead:
+    """`series_frame`'s rows as `read_dataset_series` returns them.
+
+    A `per_period` column is summed over the program's rows at each period (exactly, as Decimal).
+    A `per_program` column, and the `status` column when the row names one, is declared determined
+    by the scope (held at load), so the dependency check leaves it one value across the program's
+    rows."""
+    calendar = list(calendar or ())
     sums: dict[str, dict[str, Decimal]] = {}
     for r in df.select([period, *per_period]).iter_rows():
         at = sums.setdefault(r[0], {c: Decimal(0) for c in per_period})

@@ -630,7 +630,7 @@ _BUSY = """
 
 # The same fault code on a second node of the same module: every path is walked twice.
 mil:dmc-ODMRAD-A-34-10-01-00A-421A-A mil:hasFaultCode x:fc ; mil:hasWarning "Isolation warning." ;
-    mil:refersToDataModule x:desc , x:many .
+    mil:refersToDataModule x:desc , x:many , x:nolabel .
 x:fc mil:hasFaultCodeValue "MRAD-ARR-0417" ; mil:hasFaultCodeText "Array module fault, section 3." .
 
 # A module that is no procedure: its tool is not asked for, its warning is.
@@ -663,6 +663,15 @@ x:w10 rdfs:label "warning 10" ; mil:hasWarningText "same" .
 
 # A module the isolation module does not refer to.
 x:far a mil:DataModule ; rdfs:label "X-FAR" ; mil:hasWarning "far away" .
+
+# A module with no label of its own: its warning is not lost with it.
+x:nolabel a mil:DataModule ; mil:hasWarning "No label." .
+
+# Another fault, of another isolation module, with warnings of its own. They are not this fault's.
+x:otherfi a mil:FaultIsolationDataModule ; rdfs:label "X-OTHER-421" ; mil:hasFaultCode x:otherfc ;
+    mil:hasWarning "Other isolation." ; mil:refersToDataModule x:otherproc .
+x:otherfc mil:hasFaultCodeValue "OTHER-0001" ; mil:hasFaultCodeText "Another fault." .
+x:otherproc a mil:ProcedureDataModule ; rdfs:label "X-OTHER-520" ; mil:hasWarning "Other procedure." .
 """
 
 
@@ -703,10 +712,11 @@ def test_P_EVERY_ITEM_IS_LISTED_ONCE():
 
 
 def test_P_ANY_WARNING_BEFORE_I_START_IS_EVERY_WARNING_OF_THE_MODULE_AND_THOSE_IT_REFERS_TO():
-    """The maintainer's question. Every warning is returned, with a null paragraph where the graph
-    has only its words, and in the order the manual numbers them."""
+    """The maintainer's question. Every warning the graph holds for THIS fault is returned, with a null
+    paragraph or module where the graph has only its words, in the order the manual numbers them."""
     cut = "Disconnect power before removal."
     assert [(r["dmc"], r["warning"], r["text"]) for r in _busy("warnings")] == [
+        (None, None, "No label."),
         ("ODMRAD-A-34-10-01-00A-421A-A", None, "Isolation warning."),
         (_RM, "warning 1", cut), (_INS, "warning 1", cut),
         ("X-DESC", None, "No node."),
