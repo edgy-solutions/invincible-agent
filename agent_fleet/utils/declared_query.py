@@ -37,10 +37,13 @@ builds each select with those variables added to its projection (``build_selects
 documents=True)``), asks about every id the rows name (``documents_read``), then cuts each row back
 to the declared projection (``to_projection``). So the answer is the one an unchecked build gives.
 
-SO A SELECT THAT NAMES A DOCUMENT TAKES NO ``LIMIT`` OR ``OFFSET`` (gov, on #627). Both count rows,
-and the checked build's rows are not the unchecked build's: on a DISTINCT select, the added
-variables split one row into several before the limit applies, so ``LIMIT 2`` would return fewer
-of the declared rows and ``OFFSET 1`` more. The loader refuses them. A select with
+SO A SELECT THAT NAMES A DOCUMENT TAKES NO ``LIMIT``, ``OFFSET``, ``GROUP BY`` OR ``HAVING`` (gov,
+on #627 and #632). Each counts or groups rows, and the checked build's rows are not the unchecked
+build's. On a DISTINCT select, the added variables split one row into several before the limit
+applies, so ``LIMIT 2`` would return fewer of the declared rows and ``OFFSET 1`` more. Under a
+``GROUP BY`` the added variables are not group keys: the checked build keeps one document per group,
+so the check never sees the others the answer rests on, and a ``HAVING`` that counts them tells
+the person a document exists that they may not read. The loader refuses all four. A select with
 ``documents: []`` builds the same text either way and keeps them.
 """
 from __future__ import annotations
@@ -67,8 +70,8 @@ _SHAPE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _FORBIDDEN = re.compile(r"\b(GRAPH|SERVICE|FROM)\b", re.IGNORECASE)
-# Modifiers that count rows: refused in a select that names documents (module docstring).
-_COUNTS_ROWS = re.compile(r"\b(LIMIT|OFFSET)\b", re.IGNORECASE)
+# Modifiers that count or group rows: refused in a select that names documents (module docstring).
+_COUNTS_OR_GROUPS_ROWS = re.compile(r"\b(LIMIT|OFFSET|GROUP\s+BY|HAVING)\b", re.IGNORECASE)
 # engine-o's own rule (ontology_service/main.py, execute_sparql): a GRAPH clause is the keyword
 # followed by an IRI or a variable. A VALUE that matches it would make engine-o skip its scope.
 _SCOPE_SKIP = re.compile(r"\bGRAPH\s*[<?$]", re.IGNORECASE)
@@ -136,10 +139,12 @@ class Select(BaseModel):
         if unread:
             raise ValueError(f"documents {unread} are not variables of the select's body, so no "
                              "row could name the document it reads")
-        counted = sorted({w.upper() for w in _COUNTS_ROWS.findall(m.group("tail"))})
+        counted = sorted({re.sub(r"\s+", " ", w.upper())
+                          for w in _COUNTS_OR_GROUPS_ROWS.findall(m.group("tail"))})
         if self.documents and counted:
             raise ValueError(f"{counted} in a select that names documents: the checked build "
-                             "projects the document variables too, so the rows these count are not "
+                             "projects the document variables too, so the rows these count or "
+                             "group are not "
                              "the declared rows and the answer would change when the check is on")
         return self
 

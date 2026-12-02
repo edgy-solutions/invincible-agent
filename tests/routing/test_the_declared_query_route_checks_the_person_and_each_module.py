@@ -324,31 +324,43 @@ def test_a_select_that_does_not_declare_its_modules_properly_does_not_load(docum
     assert Select(sparql=_BODY, cardinality="one", documents=["fi"]).documents == ["fi"]
 
 
-_COUNTED = "SELECT DISTINCT ?a WHERE { ?d <urn:x:has> ?a . } ORDER BY ?a "
+_SELECTED = "SELECT DISTINCT ?a WHERE { ?d <urn:x:has> ?a . } "
+_COUNTED = _SELECTED + "ORDER BY ?a "
+_GROUPED = _SELECTED + "GROUP BY ?a "
 
 
-@pytest.mark.parametrize("tail", ["LIMIT 2", "OFFSET 1", "limit 2 offset 1"],
-                         ids=["limit", "offset", "both-lowercase"])
-def test_a_select_that_names_documents_takes_no_limit_or_offset(tail):
-    """gov on #627: a modifier that counts rows counts the checked build's rows, not the declared
-    ones. The control differs only in `documents`: reading none, the select loads."""
-    with pytest.raises(ValidationError, match="LIMIT|OFFSET"):
-        Select(sparql=_COUNTED + tail, cardinality="many", documents=["d"])
-    assert Select(sparql=_COUNTED + tail, cardinality="many", documents=[]).documents == []
+@pytest.mark.parametrize("tail", [
+    "ORDER BY ?a LIMIT 2", "ORDER BY ?a OFFSET 1", "ORDER BY ?a limit 2 offset 1",
+    "GROUP BY ?a ORDER BY ?a", "group\n  by ?a order by ?a", "HAVING (COUNT(?d) > 1) ORDER BY ?a",
+    "GROUP BY ?a HAVING (COUNT(?d) > 1) ORDER BY ?a",
+], ids=["limit", "offset", "both-lowercase", "group-by", "group-by-lowercase-across-lines",
+        "having", "group-by-having"])
+def test_a_select_that_names_documents_takes_no_modifier_that_counts_or_groups(tail):
+    """gov on #627 and #632: a modifier that counts or groups rows acts on the checked build's
+    rows, not the declared ones. The control differs only in `documents`: reading none, the select
+    loads."""
+    with pytest.raises(ValidationError, match="LIMIT|OFFSET|GROUP BY|HAVING"):
+        Select(sparql=_SELECTED + tail, cardinality="many", documents=["d"])
+    assert Select(sparql=_SELECTED + tail, cardinality="many", documents=[]).documents == []
 
 
-def _answer(documents: list[str], tail: str, *, checked: bool) -> list[str]:
-    """The real build (checked or not) of `_COUNTED + tail` over gov's three triples, cut back by
-    the real `to_projection`. The select is constructed without validation, so the build of one
-    the loader now refuses can still be measured."""
+def _rows(sparql: str, documents: list[str], *, checked: bool):
+    """The real build (checked or not) of `sparql` over gov's three triples, and the rows the
+    store returns for it. The select is constructed without validation, so the build of one the
+    loader now refuses can still be measured."""
     g = rdflib.Graph()
     for d, a in (("d1", "a1"), ("d2", "a1"), ("d3", "a2")):
         g.add((URIRef("urn:x:" + d), URIRef("urn:x:has"), URIRef("urn:x:" + a)))
-    s = Select.model_construct(sparql=_COUNTED + tail, cardinality="many", documents=documents,
+    s = Select.model_construct(sparql=sparql, cardinality="many", documents=documents,
                                integers=[], added_later=False)
     text = build_selects(SimpleNamespace(verb="m", params={}, selects={"s": s}), {},
                          documents=checked)["s"]
-    rows = [{k: str(v) for k, v in r.asdict().items()} for r in g.query(text)]
+    return s, [{k: str(v) for k, v in r.asdict().items()} for r in g.query(text)]
+
+
+def _answer(documents: list[str], tail: str, *, checked: bool) -> list[str]:
+    """`_COUNTED + tail`, cut back by the real `to_projection`."""
+    s, rows = _rows(_COUNTED + tail, documents, checked=checked)
     return [r["a"].removeprefix("urn:x:") for r in to_projection(s, rows)]
 
 
@@ -363,6 +375,28 @@ def test_why_a_counted_select_naming_documents_would_answer_differently_when_che
     assert _answer(["d"], tail, checked=True) == checked
     assert _answer([], tail, checked=True) == _answer([], tail, checked=False) == unchecked
     assert _answer(["d"], "", checked=True) == _answer(["d"], "", checked=False) == ["a1", "a2"]
+
+
+@pytest.mark.parametrize("tail,answer,rests_on", [
+    ("ORDER BY ?a", ["a1", "a2"], {"d1", "d2", "d3"}),
+    ("HAVING (COUNT(?d) > 1) ORDER BY ?a", ["a1"], {"d1", "d2"}),
+], ids=["group-by", "having"])
+def test_why_a_grouped_select_naming_documents_would_check_too_few_documents(
+        tail, answer, rests_on):
+    """gov's measurement on #632, kept as the reason for the refusal above. The checked build adds
+    the document variable to the projection but not to the group, so the store keeps one document
+    per group: the answer is the unchecked one, but the documents handed to the check are fewer
+    than the answer rests on. Under the HAVING, `a1` is answered BECAUSE two documents hold it, so
+    a person refused one of them would learn that it exists."""
+    s, unchecked = _rows(_GROUPED + tail, ["d"], checked=False)
+    assert [r["a"].removeprefix("urn:x:") for r in to_projection(s, unchecked)] == answer
+    s, checked = _rows(_GROUPED + tail, ["d"], checked=True)
+    assert [r["a"].removeprefix("urn:x:") for r in to_projection(s, checked)] == answer
+    handed = {r["d"].removeprefix("urn:x:") for r in checked}
+    assert len(handed) == len(answer) and handed < rests_on, handed
+    # control: the same select without the group hands the check every document it reads
+    s, rows = _rows(_COUNTED, ["d"], checked=True)
+    assert {r["d"].removeprefix("urn:x:") for r in rows} == {"d1", "d2", "d3"}
 
 
 _TYPED = re.compile(r"\?(\w+)\s+a\s+mil:\w*DataModule\b")
