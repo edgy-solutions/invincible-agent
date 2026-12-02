@@ -971,7 +971,8 @@ rows:
       value: http://invincible-agent/cost#CostCategory
       derivation: 'the classifier''s reading, taken from the 0.4.94 leg''s subject (no instance override
         there): on 0.4.93 the resolved instance Lot 9 overrode this class and the recorded subject is
-        that override'
+        that override. Given ProductionLot as input instead, the class is already right without
+        the override, so #506''s regression (the lost override) is hidden and this row cannot fail'
     instance_identifier:
       value: production lot 9
       derivation: the phrase as written, with the kind words 'production lot' directly before the number
