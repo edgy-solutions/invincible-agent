@@ -2838,6 +2838,8 @@ topazSeed:
 #   * A clone failure stops the new pod starting; a rollout then holds on the old pod. EVERY pod
 #     start clones, so while the git host is down a restarted pod stays down, cortex-bff included.
 #     No boards to deliver? `components.cortex-bff: null` and cortex-bff never clones.
+#   * `contracts` holds the deployment's dataset contracts. A delivered `contracts/` REPLACES the
+#     image's for that pod; deliver the calendars they name in `fin_calendar/` too.
 #   * Only the listed dirs reach a pod: the repo also holds users and grants, which an engine
 #     must not see. A row without `optional: true` whose dir is missing from the repo is fatal.
 policyOverlay:
@@ -2853,12 +2855,15 @@ policyOverlay:
       - {dir: fin_instances, env: FIN_INSTANCE_OVERLAY_DIRS, optional: true}
       - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS, optional: true}
       - {dir: fin_variance_selection, env: FIN_VARIANCE_SELECTION_OVERLAY_DIRS, optional: true}
+      - {dir: contracts, env: DATASET_CONTRACT_DIR, optional: true}
     cortex-bff:
       - {dir: canvases, env: CANVAS_OVERLAY_DIRS, optional: true}
       - {dir: exports, env: INGEST_EXPORT_PROFILE_OVERLAY_DIRS, optional: true}
       - {dir: menu_blocks, env: MENU_BLOCK_OVERLAY_DIRS, optional: true}
       # the same measure rows engine-fin reads: their in-row `menu:` blocks are served by /menu_blocks
       - {dir: measure_verbs, env: MEASURE_VERB_OVERLAY_DIRS, optional: true}
+      - {dir: contracts, env: DATASET_CONTRACT_DIR, optional: true}
+      - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS, optional: true}
 
 # STARTUP sync for task_grant_sync ONLY (task_audience `actor` relations —
 # policy/sync/task_grant_sync.py), as a post-install/post-upgrade helm hook Job. Narrower than

@@ -77,6 +77,7 @@ and `_default_dir`'s walk-up reaches `/app/contracts`.
 from __future__ import annotations
 
 import datetime
+import logging
 import os
 import re
 from dataclasses import dataclass, field
@@ -118,9 +119,30 @@ def _default_dir() -> Path:
     return Path("/app/contracts")
 
 
+_fallback_logged = False
+
+
 def contract_dir() -> Path:
-    """Read from the environment at CALL time, as `measure_verbs` reads its directories."""
-    return Path(os.getenv(_DIR_ENV) or str(_default_dir()))
+    """Read from the environment at CALL time, as `measure_verbs` reads its directories.
+
+    A delivered directory REPLACES the image's, it does not sit beside it. This is the "replace"
+    reading, pending Lane 1's answer to "replace or beside". When `DATASET_CONTRACT_DIR` is set but
+    names a directory that does not exist (the chart's optional `contracts` row whose dir the policy
+    repo did not carry), the image's directory is read instead, with ONE info line per process. An
+    existing but EMPTY directory is a delivery: no fallback, and a contract then "has no file"."""
+    global _fallback_logged
+    raw = os.getenv(_DIR_ENV)
+    if not raw:
+        return _default_dir()
+    delivered = Path(raw)
+    if delivered.is_dir():
+        return delivered
+    image = _default_dir()
+    if not _fallback_logged:
+        _fallback_logged = True
+        logging.getLogger(__name__).info(
+            "%s=%s does not exist; reading the image's contracts at %s", _DIR_ENV, delivered, image)
+    return image
 
 
 @dataclass(frozen=True)

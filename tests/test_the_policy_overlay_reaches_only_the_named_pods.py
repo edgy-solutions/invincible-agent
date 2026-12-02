@@ -96,12 +96,18 @@ def test_text_off_by_default_and_the_ref_has_no_default():
                        ("fin_export_profiles", "FIN_EXPORT_PROFILE_OVERLAY_DIRS"),
                        ("fin_instances", "FIN_INSTANCE_OVERLAY_DIRS"),
                        ("fin_calendar", "FIN_CALENDAR_OVERLAY_DIRS"),
-                       ("fin_variance_selection", "FIN_VARIANCE_SELECTION_OVERLAY_DIRS")],
+                       ("fin_variance_selection", "FIN_VARIANCE_SELECTION_OVERLAY_DIRS"),
+                       ("contracts", "DATASET_CONTRACT_DIR")],
         "cortex-bff": [("canvases", "CANVAS_OVERLAY_DIRS"),
                        ("exports", "INGEST_EXPORT_PROFILE_OVERLAY_DIRS"),
                        ("menu_blocks", "MENU_BLOCK_OVERLAY_DIRS"),
-                       ("measure_verbs", "MEASURE_VERB_OVERLAY_DIRS")],
+                       ("measure_verbs", "MEASURE_VERB_OVERLAY_DIRS"),
+                       ("contracts", "DATASET_CONTRACT_DIR"),
+                       ("fin_calendar", "FIN_CALENDAR_OVERLAY_DIRS")],
     }
+    # the dataset contracts and their calendar are optional rows: today's overlays need no change
+    optional = {c: {r["dir"] for r in rows if r.get("optional")} for c, rows in po["components"].items()}
+    assert {"contracts"} <= optional["engine-fin"] and {"contracts", "fin_calendar"} <= optional["cortex-bff"]
 
 
 def test_text_the_sandbox_does_not_turn_it_on():
@@ -197,6 +203,29 @@ def test_d_a_hand_set_path_cannot_disagree_with_what_was_delivered():
         "--set", "cortexBff.env.CANVAS_OVERLAY_DIRS=/elsewhere"))
     assert _env(deps["t-engine-fin"]["containers"][0])["MEASURE_VERB_OVERLAY_DIRS"] == "/policy-overlay/measure_verbs"
     assert _env(deps["t-cortex-bff"]["containers"][0])["CANVAS_OVERLAY_DIRS"] == "/policy-overlay/canvases"
+
+
+@needs_helm
+def test_d_contracts_and_calendars_reach_the_two_pods_and_no_other():
+    """Dataset contracts (and the bff's calendars) are delivered to engine-fin and cortex-bff only, and
+    no container names an env var twice (a duplicate is a last-wins guess; agentFleet.env arrives
+    through the configmap's envFrom, which a container env beats, so it is never a duplicate)."""
+    deps = _deployments(_render(*_ON, values=True))
+    fin = _env(deps["t-engine-fin"]["containers"][0])
+    bff = _env(deps["t-cortex-bff"]["containers"][0])
+    assert fin["DATASET_CONTRACT_DIR"] == "/policy-overlay/contracts"
+    assert fin["FIN_CALENDAR_OVERLAY_DIRS"] == "/policy-overlay/fin_calendar"
+    assert bff["DATASET_CONTRACT_DIR"] == "/policy-overlay/contracts"
+    assert bff["FIN_CALENDAR_OVERLAY_DIRS"] == "/policy-overlay/fin_calendar"
+    init_script = " ".join(_init(deps["t-cortex-bff"])["args"])
+    assert 'delivered contracts' in init_script and 'delivered fin_calendar' in init_script
+    for name, spec in deps.items():
+        for c in spec["containers"]:
+            names = [e["name"] for e in c.get("env", [])]
+            assert len(names) == len(set(names)), (name, sorted({n for n in names if names.count(n) > 1}))
+        if name not in ("t-engine-fin", "t-cortex-bff"):
+            assert "DATASET_CONTRACT_DIR" not in _env(spec["containers"][0]), name
+    assert len(deps) > 10, "positive control"
 
 
 @needs_helm
