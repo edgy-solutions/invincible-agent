@@ -12,7 +12,7 @@ place, and so the image carries the path. Its row `fin_funding_status.yaml` is a
 seed (`source: seed`, `reason: contract carries no funding lines yet`, `ratified_by: owner`)
 until the EV contract carries funding lines (ruled 2026-11-09). A row naming a built-in may carry
 only `measure_id`, `source`, `reason`, `ratified_by`, `name` and `description` (together) and, with them,
-`example_ask` and `group_label`;
+`example_ask`, `group_label` and `default_version`;
 anything else is refused at load. `source` stays required on every such row (an overlay row replaces
 the seed row whole, so a row that left it out would move funding off `seed`). `name` and
 `description` list the built-in in the askable list (each a non-empty string, both or neither; a row
@@ -33,6 +33,16 @@ rows in an overlay:
 (`os.pathsep`-separated, default empty). `MEASURE_VERB_POLICY_DIR` moves the seed. An overlay row
 replaces a row of the same `measure_id` whole; `deleted: true` tombstones one. A malformed row set
 refuses to boot the engine, naming the file.
+
+`default_version` is the one version the built-in reads when its caller names none, over a dataset
+whose contract declares versions (`version_dimension`). It is a non-empty string, stripped; a number, a
+boolean or a date is refused at load ("a version is a string, so quote it": `1.0` is the float 1.0). It
+is refused on a `source: seed` row (the seed has no versions) and on a declared row (which names its
+version itself). With no `default_version` the built-in's `version` slot is mandatory: a question that
+names no version is asked which. At boot, with the deployment contract in hand, a `default_version` that
+is not one of the contract's declared versions, or that sits on a deployment whose contract declares
+none, refuses to start the engine, naming the measure, the file, the default and the versions; no
+request is ever refused for it.
 
 A row cannot loosen program visibility: every finance measure is `can_view_program(program_id)`,
 deny by default, and a `policy.visibility` key is refused at load.

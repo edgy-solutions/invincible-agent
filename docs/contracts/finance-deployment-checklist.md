@@ -57,6 +57,8 @@ neither is refused. A column plays one role. A contract with no `roles` key read
 A drill value (`fin_variance_drivers` rows) carries the fingerprint of the column map it was served
 under; changing the mapping makes an older value open as `drill_stale` (409).
 
+**A contract that declares versions: a built-in reads one.** When the contract declares `version_dimension`, every built-in that reads the dataset answers over ONE version, never a sum across versions. The version column may sit in the grain (it is its own dimension, never a role, the scope, the period or a hierarchy level). A built-in's row may declare `default_version`, one of the contract's versions (the engine refuses to start otherwise, naming the measure, the file, the default and the versions). Without a default the `version` slot is mandatory and a question that omits it is asked for one (422, the versions listed); with a default it is optional and the answer says `version_source: default`. The answer carries `version` and `version_source` and its provenance names the version; a drill value carries it, so a changed version is refused. A contract that declares no versions is unchanged, and a `version` sent to it is refused.
+
 **Every read enforces the whole contract**, not only these columns. A broken rule is a 502
 `asset_contract_violation`, which names the rule and the column but never a value.
 

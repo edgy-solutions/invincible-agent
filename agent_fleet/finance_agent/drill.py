@@ -186,7 +186,8 @@ def window_periods(text: Any) -> list[str]:
 
 
 def annotate_builtin(fn: str, rows: list[dict[str, Any]], frame: Any, contract: Any, *, as_of: Optional[str],
-                     params: dict[str, Any], window: Optional[Sequence[str]]) -> None:
+                     params: dict[str, Any], window: Optional[Sequence[str]],
+                     version: Optional[str] = None) -> None:
     """In place: `row_count` on every ranked row, counted from `frame` (the frame the amounts were
     reduced from) under the row's entity at the answer's level, and a `drill` when `as_of` is a string.
     The value carries `mapping`, the fingerprint of the column map the rows were read under."""
@@ -198,6 +199,8 @@ def annotate_builtin(fn: str, rows: list[dict[str, Any]], frame: Any, contract: 
                     "mapping": _asset_inputs.mapping_fingerprint(contract)}
     if window is not None:
         value_params["window"] = window_text(window)
+    if version is not None:
+        value_params["version"] = version  # a ranked row of one version opens that version's rows
     for row in rows:
         path = (str(row[opens.key]),)
         row["row_count"] = counts.get(path, 0)

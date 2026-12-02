@@ -238,10 +238,12 @@ def ticket_clause(receipt: Mapping[str, Any]) -> str:
     return f"(as of {as_of}, {ticket})"
 
 
-def provenance(urn: str, receipt: Mapping[str, Any]) -> str:
+def provenance(urn: str, receipt: Mapping[str, Any], version: Optional[str] = None) -> str:
     """The `data_provenance` an asset answer carries: the operator's banner, the ticket of the read
-    the answer computed over (`receipt`, the client's) and the URN."""
-    return f"{dataset_banner()} {ticket_clause(receipt)} Source: {urn}"
+    the answer computed over (`receipt`, the client's) and the URN. An answer over a dataset that
+    declares versions says which one it read; one that does not is byte-for-byte what it was."""
+    said = "" if version is None else f" Read: version {version}."
+    return f"{dataset_banner()} {ticket_clause(receipt)} Source: {urn}{said}"
 
 
 def period_phrase(period: str, basis: str) -> str:
@@ -383,6 +385,21 @@ def _generic_problems(contract: Any) -> list[str]:
     return problems
 
 
+def _version_grain(contract: Any) -> set[str]:
+    """The version column when the contract declares versions: the one column besides the roles' own
+    that its grain may hold. Each version's rows are one grain apart; a built-in reads ONE version."""
+    return {contract.version_column} if contract.version_column else set()
+
+
+def _version_collision(contract: Any, role_columns: set[str]) -> list[str]:
+    """The version column is its own dimension: never a column a role is read from."""
+    if contract.version_column not in role_columns:
+        return []
+    return [f"contract {contract.contract_id!r} version column {contract.version_column!r} is also a role's "
+            "column (a mapped role, the scope, the period or a hierarchy level); the version column is "
+            "its own dimension"]
+
+
 def _legacy_problems(contract: Any) -> list[str]:
     cid = contract.contract_id
     problems: list[str] = []
@@ -405,7 +422,8 @@ def _legacy_problems(contract: Any) -> list[str]:
     if contract.scope != SCOPE_ROLE:
         problems.append(f"contract {cid!r} is not scoped by {SCOPE_ROLE}, the column the read filters on")
     problems += _generic_problems(contract)
-    if not contract.key or not set(contract.key) <= GRAIN_ROLES:
+    problems += _version_collision(contract, set(COLUMNS))
+    if not contract.key or not set(contract.key) <= GRAIN_ROLES | _version_grain(contract):
         problems.append(f"contract {cid!r} grain is not one row per ({', '.join(sorted(GRAIN_ROLES))})")
     for column, by in DETERMINED_ROLES:
         if by not in contract.determined_by(column):
@@ -572,8 +590,13 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
 # ── the read ────────────────────────────────────────────────────────────────────────────
 
 def read_rows(read: Callable[[str], Any], urn: str, program_id: str,
-              periods: Optional[list[str]], contract: Any) -> Any:
+              periods: Optional[list[str]], contract: Any, version: Optional[str] = None) -> Any:
     """The program's rows (and the window's, if `periods` is given) as a collected frame.
+
+    `version` is the ONE version a built-in reads, when the contract declares versions: the filter is
+    applied to the lazy frame before the select and the row cap, so the cap counts one version's rows.
+    A contract that declares versions and a call that names none is a programming error (ValueError):
+    the caller resolves the version first (`main._builtin_version`), so no read sums versions.
 
     `read` is `main`'s ticketed reader: it returns the caller's LazyFrame (keeping the read's
     receipt for the answer's provenance), or raises
@@ -582,6 +605,8 @@ def read_rows(read: Callable[[str], Any], urn: str, program_id: str,
     program, or a column the `contract` does not declare, is never collected: the select is every
     contract column the asset carries, as `read_dataset_rows` selects. One timing line per read."""
     import polars as pl
+    if contract.version_column and version is None:  # before any read: a read of one version is the caller's to name
+        raise ValueError(f"contract {contract.contract_id!r} declares versions; a read names the one it reads")
 
     t0 = time.perf_counter()
     try:
@@ -599,6 +624,12 @@ def read_rows(read: Callable[[str], Any], urn: str, program_id: str,
     selected = check_contract_schema(schema, contract, state_columns(contract))
     cap = max_rows()
     q = lf.filter(pl.col(contract.scope) == program_id)
+    if version is not None:
+        # Before the select and the cap, so the cap counts one version's rows and every check after this
+        # read (`check_state_rows`, the determinations) runs on that version. The dataset rows
+        # (`read_dataset_rows`, below) check a declared dependency across EVERY version before their own
+        # filter; a built-in checks it on the version it reads.
+        q = q.filter(pl.col(contract.version_column) == version)
     # The work-package budget form needs every work package, including one with nothing in the
     # window: it reads every period and the window is applied after (`window_rows`).
     if periods is not None and budget_form(contract) != "work_package":
@@ -1183,6 +1214,8 @@ def _role_problems(contract: Any) -> list[str]:
         if column in seen:
             problems.append(f"contract {cid!r} column {column!r} plays two roles, {seen[column]} and {role}")
         seen[column] = role
+    problems += _version_collision(contract, {c for c in mapped.values() if c}
+                                   | {c for c, _ in hierarchy_levels(contract)})
     missing = _contracts.undeclared(contract, cols)
     if missing:
         problems.append(f"contract {cid!r} does not declare column(s): " + ", ".join(missing))
@@ -1209,7 +1242,7 @@ def _role_problems(contract: Any) -> list[str]:
                             f"{m.work_package!r} and {m.period!r}; a cumulative column would be summed twice")
     levels = {column for column, _ in hierarchy_levels(contract)}
     if (not contract.key or not {m.work_package, m.period} <= set(contract.key)
-            or not set(contract.key) <= levels | {m.period}):
+            or not set(contract.key) <= levels | {m.period} | _version_grain(contract)):
         problems.append(f"contract {cid!r} grain is not one row per ({m.work_package}, {m.period}) "
                         "within its hierarchy and period columns")
     if m.program_name is not None and m.program not in contract.determined_by(m.program_name):
