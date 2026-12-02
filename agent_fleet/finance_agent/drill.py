@@ -193,12 +193,26 @@ def annotate_builtin(fn: str, rows: list[dict[str, Any]], frame: Any, scope: str
     value_params = {"program_id": params["program_id"], "level": level}
     if window is not None:
         value_params["window"] = window_text(window)
-    for row in rows:
+    def one(row: dict[str, Any]) -> tuple[str, ...]:
         path = (str(row[opens.key]),)
         row["row_count"] = counts.get(path, 0)
         if as_of is not None:
             row["drill"] = encode(as_of=as_of, measure=fn, module_sha256=BUILTIN_MODULE_SHA256[fn],
                                   params=value_params, path=path, members=None)
+        return path
+
+    for row in rows:
+        if row.get("node_kind") != "other":
+            one(row)
+            continue
+        # THE REMAINDER ROW: it has no entity, so it opens the rows under its MEMBERS (the flow
+        # sink's form: `path` empty, `members` their one-element paths, in member order), and its
+        # count is the sum of theirs. Each member opens as a ranked row does.
+        member_paths = [one(m) for m in row["members"]]
+        row["row_count"] = sum(counts.get(p, 0) for p in member_paths)
+        if as_of is not None:
+            row["drill"] = encode(as_of=as_of, measure=fn, module_sha256=BUILTIN_MODULE_SHA256[fn],
+                                  params=value_params, path=(), members=member_paths)
 
 
 # ── a walk's two totals ─────────────────────────────────────────────────────────────────────

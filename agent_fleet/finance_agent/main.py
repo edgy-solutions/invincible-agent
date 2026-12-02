@@ -1949,7 +1949,14 @@ def _drill_read_builtin(doc: dict[str, Any], caller: str) -> DrillRead:
         raise _drill_stale()
     levels = drill.BUILTIN_LEVELS[fn]
     try:
-        if params["level"] not in levels or len(doc["path"]) != 1 or doc["members"] is not None:
+        # EXACTLY TWO FORMS: a ranked row (one-element path, no members) and the remainder row
+        # (empty path, a non-empty list of DISTINCT one-element member paths).
+        members = doc["members"]
+        ranked_row = len(doc["path"]) == 1 and members is None
+        other_row = (doc["path"] == [] and isinstance(members, list) and len(members) > 0
+                     and all(len(m) == 1 for m in members)
+                     and len({tuple(m) for m in members}) == len(members))
+        if params["level"] not in levels or not (ranked_row or other_row):
             raise drill.DrillInvalid
         window = drill.window_periods(params["window"]) if "window" in params else None
     except drill.DrillInvalid:
@@ -1975,7 +1982,7 @@ def _drill_read_builtin(doc: dict[str, Any], caller: str) -> DrillRead:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     receipt = _the_receipt(receipts, urn)
     _require_as_of(doc, receipt)
-    picked = drill.select(df, [contract.scope, params["level"]], doc["path"], None)
+    picked = drill.select(df, [contract.scope, params["level"]], doc["path"], doc["members"])
     return DrillRead(doc, fn, urn, contract, drill.ordered(picked, contract),
                      asset_inputs.provenance(urn, receipt), receipt)
 
