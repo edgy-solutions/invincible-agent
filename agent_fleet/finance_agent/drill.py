@@ -1,7 +1,7 @@
 """The drill: the dataset rows an amount was computed from, opened from the amount.
 
-A flow edge (and a sink member), a ranked built-in row, a walk's two totals and a series point
-(one that declares its `evidence`) each carry `row_count` and, when the read's receipt has an
+A flow edge (and a sink member), a ranked built-in row, a walk's two totals, a variance candidate
+and a series point (one that declares its `evidence`) each carry `row_count` and, when the read's receipt has an
 as-of, an opaque `drill` value. `fin_drill_rows` pages the rows the value names; `POST
 /drill_rows/download` serves them as a file. This module is PURE over frames and values: it reads
 nothing, and every rule that needs the engine (the caller, the read, the receipt) is `main`'s.
@@ -21,7 +21,9 @@ to the edge's params (start is `version_b`, end is `version_a`); the engine rebu
 predicate from its own declaration and the two version params, so the value names no column. A series
 point's value has `params = {program_id, period, series, evidence}`: the row declares, per series,
 which rows a point was computed from (`period`, `through` or `program`), and the value restates
-the word it was served with, so a changed declaration is stale and never a different set of rows.
+the word it was served with, so a changed declaration is stale and never a different set of rows. A variance candidate's value
+has `params = {program_id, period, category}` and the element as its path; it is held, when it
+comes back, to the selection the program declares then.
 """
 from __future__ import annotations
 
@@ -276,6 +278,23 @@ def series_scope(word: str, period: str) -> Optional[tuple[str, str]]:
     if word == _asset_inputs.EVIDENCE_PROGRAM:
         return None
     return (period, "period" if word == _asset_inputs.EVIDENCE_PERIOD else "cumulative")
+
+
+# ── a variance candidate ────────────────────────────────────────────────────────────────────
+
+def annotate_variances(rows: list[dict[str, Any]], paths: Sequence[Sequence[str]], frames: dict[str, Any],
+                       levels: Sequence[str], *, ranges: dict[str, str], as_of: Optional[str], measure: str,
+                       module_sha256: str, params: dict[str, str]) -> None:
+    """In place: `row_count` on each candidate, counted from the rows its amount was computed from, and
+    a `drill` when `as_of` is a string. `paths[i]` is the element of `rows[i]`; `frames` is
+    `{range: the rows of that range}` and `ranges` is `{category id: its range}`."""
+    counts = {name: prefix_counts(df, levels) for name, df in frames.items()}
+    for row, path in zip(rows, paths, strict=True):
+        category = row["category_id"]
+        row["row_count"] = counts[ranges[category]].get(tuple(path), 0)
+        if as_of is not None:
+            row["drill"] = encode(as_of=as_of, measure=measure, module_sha256=module_sha256,
+                                  params={**params, "category": category}, path=path, members=None)
 
 
 # ── the rows under a path ───────────────────────────────────────────────────────────────────

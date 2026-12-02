@@ -291,6 +291,8 @@ class MeasureVerbRow:
     variances: dict[str, str] = field(default_factory=dict)   # a variance-candidates row: role -> column
     # A dataset row drawn as MULTI_SERIES (`_check_dataset_series`); every other row the defaults.
     scope_column: str = ""
+    control_account_column: str = ""      # a variance-candidates row: the contract's control-account level
+    work_package_column: str = ""         # a variance-candidates row: the contract's work-package level
     period_column: str = ""
     status_column: str = ""               # "" = the row marks no status period
     per_period: dict[str, str] = field(default_factory=dict)    # keyword -> column, summed per period
@@ -1140,6 +1142,8 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         depth=dataset.get("depth"),
         other_threshold=dataset.get("other_threshold"), variances=dataset.get("variances", {}),
         scope_column=dataset.get("scope_column", ""),
+        control_account_column=dataset.get("control_account_column", ""),
+        work_package_column=dataset.get("work_package_column", ""),
         period_column=dataset.get("period_column") or getattr(dataset.get("contract"), "period_column", None) or "",
         status_column=dataset.get("status_column", ""), per_period=dataset.get("per_period", {}),
         per_program=dataset.get("per_program", {}), contract=dataset.get("contract"),
