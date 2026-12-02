@@ -613,6 +613,8 @@ async def lifespan(application: FastAPI):
     _answer_path()
     # MINIO_ACCESS_KEY and MINIO_SECRET_KEY: no default, so a BFF with none refuses the start.
     _require_minio_keys()
+    # NEO4J_PASSWORD: no default either; the BFF reads and writes the graph on most routes.
+    _require_neo4j_password()
     await init_db()
     # A content kind's `on_promotion` row must name a workflow that declares a start this BFF can
     # build; a misdeclared row refuses the start (rows without it are skipped).
@@ -7604,9 +7606,19 @@ async def act_on_human_task(
 # Neo4j Driver Setup
 _NEO4J_URI = os.getenv("NEO4J_URI", "bolt://neo4j:7687")
 _NEO4J_USERNAME = os.getenv("NEO4J_USERNAME", "neo4j")
-_NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "changeme")
+# From configuration only: the lifespan refuses to start without it (`_require_neo4j_password`).
+# The driver is lazy, so building it with a blank password at import connects to nothing.
+_NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "")
 
 neo4j_driver = GraphDatabase.driver(_NEO4J_URI, auth=(_NEO4J_USERNAME, _NEO4J_PASSWORD))
+
+
+def _require_neo4j_password(environ=None) -> None:
+    """Refuse the BFF's start without the graph store's password (it has no default)."""
+    env = os.environ if environ is None else environ
+    if not (env.get("NEO4J_PASSWORD") or "").strip():
+        raise RuntimeError("NEO4J_PASSWORD must be set: the graph store's password has no default")
+
 
 app.add_middleware(
     CORSMiddleware,

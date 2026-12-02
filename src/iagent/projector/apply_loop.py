@@ -786,14 +786,17 @@ def build_loop_from_env() -> ApplyLoop:
 
       NEO4J_URI                 (default: bolt://iagent-neo4j:7687)
       NEO4J_USERNAME            (default: neo4j)
-      NEO4J_PASSWORD            (required for non-default password)
+      NEO4J_PASSWORD            (required: no default, the start is refused without it)
       PROJECTOR_POSTGRES_DSN    (required: no default, the start is refused without it)
       PROJECTOR_POLL_INTERVAL_SECONDS  (default: 0.5)
       PROJECTOR_BATCH_LIMIT     (default: 100)
     """
     neo4j_uri = os.getenv("NEO4J_URI", "bolt://iagent-neo4j:7687")
     neo4j_user = os.getenv("NEO4J_USERNAME", "neo4j")
-    neo4j_password = os.getenv("NEO4J_PASSWORD", "changeme")
+    # No default: the graph store's password is read from configuration, or the start is refused.
+    neo4j_password = os.getenv("NEO4J_PASSWORD", "").strip()
+    if not neo4j_password:
+        raise RuntimeError("NEO4J_PASSWORD must be set: the graph store's password has no default")
     # No default: a DSN carries the database password, and a projector that starts on a literal
     # writes to a database nobody configured.
     postgres_dsn = os.getenv("PROJECTOR_POSTGRES_DSN", "").strip()

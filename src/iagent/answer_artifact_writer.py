@@ -755,7 +755,10 @@ def get_writer() -> Optional[AnswerArtifactWriter]:
 
             uri = os.getenv("NEO4J_URI", "bolt://neo4j:7687")
             user = os.getenv("NEO4J_USERNAME", "neo4j")
-            password = os.getenv("NEO4J_PASSWORD", "changeme")
+            # No default: a missing password lands in the `except` below, which names it.
+            password = os.getenv("NEO4J_PASSWORD", "").strip()
+            if not password:
+                raise RuntimeError("NEO4J_PASSWORD must be set: the graph store's password has no default")
             driver = GraphDatabase.driver(uri, auth=(user, password))
             max_retries = int(os.getenv("ARTIFACT_WRITER_MAX_RETRIES", "3"))
             backoff = float(
