@@ -1,0 +1,64 @@
+{{- /*
+restate-init waits for each engine's ROLLOUT to complete before it registers the engine with Restate.
+
+WHY. The restate-init hook (post-install,post-upgrade) used to poll each engine's /health through its
+Service and then register `http://<engine>:<port>/restate`. Helm does not wait for rollouts before a
+post-upgrade hook, so during a rolling update the OLD pod answered /health and Restate's discovery:
+on the 0.4.94 roll (revision 246) engines A and E were registered from old pods that were killed
+seconds later, and the new service definitions were not in effect until a hand re-registration.
+
+HOW. The Job's init container runs files/restate-init/wait-rollout.sh per engine, which reads the
+Deployment from the in-cluster API and waits for the semantics of `kubectl rollout status`. This file
+holds what that needs: the script (ConfigMap) and `get` on deployments in this namespace only. All are
+NORMAL resources, applied in the main sync so they exist before the post hook runs (the same pattern as
+engine-reregister-job.yaml). `restateInit.waitForRollout: false` renders none of it.
+*/ -}}
+{{- if .Values.restateInit.waitForRollout }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-restate-init
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "invincible-agent.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-restate-init
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "invincible-agent.labels" . | nindent 4 }}
+rules:
+  # Read a Deployment's status. Nothing else: no list, no patch, no other resource.
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-restate-init
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "invincible-agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-restate-init
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-restate-init
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-restate-init-scripts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "invincible-agent.labels" . | nindent 4 }}
+data:
+  wait-rollout.sh: |
+{{ .Files.Get "files/restate-init/wait-rollout.sh" | indent 4 }}
+{{- end }}

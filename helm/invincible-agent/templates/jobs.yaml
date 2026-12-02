@@ -17,6 +17,9 @@ spec:
         {{- include "invincible-agent.selectorLabels" (dict "component" "restate-init" "root" .) | nindent 8 }}
     spec:
       restartPolicy: OnFailure
+      {{- if .Values.restateInit.waitForRollout }}
+      serviceAccountName: {{ .Release.Name }}-restate-init
+      {{- end }}
       {{- include "invincible-agent.avoidStatefulNodes" . | nindent 6 }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
@@ -32,7 +35,25 @@ spec:
               {{- $restateAdmin := (include "invincible-agent.restateAdminUrl" .) }}
               echo "Waiting for Restate Admin at {{ $restateAdmin }}..."
               until curl -sf {{ $restateAdmin }}/health; do sleep 2; done
-              
+              {{- if .Values.restateInit.waitForRollout }}
+              {{- /* Register only from the NEW pods: mid-roll, a Service answers from an old pod. */}}
+              {{- if .Values.engineA.enabled }}
+              sh /restate-init/wait-rollout.sh {{ .Release.Name }}-engine-a
+              {{- end }}
+              {{- if .Values.engineE.enabled }}
+              sh /restate-init/wait-rollout.sh {{ .Release.Name }}-engine-e
+              {{- end }}
+              {{- if .Values.dataAnalyst.enabled }}
+              sh /restate-init/wait-rollout.sh {{ .Release.Name }}-data-analyst
+              {{- end }}
+              {{- if .Values.engineW.enabled }}
+              sh /restate-init/wait-rollout.sh {{ .Release.Name }}-engine-w
+              {{- end }}
+              {{- if .Values.supervisorService.enabled }}
+              sh /restate-init/wait-rollout.sh {{ .Release.Name }}-supervisor
+              {{- end }}
+              {{- end }}
+
               {{- if .Values.engineA.enabled }}
               echo "Waiting for Engine A..."
               until curl -sf http://{{ .Release.Name }}-engine-a{{ include "invincible-agent.svcDomain" . }}:8081/health; do sleep 2; done
@@ -60,6 +81,21 @@ spec:
 
               echo "Awaiting total readiness..."
               sleep 5
+          {{- if .Values.restateInit.waitForRollout }}
+          env:
+            - name: NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+          volumeMounts:
+            - name: restate-init-scripts
+              mountPath: /restate-init
+              readOnly: true
+          {{- end }}
+      {{- if .Values.restateInit.waitForRollout }}
+      volumes:
+        - name: restate-init-scripts
+          configMap:
+            name: {{ .Release.Name }}-restate-init-scripts
+      {{- end }}
       containers:
         - name: register-services
           image: {{ include "invincible-agent.image" (dict "name" "curl" "registry" .Values.utilImages.curl.registry "repository" .Values.utilImages.curl.repository "tag" .Values.utilImages.curl.tag "root" .) }}
