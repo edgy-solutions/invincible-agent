@@ -591,10 +591,12 @@ def _state_row_reads_a_version(fn: str) -> bool:
 def _version_slot(fn: str, contract: Any) -> dict[str, Any]:
     """The `version` slot a built-in registers over a dataset that declares versions: the shape of
     `fin_eac_calculation`'s `method` enum, `values` the contract's versions in declared order. Spoken
-    and mandatory unless the built-in's row declares a `default_version`, then optional and defaulted.
+    and mandatory unless the built-in's row (or a variance-candidates row, `DECLARED`) declares a
+    `default_version`, then optional and defaulted.
     The refusal for an unspoken version names THIS record, so the ask lists the versions."""
     (enum,) = [s for s in slots_for("fin_eac_calculation") if s["name"] == "method"]
-    default = SOURCES[fn].default_version if fn in SOURCES else ""
+    default = (SOURCES[fn].default_version if fn in SOURCES
+               else DECLARED[fn].default_version if fn in DECLARED else "")
     slot = {**enum, "name": "version", "values": list(contract.versions)}
     if default:
         return {**slot, "required": False, "kind": "spoken-optional", "default": default}
@@ -644,25 +646,33 @@ def _export_version(fns_params: Iterable[tuple[str, dict[str, Any]]]) -> list[st
     return found
 
 
-def _check_default_versions(sources: Optional[dict[str, Any]] = None) -> None:
+def _check_default_versions(sources: Optional[dict[str, Any]] = None,
+                            declared: Optional[dict[str, Any]] = None) -> None:
     """Boot: a built-in's row `default_version` is one of the deployment contract's declared versions, and
-    a contract that declares none carries no default. Raises RuntimeError naming each row (its
+    a contract that declares none carries no default; so is a variance-candidates row's, against ITS contract. Raises RuntimeError naming each row (its
     `measure_id` and file), its default and the declared versions. Nothing is checked with no dataset
     configured: the rows are then inert and no contract is in hand. Never refuses at request time."""
-    if asset_inputs.dataset_urn() is None:
-        return
-    contract = asset_inputs.dataset_contract()
     files = measure_verbs.source_files()
     problems = []
-    for fn, row in sorted((SOURCES if sources is None else sources).items()):
+
+    def held(fn: str, row: Any, contract: Any) -> None:
         if not row.default_version or (contract.versions and row.default_version in contract.versions):
-            continue
+            return
         problems.append(
             f"{fn} ({files.get(fn, 'its row')}) declares default_version {row.default_version!r}, but contract "
             f"{contract.contract_id!r} declares " + (f"the versions {list(contract.versions)}"
                                                       if contract.versions else "no versions"))
+
+    # A variance-candidates row reads its OWN contract, held whether or not the deployment sets a dataset.
+    for fn, row in sorted((DECLARED if declared is None else declared).items()):
+        if row.default_version and row.contract is not None:
+            held(fn, row, row.contract)
+    if asset_inputs.dataset_urn() is not None:
+        contract = asset_inputs.dataset_contract()
+        for fn, row in sorted((SOURCES if sources is None else sources).items()):
+            held(fn, row, contract)
     if problems:
-        raise RuntimeError("a built-in's default_version is not one the dataset contract declares: "
+        raise RuntimeError("a row's default_version is not one the dataset contract declares: "
                            + "; ".join(problems))
 
 
@@ -783,7 +793,8 @@ def _declared_slots(row: "measure_verbs.MeasureVerbRow") -> list[dict[str, Any]]
     # Whether a slot is asked for is the row's, not the copied built-in's: the registration and
     # the route read the same rule (`_declared_param_required`), so the ask never omits a param
     # the engine then refuses for, nor demands one the row waived.
-    return [{**s, "required": req, "kind": "spoken-mandatory" if req else "spoken-optional"}
+    return [{**s, "required": req, "kind": "spoken-mandatory" if req else "spoken-optional",
+             **({"default": row.default_version} if s["name"] == "version" and row.default_version else {})}
             for s in slots for req in (_declared_param_required(row, s["name"]),)]
 
 
@@ -1701,6 +1712,9 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
     if labels is None or period not in labels:
         raise HTTPException(status_code=422, detail={
             "not_in_model": "period is not a period of the row's calendar"})
+    # THE ONE VERSION, resolved as a built-in's is (`_builtin_version`) and before any read: an unspoken one
+    # with no default, or one the contract does not declare, is refused 422 here.
+    version, how = _builtin_version(row.measure_id, params, row.contract)
     hierarchy = [c for c, _ in asset_inputs.hierarchy_levels(row.contract)]
     ca = [c for c, r in asset_inputs.hierarchy_levels(row.contract) if r == asset_inputs.ROLE_CONTROL_ACCOUNT][0]
     wp = [c for c, r in asset_inputs.hierarchy_levels(row.contract) if r == asset_inputs.ROLE_WORK_PACKAGE][0]
@@ -1724,7 +1738,7 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
             elements = asset_inputs.read_variance_rows(
                 _ticketed_reader(receipts), urn, row.levels, level, wp,
                 row.contract.period_column, row.variances, program_id, row.contract,
-                period=period, calendar_labels=labels)
+                period=period, calendar_labels=labels, version=version)
             try:
                 out = measure_verbs.run_variances(elements, row, sel)
             except ValueError as exc:
@@ -1787,12 +1801,17 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
     envelope = {
         "measure": fn,
         "output_uri": measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
-        "artifact_id": _artifact_id(fn, params, rows),
+        # the RESOLVED version is in the address, so a defaulted version and the same one spoken are one id,
+        # and two versions whose rows happen to be identical are two
+        "artifact_id": _artifact_id(fn, {**params, **({"version": version} if version is not None else {})}, rows),
         "value_label": row.render.get("value_label", row.name),
         "render": copy.deepcopy(row.render),
         "data_provenance": asset_inputs.dataset_provenance(row.banner, urn, receipt, period=(period, "cumulative")),
         "data_source": {"kind": "asset", "urn": urn},
         "sources": _answer_sources(urn, receipt),
+        # THE ONE VERSION the candidates read, as a built-in's answer says it
+        **({"version": version} if version is not None else {}),
+        **({"version_source": how} if version is not None else {}),
         "method": {"measure_id": row.measure_id, "name": row.name, "version": row.version,
                    "module_sha256": row.module_sha256},
         "verdict": _variance_verdict(sel, out, n=len(rows), level_words=level_words, not_declared=not_declared),
@@ -1959,6 +1978,8 @@ def _declared_param_required(row: "measure_verbs.MeasureVerbRow", name: str) -> 
     (`inputs.params.<name>.required: true`), or it is a version or a period the row lists.
     A read that named no version would sum every version together, and one that named no period
     would sum every period, so a listed one is required whatever the row's declaration says."""
+    if name == "version" and row.default_version:  # a variance-candidates row's declared default
+        return False
     return (name in row.required_params or name in measure_verbs._VERSION_PARAMS
             or name in measure_verbs._PERIOD_PARAMS)
 

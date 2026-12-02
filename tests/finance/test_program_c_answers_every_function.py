@@ -279,6 +279,7 @@ FUNCTIONS = {
     "fin_c_flow_cv": ("declared", "test_the_flow_row_equals_the_oracles_edges"),
     "fin_tcpi": ("declared", "test_tcpi_answers_the_oracle"),
     "fin_vac_cpi": ("declared", "test_vac_answers_the_oracle"),
+    "fin_c_candidates": ("declared", "test_a_variance_candidates_row_ranks_as_declared_in_each_version"),
 }
 
 
@@ -513,21 +514,144 @@ def test_the_samples_version_free_state_rows_are_refused_at_boot_over_program_c(
     assert "fin_tcpi.yaml" in message
 
 
-def test_a_variance_candidates_row_cannot_read_a_versioned_contract(cw, tmp_path):
-    """The candidates row reads one version only. Program C has two, so no row of that shape is declared
-    in the fixture; this pins the loader's refusal of one, so the gap is a stated limit."""
-    raw = yaml.safe_load((SAMPLE_ROWS / "fin_variance_candidates.yaml").read_text(encoding="utf-8"))
-    raw["inputs"]["dataset"] = {
-        "urn": URN, "banner": "NOTIONAL", "contract": "program_c",
-        "levels": ["project", "org_unit", "cost_account"],
-        "value": {"variances": {"planned": "pv_usd", "earned": "ev_usd", "actual": "ac_usd"}}}
-    raw["measure_id"], raw["verb"] = "fin_c_candidates", "finCCandidates"
-    dir_ = tmp_path / "cand"
+CANDIDATE_CATEGORIES = (("cv_current", "cv", "current"), ("cv_cumulative", "cv", "cumulative"),
+                        ("sv_current", "sv", "current"), ("sv_cumulative", "sv", "cumulative"))
+CANDIDATE_PERIOD = "FY27-P12"  # after the versions part (they agree through P9)
+
+
+def candidates(rows, project, version, period):
+    """The selection's candidates (program C's declares all four cost and schedule categories, at the control
+    account): every non-zero (cost account, category) amount of ONE version through `period`, largest absolute
+    first, ties by path then category order, equal amounts sharing a rank (1, 2, 2, 4).
+    `[(identity, amount, rank)]`, the identity as the answer spells it: path and category."""
+    mine = of(rows, project, version, LABELS[:LABELS.index(period) + 1])
+    found = []
+    for path in sorted({(r["org_unit"], r["cost_account"]) for r in mine}):
+        part = [r for r in mine if (r["org_unit"], r["cost_account"]) == path]
+        for n, (cat, kind, rng) in enumerate(CANDIDATE_CATEGORIES):
+            use = part if rng == "cumulative" else [r for r in part if r["acct_period"] == period]
+            amount = total(use, "ev_usd") - total(use, "ac_usd" if kind == "cv" else "pv_usd")
+            if amount != 0:
+                found.append((-abs(amount), path, n, [*path, cat], cents(amount)))
+    found.sort(key=lambda f: f[:3])
+    out, rank, prev = [], 0, None
+    for n, (neg, _, _, identity, amount) in enumerate(found, start=1):
+        if neg != prev:
+            rank, prev = n, neg
+        out.append((identity, amount, rank))
+    return out
+
+
+def _served_candidates(body):
+    return [(json.loads(r["identity"]), cents(money(r["amount"])), r["rank"]) for r in body["rows"]]
+
+
+def test_a_variance_candidates_row_ranks_as_declared_in_each_version(cw):
+    """For each declared version, spoken (and the default one unspoken), the ranking the engine serves is what
+    the CSV says for THAT version alone; the two versions' rankings differ, so the filter is not vacuous."""
+    rows = csv_rows()
+    want = {v: candidates(rows, ALDER, v, CANDIDATE_PERIOD) for v in SCENARIOS}
+    assert want["BASELINE"] != want["FORECAST"] and len(want["BASELINE"]) > 4, "control: the versions differ"
+    for version in SCENARIOS:
+        status, body = cw.ask("fin_c_candidates", ALDER, period=CANDIDATE_PERIOD, version=version)
+        assert status == 200, body
+        assert _served_candidates(body) == want[version], version
+        assert body["version"] == version and body["version_source"] == "spoken"
+    status, default = cw.ask("fin_c_candidates", ALDER, period=CANDIDATE_PERIOD)
+    assert status == 200, default
+    assert _served_candidates(default) == want["BASELINE"]
+    assert default["version"] == "BASELINE" and default["version_source"] == "default"
+
+
+def test_a_candidates_address_names_its_version(cw):
+    """Two versions give two addresses (the rows are never what tells them apart); a defaulted version and the
+    same one spoken are one address."""
+    ids = {}
+    for version in SCENARIOS:
+        status, body = cw.ask("fin_c_candidates", ALDER, period="FY27-P5", version=version)
+        assert status == 200, body
+        ids[version] = body
+    # control: through P5 the two versions agree, so the rows are identical and only the version differs
+    assert ids["BASELINE"]["rows"] == ids["FORECAST"]["rows"]
+    assert ids["BASELINE"]["artifact_id"] != ids["FORECAST"]["artifact_id"]
+    status, default = cw.ask("fin_c_candidates", ALDER, period="FY27-P5")
+    assert status == 200, default
+    assert default["artifact_id"] == ids["BASELINE"]["artifact_id"]
+
+
+def test_a_candidates_version_outside_the_two_is_refused_before_any_read(cw):
+    for bad in ("ACTUAL", "baseline"):
+        status, body = cw.ask("fin_c_candidates", ALDER, period=CANDIDATE_PERIOD, version=bad)
+        assert status == 422 and "declared versions" in json.dumps(body), (bad, body)
+    assert cw.reader.asked == []
+
+
+def test_the_candidates_version_slot_is_optional_and_defaulted(cw):
+    (slot,) = [s for c in engine._registration_calls() if c["fn"] == "fin_c_candidates"
+               for s in c["slots"] if s["name"] == "version"]
+    assert slot["values"] == list(SCENARIOS) and slot["required"] is False and slot["default"] == "BASELINE"
+
+
+def _candidates_row(tmp_path, name, edit):
+    """program C's candidates row, edited, alone in its own directory."""
+    raw = yaml.safe_load((C_DIR / "measure_verbs" / "fin_c_candidates.yaml").read_text(encoding="utf-8"))
+    edit(raw)
+    dir_ = tmp_path / name
     dir_.mkdir()
     (dir_ / "fin_c_candidates.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return dir_
+
+
+def _load(dir_):
     builtins = (engine.measures.OUTPUT_URI, [v["verb"].split(":", 1)[-1] for v in engine.VERBS])
-    with pytest.raises(engine.measure_verbs.MeasureVerbError, match="versioned contract"):
-        engine.measure_verbs.load_measure_verbs(overlay_dirs=[dir_], builtins=builtins)
+    return engine.measure_verbs.load_measure_verbs(overlay_dirs=[dir_], builtins=builtins)
+
+
+def test_a_candidates_row_over_a_versioned_contract_names_its_version_or_is_refused(cw, tmp_path):
+    def neither(raw):
+        del raw["default_version"]
+        del raw["inputs"]["params"]["version"]
+
+    with pytest.raises(engine.measure_verbs.MeasureVerbError) as err:
+        _load(_candidates_row(tmp_path, "neither", neither))
+    message = str(err.value)
+    assert "`version` in inputs.params" in message and "`default_version`" in message
+    assert "program_c" in message and "['BASELINE', 'FORECAST']" in message
+
+    def only_listed(raw):
+        del raw["default_version"]
+        raw["inputs"]["params"]["version"] = {"required": True}
+
+    def only_default(raw):
+        del raw["inputs"]["params"]["version"]
+
+    listed = _load(_candidates_row(tmp_path, "listed", only_listed))
+    defaulted = _load(_candidates_row(tmp_path, "defaulted", only_default))
+    assert [sorted(r.params) for r in listed if r.measure_id == "fin_c_candidates"] == [["period", "program_id", "version"]]
+    assert [r.default_version for r in defaulted if r.measure_id == "fin_c_candidates"] == ["BASELINE"]
+
+
+def test_a_candidates_row_may_not_compare_versions(cw, tmp_path):
+    def compares(raw):
+        del raw["default_version"]
+        del raw["inputs"]["params"]["version"]
+        raw["inputs"]["params"].update(version_a={"required": True}, version_b={"required": True})
+
+    with pytest.raises(engine.measure_verbs.MeasureVerbError, match="comparing versions is the job of the compare"):
+        _load(_candidates_row(tmp_path, "compares", compares))
+
+
+def test_a_default_version_the_contract_does_not_declare_is_refused_at_boot(cw, tmp_path, monkeypatch):
+    def undeclared(raw):
+        raw["default_version"] = "ACTUAL"
+
+    monkeypatch.setenv("MEASURE_VERB_OVERLAY_DIRS", str(_candidates_row(tmp_path, "undeclared", undeclared)))
+    monkeypatch.setattr(engine, "DECLARED", engine._load_declared())
+    with pytest.raises(RuntimeError) as err:
+        with TestClient(engine.app):
+            pass
+    assert "fin_c_candidates" in str(err.value) and "'ACTUAL'" in str(err.value)
+    assert "['BASELINE', 'FORECAST']" in str(err.value)
 
 
 def test_funding_status_reads_the_seed_and_not_the_dataset(cw):
@@ -642,10 +766,10 @@ def test_the_window_slot_holds_the_calendar_in_order_and_the_version_slot_is_req
     for fn, slot in windows:
         assert slot["values"] == LABELS, fn
     versions = {c["fn"]: s for c in calls for s in c["slots"] if s["name"] == "version"}
-    assert set(versions) == {"fin_variance_analysis", *READERS, "fin_tcpi", "fin_vac_cpi"}  # the state rows list it
+    assert set(versions) == {"fin_variance_analysis", *READERS, "fin_tcpi", "fin_vac_cpi", "fin_c_candidates"}
     for fn, slot in versions.items():
         assert slot["values"] == list(SCENARIOS), fn
-        if fn == "fin_variance_analysis":
+        if fn in ("fin_variance_analysis", "fin_c_candidates"):
             assert slot["required"] is False and slot["default"] == "BASELINE"
         else:
             assert slot["required"] is True and "default" not in slot, fn

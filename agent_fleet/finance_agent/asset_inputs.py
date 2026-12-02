@@ -878,7 +878,8 @@ def reduce_dataset_frame(df: Any, levels: tuple[str, ...], value_columns: tuple[
 def read_variance_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, ...], level: str,
                        work_package: str, period_column: str, columns: Mapping[str, str],
                        program_id: str, contract: Any, *, period: str,
-                       calendar_labels: tuple[str, ...]) -> list[dict[str, Any]]:
+                       calendar_labels: tuple[str, ...],
+                       version: Optional[str] = None) -> list[dict[str, Any]]:
     """The variance candidates' inputs: one dict per element at `level` (identified by its FULL path
     below the scope), from the rows of ONE program, held to the row's `contract` as
     `read_dataset_rows` holds them (schema, value rules, period inside the calendar, key and
@@ -893,9 +894,16 @@ def read_variance_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, 
 
     `vac` is the sum over the element's work packages of budget less estimate, each work package
     taken from its LATEST row at or before `period` (a work package with no such row adds
-    nothing); None when the row names no budget and estimate."""
+    nothing); None when the row names no budget and estimate.
+
+    `version` is the ONE version a candidates row reads over a contract that declares versions: the
+    filter runs on the contract's `version_column` on the lazy frame, before the select, the row cap and
+    every check and sum, so a row of another version never reaches the candidates. A versioned contract
+    and no version is a programming error (ValueError): the caller resolves the version first."""
     import polars as pl
 
+    if contract.version_column and version is None:
+        raise ValueError(f"contract {contract.contract_id!r} declares versions; a read names the one it reads")
     if period not in calendar_labels:
         raise NotInModel("period is not a period of the row's calendar")
     order = {label: i for i, label in enumerate(calendar_labels)}
@@ -915,10 +923,15 @@ def read_variance_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, 
     except Exception as exc:
         log.warning("asset scan failed: %s", type(exc).__name__)
         raise AssetUnavailable("the asset could not be scanned") from None
-    selected = check_contract_schema(schema, contract, (*levels, work_package, period_column, *value_columns))
+    named_version = (contract.version_column,) if contract.version_column else ()
+    selected = check_contract_schema(schema, contract,
+                                     (*levels, work_package, period_column, *value_columns, *named_version))
     cap = max_rows()
     try:
-        df = lf.filter(pl.col(levels[0]) == program_id).select(selected).head(cap + 1).collect()
+        q = lf.filter(pl.col(levels[0]) == program_id)
+        if version is not None:
+            q = q.filter(pl.col(contract.version_column) == version)
+        df = q.select(selected).head(cap + 1).collect()
     except Exception as exc:
         log.warning("asset scan failed: %s", type(exc).__name__)
         raise AssetUnavailable("the asset could not be scanned") from None
