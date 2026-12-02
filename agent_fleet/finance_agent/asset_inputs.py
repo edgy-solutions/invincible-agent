@@ -20,6 +20,7 @@ the money or the identifier that broke it.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import logging
 import os
@@ -353,7 +354,36 @@ def contract_problems(contract: Any) -> list[str]:
     """What keeps `contract` from carrying engine-fin's roles, each a sentence naming it. Empty:
     the contract declares every role column, requires it, declares it `nullable: false`, types it,
     and holds the read's scope, one row per (work_package, period), and the dependencies the state
-    is built on."""
+    is built on. A contract with no `roles` key is held to today's nine names; one with `roles` is
+    held to the same kinds of check, read through its own columns (`_role_problems`)."""
+    if contract.roles is not None:
+        return _role_problems(contract)
+    return _legacy_problems(contract)
+
+
+def _generic_problems(contract: Any) -> list[str]:
+    """The checks that do not depend on what the role columns are called: dimensions, their scope and classes."""
+    cid = contract.contract_id
+    problems: list[str] = []
+    # A dimension's members belong to programs, so a dimension with no scope has no program to
+    # place them in. Refused here, on its own id, so no contract reaches a read that withholds them all.
+    scopeless = [k for k, v in (("dimensions", contract.dimensions), ("hierarchy", contract.hierarchy),
+                                ("version_dimension", contract.version_column)) if v]
+    if contract.scope is None and scopeless:
+        problems.append(f"dimension_without_scope: contract {cid!r} declares {', '.join(scopeless)} under "
+                        "`scope: none`; a dimension's members are a program's, so the contract names its scope")
+    try:
+        dimension_columns(contract)
+    except ValueError as exc:
+        problems.append(str(exc))
+    for column, cls in contract.dimensions:
+        if expand_class(cls) not in _resolvable:
+            problems.append(f"contract {cid!r} dimension {column!r} names the class {cls!r}, which "
+                            "engine-fin does not resolve")
+    return problems
+
+
+def _legacy_problems(contract: Any) -> list[str]:
     cid = contract.contract_id
     problems: list[str] = []
     missing = _contracts.undeclared(contract, COLUMNS)
@@ -374,21 +404,7 @@ def contract_problems(contract: Any) -> list[str]:
         problems.append(f"contract {cid!r} does not type column(s) as numbers: " + ", ".join(wrong))
     if contract.scope != SCOPE_ROLE:
         problems.append(f"contract {cid!r} is not scoped by {SCOPE_ROLE}, the column the read filters on")
-    # A dimension's members belong to programs, so a dimension with no scope has no program to
-    # place them in. Refused here, on its own id, so no contract reaches a read that withholds them all.
-    scopeless = [k for k, v in (("dimensions", contract.dimensions), ("hierarchy", contract.hierarchy),
-                                ("version_dimension", contract.version_column)) if v]
-    if contract.scope is None and scopeless:
-        problems.append(f"dimension_without_scope: contract {cid!r} declares {', '.join(scopeless)} under "
-                        "`scope: none`; a dimension's members are a program's, so the contract names its scope")
-    try:
-        dimension_columns(contract)
-    except ValueError as exc:
-        problems.append(str(exc))
-    for column, cls in contract.dimensions:
-        if expand_class(cls) not in _resolvable:
-            problems.append(f"contract {cid!r} dimension {column!r} names the class {cls!r}, which "
-                            "engine-fin does not resolve")
+    problems += _generic_problems(contract)
     if not contract.key or not set(contract.key) <= GRAIN_ROLES:
         problems.append(f"contract {cid!r} grain is not one row per ({', '.join(sorted(GRAIN_ROLES))})")
     for column, by in DETERMINED_ROLES:
@@ -468,25 +484,36 @@ def check_state_rows(df: Any, program_id: str, contract: Any) -> None:
     the schema, the values, an empty read (`NotInModel`), another program's rows, the key and
     dependencies, and a period outside the calendar. Shared by `state_from_rows` and the drill's
     read of a built-in's rows, so the two cannot disagree on what a sound read is."""
-    check_contract_schema(df.schema, contract, COLUMNS)
+    m = column_map(contract)
+    check_contract_schema(df.schema, contract, state_columns(contract))
     # Before other_program_rows, so a null outranks it; check_contract_rows reruns it, a no-op here.
     check_contract_values(df, contract)
     if df.height == 0:
         raise NotInModel(f"the asset holds no rows for program {program_id!r} in this window")
-    if (df["program_id"] != program_id).any():
+    if (df[m.program] != program_id).any():
         raise ContractViolation("other_program_rows", "rows of another program in the read")
     check_contract_rows(df, contract)
     try:  # the calendar the CONTRACT names, whatever else the deployment declares
         labels = _fiscal_calendar.calendar_for(contract.calendar).labels
     except _fiscal_calendar.FiscalCalendarError:
         labels = ()
-    if not df["period"].is_in(list(labels)).all():
+    if not df[m.period].is_in(list(labels)).all():
         raise ContractViolation("period_outside_calendar",
                                 "a period outside the fiscal calendar")
 
 
+def window_rows(df: Any, contract: Any, periods: Optional[list[str]]) -> Any:
+    """The rows of `df` whose period column is in `periods`; `df` itself when `periods` is None."""
+    import polars as pl
+
+    if periods is None:
+        return df
+    return df.filter(pl.col(column_map(contract).period).is_in(periods))
+
+
 def state_from_rows(df: Any, program_id: str, contract: Any,
-                    account: Optional[tuple[str, ...]] = None) -> FinanceState:
+                    account: Optional[tuple[str, ...]] = None,
+                    periods: Optional[list[str]] = None) -> FinanceState:
     """A real `FinanceState` from one program's rows. PURE over the frame.
 
     `account` is a control account's path: the state then holds that account's rows only, under its
@@ -496,23 +523,35 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
     Raises `NotInModel` for an empty frame, `ContractViolation` for any rule broken. The values
     (`check_contract_values`), the key and the dependencies are the `contract`'s, as for a dataset
     row's read.
+    `periods` is the window: the facts, accounts and work packages are those of the rows in it. The
+    program's budget is read BEFORE the window (after `account` narrowing): the work-package budget
+    form sums one value per work package, including a package with nothing in the window.
     The frame is expected to hold the asked program ONLY; a row of another program is a
     violation, so a read that forgot its filter fails loudly rather than blending programs."""
     check_state_rows(df, program_id, contract)
     if account is not None:
         df = _rows_under_account(df, contract, account)
+    m = column_map(contract)
     first = df.row(0, named=True)
+    if budget_form(contract) == "work_package":
+        bac = sum(r[m.budget] for r in df.unique(subset=[m.work_package], keep="first",
+                                                 maintain_order=True).iter_rows(named=True))
+    else:
+        bac = first[m.budget]
+    df = window_rows(df, contract, periods)
+    if df.height == 0:
+        raise NotInModel(f"the asset holds no rows for program {program_id!r} in this window")
     state = AssetState()
     state.frame = df
-    state.programs.append(Program(program_id=program_id, name=first["program_name"],
-                                  bac=first["program_bac"]))
+    state.programs.append(Program(program_id=program_id,
+                                  name=first[m.program_name] if m.program_name else program_id, bac=bac))
     accounts: dict[str, str] = {}   # work_package -> control_account, first appearance order
     for r in df.iter_rows(named=True):
-        wp, ca = r["work_package"], r["control_account"] if account is None else account[-1]
+        wp, ca = r[m.work_package], r[m.control_account] if account is None else account[-1]
         if wp not in accounts:
             accounts[wp] = ca
-        state.facts.append(PeriodFact(wp_id=wp, period=r["period"],
-                                      bcws=r["bcws"], bcwp=r["bcwp"], acwp=r["acwp"]))
+        state.facts.append(PeriodFact(wp_id=wp, period=r[m.period],
+                                      bcws=r[m.planned], bcwp=r[m.earned], acwp=r[m.actual]))
     seen: set[str] = set()
     for ca in accounts.values():
         if ca not in seen:
@@ -557,11 +596,13 @@ def read_rows(read: Callable[[str], Any], urn: str, program_id: str,
     except Exception as exc:
         log.warning("asset scan failed: %s", type(exc).__name__)  # type only: text may hold a credential
         raise AssetUnavailable("the asset could not be scanned") from None
-    selected = check_contract_schema(schema, contract, COLUMNS)
+    selected = check_contract_schema(schema, contract, state_columns(contract))
     cap = max_rows()
     q = lf.filter(pl.col(contract.scope) == program_id)
-    if periods is not None:
-        q = q.filter(pl.col("period").is_in(periods))
+    # The work-package budget form needs every work package, including one with nothing in the
+    # window: it reads every period and the window is applied after (`window_rows`).
+    if periods is not None and budget_form(contract) != "work_package":
+        q = q.filter(pl.col(column_map(contract).period).is_in(periods))
     try:
         df = q.select(selected).head(cap + 1).collect()
     except Exception as exc:
@@ -1016,6 +1057,169 @@ def hierarchy_levels(contract: Any) -> tuple[tuple[str, str], ...]:
         return ()
     roles = [ROLE_WBS] * max(len(columns) - 2, 0) + [ROLE_CONTROL_ACCOUNT, ROLE_WORK_PACKAGE]
     return tuple(zip(columns, roles[-len(columns):]))
+
+
+# ── the roles a contract maps to its own columns ────────────────────────────────────────────
+
+ROLE_BUDGET, ROLE_PLANNED, ROLE_EARNED, ROLE_ACTUAL, ROLE_PROGRAM_NAME = (
+    "budget", "planned", "earned", "actual", "program_name")
+MAPPED_ROLES: tuple[str, ...] = (ROLE_BUDGET, ROLE_PLANNED, ROLE_EARNED, ROLE_ACTUAL, ROLE_PROGRAM_NAME)
+REQUIRED_MAPPED: tuple[str, ...] = MAPPED_ROLES[:4]
+AMOUNT_ROLES: tuple[str, ...] = (ROLE_PLANNED, ROLE_EARNED, ROLE_ACTUAL)
+#: A word that names a column, but is declared elsewhere in the contract: the word -> that home.
+ROLE_HOMES: Mapping[str, str] = {
+    "program": "scope", "program_id": "scope", "scope": "scope", "period": "period.column",
+    "control_account": "hierarchy", "work_package": "hierarchy", "wbs": "hierarchy",
+}
+
+
+@dataclasses.dataclass(frozen=True)
+class ColumnMap:
+    """The dataset column each of the state's roles is read from."""
+    program: str
+    program_name: Optional[str]
+    budget: str
+    planned: str
+    earned: str
+    actual: str
+    control_account: str
+    work_package: str
+    period: str
+
+
+def column_map(contract: Any) -> ColumnMap:
+    """The columns `contract` plays engine-fin's roles with. A contract with no `roles` key reads
+    today's nine names, whatever else it declares. Assumes a contract that passed `contract_problems`."""
+    if contract.roles is None:
+        return ColumnMap(program="program_id", program_name="program_name", budget="program_bac",
+                         planned="bcws", earned="bcwp", actual="acwp",
+                         control_account="control_account", work_package="work_package", period="period")
+    mapped = dict(contract.roles)
+    by_role = {role: column for column, role in hierarchy_levels(contract)}
+    return ColumnMap(program=contract.scope, program_name=mapped.get(ROLE_PROGRAM_NAME),
+                     budget=mapped[ROLE_BUDGET], planned=mapped[ROLE_PLANNED],
+                     earned=mapped[ROLE_EARNED], actual=mapped[ROLE_ACTUAL],
+                     control_account=by_role[ROLE_CONTROL_ACCOUNT], work_package=by_role[ROLE_WORK_PACKAGE],
+                     period=contract.period_column)
+
+
+def state_columns(contract: Any) -> tuple[str, ...]:
+    """The mapped columns, in a fixed order: what a schema check and a projection name. A contract
+    with no `roles` key: exactly `COLUMNS`."""
+    if contract.roles is None:
+        return COLUMNS
+    m = column_map(contract)
+    names = (m.program, m.program_name, m.control_account, m.work_package, m.period,
+             m.budget, m.planned, m.earned, m.actual)
+    return tuple(dict.fromkeys(n for n in names if n is not None))
+
+
+def budget_form(contract: Any) -> Optional[str]:
+    """Where the budget is one value: `program` (once per program) or `work_package` (once per work
+    package, summed). A contract with no `roles` key is `program`. None: the budget is determined by
+    neither, which `contract_problems` refuses."""
+    if contract.roles is None:
+        return "program"
+    m = column_map(contract)
+    held_by = contract.determined_by(m.budget)
+    if m.program in held_by:
+        return "program"
+    if m.work_package in held_by:
+        return "work_package"
+    return None
+
+
+def mapping_fingerprint(contract: Any) -> str:
+    """First 16 hex of the sha256 of the canonical JSON of the column map: what a drill value says
+    the rows were read under, so a value served under another mapping opens as stale."""
+    text = json.dumps(dataclasses.asdict(column_map(contract)), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def level_column(contract: Any, level: str) -> str:
+    """The column of a built-in's drill level word (a hierarchy role word)."""
+    m = column_map(contract)
+    try:
+        return {ROLE_CONTROL_ACCOUNT: m.control_account, ROLE_WORK_PACKAGE: m.work_package}[level]
+    except KeyError:
+        raise ValueError(f"{level!r} is not a level a built-in's rows open at") from None
+
+
+def _role_problems(contract: Any) -> list[str]:
+    """`contract_problems` for a contract that declares `roles`."""
+    cid = contract.contract_id
+    problems: list[str] = []
+    named = dict(contract.roles)
+    for word in named:
+        if word in MAPPED_ROLES:
+            continue
+        if word in ROLE_HOMES:
+            problems.append(f"contract {cid!r} `roles` names {word!r}; its column is declared by "
+                            f"`{ROLE_HOMES[word]}`")
+        else:
+            problems.append(f"contract {cid!r} `roles` names {word!r}, which is not a role; the roles are "
+                            + ", ".join(MAPPED_ROLES))
+    absent = [r for r in REQUIRED_MAPPED if r not in named]
+    if absent:
+        problems.append(f"contract {cid!r} `roles` does not name the required role(s): " + ", ".join(absent))
+    if contract.scope is None:
+        problems.append(f"contract {cid!r} is `scope: none`; a program is the scope, so the contract declares `scope`")
+    if contract.period_column is None:
+        problems.append(f"contract {cid!r} declares no `period.column`; the period column is declared there")
+    if not hierarchy_levels(contract):
+        problems.append(f"contract {cid!r} declares no `hierarchy`; the control account and the work "
+                        "package are its last two levels")
+    if problems:
+        return problems + _generic_problems(contract)
+    m = column_map(contract)
+    cols = state_columns(contract)
+    mapped = {"program": m.program, "program_name": m.program_name, "control_account": m.control_account,
+              "work_package": m.work_package, "period": m.period, "budget": m.budget,
+              "planned": m.planned, "earned": m.earned, "actual": m.actual}
+    seen: dict[str, str] = {}
+    for role, column in mapped.items():
+        if column is None:
+            continue
+        if column in seen:
+            problems.append(f"contract {cid!r} column {column!r} plays two roles, {seen[column]} and {role}")
+        seen[column] = role
+    missing = _contracts.undeclared(contract, cols)
+    if missing:
+        problems.append(f"contract {cid!r} does not declare column(s): " + ", ".join(missing))
+    unrequired = sorted(set(cols) - set(contract.required))
+    if unrequired:
+        problems.append(f"contract {cid!r} does not require column(s) the read needs: " + ", ".join(unrequired))
+    loose = _contracts.nullable(contract, cols)
+    if loose:
+        problems.append(f"contract {cid!r} does not declare column(s) nullable: false, "
+                        "which the state is built from: " + ", ".join(loose))
+    strings = tuple(c for c in (m.program, m.program_name, m.control_account, m.work_package, m.period) if c)
+    wrong = _contracts.not_of(contract, strings, {"string"})
+    if wrong:
+        problems.append(f"contract {cid!r} does not type column(s) as string: " + ", ".join(wrong))
+    wrong = _contracts.not_of(contract, (m.budget, m.planned, m.earned, m.actual), _contracts.NUMBER_TYPES)
+    if wrong:
+        problems.append(f"contract {cid!r} does not type column(s) as numbers: " + ", ".join(wrong))
+    problems += _generic_problems(contract)
+    for role in AMOUNT_ROLES:
+        column = mapped[role]
+        over = set(contract.additive_over.get(column) or ())
+        if not {m.work_package, m.period} <= over:
+            problems.append(f"contract {cid!r} {role} column {column!r} is not declared `additive_over` "
+                            f"{m.work_package!r} and {m.period!r}; a cumulative column would be summed twice")
+    levels = {column for column, _ in hierarchy_levels(contract)}
+    if (not contract.key or not {m.work_package, m.period} <= set(contract.key)
+            or not set(contract.key) <= levels | {m.period}):
+        problems.append(f"contract {cid!r} grain is not one row per ({m.work_package}, {m.period}) "
+                        "within its hierarchy and period columns")
+    if m.program_name is not None and m.program not in contract.determined_by(m.program_name):
+        problems.append(f"contract {cid!r} does not declare {m.program_name} determined by {m.program}")
+    if m.work_package not in contract.determined_by(m.control_account):
+        problems.append(f"contract {cid!r} does not declare {m.control_account} determined by {m.work_package}")
+    if budget_form(contract) is None:
+        problems.append(f"contract {cid!r} does not declare the budget column {m.budget!r} determined by "
+                        f"the scope {m.program!r} or by the work package {m.work_package!r}")
+    return problems
 
 
 #: The class each hierarchy role's members are, shipped standard terms (Q4: the control account and the

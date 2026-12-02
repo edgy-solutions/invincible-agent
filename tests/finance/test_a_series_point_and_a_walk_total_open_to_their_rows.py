@@ -898,7 +898,8 @@ def test_9_a_ranked_row_keeps_the_exact_value_it_was_served_with(ranked_world):
     for level, kind, window, top_n in list(grid(ranked_world))[:8]:
         env = ask(ranked_world, level, kind, window, top_n)
         for r in env["rows"]:
-            hand = {"program_id": ONE, "level": level}
+            hand = {"program_id": ONE, "level": level,
+                    "mapping": asset_inputs.mapping_fingerprint(asset_inputs.dataset_contract())}
             if window is not None:
                 hand["window"] = json.dumps(sorted(window, key=ranked_world.periods.index), separators=(",", ":"))
             assert r["drill"] == drill.encode(as_of=AS_OF, measure=FN_RANKED, module_sha256=drill.BUILTIN_MODULE_SHA256[FN_RANKED],

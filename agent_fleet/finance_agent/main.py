@@ -662,7 +662,10 @@ def _registration_calls() -> list[dict[str, Any]]:
     seal that pins what is registered -- the loop that registered and the test that checked it
     were two copies of one fact. Each carries the measure's `fn` rather than a URL: the lifespan
     builds `endpoint_url` from it, so the verb is in the path where the registration is made."""
-    periods = [p for p in fiscal_periods() if any(f.period == p for f in STATE.facts)]
+    # With a dataset the built-ins answer from it, so the window slot is its contract's calendar;
+    # else the seed's own periods.
+    periods = (list(asset_inputs.dataset_calendar_labels()) if asset_inputs.dataset_urn() is not None
+               else []) or [p for p in fiscal_periods() if any(f.period == p for f in STATE.facts)]
     plan = [
         (v, v["input_uri"], "engine_fin_finance") for v in VERBS
     ] + [
@@ -1128,7 +1131,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         as_of = as_of if isinstance(as_of, str) and as_of else None
         window = params.get("window")
         drill.annotate_builtin(
-            fn, rows, state.frame, asset_inputs.dataset_contract().scope, as_of=as_of, params=params,
+            fn, rows, state.frame, asset_inputs.dataset_contract(), as_of=as_of, params=params,
             window=None if window is None else periods_in(window))
         if as_of is None:
             log.info("fin.drill_unavailable measure=%s reason=as_of_unavailable", fn)
@@ -1335,7 +1338,8 @@ def _asset_state(urn: str, params: dict[str, Any], receipts: list[dict[str, Any]
         contract = asset_inputs.dataset_contract()
         df = asset_inputs.read_rows(_ticketed_reader(receipts), urn, program_id, periods, contract)
         return asset_inputs.state_from_rows(df, program_id, contract,
-                                            account=asset_inputs.member_path(params.get("ca_id")))
+                                            account=asset_inputs.member_path(params.get("ca_id")),
+                                            periods=periods)
 
 
 @contextmanager
@@ -1945,7 +1949,8 @@ def _drill_read_builtin(doc: dict[str, Any], caller: str) -> DrillRead:
     fn = doc["measure"]
     params = doc["params"]
     if (doc["module_sha256"] != drill.BUILTIN_MODULE_SHA256[fn]
-            or set(params) not in ({"program_id", "level"}, {"program_id", "level", "window"})):
+            or set(params) not in ({"program_id", "level", "mapping"},
+                                   {"program_id", "level", "mapping", "window"})):
         raise _drill_stale()
     levels = drill.BUILTIN_LEVELS[fn]
     try:
@@ -1969,13 +1974,22 @@ def _drill_read_builtin(doc: dict[str, Any], caller: str) -> DrillRead:
                 raise _drill_invalid()
         with _asset_read_errors(urn):
             contract = asset_inputs.dataset_contract()
+            # What the value claims it was read under: another mapping is another contract.
+            if params["mapping"] != asset_inputs.mapping_fingerprint(contract):
+                raise _drill_stale()
             df = asset_inputs.read_rows(_ticketed_reader(receipts), urn, program_id, periods, contract)
             asset_inputs.check_state_rows(df, program_id, contract)
+            if asset_inputs.budget_form(contract) == "work_package":
+                # that form read every period (the budget needs them); the window is applied here
+                df = asset_inputs.window_rows(df, contract, periods)
+                if df.height == 0:
+                    raise NotInModel(f"the asset holds no rows for program {program_id!r} in this window")
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     receipt = _the_receipt(receipts, urn)
     _require_as_of(doc, receipt)
-    picked = drill.select(df, [contract.scope, params["level"]], doc["path"], None)
+    picked = drill.select(df, [asset_inputs.column_map(contract).program,
+                               asset_inputs.level_column(contract, params["level"])], doc["path"], None)
     return DrillRead(doc, fn, urn, contract, drill.ordered(picked, contract),
                      asset_inputs.provenance(urn, receipt), receipt)
 

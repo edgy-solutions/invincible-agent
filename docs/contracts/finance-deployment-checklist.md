@@ -39,6 +39,24 @@ The base `values.yaml` sets none of the `FIN_` keys.
 | grain (key) | non-empty, and a subset of {`work_package`, `period`} |
 | `dependencies` | `program_name` and `program_bac` determined by `program_id`; `control_account` determined by `work_package` |
 
+**Or name your own columns: `roles`.** A contract that declares a `roles` key maps the built-ins'
+standard roles to its own columns, and then the nine names above are not required. The key is a
+mapping of role word to a declared column: `budget`, `planned`, `earned`, `actual` (all four
+required, each a numeric column, required, `nullable: false`, `additive_over` both the work package
+and the period, so that a cumulative column is refused) and optionally `program_name` (a string
+column the scope determines; without it the program's name is its id). The other roles are not
+named here, because the contract already declares them: the program is the `scope` (never `none`),
+the period is `period.column`, and the control account and work package are the last two columns of
+`hierarchy` (so `period.column` and `hierarchy` are required). The grain must contain the work
+package and the period and lie within the hierarchy and the period. The budget is read in one of two
+forms, whichever the dependencies declare: determined by the scope (the program's single budget), or
+determined by the work package (the program's budget is the sum of one value per work package, taken
+before the window, so a windowed read still sees every package's budget). A budget determined by
+neither is refused. A column plays one role. A contract with no `roles` key reads exactly as before.
+
+A drill value (`fin_variance_drivers` rows) carries the fingerprint of the column map it was served
+under; changing the mapping makes an older value open as `drill_stale` (409).
+
 **Every read enforces the whole contract**, not only these columns. A broken rule is a 502
 `asset_contract_violation`, which names the rule and the column but never a value.
 
