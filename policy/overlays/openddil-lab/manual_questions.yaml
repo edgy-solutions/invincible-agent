@@ -1,0 +1,70 @@
+# SAMPLE — OVERLAY layer (ADR-0036). Invented in this repo; a deployment replaces the values.
+#
+# THE MANUAL'S QUESTIONS, DECLARED DATA, read by `POST /ask_the_manual` (engine-o, behind
+# ENABLE_EDGE_MANUAL; agent_fleet/utils/manual_questions.py). Each names the declared-query verb
+# that answers it and which of that verb's selects hold the answer. The answer is the graph's own
+# literals: no model, no summary, no sentence generated. The ten are the ten of
+# docs/measurements/2026-10-25-ask-the-manual-mrad-arr-0417.md, in its order.
+#
+# `kind: procedure` -- the answer LEADS with the verb's `warnings` select, run even when the
+# question's own selects do not name it, and the loader refuses a procedure question whose verb
+# has none. `kind: reference` -- no warnings are drawn.
+#
+# THE TWO SENTENCES are data, not code. An empty warning list says what it means: the required-safety
+# section holds none. It never says "no warnings", which would read as "the manual has no
+# warnings" when it is only this section that holds none. The copy's revision, digest and
+# age are not in the graph, so the card states them as not stated.
+empty_warnings_text: "None in the required-safety section"
+unstated_copy_text: "This copy does not state its revision, digest or age."
+questions:
+  - id: q1
+    ask: "What does the code mean?"
+    verb: s1000d_fault_walk
+    selects: [fault_isolation]
+    kind: reference
+  - id: q2
+    ask: "What do I check first, then what?"
+    verb: s1000d_isolation_steps
+    selects: [steps]
+    kind: procedure
+  - id: q3
+    ask: "When do I replace, and with what?"
+    verb: s1000d_isolation_steps
+    selects: [steps]
+    kind: procedure
+  - id: q4
+    ask: "In what order?"
+    verb: s1000d_procedure_steps
+    selects: [steps]
+    kind: procedure
+  - id: q5
+    ask: "What tools?"
+    verb: s1000d_fault_walk
+    selects: [tools]
+    kind: reference
+  - id: q6
+    ask: "Which spare, how many?"
+    verb: s1000d_fault_walk
+    selects: [ipd]
+    kind: reference
+  - id: q7
+    ask: "Gasket? Screws?"
+    verb: s1000d_fault_walk
+    selects: [ipd_items]
+    kind: reference
+  - id: q8
+    ask: "Any warning before I start?"
+    verb: s1000d_procedure_steps
+    selects: [warnings]
+    kind: procedure
+  # `ipd` holds the figure's ICN and `ipd_items` its title; neither holds both.
+  - id: q9
+    ask: "Which illustration?"
+    verb: s1000d_fault_walk
+    selects: [ipd, ipd_items]
+    kind: reference
+  - id: q10
+    ask: "How often is it inspected?"
+    verb: s1000d_planning_text
+    selects: [planning]
+    kind: reference
