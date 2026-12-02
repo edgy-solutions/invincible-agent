@@ -35,12 +35,16 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+import rdflib
 import yaml
 from pydantic import ValidationError
+from rdflib import URIRef
 
 from agent_fleet.ontology_service import caller_binding as cb
 from agent_fleet.ontology_service import main as eo
-from agent_fleet.utils.declared_query import Select, load_query_verbs, policy_root, verb_dirs
+from agent_fleet.utils.declared_query import (
+    Select, build_selects, load_query_verbs, policy_root, to_projection, verb_dirs,
+)
 from tests.routing.test_engine_o_binds_the_verified_caller import (  # noqa: F401 -- fixtures
     ALICE, BOB, _bearer, _forged, _unsigned, client, mesh,
 )
@@ -70,10 +74,13 @@ def _capability() -> str:
 class _Topaz:
     """`httpx.post` for `/api/v3/directory/check`: records each question, answers from `allow`
     ({(object_type, object_id, subject)}) with a real Response. `down` names the object types
-    whose question raises a transport error; `malformed` those answered with a non-boolean."""
+    whose question raises a transport error; `malformed` those answered with a non-boolean;
+    `notfound` those answered 404; `defect` those whose asking raises something that is not a
+    transport error (a defect inside the check)."""
 
-    def __init__(self, allow=(), down=(), malformed=()):
+    def __init__(self, allow=(), down=(), malformed=(), notfound=(), defect=()):
         self.allow, self.down, self.malformed = set(allow), set(down), set(malformed)
+        self.notfound, self.defect = set(notfound), set(defect)
         self.asked: list[tuple[str, str, str, str]] = []
 
     def __call__(self, url, json=None, **kw):
@@ -86,6 +93,10 @@ class _Topaz:
             raise httpx.ConnectError("refused", request=req)
         if q[0] in self.malformed:
             return httpx.Response(200, json={"check": "yes"}, request=req)
+        if q[0] in self.notfound:
+            return httpx.Response(404, json={}, request=req)
+        if q[0] in self.defect:
+            raise RuntimeError("a defect inside the check")
         return httpx.Response(200, json={"check": (q[0], q[1], q[3]) in self.allow}, request=req)
 
     def subjects(self) -> set[str]:
@@ -273,6 +284,28 @@ def test_a_directory_that_cannot_answer_is_503_never_a_yes(client, jena, monkeyp
     assert r.json()["detail"]["error"] == "authorization_unavailable", r.text
 
 
+@pytest.mark.parametrize("flag,kind,how,policy", [
+    (False, "capability", "unwired", "capability_grants:"),
+    (False, "capability", "notfound", "capability_grants:"),
+    (False, "capability", "defect", "capability_grants:"),
+    (True, "document", "notfound", "asset_grants"),
+    (True, "document", "defect", "asset_grants"),
+], ids=["capability-unwired", "capability-404", "capability-defect", "document-404",
+        "document-defect"])
+def test_a_directory_that_is_unwired_does_not_know_or_breaks_is_a_no(
+        client, jena, monkeypatch, flag, kind, how, policy):
+    """Fail closed, on this route's own seal (gov on #627: E11-E13 were killed only by older
+    seals of the shared check). A 403, never an answer; the 503 arm above is the outage class."""
+    topaz = _topaz(monkeypatch, flag=flag, allow=_may_walk() | _may_read(),
+                   **({} if how == "unwired" else {how: {kind}}))
+    if how == "unwired":
+        monkeypatch.setattr(eo, "TOPAZ_DIRECTORY_URL", "")
+    r = _ask(client, _bearer(ALICE))
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["refusal"]["policy_id"].startswith(policy), r.text
+    assert topaz.of(kind) or how == "unwired", topaz.asked
+
+
 # -- the declaration ----------------------------------------------------------------------------------
 
 _BODY = "SELECT ?dmc WHERE { ?fi <urn:p> ?dmc . }"
@@ -289,6 +322,47 @@ def test_a_select_that_does_not_declare_its_modules_properly_does_not_load(docum
         Select(**doc)
     # control: the same select with a proper declaration loads
     assert Select(sparql=_BODY, cardinality="one", documents=["fi"]).documents == ["fi"]
+
+
+_COUNTED = "SELECT DISTINCT ?a WHERE { ?d <urn:x:has> ?a . } ORDER BY ?a "
+
+
+@pytest.mark.parametrize("tail", ["LIMIT 2", "OFFSET 1", "limit 2 offset 1"],
+                         ids=["limit", "offset", "both-lowercase"])
+def test_a_select_that_names_documents_takes_no_limit_or_offset(tail):
+    """gov on #627: a modifier that counts rows counts the checked build's rows, not the declared
+    ones. The control differs only in `documents`: reading none, the select loads."""
+    with pytest.raises(ValidationError, match="LIMIT|OFFSET"):
+        Select(sparql=_COUNTED + tail, cardinality="many", documents=["d"])
+    assert Select(sparql=_COUNTED + tail, cardinality="many", documents=[]).documents == []
+
+
+def _answer(documents: list[str], tail: str, *, checked: bool) -> list[str]:
+    """The real build (checked or not) of `_COUNTED + tail` over gov's three triples, cut back by
+    the real `to_projection`. The select is constructed without validation, so the build of one
+    the loader now refuses can still be measured."""
+    g = rdflib.Graph()
+    for d, a in (("d1", "a1"), ("d2", "a1"), ("d3", "a2")):
+        g.add((URIRef("urn:x:" + d), URIRef("urn:x:has"), URIRef("urn:x:" + a)))
+    s = Select.model_construct(sparql=_COUNTED + tail, cardinality="many", documents=documents,
+                               integers=[], added_later=False)
+    text = build_selects(SimpleNamespace(verb="m", params={}, selects={"s": s}), {},
+                         documents=checked)["s"]
+    rows = [{k: str(v) for k, v in r.asdict().items()} for r in g.query(text)]
+    return [r["a"].removeprefix("urn:x:") for r in to_projection(s, rows)]
+
+
+@pytest.mark.parametrize("tail,unchecked,checked", [
+    ("LIMIT 2", ["a1", "a2"], ["a1"]), ("OFFSET 1", ["a2"], ["a1", "a2"]),
+], ids=["limit", "offset"])
+def test_why_a_counted_select_naming_documents_would_answer_differently_when_checked(
+        tail, unchecked, checked):
+    """gov's measurement, kept as the reason for the refusal above. The control row: with
+    `documents: []` the checked build IS the unchecked one, which is why that select may keep them."""
+    assert _answer(["d"], tail, checked=False) == unchecked
+    assert _answer(["d"], tail, checked=True) == checked
+    assert _answer([], tail, checked=True) == _answer([], tail, checked=False) == unchecked
+    assert _answer(["d"], "", checked=True) == _answer(["d"], "", checked=False) == ["a1", "a2"]
 
 
 _TYPED = re.compile(r"\?(\w+)\s+a\s+mil:\w*DataModule\b")
