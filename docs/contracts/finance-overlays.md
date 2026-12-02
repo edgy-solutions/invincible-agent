@@ -747,7 +747,9 @@ its type and declared `nullable: false`, the scope, the grain and the dependenci
 
 **Columns.** File-backed assets only. These are the roles the named contract must declare, as
 required columns of these types, each declared `nullable: false`. It must be scoped by
-`program_id`, hold one row per (`work_package`, `period`) at most, and declare `program_name` and
+`program_id`, hold one row per (`work_package`, `period`) at most (a contract with `roles` may declare extra keys finer
+than that, each `additive_over`-declared on planned, earned and actual, which the built-ins sum over: see the
+deployment checklist), and declare `program_name` and
 `program_bac` determined by `program_id` and `control_account` determined by `work_package`. The
 read selects every column the contract declares that the asset carries. It refuses with the shared
 reader's ids: a broken key or dependency as `duplicate_key` and `not_determined_by`, and a null or
