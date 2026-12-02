@@ -1331,7 +1331,7 @@ def fin_burn_rate(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 5. fin_variance_drivers  ->  fin:VarianceDriverRanking   (INSTANCES_BY_PROPERTY)
+# 5. fin_variance_drivers  ->  fin:VarianceDriverRanking   (CONTRIBUTION_RANKING)
 # ─────────────────────────────────────────────────────────────────────────────
 
 def fin_variance_drivers(
