@@ -133,11 +133,8 @@ def _members(program, who):
 @pytest.fixture
 def cw(tmp_path, monkeypatch):
     """The engine served over program C: its contract, calendar, rows and variance selection, a reader
-    double returning the CSV, and the sample's two declared state rows beside program C's own."""
-    state_rows = tmp_path / "state_rows"
-    state_rows.mkdir()
-    for name in ("fin_tcpi.yaml", "fin_vac.yaml"):
-        shutil.copyfile(SAMPLE_ROWS / name, state_rows / name)
+    double returning the CSV. Program C's own rows (`measure_verbs/`) include its TCPI and VAC state rows,
+    the sample's with `version` listed."""
     reader = Reader(frame_of_csv())
     monkeypatch.setattr(engine.asset_inputs, "_load_client", reader.load)
     monkeypatch.setattr(engine, "can_view_program", lambda program, caller_id, **kw: _members(program, caller_id))
@@ -154,7 +151,7 @@ def cw(tmp_path, monkeypatch):
             "program_c_13p", "other_13p").replace("FY27", "FY28"), encoding="utf-8")
     monkeypatch.setenv("FIN_CALENDAR_OVERLAY_DIRS", os.pathsep.join([str(C_DIR / "fin_calendar"), str(other)]))
     monkeypatch.setenv("FIN_VARIANCE_SELECTION_OVERLAY_DIRS", str(C_DIR / "fin_variance_selection"))
-    monkeypatch.setenv("MEASURE_VERB_OVERLAY_DIRS", os.pathsep.join([str(C_DIR / "measure_verbs"), str(state_rows)]))
+    monkeypatch.setenv("MEASURE_VERB_OVERLAY_DIRS", str(C_DIR / "measure_verbs"))
     fiscal_calendar._cache.clear()
     rows = engine._load_declared()
     monkeypatch.setattr(engine, "DECLARED", rows)
@@ -280,8 +277,8 @@ FUNCTIONS = {
     "resolve_instance": ("roles", "test_the_dimension_search_finds_a_cost_account_only_within_its_project"),
     "enumerate_instances": ("roles", "test_the_dimension_search_lists_only_its_projects_members"),
     "fin_c_flow_cv": ("declared", "test_the_flow_row_equals_the_oracles_edges"),
-    "fin_tcpi": ("declared", "test_the_version_free_state_rows_refuse_a_versioned_contract"),
-    "fin_vac_cpi": ("declared", "test_the_version_free_state_rows_refuse_a_versioned_contract"),
+    "fin_tcpi": ("declared", "test_tcpi_answers_the_oracle"),
+    "fin_vac_cpi": ("declared", "test_vac_answers_the_oracle"),
 }
 
 
@@ -454,17 +451,66 @@ def test_the_flow_row_equals_the_oracles_edges(cw, project, version):
     assert Decimal(body["walk"]["end"]["value_exact"]) == cents(total(of(rows, project, version), "ev_usd"))
 
 
-def test_the_version_free_state_rows_refuse_a_versioned_contract(cw):
-    """The sample's `fin_tcpi` and `fin_vac_cpi` declare no `version` param, and a state-kind row cannot list
-    one: over a contract that declares versions the engine refuses them (a read is of one version).
-    Program C therefore cannot answer them; this pins the refusal and the literal it gives."""
+def cumulative_state_series(rows, project, version, periods):
+    """The oracle of the two forecast rows: for each period of `periods` with anything reported, the
+    cumulative EV and AC through it, then `(BAC - EV) / (BAC - AC)` (None once `BAC - AC <= 0`) and
+    `BAC - BAC * AC / EV` (None when `EV <= 0`), in `Decimal` at its default context, as the modules do."""
+    bac, ev, ac, out = bac_of(rows, project), Decimal(0), Decimal(0), []
+    for label in periods:
+        mine = of(rows, project, version, [label])
+        if (total(mine, "pv_usd"), total(mine, "ev_usd"), total(mine, "ac_usd")) == (0, 0, 0):
+            continue
+        ev, ac = ev + total(mine, "ev_usd"), ac + total(mine, "ac_usd")
+        out.append({"period": label, "tcpi": (bac - ev) / (bac - ac) if bac - ac > 0 else None,
+                    "vac": bac - bac * ac / ev if ev > 0 else None})
+    return out
+
+
+def _state_row_answers(cw, fn, key, project, version, wk):
+    window = WINDOWS[wk]
+    want = cumulative_state_series(csv_rows(), project, version, _through(window))
+    status, body = cw.ask(fn, project, **_args(version, window))
+    assert status == 200, body
+    assert body["version"] == version and body["version_source"] == "spoken"
+    assert f"version {version}" in body["data_provenance"]
+    assert [r["period"] for r in body["rows"]] == [w["period"] for w in want]
+    for got, w in zip(body["rows"], want):
+        if w[key] is None:
+            assert got[key] is None and "undefined" in got, got["period"]
+        else:
+            assert Decimal(got[f"{key}_exact"]) == w[key], got["period"]
+    assert any(w[key] is not None for w in want), "control: the fixture defines the figure somewhere"
+
+
+@pytest.mark.parametrize("project,version,wk", GRID)
+def test_tcpi_answers_the_oracle(cw, project, version, wk):
+    _state_row_answers(cw, "fin_tcpi", "tcpi", project, version, wk)
+
+
+@pytest.mark.parametrize("project,version,wk", GRID)
+def test_vac_answers_the_oracle(cw, project, version, wk):
+    _state_row_answers(cw, "fin_vac_cpi", "vac", project, version, wk)
+
+
+def test_the_samples_version_free_state_rows_are_refused_at_boot_over_program_c(cw, tmp_path, monkeypatch):
+    """The sample's `fin_tcpi` and `fin_vac_cpi` list no `version`; put in the overlay dir beside the fixture's
+    they replace program C's, and over its versioned contract the engine refuses to boot, naming each row."""
+    sample = tmp_path / "sample_state_rows"
+    sample.mkdir()
+    for name in ("fin_tcpi.yaml", "fin_vac.yaml"):
+        shutil.copyfile(SAMPLE_ROWS / name, sample / name)
+    monkeypatch.setenv("MEASURE_VERB_OVERLAY_DIRS", os.pathsep.join([str(C_DIR / "measure_verbs"), str(sample)]))
+    rows = engine._load_declared()
+    assert all("version" not in rows[fn].params for fn in ("fin_tcpi", "fin_vac_cpi"))
+    monkeypatch.setattr(engine, "DECLARED", rows)
+    with pytest.raises(RuntimeError) as err:
+        with TestClient(engine.app):
+            pass
+    message = str(err.value)
     for fn in ("fin_tcpi", "fin_vac_cpi"):
-        status, body = cw.ask(fn, ALDER)
-        assert status == 422, body
-        assert body["detail"]["error"] == "version_required", fn
-        assert "declares versions" in body["detail"]["message"]
-        status, body = cw.ask(fn, ALDER, version="BASELINE")
-        assert status == 400 and "bad params" in body["detail"], fn  # and no row lists one to take it
+        assert fn in message
+    assert message.count("lists no `version`") == 2 and "['BASELINE', 'FORECAST']" in message
+    assert "fin_tcpi.yaml" in message
 
 
 def test_a_variance_candidates_row_cannot_read_a_versioned_contract(cw, tmp_path):
@@ -596,7 +642,7 @@ def test_the_window_slot_holds_the_calendar_in_order_and_the_version_slot_is_req
     for fn, slot in windows:
         assert slot["values"] == LABELS, fn
     versions = {c["fn"]: s for c in calls for s in c["slots"] if s["name"] == "version"}
-    assert set(versions) == {"fin_variance_analysis", *READERS}
+    assert set(versions) == {"fin_variance_analysis", *READERS, "fin_tcpi", "fin_vac_cpi"}  # the state rows list it
     for fn, slot in versions.items():
         assert slot["values"] == list(SCENARIOS), fn
         if fn == "fin_variance_analysis":

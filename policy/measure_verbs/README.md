@@ -44,5 +44,9 @@ is not one of the contract's declared versions, or that sits on a deployment who
 none, refuses to start the engine, naming the measure, the file, the default and the versions; no
 request is ever refused for it.
 
+A declared STATE row (`kind: state`, e.g. `fin_tcpi`) may list `version` among its params. It is then
+required (a state row takes no `default_version`): over a versioned dataset the row reads one version,
+the answer carries `version` and `version_source`, and boot refuses a state row that lists none.
+
 A row cannot loosen program visibility: every finance measure is `can_view_program(program_id)`,
 deny by default, and a `policy.visibility` key is refused at load.

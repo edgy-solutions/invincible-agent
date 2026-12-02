@@ -138,7 +138,9 @@ STATE_VOCABULARY = frozenset({
 PURE_IMPORTS = frozenset({"decimal", "typing", "__future__", "math", "fractions"})
 
 _STATUSES = frozenset({"sample", "proposed", "ratified"})
-_PARAMS = frozenset({"program_id", "window"})
+# A state row may also list `version`: over a dataset that declares versions it is then required (the
+# ONE version the answer reads); it takes no `default_version` (a declared row's version is spoken).
+_PARAMS = frozenset({"program_id", "window", "version"})
 _ID_RE = re.compile(r"^fin_[a-z0-9_]+$")
 # Every top-level key `_build` reads, and so every key a row may carry. `deleted` is not here: a
 # tombstone never reaches `_build` (`compose_rows` pops it), and `deleted: false` is not a key an

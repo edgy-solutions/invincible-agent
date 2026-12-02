@@ -579,6 +579,15 @@ def _reads_a_version(fn: str) -> bool:
             and fn not in lookups.LOOKUP_FNS and fn != drill.DRILL_FN and _seed_row(fn) is None)
 
 
+def _state_row_reads_a_version(fn: str) -> bool:
+    """Whether `fn` is a DECLARED STATE row that lists `version` and reads the deployment dataset (not a
+    `source: seed` row): it reads one version, spoken (a state row takes no default), exactly as a built-in
+    does (`_builtin_version`)."""
+    row = DECLARED.get(fn)
+    return (row is not None and row.kind == measure_verbs.KIND_STATE and "version" in row.params
+            and asset_inputs.dataset_urn() is not None and _seed_row(fn) is None)
+
+
 def _version_slot(fn: str, contract: Any) -> dict[str, Any]:
     """The `version` slot a built-in registers over a dataset that declares versions: the shape of
     `fin_eac_calculation`'s `method` enum, `values` the contract's versions in declared order. Spoken
@@ -623,7 +632,7 @@ def _export_version(fns_params: Iterable[tuple[str, dict[str, Any]]]) -> list[st
     found: list[str] = []
     contract = None
     for fn, params in fns_params:
-        if not _reads_a_version(fn):
+        if not (_reads_a_version(fn) or _state_row_reads_a_version(fn)):
             continue
         if contract is None:
             urn = asset_inputs.dataset_urn()
@@ -654,6 +663,33 @@ def _check_default_versions(sources: Optional[dict[str, Any]] = None) -> None:
                                                       if contract.versions else "no versions"))
     if problems:
         raise RuntimeError("a built-in's default_version is not one the dataset contract declares: "
+                           + "; ".join(problems))
+
+
+def _check_state_row_versions(declared: Optional[dict[str, Any]] = None) -> None:
+    """Boot: a declared STATE row that reads the deployment dataset lists `version` exactly when the
+    contract declares versions (it then reads one). Over a versioned contract a row listing none, and
+    over an unversioned one a row listing it, is refused, naming the row's `measure_id`, its file and the
+    declared versions. A `source: seed` row reads no asset and is not checked; nothing is checked with no
+    dataset configured. Never refuses at request time."""
+    if asset_inputs.dataset_urn() is None:
+        return
+    contract = asset_inputs.dataset_contract()
+    files = measure_verbs.source_files()
+    said = (f"the versions {list(contract.versions)}" if contract.versions else "no versions")
+    problems = []
+    for fn, row in sorted((DECLARED if declared is None else declared).items()):
+        if row.kind != measure_verbs.KIND_STATE or row.source == measure_verbs.SOURCE_SEED:
+            continue
+        lists = "version" in row.params
+        if bool(contract.versions) == lists:
+            continue
+        problems.append(
+            f"{fn} ({files.get(fn, 'its row')}) " + ("lists no `version`" if contract.versions
+                                                     else "lists `version`") + f", but contract "
+            f"{contract.contract_id!r} declares {said}")
+    if problems:
+        raise RuntimeError("a declared state row and the dataset contract disagree about versions: "
                            + "; ".join(problems))
 
 
@@ -732,6 +768,12 @@ def _declared_slots(row: "measure_verbs.MeasureVerbRow") -> list[dict[str, Any]]
         (enum,) = [s for s in slots_for("fin_eac_calculation") if s["name"] == "method"]
         slots += [{**enum, "name": n, "values": list(row.contract.versions)}
                   for n in measure_verbs._VERSION_PARAMS if n in row.params]
+    if row.kind == measure_verbs.KIND_STATE and "version" in row.params and asset_inputs.dataset_urn() is not None:
+        # A STATE row that lists `version` reads the DEPLOYMENT dataset: its slot is the built-in's
+        # (`_version_slot`), the contract's versions in declared order, mandatory (a state row takes no default).
+        deployment = asset_inputs.dataset_contract()
+        if deployment.versions:
+            slots.append(_version_slot(row.measure_id, deployment))
     if any(n in row.params for n in measure_verbs._PERIOD_PARAMS):
         (enum,) = [s for s in slots_for("fin_eac_calculation") if s["name"] == "method"]
         values = {"period": list(_row_calendar_labels(row) or ()),
@@ -813,6 +855,7 @@ async def lifespan(app: FastAPI):
     """
     asset_inputs.check_config()  # FIN_DATASET_URN set but not honourable: fail here, not on a request
     _check_default_versions()  # a built-in row's default_version is a version the contract declares
+    _check_state_row_versions()  # a declared state row lists `version` exactly when the contract declares versions
     variance_selection.declared_selections()  # a bad declared selection stops boot, naming its file
     problems = check_consistency(STATE)
     if problems:
@@ -1386,12 +1429,21 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         if row.archetype == "INSTANCES_BY_PROPERTY":
             return _variance_envelope(row, params)
         return _dataset_envelope(row, params)
+    # THE VERSION of a state row that lists one, after the cell and param checks and before any read:
+    # the one resolver a built-in uses (`_builtin_version`), so an unknown version is refused here and
+    # nothing is read. It is popped: the measure function takes none.
+    version = how = None
+    if _state_row_reads_a_version(row.measure_id):
+        with _asset_read_errors(asset_inputs.dataset_urn()):
+            contract = asset_inputs.dataset_contract()
+        version, how = _builtin_version(row.measure_id, params, contract)
+    fparams = {k: v for k, v in params.items() if k != "version"}
     try:
         # THE ONE SELECTION OF THE STATE (`_measure_source`): unset, the seed; set, the asset as
         # the caller, or the seed where the row declares `source: seed`.
         receipts: list[dict[str, Any]] = []
-        state, source = _measure_source(row.measure_id, params, receipts)
-        rows = measure_verbs.run_declared(state, row, **params)
+        state, source = _measure_source(row.measure_id, fparams, receipts, version)
+        rows = measure_verbs.run_declared(state, row, **fparams)
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     fn = row.measure_id
@@ -1403,9 +1455,13 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         "series": [dict(s) for s in row.series],
         "render": copy.deepcopy(row.render),
         **({"reference": dict(row.reference)} if row.reference else {}),
-        "data_provenance": _source_provenance(source, receipts),
+        "data_provenance": _source_provenance(source, receipts, version),
         **({} if source is None else {"data_source": source}),
         **({"sources": _src} if (_src := _source_sources(source, receipts)) else {}),
+        # THE ONE VERSION a state row read over a dataset that declares versions, as a built-in's
+        # answer says it (two literal keys, each its own spread, for the wire census).
+        **({"version": version} if version is not None else {}),
+        **({"version_source": how} if version is not None else {}),
         "method": {"measure_id": row.measure_id, "name": row.name, "version": row.version,
                    "module_sha256": row.module_sha256},
         **({"verdict": _v} if (_v := measure_verbs.declared_verdict(row, rows)) is not None else {}),
@@ -2349,7 +2405,8 @@ def package_export(body: PackageExportRequest) -> dict[str, Any]:
         panels.append({
             "panel": p.panel, "verb": p.verb, "fn": fn,
             # the page re-runs each measure over the one-version state: the version is that state's
-            "params": {k: v for k, v in p.params.items() if not (k == "version" and versions and _reads_a_version(fn))},
+            "params": {k: v for k, v in p.params.items()
+                       if not (k == "version" and versions and (_reads_a_version(fn) or _state_row_reads_a_version(fn)))},
             "artifact_id": envelope["artifact_id"], "rows": envelope["rows"],
         })
 
