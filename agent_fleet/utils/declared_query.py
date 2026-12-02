@@ -26,6 +26,16 @@ WHAT THE LOADER REFUSES, and why each is a refusal rather than a convention:
 A PARAMETER VALUE THAT SPELLS A GRAPH CLAUSE IS REFUSED AT BUILD. engine-o decides whether to scope
 by searching the WHOLE query text for ``GRAPH <`` / ``GRAPH ?``, literals included, so a value
 carrying one would unscope the read it rides in. The loader cannot see values; the builder can.
+
+EACH SELECT NAMES THE DOCUMENTS IT READS (``documents``). A row is drawn from documents (a manual's
+data modules, say), and the person asking may hold a grant on some of them and not others.
+``documents`` lists the body's variables whose value is a document id: the id the document gate
+asks the directory about (``policy/asset_grants.yaml``, ``kind: document``). The key is REQUIRED,
+so a select that does not say what it reads is refused at load, as is a name that is not a
+variable of its body; ``[]`` is the explicit "reads no document". To check documents, engine-o
+builds each select with those variables added to its projection (``build_selects(...,
+documents=True)``), asks about every id the rows name (``documents_read``), then cuts each row back
+to the declared projection (``to_projection``). So the answer is the one an unchecked build gives.
 """
 from __future__ import annotations
 
@@ -40,7 +50,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 __all__ = [
     "DeclaredQueryError", "Select", "QueryVerb", "candidate_policy_roots", "policy_root",
     "verb_dirs", "load_query_verbs", "sparql_literal", "build_selects", "shape_rows",
-    "shape_selects",
+    "shape_selects", "documents_read", "to_projection",
 ]
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
@@ -72,12 +82,16 @@ class Select(BaseModel):
     for it, and ``returns`` would refuse the run when it next resumes. Declared here, that missing
     entry is None: the question was not asked. It is never an empty list, which would say it was
     asked and nothing was found. A select without the mark is still refused when its answer is
-    missing."""
+    missing.
+
+    ``documents`` -- the body's variables whose value is a document id (module docstring). Required;
+    ``[]`` says the select reads no document."""
 
     model_config = ConfigDict(extra="forbid")
 
     sparql: str = Field(..., min_length=1)
     cardinality: Literal["one", "many", "values"]
+    documents: list[str]
     integers: list[str] = Field(default_factory=list)
     added_later: bool = False
 
@@ -107,12 +121,30 @@ class Select(BaseModel):
                                                        re.IGNORECASE):
             raise ValueError(f"a `{self.cardinality}` select has no ORDER BY, so its order "
                              "would be the store's")
+        if len(set(self.documents)) != len(self.documents):
+            raise ValueError(f"documents names a variable twice: {self.documents}")
+        unread = [d for d in self.documents
+                  if not re.search(r"\?" + re.escape(d) + r"\b", m.group("body"))]
+        if unread:
+            raise ValueError(f"documents {unread} are not variables of the select's body, so no "
+                             "row could name the document it reads")
         return self
 
     @property
     def projected(self) -> list[str]:
         m = _SHAPE.match(self.sparql)
         return [v[1:] for v in m.group("vars").split()] if m else []
+
+    @property
+    def checked_projection(self) -> list[str]:
+        """The declared projection, then each document variable it does not already carry."""
+        proj = self.projected
+        return proj + [d for d in self.documents if d not in proj]
+
+    @property
+    def distinct(self) -> bool:
+        m = _SHAPE.match(self.sparql)
+        return bool(m and m.group("distinct"))
 
 
 class QueryVerb(BaseModel):
@@ -223,11 +255,13 @@ def sparql_literal(value: str) -> str:
     return f'"{esc}"'
 
 
-def build_selects(verb: QueryVerb, params: dict) -> dict[str, str]:
+def build_selects(verb: QueryVerb, params: dict, *, documents: bool = False) -> dict[str, str]:
     """Each select with its parameters bound as an inline ``VALUES`` row at the top of its group.
 
     The values must be exactly the declared parameters, each a non-blank string that does not
-    spell a GRAPH clause (module docstring)."""
+    spell a GRAPH clause (module docstring). With ``documents``, each select also projects its
+    document variables (``Select.checked_projection``), for the caller to check and then cut away
+    with ``to_projection``."""
     params = dict(params or {})
     missing = sorted(set(verb.params) - set(params))
     extra = sorted(set(params) - set(verb.params))
@@ -249,8 +283,9 @@ def build_selects(verb: QueryVerb, params: dict) -> dict[str, str]:
         if used:
             values = (f" VALUES ({' '.join('?' + p for p in used)}) "
                       f"{{ ({' '.join(sparql_literal(params[p]) for p in used)}) }}")
+        proj = s.checked_projection if documents else s.projected
         out[name] = (f"{m.group('prefixes')}SELECT {m.group('distinct') or ''}"
-                     f"{' '.join('?' + v for v in s.projected)} WHERE {{{values}"
+                     f"{' '.join('?' + v for v in proj)} WHERE {{{values}"
                      f"{m.group('body')}}}{m.group('tail')}")
     return out
 
@@ -284,6 +319,41 @@ def shape_rows(name: str, select: Select, rows: list[dict]) -> Any:
             f"select {name!r} is declared `one` and matched {len(shaped)} rows; choosing one "
             "would be the store's order")
     return shaped[0] if shaped else None
+
+
+def documents_read(select: Select, rows: list[dict]) -> tuple[set[str], int]:
+    """The document ids the rows of a ``build_selects(..., documents=True)`` select name, and how
+    many rows leave a document variable unbound (a row that names no id cannot be checked, and the
+    caller refuses it rather than pass it unchecked)."""
+    ids: set[str] = set()
+    unbound = 0
+    for row in rows or []:
+        for d in select.documents:
+            val = row.get(d)
+            if val is None or not str(val).strip():
+                unbound += 1
+                break
+        else:
+            ids.update(str(row[d]) for d in select.documents)
+    return ids, unbound
+
+
+def to_projection(select: Select, rows: list[dict]) -> list[dict]:
+    """Each row cut back to the select's declared projection, in order. For a DISTINCT (or REDUCED)
+    select the rows that the added document variables split are made one again, first kept, so
+    the answer is the one the unchecked build returns."""
+    out: list[dict] = []
+    seen: set[tuple] = set()
+    for row in rows or []:
+        cut = {v: row.get(v) for v in select.projected if v in row}
+        if select.distinct:
+            key = tuple((v, None if row.get(v) is None else str(row.get(v)))
+                        for v in select.projected)
+            if key in seen:
+                continue
+            seen.add(key)
+        out.append(cut)
+    return out
 
 
 def shape_selects(verb: QueryVerb, rows_by_select: dict[str, list[dict]]) -> dict[str, Any]:
