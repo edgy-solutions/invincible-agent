@@ -744,14 +744,15 @@ def _envs(stdout: str) -> dict[str, dict[str, str]]:
     return out
 
 
-def _render_ext(tmp_path, monkeypatch, style, mode, auth=None, ext_pw=_EXT_PW):
+def _render_ext(tmp_path, monkeypatch, style, mode, auth=None, ext_pw=_EXT_PW, broker=None):
     doc = copy.deepcopy(_OVERLAY_DOC)
     doc["postgresql"]["auth"].pop("password", None)
     doc["postgresql"]["auth"].pop("postgresPassword", None)
     doc["postgresql"].update({"enabled": False, "imageStyle": style})
     doc["postgresql"]["auth"].update(auth or {})
     doc["electric"] = {**doc.get("electric", {}), "enabled": mode != "off", "db": {"enabled": mode == "role"}}
-    doc["externalPostgresql"] = {"host": "pg.example.invalid", "username": _EXT_USER, "database": "iagent",
+    doc["domainBroker"] = {**doc.get("domainBroker", {}), **(broker or {})}
+    doc["externalPostgresql"] = {"host": "pg.example.invalid", "username": _EXT_USER, "port": 6543, "database": "iagent",
                                  **({"password": ext_pw} if ext_pw else {})}
     return _render(doc, tmp_path, monkeypatch)
 
@@ -822,3 +823,38 @@ def test_an_external_postgres_with_only_the_superuser_password_set(style, mode, 
     assert got["Job/t-db-init/apply-schema"] == (_EXT_USER, _EXT_PW)
     assert got[site] == (("postgres", _PG_SUP) if style == "bitnami" else (_EXT_USER, _EXT_PW))
     assert _PG_APP not in r.stdout
+
+
+def _broker_pg(stdout: str) -> dict[str, str]:
+    envs = {k: v for k, v in _envs(stdout).items() if k.startswith("Deployment/t-domain-broker/")}
+    assert len(envs) == 1, sorted(envs)
+    env = next(iter(envs.values()))
+    return {k: env[k] for k in ("PG_HOST", "PG_PORT", "PG_USER", "PG_DATABASE")}
+
+
+@pytest.mark.parametrize("style", ["bitnami", "postgres"])
+def test_the_domain_broker_follows_an_external_postgres(style, tmp_path, monkeypatch):
+    """The broker's four connection settings had literal defaults that named the bundled service and the
+    `iagent` pair, so a deployment that moved to an external database kept a broker pointing at a service
+    that no longer exists. They now come from the same helpers as the config map's BPMN_POSTGRES_* keys,
+    and no rendered object names the bundled service."""
+    r = _render_ext(tmp_path, monkeypatch, style, "grant")
+    assert r.returncode == 0, r.stderr[-400:]
+    assert _broker_pg(r.stdout) == {"PG_HOST": "pg.example.invalid", "PG_PORT": "6543",
+                                    "PG_USER": _EXT_USER, "PG_DATABASE": "iagent"}
+    assert not re.search(r"(?<![\w-])t-postgresql", r.stdout)  # the bundled service name, not a substring of another name
+
+
+def test_an_explicit_broker_postgres_setting_still_wins_on_an_external_database(tmp_path, monkeypatch):
+    r = _render_ext(tmp_path, monkeypatch, "bitnami", "grant",
+                    broker={"pgHost": "other.example.invalid", "pgPort": 6543, "pgUser": "b-user", "pgDatabase": "b-db"})
+    assert r.returncode == 0, r.stderr[-400:]
+    assert _broker_pg(r.stdout) == {"PG_HOST": "other.example.invalid", "PG_PORT": "6543",
+                                    "PG_USER": "b-user", "PG_DATABASE": "b-db"}
+
+
+def test_the_domain_broker_on_the_bundled_postgres_keeps_its_defaults(tmp_path, monkeypatch):
+    r = _render_pg(tmp_path, monkeypatch, {"postgresql": {"auth": {"password": _PG_APP, "postgresPassword": _PG_SUP}}})
+    assert r.returncode == 0, r.stderr[-400:]
+    assert _broker_pg(r.stdout) == {"PG_HOST": "t-postgresql", "PG_PORT": "5432",
+                                    "PG_USER": "iagent", "PG_DATABASE": "iagent"}
