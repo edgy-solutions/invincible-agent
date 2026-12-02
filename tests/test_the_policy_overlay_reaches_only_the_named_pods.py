@@ -90,6 +90,7 @@ def test_text_off_by_default_and_the_ref_has_no_default():
     po = _VALUES["policyOverlay"]
     assert po["enabled"] is False
     assert po["ref"] == "", "a default ref would pin every deployment to a ref nobody chose"
+    assert po["deliversContracts"] is False, "delivering contracts is an opt-in: today's overlays need no change"
     rows = {c: [(r["dir"], r["env"]) for r in rows] for c, rows in po["components"].items()}
     assert rows == {
         "engine-fin": [("measure_verbs", "MEASURE_VERB_OVERLAY_DIRS"),
@@ -105,9 +106,12 @@ def test_text_off_by_default_and_the_ref_has_no_default():
                        ("contracts", "DATASET_CONTRACT_DIR"),
                        ("fin_calendar", "FIN_CALENDAR_OVERLAY_DIRS")],
     }
-    # the dataset contracts and their calendar are optional rows: today's overlays need no change
-    optional = {c: {r["dir"] for r in rows if r.get("optional")} for c, rows in po["components"].items()}
-    assert {"contracts"} <= optional["engine-fin"] and {"contracts", "fin_calendar"} <= optional["cortex-bff"]
+    # the contracts rows (and the bff's calendar) render only on delivery, and are then REQUIRED
+    gated = {c: {r["dir"] for r in rows if r.get("when") == "deliversContracts"}
+             for c, rows in po["components"].items()}
+    assert gated == {"engine-fin": {"contracts"}, "cortex-bff": {"contracts", "fin_calendar"}}
+    for rows in po["components"].values():
+        assert not [r for r in rows if r.get("when") and r.get("optional")], "a gated row is required"
 
 
 def test_text_the_sandbox_does_not_turn_it_on():
@@ -205,27 +209,68 @@ def test_d_a_hand_set_path_cannot_disagree_with_what_was_delivered():
     assert _env(deps["t-cortex-bff"]["containers"][0])["CANVAS_OVERLAY_DIRS"] == "/policy-overlay/canvases"
 
 
-@needs_helm
-def test_d_contracts_and_calendars_reach_the_two_pods_and_no_other():
-    """Dataset contracts (and the bff's calendars) are delivered to engine-fin and cortex-bff only, and
-    no container names an env var twice (a duplicate is a last-wins guess; agentFleet.env arrives
-    through the configmap's envFrom, which a container env beats, so it is never a duplicate)."""
-    deps = _deployments(_render(*_ON, values=True))
-    fin = _env(deps["t-engine-fin"]["containers"][0])
-    bff = _env(deps["t-cortex-bff"]["containers"][0])
-    assert fin["DATASET_CONTRACT_DIR"] == "/policy-overlay/contracts"
-    assert fin["FIN_CALENDAR_OVERLAY_DIRS"] == "/policy-overlay/fin_calendar"
-    assert bff["DATASET_CONTRACT_DIR"] == "/policy-overlay/contracts"
-    assert bff["FIN_CALENDAR_OVERLAY_DIRS"] == "/policy-overlay/fin_calendar"
-    init_script = " ".join(_init(deps["t-cortex-bff"])["args"])
-    assert 'delivered contracts' in init_script and 'delivered fin_calendar' in init_script
+_DELIVER = ["--set", "policyOverlay.deliversContracts=true"]
+
+
+def _no_env_name_twice(deps):
     for name, spec in deps.items():
         for c in spec["containers"]:
             names = [e["name"] for e in c.get("env", [])]
             assert len(names) == len(set(names)), (name, sorted({n for n in names if names.count(n) > 1}))
+    assert len(deps) > 10, "positive control"
+
+
+@needs_helm
+def test_d_contracts_are_not_rendered_unless_delivered():
+    """The overlay on and `deliversContracts` false: no pod has DATASET_CONTRACT_DIR, no init copies
+    `contracts`, cortex-bff has no FIN_CALENDAR_OVERLAY_DIRS (engine-fin's own row is on master)."""
+    deps = _deployments(_render(*_ON, values=True))
+    for name, spec in deps.items():
+        assert "DATASET_CONTRACT_DIR" not in _env(spec["containers"][0]), name
+    for name in ("t-engine-fin", "t-cortex-bff"):
+        script = " ".join(_init(deps[name])["args"])
+        assert "contracts" not in script, name
+        assert "delivered measure_verbs" in script, "positive control: the init still copies the rest"
+    assert "FIN_CALENDAR_OVERLAY_DIRS" not in _env(deps["t-cortex-bff"]["containers"][0])
+    assert _env(deps["t-engine-fin"]["containers"][0])["FIN_CALENDAR_OVERLAY_DIRS"] == "/policy-overlay/fin_calendar"
+    _no_env_name_twice(deps)
+
+
+@needs_helm
+def test_d_delivered_contracts_reach_the_two_pods_and_no_other_and_are_required():
+    deps = _deployments(_render(*_ON, *_DELIVER, values=True))
+    fin = _env(deps["t-engine-fin"]["containers"][0])
+    bff = _env(deps["t-cortex-bff"]["containers"][0])
+    assert fin["DATASET_CONTRACT_DIR"] == "/policy-overlay/contracts"
+    assert bff["DATASET_CONTRACT_DIR"] == "/policy-overlay/contracts"
+    assert bff["FIN_CALENDAR_OVERLAY_DIRS"] == "/policy-overlay/fin_calendar"
+    for name in ("t-engine-fin", "t-cortex-bff"):
+        script = " ".join(_init(deps[name])["args"])
+        for d in ("contracts", "fin_calendar"):
+            req = f"required directory {d} is missing from the repo"
+            if name == "t-engine-fin" and d == "fin_calendar":
+                assert req not in script, "engine-fin's own fin_calendar row is optional, as on master"
+                continue
+            assert f"delivered {d}" in script and req in script, (name, d)
+            assert f"{d} is absent in the repo (optional)" not in script, (name, d)
+            # the REQUIRED form: the missing branch exits 1
+            assert re.search(re.escape(req) + r"[^\n]*\n\s*exit 1", script), (name, d)
+    for name, spec in deps.items():
         if name not in ("t-engine-fin", "t-cortex-bff"):
             assert "DATASET_CONTRACT_DIR" not in _env(spec["containers"][0]), name
-    assert len(deps) > 10, "positive control"
+    _no_env_name_twice(deps)
+
+
+@needs_helm
+def test_d_an_unknown_when_key_fails_the_render_naming_it(tmp_path):
+    values = tmp_path / "v.yaml"
+    row = "      - {dir: canvases, env: CANVAS_OVERLAY_DIRS, when: %s}\n"
+    head = "policyOverlay:\n  components:\n    cortex-bff:\n"
+    values.write_text(head + row % "deliversContract", encoding="utf-8")
+    r = _helm(*_ON, "-f", str(values))
+    assert r.returncode != 0 and "deliversContract" in r.stderr, r.stderr[-400:]
+    values.write_text(head + row % "deliversContracts", encoding="utf-8")
+    assert _helm(*_ON, "-f", str(values)).returncode == 0, "control: the right key renders"
 
 
 @needs_helm

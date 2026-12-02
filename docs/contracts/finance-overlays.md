@@ -642,8 +642,8 @@ finance-policy/
   fin_export_profiles/
     cdrl_a001_ev_summary.yaml           the profile
     cdrl_a001_ev_summary.xlsx           its template, beside it
-  contracts/                            optional: the deployment's dataset contracts
-  fin_calendar/                         optional: the calendars those contracts name
+  contracts/                            only if `policyOverlay.deliversContracts`: the dataset contracts
+  fin_calendar/                         only if `deliversContracts`: the calendars those contracts name
 ```
 
 There is no `measures/` directory: method rows are not read by the running service (section 1).
@@ -693,16 +693,19 @@ policyOverlay:
 - Where `networkPolicy.enabled` is on, the git host must be listed in `networkPolicy.extraEgress`.
   The finance service has a default-deny egress, and without the entry the init container times
   out with no message about policy.
-- **Dataset contracts.** An optional `contracts` directory is delivered to the finance service and to
-  cortex-bff, and `DATASET_CONTRACT_DIR` is set to it. A delivered `contracts/` REPLACES the image's
-  contracts for that pod; it does not sit beside them, so it must hold every contract the pod reads.
-  (This is the "replace" reading, pending Lane 1's answer to "replace or beside".) If the variable is
-  set but the repo carried no `contracts/`, the pod reads the image's directory and logs one info line
-  naming both paths. A `contracts/` that exists but is empty is a delivery: no fallback, and a
-  contract that is named then "has no file".
+- **Dataset contracts are an opt-in: `policyOverlay.deliversContracts` (default false).** Set it true
+  only when the repo at `ref` carries `contracts/` and the calendars those contracts name in
+  `fin_calendar/`. With it false, nothing about contracts renders: no pod gets `DATASET_CONTRACT_DIR`
+  and every pod reads the image's contracts, as before. With it true, the finance service and cortex-bff
+  get `contracts/` (and cortex-bff `fin_calendar/`) as REQUIRED directories, so the init step exits 1 if
+  the repo lacks one, and `DATASET_CONTRACT_DIR` names the copy. A delivered `contracts/` REPLACES the
+  image's for that pod; it does not sit beside them, so it must hold every contract the pod reads
+  (Lane 1, 2026-12-02: replace, no fallback). The only fallback to the image's contracts is
+  `DATASET_CONTRACT_DIR` unset. Set and naming a missing directory, or one with no `*.yaml`, refuses:
+  the reader raises, naming the variable and the path.
 - **A delivered contract's calendar must also be delivered.** A contract names its calendar
-  (`period.calendar`); ship that calendar in `fin_calendar/`, which cortex-bff now receives too
-  (`FIN_CALENDAR_OVERLAY_DIRS`). The calendar is not carried by the contract, and a pod without it
+  (`period.calendar`); ship that calendar in `fin_calendar/`, which cortex-bff receives too when
+  `deliversContracts` is true (`FIN_CALENDAR_OVERLAY_DIRS`). The calendar is not carried by the contract, and a pod without it
   refuses the contract at load.
 - It is off by default.
 

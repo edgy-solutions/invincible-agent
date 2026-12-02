@@ -1,10 +1,9 @@
-"""A DELIVERED CONTRACT DIRECTORY REPLACES THE IMAGE'S; ONLY AN ABSENT ONE FALLS BACK.
+"""A DELIVERED CONTRACT DIRECTORY REPLACES THE IMAGE'S; ONLY AN UNSET VARIABLE READS THE IMAGE'S.
 
-WHY THIS EXISTS. The chart's optional `contracts` overlay row always sets `DATASET_CONTRACT_DIR`, delivered
-or not (`policyOverlayEnv`). A repo that carried no `contracts/` would leave the variable naming a
-directory that is not there, and every contract would "have no file". `contract_dir()` reads the image's
-directory then, and logs ONE info line. An existing directory, empty included, is a delivery. This is the
-"replace" reading, pending Lane 1's answer to "replace or beside".
+WHY THIS EXISTS. Lane 1's answer of 2026-12-02 (replace, no fallback): `DATASET_CONTRACT_DIR` unset reads
+the image's `contracts/`; set and naming a directory with contracts reads that one; set and naming a
+missing directory, or one holding no `*.yaml`, REFUSES. Otherwise a deployment that declared its
+contracts but whose repo lacks the folder would serve the sample contract without a word.
 
 Run: uv run --no-sync pytest -c pyproject.toml --rootdir . -o addopts="" -q tests/test_a_delivered_contract_dir_replaces_the_images.py
 """
@@ -20,43 +19,38 @@ from agent_fleet.utils import dataset_contracts as dc
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     monkeypatch.delenv("DATASET_CONTRACT_DIR", raising=False)
-    monkeypatch.setattr(dc, "_fallback_logged", False)
 
 
 def test_unset_reads_the_images_dir():
     assert dc.contract_dir() == dc._default_dir()
+    assert list(dc._default_dir().glob("*.yaml")), "positive control: the image's directory holds contracts"
 
 
-def test_set_and_existing_reads_it(monkeypatch, tmp_path):
-    monkeypatch.setenv("DATASET_CONTRACT_DIR", str(tmp_path))
-    assert dc.contract_dir() == tmp_path
-
-
-def test_set_and_absent_reads_the_images_and_logs_once(monkeypatch, tmp_path, caplog):
-    gone = tmp_path / "contracts"
-    monkeypatch.setenv("DATASET_CONTRACT_DIR", str(gone))
-    with caplog.at_level(logging.DEBUG, logger=dc.__name__):
-        assert dc.contract_dir() == dc._default_dir()
-        assert dc.contract_dir() == dc._default_dir()
-        assert dc.contract_dir() == dc._default_dir()
-    assert [r.levelno for r in caplog.records] == [logging.INFO], "one info line, once per process, nothing else"
-    msg = caplog.records[0].getMessage()
-    assert str(gone) in msg and str(dc._default_dir()) in msg, "the line names both paths"
-
-
-def test_set_and_existing_but_empty_is_a_delivery_with_no_fallback(monkeypatch, tmp_path, caplog):
+def test_set_and_full_reads_it(monkeypatch, tmp_path, caplog):
+    (tmp_path / "ev_fixture.yaml").write_text(
+        (dc._default_dir() / "ev_fixture.yaml").read_text(encoding="utf-8"), encoding="utf-8")
     monkeypatch.setenv("DATASET_CONTRACT_DIR", str(tmp_path))
     with caplog.at_level(logging.DEBUG, logger=dc.__name__):
         assert dc.contract_dir() == tmp_path
-    assert caplog.records == []
-    assert not list(tmp_path.glob("*.yaml")), "positive control: the directory really is empty"
-    # the image's directory does hold contracts, so a fallback would have found one
-    assert list(dc._default_dir().glob("*.yaml"))
+        assert dc.load_contract("ev_fixture").contract_id == "ev_fixture"
+    assert caplog.records == [], "no log line: there is no fallback to announce"
 
 
-def test_an_empty_delivered_dir_leaves_a_contract_with_no_file(monkeypatch, tmp_path):
-    monkeypatch.setenv("DATASET_CONTRACT_DIR", str(tmp_path))
-    with pytest.raises(ValueError, match="has no file"):
+def test_set_and_missing_refuses_and_names_it(monkeypatch, tmp_path):
+    gone = tmp_path / "contracts"
+    monkeypatch.setenv("DATASET_CONTRACT_DIR", str(gone))
+    with pytest.raises(ValueError, match="no fallback") as e:
+        dc.contract_dir()
+    assert "DATASET_CONTRACT_DIR" in str(e.value) and str(gone) in str(e.value)
+    with pytest.raises(ValueError, match="no fallback"):
         dc.load_contract("ev_fixture")
-    monkeypatch.setenv("DATASET_CONTRACT_DIR", str(tmp_path / "absent"))
-    assert dc.load_contract("ev_fixture").contract_id == "ev_fixture"
+
+
+def test_set_and_empty_refuses_and_names_it(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATASET_CONTRACT_DIR", str(tmp_path))
+    (tmp_path / "notes.txt").write_text("not a contract", encoding="utf-8")
+    assert not list(tmp_path.glob("*.yaml")), "positive control: no *.yaml"
+    with pytest.raises(ValueError, match="no fallback") as e:
+        dc.contract_dir()
+    assert "DATASET_CONTRACT_DIR" in str(e.value) and str(tmp_path) in str(e.value)
+    assert list(dc._default_dir().glob("*.yaml")), "the image's directory holds contracts: a fallback would find one"

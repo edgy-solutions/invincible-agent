@@ -77,7 +77,6 @@ and `_default_dir`'s walk-up reaches `/app/contracts`.
 from __future__ import annotations
 
 import datetime
-import logging
 import os
 import re
 from dataclasses import dataclass, field
@@ -119,30 +118,25 @@ def _default_dir() -> Path:
     return Path("/app/contracts")
 
 
-_fallback_logged = False
-
-
 def contract_dir() -> Path:
     """Read from the environment at CALL time, as `measure_verbs` reads its directories.
 
-    A delivered directory REPLACES the image's, it does not sit beside it. This is the "replace"
-    reading, pending Lane 1's answer to "replace or beside". When `DATASET_CONTRACT_DIR` is set but
-    names a directory that does not exist (the chart's optional `contracts` row whose dir the policy
-    repo did not carry), the image's directory is read instead, with ONE info line per process. An
-    existing but EMPTY directory is a delivery: no fallback, and a contract then "has no file"."""
-    global _fallback_logged
+    A delivered directory REPLACES the image's; it does not sit beside it (Lane 1's answer of
+    2026-12-02: replace, no fallback). The ONLY fallback to the image's contracts is
+    `DATASET_CONTRACT_DIR` unset. Set and naming a missing directory, or one holding no `*.yaml`,
+    raises: a deployment that declared its contracts must never be served the sample's, unseen.
+    ValueError is what `load_contract` raises, and what its callers turn into a boot refusal (engine-fin's
+    row load, `asset_inputs` readiness) or into "unreadable" (the asset read)."""
     raw = os.getenv(_DIR_ENV)
     if not raw:
         return _default_dir()
     delivered = Path(raw)
-    if delivered.is_dir():
-        return delivered
-    image = _default_dir()
-    if not _fallback_logged:
-        _fallback_logged = True
-        logging.getLogger(__name__).info(
-            "%s=%s does not exist; reading the image's contracts at %s", _DIR_ENV, delivered, image)
-    return image
+    if not delivered.is_dir() or not any(delivered.glob("*.yaml")):
+        why = "is not a directory" if not delivered.is_dir() else "holds no *.yaml"
+        raise ValueError(
+            f"{_DIR_ENV}={delivered} {why}: a delivered contracts directory replaces the image's; "
+            f"there is no fallback")
+    return delivered
 
 
 @dataclass(frozen=True)
