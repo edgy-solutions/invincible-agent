@@ -77,3 +77,23 @@ def test_work_package_passes():
 
 def test_control_account_alone_is_refused():
     assert not passes_candidate_specificity("control account", _ca())
+
+
+def _pl_alpha():
+    # A LABEL THAT STARTS WITH ITS OWN KIND: the case that tells the chosen rule (drop the
+    # leading kind on the IDENTIFIER side only) from the rejected one (drop it on the candidate
+    # side too). Review of #638, measured on f06e4b89: with the candidate-side drop, "alpha"
+    # passed and every other case here still did.
+    return InstanceCandidate(instance_id="PL-A", class_uri="http://invincible-agent/cost#ProductionLot",
+                             label="Production Lot Alpha", score=0.95, provider="engine-cost")
+
+
+def test_the_kind_word_is_not_dropped_from_the_candidate():
+    # PENDING THE ARCHITECT'S RULING on a label's last word (the "Meridian" shape): if it admits
+    # "alpha" here, this case changes with that ruling, and only then.
+    assert not passes_candidate_specificity("alpha", _pl_alpha())
+
+
+@pytest.mark.parametrize("ident", ["production lot alpha", "PL-A"])
+def test_the_whole_label_and_the_id_still_pass(ident):
+    assert passes_candidate_specificity(ident, _pl_alpha())
