@@ -1,0 +1,342 @@
+"""PERF'S 28 QUESTIONS' ROUTES, A RECORDED EXPECTATION.
+
+On 0.4.94 a deterministic change to `instance_resolution.decide` (#506) moved "cost categories
+for production lot 9" from engine cost to engine A's fallback, and nothing in the suite noticed.
+This file drives each of perf's 28 questions through the real deterministic layer (engine O's
+`resolve()` with the real `instance_resolution`, the supervisor's `_classify_route`, the real
+`execute_subtask` disposition, and the gateway's route projection) and asserts the route perf
+recorded on 0.4.93 (`fixtures/the_28_routes.yaml`).
+
+WHAT IT CANNOT SEE: a change in a prompt or in the model's reading (ExtractIntent,
+DecomposeQuery, ClassifyDomainIntent, ClassifyPredicate) or in the live graph is not seen,
+because those are INPUTS here (the fixture's `derived` block), not things the test runs.
+
+Run: uv run pytest tests/routing/test_the_28_routes_are_recorded.py -v
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import importlib.util
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+_REPO = Path(__file__).resolve().parents[2]
+_SRC = _REPO / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "the_28_routes.yaml"
+# perf's set28.yaml is a local file, never committed: point IAGENT_SET28_YAML at it to check the hash.
+_SET28 = Path(os.environ.get("IAGENT_SET28_YAML", "")) if os.environ.get("IAGENT_SET28_YAML") else None
+_SUP_PATH = _REPO / "src" / "iagent" / "defs" / "dynamic_supervisor.py"
+
+_DOC = yaml.safe_load(_FIXTURE.read_text(encoding="utf-8"))
+ROWS = _DOC["rows"]
+_MODEL_DEPENDENT = {"t2-findSchema-idp-Column-1", "t4-traceLineage-idp-Dataset-3"}
+_FALLBACK_ENGINE = "Engine A (generalist fallback)"
+
+
+# ── the small tests: the fixture is what it says it is ───────────────────────────────────
+
+def test_the_fixture_has_set28s_ids_in_order_and_its_hash():
+    assert len(ROWS) == 28
+    assert len({r["id"] for r in ROWS}) == 28
+    if _SET28 is None or not _SET28.exists():
+        # set28.yaml is a local file (CI has none): only the count half can run without it.
+        pytest.skip("IAGENT_SET28_YAML is unset or absent; the ids-and-hash half cannot be checked")
+    raw = _SET28.read_bytes()
+    assert _DOC["set28_sha8"] == hashlib.sha256(raw).hexdigest()[:8]
+    assert [r["id"] for r in ROWS] == [e["id"] for e in yaml.safe_load(raw.decode("utf-8"))]
+
+
+def test_every_identifier_is_words_of_its_question():
+    for r in ROWS:
+        ident = r["derived"]["instance_identifier"]["value"]
+        if ident is not None:
+            assert ident.lower() in r["question"].lower(), (r["id"], ident)
+
+
+def test_every_row_has_recorded_and_every_derived_value_a_derivation():
+    for r in ROWS:
+        assert r.get("recorded"), r["id"]
+        for k in ("subject_uri", "verb_iri", "engine", "route_status", "reason_code", "fallback"):
+            assert k in r["recorded"], (r["id"], k)
+        for name, v in r["derived"].items():
+            assert (v.get("derivation") or "").strip(), (r["id"], name)
+
+
+def test_the_model_dependent_rows_are_exactly_these_two():
+    assert {r["id"] for r in ROWS if r.get("model_dependent")} == _MODEL_DEPENDENT
+
+
+# ── the harness ──────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture(scope="session")
+def sup():
+    for mod in list(sys.modules.values()):
+        f = getattr(mod, "__file__", None)
+        if f and Path(f).resolve() == _SUP_PATH.resolve():
+            yield mod
+            return
+    spec = importlib.util.spec_from_file_location("dynamic_supervisor_28_routes", str(_SUP_PATH))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    try:
+        spec.loader.exec_module(mod)
+        yield mod
+    finally:
+        sys.modules.pop(spec.name, None)
+
+
+def _main():
+    try:
+        from agent_fleet.ontology_service import main
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"ontology_service not importable here ({type(exc).__name__}: {exc})")
+    return main
+
+
+class _Tb:
+    """A TypeBuilder double: the class enum only records the values it is offered."""
+    def __init__(self):
+        class _OC:
+            @staticmethod
+            def add_value(uri):
+                class _V:
+                    @staticmethod
+                    def description(d):
+                        return _V
+                return _V
+        self.OntologyClass = _OC
+
+
+class _Outcome:
+    def __init__(self, provider, candidates):
+        self.provider, self.candidates = provider, candidates
+        self.status, self.endpoint_url, self.elapsed_s = "ok", "http://stub", 0.01
+
+
+class _Resp:
+    def __init__(self, payload):
+        self._p = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self._p
+
+
+class _Log:
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+class _Ctx:
+    def __init__(self):
+        self.log = _Log()
+        self.run_id = "28-routes"
+        self.events = []
+
+    def log_event(self, ev):
+        self.events.append(ev)
+
+    def add_output_metadata(self, *a, **k):
+        return None
+
+
+def _entry(label, value):
+    n = type(value).__name__
+    if n == "BoolMetadataValue":
+        return {"label": label, "boolValue": value.value}
+    if n == "IntMetadataValue":
+        return {"label": label, "intValue": value.value}
+    if n == "FloatMetadataValue":
+        return {"label": label, "floatValue": value.value}
+    return {"label": label, "text": value.text}
+
+
+def _routing_mat(events):
+    for ev in events:
+        if getattr(ev, "asset_key", None) is not None and ev.asset_key.to_user_string() == "subtask_routing_decision":
+            return {"metadataEntries": [_entry(k, v) for k, v in ev.metadata.items()]}
+    raise AssertionError("no subtask_routing_decision was logged")
+
+
+_PROVIDER_STATE: dict = {}
+
+
+def _provider(row):
+    """The instance provider for a row: the engine's own code where the fixture says so, the
+    row's derived list otherwise. It returns a list or raises; it never turns a failure into an
+    empty list."""
+    from agent_fleet.ontology_service.instance_resolution import InstanceCandidate
+    spec = row["derived"]["instances"]
+    name = spec["provider"] or "derived"
+
+    def _mk(c):
+        return InstanceCandidate(instance_id=str(c["instance_id"]), class_uri=c["class_uri"],
+                                 label=c["label"], score=float(c["score"]), provider=name)
+
+    if spec["source"] == "engine_code" and name == "cost_agent":
+        from agent_fleet.cost_agent import instances as ci
+        from agent_fleet.cost_agent.seed import build_state
+        state = _PROVIDER_STATE.setdefault("cost_state", build_state())
+        return lambda term: [_mk(c) for c in ci.resolve(state, term)]
+    if spec["source"] == "engine_code" and name == "finance_agent":
+        from agent_fleet.finance_agent import main as fm
+        mbc = _PROVIDER_STATE.setdefault(
+            "fin_members", {u: fm._members_of(u, {}) for u in fm._RESOLVABLE})
+        return lambda term: [_mk(c) for c in fm._candidates(term, None, mbc)
+                             if c["score"] >= fm._RESOLVE_FLOOR]
+    derived = list(spec["value"] or [])
+    return lambda term: [_mk(c) for c in derived]
+
+
+def _drive(row, sup, main, monkeypatch):
+    d = row["derived"]
+    pool_uris = d["class_pool"]["value"]
+    served = frozenset(d["served_classes"]["value"])
+    class_uri = d["class_uri"]["value"]
+    ident = d["instance_identifier"]["value"]
+    domains = list(row["domains"] or [])
+    ispec = d["instances"]
+    find = _provider(row) if ident is not None else None
+    resolvers = [{"provider": ispec["provider"] or "derived", "endpoint_url": "http://stub",
+                  "timeout_s": None, "domains": [ispec["provider_domain"]] if ispec["provider_domain"] else domains}]
+
+    class _Baml:
+        async def ClassifyDomainIntent(self, **kw):
+            class _R:
+                resolved_uri = pool_uris[0] if class_uri == "UNKNOWN" else class_uri
+                confidence_score = 0.9
+                reasoning = "derived: the class as the model read it"
+                instance_identifier = ident
+            return _R()
+
+    async def _call(resolver, term, query, **_caller):
+        return _Outcome(resolver["provider"], find(term))
+
+    async def _no_chains(uris):
+        return {}, "unavailable"
+
+    async def _docs(request):
+        return None
+
+    async def _pool(**kw):
+        return [{"uri": u, "label": u.rsplit("#", 1)[-1], "description": "d", "score": None}
+                for u in pool_uris], "hybrid"
+
+    async def _served(domains_, include_referents=False):
+        return served
+
+    async def _no_input_pool(*a, **k):
+        return [], {}
+
+    async def _verbs(*a, **k):
+        return []
+
+    async def _bound_as_sent(request, **kw):
+        return request, None
+
+    monkeypatch.setattr(main, "_bound", _bound_as_sent)
+    monkeypatch.setattr(main, "_discover_instance_resolvers",
+                        lambda *a, **k: main.MeshResult.answered(resolvers))
+    monkeypatch.setattr(main, "_call_resolver", _call)
+    monkeypatch.setattr(main, "_read_class_chains", _no_chains)
+    monkeypatch.setattr(main, "_resolve_docs_subject", _docs)
+    monkeypatch.setattr(main, "_input_declared_pool", _no_input_pool)
+    monkeypatch.setattr(main, "class_pool_with_mode", _pool)
+    monkeypatch.setattr(main, "_served_class_uris", _served)
+    monkeypatch.setattr(main, "predicate_hybrid_search", _verbs)
+    monkeypatch.setattr(main, "ENABLE_AGENTIC_AUTH", False)
+    monkeypatch.setattr(main, "_can_view_class", lambda email, uri: True)
+    monkeypatch.setattr(main, "_NEO4J_DRIVER", None)
+    monkeypatch.setattr(main, "TypeBuilder", _Tb)
+    monkeypatch.setattr(main, "b", _Baml())
+
+    verbs = d["verbs"]["value"]["verbs"]
+    predicate_body = d["predicate"]["value"]
+    sent = {"urls": []}
+
+    def _post(url, *a, json=None, **k):
+        sent["urls"].append(url)
+        suffix = url.rsplit("/", 1)[-1]
+        if suffix == "resolve":
+            req = main.ResolveRequest(**{kk: vv for kk, vv in (json or {}).items()
+                                         if kk in main.ResolveRequest.model_fields})
+            resp = asyncio.run(main.resolve(req))
+            return _Resp(__import__("json").loads(resp.model_dump_json()))
+        if suffix == "find_compatible_verbs":
+            subj = (json or {}).get("subject_uri")
+            return _Resp({"verbs": [v for v in verbs if v["input_uri"] == subj]})
+        if suffix == "classify_predicate":
+            return _Resp(predicate_body)
+        if suffix == "analyze":
+            sent["fallback_called"] = True
+            return _Resp({"status": "ok", "summary": "fallback", "expert_response": {"status": "ok"}})
+        sent["dispatched_to"] = url
+        return _Resp({"status": "ok", "summary": "specialist", "data": "", "sources": []})
+
+    monkeypatch.setattr(sup.requests, "post", _post)
+    monkeypatch.setattr(sup, "get_datahub_context", lambda *a, **k: "")
+
+    real_connect = socket.socket.connect
+
+    def _no_network(self, address):
+        host = address[0] if isinstance(address, tuple) else address
+        if host not in ("127.0.0.1", "::1", "localhost"):
+            raise AssertionError(f"network attempted: {address!r}")
+        return real_connect(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", _no_network)
+
+    cfg = sup.SupervisorQueryConfig(
+        user_query=row["question"], thread_id="28-routes", user_persona=row["persona"] or "",
+        entitled_domains=domains, user_email="")
+    ctx = _Ctx()
+    result = sup.execute_subtask.compute_fn.decorated_fn(ctx, cfg, {"sub_query": row["question"]})
+    return ctx, result, sent
+
+
+def _check_row(row, sup, monkeypatch):
+    main = _main()
+    from iagent.gateway import _project_route_decision
+    ctx, result, sent = _drive(row, sup, main, monkeypatch)
+    proj = _project_route_decision(_routing_mat(ctx.events))
+    rec = row["recorded"]
+    assert proj["about"]["uri"] == rec["subject_uri"]
+    assert proj["action"]["iri"] == rec["verb_iri"]
+    assert proj["route_status"] == rec["route_status"]
+    assert proj["reason_code"] == rec["reason_code"]
+    assert proj["fallback"] == rec["fallback"]
+    assert proj["handled_by"]["engine_name"] == rec["engine"]
+    if rec["fallback"]:
+        assert result["disposition"] != "route"
+    else:
+        assert result["disposition"] == "route"
+        assert sent.get("dispatched_to", "").startswith(f"http://{rec['engine']}:")
+
+
+def _params():
+    out = []
+    for r in ROWS:
+        marks = []
+        if r.get("model_dependent"):
+            marks.append(pytest.mark.skip(
+                reason="model dependent: the route came from the model's class reading, which "
+                       "differed between legs; recorded in the fixture, not asserted"))
+        out.append(pytest.param(r, id=r["id"], marks=marks))
+    return out
+
+
+@pytest.mark.parametrize("row", _params())
+def test_the_route_is_the_one_perf_recorded(row, sup, monkeypatch):
+    _check_row(row, sup, monkeypatch)

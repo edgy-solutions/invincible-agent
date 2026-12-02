@@ -1,0 +1,2123 @@
+# The 28 routes: perf's set28, recorded.
+#
+# Provenance: perf's 28-question set (set28), run through the Dagster path on 0.4.93 (the leg
+# of 2026-11-27) and on 0.4.94 (the leg of 2026-12-02). set28.yaml sha256 prefix: 5658129d
+#
+# RECORDED versus DERIVED. `recorded` is perf's 0.4.93 route, copied verbatim: it is the
+# expectation. `on_0_4_94` is the later leg, documentation only, never asserted. `derived`
+# holds the inputs the deterministic layer needs that a model produced live (the class, the
+# instance identifier, the verb) or that a provider answered live (the instances): each is
+# read off the question and the recorded route, carries a one-line derivation, and stays a
+# derived input until a live capture replaces it. Two rows are model_dependent: recorded,
+# not asserted.
+set28_sha8: 5658129d
+rows:
+- id: e2e-anchor-fuel-pump
+  question: 'Search the maintenance manuals: what are the common failure modes of an aircraft auxiliary
+    fuel pump?'
+  user: alice
+  persona: null
+  domains: null
+  cell: null
+  recorded:
+    subject_uri: UNKNOWN
+    verb_iri: UNKNOWN
+    engine: Engine A (generalist fallback)
+    route_status: no_match
+    reason_code: no_compatible_verbs
+    fallback: true
+  on_0_4_94:
+    subject_uri: UNKNOWN
+    verb_iri: UNKNOWN
+    engine: Engine A (generalist fallback)
+    route_status: no_match
+    reason_code: no_compatible_verbs
+    fallback: true
+  derived:
+    class_uri:
+      value: UNKNOWN
+      derivation: 'the recorded subject is UNKNOWN: the question grounds no served class'
+    instance_identifier:
+      value: null
+      derivation: the question names no instance (a topic)
+    instances:
+      source: none
+      provider: null
+      provider_domain: null
+      value: []
+      derivation: no identifier, so no provider is called; nothing to list
+    class_pool:
+      value:
+      - http://invincible-agent/mesh#KnowledgeQuery
+      derivation: the class the question would otherwise ground on (the manual-search class); the model's
+        reading, derived
+    served_classes:
+      value:
+      - http://invincible-agent/mesh#DocPage
+      derivation: 'derived: the caller''s served set is non-empty and excludes the pool''s class (the
+        docs class stands in), which is the admission rule''s dead-end pool that abstains with no_compatible_verbs'
+    verbs:
+      value:
+        verbs: []
+      source: none
+      derivation: 'no verb is recorded: UNKNOWN'
+    predicate:
+      value:
+        resolved_verb_iri: UNKNOWN
+        confidence_score: 0.0
+        classify_called: false
+        candidate_verb_iris: []
+      derivation: no verb recorded, so the classifier is not reached
+- id: t4-explain-mesh-SchemaDescription-2
+  question: what does schema description mean in the documentation
+  user: agent-user
+  persona: DATA_ENGINEER
+  domains:
+  - DATA_ENGINEERING
+  cell:
+  - DATA_ENGINEER
+  - DATA_ENGINEERING
+  control_subject: http://invincible-agent/mesh#DocPage
+  control_verb: mesh:explain
+  recorded:
+    subject_uri: http://invincible-agent/mesh#DocPage
+    verb_iri: mesh:explain
+    engine: iagent-engine-docs
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/mesh#DocPage
+    verb_iri: mesh:explain
+    engine: iagent-engine-docs
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/mesh#DocPage
+      derivation: the recorded subject
+    instance_identifier:
+      value: null
+      derivation: 'no instance is named: a concept or a topic, not a thing'
+    instances:
+      source: none
+      provider: null
+      provider_domain: null
+      value: []
+      derivation: no identifier, so no provider is called; nothing to list
+    class_pool:
+      value:
+      - http://invincible-agent/mesh#DocPage
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/mesh#DocPage
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:explain
+          verb_local: explain
+          input_uri: http://invincible-agent/mesh#DocPage
+          output_uri: http://invincible-agent/mesh#DocPageResult
+          endpoint_url: http://iagent-engine-docs:8080/explain
+          owner_persona: ''
+          domains:
+          - DATA_ENGINEERING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:explain
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:explain
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-explain-mesh-NoticePartSet-2
+  question: what does notice part set mean in the documentation
+  user: agent-user
+  persona: DATA_ENGINEER
+  domains:
+  - DATA_ENGINEERING
+  cell:
+  - DATA_ENGINEER
+  - DATA_ENGINEERING
+  control_subject: http://invincible-agent/mesh#DocPage
+  control_verb: mesh:explain
+  recorded:
+    subject_uri: http://invincible-agent/mesh#DocPage
+    verb_iri: mesh:explain
+    engine: iagent-engine-docs
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/mesh#DocPage
+    verb_iri: mesh:explain
+    engine: iagent-engine-docs
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/mesh#DocPage
+      derivation: the recorded subject
+    instance_identifier:
+      value: null
+      derivation: 'no instance is named: a concept or a topic, not a thing'
+    instances:
+      source: none
+      provider: null
+      provider_domain: null
+      value: []
+      derivation: no identifier, so no provider is called; nothing to list
+    class_pool:
+      value:
+      - http://invincible-agent/mesh#DocPage
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/mesh#DocPage
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:explain
+          verb_local: explain
+          input_uri: http://invincible-agent/mesh#DocPage
+          output_uri: http://invincible-agent/mesh#DocPageResult
+          endpoint_url: http://iagent-engine-docs:8080/explain
+          owner_persona: ''
+          domains:
+          - DATA_ENGINEERING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:explain
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:explain
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t2-explain-idp-Technology-1
+  question: explain what a technology is
+  user: agent-user
+  persona: DATA_ENGINEER
+  domains:
+  - DATA_ENGINEERING
+  cell:
+  - DATA_ENGINEER
+  - DATA_ENGINEERING
+  control_subject: http://invincible-agent/mesh#DocPage
+  control_verb: mesh:explain
+  recorded:
+    subject_uri: http://invincible-agent/mesh#DocPage
+    verb_iri: mesh:explain
+    engine: iagent-engine-docs
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/mesh#DocPage
+    verb_iri: mesh:explain
+    engine: iagent-engine-docs
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/mesh#DocPage
+      derivation: the recorded subject
+    instance_identifier:
+      value: null
+      derivation: 'no instance is named: a concept or a topic, not a thing'
+    instances:
+      source: none
+      provider: null
+      provider_domain: null
+      value: []
+      derivation: no identifier, so no provider is called; nothing to list
+    class_pool:
+      value:
+      - http://invincible-agent/mesh#DocPage
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/mesh#DocPage
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:explain
+          verb_local: explain
+          input_uri: http://invincible-agent/mesh#DocPage
+          output_uri: http://invincible-agent/mesh#DocPageResult
+          endpoint_url: http://iagent-engine-docs:8080/explain
+          owner_persona: ''
+          domains:
+          - DATA_ENGINEERING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:explain
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:explain
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t2-explain-mil-DescriptiveDataModule-1
+  question: explain what a descriptive data module is
+  user: agent-user
+  persona: DATA_ENGINEER
+  domains:
+  - DATA_ENGINEERING
+  cell:
+  - DATA_ENGINEER
+  - DATA_ENGINEERING
+  control_subject: http://invincible-agent/mesh#DocPage
+  control_verb: mesh:explain
+  recorded:
+    subject_uri: http://invincible-agent/mesh#DocPage
+    verb_iri: mesh:explain
+    engine: iagent-engine-docs
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/mesh#DocPage
+    verb_iri: mesh:explain
+    engine: iagent-engine-docs
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/mesh#DocPage
+      derivation: the recorded subject
+    instance_identifier:
+      value: null
+      derivation: 'no instance is named: a concept or a topic, not a thing'
+    instances:
+      source: none
+      provider: null
+      provider_domain: null
+      value: []
+      derivation: no identifier, so no provider is called; nothing to list
+    class_pool:
+      value:
+      - http://invincible-agent/mesh#DocPage
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/mesh#DocPage
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:explain
+          verb_local: explain
+          input_uri: http://invincible-agent/mesh#DocPage
+          output_uri: http://invincible-agent/mesh#DocPageResult
+          endpoint_url: http://iagent-engine-docs:8080/explain
+          owner_persona: ''
+          domains:
+          - DATA_ENGINEERING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:explain
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:explain
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-explain-idp-Site-3
+  question: I keep running into a location where work happens in the docs and do not know what that is;
+    can you explain it?
+  user: agent-user
+  persona: DATA_ENGINEER
+  domains:
+  - DATA_ENGINEERING
+  cell:
+  - DATA_ENGINEER
+  - DATA_ENGINEERING
+  control_subject: http://invincible-agent/mesh#DocPage
+  control_verb: mesh:explain
+  recorded:
+    subject_uri: http://invincible-agent/mesh#DocPage
+    verb_iri: mesh:explain
+    engine: iagent-engine-docs
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/mesh#DocPage
+    verb_iri: mesh:explain
+    engine: iagent-engine-docs
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/mesh#DocPage
+      derivation: the recorded subject
+    instance_identifier:
+      value: null
+      derivation: 'no instance is named: a concept or a topic, not a thing'
+    instances:
+      source: none
+      provider: null
+      provider_domain: null
+      value: []
+      derivation: no identifier, so no provider is called; nothing to list
+    class_pool:
+      value:
+      - http://invincible-agent/mesh#DocPage
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/mesh#DocPage
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:explain
+          verb_local: explain
+          input_uri: http://invincible-agent/mesh#DocPage
+          output_uri: http://invincible-agent/mesh#DocPageResult
+          endpoint_url: http://iagent-engine-docs:8080/explain
+          owner_persona: ''
+          domains:
+          - DATA_ENGINEERING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:explain
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:explain
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-explain-mesh-ContributionSequence-2
+  question: what does contribution sequence mean in the documentation
+  user: agent-user
+  persona: DATA_ENGINEER
+  domains:
+  - DATA_ENGINEERING
+  cell:
+  - DATA_ENGINEER
+  - DATA_ENGINEERING
+  control_subject: http://invincible-agent/mesh#DocPage
+  control_verb: mesh:explain
+  recorded:
+    subject_uri: http://invincible-agent/mesh#DocPage
+    verb_iri: mesh:explain
+    engine: iagent-engine-docs
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/mesh#DocPage
+    verb_iri: mesh:explain
+    engine: iagent-engine-docs
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/mesh#DocPage
+      derivation: the recorded subject
+    instance_identifier:
+      value: null
+      derivation: 'no instance is named: a concept or a topic, not a thing'
+    instances:
+      source: none
+      provider: null
+      provider_domain: null
+      value: []
+      derivation: no identifier, so no provider is called; nothing to list
+    class_pool:
+      value:
+      - http://invincible-agent/mesh#DocPage
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/mesh#DocPage
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:explain
+          verb_local: explain
+          input_uri: http://invincible-agent/mesh#DocPage
+          output_uri: http://invincible-agent/mesh#DocPageResult
+          endpoint_url: http://iagent-engine-docs:8080/explain
+          owner_persona: ''
+          domains:
+          - DATA_ENGINEERING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:explain
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:explain
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-finVarianceDrivers-fin-ControlAccount-2-fx
+  question: which control accounts are driving the variance on NP-MERIDIAN
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains:
+  - PROGRAM_FINANCE
+  cell:
+  - PROGRAM_FINANCE_ANALYST
+  - PROGRAM_FINANCE
+  control_subject: http://invincible-agent/fin#Program
+  control_verb: mesh:finVarianceDrivers
+  recorded:
+    subject_uri: http://invincible-agent/fin#Program
+    verb_iri: mesh:finVarianceDrivers
+    engine: iagent-engine-fin
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/fin#Program
+    verb_iri: mesh:finVarianceDrivers
+    engine: iagent-engine-fin
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/fin#Program
+      derivation: the recorded subject
+    instance_identifier:
+      value: NP-MERIDIAN
+      derivation: the program code as written
+    instances:
+      source: engine_code
+      provider: finance_agent
+      provider_domain: PROGRAM_FINANCE
+      value: null
+      derivation: computed in the test from agent_fleet/finance_agent/main.py (_RESOLVABLE members, _candidates,
+        _RESOLVE_FLOOR); the real endpoint's membership-directory visibility check is not applied
+    class_pool:
+      value:
+      - http://invincible-agent/fin#Program
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/fin#Program
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:finVarianceDrivers
+          verb_local: finVarianceDrivers
+          input_uri: http://invincible-agent/fin#Program
+          output_uri: http://invincible-agent/fin#ProgramResult
+          endpoint_url: http://iagent-engine-fin:8080/finVarianceDrivers
+          owner_persona: ''
+          domains:
+          - PROGRAM_FINANCE
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:finVarianceDrivers
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:finVarianceDrivers
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t2-finToCompletePerformanceIndex-fin-Program-1-fx
+  question: show the to-complete performance index for NP-MERIDIAN
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains:
+  - PROGRAM_FINANCE
+  cell:
+  - PROGRAM_FINANCE_ANALYST
+  - PROGRAM_FINANCE
+  control_subject: http://invincible-agent/fin#Program
+  control_verb: mesh:finToCompletePerformanceIndex
+  recorded:
+    subject_uri: http://invincible-agent/fin#Program
+    verb_iri: mesh:finToCompletePerformanceIndex
+    engine: iagent-engine-fin
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/fin#Program
+    verb_iri: mesh:finToCompletePerformanceIndex
+    engine: iagent-engine-fin
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/fin#Program
+      derivation: the recorded subject
+    instance_identifier:
+      value: NP-MERIDIAN
+      derivation: the program code as written
+    instances:
+      source: engine_code
+      provider: finance_agent
+      provider_domain: PROGRAM_FINANCE
+      value: null
+      derivation: computed in the test from agent_fleet/finance_agent/main.py (_RESOLVABLE members, _candidates,
+        _RESOLVE_FLOOR); the real endpoint's membership-directory visibility check is not applied
+    class_pool:
+      value:
+      - http://invincible-agent/fin#Program
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/fin#Program
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:finToCompletePerformanceIndex
+          verb_local: finToCompletePerformanceIndex
+          input_uri: http://invincible-agent/fin#Program
+          output_uri: http://invincible-agent/fin#ProgramResult
+          endpoint_url: http://iagent-engine-fin:8080/finToCompletePerformanceIndex
+          owner_persona: ''
+          domains:
+          - PROGRAM_FINANCE
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:finToCompletePerformanceIndex
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:finToCompletePerformanceIndex
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-finVarianceAtCompletion-fin-Program-3-fx
+  question: by how much will NP-MERIDIAN finish over or under its budget, projected out to the end?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains:
+  - PROGRAM_FINANCE
+  cell:
+  - PROGRAM_FINANCE_ANALYST
+  - PROGRAM_FINANCE
+  control_subject: http://invincible-agent/fin#Program
+  control_verb: mesh:finVarianceAtCompletion
+  recorded:
+    subject_uri: http://invincible-agent/fin#Program
+    verb_iri: mesh:finVarianceAtCompletion
+    engine: iagent-engine-fin
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/fin#Program
+    verb_iri: mesh:finVarianceAtCompletion
+    engine: iagent-engine-fin
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/fin#Program
+      derivation: the recorded subject
+    instance_identifier:
+      value: NP-MERIDIAN
+      derivation: the program code as written
+    instances:
+      source: engine_code
+      provider: finance_agent
+      provider_domain: PROGRAM_FINANCE
+      value: null
+      derivation: computed in the test from agent_fleet/finance_agent/main.py (_RESOLVABLE members, _candidates,
+        _RESOLVE_FLOOR); the real endpoint's membership-directory visibility check is not applied
+    class_pool:
+      value:
+      - http://invincible-agent/fin#Program
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/fin#Program
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:finVarianceAtCompletion
+          verb_local: finVarianceAtCompletion
+          input_uri: http://invincible-agent/fin#Program
+          output_uri: http://invincible-agent/fin#ProgramResult
+          endpoint_url: http://iagent-engine-fin:8080/finVarianceAtCompletion
+          owner_persona: ''
+          domains:
+          - PROGRAM_FINANCE
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:finVarianceAtCompletion
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:finVarianceAtCompletion
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-finBurnRate-fin-PerformanceMeasurementBaseline-3-fx
+  question: how fast are we spending down the NP-MERIDIAN budget?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains:
+  - PROGRAM_FINANCE
+  cell:
+  - PROGRAM_FINANCE_ANALYST
+  - PROGRAM_FINANCE
+  control_subject: http://invincible-agent/fin#PerformanceMeasurementBaseline
+  control_verb: mesh:finBurnRate
+  recorded:
+    subject_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
+    verb_iri: mesh:finBurnRate
+    engine: iagent-engine-fin
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
+    verb_iri: mesh:finBurnRate
+    engine: iagent-engine-fin
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/fin#PerformanceMeasurementBaseline
+      derivation: the recorded subject
+    instance_identifier:
+      value: null
+      derivation: the model read 'the NP-MERIDIAN budget' as the baseline concept (the recorded subject,
+        a class finance does not resolve instances of); an identifier here would make engine O ground
+        on the Program the finance engine returns, which 0.4.93 did not
+    instances:
+      source: none
+      provider: null
+      provider_domain: null
+      value: []
+      derivation: no identifier, so no provider is called; nothing to list
+    class_pool:
+      value:
+      - http://invincible-agent/fin#PerformanceMeasurementBaseline
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/fin#PerformanceMeasurementBaseline
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:finBurnRate
+          verb_local: finBurnRate
+          input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
+          output_uri: http://invincible-agent/fin#PerformanceMeasurementBaselineResult
+          endpoint_url: http://iagent-engine-fin:8080/finBurnRate
+          owner_persona: ''
+          domains:
+          - PROGRAM_FINANCE
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:finBurnRate
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:finBurnRate
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t2-finEacTrend-fin-Program-1-fx
+  question: show the EAC trend for NP-MERIDIAN
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains:
+  - PROGRAM_FINANCE
+  cell:
+  - PROGRAM_FINANCE_ANALYST
+  - PROGRAM_FINANCE
+  control_subject: http://invincible-agent/fin#Program
+  control_verb: mesh:finEacTrend
+  recorded:
+    subject_uri: http://invincible-agent/fin#Program
+    verb_iri: mesh:finEacTrend
+    engine: iagent-engine-fin
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/fin#Program
+    verb_iri: mesh:finEacTrend
+    engine: iagent-engine-fin
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/fin#Program
+      derivation: the recorded subject
+    instance_identifier:
+      value: NP-MERIDIAN
+      derivation: the program code as written
+    instances:
+      source: engine_code
+      provider: finance_agent
+      provider_domain: PROGRAM_FINANCE
+      value: null
+      derivation: computed in the test from agent_fleet/finance_agent/main.py (_RESOLVABLE members, _candidates,
+        _RESOLVE_FLOOR); the real endpoint's membership-directory visibility check is not applied
+    class_pool:
+      value:
+      - http://invincible-agent/fin#Program
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/fin#Program
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:finEacTrend
+          verb_local: finEacTrend
+          input_uri: http://invincible-agent/fin#Program
+          output_uri: http://invincible-agent/fin#ProgramResult
+          endpoint_url: http://iagent-engine-fin:8080/finEacTrend
+          owner_persona: ''
+          domains:
+          - PROGRAM_FINANCE
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:finEacTrend
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:finEacTrend
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-costLotCostingReview-cost-RateTable-2
+  question: review lot 9 costing against the 2021-02-01 rate table
+  user: alice
+  persona: COST_ANALYST
+  domains:
+  - PRODUCTION_COST
+  cell:
+  - COST_ANALYST
+  - PRODUCTION_COST
+  control_subject: http://invincible-agent/cost#ProductionLot
+  control_verb: mesh:costLotCostingReview
+  recorded:
+    subject_uri: http://invincible-agent/cost#ProductionLot
+    verb_iri: mesh:costLotCostingReview
+    engine: iagent-engine-lg
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/cost#ProductionLot
+    verb_iri: mesh:costLotCostingReview
+    engine: iagent-engine-lg
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/cost#ProductionLot
+      derivation: the recorded subject
+    instance_identifier:
+      value: lot 9
+      derivation: 'the lot as written: the kind word and its number'
+    instances:
+      source: engine_code
+      provider: cost_agent
+      provider_domain: PRODUCTION_COST
+      value: null
+      derivation: computed in the test from agent_fleet/cost_agent/instances.py with seed.build_state()
+    class_pool:
+      value:
+      - http://invincible-agent/cost#ProductionLot
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/cost#ProductionLot
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:costLotCostingReview
+          verb_local: costLotCostingReview
+          input_uri: http://invincible-agent/cost#ProductionLot
+          output_uri: http://invincible-agent/cost#ProductionLotResult
+          endpoint_url: http://iagent-engine-lg:8080/costLotCostingReview
+          owner_persona: ''
+          domains:
+          - PRODUCTION_COST
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:costLotCostingReview
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:costLotCostingReview
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-costCategoryBreakdown-cost-ProductionLot-2
+  question: cost categories for production lot 9
+  user: alice
+  persona: COST_ANALYST
+  domains:
+  - PRODUCTION_COST
+  cell:
+  - COST_ANALYST
+  - PRODUCTION_COST
+  control_subject: http://invincible-agent/cost#ProductionLot
+  control_verb: mesh:costCategoryBreakdown
+  recorded:
+    subject_uri: http://invincible-agent/cost#ProductionLot
+    verb_iri: mesh:costCategoryBreakdown
+    engine: iagent-engine-cost
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/cost#CostCategory
+    verb_iri: UNKNOWN
+    engine: Engine A (generalist fallback)
+    route_status: no_match
+    reason_code: no_verb_classified
+    fallback: true
+  note: 'Changed on 0.4.94: routed to engine A''s fallback with no_verb_classified (the #506 regression,
+    fixed by #638). The expectation is the 0.4.93 route.'
+  derived:
+    class_uri:
+      value: http://invincible-agent/cost#CostCategory
+      derivation: 'the classifier''s reading, taken from the 0.4.94 leg''s subject (no instance override
+        there): on 0.4.93 the resolved instance Lot 9 overrode this class and the recorded subject is
+        that override'
+    instance_identifier:
+      value: production lot 9
+      derivation: the phrase as written, with the kind words 'production lot' directly before the number
+    instances:
+      source: engine_code
+      provider: cost_agent
+      provider_domain: PRODUCTION_COST
+      value: null
+      derivation: computed in the test from agent_fleet/cost_agent/instances.py with seed.build_state()
+    class_pool:
+      value:
+      - http://invincible-agent/cost#CostCategory
+      - http://invincible-agent/cost#ProductionLot
+      derivation: both classes the question touches (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/cost#CostCategory
+      - http://invincible-agent/cost#ProductionLot
+      derivation: both are served classes in the caller's domain (derived)
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:costCategoryBreakdown
+          verb_local: costCategoryBreakdown
+          input_uri: http://invincible-agent/cost#ProductionLot
+          output_uri: http://invincible-agent/cost#ProductionLotResult
+          endpoint_url: http://iagent-engine-cost:8080/costCategoryBreakdown
+          owner_persona: ''
+          domains:
+          - PRODUCTION_COST
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:costCategoryBreakdown
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:costCategoryBreakdown
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t2-costRateComparison-cost-RateTable-1
+  question: with the 2021-02-01 rate table, compare the rates to the estimate for lot 4
+  user: alice
+  persona: COST_ANALYST
+  domains:
+  - PRODUCTION_COST
+  cell:
+  - COST_ANALYST
+  - PRODUCTION_COST
+  control_subject: http://invincible-agent/cost#ProductionLot
+  control_verb: mesh:costRateComparison
+  recorded:
+    subject_uri: http://invincible-agent/cost#RateTable
+    verb_iri: mesh:costRateComparison
+    engine: iagent-engine-cost
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/cost#RateTable
+    verb_iri: mesh:costRateComparison
+    engine: iagent-engine-cost
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  note: The 0.4.93 route (RateTable) differs from set28's control_subject (ProductionLot) on both tags;
+    the recorded route is the expectation, the control is documentation.
+  derived:
+    class_uri:
+      value: http://invincible-agent/cost#RateTable
+      derivation: the recorded subject
+    instance_identifier:
+      value: 2021-02-01 rate table
+      derivation: 'the rate table as written: the vintage date and its kind words'
+    instances:
+      source: derived
+      provider: derived
+      provider_domain: PRODUCTION_COST
+      value:
+      - instance_id: '2021-02-01'
+        label: 2021-02-01 rate table
+        class_uri: http://invincible-agent/cost#RateTable
+        score: 1.0
+      - instance_id: '2020-02-01'
+        label: 2020-02-01 rate table
+        class_uri: http://invincible-agent/cost#RateTable
+        score: 0.6
+      derivation: 'the cost engine''s own scorer returns nothing for this phrase, so the instances are
+        derived: a RateTable named as the question names it, plus the 2020-02-01 neighbour'
+    class_pool:
+      value:
+      - http://invincible-agent/cost#RateTable
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/cost#RateTable
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:costRateComparison
+          verb_local: costRateComparison
+          input_uri: http://invincible-agent/cost#RateTable
+          output_uri: http://invincible-agent/cost#RateTableResult
+          endpoint_url: http://iagent-engine-cost:8080/costRateComparison
+          owner_persona: ''
+          domains:
+          - PRODUCTION_COST
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:costRateComparison
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:costRateComparison
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-costRateComparison-cost-RateTable-3
+  question: the 2021-02-01 rate table was just loaded; how do its rates stack up against what lot 4 was
+    estimated at?
+  user: alice
+  persona: COST_ANALYST
+  domains:
+  - PRODUCTION_COST
+  cell:
+  - COST_ANALYST
+  - PRODUCTION_COST
+  control_subject: http://invincible-agent/cost#ProductionLot
+  control_verb: mesh:costRateComparison
+  recorded:
+    subject_uri: http://invincible-agent/cost#ProductionLot
+    verb_iri: mesh:costRateComparison
+    engine: iagent-engine-cost
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/cost#ProductionLot
+    verb_iri: mesh:costRateComparison
+    engine: iagent-engine-cost
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/cost#ProductionLot
+      derivation: the recorded subject
+    instance_identifier:
+      value: lot 4
+      derivation: the lot as written; the rate table is the comparison basis, not the subject
+    instances:
+      source: engine_code
+      provider: cost_agent
+      provider_domain: PRODUCTION_COST
+      value: null
+      derivation: computed in the test from agent_fleet/cost_agent/instances.py with seed.build_state()
+    class_pool:
+      value:
+      - http://invincible-agent/cost#ProductionLot
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/cost#ProductionLot
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:costRateComparison
+          verb_local: costRateComparison
+          input_uri: http://invincible-agent/cost#ProductionLot
+          output_uri: http://invincible-agent/cost#ProductionLotResult
+          endpoint_url: http://iagent-engine-cost:8080/costRateComparison
+          owner_persona: ''
+          domains:
+          - PRODUCTION_COST
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:costRateComparison
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:costRateComparison
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t2-planSessionChanges-idp-Portfolio-1
+  question: list the changes made in this planning session
+  user: alice
+  persona: PORTFOLIO_LEAD
+  domains:
+  - PORTFOLIO_PLANNING
+  cell:
+  - PORTFOLIO_LEAD
+  - PORTFOLIO_PLANNING
+  control_subject: http://invincible-agent/idp#Portfolio
+  control_verb: mesh:planSessionChanges
+  recorded:
+    subject_uri: http://invincible-agent/idp#Portfolio
+    verb_iri: mesh:planSessionChanges
+    engine: iagent-engine-p
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/idp#Portfolio
+    verb_iri: mesh:planSessionChanges
+    engine: iagent-engine-p
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/idp#Portfolio
+      derivation: the recorded subject
+    instance_identifier:
+      value: null
+      derivation: 'no instance is named: a concept or a topic, not a thing'
+    instances:
+      source: none
+      provider: null
+      provider_domain: null
+      value: []
+      derivation: no identifier, so no provider is called; nothing to list
+    class_pool:
+      value:
+      - http://invincible-agent/idp#Portfolio
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/idp#Portfolio
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:planSessionChanges
+          verb_local: planSessionChanges
+          input_uri: http://invincible-agent/idp#Portfolio
+          output_uri: http://invincible-agent/idp#PortfolioResult
+          endpoint_url: http://iagent-engine-p:8080/planSessionChanges
+          owner_persona: ''
+          domains:
+          - PORTFOLIO_PLANNING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:planSessionChanges
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:planSessionChanges
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-planProcessEvolution-idp-BusinessProcess-2-fx
+  question: plateau timeline for business process Plan to Produce
+  user: alice
+  persona: PORTFOLIO_LEAD
+  domains:
+  - PORTFOLIO_PLANNING
+  cell:
+  - PORTFOLIO_LEAD
+  - PORTFOLIO_PLANNING
+  control_subject: http://invincible-agent/idp#BusinessProcess
+  control_verb: mesh:planProcessEvolution
+  recorded:
+    subject_uri: http://invincible-agent/idp#BusinessProcess
+    verb_iri: mesh:planProcessEvolution
+    engine: iagent-engine-p
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/idp#BusinessProcess
+    verb_iri: mesh:planProcessEvolution
+    engine: iagent-engine-p
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/idp#BusinessProcess
+      derivation: the recorded subject
+    instance_identifier:
+      value: business process Plan to Produce
+      derivation: the process as written, with the kind words directly before it
+    instances:
+      source: derived
+      provider: derived
+      provider_domain: PORTFOLIO_PLANNING
+      value:
+      - instance_id: bp-plan-to-produce
+        label: Plan to Produce
+        class_uri: http://invincible-agent/idp#BusinessProcess
+        score: 1.0
+      - instance_id: bp-order-to-cash
+        label: Order to Cash
+        class_uri: http://invincible-agent/idp#BusinessProcess
+        score: 0.6
+      derivation: no engine-code list in this suite for the planning engine; a derived BusinessProcess
+        named as the question names it, plus the neighbour Order to Cash
+    class_pool:
+      value:
+      - http://invincible-agent/idp#BusinessProcess
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/idp#BusinessProcess
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:planProcessEvolution
+          verb_local: planProcessEvolution
+          input_uri: http://invincible-agent/idp#BusinessProcess
+          output_uri: http://invincible-agent/idp#BusinessProcessResult
+          endpoint_url: http://iagent-engine-p:8080/planProcessEvolution
+          owner_persona: ''
+          domains:
+          - PORTFOLIO_PLANNING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:planProcessEvolution
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:planProcessEvolution
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-planMaturityGrid-idp-Capability-2
+  question: capability maturity matrix as of 2026-06-30
+  user: alice
+  persona: PORTFOLIO_LEAD
+  domains:
+  - PORTFOLIO_PLANNING
+  cell:
+  - PORTFOLIO_LEAD
+  - PORTFOLIO_PLANNING
+  control_subject: http://invincible-agent/idp#Capability
+  control_verb: mesh:planMaturityGrid
+  recorded:
+    subject_uri: http://invincible-agent/idp#Capability
+    verb_iri: mesh:planMaturityGrid
+    engine: iagent-engine-p
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/idp#Capability
+    verb_iri: mesh:planMaturityGrid
+    engine: iagent-engine-p
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/idp#Capability
+      derivation: the recorded subject
+    instance_identifier:
+      value: null
+      derivation: the only token that could be an instance is a date (an as-of), not a thing
+    instances:
+      source: none
+      provider: null
+      provider_domain: null
+      value: []
+      derivation: no identifier, so no provider is called; nothing to list
+    class_pool:
+      value:
+      - http://invincible-agent/idp#Capability
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/idp#Capability
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:planMaturityGrid
+          verb_local: planMaturityGrid
+          input_uri: http://invincible-agent/idp#Capability
+          output_uri: http://invincible-agent/idp#CapabilityResult
+          endpoint_url: http://iagent-engine-p:8080/planMaturityGrid
+          owner_persona: ''
+          domains:
+          - PORTFOLIO_PLANNING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:planMaturityGrid
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:planMaturityGrid
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-planCapabilityPath-idp-Capability-3-fx
+  question: which projects, and in what order, need to land to deliver Production Scheduling?
+  user: alice
+  persona: PORTFOLIO_LEAD
+  domains:
+  - PORTFOLIO_PLANNING
+  cell:
+  - PORTFOLIO_LEAD
+  - PORTFOLIO_PLANNING
+  control_subject: http://invincible-agent/idp#BusinessProcess
+  control_verb: mesh:planProcessEvolution
+  recorded:
+    subject_uri: http://invincible-agent/idp#BusinessProcess
+    verb_iri: mesh:planProcessEvolution
+    engine: iagent-engine-p
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/idp#BusinessProcess
+    verb_iri: mesh:planProcessEvolution
+    engine: iagent-engine-p
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/idp#BusinessProcess
+      derivation: the recorded subject
+    instance_identifier:
+      value: Production Scheduling
+      derivation: the delivery target as written
+    instances:
+      source: derived
+      provider: derived
+      provider_domain: PORTFOLIO_PLANNING
+      value:
+      - instance_id: bp-production-scheduling
+        label: Production Scheduling
+        class_uri: http://invincible-agent/idp#BusinessProcess
+        score: 1.0
+      - instance_id: bp-plan-to-produce
+        label: Plan to Produce
+        class_uri: http://invincible-agent/idp#BusinessProcess
+        score: 0.6
+      derivation: derived BusinessProcess named as the question names it (the recorded subject is BusinessProcess),
+        plus the neighbour Plan to Produce
+    class_pool:
+      value:
+      - http://invincible-agent/idp#BusinessProcess
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/idp#BusinessProcess
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:planProcessEvolution
+          verb_local: planProcessEvolution
+          input_uri: http://invincible-agent/idp#BusinessProcess
+          output_uri: http://invincible-agent/idp#BusinessProcessResult
+          endpoint_url: http://iagent-engine-p:8080/planProcessEvolution
+          owner_persona: ''
+          domains:
+          - PORTFOLIO_PLANNING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:planProcessEvolution
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:planProcessEvolution
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-traceLineage-idp-Dataset-3
+  question: what feeds silver.sales.orders_fact and what reads from it?
+  user: alice
+  persona: DATA_STEWARD
+  domains:
+  - DATA_ENGINEERING
+  cell:
+  - DATA_STEWARD
+  - DATA_ENGINEERING
+  control_subject: http://invincible-agent/idp#Column
+  control_verb: mesh:traceLineage
+  recorded:
+    subject_uri: http://invincible-agent/idp#Column
+    verb_iri: mesh:traceLineage
+    engine: iagent-engine-a
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/idp#Table
+    verb_iri: mesh:traceLineage
+    engine: iagent-engine-a
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  model_dependent: true
+  note: Both 0.4.93 routes came from the model's class reading; its identifier extraction differed between
+    legs and the BAML prompt is unchanged. On 0.4.94 the Table subject is arguably the correct route;
+    set28's Column control is an open question for perf and the architect.
+  derived:
+    class_uri:
+      value: http://invincible-agent/idp#Column
+      derivation: the recorded subject
+    instance_identifier:
+      value: silver.sales.orders_fact
+      derivation: the dataset as written
+    instances:
+      source: derived
+      provider: derived
+      provider_domain: DATA_ENGINEERING
+      value:
+      - instance_id: silver.sales.orders_fact
+        label: silver.sales.orders_fact
+        class_uri: http://invincible-agent/idp#Column
+        score: 1.0
+      - instance_id: silver.sales.orders_fact.order_id
+        label: silver.sales.orders_fact.order_id
+        class_uri: http://invincible-agent/idp#Column
+        score: 0.6
+      derivation: derived Column-class instance as 0.4.93's class reading implied, plus a same-class neighbour
+    class_pool:
+      value:
+      - http://invincible-agent/idp#Column
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/idp#Column
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:traceLineage
+          verb_local: traceLineage
+          input_uri: http://invincible-agent/idp#Column
+          output_uri: http://invincible-agent/idp#ColumnResult
+          endpoint_url: http://iagent-engine-a:8080/traceLineage
+          owner_persona: ''
+          domains:
+          - DATA_ENGINEERING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:traceLineage
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:traceLineage
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t2-findSchema-idp-Column-1
+  question: find the schema of the column effectivity_date in parts_master
+  user: agent-user
+  persona: DATA_STEWARD
+  domains:
+  - DATA_ENGINEERING
+  cell:
+  - DATA_STEWARD
+  - DATA_ENGINEERING
+  control_subject: http://invincible-agent/idp#Column
+  control_verb: mesh:findSchema
+  recorded:
+    subject_uri: http://invincible-agent/idp#Column
+    verb_iri: mesh:findSchema
+    engine: iagent-engine-a
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: UNKNOWN
+    verb_iri: UNKNOWN
+    engine: Engine A (generalist fallback)
+    route_status: no_match
+    reason_code: instance_not_found
+    fallback: true
+  model_dependent: true
+  note: 'Both 0.4.93 routes came from the model''s class reading; its identifier extraction differed between
+    legs and the BAML prompt is unchanged. On 0.4.94 instance_not_found is the gate working on a genuinely
+    absent name: the sandbox catalog has no parts_master.'
+  derived:
+    class_uri:
+      value: http://invincible-agent/idp#Column
+      derivation: the recorded subject
+    instance_identifier:
+      value: effectivity_date
+      derivation: the column as written
+    instances:
+      source: derived
+      provider: derived
+      provider_domain: DATA_ENGINEERING
+      value:
+      - instance_id: parts_master.effectivity_date
+        label: effectivity_date
+        class_uri: http://invincible-agent/idp#Column
+        score: 1.0
+      - instance_id: parts_master.part_number
+        label: part_number
+        class_uri: http://invincible-agent/idp#Column
+        score: 0.6
+      derivation: derived Column named as the question names it, plus a same-class neighbour
+    class_pool:
+      value:
+      - http://invincible-agent/idp#Column
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/idp#Column
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:findSchema
+          verb_local: findSchema
+          input_uri: http://invincible-agent/idp#Column
+          output_uri: http://invincible-agent/idp#ColumnResult
+          endpoint_url: http://iagent-engine-a:8080/findSchema
+          owner_persona: ''
+          domains:
+          - DATA_ENGINEERING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:findSchema
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:findSchema
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-checkFreshness-idp-Dataset-3
+  question: when did silver.sales.orders_fact last receive new rows? The dashboards on it look behind.
+  user: agent-user
+  persona: DATA_STEWARD
+  domains:
+  - DATA_ENGINEERING
+  cell:
+  - DATA_STEWARD
+  - DATA_ENGINEERING
+  control_subject: http://invincible-agent/idp#Table
+  control_verb: mesh:checkFreshness
+  recorded:
+    subject_uri: http://invincible-agent/idp#Table
+    verb_iri: mesh:checkFreshness
+    engine: iagent-engine-a
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/idp#Table
+    verb_iri: mesh:checkFreshness
+    engine: iagent-engine-a
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/idp#Table
+      derivation: the recorded subject
+    instance_identifier:
+      value: silver.sales.orders_fact
+      derivation: the dataset as written
+    instances:
+      source: derived
+      provider: derived
+      provider_domain: DATA_ENGINEERING
+      value:
+      - instance_id: silver.sales.orders_fact
+        label: silver.sales.orders_fact
+        class_uri: http://invincible-agent/idp#Table
+        score: 1.0
+      - instance_id: silver.sales.returns_fact
+        label: silver.sales.returns_fact
+        class_uri: http://invincible-agent/idp#Table
+        score: 0.6
+      derivation: derived Table named as the question names it (DataHub datasets map to idp:Table), plus
+        a same-class neighbour
+    class_pool:
+      value:
+      - http://invincible-agent/idp#Table
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/idp#Table
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:checkFreshness
+          verb_local: checkFreshness
+          input_uri: http://invincible-agent/idp#Table
+          output_uri: http://invincible-agent/idp#TableResult
+          endpoint_url: http://iagent-engine-a:8080/checkFreshness
+          owner_persona: ''
+          domains:
+          - DATA_ENGINEERING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:checkFreshness
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:checkFreshness
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t1-safety-haz-1005-risk-assessment
+  question: draft a risk assessment for HAZ-1005
+  user: bob
+  persona: SAFETY_ENGINEER
+  domains:
+  - SUSTAINMENT
+  cell:
+  - SAFETY_ENGINEER
+  - SUSTAINMENT
+  control_subject: http://internal/sustainment/safety#Hazard
+  control_verb: mesh:draftRiskAssessment
+  recorded:
+    subject_uri: http://internal/sustainment/safety#Hazard
+    verb_iri: mesh:draftRiskAssessment
+    engine: iagent-engine-safety
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://internal/sustainment/safety#Hazard
+    verb_iri: mesh:draftRiskAssessment
+    engine: iagent-engine-safety
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://internal/sustainment/safety#Hazard
+      derivation: the recorded subject
+    instance_identifier:
+      value: HAZ-1005
+      derivation: the hazard id as written
+    instances:
+      source: derived
+      provider: derived
+      provider_domain: SUSTAINMENT
+      value:
+      - instance_id: HAZ-1005
+        label: HAZ-1005
+        class_uri: http://internal/sustainment/safety#Hazard
+        score: 1.0
+      - instance_id: HAZ-1001
+        label: HAZ-1001
+        class_uri: http://internal/sustainment/safety#Hazard
+        score: 0.6
+      derivation: derived Hazard named as the question names it, plus the neighbour HAZ-1001
+    class_pool:
+      value:
+      - http://internal/sustainment/safety#Hazard
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://internal/sustainment/safety#Hazard
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:draftRiskAssessment
+          verb_local: draftRiskAssessment
+          input_uri: http://internal/sustainment/safety#Hazard
+          output_uri: http://internal/sustainment/safety#HazardResult
+          endpoint_url: http://iagent-engine-safety:8080/draftRiskAssessment
+          owner_persona: ''
+          domains:
+          - SUSTAINMENT
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:draftRiskAssessment
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:draftRiskAssessment
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-draftRiskAssessment-safety-Hazard-2-fx
+  question: write up a risk assessment for HAZ-1001
+  user: bob
+  persona: SAFETY_ENGINEER
+  domains:
+  - SUSTAINMENT
+  cell:
+  - SAFETY_ENGINEER
+  - SUSTAINMENT
+  control_subject: http://internal/sustainment/safety#Hazard
+  control_verb: mesh:draftRiskAssessment
+  recorded:
+    subject_uri: http://internal/sustainment/safety#Hazard
+    verb_iri: mesh:draftRiskAssessment
+    engine: iagent-engine-safety
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://internal/sustainment/safety#Hazard
+    verb_iri: mesh:draftRiskAssessment
+    engine: iagent-engine-safety
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://internal/sustainment/safety#Hazard
+      derivation: the recorded subject
+    instance_identifier:
+      value: HAZ-1001
+      derivation: the hazard id as written
+    instances:
+      source: derived
+      provider: derived
+      provider_domain: SUSTAINMENT
+      value:
+      - instance_id: HAZ-1001
+        label: HAZ-1001
+        class_uri: http://internal/sustainment/safety#Hazard
+        score: 1.0
+      - instance_id: HAZ-1005
+        label: HAZ-1005
+        class_uri: http://internal/sustainment/safety#Hazard
+        score: 0.6
+      derivation: derived Hazard named as the question names it, plus the neighbour HAZ-1005
+    class_pool:
+      value:
+      - http://internal/sustainment/safety#Hazard
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://internal/sustainment/safety#Hazard
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:draftRiskAssessment
+          verb_local: draftRiskAssessment
+          input_uri: http://internal/sustainment/safety#Hazard
+          output_uri: http://internal/sustainment/safety#HazardResult
+          endpoint_url: http://iagent-engine-safety:8080/draftRiskAssessment
+          owner_persona: ''
+          domains:
+          - SUSTAINMENT
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:draftRiskAssessment
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:draftRiskAssessment
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-failureTrendForThisPlatformByMonth-safety-Platform-3
+  question: is PLT-BRAVO getting better or worse month over month in how often things break?
+  user: bob
+  persona: SAFETY_ENGINEER
+  domains:
+  - SUSTAINMENT
+  cell:
+  - SAFETY_ENGINEER
+  - SUSTAINMENT
+  control_subject: http://internal/sustainment/safety#Platform
+  control_verb: mesh:failureTrendForThisPlatformByMonth
+  recorded:
+    subject_uri: http://internal/sustainment/safety#Platform
+    verb_iri: mesh:failureTrendForThisPlatformByMonth
+    engine: iagent-engine-safety
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://internal/sustainment/safety#Platform
+    verb_iri: mesh:failureTrendForThisPlatformByMonth
+    engine: iagent-engine-safety
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://internal/sustainment/safety#Platform
+      derivation: the recorded subject
+    instance_identifier:
+      value: PLT-BRAVO
+      derivation: the platform id as written
+    instances:
+      source: derived
+      provider: derived
+      provider_domain: SUSTAINMENT
+      value:
+      - instance_id: PLT-BRAVO
+        label: PLT-BRAVO
+        class_uri: http://internal/sustainment/safety#Platform
+        score: 1.0
+      - instance_id: PLT-ALPHA
+        label: PLT-ALPHA
+        class_uri: http://internal/sustainment/safety#Platform
+        score: 0.6
+      derivation: derived Platform named as the question names it, plus the neighbour PLT-ALPHA
+    class_pool:
+      value:
+      - http://internal/sustainment/safety#Platform
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://internal/sustainment/safety#Platform
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:failureTrendForThisPlatformByMonth
+          verb_local: failureTrendForThisPlatformByMonth
+          input_uri: http://internal/sustainment/safety#Platform
+          output_uri: http://internal/sustainment/safety#PlatformResult
+          endpoint_url: http://iagent-engine-safety:8080/failureTrendForThisPlatformByMonth
+          owner_persona: ''
+          domains:
+          - SUSTAINMENT
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:failureTrendForThisPlatformByMonth
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:failureTrendForThisPlatformByMonth
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t2-whichPartsDoesThisNoticeAffect-pcn-SustainmentNotice-1
+  question: which parts does notice PCN26-184 affect
+  user: alice
+  persona: SUSTAINMENT_ENGINEER
+  domains:
+  - SUSTAINMENT
+  cell:
+  - SUSTAINMENT_ENGINEER
+  - SUSTAINMENT
+  control_subject: http://internal/sustainment/pcn#ProcessChangeNotification
+  control_verb: mesh:whichPartsDoesThisNoticeAffect
+  recorded:
+    subject_uri: http://internal/sustainment/pcn#ProcessChangeNotification
+    verb_iri: mesh:whichPartsDoesThisNoticeAffect
+    engine: iagent-engine-o
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://internal/sustainment/pcn#ProcessChangeNotification
+    verb_iri: mesh:whichPartsDoesThisNoticeAffect
+    engine: iagent-engine-o
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://internal/sustainment/pcn#ProcessChangeNotification
+      derivation: the recorded subject
+    instance_identifier:
+      value: PCN26-184
+      derivation: the notice id as written
+    instances:
+      source: derived
+      provider: derived
+      provider_domain: SUSTAINMENT
+      value:
+      - instance_id: PCN26-184
+        label: PCN26-184
+        class_uri: http://internal/sustainment/pcn#ProcessChangeNotification
+        score: 1.0
+      - instance_id: PCN26-190
+        label: PCN26-190
+        class_uri: http://internal/sustainment/pcn#ProcessChangeNotification
+        score: 0.6
+      derivation: derived ProcessChangeNotification named as the question names it, plus the neighbour
+        PCN26-190
+    class_pool:
+      value:
+      - http://internal/sustainment/pcn#ProcessChangeNotification
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://internal/sustainment/pcn#ProcessChangeNotification
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:whichPartsDoesThisNoticeAffect
+          verb_local: whichPartsDoesThisNoticeAffect
+          input_uri: http://internal/sustainment/pcn#ProcessChangeNotification
+          output_uri: http://internal/sustainment/pcn#ProcessChangeNotificationResult
+          endpoint_url: http://iagent-engine-o:8080/whichPartsDoesThisNoticeAffect
+          owner_persona: ''
+          domains:
+          - SUSTAINMENT
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:whichPartsDoesThisNoticeAffect
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:whichPartsDoesThisNoticeAffect
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
+- id: t4-retrieveKnowledge-mil-FaultIsolationDataModule-3
+  question: hydraulic pressure is dropping; what does the manual say to check, in order?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MANUFACTURING
+  cell:
+  - MECHANIC
+  - MANUFACTURING
+  control_subject: http://invincible-agent/mesh#KnowledgeQuery
+  control_verb: mesh:retrieveKnowledge
+  recorded:
+    subject_uri: http://invincible-agent/mesh#KnowledgeQuery
+    verb_iri: mesh:retrieveKnowledge
+    engine: iagent-engine-w
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  on_0_4_94:
+    subject_uri: http://invincible-agent/mesh#KnowledgeQuery
+    verb_iri: mesh:retrieveKnowledge
+    engine: iagent-engine-w
+    route_status: matched
+    reason_code: classified_match
+    fallback: false
+  derived:
+    class_uri:
+      value: http://invincible-agent/mesh#KnowledgeQuery
+      derivation: the recorded subject
+    instance_identifier:
+      value: null
+      derivation: the question asks about content, not a named instance
+    instances:
+      source: none
+      provider: null
+      provider_domain: null
+      value: []
+      derivation: no identifier, so no provider is called; nothing to list
+    class_pool:
+      value:
+      - http://invincible-agent/mesh#KnowledgeQuery
+      derivation: the recorded subject is the pool's only class (derived)
+    served_classes:
+      value:
+      - http://invincible-agent/mesh#KnowledgeQuery
+      derivation: the recorded verb's input class is the recorded subject
+    verbs:
+      value:
+        verbs:
+        - verb_iri: mesh:retrieveKnowledge
+          verb_local: retrieveKnowledge
+          input_uri: http://invincible-agent/mesh#KnowledgeQuery
+          output_uri: http://invincible-agent/mesh#KnowledgeQueryResult
+          endpoint_url: http://iagent-engine-w:8080/retrieveKnowledge
+          owner_persona: ''
+          domains:
+          - MANUFACTURING
+          cost_class: cheap
+          arity: set
+          slots: '[]'
+      source: recorded_verb_alone
+      derivation: the recorded verb alone, input_uri the recorded subject, endpoint on the recorded engine;
+        sibling verbs not read from registration code
+    predicate:
+      value:
+        resolved_verb_iri: mesh:retrieveKnowledge
+        confidence_score: 0.9
+        classify_called: true
+        candidate_verb_iris:
+        - mesh:retrieveKnowledge
+        reasoning: derived
+      derivation: ClassifyPredicate naming the recorded verb (the model's reading, derived)
