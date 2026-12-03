@@ -119,6 +119,7 @@ except ImportError:
     from agent_fleet.ontology_service import short_reuse as _short_reuse
 _LOOKUP_REPLIES = _short_reuse.ShortStore()
 _NAMED_THINGS = _short_reuse.ShortStore()
+_EARLY_SUBJECTS = _short_reuse.ShortStore(maxsize=64)
 
 # Shared embedding helper (agent_fleet/utils/embed.py). Container flat-layout
 # and source-layout both supported. embed_query is for READ paths — it
@@ -4086,6 +4087,104 @@ async def _resolve_docs_subject(request: ResolveRequest) -> SemanticResolutionRe
     )
 
 
+# ── INTENT AND SUBJECT SENT TOGETHER (Chris, 2026-12-03) ────────────────────────────
+#
+# OFF unless IAGENT_ROUTING_SUBJECT_WITH_INTENT is on. It is for a deployment whose model host
+# answers requests concurrently; on a host that takes one call at a time it gains nothing.
+#
+# /route_intent starts the subject step beside the intent call. That step is `resolve` itself, run
+# up to its model call, so the list of classes is the one /resolve would build for this person.
+# /resolve then builds its OWN list as it does today, and uses the early reply only when its own
+# request to the model is the same, byte for byte. Anything else calls the model as today.
+_STOP_AT_SUBJECT_CALL: ContextVar[bool] = ContextVar("engine_o_stop_at_subject_call", default=False)
+_EARLY_TASKS: set = set()  # a running task needs a strong reference
+
+
+class _SubjectCallReady(Exception):
+    """Raised by `resolve` in the early step only, in place of its model call."""
+
+    def __init__(self, call: dict, top_uri: str) -> None:
+        super().__init__("the subject call is ready")
+        self.call, self.top_uri = call, top_uri
+
+
+class _EarlySubject:
+    """One early subject call: the hash of the request sent, and the running call. Both are None
+    until the class list is ready."""
+
+    def __init__(self) -> None:
+        self.loop = asyncio.get_running_loop()
+        self.key: str | None = None
+        self.call: asyncio.Future | None = None
+
+
+def _early_subject_log(outcome: str) -> None:
+    print(f"[Engine O] early subject call: {outcome}", flush=True)
+
+
+async def _ask_subject_early(request: ResolveRequest, early: _EarlySubject) -> None:
+    _STOP_AT_SUBJECT_CALL.set(True)
+    try:
+        await resolve(request)
+        return  # answered without the model: there is no call to make early
+    except _SubjectCallReady as ready:
+        call, top_uri = ready.call, ready.top_uri
+    except Exception as exc:  # noqa: BLE001 -- /resolve meets and reports the same failure itself
+        _early_subject_log(f"not started ({type(exc).__name__})")
+        return
+    if await _preempted_subject_is_unanswerable(top_uri, list(request.domains)):
+        return  # /resolve asks the providers about intent's names first, and may need no model call
+    key = await b._key("ClassifyDomainIntent", (), call)
+    if key is None:
+        return
+    early.call = asyncio.ensure_future(b.ClassifyDomainIntent(**call))
+    # Retrieve it: an early call nobody takes must not warn about its exception.
+    early.call.add_done_callback(lambda t: t.cancelled() or t.exception())
+    early.key = key
+    _early_subject_log("started")
+
+
+def _start_subject_early(query: str, user_email: str, domain: str | None, domains: list[str]):
+    """Start the subject step for this question, and return its key; None when nothing started.
+    ``domain`` is the caller's own first domain, as the supervisor sends it to /resolve."""
+    if not _short_reuse.flag_on("IAGENT_ROUTING_SUBJECT_WITH_INTENT"):
+        return None
+    key = _asker_key(user_email, domains, query)
+    if key is None:
+        return None
+    early = _EarlySubject()
+    _EARLY_SUBJECTS.put(key, early, _short_reuse.EARLY_SUBJECT_TTL_S)
+    task = asyncio.create_task(_ask_subject_early(
+        ResolveRequest(query=query, user_email=user_email, domain=domain, domains=domains), early))
+    _EARLY_TASKS.add(task)
+    task.add_done_callback(_EARLY_TASKS.discard)
+    return key
+
+
+async def _early_subject_reply(request: ResolveRequest, call: dict):
+    """The early reply to exactly this request, waited for if it is still running; None: ask the
+    model. One use: a second /resolve for the same question asks."""
+    if not _short_reuse.flag_on("IAGENT_ROUTING_SUBJECT_WITH_INTENT"):
+        return None
+    key = _asker_key(request.user_email, request.domains, request.query)
+    early = _EARLY_SUBJECTS.take(key) if key is not None else None
+    if early is None:
+        return None
+    if early.call is None or early.loop is not asyncio.get_running_loop():
+        _early_subject_log("not used (it had not started)")
+        return None
+    if early.key != await b._key("ClassifyDomainIntent", (), call):
+        _early_subject_log("not used (the request is different)")
+        return None
+    try:
+        result = await early.call
+    except Exception as exc:  # noqa: BLE001 -- the model is asked again, as today
+        _early_subject_log(f"failed ({type(exc).__name__}), asking again")
+        return None
+    _early_subject_log("used")
+    return result
+
+
 @app.post("/resolve", response_model=SemanticResolutionResponse)
 async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
     """Resolve a natural-language query to a canonical ontology URI using Late Binding.
@@ -4455,12 +4554,14 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         )
 
     # Step 3: Call BAML function with strictly constrained enum
+    _call = {"query": request.query, "domain": request.domain,
+             "baml_options": {"tb": tb, **routing_call_options("SUBJECT")}}
+    if _STOP_AT_SUBJECT_CALL.get():
+        raise _SubjectCallReady(_call, str(candidates[0].get("uri") or ""))
     try:
-        result = await b.ClassifyDomainIntent(
-            query=request.query,
-            domain=request.domain,
-            baml_options={"tb": tb, **routing_call_options("SUBJECT")},
-        )
+        result = await _early_subject_reply(request, _call)
+        if result is None:
+            result = await b.ClassifyDomainIntent(**_call)
     except Exception as exc:
         raise HTTPException(
             status_code=502,
@@ -5924,7 +6025,10 @@ async def route_intent(request: RouteIntentRequest) -> RouteIntentResponse:
     Behavior is deliberately stateless and side-effect-free — the gateway
     can call this on every request without worrying about ordering.
     """
-    request, _ = await _bound(request, route="route_intent", email_field=None)
+    _first_domain = next(iter(request.entitled_domains), None)  # as sent, before `_bound` replaces them
+    request, _binding = await _bound(request, route="route_intent", email_field=None)
+    _early_key = _start_subject_early(
+        request.query, getattr(_binding, "subject", ""), _first_domain, list(request.entitled_domains))
     try:
         # A controller per call: BAML aborts the model request itself at the limit (the
         # in-flight coalescer shields its task, so cancelling our await would not stop it).
@@ -5967,6 +6071,11 @@ async def route_intent(request: RouteIntentRequest) -> RouteIntentResponse:
                 "The LLM appears unreachable or misconfigured."
             ),
         )
+
+    if _early_key is not None and extracted_mode == "CONVERSATIONAL":
+        # No /resolve follows, so nothing will ask for it.
+        if _EARLY_SUBJECTS.take(_early_key) is not None:
+            _early_subject_log("not used (the question is conversational)")
 
     return RouteIntentResponse(
         mode=extracted_mode,
