@@ -1,0 +1,43 @@
+# SAMPLE — OVERLAY layer (ADR-0036). Invented in this repo; a deployment replaces the values.
+#
+# THE PLANNING TEXT OF A CITED PROCEDURE, DECLARED DATA: each planning section's own paragraph and,
+# where the section has one, its interval, as the manual's own literals. Read by the reader route
+# (`POST /ask_the_manual`, behind ENABLE_EDGE_MANUAL), which names this verb from
+# `manual_questions.yaml`; no Python names it. The `dmc` is the planning module's `rdfs:label`,
+# never invented.
+#
+# CAPABILITY: the walk's (`mesh:s1000dFaultWalk`); whether this should be its own is for gov.
+# DOMAIN: `MAINTENANCE`, the walk's, for the reasons its header gives.
+#
+# THE PLANNING MODULE is reached as the walk's `planning_interval` reaches its `planDm`: the module
+# that refers to a procedure module the fault-isolation module refers to. It is NOT required to
+# carry an interval, so a section with a paragraph and no interval is returned, its interval null.
+# `interval_value` and `interval_unit` are the manual's own strings ("180", "days"), not numbers.
+verb: s1000d_planning_text
+capability: "mesh:s1000dFaultWalk"
+domain: MAINTENANCE
+params:
+  fault_code: "{trigger.fault.fault_code}"
+selects:
+  planning:
+    cardinality: many
+    documents: [fi, procDm, planDm]
+    sparql: |
+      PREFIX mil: <http://edgy-solutions.com/ontology/mil#>
+      PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+      SELECT DISTINCT ?dmc ?text ?interval_value ?interval_unit WHERE {
+        ?fi a mil:FaultIsolationDataModule ;
+            mil:hasFaultCode ?fc ;
+            mil:refersToDataModule ?procDm .
+        ?fc mil:hasFaultCodeValue ?fault_code .
+        ?procDm a mil:ProcedureDataModule .
+        ?planDm mil:refersToDataModule ?procDm ;
+                rdfs:label ?dmc ;
+                mil:hasPlanningSection ?section .
+        ?section mil:hasPlanningText ?text .
+        OPTIONAL { ?section mil:hasPlanningInterval ?iv .
+                   OPTIONAL { ?iv mil:hasIntervalValue ?interval_value . }
+                   OPTIONAL { ?iv mil:hasIntervalUnit ?interval_unit . } }
+      } ORDER BY ?dmc ?text ?interval_value ?interval_unit
+returns:
+  planning: "{planning}"

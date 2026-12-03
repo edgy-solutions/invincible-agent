@@ -1,0 +1,78 @@
+# SAMPLE — OVERLAY layer (ADR-0036). Invented in this repo; a deployment replaces the values.
+#
+# THE PROCEDURE TEXT OF A CITED MODULE, DECLARED DATA: the warnings and the steps of each procedure
+# module a fault-isolation module refers to, as the manual's own literals. Read by the reader route
+# (`POST /ask_the_manual`, behind ENABLE_EDGE_MANUAL), which names this verb from
+# `manual_questions.yaml`; no Python names it. A DMC IS NEVER INVENTED: every `dmc` is a
+# module's `rdfs:label`, so every line is cited.
+#
+# CAPABILITY: the walk's (`mesh:s1000dFaultWalk`). Reading the manual for a fault is the same
+# entitlement as walking it; whether it should be its own is a question for gov, not decided here.
+# DOMAIN: `MAINTENANCE`, the walk's, for the reasons its header gives.
+#
+# DOCUMENTS: every module variable a row is drawn through is listed (as the walk's header says),
+# so with ENABLE_AGENTIC_AUTH on one unreadable module refuses the whole answer.
+#
+# `steps`: the POSITION is computed here, in SPARQL, with no aggregate (the loader allows no
+# projected expression and no sub-select): a UNION of one branch per place in the list, to 12. A
+# step past the 12th is NOT dropped: the last branch returns it with `position` null, so a long
+# list shows as one and is never cut short. A SAFETY note: a warning written inside a
+# procedure's step is not a `mil:hasWarningNode`, so it is not in `warnings`.
+verb: s1000d_procedure_steps
+capability: "mesh:s1000dFaultWalk"
+domain: MAINTENANCE
+params:
+  fault_code: "{trigger.fault.fault_code}"
+selects:
+  warnings:
+    cardinality: many
+    documents: [fi, dm]
+    sparql: |
+      PREFIX mil: <http://edgy-solutions.com/ontology/mil#>
+      PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+      SELECT ?dmc ?text WHERE {
+        ?fi a mil:FaultIsolationDataModule ;
+            mil:hasFaultCode ?fc ;
+            mil:refersToDataModule ?dm .
+        ?fc mil:hasFaultCodeValue ?fault_code .
+        ?dm a mil:ProcedureDataModule ;
+            rdfs:label ?dmc ;
+            mil:hasWarningNode ?node .
+        ?node mil:hasWarningText ?text .
+      } ORDER BY ?dmc ?text
+  steps:
+    cardinality: many
+    documents: [fi, dm]
+    integers: [position]
+    sparql: |
+      PREFIX mil: <http://edgy-solutions.com/ontology/mil#>
+      PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+      PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+      SELECT ?dmc ?position ?text WHERE {
+        ?fi a mil:FaultIsolationDataModule ;
+            mil:hasFaultCode ?fc ;
+            mil:refersToDataModule ?dm .
+        ?fc mil:hasFaultCodeValue ?fault_code .
+        ?dm a mil:ProcedureDataModule ;
+            rdfs:label ?dmc ;
+            mil:hasProcedureSteps ?head .
+        {
+          { ?head rdf:first ?step . BIND(1 AS ?position) }
+          UNION { ?head rdf:rest ?cell . ?cell rdf:first ?step . BIND(2 AS ?position) }
+          UNION { ?head rdf:rest/rdf:rest ?cell . ?cell rdf:first ?step . BIND(3 AS ?position) }
+          UNION { ?head rdf:rest/rdf:rest/rdf:rest ?cell . ?cell rdf:first ?step . BIND(4 AS ?position) }
+          UNION { ?head rdf:rest/rdf:rest/rdf:rest/rdf:rest ?cell . ?cell rdf:first ?step . BIND(5 AS ?position) }
+          UNION { ?head rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest ?cell . ?cell rdf:first ?step . BIND(6 AS ?position) }
+          UNION { ?head rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest ?cell . ?cell rdf:first ?step . BIND(7 AS ?position) }
+          UNION { ?head rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest ?cell . ?cell rdf:first ?step . BIND(8 AS ?position) }
+          UNION { ?head rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest ?cell . ?cell rdf:first ?step . BIND(9 AS ?position) }
+          UNION { ?head rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest ?cell . ?cell rdf:first ?step . BIND(10 AS ?position) }
+          UNION { ?head rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest ?cell . ?cell rdf:first ?step . BIND(11 AS ?position) }
+          UNION { ?head rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest ?cell . ?cell rdf:first ?step . BIND(12 AS ?position) }
+          UNION { ?head rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest/rdf:rest* ?cell . ?cell rdf:first ?step . }
+        }
+        ?step mil:hasStepText ?text .
+      } ORDER BY ?dmc ?position ?text
+returns:
+  warnings: "{warnings}"
+  steps: "{steps}"

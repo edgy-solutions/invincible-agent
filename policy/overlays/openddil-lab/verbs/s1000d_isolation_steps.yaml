@@ -1,0 +1,71 @@
+# SAMPLE — OVERLAY layer (ADR-0036). Invented in this repo; a deployment replaces the values.
+#
+# THE ISOLATION STEPS OF A FAULT-ISOLATION MODULE, DECLARED DATA: every test a mechanic is told to
+# make, and each answer's action and the step it leads to, as the manual's own literals. Read by
+# the reader route (`POST /ask_the_manual`, behind ENABLE_EDGE_MANUAL), which names this verb from
+# `manual_questions.yaml`; no Python names it. The `dmc` is the isolation module's `rdfs:label`,
+# never invented.
+#
+# WARNINGS: the isolation steps tell a mechanic what to do, so a question answered from them is a
+# `procedure` question and leads with warnings (safety rule 1). `warnings` is the procedure verb's
+# select, verbatim: the warning text of every procedure module this isolation module refers to,
+# each with its `dmc`.
+#
+# CAPABILITY: the walk's (`mesh:s1000dFaultWalk`); whether this should be its own is for gov.
+# DOMAIN: `MAINTENANCE`, the walk's, for the reasons its header gives.
+#
+# THE STEPS are every step reachable from the module's first one through an answer's next step (a
+# property path, so a tree of any depth is read). STEP IDENTITY: the step's own `rdfs:label`
+# ("Re-run BIT"); only a step with no label is named by its IRI as a string. The same for `next`,
+# the step an answer leads to (null when the answer ends the branch). ORDER: shortest IRI first, then
+# the IRI, then the answer type. The parser names a step by the path that reaches it, so a deeper
+# step has a longer IRI, and each row's `next` names the step after it, so the order of the walk is
+# in the rows and does not rest on this sort alone.
+verb: s1000d_isolation_steps
+capability: "mesh:s1000dFaultWalk"
+domain: MAINTENANCE
+params:
+  fault_code: "{trigger.fault.fault_code}"
+selects:
+  warnings:
+    cardinality: many
+    documents: [fi, dm]
+    sparql: |
+      PREFIX mil: <http://edgy-solutions.com/ontology/mil#>
+      PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+      SELECT ?dmc ?text WHERE {
+        ?fi a mil:FaultIsolationDataModule ;
+            mil:hasFaultCode ?fc ;
+            mil:refersToDataModule ?dm .
+        ?fc mil:hasFaultCodeValue ?fault_code .
+        ?dm a mil:ProcedureDataModule ;
+            rdfs:label ?dmc ;
+            mil:hasWarningNode ?node .
+        ?node mil:hasWarningText ?text .
+      } ORDER BY ?dmc ?text
+  steps:
+    cardinality: many
+    documents: [fi]
+    sparql: |
+      PREFIX mil: <http://edgy-solutions.com/ontology/mil#>
+      PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+      SELECT ?dmc ?step ?test ?answer ?action ?next WHERE {
+        ?fi a mil:FaultIsolationDataModule ;
+            rdfs:label ?dmc ;
+            mil:hasFaultCode ?fc ;
+            mil:hasIsolationStep ?first .
+        ?fc mil:hasFaultCodeValue ?fault_code .
+        ?first (mil:hasAnswer/mil:hasNextStep)* ?node .
+        ?node mil:hasTestText ?test ;
+              mil:hasAnswer ?ans .
+        ?ans mil:hasAnswerType ?answer .
+        OPTIONAL { ?node rdfs:label ?node_label . }
+        BIND(COALESCE(?node_label, STR(?node)) AS ?step)
+        OPTIONAL { ?ans mil:hasActionText ?action . }
+        OPTIONAL { ?ans mil:hasNextStep ?next_node .
+                   OPTIONAL { ?next_node rdfs:label ?next_label . } }
+        BIND(COALESCE(?next_label, STR(?next_node)) AS ?next)
+      } ORDER BY ?dmc STRLEN(STR(?node)) ?node ?answer
+returns:
+  warnings: "{warnings}"
+  steps: "{steps}"

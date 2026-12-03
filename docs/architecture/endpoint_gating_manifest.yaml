@@ -334,6 +334,21 @@ services:
           ENABLE_AGENTIC_AUTH on, each module a row reads is asked `can_read`, and one the subject
           may not read refuses the whole answer (403). A directory outage at either check is a 503.
       - method: POST
+        path: /ask_the_manual
+        identity: "the verified caller; `on_behalf_of` only under a `door: engine-o` delegate row"
+        gate: can_invoke
+        exposes: gated-content
+        consumers: []
+        class: gated
+        justification: >-
+          Answers a question the deployment declared, from declared-query verbs only: no model, and
+          every string returned is the graph's own literal. OFF unless ENABLE_EDGE_MANUAL is set
+          true: 404 before anything is read, asked or run. The checks are /declared_query's, one
+          shared helper: no verified caller -> 401; `can_invoke` on the verb's capability asked on
+          every call -> 403; with ENABLE_AGENTIC_AUTH on, each module a row reads is asked
+          `can_read` and one the subject may not read refuses the whole answer (403); a directory
+          outage at either check is a 503. A procedure answer leads with its warnings.
+      - method: POST
         path: /operable_subjects
         identity: "user_email in body — domain/can_view scope, not a transport gate"
         gate: domain-scope
