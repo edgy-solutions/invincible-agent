@@ -46,6 +46,10 @@ from typing import Mapping, Optional, Sequence
 #: THE `instance_match` VOCABULARY, enumerated here because consumers match on it.
 #:
 #:     exact | fuzzy | mixed | not_specific | empty | no_providers | timeout | ambiguous_in_class
+#:     | unique_word
+#:
+#: `unique_word` (ruled 2026-12-03): the identifier is one whole word of a phrase label and exactly
+#: one visible thing carries it. Resolved, but NOT `exact`: one word is weaker evidence.
 #:
 #: ONE VALUE IS PRODUCED OUTSIDE THIS MODULE. `/fill_slots` adds `wrong_class` when a name
 #: resolves cleanly and the winner's class disagrees with the slot's declared `referent` —
@@ -369,6 +373,112 @@ def _name_match(identifier: str, text: str, kind: str) -> str:
             f"{name.replace('-', ' ')!r}")
 
 
+#: Confidence of a `unique_word` match. Under an exact's 1.0 on purpose: the person gave less than
+#: the label, so the match is a reading of what they meant, not the thing's whole name.
+UNIQUE_WORD_CONFIDENCE = 0.8
+
+
+def _label_words(label: str) -> list[str]:
+    """The whole words of a PHRASE label (whitespace only splits); a one-word label has none,
+    because it is its own name and the specificity gate already decides on it."""
+    words = [normalise_identifier(w) for w in (label or "").split()]
+    return words if len(words) > 1 else []
+
+
+def _carries_word(identifier: str, c: InstanceCandidate) -> bool:
+    """True when the one-word `identifier` is a whole word of the phrase label of `c`. A
+    multi-word identifier never takes this path, and the candidate's own kind word is not a
+    name (`lot` says what kind of thing, not which one)."""
+    ident = normalise_identifier(identifier)
+    if not ident or _WHITESPACE.search((identifier or "").strip()):
+        return False
+    if ident in _own_kind_word(c.class_uri).split("-"):
+        return False
+    # A label can cite another thing's number ("Seal kit for PN-8802"), so a number names a thing
+    # only through the per-candidate gate (id, label, matched_on), never as one word of a label.
+    # Lane 1's reading, put to the architect 2026-12-03.
+    if any(ch.isdigit() for ch in ident):
+        return False
+    return ident in _label_words(c.label)
+
+
+def _one_word_decision(
+    identifier: str, candidates: list[InstanceCandidate]
+) -> Optional[InstanceResolutionDecision]:
+    """RULED 2026-12-03: a whole word of a label names that thing when it picks out exactly one
+    of the things the person can see; two or more, the person is asked which.
+
+    Uniqueness is a property of the SET, so this sees EVERY candidate the providers returned for
+    this person (not only those above the score floor: a thing that scored low is still a thing
+    they can see), deduped by (class, instance). Reached only when the per-candidate gate refused
+    every candidate, so a whole name still wins and no existing refusal flips. An abbreviation of
+    a kind word is not matched: a kind's declaration may list it as an alias; nothing ships
+    knowing one. A word with a digit in it is never matched here: a label can cite another
+    thing's number ("Seal kit for PN-8802"), so a number names a thing only through the
+    per-candidate gate (Lane 1's reading, put to the architect 2026-12-03). Returns None when
+    no candidate carries the word."""
+    best: dict[tuple[str, str], InstanceCandidate] = {}
+    for c in candidates:
+        if _carries_word(identifier, c):
+            k = (c.class_uri, c.instance_id)
+            if k not in best or c.score > best[k].score:
+                best[k] = c
+    hits = sorted(best.values(), key=lambda c: c.instance_id)
+    if not hits:
+        return None
+    if len(hits) == 1:
+        c = hits[0]
+        return InstanceResolutionDecision(
+            subject_uri=c.class_uri,
+            confidence=UNIQUE_WORD_CONFIDENCE,
+            provenance={
+                "instance_resolved": True,
+                "instance_match": "unique_word",
+                "instance_provider": c.provider,
+                "instance_n": 1,
+                "instance_id": c.instance_id,
+                "instance_label": c.label,
+                "instance_score": c.score,
+                **({"instance_matched_on": c.matched_on} if c.matched_on else {}),
+            },
+        )
+    offered = [
+        {
+            "instance_id": c.instance_id,
+            "class_uri": c.class_uri,
+            "label": c.label,
+            "score": c.score,
+            **_matched_on_of(c),
+        }
+        for c in hits
+    ]
+    classes = sorted({c.class_uri for c in hits})
+    if len(classes) == 1:
+        return InstanceResolutionDecision(
+            subject_uri=classes[0],
+            confidence=0.0,
+            provenance={
+                "instance_resolved": False,
+                "instance_match": "ambiguous_in_class",
+                "instance_n": len(hits),
+                "instance_class_uri": classes[0],
+                "instance_score": max(c.score for c in hits),
+                "instance_top_candidates": offered,
+            },
+        )
+    return InstanceResolutionDecision(
+        subject_uri=None,
+        confidence=0.0,
+        provenance={
+            "instance_resolved": False,
+            "instance_match": "mixed",
+            "instance_n": len(hits),
+            "instance_distinct_classes": classes,
+            "instance_top_candidates": offered,
+        },
+    )
+
+
 def decide(
     candidates: list[InstanceCandidate],
     *,
@@ -410,6 +520,11 @@ def decide(
         # candidate the identifier named exactly.
         specific = [c for c in above_floor if passes_candidate_specificity(identifier, c)]
         if not specific:
+            # RULED 2026-12-03: one word of a phrase label names a lone visible thing. Reached
+            # only when the gate above refused every candidate, and over ALL candidates.
+            _word = _one_word_decision(identifier, candidates)
+            if _word is not None:
+                return _word
             return InstanceResolutionDecision(
                 subject_uri=None,
                 confidence=0.0,
