@@ -8,7 +8,7 @@ given up on, and the limit itself was a count of ticks, so it stretched with eve
 Now:
   * `waiting` is the first stage on the run path. It completes when the first step shows, and
     only then does `locating` start. It fails when the run fails or stalls before any step.
-  * `answer_timing {run_id, elapsed_ms, expected_ms, deadline_ms}` is sent once after the
+  * `answer_timing {run_id, elapsed_ms, expected_ms, deadline_ms, stall_ms}` is sent once after the
     launch, and again whenever counting resumes after queued or paused time (the deadline moved).
   * The limit is 900 s of COUNTED wall time as well as 900 ticks, so `deadline_ms` is true.
   * `expected_ms` is the 90th percentile duration of the caller's own recorded complete answers.
@@ -293,7 +293,7 @@ async def test_answer_timing_follows_the_launch_with_the_deadline_and_the_expect
     timings = _of(pairs, "answer_timing")
     assert len(timings) == 1, timings
     t = timings[0]
-    assert set(t) == {"run_id", "elapsed_ms", "expected_ms", "deadline_ms"}, t
+    assert set(t) == {"run_id", "elapsed_ms", "expected_ms", "deadline_ms", "stall_ms"}, t
     assert t["expected_ms"] == EXPECTED
     assert t["run_id"]
     assert abs((t["deadline_ms"] - t["elapsed_ms"]) - CEILING_MS) <= 1000 * POLL_S, t
@@ -711,3 +711,24 @@ async def test_an_admission_wait_lost_to_a_restart_is_bound_to_the_waiting_stage
     errs = _of(_parse(blob), "pipeline_error")
     assert [(e["cause"], e["kind"]) for e in errs] == [("answer_admission_lost", "waiting")], errs
     assert not [e for e in seq if e[:2] == ("stage", "understanding")], seq
+
+
+@pytest.mark.asyncio
+async def test_answer_timing_serves_the_stall_bound_on_the_durable_path(
+    routed, clock, expected, monkeypatch
+):
+    monkeypatch.setenv("IAGENT_DURABLE_STALL_S", "300")
+    _durable(monkeypatch, _moving_until(20), clock=clock)
+    timings = _of(_parse(await _drive()), "answer_timing")
+    assert timings and all(t["stall_ms"] == 300_000 for t in timings), timings
+
+
+@pytest.mark.asyncio
+async def test_answer_timing_serves_a_null_stall_bound_on_the_dagster_path(
+    routed, expected, monkeypatch
+):
+    from tests.perf.test_a_failed_run_ends_with_a_card import _setup
+    _setup(monkeypatch, "dagster", status="SUCCESS",
+           own={"payload": ANSWER, "referenced_uris": []})
+    timings = _of(_parse(await _drive()), "answer_timing")
+    assert len(timings) == 1 and "stall_ms" in timings[0] and timings[0]["stall_ms"] is None, timings
