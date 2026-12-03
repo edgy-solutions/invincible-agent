@@ -247,11 +247,12 @@ def test_the_kept_match_is_the_same_whether_a_name_is_known_elsewhere_or_nowhere
     def ended(candidates):
         subject, prov = _resolve(monkeypatch, candidates, _ASKED, held=_Held({"SOMETHING_ELSE"}))
         assert subject is None
-        return bool(prov.get("instance_out_of_domain_demoted")), (
-            prov.get("instance_match"), prov.get("instance_detail"))
+        (d,) = prov["instance_out_of_domain_demoted"]  # listed whether or not it knew the name
+        return d["n_candidates"], (prov.get("instance_match"), prov.get("instance_detail"))
 
     exact, fuzzy, nobody = ended(_DROPPER_SEES), ended(_OTHERS_SEE), ended([])
-    assert (exact[0], fuzzy[0], nobody[0]) == (True, True, False), "CONTROL INVALID"
+    assert (exact[0], fuzzy[0], nobody[0]) == (
+        len(_DROPPER_SEES), len(_OTHERS_SEE), 0), "CONTROL INVALID"
     assert exact[1] == fuzzy[1] == nobody[1]
 
 
