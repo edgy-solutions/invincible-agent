@@ -95,11 +95,13 @@ except ImportError:
 try:  # engine-fin's own rule ids, with the same two-way import
     from asset_inputs import (EVIDENCE_THROUGH, EVIDENCE_WORDS, RULES as _FIN_RULES,
                               period_phrase as _period_phrase, hierarchy_levels as _hierarchy_levels,
+                              extra_keys as _extra_keys,
                               ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
 except ImportError:
     from agent_fleet.finance_agent.asset_inputs import (
         EVIDENCE_THROUGH, EVIDENCE_WORDS, RULES as _FIN_RULES, period_phrase as _period_phrase,
-        hierarchy_levels as _hierarchy_levels, ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
+        hierarchy_levels as _hierarchy_levels, extra_keys as _extra_keys,
+        ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
 
 def _default_seed_dir() -> Path:
     """`<repo>/policy/measure_verbs`, found by walking up rather than counting levels: in the
@@ -568,10 +570,13 @@ def _check_variances(ds: dict, params: tuple[str, ...] = (), default_version: st
     ca = next((c for c, r in levels if r == _ROLE_CA), None)
     if ca is None:
         raise ValueError(f"contract {cid!r}'s hierarchy holds no control account level (its second-last column)")
-    # the version column may sit in the grain: each version's rows are one grain apart and the read keeps one
-    if set(contract.key) - ({column} if column else set()) != {wp, period}:
+    # the version column may sit in the grain: each version's rows are one grain apart and the read keeps one.
+    # So may a roles contract's extra keys: the read sums planned, earned and actual over them (held below)
+    extras = _extra_keys(contract)
+    if set(contract.key) - ({column} if column else set()) - set(extras) != {wp, period}:
         raise ValueError(f"contract {cid!r} declares grain {list(contract.key)}; a variance-candidates read "
-                         f"needs one row per work package ({wp!r}) and period ({period!r}) of its one version, no more")
+                         f"needs one row per work package ({wp!r}) and period ({period!r}) of its one version, and "
+                         f"per extra key when the contract declares `roles`, no more")
     want = [contract.scope, *contract.hierarchy]
     given = list(ds["levels"])
     if given != want[:len(given)]:
@@ -587,6 +592,17 @@ def _check_variances(ds: dict, params: tuple[str, ...] = (), default_version: st
     if short:
         raise ValueError(f"{short} are summed over periods and work packages; contract {cid!r} does not "
                          f"declare them additive over {wp!r} and {period!r}")
+    for key in extras:
+        short = sorted(c for c in flows if key not in contract.additive_over.get(c, ()))
+        if short:
+            raise ValueError(f"{short} are summed over the extra key {key!r}; contract {cid!r} does not declare "
+                             f"them additive over it")
+    if extras and stocks:
+        # the completion figure takes each work package's LATEST rows; with an extra key that is several rows,
+        # and a budget is one value per package: summed, it would count once per row
+        raise ValueError(f"inputs.dataset.value.variances names budget and estimate, and contract {cid!r} declares "
+                         f"the extra key(s) {list(extras)}; a variance-candidates row does not read a budget and an "
+                         f"estimate over an extra key, so name planned, earned and actual only")
     short = sorted(c for c in stocks if wp not in contract.additive_over.get(c, ()))
     if short:
         raise ValueError(f"{short} are summed over work packages; contract {cid!r} does not declare them "

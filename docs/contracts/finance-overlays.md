@@ -985,6 +985,8 @@ directory named by `FIN_VARIANCE_SELECTION_OVERLAY_DIRS` (separated by `:`). The
 
 The row reads ONE version. Over a contract that declares versions it says which: it lists `version` in `inputs.params` (spoken, required) or declares `default_version` (one of the contract's versions; optional, the answer says `version_source: default`), as a built-in does; a versioned contract with a row that names neither is refused at load. `version_a` and `version_b` are refused: comparing versions is the compare row's and the walk's job.
 
+The row's contract may declare extra keys (a `roles` contract's key columns finer than the work package and the period): planned, earned and actual are then summed over them, and each must be declared `additive_over` each one, or the row is refused at load. A candidate opens to the finer rows. A row that also names `budget` and `estimate` is refused over such a contract: its completion figure takes each work package's latest rows, and a budget is one value per package.
+
 ```yaml
 program_id: PROG-X
 form: threshold            # standard | count | named | threshold
