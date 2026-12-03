@@ -58,8 +58,8 @@
 - **restate-init can register an engine's old pod during a chart upgrade.** #626 fixes it. Until then, register engines A, DA, E and W again after the roll and read them back.
 - **On the durable path, with the supervisor down:** a stalled answer takes about eight minutes to end and not five (#650), its stored card names no cause (#649), and the reads the BFF gave up on keep retrying until the supervisor is back (#645).
 - **A stopped question is shown to the person as a timeout they can retry.**
-- **A repeated risk-assessment ask can leave a suspended run behind** when the case it names never opened its task. #644 stops that.
-- **A decided task cannot be read back through cortex-bff.** Its lists hold open tasks only, by design. A read of one task is written and goes in 0.4.96.
+- **Each risk-assessment ask about a case that has not answered which task it opened leaves one more suspended `opened_task` call behind.** #644 stops that and clears none of the existing ones.
+- **A decided task cannot be read back through cortex-bff.** Its lists hold open tasks only, by design. A read of one task is being written, for 0.4.96.
 - **A short name does not match a longer label.** Ruled on 2026-12-03 and not built yet: one whole word of a label will name a thing when it picks out exactly one. An abbreviation of a kind word ("CA 1.1") stays refused.
 - **Questions asking which tables an asset uses are still misrouted** (carried from 0.4.93).
 - **Short-lived tokens** (carried from 0.4.93): the UI's full-page sign-in drops a typed question when the issuer gives the UI's client no refresh token.
