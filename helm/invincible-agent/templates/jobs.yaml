@@ -1,18 +1,28 @@
+{{- /*
+The restate-init Job, ONE template rendered twice (see the end of this block). It takes the job-name
+suffix and the hook weight: `<release>-restate-init` at weight 5, and `<release>-restate-init-final`
+above engine-reregister's weight (restate-init-rollout-wait.yaml says why). Nothing is copied: the
+waits, the registrations and the service account are this one body.
+*/ -}}
+{{- define "invincible-agent.restateInitJob" -}}
+{{- $suffix := .suffix -}}
+{{- $weight := .weight -}}
+{{- with .root }}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ .Release.Name }}-restate-init
+  name: {{ .Release.Name }}-restate-init{{ $suffix }}
   labels:
     {{- include "invincible-agent.labels" . | nindent 4 }}
     app.kubernetes.io/component: restate-init
   annotations:
     "helm.sh/hook": post-install,post-upgrade
-    "helm.sh/hook-weight": "5"
+    "helm.sh/hook-weight": {{ $weight | quote }}
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
   template:
     metadata:
-      name: {{ .Release.Name }}-restate-init
+      name: {{ .Release.Name }}-restate-init{{ $suffix }}
       labels:
         {{- include "invincible-agent.selectorLabels" (dict "component" "restate-init" "root" .) | nindent 8 }}
     spec:
@@ -169,6 +179,14 @@ spec:
               echo "Registering the supervisor (SupervisorAnswer)..."
               curl -X POST {{ $restateAdmin }}/deployments -H 'Content-Type: application/json' -d '{"uri": "http://{{ .Release.Name }}-supervisor{{ include "invincible-agent.svcDomain" . }}:{{ .Values.supervisorService.port }}/restate", "force": true, "use_http_11": true}'
               {{- end }}
+{{- end }}
+{{- end }}
+
+{{ include "invincible-agent.restateInitJob" (dict "root" . "suffix" "" "weight" "5") }}
+{{- if and .Values.restateInit.waitForRollout .Values.primeSubstrate.enabled .Values.primeSubstrate.reregisterEngines.enabled }}
+---
+{{ include "invincible-agent.restateInitJob" (dict "root" . "suffix" "-final" "weight" (add (int .Values.primeSubstrate.hook.weight) 15)) }}
+{{- end }}
 
 ---
 apiVersion: batch/v1

@@ -12,6 +12,14 @@ Deployment from the in-cluster API and waits for the semantics of `kubectl rollo
 holds what that needs: the script (ConfigMap) and `get` on deployments in this namespace only. All are
 NORMAL resources, applied in the main sync so they exist before the post hook runs (the same pattern as
 engine-reregister-job.yaml). `restateInit.waitForRollout: false` renders none of it.
+
+SECOND REGISTRATION. engine-reregister (hook weight = primeSubstrate.hook.weight + 10) rolling-restarts the
+engine pods AFTER this Job, so Restate would hold registrations made against pods that were then replaced.
+When engine-reregister renders (primeSubstrate.enabled and primeSubstrate.reregisterEngines.enabled) and
+this wait is on, jobs.yaml renders the same Job again as `<release>-restate-init-final` at weight
+primeSubstrate.hook.weight + 15, strictly above engine-reregister's: it waits for the restarted rollouts and
+registers again. One template body, two renderings. Without the wait it would race the same restart, so it
+is not rendered then.
 */ -}}
 {{- if .Values.restateInit.waitForRollout }}
 apiVersion: v1

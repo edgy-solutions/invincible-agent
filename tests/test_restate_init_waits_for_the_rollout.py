@@ -128,6 +128,74 @@ def test_switched_off_the_job_is_what_it_was(off):
     assert not {n for n in names if n[1] in ("t-restate-init", "t-restate-init-scripts") and n[0] != "Job"}
 
 
+# ── the final registration, after engine-reregister's restarts (#626) ────────────────────────
+def _hook(docs: list[dict], name: str) -> dict | None:
+    found = [d for d in docs if d["kind"] == "Job" and d["metadata"]["name"] == name]
+    assert len(found) <= 1
+    return found[0] if found else None
+
+
+def _weight(job: dict) -> int:
+    return int(job["metadata"]["annotations"]["helm.sh/hook-weight"])
+
+
+def _restarted(docs: list[dict]) -> list[str]:
+    rr = _hook(docs, "t-engine-reregister")
+    env = {e["name"]: e.get("value") for e in _pod(rr)["containers"][0]["env"]}
+    return [n for n in env["REREGISTER_DEPLOYMENTS"].split(",") if n]
+
+
+@_needs_helm
+@pytest.mark.parametrize("extra", [(), ("--set", "primeSubstrate.hook.weight=30")])
+def test_the_final_job_runs_after_engine_reregister(extra):
+    docs = _render(*extra)
+    final, rr = _hook(docs, "t-restate-init-final"), _hook(docs, "t-engine-reregister")
+    assert final is not None and rr is not None
+    assert _weight(final) > _weight(rr), (_weight(final), _weight(rr))
+
+
+@_needs_helm
+def test_the_first_job_keeps_weight_five(on):
+    assert _weight(_job(on)) == 5
+
+
+@_needs_helm
+def test_the_final_job_waits_for_and_registers_what_the_first_does(on):
+    first, final = _job(on), _hook(on, "t-restate-init-final")
+    assert final is not None
+    assert _registered(first) and _waited(first)
+    assert _registered(final) == _registered(first)
+    assert _waited(final) == _waited(first)
+    assert _pod(final)["serviceAccountName"] == _pod(first)["serviceAccountName"]
+    assert _pod(final)["containers"][0]["command"][2] == _pod(first)["containers"][0]["command"][2]
+    label = "app.kubernetes.io/component"
+    assert final["metadata"]["labels"][label] == first["metadata"]["labels"][label] == "restate-init"
+    assert final["spec"]["template"]["metadata"]["labels"] == first["spec"]["template"]["metadata"]["labels"]
+
+
+@_needs_helm
+def test_every_restarted_and_registered_deployment_is_waited_for_by_the_final_job(on):
+    restarted = set(_restarted(on))
+    both = restarted & set(_registered(_job(on)))
+    assert both, "no deployment is both restarted and registered: the test would prove nothing"
+    assert both <= set(_waited(_hook(on, "t-restate-init-final")))
+
+
+@_needs_helm
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ("--set", "primeSubstrate.reregisterEngines.enabled=false"),
+        ("--set", "primeSubstrate.enabled=false"),
+        ("--set", "restateInit.waitForRollout=false"),
+    ],
+)
+def test_the_final_job_is_absent_when_nothing_restarts_or_nothing_waits(extra):
+    docs = _render(*extra)
+    assert _hook(docs, "t-restate-init-final") is None
+    assert _hook(docs, "t-restate-init") is not None
+
+
 # ── the shell file ───────────────────────────────────────────────────────────────────────────
 def _sh() -> str:
     for cand in (shutil.which("sh"), r"C:\Program Files\Git\usr\bin\sh.exe", r"C:\Program Files\Git\bin\sh.exe"):

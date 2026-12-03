@@ -3153,3 +3153,8 @@ restateInit:
   # This needs a ServiceAccount, a Role (get on deployments, this namespace only) and a RoleBinding.
   # A deployment that may not create RBAC sets it false: the Job then renders as before.
   waitForRollout: true
+  # With this on, and with engine-reregister rendering (primeSubstrate.reregisterEngines.enabled), the
+  # Job is rendered a second time as `<release>-restate-init-final`, at a hook weight above
+  # engine-reregister's: that hook restarts the engine pods after the first registration, so the engines
+  # are registered again once they have rolled. Without the wait the second Job would race the restart,
+  # so it is not rendered.
