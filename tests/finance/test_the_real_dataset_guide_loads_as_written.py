@@ -25,6 +25,7 @@ import io
 import json
 import os
 import re
+from collections.abc import Callable
 from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
@@ -61,6 +62,8 @@ KEY = {"prog_code": "project", "dept": "org_unit", "cam_code": "cost_account", "
 AMOUNTS = ("plan_amt", "earn_amt", "cost_amt", "wp_budget")
 STRINGS = ("prog_code", "prog_label", "dept", "cam_code", "charge_code", "fiscal_period", "plan_rev", "cost_elem")
 FLOW = "fin_notional_flow_cv"  # program C's `fin_c_flow_cv`, declared over the sample
+CANDIDATES = "fin_notional_candidates"  # program C's `fin_c_candidates`, declared over the sample
+RENAMED = {"fin_c_flow_cv": FLOW, "fin_c_candidates": CANDIDATES}
 
 
 # -- the guide ---------------------------------------------------------------------------------------------
@@ -130,6 +133,7 @@ class Sample:
     default_row: str | None
     state_lists_version: bool = True
     flow_row: bool = True   # the declared dataset row beside the sample
+    candidates: Callable[[dict], None] | None = lambda raw: None   # an edit of the candidates row; None: no row
 
 
 def the_sample() -> Sample:
@@ -197,6 +201,20 @@ def write_layout(root: Path, s: Sample) -> Path:
                                      value={"minus": ["earn_amt", "cost_amt"]})
     if s.flow_row:
         (verbs / f"{FLOW}.yaml").write_text(yaml.safe_dump(flow, sort_keys=False), encoding="utf-8")
+    if s.candidates is not None:
+        raw = yaml.safe_load((base.C_DIR / "measure_verbs" / "fin_c_candidates.yaml").read_text(encoding="utf-8"))
+        raw.update(measure_id=CANDIDATES, verb="finNotionalCandidates", name="Notional harbor variance candidates",
+                   synonyms=["notional harbor variance candidates"], default_version="REV-A")
+        raw["inputs"]["dataset"].update(
+            urn=URN, banner=BANNER, contract="notional_harbor", levels=["prog_code", "dept", "cam_code"],
+            value={"variances": {"planned": "plan_amt", "earned": "earn_amt", "actual": "cost_amt"}})
+        s.candidates(raw)
+        (verbs / f"{CANDIDATES}.yaml").write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    (root / "fin_variance_selection").mkdir(exist_ok=True)
+    (root / "fin_variance_selection" / "notional_harbor.yaml").write_text(yaml.safe_dump(
+        {"program_id": PROGRAM, "form": "threshold", "thresholds": {
+            "cv_current": {"amount": "1000"}, "cv_cumulative": {"amount": "5000"},
+            "sv_current": {"percent": "5"}, "sv_cumulative": {"percent": "5"}}}), encoding="utf-8")
     return root
 
 
@@ -239,6 +257,7 @@ def serve(root: Path, s: Sample, mp):
     for k, v in (("FIN_DATASET_URN", URN), ("FIN_DATASET_BANNER", BANNER), ("FIN_DATASET_CONTRACT", "notional_harbor"),
                  ("DATASET_CONTRACT_DIR", str(root / "contracts")), ("CENTRAL_GATEWAY_URL", "http://gateway.test"),
                  ("FIN_CALENDAR_OVERLAY_DIRS", str(root / "fin_calendar")),
+                 ("FIN_VARIANCE_SELECTION_OVERLAY_DIRS", str(root / "fin_variance_selection")),
                  ("MEASURE_VERB_OVERLAY_DIRS", str(root / "measure_verbs"))):
         mp.setenv(k, v)
     fiscal_calendar._cache.clear()
@@ -316,9 +335,9 @@ def test_control_the_rows_are_not_unique_on_work_package_period_version():
 
 def test_the_table_is_the_registered_set(nw):
     registered = {c["fn"] for c in engine._registration_calls()} | {"resolve_instance", "enumerate_instances"}
-    assert {FLOW if fn == "fin_c_flow_cv" else fn for fn in base.FUNCTIONS} == registered
+    assert {RENAMED.get(fn, fn) for fn in base.FUNCTIONS} == registered
     for fn, (_, test) in base.FUNCTIONS.items():
-        assert callable(TESTS.get(FLOW if fn == "fin_c_flow_cv" else fn)), (fn, test)
+        assert callable(TESTS.get(RENAMED.get(fn, fn))), (fn, test)
 
 
 # -- every function answers the sample ---------------------------------------------------------------------
@@ -424,6 +443,28 @@ def test_the_flow_row_equals_the_oracles_edges(nw, version):
     assert len(want) == 1 + 2 + 2
 
 
+def test_the_candidates_row_ranks_as_the_oracle_does_in_each_version(nw, monkeypatch):
+    """Sections 5 and 6: one version, spoken or defaulted, and the amounts summed over the extra key."""
+    monkeypatch.setattr(base, "LABELS", LABELS)  # the oracle cuts by the calendar's periods
+    want = {v: base.candidates(rows_of(), PROGRAM, v, LABELS[-1]) for v in VERSIONS}
+    labor = [r for r in rows_of() if r["cost_elem"] == "LABOR"]
+    assert want["REV-A"] != want["REV-B"] and len(want["REV-A"]) > 4, "control: the versions differ"
+    assert base.candidates(labor, PROGRAM, "REV-A", LABELS[-1]) != want["REV-A"], "control: the extra key matters"
+    for version in VERSIONS:
+        status, body = nw.ask(CANDIDATES, period=LABELS[-1], version=version)
+        assert status == 200, body
+        assert base._served_candidates(body) == want[version], version
+        assert (body["version"], body["version_source"]) == (version, "spoken")
+        status, page = nw.call(drill.DRILL_FN, {"drill": body["rows"][0]["drill"], "offset": 0, "limit": 500}, WHO)
+        assert status == 200, page
+        assert {r["cost_elem"] for r in page["rows"]} == {"LABOR", "MATL"}
+        assert {r["plan_rev"] for r in page["rows"]} == {version}
+    status, body = nw.ask(CANDIDATES, period=LABELS[-1])
+    assert status == 200, body
+    assert base._served_candidates(body) == want["REV-A"]
+    assert (body["version"], body["version_source"]) == ("REV-A", "default")
+
+
 def _state_row(nw, fn, key, version, window):
     want = base.cumulative_state_series(rows_of(), PROGRAM, version, _through(window))
     status, body = nw.ask(fn, **_args(version, window))
@@ -520,6 +561,7 @@ TESTS = {
     "resolve_instance": test_the_dimension_search_finds_a_member_and_lists_the_rows_members,
     "enumerate_instances": test_the_dimension_search_finds_a_member_and_lists_the_rows_members,
     FLOW: test_the_flow_row_equals_the_oracles_edges,
+    CANDIDATES: test_the_candidates_row_ranks_as_the_oracle_does_in_each_version,
     "fin_tcpi": test_tcpi_answers_the_oracle,
     "fin_vac_cpi": test_vac_answers_the_oracle,
 }
@@ -608,6 +650,16 @@ def _duplicate(rows):
     rows.append(dict(rows[0]))
 
 
+def _names_no_version(raw):
+    del raw["default_version"], raw["inputs"]["params"]["version"]
+
+
+def _names_budget_and_estimate(raw):
+    raw["inputs"]["dataset"]["value"]["variances"].update(budget="wp_budget", estimate="est_amt")
+
+
+#: The candidates row is beside the sample only in its own three mutations: a measure row is read before the
+#: built-ins' contract check, so with it every contract fault would be told in the row's words.
 #: One mutation per row of section 10's table, in table order:
 #: `(name, boot or read, what is changed, the change, the question a read refusal answers)`.
 MUTATIONS = [
@@ -647,6 +699,15 @@ MUTATIONS = [
                                                       "default_version: REV-C")), None),
     ("state_row_lists_no_version", "boot", "the TCPI and VAC rows list no `version`",
      lambda s: dataclasses.replace(s, state_lists_version=False), None),
+    ("candidates_row_names_no_version", "boot", "the candidates row lists no `version` and declares no default",
+     lambda s: dataclasses.replace(s, candidates=_names_no_version), None),
+    ("candidates_row_amount_not_additive_over_extra_key", "boot", "actual loses the extra key, and the row sums it",
+     lambda s: dataclasses.replace(s, flow_row=False, candidates=lambda raw: None, contract=edit_line(
+         s.contract, "- {name: cost_amt", ", cost_elem]", "]")), None),
+    ("candidates_row_names_budget_and_estimate", "boot", "the candidates row names a budget and an estimate",
+     lambda s: dataclasses.replace(s, candidates=_names_budget_and_estimate, contract=s.contract.rstrip("\n")
+                                   + "\n  - {name: est_amt, type: numeric, unit: USD, required: true, nullable: false}\n"),
+     None),
     ("no_version_and_no_default", "read", "no default row, and no version spoken",
      lambda s: dataclasses.replace(s, default_row=None), ("fin_variance_analysis", {})),
     ("version_not_declared", "read", "the version spoken is REV-C",
@@ -688,7 +749,7 @@ def test_one_mutation_for_each_quoted_refusal():
 def test_a_mutation_of_the_sample_produces_the_quoted_refusal(tmp_path, monkeypatch, index):
     name, kind, _what, change, ask = MUTATIONS[index]
     quote = refusal_quotes()[index]
-    s = the_sample()
+    s = dataclasses.replace(the_sample(), candidates=None)
     text = _refusal(tmp_path, monkeypatch, change(s), kind, ask)
     assert quote in text, (name, quote, text[:600])
 

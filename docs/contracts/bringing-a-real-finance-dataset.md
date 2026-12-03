@@ -128,10 +128,11 @@ at completion) reads one version too, so over a versioned contract it must list 
 `inputs.params`, or boot refuses it: `` lists no `version`, but contract 'notional_harbor' declares the versions ['REV-A', 'REV-B'] ``.
 Such a row takes no `default_version`; the person speaks the version.
 
-*Once #641 merges:* the variance-candidates measure, which proposes the cost and schedule variances worth
-explaining, reads one version of a versioned contract as the other built-ins do. Until it merges, a
-variance-candidates row cannot read a versioned contract at all, so do not declare one over a versioned
-dataset.
+A **variance-candidates** row (the measure that ranks every cost and schedule variance of a program and
+chooses none; [finance-overlays.md](finance-overlays.md), section 9) reads one version as well. Over a versioned
+contract it does one of two things: it lists `version` among its `inputs.params`, and the person speaks the
+version; or it declares `default_version`, and the version is optional. A row that does neither is refused at
+boot: `` a variance-candidates row reads one version, so it must say which: list `version` in inputs.params ``.
 
 ## 6. Extra keys
 
@@ -164,10 +165,11 @@ built-ins to answer and those rows to be refused.
 A drill opens to the finer rows. A person looking at a ranked work package can open the rows beneath it, and
 the rows are the extra key's: the amounts of the opened rows add up to the amount of the work package.
 
-*Once #641 merges:* a variance-candidates row sums planned, earned and actual over the extra keys too, and is
-refused at load if one of them is not additive over an extra key. A row that names a budget and an estimate is
-refused over a contract with an extra key, because the budget is one value per package and would count once per
-row. Until it merges, a variance-candidates row cannot read a contract with an extra key at all.
+A variance-candidates row sums planned, earned and actual over the extra keys too, and each must be additive
+over each key, or the row is refused at boot: `` ['cost_amt'] are summed over the extra key 'cost_elem'; contract 'notional_harbor' does not declare them additive over it ``.
+Such a row names planned, earned and actual only. One that also names `budget` and `estimate` is refused over a
+contract with an extra key, because the budget is one value per package and would count once per row:
+`` a variance-candidates row does not read a budget and an estimate over an extra key ``.
 
 ## 7. The worked sample
 
@@ -415,6 +417,9 @@ the cause from the sample, and holds that the engine's refusal contains the stri
 stops the engine from becoming ready, and the message is in the pod's log; a fault found at read time is the
 answer to the question that read the rows (a 502 `asset_contract_violation`, or a 422 for the version).
 
+A measure row you declare over the dataset is read before the contract is checked for the built-ins. If you have
+such a row, a contract fault may be told in the row's words, not in the words quoted here; the fix is the same.
+
 | the refusal | when | the cause | the fix |
 |---|---|---|---|
 | `` actual column 'cost_amt' is not declared `additive_over` the extra key 'cost_elem' `` | boot | the grain holds an extra key and an amount does not list it | add the key to that amount's `additive_over` |
@@ -431,6 +436,9 @@ answer to the question that read the rows (a 502 `asset_contract_violation`, or 
 | `` fiscal calendar 'notional_harbor_fiscal' is not declared; the declared calendars are `` | boot | `period.calendar` names a calendar no declared file has | fix the name, or deliver the calendar |
 | `` declares default_version 'REV-C', but contract 'notional_harbor' declares the versions ['REV-A', 'REV-B'] `` | boot | a built-in's default is not a declared version | use a declared version |
 | `` lists no `version`, but contract 'notional_harbor' declares the versions ['REV-A', 'REV-B'] `` | boot | a declared state row over a versioned contract does not list `version` | add `version` to `inputs.params` |
+| `` a variance-candidates row reads one version, so it must say which: list `version` in inputs.params `` | boot | a variance-candidates row over a versioned contract names no version | list `version`, or declare `default_version` (section 5) |
+| `` ['cost_amt'] are summed over the extra key 'cost_elem'; contract 'notional_harbor' does not declare them additive over it `` | boot | a variance-candidates row sums an amount that does not list the extra key | add the key to that amount's `additive_over` |
+| `` a variance-candidates row does not read a budget and an estimate over an extra key `` | boot | a variance-candidates row names `budget` and `estimate`, and the contract has an extra key | name planned, earned and actual only |
 | `` which version — REV-A, REV-B? `` | read | no version was spoken and no default is declared | speak a version, or declare `default_version` (section 5) |
 | `` version is not one of the declared versions ['REV-A', 'REV-B'] `` | read | the version spoken is not declared | speak a declared one, or add it to `version_dimension.values` |
 | `` wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget `` | read | rows of one work package carry different budgets | make the budget one value per package; the extract has a split budget or an error, or the budgets differ by version and the row reads every version (section 6) |
