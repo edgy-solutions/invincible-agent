@@ -351,6 +351,7 @@ def _verdict_drivers(rows: list[dict[str, Any]]) -> Optional[str]:
     THE ROWS ARRIVE RANKED, so this reads the first rather than re-sorting — a second ordering
     here could disagree with the one the card draws.
     """
+    rows = [r for r in rows if r.get("node_kind") != "other"]
     if not rows:
         return None
     top = rows[0]
@@ -420,6 +421,7 @@ def _rank(rows: list[dict[str, Any]], n: int) -> Optional[dict[str, Any]]:
     """The n-th SERVED row (1-based), or None. IT INDEXES THE SERVED ORDER: it never sorts,
     filters, maxes or picks, because the ranking is the engine's computed order and a second
     ordering here could disagree with the one the card draws."""
+    rows = [r for r in rows if r.get("node_kind") != "other"]
     return rows[n - 1] if len(rows) >= n else None
 
 
@@ -543,8 +545,7 @@ def explanations_for(verb: str, declared: tuple[tuple[str, str], ...],
 #: not from everything that looks like an amount: `bac` arrives from the seed unchanged and is
 #: passed through, so it is a value this verb REPORTS rather than one it PRODUCES, and the
 #: money ruling scopes to producers and to consumers that subtract or compare.
-_DRIVER_MONEY_FIELDS = ("contribution", "bcws", "bcwp", "acwp", "withheld_contribution",
-                        "variance_total")
+_DRIVER_MONEY_FIELDS = ("contribution", "bcws", "bcwp", "acwp", "variance_total")
 
 #: The money fields `fin_performance_indices` computes. The two VARIANCES are why this verb is
 #: in scope at all -- they are subtractions -- and the six quantities are the operands they and
@@ -1433,27 +1434,41 @@ def fin_variance_drivers(
         scored.append(row)
 
     # THE MEASURE. Drop non-contributors, order by absolute contribution, truncate, and
-    # declare the withheld tail — ADR-0053 §1, extracted 2026-09-12 behaviour-preserving.
+    # serve the withheld tail as one `other` row — ADR-0053 §1, extracted 2026-09-12
+    # behaviour-preserving; the tail became one row in module 2.0.0.
     # This verb gathers; the module computes. That seam is what makes the module's "no I/O"
     # true rather than aspirational.
     #
-    # THE MODULE NEEDED NO CHANGE FOR THE DECIMAL PASS AND ITS VERSION IS UNMOVED. `abs()`,
-    # truthiness and `sum()` are type-agnostic, so it ranks on whatever the caller hands it —
-    # and it is now handed exact values. §1 says bumping the version claims the FIGURES may
-    # change; the figures moved here because the INPUTS changed type, which is this verb's
-    # doing and not the module's. That the seam absorbed a money-representation change without
-    # editing is the strongest evidence available that it was cut in the right place.
+    # THE MODULE NEEDED NO CHANGE FOR THE DECIMAL PASS: `abs()`, truthiness and `sum()` are
+    # type-agnostic, so it ranks on whatever the caller hands it, and it is handed exact values.
+    # Its 2.0.0 bump is the SHAPE of the tail (one `other` row), not a figure: the ranked rows'
+    # figures are 1.0.0's.
     ranked = variance_driver_ranking.rank_drivers(scored, top_n=top_n)
     # THE RANKING SERVES ITS TOTAL (Q6). `total` above is the figure every `share_of_total` was
     # divided by; it was computed and not served, so a sentence restating the ranking had nothing
-    # to quote it from. Per row, beside `withheld_contribution`, so no row is read without it.
+    # to quote it from. On every RANKED row, so none is read without it; the `other` row is not a
+    # ranked row and does not carry it.
     for row in ranked:
-        row["variance_total"] = total
-    return _emit_money(
+        if row.get("node_kind") == "other":
+            # The module builds the row's identity and sum; what the verb owns is filled here.
+            row["share_of_total"] = variance_driver_ranking.share_of_total(
+                row["contribution"], total)
+            row["favourable"] = _is_favourable(variance_kind, row["contribution"])
+            row["variance_kind"] = variance_kind
+            row["value_unit"] = program.value_unit
+            row["scope_label"] = program.name
+        else:
+            row["variance_total"] = total
+    out = _emit_money(
         ranked,
         money_fields=_DRIVER_MONEY_FIELDS,
         ratio_fields=("share_of_total",),
     )
+    # `_emit_money` is flat: the other row's members need their own pass, as the sink members do.
+    for row in out:
+        if row.get("node_kind") == "other":
+            _emit_money(row["members"], money_fields=("contribution",))
+    return out
 
 
 # ─────────────────────────────────────────────────────────────────────────────

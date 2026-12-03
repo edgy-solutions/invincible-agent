@@ -322,17 +322,17 @@ services:
         justification: "Serves ruleset Turtle. READ. Same closure condition as /resolve_instance."
       - method: POST
         path: /declared_query
-        identity: none
-        gate: none
+        identity: "the verified caller; `on_behalf_of` only under a `door: engine-o` delegate row"
+        gate: can_invoke
         exposes: gated-content
         consumers: [spo_step_executor.py]
-        class: internal
+        class: gated
         justification: >-
           A declared-query verb served BY NAME. READ. The query text is engine-o's own baked
-          policy tree, never the request. Same closure condition as the other internal reads.
-          The capability gate (`can_invoke` on the verb's declared capability) is the CALLER's,
-          in spo_step_executor.execute_declared_query; engine-o does not repeat it, so any other
-          in-cluster caller reaches the verb ungated while the closure holds.
+          policy tree, never the request. No verified caller -> 401. The bound subject must hold
+          `can_invoke` on the verb's declared capability, asked on every call -> 403. With
+          ENABLE_AGENTIC_AUTH on, each module a row reads is asked `can_read`, and one the subject
+          may not read refuses the whole answer (403). A directory outage at either check is a 503.
       - method: POST
         path: /operable_subjects
         identity: "user_email in body — domain/can_view scope, not a transport gate"

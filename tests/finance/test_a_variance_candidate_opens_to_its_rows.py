@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import csv
 import json
+import sys
 from decimal import Decimal
 from pathlib import Path
 
@@ -31,11 +32,11 @@ from tests.finance.test_a_program_declares_its_variance_selection import (  # no
     B_SEL, B_SPEC, FN_B, FN_EV, SAMPLE_ROWS, SAMPLE_SEL, b_frame, ev_frame,
 )
 from tests.finance.test_a_series_point_and_a_walk_total_open_to_their_rows import (  # noqa: E402
-    answer, page, served_world, walk,
+    _post, answer, engine, page, served_world, walk,
 )
 from tests.finance.test_an_amount_opens_to_the_rows_it_was_computed_from import LATER  # noqa: E402
 from tests.finance.test_fin_inputs_resolver import _clean_env  # noqa: E402,F401
-from tests.finance.test_variance_decomposition_over_the_ev_fixture import PROGRAM, ROW_URN  # noqa: E402
+from tests.finance.test_variance_decomposition_over_the_ev_fixture import ALLOWED, PROGRAM, ROW_URN  # noqa: E402
 
 GOLDENS = Path(__file__).parent / "goldens" / "variance_candidates_before.json"
 #: What the change adds to the envelope; the figures are everything else.
@@ -380,3 +381,83 @@ def test_a_completion_drill_on_a_row_with_no_budget_is_stale(monkeypatch, tmp_pa
         status, body = page(w, forged(value, {"category": "vac"}))
         assert status == 409, body
         assert w.gate.asked == []
+
+
+# -- 6. the cell, the budget guard, the page's scope, the empty element ---------------------------------
+
+def test_a_caller_with_no_cell_is_refused_as_the_measure_refuses_and_nothing_is_read(monkeypatch, opened):
+    """A drill value is encoded, not signed: the cell check is all that stands between an edited value and
+    another cell's rows. It follows the program check and precedes the selection and the read."""
+    row = next(r for r in opened.declared.values() if r.measure_id == opened.fn)
+    assert row.cells, "the row declares cells, so the cell check is not the built-in's early return"
+    with monkeypatch.context() as m:
+        m.setattr(engine, "_held_domains", lambda caller: frozenset())
+        status, body = _post(opened, ALLOWED, opened.fn, {"program_id": opened.program, "period": "P10"})
+        assert status == 403 and body["detail"]["error"] == "measure_not_in_cell", body
+        opened.gate.asked.clear()
+        opened.looked.clear()
+        assert page(opened, opened.value) == (status, body)
+        assert opened.gate.asked == [], "a caller without the cell was read for"
+        assert opened.looked == [], "the selection was consulted before the cell"
+    status, body = page(opened, opened.value)
+    assert status == 200 and body["total_count"] == opened.env["rows"][0]["row_count"]
+
+
+def test_a_completion_drill_with_no_budget_is_refused_by_the_guard_not_the_selection(monkeypatch, tmp_path):
+    """A selection that DECLARES `vac` over a row that carries no budget: the guard is the only refusal
+    that can fire before the selection is consulted."""
+    d = tmp_path / "sel-vac"
+    d.mkdir()
+    (d / "program_b.yaml").write_text(
+        'program_id: PRG-B\nform: threshold\nthresholds:\n  cv_current: {amount: "1"}\n  vac: {amount: "1"}\n',
+        encoding="utf-8")
+    with world(monkeypatch, tmp_path, "b", None) as w:
+        monkeypatch.setenv(vs._ENV, str(d))
+        env = ask(w, "P10")
+        assert {r["category_id"] for r in env["rows"]} <= {"cv_current"}, "the row carries no budget: vac is not listed"
+        assert vs.selection_for(PROG_B).categories[-1].id == "vac", "the selection declares vac"
+        value = env["rows"][0]["drill"]
+        assert page(w, value)[0] == 200, "the control: the unforged value opens"
+        w.gate.asked.clear()
+        w.looked = []
+        real = vs.selection_for
+        monkeypatch.setattr(vs, "selection_for", lambda program: w.looked.append(program) or real(program))
+        status, body = page(w, forged(value, {"category": "vac"}))
+        assert (status, body["detail"]["error"]) == (409, "drill_stale"), body
+        assert w.gate.asked == [] and w.looked == [], "the guard refuses before the selection and the read"
+
+
+@pytest.mark.parametrize("category, phrase, other", [
+    ("cv_current", "Read: period P10 alone.", "cumulative"),
+    ("sv_cumulative", "Read: period P10, cumulative.", "alone"),
+    ("vac", "Read: period P10, cumulative.", "alone"),
+])
+def test_the_drill_page_names_the_scope_of_its_range(opened, category, phrase, other):
+    """`current` reads the period alone; `cumulative` and `completion` read through it. The words are
+    held here literally, not by calling the engine."""
+    row = next(r for r in opened.env["rows"] if r["category_id"] == category)
+    status, body = page(opened, row["drill"])
+    assert status == 200, body
+    assert phrase in body["data_provenance"], body["data_provenance"]
+    assert other not in body["data_provenance"].split("Read:")[1].split(".")[0]
+
+
+def test_an_element_with_no_row_in_the_current_period_is_not_in_the_model(monkeypatch, tmp_path):
+    """A served `current` candidate always has rows (a zero amount is not ranked), so the range is empty
+    only when the asset's rows changed under the same as-of. Serve P10, then hold the asset without one
+    element's P10 rows: the drill selects nothing. The refusal follows the read:
+    the read was made and no row was served."""
+    with world(monkeypatch, tmp_path, "bb", "standard") as w:
+        env = ask(w, "P10")
+        cand = next(r for r in env["rows"] if r["category_id"] == "cv_current")
+        element = candidate_path(cand)[-1]
+        base = w.gate.frames[URN_B]
+        gap = base.filter(~((pl.col("control_account") == element) & (pl.col("period") == "P10")))
+        assert gap.height < base.height
+        assert page(w, cand["drill"])[0] == 200, "the control: before the rows moved it opens"
+        w.gate.frames[URN_B] = gap
+        w.gate.asked.clear()
+        status, body = page(w, cand["drill"])
+        assert status == 422 and PROG_B in body["detail"]["not_in_model"], body
+        assert len(w.gate.asked) == 1, "the read was made"
+        assert "rows" not in body["detail"] and "rows" not in body
