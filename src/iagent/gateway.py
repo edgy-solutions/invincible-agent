@@ -10672,11 +10672,15 @@ _LOST_MESSAGE = ("Your question was waiting for its turn when the answer service
                  "so it was not started. Please ask it again.")
 
 
+_LOST_CAUSE = "answer_admission_lost"
+_BUSY_CAUSE = "answer_busy_queue_full"
+
+
 def _lost_error() -> str:
     """The refusal for an answer that lost its place in a restart (ruled 2026-11-24): never an
     admission, and the queue is not rebuilt."""
     return _perror(_LOST_MESSAGE, kind="waiting", retryable=True,
-                   cause="answer_admission_lost")
+                   cause=_LOST_CAUSE)
 
 
 _UNREADABLE_MESSAGE = ("Your question was waiting for its turn, and its place in the queue could "
@@ -10705,8 +10709,15 @@ def _busy_error(queue_max, kind: str = "understanding") -> str:
         _busy_message(queue_max),
         kind=kind,
         retryable=True,
-        cause="answer_busy_queue_full",
+        cause=_BUSY_CAUSE,
     )
+
+
+# The frame's wording and the card's cause are one string each: the stream sends them and
+# `_record_failure_cause` writes them onto the artifact, so the two cannot differ.
+_RUN_FAILED_MESSAGE = "Pipeline failed."
+_RUN_STALLED_MESSAGE = "The answer stopped making progress."
+_PAYLOAD_TIMEOUT_MESSAGE = "Timeout or failed to fetch UI payload."
 
 
 async def _generate_dagster_stream_inner(
@@ -11848,9 +11859,14 @@ async def _generate_dagster_stream_inner(
                     yield _stage("waiting", "failed")
                 if _busy.get("reason") == "restarted":
                     yield _lost_error()
+                    _record_failure_cause(_artifact_bundle, cause=_LOST_CAUSE,
+                                          message=_LOST_MESSAGE, where="answer_stream_busy")
                 else:
                     yield _busy_error(_busy.get("queue_max"),
                                       kind="waiting" if _in_wait else "understanding")
+                    _record_failure_cause(_artifact_bundle, cause=_BUSY_CAUSE,
+                                          message=_busy_message(_busy.get("queue_max")),
+                                          where="answer_stream_busy")
                 _artifact_bundle["status"] = "failed"
                 break
             if _last_status == "QUEUED":
@@ -11904,14 +11920,19 @@ async def _generate_dagster_stream_inner(
                 if _waiting_open:
                     _waiting_open = False
                     yield _stage("waiting", "failed")
+                _fail_cause = "session_expired" if _session_expired else _ab.failed_cause
                 yield _perror(
-                    "Pipeline failed.",
+                    _RUN_FAILED_MESSAGE,
                     kind="waiting" if _in_wait else "retrieving",
                     retryable=False,
-                    cause="session_expired" if _session_expired else _ab.failed_cause,
+                    cause=_fail_cause,
                     failed_step=_run_failure["failed_step"],
                     trace_id=_run_failure["trace_id"],
                 )
+                _record_failure_cause(_artifact_bundle, cause=_fail_cause,
+                                      message=_RUN_FAILED_MESSAGE, where="answer_stream_failed",
+                                      step=_run_failure["failed_step"],
+                                      trace_id=_run_failure["trace_id"])
                 # Architect-ruled failure-mode-1 fix per
                 # [[optimistic-defaults-are-dishonest]]: the gateway sees
                 # the pipeline-failure signal; flip the bundle's status
@@ -11948,13 +11969,19 @@ async def _generate_dagster_stream_inner(
                         _waiting_open = False
                         yield _stage("waiting", "failed")
                     yield _perror(
-                        "The answer stopped making progress.",
+                        _RUN_STALLED_MESSAGE,
                         kind="waiting" if _in_wait else "retrieving",
                         retryable=False,
                         cause="answer_run_stalled",
                         failed_step=_run_failure["failed_step"],
                         trace_id=_run_failure["trace_id"],
                     )
+                    _record_failure_cause(_artifact_bundle, cause="answer_run_stalled",
+                                          message=_RUN_STALLED_MESSAGE,
+                                          where="answer_stream_stalled",
+                                          step=_run_failure["failed_step"],
+                                          trace_id=_run_failure["trace_id"],
+                                          stalled_s=_run_failure["stalled_s"])
                     _artifact_bundle["status"] = "failed"
                     break
                 
@@ -12337,6 +12364,8 @@ async def _generate_dagster_stream_inner(
                 retryable=False,
                 cause="ui_payload_fetch_error",
             )
+            _record_failure_cause(_artifact_bundle, cause="ui_payload_fetch_error",
+                                  message=result["error"], where="answer_stream_payload_fetch")
             # Failure-mode-1 fix: gateway sees ui_payload_fetch_error;
             # bundle status flips to 'failed'.
             _artifact_bundle["status"] = "failed"
@@ -12376,11 +12405,13 @@ async def _generate_dagster_stream_inner(
             _waiting_open = False
             yield _stage("waiting", "failed")
         yield _perror(
-            "Timeout or failed to fetch UI payload.",
+            _PAYLOAD_TIMEOUT_MESSAGE,
             kind="waiting" if _in_wait else "composing",
             retryable=True,
             cause="ui_payload_timeout",
         )
+        _record_failure_cause(_artifact_bundle, cause="ui_payload_timeout",
+                              message=_PAYLOAD_TIMEOUT_MESSAGE, where="answer_stream_timeout")
         # Failure-mode-1 fix: ui_payload_timeout is the canonical
         # case the architect inspection cited (`_perror` "Timeout or
         # failed to fetch UI payload" branch). Bundle status flips
@@ -12394,6 +12425,24 @@ async def _generate_dagster_stream_inner(
     # ONE WRITER, TWO CALLERS — the direct path calls the same function. See
     # `_dispatch_answer_artifact`.
     await _dispatch_answer_artifact(_artifact_bundle)
+
+
+def _record_failure_cause(bundle: dict, *, cause: str, message: str, where: str,
+                          step: str | None = None, trace_id: str | None = None,
+                          stalled_s: int | None = None) -> None:
+    """Write the cause the stream just sent onto the artifact, so the card a person reloads says
+    what the frame said instead of the writer's `NoCauseRecorded` fallback. A more exact cause
+    written earlier is kept. Never `status_code`: cortex reads its presence as "the engine answered"."""
+    _ri = dict(bundle.get("resolved_intent") or {})
+    _fc = {"exception": cause, "message": message, "where": where}
+    if step:
+        _fc["step"] = step
+    if trace_id:
+        _fc["trace_id"] = trace_id
+    if stalled_s is not None:
+        _fc["stalled_s"] = stalled_s
+    _ri.setdefault("failure_cause", _fc)
+    bundle["resolved_intent"] = _ri
 
 
 def _failure_card(failed_step: str | None, trace_id: str | None,
