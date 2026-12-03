@@ -218,6 +218,7 @@ def _deployment(gen=3, obs=3, spec=2, upd=2, rep=2, avail=2) -> dict:
 _CASES = {
     "mid_rollout": (_deployment(upd=1, rep=3, avail=2), False),
     "old_pods_still_present": (_deployment(upd=2, rep=3, avail=2), False),
+    "a_new_pod_still_missing": (_deployment(upd=1, rep=2, avail=2), False),
     "stale_observed_generation": (_deployment(gen=4, obs=3), False),
     "no_available_replicas_key": (_deployment(avail=None), False),
     "complete_compact": (_deployment(), True),
