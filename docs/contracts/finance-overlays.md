@@ -1148,12 +1148,27 @@ the count and the rows are read off the one frame the amount was reduced from. T
 selection the program declares WHEN IT COMES BACK: a category the selection no longer ranks, or an element
 read at another level, is 409 `drill_stale`, as is a changed module, a param set the row does not take, or a
 `completion` category on a row with no `budget`. An unknown category, members or an empty path are 400
-`drill_invalid`; a period outside the calendar is 422, a program the caller may not see 403. Every one of
-these is refused before any read.
+`drill_invalid`; a period outside the calendar is 422, a program the caller may not see 403, and a caller
+outside the row's cells is 403 `measure_not_in_cell`, as the measure itself refuses. Every one of these is
+refused before any read (the cell before the selection is consulted). One refusal follows the read: an element
+that holds no row in the category's range, as when the asset's rows changed under the same as-of, is 422
+`not_in_model`, and nothing is served.
 
 Over the dataset, every RANKED row of `fin_variance_drivers` carries `row_count` and `drill`, and the
 answer carries `limits.max_rows`: the rows are those whose `control_account` (or `work_package`, by
 `level`) is the row's `entity_id`, in the answer's window, counted from the one frame the amounts were
 reduced from. The value names the function, the level and the window, never a column; a changed
-`variance_driver_ranking` module makes it 409 `drill_stale`. The withheld tail does not open yet.
+`variance_driver_ranking` module makes it 409 `drill_stale`. The ranking's remainder is ONE row: when
+`top_n` truncates, the answer's rows are the ranked rows (each `node_kind: "item"`) and then exactly one
+`node_kind: "other"` row, last, named `All other` (the tree's own sink label), carrying `contribution`
+(the signed sum of the withheld contributors), `share_of_total`, `favourable`, `variance_kind`,
+`value_unit`, `scope_label` and `members`: `{entity_id, entity_name, contribution}` each (with the
+`_exact` strings), in the ranking's order, zero contributors not among them. It has no `rank`, no
+`entity_id`, and none of a ranked row's `bcws`/`bcwp`/`acwp`. Nothing marks an answer that was not
+truncated: it has no other row. No row carries `withheld_contributors` or `withheld_contribution`. The
+other row and each member carry `row_count` and `drill`: a member's is a ranked row's (path
+`[entity_id]`, no members); the other row's names path `[]` and `members` (one one-element path per
+member, in order), so it opens to the union of its members' rows and its `row_count` is the sum of
+theirs. A drill value is read in exactly those two forms; any other is 400 `drill_invalid` before a read.
+A value minted before the module's 2.0.0 is 409 `drill_stale`.
 On the seed (no dataset, or a `source: seed` row) the answer is as it was, with none of the three.
