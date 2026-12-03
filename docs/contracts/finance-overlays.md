@@ -1038,6 +1038,10 @@ They read two optional keys of the dataset contract (ADR-0066):
   any column above them is a WBS level, declared by the contract and never by the engine. With no key
   the lookup refuses `hierarchy_not_declared`.
 
+With a `roles` key (checklist section 2) the engine reads the contract's own columns for the program,
+the period, the budget, the planned, earned and actual amounts, and the hierarchy; the lookups name
+a level by its column in the contract, whatever it is called.
+
 An element named at more than one level is refused (`element_ambiguous`), naming the levels; a depth
 that is not an integer of at least 1 is refused (`bad_depth`) before anything is read.
 
