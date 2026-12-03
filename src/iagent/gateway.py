@@ -7926,7 +7926,7 @@ def _sse(event: str, data: str) -> str:
 #                     NEW event name on purpose: cortex's switch ignores unknown events, so an
 #                     old cortex stays intact. cortex renders it (a separate packet).
 #   answer_admitted → {run_id, waited_ms}: the queued answer started; once, after answer_queued.
-#   answer_timing   → {run_id, elapsed_ms, expected_ms, deadline_ms}: how long the answer has taken,
+#   answer_timing   → {run_id, elapsed_ms, expected_ms, deadline_ms, stall_ms}: how long the answer has taken,
 #                     how long answers of this caller usually take, and when the server stops
 #                     waiting. All three are milliseconds from the answer's birth (the instant its
 #                     `valid_as_of` is stamped), so the client's remaining time is deadline_ms -
@@ -7934,7 +7934,9 @@ def _sse(event: str, data: str) -> str:
 #                     answers, null when too few are recorded. `deadline_ms` is when the stream stops
 #                     waiting on a run that keeps moving (900 s of counted wall time: queued and
 #                     paused time do not count), null when the backend has no ceiling; the stall
-#                     bound may end the stream sooner and is not in it. Sent once after the launch,
+#                     bound may end the stream sooner. `stall_ms` is that bound: the milliseconds
+#                     without movement after which the run is ended, null when none applies (the
+#                     Dagster path). Always present. Sent once after the launch,
 #                     and again each time counting resumes after queued or paused time, because the
 #                     deadline moved then. Not sent on the direct path. A NEW event name on
 #                     purpose: an old cortex ignores it.
@@ -10576,6 +10578,7 @@ def _answer_backend():
             queue=client.get_queue,
             withdraw=client.withdraw,
             progress=client.get_progress,
+            last_read_failed=client.last_read_failed,
             stall_s=_durable_stall_s(),
         )
 
@@ -10607,6 +10610,7 @@ def _answer_backend():
         unreadable_s=waiter_idle_from_env(),
         max_ticks=900,
         progress=None,
+        last_read_failed=lambda rid: False,
         stall_s=None,
         stop=lambda rid: _terminate_run(rid),
     )
@@ -11789,6 +11793,7 @@ async def _generate_dagster_stream_inner(
             "elapsed_ms": _elapsed,
             "expected_ms": _expected,
             "deadline_ms": (_elapsed + int((_ceiling_s - _used_s) * 1000)) if _ceiling_s > 0 else None,
+            "stall_ms": int(_stall_s * 1000) if _stall_s else None,
         }))
 
     yield _answer_timing()
@@ -12354,7 +12359,11 @@ async def _generate_dagster_stream_inner(
         # A FAILED RUN ENDS WITH A CARD (ADR-0072 8.1). The run's own card when it made one (the final
         # check fails AFTER generate_ui_payload: see assert_every_engine_answered), else the failure
         # card. The bundle stays `failed` with no rendered output: a failure is not an answer.
-        result = await _ab.payload(run_id)
+        if _run_failure.get("stalled_s") is not None and _ab.last_read_failed(run_id):
+            # A stall whose last read failed: the payload read can only wait out its timeout.
+            result = {"error": "the last read of the run failed"}
+        else:
+            result = await _ab.payload(run_id)
         if "error" not in result and result.get("payload") is not None:
             if result.get("referenced_uris"):
                 yield _sse("context_update", json.dumps({
