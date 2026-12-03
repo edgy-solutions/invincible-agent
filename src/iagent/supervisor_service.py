@@ -23,12 +23,14 @@ from __future__ import annotations
 import logging
 import time
 from contextlib import nullcontext
+from datetime import timedelta
 from typing import Any
 
 import restate
 from fastapi import FastAPI
 from restate import WorkflowContext, WorkflowSharedContext
 from restate.context import RunOptions
+from restate.retry_policy import InvocationRetryPolicy
 
 from src.iagent import trace_spans as ts
 from src.iagent.answer_admission import AdmissionWithdrawn, get_gate
@@ -41,6 +43,15 @@ LOST_REASON = "restarted"
 logger = logging.getLogger("iagent.supervisor_service")
 
 supervisor_answer = restate.Workflow("SupervisorAnswer")
+
+# The status read has a retry limit. A poll is repeated by its caller, so an old one has no value;
+# it writes nothing, so killing it loses nothing. Without a limit Restate keeps a read the BFF gave
+# up on and retries it for as long as the service is down, and they pile up. "kill", never "pause":
+# a paused invocation is still an open one. Only `snapshot` declares this: `run` must replay after
+# a restart, and `reserve`, `release` and `withdraw` are not polls.
+SNAPSHOT_RETRY_POLICY = InvocationRetryPolicy(
+    initial_interval=timedelta(milliseconds=200), exponentiation_factor=2.0,
+    max_interval=timedelta(seconds=1), max_attempts=3, on_max_attempts="kill")
 
 
 async def _gather_values(*futures: Any) -> list:
@@ -212,7 +223,7 @@ def _merge_snapshot(durable: dict | None, live) -> dict:
 # `run` is only visible after the journal entry; (2) the single-replica assumption behind the
 # live sink: with two replicas the snapshot may land on the one not running the answer, and
 # then only the durable (per-stage) snapshot is served.
-@supervisor_answer.handler()
+@supervisor_answer.handler(invocation_retry_policy=SNAPSHOT_RETRY_POLICY)
 async def snapshot(ctx: WorkflowSharedContext) -> dict:
     gate = get_gate()
     pos = gate.position(ctx.key())

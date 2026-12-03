@@ -522,6 +522,10 @@ def execute_declared_query(
                 status_code=503,
             ) from exc
         headers["Authorization"] = f"Bearer {case_runner_token}"
+        # Engine O checks the person, not the runner: over the runner's own credential the request
+        # states whom it is for, the same subject checked above. Engine O honours the statement
+        # only by the `door: engine-o` delegate row for svc:case-runner on `declared_query`.
+        payload["on_behalf_of"] = caller
     try:
         resp = requests.post(endpoint, json=payload, headers=headers,
                              timeout=STEP_HTTP_TIMEOUT)
