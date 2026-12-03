@@ -359,20 +359,17 @@ def test_on_the_named_thing_is_gone_after_two_minutes(two_steps, monkeypatch, cl
     assert two_steps(keep=False)[1] == 1
 
 
-@pytest.mark.parametrize("pool, intent_refs, heard", [
-    # The subject's model call names it, and the lookup wins (step 4).
-    ([{"uri": PART, "label": "Part", "description": "d", "score": None}], [], "lot 4"),
-    # No class is found, so the lookup on intent's one name answers first (step 1.6).
-    ([], ["lot 4"], None),
-], ids=["the-subject-call-named-it", "the-lookup-answered-first"])
-def test_on_the_real_resolve_keeps_the_thing_for_the_real_fill_slots(two_steps, monkeypatch, pool,
-                                                                      intent_refs, heard):
-    """The wiring: both places /resolve answers with one named thing."""
+@pytest.fixture()
+def real_steps(two_steps, monkeypatch):
+    """`real_steps(pool, intent_refs, heard)`: the real /resolve, then the real /fill_slots, for the
+    same asker and words. Returns (the subject, model calls across both)."""
+    now: dict = {}
+
     async def _none(request):
         return None
 
     async def _pool(**kw):
-        return list(pool), "hybrid"
+        return list(now["pool"]), "hybrid"
 
     async def _served(domains, include_referents=False):
         return frozenset({PART, LOT})
@@ -389,7 +386,7 @@ def test_on_the_real_resolve_keeps_the_thing_for_the_real_fill_slots(two_steps, 
                 resolved_uri = PART
                 confidence_score = 0.9
                 reasoning = ""
-                instance_identifier = heard
+                instance_identifier = now["heard"]
             return _R()
 
     monkeypatch.setattr(eo, "_resolve_docs_subject", _none)
@@ -401,7 +398,8 @@ def test_on_the_real_resolve_keeps_the_thing_for_the_real_fill_slots(two_steps, 
     monkeypatch.setattr(eo, "_can_view_class", lambda email, uri: True)
     monkeypatch.setattr(eo, "_current_caller", _person)
 
-    def steps():
+    def steps(pool, intent_refs, heard):
+        now.update(pool=pool, heard=heard)
         model = _Subject()
         monkeypatch.setattr(eo, "b", model)
 
@@ -416,6 +414,48 @@ def test_on_the_real_resolve_keeps_the_thing_for_the_real_fill_slots(two_steps, 
             return got
         return asyncio.run(run()).resolved_uri, model.calls
 
-    assert steps() == (LOT, 1)
+    return steps
+
+
+A_CLASS = [{"uri": PART, "label": "Part", "description": "d", "score": None}]
+ONE_THING = [
+    # The subject's model call names it, and the lookup wins (step 4).
+    (A_CLASS, [], "lot 4"),
+    # No class is found, so the lookup on intent's one name answers first (step 1.6).
+    ([], ["lot 4"], None),
+]
+
+
+@pytest.mark.parametrize("ask_", ONE_THING, ids=["the-subject-call-named-it", "the-lookup-answered-first"])
+def test_on_the_real_resolve_keeps_the_thing_for_the_real_fill_slots(real_steps, monkeypatch, ask_):
+    """The wiring: both places /resolve answers with one named thing."""
+    assert real_steps(*ask_) == (LOT, 1)
     monkeypatch.setenv(SKIP, "1")
-    assert steps() == (LOT, 0)
+    assert real_steps(*ask_) == (LOT, 0)
+
+
+@pytest.mark.parametrize("first", ONE_THING, ids=["the-subject-call-named-it", "the-lookup-answered-first"])
+@pytest.mark.parametrize("second, subject", [
+    ((A_CLASS, ["lot 4", "lot 5"], "lot 4"), LOT),      # two names heard this time
+    ((A_CLASS, [], None), PART),                        # the subject call names nothing this time
+], ids=["two-names", "no-name"])
+def test_on_the_same_words_again_never_use_the_first_asks_thing(real_steps, monkeypatch, first, second,
+                                                                subject):
+    """The model is not the same twice. What counts is what THIS ask heard."""
+    monkeypatch.setenv(SKIP, "1")
+    assert real_steps(*first) == (LOT, 0)               # the control: the thing is kept and used
+    assert real_steps(*second) == (subject, 1)
+    assert len(eo._NAMED_THINGS) == 0
+    assert real_steps(*first) == (LOT, 0)               # and it is kept again when heard alone
+
+
+def test_on_a_docs_page_answer_also_drops_the_first_asks_thing(real_steps, monkeypatch):
+    """The earliest way out of /resolve."""
+    monkeypatch.setenv(SKIP, "1")
+    assert real_steps(*ONE_THING[0]) == (LOT, 0)
+
+    async def _page(request):
+        return eo.SemanticResolutionResponse(resolved_uri=PART, confidence_score=0.9, reasoning="")
+
+    monkeypatch.setattr(eo, "_resolve_docs_subject", _page)
+    assert real_steps(*ONE_THING[0]) == (PART, 1)
