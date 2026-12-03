@@ -10,6 +10,10 @@
 # read off the question and the recorded route, carries a one-line derivation, and stays a
 # derived input until a live capture replaces it. Two rows are model_dependent: recorded,
 # not asserted.
+# `derived.instance_match` is not an input: it is what the lookup says about the name, and the
+# test asserts it. The 0.4.93 leg did not record it, so it is derived too. Where the instances
+# are derived, the match follows from the score written there and is no evidence about the live
+# lookup.
 set28_sha8: 5658129d
 rows:
 - id: e2e-anchor-fuel-pump
@@ -46,6 +50,9 @@ rows:
       provider_domain: null
       value: []
       derivation: no identifier, so no provider is called; nothing to list
+    instance_match:
+      value: null
+      derivation: no identifier, so no lookup runs and no match is written
     class_pool:
       value:
       - http://invincible-agent/mesh#KnowledgeQuery
@@ -106,6 +113,9 @@ rows:
       provider_domain: null
       value: []
       derivation: no identifier, so no provider is called; nothing to list
+    instance_match:
+      value: null
+      derivation: no identifier, so no lookup runs and no match is written
     class_pool:
       value:
       - http://invincible-agent/mesh#DocPage
@@ -178,6 +188,9 @@ rows:
       provider_domain: null
       value: []
       derivation: no identifier, so no provider is called; nothing to list
+    instance_match:
+      value: null
+      derivation: no identifier, so no lookup runs and no match is written
     class_pool:
       value:
       - http://invincible-agent/mesh#DocPage
@@ -250,6 +263,9 @@ rows:
       provider_domain: null
       value: []
       derivation: no identifier, so no provider is called; nothing to list
+    instance_match:
+      value: null
+      derivation: no identifier, so no lookup runs and no match is written
     class_pool:
       value:
       - http://invincible-agent/mesh#DocPage
@@ -322,6 +338,9 @@ rows:
       provider_domain: null
       value: []
       derivation: no identifier, so no provider is called; nothing to list
+    instance_match:
+      value: null
+      derivation: no identifier, so no lookup runs and no match is written
     class_pool:
       value:
       - http://invincible-agent/mesh#DocPage
@@ -395,6 +414,9 @@ rows:
       provider_domain: null
       value: []
       derivation: no identifier, so no provider is called; nothing to list
+    instance_match:
+      value: null
+      derivation: no identifier, so no lookup runs and no match is written
     class_pool:
       value:
       - http://invincible-agent/mesh#DocPage
@@ -467,6 +489,9 @@ rows:
       provider_domain: null
       value: []
       derivation: no identifier, so no provider is called; nothing to list
+    instance_match:
+      value: null
+      derivation: no identifier, so no lookup runs and no match is written
     class_pool:
       value:
       - http://invincible-agent/mesh#DocPage
@@ -540,6 +565,10 @@ rows:
       value: null
       derivation: computed in the test from agent_fleet/finance_agent/main.py (_RESOLVABLE members, _candidates,
         _RESOLVE_FLOOR); the real endpoint's membership-directory visibility check is not applied
+    instance_match:
+      value: exact
+      derivation: 'derived: the engine''s own lookup code scores Notional Program Meridian at 1.0 (threshold
+        0.95), run through instance_resolution at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://invincible-agent/fin#Program
@@ -613,6 +642,10 @@ rows:
       value: null
       derivation: computed in the test from agent_fleet/finance_agent/main.py (_RESOLVABLE members, _candidates,
         _RESOLVE_FLOOR); the real endpoint's membership-directory visibility check is not applied
+    instance_match:
+      value: exact
+      derivation: 'derived: the engine''s own lookup code scores Notional Program Meridian at 1.0 (threshold
+        0.95), run through instance_resolution at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://invincible-agent/fin#Program
@@ -686,6 +719,10 @@ rows:
       value: null
       derivation: computed in the test from agent_fleet/finance_agent/main.py (_RESOLVABLE members, _candidates,
         _RESOLVE_FLOOR); the real endpoint's membership-directory visibility check is not applied
+    instance_match:
+      value: exact
+      derivation: 'derived: the engine''s own lookup code scores Notional Program Meridian at 1.0 (threshold
+        0.95), run through instance_resolution at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://invincible-agent/fin#Program
@@ -760,6 +797,9 @@ rows:
       provider_domain: null
       value: []
       derivation: no identifier, so no provider is called; nothing to list
+    instance_match:
+      value: null
+      derivation: no identifier, so no lookup runs and no match is written
     class_pool:
       value:
       - http://invincible-agent/fin#PerformanceMeasurementBaseline
@@ -833,6 +873,10 @@ rows:
       value: null
       derivation: computed in the test from agent_fleet/finance_agent/main.py (_RESOLVABLE members, _candidates,
         _RESOLVE_FLOOR); the real endpoint's membership-directory visibility check is not applied
+    instance_match:
+      value: exact
+      derivation: 'derived: the engine''s own lookup code scores Notional Program Meridian at 1.0 (threshold
+        0.95), run through instance_resolution at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://invincible-agent/fin#Program
@@ -905,6 +949,10 @@ rows:
       provider_domain: PRODUCTION_COST
       value: null
       derivation: computed in the test from agent_fleet/cost_agent/instances.py with seed.build_state()
+    instance_match:
+      value: exact
+      derivation: 'derived: the engine''s own lookup code scores Lot 9 at 1.0 (threshold 0.95), run through
+        instance_resolution at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://invincible-agent/cost#ProductionLot
@@ -982,6 +1030,10 @@ rows:
       provider_domain: PRODUCTION_COST
       value: null
       derivation: computed in the test from agent_fleet/cost_agent/instances.py with seed.build_state()
+    instance_match:
+      value: fuzzy
+      derivation: 'derived: the engine''s own lookup code scores Lot 9 at 0.7 (threshold 0.95), run through
+        instance_resolution at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://invincible-agent/cost#CostCategory
@@ -1067,6 +1119,10 @@ rows:
         score: 0.6
       derivation: 'the cost engine''s own scorer returns nothing for this phrase, so the instances are
         derived: a RateTable named as the question names it, plus the 2020-02-01 neighbour'
+    instance_match:
+      value: exact
+      derivation: 'derived: it follows from the 1.0 score written in `instances` above, run through instance_resolution
+        at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://invincible-agent/cost#RateTable
@@ -1140,6 +1196,10 @@ rows:
       provider_domain: PRODUCTION_COST
       value: null
       derivation: computed in the test from agent_fleet/cost_agent/instances.py with seed.build_state()
+    instance_match:
+      value: exact
+      derivation: 'derived: the engine''s own lookup code scores Lot 4 at 1.0 (threshold 0.95), run through
+        instance_resolution at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://invincible-agent/cost#ProductionLot
@@ -1212,6 +1272,9 @@ rows:
       provider_domain: null
       value: []
       derivation: no identifier, so no provider is called; nothing to list
+    instance_match:
+      value: null
+      derivation: no identifier, so no lookup runs and no match is written
     class_pool:
       value:
       - http://invincible-agent/idp#Portfolio
@@ -1293,6 +1356,10 @@ rows:
         score: 0.6
       derivation: no engine-code list in this suite for the planning engine; a derived BusinessProcess
         named as the question names it, plus the neighbour Order to Cash
+    instance_match:
+      value: exact
+      derivation: 'derived: it follows from the 1.0 score written in `instances` above, run through instance_resolution
+        at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://invincible-agent/idp#BusinessProcess
@@ -1365,6 +1432,9 @@ rows:
       provider_domain: null
       value: []
       derivation: no identifier, so no provider is called; nothing to list
+    instance_match:
+      value: null
+      derivation: no identifier, so no lookup runs and no match is written
     class_pool:
       value:
       - http://invincible-agent/idp#Capability
@@ -1446,6 +1516,10 @@ rows:
         score: 0.6
       derivation: derived BusinessProcess named as the question names it (the recorded subject is BusinessProcess),
         plus the neighbour Plan to Produce
+    instance_match:
+      value: exact
+      derivation: 'derived: it follows from the 1.0 score written in `instances` above, run through instance_resolution
+        at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://invincible-agent/idp#BusinessProcess
@@ -1530,6 +1604,10 @@ rows:
         class_uri: http://invincible-agent/idp#Column
         score: 0.6
       derivation: derived Column-class instance as 0.4.93's class reading implied, plus a same-class neighbour
+    instance_match:
+      value: exact
+      derivation: 'derived: it follows from the 1.0 score written in `instances` above, run through instance_resolution
+        at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://invincible-agent/idp#Column
@@ -1614,6 +1692,10 @@ rows:
         class_uri: http://invincible-agent/idp#Column
         score: 0.6
       derivation: derived Column named as the question names it, plus a same-class neighbour
+    instance_match:
+      value: exact
+      derivation: 'derived: it follows from the 1.0 score written in `instances` above, run through instance_resolution
+        at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://invincible-agent/idp#Column
@@ -1695,6 +1777,10 @@ rows:
         score: 0.6
       derivation: derived Table named as the question names it (DataHub datasets map to idp:Table), plus
         a same-class neighbour
+    instance_match:
+      value: exact
+      derivation: 'derived: it follows from the 1.0 score written in `instances` above, run through instance_resolution
+        at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://invincible-agent/idp#Table
@@ -1775,6 +1861,10 @@ rows:
         class_uri: http://internal/sustainment/safety#Hazard
         score: 0.6
       derivation: derived Hazard named as the question names it, plus the neighbour HAZ-1001
+    instance_match:
+      value: exact
+      derivation: 'derived: it follows from the 1.0 score written in `instances` above, run through instance_resolution
+        at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://internal/sustainment/safety#Hazard
@@ -1855,6 +1945,10 @@ rows:
         class_uri: http://internal/sustainment/safety#Hazard
         score: 0.6
       derivation: derived Hazard named as the question names it, plus the neighbour HAZ-1005
+    instance_match:
+      value: exact
+      derivation: 'derived: it follows from the 1.0 score written in `instances` above, run through instance_resolution
+        at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://internal/sustainment/safety#Hazard
@@ -1935,6 +2029,10 @@ rows:
         class_uri: http://internal/sustainment/safety#Platform
         score: 0.6
       derivation: derived Platform named as the question names it, plus the neighbour PLT-ALPHA
+    instance_match:
+      value: exact
+      derivation: 'derived: it follows from the 1.0 score written in `instances` above, run through instance_resolution
+        at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://internal/sustainment/safety#Platform
@@ -2016,6 +2114,10 @@ rows:
         score: 0.6
       derivation: derived ProcessChangeNotification named as the question names it, plus the neighbour
         PCN26-190
+    instance_match:
+      value: exact
+      derivation: 'derived: it follows from the 1.0 score written in `instances` above, run through instance_resolution
+        at master 9a12153b; the 0.4.93 leg did not record it'
     class_pool:
       value:
       - http://internal/sustainment/pcn#ProcessChangeNotification
@@ -2088,6 +2190,9 @@ rows:
       provider_domain: null
       value: []
       derivation: no identifier, so no provider is called; nothing to list
+    instance_match:
+      value: null
+      derivation: no identifier, so no lookup runs and no match is written
     class_pool:
       value:
       - http://invincible-agent/mesh#KnowledgeQuery

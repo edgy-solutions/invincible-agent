@@ -10,6 +10,11 @@ recorded on 0.4.93 (`fixtures/the_28_routes.yaml`).
 WHAT IT CANNOT SEE: a change in a prompt or in the model's reading (ExtractIntent,
 DecomposeQuery, ClassifyDomainIntent, ClassifyPredicate) or in the live graph is not seen,
 because those are INPUTS here (the fixture's `derived` block), not things the test runs.
+27 of the 28 rows offer one class, and every matched row offers one verb. So a change that makes
+the wrong class or verb win among several is not seen either.
+
+Each row also asserts `instance_match`, whether the name matched: the route alone hides a lost
+instance wherever the model's class is already the recorded subject.
 
 Run: uv run pytest tests/routing/test_the_28_routes_are_recorded.py -v
 """
@@ -96,10 +101,9 @@ def sup():
 
 
 def _main():
-    try:
-        from agent_fleet.ontology_service import main
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"ontology_service not importable here ({type(exc).__name__}: {exc})")
+    """No skip on an import failure, unlike the other routing tests: a skip here would skip every asserted
+    row, and the file would read as passing. Its whole job is to go red."""
+    from agent_fleet.ontology_service import main
     return main
 
 
@@ -264,7 +268,7 @@ def _drive(row, sup, main, monkeypatch):
 
     verbs = d["verbs"]["value"]["verbs"]
     predicate_body = d["predicate"]["value"]
-    sent = {"urls": []}
+    sent = {"urls": [], "resolved": []}
 
     def _post(url, *a, json=None, **k):
         sent["urls"].append(url)
@@ -273,6 +277,7 @@ def _drive(row, sup, main, monkeypatch):
             req = main.ResolveRequest(**{kk: vv for kk, vv in (json or {}).items()
                                          if kk in main.ResolveRequest.model_fields})
             resp = asyncio.run(main.resolve(req))
+            sent["resolved"].append(resp)
             return _Resp(__import__("json").loads(resp.model_dump_json()))
         if suffix == "find_compatible_verbs":
             subj = (json or {}).get("subject_uri")
@@ -312,6 +317,10 @@ def _check_row(row, sup, monkeypatch):
     ctx, result, sent = _drive(row, sup, main, monkeypatch)
     proj = _project_route_decision(_routing_mat(ctx.events))
     rec = row["recorded"]
+    # Whether the name matched. The route alone cannot say: a lookup that loses the instance keeps the model's
+    # class, which is the recorded subject in most rows.
+    (resolved,) = sent["resolved"]
+    assert (resolved.provenance or {}).get("instance_match") == row["derived"]["instance_match"]["value"]
     assert proj["about"]["uri"] == rec["subject_uri"]
     assert proj["action"]["iri"] == rec["verb_iri"]
     assert proj["route_status"] == rec["route_status"]
