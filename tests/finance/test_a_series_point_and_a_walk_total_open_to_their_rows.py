@@ -504,6 +504,17 @@ def test_4_a_series_key_the_engine_writes_on_a_row_is_refused_naming_the_file_an
     assert "the engine writes" not in loaded("xx_" + key), "the control: the same row, a name nothing writes"
 
 
+@pytest.mark.parametrize("key", [k for fn, k in WRITTEN if fn == CUM])
+def test_4_a_written_name_is_refused_on_the_last_series_as_on_the_first(key, tmp_path):
+    """gov's N8 on #610: the refusal reads every series, not only the first."""
+    raw = raw_of(CUM)
+    assert len(raw["render"]["series"]) > 1
+    raw["render"]["series"][-1]["key"] = key
+    with pytest.raises(measure_verbs.MeasureVerbError, match=r"row\.yaml.*is a field the engine writes on every row") as e:
+        load_one(raw, tmp_path)
+    assert f"key '{key}'" in str(e.value)
+
+
 def test_4_the_fields_the_engine_writes_are_the_ones_the_refusal_holds(sw, monkeypatch):
     """Every field of every served row that is neither a declared key nor its `_exact` is one the loader refuses,
     and every one it refuses is served: the list neither misses a field nor outlives one."""
