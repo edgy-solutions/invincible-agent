@@ -1,0 +1,57 @@
+# SAMPLE -- the cost variance drawn as a waterfall: from actual cost to earned value, one step per
+# control account. The same edges as fin_flow_cost_variance, with the walk's two totals as its ends.
+# A deployment replaces it with its own. Negative is unfavourable.
+# ASK: "Show the cost variance waterfall for NP-MERIDIAN"
+# A dataset row always reads its asset as the caller, so it answers only a caller who holds the
+# reader grant on the URN below (policy/asset_grants.yaml); everyone else gets 403 access_denied.
+measure_id: fin_waterfall_cost_variance
+verb: finWaterfallCostVariance
+name: Cost variance waterfall
+description: >-
+  Cost variance to date (earned value less actual cost, summed over every period) drawn as a
+  waterfall that walks from the actual cost to the earned value, one step per control account. NOT
+  the flow map of the same figure (finFlowCostVariance), and NOT the explanation of a variance or
+  its ranked drivers (finVarianceAnalysis, finVarianceDrivers).
+synonyms:
+  - cost variance waterfall
+  - cost variance bridge
+  - waterfall from actual cost to earned value
+anti_synonyms:
+  - cost variance flow
+  - cost variance flow map
+  - explain the cost variance
+  - what is driving the overrun
+inputs:
+  params: {program_id: {required: true}}
+  dataset:
+    urn: "urn:li:dataset:(urn:li:dataPlatform:s3,ev_fixture,PROD)"
+    banner: "SYNTHETIC earned-value fixture, not a real program."
+    contract: ev_fixture
+    levels: [program_id, control_account, work_package]
+    value: {minus: [bcwp, acwp]}
+  # As fin_flow_cost_variance: nothing collapses at 0.05.
+  other_threshold: "0.05"
+computation:
+  module: agent_fleet.finance_agent.measure_modules.variance_decomposition
+  function: flow_edges
+  version: "1.4.0"
+  derived_from:
+    authority: Test fixture, no external method
+    clause: A signed sum split down a hierarchy
+    citation: name-only
+    transcription: each edge is the signed sum beneath its child
+render:
+  shape: WATERFALL
+  value_label: Cost variance (EV - AC)
+  unit: USD
+  walk_labels: {start: Actual cost, end: Earned value}
+menu:
+  subject: "fin:DeclaredMeasureSeries"
+  archetype: "mesh:Waterfall"
+  persona_fit: [PROGRAM_FINANCE_ANALYST]
+  domain_fit: [PROGRAM_FINANCE]
+policy:
+  status: sample
+  cells: [PROGRAM_FINANCE]
+  granted_by: seed
+  reason: a sample row showing the waterfall, on the synthetic EV fixture

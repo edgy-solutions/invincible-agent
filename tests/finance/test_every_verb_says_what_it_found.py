@@ -207,7 +207,10 @@ def test_EVERY_declared_verb_leads_with_a_figure_and_not_with_a_pointer(monkeypa
     dataset = {fn for fn, r in declared.items() if r.kind == measure_verbs.KIND_DATASET}
     # The variance-candidates row is served in tests/finance/test_a_program_declares_its_variance_selection.py.
     assert dataset == {"fin_flow_acwp", "fin_flow_eac_variance", "fin_flow_cost_variance",
-                       "fin_ev_cumulative", "fin_eac_trend", "fin_variance_candidates"}, dataset
+                       "fin_ev_cumulative", "fin_eac_trend", "fin_variance_candidates",
+                       # served in tests/finance/test_every_flow_function_has_a_sample.py:
+                       "fin_flow_acwp_for_period", "fin_flow_version_amount",
+                       "fin_flow_version_difference", "fin_waterfall_cost_variance"}, dataset
     monkeypatch.setattr(fmain, "DECLARED", declared)
     monkeypatch.setattr(fmain, "can_view_program", lambda program, caller_id, **kw: True)
     with TestClient(app) as c:
