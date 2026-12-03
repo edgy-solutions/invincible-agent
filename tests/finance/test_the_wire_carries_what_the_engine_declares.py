@@ -776,6 +776,31 @@ def _composer_dicts(name: str) -> list[ast.Dict]:
     return found
 
 
+# `version` and `version_source` (a version-parameterised built-in): a SCALAR each, spread through
+# `{key: name} if name else {}` so an unversioned answer is byte-identical to before. They read no
+# declaration table; the value on the wire is asserted in test_a_built_in_reads_one_version.py.
+_SCALAR_SPREAD = frozenset({"version", "version_source"})
+
+
+def _scalar_spread_keys(builder: ast.Dict) -> set[str]:
+    """The keys `_SCALAR_SPREAD` accounts for, after checking each is spread once, conditionally."""
+    for key in sorted(_SCALAR_SPREAD):
+        holding = [
+            v for k, v in zip(builder.keys, builder.values)
+            if k is None and isinstance(v, ast.IfExp) and any(
+                isinstance(n, ast.Dict) and [getattr(c, "value", None) for c in n.keys] == [key]
+                for n in (v.body, v.orelse))
+        ]
+        assert len(holding) == 1, f"`{key}` is spread {len(holding)} times, excused for one"
+        (element,) = holding
+        branches = [element.body, element.orelse]
+        assert sum(1 for b in branches if isinstance(b, ast.Dict) and not b.keys) == 1, (
+            f"`{key}`: one branch must be `{{}}`")
+        reads = _table_refs(element)
+        assert not reads, f"`{key}` is excused as a scalar, but reads {sorted(reads)}"
+    return set(_SCALAR_SPREAD)
+
+
 def _composed_spread_keys(builder: ast.Dict) -> set[str]:
     """The keys `_COMPOSED_SPREAD` accounts for, after checking each one's single element."""
     accounted: set[str] = set()
@@ -1223,7 +1248,7 @@ def test_EVERY_key_the_ENVELOPE_EMITS_is_ACCOUNTED_FOR():
         f"literal -- do not leave the wire deciding it by element order."
     )
 
-    unaccounted = emitted - from_tables - _NOT_FROM_A_TABLE - _composed_spread_keys(_builder_dict())
+    unaccounted = emitted - from_tables - _NOT_FROM_A_TABLE - _composed_spread_keys(_builder_dict()) - _scalar_spread_keys(_builder_dict())
     assert not unaccounted, (
         f"these keys reach the /measure envelope and no arm in this file asserts them: "
         f"{sorted(unaccounted)}. If one reads a declaration table by a form "
@@ -2476,7 +2501,10 @@ def test_a_declared_measure_carries_its_rows_declaration_on_the_wire(monkeypatch
     # The two series rows are served in test_a_dataset_series_row_draws_from_the_asset.
     # The variance-candidates row is served in test_a_program_declares_its_variance_selection.
     assert dataset == {"fin_flow_acwp", "fin_flow_eac_variance", "fin_flow_cost_variance",
-                       "fin_ev_cumulative", "fin_eac_trend", "fin_variance_candidates"}, dataset
+                       "fin_ev_cumulative", "fin_eac_trend", "fin_variance_candidates",
+                       # served in tests/finance/test_every_flow_function_has_a_sample.py:
+                       "fin_flow_acwp_for_period", "fin_flow_version_amount",
+                       "fin_flow_version_difference", "fin_waterfall_cost_variance"}, dataset
     monkeypatch.setattr(fmain, "DECLARED", declared)
     for fn, row in declared.items():
         if fn in dataset:

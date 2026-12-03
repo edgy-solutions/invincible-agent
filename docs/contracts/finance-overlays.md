@@ -384,11 +384,11 @@ and the board reads; no menu entry is written anywhere else. It holds exactly fo
 | key | what it holds |
 |---|---|
 | `subject` | `fin:DeclaredMeasureSeries`, the class the row produces. Any other value is refused. |
-| `archetype` | The mesh class of `render.shape`: `mesh:FlowDecomposition` for `FLOW_DECOMPOSITION`, `mesh:MultiSeries` for `MULTI_SERIES`. Any other value is refused. |
+| `archetype` | The mesh class of `render.shape`: `mesh:FlowDecomposition` for `FLOW_DECOMPOSITION`, `mesh:MultiSeries` for `MULTI_SERIES`, `mesh:Waterfall` for `WATERFALL`. Any other value is refused. |
 | `persona_fit` | A non-empty list of personas the card suits. It ranks; it grants nothing. |
 | `domain_fit` | A non-empty list of domains the card suits, each one of `policy.cells` (a domain outside them is refused: its callers cannot open the measure). |
 
-The two sample flow rows declare one, for `PROGRAM_FINANCE_ANALYST` in `PROGRAM_FINANCE`.
+The sample rows `fin_flow_acwp` and `fin_flow_eac_variance` declare one, for `PROGRAM_FINANCE_ANALYST` in `PROGRAM_FINANCE`.
 
 **Policy.** `status` is `sample`, `proposed` or `ratified`. `cells` is a non-empty list of access
 DOMAINS (the entitlement matrix is persona by domain; the sample uses `PROGRAM_FINANCE`), and it is
@@ -404,8 +404,7 @@ There is no visibility key: a measure is only ever shown for a program the user 
 and nothing in a row can widen that.
 
 A second example, a cost amount, shows what changes when the measure is money. This row is in
-the sample overlay too: the sample ships TCPI, VAC and two dataset rows (`fin_flow_acwp`,
-`fin_flow_eac_variance`). It is shown for its shape, and this doc's own
+the sample overlay too. It is shown for its shape, and this doc's own
 test loads it through the real loader. VAC (variance at completion) is the budget less the
 estimate at completion, with the estimate worked out by the CPI method.
 
@@ -457,6 +456,26 @@ policy:
   granted_by: <accountable approver>
   reason: shows the measure-row contract for an amount on synthetic NP-MERIDIAN data
 ```
+
+**A sample for every form.** `policy/overlays/sample/measure_verbs/` ships one row per form, so each form
+has a question that answers. The question is the row's own `# ASK:` line:
+
+| form | sample row | question |
+| --- | --- | --- |
+| a total by dimension | `fin_flow_acwp` | its own phrases |
+| one amount less another | `fin_flow_cost_variance`, `fin_flow_eac_variance` | their own phrases |
+| for a period, or through it | `fin_flow_acwp_for_period` | Show the actual cost flow for a period on NP-MERIDIAN: FY26-06, cumulative |
+| for one declared version | `fin_flow_version_amount` | Show the version amount flow for NP-BOREAL, version EAC-GOV |
+| the difference between two versions | `fin_flow_version_difference` | Show the version difference flow for NP-BOREAL, EAC-GOV against PMB |
+| drawn as a waterfall | `fin_waterfall_cost_variance` | Show the cost variance waterfall for NP-MERIDIAN |
+
+The two version rows read `ev_versions`, a notional program (`NP-BOREAL`) with three declared versions:
+`contracts/ev_versions.yaml` is its contract and `tests/fixtures/ev_versions/ev_versions.csv` its 162 rows. They
+answer where that dataset is materialized and the caller holds the reader grant on it. A caller without the grant
+gets 403 `access_denied`; where the dataset cannot be read at all, the answer is the engine's unavailable one.
+Grant a dataset only once it is in the directory: the grant sync refuses the whole file while one row names a
+dataset that is not there. The waterfall row answers wherever its siblings do; its card is on a menu only where the
+frontend offers `mesh:Waterfall`.
 
 What differs from TCPI:
 
@@ -1019,6 +1038,10 @@ They read two optional keys of the dataset contract (ADR-0066):
   any column above them is a WBS level, declared by the contract and never by the engine. With no key
   the lookup refuses `hierarchy_not_declared`.
 
+With a `roles` key (checklist section 2) the engine reads the contract's own columns for the program,
+the period, the budget, the planned, earned and actual amounts, and the hierarchy; the lookups name
+a level by its column in the contract, whatever it is called.
+
 An element named at more than one level is refused (`element_ambiguous`), naming the levels; a depth
 that is not an integer of at least 1 is refused (`bad_depth`) before anything is read.
 
@@ -1114,6 +1137,19 @@ of these, byte for byte as before. The served `series` entries carry `evidence` 
 names `program_id`, `period`, `series` and `evidence`, path `[]`, no members; the series is checked to
 be declared with that word (else 409 `drill_stale`), the period to be one of the row's calendar, and the
 counts come from the one read the points were reduced from.
+
+**A variance candidate.** Every candidate of a variance-candidates answer (`value: {variances: ...}`) carries
+`row_count` and, with an as-of, a `drill`; the answer carries `limits.max_rows`, and `drill_unavailable:
+"as_of_unavailable"` when there is no as-of (the counts stay). The value names `program_id`, `period` and
+`category`, and the candidate's element as its path (no members). A category's rows are its RANGE's, in the
+declared calendar's order, never the label's spelling: `current` the period's own, `cumulative` every row at or
+before it, `completion` each work package's latest row at or before it (the rows `vac` is summed over);
+the count and the rows are read off the one frame the amount was reduced from. The drill is held to the
+selection the program declares WHEN IT COMES BACK: a category the selection no longer ranks, or an element
+read at another level, is 409 `drill_stale`, as is a changed module, a param set the row does not take, or a
+`completion` category on a row with no `budget`. An unknown category, members or an empty path are 400
+`drill_invalid`; a period outside the calendar is 422, a program the caller may not see 403. Every one of
+these is refused before any read.
 
 Over the dataset, every RANKED row of `fin_variance_drivers` carries `row_count` and `drill`, and the
 answer carries `limits.max_rows`: the rows are those whose `control_account` (or `work_package`, by
