@@ -96,6 +96,20 @@ def test_1_the_answers_address_is_the_versions(vw, fn):
 
 
 @pytest.mark.parametrize("fn", STATE_ROWS)
+def test_1_two_versions_with_identical_rows_are_two_answers_at_two_addresses(vw, fn):
+    pmb = vw.base.with_columns(pl.lit("PMB").alias("version"))
+    eac = vw.base.with_columns(pl.lit("EAC").alias("version"))  # PMB's rows, only the version column changed
+    put(vw, vw.mp, vw.tmp, vw.variant, pl.concat([pmb, eac]))
+    install_rows(vw, listed=True)
+    got = {v: ask(vw, fn, version=v) for v in VERSIONS}
+    for v in VERSIONS:
+        assert got[v][0] == 200 and got[v][1]["version"] == v, got[v]
+    assert got["PMB"][1]["series"], "control: the answer is not empty"
+    assert got["PMB"][1]["series"] == got["EAC"][1]["series"], "control: the figures are the same figures"
+    assert got["PMB"][1]["artifact_id"] != got["EAC"][1]["artifact_id"]
+
+
+@pytest.mark.parametrize("fn", STATE_ROWS)
 def test_1_a_window_and_a_version_are_both_honoured(vw, fn):
     serve(vw)
     install_rows(vw, listed=True)

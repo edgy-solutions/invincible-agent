@@ -913,8 +913,16 @@ def test_9_a_ranked_row_keeps_the_exact_value_it_was_served_with(ranked_world):
                     "mapping": asset_inputs.mapping_fingerprint(asset_inputs.dataset_contract())}
             if window is not None:
                 hand["window"] = json.dumps(sorted(window, key=ranked_world.periods.index), separators=(",", ":"))
-            assert r["drill"] == drill.encode(as_of=AS_OF, measure=FN_RANKED, module_sha256=drill.BUILTIN_MODULE_SHA256[FN_RANKED],
-                                              params=hand, path=(str(r["entity_id"]),), members=None)
+            def minted(path, members):
+                return drill.encode(as_of=AS_OF, measure=FN_RANKED, module_sha256=drill.BUILTIN_MODULE_SHA256[FN_RANKED],
+                                    params=hand, path=path, members=members)
+            if r["node_kind"] == "other":
+                # the remainder row has no entity: its value is its members' (empty path), each member a ranked row's
+                assert r["drill"] == minted((), [(str(m["entity_id"]),) for m in r["members"]])
+                assert all(m["drill"] == minted((str(m["entity_id"]),), None) for m in r["members"])
+                seen += 1
+                continue
+            assert r["drill"] == minted((str(r["entity_id"]),), None)
             seen += 1
     assert seen > 10
 
