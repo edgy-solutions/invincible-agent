@@ -4122,7 +4122,7 @@ def _early_subject_log(outcome: str) -> None:
     print(f"[Engine O] early subject call: {outcome}", flush=True)
 
 
-async def _ask_subject_early(request: ResolveRequest, early: _EarlySubject) -> None:
+async def _ask_subject_early(request: ResolveRequest, early: _EarlySubject, held_as: str) -> None:
     _STOP_AT_SUBJECT_CALL.set(True)
     try:
         await resolve(request)
@@ -4136,6 +4136,10 @@ async def _ask_subject_early(request: ResolveRequest, early: _EarlySubject) -> N
         return  # /resolve asks the providers about intent's names first, and may need no model call
     key = await b._key("ClassifyDomainIntent", (), call)
     if key is None:
+        return
+    # The awaits above take time. /resolve may have taken the entry in it, or a conversational
+    # question dropped it: then nobody reads a reply, so no call starts. No await from here on.
+    if _EARLY_SUBJECTS.get(held_as) is not early:
         return
     early.call = asyncio.ensure_future(b.ClassifyDomainIntent(**call))
     # Retrieve it: an early call nobody takes must not warn about its exception.
@@ -4155,7 +4159,7 @@ def _start_subject_early(query: str, user_email: str, domain: str | None, domain
     early = _EarlySubject()
     _EARLY_SUBJECTS.put(key, early, _short_reuse.EARLY_SUBJECT_TTL_S)
     task = asyncio.create_task(_ask_subject_early(
-        ResolveRequest(query=query, user_email=user_email, domain=domain, domains=domains), early))
+        ResolveRequest(query=query, user_email=user_email, domain=domain, domains=domains), early, key))
     _EARLY_TASKS.add(task)
     task.add_done_callback(_EARLY_TASKS.discard)
     return key

@@ -67,7 +67,8 @@ def steps(monkeypatch, capsys):
     supervisor call them. Returns (what the model was sent, engine O's early-call lines)."""
     world = SimpleNamespace(pool=[LOT, PART], unanswerable=False, docs=None, resolves=1, after=None,
                             domains=["COST"], resolve_domain="COST", resolve_query=Q, resolve_who=ALICE,
-                            resolve_token=TOKEN, identity=None, settle=True, two_loops=False)
+                            resolve_token=TOKEN, identity=None, settle=True, two_loops=False,
+                            linger=0.0)
 
     async def _docs(request):
         return world.docs
@@ -139,7 +140,9 @@ def steps(monkeypatch, capsys):
 
         async def both():
             await intent()
-            return await subject()
+            got = await subject()
+            await asyncio.sleep(world.linger)  # the loop stays up for a task still running
+            return got
 
         if world.two_loops:
             asyncio.run(intent())
@@ -305,6 +308,54 @@ def test_on_an_early_call_still_searching_is_not_waited_for(steps, monkeypatch):
     _, sent, lines = steps()
     assert time.monotonic() - started < 20
     assert sent == ORDINARY and lines == ["not used (it had not started)"]
+
+
+def _early_search_takes(monkeypatch, seconds):
+    """The early step's class search (the first) takes `seconds` longer."""
+    real, calls = eo.class_pool_with_mode, []
+
+    async def _slow_first(**kw):
+        calls.append(1)
+        if len(calls) == 1:
+            await asyncio.sleep(seconds)
+        return await real(**kw)
+    monkeypatch.setattr(eo, "class_pool_with_mode", _slow_first)
+
+
+def _early_key_takes(monkeypatch, seconds):
+    """The early step's request key (the first one asked for the subject call) takes `seconds` longer."""
+    real, calls = eo.b._key, []
+
+    async def _slow_first(name, *a, **kw):
+        if name == "ClassifyDomainIntent":
+            calls.append(1)
+            if len(calls) == 1:
+                await asyncio.sleep(seconds)
+        return await real(name, *a, **kw)
+    monkeypatch.setattr(eo.b, "_key", _slow_first)
+
+
+@pytest.mark.parametrize("slow", [_early_search_takes, _early_key_takes], ids=["the-search", "the-key"])
+def test_on_an_early_call_resolve_gave_up_on_never_starts(steps, monkeypatch, slow):
+    """Gov's first probe: /resolve took the entry while the early step was still searching, or
+    still working out its key, the last await before the call."""
+    monkeypatch.setenv(SETTING, "1")
+    slow(monkeypatch, 0.5)
+    steps.world.resolves, steps.world.linger = 2, 1.0
+    _, sent, lines = steps()
+    assert lines == ["not used (it had not started)"]
+    assert sent.count("subject") == 2, "each /resolve asks once, and nothing else does"
+
+
+def test_on_a_conversational_question_still_searching_never_starts(steps, monkeypatch):
+    """Gov's second probe: intent dropped the entry while the early step was still searching."""
+    monkeypatch.setenv(SETTING, "1")
+    _early_search_takes(monkeypatch, 0.5)
+    steps.model.mode = "CONVERSATIONAL"
+    steps.world.resolves, steps.world.linger = 0, 1.0
+    _, sent, lines = steps()
+    assert lines == ["not used (the question is conversational)"]
+    assert "subject" not in sent
 
 
 def test_on_the_early_call_is_for_the_first_domain_the_caller_sent(steps, monkeypatch):
