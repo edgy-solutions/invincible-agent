@@ -68,7 +68,7 @@ def steps(monkeypatch, capsys):
     world = SimpleNamespace(pool=[LOT, PART], unanswerable=False, docs=None, resolves=1, after=None,
                             domains=["COST"], resolve_domain="COST", resolve_query=Q, resolve_who=ALICE,
                             resolve_token=TOKEN, identity=None, settle=True, two_loops=False,
-                            linger=0.0)
+                            linger=0.0, intents=1)
 
     async def _docs(request):
         return world.docs
@@ -122,9 +122,10 @@ def steps(monkeypatch, capsys):
             model.log.clear()
             monkeypatch.setattr(eo, "_current_caller", lambda: person(ALICE))
             eo._INBOUND_BEARER.set(TOKEN)
-            await eo.route_intent(eo.RouteIntentRequest(query=Q, entitled_domains=list(world.domains)))
-            if world.settle:
-                await asyncio.sleep(0.2)
+            for _ in range(world.intents):
+                await eo.route_intent(eo.RouteIntentRequest(query=Q, entitled_domains=list(world.domains)))
+                if world.settle:
+                    await asyncio.sleep(0.2)
             if world.after:
                 world.after()
 
@@ -345,6 +346,17 @@ def test_on_an_early_call_resolve_gave_up_on_never_starts(steps, monkeypatch, sl
     _, sent, lines = steps()
     assert lines == ["not used (it had not started)"]
     assert sent.count("subject") == 2, "each /resolve asks once, and nothing else does"
+
+
+def test_on_an_early_call_a_later_ask_replaced_never_starts(steps, monkeypatch):
+    """Gov's third probe: the same person asked the same words again while the first early step was
+    still searching. The entry is the later ask's now, so only the later ask's call starts."""
+    monkeypatch.setenv(SETTING, "1")
+    _early_search_takes(monkeypatch, 0.5)
+    steps.world.intents, steps.world.resolves, steps.world.linger = 2, 0, 1.0
+    _, sent, _ = steps()
+    assert sent.count("intent") == 2
+    assert sent.count("subject") == 1, "the first ask's early step found its entry replaced"
 
 
 def test_on_a_conversational_question_still_searching_never_starts(steps, monkeypatch):
