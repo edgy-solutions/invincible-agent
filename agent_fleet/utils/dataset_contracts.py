@@ -42,6 +42,11 @@ DIMENSIONS. `dimensions` (optional) maps a declared column to the CLASS its valu
 column must be declared, a class is a non-empty string, and which classes exist is the reading
 engine's.
 
+ROLES. `roles` (optional) maps a role word to the declared column that plays it, in declared order:
+a non-empty mapping of non-empty strings, each value a declared column, never personal data, and no
+column named by two roles. The reader holds the shape only: which role words exist, which are
+required, and what each column must be are the reading engine's.
+
 VERSION DIMENSION. `version_dimension` (optional) declares `{column, values}`: the versions
 (baselines, estimates) the dataset's rows carry in `column`, in declared order; the column must be in grain. It is NOT the
 top-level `version`, which is the contract's own revision and is not read here. The values are
@@ -158,6 +163,7 @@ class DatasetContract:
     status_column: str | None = None                         # top-level `status_period`, else None
     hierarchy: tuple[str, ...] = ()                          # top-level `hierarchy`, top first, else ()
     dimensions: tuple[tuple[str, str], ...] = ()             # top-level `dimensions`: (column, class), declared order
+    roles: tuple[tuple[str, str], ...] | None = None         # top-level `roles`: (role word, column), declared order; None: absent
 
     @property
     def scoped(self) -> bool:
@@ -324,12 +330,14 @@ def _parse(raw: dict) -> DatasetContract:
     status_column = _parse_status_period(raw.get("status_period"), types, non_nullable, scope, dependencies)
     hierarchy = _parse_hierarchy(raw.get("hierarchy"), types, non_nullable, scope, set(personal), dependencies)
     dimensions = _parse_dimensions(raw.get("dimensions"), types, set(personal))
+    roles = _parse_roles(raw.get("roles"), types, set(personal))
     return DatasetContract(contract_id=contract_id, types=types, required=tuple(required),
                            key=key, scope=scope, dependencies=dependencies, rules=dict(rules),
                            non_nullable=tuple(non_nullable), personal=frozenset(personal),
                            calendar=calendar, version_column=version_column, versions=versions,
                            period_column=period_column, additive_over=additive,
-                           status_column=status_column, hierarchy=hierarchy, dimensions=dimensions)
+                           status_column=status_column, hierarchy=hierarchy, dimensions=dimensions,
+                           roles=roles)
 
 
 def _determined_by(dependencies: tuple[tuple[str, tuple[str, ...]], ...], column: str) -> frozenset[str]:
@@ -375,6 +383,32 @@ def _parse_dimensions(value: Any, types: dict[str, str], personal: set[str]) -> 
         if not isinstance(cls, str) or not cls.strip():
             raise ValueError(f"dimensions column {col!r} names a class that is not a non-empty string")
     return tuple((col, cls) for col, cls in value.items())
+
+
+def _parse_roles(value: Any, types: dict[str, str], personal: set[str]) -> tuple[tuple[str, str], ...] | None:
+    """The optional top-level `roles`: a mapping of a role word to the declared column that plays it,
+    in declared order; else `None`. The shape only: which words exist is the reading engine's.
+    ValueError names the key and the word or column."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not value:
+        raise ValueError(f"roles is a non-empty mapping of role word to column; {value!r} is not")
+    seen: dict[str, str] = {}
+    for word, col in value.items():
+        if not isinstance(word, str) or not word.strip():
+            raise ValueError(f"roles key {word!r} is not a non-empty string")
+        if not isinstance(col, str) or not col.strip():
+            raise ValueError(f"roles {word!r} names a column that is not a non-empty string")
+        if col not in types:
+            raise ValueError(f"roles {word!r} names column {col!r}, which is not a declared column")
+        if col in personal:
+            raise ValueError(f"roles {word!r} names column {col!r}, which is personal data; "
+                             "a role column is never personal")
+        if col in seen:
+            raise ValueError(f"roles {seen[col]!r} and {word!r} both name column {col!r}; "
+                             "one column plays one role")
+        seen[col] = word
+    return tuple((w, c) for w, c in value.items())
 
 
 def _parse_hierarchy(value: Any, types: dict[str, str], non_nullable: list[str], scope: str | None,

@@ -776,6 +776,31 @@ def _composer_dicts(name: str) -> list[ast.Dict]:
     return found
 
 
+# `version` and `version_source` (a version-parameterised built-in): a SCALAR each, spread through
+# `{key: name} if name else {}` so an unversioned answer is byte-identical to before. They read no
+# declaration table; the value on the wire is asserted in test_a_built_in_reads_one_version.py.
+_SCALAR_SPREAD = frozenset({"version", "version_source"})
+
+
+def _scalar_spread_keys(builder: ast.Dict) -> set[str]:
+    """The keys `_SCALAR_SPREAD` accounts for, after checking each is spread once, conditionally."""
+    for key in sorted(_SCALAR_SPREAD):
+        holding = [
+            v for k, v in zip(builder.keys, builder.values)
+            if k is None and isinstance(v, ast.IfExp) and any(
+                isinstance(n, ast.Dict) and [getattr(c, "value", None) for c in n.keys] == [key]
+                for n in (v.body, v.orelse))
+        ]
+        assert len(holding) == 1, f"`{key}` is spread {len(holding)} times, excused for one"
+        (element,) = holding
+        branches = [element.body, element.orelse]
+        assert sum(1 for b in branches if isinstance(b, ast.Dict) and not b.keys) == 1, (
+            f"`{key}`: one branch must be `{{}}`")
+        reads = _table_refs(element)
+        assert not reads, f"`{key}` is excused as a scalar, but reads {sorted(reads)}"
+    return set(_SCALAR_SPREAD)
+
+
 def _composed_spread_keys(builder: ast.Dict) -> set[str]:
     """The keys `_COMPOSED_SPREAD` accounts for, after checking each one's single element."""
     accounted: set[str] = set()
@@ -1223,7 +1248,7 @@ def test_EVERY_key_the_ENVELOPE_EMITS_is_ACCOUNTED_FOR():
         f"literal -- do not leave the wire deciding it by element order."
     )
 
-    unaccounted = emitted - from_tables - _NOT_FROM_A_TABLE - _composed_spread_keys(_builder_dict())
+    unaccounted = emitted - from_tables - _NOT_FROM_A_TABLE - _composed_spread_keys(_builder_dict()) - _scalar_spread_keys(_builder_dict())
     assert not unaccounted, (
         f"these keys reach the /measure envelope and no arm in this file asserts them: "
         f"{sorted(unaccounted)}. If one reads a declaration table by a form "
@@ -2476,7 +2501,10 @@ def test_a_declared_measure_carries_its_rows_declaration_on_the_wire(monkeypatch
     # The two series rows are served in test_a_dataset_series_row_draws_from_the_asset.
     # The variance-candidates row is served in test_a_program_declares_its_variance_selection.
     assert dataset == {"fin_flow_acwp", "fin_flow_eac_variance", "fin_flow_cost_variance",
-                       "fin_ev_cumulative", "fin_eac_trend", "fin_variance_candidates"}, dataset
+                       "fin_ev_cumulative", "fin_eac_trend", "fin_variance_candidates",
+                       # served in tests/finance/test_every_flow_function_has_a_sample.py:
+                       "fin_flow_acwp_for_period", "fin_flow_version_amount",
+                       "fin_flow_version_difference", "fin_waterfall_cost_variance"}, dataset
     monkeypatch.setattr(fmain, "DECLARED", declared)
     for fn, row in declared.items():
         if fn in dataset:
@@ -2488,3 +2516,48 @@ def test_a_declared_measure_carries_its_rows_declaration_on_the_wire(monkeypatch
         assert body["value_label"] == row.series[0]["label"], fn
         assert body["method"]["module_sha256"] == row.module_sha256, fn
         assert body["verdict"] == measure_verbs.declared_verdict(row, body["rows"]), fn
+
+
+# -- SEAL 2b -- the drill keys and the suggested sentence (2026-12-02) -------------------------
+
+def _carriers_of_the_four_keys() -> dict:
+    """`{key: {fn or shape: archetype}}` for the four envelope keys the projector once dropped.
+
+    Derived from the engine's own tables, not typed here:
+      - `explanations` / `explanations_withheld`: every built-in with an EXPLANATION_VOCABULARY entry
+        (the only built-ins that can carry a restatement), archetype from the capability bindings.
+      - `limits` / `drill_unavailable`: every built-in in `drill.BUILTIN_OPENS` (bindings again), and
+        every render shape a DATASET-kind row can draw as, which is the shape's own archetype.
+    HAND-LISTED, and only this: `INSTANCES_BY_PROPERTY` is the one dataset shape whose envelope
+    (`_variance_envelope`) emits neither key; the dispatch in `main._measure_envelope` is code, not a table.
+    """
+    from agent_fleet.finance_agent import drill, measure_verbs
+    bindings = _fin_bindings()
+    out: dict = {"explanations": {}, "limits": {}}
+    for fn in measures.EXPLANATION_VOCABULARY:
+        out["explanations"][fn] = bindings[fn]
+    for fn in drill.BUILTIN_OPENS:
+        out["limits"][fn] = bindings[fn]
+    for shape in measure_verbs._SHAPES_OF_KIND[measure_verbs.KIND_DATASET] - {"INSTANCES_BY_PROPERTY"}:
+        out["limits"]["dataset:" + shape] = shape
+    return out
+
+
+def test_every_archetype_that_can_emit_the_drill_or_the_sentence_carries_it():
+    passthrough = _projector_passthrough()
+    carriers = _carriers_of_the_four_keys()
+    assert carriers["explanations"] and carriers["limits"], "derived nothing -- the derivation is stale"
+    # the control: the census is not vacuous -- it names the archetypes the order named
+    assert {"CONTRIBUTION_RANKING", "FLOW_DECOMPOSITION", "MULTI_SERIES", "WATERFALL"} <= set(
+        carriers["limits"].values())
+    wanted = {"explanations": ("explanations", "explanations_withheld"),
+              "limits": ("limits", "drill_unavailable")}
+    missing = []
+    for group, keys in wanted.items():
+        for who, archetype in sorted(carriers[group].items()):
+            spec = passthrough.get(archetype)
+            assert spec, f"{archetype} ({who}) is not in the projector table"
+            for k in keys:
+                if k not in spec[1]:
+                    missing.append(f"{who} can emit {k!r} -> {archetype} passthrough drops it")
+    assert not missing, "envelope keys DISCARDED by the projector, silently:\n  " + "\n  ".join(missing)
