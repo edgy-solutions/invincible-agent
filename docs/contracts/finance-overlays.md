@@ -207,7 +207,8 @@ differences under `inputs` and `render`:
   - a NaN or infinity in a column declared `numeric` or `float` is `non_finite`;
   - two rows for one value of the contract's `grain` is `duplicate_key`;
   - a `dependencies` entry (`by` determines each of `determines`) broken by one `by` value
-    carrying two values of such a column is `not_determined_by`, naming both columns.
+    carrying two values of such a column, within one version when the contract declares versions, is
+    `not_determined_by`, naming both columns.
 - `inputs.other_threshold` is a Decimal string, 0 up to but not including 1: the share below which
   two or more siblings collapse into an "All other" sink. `0` collapses nothing.
 - `inputs.state` is refused, and the module's function takes exactly the keyword-only `root`,

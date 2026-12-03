@@ -56,4 +56,4 @@ rules:
   varies_within_path: "under `per_path: once`, a path's rows carry different amounts"
   version_outside_list: "a row whose version is not in the contract's declared `version_dimension` values"
   duplicate_key: "more than one row for one grain tuple"
-  not_determined_by: "one value of a dependency's `by` column carries two values of a column it determines"
+  not_determined_by: "one value of a dependency's `by` column carries two values of a column it determines, within one version"
