@@ -2581,14 +2581,22 @@ _INSTANCE_RESOLVE_MIN_SCORE = float(
 # "provider exceeded its budget" (timeout) at the provenance layer —
 # the fold that hid Engine D's 2s strangle bug last night.
 class _ResolverOutcome:
-    __slots__ = ("status", "candidates", "provider", "endpoint_url", "elapsed_s")
+    __slots__ = ("status", "candidates", "provider", "endpoint_url", "elapsed_s", "truncated")
     def __init__(self, *, status: str, candidates: list, provider: str,
-                 endpoint_url: str, elapsed_s: float) -> None:
+                 endpoint_url: str, elapsed_s: float, truncated: bool = False) -> None:
+        #: the provider said its list was, or may have been, cut short (strictly `is True`)
+        self.truncated = truncated
         self.status = status              # "ok" | "timeout" | "error" | "session_expired"
         self.candidates = candidates
         self.provider = provider
         self.endpoint_url = endpoint_url
         self.elapsed_s = elapsed_s
+
+
+def _outcome_truncated(o) -> bool:
+    """True only when the outcome says its list was cut, strictly `is True`. A double that
+    carries no `truncated` is read as not cut."""
+    return getattr(o, "truncated", False) is True
 
 
 def _discover_enumerate_providers(refresh: bool = False) -> MeshResult:
@@ -2762,10 +2770,12 @@ async def _call_resolver(
     budget_s = resolver.get("timeout_s") or _INSTANCE_RESOLVER_FANOUT_TIMEOUT_S
     started = time.monotonic()
 
-    def _outcome(status: str, candidates: list | None = None) -> _ResolverOutcome:
+    def _outcome(status: str, candidates: list | None = None,
+                 truncated: bool = False) -> _ResolverOutcome:
         return _ResolverOutcome(
             status=status, candidates=candidates or [], provider=provider,
             endpoint_url=endpoint_url, elapsed_s=time.monotonic() - started,
+            truncated=truncated,
         )
 
     # THE PERSON TRAVELS AS THEMSELVES (ruled 2026-11-19, Q2). An expired token makes NO call:
@@ -2799,7 +2809,8 @@ async def _call_resolver(
         if isinstance(result, JSONResponse):  # the handler's own refusal (expired session)
             return _outcome("session_expired" if result.status_code == 401 else "error")
         return _outcome("ok", _parse_resolver_candidates(
-            (result or {}).get("candidates"), provider))
+            (result or {}).get("candidates"), provider),
+            truncated=(result or {}).get("truncated") is True)
 
     try:
         async with httpx.AsyncClient(timeout=budget_s) as client:
@@ -2834,7 +2845,8 @@ async def _call_resolver(
             f"ERRORED on identifier={identifier!r}: {detail}"
         )
         return _outcome("error")
-    return _outcome("ok", _parse_resolver_candidates(data.get("candidates"), provider))
+    return _outcome("ok", _parse_resolver_candidates(data.get("candidates"), provider),
+                    truncated=data.get("truncated") is True)
 
 
 def _parse_resolver_candidates(raw, provider: str) -> list:
@@ -3028,6 +3040,11 @@ async def _resolve_instance(
     #: the demoted providers' own claims, kept ONLY to tell "nobody knows this name" from
     #: "it is known outside the asked domains". Never resolves the question.
     demoted_candidates: list[_IRCandidate] = []
+    #: RULED 2026-12-03: a provider that cut its list short makes a one-word match not unique.
+    #: Kept apart by standing: an in-domain cut bears on the decision, a demoted one only on the
+    #: shadow decision, so a demoted provider's cut never weakens an in-domain unique word.
+    _list_cut = False
+    _shadow_list_cut = False
     for o in outcomes:
         owns = _provider_domains.get(o.provider) or set()
         # Empty `_asked` = the caller named no domain, so there is nothing to scope
@@ -3038,8 +3055,10 @@ async def _resolve_instance(
             demoted.append({"provider": o.provider, "provider_domains": sorted(owns),
                             "n_candidates": len(o.candidates)})
             demoted_candidates.extend(o.candidates)
+            _shadow_list_cut = _shadow_list_cut or _outcome_truncated(o)
             continue
         candidates.extend(o.candidates)
+        _list_cut = _list_cut or _outcome_truncated(o)
 
     # SAY WHICH NAMES MATCHED, not just how many. RULED 2026-10-12 after HAZ-1004: this line
     # said `candidates=3` and nothing else, so "which component did engine-o match?" could only
@@ -3151,7 +3170,8 @@ async def _resolve_instance(
             ],
             "instance_provider_outcomes": [
                 {"provider": o.provider, "status": o.status,
-                 "n_candidates": len(o.candidates), "elapsed_s": round(o.elapsed_s, 3)}
+                 "n_candidates": len(o.candidates), "elapsed_s": round(o.elapsed_s, 3),
+                 **({"truncated": True} if _outcome_truncated(o) else {})}
                 for o in outcomes
             ],
         }
@@ -3166,6 +3186,7 @@ async def _resolve_instance(
         # specificity gate in instance_resolution.py.
         identifier=identifier,
         class_chains=_chains,
+        list_truncated=_list_cut,
     )
     provenance = dict(decision.provenance)
     if _axis is not None:
@@ -3187,6 +3208,7 @@ async def _resolve_instance(
                 min_score=_INSTANCE_RESOLVE_MIN_SCORE,
                 identifier=identifier,
                 class_chains=None,
+                list_truncated=_shadow_list_cut,
             )
             if _shadow.subject_uri is not None:
                 _winner = _shadow.provenance.get("instance_provider")
@@ -3227,6 +3249,7 @@ async def _resolve_instance(
             "status": o.status,
             "n_candidates": len(o.candidates),
             "elapsed_s": round(o.elapsed_s, 3),
+            **({"truncated": True} if _outcome_truncated(o) else {}),
         }
         for o in outcomes
     ]
@@ -5686,7 +5709,11 @@ async def fill_slots(request: FillSlotsRequest):
             or any(c.get("instance_id") == resolved_id and referent in (c.get("class_chain") or [])
                    for c in cands if isinstance(c, dict))
         )
-        if referent and cands:
+        # RULED 2026-12-03: on a list a provider cut short, the referent's one candidate may not
+        # be the only one of that kind, so the referent pass binds nothing. The slot stays
+        # unbound, `cands` stays the menu, `outcome` stays what the decision said.
+        _list_truncated = prov.get("instance_list_truncated") is True
+        if referent and cands and not _list_truncated:
             _same_class = [
                 c for c in cands
                 if _in_referent(c) and c.get("instance_id")
@@ -5758,12 +5785,14 @@ async def fill_slots(request: FillSlotsRequest):
                                 "instance_id": resolved_id,
                                 "instance_label": prov.get("instance_label", ""),
                                 "referent_disambiguated": _referent_bound,
-                                "candidates": cands}
+                                "candidates": cands,
+                                **({"list_truncated": True} if _list_truncated else {})}
         else:
             # REMOVED, not left as the raw string. See FillSlotsResponse.resolution.
             accepted.pop(name, None)
             resolution[name] = {"outcome": outcome, "spoken": spoken_value,
-                                "instance_id": None, "candidates": cands}
+                                "instance_id": None, "candidates": cands,
+                                **({"list_truncated": True} if _list_truncated else {})}
             refused.append(f"{name}={spoken_value!r} (unresolved: {outcome})")
             _slots_logger.warning(
                 "fill_slots: %s.%s could not resolve %r (%s), %d candidate(s)",

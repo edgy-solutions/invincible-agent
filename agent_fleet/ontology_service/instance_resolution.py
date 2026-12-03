@@ -50,6 +50,9 @@ from typing import Mapping, Optional, Sequence
 #:
 #: `unique_word` (ruled 2026-12-03): the identifier is one whole word of a phrase label and exactly
 #: one visible thing carries it. Resolved, but NOT `exact`: one word is weaker evidence.
+#: On a list a provider cut short, one carrier is not "exactly one visible thing": it is an
+#: `ambiguous_in_class` ask (one candidate) and every one-word ask carries
+#: `instance_list_truncated: True` (ruled 2026-12-03).
 #:
 #: ONE VALUE IS PRODUCED OUTSIDE THIS MODULE. `/fill_slots` adds `wrong_class` when a name
 #: resolves cleanly and the winner's class disagrees with the slot's declared `referent` —
@@ -403,7 +406,7 @@ def _carries_word(identifier: str, c: InstanceCandidate) -> bool:
 
 
 def _one_word_decision(
-    identifier: str, candidates: list[InstanceCandidate]
+    identifier: str, candidates: list[InstanceCandidate], list_truncated: bool = False
 ) -> Optional[InstanceResolutionDecision]:
     """RULED 2026-12-03: a whole word of a label names that thing when it picks out exactly one
     of the things the person can see; two or more, the person is asked which.
@@ -416,7 +419,11 @@ def _one_word_decision(
     knowing one. A word with a digit in it is never matched here: a label can cite another
     thing's number ("Seal kit for PN-8802"), so a number names a thing only through the
     per-candidate gate (Lane 1's reading, put to the architect 2026-12-03). Returns None when
-    no candidate carries the word."""
+    no candidate carries the word.
+
+    `list_truncated` (ruled 2026-12-03): a provider cut its list short, so the one carrier seen
+    may not be the only one. One hit then asks (`ambiguous_in_class`, the one candidate
+    offered) rather than binds, and every ask carries `instance_list_truncated: True`."""
     best: dict[tuple[str, str], InstanceCandidate] = {}
     for c in candidates:
         if _carries_word(identifier, c):
@@ -426,7 +433,7 @@ def _one_word_decision(
     hits = sorted(best.values(), key=lambda c: c.instance_id)
     if not hits:
         return None
-    if len(hits) == 1:
+    if len(hits) == 1 and not list_truncated:
         c = hits[0]
         return InstanceResolutionDecision(
             subject_uri=c.class_uri,
@@ -453,6 +460,7 @@ def _one_word_decision(
         for c in hits
     ]
     classes = sorted({c.class_uri for c in hits})
+    _cut = {"instance_list_truncated": True} if list_truncated else {}
     if len(classes) == 1:
         return InstanceResolutionDecision(
             subject_uri=classes[0],
@@ -464,6 +472,7 @@ def _one_word_decision(
                 "instance_class_uri": classes[0],
                 "instance_score": max(c.score for c in hits),
                 "instance_top_candidates": offered,
+                **_cut,
             },
         )
     return InstanceResolutionDecision(
@@ -475,6 +484,7 @@ def _one_word_decision(
             "instance_n": len(hits),
             "instance_distinct_classes": classes,
             "instance_top_candidates": offered,
+            **_cut,
         },
     )
 
@@ -486,8 +496,10 @@ def decide(
     min_score: float = DEFAULT_MIN_SCORE,
     identifier: str = "",
     class_chains: Optional[Mapping[str, Sequence[str]]] = None,
+    list_truncated: bool = False,
 ) -> InstanceResolutionDecision:
-    """Apply the decision table to a candidate list."""
+    """Apply the decision table to a candidate list. `list_truncated` (a provider cut its list
+    short) reaches only the one-word rule: whole-name matches bind exactly as before."""
     above_floor = [c for c in candidates if c.score >= min_score]
 
     # SPECIFICITY GATE. A candidate only survives if the extracted identifier names
@@ -522,7 +534,7 @@ def decide(
         if not specific:
             # RULED 2026-12-03: one word of a phrase label names a lone visible thing. Reached
             # only when the gate above refused every candidate, and over ALL candidates.
-            _word = _one_word_decision(identifier, candidates)
+            _word = _one_word_decision(identifier, candidates, list_truncated)
             if _word is not None:
                 return _word
             return InstanceResolutionDecision(

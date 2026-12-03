@@ -640,7 +640,9 @@ def resolve_instance(req: ResolveInstanceRequest) -> dict[str, Any]:
                     "score": round(score, 4),
                 })
     out.sort(key=lambda c: c["score"], reverse=True)
-    return {"candidates": out[:10]}
+    # `truncated` (ruled 2026-12-03): true when more than ten matched, so the caller never reads
+    # one carrier of a word in a cut list as the only one. Absent means not cut.
+    return {"candidates": out[:10], "truncated": len(out) > 10}
 
 
 # ---------------------------------------------------------------------------
