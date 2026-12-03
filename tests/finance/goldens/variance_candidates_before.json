@@ -1,0 +1,4189 @@
+{
+ "b-P10": {
+  "absent_reason": {
+   "meets": "the base is zero",
+   "percent": "the base is zero"
+  },
+  "artifact_id": "fin:fin_b_variance_candidates:484e26c0dd99fa3b",
+  "columns": [
+   {
+    "key": "rank",
+    "label": "Rank"
+   },
+   {
+    "key": "element",
+    "label": "control_account"
+   },
+   {
+    "key": "under",
+    "label": "Under"
+   },
+   {
+    "key": "category",
+    "label": "Category"
+   },
+   {
+    "key": "amount",
+    "label": "Amount"
+   },
+   {
+    "key": "percent",
+    "label": "Percent"
+   },
+   {
+    "key": "meets",
+    "label": "Meets the declaration"
+   }
+  ],
+  "data_provenance": "SYNTHETIC program B fixture, not a real program. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001) Read: period P10, cumulative. Source: urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)",
+  "data_source": {
+   "kind": "asset",
+   "urn": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+  },
+  "measure": "fin_b_variance_candidates",
+  "method": {
+   "measure_id": "fin_b_variance_candidates",
+   "module_sha256": "c771c3582cc22781d99a03d7a4b874487a6b81cd2f72106463630fd6888c0ef0",
+   "name": "Program B variance candidates",
+   "version": "1.0.0"
+  },
+  "output_uri": "http://invincible-agent/fin#DeclaredMeasureSeries",
+  "render": {
+   "shape": "INSTANCES_BY_PROPERTY",
+   "value_label": "Variance candidates"
+  },
+  "row_identity": {
+   "key": "identity"
+  },
+  "rows": [
+   {
+    "amount": 150000.0,
+    "amount_exact": "150000.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-H",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"cv_current\"]",
+    "meets": true,
+    "percent": 100.0,
+    "percent_exact": "100",
+    "rank": 1,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 150000.0,
+    "amount_exact": "150000.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-H",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": 100.0,
+    "percent_exact": "100",
+    "rank": 1,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 150000.0,
+    "amount_exact": "150000.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-H",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"sv_current\"]",
+    "meets": null,
+    "percent": null,
+    "percent_exact": null,
+    "rank": 1,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 150000.0,
+    "amount_exact": "150000.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-H",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"sv_cumulative\"]",
+    "meets": true,
+    "percent": null,
+    "percent_exact": null,
+    "rank": 1,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 50200.0,
+    "amount_exact": "50200.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": 19.98,
+    "percent_exact": "19.98407643312101910828025478",
+    "rank": 5,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 50200.0,
+    "amount_exact": "50200.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"sv_cumulative\"]",
+    "meets": true,
+    "percent": 24.98,
+    "percent_exact": "24.97512437810945273631840796",
+    "rank": 5,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 50000.0,
+    "amount_exact": "50000.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"cv_current\"]",
+    "meets": true,
+    "percent": 20.0,
+    "percent_exact": "20",
+    "rank": 7,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 50000.0,
+    "amount_exact": "50000.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"sv_current\"]",
+    "meets": true,
+    "percent": 25.0,
+    "percent_exact": "25",
+    "rank": 7,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -50000.0,
+    "amount_exact": "-50000.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-C",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-C\", \"cv_current\"]",
+    "meets": true,
+    "percent": -50.0,
+    "percent_exact": "-50",
+    "rank": 7,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -50000.0,
+    "amount_exact": "-50000.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-C",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-C\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": -50.0,
+    "percent_exact": "-50",
+    "rank": 7,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -49999.99,
+    "amount_exact": "-49999.99",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-B",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-B\", \"cv_current\"]",
+    "meets": false,
+    "percent": -50.0,
+    "percent_exact": "-49.99999",
+    "rank": 11,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -49999.99,
+    "amount_exact": "-49999.99",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-B",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-B\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": -50.0,
+    "percent_exact": "-49.99999",
+    "rank": 11,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 40000.0,
+    "amount_exact": "40000.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-G",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-G\", \"sv_current\"]",
+    "meets": null,
+    "percent": null,
+    "percent_exact": null,
+    "rank": 13,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 40000.0,
+    "amount_exact": "40000.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-G",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-G\", \"sv_cumulative\"]",
+    "meets": null,
+    "percent": null,
+    "percent_exact": null,
+    "rank": 13,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 30000.0,
+    "amount_exact": "30000.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"cv_current\"]",
+    "meets": false,
+    "percent": 50.0,
+    "percent_exact": "50",
+    "rank": 15,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 30000.0,
+    "amount_exact": "30000.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"cv_current\"]",
+    "meets": false,
+    "percent": 50.0,
+    "percent_exact": "50",
+    "rank": 15,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 30000.0,
+    "amount_exact": "30000.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-F",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-F\", \"sv_current\"]",
+    "meets": false,
+    "percent": 3.0,
+    "percent_exact": "3",
+    "rank": 15,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 30000.0,
+    "amount_exact": "30000.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-F",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-F\", \"sv_cumulative\"]",
+    "meets": false,
+    "percent": 3.0,
+    "percent_exact": "3",
+    "rank": 15,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 29990.0,
+    "amount_exact": "29990.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": 49.97,
+    "percent_exact": "49.96667777407530823058980340",
+    "rank": 19,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 29990.0,
+    "amount_exact": "29990.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": 49.97,
+    "percent_exact": "49.96667777407530823058980340",
+    "rank": 19,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10010.0,
+    "amount_exact": "10010.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"sv_cumulative\"]",
+    "meets": true,
+    "percent": 20.02,
+    "percent_exact": "20.01599680063987202559488102",
+    "rank": 21,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10010.0,
+    "amount_exact": "10010.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"sv_cumulative\"]",
+    "meets": true,
+    "percent": 20.02,
+    "percent_exact": "20.01599680063987202559488102",
+    "rank": 21,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10000.0,
+    "amount_exact": "10000.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"sv_current\"]",
+    "meets": false,
+    "percent": 20.0,
+    "percent_exact": "20",
+    "rank": 23,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10000.0,
+    "amount_exact": "10000.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"sv_current\"]",
+    "meets": false,
+    "percent": 20.0,
+    "percent_exact": "20",
+    "rank": 23,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 600.0,
+    "amount_exact": "600.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"cv_current\"]",
+    "meets": false,
+    "percent": 40.0,
+    "percent_exact": "40",
+    "rank": 25,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 600.0,
+    "amount_exact": "600.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": 40.0,
+    "percent_exact": "40",
+    "rank": 25,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 500.0,
+    "amount_exact": "500.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"sv_current\"]",
+    "meets": false,
+    "percent": 50.0,
+    "percent_exact": "50",
+    "rank": 27,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 500.0,
+    "amount_exact": "500.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"sv_cumulative\"]",
+    "meets": true,
+    "percent": 50.0,
+    "percent_exact": "50",
+    "rank": 27,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -400.0,
+    "amount_exact": "-400.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-DUP",
+    "favourable": false,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"cv_current\"]",
+    "meets": false,
+    "percent": -19.05,
+    "percent_exact": "-19.04761904761904761904761905",
+    "rank": 29,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": -400.0,
+    "amount_exact": "-400.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-DUP",
+    "favourable": false,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": -19.05,
+    "percent_exact": "-19.04761904761904761904761905",
+    "rank": 29,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 100.0,
+    "amount_exact": "100.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"sv_current\"]",
+    "meets": false,
+    "percent": 5.0,
+    "percent_exact": "5",
+    "rank": 31,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 100.0,
+    "amount_exact": "100.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"sv_cumulative\"]",
+    "meets": false,
+    "percent": 5.0,
+    "percent_exact": "5",
+    "rank": 31,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   }
+  ],
+  "selection": {
+   "at_control_account": true,
+   "at_zero": 12,
+   "candidates": 32,
+   "categories": [
+    {
+     "amount": "50000",
+     "id": "cv_current",
+     "label": "CV, current period"
+    },
+    {
+     "id": "cv_cumulative",
+     "label": "CV, cumulative",
+     "percent": "10"
+    },
+    {
+     "amount": "25000",
+     "id": "sv_current",
+     "label": "SV, current period",
+     "percent": "5",
+     "rule": "both"
+    },
+    {
+     "amount": "100000",
+     "id": "sv_cumulative",
+     "label": "SV, cumulative",
+     "percent": "10",
+     "rule": "either"
+    }
+   ],
+   "form": "threshold",
+   "level": "control_account",
+   "meets_count": 17,
+   "not_carried": [],
+   "not_declared": [
+    "vac"
+   ],
+   "period": "P10",
+   "unknown_count": 3
+  },
+  "sources": [
+   {
+    "data_as_of": "2026-11-01T00:00:00Z",
+    "label": "program_b",
+    "snippet": "Data as of: 2026-11-01T00:00:00Z. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001)",
+    "type": "catalog_asset",
+    "uri": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+   }
+  ],
+  "target": {
+   "domain": "finance"
+  },
+  "title": "Variance candidates, P10: all 32, ranked; declared: at or above the program's thresholds, at the control account",
+  "value_label": "Variance candidates",
+  "verdict": "32 candidate(s) are ranked by size, none dropped, under the declaration: the program declares thresholds at the control account. Choosing among them is left to the people responsible for the program. 17 meet the declaration and 3 are unknown (a percent with a zero base). 12 figure(s) are exactly zero and are not listed. Not declared by the program: vac."
+ },
+ "b-P12": {
+  "absent_reason": {
+   "meets": "the base is zero",
+   "percent": "the base is zero"
+  },
+  "artifact_id": "fin:fin_b_variance_candidates:f16d997bde5e5038",
+  "columns": [
+   {
+    "key": "rank",
+    "label": "Rank"
+   },
+   {
+    "key": "element",
+    "label": "control_account"
+   },
+   {
+    "key": "under",
+    "label": "Under"
+   },
+   {
+    "key": "category",
+    "label": "Category"
+   },
+   {
+    "key": "amount",
+    "label": "Amount"
+   },
+   {
+    "key": "percent",
+    "label": "Percent"
+   },
+   {
+    "key": "meets",
+    "label": "Meets the declaration"
+   }
+  ],
+  "data_provenance": "SYNTHETIC program B fixture, not a real program. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001) Read: period P12, cumulative. Source: urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)",
+  "data_source": {
+   "kind": "asset",
+   "urn": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+  },
+  "measure": "fin_b_variance_candidates",
+  "method": {
+   "measure_id": "fin_b_variance_candidates",
+   "module_sha256": "c771c3582cc22781d99a03d7a4b874487a6b81cd2f72106463630fd6888c0ef0",
+   "name": "Program B variance candidates",
+   "version": "1.0.0"
+  },
+  "output_uri": "http://invincible-agent/fin#DeclaredMeasureSeries",
+  "render": {
+   "shape": "INSTANCES_BY_PROPERTY",
+   "value_label": "Variance candidates"
+  },
+  "row_identity": {
+   "key": "identity"
+  },
+  "rows": [
+   {
+    "amount": 150000.0,
+    "amount_exact": "150000.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-H",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": 100.0,
+    "percent_exact": "100",
+    "rank": 1,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 150000.0,
+    "amount_exact": "150000.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-H",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"sv_cumulative\"]",
+    "meets": true,
+    "percent": null,
+    "percent_exact": null,
+    "rank": 1,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 59099.0,
+    "amount_exact": "59099.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": 22.71,
+    "percent_exact": "22.71273856465361526813783138",
+    "rank": 3,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 52201.0,
+    "amount_exact": "52201.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"sv_cumulative\"]",
+    "meets": true,
+    "percent": 25.1,
+    "percent_exact": "25.09651395906750448315152331",
+    "rank": 4,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -50000.0,
+    "amount_exact": "-50000.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-C",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-C\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": -50.0,
+    "percent_exact": "-50",
+    "rank": 5,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -49999.99,
+    "amount_exact": "-49999.99",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-B",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-B\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": -50.0,
+    "percent_exact": "-49.99999",
+    "rank": 6,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 40000.0,
+    "amount_exact": "40000.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-G",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-G\", \"sv_cumulative\"]",
+    "meets": null,
+    "percent": null,
+    "percent_exact": null,
+    "rank": 7,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 30000.0,
+    "amount_exact": "30000.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-F",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-F\", \"sv_cumulative\"]",
+    "meets": false,
+    "percent": 3.0,
+    "percent_exact": "3",
+    "rank": 8,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 29990.0,
+    "amount_exact": "29990.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": 49.97,
+    "percent_exact": "49.96667777407530823058980340",
+    "rank": 9,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 29990.0,
+    "amount_exact": "29990.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": 49.97,
+    "percent_exact": "49.96667777407530823058980340",
+    "rank": 9,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10010.0,
+    "amount_exact": "10010.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"sv_cumulative\"]",
+    "meets": true,
+    "percent": 20.02,
+    "percent_exact": "20.01599680063987202559488102",
+    "rank": 11,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10010.0,
+    "amount_exact": "10010.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"sv_cumulative\"]",
+    "meets": true,
+    "percent": 20.02,
+    "percent_exact": "20.01599680063987202559488102",
+    "rank": 11,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 600.0,
+    "amount_exact": "600.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": 40.0,
+    "percent_exact": "40",
+    "rank": 13,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 500.0,
+    "amount_exact": "500.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"sv_cumulative\"]",
+    "meets": true,
+    "percent": 50.0,
+    "percent_exact": "50",
+    "rank": 14,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -400.0,
+    "amount_exact": "-400.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-DUP",
+    "favourable": false,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": -19.05,
+    "percent_exact": "-19.04761904761904761904761905",
+    "rank": 15,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 100.0,
+    "amount_exact": "100.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"sv_cumulative\"]",
+    "meets": false,
+    "percent": 5.0,
+    "percent_exact": "5",
+    "rank": 16,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": -1.0,
+    "amount_exact": "-1.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-A",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"cv_current\"]",
+    "meets": false,
+    "percent": -50.0,
+    "percent_exact": "-50",
+    "rank": 17,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 1.0,
+    "amount_exact": "1.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"sv_current\"]",
+    "meets": false,
+    "percent": 100.0,
+    "percent_exact": "100",
+    "rank": 17,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   }
+  ],
+  "selection": {
+   "at_control_account": true,
+   "at_zero": 26,
+   "candidates": 18,
+   "categories": [
+    {
+     "amount": "50000",
+     "id": "cv_current",
+     "label": "CV, current period"
+    },
+    {
+     "id": "cv_cumulative",
+     "label": "CV, cumulative",
+     "percent": "10"
+    },
+    {
+     "amount": "25000",
+     "id": "sv_current",
+     "label": "SV, current period",
+     "percent": "5",
+     "rule": "both"
+    },
+    {
+     "amount": "100000",
+     "id": "sv_cumulative",
+     "label": "SV, cumulative",
+     "percent": "10",
+     "rule": "either"
+    }
+   ],
+   "form": "threshold",
+   "level": "control_account",
+   "meets_count": 13,
+   "not_carried": [],
+   "not_declared": [
+    "vac"
+   ],
+   "period": "P12",
+   "unknown_count": 1
+  },
+  "sources": [
+   {
+    "data_as_of": "2026-11-01T00:00:00Z",
+    "label": "program_b",
+    "snippet": "Data as of: 2026-11-01T00:00:00Z. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001)",
+    "type": "catalog_asset",
+    "uri": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+   }
+  ],
+  "target": {
+   "domain": "finance"
+  },
+  "title": "Variance candidates, P12: all 18, ranked; declared: at or above the program's thresholds, at the control account",
+  "value_label": "Variance candidates",
+  "verdict": "18 candidate(s) are ranked by size, none dropped, under the declaration: the program declares thresholds at the control account. Choosing among them is left to the people responsible for the program. 13 meet the declaration and 1 are unknown (a percent with a zero base). 26 figure(s) are exactly zero and are not listed. Not declared by the program: vac."
+ },
+ "b-P2": {
+  "absent_reason": {
+   "meets": "the base is zero",
+   "percent": "the base is zero"
+  },
+  "artifact_id": "fin:fin_b_variance_candidates:60ea22b7d7999c62",
+  "columns": [
+   {
+    "key": "rank",
+    "label": "Rank"
+   },
+   {
+    "key": "element",
+    "label": "control_account"
+   },
+   {
+    "key": "under",
+    "label": "Under"
+   },
+   {
+    "key": "category",
+    "label": "Category"
+   },
+   {
+    "key": "amount",
+    "label": "Amount"
+   },
+   {
+    "key": "percent",
+    "label": "Percent"
+   },
+   {
+    "key": "meets",
+    "label": "Meets the declaration"
+   }
+  ],
+  "data_provenance": "SYNTHETIC program B fixture, not a real program. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001) Read: period P2, cumulative. Source: urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)",
+  "data_source": {
+   "kind": "asset",
+   "urn": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+  },
+  "measure": "fin_b_variance_candidates",
+  "method": {
+   "measure_id": "fin_b_variance_candidates",
+   "module_sha256": "c771c3582cc22781d99a03d7a4b874487a6b81cd2f72106463630fd6888c0ef0",
+   "name": "Program B variance candidates",
+   "version": "1.0.0"
+  },
+  "output_uri": "http://invincible-agent/fin#DeclaredMeasureSeries",
+  "render": {
+   "shape": "INSTANCES_BY_PROPERTY",
+   "value_label": "Variance candidates"
+  },
+  "row_identity": {
+   "key": "identity"
+  },
+  "rows": [
+   {
+    "amount": 200.0,
+    "amount_exact": "200.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"cv_current\"]",
+    "meets": false,
+    "percent": 16.67,
+    "percent_exact": "16.66666666666666666666666667",
+    "rank": 1,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 200.0,
+    "amount_exact": "200.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": 16.67,
+    "percent_exact": "16.66666666666666666666666667",
+    "rank": 1,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 200.0,
+    "amount_exact": "200.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"sv_current\"]",
+    "meets": false,
+    "percent": 20.0,
+    "percent_exact": "20",
+    "rank": 1,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 200.0,
+    "amount_exact": "200.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"sv_cumulative\"]",
+    "meets": true,
+    "percent": 20.0,
+    "percent_exact": "20",
+    "rank": 1,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -10.0,
+    "amount_exact": "-10.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-D",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": -50.0,
+    "percent_exact": "-50",
+    "rank": 5,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10.0,
+    "amount_exact": "10.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"sv_cumulative\"]",
+    "meets": true,
+    "percent": 100.0,
+    "percent_exact": "100",
+    "rank": 5,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -10.0,
+    "amount_exact": "-10.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-E",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"cv_cumulative\"]",
+    "meets": true,
+    "percent": -50.0,
+    "percent_exact": "-50",
+    "rank": 5,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10.0,
+    "amount_exact": "10.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"sv_cumulative\"]",
+    "meets": true,
+    "percent": 100.0,
+    "percent_exact": "100",
+    "rank": 5,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   }
+  ],
+  "selection": {
+   "at_control_account": true,
+   "at_zero": 8,
+   "candidates": 8,
+   "categories": [
+    {
+     "amount": "50000",
+     "id": "cv_current",
+     "label": "CV, current period"
+    },
+    {
+     "id": "cv_cumulative",
+     "label": "CV, cumulative",
+     "percent": "10"
+    },
+    {
+     "amount": "25000",
+     "id": "sv_current",
+     "label": "SV, current period",
+     "percent": "5",
+     "rule": "both"
+    },
+    {
+     "amount": "100000",
+     "id": "sv_cumulative",
+     "label": "SV, cumulative",
+     "percent": "10",
+     "rule": "either"
+    }
+   ],
+   "form": "threshold",
+   "level": "control_account",
+   "meets_count": 6,
+   "not_carried": [],
+   "not_declared": [
+    "vac"
+   ],
+   "period": "P2",
+   "unknown_count": 0
+  },
+  "sources": [
+   {
+    "data_as_of": "2026-11-01T00:00:00Z",
+    "label": "program_b",
+    "snippet": "Data as of: 2026-11-01T00:00:00Z. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001)",
+    "type": "catalog_asset",
+    "uri": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+   }
+  ],
+  "target": {
+   "domain": "finance"
+  },
+  "title": "Variance candidates, P2: all 8, ranked; declared: at or above the program's thresholds, at the control account",
+  "value_label": "Variance candidates",
+  "verdict": "8 candidate(s) are ranked by size, none dropped, under the declaration: the program declares thresholds at the control account. Choosing among them is left to the people responsible for the program. 6 meet the declaration and 0 are unknown (a percent with a zero base). 8 figure(s) are exactly zero and are not listed. Not declared by the program: vac."
+ },
+ "bb-standard-P10": {
+  "absent_reason": {
+   "percent": "the base is zero"
+  },
+  "artifact_id": "fin:fin_b_variance_candidates:025d4aa6ae993082",
+  "columns": [
+   {
+    "key": "rank",
+    "label": "Rank"
+   },
+   {
+    "key": "element",
+    "label": "control_account"
+   },
+   {
+    "key": "under",
+    "label": "Under"
+   },
+   {
+    "key": "category",
+    "label": "Category"
+   },
+   {
+    "key": "amount",
+    "label": "Amount"
+   },
+   {
+    "key": "percent",
+    "label": "Percent"
+   }
+  ],
+  "data_provenance": "SYNTHETIC program B fixture, not a real program. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001) Read: period P10, cumulative. Source: urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)",
+  "data_source": {
+   "kind": "asset",
+   "urn": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+  },
+  "measure": "fin_b_variance_candidates",
+  "method": {
+   "measure_id": "fin_b_variance_candidates",
+   "module_sha256": "c771c3582cc22781d99a03d7a4b874487a6b81cd2f72106463630fd6888c0ef0",
+   "name": "Program B variance candidates",
+   "version": "1.0.0"
+  },
+  "output_uri": "http://invincible-agent/fin#DeclaredMeasureSeries",
+  "render": {
+   "shape": "INSTANCES_BY_PROPERTY",
+   "value_label": "Variance candidates"
+  },
+  "row_identity": {
+   "key": "identity"
+  },
+  "rows": [
+   {
+    "amount": 150000.0,
+    "amount_exact": "150000.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-H",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"cv_current\"]",
+    "percent": 100.0,
+    "percent_exact": "100",
+    "rank": 1,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 150000.0,
+    "amount_exact": "150000.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-H",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"cv_cumulative\"]",
+    "percent": 100.0,
+    "percent_exact": "100",
+    "rank": 1,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 150000.0,
+    "amount_exact": "150000.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-H",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"sv_current\"]",
+    "percent": null,
+    "percent_exact": null,
+    "rank": 1,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 150000.0,
+    "amount_exact": "150000.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-H",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"sv_cumulative\"]",
+    "percent": null,
+    "percent_exact": null,
+    "rank": 1,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 50200.0,
+    "amount_exact": "50200.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"cv_cumulative\"]",
+    "percent": 19.98,
+    "percent_exact": "19.98407643312101910828025478",
+    "rank": 5,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 50200.0,
+    "amount_exact": "50200.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"sv_cumulative\"]",
+    "percent": 24.98,
+    "percent_exact": "24.97512437810945273631840796",
+    "rank": 5,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 50000.0,
+    "amount_exact": "50000.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"cv_current\"]",
+    "percent": 20.0,
+    "percent_exact": "20",
+    "rank": 7,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 50000.0,
+    "amount_exact": "50000.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"sv_current\"]",
+    "percent": 25.0,
+    "percent_exact": "25",
+    "rank": 7,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -50000.0,
+    "amount_exact": "-50000.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-C",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-C\", \"cv_current\"]",
+    "percent": -50.0,
+    "percent_exact": "-50",
+    "rank": 7,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -50000.0,
+    "amount_exact": "-50000.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-C",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-C\", \"cv_cumulative\"]",
+    "percent": -50.0,
+    "percent_exact": "-50",
+    "rank": 7,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -49999.99,
+    "amount_exact": "-49999.99",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-B",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-B\", \"cv_current\"]",
+    "percent": -50.0,
+    "percent_exact": "-49.99999",
+    "rank": 11,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -49999.99,
+    "amount_exact": "-49999.99",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-B",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-B\", \"cv_cumulative\"]",
+    "percent": -50.0,
+    "percent_exact": "-49.99999",
+    "rank": 11,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 40000.0,
+    "amount_exact": "40000.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-G",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-G\", \"sv_current\"]",
+    "percent": null,
+    "percent_exact": null,
+    "rank": 13,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 40000.0,
+    "amount_exact": "40000.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-G",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-G\", \"sv_cumulative\"]",
+    "percent": null,
+    "percent_exact": null,
+    "rank": 13,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 30000.0,
+    "amount_exact": "30000.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"cv_current\"]",
+    "percent": 50.0,
+    "percent_exact": "50",
+    "rank": 15,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 30000.0,
+    "amount_exact": "30000.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"cv_current\"]",
+    "percent": 50.0,
+    "percent_exact": "50",
+    "rank": 15,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 30000.0,
+    "amount_exact": "30000.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-F",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-F\", \"sv_current\"]",
+    "percent": 3.0,
+    "percent_exact": "3",
+    "rank": 15,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 30000.0,
+    "amount_exact": "30000.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-F",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-F\", \"sv_cumulative\"]",
+    "percent": 3.0,
+    "percent_exact": "3",
+    "rank": 15,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 29990.0,
+    "amount_exact": "29990.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"cv_cumulative\"]",
+    "percent": 49.97,
+    "percent_exact": "49.96667777407530823058980340",
+    "rank": 19,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 29990.0,
+    "amount_exact": "29990.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"cv_cumulative\"]",
+    "percent": 49.97,
+    "percent_exact": "49.96667777407530823058980340",
+    "rank": 19,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10010.0,
+    "amount_exact": "10010.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"sv_cumulative\"]",
+    "percent": 20.02,
+    "percent_exact": "20.01599680063987202559488102",
+    "rank": 21,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10010.0,
+    "amount_exact": "10010.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"sv_cumulative\"]",
+    "percent": 20.02,
+    "percent_exact": "20.01599680063987202559488102",
+    "rank": 21,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10000.0,
+    "amount_exact": "10000.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"sv_current\"]",
+    "percent": 20.0,
+    "percent_exact": "20",
+    "rank": 23,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10000.0,
+    "amount_exact": "10000.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"sv_current\"]",
+    "percent": 20.0,
+    "percent_exact": "20",
+    "rank": 23,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -9070.0,
+    "amount_exact": "-9070.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-H",
+    "favourable": false,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"vac\"]",
+    "percent": -0.91,
+    "percent_exact": "-0.907",
+    "rank": 25,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": -9056.0,
+    "amount_exact": "-9056.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-F",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-F\", \"vac\"]",
+    "percent": -1.13,
+    "percent_exact": "-1.132",
+    "rank": 26,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -9042.0,
+    "amount_exact": "-9042.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-DUP",
+    "favourable": false,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"vac\"]",
+    "percent": -1.51,
+    "percent_exact": "-1.507",
+    "rank": 27,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": -9028.0,
+    "amount_exact": "-9028.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-D",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"vac\"]",
+    "percent": -2.26,
+    "percent_exact": "-2.257",
+    "rank": 28,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -9014.0,
+    "amount_exact": "-9014.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-B",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-B\", \"vac\"]",
+    "percent": -4.51,
+    "percent_exact": "-4.507",
+    "rank": 29,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 8993.0,
+    "amount_exact": "8993.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"vac\"]",
+    "percent": 8.99,
+    "percent_exact": "8.993",
+    "rank": 30,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 8979.0,
+    "amount_exact": "8979.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-C",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-C\", \"vac\"]",
+    "percent": 2.99,
+    "percent_exact": "2.993",
+    "rank": 31,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 8965.0,
+    "amount_exact": "8965.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"vac\"]",
+    "percent": 1.79,
+    "percent_exact": "1.793",
+    "rank": 32,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 8951.0,
+    "amount_exact": "8951.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"vac\"]",
+    "percent": 1.28,
+    "percent_exact": "1.278714285714285714285714286",
+    "rank": 33,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 8937.0,
+    "amount_exact": "8937.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-G",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-G\", \"vac\"]",
+    "percent": 0.99,
+    "percent_exact": "0.993",
+    "rank": 34,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 8923.0,
+    "amount_exact": "8923.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-I",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.2\", \"B-2.2.1\", \"B-2.2.1.1\", \"CA-I\", \"vac\"]",
+    "percent": 0.81,
+    "percent_exact": "0.8111818181818181818181818182",
+    "rank": 35,
+    "under": "B-2 / B-2.2 / B-2.2.1 / B-2.2.1.1"
+   },
+   {
+    "amount": 600.0,
+    "amount_exact": "600.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"cv_current\"]",
+    "percent": 40.0,
+    "percent_exact": "40",
+    "rank": 36,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 600.0,
+    "amount_exact": "600.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"cv_cumulative\"]",
+    "percent": 40.0,
+    "percent_exact": "40",
+    "rank": 36,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 500.0,
+    "amount_exact": "500.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"sv_current\"]",
+    "percent": 50.0,
+    "percent_exact": "50",
+    "rank": 38,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 500.0,
+    "amount_exact": "500.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"sv_cumulative\"]",
+    "percent": 50.0,
+    "percent_exact": "50",
+    "rank": 38,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -400.0,
+    "amount_exact": "-400.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-DUP",
+    "favourable": false,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"cv_current\"]",
+    "percent": -19.05,
+    "percent_exact": "-19.04761904761904761904761905",
+    "rank": 40,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": -400.0,
+    "amount_exact": "-400.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-DUP",
+    "favourable": false,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"cv_cumulative\"]",
+    "percent": -19.05,
+    "percent_exact": "-19.04761904761904761904761905",
+    "rank": 40,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 100.0,
+    "amount_exact": "100.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"sv_current\"]",
+    "percent": 5.0,
+    "percent_exact": "5",
+    "rank": 42,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 100.0,
+    "amount_exact": "100.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"sv_cumulative\"]",
+    "percent": 5.0,
+    "percent_exact": "5",
+    "rank": 42,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   }
+  ],
+  "selection": {
+   "at_control_account": true,
+   "at_zero": 12,
+   "candidates": 43,
+   "categories": [
+    {
+     "id": "cv_current",
+     "label": "CV, current period"
+    },
+    {
+     "id": "cv_cumulative",
+     "label": "CV, cumulative"
+    },
+    {
+     "id": "sv_current",
+     "label": "SV, current period"
+    },
+    {
+     "id": "sv_cumulative",
+     "label": "SV, cumulative"
+    },
+    {
+     "id": "vac",
+     "label": "VAC"
+    }
+   ],
+   "form": "standard",
+   "level": "control_account",
+   "not_carried": [],
+   "not_declared": [],
+   "period": "P10",
+   "standard": {
+    "count": 15,
+    "level": "the control account"
+   }
+  },
+  "sources": [
+   {
+    "data_as_of": "2026-11-01T00:00:00Z",
+    "label": "program_b",
+    "snippet": "Data as of: 2026-11-01T00:00:00Z. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001)",
+    "type": "catalog_asset",
+    "uri": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+   }
+  ],
+  "target": {
+   "domain": "finance"
+  },
+  "title": "Variance candidates, P10: all 43, ranked; declared: the standard's 15 in total, at the control account",
+  "value_label": "Variance candidates",
+  "verdict": "43 candidate(s) are ranked by size, none dropped, under the declaration: the standard's 15 in total at the control account. Choosing among them is left to the people responsible for the program. 12 figure(s) are exactly zero and are not listed."
+ },
+ "bb-standard-P11": {
+  "absent_reason": {
+   "percent": "the base is zero"
+  },
+  "artifact_id": "fin:fin_b_variance_candidates:62fb9cae8db418b8",
+  "columns": [
+   {
+    "key": "rank",
+    "label": "Rank"
+   },
+   {
+    "key": "element",
+    "label": "control_account"
+   },
+   {
+    "key": "under",
+    "label": "Under"
+   },
+   {
+    "key": "category",
+    "label": "Category"
+   },
+   {
+    "key": "amount",
+    "label": "Amount"
+   },
+   {
+    "key": "percent",
+    "label": "Percent"
+   }
+  ],
+  "data_provenance": "SYNTHETIC program B fixture, not a real program. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001) Read: period P11, cumulative. Source: urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)",
+  "data_source": {
+   "kind": "asset",
+   "urn": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+  },
+  "measure": "fin_b_variance_candidates",
+  "method": {
+   "measure_id": "fin_b_variance_candidates",
+   "module_sha256": "c771c3582cc22781d99a03d7a4b874487a6b81cd2f72106463630fd6888c0ef0",
+   "name": "Program B variance candidates",
+   "version": "1.0.0"
+  },
+  "output_uri": "http://invincible-agent/fin#DeclaredMeasureSeries",
+  "render": {
+   "shape": "INSTANCES_BY_PROPERTY",
+   "value_label": "Variance candidates"
+  },
+  "row_identity": {
+   "key": "identity"
+  },
+  "rows": [
+   {
+    "amount": 150000.0,
+    "amount_exact": "150000.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-H",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"cv_cumulative\"]",
+    "percent": 100.0,
+    "percent_exact": "100",
+    "rank": 1,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 150000.0,
+    "amount_exact": "150000.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-H",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"sv_cumulative\"]",
+    "percent": null,
+    "percent_exact": null,
+    "rank": 1,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 59100.0,
+    "amount_exact": "59100.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"cv_cumulative\"]",
+    "percent": 22.71,
+    "percent_exact": "22.71329746348962336664104535",
+    "rank": 3,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 52200.0,
+    "amount_exact": "52200.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"sv_cumulative\"]",
+    "percent": 25.1,
+    "percent_exact": "25.09615384615384615384615385",
+    "rank": 4,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -50000.0,
+    "amount_exact": "-50000.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-C",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-C\", \"cv_cumulative\"]",
+    "percent": -50.0,
+    "percent_exact": "-50",
+    "rank": 5,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -49999.99,
+    "amount_exact": "-49999.99",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-B",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-B\", \"cv_cumulative\"]",
+    "percent": -50.0,
+    "percent_exact": "-49.99999",
+    "rank": 6,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 40000.0,
+    "amount_exact": "40000.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-G",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-G\", \"sv_cumulative\"]",
+    "percent": null,
+    "percent_exact": null,
+    "rank": 7,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 30000.0,
+    "amount_exact": "30000.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-F",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-F\", \"sv_cumulative\"]",
+    "percent": 3.0,
+    "percent_exact": "3",
+    "rank": 8,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 29990.0,
+    "amount_exact": "29990.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"cv_cumulative\"]",
+    "percent": 49.97,
+    "percent_exact": "49.96667777407530823058980340",
+    "rank": 9,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 29990.0,
+    "amount_exact": "29990.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"cv_cumulative\"]",
+    "percent": 49.97,
+    "percent_exact": "49.96667777407530823058980340",
+    "rank": 9,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10010.0,
+    "amount_exact": "10010.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"sv_cumulative\"]",
+    "percent": 20.02,
+    "percent_exact": "20.01599680063987202559488102",
+    "rank": 11,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10010.0,
+    "amount_exact": "10010.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"sv_cumulative\"]",
+    "percent": 20.02,
+    "percent_exact": "20.01599680063987202559488102",
+    "rank": 11,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 9993.0,
+    "amount_exact": "9993.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"vac\"]",
+    "percent": 9.99,
+    "percent_exact": "9.993",
+    "rank": 13,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -9070.0,
+    "amount_exact": "-9070.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-H",
+    "favourable": false,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-H\", \"vac\"]",
+    "percent": -0.91,
+    "percent_exact": "-0.907",
+    "rank": 14,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": -9056.0,
+    "amount_exact": "-9056.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-F",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-F\", \"vac\"]",
+    "percent": -1.13,
+    "percent_exact": "-1.132",
+    "rank": 15,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -9042.0,
+    "amount_exact": "-9042.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-DUP",
+    "favourable": false,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"vac\"]",
+    "percent": -1.51,
+    "percent_exact": "-1.507",
+    "rank": 16,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": -9028.0,
+    "amount_exact": "-9028.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-D",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"vac\"]",
+    "percent": -2.26,
+    "percent_exact": "-2.257",
+    "rank": 17,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -9014.0,
+    "amount_exact": "-9014.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-B",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-B\", \"vac\"]",
+    "percent": -4.51,
+    "percent_exact": "-4.507",
+    "rank": 18,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 8979.0,
+    "amount_exact": "8979.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-C",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-C\", \"vac\"]",
+    "percent": 2.99,
+    "percent_exact": "2.993",
+    "rank": 19,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 8965.0,
+    "amount_exact": "8965.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"vac\"]",
+    "percent": 1.79,
+    "percent_exact": "1.793",
+    "rank": 20,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 8951.0,
+    "amount_exact": "8951.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"vac\"]",
+    "percent": 1.28,
+    "percent_exact": "1.278714285714285714285714286",
+    "rank": 21,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 8937.0,
+    "amount_exact": "8937.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-G",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-G\", \"vac\"]",
+    "percent": 0.99,
+    "percent_exact": "0.993",
+    "rank": 22,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 8923.0,
+    "amount_exact": "8923.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-I",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.2\", \"B-2.2.1\", \"B-2.2.1.1\", \"CA-I\", \"vac\"]",
+    "percent": 0.81,
+    "percent_exact": "0.8111818181818181818181818182",
+    "rank": 23,
+    "under": "B-2 / B-2.2 / B-2.2.1 / B-2.2.1.1"
+   },
+   {
+    "amount": 8900.0,
+    "amount_exact": "8900.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"cv_current\"]",
+    "percent": 98.89,
+    "percent_exact": "98.88888888888888888888888889",
+    "rank": 24,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 2000.0,
+    "amount_exact": "2000.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"sv_current\"]",
+    "percent": 28.57,
+    "percent_exact": "28.57142857142857142857142857",
+    "rank": 25,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 600.0,
+    "amount_exact": "600.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"cv_cumulative\"]",
+    "percent": 40.0,
+    "percent_exact": "40",
+    "rank": 26,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 500.0,
+    "amount_exact": "500.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-DUP\", \"sv_cumulative\"]",
+    "percent": 50.0,
+    "percent_exact": "50",
+    "rank": 27,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -400.0,
+    "amount_exact": "-400.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-DUP",
+    "favourable": false,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"cv_cumulative\"]",
+    "percent": -19.05,
+    "percent_exact": "-19.04761904761904761904761905",
+    "rank": 28,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   },
+   {
+    "amount": 100.0,
+    "amount_exact": "100.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-DUP",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"B-2.1.1\", \"B-2.1.1.1\", \"CA-DUP\", \"sv_cumulative\"]",
+    "percent": 5.0,
+    "percent_exact": "5",
+    "rank": 29,
+    "under": "B-2 / B-2.1 / B-2.1.1 / B-2.1.1.1"
+   }
+  ],
+  "selection": {
+   "at_control_account": true,
+   "at_zero": 26,
+   "candidates": 29,
+   "categories": [
+    {
+     "id": "cv_current",
+     "label": "CV, current period"
+    },
+    {
+     "id": "cv_cumulative",
+     "label": "CV, cumulative"
+    },
+    {
+     "id": "sv_current",
+     "label": "SV, current period"
+    },
+    {
+     "id": "sv_cumulative",
+     "label": "SV, cumulative"
+    },
+    {
+     "id": "vac",
+     "label": "VAC"
+    }
+   ],
+   "form": "standard",
+   "level": "control_account",
+   "not_carried": [],
+   "not_declared": [],
+   "period": "P11",
+   "standard": {
+    "count": 15,
+    "level": "the control account"
+   }
+  },
+  "sources": [
+   {
+    "data_as_of": "2026-11-01T00:00:00Z",
+    "label": "program_b",
+    "snippet": "Data as of: 2026-11-01T00:00:00Z. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001)",
+    "type": "catalog_asset",
+    "uri": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+   }
+  ],
+  "target": {
+   "domain": "finance"
+  },
+  "title": "Variance candidates, P11: all 29, ranked; declared: the standard's 15 in total, at the control account",
+  "value_label": "Variance candidates",
+  "verdict": "29 candidate(s) are ranked by size, none dropped, under the declaration: the standard's 15 in total at the control account. Choosing among them is left to the people responsible for the program. 26 figure(s) are exactly zero and are not listed."
+ },
+ "bb-standard-P2": {
+  "absent_reason": {
+   "percent": "the base is zero"
+  },
+  "artifact_id": "fin:fin_b_variance_candidates:585fe1ab6b30ed98",
+  "columns": [
+   {
+    "key": "rank",
+    "label": "Rank"
+   },
+   {
+    "key": "element",
+    "label": "control_account"
+   },
+   {
+    "key": "under",
+    "label": "Under"
+   },
+   {
+    "key": "category",
+    "label": "Category"
+   },
+   {
+    "key": "amount",
+    "label": "Amount"
+   },
+   {
+    "key": "percent",
+    "label": "Percent"
+   }
+  ],
+  "data_provenance": "SYNTHETIC program B fixture, not a real program. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001) Read: period P2, cumulative. Source: urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)",
+  "data_source": {
+   "kind": "asset",
+   "urn": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+  },
+  "measure": "fin_b_variance_candidates",
+  "method": {
+   "measure_id": "fin_b_variance_candidates",
+   "module_sha256": "c771c3582cc22781d99a03d7a4b874487a6b81cd2f72106463630fd6888c0ef0",
+   "name": "Program B variance candidates",
+   "version": "1.0.0"
+  },
+  "output_uri": "http://invincible-agent/fin#DeclaredMeasureSeries",
+  "render": {
+   "shape": "INSTANCES_BY_PROPERTY",
+   "value_label": "Variance candidates"
+  },
+  "row_identity": {
+   "key": "identity"
+  },
+  "rows": [
+   {
+    "amount": 993.0,
+    "amount_exact": "993.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"vac\"]",
+    "percent": 0.99,
+    "percent_exact": "0.993",
+    "rank": 1,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 923.0,
+    "amount_exact": "923.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-I",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.2\", \"B-2.2.1\", \"B-2.2.1.1\", \"CA-I\", \"vac\"]",
+    "percent": 0.08,
+    "percent_exact": "0.08390909090909090909090909091",
+    "rank": 2,
+    "under": "B-2 / B-2.2 / B-2.2.1 / B-2.2.1.1"
+   },
+   {
+    "amount": 200.0,
+    "amount_exact": "200.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"cv_current\"]",
+    "percent": 16.67,
+    "percent_exact": "16.66666666666666666666666667",
+    "rank": 3,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 200.0,
+    "amount_exact": "200.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"cv_cumulative\"]",
+    "percent": 16.67,
+    "percent_exact": "16.66666666666666666666666667",
+    "rank": 3,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 200.0,
+    "amount_exact": "200.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"sv_current\"]",
+    "percent": 20.0,
+    "percent_exact": "20",
+    "rank": 3,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 200.0,
+    "amount_exact": "200.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-A",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-A\", \"sv_cumulative\"]",
+    "percent": 20.0,
+    "percent_exact": "20",
+    "rank": 3,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -49.0,
+    "amount_exact": "-49.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-E",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"vac\"]",
+    "percent": -0.01,
+    "percent_exact": "-0.007",
+    "rank": 7,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -28.0,
+    "amount_exact": "-28.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-D",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"vac\"]",
+    "percent": -0.01,
+    "percent_exact": "-0.007",
+    "rank": 8,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -10.0,
+    "amount_exact": "-10.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-D",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"cv_cumulative\"]",
+    "percent": -50.0,
+    "percent_exact": "-50",
+    "rank": 9,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10.0,
+    "amount_exact": "10.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-D",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-D\", \"sv_cumulative\"]",
+    "percent": 100.0,
+    "percent_exact": "100",
+    "rank": 9,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": -10.0,
+    "amount_exact": "-10.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-E",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"cv_cumulative\"]",
+    "percent": -50.0,
+    "percent_exact": "-50",
+    "rank": 9,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   },
+   {
+    "amount": 10.0,
+    "amount_exact": "10.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-E",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"B-1.1.1\", \"B-1.1.1.1\", \"CA-E\", \"sv_cumulative\"]",
+    "percent": 100.0,
+    "percent_exact": "100",
+    "rank": 9,
+    "under": "B-1 / B-1.1 / B-1.1.1 / B-1.1.1.1"
+   }
+  ],
+  "selection": {
+   "at_control_account": true,
+   "at_zero": 8,
+   "candidates": 12,
+   "categories": [
+    {
+     "id": "cv_current",
+     "label": "CV, current period"
+    },
+    {
+     "id": "cv_cumulative",
+     "label": "CV, cumulative"
+    },
+    {
+     "id": "sv_current",
+     "label": "SV, current period"
+    },
+    {
+     "id": "sv_cumulative",
+     "label": "SV, cumulative"
+    },
+    {
+     "id": "vac",
+     "label": "VAC"
+    }
+   ],
+   "form": "standard",
+   "level": "control_account",
+   "not_carried": [],
+   "not_declared": [],
+   "period": "P2",
+   "standard": {
+    "count": 15,
+    "level": "the control account"
+   }
+  },
+  "sources": [
+   {
+    "data_as_of": "2026-11-01T00:00:00Z",
+    "label": "program_b",
+    "snippet": "Data as of: 2026-11-01T00:00:00Z. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001)",
+    "type": "catalog_asset",
+    "uri": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+   }
+  ],
+  "target": {
+   "domain": "finance"
+  },
+  "title": "Variance candidates, P2: all 12, ranked; declared: the standard's 15 in total, at the control account",
+  "value_label": "Variance candidates",
+  "verdict": "12 candidate(s) are ranked by size, none dropped, under the declaration: the standard's 15 in total at the control account. Choosing among them is left to the people responsible for the program. 8 figure(s) are exactly zero and are not listed."
+ },
+ "bb-wbs2-P10": {
+  "absent_reason": {
+   "percent": "the base is zero"
+  },
+  "artifact_id": "fin:fin_b_variance_candidates:ba3cf54ec78baf07",
+  "columns": [
+   {
+    "key": "rank",
+    "label": "Rank"
+   },
+   {
+    "key": "element",
+    "label": "wbs_2"
+   },
+   {
+    "key": "under",
+    "label": "Under"
+   },
+   {
+    "key": "category",
+    "label": "Category"
+   },
+   {
+    "key": "amount",
+    "label": "Amount"
+   },
+   {
+    "key": "percent",
+    "label": "Percent"
+   }
+  ],
+  "data_provenance": "SYNTHETIC program B fixture, not a real program. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001) Read: period P10, cumulative. Source: urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)",
+  "data_source": {
+   "kind": "asset",
+   "urn": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+  },
+  "measure": "fin_b_variance_candidates",
+  "method": {
+   "measure_id": "fin_b_variance_candidates",
+   "module_sha256": "c771c3582cc22781d99a03d7a4b874487a6b81cd2f72106463630fd6888c0ef0",
+   "name": "Program B variance candidates",
+   "version": "1.0.0"
+  },
+  "output_uri": "http://invincible-agent/fin#DeclaredMeasureSeries",
+  "render": {
+   "shape": "INSTANCES_BY_PROPERTY",
+   "value_label": "Variance candidates"
+  },
+  "row_identity": {
+   "key": "identity"
+  },
+  "rows": [
+   {
+    "amount": 190100.0,
+    "amount_exact": "190100.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "B-2.1",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"sv_current\"]",
+    "percent": 9505.0,
+    "percent_exact": "9505",
+    "rank": 1,
+    "under": "B-2"
+   },
+   {
+    "amount": 190100.0,
+    "amount_exact": "190100.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "B-2.1",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"sv_cumulative\"]",
+    "percent": 9505.0,
+    "percent_exact": "9505",
+    "rank": 1,
+    "under": "B-2"
+   },
+   {
+    "amount": 149600.0,
+    "amount_exact": "149600.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "B-2.1",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"cv_current\"]",
+    "percent": 77.88,
+    "percent_exact": "77.87610619469026548672566372",
+    "rank": 3,
+    "under": "B-2"
+   },
+   {
+    "amount": 149600.0,
+    "amount_exact": "149600.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "B-2.1",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"cv_cumulative\"]",
+    "percent": 77.88,
+    "percent_exact": "77.87610619469026548672566372",
+    "rank": 3,
+    "under": "B-2"
+   },
+   {
+    "amount": 100720.0,
+    "amount_exact": "100720.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "B-1.1",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"sv_cumulative\"]",
+    "percent": 6.71,
+    "percent_exact": "6.705636409635024833224590884",
+    "rank": 5,
+    "under": "B-1"
+   },
+   {
+    "amount": 100500.0,
+    "amount_exact": "100500.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "B-1.1",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"sv_current\"]",
+    "percent": 6.7,
+    "percent_exact": "6.695536309127248500999333777",
+    "rank": 6,
+    "under": "B-1"
+   },
+   {
+    "amount": 10780.01,
+    "amount_exact": "10780.01",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "B-1.1",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"cv_cumulative\"]",
+    "percent": 0.67,
+    "percent_exact": "0.6725987995557607596990154361",
+    "rank": 7,
+    "under": "B-1"
+   },
+   {
+    "amount": 10600.01,
+    "amount_exact": "10600.01",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "B-1.1",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"cv_current\"]",
+    "percent": 0.66,
+    "percent_exact": "0.6618801123946300343428036216",
+    "rank": 8,
+    "under": "B-1"
+   },
+   {
+    "amount": -9175.0,
+    "amount_exact": "-9175.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "B-2.1",
+    "favourable": false,
+    "identity": "[\"B-2\", \"B-2.1\", \"vac\"]",
+    "percent": -0.37,
+    "percent_exact": "-0.367",
+    "rank": 9,
+    "under": "B-2"
+   },
+   {
+    "amount": 8923.0,
+    "amount_exact": "8923.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "B-2.2",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.2\", \"vac\"]",
+    "percent": 0.81,
+    "percent_exact": "0.8111818181818181818181818182",
+    "rank": 10,
+    "under": "B-2"
+   },
+   {
+    "amount": 8790.0,
+    "amount_exact": "8790.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "B-1.1",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"vac\"]",
+    "percent": 0.29,
+    "percent_exact": "0.293",
+    "rank": 11,
+    "under": "B-1"
+   }
+  ],
+  "selection": {
+   "at_control_account": false,
+   "at_zero": 4,
+   "candidates": 11,
+   "categories": [
+    {
+     "id": "cv_current",
+     "label": "CV, current period"
+    },
+    {
+     "id": "cv_cumulative",
+     "label": "CV, cumulative"
+    },
+    {
+     "id": "sv_current",
+     "label": "SV, current period"
+    },
+    {
+     "id": "sv_cumulative",
+     "label": "SV, cumulative"
+    },
+    {
+     "id": "vac",
+     "label": "VAC"
+    }
+   ],
+   "count": 4,
+   "form": "count",
+   "level": "wbs_2",
+   "not_carried": [],
+   "not_declared": [],
+   "period": "P10"
+  },
+  "sources": [
+   {
+    "data_as_of": "2026-11-01T00:00:00Z",
+    "label": "program_b",
+    "snippet": "Data as of: 2026-11-01T00:00:00Z. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001)",
+    "type": "catalog_asset",
+    "uri": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+   }
+  ],
+  "target": {
+   "domain": "finance"
+  },
+  "title": "Variance candidates, P10: all 11, ranked; declared: 4 in total, at wbs_2",
+  "value_label": "Variance candidates",
+  "verdict": "11 candidate(s) are ranked by size, none dropped, under the declaration: the program declares 4 in total at wbs_2. Choosing among them is left to the people responsible for the program. 4 figure(s) are exactly zero and are not listed."
+ },
+ "bb-wbs2-P12": {
+  "absent_reason": {
+   "percent": "the base is zero"
+  },
+  "artifact_id": "fin:fin_b_variance_candidates:3ee17d13d2e09ef0",
+  "columns": [
+   {
+    "key": "rank",
+    "label": "Rank"
+   },
+   {
+    "key": "element",
+    "label": "wbs_2"
+   },
+   {
+    "key": "under",
+    "label": "Under"
+   },
+   {
+    "key": "category",
+    "label": "Category"
+   },
+   {
+    "key": "amount",
+    "label": "Amount"
+   },
+   {
+    "key": "percent",
+    "label": "Percent"
+   }
+  ],
+  "data_provenance": "SYNTHETIC program B fixture, not a real program. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001) Read: period P12, cumulative. Source: urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)",
+  "data_source": {
+   "kind": "asset",
+   "urn": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+  },
+  "measure": "fin_b_variance_candidates",
+  "method": {
+   "measure_id": "fin_b_variance_candidates",
+   "module_sha256": "c771c3582cc22781d99a03d7a4b874487a6b81cd2f72106463630fd6888c0ef0",
+   "name": "Program B variance candidates",
+   "version": "1.0.0"
+  },
+  "output_uri": "http://invincible-agent/fin#DeclaredMeasureSeries",
+  "render": {
+   "shape": "INSTANCES_BY_PROPERTY",
+   "value_label": "Variance candidates"
+  },
+  "row_identity": {
+   "key": "identity"
+  },
+  "rows": [
+   {
+    "amount": 190100.0,
+    "amount_exact": "190100.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "B-2.1",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"sv_cumulative\"]",
+    "percent": 9505.0,
+    "percent_exact": "9505",
+    "rank": 1,
+    "under": "B-2"
+   },
+   {
+    "amount": 149600.0,
+    "amount_exact": "149600.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "B-2.1",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.1\", \"cv_cumulative\"]",
+    "percent": 77.88,
+    "percent_exact": "77.87610619469026548672566372",
+    "rank": 2,
+    "under": "B-2"
+   },
+   {
+    "amount": 102721.0,
+    "amount_exact": "102721.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "B-1.1",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"sv_cumulative\"]",
+    "percent": 6.81,
+    "percent_exact": "6.807128595294565151843479978",
+    "rank": 3,
+    "under": "B-1"
+   },
+   {
+    "amount": 19679.01,
+    "amount_exact": "19679.01",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "B-1.1",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"cv_cumulative\"]",
+    "percent": 1.22,
+    "percent_exact": "1.220977675086955604557056899",
+    "rank": 4,
+    "under": "B-1"
+   },
+   {
+    "amount": 10790.0,
+    "amount_exact": "10790.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "B-1.1",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"vac\"]",
+    "percent": 0.36,
+    "percent_exact": "0.3596666666666666666666666667",
+    "rank": 5,
+    "under": "B-1"
+   },
+   {
+    "amount": -9175.0,
+    "amount_exact": "-9175.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "B-2.1",
+    "favourable": false,
+    "identity": "[\"B-2\", \"B-2.1\", \"vac\"]",
+    "percent": -0.37,
+    "percent_exact": "-0.367",
+    "rank": 6,
+    "under": "B-2"
+   },
+   {
+    "amount": 8923.0,
+    "amount_exact": "8923.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "B-2.2",
+    "favourable": true,
+    "identity": "[\"B-2\", \"B-2.2\", \"vac\"]",
+    "percent": 0.81,
+    "percent_exact": "0.8111818181818181818181818182",
+    "rank": 7,
+    "under": "B-2"
+   },
+   {
+    "amount": -1.0,
+    "amount_exact": "-1.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "B-1.1",
+    "favourable": false,
+    "identity": "[\"B-1\", \"B-1.1\", \"cv_current\"]",
+    "percent": -50.0,
+    "percent_exact": "-50",
+    "rank": 8,
+    "under": "B-1"
+   },
+   {
+    "amount": 1.0,
+    "amount_exact": "1.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "B-1.1",
+    "favourable": true,
+    "identity": "[\"B-1\", \"B-1.1\", \"sv_current\"]",
+    "percent": 100.0,
+    "percent_exact": "100",
+    "rank": 8,
+    "under": "B-1"
+   }
+  ],
+  "selection": {
+   "at_control_account": false,
+   "at_zero": 6,
+   "candidates": 9,
+   "categories": [
+    {
+     "id": "cv_current",
+     "label": "CV, current period"
+    },
+    {
+     "id": "cv_cumulative",
+     "label": "CV, cumulative"
+    },
+    {
+     "id": "sv_current",
+     "label": "SV, current period"
+    },
+    {
+     "id": "sv_cumulative",
+     "label": "SV, cumulative"
+    },
+    {
+     "id": "vac",
+     "label": "VAC"
+    }
+   ],
+   "count": 4,
+   "form": "count",
+   "level": "wbs_2",
+   "not_carried": [],
+   "not_declared": [],
+   "period": "P12"
+  },
+  "sources": [
+   {
+    "data_as_of": "2026-11-01T00:00:00Z",
+    "label": "program_b",
+    "snippet": "Data as of: 2026-11-01T00:00:00Z. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001)",
+    "type": "catalog_asset",
+    "uri": "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+   }
+  ],
+  "target": {
+   "domain": "finance"
+  },
+  "title": "Variance candidates, P12: all 9, ranked; declared: 4 in total, at wbs_2",
+  "value_label": "Variance candidates",
+  "verdict": "9 candidate(s) are ranked by size, none dropped, under the declaration: the program declares 4 in total at wbs_2. Choosing among them is left to the people responsible for the program. 6 figure(s) are exactly zero and are not listed."
+ },
+ "ev-FY26-03": {
+  "absent_reason": {
+   "percent": "the base is zero"
+  },
+  "artifact_id": "fin:fin_variance_candidates:7f83fe24c57933e9",
+  "columns": [
+   {
+    "key": "rank",
+    "label": "Rank"
+   },
+   {
+    "key": "element",
+    "label": "control_account"
+   },
+   {
+    "key": "category",
+    "label": "Category"
+   },
+   {
+    "key": "amount",
+    "label": "Amount"
+   },
+   {
+    "key": "percent",
+    "label": "Percent"
+   }
+  ],
+  "data_provenance": "SYNTHETIC earned-value fixture, not a real program. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001) Read: period FY26-03, cumulative. Source: urn:li:dataset:(urn:li:dataPlatform:s3,ev_fixture,PROD)",
+  "data_source": {
+   "kind": "asset",
+   "urn": "urn:li:dataset:(urn:li:dataPlatform:s3,ev_fixture,PROD)"
+  },
+  "measure": "fin_variance_candidates",
+  "method": {
+   "measure_id": "fin_variance_candidates",
+   "module_sha256": "c771c3582cc22781d99a03d7a4b874487a6b81cd2f72106463630fd6888c0ef0",
+   "name": "Variance candidates",
+   "version": "1.0.0"
+  },
+  "output_uri": "http://invincible-agent/fin#DeclaredMeasureSeries",
+  "render": {
+   "shape": "INSTANCES_BY_PROPERTY",
+   "value_label": "Variance candidates"
+  },
+  "row_identity": {
+   "key": "identity"
+  },
+  "rows": [
+   {
+    "amount": -5492.0,
+    "amount_exact": "-5492.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-02",
+    "favourable": false,
+    "identity": "[\"CA-02\", \"vac\"]",
+    "percent": -0.59,
+    "percent_exact": "-0.5918103448275862068965517241",
+    "rank": 1
+   },
+   {
+    "amount": -4242.0,
+    "amount_exact": "-4242.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-08",
+    "favourable": false,
+    "identity": "[\"CA-08\", \"vac\"]",
+    "percent": -1.08,
+    "percent_exact": "-1.079389312977099236641221374",
+    "rank": 2
+   },
+   {
+    "amount": -4082.0,
+    "amount_exact": "-4082.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-06",
+    "favourable": false,
+    "identity": "[\"CA-06\", \"vac\"]",
+    "percent": -0.4,
+    "percent_exact": "-0.4041584158415841584158415842",
+    "rank": 3
+   },
+   {
+    "amount": -3772.0,
+    "amount_exact": "-3772.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-03",
+    "favourable": false,
+    "identity": "[\"CA-03\", \"vac\"]",
+    "percent": -0.55,
+    "percent_exact": "-0.5466666666666666666666666667",
+    "rank": 4
+   },
+   {
+    "amount": -2272.0,
+    "amount_exact": "-2272.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-07",
+    "favourable": false,
+    "identity": "[\"CA-07\", \"vac\"]",
+    "percent": -0.27,
+    "percent_exact": "-0.2691943127962085308056872038",
+    "rank": 5
+   },
+   {
+    "amount": -2168.25,
+    "amount_exact": "-2168.25",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-03",
+    "favourable": false,
+    "identity": "[\"CA-03\", \"sv_cumulative\"]",
+    "percent": -53.11,
+    "percent_exact": "-53.11409149366158368546757303",
+    "rank": 6
+   },
+   {
+    "amount": -1912.5,
+    "amount_exact": "-1912.50",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-03",
+    "favourable": false,
+    "identity": "[\"CA-03\", \"cv_cumulative\"]",
+    "percent": -99.92,
+    "percent_exact": "-99.92163009404388714733542320",
+    "rank": 7
+   },
+   {
+    "amount": 1673.25,
+    "amount_exact": "1673.25",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-07",
+    "favourable": true,
+    "identity": "[\"CA-07\", \"cv_cumulative\"]",
+    "percent": 41.59,
+    "percent_exact": "41.58951096750139812340769279",
+    "rank": 8
+   },
+   {
+    "amount": 1458.0,
+    "amount_exact": "1458.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-06",
+    "favourable": true,
+    "identity": "[\"CA-06\", \"cv_cumulative\"]",
+    "percent": 37.71,
+    "percent_exact": "37.71096023278370514064015519",
+    "rank": 9
+   },
+   {
+    "amount": -1428.25,
+    "amount_exact": "-1428.25",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-08",
+    "favourable": false,
+    "identity": "[\"CA-08\", \"sv_cumulative\"]",
+    "percent": -37.85,
+    "percent_exact": "-37.84696919509771447499171911",
+    "rank": 10
+   },
+   {
+    "amount": -1248.0,
+    "amount_exact": "-1248.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-01",
+    "favourable": false,
+    "identity": "[\"CA-01\", \"sv_cumulative\"]",
+    "percent": -31.37,
+    "percent_exact": "-31.36663524976437323279924599",
+    "rank": 11
+   },
+   {
+    "amount": -1062.0,
+    "amount_exact": "-1062.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-05",
+    "favourable": false,
+    "identity": "[\"CA-05\", \"vac\"]",
+    "percent": -0.08,
+    "percent_exact": "-0.08076045627376425855513307985",
+    "rank": 12
+   },
+   {
+    "amount": 901.75,
+    "amount_exact": "901.75",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-07",
+    "favourable": true,
+    "identity": "[\"CA-07\", \"sv_current\"]",
+    "percent": 255.45,
+    "percent_exact": "255.4532577903682719546742210",
+    "rank": 13
+   },
+   {
+    "amount": 900.75,
+    "amount_exact": "900.75",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-07",
+    "favourable": true,
+    "identity": "[\"CA-07\", \"sv_cumulative\"]",
+    "percent": 28.85,
+    "percent_exact": "28.84707766212970376301040833",
+    "rank": 14
+   },
+   {
+    "amount": -854.25,
+    "amount_exact": "-854.25",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-08",
+    "favourable": false,
+    "identity": "[\"CA-08\", \"sv_current\"]",
+    "percent": -56.73,
+    "percent_exact": "-56.73252531960816868670097958",
+    "rank": 15
+   },
+   {
+    "amount": 765.75,
+    "amount_exact": "765.75",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-05",
+    "favourable": true,
+    "identity": "[\"CA-05\", \"sv_cumulative\"]",
+    "percent": 32.99,
+    "percent_exact": "32.99224472210254200775527790",
+    "rank": 16
+   },
+   {
+    "amount": 765.75,
+    "amount_exact": "765.75",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-06",
+    "favourable": true,
+    "identity": "[\"CA-06\", \"sv_cumulative\"]",
+    "percent": 24.7,
+    "percent_exact": "24.69762941461054668601838413",
+    "rank": 16
+   },
+   {
+    "amount": -706.0,
+    "amount_exact": "-706.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-08",
+    "favourable": false,
+    "identity": "[\"CA-08\", \"cv_cumulative\"]",
+    "percent": -30.1,
+    "percent_exact": "-30.10019185674696226817309742",
+    "rank": 18
+   },
+   {
+    "amount": 678.0,
+    "amount_exact": "678.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-04",
+    "favourable": true,
+    "identity": "[\"CA-04\", \"vac\"]",
+    "percent": 0.05,
+    "percent_exact": "0.05167682926829268292682926829",
+    "rank": 19
+   },
+   {
+    "amount": -593.5,
+    "amount_exact": "-593.50",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-02",
+    "favourable": false,
+    "identity": "[\"CA-02\", \"sv_cumulative\"]",
+    "percent": -14.42,
+    "percent_exact": "-14.42021502763773309846322056",
+    "rank": 20
+   },
+   {
+    "amount": -492.0,
+    "amount_exact": "-492.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-03",
+    "favourable": false,
+    "identity": "[\"CA-03\", \"sv_current\"]",
+    "percent": -34.85,
+    "percent_exact": "-34.85036302461483973791393660",
+    "rank": 21
+   },
+   {
+    "amount": -475.0,
+    "amount_exact": "-475.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-08",
+    "favourable": false,
+    "identity": "[\"CA-08\", \"cv_current\"]",
+    "percent": -72.91,
+    "percent_exact": "-72.90867229470452801227935533",
+    "rank": 22
+   },
+   {
+    "amount": 390.25,
+    "amount_exact": "390.25",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-04",
+    "favourable": true,
+    "identity": "[\"CA-04\", \"sv_cumulative\"]",
+    "percent": 10.05,
+    "percent_exact": "10.04957187922487607030193781",
+    "rank": 23
+   },
+   {
+    "amount": 386.75,
+    "amount_exact": "386.75",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-04",
+    "favourable": true,
+    "identity": "[\"CA-04\", \"cv_cumulative\"]",
+    "percent": 9.05,
+    "percent_exact": "9.049959049959049959049959050",
+    "rank": 24
+   },
+   {
+    "amount": 375.75,
+    "amount_exact": "375.75",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-01",
+    "favourable": true,
+    "identity": "[\"CA-01\", \"cv_current\"]",
+    "percent": 24.8,
+    "percent_exact": "24.79788813727107737997030193",
+    "rank": 25
+   },
+   {
+    "amount": 372.0,
+    "amount_exact": "372.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-06",
+    "favourable": true,
+    "identity": "[\"CA-06\", \"cv_current\"]",
+    "percent": 40.22,
+    "percent_exact": "40.21621621621621621621621622",
+    "rank": 26
+   },
+   {
+    "amount": -334.0,
+    "amount_exact": "-334.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-05",
+    "favourable": false,
+    "identity": "[\"CA-05\", \"cv_current\"]",
+    "percent": -49.81,
+    "percent_exact": "-49.81357196122296793437733035",
+    "rank": 27
+   },
+   {
+    "amount": -323.5,
+    "amount_exact": "-323.50",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-04",
+    "favourable": false,
+    "identity": "[\"CA-04\", \"sv_current\"]",
+    "percent": -19.69,
+    "percent_exact": "-19.69258864708567950083701111",
+    "rank": 28
+   },
+   {
+    "amount": -316.0,
+    "amount_exact": "-316.00",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-03",
+    "favourable": false,
+    "identity": "[\"CA-03\", \"cv_current\"]",
+    "percent": -34.36,
+    "percent_exact": "-34.35716227235661864637129655",
+    "rank": 29
+   },
+   {
+    "amount": -271.75,
+    "amount_exact": "-271.75",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-05",
+    "favourable": false,
+    "identity": "[\"CA-05\", \"cv_cumulative\"]",
+    "percent": -8.8,
+    "percent_exact": "-8.803757997894225317890985665",
+    "rank": 30
+   },
+   {
+    "amount": 238.5,
+    "amount_exact": "238.50",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-07",
+    "favourable": true,
+    "identity": "[\"CA-07\", \"cv_current\"]",
+    "percent": 19.01,
+    "percent_exact": "19.00777047220561864913329348",
+    "rank": 31
+   },
+   {
+    "amount": 186.0,
+    "amount_exact": "186.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-06",
+    "favourable": true,
+    "identity": "[\"CA-06\", \"sv_current\"]",
+    "percent": 25.17,
+    "percent_exact": "25.16914749661705006765899865",
+    "rank": 32
+   },
+   {
+    "amount": -179.75,
+    "amount_exact": "-179.75",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-04",
+    "favourable": false,
+    "identity": "[\"CA-04\", \"cv_current\"]",
+    "percent": -13.63,
+    "percent_exact": "-13.62516581390941823005495547",
+    "rank": 33
+   },
+   {
+    "amount": 170.0,
+    "amount_exact": "170.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-02",
+    "favourable": true,
+    "identity": "[\"CA-02\", \"sv_current\"]",
+    "percent": 17.44,
+    "percent_exact": "17.44036932546806873557322390",
+    "rank": 34
+   },
+   {
+    "amount": 159.5,
+    "amount_exact": "159.50",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-01",
+    "favourable": true,
+    "identity": "[\"CA-01\", \"cv_cumulative\"]",
+    "percent": 5.84,
+    "percent_exact": "5.840886203423967774420946626",
+    "rank": 35
+   },
+   {
+    "amount": 126.5,
+    "amount_exact": "126.50",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-02",
+    "favourable": true,
+    "identity": "[\"CA-02\", \"cv_cumulative\"]",
+    "percent": 3.59,
+    "percent_exact": "3.591454326069983675207608773",
+    "rank": 36
+   },
+   {
+    "amount": -66.5,
+    "amount_exact": "-66.50",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-02",
+    "favourable": false,
+    "identity": "[\"CA-02\", \"cv_current\"]",
+    "percent": -5.81,
+    "percent_exact": "-5.809128630705394190871369295",
+    "rank": 37
+   },
+   {
+    "amount": 39.0,
+    "amount_exact": "39.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-05",
+    "favourable": true,
+    "identity": "[\"CA-05\", \"sv_current\"]",
+    "percent": 6.18,
+    "percent_exact": "6.175771971496437054631828979",
+    "rank": 38
+   },
+   {
+    "amount": 36.25,
+    "amount_exact": "36.25",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-01",
+    "favourable": true,
+    "identity": "[\"CA-01\", \"sv_current\"]",
+    "percent": 2.45,
+    "percent_exact": "2.450980392156862745098039216",
+    "rank": 39
+   },
+   {
+    "amount": -12.0,
+    "amount_exact": "-12.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-01",
+    "favourable": false,
+    "identity": "[\"CA-01\", \"vac\"]",
+    "percent": -0.0,
+    "percent_exact": "-0.002850356294536817102137767221",
+    "rank": 40
+   }
+  ],
+  "selection": {
+   "at_control_account": true,
+   "at_zero": 0,
+   "candidates": 40,
+   "categories": [
+    {
+     "id": "cv_current",
+     "label": "CV, current period"
+    },
+    {
+     "id": "cv_cumulative",
+     "label": "CV, cumulative"
+    },
+    {
+     "id": "sv_current",
+     "label": "SV, current period"
+    },
+    {
+     "id": "sv_cumulative",
+     "label": "SV, cumulative"
+    },
+    {
+     "id": "vac",
+     "label": "VAC"
+    }
+   ],
+   "form": "standard",
+   "level": "control_account",
+   "not_carried": [],
+   "not_declared": [],
+   "period": "FY26-03",
+   "standard": {
+    "count": 15,
+    "level": "the control account"
+   }
+  },
+  "sources": [
+   {
+    "data_as_of": "2026-11-01T00:00:00Z",
+    "label": "ev_fixture",
+    "snippet": "Data as of: 2026-11-01T00:00:00Z. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001)",
+    "type": "catalog_asset",
+    "uri": "urn:li:dataset:(urn:li:dataPlatform:s3,ev_fixture,PROD)"
+   }
+  ],
+  "target": {
+   "domain": "finance"
+  },
+  "title": "Variance candidates, FY26-03: all 40, ranked; declared: the standard's 15 in total, at the control account",
+  "value_label": "Variance candidates",
+  "verdict": "40 candidate(s) are ranked by size, none dropped, under the declaration: the standard's 15 in total at the control account. Choosing among them is left to the people responsible for the program."
+ },
+ "ev-FY26-05": {
+  "absent_reason": {
+   "percent": "the base is zero"
+  },
+  "artifact_id": "fin:fin_variance_candidates:a9d39f70a2aa509a",
+  "columns": [
+   {
+    "key": "rank",
+    "label": "Rank"
+   },
+   {
+    "key": "element",
+    "label": "control_account"
+   },
+   {
+    "key": "category",
+    "label": "Category"
+   },
+   {
+    "key": "amount",
+    "label": "Amount"
+   },
+   {
+    "key": "percent",
+    "label": "Percent"
+   }
+  ],
+  "data_provenance": "SYNTHETIC earned-value fixture, not a real program. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001) Read: period FY26-05, cumulative. Source: urn:li:dataset:(urn:li:dataPlatform:s3,ev_fixture,PROD)",
+  "data_source": {
+   "kind": "asset",
+   "urn": "urn:li:dataset:(urn:li:dataPlatform:s3,ev_fixture,PROD)"
+  },
+  "measure": "fin_variance_candidates",
+  "method": {
+   "measure_id": "fin_variance_candidates",
+   "module_sha256": "c771c3582cc22781d99a03d7a4b874487a6b81cd2f72106463630fd6888c0ef0",
+   "name": "Variance candidates",
+   "version": "1.0.0"
+  },
+  "output_uri": "http://invincible-agent/fin#DeclaredMeasureSeries",
+  "render": {
+   "shape": "INSTANCES_BY_PROPERTY",
+   "value_label": "Variance candidates"
+  },
+  "row_identity": {
+   "key": "identity"
+  },
+  "rows": [
+   {
+    "amount": -2940.0,
+    "amount_exact": "-2940.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-05",
+    "favourable": false,
+    "identity": "[\"CA-05\", \"vac\"]",
+    "percent": -0.22,
+    "percent_exact": "-0.2235741444866920152091254753",
+    "rank": 1
+   },
+   {
+    "amount": 2680.0,
+    "amount_exact": "2680.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-02",
+    "favourable": true,
+    "identity": "[\"CA-02\", \"vac\"]",
+    "percent": 0.29,
+    "percent_exact": "0.2887931034482758620689655172",
+    "rank": 2
+   },
+   {
+    "amount": -2639.0,
+    "amount_exact": "-2639.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-08",
+    "favourable": false,
+    "identity": "[\"CA-08\", \"sv_cumulative\"]",
+    "percent": -40.44,
+    "percent_exact": "-40.43669795058417927600076614",
+    "rank": 3
+   },
+   {
+    "amount": 2349.75,
+    "amount_exact": "2349.75",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-07",
+    "favourable": true,
+    "identity": "[\"CA-07\", \"sv_cumulative\"]",
+    "percent": 54.99,
+    "percent_exact": "54.99063889538965597940556986",
+    "rank": 4
+   },
+   {
+    "amount": -2144.0,
+    "amount_exact": "-2144.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-08",
+    "favourable": false,
+    "identity": "[\"CA-08\", \"cv_cumulative\"]",
+    "percent": -55.15,
+    "percent_exact": "-55.15467232619461058588976783",
+    "rank": 5
+   },
+   {
+    "amount": -1976.0,
+    "amount_exact": "-1976.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-03",
+    "favourable": false,
+    "identity": "[\"CA-03\", \"sv_cumulative\"]",
+    "percent": -33.84,
+    "percent_exact": "-33.83851357136741159345834404",
+    "rank": 6
+   },
+   {
+    "amount": -1904.0,
+    "amount_exact": "-1904.00",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-03",
+    "favourable": false,
+    "identity": "[\"CA-03\", \"cv_cumulative\"]",
+    "percent": -49.28,
+    "percent_exact": "-49.28173935550666494111556878",
+    "rank": 7
+   },
+   {
+    "amount": 1895.5,
+    "amount_exact": "1895.50",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-07",
+    "favourable": true,
+    "identity": "[\"CA-07\", \"cv_cumulative\"]",
+    "percent": 28.62,
+    "percent_exact": "28.62104110830093239213317731",
+    "rank": 8
+   },
+   {
+    "amount": 1854.0,
+    "amount_exact": "1854.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-01",
+    "favourable": true,
+    "identity": "[\"CA-01\", \"vac\"]",
+    "percent": 0.44,
+    "percent_exact": "0.4403800475059382422802850356",
+    "rank": 9
+   },
+   {
+    "amount": -1716.25,
+    "amount_exact": "-1716.25",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-05",
+    "favourable": false,
+    "identity": "[\"CA-05\", \"cv_cumulative\"]",
+    "percent": -36.84,
+    "percent_exact": "-36.83532757418039384021033428",
+    "rank": 10
+   },
+   {
+    "amount": -1704.75,
+    "amount_exact": "-1704.75",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-01",
+    "favourable": false,
+    "identity": "[\"CA-01\", \"sv_cumulative\"]",
+    "percent": -31.32,
+    "percent_exact": "-31.32292145153881488286632981",
+    "rank": 11
+   },
+   {
+    "amount": -1690.0,
+    "amount_exact": "-1690.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-04",
+    "favourable": false,
+    "identity": "[\"CA-04\", \"vac\"]",
+    "percent": -0.13,
+    "percent_exact": "-0.1288109756097560975609756098",
+    "rank": 12
+   },
+   {
+    "amount": 1660.0,
+    "amount_exact": "1660.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-03",
+    "favourable": true,
+    "identity": "[\"CA-03\", \"vac\"]",
+    "percent": 0.24,
+    "percent_exact": "0.2405797101449275362318840580",
+    "rank": 13
+   },
+   {
+    "amount": 1637.25,
+    "amount_exact": "1637.25",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-06",
+    "favourable": true,
+    "identity": "[\"CA-06\", \"cv_cumulative\"]",
+    "percent": 27.32,
+    "percent_exact": "27.31823301213865598798648480",
+    "rank": 14
+   },
+   {
+    "amount": 1615.75,
+    "amount_exact": "1615.75",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-02",
+    "favourable": true,
+    "identity": "[\"CA-02\", \"cv_cumulative\"]",
+    "percent": 25.21,
+    "percent_exact": "25.20572520572520572520572521",
+    "rank": 15
+   },
+   {
+    "amount": -1231.5,
+    "amount_exact": "-1231.50",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-04",
+    "favourable": false,
+    "identity": "[\"CA-04\", \"sv_current\"]",
+    "percent": -64.79,
+    "percent_exact": "-64.79021438905695120347231356",
+    "rank": 16
+   },
+   {
+    "amount": 1140.0,
+    "amount_exact": "1140.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-06",
+    "favourable": true,
+    "identity": "[\"CA-06\", \"vac\"]",
+    "percent": 0.11,
+    "percent_exact": "0.1128712871287128712871287129",
+    "rank": 17
+   },
+   {
+    "amount": 1090.0,
+    "amount_exact": "1090.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-08",
+    "favourable": true,
+    "identity": "[\"CA-08\", \"vac\"]",
+    "percent": 0.28,
+    "percent_exact": "0.2773536895674300254452926209",
+    "rank": 18
+   },
+   {
+    "amount": -1072.75,
+    "amount_exact": "-1072.75",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-08",
+    "favourable": false,
+    "identity": "[\"CA-08\", \"cv_current\"]",
+    "percent": -128.82,
+    "percent_exact": "-128.8201741218853197238066647",
+    "rank": 19
+   },
+   {
+    "amount": -1056.25,
+    "amount_exact": "-1056.25",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-04",
+    "favourable": false,
+    "identity": "[\"CA-04\", \"cv_cumulative\"]",
+    "percent": -18.5,
+    "percent_exact": "-18.49986863998598826517208162",
+    "rank": 20
+   },
+   {
+    "amount": 1047.5,
+    "amount_exact": "1047.50",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-07",
+    "favourable": true,
+    "identity": "[\"CA-07\", \"sv_current\"]",
+    "percent": 220.88,
+    "percent_exact": "220.8750658935160780179230364",
+    "rank": 21
+   },
+   {
+    "amount": -840.0,
+    "amount_exact": "-840.00",
+    "category": "VAC",
+    "category_id": "vac",
+    "element": "CA-07",
+    "favourable": false,
+    "identity": "[\"CA-07\", \"vac\"]",
+    "percent": -0.1,
+    "percent_exact": "-0.09952606635071090047393364929",
+    "rank": 22
+   },
+   {
+    "amount": 748.25,
+    "amount_exact": "748.25",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-01",
+    "favourable": true,
+    "identity": "[\"CA-01\", \"cv_current\"]",
+    "percent": 82.93,
+    "percent_exact": "82.93155998891659739540038792",
+    "rank": 23
+   },
+   {
+    "amount": -730.5,
+    "amount_exact": "-730.50",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-04",
+    "favourable": false,
+    "identity": "[\"CA-04\", \"cv_current\"]",
+    "percent": -109.15,
+    "percent_exact": "-109.1520358610384759058647740",
+    "rank": 24
+   },
+   {
+    "amount": -668.75,
+    "amount_exact": "-668.75",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-04",
+    "favourable": false,
+    "identity": "[\"CA-04\", \"sv_cumulative\"]",
+    "percent": -10.48,
+    "percent_exact": "-10.48485086034570611061027711",
+    "rank": 25
+   },
+   {
+    "amount": -632.25,
+    "amount_exact": "-632.25",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-02",
+    "favourable": false,
+    "identity": "[\"CA-02\", \"sv_cumulative\"]",
+    "percent": -8.98,
+    "percent_exact": "-8.977635782747603833865814696",
+    "rank": 26
+   },
+   {
+    "amount": -623.75,
+    "amount_exact": "-623.75",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-08",
+    "favourable": false,
+    "identity": "[\"CA-08\", \"sv_current\"]",
+    "percent": -42.83,
+    "percent_exact": "-42.82526604874699622382423618",
+    "rank": 27
+   },
+   {
+    "amount": 469.0,
+    "amount_exact": "469.00",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-06",
+    "favourable": true,
+    "identity": "[\"CA-06\", \"sv_cumulative\"]",
+    "percent": 8.49,
+    "percent_exact": "8.489840249807666199031542743",
+    "rank": 28
+   },
+   {
+    "amount": -435.75,
+    "amount_exact": "-435.75",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-02",
+    "favourable": false,
+    "identity": "[\"CA-02\", \"sv_current\"]",
+    "percent": -24.84,
+    "percent_exact": "-24.84321550741163055872291904",
+    "rank": 29
+   },
+   {
+    "amount": -341.5,
+    "amount_exact": "-341.50",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-05",
+    "favourable": false,
+    "identity": "[\"CA-05\", \"cv_current\"]",
+    "percent": -31.33,
+    "percent_exact": "-31.33027522935779816513761468",
+    "rank": 30
+   },
+   {
+    "amount": -303.25,
+    "amount_exact": "-303.25",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-03",
+    "favourable": false,
+    "identity": "[\"CA-03\", \"sv_current\"]",
+    "percent": -29.01,
+    "percent_exact": "-29.01219803874671131308299450",
+    "rank": 31
+   },
+   {
+    "amount": -301.0,
+    "amount_exact": "-301.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-05",
+    "favourable": false,
+    "identity": "[\"CA-05\", \"sv_current\"]",
+    "percent": -21.64,
+    "percent_exact": "-21.63910855499640546369518332",
+    "rank": 32
+   },
+   {
+    "amount": 282.25,
+    "amount_exact": "282.25",
+    "category": "CV, cumulative",
+    "category_id": "cv_cumulative",
+    "element": "CA-01",
+    "favourable": true,
+    "identity": "[\"CA-01\", \"cv_cumulative\"]",
+    "percent": 7.55,
+    "percent_exact": "7.551334358905758812119590663",
+    "rank": 33
+   },
+   {
+    "amount": 238.75,
+    "amount_exact": "238.75",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-06",
+    "favourable": true,
+    "identity": "[\"CA-06\", \"cv_current\"]",
+    "percent": 20.01,
+    "percent_exact": "20.00838047349675256652000838",
+    "rank": 34
+   },
+   {
+    "amount": 232.25,
+    "amount_exact": "232.25",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-02",
+    "favourable": true,
+    "identity": "[\"CA-02\", \"cv_current\"]",
+    "percent": 17.62,
+    "percent_exact": "17.61805423857386686895505405",
+    "rank": 35
+   },
+   {
+    "amount": 167.5,
+    "amount_exact": "167.50",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-01",
+    "favourable": true,
+    "identity": "[\"CA-01\", \"sv_current\"]",
+    "percent": 22.8,
+    "percent_exact": "22.79686968356583872065328343",
+    "rank": 36
+   },
+   {
+    "amount": 145.5,
+    "amount_exact": "145.50",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-07",
+    "favourable": true,
+    "identity": "[\"CA-07\", \"cv_current\"]",
+    "percent": 9.56,
+    "percent_exact": "9.561360275998028585510103499",
+    "rank": 37
+   },
+   {
+    "amount": -89.0,
+    "amount_exact": "-89.00",
+    "category": "SV, current period",
+    "category_id": "sv_current",
+    "element": "CA-06",
+    "favourable": false,
+    "identity": "[\"CA-06\", \"sv_current\"]",
+    "percent": -6.94,
+    "percent_exact": "-6.940924156755702866055761357",
+    "rank": 38
+   },
+   {
+    "amount": 41.25,
+    "amount_exact": "41.25",
+    "category": "CV, current period",
+    "category_id": "cv_current",
+    "element": "CA-03",
+    "favourable": true,
+    "identity": "[\"CA-03\", \"cv_current\"]",
+    "percent": 5.56,
+    "percent_exact": "5.559299191374663072776280323",
+    "rank": 39
+   },
+   {
+    "amount": -14.25,
+    "amount_exact": "-14.25",
+    "category": "SV, cumulative",
+    "category_id": "sv_cumulative",
+    "element": "CA-05",
+    "favourable": false,
+    "identity": "[\"CA-05\", \"sv_cumulative\"]",
+    "percent": -0.3,
+    "percent_exact": "-0.3049106665240184016261902215",
+    "rank": 40
+   }
+  ],
+  "selection": {
+   "at_control_account": true,
+   "at_zero": 0,
+   "candidates": 40,
+   "categories": [
+    {
+     "id": "cv_current",
+     "label": "CV, current period"
+    },
+    {
+     "id": "cv_cumulative",
+     "label": "CV, cumulative"
+    },
+    {
+     "id": "sv_current",
+     "label": "SV, current period"
+    },
+    {
+     "id": "sv_cumulative",
+     "label": "SV, cumulative"
+    },
+    {
+     "id": "vac",
+     "label": "VAC"
+    }
+   ],
+   "form": "standard",
+   "level": "control_account",
+   "not_carried": [],
+   "not_declared": [],
+   "period": "FY26-05",
+   "standard": {
+    "count": 15,
+    "level": "the control account"
+   }
+  },
+  "sources": [
+   {
+    "data_as_of": "2026-11-01T00:00:00Z",
+    "label": "ev_fixture",
+    "snippet": "Data as of: 2026-11-01T00:00:00Z. (as of 2026-11-01T00:00:00Z, ticket: tkt-0001)",
+    "type": "catalog_asset",
+    "uri": "urn:li:dataset:(urn:li:dataPlatform:s3,ev_fixture,PROD)"
+   }
+  ],
+  "target": {
+   "domain": "finance"
+  },
+  "title": "Variance candidates, FY26-05: all 40, ranked; declared: the standard's 15 in total, at the control account",
+  "value_label": "Variance candidates",
+  "verdict": "40 candidate(s) are ranked by size, none dropped, under the declaration: the standard's 15 in total at the control account. Choosing among them is left to the people responsible for the program."
+ }
+}
