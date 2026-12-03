@@ -168,6 +168,35 @@ def test_1_the_answers_address_is_the_versions(vw, fn):
     assert ids["PMB"] != ids["EAC"]
 
 
+def identical_versions(w):
+    """Serve two versions whose rows are the SAME rows: EAC is PMB with only its `version` column changed."""
+    pmb = w.base.with_columns(pl.lit("PMB").alias("version"))
+    eac = w.base.with_columns(pl.lit("EAC").alias("version"))
+    return put(w, w.mp, w.tmp, w.variant, pl.concat([pmb, eac]))
+
+
+@pytest.mark.parametrize("fn", BOTH)
+def test_1_two_versions_with_identical_rows_are_two_answers_at_two_addresses(vw, fn):
+    identical_versions(vw)
+    got = {v: ask_fn(vw, fn, version=v) for v in VERSIONS}
+    for v in VERSIONS:
+        assert got[v][0] == 200 and got[v][1]["version"] == v, got[v]
+    assert got["PMB"][1]["rows"], "control: the answer is not empty"
+    assert got["PMB"][1]["rows"] == got["EAC"][1]["rows"], "control: the rows are the same rows"
+    assert got["PMB"][1]["artifact_id"] != got["EAC"][1]["artifact_id"]
+
+
+@pytest.mark.parametrize("fn", BOTH)
+def test_1_a_defaulted_version_is_addressed_as_the_same_version_spoken(vw, fn):
+    identical_versions(vw)
+    overlay_with_defaults(vw.mp, vw.tmp, {FN_V: "PMB", FN_E: "PMB"})
+    status, defaulted = ask_fn(vw, fn)
+    assert status == 200 and defaulted["version_source"] == "default", defaulted
+    spoken = {v: ask_fn(vw, fn, version=v)[1] for v in VERSIONS}
+    assert defaulted["artifact_id"] == spoken["PMB"]["artifact_id"]
+    assert defaulted["artifact_id"] != spoken["EAC"]["artifact_id"]
+
+
 # -- 2. no version, no default: asked, and nothing read -----------------------------------------------------
 
 @pytest.mark.parametrize("fn", BOTH)
