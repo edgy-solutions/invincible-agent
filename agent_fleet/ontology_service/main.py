@@ -4096,6 +4096,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
     3. Call BAML ClassifyDomainIntent to strictly select the best match.
     """
     request, _ = await _bound(request, route="resolve", grant_field="domains")
+    _forget_named_thing(request)
     # Step 0: a DOCS caller's subject is a page. None means "not a DOCS question, or no page
     # won", and the class contest below runs exactly as before.
     _docs_bound = await _resolve_docs_subject(request)
@@ -5497,6 +5498,15 @@ class _KnownSlot(BaseModel):
     slots_json: str
     confidence: float = 0.9
     reasoning: str = ""
+
+
+def _forget_named_thing(request: ResolveRequest) -> None:
+    """Drop what an earlier ask of the same words kept. `/resolve` calls this before it decides
+    anything, so no path out of it leaves an older answer for `/fill_slots`."""
+    if _short_reuse.flag_on("IAGENT_ROUTING_SKIP_KNOWN_SLOT"):
+        key = _asker_key(request.user_email, request.domains, request.query)
+        if key is not None:
+            _NAMED_THINGS.take(key)
 
 
 def _remember_named_thing(request: ResolveRequest, name: str, class_uri: str) -> None:

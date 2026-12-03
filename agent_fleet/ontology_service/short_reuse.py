@@ -99,5 +99,11 @@ class ShortStore:
             return None
         return found[1]
 
+    def take(self, key):
+        """The live value, removed, or None."""
+        value = self.get(key)
+        self._items.pop(key, None)
+        return value
+
     def clear(self) -> None:
         self._items.clear()
