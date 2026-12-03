@@ -857,6 +857,22 @@ def holds_task_on_case(case_id: str, caller_id: str) -> bool:
             return cur.fetchone() is not None
 
 
+def open_task_ids_for_case(case_id: str) -> list[str]:
+    """The DISTINCT ids of the PENDING tasks the register holds for `case_id`, ordered by id.
+
+    A read of the id the runner minted and registered; it derives nothing from a key format."""
+    if not case_id:
+        return []
+    with _pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT DISTINCT task_id FROM human_task_projection "
+                "WHERE case_id = %s AND status = %s ORDER BY task_id",
+                (case_id, PENDING),
+            )
+            return [str(r[0]) for r in cur.fetchall()]
+
+
 # ── Case-1 fulfillment: write an asset_grants.yaml assertion + grant_sync ─────
 
 _ASSET_GRANTS_FILE = os.getenv("ASSET_GRANTS_FILE", "/app/policy/asset_grants.yaml")

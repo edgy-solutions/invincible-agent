@@ -1153,6 +1153,8 @@ _RESTATE_INGRESS_URL = os.getenv("RESTATE_INGRESS_URL", "http://restate:8080")
 #: How long the turn waits for the id of the TASK a just-opened acceptance case registered
 #: (Chris, 2026-11-07, saf: `task_id` is the runner's, not ours). Never a wait for the human.
 _ACCEPTANCE_TASK_WAIT_S = float(os.getenv("ACCEPTANCE_TASK_WAIT_S", "15.0"))
+#: The pause between two reads of the case's non-waiting `opened_task_now` inside that bound.
+_ACCEPTANCE_TASK_POLL_S = float(os.getenv("ACCEPTANCE_TASK_POLL_S", "0.5"))
 
 
 def _route_intent_timeout_s(env=os.environ) -> float:
@@ -12522,26 +12524,60 @@ async def _open_safety_acceptance(
             )
         _ar.raise_for_status()
         # THE TASK'S ID IS THE RUNNER'S: the instance mints it where it registers the task, and
-        # the case answers `opened_task`. Absent (never None) when unanswered; the case opened.
+        # the case answers `opened_task_now`. Absent (never None) when unanswered; the case opened.
+        #
+        # NEVER THE WAITING `opened_task`: an HTTP timeout does not cancel a Restate invocation,
+        # so a `.value()` waiter on a case that never resolves stays suspended for ever, one more
+        # per ask. `opened_task_now` answers at once; the door polls it within the bound.
         _tid = None
+        _source = ""
         _why = ""
-        try:
-            async with httpx.AsyncClient(timeout=_ACCEPTANCE_TASK_WAIT_S) as _tclient:
-                _tr = await _tclient.post(
-                    f"{_RESTATE_INGRESS_URL}/WorkflowRunner/"
-                    f"{_restate_key(_wf_key)}/opened_task",
-                    json={},
-                )
-            _tr.raise_for_status()
-            _got = (_tr.json() or {}).get("task_id")
-            if isinstance(_got, str) and _got:
-                _tid = _got
-            else:
-                _why = "the case answered no task id"
-        except Exception as _texc:  # noqa: BLE001 — the case opened; the card just lacks the id
-            _why = f"{type(_texc).__name__}: {_texc}"
+        _ended = False
+        _deadline = time.monotonic() + _ACCEPTANCE_TASK_WAIT_S
+        _now_url = (f"{_RESTATE_INGRESS_URL}/WorkflowRunner/"
+                    f"{_restate_key(_wf_key)}/opened_task_now")
+        async with httpx.AsyncClient() as _tclient:
+            while True:
+                _left = _deadline - time.monotonic()
+                if _left <= 0:
+                    break
+                try:
+                    _tr = await _tclient.post(_now_url, json={}, timeout=min(5.0, _left))
+                    _tr.raise_for_status()
+                    _ans = _tr.json() or {}
+                    _got = _ans.get("task_id")
+                    if isinstance(_got, str) and _got:
+                        _tid, _source = _got, "case"
+                        break
+                    if "task_id" in _ans:
+                        _ended = True
+                        _why = "the case answered no task id"
+                        break
+                except Exception as _texc:  # noqa: BLE001 — the case opened; poll again
+                    _why = f"{type(_texc).__name__}: {_texc}"
+                if _deadline - time.monotonic() <= 0:
+                    break
+                await asyncio.sleep(_ACCEPTANCE_TASK_POLL_S)
+        if not _tid and not _ended:
+            # THE REGISTER'S OWN ROW for this case: a read of the id the runner minted and
+            # registered, derived from no key format. Exactly one open task, or none is named.
+            try:
+                from starlette.concurrency import run_in_threadpool
+                from . import human_tasks as _ht
+                _open = await run_in_threadpool(_ht.open_task_ids_for_case, _wf_key)
+                if len(_open) == 1:
+                    _tid, _source = _open[0], "register"
+                elif not _open:
+                    _why = (f"the case has opened no task within {_ACCEPTANCE_TASK_WAIT_S:g}s "
+                            "and the register holds none for it")
+                else:
+                    _why = (f"the case has opened no task within {_ACCEPTANCE_TASK_WAIT_S:g}s "
+                            f"and the register holds {len(_open)} open tasks for it")
+            except Exception as _rexc:  # noqa: BLE001 — the card just lacks the id
+                _why = f"{type(_rexc).__name__}: {_rexc}"
         if _tid:
             rr["task_id"] = _tid
+            logger.info("safety acceptance task id: workflow=%s source=%s", _wf_key, _source)
         else:
             logger.warning(
                 "safety acceptance task id not answered: workflow=%s reason=%s", _wf_key, _why)
