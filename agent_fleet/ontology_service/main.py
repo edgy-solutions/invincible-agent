@@ -99,6 +99,13 @@ try:
     from inflight import CoalescingClient  # type: ignore[no-redef]
 except ImportError:
     from agent_fleet.ontology_service.inflight import CoalescingClient
+# A CONFIDENCE WRITTEN AS WORDS IS READ (Chris, 2026-12-03). Innermost, so the recorder records the
+# one model call as it was made, and every caller gets the reply as read.
+try:
+    from readable_confidence import ReadableConfidenceClient  # type: ignore[no-redef]
+except ImportError:
+    from agent_fleet.ontology_service.readable_confidence import ReadableConfidenceClient
+b = ReadableConfidenceClient(b)
 # EACH MODEL CALL IS RECORDED AS A LANGFUSE GENERATION (architect ruling 2026-11-24): model and
 # version, parameters, tokens, a hash of the rendered prompt and of the reply; the TEXT only where
 # a deployment setting turns it on (model_generations.TEXT_SETTING). INSIDE the coalescer, so a
