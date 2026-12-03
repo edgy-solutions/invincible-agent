@@ -23,7 +23,7 @@ from tests.perf.test_a_failed_run_ends_with_a_card import (  # noqa: F401  (fixt
 import tests.perf.test_a_failed_run_ends_with_a_card as _fc  # noqa: E402
 import iagent.gateway as gw  # noqa: E402
 
-SENTINEL = "SENTINEL-internal-engine-o.svc.cluster.local"
+SENTINEL = "SENTINEL-internal-host.invalid"
 
 
 def _route_intent(monkeypatch, behaviour):
