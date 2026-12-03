@@ -75,6 +75,10 @@ ALLOW: dict[tuple[str, str, str], str] = {
         'a basis or keyword word of a declared measure row, not a dataset frame column',
     ('main.py', '_drill_read_series', 'program_id'):
         "a wire / value-param key (the request's `program_id`, a drill value's params), not a frame column",
+    ('main.py', '_drill_read_variance', 'period'):
+        "a drill value's params key (the answer's declared period), not a frame column",
+    ('main.py', '_drill_read_variance', 'program_id'):
+        "a drill value's params key, not a frame column",
     ('main.py', '_drill_scope', 'period'):
         'a basis or keyword word of a declared measure row, not a dataset frame column',
     ('main.py', '_lookup_envelope', 'program_id'):

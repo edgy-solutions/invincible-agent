@@ -189,8 +189,9 @@ def test_3_no_overlay_declares_nothing(tmp_path, monkeypatch):
     assert _load([], tmp=tmp_path) == []
 
 
-SHIPPED = ["fin_eac_trend", "fin_ev_cumulative", "fin_flow_acwp", "fin_flow_cost_variance", "fin_flow_eac_variance", "fin_tcpi",
-           "fin_vac_cpi", "fin_variance_candidates"]
+SHIPPED = ["fin_eac_trend", "fin_ev_cumulative", "fin_flow_acwp", "fin_flow_acwp_for_period", "fin_flow_cost_variance",
+           "fin_flow_eac_variance", "fin_flow_version_amount", "fin_flow_version_difference", "fin_tcpi",
+           "fin_vac_cpi", "fin_variance_candidates", "fin_waterfall_cost_variance"]
 
 
 def test_3_the_sample_overlay_declares_exactly_the_shipped_rows(monkeypatch):

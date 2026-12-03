@@ -85,9 +85,12 @@ def sample_frame():
 
 
 def flow_rows_in(directory):
-    """{measure_id: raw dict} of every FLOW_DECOMPOSITION row a directory holds."""
+    """{measure_id: raw dict} of every FLOW_DECOMPOSITION row a directory holds over one of the two
+    assets this world serves. The sample's version rows read a third asset, under a contract of their own
+    (`test_every_flow_function_has_a_sample.py`)."""
     raws = [_yaml(p) for p in sorted(Path(directory).glob("*.yaml"))]
-    return {r["measure_id"]: r for r in raws if r["render"]["shape"] == "FLOW_DECOMPOSITION"}
+    return {r["measure_id"]: r for r in raws
+            if r["render"]["shape"] == "FLOW_DECOMPOSITION" and r["inputs"]["dataset"]["urn"] in PROGRAM_OF}
 
 
 def base_rows():
@@ -244,7 +247,8 @@ def cases():
 def test_the_world_is_every_flow_row_in_both_directories(world):
     """By file name, so a directory read as empty or a row lost at the load is seen."""
     ids = {p.stem for d in (B_DIR / "measure_verbs", SAMPLE_ROWS) for p in d.glob("*.yaml")
-           if "shape: FLOW_DECOMPOSITION" in p.read_text(encoding="utf-8")}
+           if "shape: FLOW_DECOMPOSITION" in (text := p.read_text(encoding="utf-8"))
+           and (URN_B in text or ROW_URN in text)}
     assert ids >= {FN_WBS, FN_WBS_CA, FN_B, FN_IPT, FN_CV, FN_ACWP, FN_SCV, FN_EAC}
     assert set(world.declared) == ids | {FN_NODEPTH, FN_EV} == {fn for fn, _ in cases()}
     depths = {raw["inputs"]["dataset"].get("depth") for raw in base_rows().values()} - {None}
