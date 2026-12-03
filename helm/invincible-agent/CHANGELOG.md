@@ -15,6 +15,8 @@
 
 - **The 0.4.94 upgrade note now leads with the keys that release makes required** (Lane 1; documentation only, nothing in the chart renders differently). It lists the 22 keys, says that a deployment upgrading across 0.4.94 stops rendering until they are set, and says that the upgrade itself rotates no credential. The copy of this file inside the published 0.4.94 chart keeps the earlier wording, because a pushed tag is never rewritten.
 
+- **A status read of a durable answer has a retry limit** (Lane 1). No chart change. The supervisor's `snapshot` handler now declares an invocation retry policy: three attempts, 200 ms doubling to at most 1 s, then the invocation is killed, never paused. Before, when the supervisor was down, the BFF gave up on each poll but Restate kept that invocation and retried it without limit, and the open ones piled up. A poll is repeated by its caller and writes nothing, so a killed one loses nothing. `run`, `reserve`, `release` and `withdraw` declare no policy, so `run` still replays after a restart. **The supervisor must be registered again with Restate for this to take effect** (the policy travels in discovery, protocol version 4, which the SDK serves only to a Restate that asks for it).
+
 ## 0.4.94 — 2026-11-30
 
 **REQUIRED KEYS: READ THIS BEFORE UPGRADING ACROSS 0.4.94.** A deployment that moves from any version before 0.4.94 to 0.4.94 or to any later version STOPS RENDERING until 22 credential keys are set in a values file kept out of git. The chart no longer ships a default for them (#586). The refusal is at render, before anything in the cluster moves, and it names the first unset key only, so set them all:
