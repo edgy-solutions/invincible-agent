@@ -1148,8 +1148,11 @@ the count and the rows are read off the one frame the amount was reduced from. T
 selection the program declares WHEN IT COMES BACK: a category the selection no longer ranks, or an element
 read at another level, is 409 `drill_stale`, as is a changed module, a param set the row does not take, or a
 `completion` category on a row with no `budget`. An unknown category, members or an empty path are 400
-`drill_invalid`; a period outside the calendar is 422, a program the caller may not see 403. Every one of
-these is refused before any read.
+`drill_invalid`; a period outside the calendar is 422, a program the caller may not see 403, and a caller
+outside the row's cells is 403 `measure_not_in_cell`, as the measure itself refuses. Every one of these is
+refused before any read (the cell before the selection is consulted). One refusal follows the read: an element
+that holds no row in the category's range, as when the asset's rows changed under the same as-of, is 422
+`not_in_model`, and nothing is served.
 
 Over the dataset, every RANKED row of `fin_variance_drivers` carries `row_count` and `drill`, and the
 answer carries `limits.max_rows`: the rows are those whose `control_account` (or `work_package`, by
