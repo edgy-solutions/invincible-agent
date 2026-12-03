@@ -3153,3 +3153,20 @@ secrets:
   # (the signing key changed) — re-mint. Pin datahub-auth-secrets in the datahub
   # release to stop upgrades from rotating them.
   datahubToken: ""
+
+# ==========================================================================
+# restate-init (the post-install,post-upgrade hook that registers the engines with Restate)
+# ==========================================================================
+restateInit:
+  # Wait for each engine's Deployment to COMPLETE its rollout before registering it. Helm does not
+  # wait for rollouts before a post-upgrade hook, so mid-roll the OLD pod answered /health and
+  # Restate's discovery: on the 0.4.94 roll (revision 246) engines A and E were registered from old
+  # pods that were killed seconds later, and the new service definitions were not in effect.
+  # This needs a ServiceAccount, a Role (get on deployments, this namespace only) and a RoleBinding.
+  # A deployment that may not create RBAC sets it false: the Job then renders as before.
+  waitForRollout: true
+  # With this on, and with engine-reregister rendering (primeSubstrate.reregisterEngines.enabled), the
+  # Job is rendered a second time as `<release>-restate-init-final`, at a hook weight above
+  # engine-reregister's: that hook restarts the engine pods after the first registration, so the engines
+  # are registered again once they have rolled. Without the wait the second Job would race the restart,
+  # so it is not rendered.
