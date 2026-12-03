@@ -447,7 +447,8 @@ REFUSALS = {
         "planned column 'budgeted_cost' is not declared"),
     "a grain without the period": (lambda r: r.update(grain=["charge_no"]), "grain is not one row per"),
     "a grain with a column outside the hierarchy": (
-        lambda r: r.update(grain=["charge_no", "fiscal_month", "spare"]), "grain is not one row per"),
+        lambda r: r.update(grain=["charge_no", "fiscal_month", "spare"]),
+        "is not declared `additive_over` the extra key 'spare'"),
     "a program name the scope does not determine": (lambda r: _drop_dep(r, "project_code", "project_title"),
                                                     "does not declare project_title determined by project_code"),
     "a budget determined by neither": (lambda r: _drop_dep(r, "project_code", "project_budget"),
@@ -485,13 +486,15 @@ def test_5_a_control_account_the_work_package_does_not_determine_is_refused(raw_
     assert any("does not declare ca_no determined by charge_no" in p for p in asset_inputs.contract_problems(loose))
 
 
-def test_5_a_key_with_an_extra_column_is_still_refused_under_roles(raw_ev, tmp_path):
+def test_5_a_key_with_an_extra_column_is_refused_under_roles_unless_declared_additive(raw_ev, tmp_path):
     # The version column is admitted to the grain (a built-in reads one version); any OTHER extra
-    # grain column is still refused. The column here is not the version dimension.
+    # grain column is an extra key, refused unless the amounts are declared additive over it.
+    # The column here is not the version dimension.
     assert problems_of(raw_ev, tmp_path / "control") == [], "control"
     raw_ev["columns"].append({"name": "ver", "type": "string", "required": True, "nullable": False})
     raw_ev["grain"] = [*raw_ev["grain"], "ver"]
-    assert any("grain is not one row per" in p for p in problems_of(raw_ev, tmp_path / "refused"))
+    assert any("is not declared `additive_over` the extra key 'ver'" in p
+               for p in problems_of(raw_ev, tmp_path / "refused"))
 
 
 def test_5_the_generic_checks_hold_under_roles(raw_ev, tmp_path):

@@ -1,8 +1,96 @@
 # invincible-agent helm chart — changelog
 
-## 0.4.95 — not yet cut
+## 0.4.96 — not yet cut
 
-**Opened at the 0.4.94 cut** (the architect's order of 2026-11-22: after every cut, open the next version as not yet cut, as a small PR). Any PR that changes `helm/**` after the cut puts its bullet in this section, never in the dated 0.4.94 one. `Chart.yaml` stays at 0.4.94 until the cut: the chart seal reads this heading as the bump that is owed (`pending`).
+**Opened at the 0.4.95 cut** (the architect's order of 2026-11-22: after every cut, open the next version as not yet cut, as a small PR). Any PR that changes `helm/**` after the cut puts its bullet in this section, never in the dated 0.4.95 one. `Chart.yaml` stays at 0.4.95 until the cut: the chart seal reads this heading as the bump that is owed (`pending`).
+
+- **Engine O checks the person who asks for a declared query, and, with the fleet flag on, each module the answer reads** (74, with gov; the architect's order, 2026-12-01). **Chart change:** `files/policy/gateway_delegates.yaml` gains one `door: engine-o` row, `svc:case-runner` on `declared_query`, the same row as the policy file. `/declared_query` answers only a verified caller (401 otherwise). The person it binds must hold `can_invoke` on the verb's declared capability, asked on every call with `ENABLE_AGENTIC_AUTH` on or off (403 otherwise). With the flag on, each data module a row reads is asked `can_read` once, and one the person may not read refuses the whole answer (403, and the module is not named). A directory outage at either check is a 503. The case runner, calling over its own credential, states the person (`on_behalf_of`); the row above is what lets engine O check that person. **Every select of a declared-query verb now names the variables that hold a module (`documents`), and a select without them does not load:** a deployment's own overlay verbs need the field before upgrading. **Before the roll that carries this,** re-run the fault walk against its baseline; the person check is live from that roll, and nothing switches the module check on.
+- **A contract may declare extra keys its amounts are additive over; the built-ins sum over them** (fin; the architect's order, 2026-12-02). No chart change, no wire change. A `roles` contract whose key holds a column that is not a hierarchy level, the period or the version column (a cost element, say) is accepted when that column is required, `nullable: false`, a string, and listed in `additive_over` on each of planned, earned and actual; one that is not is refused at boot, naming the amount column and the key. The state read sums planned, earned and actual over the extra keys to one row per (hierarchy path, period) before any measure sees them, exactly (decimal addition, rounded once); the budget is never summed over them, and a package whose budget differs between its rows is refused as `not_determined_by`. A drill and its row counts open to the finer rows. A contract with no `roles` key is unchanged.
+- **A variance-candidates row may read a versioned contract when it names its version** (fin; the architect's ruling, 2026-12-02). No chart change. The row reads ONE version: it lists `version` in `inputs.params` (spoken, required) or declares `default_version` (optional, defaulted), as a built-in does, and a versioned contract with a row that names neither is refused at load. The answer carries `version` and `version_source`, and its address includes the version. `version_a`/`version_b` stay refused: comparing versions is the compare row's and the walk's job. Over a `roles` contract with extra keys, planned, earned and actual are summed over them and a candidate opens to the finer rows; an amount not declared `additive_over` an extra key is refused at load, and so is a row that names `budget` and `estimate`.
+- **A status read of a durable answer has a retry limit** (Lane 1). No chart change. The supervisor's `snapshot` handler now declares an invocation retry policy: three attempts, 200 ms doubling to at most 1 s, then the invocation is killed, never paused. Before, when the supervisor was down, the BFF gave up on each poll but Restate kept that invocation and retried it without limit, and the open ones piled up. A poll is repeated by its caller and writes nothing, so a killed one loses nothing. `run`, `reserve`, `release` and `withdraw` declare no policy, so `run` still replays after a restart. **The supervisor must be registered again with Restate for this to take effect** (the policy travels in discovery, protocol version 4, which the SDK serves only to a Restate that asks for it).
+- **restate-init registers an engine only after that engine's rollout has completed** (Lane 1). **Chart change:** on the 0.4.94 roll (revision 246) the hook registered engines A and E from OLD pods, because Helm does not wait for rollouts before a post-upgrade hook and the old pod answered `/health` and Restate's discovery; the new service definitions were not in effect until a hand re-registration. The Job's init container now runs `files/restate-init/wait-rollout.sh` for each engine it registers (engine-a, engine-e, data-analyst, engine-w, supervisor, each under its `enabled` flag) before the `/health` waits, with the semantics of `kubectl rollout status`: observed generation current, updated, total and available replicas all equal to the desired count. It reads the Deployment from the in-cluster API, so the chart renders a ServiceAccount, a Role (`get` on `deployments` in the release namespace only), a RoleBinding and a ConfigMap holding the script. **Upgrade note:** a deployment that may not create RBAC sets `restateInit.waitForRollout: false`; the Job then renders exactly as before. The wait has no timeout of its own: Helm's `--timeout` bounds the hook. **Second registration:** engine-reregister restarts the engine pods after restate-init, so Restate held registrations made against pods that were then replaced. When engine-reregister renders and `restateInit.waitForRollout` is true, the same Job renders again as `<release>-restate-init-final` at hook weight `primeSubstrate.hook.weight + 15`, above engine-reregister's, and registers the engines once they have rolled. The Job body is one template rendered twice. No values change; a deployment with `waitForRollout: false` or without engine-reregister renders no second Job.
+
+## 0.4.95 — 2026-12-03
+
+**0.4.95 is 0.4.94 (`8c63f83a`) plus the 25 merges below, `8c63f83a..e314b660`, merged by sha in this order.** The architect's order (2026-12-03, via Chris): "Cut 0.4.95 when the first three bullets are in. Don't wait for the rest; they go in 0.4.96." The three bullets are #638, #624, and fin's #629, #633 and #634 with their follow-ups.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+| 1 | #618 | `f17981a9` | Lane 1 | CHANGELOG: open 0.4.95 as not yet cut |
+| 2 | #609 | `acd04c70` | fin | A program declares its variance selection; the engine ranks and never chooses |
+| 3 | #616 | `fd8ca4c9` | fin | fin: the two-program seal loads every flow row of both directories |
+| 4 | #515 | `9f72c65d` | 74 | A declared measure param is required when its row says so: a bare question asks which program |
+| 5 | #601 | `0ba51406` | fin | A ranked driver opens to the rows its amount was computed from |
+| 6 | #613 | `d2e3acc0` | Lane 1 | The walk's warnings say what they hold, and an unlabelled module keeps its warning |
+| 7 | #611 | `25d0f1d6` | 74 | The BFF and the projector take their store credentials from configuration, or refuse to start |
+| 8 | #587 | `fc441602` | Lane 1 | Retire the ANALYST persona: policy/personas.yaml no longer lists it |
+| 9 | #619 | `20dad632` | 74 | A stalled read does not restart an engine run; a run still starting at its ceiling is stopped |
+| 10 | #610 | `8d5993d4` | fin | A series point and a walk's two totals open to their rows |
+| 11 | #623 | `56a466af` | fin | Refuse a series key the engine writes on a row itself, and cover a point whose period holds no rows (fin) |
+| 12 | #621 | `098abc29` | Lane 1 | The 0.4.94 upgrade note leads with the keys it makes required |
+| 13 | #562 | `74b48f66` | fin | The suite advisory's log names every skip, failures last: -rfE becomes -rsEf |
+| 14 | #625 | `62b4f52c` | Lane 1 | The projector carries the drill keys and the suggested sentence |
+| 15 | #638 | `f0bbc7da` | Lane 1 | A leading kind word is dropped from the instance name |
+| 16 | #624 | `6aaa494c` | fin | Every flow function has a sample row, and a versioned sample dataset ships |
+| 17 | #629 | `e76a1e77` | fin | A dataset contract maps the standard roles to its own columns |
+| 18 | #633 | `35217305` | fin | A variance candidate opens to its rows |
+| 19 | #647 | `8a31897b` | Lane 1 | A test's person outlives the suite |
+| 20 | #643 | `0b80e47b` | fin | cortex-bff ships openpyxl and python-docx: the askable list and the menu load |
+| 21 | #634 | `9a884337` | fin | The ranking serves its remainder as one row |
+| 22 | #635 | `4b5dd59f` | fin | What gov's #629 approval asked to follow: two tests, two checklist lines |
+| 23 | #636 | `2123f82c` | fin | What gov's #633 approval asked to follow: four drill tests, one sentence |
+| 24 | #637 | `4a27c192` | fin | What gov's #634 approval asked to follow: two remainder tests |
+| 25 | #646 | `e314b660` | Lane 1 | Pin cortex-ui 0.4.6 for chart 0.4.95 |
+
+**Cortex in 0.4.95:** the chart pins cortex-ui `f5069770`, which is cortex release `cortex-ui-0.4.6` (index digest `f5412de8`). It moves from `15666695` (`cortex-ui-0.4.5`, `fb41d2c2`). What it adds is in the pin's bullet below.
+
+**Not in 0.4.95** (open at the cut; each goes in a later release once it is approved and current):
+- **Next to merge, for 0.4.96:** #642 and then #641 (fin, a contract's extra keys; a candidates row names its version), #627 and #632 (74, declared queries), #645 (Lane 1, a retry limit on a durable answer's status reads) and #626 (Lane 1, restate-init waits for the rollout).
+- **For 0.4.96, in their own order:** #644, #648, #649, #650 and #651 (Lane 1). #649 rolls with, or after, a cortex release that contains cortex-ui #68. #650 merges after #645.
+- **Held for 0.4.96 by the architect's order:** #606, #583, #582, #565 (saf), #622, #628, #630 (74). #631 (fin) is a draft.
+- **Drafts with no release named:** #514, #524, #639. **Not current:** #503.
+
+**Before the roll:**
+- **A deployment that has not yet crossed 0.4.94** must set that release's required keys first, or it stops rendering. They are in 0.4.94's "Before the roll".
+- **Run the topaz sync first, then roll.** A person runs it. Two policy changes take effect only there: `policy/program_members.yaml` gains NP-BOREAL (#624), and `persona:ANALYST` is deleted (#587).
+- **An overlay that still grants ANALYST must drop it before the roll** (#587). Otherwise the seed CronJob exits 2 and applies nothing.
+- **A release that gives cortex-bff its document-store keys outside the chart** must move them to `agentFleet.secrets` (#611). cortex-bff and the projector now refuse to start without their configuration, and name what is missing.
+- **The values diff.** Chris sees the diff against the live release, rendered from this release's tag, and approves it.
+- **Every pod restarts.** The chart version moves, so every pod template changes, including the stateful pods. List STARTED Dagster runs first: a dead worker holds a slot.
+- **The order of cortex and the engines.** The same upgrade moves both, so for a short time an old frontend can meet a new engine-fin.
+- **A drill opened before the roll goes stale.** A built-in's drill value served by 0.4.94 is answered 409 `drill_stale` (#629, #634), and the person asks again.
+- **Drills need an as-of reader.** The chart selects none (`userDeployments.dag-tools.broker.asOf.readers`), and without one an answer says `drill_unavailable: as_of_unavailable`. Selecting one is the deployment's decision, and it applies to every asset of that type.
+- **engine-fin registers four more verbs** (#624) and more slots (#629), so it re-registers at the roll, and the new finance rows reach the graph only at a prime. Prime, then roll, then read the edges.
+- **The durable path stays a deployment's own choice.** `cortexBff.answerPath` is unset in every shipped values file.
+
+**Known issues at 0.4.95:**
+- **The two version rows of the sample refuse** (`fin_flow_version_amount`, `fin_flow_version_difference`, #624) until their dataset, `ev_versions`, exists and a reader is granted it. dag-tools materializes it in a later release, and this chart does not pin that release.
+- **restate-init can register an engine's old pod during a chart upgrade.** #626 fixes it. Until then, register engines A, DA, E and W again after the roll and read them back.
+- **On the durable path, with the supervisor down:** a stalled answer takes about eight minutes to end and not five (#650), its stored card names no cause (#649), and the reads the BFF gave up on keep retrying until the supervisor is back (#645).
+- **A stopped question is shown to the person as a timeout they can retry.**
+- **Each risk-assessment ask about a case that has not answered which task it opened leaves one more suspended `opened_task` call behind.** #644 stops that and clears none of the existing ones.
+- **A decided task cannot be read back through cortex-bff.** Its lists hold open tasks only, by design. A read of one task is being written, for 0.4.96.
+- **A short name does not match a longer label.** Ruled on 2026-12-03 and not built yet: one whole word of a label will name a thing when it picks out exactly one. An abbreviation of a kind word ("CA 1.1") stays refused.
+- **Questions asking which tables an asset uses are still misrouted** (carried from 0.4.93).
+- **Short-lived tokens** (carried from 0.4.93): the UI's full-page sign-in drops a typed question when the issuer gives the UI's client no refresh token.
+- **No card draws the fault walk's `tools` or `ipd_items`** (carried from 0.4.94). `warnings` covers a module's required-safety section only, and since #613 a warning's `dmc` is null when its module has no label.
+- **Neo4j does not hold the manual's references between documents,** so engine E cannot follow them. The fault walk's declared queries can, because they read Fuseki.
+
+**Closed since 0.4.94's known issues:**
+- **A refused drill's reason and limits, and the suggested sentence, now reach the card** (#625).
+- **WATERFALL is drawn from the served menu block** (cortex 0.4.6).
+- **A kind word before a name no longer stops the match** (#638): "production lot 9" and "control account 1.1" resolve again. They resolved in 0.4.93 and not in 0.4.94.
+- **A decided task offers no options and names the decision made** (cortex 0.4.6).
+- **The list of askable measures and the finance menu load again** (#643). The list was unreadable since 0.4.92.
+
+**After the roll:**
+- **Engines A, DA, E and W are registered again and read back.** Restate's deployment list is read with Chris's approval, as every Restate read needs.
+- **The cortex image.** The frontend pod's image digest is `f5412de8`.
+- **`GET /askable_measures` and `GET /menu_blocks`, as a person:** neither reports a source it could not read (#643).
+- **One finance drill, if an as-of reader was selected.**
+- **Dagster's terminate ends the engine's run** (#607, #619): still not measured.
+
+**The changes:**
 
 - **The ranking serves its remainder as one row** (fin). No chart change. Wire, breaking for a reader of `withheld_*`: `fin_variance_drivers` no longer puts `withheld_contributors`/`withheld_contribution` on each row; when `top_n` truncates it serves one last `node_kind: "other"` row (`All other`, no `rank`, no `entity_id`) with `members` and their summed contribution, and every ranked row carries `node_kind: "item"`; the other row and each member carry `row_count` and `drill` (the other row's drill names its members and opens their union). An answer that is not truncated has no other row. cortex's card already reads this shape. The ranking module is 2.0.0, so a drill value minted before is 409 `drill_stale`.
 
@@ -22,6 +110,8 @@
 
 - **The 0.4.94 upgrade note now leads with the keys that release makes required** (Lane 1; documentation only, nothing in the chart renders differently). It lists the 22 keys, says that a deployment upgrading across 0.4.94 stops rendering until they are set, and says that the upgrade itself rotates no credential. The copy of this file inside the published 0.4.94 chart keeps the earlier wording, because a pushed tag is never rewritten.
 - **The list of askable measures and the menu load again: cortex-bff ships the two template libraries** (fin; the architect's order, via Chris). No chart change. cortex-bff reads both through engine-fin's own loader, which opens the CDRL export profiles' .xlsx and .docx templates at import. The image had neither `openpyxl` nor `python-docx`, so wherever `FIN_EXPORT_PROFILE_OVERLAY_DIRS` names a profile with a template, `GET /askable_measures` answered `unreadable: ExportProfileError` for both its sources and `GET /menu_blocks` served no placements. Both libraries are now main dependencies. The board export's split by engine makes the same import. Affected: the list since 0.4.92, the menu since 0.4.92. A test imports engine-fin with only what the image installs, under the sandbox's overlay directories. **Upgrade note:** none.
+
+- **The cortex pin moves to cortex-ui 0.4.6** (Lane 1; the architect's order, 2026-12-03). The frontend digest moves `fb41d2c2` → `f5412de8` (`f5069770`, which contains 0.4.5's `15666695`). The finance cards open a drill panel, and a ranking shows its "other" row. WATERFALL is drawn from the served menu block. A question list that could not be read now says so, and no longer says that none is configured. A failure card says what failed in words. A decided task offers no options and names the decision made. No value changes except the digest. Upgrade note: none; the frontend pod rolls to the new digest.
 
 ## 0.4.94 — 2026-11-30
 

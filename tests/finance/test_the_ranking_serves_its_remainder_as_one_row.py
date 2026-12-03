@@ -147,7 +147,7 @@ def test_2_a_truncating_answer_serves_exactly_one_other_row_last(served, tmp_pat
     assert rows[-1] is other or rows[-1] == other, "the other row is served last"
     assert len(rows) == len(golden["rows"]) + 1
     assert not {"rank", "entity_id", "instance_id", "instance_label", "value", "property_label",
-                "bcws", "bcwp", "acwp", "technique", "note"} & set(other)
+                "bcws", "bcwp", "acwp", "technique", "note", "variance_total"} & set(other)
     total, ranked, withheld = _oracle(served, tmp_path, windowed).ranking(level, kind, top_n)
     members = other["members"]
     want = sum((c for _, c in withheld), Decimal(0))
@@ -166,6 +166,39 @@ def test_2_a_truncating_answer_serves_exactly_one_other_row_last(served, tmp_pat
         kind, rows[0]["value_unit"], rows[0]["scope_label"])
     assert [r["rank"] for r in rows[:-1]] == list(range(1, len(rows)))
     assert [r["entity_id"] for r in rows[:-1]] == [e for e, _ in ranked]
+
+
+@pytest.mark.parametrize("kind", ["cost", "schedule"])
+@pytest.mark.parametrize("largest", [-5, 5])
+def test_2_the_other_rows_favourable_follows_the_sum_not_its_largest_member(served, tmp_path, kind, largest):
+    """A tmp copy of the served frame, edited so the withheld tail is `largest`, then two members of the other
+    sign, each 3 (in the dataset's units): the largest member points one way and the sum, which outweighs it,
+    the other. The ranked row on top is bigger than any of them, and every other contributor nets to nothing."""
+    scope, level = served.contract.scope, "control_account"
+    every = Oracle(served, tmp_path).contributions(level, kind)
+    assert len(every) >= 4
+    rest = -3 if largest > 0 else 3
+    targets = dict.fromkeys((e for e, _ in every), Decimal(0))
+    head, *tail = [e for e, _ in every][:4]
+    targets[head] = Decimal(100)
+    for entity, amount in zip(tail, (largest, rest, rest)):
+        targets[entity] = Decimal(amount)
+    # move the cost's `acwp` / the schedule's `bcws` on each entity's first row so its sum is its target
+    moved = "acwp" if kind == "cost" else "bcws"
+    delta = {e: float(c - targets[e]) for e, c in every}
+    first = (pl.col(scope) == ONE) & (pl.int_range(pl.len()).over([scope, level]) == 0)
+    serve(served, served.frame.with_columns(
+        pl.when(first).then(pl.col(moved) + pl.col(level).replace_strict(delta, default=0.0))
+        .otherwise(pl.col(moved)).alias(moved)))
+    total, ranked, withheld = Oracle(served, tmp_path).ranking(level, kind, 1)
+    assert [e for e, _ in ranked] == [head] and len(withheld) == 3
+    biggest, summed = withheld[0][1], sum((c for _, c in withheld), Decimal(0))
+    assert (biggest, summed) == (Decimal(largest), Decimal(largest + 2 * rest))
+    assert _favourable(biggest) is not _favourable(summed), "the control: the sum points the other way from its largest member"
+    env = answer(served, level=level, variance_kind=kind, top_n=1)
+    (other,) = _others(env["rows"])
+    assert Decimal(other["contribution_exact"]) == summed
+    assert other["favourable"] is _favourable(summed) is not _favourable(biggest)
 
 
 @pytest.mark.parametrize("case", [c for c in CASES if c[3] == 1000])
