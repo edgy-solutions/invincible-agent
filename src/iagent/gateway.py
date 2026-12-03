@@ -8202,6 +8202,20 @@ def _compose_answer_summary(routing: dict | None) -> str:
     return subject or verb
 
 
+def _instance_read_about(md: dict) -> dict:
+    """What the resolver read as a name and how the match ended, for `about`.
+
+    `instance_identifier` stays the RESOLVED id; `extracted_identifier` is the text the model
+    took as a name. A value the materialization does not carry is None, never "" and never
+    "empty" (which means asked and found nothing). Display and measurement only.
+    """
+    return {
+        "extracted_identifier": md.get("subject_extracted_identifier") or None,
+        "instance_match": md.get("subject_instance_match") or None,
+        "instance_detail": md.get("subject_instance_detail") or None,
+    }
+
+
 def _project_route_decision(mat: dict) -> dict | None:
     """Project a subtask_routing_decision materialization into the
     RouteDecision payload shape the cortex-ui typed event consumes.
@@ -8339,6 +8353,7 @@ def _project_route_decision(mat: dict) -> dict | None:
                 # set/type-level queries. Threaded from the resolver's
                 # provenance (previously discarded at the supervisor tuple).
                 "instance_label": md.get("subject_instance_label") or "",
+                **_instance_read_about(md),
             },
             "action": {
                 "label": _label_from_uri(verb_iri),
@@ -8395,6 +8410,7 @@ def _project_route_decision(mat: dict) -> dict | None:
             "instance_resolved": bool(md.get("subject_instance_id")),
             "instance_identifier": md.get("subject_instance_id") or "",
             "instance_label": md.get("subject_instance_label") or "",
+            **_instance_read_about(md),
         },
         "action": {
             "label": _label_from_uri(verb_iri) if verb_iri != "UNKNOWN" else "General search",
