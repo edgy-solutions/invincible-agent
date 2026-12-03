@@ -1716,16 +1716,15 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
     # with no default, or one the contract does not declare, is refused 422 here.
     version, how = _builtin_version(row.measure_id, params, row.contract)
     hierarchy = [c for c, _ in asset_inputs.hierarchy_levels(row.contract)]
-    ca = [c for c, r in asset_inputs.hierarchy_levels(row.contract) if r == asset_inputs.ROLE_CONTROL_ACCOUNT][0]
-    wp = [c for c, r in asset_inputs.hierarchy_levels(row.contract) if r == asset_inputs.ROLE_WORK_PACKAGE][0]
+    ca = row.control_account_column
     level = sel.level or ca
     below = list(row.levels[1:])
-    if level not in below or hierarchy.index(level) > hierarchy.index(ca):
+    if _variance_depth(row, sel) is None:
         raise _variance_refused(
             "selection_level_not_held",
             f"the program's declared level {level!r} is not one of the row's levels at or above the "
             f"control account ({[c for c in below if c in hierarchy[:hierarchy.index(ca) + 1]]})")
-    depth = below.index(level) + 1
+    depth = _variance_depth(row, sel)
     bad = [list(p) for p in sel.elements if len(p) != depth]
     if bad:
         raise _variance_refused(
@@ -1735,10 +1734,10 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
     receipts: list[dict[str, Any]] = []
     try:
         with _asset_read_errors(urn):
-            elements = asset_inputs.read_variance_rows(
-                _ticketed_reader(receipts), urn, row.levels, level, wp,
-                row.contract.period_column, row.variances, program_id, row.contract,
-                period=period, calendar_labels=labels, version=version)
+            frame = _variance_frame(row, program_id, period, labels, receipts, version)
+            elements = asset_inputs.reduce_variance_frame(
+                frame, row.levels, level, row.work_package_column, row.period_column, row.variances,
+                period=period, calendar_labels=labels)
             try:
                 out = measure_verbs.run_variances(elements, row, sel)
             except ValueError as exc:
@@ -1767,6 +1766,19 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
             item["meets"] = r["meets"]
         rows.append(item)
     measures._emit_money(rows, money_fields=("amount",))
+    receipt = _the_receipt(receipts, urn)
+    as_of = receipt.get("as_of")
+    as_of = as_of if isinstance(as_of, str) and as_of else None
+    ranges = {c.id: c.range for c in sel.categories}
+    drill.annotate_variances(
+        rows, [r["path"] for r in out["rows"]],
+        {r: _variance_range_rows(row, frame, r, period, labels) for r in set(ranges.values())},
+        row.levels[:depth + 1], ranges=ranges, as_of=as_of, measure=row.measure_id,
+        module_sha256=row.module_sha256,
+        # a candidate of one version opens that version's rows
+        params={"program_id": program_id, "period": period, **({"version": version} if version is not None else {})})
+    if as_of is None:
+        log.info("fin.drill_unavailable measure=%s reason=as_of_unavailable", row.measure_id)
     chosen = {c.id for c in sel.categories}
     not_declared = [c.id for c in variance_selection.CATEGORIES if c.id not in chosen]
     at_ca = level == ca
@@ -1797,7 +1809,6 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
                      "not_carried": out["not_carried"], "not_declared": not_declared,
                      **{k: out[k] for k in ("named_absent", "meets_count", "unknown_count") if k in out}})
     fn = row.measure_id
-    receipt = _the_receipt(receipts, urn)
     envelope = {
         "measure": fn,
         "output_uri": measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
@@ -1806,7 +1817,8 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         "artifact_id": _artifact_id(fn, {**params, **({"version": version} if version is not None else {})}, rows),
         "value_label": row.render.get("value_label", row.name),
         "render": copy.deepcopy(row.render),
-        "data_provenance": asset_inputs.dataset_provenance(row.banner, urn, receipt, period=(period, "cumulative")),
+        "data_provenance": asset_inputs.dataset_provenance(row.banner, urn, receipt, period=(period, "cumulative"),
+                                                            version=version),
         "data_source": {"kind": "asset", "urn": urn},
         "sources": _answer_sources(urn, receipt),
         # THE ONE VERSION the candidates read, as a built-in's answer says it
@@ -1823,9 +1835,38 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         "absent_reason": {"percent": "the base is zero",
                           **({"meets": "the base is zero"} if sel.form == "threshold" else {})},
         "selection": declared,
+        "limits": {"max_rows": asset_inputs.drill_max_rows()},
+        **({"drill_unavailable": "as_of_unavailable"} if as_of is None else {}),
         "rows": rows,
     }
     return envelope
+
+
+def _variance_depth(row: "measure_verbs.MeasureVerbRow", sel: "variance_selection.VarianceSelection") -> Optional[int]:
+    """How many names an element's path has at the declared level, or None where the row does not hold
+    that level at or above the control account. The answer's and the drill's one reading of it."""
+    below = list(row.levels[1:])
+    hierarchy = [c for c, _ in asset_inputs.hierarchy_levels(row.contract)]
+    level = sel.level or row.control_account_column
+    if level not in below or hierarchy.index(level) > hierarchy.index(row.control_account_column):
+        return None
+    return below.index(level) + 1
+
+
+def _variance_frame(row: "measure_verbs.MeasureVerbRow", program_id: str, period: str, labels: tuple[str, ...],
+                    receipts: list[dict[str, Any]], version: Optional[str]) -> Any:
+    """The selected frame of a variance-candidates row (`asset_inputs.variance_frame`), read as the
+    caller; to be called inside `_asset_read_errors`. The answer's and the drill's one read."""
+    return asset_inputs.variance_frame(
+        _ticketed_reader(receipts), row.dataset_urn, row.levels, row.work_package_column, row.period_column,
+        row.variances, program_id, row.contract, period=period, calendar_labels=labels, version=version)
+
+
+def _variance_range_rows(row: "measure_verbs.MeasureVerbRow", frame: Any, range_: str, period: str,
+                         labels: tuple[str, ...]) -> Any:
+    return asset_inputs.variance_range_rows(
+        frame, range_, work_package=row.work_package_column, period_column=row.period_column,
+        period=period, calendar_labels=labels)
 
 
 def _row_read_params(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any]) -> dict[str, Any]:
@@ -2052,6 +2093,8 @@ def _drill_read(value: Any, caller: str) -> DrillRead:
     row = DECLARED.get(doc["measure"])
     if row is not None and row.kind == measure_verbs.KIND_DATASET and row.archetype == "MULTI_SERIES":
         return _drill_read_series(doc, row, caller)
+    if row is not None and row.kind == measure_verbs.KIND_DATASET and row.variances:
+        return _drill_read_variance(doc, row, caller)
     if (row is None or row.kind != measure_verbs.KIND_DATASET or not row.levels
             or row.archetype not in _DRILLED_SHAPES or row.module_sha256 != doc["module_sha256"]):
         raise _drill_stale()
@@ -2127,6 +2170,53 @@ def _drill_read_series(doc: dict[str, Any], row: "measure_verbs.MeasureVerbRow",
     scope = drill.series_scope(params["evidence"], params["period"])
     return DrillRead(doc, row.measure_id, urn, row.contract, drill.ordered(picked, row.contract),
                      asset_inputs.dataset_provenance(row.banner, urn, receipt, period=scope), receipt)
+
+
+def _drill_read_variance(doc: dict[str, Any], row: "measure_verbs.MeasureVerbRow", caller: str) -> DrillRead:
+    """`_drill_read` for a variance candidate: the rows its amount was computed from, under its element,
+    in its category's range. Everything the value claims is checked before any read: the module, the
+    param set, the category, the period, and, once the caller may see the program, that the selection
+    the program declares NOW still ranks that category at that depth. The selection is the program's,
+    so it is not read for a caller who may not see it."""
+    params = doc["params"]
+    named = {"program_id", "period", "category", *(("version",) if row.contract.versions else ())}
+    if row.module_sha256 != doc["module_sha256"] or set(params) != named:
+        raise _drill_stale()
+    version = params.get("version")
+    if version is not None and version not in row.contract.versions:
+        raise _drill_stale()  # minted when the contract declared it; its module's own sha does not move with that
+    category = next((c for c in variance_selection.CATEGORIES if c.id == params["category"]), None)
+    if category is None or not doc["path"] or doc["members"] is not None:
+        raise _drill_invalid()
+    if category.range == asset_inputs.RANGE_COMPLETION and "budget" not in row.variances:
+        raise _drill_stale()
+    labels = _row_calendar_labels(row) or ()
+    period, program_id = params["period"], params["program_id"]
+    if period not in labels:
+        raise HTTPException(status_code=422, detail={
+            "not_in_model": "period is not a period of the row's calendar"})
+    _require_visible(program_id, caller)
+    _require_cell(row.measure_id, caller)
+    sel = variance_selection.selection_for(program_id)
+    if sel is None or category not in sel.categories or len(doc["path"]) != _variance_depth(row, sel):
+        raise _drill_stale()
+    urn = row.dataset_urn
+    receipts: list[dict[str, Any]] = []
+    try:
+        with _asset_read_errors(urn):
+            frame = _variance_frame(row, program_id, period, labels, receipts, version)
+    except NotInModel as exc:
+        raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
+    receipt = _the_receipt(receipts, urn)
+    _require_as_of(doc, receipt)
+    picked = drill.select(_variance_range_rows(row, frame, category.range, period, labels),
+                          row.levels, doc["path"], None)
+    if picked.height == 0:
+        raise HTTPException(status_code=422, detail={"not_in_model": (
+            f"the asset holds no rows for that element of program {program_id!r} in the category's periods")})
+    scope = (period, "period" if category.range == asset_inputs.RANGE_CURRENT else "cumulative")
+    return DrillRead(doc, row.measure_id, urn, row.contract, drill.ordered(picked, row.contract),
+                     asset_inputs.dataset_provenance(row.banner, urn, receipt, period=scope, version=version), receipt)
 
 
 def _require_as_of(doc: dict[str, Any], receipt: dict[str, Any]) -> None:

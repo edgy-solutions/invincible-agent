@@ -79,6 +79,7 @@ class Reader:
         self.frame = frame.lazy()
         self.granted = {ALICE, BOB}
         self.asked: list[tuple[str, str]] = []
+        self.ticket: dict = {}  # what a test changes on every ticket
 
     def load(self):
         gate = self
@@ -91,7 +92,7 @@ class Reader:
                 gate.asked.append((self.who, urn))
                 if urn != URN or self.who not in gate.granted:
                     raise NotEntitled("refused")
-                return ticketed(gate.frame, urn, len(gate.asked))
+                return ticketed(gate.frame, urn, len(gate.asked), **gate.ticket)
         return Client, NotEntitled, MeshUnavailable
 
 
@@ -557,6 +558,7 @@ def test_a_variance_candidates_row_ranks_as_declared_in_each_version(cw):
         assert status == 200, body
         assert _served_candidates(body) == want[version], version
         assert body["version"] == version and body["version_source"] == "spoken"
+        assert f"Read: version {version}." in body["data_provenance"]
     status, default = cw.ask("fin_c_candidates", ALDER, period=CANDIDATE_PERIOD)
     assert status == 200, default
     assert _served_candidates(default) == want["BASELINE"]
@@ -565,14 +567,17 @@ def test_a_variance_candidates_row_ranks_as_declared_in_each_version(cw):
 
 def test_a_candidates_address_names_its_version(cw):
     """Two versions give two addresses (the rows are never what tells them apart); a defaulted version and the
-    same one spoken are one address."""
+    same one spoken are one address. Read with no as-of, so no row carries a drill: a drill names its version,
+    and would tell the two apart by itself."""
+    cw.reader.ticket = {"as_of": None}
     ids = {}
     for version in SCENARIOS:
         status, body = cw.ask("fin_c_candidates", ALDER, period="FY27-P5", version=version)
         assert status == 200, body
         ids[version] = body
     # control: through P5 the two versions agree, so the rows are identical and only the version differs
-    assert ids["BASELINE"]["rows"] == ids["FORECAST"]["rows"]
+    assert ids["BASELINE"]["rows"] == ids["FORECAST"]["rows"] != []
+    assert ids["BASELINE"]["drill_unavailable"] == "as_of_unavailable"
     assert ids["BASELINE"]["artifact_id"] != ids["FORECAST"]["artifact_id"]
     status, default = cw.ask("fin_c_candidates", ALDER, period="FY27-P5")
     assert status == 200, default
@@ -751,6 +756,47 @@ def test_a_drill_opens_to_the_rows_the_edge_counts(cw, version):
     for edge in flow["rows"]:
         page = _opens(cw, edge["drill"], ALICE)
         assert page["total_count"] == edge["row_count"] == want[tuple(edge["target"])][2]
+
+
+@pytest.mark.parametrize("version", SCENARIOS)
+def test_a_candidate_opens_to_its_own_versions_rows(cw, version):
+    """The answer reads one version and the drill reads the same one: the rows are that version's, and their
+    amounts sum to the candidate's. Both versions hold a row for every (cost account, period), so a drill
+    that dropped the filter would open twice as many."""
+    rows = csv_rows()
+    status, body = cw.ask("fin_c_candidates", ALDER, period=CANDIDATE_PERIOD, version=version)
+    assert status == 200, body
+    through = LABELS[:LABELS.index(CANDIDATE_PERIOD) + 1]
+    assert body["rows"]
+    for row in body["rows"]:
+        org, account, category = json.loads(row["identity"])
+        (kind, rng), = [(k, r) for c, k, r in CANDIDATE_CATEGORIES if c == category]
+        mine = [r for r in of(rows, ALDER, version, through if rng == "cumulative" else [CANDIDATE_PERIOD])
+                if (r["org_unit"], r["cost_account"]) == (org, account)]
+        page = _opens(cw, row["drill"], ALICE)
+        assert page["total_count"] == row["row_count"] == len(mine) == len(page["rows"]) > 0
+        assert {r["scenario"] for r in page["rows"]} == {version}
+        assert f"Read: version {version}." in page["data_provenance"]
+        less = "ac_usd" if kind == "cv" else "pv_usd"
+        assert cents(sum((money(r["ev_usd"]) - money(r[less]) for r in page["rows"]), Decimal(0))) == cents(
+            money(row["amount"]))
+
+
+def test_a_candidates_drill_that_names_no_version_or_another_one_is_stale(cw):
+    """A value is a claim about a read of ONE declared version: without one, or with one the contract does not
+    declare, it is refused before any read. Control: the value as served opens."""
+    status, body = cw.ask("fin_c_candidates", ALDER, period=CANDIDATE_PERIOD, version="FORECAST")
+    assert status == 200, body
+    value = body["rows"][0]["drill"]
+    _opens(cw, value, ALICE)
+    doc = drill.decode(value)
+    assert doc["params"]["version"] == "FORECAST"
+    cw.reader.asked.clear()
+    for params in ({k: v for k, v in doc["params"].items() if k != "version"}, {**doc["params"], "version": "ACTUAL"}):
+        forged = drill.encode(**{**doc, "params": params})
+        status, got = cw.call(drill.DRILL_FN, {"drill": forged, "offset": 0, "limit": 5}, ALICE)
+        assert status == 409, (params, got)
+    assert cw.reader.asked == []
 
 
 # -- the registration and the refusals -------------------------------------------------------------------
