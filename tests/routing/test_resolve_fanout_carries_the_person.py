@@ -83,7 +83,9 @@ def _caller(monkeypatch, identity):
     monkeypatch.setattr(eo, "_current_caller", lambda: identity)
 
 
-PERSON = CallerIdentity(ALICE, True, "verified", {"exp": time.time() + 600})
+# Built at import, so it must outlive the whole suite: a slow runner reached this file more than
+# 600 s after collecting, and the person had expired.
+PERSON = CallerIdentity(ALICE, True, "verified", {"exp": time.time() + 86400})
 
 
 def _run(coro_fn, *, bearer=TOKEN):
