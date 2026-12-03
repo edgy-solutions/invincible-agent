@@ -4,6 +4,8 @@
 
 **Opened at the 0.4.95 cut** (the architect's order of 2026-11-22: after every cut, open the next version as not yet cut, as a small PR). Any PR that changes `helm/**` after the cut puts its bullet in this section, never in the dated 0.4.95 one. `Chart.yaml` stays at 0.4.95 until the cut: the chart seal reads this heading as the bump that is owed (`pending`).
 
+- **A contract may declare extra keys its amounts are additive over; the built-ins sum over them** (fin; the architect's order, 2026-12-02). No chart change, no wire change. A `roles` contract whose key holds a column that is not a hierarchy level, the period or the version column (a cost element, say) is accepted when that column is required, `nullable: false`, a string, and listed in `additive_over` on each of planned, earned and actual; one that is not is refused at boot, naming the amount column and the key. The state read sums planned, earned and actual over the extra keys to one row per (hierarchy path, period) before any measure sees them, exactly (decimal addition, rounded once); the budget is never summed over them, and a package whose budget differs between its rows is refused as `not_determined_by`. A drill and its row counts open to the finer rows. A contract with no `roles` key is unchanged.
+
 ## 0.4.95 — 2026-12-03
 
 **0.4.95 is 0.4.94 (`8c63f83a`) plus the 25 merges below, `8c63f83a..e314b660`, merged by sha in this order.** The architect's order (2026-12-03, via Chris): "Cut 0.4.95 when the first three bullets are in. Don't wait for the rest; they go in 0.4.96." The three bullets are #638, #624, and fin's #629, #633 and #634 with their follow-ups.

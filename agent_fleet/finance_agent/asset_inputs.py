@@ -423,6 +423,8 @@ def _legacy_problems(contract: Any) -> list[str]:
         problems.append(f"contract {cid!r} is not scoped by {SCOPE_ROLE}, the column the read filters on")
     problems += _generic_problems(contract)
     problems += _version_collision(contract, set(COLUMNS))
+    # The legacy fixed-name path declares no extra keys: its grain is one row per (work_package, period)
+    # [, version], as before. Extra keys (`extra_keys`) are a roles contract's (`_role_problems`).
     if not contract.key or not set(contract.key) <= GRAIN_ROLES | _version_grain(contract):
         problems.append(f"contract {cid!r} grain is not one row per ({', '.join(sorted(GRAIN_ROLES))})")
     for column, by in DETERMINED_ROLES:
@@ -529,6 +531,36 @@ def window_rows(df: Any, contract: Any, periods: Optional[list[str]]) -> Any:
     return df.filter(pl.col(column_map(contract).period).is_in(periods))
 
 
+def sum_over_extra_keys(df: Any, contract: Any) -> Any:
+    """`df` with planned, earned and actual summed over the contract's extra keys (`extra_keys`): one
+    row per (hierarchy path, period) of the frame, in first-appearance order. THE ONE PLACE a built-in
+    sums over a key finer than (work package, period); `state_from_rows` calls it, after the version
+    filter and the values check (`check_state_rows`), before any fact is built, so no measure sees the
+    finer rows. Nothing else is summed: the budget is determined by the program or the work package
+    (`budget_form`; `check_contract_rows` holds that on the values), so it is the same on every row of
+    a package and is read from the first. `df` itself with no extra key. Each sum is exact: a float
+    column's values are added as decimals (`Decimal(str(x))`) and rounded once, so a split amount sums
+    back to the figure it was split from. The drill is NOT this frame: it opens the finer rows."""
+    import polars as pl
+
+    extras = extra_keys(contract)
+    if not extras:
+        return df
+    m = column_map(contract)
+    group = [c for c, _ in hierarchy_levels(contract)] + [m.period]
+    amounts = (m.planned, m.earned, m.actual)
+    grouped = df.group_by(group, maintain_order=True).agg(pl.col(c) for c in amounts)
+    out = grouped.select(group)
+    for c in amounts:
+        floating = df.schema[c].is_float()
+        sums = []
+        for values in grouped[c]:
+            total = sum((Decimal(str(v)) if floating else v for v in values), Decimal(0) if floating else 0)
+            sums.append(float(total) if floating else total)
+        out = out.with_columns(pl.Series(c, sums, dtype=df.schema[c]))
+    return out
+
+
 def state_from_rows(df: Any, program_id: str, contract: Any,
                     account: Optional[tuple[str, ...]] = None,
                     periods: Optional[list[str]] = None) -> FinanceState:
@@ -564,7 +596,9 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
     state.programs.append(Program(program_id=program_id,
                                   name=first[m.program_name] if m.program_name else program_id, bac=bac))
     accounts: dict[str, str] = {}   # work_package -> control_account, first appearance order
-    for r in df.iter_rows(named=True):
+    # `state.frame` is `df`, the rows the amounts came from (a drill opens them); the facts are read from
+    # the rows summed over the contract's extra keys, one per (hierarchy path, period).
+    for r in sum_over_extra_keys(df, contract).iter_rows(named=True):
         wp, ca = r[m.work_package], r[m.control_account] if account is None else account[-1]
         if wp not in accounts:
             accounts[wp] = ca
@@ -1182,8 +1216,20 @@ def state_columns(contract: Any) -> tuple[str, ...]:
         return COLUMNS
     m = column_map(contract)
     names = (m.program, m.program_name, m.control_account, m.work_package, m.period,
-             m.budget, m.planned, m.earned, m.actual)
+             m.budget, m.planned, m.earned, m.actual, *extra_keys(contract))
     return tuple(dict.fromkeys(n for n in names if n is not None))
+
+
+def extra_keys(contract: Any) -> tuple[str, ...]:
+    """The columns of a roles contract's `key` that are not a hierarchy level, the period or the
+    version column: the keys finer than (work package, period). A contract may declare them when each
+    amount is `additive_over` each; the built-ins sum the amounts over them (`sum_over_extra_keys`).
+    A contract with no `roles` key has none: the legacy fixed-name path is unchanged, one row per
+    (work_package, period[, version])."""
+    if contract.roles is None:
+        return ()
+    own = {c for c, _ in hierarchy_levels(contract)} | {contract.period_column, contract.version_column}
+    return tuple(k for k in contract.key if k not in own)
 
 
 def budget_form(contract: Any) -> Optional[str]:
@@ -1267,7 +1313,8 @@ def _role_problems(contract: Any) -> list[str]:
     if loose:
         problems.append(f"contract {cid!r} does not declare column(s) nullable: false, "
                         "which the state is built from: " + ", ".join(loose))
-    strings = tuple(c for c in (m.program, m.program_name, m.control_account, m.work_package, m.period) if c)
+    strings = tuple(c for c in (m.program, m.program_name, m.control_account, m.work_package, m.period,
+                                *extra_keys(contract)) if c)
     wrong = _contracts.not_of(contract, strings, {"string"})
     if wrong:
         problems.append(f"contract {cid!r} does not type column(s) as string: " + ", ".join(wrong))
@@ -1275,17 +1322,27 @@ def _role_problems(contract: Any) -> list[str]:
     if wrong:
         problems.append(f"contract {cid!r} does not type column(s) as numbers: " + ", ".join(wrong))
     problems += _generic_problems(contract)
+    extras = extra_keys(contract)
     for role in AMOUNT_ROLES:
         column = mapped[role]
         over = set(contract.additive_over.get(column) or ())
         if not {m.work_package, m.period} <= over:
             problems.append(f"contract {cid!r} {role} column {column!r} is not declared `additive_over` "
                             f"{m.work_package!r} and {m.period!r}; a cumulative column would be summed twice")
-    levels = {column for column, _ in hierarchy_levels(contract)}
-    if (not contract.key or not {m.work_package, m.period} <= set(contract.key)
-            or not set(contract.key) <= levels | {m.period} | _version_grain(contract)):
-        problems.append(f"contract {cid!r} grain is not one row per ({m.work_package}, {m.period}) "
-                        "within its hierarchy and period columns")
+        for key in extras:  # an amount is summed over an extra key only when it says it may be: never silently
+            if key not in over:
+                problems.append(f"contract {cid!r} {role} column {column!r} is not declared `additive_over` the "
+                                f"extra key {key!r}; the built-ins sum an amount over a key finer than "
+                                f"({m.work_package}, {m.period}) only when the contract declares it additive over it")
+    for key in extras:
+        if key in mapped.values():
+            problems.append(f"contract {cid!r} extra key {key!r} is also a role's column ({seen[key]}); an extra "
+                            "key is its own column")
+    if not contract.key or not {m.work_package, m.period} <= set(contract.key):
+        problems.append(f"contract {cid!r} grain is not one row per ({m.work_package}, {m.period}): it does not hold "
+                        f"the work package {m.work_package!r} and the period {m.period!r}; a key column that is not a hierarchy level, the period or the "
+                        "version is an extra key, which the contract declares required, `nullable: false`, a "
+                        "string and `additive_over` on planned, earned and actual")
     if m.program_name is not None and m.program not in contract.determined_by(m.program_name):
         problems.append(f"contract {cid!r} does not declare {m.program_name} determined by {m.program}")
     if m.work_package not in contract.determined_by(m.control_account):
