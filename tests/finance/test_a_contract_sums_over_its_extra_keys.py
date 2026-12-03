@@ -190,12 +190,14 @@ def collect(w) -> dict:
         status, body = w.ask("fin_variance_drivers", ALDER, level="work_package", top_n=3, version=version,
                              window=base.WIN10)
         assert status == 200, body
+        shown, tail = base._ranked_and_tail(body["rows"])
         opened = []
-        for row in body["rows"]:
+        # the ranked packages, then each one the cut withheld, then the remainder row itself
+        for name, row in [(r["entity_id"], r) for r in [*shown, *tail["members"]]] + [("other", tail)]:
             status, page = w.call(drill.DRILL_FN, {"drill": row["drill"], "offset": 0, "limit": 500}, ALICE)
             assert status == 200, page
             net = sum((Decimal(str(r["ev_usd"])) - Decimal(str(r["ac_usd"])) for r in page["rows"]), Decimal(0))
-            opened.append({"entity_id": row["entity_id"], "net": str(net), "row_count": page["total_count"]})
+            opened.append({"entity_id": name, "net": str(net), "row_count": page["total_count"]})
         out[("fin_drill_rows", ALDER, version)] = (200, {"opened": opened})
     seed = engine.STATE.programs[0].program_id
     out[("fin_funding_status", seed, "{}")] = w.call("fin_funding_status", {"program_id": seed}, base.ALICE)
@@ -311,14 +313,20 @@ def test_a_drill_opens_to_the_finer_rows_whose_amounts_sum_to_the_amount(tmp_pat
         status, body = w.ask("fin_variance_drivers", ALDER, level="work_package", top_n=3, version=version,
                              window=base.WIN10)
         assert status == 200, body
-        assert body["rows"]
-        for row in body["rows"]:
+        shown, tail = base._ranked_and_tail(body["rows"])
+        assert len(shown) == 3 and len(tail["members"]) > 1, "control: the cut withheld more than one package"
+        for row in [*shown, *tail["members"]]:
             page = _opens(w, row["drill"], ALICE)
             mine = [r for r in base.of(c_rows, ALDER, version, base.WIN10) if r["task_code"] == row["entity_id"]]
             assert len(mine) == 10
             assert page["total_count"] == row["row_count"] == len(page["rows"]) == 2 * len(mine) == 20
             assert {r[KEY] for r in page["rows"]} == set(PARTS)
-            assert _net(page) == Decimal(row["value"])
+            assert _net(page) == base.money(row["contribution"])
+        # what the cut withheld is one remainder row: it opens to its members' finer rows, which sum to it
+        page = _opens(w, tail["drill"], ALICE)
+        assert page["total_count"] == tail["row_count"] == len(page["rows"]) == 20 * len(tail["members"])
+        assert {r[KEY] for r in page["rows"]} == set(PARTS)
+        assert _net(page) == base.money(tail["contribution"])
         # the declared flow row's edges
         status, flow = w.ask("fin_c_flow_cv", ALDER, version=version)
         assert status == 200, flow
