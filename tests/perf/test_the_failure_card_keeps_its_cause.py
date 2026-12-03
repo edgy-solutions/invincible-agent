@@ -39,6 +39,7 @@ def _same_as_frame(base, blob):
     assert fc["exception"] == errs[0]["cause"]
     assert fc["message"] == errs[0]["message"]
     assert "status_code" not in fc
+    assert "endpoint" not in fc
     assert base["bundles"][-1]["status"] == "failed"
     return fc, errs[0]
 
