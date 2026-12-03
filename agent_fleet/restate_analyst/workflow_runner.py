@@ -650,6 +650,21 @@ async def opened_task(ctx: WorkflowSharedContext, request: Any = None) -> dict:
 
 
 @workflow_runner.handler()
+async def opened_task_now(ctx: WorkflowSharedContext, request: Any = None) -> dict:
+    """What the case holds for its opened task right now, and never a wait.
+
+    ``{"task_id": "<id>"}`` once an instance registered one, ``{"task_id": None}`` once the case
+    ended without one, ``{"pending": True}`` while the promise is unresolved. It exists because an
+    HTTP timeout does not cancel a Restate invocation: a caller of ``opened_task`` that gives up
+    leaves its ``.value()`` waiter suspended for ever on a case that never resolves. This reads
+    with ``.peek()`` and returns at once. ``opened_task`` stays for callers built before it."""
+    held = await ctx.promise(OPENED_TASK, type_hint=dict).peek()
+    if held is not None:
+        return held
+    return {"pending": True}
+
+
+@workflow_runner.handler()
 async def approve(ctx: WorkflowSharedContext, request: dict) -> dict:
     """Resolve a human await on an instance -- the one shared gate, ``main._approve_impl``."""
     return await _main()._approve_impl(ctx, request)

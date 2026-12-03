@@ -95,10 +95,11 @@ def test_the_ranking_serves_its_total_and_the_envelope_restates_it():
     assert "explanations_withheld" not in env
 
 
-def test_the_total_rides_on_every_row_of_a_truncated_ranking():
+def test_the_total_rides_on_every_ranked_row_of_a_truncated_ranking():
     rows = _envelope(top_n=1)["rows"]
-    assert len(rows) == 1 and rows[0]["withheld_contributors"] > 0
+    assert [r["node_kind"] for r in rows] == ["item", "other"]
     assert "variance_total_exact" in rows[0]
+    assert "variance_total_exact" not in rows[1], "the remainder is not a ranked row"
 
 
 def test_CONTROL_a_row_declaring_nothing_serves_neither_key(monkeypatch):
