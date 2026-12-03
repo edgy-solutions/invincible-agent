@@ -13,6 +13,7 @@ Run:  uv run python -m pytest tests/routing/test_a_malformed_confidence_is_read_
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import sys
@@ -183,3 +184,36 @@ def test_unreadable_passes_the_verb_floor_and_is_not_strong():
     floor = re.findall(r'"PREDICATE_FALLBACK_SCORE_THRESHOLD", "([0-9.]+)"', src)
     assert len(floor) == 1
     assert float(floor[0]) < rc.UNREADABLE <= _RECALL_OVERRIDE_CEIL
+
+
+def _recorder(client):
+    """The generation recorder inside `client`, found by name (engine O imports it bare too)."""
+    while type(client).__name__ != "GenerationRecordingClient":
+        client = client._inner
+    return client
+
+
+@pytest.mark.parametrize("call", list(CALLS))
+@pytest.mark.parametrize("written", ["0.9", "0. nine"])
+def test_each_call_is_recorded_once_as_the_model_made_it(ask, server, monkeypatch, call, written):
+    """The order on engine O's client. This wrapper sits inside the recorder: if the two swapped, it
+    would hand its own collector down, the recorder would take that for a caller's and record
+    nothing, and every test above would still pass."""
+    records = []
+    monkeypatch.setattr(_recorder(eo.b), "_emit", records.append)
+    ask(call, written)
+    assert [r["name"] for r in records] == [call]
+    assert records[0]["reply_sha256"] == hashlib.sha256(server.said.encode()).hexdigest()
+
+
+@pytest.mark.parametrize("readable_inside, recorded", [(True, 1), (False, 0)], ids=["inside", "outside"])
+def test_control_the_swapped_order_records_nothing(ask, readable_inside, recorded):
+    """What makes the test above discriminate: the same parts in the other order record nothing."""
+    records, inner = [], _bare()
+    rec = type(_recorder(eo.b))
+    if readable_inside:
+        client = rec(rc.ReadableConfidenceClient(inner), emit=records.append)
+    else:
+        client = rc.ReadableConfidenceClient(rec(inner, emit=records.append))
+    assert ask("ClassifyPredicate", "0. nine", client=client)[0] == pytest.approx(0.9)
+    assert len(records) == recorded
