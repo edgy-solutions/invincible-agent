@@ -95,7 +95,7 @@ _DEFAULT_CACHE = GrantCache()
 
 #: The routes a delegate row may name (architect 11-19). validate_policy.ENGINE_O_DELEGATE_ROUTES is
 #: a copy, sealed by tests/security/test_gateway_delegates_rail.py.
-DELEGATE_ROUTES = ("resolve_instance",)
+DELEGATE_ROUTES = ("resolve_instance", "declared_query")
 _DOOR = "engine-o"
 
 

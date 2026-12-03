@@ -233,8 +233,43 @@ def test_the_supervisor_keeps_no_out_of_domain_provenance_key():
     i = sup.index('provenance = data.get("provenance") or {}')
     block = sup[i:sup.index("def _find_compatible_verbs", i)]
     keys = set(re.findall(r'provenance\.get\("([^"]+)"\)', block))
-    assert keys == {"instance_id", "abstention_reason", "instance_label"}, keys
+    # The last three say what was read as a name and how the match ended. They may be kept
+    # because they are the same for a name known only elsewhere and a name nobody knows
+    # (the test below). ONE EXCEPTION: a demoted provider that times out or errors ends the
+    # match as `timeout`/`error`. That says the provider failed, not that the name exists.
+    assert keys == {"instance_id", "abstention_reason", "instance_label",
+                    "instance_identifier", "instance_match", "instance_detail"}, keys
     assert "instance_out_of_domain" not in block
+
+
+def test_the_kept_match_is_the_same_whether_a_name_is_known_elsewhere_or_nowhere(monkeypatch):
+    """Same person, same typed text; only what the other domain's provider knows differs."""
+    def ended(candidates):
+        subject, prov = _resolve(monkeypatch, candidates, _ASKED, held=_Held({"SOMETHING_ELSE"}))
+        assert subject is None
+        (d,) = prov["instance_out_of_domain_demoted"]  # listed whether or not it knew the name
+        return d["n_candidates"], (prov.get("instance_match"), prov.get("instance_detail"))
+
+    exact, fuzzy, nobody = ended(_DROPPER_SEES), ended(_OTHERS_SEE), ended([])
+    assert (exact[0], fuzzy[0], nobody[0]) == (
+        len(_DROPPER_SEES), len(_OTHERS_SEE), 0), "CONTROL INVALID"
+    assert exact[1] == fuzzy[1] == nobody[1]
+
+
+def test_the_known_exception_a_demoted_providers_timeout_is_said(monkeypatch):
+    """Pinned as it is today, not endorsed: whether it should count is an open question."""
+    _resolve(monkeypatch, [], _ASKED)  # installs the doubles
+
+    async def _times_out(resolver, term, query, **_caller):
+        out = _Outcome(_PROVIDER, [])
+        out.status = "timeout"
+        return out
+
+    monkeypatch.setattr(main, "_call_resolver", _times_out)
+    _subject, prov = asyncio.run(main._resolve_instance(
+        _ID, "which parts does it affect", _ASKED, user_email=_PERSON,
+        entitled_domains=list(_ASKED)))
+    assert prov.get("instance_match") == "timeout"
 
 
 # ── its controls ──────────────────────────────────────────────────────────────────────
