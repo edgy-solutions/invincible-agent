@@ -447,7 +447,8 @@ REFUSALS = {
         "planned column 'budgeted_cost' is not declared"),
     "a grain without the period": (lambda r: r.update(grain=["charge_no"]), "grain is not one row per"),
     "a grain with a column outside the hierarchy": (
-        lambda r: r.update(grain=["charge_no", "fiscal_month", "spare"]), "grain is not one row per"),
+        lambda r: r.update(grain=["charge_no", "fiscal_month", "spare"]),
+        "is not declared `additive_over` the extra key 'spare'"),
     "a program name the scope does not determine": (lambda r: _drop_dep(r, "project_code", "project_title"),
                                                     "does not declare project_title determined by project_code"),
     "a budget determined by neither": (lambda r: _drop_dep(r, "project_code", "project_budget"),
@@ -485,13 +486,15 @@ def test_5_a_control_account_the_work_package_does_not_determine_is_refused(raw_
     assert any("does not declare ca_no determined by charge_no" in p for p in asset_inputs.contract_problems(loose))
 
 
-def test_5_a_key_with_an_extra_column_is_still_refused_under_roles(raw_ev, tmp_path):
+def test_5_a_key_with_an_extra_column_is_refused_under_roles_unless_declared_additive(raw_ev, tmp_path):
     # The version column is admitted to the grain (a built-in reads one version); any OTHER extra
-    # grain column is still refused. The column here is not the version dimension.
+    # grain column is an extra key, refused unless the amounts are declared additive over it.
+    # The column here is not the version dimension.
     assert problems_of(raw_ev, tmp_path / "control") == [], "control"
     raw_ev["columns"].append({"name": "ver", "type": "string", "required": True, "nullable": False})
     raw_ev["grain"] = [*raw_ev["grain"], "ver"]
-    assert any("grain is not one row per" in p for p in problems_of(raw_ev, tmp_path / "refused"))
+    assert any("is not declared `additive_over` the extra key 'ver'" in p
+               for p in problems_of(raw_ev, tmp_path / "refused"))
 
 
 def test_5_the_generic_checks_hold_under_roles(raw_ev, tmp_path):
@@ -525,3 +528,66 @@ def test_5_the_fingerprint_is_sixteen_hex_and_follows_the_map(raw_ev, tmp_path):
     assert asset_inputs.mapping_fingerprint(write_contract(tmp_path / "b", raw_ev)) == fp
     raw_ev["roles"]["planned"], raw_ev["roles"]["earned"] = raw_ev["roles"]["earned"], raw_ev["roles"]["planned"]
     assert asset_inputs.mapping_fingerprint(write_contract(tmp_path / "c", raw_ev)) != fp
+
+
+# -- 6. a program's name is read from its column, or is its id ------------------------------------------
+# Program C's contract maps `program_name` to `project_title`, a column that is no program's id; its CSV is
+# the oracle, read with `csv` (nothing from the engine). The same rows are then served under a contract
+# with no `program_name` role.
+
+from tests.finance import test_program_c_answers_every_function as pc  # noqa: E402
+from tests.finance.test_program_c_answers_every_function import cw  # noqa: E402,F401
+from tests.finance.test_fin_inputs_resolver import _clean_env  # noqa: E402,F401
+
+NAMED_ANSWERS = (("fin_eac_calculation", {"method": "CPI", "version": "BASELINE"}),
+                 ("fin_eac_comparison", {"version": "BASELINE"}))
+
+
+def _titles_by_project() -> dict:
+    """Each project's title, from the CSV: one title a project, and none of them is a project's id."""
+    titles: dict = {}
+    for r in pc.csv_rows():
+        titles.setdefault(r["project"], set()).add(r["project_title"])
+    assert all(len(t) == 1 for t in titles.values()), titles
+    return {p: next(iter(t)) for p, t in titles.items()}
+
+
+def _names_of(body) -> set:
+    return {r["program_name"] for r in body["rows"]}
+
+
+@pytest.mark.parametrize("fn,extra", NAMED_ANSWERS, ids=[f for f, _ in NAMED_ANSWERS])
+@pytest.mark.parametrize("project", pc.PROJECTS)
+def test_6_a_programs_name_is_the_value_in_the_column_the_contract_maps(cw, fn, extra, project):
+    titles = _titles_by_project()
+    assert titles[project] != project, "control: the title is not the id"
+    assert asset_inputs.column_map(asset_inputs.dataset_contract()).program_name == "project_title"
+    status, body = cw.ask(fn, project, **extra)
+    assert status == 200, body
+    assert _names_of(body) == {titles[project]}
+
+
+@pytest.mark.parametrize("fn,extra", NAMED_ANSWERS, ids=[f for f, _ in NAMED_ANSWERS])
+@pytest.mark.parametrize("project", pc.PROJECTS)
+def test_6_with_no_program_name_role_the_program_is_named_by_its_id(cw, monkeypatch, tmp_path, fn, extra, project):
+    raw = yaml.safe_load((pc.C_DIR / "contracts" / "program_c.yaml").read_text(encoding="utf-8"))
+    del raw["roles"]["program_name"]
+    contract = write_contract(tmp_path / "no_name_contracts", raw)
+    assert asset_inputs.contract_problems(contract) == []
+    monkeypatch.setenv("DATASET_CONTRACT_DIR", str(tmp_path / "no_name_contracts"))
+    assert asset_inputs.column_map(asset_inputs.dataset_contract()).program_name is None
+    status, body = cw.ask(fn, project, **extra)
+    assert status == 200, body
+    names = _names_of(body)
+    assert names == {project} and all(names), names
+    assert names != {_titles_by_project()[project]}, "control: the column was not read"
+
+
+def test_6_the_state_read_names_the_mapped_program_name_column(cw):
+    """A read names the column its contract maps `program_name` to. The contract check
+    (`contract_problems`) already refuses a mapped column the contract does not require, so a deployment
+    cannot show the omission through a request: the names a read selects are held directly."""
+    contract = asset_inputs.dataset_contract()
+    names = asset_inputs.state_columns(contract)
+    assert asset_inputs.column_map(contract).program_name == "project_title"
+    assert "project_title" in names

@@ -142,9 +142,11 @@ def test_1_every_ranked_row_opens_to_rows_that_sum_to_its_amounts(served):
         env = ask(served, level, kind, window, top_n)
         assert env["limits"] == {"max_rows": asset_inputs.drill_max_rows()}
         assert env["rows"], (level, kind, window, top_n)
-        truncated += any("withheld_contributors" in r for r in env["rows"])
+        truncated += any(r.get("node_kind") == "other" for r in env["rows"])
         in_window = served.one if window is None else served.one.filter(pl.col("period").is_in(window))
-        for row in env["rows"]:
+        # the remainder row has no entity of its own: it is opened and held to its oracle in
+        # test_the_ranking_serves_its_remainder_as_one_row.py
+        for row in (r for r in env["rows"] if r["node_kind"] == "item"):
             seen += 1
             value = row["drill"]
             assert isinstance(value, str) and value.startswith("fd1."), (level, kind, row["entity_id"])
@@ -434,7 +436,7 @@ def test_10_every_level_of_an_opening_builtin_is_a_column_and_its_key_a_row_key(
         assert all(level in asset_inputs.COLUMNS for level in drill.BUILTIN_LEVELS[fn])
         assert drill.BUILTIN_MODULE_SHA256[fn] == hashlib.sha256(Path(opens.module.__file__).read_bytes()).hexdigest()
         for level in drill.BUILTIN_LEVELS[fn]:
-            assert all(opens.key in r for r in answer(served, level=level)["rows"])
+            assert all(opens.key in r for r in answer(served, level=level)["rows"] if r["node_kind"] == "item")
 
 
 # -- 11. the window's order is not the value's ----------------------------------------------------------------

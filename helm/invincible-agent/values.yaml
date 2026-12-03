@@ -258,7 +258,19 @@ global:
     # digest; the unused `0.4.9` and the short sha answer 404; `0.4.4` is cb3d8509 (the control).
     # 08ac484..15666695 changes no Dockerfile, package.json, entrypoint or workflow, and adds no
     # import.meta.env read.
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:fb41d2c282155e4f05dd8d293e61abbcccc7041cce372f337cfc6d0f50246aa9"
+    # RE-PINNED FOR 0.4.95 (architect via Chris, 2026-12-03): cortex-ui-0.4.5 -> cortex-ui-0.4.6 at
+    # f506977043f9329ddbdbc0ae1546923e224f2496, index digest f5412de8. 15666695 (0.4.5) is its
+    # ancestor, so every 15666695 line above still holds. It adds:
+    # - the drill panel mounted on the cards, and the ranking's "other" row;
+    # - WATERFALL drawn from the served menu block, and the suggested sentence;
+    # - a list that could not be read says so, and no longer that none is configured;
+    # - a failure card that says what failed in words;
+    # - a decided task that offers no options and names the decision made (cortex #66).
+    # Measured before pinning (2026-12-03, anonymous): `0.4.6`, the full sha and the digest resolve
+    # to this digest; the unused `0.4.99` and the short sha answer 404; `0.4.5` is fb41d2c2 (the
+    # control). 15666695..f5069770 changes no Dockerfile, package.json, entrypoint or workflow, and
+    # changes no import.meta.env read.
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:f5412de8b2c66b9c3b3f6afe94d382c88ee998e95d091ec1d85fa690cdcc56b8"
     # v2.45.2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
     "docker.io/alpine/git": "sha256:16ad8e788e1d3b0c30f18da8dde5c0ace3b187445a62d8af893b003ca1e70592"
     # 17.5.0-debian-12-r2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
