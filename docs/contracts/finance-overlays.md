@@ -1138,6 +1138,19 @@ names `program_id`, `period`, `series` and `evidence`, path `[]`, no members; th
 be declared with that word (else 409 `drill_stale`), the period to be one of the row's calendar, and the
 counts come from the one read the points were reduced from.
 
+**A variance candidate.** Every candidate of a variance-candidates answer (`value: {variances: ...}`) carries
+`row_count` and, with an as-of, a `drill`; the answer carries `limits.max_rows`, and `drill_unavailable:
+"as_of_unavailable"` when there is no as-of (the counts stay). The value names `program_id`, `period` and
+`category`, and the candidate's element as its path (no members). A category's rows are its RANGE's, in the
+declared calendar's order, never the label's spelling: `current` the period's own, `cumulative` every row at or
+before it, `completion` each work package's latest row at or before it (the rows `vac` is summed over);
+the count and the rows are read off the one frame the amount was reduced from. The drill is held to the
+selection the program declares WHEN IT COMES BACK: a category the selection no longer ranks, or an element
+read at another level, is 409 `drill_stale`, as is a changed module, a param set the row does not take, or a
+`completion` category on a row with no `budget`. An unknown category, members or an empty path are 400
+`drill_invalid`; a period outside the calendar is 422, a program the caller may not see 403. Every one of
+these is refused before any read.
+
 Over the dataset, every RANKED row of `fin_variance_drivers` carries `row_count` and `drill`, and the
 answer carries `limits.max_rows`: the rows are those whose `control_account` (or `work_package`, by
 `level`) is the row's `entity_id`, in the answer's window, counted from the one frame the amounts were
