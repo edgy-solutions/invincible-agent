@@ -961,9 +961,12 @@ _PROJECTED_ARCHETYPES: Dict[str, tuple] = {
     # one — green on both sides and blank on the card.
     # `data_provenance` ADDED 2026-11-23 (cortex, under the architect's 11-23 order 'show the source and
     # as-of on a finance answer'): an envelope field, carried only when the producer sends it.
+    # `explanations`, `explanations_withheld`, `limits`, `drill_unavailable` ADDED 2026-12-02 (the architect's order via Chris: the drill and the suggested sentence reach
+    # cortex). cortex-ui's packet asked for the two explanation keys here; fin's parity table named `limits` and `drill_unavailable` missing from the projector. Envelope fields, carried only when the producer sends them.
     "CONTRIBUTION_RANKING": ("rows",
                             ("value_label", "value_unit", "scope_label", "verdict",
-                             "threshold", "threshold_defaulted", "method", "data_provenance")),
+                             "threshold", "threshold_defaulted", "method", "data_provenance",
+                             "explanations", "explanations_withheld", "limits", "drill_unavailable")),
     # `data_provenance` ADDED 2026-11-23 (cortex, under the architect's 11-23 order 'show the source and
     # as-of on a finance answer'): an envelope field, carried only when the producer sends it.
     "FORECAST_MEASURE": ("rows", ("value_unit", "scope_label", "verdict", "data_provenance")),
@@ -997,8 +1000,10 @@ _PROJECTED_ARCHETYPES: Dict[str, tuple] = {
     # URN, as-of, ticket id"). It is an ENVELOPE field, so it rides only by being named here. A
     # producer that does not send it (cost, safety) is unchanged: an absent key is not carried.
     # Sealed by tests/finance/test_provenance_arrives_whole.py.
+    # `limits`, `drill_unavailable` ADDED 2026-12-02 (the architect's order via Chris: the drill and the suggested sentence reach
+    # cortex). fin's parity table named them missing from the projector; series points open to rows. Envelope fields, carried only when the producer sends them.
     "MULTI_SERIES": ("rows", ("series", "reference", "verdict", "value_label", "scope_label",
-                              "data_provenance")),
+                              "data_provenance", "limits", "drill_unavailable")),
 
     # ── SOURCE_LEDGER (lane 32, 2026-09-19). Runbook site 2. ──────────────────────────────
     #
@@ -1089,7 +1094,10 @@ _PROJECTED_ARCHETYPES: Dict[str, tuple] = {
     # `{start, end}` each `{label, value, value_exact}`. A column row sends none, and the loop below
     # carries a passthrough key only when the producer supplied it, so a column card is unchanged.
     # The seal is tests/finance/test_the_flow_table_reaches_the_card.py.
-    "FLOW_DECOMPOSITION": ("rows", ("value_label", "render", "verdict", "data_provenance", "walk")),
+    # `limits`, `drill_unavailable` ADDED 2026-12-02 (the architect's order via Chris: the drill and the suggested sentence reach
+    # cortex). fin's parity table named them missing from the flow projector. Envelope fields, carried only when the producer sends them.
+    "FLOW_DECOMPOSITION": ("rows", ("value_label", "render", "verdict", "data_provenance", "walk",
+                            "limits", "drill_unavailable")),
 
     # ── WATERFALL (Lane 1; the architect's order, via Chris, 2026-11-26). Runbook site 2. ──
     #
@@ -1101,7 +1109,10 @@ _PROJECTED_ARCHETYPES: Dict[str, tuple] = {
     # carried here like every passthrough key: only when the producer supplied it. The card draws
     # the refusal; the projector does not invent a walk. The seal is
     # tests/finance/test_the_waterfall_reaches_the_card.py.
-    "WATERFALL": ("rows", ("walk", "value_label", "render", "verdict", "data_provenance")),
+    # `limits`, `drill_unavailable` ADDED 2026-12-02 (the architect's order via Chris: the drill and the suggested sentence reach
+    # cortex). fin's parity table named them missing from the flow projector; a walk total opens to rows. Envelope fields, carried only when the producer sends them.
+    "WATERFALL": ("rows", ("walk", "value_label", "render", "verdict", "data_provenance",
+                          "limits", "drill_unavailable")),
 }
 
 
