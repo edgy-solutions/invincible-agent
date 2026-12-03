@@ -186,6 +186,8 @@ def collect(w) -> dict:
                 for fn in ("fin_eac_comparison", "fin_performance_indices", "fin_burn_rate", "fin_tcpi",
                            "fin_vac_cpi"):
                     put(fn, project, **args)
+    for version in base.SCENARIOS:  # Alder alone declares a variance selection
+        put("fin_c_candidates", ALDER, version=version, period=base.CANDIDATE_PERIOD)
     for version in base.SCENARIOS:  # a ranked work package opens to its rows: what it opens to, summed
         status, body = w.ask("fin_variance_drivers", ALDER, level="work_package", top_n=3, version=version,
                              window=base.WIN10)
@@ -392,6 +394,8 @@ def test_an_extra_key_that_is_not_a_string_or_not_required_refuses_the_contract(
 
 def test_the_engine_refuses_to_boot_over_an_undeclared_sum(tmp_path, monkeypatch):
     split = write_split(tmp_path / "split")
+    # the candidates row refuses at its own load (below), before the boot check this test is about
+    (split / "measure_verbs" / "fin_c_candidates.yaml").unlink()
     path = split / "contracts" / "program_c.yaml"
     path.write_text(yaml.safe_dump(declare_key(_c_raw(), skip_amount="ac_usd"), sort_keys=False), encoding="utf-8")
     with pytest.raises(RuntimeError) as err:
@@ -447,3 +451,77 @@ def test_the_measures_see_one_fact_per_package_and_period_and_the_drill_keeps_th
         key(f): (f.bcws, f.bcwp, f.acwp) for f in c_state.facts}
     assert s_state.programs[0].bac == c_state.programs[0].bac  # the budget is not summed over the key
     assert s_state.frame.height == 2 * c_state.frame.height == s_df.height  # the drill's rows: the finer ones
+
+
+# -- a variance-candidates row over the split copy -----------------------------------------------------------------
+
+@pytest.mark.parametrize("version", base.SCENARIOS)
+def test_a_candidate_opens_to_the_finer_rows_whose_amounts_sum_to_it(tmp_path, monkeypatch, version):
+    split = write_split(tmp_path / "split")
+    want = base.candidates(base.csv_rows(), ALDER, version, base.CANDIDATE_PERIOD)
+    with serve(split, monkeypatch, tmp_path) as w:
+        status, body = w.ask("fin_c_candidates", ALDER, version=version, period=base.CANDIDATE_PERIOD)
+        assert status == 200, body
+        assert base._served_candidates(body) == want and len(want) > 4  # the CSV's own figures, not C's answer
+        for row in body["rows"]:
+            category = json.loads(row["identity"])[-1]
+            page = _opens(w, row["drill"], ALICE)
+            assert page["total_count"] == row["row_count"] == len(page["rows"]) > 0
+            assert {r[KEY] for r in page["rows"]} == set(PARTS)
+            net = _net(page, "cost" if category.startswith("cv") else "schedule")
+            assert base.cents(net) == base.cents(base.money(row["amount"]))
+
+
+def _candidates_load(tmp_path, monkeypatch, raw, variances=None):
+    """The loader over program C's candidates row alone, the contract `raw` under it."""
+    (tmp_path / "contracts").mkdir()
+    (tmp_path / "rows").mkdir()
+    (tmp_path / "contracts" / "program_c.yaml").write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    row = yaml.safe_load((C_DIR / "measure_verbs" / "fin_c_candidates.yaml").read_text(encoding="utf-8"))
+    row["inputs"]["dataset"]["value"]["variances"].update(variances or {})
+    (tmp_path / "rows" / "fin_c_candidates.yaml").write_text(yaml.safe_dump(row), encoding="utf-8")
+    monkeypatch.setenv("DATASET_CONTRACT_DIR", str(tmp_path / "contracts"))
+    monkeypatch.setenv("FIN_CALENDAR_OVERLAY_DIRS", str(C_DIR / "fin_calendar"))
+    fiscal_calendar._cache.clear()
+    builtins = (engine.measures.OUTPUT_URI, [v["verb"].split(":", 1)[-1] for v in engine.VERBS])
+    try:
+        return engine.measure_verbs.load_measure_verbs(overlay_dirs=[tmp_path / "rows"], builtins=builtins)
+    finally:
+        fiscal_calendar._cache.clear()
+
+
+def test_control_the_candidates_row_loads_over_the_declared_key(tmp_path, monkeypatch):
+    rows = _candidates_load(tmp_path, monkeypatch, declare_key(_c_raw()))
+    assert "fin_c_candidates" in {r.measure_id for r in rows}
+
+
+@pytest.mark.parametrize("amount", AMOUNTS)
+def test_a_candidates_amount_not_additive_over_the_key_is_refused_at_load(tmp_path, monkeypatch, amount):
+    with pytest.raises(engine.measure_verbs.MeasureVerbError) as err:
+        _candidates_load(tmp_path, monkeypatch, declare_key(_c_raw(), skip_amount=amount))
+    assert f"[{amount!r}] are summed over the extra key {KEY!r}" in str(err.value)
+
+
+def _with_estimate(raw):
+    raw["columns"].append({"name": "task_estimate", "type": "numeric", "unit": "USD", "required": True,
+                           "nullable": False, "additive_over": ["task_code"]})
+    return raw
+
+
+def test_a_candidates_row_with_a_budget_is_refused_over_an_extra_key_and_loads_without_one(tmp_path, monkeypatch):
+    """The completion figure takes each package's latest rows: over a finer key a budget would count once a row."""
+    both = {"budget": "task_budget", "estimate": "task_estimate"}
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "split").mkdir()
+    rows = _candidates_load(tmp_path / "plain", monkeypatch, _with_estimate(_c_raw()), both)
+    assert "fin_c_candidates" in {r.measure_id for r in rows}, "control: the same row, no extra key"
+    with pytest.raises(engine.measure_verbs.MeasureVerbError) as err:
+        _candidates_load(tmp_path / "split", monkeypatch, _with_estimate(declare_key(_c_raw())), both)
+    assert "does not read a budget and an estimate over an extra key" in str(err.value) and KEY in str(err.value)
+
+
+def test_a_grain_finer_without_roles_is_still_refused_for_a_candidates_row(tmp_path, monkeypatch):
+    raw = declare_key(_c_raw())
+    del raw["roles"]
+    with pytest.raises(engine.measure_verbs.MeasureVerbError, match="declares grain"):
+        _candidates_load(tmp_path, monkeypatch, raw)

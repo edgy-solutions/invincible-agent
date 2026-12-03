@@ -82,6 +82,7 @@ Top-level keys. Required unless marked optional. A key not in this table is refu
 | `menu` | Optional. Where the card sits on the menu: what it places, the card it draws as, and who it fits. |
 | `example_ask` | Optional. A non-empty string: one question a person could ask that this measure answers. It must route to this measure's own verb; the check that it does is a sandbox eval still to come, so none is written yet. |
 | `group_label` | Optional. A non-empty string: the heading the measure is listed under. |
+| `default_version` | Optional, on a variance-candidates row only (section 9): the one of its contract's versions it reads when none is spoken. |
 | `source` | Optional. Where the measure reads when `FIN_DATASET_URN` is set (section 5a): `asset` (the default) or `seed`, the notional model. A dataset row reads its own asset and is refused if it carries one. |
 | `reason` | Required with `source: seed`, refused otherwise. Why the measure stays on the seed under the flag. |
 | `ratified_by` | Required with `source: seed`, refused otherwise. Who ratified that. |
@@ -981,6 +982,10 @@ RANKS every variance of a program by size and chooses none: which candidates the
 program's own declaration, and the engine holds no default. The declaration is one file per program in a
 directory named by `FIN_VARIANCE_SELECTION_OVERLAY_DIRS` (separated by `:`). The repo ships one SAMPLE under
 `policy/overlays/sample/fin_variance_selection/`, the standard form for the synthetic EV program.
+
+The row reads ONE version. Over a contract that declares versions it says which: it lists `version` in `inputs.params` (spoken, required) or declares `default_version` (one of the contract's versions; optional, the answer says `version_source: default`), as a built-in does; a versioned contract with a row that names neither is refused at load. `version_a` and `version_b` are refused: comparing versions is the compare row's and the walk's job.
+
+The row's contract may declare extra keys (a `roles` contract's key columns finer than the work package and the period): planned, earned and actual are then summed over them, and each must be declared `additive_over` each one, or the row is refused at load. A candidate opens to the finer rows. A row that also names `budget` and `estimate` is refused over such a contract: its completion figure takes each work package's latest rows, and a budget is one value per package.
 
 ```yaml
 program_id: PROG-X

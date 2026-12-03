@@ -252,12 +252,14 @@ def period_phrase(period: str, basis: str) -> str:
 
 
 def dataset_provenance(banner: str, urn: str, receipt: Mapping[str, Any],
-                       period: "tuple[str, str] | None" = None) -> str:
+                       period: "tuple[str, str] | None" = None, version: Optional[str] = None) -> str:
     """`provenance` for a dataset-kind row, whose banner is the row's own, not the environment's.
     A row that read one period, or the program through it, says so (`period` is `(period, basis)`),
-    so a period total is never read as the whole program's."""
+    so a period total is never read as the whole program's. A row that read one version says which, as
+    `provenance` does; without one the string is byte-for-byte what it was."""
     read = f" Read: {period_phrase(*period)}." if period else ""
-    return f"{banner} {ticket_clause(receipt)}{read} Source: {urn}"
+    said = "" if version is None else f" Read: version {version}."
+    return f"{banner} {ticket_clause(receipt)}{read} Source: {urn}{said}"
 
 
 def _load_client() -> tuple[Any, type, type]:
@@ -911,7 +913,7 @@ def reduce_dataset_frame(df: Any, levels: tuple[str, ...], value_columns: tuple[
 
 def variance_frame(read: Callable[[str], Any], urn: str, levels: tuple[str, ...], work_package: str,
                    period_column: str, columns: Mapping[str, str], program_id: str, contract: Any, *,
-                   period: str, calendar_labels: tuple[str, ...]) -> Any:
+                   period: str, calendar_labels: tuple[str, ...], version: Optional[str] = None) -> Any:
     """The rows of ONE program a variance-candidates answer is computed from: its rows at or before
     `period`, held to the row's `contract` as `read_dataset_rows` holds them (schema, value rules,
     period inside the calendar, key and dependencies). `columns` maps `planned`, `earned`, `actual`
@@ -920,9 +922,16 @@ def variance_frame(read: Callable[[str], Any], urn: str, levels: tuple[str, ...]
 
     PERIODS are cut by position in `calendar_labels`, never by string order. A `period` that is not
     one of the labels is `NotInModel` before any read, naming it; a program with no row in `period`
-    is `NotInModel` as the flow's `basis=period` read is."""
+    is `NotInModel` as the flow's `basis=period` read is.
+
+    `version` is the ONE version the row reads over a contract that declares versions: the filter runs on
+    the contract's `version_column` on the lazy frame, before the select, the row cap and every check and
+    sum, so a row of another version reaches neither the candidates nor the drill. A versioned contract
+    and no version is a programming error (ValueError): the caller resolves the version first."""
     import polars as pl
 
+    if contract.version_column and version is None:
+        raise ValueError(f"contract {contract.contract_id!r} declares versions; a read names the one it reads")
     if period not in calendar_labels:
         raise NotInModel("period is not a period of the row's calendar")
     value_columns = tuple(columns.values())
@@ -939,10 +948,15 @@ def variance_frame(read: Callable[[str], Any], urn: str, levels: tuple[str, ...]
     except Exception as exc:
         log.warning("asset scan failed: %s", type(exc).__name__)
         raise AssetUnavailable("the asset could not be scanned") from None
-    selected = check_contract_schema(schema, contract, (*levels, work_package, period_column, *value_columns))
+    named_version = (contract.version_column,) if contract.version_column else ()
+    selected = check_contract_schema(schema, contract,
+                                     (*levels, work_package, period_column, *value_columns, *named_version))
     cap = max_rows()
     try:
-        df = lf.filter(pl.col(levels[0]) == program_id).select(selected).head(cap + 1).collect()
+        q = lf.filter(pl.col(levels[0]) == program_id)
+        if version is not None:
+            q = q.filter(pl.col(contract.version_column) == version)
+        df = q.select(selected).head(cap + 1).collect()
     except Exception as exc:
         log.warning("asset scan failed: %s", type(exc).__name__)
         raise AssetUnavailable("the asset could not be scanned") from None
@@ -996,10 +1010,11 @@ def variance_range_rows(df: Any, range_: str, *, work_package: str, period_colum
 def read_variance_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, ...], level: str,
                        work_package: str, period_column: str, columns: Mapping[str, str],
                        program_id: str, contract: Any, *, period: str,
-                       calendar_labels: tuple[str, ...]) -> list[dict[str, Any]]:
+                       calendar_labels: tuple[str, ...],
+                       version: Optional[str] = None) -> list[dict[str, Any]]:
     """The variance candidates' inputs: `variance_frame`, reduced by `reduce_variance_frame`."""
     df = variance_frame(read, urn, levels, work_package, period_column, columns, program_id, contract,
-                        period=period, calendar_labels=calendar_labels)
+                        period=period, calendar_labels=calendar_labels, version=version)
     return reduce_variance_frame(df, levels, level, work_package, period_column, columns,
                                  period=period, calendar_labels=calendar_labels)
 
