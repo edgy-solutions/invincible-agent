@@ -416,6 +416,13 @@ def test_burn_rate_answers_the_oracle(cw, project, version, wk):
         assert Decimal(got["budget_remaining_exact"]) == bac - spent, got["period"]
 
 
+def _ranked_and_tail(rows):
+    """A ranking's ranked rows, and its remainder row or None. At most one, and it is last."""
+    ranked = [r for r in rows if r.get("node_kind") != "other"]
+    assert rows[:len(ranked)] == ranked and len(rows) - len(ranked) <= 1
+    return ranked, (rows[-1] if len(rows) > len(ranked) else None)
+
+
 @pytest.mark.parametrize("project,version,wk", GRID)
 @pytest.mark.parametrize("level", ["control_account", "work_package"])
 @pytest.mark.parametrize("kind", ["cost", "schedule"])
@@ -426,13 +433,22 @@ def test_variance_drivers_rank_as_the_oracle_does(cw, project, version, wk, leve
     status, body = cw.ask("fin_variance_drivers", project, level=level, variance_kind=kind, top_n=5,
                           **_args(version, window))
     assert status == 200, body
-    assert [r["entity_id"] for r in body["rows"]] == [e for e, _, _ in ranked][:5]
-    assert [r["rank"] for r in body["rows"]] == list(range(1, len(body["rows"]) + 1))
-    for got, (entity, value, count) in zip(body["rows"], ranked):
+    shown, tail = _ranked_and_tail(body["rows"])
+    assert [r["entity_id"] for r in shown] == [e for e, _, _ in ranked][:5]
+    assert [r["rank"] for r in shown] == list(range(1, len(shown) + 1))
+    for got, (entity, value, count) in zip(shown, ranked):
         assert Decimal(got["value"]) == cents(value), entity
         assert money(got["contribution"]) == cents(value) and got["row_count"] == count
         assert got["share_of_total"] == pytest.approx(float(value / whole), abs=1e-9)
         assert money(got["variance_total"]) == cents(whole)
+    # What the cut withheld is one remainder row: the entities after the fifth, their sum and their rows.
+    rest = [r for r in ranked[5:] if r[1]]
+    assert (tail is not None) == bool(rest)
+    if tail is not None:
+        assert [(m["entity_id"], money(m["contribution"]), m["row_count"]) for m in tail["members"]] == [
+            (e, cents(v), n) for e, v, n in rest]
+        assert money(tail["contribution"]) == cents(sum((v for _, v, _ in rest), Decimal(0)))
+        assert tail["row_count"] == sum(n for _, _, n in rest)
 
 
 # -- the declared rows and the state rows ----------------------------------------------------------------
@@ -617,10 +633,15 @@ def test_a_drill_opens_to_the_rows_the_edge_counts(cw, version):
     status, body = cw.ask("fin_variance_drivers", ALDER, level="work_package", top_n=3, version=version,
                           window=WIN10)
     assert status == 200, body
-    for row in body["rows"]:
+    shown, tail = _ranked_and_tail(body["rows"])
+    assert len(shown) == 3 and len(tail["members"]) > 1, "control: the cut withheld more than one package"
+    for row in [*shown, *tail["members"]]:
         page = _opens(cw, row["drill"], ALICE)
         mine = [r for r in of(rows, ALDER, version, WIN10) if r["task_code"] == row["entity_id"]]
         assert page["total_count"] == row["row_count"] == len(mine) == len(page["rows"]) == 10
+    # The remainder opens to its members' rows, under the contract's own column names and in one version.
+    page = _opens(cw, tail["drill"], ALICE)
+    assert page["total_count"] == tail["row_count"] == len(page["rows"]) == 10 * len(tail["members"])
     status, flow = cw.ask("fin_c_flow_cv", ALDER, version=version)
     assert status == 200, flow
     want = flow_edges(rows, ALDER, version)
