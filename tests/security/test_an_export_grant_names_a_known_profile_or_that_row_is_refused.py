@@ -369,6 +369,9 @@ def test_8_with_a_git_overlay_the_jobs_dir_is_the_pods_dir_for_every_component_r
     # sets neither the pod's variable to the dir it renders when on, nor (unless a rendered row
     # shares its line) either job's export.
     flags = sorted({r["when"] for _, r in rows if "when" in r})
+    # Read the raw values, before any `--set`: a `--set` of a misspelt flag would create the key, and the
+    # chart's own refusal of an unknown `when` would not fire.
+    assert set(flags) <= set(values["policyOverlay"]), set(flags) - set(values["policyOverlay"])
     on_dirs = {}
     for on in ((True, False) if flags else (True,)):
         docs = _render("--set", "policyOverlay.enabled=true", "--set-string",
