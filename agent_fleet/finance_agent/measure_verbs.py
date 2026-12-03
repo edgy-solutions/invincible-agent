@@ -540,11 +540,13 @@ def _check_variances_form(inputs: dict) -> dict:
             "variances": {k: v[k] for k in _VARIANCE_ROLES if k in v}}
 
 
-def _check_variances(ds: dict, params: tuple[str, ...] = (), default_version: str = "") -> None:
+def _check_variances(ds: dict, params: tuple[str, ...] = (), default_version: str = "",
+                     required_params: tuple[str, ...] = ()) -> None:
     """A variance-candidates row held to its contract, after the join. ValueError.
 
     The row reads ONE version. Over a contract that declares versions it names which: it lists `version`
-    (spoken, required) or declares `default_version` (optional, defaulted), as a built-in does. A
+    (spoken, required) or declares `default_version` (optional, defaulted), as a built-in does. One that
+    declares the default AND `version: {required: true}` says both, so it is refused. A
     comparison of versions is not this row's job (`version_a`/`version_b` are refused)."""
     contract = ds["contract"]
     cid = contract.contract_id
@@ -555,6 +557,10 @@ def _check_variances(ds: dict, params: tuple[str, ...] = (), default_version: st
                              f"a variance-candidates row reads one version, so it must say which: list `version` in "
                              f"inputs.params (the version is then spoken and required), or declare `default_version` "
                              f"(one of {list(contract.versions)}; the version is then optional and defaulted)")
+        if default_version and "version" in required_params:
+            raise ValueError("inputs.params declares `version: {required: true}` and the row declares "
+                             f"`default_version: {default_version}`; a required version is spoken and a defaulted "
+                             "one is optional, so remove one: the default, or `required: true`")
         _version_column_not_nullable(contract)
     elif "version" in params or default_version:
         raise ValueError(f"inputs.params lists `version` or the row declares `default_version`; contract {cid!r} "
@@ -1065,7 +1071,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
                    else _check_variances_form(inputs) if variance_kind else _check_dataset(inputs))
         dataset["contract"] = _join_contract(dataset, series_kind)
         if variance_kind:
-            _check_variances(dataset, params, default_version)
+            _check_variances(dataset, params, default_version, required_params)
         else:
             _check_versions(dataset, params, series_kind)
         if not series_kind and not variance_kind:
