@@ -45,6 +45,7 @@ import rdflib
 from rdflib.namespace import RDF, RDFS
 
 from tests.test_a_case_runs_from_trigger_to_terminal import wd
+from tests.test_the_fault_walk_reads_through_the_domain_scope import a_verified_person_who_may_walk
 from tests.test_the_maintenance_fault_runs_as_a_case import (  # noqa: F401 -- fixtures by name
     DECIDE, _MRAD_TTL, _NEAREST, _Resp, _emitted, _event, _options, _real_policy, _run, _shaped_walk,
     registered,
@@ -189,7 +190,14 @@ async def test_D_THE_WIRE_CARRIES_THE_VERBS_NAME_AND_VALUES_NEVER_A_QUERY(regist
     await _run(_event(), [(DECIDE, "replace_now")])
     [post] = wire["posts"]
     assert post["url"].endswith("/declared_query"), post["url"]
-    assert post["json"] == {"verb": WALK_VERB, "params": {"fault_code": KNOWN}}, post["json"]
+    # Over the runner's own credential the wire also states whom the walk is for: the person the
+    # capability was checked as, never the runner (engine O checks that person again). This
+    # event's identity is blank, which only the recording stub allows; the real gate refuses a
+    # blank before it posts (test_a_declared_query_is_checked_as_its_acting_identity, arm C).
+    [(_, person)] = wire["asked"]
+    assert not person.startswith("svc:"), person
+    assert post["json"] == {"verb": WALK_VERB, "params": {"fault_code": KNOWN},
+                            "on_behalf_of": person}, post["json"]
     assert "select" not in json.dumps(post["json"]).casefold()
     assert post["headers"].get("Authorization", "").startswith("Bearer "), post["headers"]
 
@@ -245,6 +253,9 @@ def engine_o(monkeypatch):
         return [{v: (str(r[v]) if r[v] is not None else None) for v in cols} for r in res]
 
     monkeypatch.setattr(eo, "execute_sparql", _sparql)
+    # These arms are about the registry; who may ask is
+    # tests/routing/test_the_declared_query_route_checks_the_person_and_each_module.py.
+    a_verified_person_who_may_walk(eo, monkeypatch)
     # A server exception is a 500 the CALLER sees, never a test-side raise: an arm that expects
     # a 404 must be red when the route crashes instead of refusing.
     return TestClient(eo.app, raise_server_exceptions=False), ran, eo

@@ -591,10 +591,12 @@ def _state_row_reads_a_version(fn: str) -> bool:
 def _version_slot(fn: str, contract: Any) -> dict[str, Any]:
     """The `version` slot a built-in registers over a dataset that declares versions: the shape of
     `fin_eac_calculation`'s `method` enum, `values` the contract's versions in declared order. Spoken
-    and mandatory unless the built-in's row declares a `default_version`, then optional and defaulted.
+    and mandatory unless the built-in's row (or a variance-candidates row, `DECLARED`) declares a
+    `default_version`, then optional and defaulted.
     The refusal for an unspoken version names THIS record, so the ask lists the versions."""
     (enum,) = [s for s in slots_for("fin_eac_calculation") if s["name"] == "method"]
-    default = SOURCES[fn].default_version if fn in SOURCES else ""
+    default = (SOURCES[fn].default_version if fn in SOURCES
+               else DECLARED[fn].default_version if fn in DECLARED else "")
     slot = {**enum, "name": "version", "values": list(contract.versions)}
     if default:
         return {**slot, "required": False, "kind": "spoken-optional", "default": default}
@@ -644,25 +646,33 @@ def _export_version(fns_params: Iterable[tuple[str, dict[str, Any]]]) -> list[st
     return found
 
 
-def _check_default_versions(sources: Optional[dict[str, Any]] = None) -> None:
+def _check_default_versions(sources: Optional[dict[str, Any]] = None,
+                            declared: Optional[dict[str, Any]] = None) -> None:
     """Boot: a built-in's row `default_version` is one of the deployment contract's declared versions, and
-    a contract that declares none carries no default. Raises RuntimeError naming each row (its
+    a contract that declares none carries no default; so is a variance-candidates row's, against ITS contract. Raises RuntimeError naming each row (its
     `measure_id` and file), its default and the declared versions. Nothing is checked with no dataset
     configured: the rows are then inert and no contract is in hand. Never refuses at request time."""
-    if asset_inputs.dataset_urn() is None:
-        return
-    contract = asset_inputs.dataset_contract()
     files = measure_verbs.source_files()
     problems = []
-    for fn, row in sorted((SOURCES if sources is None else sources).items()):
+
+    def held(fn: str, row: Any, contract: Any) -> None:
         if not row.default_version or (contract.versions and row.default_version in contract.versions):
-            continue
+            return
         problems.append(
             f"{fn} ({files.get(fn, 'its row')}) declares default_version {row.default_version!r}, but contract "
             f"{contract.contract_id!r} declares " + (f"the versions {list(contract.versions)}"
                                                       if contract.versions else "no versions"))
+
+    # A variance-candidates row reads its OWN contract, held whether or not the deployment sets a dataset.
+    for fn, row in sorted((DECLARED if declared is None else declared).items()):
+        if row.default_version and row.contract is not None:
+            held(fn, row, row.contract)
+    if asset_inputs.dataset_urn() is not None:
+        contract = asset_inputs.dataset_contract()
+        for fn, row in sorted((SOURCES if sources is None else sources).items()):
+            held(fn, row, contract)
     if problems:
-        raise RuntimeError("a built-in's default_version is not one the dataset contract declares: "
+        raise RuntimeError("a row's default_version is not one the dataset contract declares: "
                            + "; ".join(problems))
 
 
@@ -783,7 +793,8 @@ def _declared_slots(row: "measure_verbs.MeasureVerbRow") -> list[dict[str, Any]]
     # Whether a slot is asked for is the row's, not the copied built-in's: the registration and
     # the route read the same rule (`_declared_param_required`), so the ask never omits a param
     # the engine then refuses for, nor demands one the row waived.
-    return [{**s, "required": req, "kind": "spoken-mandatory" if req else "spoken-optional"}
+    return [{**s, "required": req, "kind": "spoken-mandatory" if req else "spoken-optional",
+             **({"default": row.default_version} if s["name"] == "version" and row.default_version else {})}
             for s in slots for req in (_declared_param_required(row, s["name"]),)]
 
 
@@ -1701,6 +1712,9 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
     if labels is None or period not in labels:
         raise HTTPException(status_code=422, detail={
             "not_in_model": "period is not a period of the row's calendar"})
+    # THE ONE VERSION, resolved as a built-in's is (`_builtin_version`) and before any read: an unspoken one
+    # with no default, or one the contract does not declare, is refused 422 here.
+    version, how = _builtin_version(row.measure_id, params, row.contract)
     hierarchy = [c for c, _ in asset_inputs.hierarchy_levels(row.contract)]
     ca = row.control_account_column
     level = sel.level or ca
@@ -1720,7 +1734,7 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
     receipts: list[dict[str, Any]] = []
     try:
         with _asset_read_errors(urn):
-            frame = _variance_frame(row, program_id, period, labels, receipts)
+            frame = _variance_frame(row, program_id, period, labels, receipts, version)
             elements = asset_inputs.reduce_variance_frame(
                 frame, row.levels, level, row.work_package_column, row.period_column, row.variances,
                 period=period, calendar_labels=labels)
@@ -1760,7 +1774,9 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         rows, [r["path"] for r in out["rows"]],
         {r: _variance_range_rows(row, frame, r, period, labels) for r in set(ranges.values())},
         row.levels[:depth + 1], ranges=ranges, as_of=as_of, measure=row.measure_id,
-        module_sha256=row.module_sha256, params={"program_id": program_id, "period": period})
+        module_sha256=row.module_sha256,
+        # a candidate of one version opens that version's rows
+        params={"program_id": program_id, "period": period, **({"version": version} if version is not None else {})})
     if as_of is None:
         log.info("fin.drill_unavailable measure=%s reason=as_of_unavailable", row.measure_id)
     chosen = {c.id for c in sel.categories}
@@ -1796,12 +1812,18 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
     envelope = {
         "measure": fn,
         "output_uri": measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
-        "artifact_id": _artifact_id(fn, params, rows),
+        # the RESOLVED version is in the address, so a defaulted version and the same one spoken are one id,
+        # and two versions whose rows happen to be identical are two
+        "artifact_id": _artifact_id(fn, {**params, **({"version": version} if version is not None else {})}, rows),
         "value_label": row.render.get("value_label", row.name),
         "render": copy.deepcopy(row.render),
-        "data_provenance": asset_inputs.dataset_provenance(row.banner, urn, receipt, period=(period, "cumulative")),
+        "data_provenance": asset_inputs.dataset_provenance(row.banner, urn, receipt, period=(period, "cumulative"),
+                                                            version=version),
         "data_source": {"kind": "asset", "urn": urn},
         "sources": _answer_sources(urn, receipt),
+        # THE ONE VERSION the candidates read, as a built-in's answer says it
+        **({"version": version} if version is not None else {}),
+        **({"version_source": how} if version is not None else {}),
         "method": {"measure_id": row.measure_id, "name": row.name, "version": row.version,
                    "module_sha256": row.module_sha256},
         "verdict": _variance_verdict(sel, out, n=len(rows), level_words=level_words, not_declared=not_declared),
@@ -1832,12 +1854,12 @@ def _variance_depth(row: "measure_verbs.MeasureVerbRow", sel: "variance_selectio
 
 
 def _variance_frame(row: "measure_verbs.MeasureVerbRow", program_id: str, period: str, labels: tuple[str, ...],
-                    receipts: list[dict[str, Any]]) -> Any:
+                    receipts: list[dict[str, Any]], version: Optional[str]) -> Any:
     """The selected frame of a variance-candidates row (`asset_inputs.variance_frame`), read as the
     caller; to be called inside `_asset_read_errors`. The answer's and the drill's one read."""
     return asset_inputs.variance_frame(
         _ticketed_reader(receipts), row.dataset_urn, row.levels, row.work_package_column, row.period_column,
-        row.variances, program_id, row.contract, period=period, calendar_labels=labels)
+        row.variances, program_id, row.contract, period=period, calendar_labels=labels, version=version)
 
 
 def _variance_range_rows(row: "measure_verbs.MeasureVerbRow", frame: Any, range_: str, period: str,
@@ -1997,6 +2019,8 @@ def _declared_param_required(row: "measure_verbs.MeasureVerbRow", name: str) -> 
     (`inputs.params.<name>.required: true`), or it is a version or a period the row lists.
     A read that named no version would sum every version together, and one that named no period
     would sum every period, so a listed one is required whatever the row's declaration says."""
+    if name == "version" and row.default_version:  # a variance-candidates row's declared default
+        return False
     return (name in row.required_params or name in measure_verbs._VERSION_PARAMS
             or name in measure_verbs._PERIOD_PARAMS)
 
@@ -2155,8 +2179,12 @@ def _drill_read_variance(doc: dict[str, Any], row: "measure_verbs.MeasureVerbRow
     the program declares NOW still ranks that category at that depth. The selection is the program's,
     so it is not read for a caller who may not see it."""
     params = doc["params"]
-    if row.module_sha256 != doc["module_sha256"] or set(params) != {"program_id", "period", "category"}:
+    named = {"program_id", "period", "category", *(("version",) if row.contract.versions else ())}
+    if row.module_sha256 != doc["module_sha256"] or set(params) != named:
         raise _drill_stale()
+    version = params.get("version")
+    if version is not None and version not in row.contract.versions:
+        raise _drill_stale()  # minted when the contract declared it; its module's own sha does not move with that
     category = next((c for c in variance_selection.CATEGORIES if c.id == params["category"]), None)
     if category is None or not doc["path"] or doc["members"] is not None:
         raise _drill_invalid()
@@ -2176,7 +2204,7 @@ def _drill_read_variance(doc: dict[str, Any], row: "measure_verbs.MeasureVerbRow
     receipts: list[dict[str, Any]] = []
     try:
         with _asset_read_errors(urn):
-            frame = _variance_frame(row, program_id, period, labels, receipts)
+            frame = _variance_frame(row, program_id, period, labels, receipts, version)
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     receipt = _the_receipt(receipts, urn)
@@ -2188,7 +2216,7 @@ def _drill_read_variance(doc: dict[str, Any], row: "measure_verbs.MeasureVerbRow
             f"the asset holds no rows for that element of program {program_id!r} in the category's periods")})
     scope = (period, "period" if category.range == asset_inputs.RANGE_CURRENT else "cumulative")
     return DrillRead(doc, row.measure_id, urn, row.contract, drill.ordered(picked, row.contract),
-                     asset_inputs.dataset_provenance(row.banner, urn, receipt, period=scope), receipt)
+                     asset_inputs.dataset_provenance(row.banner, urn, receipt, period=scope, version=version), receipt)
 
 
 def _require_as_of(doc: dict[str, Any], receipt: dict[str, Any]) -> None:
@@ -2214,7 +2242,14 @@ def _drill_read_builtin(doc: dict[str, Any], caller: str) -> DrillRead:
         raise _drill_stale()
     levels = drill.BUILTIN_LEVELS[fn]
     try:
-        if params["level"] not in levels or len(doc["path"]) != 1 or doc["members"] is not None:
+        # EXACTLY TWO FORMS: a ranked row (one-element path, no members) and the remainder row
+        # (empty path, a non-empty list of DISTINCT one-element member paths).
+        members = doc["members"]
+        ranked_row = len(doc["path"]) == 1 and members is None
+        other_row = (doc["path"] == [] and isinstance(members, list) and len(members) > 0
+                     and all(len(m) == 1 for m in members)
+                     and len({tuple(m) for m in members}) == len(members))
+        if params["level"] not in levels or not (ranked_row or other_row):
             raise drill.DrillInvalid
         window = drill.window_periods(params["window"]) if "window" in params else None
     except drill.DrillInvalid:
@@ -2256,7 +2291,7 @@ def _drill_read_builtin(doc: dict[str, Any], caller: str) -> DrillRead:
     receipt = _the_receipt(receipts, urn)
     _require_as_of(doc, receipt)
     picked = drill.select(df, [asset_inputs.column_map(contract).program,
-                               asset_inputs.level_column(contract, params["level"])], doc["path"], None)
+                               asset_inputs.level_column(contract, params["level"])], doc["path"], doc["members"])
     return DrillRead(doc, fn, urn, contract, drill.ordered(picked, contract),
                      asset_inputs.provenance(urn, receipt, version), receipt)
 

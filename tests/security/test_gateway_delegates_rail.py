@@ -313,9 +313,10 @@ def test_an_engine_o_row_for_a_route_outside_the_list_is_refused_naming_the_door
          "unknown route 'search_predicates' for door engine-o")
 
 
-def test_the_shipped_rail_has_the_engine_o_row_and_still_validates_clean():
+def test_the_shipped_rail_has_the_engine_o_rows_and_still_validates_clean():
     rows = [r for r in _SEED["gateway_delegates"] if r.get("door") == "engine-o"]
-    assert [(r["service"], r["routes"]) for r in rows] == [("svc:engine-a", [_O_ROUTE])]   # control
+    assert [(r["service"], r["routes"]) for r in rows] == [
+        ("svc:engine-a", [_O_ROUTE]), ("svc:case-runner", ["declared_query"])]   # control
     assert vp.gateway_delegates_errors(_SEED, _USERS) == []
 
 
