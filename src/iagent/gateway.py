@@ -1153,6 +1153,8 @@ _RESTATE_INGRESS_URL = os.getenv("RESTATE_INGRESS_URL", "http://restate:8080")
 #: How long the turn waits for the id of the TASK a just-opened acceptance case registered
 #: (Chris, 2026-11-07, saf: `task_id` is the runner's, not ours). Never a wait for the human.
 _ACCEPTANCE_TASK_WAIT_S = float(os.getenv("ACCEPTANCE_TASK_WAIT_S", "15.0"))
+#: The pause between two reads of the case's non-waiting `opened_task_now` inside that bound.
+_ACCEPTANCE_TASK_POLL_S = float(os.getenv("ACCEPTANCE_TASK_POLL_S", "0.5"))
 
 
 def _route_intent_timeout_s(env=os.environ) -> float:
@@ -7926,7 +7928,7 @@ def _sse(event: str, data: str) -> str:
 #                     NEW event name on purpose: cortex's switch ignores unknown events, so an
 #                     old cortex stays intact. cortex renders it (a separate packet).
 #   answer_admitted → {run_id, waited_ms}: the queued answer started; once, after answer_queued.
-#   answer_timing   → {run_id, elapsed_ms, expected_ms, deadline_ms}: how long the answer has taken,
+#   answer_timing   → {run_id, elapsed_ms, expected_ms, deadline_ms, stall_ms}: how long the answer has taken,
 #                     how long answers of this caller usually take, and when the server stops
 #                     waiting. All three are milliseconds from the answer's birth (the instant its
 #                     `valid_as_of` is stamped), so the client's remaining time is deadline_ms -
@@ -7934,7 +7936,9 @@ def _sse(event: str, data: str) -> str:
 #                     answers, null when too few are recorded. `deadline_ms` is when the stream stops
 #                     waiting on a run that keeps moving (900 s of counted wall time: queued and
 #                     paused time do not count), null when the backend has no ceiling; the stall
-#                     bound may end the stream sooner and is not in it. Sent once after the launch,
+#                     bound may end the stream sooner. `stall_ms` is that bound: the milliseconds
+#                     without movement after which the run is ended, null when none applies (the
+#                     Dagster path). Always present. Sent once after the launch,
 #                     and again each time counting resumes after queued or paused time, because the
 #                     deadline moved then. Not sent on the direct path. A NEW event name on
 #                     purpose: an old cortex ignores it.
@@ -8202,6 +8206,28 @@ def _compose_answer_summary(routing: dict | None) -> str:
     return subject or verb
 
 
+#: What a person sees when the resolver registry could not be read. Engine O's own detail there can
+#: be a store's error text, which the routing record keeps and a card must not show.
+_REGISTRY_UNAVAILABLE_DETAIL = "The list of name resolvers could not be read."
+
+
+def _instance_read_about(md: dict) -> dict:
+    """What the resolver read as a name and how the match ended, for `about`.
+
+    `instance_identifier` stays the RESOLVED id; `extracted_identifier` is the text the model
+    took as a name. A value the materialization does not carry is None, never "" and never
+    "empty" (which means asked and found nothing). Display and measurement only.
+    """
+    match = md.get("subject_instance_match") or None
+    detail = md.get("subject_instance_detail") or None
+    return {
+        "extracted_identifier": md.get("subject_extracted_identifier") or None,
+        "instance_match": match,
+        "instance_detail": (_REGISTRY_UNAVAILABLE_DETAIL
+                            if match == "registry_unavailable" else detail),
+    }
+
+
 def _project_route_decision(mat: dict) -> dict | None:
     """Project a subtask_routing_decision materialization into the
     RouteDecision payload shape the cortex-ui typed event consumes.
@@ -8339,6 +8365,7 @@ def _project_route_decision(mat: dict) -> dict | None:
                 # set/type-level queries. Threaded from the resolver's
                 # provenance (previously discarded at the supervisor tuple).
                 "instance_label": md.get("subject_instance_label") or "",
+                **_instance_read_about(md),
             },
             "action": {
                 "label": _label_from_uri(verb_iri),
@@ -8395,6 +8422,7 @@ def _project_route_decision(mat: dict) -> dict | None:
             "instance_resolved": bool(md.get("subject_instance_id")),
             "instance_identifier": md.get("subject_instance_id") or "",
             "instance_label": md.get("subject_instance_label") or "",
+            **_instance_read_about(md),
         },
         "action": {
             "label": _label_from_uri(verb_iri) if verb_iri != "UNKNOWN" else "General search",
@@ -10576,6 +10604,7 @@ def _answer_backend():
             queue=client.get_queue,
             withdraw=client.withdraw,
             progress=client.get_progress,
+            last_read_failed=client.last_read_failed,
             stall_s=_durable_stall_s(),
         )
 
@@ -10607,6 +10636,7 @@ def _answer_backend():
         unreadable_s=waiter_idle_from_env(),
         max_ticks=900,
         progress=None,
+        last_read_failed=lambda rid: False,
         stall_s=None,
         stop=lambda rid: _terminate_run(rid),
     )
@@ -10670,11 +10700,15 @@ _LOST_MESSAGE = ("Your question was waiting for its turn when the answer service
                  "so it was not started. Please ask it again.")
 
 
+_LOST_CAUSE = "answer_admission_lost"
+_BUSY_CAUSE = "answer_busy_queue_full"
+
+
 def _lost_error() -> str:
     """The refusal for an answer that lost its place in a restart (ruled 2026-11-24): never an
     admission, and the queue is not rebuilt."""
     return _perror(_LOST_MESSAGE, kind="waiting", retryable=True,
-                   cause="answer_admission_lost")
+                   cause=_LOST_CAUSE)
 
 
 _UNREADABLE_MESSAGE = ("Your question was waiting for its turn, and its place in the queue could "
@@ -10703,8 +10737,15 @@ def _busy_error(queue_max, kind: str = "understanding") -> str:
         _busy_message(queue_max),
         kind=kind,
         retryable=True,
-        cause="answer_busy_queue_full",
+        cause=_BUSY_CAUSE,
     )
+
+
+# The frame's wording and the card's cause are one string each: the stream sends them and
+# `_record_failure_cause` writes them onto the artifact, so the two cannot differ.
+_RUN_FAILED_MESSAGE = "Pipeline failed."
+_RUN_STALLED_MESSAGE = "The answer stopped making progress."
+_PAYLOAD_TIMEOUT_MESSAGE = "Timeout or failed to fetch UI payload."
 
 
 async def _generate_dagster_stream_inner(
@@ -11789,6 +11830,7 @@ async def _generate_dagster_stream_inner(
             "elapsed_ms": _elapsed,
             "expected_ms": _expected,
             "deadline_ms": (_elapsed + int((_ceiling_s - _used_s) * 1000)) if _ceiling_s > 0 else None,
+            "stall_ms": int(_stall_s * 1000) if _stall_s else None,
         }))
 
     yield _answer_timing()
@@ -11846,9 +11888,14 @@ async def _generate_dagster_stream_inner(
                     yield _stage("waiting", "failed")
                 if _busy.get("reason") == "restarted":
                     yield _lost_error()
+                    _record_failure_cause(_artifact_bundle, cause=_LOST_CAUSE,
+                                          message=_LOST_MESSAGE, where="answer_stream_busy")
                 else:
                     yield _busy_error(_busy.get("queue_max"),
                                       kind="waiting" if _in_wait else "understanding")
+                    _record_failure_cause(_artifact_bundle, cause=_BUSY_CAUSE,
+                                          message=_busy_message(_busy.get("queue_max")),
+                                          where="answer_stream_busy")
                 _artifact_bundle["status"] = "failed"
                 break
             if _last_status == "QUEUED":
@@ -11902,14 +11949,19 @@ async def _generate_dagster_stream_inner(
                 if _waiting_open:
                     _waiting_open = False
                     yield _stage("waiting", "failed")
+                _fail_cause = "session_expired" if _session_expired else _ab.failed_cause
                 yield _perror(
-                    "Pipeline failed.",
+                    _RUN_FAILED_MESSAGE,
                     kind="waiting" if _in_wait else "retrieving",
                     retryable=False,
-                    cause="session_expired" if _session_expired else _ab.failed_cause,
+                    cause=_fail_cause,
                     failed_step=_run_failure["failed_step"],
                     trace_id=_run_failure["trace_id"],
                 )
+                _record_failure_cause(_artifact_bundle, cause=_fail_cause,
+                                      message=_RUN_FAILED_MESSAGE, where="answer_stream_failed",
+                                      step=_run_failure["failed_step"],
+                                      trace_id=_run_failure["trace_id"])
                 # Architect-ruled failure-mode-1 fix per
                 # [[optimistic-defaults-are-dishonest]]: the gateway sees
                 # the pipeline-failure signal; flip the bundle's status
@@ -11946,13 +11998,19 @@ async def _generate_dagster_stream_inner(
                         _waiting_open = False
                         yield _stage("waiting", "failed")
                     yield _perror(
-                        "The answer stopped making progress.",
+                        _RUN_STALLED_MESSAGE,
                         kind="waiting" if _in_wait else "retrieving",
                         retryable=False,
                         cause="answer_run_stalled",
                         failed_step=_run_failure["failed_step"],
                         trace_id=_run_failure["trace_id"],
                     )
+                    _record_failure_cause(_artifact_bundle, cause="answer_run_stalled",
+                                          message=_RUN_STALLED_MESSAGE,
+                                          where="answer_stream_stalled",
+                                          step=_run_failure["failed_step"],
+                                          trace_id=_run_failure["trace_id"],
+                                          stalled_s=_run_failure["stalled_s"])
                     _artifact_bundle["status"] = "failed"
                     break
                 
@@ -12335,6 +12393,8 @@ async def _generate_dagster_stream_inner(
                 retryable=False,
                 cause="ui_payload_fetch_error",
             )
+            _record_failure_cause(_artifact_bundle, cause="ui_payload_fetch_error",
+                                  message=result["error"], where="answer_stream_payload_fetch")
             # Failure-mode-1 fix: gateway sees ui_payload_fetch_error;
             # bundle status flips to 'failed'.
             _artifact_bundle["status"] = "failed"
@@ -12354,7 +12414,11 @@ async def _generate_dagster_stream_inner(
         # A FAILED RUN ENDS WITH A CARD (ADR-0072 8.1). The run's own card when it made one (the final
         # check fails AFTER generate_ui_payload: see assert_every_engine_answered), else the failure
         # card. The bundle stays `failed` with no rendered output: a failure is not an answer.
-        result = await _ab.payload(run_id)
+        if _run_failure.get("stalled_s") is not None and _ab.last_read_failed(run_id):
+            # A stall whose last read failed: the payload read can only wait out its timeout.
+            result = {"error": "the last read of the run failed"}
+        else:
+            result = await _ab.payload(run_id)
         if "error" not in result and result.get("payload") is not None:
             if result.get("referenced_uris"):
                 yield _sse("context_update", json.dumps({
@@ -12374,11 +12438,13 @@ async def _generate_dagster_stream_inner(
             _waiting_open = False
             yield _stage("waiting", "failed")
         yield _perror(
-            "Timeout or failed to fetch UI payload.",
+            _PAYLOAD_TIMEOUT_MESSAGE,
             kind="waiting" if _in_wait else "composing",
             retryable=True,
             cause="ui_payload_timeout",
         )
+        _record_failure_cause(_artifact_bundle, cause="ui_payload_timeout",
+                              message=_PAYLOAD_TIMEOUT_MESSAGE, where="answer_stream_timeout")
         # Failure-mode-1 fix: ui_payload_timeout is the canonical
         # case the architect inspection cited (`_perror` "Timeout or
         # failed to fetch UI payload" branch). Bundle status flips
@@ -12392,6 +12458,24 @@ async def _generate_dagster_stream_inner(
     # ONE WRITER, TWO CALLERS — the direct path calls the same function. See
     # `_dispatch_answer_artifact`.
     await _dispatch_answer_artifact(_artifact_bundle)
+
+
+def _record_failure_cause(bundle: dict, *, cause: str, message: str, where: str,
+                          step: str | None = None, trace_id: str | None = None,
+                          stalled_s: int | None = None) -> None:
+    """Write the cause the stream just sent onto the artifact, so the card a person reloads says
+    what the frame said instead of the writer's `NoCauseRecorded` fallback. A more exact cause
+    written earlier is kept. Never `status_code`: cortex reads its presence as "the engine answered"."""
+    _ri = dict(bundle.get("resolved_intent") or {})
+    _fc = {"exception": cause, "message": message, "where": where}
+    if step:
+        _fc["step"] = step
+    if trace_id:
+        _fc["trace_id"] = trace_id
+    if stalled_s is not None:
+        _fc["stalled_s"] = stalled_s
+    _ri.setdefault("failure_cause", _fc)
+    bundle["resolved_intent"] = _ri
 
 
 def _failure_card(failed_step: str | None, trace_id: str | None,
@@ -12522,26 +12606,60 @@ async def _open_safety_acceptance(
             )
         _ar.raise_for_status()
         # THE TASK'S ID IS THE RUNNER'S: the instance mints it where it registers the task, and
-        # the case answers `opened_task`. Absent (never None) when unanswered; the case opened.
+        # the case answers `opened_task_now`. Absent (never None) when unanswered; the case opened.
+        #
+        # NEVER THE WAITING `opened_task`: an HTTP timeout does not cancel a Restate invocation,
+        # so a `.value()` waiter on a case that never resolves stays suspended for ever, one more
+        # per ask. `opened_task_now` answers at once; the door polls it within the bound.
         _tid = None
+        _source = ""
         _why = ""
-        try:
-            async with httpx.AsyncClient(timeout=_ACCEPTANCE_TASK_WAIT_S) as _tclient:
-                _tr = await _tclient.post(
-                    f"{_RESTATE_INGRESS_URL}/WorkflowRunner/"
-                    f"{_restate_key(_wf_key)}/opened_task",
-                    json={},
-                )
-            _tr.raise_for_status()
-            _got = (_tr.json() or {}).get("task_id")
-            if isinstance(_got, str) and _got:
-                _tid = _got
-            else:
-                _why = "the case answered no task id"
-        except Exception as _texc:  # noqa: BLE001 — the case opened; the card just lacks the id
-            _why = f"{type(_texc).__name__}: {_texc}"
+        _ended = False
+        _deadline = time.monotonic() + _ACCEPTANCE_TASK_WAIT_S
+        _now_url = (f"{_RESTATE_INGRESS_URL}/WorkflowRunner/"
+                    f"{_restate_key(_wf_key)}/opened_task_now")
+        async with httpx.AsyncClient() as _tclient:
+            while True:
+                _left = _deadline - time.monotonic()
+                if _left <= 0:
+                    break
+                try:
+                    _tr = await _tclient.post(_now_url, json={}, timeout=min(5.0, _left))
+                    _tr.raise_for_status()
+                    _ans = _tr.json() or {}
+                    _got = _ans.get("task_id")
+                    if isinstance(_got, str) and _got:
+                        _tid, _source = _got, "case"
+                        break
+                    if "task_id" in _ans:
+                        _ended = True
+                        _why = "the case answered no task id"
+                        break
+                except Exception as _texc:  # noqa: BLE001 — the case opened; poll again
+                    _why = f"{type(_texc).__name__}: {_texc}"
+                if _deadline - time.monotonic() <= 0:
+                    break
+                await asyncio.sleep(_ACCEPTANCE_TASK_POLL_S)
+        if not _tid and not _ended:
+            # THE REGISTER'S OWN ROW for this case: a read of the id the runner minted and
+            # registered, derived from no key format. Exactly one open task, or none is named.
+            try:
+                from starlette.concurrency import run_in_threadpool
+                from . import human_tasks as _ht
+                _open = await run_in_threadpool(_ht.open_task_ids_for_case, _wf_key)
+                if len(_open) == 1:
+                    _tid, _source = _open[0], "register"
+                elif not _open:
+                    _why = (f"the case has opened no task within {_ACCEPTANCE_TASK_WAIT_S:g}s "
+                            "and the register holds none for it")
+                else:
+                    _why = (f"the case has opened no task within {_ACCEPTANCE_TASK_WAIT_S:g}s "
+                            f"and the register holds {len(_open)} open tasks for it")
+            except Exception as _rexc:  # noqa: BLE001 — the card just lacks the id
+                _why = f"{type(_rexc).__name__}: {_rexc}"
         if _tid:
             rr["task_id"] = _tid
+            logger.info("safety acceptance task id: workflow=%s source=%s", _wf_key, _source)
         else:
             logger.warning(
                 "safety acceptance task id not answered: workflow=%s reason=%s", _wf_key, _why)
