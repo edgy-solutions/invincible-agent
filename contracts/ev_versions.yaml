@@ -1,0 +1,49 @@
+# CONTRACT AS DATA, the versioned sample: three versions of one synthetic program's amounts down four
+# WBS levels above the control account. `contracts/ev_fixture.yaml` explains every key; this file is
+# the worked example of `version_dimension`. Invented figures; a deployment writes its own contract.
+# The periods are the sample calendar's, so one calendar serves every sample dataset.
+contract_id: ev_versions
+version: "1.0.0"
+status: sample
+ratified_by: owner
+
+dataset:
+  # DERIVED, never typed: materialize, then read what the broker registered or the catalog shows.
+  urn: "urn:li:dataset:(urn:li:dataPlatform:s3,ev_versions,PROD)"
+  producer: {repo: dag-tools, asset: ev_versions}
+  storage: file
+  banner: "SYNTHETIC plan and estimate versions, not a real program."
+
+# One row per control account, version and period.
+grain: [control_account, version, period]
+scope: program_id
+
+dependencies:
+  - {by: control_account, determines: [wbs_2, wbs_3, wbs_4, wbs_5]}
+
+period:
+  column: period
+  calendar: us_federal_fy26
+
+# PMB is the performance measurement baseline; EAC-CTR and EAC-GOV are the contractor's and the
+# government's estimates at completion, time-phased. A row under any other version refuses
+# `version_outside_list`, and a person who names any other version is refused before the read.
+version_dimension:
+  column: version
+  values: [PMB, EAC-CTR, EAC-GOV]
+
+hierarchy: [wbs_2, wbs_3, wbs_4, wbs_5, control_account]
+
+columns:
+  - {name: program_id, type: string, required: true, nullable: false}
+  # Declared as strings: `1.1` infers as a float.
+  - {name: wbs_2, type: string, required: true, nullable: false}
+  - {name: wbs_3, type: string, required: true, nullable: false}
+  - {name: wbs_4, type: string, required: true, nullable: false}
+  - {name: wbs_5, type: string, required: true, nullable: false}
+  - {name: control_account, type: string, required: true, nullable: false}
+  - {name: period, type: string, required: true, nullable: false}
+  - {name: version, type: string, required: true, nullable: false}
+  # A period amount. It adds across control accounts and periods, and never across versions.
+  - {name: amount, type: numeric, unit: USD, required: true, nullable: false,
+     additive_over: [control_account, period]}

@@ -150,15 +150,17 @@ def _declared_levels(fn: str) -> tuple[str, ...]:
     return typing.get_args(typing.get_type_hints(func)[BUILTIN_OPENS[fn].level_param])
 
 
-#: `{fn: its accepted levels}`; a level's dataset column is the level's own name.
+#: `{fn: its accepted levels}`; a level is a hierarchy role word, and the contract maps it to its
+#: own column (`asset_inputs.level_column`).
 BUILTIN_LEVELS: dict[str, tuple[str, ...]] = {fn: _declared_levels(fn) for fn in BUILTIN_OPENS}
 #: `{fn: the sha256 of its module's bytes}`, once: the value pins it, and a changed module is stale.
 BUILTIN_MODULE_SHA256: dict[str, str] = {
     fn: hashlib.sha256(Path(o.module.__file__).read_bytes()).hexdigest() for fn, o in BUILTIN_OPENS.items()}
 
 for _fn, _levels in BUILTIN_LEVELS.items():
-    if not _levels or any(level not in _asset_inputs.COLUMNS for level in _levels):
-        raise RuntimeError(f"{_fn}: a level that is not a dataset column cannot open to its rows")
+    if not _levels or any(level not in (_asset_inputs.ROLE_CONTROL_ACCOUNT, _asset_inputs.ROLE_WORK_PACKAGE)
+                          for level in _levels):
+        raise RuntimeError(f"{_fn}: a level that is not a hierarchy role cannot open to its rows")
 
 
 def builtin_level(fn: str, params: dict[str, Any]) -> str:
@@ -185,16 +187,22 @@ def window_periods(text: Any) -> list[str]:
     return got
 
 
-def annotate_builtin(fn: str, rows: list[dict[str, Any]], frame: Any, scope: str, *, as_of: Optional[str],
-                     params: dict[str, Any], window: Optional[Sequence[str]]) -> None:
+def annotate_builtin(fn: str, rows: list[dict[str, Any]], frame: Any, contract: Any, *, as_of: Optional[str],
+                     params: dict[str, Any], window: Optional[Sequence[str]],
+                     version: Optional[str] = None) -> None:
     """In place: `row_count` on every ranked row, counted from `frame` (the frame the amounts were
-    reduced from) under the row's entity at the answer's level, and a `drill` when `as_of` is a string."""
+    reduced from) under the row's entity at the answer's level, and a `drill` when `as_of` is a string.
+    The value carries `mapping`, the fingerprint of the column map the rows were read under."""
     opens = BUILTIN_OPENS[fn]
     level = builtin_level(fn, params)
-    counts = prefix_counts(frame, [scope, level])
-    value_params = {"program_id": params["program_id"], "level": level}
+    counts = prefix_counts(frame, [_asset_inputs.column_map(contract).program,
+                                   _asset_inputs.level_column(contract, level)])
+    value_params = {"program_id": params["program_id"], "level": level,
+                    "mapping": _asset_inputs.mapping_fingerprint(contract)}
     if window is not None:
         value_params["window"] = window_text(window)
+    if version is not None:
+        value_params["version"] = version  # a ranked row of one version opens that version's rows
     for row in rows:
         path = (str(row[opens.key]),)
         row["row_count"] = counts.get(path, 0)

@@ -1,0 +1,18 @@
+# Notional program C's calendar: a 13-period year of four weeks each, quarters of 4-3-3-3 periods.
+# Test fixture only (tests/fixtures/fin_program_c); not wired into any chart. The labels P1..P13 are
+# non-lexical (sorted, P10 falls before P2).
+calendar_id: program_c_13p
+periods:
+  - {label: FY27-P1, start: 2026-09-27, end: 2026-10-24, fiscal_year: FY27, quarter: FY27-Q1, half: FY27-H1}
+  - {label: FY27-P2, start: 2026-10-25, end: 2026-11-21, fiscal_year: FY27, quarter: FY27-Q1, half: FY27-H1}
+  - {label: FY27-P3, start: 2026-11-22, end: 2026-12-19, fiscal_year: FY27, quarter: FY27-Q1, half: FY27-H1}
+  - {label: FY27-P4, start: 2026-12-20, end: 2027-01-16, fiscal_year: FY27, quarter: FY27-Q1, half: FY27-H1}
+  - {label: FY27-P5, start: 2027-01-17, end: 2027-02-13, fiscal_year: FY27, quarter: FY27-Q2, half: FY27-H1}
+  - {label: FY27-P6, start: 2027-02-14, end: 2027-03-13, fiscal_year: FY27, quarter: FY27-Q2, half: FY27-H1}
+  - {label: FY27-P7, start: 2027-03-14, end: 2027-04-10, fiscal_year: FY27, quarter: FY27-Q2, half: FY27-H1}
+  - {label: FY27-P8, start: 2027-04-11, end: 2027-05-08, fiscal_year: FY27, quarter: FY27-Q3, half: FY27-H2}
+  - {label: FY27-P9, start: 2027-05-09, end: 2027-06-05, fiscal_year: FY27, quarter: FY27-Q3, half: FY27-H2}
+  - {label: FY27-P10, start: 2027-06-06, end: 2027-07-03, fiscal_year: FY27, quarter: FY27-Q3, half: FY27-H2}
+  - {label: FY27-P11, start: 2027-07-04, end: 2027-07-31, fiscal_year: FY27, quarter: FY27-Q4, half: FY27-H2}
+  - {label: FY27-P12, start: 2027-08-01, end: 2027-08-28, fiscal_year: FY27, quarter: FY27-Q4, half: FY27-H2}
+  - {label: FY27-P13, start: 2027-08-29, end: 2027-09-25, fiscal_year: FY27, quarter: FY27-Q4, half: FY27-H2}

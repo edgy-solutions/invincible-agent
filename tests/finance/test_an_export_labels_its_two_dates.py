@@ -87,7 +87,7 @@ def served(declared, monkeypatch, tmp_path):
 
 def asset_backed(monkeypatch, rcpt):
     """The program-state read comes from an asset whose ticket receipt is `rcpt`."""
-    def fake(reads, program_id, fns, receipts):
+    def fake(reads, program_id, fns, receipts, version=None):
         receipts.append(dict(rcpt))
         return engine.STATE, {"kind": "asset", "urn": URN}
     monkeypatch.setattr(engine, "_export_program_state", fake)

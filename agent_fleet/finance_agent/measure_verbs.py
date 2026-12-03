@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import datetime
 import hashlib
 import importlib
 import importlib.util
@@ -73,7 +74,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from iagent_mesh import MeasureSeries, MeasureSeriesReference
-from iagent_mesh.declarations import DeclarationError, compose_rows
+from iagent_mesh.declarations import DeclarationError, compose_rows, read_rows
 
 try:  # flat in the image (/app), packaged in the repo -- see `measures.py`
     import measures as _measures
@@ -137,7 +138,9 @@ STATE_VOCABULARY = frozenset({
 PURE_IMPORTS = frozenset({"decimal", "typing", "__future__", "math", "fractions"})
 
 _STATUSES = frozenset({"sample", "proposed", "ratified"})
-_PARAMS = frozenset({"program_id", "window"})
+# A state row may also list `version`: over a dataset that declares versions it is then required (the
+# ONE version the answer reads); it takes no `default_version` (a declared row's version is spoken).
+_PARAMS = frozenset({"program_id", "window", "version"})
 _ID_RE = re.compile(r"^fin_[a-z0-9_]+$")
 # Every top-level key `_build` reads, and so every key a row may carry. `deleted` is not here: a
 # tombstone never reaches `_build` (`compose_rows` pops it), and `deleted: false` is not a key an
@@ -154,7 +157,7 @@ _SOURCES = frozenset({SOURCE_ASSET, SOURCE_SEED})
 _SOURCE_KEYS = frozenset({"measure_id", "source", "reason", "ratified_by"})
 #: A built-in's row may also list it (`name` and `description`, together): the askable list.
 _BUILTIN_ROW_KEYS = _SOURCE_KEYS | {"name", "description", "example_ask", "group_label",
-                                  "explanations"}
+                                  "explanations", "default_version"}
 #: Optional listing fields, on a declared row and on a built-in's listing row: a non-empty string.
 _LISTING_KEYS = ("example_ask", "group_label")
 #: The render shapes this engine's runner fills: one declared series per period. A MECHANISM list,
@@ -248,6 +251,9 @@ class SourceRow:
     group_label: str = ""
     #: `(id, template)` restatements of the built-in's own ranking, in declared order (Q6). Checked at load.
     explanations: tuple[tuple[str, str], ...] = ()
+    #: The version a built-in reads when the caller names none, over a deployment dataset that declares
+    #: versions. "" = undeclared: then the version must be spoken.
+    default_version: str = ""
 
 
 @dataclass(frozen=True)
@@ -447,6 +453,23 @@ def _source(raw: dict) -> tuple[str, str, str]:
         raise ValueError(f"row carries {stray} with source {source!r}; they say why a measure "
                          f"reads the seed, and only a `source: seed` row does")
     return source, "", ""
+
+
+def _default_version(raw: dict) -> str:
+    """A built-in's `default_version`: the version it reads when none is spoken, a non-empty string
+    (stripped). Refused on a `source: seed` row, which reads the seed, and the seed has no versions."""
+    value = raw["default_version"]
+    for kind, test in (("boolean", lambda v: isinstance(v, bool)), ("number", lambda v: isinstance(v, (int, float))),
+                       ("date", lambda v: isinstance(v, datetime.date))):
+        if test(value):
+            shown = value.isoformat() if kind == "date" else repr(value)
+            raise ValueError(f"default_version holds the {kind} {shown}; a version is a string, so quote it")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("default_version must be a non-empty string")
+    if raw.get("source", SOURCE_ASSET) == SOURCE_SEED:
+        raise ValueError("default_version is declared on a `source: seed` row; that built-in reads the seed, "
+                         "which has no versions")
+    return value.strip()
 
 
 def _check_urn_banner(ds: dict) -> tuple[str, str]:
@@ -891,13 +914,14 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
             if not isinstance(raw[k], str) or not raw[k].strip():
                 raise ValueError(f"`{k}` must be a non-empty string")
         explanations = _explanations(raw["measure_id"], raw["explanations"]) if "explanations" in raw else ()
+        default_version = _default_version(raw) if "default_version" in raw else ""
         extras = _listing_fields(raw)
         if extras and not listed:
             raise ValueError(f"a built-in's row carries {', '.join('`'+k+'`' for k in sorted(extras))} only with `name` and "
                              f"`description`: they describe a listing, and this row lists nothing")
         return SourceRow(raw["measure_id"], *_source(raw),
                          name=raw.get("name", "").strip(), description=raw.get("description", "").strip(),
-                         explanations=explanations, **extras)
+                         explanations=explanations, default_version=default_version, **extras)
     moved = sorted(k for k in _MOVED_OUTPUT_KEYS if isinstance(raw.get("outputs"), dict)
                    and k in raw["outputs"])
     if moved:
@@ -1239,6 +1263,20 @@ def _compose(policy_dir, overlay_dirs, builtins) -> list[MeasureVerbRow | Source
         d, ov, key_field="measure_id", builder=lambda raw: _build(raw, builtins),
         label="measure verb row", error=MeasureVerbError,
     )
+
+
+def source_files() -> dict[str, str]:
+    """`measure_id -> the file that declares it` after the same composition `_compose` makes (an overlay
+    row replaces the seed row of its key): what a boot refusal names beside the row."""
+    files = {k: f.name for k, (f, _raw) in read_rows(
+        MEASURE_VERB_POLICY_DIR(), key_field="measure_id", error=MeasureVerbError).items()}
+    for od in MEASURE_VERB_OVERLAY_DIRS():
+        for k, (f, raw) in read_rows(od, key_field="measure_id", error=MeasureVerbError).items():
+            if raw.get("deleted"):
+                files.pop(k, None)
+            else:
+                files[k] = f.name
+    return files
 
 
 # ── THE EXECUTOR ─────────────────────────────────────────────────────────────────────────────
