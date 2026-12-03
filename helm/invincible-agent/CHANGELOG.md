@@ -20,6 +20,8 @@
 
 - **The 0.4.94 upgrade note now leads with the keys that release makes required** (Lane 1; documentation only, nothing in the chart renders differently). It lists the 22 keys, says that a deployment upgrading across 0.4.94 stops rendering until they are set, and says that the upgrade itself rotates no credential. The copy of this file inside the published 0.4.94 chart keeps the earlier wording, because a pushed tag is never rewritten.
 
+- **The cortex pin moves to cortex-ui 0.4.6** (Lane 1; the architect's order, 2026-12-03). The frontend digest moves `fb41d2c2` → `f5412de8` (`f5069770`, which contains 0.4.5's `15666695`). The finance cards open a drill panel, and a ranking shows its "other" row. WATERFALL is drawn from the served menu block. A question list that could not be read now says so, and no longer says that none is configured. A failure card says what failed in words. A decided task offers no options and names the decision made. No value changes except the digest. Upgrade note: none; the frontend pod rolls to the new digest.
+
 ## 0.4.94 — 2026-11-30
 
 **REQUIRED KEYS: READ THIS BEFORE UPGRADING ACROSS 0.4.94.** A deployment that moves from any version before 0.4.94 to 0.4.94 or to any later version STOPS RENDERING until 22 credential keys are set in a values file kept out of git. The chart no longer ships a default for them (#586). The refusal is at render, before anything in the cluster moves, and it names the first unset key only, so set them all:
