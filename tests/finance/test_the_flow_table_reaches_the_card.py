@@ -65,8 +65,9 @@ def test_EVERY_FIELD_THE_ROW_CARRIES_IS_ONE_THE_ENGINE_SENDS(post):
     ns, _got = _project(env)
     payload_key, carried = ns["_PROJECTED_ARCHETYPES"][ARCH]
     assert payload_key == "rows"
-    # a COLUMN row sends every carried key but `walk`, which only a minus or compare row sends
-    assert [k for k in (payload_key, *carried) if k not in env] == ["walk"]
+    # a COLUMN row sends every carried key but `walk`, which only a minus or compare row sends, and
+    # `drill_unavailable`, which only an answer with no as-of sends (the control: `limits` is always sent)
+    assert [k for k in (payload_key, *carried) if k not in env] == ["walk", "drill_unavailable"]
 
 
 def test_A_MINUS_ROWS_WALK_REACHES_THE_CARD_WHOLE(epost):
@@ -78,7 +79,7 @@ def test_A_MINUS_ROWS_WALK_REACHES_THE_CARD_WHOLE(epost):
     assert set(env["walk"]) == {"start", "end"}                 # control: the engine did send a walk
     ns, got = _project(env)
     payload_key, carried = ns["_PROJECTED_ARCHETYPES"][ARCH]
-    assert [k for k in (payload_key, *carried) if k not in env] == []
+    assert [k for k in (payload_key, *carried) if k not in env] == ["drill_unavailable"]   # sent only with no as-of
     assert got is not None and got["walk"] == env["walk"]
     status, column = epost(FN_SAMPLE)                           # control: a column card has no walk
     assert status == 200 and "walk" not in column, column

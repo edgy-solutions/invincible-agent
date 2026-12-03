@@ -2491,3 +2491,48 @@ def test_a_declared_measure_carries_its_rows_declaration_on_the_wire(monkeypatch
         assert body["value_label"] == row.series[0]["label"], fn
         assert body["method"]["module_sha256"] == row.module_sha256, fn
         assert body["verdict"] == measure_verbs.declared_verdict(row, body["rows"]), fn
+
+
+# -- SEAL 2b -- the drill keys and the suggested sentence (2026-12-02) -------------------------
+
+def _carriers_of_the_four_keys() -> dict:
+    """`{key: {fn or shape: archetype}}` for the four envelope keys the projector once dropped.
+
+    Derived from the engine's own tables, not typed here:
+      - `explanations` / `explanations_withheld`: every built-in with an EXPLANATION_VOCABULARY entry
+        (the only built-ins that can carry a restatement), archetype from the capability bindings.
+      - `limits` / `drill_unavailable`: every built-in in `drill.BUILTIN_OPENS` (bindings again), and
+        every render shape a DATASET-kind row can draw as, which is the shape's own archetype.
+    HAND-LISTED, and only this: `INSTANCES_BY_PROPERTY` is the one dataset shape whose envelope
+    (`_variance_envelope`) emits neither key; the dispatch in `main._measure_envelope` is code, not a table.
+    """
+    from agent_fleet.finance_agent import drill, measure_verbs
+    bindings = _fin_bindings()
+    out: dict = {"explanations": {}, "limits": {}}
+    for fn in measures.EXPLANATION_VOCABULARY:
+        out["explanations"][fn] = bindings[fn]
+    for fn in drill.BUILTIN_OPENS:
+        out["limits"][fn] = bindings[fn]
+    for shape in measure_verbs._SHAPES_OF_KIND[measure_verbs.KIND_DATASET] - {"INSTANCES_BY_PROPERTY"}:
+        out["limits"]["dataset:" + shape] = shape
+    return out
+
+
+def test_every_archetype_that_can_emit_the_drill_or_the_sentence_carries_it():
+    passthrough = _projector_passthrough()
+    carriers = _carriers_of_the_four_keys()
+    assert carriers["explanations"] and carriers["limits"], "derived nothing -- the derivation is stale"
+    # the control: the census is not vacuous -- it names the archetypes the order named
+    assert {"CONTRIBUTION_RANKING", "FLOW_DECOMPOSITION", "MULTI_SERIES", "WATERFALL"} <= set(
+        carriers["limits"].values())
+    wanted = {"explanations": ("explanations", "explanations_withheld"),
+              "limits": ("limits", "drill_unavailable")}
+    missing = []
+    for group, keys in wanted.items():
+        for who, archetype in sorted(carriers[group].items()):
+            spec = passthrough.get(archetype)
+            assert spec, f"{archetype} ({who}) is not in the projector table"
+            for k in keys:
+                if k not in spec[1]:
+                    missing.append(f"{who} can emit {k!r} -> {archetype} passthrough drops it")
+    assert not missing, "envelope keys DISCARDED by the projector, silently:\n  " + "\n  ".join(missing)
