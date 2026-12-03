@@ -359,6 +359,19 @@ def test_a_nullable_extra_key_refuses_the_contract(tmp_path):
     assert any("nullable: false" in p and KEY in p for p in problems), problems
 
 
+def test_a_program_name_in_the_key_refuses_the_contract(tmp_path):
+    """Every other rule holds here: the program's name is required, a string, never null, and in each amount's
+    `additive_over`. Only the rule that an extra key is its own column refuses it."""
+    raw = _c_raw()
+    name = raw["roles"]["program_name"]
+    raw["grain"] = [*raw["grain"], name]
+    for col in raw["columns"]:
+        if col["name"] in AMOUNTS:
+            col["additive_over"] = [*col["additive_over"], name]
+    problems = asset_inputs.contract_problems(_load(tmp_path, raw))
+    assert len(problems) == 1 and f"extra key {name!r} is also a role's column (program_name)" in problems[0], problems
+
+
 def test_an_extra_key_that_is_not_a_string_or_not_required_refuses_the_contract(tmp_path):
     raw = declare_key(_c_raw())
     raw["columns"][-1]["type"] = "integer"
