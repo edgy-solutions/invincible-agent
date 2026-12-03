@@ -277,6 +277,10 @@ def passes_segment_specificity(identifier: str, candidate_text: str) -> bool:
 #      name of its class_uri, camelCase split -- the provider's word, never a list here) may be
 #      dropped from the identifier, from the candidate text, or from both, leaving a non-empty
 #      rest that satisfies (a). `Revenue by Region dashboard` -> `Revenue by Region`.
+#      On the IDENTIFIER side only, the kind word (all of its words) may also be dropped when it
+#      LEADS: `production lot 9` -> `9`, which names the lot whose id is `9`. MEASURED
+#      2026-12-02: that question routed on 0.4.93 and fell back on 0.4.94, as did `control
+#      account 1.1` and `work package WP-1101`; English puts the kind word first.
 #   c. QUALIFIED (the rule above, unchanged): `passes_segment_specificity`, but ONLY against a
 #      single-segment candidate text, so `publog p_cage` still names `p_cage` and a multi-word
 #      label is never matched on its last word.
@@ -340,13 +344,20 @@ def _drop_trailing_kind(normalised: str, kind: str) -> str:
     return ""
 
 
+def _drop_leading_kind(normalised: str, kind: str) -> str:
+    """`normalised` without a leading whole-word `kind`, or "" when nothing would be left."""
+    if kind and normalised.startswith(kind + "-"):
+        return normalised[len(kind) + 1:]
+    return ""
+
+
 def _name_match(identifier: str, text: str, kind: str) -> str:
     """"" when the identifier names the candidate text by rule a or b, else a short
     machine-readable account of what was compared."""
     ident = normalise_identifier(identifier)
     name = normalise_identifier(candidate_name(text))
     whole = normalise_identifier(text)
-    ident_forms = {ident, _drop_trailing_kind(ident, kind)}
+    ident_forms = {ident, _drop_trailing_kind(ident, kind), _drop_leading_kind(ident, kind)}
     cand_forms = {name, whole}
     for base in (name, whole):
         cand_forms.add(_drop_trailing_kind(base, kind))
