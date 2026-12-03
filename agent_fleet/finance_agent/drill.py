@@ -1,7 +1,7 @@
 """The drill: the dataset rows an amount was computed from, opened from the amount.
 
-A flow edge (and a sink member), a ranked built-in row, a walk's two totals and a series point
-(one that declares its `evidence`) each carry `row_count` and, when the read's receipt has an
+A flow edge (and a sink member), a ranked built-in row, a walk's two totals, a variance candidate
+and a series point (one that declares its `evidence`) each carry `row_count` and, when the read's receipt has an
 as-of, an opaque `drill` value. `fin_drill_rows` pages the rows the value names; `POST
 /drill_rows/download` serves them as a file. This module is PURE over frames and values: it reads
 nothing, and every rule that needs the engine (the caller, the read, the receipt) is `main`'s.
@@ -21,7 +21,9 @@ to the edge's params (start is `version_b`, end is `version_a`); the engine rebu
 predicate from its own declaration and the two version params, so the value names no column. A series
 point's value has `params = {program_id, period, series, evidence}`: the row declares, per series,
 which rows a point was computed from (`period`, `through` or `program`), and the value restates
-the word it was served with, so a changed declaration is stale and never a different set of rows.
+the word it was served with, so a changed declaration is stale and never a different set of rows. A variance candidate's value
+has `params = {program_id, period, category}` and the element as its path; it is held, when it
+comes back, to the selection the program declares then.
 """
 from __future__ import annotations
 
@@ -148,15 +150,17 @@ def _declared_levels(fn: str) -> tuple[str, ...]:
     return typing.get_args(typing.get_type_hints(func)[BUILTIN_OPENS[fn].level_param])
 
 
-#: `{fn: its accepted levels}`; a level's dataset column is the level's own name.
+#: `{fn: its accepted levels}`; a level is a hierarchy role word, and the contract maps it to its
+#: own column (`asset_inputs.level_column`).
 BUILTIN_LEVELS: dict[str, tuple[str, ...]] = {fn: _declared_levels(fn) for fn in BUILTIN_OPENS}
 #: `{fn: the sha256 of its module's bytes}`, once: the value pins it, and a changed module is stale.
 BUILTIN_MODULE_SHA256: dict[str, str] = {
     fn: hashlib.sha256(Path(o.module.__file__).read_bytes()).hexdigest() for fn, o in BUILTIN_OPENS.items()}
 
 for _fn, _levels in BUILTIN_LEVELS.items():
-    if not _levels or any(level not in _asset_inputs.COLUMNS for level in _levels):
-        raise RuntimeError(f"{_fn}: a level that is not a dataset column cannot open to its rows")
+    if not _levels or any(level not in (_asset_inputs.ROLE_CONTROL_ACCOUNT, _asset_inputs.ROLE_WORK_PACKAGE)
+                          for level in _levels):
+        raise RuntimeError(f"{_fn}: a level that is not a hierarchy role cannot open to its rows")
 
 
 def builtin_level(fn: str, params: dict[str, Any]) -> str:
@@ -183,16 +187,22 @@ def window_periods(text: Any) -> list[str]:
     return got
 
 
-def annotate_builtin(fn: str, rows: list[dict[str, Any]], frame: Any, scope: str, *, as_of: Optional[str],
-                     params: dict[str, Any], window: Optional[Sequence[str]]) -> None:
+def annotate_builtin(fn: str, rows: list[dict[str, Any]], frame: Any, contract: Any, *, as_of: Optional[str],
+                     params: dict[str, Any], window: Optional[Sequence[str]],
+                     version: Optional[str] = None) -> None:
     """In place: `row_count` on every ranked row, counted from `frame` (the frame the amounts were
-    reduced from) under the row's entity at the answer's level, and a `drill` when `as_of` is a string."""
+    reduced from) under the row's entity at the answer's level, and a `drill` when `as_of` is a string.
+    The value carries `mapping`, the fingerprint of the column map the rows were read under."""
     opens = BUILTIN_OPENS[fn]
     level = builtin_level(fn, params)
-    counts = prefix_counts(frame, [scope, level])
-    value_params = {"program_id": params["program_id"], "level": level}
+    counts = prefix_counts(frame, [_asset_inputs.column_map(contract).program,
+                                   _asset_inputs.level_column(contract, level)])
+    value_params = {"program_id": params["program_id"], "level": level,
+                    "mapping": _asset_inputs.mapping_fingerprint(contract)}
     if window is not None:
         value_params["window"] = window_text(window)
+    if version is not None:
+        value_params["version"] = version  # a ranked row of one version opens that version's rows
     def one(row: dict[str, Any]) -> tuple[str, ...]:
         path = (str(row[opens.key]),)
         row["row_count"] = counts.get(path, 0)
@@ -290,6 +300,23 @@ def series_scope(word: str, period: str) -> Optional[tuple[str, str]]:
     if word == _asset_inputs.EVIDENCE_PROGRAM:
         return None
     return (period, "period" if word == _asset_inputs.EVIDENCE_PERIOD else "cumulative")
+
+
+# ── a variance candidate ────────────────────────────────────────────────────────────────────
+
+def annotate_variances(rows: list[dict[str, Any]], paths: Sequence[Sequence[str]], frames: dict[str, Any],
+                       levels: Sequence[str], *, ranges: dict[str, str], as_of: Optional[str], measure: str,
+                       module_sha256: str, params: dict[str, str]) -> None:
+    """In place: `row_count` on each candidate, counted from the rows its amount was computed from, and
+    a `drill` when `as_of` is a string. `paths[i]` is the element of `rows[i]`; `frames` is
+    `{range: the rows of that range}` and `ranges` is `{category id: its range}`."""
+    counts = {name: prefix_counts(df, levels) for name, df in frames.items()}
+    for row, path in zip(rows, paths, strict=True):
+        category = row["category_id"]
+        row["row_count"] = counts[ranges[category]].get(tuple(path), 0)
+        if as_of is not None:
+            row["drill"] = encode(as_of=as_of, measure=measure, module_sha256=module_sha256,
+                                  params={**params, "category": category}, path=path, members=None)
 
 
 # ── the rows under a path ───────────────────────────────────────────────────────────────────

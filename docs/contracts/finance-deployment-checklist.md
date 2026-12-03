@@ -39,6 +39,32 @@ The base `values.yaml` sets none of the `FIN_` keys.
 | grain (key) | non-empty, and a subset of {`work_package`, `period`} |
 | `dependencies` | `program_name` and `program_bac` determined by `program_id`; `control_account` determined by `work_package` |
 
+**Or name your own columns: `roles`.** A contract that declares a `roles` key maps the built-ins'
+standard roles to its own columns, and then the nine names above are not required. The key is a
+mapping of role word to a declared column: `budget`, `planned`, `earned`, `actual` (all four
+required, each a numeric column, required, `nullable: false`; `planned`, `earned` and `actual` are
+`additive_over` both the work package and the period, so that a cumulative column is refused; the
+budget is not, and is read in one of the two forms below) and optionally `program_name` (a string
+column the scope determines; without it the program's name is its id). The other roles are not
+named here, because the contract already declares them: the program is the `scope` (never `none`),
+the period is `period.column`, and the control account and work package are the last two columns of
+`hierarchy` (so `period.column` and `hierarchy` are required). The grain must contain the work
+package and the period and lie within the hierarchy and the period. The budget is read in one of two
+forms, whichever the dependencies declare: determined by the scope (the program's single budget), or
+determined by the work package (the program's budget is the sum of one value per work package, taken
+before the window, so a windowed read still sees every package's budget). That form reads every
+period before the window, because the budget needs them, so a windowed question over it reaches the
+row cap sooner than the same window over the program form; past the cap the read refuses
+(`AssetTooLarge`), it never truncates. A budget determined by neither is refused. A column plays one
+role. A contract with no `roles` key reads exactly as before.
+
+A drill value (`fin_variance_drivers` rows) carries the fingerprint of the column map it was served
+under; changing the mapping makes an older value open as `drill_stale` (409).
+
+**A contract that declares versions: a built-in reads one.** When the contract declares `version_dimension`, every built-in that reads the dataset answers over ONE version, never a sum across versions. The version column may sit in the grain (it is its own dimension, never a role, the scope, the period or a hierarchy level). A built-in's row may declare `default_version`, one of the contract's versions (the engine refuses to start otherwise, naming the measure, the file, the default and the versions). Without a default the `version` slot is mandatory and a question that omits it is asked for one (422, the versions listed); with a default it is optional and the answer says `version_source: default`. The answer carries `version` and `version_source` and its provenance names the version; a drill value carries it, so a changed version is refused. A contract that declares no versions is unchanged, and a `version` sent to it is refused. Over a versioned contract a declared state row (TCPI and VAC in the sample) must list `version`, which is then required; boot refuses one that lists none.
+
+`tests/fixtures/fin_program_c/` is the worked example of a contract with its own names (a `roles` map), its own 13-period calendar, two declared versions and a work-package budget; `tests/finance/test_program_c_answers_every_function.py` serves the engine over it and checks every function against figures computed from its CSV.
+
 **Every read enforces the whole contract**, not only these columns. A broken rule is a 502
 `asset_contract_violation`, which names the rule and the column but never a value.
 

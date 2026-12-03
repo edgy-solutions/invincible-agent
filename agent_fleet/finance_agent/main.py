@@ -570,8 +570,131 @@ def _seed_row(fn: str):
     return row if row is not None and row.source == measure_verbs.SOURCE_SEED else None
 
 
-def _measure_source(fn: str, params: dict[str, Any],
-                    receipts: list[dict[str, Any]]) -> tuple[Any, Optional[dict[str, str]]]:
+def _reads_a_version(fn: str) -> bool:
+    """Whether `fn` is a BUILT-IN measure that reads the deployment dataset's rows (`_asset_state`): the
+    ones that take a `version` when the contract declares versions. Not a declared row, not a lookup
+    (which reads every version's members), not the drill read, and not a built-in whose row says
+    `source: seed` (the seed has no versions)."""
+    return (asset_inputs.dataset_urn() is not None and fn in measures.OUTPUT_URI and fn not in DECLARED
+            and fn not in lookups.LOOKUP_FNS and fn != drill.DRILL_FN and _seed_row(fn) is None)
+
+
+def _state_row_reads_a_version(fn: str) -> bool:
+    """Whether `fn` is a DECLARED STATE row that lists `version` and reads the deployment dataset (not a
+    `source: seed` row): it reads one version, spoken (a state row takes no default), exactly as a built-in
+    does (`_builtin_version`)."""
+    row = DECLARED.get(fn)
+    return (row is not None and row.kind == measure_verbs.KIND_STATE and "version" in row.params
+            and asset_inputs.dataset_urn() is not None and _seed_row(fn) is None)
+
+
+def _version_slot(fn: str, contract: Any) -> dict[str, Any]:
+    """The `version` slot a built-in registers over a dataset that declares versions: the shape of
+    `fin_eac_calculation`'s `method` enum, `values` the contract's versions in declared order. Spoken
+    and mandatory unless the built-in's row declares a `default_version`, then optional and defaulted.
+    The refusal for an unspoken version names THIS record, so the ask lists the versions."""
+    (enum,) = [s for s in slots_for("fin_eac_calculation") if s["name"] == "method"]
+    default = SOURCES[fn].default_version if fn in SOURCES else ""
+    slot = {**enum, "name": "version", "values": list(contract.versions)}
+    if default:
+        return {**slot, "required": False, "kind": "spoken-optional", "default": default}
+    return {**slot, "required": True, "kind": "spoken-mandatory"}
+
+
+def _builtin_version(fn: str, params: dict[str, Any], contract: Any) -> tuple[Optional[str], Optional[str]]:
+    """`(version, how)` a built-in answer reads: ONE version of a dataset that declares versions, else
+    `(None, None)`. `how` is "spoken" or "default" (the row's `default_version`). The one resolver every
+    path that reaches `_asset_state` uses. A `version` over a dataset that declares none, an unspoken one
+    with no default (422 `needs_slots`, as a missing `method`), and one the contract does not declare are
+    each refused 422 here, before any read."""
+    spoken = params.get("version")
+    if not contract.versions:
+        if spoken is not None:
+            raise HTTPException(status_code=422, detail={
+                "not_in_model": f"contract {contract.contract_id!r} declares no versions; {fn} takes no version"})
+        return None, None
+    how = "spoken"
+    if spoken is None:
+        slot = _version_slot(fn, contract)
+        if slot["required"]:
+            raise HTTPException(status_code=422, detail={
+                "needs_slots": ["version"], "question": refusal_for(fn, [slot]), "slots": [slot]})
+        spoken, how = slot["default"], "default"
+    if spoken not in contract.versions:
+        raise HTTPException(status_code=422, detail={
+            "not_in_model": f"version is not one of the declared versions {list(contract.versions)}"})
+    return spoken, how
+
+
+def _export_version(fns_params: Iterable[tuple[str, dict[str, Any]]]) -> list[str]:
+    """The distinct versions (first seen first) the built-in sources of an export read, each resolved as
+    its own answer resolves it (`_builtin_version`); empty over a dataset that declares none."""
+    found: list[str] = []
+    contract = None
+    for fn, params in fns_params:
+        if not (_reads_a_version(fn) or _state_row_reads_a_version(fn)):
+            continue
+        if contract is None:
+            urn = asset_inputs.dataset_urn()
+            with _asset_read_errors(urn):
+                contract = asset_inputs.dataset_contract()
+        version, _how = _builtin_version(fn, params, contract)
+        if version is not None and version not in found:
+            found.append(version)
+    return found
+
+
+def _check_default_versions(sources: Optional[dict[str, Any]] = None) -> None:
+    """Boot: a built-in's row `default_version` is one of the deployment contract's declared versions, and
+    a contract that declares none carries no default. Raises RuntimeError naming each row (its
+    `measure_id` and file), its default and the declared versions. Nothing is checked with no dataset
+    configured: the rows are then inert and no contract is in hand. Never refuses at request time."""
+    if asset_inputs.dataset_urn() is None:
+        return
+    contract = asset_inputs.dataset_contract()
+    files = measure_verbs.source_files()
+    problems = []
+    for fn, row in sorted((SOURCES if sources is None else sources).items()):
+        if not row.default_version or (contract.versions and row.default_version in contract.versions):
+            continue
+        problems.append(
+            f"{fn} ({files.get(fn, 'its row')}) declares default_version {row.default_version!r}, but contract "
+            f"{contract.contract_id!r} declares " + (f"the versions {list(contract.versions)}"
+                                                      if contract.versions else "no versions"))
+    if problems:
+        raise RuntimeError("a built-in's default_version is not one the dataset contract declares: "
+                           + "; ".join(problems))
+
+
+def _check_state_row_versions(declared: Optional[dict[str, Any]] = None) -> None:
+    """Boot: a declared STATE row that reads the deployment dataset lists `version` exactly when the
+    contract declares versions (it then reads one). Over a versioned contract a row listing none, and
+    over an unversioned one a row listing it, is refused, naming the row's `measure_id`, its file and the
+    declared versions. A `source: seed` row reads no asset and is not checked; nothing is checked with no
+    dataset configured. Never refuses at request time."""
+    if asset_inputs.dataset_urn() is None:
+        return
+    contract = asset_inputs.dataset_contract()
+    files = measure_verbs.source_files()
+    said = (f"the versions {list(contract.versions)}" if contract.versions else "no versions")
+    problems = []
+    for fn, row in sorted((DECLARED if declared is None else declared).items()):
+        if row.kind != measure_verbs.KIND_STATE or row.source == measure_verbs.SOURCE_SEED:
+            continue
+        lists = "version" in row.params
+        if bool(contract.versions) == lists:
+            continue
+        problems.append(
+            f"{fn} ({files.get(fn, 'its row')}) " + ("lists no `version`" if contract.versions
+                                                     else "lists `version`") + f", but contract "
+            f"{contract.contract_id!r} declares {said}")
+    if problems:
+        raise RuntimeError("a declared state row and the dataset contract disagree about versions: "
+                           + "; ".join(problems))
+
+
+def _measure_source(fn: str, params: dict[str, Any], receipts: list[dict[str, Any]],
+                    version: Optional[str] = None) -> tuple[Any, Optional[dict[str, str]]]:
     """`(state, data_source)` one state-kind measure computes over. Flag unset: the seed and no
     source, byte-identical to before the flag. Set: the asset as the caller, unless the measure's
     row declares `source: seed`, which answers from the seed and says so, with the row's reason.
@@ -579,14 +702,15 @@ def _measure_source(fn: str, params: dict[str, Any],
 
     An asset read appends its ticket's receipt to `receipts`, the caller's own list for THIS
     answer, so the answer cites the read it computed over (`_source_provenance`). The receipt is
-    not in `data_source`, whose members the wire seal pins."""
+    not in `data_source`, whose members the wire seal pins. `version` is the one version a built-in
+    reads over a dataset that declares versions (`_builtin_version`)."""
     urn = asset_inputs.dataset_urn()
     if urn is None:
         return STATE, None
     seed = _seed_row(fn)
     if seed is not None:
         return STATE, {"kind": "seed", "reason": seed.source_reason, "ratified_by": seed.ratified_by}
-    return _asset_state(urn, params, receipts), {"kind": "asset", "urn": urn}
+    return _asset_state(urn, params, receipts, version), {"kind": "asset", "urn": urn}
 
 
 def _state_params(params: dict[str, Any], source: Optional[dict[str, str]]) -> dict[str, Any]:
@@ -597,9 +721,10 @@ def _state_params(params: dict[str, Any], source: Optional[dict[str, str]]) -> d
     return params if path is None else {**params, "ca_id": path[-1]}
 
 
-def _source_provenance(source: Optional[dict[str, str]], receipts: list[dict[str, Any]]) -> str:
+def _source_provenance(source: Optional[dict[str, str]], receipts: list[dict[str, Any]],
+                       version: Optional[str] = None) -> str:
     if source and source["kind"] == "asset":
-        return asset_inputs.provenance(source["urn"], _the_receipt(receipts, source["urn"]))
+        return asset_inputs.provenance(source["urn"], _the_receipt(receipts, source["urn"]), version)
     return notional_banner()
 
 
@@ -643,6 +768,12 @@ def _declared_slots(row: "measure_verbs.MeasureVerbRow") -> list[dict[str, Any]]
         (enum,) = [s for s in slots_for("fin_eac_calculation") if s["name"] == "method"]
         slots += [{**enum, "name": n, "values": list(row.contract.versions)}
                   for n in measure_verbs._VERSION_PARAMS if n in row.params]
+    if row.kind == measure_verbs.KIND_STATE and "version" in row.params and asset_inputs.dataset_urn() is not None:
+        # A STATE row that lists `version` reads the DEPLOYMENT dataset: its slot is the built-in's
+        # (`_version_slot`), the contract's versions in declared order, mandatory (a state row takes no default).
+        deployment = asset_inputs.dataset_contract()
+        if deployment.versions:
+            slots.append(_version_slot(row.measure_id, deployment))
     if any(n in row.params for n in measure_verbs._PERIOD_PARAMS):
         (enum,) = [s for s in slots_for("fin_eac_calculation") if s["name"] == "method"]
         values = {"period": list(_row_calendar_labels(row) or ()),
@@ -662,13 +793,23 @@ def _registration_calls() -> list[dict[str, Any]]:
     seal that pins what is registered -- the loop that registered and the test that checked it
     were two copies of one fact. Each carries the measure's `fn` rather than a URL: the lifespan
     builds `endpoint_url` from it, so the verb is in the path where the registration is made."""
-    periods = [p for p in fiscal_periods() if any(f.period == p for f in STATE.facts)]
+    # With a dataset the built-ins answer from it, so the window slot is its contract's calendar;
+    # else the seed's own periods.
+    periods = (list(asset_inputs.dataset_calendar_labels()) if asset_inputs.dataset_urn() is not None
+               else []) or [p for p in fiscal_periods() if any(f.period == p for f in STATE.facts)]
     plan = [
         (v, v["input_uri"], "engine_fin_finance") for v in VERBS
     ] + [
         (v, subj, "engine_fin_finance_by_subject")
         for v in VERBS for subj in v.get("also_askable_of", ())
     ]
+    contract = asset_inputs.dataset_contract() if asset_inputs.dataset_urn() is not None else None
+    versioned = contract is not None and bool(contract.versions)
+
+    def built_in_slots(fn: str) -> list[dict[str, Any]]:
+        slots = with_live_vocabularies(slots_for(fn), periods=periods)
+        return slots + [_version_slot(fn, contract)] if versioned and _reads_a_version(fn) else slots
+
     calls: list[dict[str, Any]] = [
         dict(
             name=reg_name,
@@ -679,7 +820,7 @@ def _registration_calls() -> list[dict[str, Any]]:
             verb_synonyms=v["synonyms"],
             verb_anti_synonyms=v.get("anti_synonyms"),
             fn=v["fn"],
-            slots=with_live_vocabularies(slots_for(v["fn"]), periods=periods),
+            slots=built_in_slots(v["fn"]),
             domains=DOMAINS,
         )
         for v, subject_uri, reg_name in plan
@@ -713,6 +854,8 @@ async def lifespan(app: FastAPI):
     a unit test does not need the mesh to exist.
     """
     asset_inputs.check_config()  # FIN_DATASET_URN set but not honourable: fail here, not on a request
+    _check_default_versions()  # a built-in row's default_version is a version the contract declares
+    _check_state_row_versions()  # a declared state row lists `version` exactly when the contract declares versions
     variance_selection.declared_selections()  # a bad declared selection stops boot, naming its file
     problems = check_consistency(STATE)
     if problems:
@@ -1098,12 +1241,22 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
     if fn in lookups.LOOKUP_FNS:
         return _lookup_envelope(fn, params)
 
+    # THE VERSION, after the cell and visibility checks and before any read: over a dataset that declares
+    # versions a built-in reads exactly one, spoken or the row's default; nothing is read without it.
+    version = how = None
+    if _reads_a_version(fn):
+        with _asset_read_errors(asset_inputs.dataset_urn()):
+            contract = asset_inputs.dataset_contract()
+        version, how = _builtin_version(fn, params, contract)
+    asked = params if version is None else {**params, "version": version}  # what the answer is addressed by
+    fparams = params if version is None else {k: v for k, v in params.items() if k != "version"}
+
     try:
         # THE SAME SELECTION `_declared_envelope` makes: with the flag set a built-in computes over
         # the asset as the caller (ruled 2026-11-08), unless its row declares `source: seed`.
         receipts: list[dict[str, Any]] = []
-        state, source = _measure_source(fn, params, receipts)
-        rows = func(state, **_state_params(params, source))
+        state, source = _measure_source(fn, fparams, receipts, version)
+        rows = func(state, **_state_params(fparams, source))
     except MethodRequired as exc:
         # THE SECOND GATE. Unreachable through this route (the declaration check above fires
         # first) and kept anyway, because ADR-0045 requires the refusal to live in the VERB
@@ -1128,8 +1281,8 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         as_of = as_of if isinstance(as_of, str) and as_of else None
         window = params.get("window")
         drill.annotate_builtin(
-            fn, rows, state.frame, asset_inputs.dataset_contract().scope, as_of=as_of, params=params,
-            window=None if window is None else periods_in(window))
+            fn, rows, state.frame, asset_inputs.dataset_contract(), as_of=as_of, params=params,
+            window=None if window is None else periods_in(window), version=version)
         if as_of is None:
             log.info("fin.drill_unavailable measure=%s reason=as_of_unavailable", fn)
 
@@ -1138,7 +1291,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         "output_uri": measures.OUTPUT_URI[fn],
         # THE KEY THE BRIEF CITES (`fin_program_brief.py` reads `artifact_id`). Absent, every
         # finding carried `artifact: null`. Content-addressed — see `_artifact_id`.
-        "artifact_id": _artifact_id(fn, params, rows),
+        "artifact_id": _artifact_id(fn, asked, rows),
         # DECLARED, NEVER INFERRED. A verb absent from VALUE_UNIT emits no such key and the
         # renderer keeps showing a bare number rather than guessing a currency this payload
         # never sent — which is why `fin_performance_indices` has none: CPI is a ratio, and
@@ -1155,9 +1308,14 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         # THE DISCLOSURE RIDES ON THE PAYLOAD, not only in a docstring. A finance figure that
         # leaves this engine without saying it is notional is a figure somebody can paste
         # into a deck, and a docstring is not visible from a screenshot.
-        "data_provenance": _source_provenance(source, receipts),
+        "data_provenance": _source_provenance(source, receipts, version),
         **({} if source is None else {"data_source": source}),
         **({"sources": _src} if (_src := _source_sources(source, receipts)) else {}),
+        # THE ONE VERSION a built-in read over a dataset that declares versions, and whether the caller
+        # spoke it or the row's default filled it; absent over a dataset that declares none.
+        # Two literal keys, each its own conditional spread, for the wire census.
+        **({"version": version} if version is not None else {}),
+        **({"version_source": how} if version is not None else {}),
         # COMPUTED FROM THE ROWS, so it is emitted here rather than declared in a table — and
         # ABSENT WHEN THERE IS NOTHING TO SAY. A verdict key holding None would make the card
         # render an empty caption slot; omission is the honest-absence rule this envelope
@@ -1271,12 +1429,21 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         if row.archetype == "INSTANCES_BY_PROPERTY":
             return _variance_envelope(row, params)
         return _dataset_envelope(row, params)
+    # THE VERSION of a state row that lists one, after the cell and param checks and before any read:
+    # the one resolver a built-in uses (`_builtin_version`), so an unknown version is refused here and
+    # nothing is read. It is popped: the measure function takes none.
+    version = how = None
+    if _state_row_reads_a_version(row.measure_id):
+        with _asset_read_errors(asset_inputs.dataset_urn()):
+            contract = asset_inputs.dataset_contract()
+        version, how = _builtin_version(row.measure_id, params, contract)
+    fparams = {k: v for k, v in params.items() if k != "version"}
     try:
         # THE ONE SELECTION OF THE STATE (`_measure_source`): unset, the seed; set, the asset as
         # the caller, or the seed where the row declares `source: seed`.
         receipts: list[dict[str, Any]] = []
-        state, source = _measure_source(row.measure_id, params, receipts)
-        rows = measure_verbs.run_declared(state, row, **params)
+        state, source = _measure_source(row.measure_id, fparams, receipts, version)
+        rows = measure_verbs.run_declared(state, row, **fparams)
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     fn = row.measure_id
@@ -1288,9 +1455,13 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         "series": [dict(s) for s in row.series],
         "render": copy.deepcopy(row.render),
         **({"reference": dict(row.reference)} if row.reference else {}),
-        "data_provenance": _source_provenance(source, receipts),
+        "data_provenance": _source_provenance(source, receipts, version),
         **({} if source is None else {"data_source": source}),
         **({"sources": _src} if (_src := _source_sources(source, receipts)) else {}),
+        # THE ONE VERSION a state row read over a dataset that declares versions, as a built-in's
+        # answer says it (two literal keys, each its own spread, for the wire census).
+        **({"version": version} if version is not None else {}),
+        **({"version_source": how} if version is not None else {}),
         "method": {"measure_id": row.measure_id, "name": row.name, "version": row.version,
                    "module_sha256": row.module_sha256},
         **({"verdict": _v} if (_v := measure_verbs.declared_verdict(row, rows)) is not None else {}),
@@ -1320,12 +1491,15 @@ def _the_receipt(receipts: list[dict[str, Any]], urn: str) -> dict[str, Any]:
     return receipts[0]
 
 
-def _asset_state(urn: str, params: dict[str, Any], receipts: list[dict[str, Any]]) -> Any:
+def _asset_state(urn: str, params: dict[str, Any], receipts: list[dict[str, Any]],
+                 version: Optional[str] = None) -> Any:
     """The `FinanceState` of one program (and window) read from the catalogued asset, as the
     caller. Every outcome the spec tabulates leaves here as its own status; none degrades to the
     seed. `NotInModel` (an unknown period, no rows) is left to the caller's 422. The read's
     ticket receipt is appended to `receipts` (`_ticketed_reader`). A `ca_id` that is a member's path
-    (what the resolver binds for an asset's control account) narrows the state to that account."""
+    (what the resolver binds for an asset's control account) narrows the state to that account.
+    `version` is the ONE version read when the contract declares versions (`_builtin_version`); a
+    reader that has none (a declared state-kind measure) is refused 422, never given every version's rows."""
     program_id = params.get("program_id")
     if not isinstance(program_id, str) or not program_id:
         raise NotInModel(f"unknown program {program_id!r}")
@@ -1333,9 +1507,15 @@ def _asset_state(urn: str, params: dict[str, Any], receipts: list[dict[str, Any]
     periods = periods_in(window) if window is not None else None  # an unknown period: no read
     with _asset_read_errors(urn):
         contract = asset_inputs.dataset_contract()
-        df = asset_inputs.read_rows(_ticketed_reader(receipts), urn, program_id, periods, contract)
+        if contract.versions and version is None:
+            raise HTTPException(status_code=422, detail={
+                "error": "version_required",
+                "message": f"contract {contract.contract_id!r} declares versions; this measure names none, "
+                           "and a read is of one version"})
+        df = asset_inputs.read_rows(_ticketed_reader(receipts), urn, program_id, periods, contract, version)
         return asset_inputs.state_from_rows(df, program_id, contract,
-                                            account=asset_inputs.member_path(params.get("ca_id")))
+                                            account=asset_inputs.member_path(params.get("ca_id")),
+                                            periods=periods)
 
 
 @contextmanager
@@ -1522,16 +1702,15 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         raise HTTPException(status_code=422, detail={
             "not_in_model": "period is not a period of the row's calendar"})
     hierarchy = [c for c, _ in asset_inputs.hierarchy_levels(row.contract)]
-    ca = [c for c, r in asset_inputs.hierarchy_levels(row.contract) if r == asset_inputs.ROLE_CONTROL_ACCOUNT][0]
-    wp = [c for c, r in asset_inputs.hierarchy_levels(row.contract) if r == asset_inputs.ROLE_WORK_PACKAGE][0]
+    ca = row.control_account_column
     level = sel.level or ca
     below = list(row.levels[1:])
-    if level not in below or hierarchy.index(level) > hierarchy.index(ca):
+    if _variance_depth(row, sel) is None:
         raise _variance_refused(
             "selection_level_not_held",
             f"the program's declared level {level!r} is not one of the row's levels at or above the "
             f"control account ({[c for c in below if c in hierarchy[:hierarchy.index(ca) + 1]]})")
-    depth = below.index(level) + 1
+    depth = _variance_depth(row, sel)
     bad = [list(p) for p in sel.elements if len(p) != depth]
     if bad:
         raise _variance_refused(
@@ -1541,9 +1720,9 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
     receipts: list[dict[str, Any]] = []
     try:
         with _asset_read_errors(urn):
-            elements = asset_inputs.read_variance_rows(
-                _ticketed_reader(receipts), urn, row.levels, level, wp,
-                row.contract.period_column, row.variances, program_id, row.contract,
+            frame = _variance_frame(row, program_id, period, labels, receipts)
+            elements = asset_inputs.reduce_variance_frame(
+                frame, row.levels, level, row.work_package_column, row.period_column, row.variances,
                 period=period, calendar_labels=labels)
             try:
                 out = measure_verbs.run_variances(elements, row, sel)
@@ -1573,6 +1752,17 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
             item["meets"] = r["meets"]
         rows.append(item)
     measures._emit_money(rows, money_fields=("amount",))
+    receipt = _the_receipt(receipts, urn)
+    as_of = receipt.get("as_of")
+    as_of = as_of if isinstance(as_of, str) and as_of else None
+    ranges = {c.id: c.range for c in sel.categories}
+    drill.annotate_variances(
+        rows, [r["path"] for r in out["rows"]],
+        {r: _variance_range_rows(row, frame, r, period, labels) for r in set(ranges.values())},
+        row.levels[:depth + 1], ranges=ranges, as_of=as_of, measure=row.measure_id,
+        module_sha256=row.module_sha256, params={"program_id": program_id, "period": period})
+    if as_of is None:
+        log.info("fin.drill_unavailable measure=%s reason=as_of_unavailable", row.measure_id)
     chosen = {c.id for c in sel.categories}
     not_declared = [c.id for c in variance_selection.CATEGORIES if c.id not in chosen]
     at_ca = level == ca
@@ -1603,7 +1793,6 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
                      "not_carried": out["not_carried"], "not_declared": not_declared,
                      **{k: out[k] for k in ("named_absent", "meets_count", "unknown_count") if k in out}})
     fn = row.measure_id
-    receipt = _the_receipt(receipts, urn)
     envelope = {
         "measure": fn,
         "output_uri": measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
@@ -1624,9 +1813,38 @@ def _variance_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         "absent_reason": {"percent": "the base is zero",
                           **({"meets": "the base is zero"} if sel.form == "threshold" else {})},
         "selection": declared,
+        "limits": {"max_rows": asset_inputs.drill_max_rows()},
+        **({"drill_unavailable": "as_of_unavailable"} if as_of is None else {}),
         "rows": rows,
     }
     return envelope
+
+
+def _variance_depth(row: "measure_verbs.MeasureVerbRow", sel: "variance_selection.VarianceSelection") -> Optional[int]:
+    """How many names an element's path has at the declared level, or None where the row does not hold
+    that level at or above the control account. The answer's and the drill's one reading of it."""
+    below = list(row.levels[1:])
+    hierarchy = [c for c, _ in asset_inputs.hierarchy_levels(row.contract)]
+    level = sel.level or row.control_account_column
+    if level not in below or hierarchy.index(level) > hierarchy.index(row.control_account_column):
+        return None
+    return below.index(level) + 1
+
+
+def _variance_frame(row: "measure_verbs.MeasureVerbRow", program_id: str, period: str, labels: tuple[str, ...],
+                    receipts: list[dict[str, Any]]) -> Any:
+    """The selected frame of a variance-candidates row (`asset_inputs.variance_frame`), read as the
+    caller; to be called inside `_asset_read_errors`. The answer's and the drill's one read."""
+    return asset_inputs.variance_frame(
+        _ticketed_reader(receipts), row.dataset_urn, row.levels, row.work_package_column, row.period_column,
+        row.variances, program_id, row.contract, period=period, calendar_labels=labels)
+
+
+def _variance_range_rows(row: "measure_verbs.MeasureVerbRow", frame: Any, range_: str, period: str,
+                         labels: tuple[str, ...]) -> Any:
+    return asset_inputs.variance_range_rows(
+        frame, range_, work_package=row.work_package_column, period_column=row.period_column,
+        period=period, calendar_labels=labels)
 
 
 def _row_read_params(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any]) -> dict[str, Any]:
@@ -1735,7 +1953,8 @@ def _require_asset_grants(urns: Iterable[str]) -> None:
 
 
 def _export_program_state(reads: dict[str, str], program_id: str, fns: Iterable[str],
-                          receipts: list[dict[str, Any]]) -> tuple[Any, Optional[dict[str, Any]]]:
+                          receipts: list[dict[str, Any]],
+                          version: Optional[str] = None) -> tuple[Any, Optional[dict[str, Any]]]:
     """`(state, source)`: where an export's program facts are read. The seed and no source when no
     source reads `FIN_DATASET_URN` (a dataset-kind row reads its own asset, which holds no
     program's facts; a `source: seed` row reads the seed); otherwise the asset, as the caller, and
@@ -1752,7 +1971,7 @@ def _export_program_state(reads: dict[str, str], program_id: str, fns: Iterable[
     urn = asset_inputs.dataset_urn()
     seeded = {fn: row.source_reason for fn in sorted(set(fns)) if (row := _seed_row(fn)) is not None}
     try:
-        state = _asset_state(urn, {"program_id": program_id}, receipts)
+        state = _asset_state(urn, {"program_id": program_id}, receipts, version)
         if seeded:
             state = asset_inputs.with_uncarried_from(state, state_codec.narrow(STATE, program_id))
     except NotInModel as exc:
@@ -1850,6 +2069,8 @@ def _drill_read(value: Any, caller: str) -> DrillRead:
     row = DECLARED.get(doc["measure"])
     if row is not None and row.kind == measure_verbs.KIND_DATASET and row.archetype == "MULTI_SERIES":
         return _drill_read_series(doc, row, caller)
+    if row is not None and row.kind == measure_verbs.KIND_DATASET and row.variances:
+        return _drill_read_variance(doc, row, caller)
     if (row is None or row.kind != measure_verbs.KIND_DATASET or not row.levels
             or row.archetype not in _DRILLED_SHAPES or row.module_sha256 != doc["module_sha256"]):
         raise _drill_stale()
@@ -1927,6 +2148,49 @@ def _drill_read_series(doc: dict[str, Any], row: "measure_verbs.MeasureVerbRow",
                      asset_inputs.dataset_provenance(row.banner, urn, receipt, period=scope), receipt)
 
 
+def _drill_read_variance(doc: dict[str, Any], row: "measure_verbs.MeasureVerbRow", caller: str) -> DrillRead:
+    """`_drill_read` for a variance candidate: the rows its amount was computed from, under its element,
+    in its category's range. Everything the value claims is checked before any read: the module, the
+    param set, the category, the period, and, once the caller may see the program, that the selection
+    the program declares NOW still ranks that category at that depth. The selection is the program's,
+    so it is not read for a caller who may not see it."""
+    params = doc["params"]
+    if row.module_sha256 != doc["module_sha256"] or set(params) != {"program_id", "period", "category"}:
+        raise _drill_stale()
+    category = next((c for c in variance_selection.CATEGORIES if c.id == params["category"]), None)
+    if category is None or not doc["path"] or doc["members"] is not None:
+        raise _drill_invalid()
+    if category.range == asset_inputs.RANGE_COMPLETION and "budget" not in row.variances:
+        raise _drill_stale()
+    labels = _row_calendar_labels(row) or ()
+    period, program_id = params["period"], params["program_id"]
+    if period not in labels:
+        raise HTTPException(status_code=422, detail={
+            "not_in_model": "period is not a period of the row's calendar"})
+    _require_visible(program_id, caller)
+    _require_cell(row.measure_id, caller)
+    sel = variance_selection.selection_for(program_id)
+    if sel is None or category not in sel.categories or len(doc["path"]) != _variance_depth(row, sel):
+        raise _drill_stale()
+    urn = row.dataset_urn
+    receipts: list[dict[str, Any]] = []
+    try:
+        with _asset_read_errors(urn):
+            frame = _variance_frame(row, program_id, period, labels, receipts)
+    except NotInModel as exc:
+        raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
+    receipt = _the_receipt(receipts, urn)
+    _require_as_of(doc, receipt)
+    picked = drill.select(_variance_range_rows(row, frame, category.range, period, labels),
+                          row.levels, doc["path"], None)
+    if picked.height == 0:
+        raise HTTPException(status_code=422, detail={"not_in_model": (
+            f"the asset holds no rows for that element of program {program_id!r} in the category's periods")})
+    scope = (period, "period" if category.range == asset_inputs.RANGE_CURRENT else "cumulative")
+    return DrillRead(doc, row.measure_id, urn, row.contract, drill.ordered(picked, row.contract),
+                     asset_inputs.dataset_provenance(row.banner, urn, receipt, period=scope), receipt)
+
+
 def _require_as_of(doc: dict[str, Any], receipt: dict[str, Any]) -> None:
     """The read was made now and cannot be pinned: it is refused when its as-of is not the value's."""
     if receipt.get("as_of") != doc["as_of"]:
@@ -1945,7 +2209,8 @@ def _drill_read_builtin(doc: dict[str, Any], caller: str) -> DrillRead:
     fn = doc["measure"]
     params = doc["params"]
     if (doc["module_sha256"] != drill.BUILTIN_MODULE_SHA256[fn]
-            or set(params) not in ({"program_id", "level"}, {"program_id", "level", "window"})):
+            or not {"program_id", "level", "mapping"} <= set(params)
+            or set(params) - {"program_id", "level", "mapping", "window", "version"}):
         raise _drill_stale()
     levels = drill.BUILTIN_LEVELS[fn]
     try:
@@ -1976,15 +2241,31 @@ def _drill_read_builtin(doc: dict[str, Any], caller: str) -> DrillRead:
                 raise _drill_invalid()
         with _asset_read_errors(urn):
             contract = asset_inputs.dataset_contract()
-            df = asset_inputs.read_rows(_ticketed_reader(receipts), urn, program_id, periods, contract)
+            # What the value claims it was read under: another mapping is another contract.
+            if params["mapping"] != asset_inputs.mapping_fingerprint(contract):
+                raise _drill_stale()
+            # The version the ranked row was read under: a value that names one for a contract that
+            # declares none, names none for one that does, or names one it does not declare, claims a
+            # read that contract cannot make (the mapping above already agrees, so it is malformed).
+            version = params.get("version")
+            if (version is not None) != bool(contract.versions) or (
+                    version is not None and version not in contract.versions):
+                raise _drill_invalid()
+            df = asset_inputs.read_rows(_ticketed_reader(receipts), urn, program_id, periods, contract, version)
             asset_inputs.check_state_rows(df, program_id, contract)
+            if asset_inputs.budget_form(contract) == "work_package":
+                # that form read every period (the budget needs them); the window is applied here
+                df = asset_inputs.window_rows(df, contract, periods)
+                if df.height == 0:
+                    raise NotInModel(f"the asset holds no rows for program {program_id!r} in this window")
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     receipt = _the_receipt(receipts, urn)
     _require_as_of(doc, receipt)
-    picked = drill.select(df, [contract.scope, params["level"]], doc["path"], doc["members"])
+    picked = drill.select(df, [asset_inputs.column_map(contract).program,
+                               asset_inputs.level_column(contract, params["level"])], doc["path"], doc["members"])
     return DrillRead(doc, fn, urn, contract, drill.ordered(picked, contract),
-                     asset_inputs.provenance(urn, receipt), receipt)
+                     asset_inputs.provenance(urn, receipt, version), receipt)
 
 
 def _row_frame(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any], receipts: list[dict[str, Any]]) -> Any:
@@ -2197,8 +2478,14 @@ def package_export(body: PackageExportRequest) -> dict[str, Any]:
     reads = _asset_reads([fn for _p, fn in resolved])
     _require_asset_grants(reads.values())  # refusal 7, before ANY panel is measured
     program_receipts: list[dict[str, Any]] = []
+    # One state is read and every panel is re-run over it, so a package reads ONE version.
+    versions = _export_version((fn, dict(p.params)) for p, fn in resolved)
+    if len(versions) > 1:
+        raise HTTPException(status_code=422, detail={
+            "error": "one_version_per_package",
+            "message": f"a package reads one version of the dataset; its panels name {versions}"})
     package_state, program_source = _export_program_state(
-        reads, program_id, [fn for _p, fn in resolved], program_receipts)
+        reads, program_id, [fn for _p, fn in resolved], program_receipts, versions[0] if versions else None)
     data_as_of = export_dates.data_as_of(
         _the_receipt(program_receipts, program_source["urn"]) if program_source else None)
 
@@ -2206,7 +2493,10 @@ def package_export(body: PackageExportRequest) -> dict[str, Any]:
     for p, fn in resolved:
         envelope = _measure_envelope(fn, dict(p.params), caller=caller)
         panels.append({
-            "panel": p.panel, "verb": p.verb, "fn": fn, "params": dict(p.params),
+            "panel": p.panel, "verb": p.verb, "fn": fn,
+            # the page re-runs each measure over the one-version state: the version is that state's
+            "params": {k: v for k, v in p.params.items()
+                       if not (k == "version" and versions and (_reads_a_version(fn) or _state_row_reads_a_version(fn)))},
             "artifact_id": envelope["artifact_id"], "rows": envelope["rows"],
         })
 
@@ -2417,8 +2707,9 @@ def cdrl_export(body: CdrlExportRequest) -> dict[str, Any]:
     _require_asset_grants(reads.values())
     # The program facts' read; each source cites its own read's ticket in its own envelope.
     program_receipts: list[dict[str, Any]] = []
+    versions = _export_version((fn, {"program_id": body.program_id}) for fn in profile.sources)
     program_state, program_source = _export_program_state(
-        reads, body.program_id, profile.sources, program_receipts)
+        reads, body.program_id, profile.sources, program_receipts, versions[0] if versions else None)
     # `generated_on` is the server's clock; a caller's `as_of` is refused at the model.
     generated_on = _request_date()
     data_as_of = export_dates.data_as_of(
