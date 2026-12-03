@@ -129,6 +129,7 @@ class Sample:
     rows: tuple          # of dict: the CSV's rows, strings (None for a null)
     default_row: str | None
     state_lists_version: bool = True
+    flow_row: bool = True   # the declared dataset row beside the sample
 
 
 def the_sample() -> Sample:
@@ -194,7 +195,8 @@ def write_layout(root: Path, s: Sample) -> Path:
     flow["inputs"]["dataset"].update(urn=URN, banner=BANNER, contract="notional_harbor",
                                      levels=["prog_code", "dept", "cam_code"],
                                      value={"minus": ["earn_amt", "cost_amt"]})
-    (verbs / f"{FLOW}.yaml").write_text(yaml.safe_dump(flow, sort_keys=False), encoding="utf-8")
+    if s.flow_row:
+        (verbs / f"{FLOW}.yaml").write_text(yaml.safe_dump(flow, sort_keys=False), encoding="utf-8")
     return root
 
 
@@ -617,6 +619,15 @@ MUTATIONS = [
     ("grain_without_period", "boot", "the grain loses the period",
      lambda s: dataclasses.replace(s, contract=sub(s.contract, "grain: [charge_code, fiscal_period, plan_rev, cost_elem]",
                                                    "grain: [charge_code, plan_rev, cost_elem]")), None),
+    ("scope_missing", "boot", "the contract loses `scope`",
+     lambda s: dataclasses.replace(s, contract=sub(s.contract, "\nscope: prog_code\n", "\n")), None),
+    ("scope_none", "boot", "the contract says `scope: none`, and no dataset row names it",
+     lambda s: dataclasses.replace(s, flow_row=False, contract=sub(s.contract, "\nscope: prog_code\n", "\nscope: none\n")), None),
+    ("scope_none_under_a_dataset_row", "boot", "the contract says `scope: none`, and the flow row names it",
+     lambda s: dataclasses.replace(s, contract=sub(s.contract, "\nscope: prog_code\n", "\nscope: none\n")), None),
+    ("hierarchy_missing", "boot", "the contract loses `hierarchy`",
+     lambda s: dataclasses.replace(s, contract=sub(s.contract, "\nhierarchy: [dept, cam_code, charge_code]\n", "\n")),
+     None),
     ("role_missing", "boot", "`roles` loses `actual`",
      lambda s: dataclasses.replace(s, contract=sub(s.contract, "  actual: cost_amt\n", "")), None),
     ("role_names_the_period", "boot", "`roles` names the period",
@@ -686,6 +697,28 @@ def test_the_sample_itself_is_not_refused(nw):
     """Control for the mutations: unchanged, the sample answers, so each refusal above is the mutation's."""
     status, body = nw.ask("fin_variance_analysis", version="REV-A")
     assert status == 200, body
+
+
+def _forecast_budget(rows):
+    for r in rows:
+        if r["charge_code"] == "WP-HULL-1" and r["plan_rev"] == "REV-B":
+            r["wp_budget"] = "125000"
+
+
+def test_a_budget_that_differs_by_version_is_answered_by_a_built_in_and_refused_by_a_dataset_row(tmp_path, monkeypatch):
+    """Section 6: the built-in holds the budget on the version it reads; the flow row holds it on every version."""
+    s = _mutate_rows(the_sample(), _forecast_budget)
+    quote = "wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget"
+    assert quote in refusal_quotes()
+    with serve(tmp_path / "by_version", s, monkeypatch) as w:
+        for version, budget in (("REV-A", 270000), ("REV-B", 275000)):
+            status, body = w.ask("fin_eac_calculation", method="CPI", version=version)
+            assert status == 200, body
+            assert Decimal(body["rows"][0]["bac_exact"]) == budget, version
+            status, body = w.ask(FLOW, version=version)
+            assert status == 502 and quote in json.dumps(body), (version, status, body)
+    with serve(tmp_path / "control", the_sample(), monkeypatch) as w:  # control: one budget, and the row answers
+        assert w.ask(FLOW, version="REV-A")[0] == 200
 
 
 def test_every_refusal_the_guide_quotes_is_one_of_section_ten():

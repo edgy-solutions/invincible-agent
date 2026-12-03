@@ -48,7 +48,7 @@ example.
 | period | the fiscal period of the row; a label from your calendar | `period.column` | `fiscal_period` |
 | version | which version of the figures the row belongs to | `version_dimension.column` | `plan_rev` |
 | extra key | a finer key that is none of the above (section 6) | in `grain` only | `cost_elem` |
-| budget | the work package's (or program's) budget | `roles: budget` | `wp_budget` |
+| budget | the work package's (or program's) budget; if it differs by version, read section 6 first | `roles: budget` | `wp_budget` |
 | planned | the amount planned for the period | `roles: planned` | `plan_amt` |
 | earned | the amount earned in the period | `roles: earned` | `earn_amt` |
 | actual | the actual cost in the period | `roles: actual` | `cost_amt` |
@@ -71,8 +71,8 @@ quote is the part that names the fault.
 | `grain` | The key: the columns that make a row unique. It holds the work package and the period, the version column, and each extra key. | `` grain is not one row per (charge_code, fiscal_period): it does not hold the work package 'charge_code' and the period 'fiscal_period' `` |
 | `additive_over` | Declared on each amount column: the columns it may be summed across. Planned, earned and actual list the work package and the period, and each extra key. It is how you tell the engine that the column is a period amount. | `` planned column 'plan_amt' is not declared `additive_over` 'charge_code' and 'fiscal_period'; a cumulative column would be summed twice `` |
 | `dependencies` | "One value of `by` carries one value of each column it determines." The program determines its name; the work package determines its control account, its department and its budget. The read enforces it on your rows. | at read time, `` wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget `` |
-| `scope` | The program column. A read keeps only the rows of the program the caller asked about. | none of its own: a contract with no `scope` is not read |
-| `hierarchy` | The levels, top down, ending in the control account and the work package. | none of its own: a contract with no `hierarchy` is refused |
+| `scope` | The program column. A read keeps only the rows of the program the caller asked about. | `` declares no scope: a contract names its scope column, or `none` when it has none ``, when the key is missing; `` is `scope: none`; a program is the scope, so the contract declares `scope` ``, when it says `none` (or, when a dataset row you declare names the contract, `` declares scope: none; a fin dataset row filters each read to one program ``) |
+| `hierarchy` | The levels, top down, ending in the control account and the work package. | `` declares no `hierarchy`; the control account and the work package are its last two levels `` |
 | `roles` | Which column plays budget, planned, earned, actual and, if you have one, program name. | `` `roles` does not name the required role(s): actual `` and `` `roles` names 'period'; its column is declared by `period.column` `` |
 | budget | The budget must be determined by the scope (one per program) or by the work package (one per package, summed). Declare it in `dependencies`. | `` does not declare the budget column 'wp_budget' determined by the scope 'prog_code' or by the work package 'charge_code' `` |
 | `period` | `column` is the period column; `calendar` names a declared fiscal calendar (section 4). | `` fiscal calendar 'notional_harbor_fiscal' is not declared; the declared calendars are `` |
@@ -152,6 +152,14 @@ must be the same on every row of its package: the contract declares it determine
 scope), and the read refuses a package whose rows disagree (`wp_budget is not determined by charge_code`,
 section 10). If your budget is split by cost element, the extra key is not the way to carry it: put the
 budget of the package, whole, on every row, or leave the split out of this table.
+
+**A budget that differs by version** (a re-baselined forecast, say) is held differently by the two kinds of
+answer. A built-in checks it on the one version it reads, so it answers, with that version's budget. A flow,
+compare or walk row that you declare checks it across every version of the program before it keeps its own,
+so it is refused, with the message a split budget gives:
+`` wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget ``. No
+declaration turns that check off. If your baseline and your forecast carry different budgets, expect the
+built-ins to answer and those rows to be refused.
 
 A drill opens to the finer rows. A person looking at a ranked work package can open the rows beneath it, and
 the rows are the extra key's: the amounts of the opened rows add up to the amount of the work package.
@@ -412,6 +420,10 @@ answer to the question that read the rows (a 502 `asset_contract_violation`, or 
 | `` actual column 'cost_amt' is not declared `additive_over` the extra key 'cost_elem' `` | boot | the grain holds an extra key and an amount does not list it | add the key to that amount's `additive_over` |
 | `` does not declare column(s) nullable: false, which the state is built from: cost_elem `` | boot | a column the figures are built from may be null; the extra key most often | `nullable: false` on it |
 | `` grain is not one row per (charge_code, fiscal_period): it does not hold the work package 'charge_code' and the period 'fiscal_period' `` | boot | the grain lacks the work package or the period | put both in `grain` |
+| `` declares no scope: a contract names its scope column, or `none` when it has none `` | boot | the contract has no `scope` key | `scope:` with the program column |
+| `` is `scope: none`; a program is the scope, so the contract declares `scope` `` | boot | the contract says `scope: none` | name the program column |
+| `` declares scope: none; a fin dataset row filters each read to one program `` | boot | the same, and a flow, compare or walk row names the contract; the row is read first | name the program column |
+| `` declares no `hierarchy`; the control account and the work package are its last two levels `` | boot | the contract has no `hierarchy` | list the levels, top down |
 | `` `roles` does not name the required role(s): actual `` | boot | `roles` omits budget, planned, earned or actual | name all four |
 | `` `roles` names 'period'; its column is declared by `period.column` `` | boot | the period, the scope, the hierarchy or the version was given as a role | declare it where the message says |
 | `` planned column 'plan_amt' is not declared `additive_over` 'charge_code' and 'fiscal_period'; a cumulative column would be summed twice `` | boot | an amount is not declared additive over the work package and the period | declare it, but only if it is a period amount |
@@ -421,7 +433,7 @@ answer to the question that read the rows (a 502 `asset_contract_violation`, or 
 | `` lists no `version`, but contract 'notional_harbor' declares the versions ['REV-A', 'REV-B'] `` | boot | a declared state row over a versioned contract does not list `version` | add `version` to `inputs.params` |
 | `` which version — REV-A, REV-B? `` | read | no version was spoken and no default is declared | speak a version, or declare `default_version` (section 5) |
 | `` version is not one of the declared versions ['REV-A', 'REV-B'] `` | read | the version spoken is not declared | speak a declared one, or add it to `version_dimension.values` |
-| `` wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget `` | read | rows of one work package carry different budgets | make the budget one value per package; the extract has a split budget or an error |
+| `` wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget `` | read | rows of one work package carry different budgets | make the budget one value per package; the extract has a split budget or an error, or the budgets differ by version and the row reads every version (section 6) |
 | `` a period outside the fiscal calendar `` | read | a row's period is not in the calendar | add the period to the calendar or correct the row |
 | `` missing column(s): earn_amt `` | read | the asset lacks a declared column | the extract must carry it, or the contract must not declare it |
 | `` null value(s) in column cost_amt `` | read | a declared `nullable: false` column carries a null | fix the extract |
