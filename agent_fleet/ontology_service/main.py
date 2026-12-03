@@ -17,6 +17,7 @@ Run: uvicorn agent_fleet.ontology_service.main:app --host 0.0.0.0 --port 8084
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import re
@@ -109,6 +110,15 @@ except ImportError:
     from agent_fleet.ontology_service.model_generations import GenerationRecordingClient
 b = GenerationRecordingClient(b)
 b = CoalescingClient(b, log=logging.getLogger(__name__))
+# WHAT ONE QUESTION KEEPS FOR A FEW SECONDS (Chris's order, via the architect, 2026-12-03): a
+# provider's reply, and the one thing the question names. Both are off unless set; short_reuse.py
+# holds the key and the settings.
+try:
+    import short_reuse as _short_reuse  # type: ignore[no-redef]
+except ImportError:
+    from agent_fleet.ontology_service import short_reuse as _short_reuse
+_LOOKUP_REPLIES = _short_reuse.ShortStore()
+_NAMED_THINGS = _short_reuse.ShortStore()
 
 # Shared embedding helper (agent_fleet/utils/embed.py). Container flat-layout
 # and source-layout both supported. embed_query is for READ paths — it
@@ -1202,6 +1212,18 @@ def _relay_authorization() -> tuple[str, dict]:
             and _caller_binding._is_person(str(getattr(caller, "authz_id", "") or ""))):
         return "relay", {"Authorization": f"Bearer {token}"}
     return "none", {}
+
+
+def _asker_key(user_email: str, domains, query: str):
+    """Who is asking, with which token, in which domains, in which words: the key of everything
+    `short_reuse` keeps. None (keep nothing, read nothing) unless a VERIFIED PERSON's own bearer is
+    on this request, the one case in which a provider call carries the person."""
+    mode, headers = _relay_authorization()
+    if mode != "relay" or not user_email:
+        return None
+    # The person twice: who the token verified, and who the body (bound from the token) names.
+    person = (str(_current_caller().authz_id), user_email)
+    return _short_reuse.asker_key(person, headers.get("Authorization", ""), domains, query)
 
 
 def _session_expired_response() -> JSONResponse:
@@ -2845,6 +2867,31 @@ async def _call_resolver(
     return _outcome("ok", _parse_resolver_candidates(data.get("candidates"), provider))
 
 
+async def _call_or_reuse_resolver(
+    resolver: dict, identifier: str, query: str, *,
+    user_email: str = "", entitled_domains: list | tuple = (),
+) -> _ResolverOutcome:
+    """`_call_resolver`, or its reply to the same asker's same question and name from a few seconds
+    ago when `IAGENT_ROUTING_LOOKUP_REUSE_S` is set (off when unset).
+
+    ONLY AN ANSWER IS KEPT: an `ok` outcome, empty or not. A timeout, an error and a refused token
+    are asked again. The whole outcome is copied in and out, so nothing a caller edits reaches the
+    next one. Each caller still scopes, narrows and decides for itself."""
+    keep_s = _short_reuse.seconds("IAGENT_ROUTING_LOOKUP_REUSE_S", _short_reuse.LOOKUP_REUSE_MAX_S)
+    asker = _asker_key(user_email, entitled_domains, query) if keep_s else None
+    key = (resolver.get("provider") or "", resolver.get("endpoint_url", ""), identifier, asker)
+    if asker is not None and (kept := _LOOKUP_REPLIES.get(key)) is not None:
+        print(f"mesh:resolveInstance provider {key[0]!r}: reply reused for {identifier!r}")
+        reused = copy.deepcopy(kept)
+        reused.elapsed_s = 0.0
+        return reused
+    outcome = await _call_resolver(resolver, identifier, query,
+                                   user_email=user_email, entitled_domains=entitled_domains)
+    if asker is not None and outcome.status == "ok":
+        _LOOKUP_REPLIES.put(key, copy.deepcopy(outcome), keep_s)
+    return outcome
+
+
 def _parse_resolver_candidates(raw, provider: str) -> list:
     """A provider's `candidates` list as `_IRCandidate`s, skipping malformed rows. ONE parser for
     the HTTP answer and the in-process answer."""
@@ -2992,8 +3039,8 @@ async def _resolve_instance(
             _lookup_terms.append(_name)
 
     _entitled = list(entitled_domains or [])
-    tasks = [_call_resolver(r, term, query,
-                            user_email=user_email, entitled_domains=_entitled)
+    tasks = [_call_or_reuse_resolver(r, term, query,
+                                     user_email=user_email, entitled_domains=_entitled)
              for r in resolvers for term in _lookup_terms]
     outcomes: list[_ResolverOutcome] = await asyncio.gather(
         *tasks, return_exceptions=False
@@ -4363,6 +4410,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                         provenance=instance_provenance,
                         mode=retrieval_mode,
                     )
+                _remember_named_thing(request, entity_ref, instance_subject)
                 return SemanticResolutionResponse(
                     resolved_uri=instance_subject,
                     confidence_score=0.9,
@@ -4466,6 +4514,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                     excluded=_gate_excluded,
                     mode=retrieval_mode,
                 )
+            _remember_named_thing(request, identifier, instance_subject)
             return SemanticResolutionResponse(
                 resolved_uri=instance_subject,
                 confidence_score=max(result.confidence_score, 0.9),
@@ -5443,6 +5492,53 @@ def _parse_slots_reply(text: Any) -> Any:
     return out
 
 
+class _KnownSlot(BaseModel):
+    """What the slots model call would have returned, when there was no need to make it."""
+    slots_json: str
+    confidence: float = 0.9
+    reasoning: str = ""
+
+
+def _remember_named_thing(request: ResolveRequest, name: str, class_uri: str) -> None:
+    """Keep the ONE thing this question names for `/fill_slots`. Nothing is kept when intent or
+    the subject call heard any other name: which of two names a slot takes is the model's to say."""
+    if not _short_reuse.flag_on("IAGENT_ROUTING_SKIP_KNOWN_SLOT"):
+        return
+    key = _asker_key(request.user_email, request.domains, request.query)
+    heard = {str(n).strip().casefold() for n in (name, *request.entity_refs) if str(n).strip()}
+    if key is not None and len(heard) == 1:
+        _NAMED_THINGS.put(key, (name, class_uri), _short_reuse.NAMED_THING_TTL_S)
+
+
+async def _known_slot(request: FillSlotsRequest, by_name: dict[str, dict]) -> _KnownSlot | None:
+    """The slots reply without a model call, or None: ask the model.
+
+    Not None only when `IAGENT_ROUTING_SKIP_KNOWN_SLOT` is on, the verb declares exactly ONE
+    spoken slot, that slot takes one thing of a declared kind, and `/resolve` found, for this same
+    asker and question, one named thing of that kind. It gives the NAME, as the model does: the
+    acceptance and the resolving below run unchanged and put the value in the slot's own form."""
+    if not _short_reuse.flag_on("IAGENT_ROUTING_SKIP_KNOWN_SLOT") or len(by_name) != 1:
+        return None
+    (slot, decl), = by_name.items()
+    referent = decl.get("referent")
+    if (not referent or decl.get("values") or decl.get("narrowed_by")
+            or str(decl.get("type") or "").startswith(("list[", "set[", "tuple["))
+            or _docs_pool_applies(request.acting_domains, request.subject_uri)):
+        return None
+    key = _asker_key(request.user_email, request.acting_domains, request.query)
+    found = _NAMED_THINGS.get(key) if key is not None else None
+    if found is None:
+        return None
+    name, class_uri = found
+    if class_uri != referent:
+        chained = await _attach_class_chains([{"instance_id": name, "class_uri": class_uri}])
+        if not any(referent in (c.get("class_chain") or []) for c in chained):
+            return None
+    return _KnownSlot(slots_json=json.dumps({slot: name}),
+                      reasoning=f"{name!r} is the one thing the question names and {slot} is the "
+                                "verb's one spoken parameter; no model call was made")
+
+
 @app.post("/fill_slots", response_model=FillSlotsResponse)
 async def fill_slots(request: FillSlotsRequest):
     """Extract the parameters the speaker named, for an already-routed verb.
@@ -5476,6 +5572,9 @@ async def fill_slots(request: FillSlotsRequest):
         # was never projected. Do not spend a model call to be told nothing.
         return FillSlotsResponse(reasoning="verb declares no spoken parameters")
 
+    filled = await _known_slot(request, by_name)
+    if filled is not None:
+        print(f"[Engine O] fill_slots: model call skipped for {request.verb_iri}, its one slot is known")
     try:
         # THE ANCHOR. Empty when nothing declares a calendar, and the prompt treats empty as
         # "resolve no relative period" — so a verb with no period slot is unaffected and a
@@ -5484,13 +5583,14 @@ async def fill_slots(request: FillSlotsRequest):
         _slots_kw = {}
         if _slots_opts := routing_call_options("SLOTS"):
             _slots_kw["baml_options"] = _slots_opts
-        filled = await b.FillVerbSlots(
-            question=request.query,
-            verb=request.verb_iri,
-            slot_spec=spec,
-            today=anchor or "unknown",
-            **_slots_kw,
-        )
+        if filled is None:
+            filled = await b.FillVerbSlots(
+                question=request.query,
+                verb=request.verb_iri,
+                slot_spec=spec,
+                today=anchor or "unknown",
+                **_slots_kw,
+            )
     except Exception as exc:  # noqa: BLE001 — degrade to defaults, never 500 the route
         _slots_logger.warning("fill_slots: model call failed for %s: %s", request.verb_iri, exc)
         return FillSlotsResponse(reasoning=f"slot extraction unavailable: {exc}")
@@ -5831,7 +5931,8 @@ async def route_intent(request: RouteIntentRequest) -> RouteIntentResponse:
         intent = await b.ExtractIntent(
             user_query=request.query,
             baml_options={"abort_controller": AbortController(
-                timeout_ms=int(_ROUTE_INTENT_MODEL_TIMEOUT_S * 1000))},
+                timeout_ms=int(_ROUTE_INTENT_MODEL_TIMEOUT_S * 1000)),
+                **routing_call_options("INTENT")},
         )
     except Exception as exc:
         reason = (

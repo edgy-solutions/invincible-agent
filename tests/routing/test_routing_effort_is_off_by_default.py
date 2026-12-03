@@ -1,9 +1,10 @@
-"""REASONING EFFORT ON THE SUBJECT, VERB AND SLOTS CALLS IS OFF UNLESS CONFIGURED.
+"""REASONING EFFORT ON THE INTENT, SUBJECT, VERB AND SLOTS CALLS IS OFF UNLESS CONFIGURED.
 
 Architect ruling (via Chris, 2026-11-16): the effort is a per-call setting read from
 configuration, unset by default, so merging changes nothing. `IAGENT_ROUTING_EFFORT_SUBJECT`
 (ClassifyDomainIntent, /resolve), `_VERB` (ClassifyPredicate, /classify_predicate) and `_SLOTS`
-(FillVerbSlots, /fill_slots): low | medium | high.
+(FillVerbSlots, /fill_slots): low | medium | high. `_INTENT` (ExtractIntent, /route_intent) was added
+on the architect's order of 2026-12-03, off by default like the others.
 
 Every arm drives the REAL route with the model client replaced by a recorder, then renders what the
 route passed with the REAL generated BAML client (`request.<Function>`) and asserts on the HTTP
@@ -21,7 +22,7 @@ import pytest
 
 pytest.importorskip("rdflib")
 
-CALLS = {"SUBJECT": "ClassifyDomainIntent", "VERB": "ClassifyPredicate", "SLOTS": "FillVerbSlots"}
+CALLS = {"INTENT": "ExtractIntent", "SUBJECT": "ClassifyDomainIntent", "VERB": "ClassifyPredicate", "SLOTS": "FillVerbSlots"}
 VARS = [f"IAGENT_ROUTING_EFFORT_{c}" for c in CALLS]
 CLASS_URI = "http://internal/sustainment/safety#SafetyCriticalItem"
 VERB_IRI = "mesh:queryKnowledgeGraph"
@@ -32,6 +33,16 @@ class _Rec:
 
     def __init__(self):
         self.calls = {}
+
+    async def ExtractIntent(self, **kw):  # noqa: N802
+        self.calls["ExtractIntent"] = kw
+
+        class _R:
+            mode = "ONE_SHOT"
+            entity_refs: list = []
+            confidence = 0.9
+            reasoning = "stub"
+        return _R()
 
     async def ClassifyDomainIntent(self, **kw):  # noqa: N802
         self.calls["ClassifyDomainIntent"] = kw
@@ -80,7 +91,7 @@ def real_raw(eo):
 
 @pytest.fixture
 def drive(eo, monkeypatch, real_raw):
-    """Run the three real routes against a recorder; return {Function: kwargs}."""
+    """Run the four real routes against a recorder; return {Function: kwargs}."""
     async def _docs(request):
         return None
 
@@ -105,6 +116,7 @@ def drive(eo, monkeypatch, real_raw):
     def run():
         rec = _Rec()
         monkeypatch.setattr(eo, "b", rec)
+        asyncio.run(eo.route_intent(eo.RouteIntentRequest(query="what failed on this part")))
         asyncio.run(eo.resolve(eo.ResolveRequest(
             query="what failed on this part", domain="SUSTAINMENT", domains=["SUSTAINMENT"],
             user_email="bob@example.com")))
@@ -150,6 +162,7 @@ def test_off_renders_todays_body_and_slots_passes_no_baml_options(drive, real_ra
     for fn, body in bodies.items():
         assert "reasoning_effort" not in body, fn
     assert "baml_options" not in calls["FillVerbSlots"]
+    assert set(calls["ExtractIntent"]["baml_options"]) == {"abort_controller"}
     assert set(calls["ClassifyDomainIntent"]["baml_options"]) == {"tb"}
     assert set(calls["ClassifyPredicate"]["baml_options"]) == {"tb"}
 
