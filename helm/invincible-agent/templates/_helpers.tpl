@@ -1130,6 +1130,7 @@ to ask, include "invincible-agent.minioEnvValue" (dict "k" $k "root" $) to read.
 {{- end -}}
 {{- end }}
 
+{{/*
 DATABASE SPLIT (databaseSplit.enabled, default off). A role with REPLICATION can open its own slot on a database and
 decode every table in it whatever its SELECT grants say, so Electric's database must hold only what Electric may
 stream. When the split is on AND Electric is on, Dagster's tables and the LangGraph checkpoint tables live in their
