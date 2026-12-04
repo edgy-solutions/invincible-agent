@@ -67,3 +67,5 @@ postgresql:
   electricHba:
     enabled: true
     bitnamiDefaultsConfirmed: true
+databaseSplit:
+  enabled: true
