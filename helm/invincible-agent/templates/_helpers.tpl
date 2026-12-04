@@ -801,6 +801,26 @@ of existingSecret / existingConfigMap; caPem was removed. Called from keycloak.y
 {{- end -}}
 {{- end -}}
 
+{{/*
+  policyOverlayRows -- the rows of ONE component that render, as a YAML list. The ONE filter: the
+  init copy loop, policyOverlayEnv and podOverlayEnv all read their rows through it, so they cannot
+  drift. A row with `when: <key>` is skipped unless `policyOverlay.<key>` is true; an unknown key
+  fails the render. Call: include ... (dict "root" $ "rows" <the component's rows>) | fromYamlArray
+*/}}
+{{- define "invincible-agent.policyOverlayRows" -}}
+{{- $po := .root.Values.policyOverlay -}}
+{{- $keep := list -}}
+{{- range (.rows | default list) -}}
+{{- if and .when (not (hasKey $po (toString .when))) -}}
+{{- fail (printf "policyOverlay.components row %q names when: %s, which is not a policyOverlay key" .dir .when) -}}
+{{- end -}}
+{{- if or (not .when) (index $po (toString .when)) -}}
+{{- $keep = append $keep . -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $keep -}}
+{{- end -}}
+
 {{- define "invincible-agent.policyOverlayInit" -}}
 {{- $po := .root.Values.policyOverlay -}}
 {{- $git := .root.Values.topazSeed.policySource.git -}}
@@ -862,7 +882,7 @@ of existingSecret / existingConfigMap; caPem was removed. Called from keycloak.y
         exit 1
       fi
       echo "policy overlay at commit: $(git rev-parse HEAD)"
-      {{- range index $po.components .component }}
+      {{- range (include "invincible-agent.policyOverlayRows" (dict "root" .root "rows" (index $po.components .component)) | fromYamlArray) }}
       {{- if not (regexMatch "^[A-Za-z0-9_.-]+$" .dir) }}
       {{- fail (printf "policyOverlay.components dir %q must be a plain directory name" .dir) }}
       {{- end }}
@@ -916,7 +936,7 @@ of existingSecret / existingConfigMap; caPem was removed. Called from keycloak.y
 {{- define "invincible-agent.policyOverlayEnv" -}}
 {{- $po := .root.Values.policyOverlay -}}
 {{- $mount := $po.mountPath | default "/policy-overlay" | trimSuffix "/" -}}
-{{- range $i, $row := index $po.components .component -}}
+{{- range $i, $row := (include "invincible-agent.policyOverlayRows" (dict "root" .root "rows" (index $po.components .component)) | fromYamlArray) -}}
 {{- if $i }}{{ "\n" }}{{ end -}}
 - name: {{ $row.env }}
   value: {{ printf "%s/%s" $mount $row.dir | quote }}
@@ -1011,7 +1031,7 @@ export {{ $k }}={{ $val | toString | quote }}
 {{- if and $v.policyOverlay.enabled (eq .mode "git") }}
 {{- $repo := printf "/overlay-src/repo%s" (ternary (printf "/%s" ($v.policyOverlay.path | default "")) "" (ne ($v.policyOverlay.path | default "") "")) }}
 {{- range $comp, $rows := $v.policyOverlay.components }}
-{{- range $rows }}
+{{- range (include "invincible-agent.policyOverlayRows" (dict "root" $.root "rows" $rows) | fromYamlArray) }}
 if [ -d "{{ $repo }}/{{ .dir }}" ]; then export {{ .env }}="{{ $repo }}/{{ .dir }}"; fi
 {{- end }}
 {{- end }}

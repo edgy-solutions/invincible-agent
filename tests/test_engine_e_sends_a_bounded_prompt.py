@@ -26,7 +26,7 @@ from tests.conftest import stub_modules
 
 try:
     from agent_fleet.neo4j_expert import graph_schema as gs
-    from agent_fleet.neo4j_expert import prompt_ceiling as pc
+    from agent_fleet.utils import prompt_ceiling as pc
 except ImportError:                 # the unfixed tree: every seal below fails rather than collecting
     gs = pc = None
 
@@ -166,20 +166,20 @@ def test_a_hop_of_one_label_is_not_one_of_its_nodes_other_labels():
 
 
 def test_the_ceiling_is_stated():
-    assert pc.ceiling_from_env({}) == pc.DEFAULT_CEILING_CHARS == 120_000
-    assert pc.ceiling_from_env({pc.CEILING_SETTING: ""}) == 120_000
-    assert pc.ceiling_from_env({"ENGINE_E_PROMPT_CEILING_CHARS": "80000"}) == 80_000
+    assert pc.ceiling_from_env("E", {}) == pc.DEFAULT_CEILING_CHARS == 120_000
+    assert pc.ceiling_from_env("E", {pc.ceiling_setting("E"): ""}) == 120_000
+    assert pc.ceiling_from_env("E", {"ENGINE_E_PROMPT_CEILING_CHARS": "80000"}) == 80_000
 
 
 @pytest.mark.parametrize("bad", ["0", "-1", "1.5", "12k", "none", " 5", "١٢", "²"])
 def test_a_ceiling_that_is_no_size_is_refused(bad):
     with pytest.raises(ValueError, match="ENGINE_E_PROMPT_CEILING_CHARS"):
-        pc.ceiling_from_env({pc.CEILING_SETTING: bad})
+        pc.ceiling_from_env("E", {pc.ceiling_setting("E"): bad})
 
 
 def test_the_engine_reads_it_at_start_up():
     top = [ast.unparse(n) for n in ast.parse((_REPO / _SERVICE).read_text(encoding="utf-8")).body]
-    assert "PROMPT_CEILING_CHARS = ceiling_from_env()" in top
+    assert "PROMPT_CEILING_CHARS = ceiling_from_env('E')" in top
 
 
 def test_past_answers_take_a_tenth_of_it_and_are_never_cut():
@@ -209,7 +209,7 @@ def _text(role, text, **k):
     [_msg("user", [{"type": "text", "text": "x" * 60}, {"type": "text", "text": "x" * 40}]), _msg("user", None)],
 ], ids=["system", "two", "str", "dict", "calls", "parts"])
 def test_a_prompt_at_the_ceiling_is_sent_and_one_over_is_not(messages, over):
-    ceiling = pc.PromptCeiling(99 if over else 100)
+    ceiling = pc.PromptCeiling(99 if over else 100, "E")
     if not over:
         ceiling.check(messages, None)
         assert ceiling.refusal is None
@@ -233,8 +233,8 @@ def test_the_descriptions_of_the_tools_count():
         """
         return q
 
-    pc.PromptCeiling(60).check([_text("user", "x" * 50)], None)
-    ceiling = pc.PromptCeiling(60)
+    pc.PromptCeiling(60, "E").check([_text("user", "x" * 50)], None)
+    ceiling = pc.PromptCeiling(60, "E")
     with pytest.raises(pc.PromptOverCeiling, match="the descriptions of the tools"):
         ceiling.check([_text("user", "x" * 50)], [look])
 
@@ -245,14 +245,14 @@ def test_the_descriptions_of_the_tools_count():
 ], ids=lambda x: str(x))
 def test_the_refusal_names_its_largest_part(sizes, part):
     schema, past = "s" * sizes.get("schema", 10), "p" * sizes.get("past", 10)
-    ceiling = pc.PromptCeiling(500, schema=schema, past=past)
+    ceiling = pc.PromptCeiling(500, "E", schema=schema, past=past)
     with pytest.raises(pc.PromptOverCeiling, match=re.escape(f"Its largest part is {part}")):
         ceiling.check([_text("system", schema + past + "r" * sizes.get("rest", 10)),
                        _text("tool-response", "t" * sizes.get("result", 10))], None)
 
 
 def test_a_run_refused_once_makes_no_later_call_and_keeps_its_cause():
-    ceiling = pc.PromptCeiling(50)
+    ceiling = pc.PromptCeiling(50, "E")
     ceiling.check([_text("user", "x")], None)
     with pytest.raises(pc.PromptOverCeiling):
         ceiling.check([_text("user", "x" * 51)], None)
@@ -263,7 +263,7 @@ def test_a_run_refused_once_makes_no_later_call_and_keeps_its_cause():
 
 
 def test_each_call_records_its_size_and_nothing_else(capsys):
-    ceiling = pc.PromptCeiling(1000, schema="SECRET-schema", past="SECRET")
+    ceiling = pc.PromptCeiling(1000, "E", schema="SECRET-schema", past="SECRET")
     ceiling.check([_text("system", "SECRET-schema SECRET"), _text("tool-response", "SECRET!")], None)
     assert capsys.readouterr().out.strip() == (
         "[Engine E PROMPT] step=1 chars=27 ceiling=1000 schema=13 past=6 results=7 tools=0")
