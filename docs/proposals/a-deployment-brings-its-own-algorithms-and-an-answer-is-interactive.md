@@ -621,11 +621,31 @@ section 11 says whether the time values fit.)
 is arithmetic over totals that the platform has already read and summed, so it should be the
 smallest part of that.
 
+*(fin, 2026-12-04, revised at perf's review, relayed by Lane 1. fin's first values were 250 ms a
+run, 50 ms a call and 5 ms a kit case. perf showed they didn't fit together: over 2,000 groups,
+250 ms leaves 125 µs a call, so a function passing the kit at 4.9 ms a case would be refused at
+51 groups; the kit timed on another machine than the pod; and 50 ms a call would bite only below
+5 groups. The limits below are derived from one another, so the kit refuses exactly what a run
+would.)*
+
 | limit | proposed value | how it is held in version 1 |
 | --- | --- | --- |
-| all of one run's calls to the function together | **250 ms** | the platform calls the function once per group (3.2, step 6), so it reads the clock between calls and refuses the run whole once the total passes the limit (4.2) |
-| one call | **50 ms** | measured after the call returns, and the run is refused. A call that never returns can't be stopped from inside the process in version 1: that is saf's mechanism to settle (13.7), and until then it is held by review and by the kit's limit below |
-| one case in the kit | **5 ms** on the kit's machine | the kit times every transcription case and fails a function whose slowest case exceeds it, so a slow algorithm is found in the deployment's CI and not in front of a person |
+| all of one run's calls to the function together | **250 ms on the engine pod**, until section 11 says how much of the 2 s budget the rest of the direct path already uses | the platform calls the function once per group (3.2, step 6), reads the clock between calls, and refuses the run whole once the total passes the limit (4.2). This also catches one slow call, as soon as it returns, so there is no separate limit per call. A call that never returns can't be stopped from inside the process in version 1: that is saf's mechanism to settle (13.7) |
+| groups in one run | **2,000** (also under Memory, below) | refused before the function is called |
+| time per group, on the pod | the run limit divided by the group cap: **125 µs** | not checked on its own. It is what the kit checks for, below |
+| one case in the kit | **no slower than 10 times the reference built-in** on the same machine, in the same run of the kit | the kit times every transcription case, and times a reference built-in (the platform's own cost-performance arithmetic, 1.2) on the same inputs. A ratio, not a time, so it holds on any machine. The 10 is a placeholder until perf's (a) and (d) below set it so that a passing function stays under 125 µs a group on the pod |
+
+**What sets the numbers** (perf's list, on the same engine pod):
+- (a) the time per group of a built-in the engine already ships: the floor, and the reference
+  the kit's ratio is measured against;
+- (b) the group counts of real measures under real filters, which say whether 2,000 is the right
+  cap;
+- (c) the platform's own cost per call with an empty function, which comes off the 125 µs;
+- (d) one kit case timed on the dev box and on the pod, which checks the ratio holds across the
+  two.
+
+Section 11, after the roll, gives how much of the 2 s is already used, and the run limit is set
+against it.
 
 **Memory.** Nothing in the engine can bound one function's memory while it runs in the engine's
 process: the pod's own limit is the only bound, and passing it restarts the engine for everyone it
@@ -2202,6 +2222,10 @@ Cortex is building step 1 now, from the architect's word of 2026-12-04. It is bu
 - **All five positions are agreed by all three lanes.** Cortex adds two notes: a joining card's old
   figures stay dimmed and read "updating to …" until the new answer lands; and a newer bar change
   wins on every card.
+- **(4), perf's condition** (relayed by Lane 1). Lane 1's exemption from an answer slot assumes a
+  re-run makes no model call. If a filled-binding pick calls the model at all, side-by-side re-runs
+  would queue on the model host instead, and the exemption would pile them up there. perf counts
+  model calls per pick and reports in section 11 before (4) is promised.
 - **For Lane 1:**
   - The outcome field's name and values (cortex's (2)).
   - Confirm that `accepted_at` is the admission time. 16.6 already says the gateway stamps it at
