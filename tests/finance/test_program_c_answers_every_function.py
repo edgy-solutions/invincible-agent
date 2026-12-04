@@ -652,6 +652,114 @@ def test_a_candidates_row_over_a_versioned_contract_names_its_version_or_is_refu
     assert [r.default_version for r in defaulted if r.measure_id == "fin_c_candidates"] == ["BASELINE"]
 
 
+def _one(rows):
+    (row,) = [r for r in rows if r.measure_id == "fin_c_candidates"]
+    return row
+
+
+def test_a_candidates_row_that_requires_the_version_and_defaults_it_is_refused(cw, tmp_path):
+    """The two contradict each other: served, the default would win and the row's `required: true` would be
+    dropped unsaid. Controls: required alone, the default with `required: false`, and the default alone load."""
+    def both(raw):
+        assert raw["default_version"] == "BASELINE"
+        raw["inputs"]["params"]["version"] = {"required": True}
+
+    with pytest.raises(engine.measure_verbs.MeasureVerbError) as err:
+        _load(_candidates_row(tmp_path, "both", both))
+    assert "`version: {required: true}`" in str(err.value) and "`default_version: BASELINE`" in str(err.value)
+
+    def required_alone(raw):
+        del raw["default_version"]
+        raw["inputs"]["params"]["version"] = {"required": True}
+
+    def optional_with_default(raw):
+        raw["inputs"]["params"]["version"] = {"required": False}
+
+    def default_alone(raw):
+        del raw["inputs"]["params"]["version"]
+
+    for name, edit, required in (("required_alone", required_alone, True),
+                                 ("optional_with_default", optional_with_default, False),
+                                 ("default_alone", default_alone, False)):
+        row = _one(_load(_candidates_row(tmp_path, name, edit)))
+        assert engine._declared_param_required(row, "version") is required, name
+        assert row.default_version == ("" if required else "BASELINE"), name
+
+
+def test_a_candidates_row_that_only_defaults_the_version_answers_a_spoken_one(cw, tmp_path, monkeypatch):
+    def default_alone(raw):
+        del raw["inputs"]["params"]["version"]
+
+    monkeypatch.setitem(engine.DECLARED, "fin_c_candidates",
+                        _one(_load(_candidates_row(tmp_path, "default_alone", default_alone))))
+    status, body = cw.ask("fin_c_candidates", ALDER, period=CANDIDATE_PERIOD, version="FORECAST")
+    assert status == 200, body
+    assert body["version"] == "FORECAST" and body["version_source"] == "spoken"
+    assert _served_candidates(body) == candidates(csv_rows(), ALDER, "FORECAST", CANDIDATE_PERIOD)
+
+
+def test_the_candidates_row_cap_counts_one_version(cw, monkeypatch):
+    """The version is filtered before the cap: a program whose versions together exceed it, and singly do not,
+    is answered in each. Control: one row fewer and the same version is refused as too large."""
+    rows = csv_rows()
+    per = {v: len(of(rows, ALDER, v)) for v in SCENARIOS}
+    cap = max(per.values())
+    assert sum(per.values()) > cap, "control: both versions together exceed the cap"
+    monkeypatch.setenv(asset_inputs.MAX_ROWS_ENV, str(cap))
+    for version in SCENARIOS:
+        status, body = cw.ask("fin_c_candidates", ALDER, period=CANDIDATE_PERIOD, version=version)
+        assert status == 200, (version, body)
+        assert _served_candidates(body) == candidates(rows, ALDER, version, CANDIDATE_PERIOD), version
+    monkeypatch.setenv(asset_inputs.MAX_ROWS_ENV, str(per["BASELINE"] - 1))
+    status, body = cw.ask("fin_c_candidates", ALDER, period=CANDIDATE_PERIOD, version="BASELINE")
+    assert status != 200 and str(per["BASELINE"] - 1) in json.dumps(body), body
+
+
+def _contract_edited(tmp_path, monkeypatch, name, pairs):
+    """Program C's contract with each `(old, new)` replaced once, alone in the contract directory."""
+    text = (C_DIR / "contracts" / "program_c.yaml").read_text(encoding="utf-8")
+    for old, new in pairs:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    dir_ = tmp_path / name
+    dir_.mkdir()
+    (dir_ / "program_c.yaml").write_text(text, encoding="utf-8")
+    monkeypatch.setenv("DATASET_CONTRACT_DIR", str(dir_))
+
+
+def test_a_candidates_row_over_a_nullable_version_column_is_refused(cw, tmp_path, monkeypatch):
+    """A null version falls out of the version filter unseen, so the contract must refuse it."""
+    _contract_edited(tmp_path, monkeypatch, "nullable_version", [
+        ("{name: scenario, type: string, required: true, nullable: false}",
+         "{name: scenario, type: string, required: true, nullable: true}")])
+    with pytest.raises(engine.measure_verbs.MeasureVerbError,
+                       match="declares its version column 'scenario' without nullable: false"):
+        _load(_candidates_row(tmp_path, "row", lambda raw: None))
+
+
+def test_a_candidates_row_that_names_a_version_over_a_contract_without_one_is_refused(cw, tmp_path, monkeypatch):
+    """Each way of naming one is refused alone. Control: the row that names none loads over that contract."""
+    _contract_edited(tmp_path, monkeypatch, "no_version", [
+        ("grain: [task_code, acct_period, scenario]", "grain: [task_code, acct_period]"),
+        ("version_dimension:\n  column: scenario\n  values: [BASELINE, FORECAST]\n", "")])
+
+    def listed(raw):
+        del raw["default_version"]
+
+    def defaulted(raw):
+        del raw["inputs"]["params"]["version"]
+
+    def neither(raw):
+        listed(raw)
+        defaulted(raw)
+
+    for name, edit in (("listed", listed), ("defaulted", defaulted)):
+        with pytest.raises(engine.measure_verbs.MeasureVerbError, match="declares no version"):
+            _load(_candidates_row(tmp_path, name, edit))
+    row = _one(_load(_candidates_row(tmp_path, "neither", neither)))
+    assert "version" not in row.params and row.default_version == ""
+
+
 def test_a_candidates_row_may_not_compare_versions(cw, tmp_path):
     def compares(raw):
         del raw["default_version"]

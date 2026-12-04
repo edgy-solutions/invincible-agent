@@ -8206,6 +8206,28 @@ def _compose_answer_summary(routing: dict | None) -> str:
     return subject or verb
 
 
+#: What a person sees when the resolver registry could not be read. Engine O's own detail there can
+#: be a store's error text, which the routing record keeps and a card must not show.
+_REGISTRY_UNAVAILABLE_DETAIL = "The list of name resolvers could not be read."
+
+
+def _instance_read_about(md: dict) -> dict:
+    """What the resolver read as a name and how the match ended, for `about`.
+
+    `instance_identifier` stays the RESOLVED id; `extracted_identifier` is the text the model
+    took as a name. A value the materialization does not carry is None, never "" and never
+    "empty" (which means asked and found nothing). Display and measurement only.
+    """
+    match = md.get("subject_instance_match") or None
+    detail = md.get("subject_instance_detail") or None
+    return {
+        "extracted_identifier": md.get("subject_extracted_identifier") or None,
+        "instance_match": match,
+        "instance_detail": (_REGISTRY_UNAVAILABLE_DETAIL
+                            if match == "registry_unavailable" else detail),
+    }
+
+
 def _project_route_decision(mat: dict) -> dict | None:
     """Project a subtask_routing_decision materialization into the
     RouteDecision payload shape the cortex-ui typed event consumes.
@@ -8343,6 +8365,7 @@ def _project_route_decision(mat: dict) -> dict | None:
                 # set/type-level queries. Threaded from the resolver's
                 # provenance (previously discarded at the supervisor tuple).
                 "instance_label": md.get("subject_instance_label") or "",
+                **_instance_read_about(md),
             },
             "action": {
                 "label": _label_from_uri(verb_iri),
@@ -8399,6 +8422,7 @@ def _project_route_decision(mat: dict) -> dict | None:
             "instance_resolved": bool(md.get("subject_instance_id")),
             "instance_identifier": md.get("subject_instance_id") or "",
             "instance_label": md.get("subject_instance_label") or "",
+            **_instance_read_about(md),
         },
         "action": {
             "label": _label_from_uri(verb_iri) if verb_iri != "UNKNOWN" else "General search",
@@ -9828,12 +9852,15 @@ async def _launch_supervisor_job(
         }
         ... on RunConfigValidationInvalid {
           errors {
-            message
+            reason
           }
         }
         ... on PythonError {
           message
           stack
+        }
+        ... on Error {
+          message
         }
       }
     }
@@ -9871,8 +9898,15 @@ async def _launch_supervisor_job(
                 },
             )
             resp.raise_for_status()
+            if getattr(resp, "content", None) in (b"", ""):
+                # Restate sends a None result as an empty 200: the tracker saw Dagster refuse.
+                logger.error(
+                    "Dagster refused the launch: the run tracker returned no run id "
+                    "(see the restate_analyst log for the reason)"
+                )
+                return None
             return resp.json()
-            
+
     except Exception as exc:
         logger.error("Failed to call Dagster GraphQL via Restate: %s", exc)
         return None
@@ -10720,6 +10754,8 @@ def _busy_error(queue_max, kind: str = "understanding") -> str:
 # The frame's wording and the card's cause are one string each: the stream sends them and
 # `_record_failure_cause` writes them onto the artifact, so the two cannot differ.
 _RUN_FAILED_MESSAGE = "Pipeline failed."
+_ROUTE_INTENT_FAILED_MESSAGE = "The question could not be read, so no answer was started. Ask it again."
+_LAUNCH_FAILED_MESSAGE = "The answer could not be started. Ask it again."
 _RUN_STALLED_MESSAGE = "The answer stopped making progress."
 _PAYLOAD_TIMEOUT_MESSAGE = "Timeout or failed to fetch UI payload."
 
@@ -11183,11 +11219,22 @@ async def _generate_dagster_stream_inner(
         except Exception as exc:
             logger.error("Failed to extract intent: %s", exc)
             yield _perror(
-                "Failed to determine execution intent.",
+                _ROUTE_INTENT_FAILED_MESSAGE,
                 kind="understanding",
                 retryable=True,
                 cause="route_intent_failed",
             )
+            # A card, so a reload shows something. The cause never holds str(exc) (it can carry an
+            # internal URL), a host, or a status code; `endpoint` only when no response came at all.
+            _ri_cause = {"exception": "route_intent_failed",
+                         "message": _ROUTE_INTENT_FAILED_MESSAGE, "where": "route_intent"}
+            if trace_id:
+                _ri_cause["trace_id"] = trace_id
+            if isinstance(exc, httpx.TransportError):
+                _ri_cause["endpoint"] = "/route_intent"
+            yield _sse("final_payload", json.dumps(_failure_card("understanding", trace_id or None)))
+            await _dispatch_answer_artifact(_boundary_failure_bundle(
+                request, user_id, user_persona, entitled_domains, entitlement_source, _ri_cause))
             yield _sse("stream_end", "{}")
             return
 
@@ -11716,11 +11763,17 @@ async def _generate_dagster_stream_inner(
         # The run never started: the wait for it fails, and nothing was ever being located.
         yield _stage("waiting", "failed")
         yield _perror(
-            "Failed to trigger Dagster job.",
+            _LAUNCH_FAILED_MESSAGE,
             kind="waiting",
             retryable=True,
             cause="dagster_launch_failed",
         )
+        _record_failure_cause(_artifact_bundle, cause="dagster_launch_failed",
+                              message=_LAUNCH_FAILED_MESSAGE, where="launch",
+                              trace_id=trace_id or None)
+        _artifact_bundle["status"] = "failed"
+        yield _sse("final_payload", json.dumps(_failure_card("waiting", trace_id or None)))
+        await _dispatch_answer_artifact(_artifact_bundle)
         yield _sse("stream_end", "{}")
         return
 
