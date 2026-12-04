@@ -543,6 +543,7 @@ rather than another row. For `over_periods` functions the period is always the i
 | a value's label is read from the person's authorised rows (1.7.2) | the label read from an unscoped lookup | a person who may see the value, who is shown its label |
 | an input refused or unavailable for this person on a canvas re-run gives `value_refused` and no figures, never `measure_refused` (17.7; gov) | the input refusal mapped to `measure_refused`, which keeps the figures | the same re-run with every input granted, which gives `applied` |
 | a refused canvas card's payload is the same for an absent value and an unseen one (17.7, (2); gov) | the payload, or the card's outcome, differs between the two | a value refused by a different check (a type, a declared list, the measure), whose payload may differ |
+| a refusal that keeps the figures (`measure_refused`) is given only after this person's checks have passed: 3.4's value checks and 3.2 step 1's read (gov, 4.3.1) | a full pool, or a changed module hash, checked before the person's read, so a withdrawn grant comes out as `measure_refused` | the same full pool, or changed hash, with the grant in place, which gives `measure_refused` |
 
 ## 4. The test kit, and what a person sees when an overlay fails
 
@@ -719,7 +720,20 @@ keeps the old figures, is only for a check that reads nothing about the person, 
 - `overlay_input_too_large` counts the groups in this person's authorised rows, and
   `overlay_time_limit` depends on that count: by the doubt rule, both are `value_refused`.
 
-gov to confirm.
+*(gov, 2026-12-04, PR comment on `85064443`: confirmed, on one condition.)* The condition applies to
+every cause of `measure_refused`, not only `overlay_busy`. A refusal that keeps the figures is given
+only after this person's checks have passed: 3.4's value checks and 3.2 step 1's read. Otherwise a
+full pool or a changed module hash, if checked first, would keep figures for a person whose grant has
+been withdrawn. So either the person's checks run first, or a refusal that comes before them is
+`value_refused`. It is a new row of 3.4's table. gov adds that the two `value_refused` causes may be
+worded differently from a refused value, because the group count is about rows the person can already
+see.
+
+**An abandoned call's late return goes nowhere** (gov's ask). A call refused at the deadline runs on
+(above), and what it returns, or raises, can carry the person's figures. So:
+- it is never shown, stored or cached;
+- it is never handed to the next run in that slot, whoever that run is for;
+- an exception is logged by its type and step only, as for a call that fails in time (4.2).
 
 **The canvas and `overlay_busy`.** A canvas change runs one re-run per card (17.7, (4)). With 4 at
 once, a seven-card change runs four, and three wait about one run limit. Lane 1's "one canvas
@@ -748,7 +762,13 @@ Lane 1 words them, with their status codes, in section 8.
 - a new test (saf's): a call blocked on an event the test controls, refused at the deadline. While
   the event is unset, the slot is still held: a fifth run waits, and is refused `overlay_busy` after its
   wait. Then the event is set, the call returns, and the slot is free: a new run starts. The mutant
-  frees the slot at refusal, and fails exactly the held-while-unset assertion.
+  frees the slot at refusal, and fails exactly the held-while-unset assertion;
+- gov's extension of that test: set the event after a second run has taken the slot, with the
+  abandoned call returning a marked value. The second run's output follows its own input, and the
+  marked value appears nowhere: not in the response, the stored answer or the log. The mutant hands a
+  late result to the slot's next run; the control is the same two runs with no abandoned call. A
+  second case: the late call raises with the marked value in its message. The value is absent from
+  the log, and the type is present.
 
 Test 10's ceiling is written beside the measured figure once perf has measured it on the pod.
 
