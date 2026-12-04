@@ -47,7 +47,7 @@ Three rules apply to all of it:
 | 8. How the engine refuses an overlay | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8, then with gov's); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618) |
 | 9. The re-run route | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with gov's read); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618); revised again with cortex's read of 9 and gov's read of that revision: a left-out param keeps its stored value, a list is checked element by element, the 50 is settled; open items in 9.7 |
 | 10. Controls on the card, folded into the phase display | cortex | in, 2026-12-04, with the addendum 10.11 |
-| 11. The cost of the direct path, by stage | perf | part 1 in, 2026-12-04: the six picks on 0.4.96 (perf's packet, word for word); part 2, the burst and the (i)/(ii) recommendation, waits for the side-by-side test, which Chris holds |
+| 11. The cost of the direct path, by stage | perf | part 1 in, 2026-12-04: the six picks on 0.4.96 (perf's packet, word for word); part 2 in, 2026-12-04: the picks on a healthy cluster (they meet 2 s) and the side-by-side test at N=4 (perf's packet, word for word); the (i)/(ii) recommendation waits for N=5 and N=7, which run only on Chris's word |
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
 | 13. Review: loading a deployment's code | saf | in, 2026-12-04 (saf's packet, word for word); accepted 2026-12-04 (14.1); limits for a running function: fin's proposal in 4.3, saf's answer in 4.4, reconciled in 4.3.1; perf to measure on the pod |
 | 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
@@ -1801,7 +1801,7 @@ values after a grant is withdrawn. So:
 
 ## 11. The cost of the direct path, by stage
 
-**Part 1: the six picks on 0.4.96** (perf's packet of 2026-12-04, sha256 prefix ad6ff932ef5b, word for word; its headings numbered here). Part 2, the burst, follows the side-by-side test.
+**Part 1: the six picks on 0.4.96** (perf's packet of 2026-12-04, sha256 prefix ad6ff932ef5b, word for word; its headings numbered here). Part 2, the picks on a healthy cluster and the side-by-side test at N=4, follows in 11.5 to 11.9 and replaces part 1's times.
 
 **Source:** perf's harness run `run-0496-pick5`, 16:37:23–16:46:59Z. The person is alice (cell PROGRAM_FINANCE_ANALYST / PROGRAM_FINANCE), the measure mesh:finVarianceDrivers, the program NP-MERIDIAN. The ticket figures are from fin's packet of 12-04 (`...the-empty-bindings-pick-was-a-timed-out-read-ticket.md`).
 
@@ -1853,6 +1853,86 @@ The side-by-side test **didn't run**, and Chris is holding it. A lookup fault fr
 - no busy refusal.
 
 So the choice between (i) one slot per canvas change and (ii) direct re-runs bypassing admission is **not yet recommended**. Part 2 of §11 follows when the test runs.
+
+The over_periods group still counts as a sample-data floor (4.3.1 b), as agreed.
+
+**Part 2: the picks on a healthy cluster, and N=4** (perf's packet of 2026-12-04, sha256 prefix 074d719ab1ae, word for word; its headings numbered here).
+
+**This replaces part 1's times.** Part 1 measured 37–60 s during the lookup fault. These runs are on the same release (0.4.96) and the same person, measure and program as part 1, after the fault cleared:
+- the six picks: `run-0496-r2-pick6`, 22:25–22:27Z;
+- the side-by-side test: `run-0496-r2-burst4`, 22:45–22:47Z.
+
+### 11.5 Times against the 2 s target
+
+| pick | total | door | door → route decision | rendering |
+| --- | --- | --- | --- | --- |
+| 1 (the first) | 1.87 s | 0.50 s | 1.13 s | 0.23 s |
+| 2 | 1.52 s | 0.53 s | 0.81 s | 0.18 s |
+| 3 | 1.99 s | 0.43 s | 1.33 s | 0.23 s |
+| 4 | 1.53 s | 0.44 s | 0.88 s | 0.21 s |
+| 5 | 1.82 s | 0.47 s | 1.09 s | 0.26 s |
+| **median of 1–5** | **1.82 s** | 0.47 s | 1.09 s | 0.23 s |
+
+- Within the door → route decision time, the locating stage alone has a median of 0.23 s. The gateway's own span, `bff.orchestrate`, has a median of 1.50 s.
+
+- **The filled picks meet 2 s.** All five are at or under 2.0 s.
+- Each returned the same 5,465-character answer as in part 1.
+- **The read ticket is no longer the story.** Locating, which holds the ticket, now takes 0.23 s against part 1's 10–31 s.
+
+### 11.6 The UI form (`bindings: {}`)
+
+- **5.74 s**, with 0 model calls.
+- Stages: door 0.47 s; waiting 0.45 s; locating 4.70 s (retrieving 3.93 s within it); composing 0.92 s.
+- Spans: `bff.orchestrate` 5.44 s; `supervisor.execute_subtask` 2.79 s; `generate_ui_payload` 0.69 s; `synthesize_stateful` 0.30 s.
+- **The card:** a "which one" with **5 options**, option_source `enumeration`.
+  - Part 1 had 0 options, with free_text_reason `no_provider`.
+  - The enumerate for fin#Program now answers inside engine-fin's 5 s `timeout_s`.
+- **The form the UI sends today is about 3× the 2 s target.** Most of it is retrieving.
+
+### 11.7 Does a filled pick call the model? (for §9.2 step 8 / §9.7)
+
+**No. It's now counted.**
+- Langfuse holds records again. The warm-up returned 23 records, 4 of them model calls.
+- Each filled pick has 1 record (`bff.orchestrate`) and **0 model calls**. The UI form also has 0.
+- **Lane 1's pod-log read for 22:25–22:28Z:**
+  - engine A: nothing but health checks;
+  - engine O: clean;
+  - engine-fin: 18 lines, no ReadTimeout.
+
+Part 1's caveat no longer applies: this is a count, not an empty read.
+
+### 11.8 The side-by-side test: N=4 only
+
+The four filled picks were sent at once. All four answered (HTTP 200), with 0 model calls, no stall and no retry.
+
+| | one alone (median) | four at once (median, range) |
+| --- | --- | --- |
+| total | 1.82 s | **8.94 s** (8.06–9.33 s) |
+| door | 0.47 s | 1.91 s |
+| locating | 0.23 s | 0.31 s |
+| rendering | 0.23 s | 0.31 s |
+| `bff.orchestrate` | 1.50 s | **7.28 s** (6.56–7.81 s) |
+| queued or admitted event | — | none seen |
+
+**What it shows:**
+- No pick was queued or held by admission.
+- The added time sits inside the gateway's own handling. `bff.orchestrate` is about 4–5 × a single pick's, which fits the four being handled one after another.
+- So at N=4, each pick takes about 9 s, over the 4 s line.
+
+**Not measured:** N=5 and N=7. The chain was stopped after N=4. perf read a repeated model call in the two-part leg before it as a retry. Lane 1 has since traced it to a defect in two-task questions, not a retry (see perf's window report to Chris, section 3). The 5th–7th waits and any busy refusal are still unmeasured. They run only on Chris's word.
+
+### 11.9 On the choice between (i) and (ii)
+
+The two options:
+- (i) one slot per canvas change;
+- (ii) direct re-runs that bypass admission.
+
+**perf's reading, from N=4 alone:**
+- **(ii) would not help at this size.** Admission held no pick: no queued or admitted event, and the engine stages stayed at about 0.3 s.
+- **(i) would not help either,** if the gateway handles picks one after another. One slot per change still puts four picks through one gateway path.
+- The figure to look at is `bff.orchestrate` under concurrency: why 4 picks take 4 × as long there.
+
+**This is not yet a recommendation.** It rests on N=4 alone. N=5 and N=7 would show whether admission starts to bite above 4. perf will give a recommendation when those run.
 
 The over_periods group still counts as a sample-data floor (4.3.1 b), as agreed.
 
