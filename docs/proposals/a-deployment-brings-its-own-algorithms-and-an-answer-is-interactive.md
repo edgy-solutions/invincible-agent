@@ -240,7 +240,7 @@ not as stopping a determined author.
 | --- | --- |
 | the overlay is handed only totals built from rows already filtered by the person's grants on this run | **the engine, tested** (gov 12, item 3) |
 | any drill or evidence id the overlay returns that was not in its input is refused; in this design the overlay returns no ids at all, and an undeclared output key refuses the answer | **the engine, tested** (gov 12, item 3) |
-| the overlay opens no store, uses no credentials and makes no network call | **the deployment's reviewers**, who hold the code to it. The engine does not enforce it. |
+| the overlay opens no store, uses no credentials, makes no network call, and **keeps nothing between calls**: no module-level state, and no memo, such as `functools.lru_cache` on a helper, since one process serves everyone the engine serves | **the deployment's reviewers**, who hold the code to it. The engine does not enforce it. |
 | the overlay's output matches its declaration | **the engine, on every call** (1.2) |
 
 So "the function receives no client, no credentials, no URN and no clock" (1.3) describes what the
@@ -332,6 +332,9 @@ On every run, in this order:
 
 1. **Read the authorised rows.** This is unchanged: read as the person, at the program scope, the
    version and the period range, and keep only the declared columns (1.3).
+   **If any input the measure reads is refused or unavailable for this person, the run is refused
+   whole.** It never totals what remains, which would give a plausible but wrong figure (gov's
+   review, item 8).
 2. **Check every control value** against what this read declares and holds (3.4). An unknown
    parameter or value is refused, never ignored.
 3. **Filter.** Each filter is "dimension is one of these values". Filters on different dimensions
@@ -377,6 +380,15 @@ rather than another row. For `over_periods` functions the period is always the i
 - **A filter value must be among the values in this person's authorised read.** A value that
   doesn't exist and a value the person can't see get the same refusal, "not one of the values you
   can choose", so the refusal can't be used to probe for values.
+- **Another person's answer looks like no answer.** A re-run or an options read `of` an answer the
+  caller does not own gets the same refusal as an id that does not exist, so neither can be used to
+  probe for answers.
+- **A re-run body that names a measure or a verb is refused, not ignored,** like a `message` or an
+  `askable_pick` sent alongside (10.6.2). The measure comes only from the stored answer.
+- **The search route for long lists** (Lane 1's section 9) is written to three rules:
+  - it searches only this person's authorised values;
+  - it returns no count or hint of values the person cannot see;
+  - an absent value and an unseen value get the same reply.
 - **The options are worked out when the card is read, never stored with the answer** (ruled,
   10.11). They come from a read made for this person at that time, so a value whose grant has been
   withdrawn is no longer offered. That read only decides what is offered and never authorises:
@@ -384,6 +396,9 @@ rather than another row. For `over_periods` functions the period is always the i
 - **Inference by aggregation.** Today a grant covers a whole asset, within the program scope.
   Inside a granted asset, every declared dimension and its rows are already visible to the person
   through drill, so grouping or filtering reveals nothing they couldn't already open.
+  **This claim is sealed, not assumed** (gov's review, item 5): for each dimension that `group_by`
+  or `filter` accepts, the same person's drill rows for the same answer carry that dimension. A
+  dimension that fails the test is not covered by this argument.
   - The risk would come from a hidden attribute. That is handled by 3.3: an undeclared column is
     never read.
   - **Small cells.** Suppressing them adds nothing while drill shows the rows themselves. If a
@@ -399,6 +414,13 @@ rather than another row. For `over_periods` functions the period is always the i
 | unknown parameter refused | unknown keys ignored | a known parameter, which must answer |
 | undeclared column unreadable | the projection keeps every column | grouping by a declared dimension, which must answer |
 | same refusal for absent and unseen | the two messages differ | – (compared with each other) |
+| every grouped or filtered dimension is in drill | a dimension accepted by `group_by` but absent from the same person's drill rows | a dimension present in both, which must pass |
+| a grant withdrawn within one token is honoured at once | engine-fin's check answered from a cache. Within one token, a grant is withdrawn between the answer and the re-run; the re-run must be refused, and the options read must stop offering the value | the same two calls with no withdrawal, which both answer |
+| another person's answer looks absent | the ownership refusal differs from the not-found refusal, for both the re-run and the options read | the caller's own answer, which must answer |
+| a measure or verb in a re-run body is refused | `measure` or `verb` in the body ignored | the same body without them, which must answer |
+| an overlay keeps nothing between calls | the kit property removed (4.1, step 4) | a function with a memo keyed on the parameters, which must fail the property |
+| a failed overlay logs its type, not its message | the exception's message logged | an overlay that raises with a value in its message: the value is absent from the log, and the type is present |
+| a read refused in part refuses the run | the run totals what remains | the same run with every input granted, which must answer |
 
 ## 4. The test kit, and what a person sees when an overlay fails
 
@@ -431,6 +453,9 @@ check, not two.
    - For every output declared `additive`, the groups sum to the total.
    - Filtering then grouping equals grouping and keeping the filtered groups.
    - The function never sees a column outside its declared roles.
+   - **It keeps nothing between calls.** Two different row sets with the same parameters, run
+     interleaved: each output must follow its own input. The kit's own control is a function with a
+     memo keyed on the parameters, which must fail this property, so the property is known to fire.
 5. **Mutants.** For each function, the kit swaps operands, drops a term and flips a comparison, and
    reports which cases each change failed. A change that no case catches is reported by name, as a
    warning in this version of the kit. Whether it should fail the run is asked in 14.2.
@@ -459,9 +484,14 @@ Every refusal is logged with:
 - the measure, its version and its `module_sha256`;
 - the commit;
 - the step that refused;
-- the person's trace id.
+- the person's trace id;
+- for an exception, its type, **never its message.** The message is text the overlay's author wrote,
+  and it can carry values, for example `raise ValueError(f"bad {totals}")`.
 
-The rows and the computed values are never logged.
+The rows and the computed values are never logged, and 3.4's table holds a test for the message.
+
+**How a time limit stops a function already running in the engine's process** is saf's to settle
+(section 13). Until then, "exceeds its time limit" above names a refusal without a mechanism.
 
 ## 5. One worked example, end to end
 
@@ -584,7 +614,8 @@ approved):
 ```
 
 The server then works through these steps, with no model call:
-1. Check that answer 1 is this person's, and read the measure from it.
+1. Check that answer 1 is this person's, and read the measure from it. Another person's answer gets
+   the same refusal as an id that does not exist (3.4).
 2. Check every value afresh against this person's read (3.4).
 3. Read the authorised rows as the person, a new read, with nothing reused (gov 12, item 1).
 4. Group by control account, then cost element. `cost_elem` is an extra key, and both roles are
@@ -871,6 +902,8 @@ A `controls` block on the stored answer, not only on the stream, so a reload dra
   request as on any other.
 - No `message`, no `askable_pick`, no `answering_artifact_id` and no `seed_panel` go beside it. The server refuses any
   of them alongside it.
+  *(Added at gov's review, 2026-12-04, with cortex told: a `measure` or a `verb` in the body is refused too. See
+  3.4.)*
 - `bindings` widens from `string` to `string | string[]` for this field only. `askable_pick` keeps its own type.
 
 #### 10.6.3 What comes back
@@ -1000,6 +1033,9 @@ load.
 **Owed by saf, for 1.6:** whether `importlib`, `__import__`, `eval` and `exec` get past the import check.
 saf is testing it, and the note will state the result as a fact.
 
+**Also owed by saf, for 4.2** (noted at gov's review): how a time limit stops an overlay's function
+that is already running inside the engine's process.
+
 ## 14. Decisions
 
 ### 14.1 Ruled, 2026-12-04 (the architect, via Chris)
@@ -1057,10 +1093,20 @@ saf is testing it, and the note will state the result as a fact.
 - **A cached grant at the gateway.** The gateway's entitlement cache is keyed by the token (`sub`,
   `jti`) and holds until the token expires, with nothing to drop an entry when a grant is
   withdrawn. Engine-fin's program and cell checks are not cached.
-  - So within one token's life, a withdrawn grant can still pass the gateway, though not
-    engine-fin.
-  - gov's 12, item 1 asks the note to name any cache's key and expiry. These are they.
-  - Whether the options read and the re-run need anything shorter is gov's call.
+  - Engine-fin's checks don't use that cache. Each ticketed read asks the asset gateway's
+    authorize route, which asks the directory on every request, and `_require_cell` reads the
+    directory with no cache.
+  - **The window.** Until a person's token expires, the gateway's own decisions on a turn (which
+    cell and which domains it runs under) can still reflect a grant that has been withdrawn. The
+    chart's identity realm sets the access token's lifetime to **3600 s**
+    (`helm/invincible-agent/templates/keycloak-configmap.yaml`). A deployment with its own identity
+    provider states its own.
+  - **gov's call (review of 2026-12-04): engine-fin needs nothing shorter, on three conditions:**
+    1. The re-run and the options read both go through engine-fin's uncached checks on every
+       call. A test holds this (3.4's table, with its control).
+    2. The note names the window and the token lifetime, as above.
+    3. Any other engine that later takes controls brings its own uncached check, or the note
+       states that engine's delay as the token's life.
 - **Which version a re-run is refused on.** Cortex needs, in 10.6.1, the number the server refuses a
   re-run on when it has changed. Cortex only shows it and sends it back. There are two numbers:
   - `computation.interface`, the overlay interface (1.4). It is checked once, at start (section 8).
