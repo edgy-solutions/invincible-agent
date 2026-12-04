@@ -106,3 +106,13 @@ def test_a_value_label_is_never_made_from_the_value():
     got = settings_record(_DECLS, {"program_id": "P1"}, {"program_id": "picked"}, {}, {},
                           subject_instance_id="P1", subject_instance_label="Meridian")
     assert got["program_id"]["value_label"] == "Meridian"
+
+
+def test_the_subject_label_goes_only_to_the_param_whose_value_is_the_subject():
+    decls = _DECLS + [{"name": "peer_id", "kind": "spoken-optional", "type": "str",
+                       "required": False}]
+    params = {"program_id": "P1", "peer_id": "P2"}
+    got = settings_record(decls, params, {"program_id": "picked", "peer_id": "spoken"}, {}, {},
+                          subject_instance_id="P1", subject_instance_label="Meridian")
+    assert got["program_id"]["value_label"] == "Meridian"
+    assert "value_label" not in got["peer_id"]

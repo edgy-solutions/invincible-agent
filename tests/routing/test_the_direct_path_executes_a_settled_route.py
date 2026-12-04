@@ -767,3 +767,21 @@ def test_every_accepted_param_has_a_settings_entry(run):
     out, _ = run(slots=[_LOT, _BASIS], bound={"lot": "4"})
     md = _md(out.slots_mat)
     assert set(json.loads(md["accepted_slots"])) <= set(json.loads(md["settings"]))
+
+
+def test_the_subject_param_carries_the_pre_resolved_subject_label(run):
+    # The pick's subject is the instance the lot param names, so its entry shows that label.
+    out, _ = run(slots=[_LOT, _BASIS], bound={"lot": "4"}, instance="4", label="Lot 4")
+    assert out.kind == dd.ROUTED, out.reason
+    settings = json.loads(_md(out.slots_mat)["settings"])
+    assert settings["lot"]["value_label"] == "Lot 4"
+    # The default's entry is not the subject, so it gets no label of the subject's.
+    assert "value_label" not in settings["basis"]
+
+
+def test_a_subject_that_is_not_the_params_value_labels_nothing(run):
+    # Control: the same pick, with a subject instance the lot value does not name.
+    out, _ = run(slots=[_LOT, _BASIS], bound={"lot": "4"}, instance="9", label="Lot 9")
+    assert out.kind == dd.ROUTED, out.reason
+    settings = json.loads(_md(out.slots_mat)["settings"])
+    assert "value_label" not in settings["lot"]
