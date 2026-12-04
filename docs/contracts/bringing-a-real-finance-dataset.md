@@ -116,7 +116,7 @@ values are strings, and a row whose version is not in the list is refused when t
 
 A version the contract does not declare is a 422 `not_in_model`: `` version is not one of the declared versions ['REV-A', 'REV-B'] ``.
 
-Comparing versions is the job of the compare and walk functions, not of a built-in's answer.
+Comparing versions is the job of a compare or walk row that you declare, not of a built-in's answer.
 
 A default is a measure row that sits beside the built-in's own and adds one key. The sample's is in section 7:
 it names `fin_variance_analysis`, `source: asset`, and `default_version: REV-A`. The rows are delivered like
@@ -133,6 +133,9 @@ chooses none; [finance-overlays.md](finance-overlays.md), section 9) reads one v
 contract it does one of two things: it lists `version` among its `inputs.params`, and the person speaks the
 version; or it declares `default_version`, and the version is optional. A row that does neither is refused at
 boot: `` a variance-candidates row reads one version, so it must say which: list `version` in inputs.params ``.
+A row may list `version` beside its default, but a row that requires the version beside a default contradicts
+itself, and is refused at boot too:
+`` inputs.params declares `version: {required: true}` and the row declares `default_version: REV-A`; a required version is spoken and a defaulted one is optional, so remove one: the default, or `required: true` ``.
 
 ## 6. Extra keys
 
@@ -155,12 +158,14 @@ section 10). If your budget is split by cost element, the extra key is not the w
 budget of the package, whole, on every row, or leave the split out of this table.
 
 **A budget that differs by version** (a re-baselined forecast, say) is held differently by the two kinds of
-answer. A built-in checks it on the one version it reads, so it answers, with that version's budget. A flow,
+answer. A built-in checks it on the one version it reads, so it answers, with that version's budget. The TCPI,
+VAC and variance-candidates rows read one version as well, so they answer in each version too. A flow,
 compare or walk row that you declare checks it across every version of the program before it keeps its own,
 so it is refused, with the message a split budget gives:
 `` wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget ``. No
 declaration turns that check off. If your baseline and your forecast carry different budgets, expect the
-built-ins to answer and those rows to be refused.
+built-ins, the TCPI and VAC rows and the variance-candidates row to answer, and the flow, compare and walk rows
+to be refused.
 
 A drill opens to the finer rows. A person looking at a ranked work package can open the rows beneath it, and
 the rows are the extra key's: the amounts of the opened rows add up to the amount of the work package.
@@ -437,6 +442,7 @@ such a row, a contract fault may be told in the row's words, not in the words qu
 | `` declares default_version 'REV-C', but contract 'notional_harbor' declares the versions ['REV-A', 'REV-B'] `` | boot | a built-in's default is not a declared version | use a declared version |
 | `` lists no `version`, but contract 'notional_harbor' declares the versions ['REV-A', 'REV-B'] `` | boot | a declared state row over a versioned contract does not list `version` | add `version` to `inputs.params` |
 | `` a variance-candidates row reads one version, so it must say which: list `version` in inputs.params `` | boot | a variance-candidates row over a versioned contract names no version | list `version`, or declare `default_version` (section 5) |
+| `` inputs.params declares `version: {required: true}` and the row declares `default_version: REV-A`; a required version is spoken and a defaulted one is optional, so remove one: the default, or `required: true` `` | boot | a variance-candidates row both requires the version and defaults it | remove `default_version`, or remove `required: true` (section 5) |
 | `` ['cost_amt'] are summed over the extra key 'cost_elem'; contract 'notional_harbor' does not declare them additive over it `` | boot | a variance-candidates row sums an amount that does not list the extra key | add the key to that amount's `additive_over` |
 | `` a variance-candidates row does not read a budget and an estimate over an extra key `` | boot | a variance-candidates row names `budget` and `estimate`, and the contract has an extra key | name planned, earned and actual only |
 | `` which version — REV-A, REV-B? `` | read | no version was spoken and no default is declared | speak a version, or declare `default_version` (section 5) |
