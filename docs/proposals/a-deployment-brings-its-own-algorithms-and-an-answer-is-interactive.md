@@ -727,6 +727,17 @@ change is never refused by its own queue" holds while the wait fits in the 2 s, 
 250 ms a run, so long as the four running end at the deadline. Abandoned runs don't (above), so
 while any are running the wait can be longer than that. perf measures this with section 11.
 
+*(perf, 2026-12-04, read from the chart, not measured: today the answer queue binds first. Every pick
+goes through the answer service's admission, which the sandbox sets to 2 running and 4 queued. So
+seven cards run two, queue four, and the seventh is refused "busy" by the answer queue before
+`overlay_busy` could matter. The overlay cap is the queue a canvas change meets only once one of two
+things is built: (i) one canvas change takes one answer slot for all its cards, or (ii) a direct-path
+re-run takes no answer slot (Lane 1's proposal in 17.7, (4)). perf will say which, after its burst of
+4, 5 and 7 picks at once. The burst measures today's admission and how the engine pod's 500m cpu is
+shared among picks; no overlay exists yet to measure. perf's (b) reads the over_periods-shaped
+measures' group counts from the 0.4.96 run, on the sample dataset, so they set a floor for 500, not a
+deployment's figure.)*
+
 **Step names** (saf, judgement): `overlay_time_limit`, `overlay_busy`, `overlay_input_too_large`.
 Lane 1 words them, with their status codes, in section 8.
 
@@ -2404,7 +2415,8 @@ Cortex is building step 1 now, from the architect's word of 2026-12-04. It is bu
 - **(4), perf's condition** (relayed by Lane 1). Lane 1's exemption from an answer slot assumes a
   re-run makes no model call. If a filled-binding pick calls the model at all, side-by-side re-runs
   would queue on the model host instead, and the exemption would pile them up there. perf counts
-  model calls per pick and reports in section 11 before (4) is promised.
+  model calls per pick and reports in section 11 before (4) is promised. *(perf, 2026-12-04: with
+  the overlay cap, 4.3.1 records which queue binds today and the two ways perf will choose between.)*
 - **Lane 1's answers, 2026-12-04** (by message to fin, cc cortex; fin's summary):
   - **The outcome field: agreed,** with (2)'s meaning. `value_refused` covers a value that isn't
     valid and one the person isn't entitled to, with one refusal, the same sentence and no figures,
