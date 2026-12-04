@@ -43,9 +43,9 @@ Three rules apply to all of it:
 | 4. The test kit, and what a person sees when an overlay fails | fin | first draft below |
 | 5. One worked example, end to end | fin, with cortex's card | done 2026-12-04: referents and labels in the payloads, a filter on an attribute (5.5), the card on a canvas (5.6) |
 | 6. An outline for a contributor's guide | fin | first draft below |
-| 7. Delivery from the deployment's repository | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8); gov asks that the copy refuse any top-level file but the package, the cases and the kit report, with the path entry last (gov's PR comment 7414506126) |
-| 8. How the engine refuses an overlay | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8); gov asks who may call `GET /measure_rows` (8.4), and an 8.7 row for a gone measure (gov's PR comment 7414506126) |
-| 9. The re-run route | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word); gov asks that a gone measure be `value_refused`, not `measure_refused` (9.2 step 9, 9.5; gov's PR comment 7414506126); open items in 9.7 |
+| 7. Delivery from the deployment's repository | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8, then with gov's); gov's read (gov's PR comment 7414506126) is applied in Lane 1's second revision, for gov to confirm |
+| 8. How the engine refuses an overlay | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8, then with gov's); gov's read (gov's PR comment 7414506126) is applied in Lane 1's second revision, for gov to confirm |
+| 9. The re-run route | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with gov's read); gov's read (gov's PR comment 7414506126) is applied in Lane 1's second revision, for gov to confirm; open items in 9.7 |
 | 10. Controls on the card, folded into the phase display | cortex | in, 2026-12-04, with the addendum 10.11 |
 | 11. The cost of the direct path, by stage | perf | after the sandbox roll |
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
@@ -754,7 +754,7 @@ deployment's figure.)*
 
 **Step names** (saf, judgement): `overlay_time_limit`, `overlay_busy`, `overlay_input_too_large`.
 8.5 gives each its outcome and status code, which agree with the outcomes above, and adds
-`input_refused`, `measure_changed`, `overlay_failed` and `overlay_output_invalid`.
+`measure_gone`, `input_refused`, `measure_changed`, `overlay_failed` and `overlay_output_invalid`.
 
 **Tests.** 4.4's section 6, with three changes:
 - test 2 goes, with the per-call limit;
@@ -1243,7 +1243,8 @@ What it does not do: carry Python, record a digest of what it copied, refuse a t
 4. **A digest of what was delivered.** After the copy, the init container writes a marker beside the code: the commit it checked out, and a sha256 over the sorted list of each copied file's path and sha256. That is the **overlay digest**. The engine recomputes it at start and compares (8.2, step 1).
 5. **The engine imports the package from the copy, once, at start.**
    - The package name must be a plain identifier, and it must not already be importable from the image. A package named `decimal` or `agent_fleet` would otherwise shadow the platform's own.
-   - The copy's directory is added to the import path once, at start, and only after that check.
+   - At its top level, the copy holds only the package's directory, the cases files and `measure-kit-report.json`. Every `.py` at the top level would be importable once the directory is on the path, so the copy refuses any other top-level entry, and the start check refuses it again (8.2, step 3). A `json.py` there would otherwise shadow the library's `json`.
+   - The copy's directory is appended last to the import path, once, at start, and only after that check. The image's own modules always come first.
    - Every code row's module must be `<package>.<name>`, and the file it resolves to must lie inside the copy (8.2, step 4). Built-in rows are unchanged.
 6. **No installing.** The init image is the git image and runs only `git` and `cp`. The overlay's libraries are the engine image's, and section 13's list (`PURE_IMPORTS`) is what it may import. A seal greps the rendered engine and init templates for an install command (`pip`, `uv`, `easy_install`, a package manager), and a mutant that adds one goes red.
 
@@ -1275,6 +1276,7 @@ To undo, pin the previous sha and roll again. A commit is never re-tagged and ne
 | no install anywhere | an install command added to an engine or init template, and the seal stays green | the templates as rendered, which pass |
 | the answer names what ran | an overlay answer's `method` without `commit` or `overlay_digest`, or with values other than the marker's | a built-in measure's answer, whose `method` carries neither |
 | a package can't shadow the platform | an overlay package named `decimal` loads | an unused name, which loads |
+| nothing at the top level but the package, the cases and the report | a top-level `json.py` in the copy is delivered, and `import json` in the engine resolves to it | the same `json.py` inside the package, which is delivered, and `import json` is the library's |
 
 ## 8. How the engine refuses an overlay
 
@@ -1299,7 +1301,7 @@ To undo, pin the previous sha and roll again. A commit is never re-tagged and ne
 | --- | --- | --- |
 | 1 | the delivery marker is missing, its commit isn't the pinned sha, or the recomputed digest differs from the marker's | `overlay_not_delivered`, `overlay_commit_mismatch`, `overlay_digest_mismatch` |
 | 2 | `measure-kit-report.json` is missing, names another commit, records a failed step, or its module and cases hashes differ from the delivered files' | `overlay_kit_report_mismatch` |
-| 3 | the package name isn't a plain identifier, or is already importable from the image | `overlay_package_shadows` |
+| 3 | the package name isn't a plain identifier, or is already importable from the image, or the copy's top level holds anything besides the package, the cases files and the kit report | `overlay_package_shadows` |
 | 4 | a code row names a module outside the pinned package, or its file resolves outside the copy (13.6) | `overlay_module_outside_package` |
 | 5 | a row's `computation.interface` isn't in the engine's supported set, or the row and the module disagree (1.4) | `overlay_interface_unsupported` |
 | 6 | any of today's row checks: the import lint, `VERSION`, the signature, the outputs, a slot with no label (1.7) | `overlay_row_invalid`, with today's loader message |
@@ -1328,6 +1330,7 @@ That is 1.3's block plus `overlay_digest`. A built-in measure's `method` carries
 - **In the gateway: the late load is removed, not guarded.** `/menu_blocks` calls `load_measure_verbs()` on its first request for each environment key (`src/iagent/menu_blocks.py` 147 to 153). That imports measure modules inside the gateway's process, at request time.
   - Instead, the gateway reads the rows **as data** from the finance engine's start table, through a read route on the engine (proposed name `GET /measure_rows`: each row's verb, menu, cells, labels and method, and no code). It caches them per engine start, keyed by the engine's overlay digest.
   - The route takes no parameter that selects a row by module or path. The gateway uses its reply as data only and never imports anything named in it.
+  - **Who may call it:** the gateway's service identity only. It accepts no person's bearer, and the gateway does not pass it through to anyone. It returns declarations only, never a figure or a person's data. The gateway still filters the menu by each person's cells and grants, as today. Its gating-manifest row records it as service-only.
   - As a new route, it adds its row to the gating manifest and to the regenerated OpenAPI in the same PR.
   - With 7.2 item 1, the gateway's pod has no overlay code at all, so even a regression couldn't import it there.
   - Spec D (the parameters served on `/askable_measures`) reads from the same place, so step 1's server side and this change don't diverge.
@@ -1338,9 +1341,10 @@ gov's condition (4.3.1) settles the order: a refusal that keeps the figures (`me
 
 | order | check | step name | outcome | engine status |
 | --- | --- | --- | --- | --- |
+| 0 | re-run only: the stored measure is no longer in the engine's start table. With it gone, steps 1 to 3 can't run, so the condition's second branch applies (gov) | `measure_gone` | `value_refused` | 410 |
 | 1 | each value against the declarations and the person's options (3.4) | `value_refused` | `value_refused` | 422 |
 | 2 | the person's read of every input (3.2 step 1): refused or unavailable | `input_refused` | `value_refused` | 422 |
-| 3 | groups in this run over the cap (2,000 `per_group`, 500 `over_periods`; 4.3.1) | `overlay_input_too_large` | `value_refused` | 422 |
+| 3 | groups in this run over the cap (2,000 `per_group`, 500 `over_periods`; 4.3.1), counted over step 2's authorised rows only | `overlay_input_too_large` | `value_refused` | 422 |
 | 4 | re-run only: the measure's `version` or `module_sha256` differs from the stored answer's (section 15) | `measure_changed` | `measure_refused` | 409 |
 | 5 | no slot among the 4 within the rest of the 2 s (4.3.1) | `overlay_busy` | `measure_refused` | 503 |
 | 6 | the run passes 250 ms, read by the deadline wait and after the last call (4.3.1); the refusal comes at about the limit, or late by one native call that holds the interpreter lock | `overlay_time_limit` | `value_refused` | 422 |
@@ -1350,7 +1354,7 @@ gov's condition (4.3.1) settles the order: a refusal that keeps the figures (`me
 - **The body is the same for every refusal:** `{"refused": "<step name>", "outcome": "value_refused" | "measure_refused", "trace_id": "<id>"}`. The gateway decides from `outcome` alone, never from the status code or the reason text. A missing or unknown `outcome` is `value_refused`, the doubt rule. A status code is there for logs and for a caller that only reads status.
 - **The gateway never retries an overlay refusal.** `overlay_busy` is marked retryable for the person ("try again in a moment"), and the person decides.
 - **On the stream**, each refusal is today's `pipeline_error` event, with `cause` set to the step name and a new `outcome` field. As every refusal does today, it is written onto the stored answer, so a reload draws the same refusal. The card's wording is 4.2's. `overlay_input_too_large` keeps its own sentence ("too many groups for one card: add a filter or group by fewer dimensions"), which gov allowed, because the count is of rows the person can already see.
-- **Steps 1 to 3 run for a first question and a re-run alike.** Step 4 is a re-run's only. Steps 5 to 8 run only for an overlay measure; a built-in has no slot cap and no deadline in this design.
+- **Steps 1 to 3 run for a first question and a re-run alike.** Steps 0 and 4 are a re-run's only. Steps 5 to 8 run only for an overlay measure; a built-in has no slot cap and no deadline in this design.
 
 ### 8.6 A late result goes nowhere (gov's ask)
 
@@ -1374,6 +1378,7 @@ gov's condition (4.3.1) settles the order: a refusal that keeps the figures (`me
 | a dotted or path-like id is refused before any lookup (13.5 point 5) | an id holding `.` or a path separator reaching `import_module` | a plain id in the start set, which answers |
 | `import_module` is called only where it is today (13.5 point 5, the optional seal) | a new `import_module` call site in the loader or the engine, and the seal stays green | the four sites listed in the seal, which pass |
 | `measure_refused` comes after the person's checks | step 4 or 5 moved before step 2: a withdrawn grant with a changed hash, or a full pool, gives `measure_refused` | the same changed hash, or full pool, with the grant in place, which gives `measure_refused` (3.4's row) |
+| a measure that is gone is `value_refused` (gov) | a re-run of a removed measure returning `measure_refused`, with the old figures shown as current | a measure still present with a changed `module_sha256`, which gives `measure_refused` |
 | the gateway reads only `outcome` | the outcome taken from the status code (a 503 meaning `measure_refused`) | a body with `outcome: value_refused` and status 503, drawn as `value_refused` |
 
 ## 9. The re-run route
@@ -1407,7 +1412,7 @@ gov's condition (4.3.1) settles the order: a refusal that keeps the figures (`me
 7. **`accepted_at` is stamped at admission:** epoch ms on the server's clock, before dispatch, never by the client (17.7, confirmed).
 8. **Admission.** Lane 1's proposal stands: a direct-path re-run takes no answer slot, because it makes no model call (17.7 (4)). **It isn't promised until perf's burst** (4.3.1) shows a filled re-run calls no model. Until then, a re-run is admitted like a pick and takes a slot.
 9. **Dispatch goes straight to the measure's engine**, with the stored subject, the checked bindings and filters, and the stored `method` as `expect_method`. The engine runs 8.5's checks in order; step 4 compares `expect_method` with what it loaded.
-   - **No `/route_intent` and no `/find_compatible_verbs`.** The verb is the stored answer's. Whether the verb still exists is the engine's own start table, so a measure that is gone is `measure_changed` (8.5 step 4).
+   - **No `/route_intent` and no `/find_compatible_verbs`.** The verb is the stored answer's. Whether the verb still exists is the engine's own start table. A measure that is gone is `measure_gone`, refused as `value_refused` (8.5 step 0).
    - **No `/render_ui` model fallback.** The card is drawn from the measure's declared presentation (1.2). If the declaration can't draw it, the re-run is refused (`measure_refused`); it never falls back to a model.
 10. **A new stored answer is written, refused or not,** with:
     - `rerun_of: <of>`, `accepted_at`, `canvas_id` (empty for a single card), and `rerun_cause`: `control`, `data_changed` (9.4) or `canvas` (step 5);
@@ -1461,7 +1466,8 @@ Everything else is 9.2 steps 3 to 11. It runs as the person who made the write (
 | `of` not found, or not the caller's | 404, before the stream | "no such answer", one text for both | none |
 | `of` not the newest in its fold | 409, before the stream | `rerun_not_newest`, with the newest id | none |
 | a value refused, or an input refused or unavailable | on the stream | 8.5 steps 1 to 3 | `value_refused` |
-| the measure changed, or is gone | on the stream | `measure_changed` | `measure_refused` |
+| the measure is gone | on the stream | `measure_gone` | `value_refused` |
+| the measure changed | on the stream | `measure_changed` | `measure_refused` |
 | an overlay refusal | on the stream | 8.5 steps 5 to 8 | as 8.5 |
 
 The three refusals before the stream run before admission, so they take no slot and store no answer.
@@ -1484,7 +1490,7 @@ The three refusals before the stream run before admission, so they take no slot 
 
 - **The answer-slot exemption** (9.2 step 8): waits for perf's burst.
 - **The inline limit of 50** (9.3): cortex's to set.
-- **Can an archived answer be re-run?** Lane 1 proposes yes: archive hides and never revokes (the body route's own rule), and the re-run is checked in full regardless. The architect may say no.
+- **Can an archived answer be re-run?** Lane 1 proposes yes: archive hides and never revokes (the body route's own rule), and the re-run is checked in full regardless. gov has no need-to-know objection. It is the architect's call.
 
 ## 10. Controls on the card
 
