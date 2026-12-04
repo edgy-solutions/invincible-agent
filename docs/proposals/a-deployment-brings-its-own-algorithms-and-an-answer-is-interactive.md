@@ -352,6 +352,9 @@ The stored settings (10.11) gain two fields beside `name`, `label`, `kind`, `val
   `value`. For a filter, each dimension carries its `label`, and each value its own label.
 - **`referent`**, for a parameter that refers to a class (17.4.5, 18.2).
 
+*(Lane 1, 2026-12-04: stored as `resolved_intent.settings`, `{param: {value, source, kind, label?,
+value_label?, referent?}}`, beside the resolver's `slot_resolution`, which is unchanged; 17.7.)*
+
 They are stored with the answer because they are what the run used and showed. The answer's table
 already shows the same labels, from the same read. They are not options: options are still read
 when the card is drawn, never stored (10.11). The field names are proposals, for Lane 1 and cortex
@@ -359,8 +362,8 @@ to agree, as the rest of 10.6 is. 5.2's payload 1 shows them.
 
 *(fin, 2026-12-04: cortex points out that the block must be served on `GET /answers/{id}/body`,
 which today returns `{id, rendered_output, routing, resolved_intent}`, or it never reaches the
-card. Lane 1 to say whether it sits inside `resolved_intent` or beside it (17.7).)* *(Lane 1: the stored record
-stays in `resolved_intent.slot_resolution`, and step 2's `controls` go beside it; 17.7.)*
+card. Lane 1 to say whether it sits inside `resolved_intent` or beside it (17.7).)* *(Lane 1: step 1 stores the settings
+in `resolved_intent.settings`, and step 2's `controls` go beside `resolved_intent`; 17.7.)*
 
 **Tests for step 1**, each with a control:
 
@@ -2086,8 +2089,7 @@ Yes, in two steps.
    values its newest answer ran with (cortex, 17.4).
 
 **Still open:**
-- What step 1 stores per parameter: `kind`, `referent` and `value_label` beside Lane 1's `value`,
-  `source` and `label` (17.7).
+- Cortex to confirm the rule for an input refused for the person (17.7).
 - Whether opening a stored answer re-checks current grants (14.2, item 12).
 - The numbering, for the architect to confirm (14.2, item 10).
 - Lane 1's two questions for the architect (17.4.6; 14.2, item 9).
@@ -2238,21 +2240,22 @@ Cortex is building step 1 now, from the architect's word of 2026-12-04. It is bu
   - **`accepted_at` is the admission time: confirmed.** Epoch ms on the server's clock, stamped when
     the gateway admits the request, before dispatch. Never when the run finishes, and never by the
     client.
-  - **Where the settings sit on `GET /answers/{id}/body`:** step 1's panel reads the stored record,
-    `resolved_intent.slot_resolution`, now an object, with each parameter's `value`, `source`
-    (`default` included) and `label` when declared. Step 2's `controls` block goes **beside**
+  - **Where the settings sit on `GET /answers/{id}/body`:** step 1 stores a separate key,
+    **`resolved_intent.settings`**: `{param: {value, source, kind, label?, value_label?,
+    referent?}}`. `kind` is the shape (`"one"` today) and is always present; `referent` is present
+    for every class parameter, from the declaration; `value_label` is present when the server knows
+    it, and absent until fin's value labels are served; `source` includes `default`.
+    `slot_resolution` stays the resolver's record, unchanged, because cortex's strip reads it.
+    Step 2's `controls` block goes **beside**
     `resolved_intent`, as a top-level key: its options are worked out for the person at read time
     and never stored, and `resolved_intent` is the stored record of what the run used. So the body
     is `{id, rendered_output, routing, resolved_intent, controls?}`, and no `controls` key means an
     older server.
   - **Class labels** resolve in the engine at load, through 18.2's loader. `labels=` takes resolved
     strings, and the gateway looks nothing up per request.
-- **Still to reconcile (fin): what step 1 stores per parameter.** Lane 1's list for
-  `slot_resolution` is `value`, `source` and `label`. 1.7.3 and 17.4.5 also store, from step 1,
-  `kind`, `referent` (for a parameter that refers to a class) and `value_label`. Without them, a
-  step 1 answer can never be matched on a canvas (17.4.5 says answers stored without a referent are
-  never global, and nothing is backfilled), and the panel would show `NTL-HARBOR` where 1.7 shows
-  its label. Lane 1 to say whether they go into `slot_resolution` in step 1.
+- **What step 1 stores per parameter: settled.** `resolved_intent.settings` carries `kind`,
+  `referent` and `value_label` as 1.7.3 and 17.4.5 ask, so a step 1 answer can be matched on a
+  canvas, and the panel shows a value's label once fin's value labels are served.
 - **An input refused for the person (gov, 2026-12-04, by message to fin; fin agrees).** 3.2 step 1
   refuses the whole run when any input the measure reads is refused or unavailable for this person.
   That is the withdrawn-grant case itself, and it isn't one of `measure_refused`'s causes. If it
@@ -2264,7 +2267,9 @@ Cortex is building step 1 now, from the architect's word of 2026-12-04. It is bu
     figures. "Unavailable" goes with "refused" so that an outage and a refusal can't be told
     apart.
 
-  A new row of 3.4's table. Lane 1 and cortex to confirm.
+  A new row of 3.4's table. Lane 1 confirms, and the fan-out's admission list carries it that way:
+  if there is any doubt whether a failure touched the person's rows, it is `value_refused`.
+  Cortex to confirm.
 - **Numbering.** Lane 1 asks for one numbering (its last paragraph). The note keeps 14.1's ruled
   order: step 4 is refresh on changed data, and creates the `canvas_setting` table for the plan a
   canvas shows (17.4.2); step 5 is the canvas-wide setting, the bar. The architect's "step 4, after
