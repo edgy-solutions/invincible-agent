@@ -52,6 +52,7 @@ Three rules apply to all of it:
 | 13. Review: loading a deployment's code | saf | review before Chris reads |
 | 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
 | 16.7 Refresh when the data underneath changes | Lane 1 and cortex | answered 2026-12-04; three asks for the architect (16.7.5, 14.2) |
+| 17. Controls on a canvas | cortex, Lane 1 and fin | asked 2026-12-04; fin's draft in; the architect's table of five suggestions awaited |
 
 Sections from other lanes arrive as placed packets, and fin copies them in under the owner's name.
 
@@ -1406,3 +1407,82 @@ In the same step cortex removes `src/lib/planVersion.ts`, `fetchPlanStateVersion
   - Lane 1's call: it is live only, and stored nowhere the person sees after a reload. The server's log records it, as every refusal is logged. After a reload, the read that serves the options also says "re-run not allowed" with the same reason (the `rerun` field in §6.1), so the person is never left without it.
 
 *(fin: §6.1 above is 10.6.1 in this note.)*
+
+## 17. Controls on a canvas
+
+(Asked of cortex, Lane 1 and fin, 2026-12-04. fin's first draft of its own part is below. Cortex
+and Lane 1 write theirs.)
+
+**Chris's requirements, from the architect, via Chris:**
+1. A card on its own has its own controls.
+2. On a canvas, settings global to the canvas are set in a canvas bar and take over. On each card
+   they show read-only, marked as from the canvas.
+3. A card's own particular controls are hidden by default on a canvas, and shown when the person
+   opens that card's settings.
+4. Which settings are global is derived from what the cards declare, matched by the kind of
+   parameter and what it refers to. Never by name alone, and never from a fixed list.
+5. Take the five suggestions in the architect's table as the starting position, and say where
+   you disagree. *(fin: the table did not come with the paste. It is asked of Chris, and goes here
+   when it arrives.)*
+6. The build order is unchanged: a single card first. **The wire for a single card must not rule any
+   of this out, and the note says so explicitly** (17.3).
+
+### 17.1 What exists today (fin, read at `4aebadde`)
+
+- **A canvas template already shares a setting across its panels** (ADR-0050 §3, `SharedSlot` in
+  `src/iagent/canvas_template.py`). One ask binds the value into every panel that declares the
+  slot. `program` is the worked case.
+  - **It matches by name.** A panel shares the slot when it names it, and `param` maps the ask's
+    name to the verb's parameter.
+  - **Its referent comes from a fixed list,** `SHARED_SLOT_REFERENTS`, with one row:
+    `program_id` → the finance `Program` class. The code calls it a stop-gap "until `SharedSlot`
+    carries a class".
+  - So today's canvas-wide setting is the two things requirement 4 rules out. 17.2 replaces it, and
+    the template case goes through the same rule, so there is one way to decide what is global.
+- **Engine-fin declares a referent for some parameters** (`agent_fleet/finance_agent/slots.py`,
+  `_REFERENT_KIND`): `program_id` → `Program`, `ca_id` → `ControlAccount`. The value is a class
+  URI, so a consumer compares classes, not names.
+- **A period parameter declares no referent.** Engine-fin knows `window` holds periods from a
+  name set, `_PERIOD_SLOTS = {"window"}`, and attaches the live period list as its values. So the
+  setting a person is most likely to want across a canvas can't be matched by what it refers to
+  yet. Giving periods a declared referent is fin's work, in step 2.
+
+### 17.2 Which settings are global: the rule (fin's proposal)
+
+A parameter on two or more cards on one canvas is **one canvas setting** when all of these hold:
+- the parameters declare the **same referent**, the same class URI. A parameter with no referent is
+  never global: an absent declaration is not a yes, as for `recomputes` (16.7.1);
+- they have the **same kind** (`one`, `many`, `range`, `filter`, `number`) and the same type. A
+  "through period" (`one`) and a period window (`range`) refer to the same class but aren't the
+  same setting. Whether the bar can drive both is a question for the architect's table;
+- **the names play no part.** `program_id` on one card and `program` on another are one setting if
+  they refer to the same class with the same kind. Two parameters both called `period` are not,
+  if they refer to different classes.
+
+The set is derived each time the canvas is read, from the newest answer on each slot, so adding or
+removing a card changes the bar. Nothing is kept as a list.
+
+**Need-to-know is unchanged.** The bar's change sends one re-run per card that declares the setting
+(16.4), each checked as that person, in full. A card for which the value is refused shows the
+refusal beside the read-only setting and keeps its previous result. The other cards still run.
+Which values the bar offers when cards' options differ is for the architect's table.
+
+### 17.3 The single-card wire rules none of this out (fin's check, for Lane 1 and cortex to confirm)
+
+| the canvas needs | the single-card wire (10.6) | what keeps it open |
+| --- | --- | --- |
+| each setting's referent, to match settings across cards | `controls.params[*]` carries name, label, kind, value and source. **No referent** | **add `referent` to each param in step 2**, from the declaration. It costs one field. Without it, the canvas would have to re-read every measure's declaration |
+| to show a setting as "from the canvas" | `source` is `spoken`, `default` or `picked` | **a fourth value, `canvas`.** Cortex to confirm that an older card draws an unknown `source` as plain text |
+| one change applied to several cards | a re-run carries one answer's whole set (10.6.2) | nothing new: a canvas change is N re-runs, each the whole set with the canvas value in it |
+| the canvas to hold its settings | the canvas record (ADR-0028) gets `state_ref` in step 4 (16.7.2) | the same record holds the canvas's settings. `state_ref` is itself a canvas-wide setting, so one field shape can serve both (Lane 1) |
+| a card's own controls hidden by default | cortex only | nothing on the wire |
+
+With `referent` and the `canvas` source value added in step 2, fin finds nothing in the single-card
+wire that a canvas would have to break. Lane 1 and cortex say whether they agree.
+
+### 17.4 Still to write
+
+- **Cortex:** the canvas bar, the read-only mark on each card, and opening a card's own settings.
+- **Lane 1:** where the canvas's settings are stored, how the fan-out of re-runs is admitted and
+  ordered (`accepted_at`), and whether the template's shared slot moves to the rule in 17.2.
+- **All three:** the five suggestions in the architect's table, with where each lane disagrees.
