@@ -346,3 +346,98 @@ async def test_failed_launch_does_not_save_run_id(httpx_scripted):
     })
     assert result is None
     assert not any(c[0] == "set" for c in ctx.calls)
+
+
+# ---------------------------------------------------------------------------
+# A refused launch says why (and only why)
+# ---------------------------------------------------------------------------
+import logging  # noqa: E402
+
+_SENTINEL = "SENTINEL-RUNCONFIG-9f3a"
+
+
+async def _launch(httpx_scripted, body: dict):
+    httpx_scripted(_StubResponse(body))
+    return await tracker_mod._launch_dagster_run(
+        "http://dagster.invalid", "mutation { launchRun }",
+        {"runConfig": _SENTINEL},
+    )
+
+
+def _warnings(caplog):
+    return [r for r in caplog.records if r.levelno == logging.WARNING]
+
+
+@pytest.mark.asyncio
+async def test_refused_validation_logs_first_error(httpx_scripted, caplog):
+    caplog.set_level(logging.WARNING)
+    got = await _launch(httpx_scripted, {"data": {"launchRun": {
+        "__typename": "RunConfigValidationInvalid",
+        "errors": [{"message": "first bad key"}, {"message": "second"}]}}})
+    assert got is None
+    w = _warnings(caplog)
+    assert len(w) == 1
+    text = w[0].getMessage()
+    assert "RunConfigValidationInvalid" in text and "first bad key" in text
+    assert "second" not in text
+
+
+@pytest.mark.asyncio
+async def test_refused_python_error_logs_message_not_stack(httpx_scripted, caplog):
+    caplog.set_level(logging.WARNING)
+    got = await _launch(httpx_scripted, {"data": {"launchRun": {
+        "__typename": "PythonError", "message": "location failed to load",
+        "stack": ["STACKTEXT-line-1", "STACKTEXT-line-2"]}}})
+    assert got is None
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "PythonError" in text and "location failed to load" in text
+    assert "STACKTEXT" not in text
+
+
+@pytest.mark.asyncio
+async def test_refused_not_found_error_logs_message(httpx_scripted, caplog):
+    caplog.set_level(logging.WARNING)
+    got = await _launch(httpx_scripted, {"data": {"launchRun": {
+        "__typename": "RepositoryNotFoundError", "message": "no such repository"}}})
+    assert got is None
+    text = " ".join(r.getMessage() for r in _warnings(caplog))
+    assert "RepositoryNotFoundError" in text and "no such repository" in text
+
+
+@pytest.mark.asyncio
+async def test_graphql_level_errors_are_logged(httpx_scripted, caplog):
+    caplog.set_level(logging.WARNING)
+    got = await _launch(httpx_scripted, {
+        "errors": [{"message": "Cannot query field launchRun"}], "data": None})
+    assert got is None
+    text = " ".join(r.getMessage() for r in _warnings(caplog))
+    assert "Cannot query field launchRun" in text
+
+
+@pytest.mark.asyncio
+async def test_reason_is_truncated_to_300(httpx_scripted, caplog):
+    caplog.set_level(logging.WARNING)
+    await _launch(httpx_scripted, {"data": {"launchRun": {
+        "__typename": "PythonError", "message": "x" * 1000}}})
+    text = _warnings(caplog)[0].getMessage()
+    assert text.count("x") == 300
+
+
+@pytest.mark.asyncio
+async def test_variables_and_run_config_never_logged(httpx_scripted, caplog):
+    caplog.set_level(logging.DEBUG)
+    await _launch(httpx_scripted, {"data": {"launchRun": {
+        "__typename": "PythonError", "message": "boom"}}})
+    for r in caplog.records:
+        assert _SENTINEL not in r.getMessage()
+        assert _SENTINEL not in str(r.args)
+        assert "dagster.invalid" not in r.getMessage()
+
+
+@pytest.mark.asyncio
+async def test_launch_success_returns_run_id_and_logs_no_warning(httpx_scripted, caplog):
+    caplog.set_level(logging.WARNING)
+    got = await _launch(httpx_scripted, {"data": {"launchRun": {
+        "__typename": "LaunchRunSuccess", "run": {"runId": "run-ok"}}}})
+    assert got == "run-ok"
+    assert _warnings(caplog) == []

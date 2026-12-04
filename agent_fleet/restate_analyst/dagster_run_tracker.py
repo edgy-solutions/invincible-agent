@@ -27,9 +27,15 @@ relaunch.
 
 from __future__ import annotations
 
+import logging
+
 import httpx
 from restate import ObjectContext, VirtualObject
 
+
+logger = logging.getLogger(__name__)
+
+_REASON_MAX = 300
 
 # Dagster RunStatus values that mean "this run is over, allow a new one."
 # Per Dagster GraphQL schema. CANCELING is excluded because the run is
@@ -89,10 +95,27 @@ async def _launch_dagster_run(
         )
         resp.raise_for_status()
         data = resp.json()
-        run_data = data.get("data", {}).get("launchRun", {})
+        run_data = (data.get("data") or {}).get("launchRun") or {}
         if run_data.get("__typename") == "LaunchRunSuccess":
             return run_data["run"]["runId"]
+        _log_refused_launch(data, run_data)
         return None
+
+
+def _log_refused_launch(data: dict, run_data: dict) -> None:
+    """One warning naming Dagster's reason. Never the variables, run config, mutation or URL."""
+    kind = run_data.get("__typename")
+    if kind == "RunConfigValidationInvalid":
+        reason = ((run_data.get("errors") or [{}])[0] or {}).get("message")
+    else:  # PythonError: message only, never its stack
+        reason = run_data.get("message")
+    if not run_data or not reason:
+        gql = data.get("errors") or []
+        if gql:
+            reason = (gql[0] or {}).get("message") if isinstance(gql[0], dict) else str(gql[0])
+    logger.warning(
+        "Dagster refused launchRun: %s: %s", kind, str(reason or "no reason given")[:_REASON_MAX]
+    )
 
 
 run_tracker = VirtualObject("DagsterRunTracker")
