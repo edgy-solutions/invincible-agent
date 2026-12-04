@@ -186,3 +186,81 @@ async def test_the_CONTROL_an_answer_that_completes_leaves_no_failed_artifact(ba
 def test_the_two_sentences_are_one_constant_each():
     assert gw._ROUTE_INTENT_FAILED_MESSAGE == _RI["message"]
     assert gw._LAUNCH_FAILED_MESSAGE == _LAUNCH["message"]
+
+
+# ---- order, ReadTimeout, trace id on the card, owner -------------------------------------------
+
+def _read_timeout():
+    raise httpx.ReadTimeout(f"timed out: http://{SENTINEL}:8000/route_intent")
+
+
+async def _drive_marked(base, monkeypatch):
+    """Drive the stream; return the event names and artifact writes in the order they happened."""
+    marks = []
+    seen = base["bundles"]
+    real = gw._dispatch_answer_artifact
+
+    async def _marking(bundle):
+        marks.append("ARTIFACT")
+        return await real(bundle)
+
+    monkeypatch.setattr(gw, "_dispatch_answer_artifact", _marking)
+    agen = gw._generate_dagster_stream_inner(_fc._req(), trace_id=TRACE, user_email=_fc.ALICE,
+                                             caller_token=_fc.TOKEN)
+    async for ev in agen:
+        for line in ev.splitlines():
+            if line.startswith("event:"):
+                marks.append(line[6:].strip())
+    assert len(seen) == 1
+    return marks
+
+
+def _site(monkeypatch, where):
+    if where == "route_intent":
+        _route_intent(monkeypatch, _transport_error)
+    else:
+        _launch_fails(monkeypatch, where)
+
+
+_SITES = ["route_intent", "dagster", "durable"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", _SITES)
+async def test_the_artifact_is_written_before_stream_end(base, monkeypatch, where):
+    _site(monkeypatch, where)
+    marks = await _drive_marked(base, monkeypatch)
+    assert marks.count("ARTIFACT") == 1 and marks.count("stream_end") == 1
+    assert marks.index("ARTIFACT") < marks.index("stream_end")
+    assert marks.index("final_payload") < marks.index("stream_end")
+
+
+@pytest.mark.asyncio
+async def test_a_route_intent_read_timeout_counts_as_no_response(base, monkeypatch):
+    _route_intent(monkeypatch, _read_timeout)
+    await _drive()
+    fc = _one_failed_artifact(base)["resolved_intent"]["failure_cause"]
+    assert fc == {**_RI, "endpoint": "/route_intent"}
+    _no_leak(base["bundles"][0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", _SITES)
+async def test_the_live_card_carries_the_trace_id(base, monkeypatch, where):
+    _site(monkeypatch, where)
+    pairs = _parse(await _drive())
+    card = _of(pairs, "final_payload")[0]["components"][0]
+    assert TRACE in card["markdown_content"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", _SITES)
+async def test_the_bundle_is_owned_by_the_caller(base, monkeypatch, where):
+    _site(monkeypatch, where)
+    caller = "caller-user-7"
+    async for _ in gw._generate_dagster_stream_inner(
+            _fc._req(), trace_id=TRACE, user_id=caller, user_email=_fc.ALICE,
+            caller_token=_fc.TOKEN):
+        pass
+    b = _one_failed_artifact(base)
+    assert b["produced_for"]["user_id"] == caller
