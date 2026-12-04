@@ -1,5 +1,13 @@
 """Which contributors to a variance are drivers, and in what order. ADR-0053 §1.
 
+2.0.0 (the wire agreed with cortex 2026-11-23): THE REMAINDER IS ONE ROW. When `top_n` truncates, the
+ranked rows are followed by exactly ONE row, `node_kind: "other"`, named `OTHER_LABEL`, whose
+`contribution` is the signed sum of the withheld contributors and whose `members` are those
+contributors, in the ranking's own order. Every ranked row is `node_kind: "item"`. No row carries
+`withheld_contributors` or `withheld_contribution` any more. The figures of the ranked rows are
+unchanged from 1.0.0; the SHAPE changed, which is why the version is a major one and a drill value
+minted under 1.0.0 is stale.
+
 EXTRACTED FROM `measures.fin_variance_drivers` 2026-09-12, BEHAVIOUR-PRESERVING, values
 unchanged. ADR-0053 §7 names this verb as the first extraction and gives the reason: it
 **ranks by `abs(contribution)`**, so the money ruling's *"producers and any consumer that
@@ -26,13 +34,18 @@ from __future__ import annotations
 from typing import Any, Iterable, Optional
 
 #: This module's own version, not the engine's. Bumping it is a claim that figures may change.
-#: 1.0.0 is the extracted-unchanged state: the same numbers the inline form produced.
-VERSION = "1.0.0"
+#: 1.0.0 was the extracted-unchanged state: the same numbers the inline form produced. 2.0.0 serves
+#: the withheld tail as one `other` row instead of a pair of fields on every row.
+VERSION = "2.0.0"
 
 #: The field ranked on. Named rather than inlined because the ordering rule and the field it
 #: reads are one decision, and a caller passing rows with a different key should fail loudly
 #: rather than rank everything at zero.
 CONTRIBUTION_FIELD = "contribution"
+
+#: The label of the remainder row: the variance tree's sink label (`variance_decomposition.OTHER_LABEL`),
+#: stated again here because a module may not import its siblings; a seal holds the two equal.
+OTHER_LABEL = "All other"
 
 
 def rank_drivers(
@@ -40,11 +53,12 @@ def rank_drivers(
     *,
     top_n: int,
 ) -> list[dict[str, Any]]:
-    """Drop non-contributors, order by absolute contribution, truncate, and declare the tail.
+    """Drop non-contributors, order by absolute contribution, truncate, and serve the tail as one row.
 
     `rows` are candidate contributor rows already carrying a `contribution`. They are MUTATED
-    in place with `rank`, and with the withheld fields when truncation occurs — matching the
-    inline form exactly, which built rows and then annotated them.
+    in place with `rank` and `node_kind: "item"`. When truncation occurs ONE `other` row is
+    appended and returned last: `node_kind`, `entity_name`, `contribution` and `members` only; the
+    verb fills what it owns (share, favourability, kind, unit, scope).
 
     FOUR RULES, and each was a decision in the original:
 
@@ -56,9 +70,13 @@ def rank_drivers(
        claim to explain, and a reader doing the obvious arithmetic finds the numbers do not
        add up.
     3. **Rank is 1-based and assigned after truncation**, so the visible list reads 1..n.
-    4. **The tail is declared where it is truncated.** `top_n` hiding contributors without
-       saying so is a partial list that looks complete. Every returned row carries the count
-       withheld and their summed contribution, so a reader can see the ranking is a window.
+    4. **The tail is ONE row, served last.** `top_n` hiding contributors without saying so is a
+       partial list that looks complete. When contributors are withheld the list ends with a single
+       `other` row: no `rank`, no `entity_id`, nothing that lets it be taken for an entity. Its
+       `contribution` is the SIGNED sum of the withheld contributions, so it reconciles against
+       the total as the ranked rows do, and its `members` are `{entity_id, entity_name,
+       contribution}` in the ranking's own order (a zero contributor was dropped by rule 1 and is
+       none of them). With nothing withheld there is no such row, and nothing else marks it.
     """
     if top_n < 1:
         # A GUARD ON THE MODULE'S OWN CONTRACT, raised as ValueError rather than the engine's
@@ -73,12 +91,17 @@ def rank_drivers(
     ranked = scored[:top_n]
     for i, row in enumerate(ranked, start=1):
         row["rank"] = i
+        row["node_kind"] = "item"
 
-    if len(scored) > len(ranked):
-        withheld = sum(r[CONTRIBUTION_FIELD] for r in scored[top_n:])
-        for row in ranked:
-            row["withheld_contributors"] = len(scored) - len(ranked)
-            row["withheld_contribution"] = withheld
+    tail = scored[top_n:]
+    if tail:
+        ranked.append({
+            "node_kind": "other",
+            "entity_name": OTHER_LABEL,
+            CONTRIBUTION_FIELD: sum(r[CONTRIBUTION_FIELD] for r in tail),
+            "members": [{"entity_id": r["entity_id"], "entity_name": r["entity_name"],
+                         CONTRIBUTION_FIELD: r[CONTRIBUTION_FIELD]} for r in tail],
+        })
     return ranked
 
 

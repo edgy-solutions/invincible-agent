@@ -53,8 +53,12 @@ def waterfall_of(raw, measure_id):
 
 
 def amounts(env):
-    """Every edge and sink member of the answer, in order."""
-    return [a for e in env["rows"] for a in (e, *e.get("members", ()))]
+    """Every edge and sink member of the answer, in order, then the walk's two ends."""
+    return [a for e in env["rows"] for a in (e, *e.get("members", ()))] + [env["walk"]["start"], env["walk"]["end"]]
+
+
+def undrilled_walk(env):
+    return {end: {k: v for k, v in a.items() if k != "drill"} for end, a in env["walk"].items()}
 
 
 def undrilled(env):
@@ -66,6 +70,7 @@ def undrilled(env):
 def assert_the_twins_rows(call, declared, fn, env, twin_fn, twin):
     """The same rows; each value is the twin's but for the row it names, and opens the twin's rows."""
     assert undrilled(env) == undrilled(twin)                         # the module's order, never re-sorted
+    assert set(env["walk"]) == {"start", "end"} and undrilled_walk(env) == undrilled_walk(twin)
     ours, theirs = amounts(env), amounts(twin)
     assert ours and len(ours) == len(theirs)
     for a, b in zip(ours, theirs):
@@ -120,7 +125,6 @@ def test_a_waterfall_over_a_minus_value_serves_its_shape_a_walk_and_the_twins_ro
     assert c_status == 200, twin
     assert env["render"]["shape"] == "WATERFALL"
     assert twin["render"]["shape"] == "FLOW_DECOMPOSITION"          # CONTROL
-    assert env["walk"] and env["walk"] == twin["walk"]
     assert_the_twins_rows(mpost, minus_world, FN_CV_WF, env, FN_CV, twin)
     assert env["render"]["other_label"] == twin["render"]["other_label"]
     assert env.get("verdict") == twin.get("verdict")
@@ -182,7 +186,6 @@ def test_a_waterfall_over_a_compare_loads_and_serves_a_balanced_walk(compare_wor
         assert c_status == 200, twin
         assert_the_twins_rows(call, compare_world, FN_CMP_WF, env, FN_B, twin)
     assert env["render"]["shape"] == "WATERFALL" and twin["render"]["shape"] == "FLOW_DECOMPOSITION"
-    assert env["walk"] and env["walk"] == twin["walk"]
     walk = env["walk"]
     assert Decimal(walk["start"]["value_exact"]) + level1_signed(env) == Decimal(walk["end"]["value_exact"])
 

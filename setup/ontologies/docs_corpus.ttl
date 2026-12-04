@@ -64,9 +64,9 @@ docs:runbook-adding-an-engine a mesh:DocPage ;
   rdfs:label "Runbook — adding an engine" ;
   mesh:doc_kind "how-to" ;
   mesh:audience_hint "ARCHITECT" ;
-  mesh:source "docs/pages/dfd238b81b096278668eaa11fe2d42f57a49eabe711ee071997fcbd130fb56a7/adding-an-engine.md" ;
-  mesh:source_committed_at "2026-11-15T22:42:42-06:00" ;
-  mesh:body_sha "dfd238b81b096278668eaa11fe2d42f57a49eabe711ee071997fcbd130fb56a7" ;
+  mesh:source "docs/pages/91021197fcbd0901f031b1334e2f4af949f6af55ba52ec68ab916760f6ea4e00/adding-an-engine.md" ;
+  mesh:source_committed_at "2026-12-03T09:54:13-06:00" ;
+  mesh:body_sha "91021197fcbd0901f031b1334e2f4af949f6af55ba52ec68ab916760f6ea4e00" ;
   mesh:explains mesh:resolveInstance ,
     mesh:enumerateInstances ,
     mesh:InstanceResolution ,
@@ -94,9 +94,9 @@ docs:runbook-rolling-a-service a mesh:DocPage ;
   rdfs:label "Rolling a service" ;
   mesh:doc_kind "how-to" ;
   mesh:audience_hint "ARCHITECT" ;
-  mesh:source "docs/pages/697e892a38020c7d764817696f3f56c2fa5236074a82a4a0378ddc71ef7c346e/rolling-a-service.md" ;
-  mesh:source_committed_at "2026-11-24T15:45:51-06:00" ;
-  mesh:body_sha "697e892a38020c7d764817696f3f56c2fa5236074a82a4a0378ddc71ef7c346e" .
+  mesh:source "docs/pages/d47e047a1cb575f5328f265e2428dab37832724231dd95706f650e6ffb6b3877/rolling-a-service.md" ;
+  mesh:source_committed_at "2026-11-29T22:23:20-06:00" ;
+  mesh:body_sha "d47e047a1cb575f5328f265e2428dab37832724231dd95706f650e6ffb6b3877" .
 # rolling-a-service.md: explains none — an honest row, not an omission.
 
 docs:runbook-writing-a-walk-sheet a mesh:DocPage ;

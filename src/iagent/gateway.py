@@ -611,6 +611,8 @@ async def lifespan(application: FastAPI):
     # IAGENT_ANSWER_PATH: a value other than the two names refuses the start (ADR-0072 §4, amended
     # 2026-11-24), so a mistyped flag can never quietly measure the Dagster path.
     _answer_path()
+    # MINIO_ACCESS_KEY and MINIO_SECRET_KEY: no default, so a BFF with none refuses the start.
+    _require_minio_keys()
     await init_db()
     # A content kind's `on_promotion` row must name a workflow that declares a start this BFF can
     # build; a misdeclared row refuses the start (rows without it are skipped).
@@ -1151,6 +1153,8 @@ _RESTATE_INGRESS_URL = os.getenv("RESTATE_INGRESS_URL", "http://restate:8080")
 #: How long the turn waits for the id of the TASK a just-opened acceptance case registered
 #: (Chris, 2026-11-07, saf: `task_id` is the runner's, not ours). Never a wait for the human.
 _ACCEPTANCE_TASK_WAIT_S = float(os.getenv("ACCEPTANCE_TASK_WAIT_S", "15.0"))
+#: The pause between two reads of the case's non-waiting `opened_task_now` inside that bound.
+_ACCEPTANCE_TASK_POLL_S = float(os.getenv("ACCEPTANCE_TASK_POLL_S", "0.5"))
 
 
 def _route_intent_timeout_s(env=os.environ) -> float:
@@ -7924,7 +7928,7 @@ def _sse(event: str, data: str) -> str:
 #                     NEW event name on purpose: cortex's switch ignores unknown events, so an
 #                     old cortex stays intact. cortex renders it (a separate packet).
 #   answer_admitted → {run_id, waited_ms}: the queued answer started; once, after answer_queued.
-#   answer_timing   → {run_id, elapsed_ms, expected_ms, deadline_ms}: how long the answer has taken,
+#   answer_timing   → {run_id, elapsed_ms, expected_ms, deadline_ms, stall_ms}: how long the answer has taken,
 #                     how long answers of this caller usually take, and when the server stops
 #                     waiting. All three are milliseconds from the answer's birth (the instant its
 #                     `valid_as_of` is stamped), so the client's remaining time is deadline_ms -
@@ -7932,7 +7936,9 @@ def _sse(event: str, data: str) -> str:
 #                     answers, null when too few are recorded. `deadline_ms` is when the stream stops
 #                     waiting on a run that keeps moving (900 s of counted wall time: queued and
 #                     paused time do not count), null when the backend has no ceiling; the stall
-#                     bound may end the stream sooner and is not in it. Sent once after the launch,
+#                     bound may end the stream sooner. `stall_ms` is that bound: the milliseconds
+#                     without movement after which the run is ended, null when none applies (the
+#                     Dagster path). Always present. Sent once after the launch,
 #                     and again each time counting resumes after queued or paused time, because the
 #                     deadline moved then. Not sent on the direct path. A NEW event name on
 #                     purpose: an old cortex ignores it.
@@ -8200,6 +8206,28 @@ def _compose_answer_summary(routing: dict | None) -> str:
     return subject or verb
 
 
+#: What a person sees when the resolver registry could not be read. Engine O's own detail there can
+#: be a store's error text, which the routing record keeps and a card must not show.
+_REGISTRY_UNAVAILABLE_DETAIL = "The list of name resolvers could not be read."
+
+
+def _instance_read_about(md: dict) -> dict:
+    """What the resolver read as a name and how the match ended, for `about`.
+
+    `instance_identifier` stays the RESOLVED id; `extracted_identifier` is the text the model
+    took as a name. A value the materialization does not carry is None, never "" and never
+    "empty" (which means asked and found nothing). Display and measurement only.
+    """
+    match = md.get("subject_instance_match") or None
+    detail = md.get("subject_instance_detail") or None
+    return {
+        "extracted_identifier": md.get("subject_extracted_identifier") or None,
+        "instance_match": match,
+        "instance_detail": (_REGISTRY_UNAVAILABLE_DETAIL
+                            if match == "registry_unavailable" else detail),
+    }
+
+
 def _project_route_decision(mat: dict) -> dict | None:
     """Project a subtask_routing_decision materialization into the
     RouteDecision payload shape the cortex-ui typed event consumes.
@@ -8337,6 +8365,7 @@ def _project_route_decision(mat: dict) -> dict | None:
                 # set/type-level queries. Threaded from the resolver's
                 # provenance (previously discarded at the supervisor tuple).
                 "instance_label": md.get("subject_instance_label") or "",
+                **_instance_read_about(md),
             },
             "action": {
                 "label": _label_from_uri(verb_iri),
@@ -8393,6 +8422,7 @@ def _project_route_decision(mat: dict) -> dict | None:
             "instance_resolved": bool(md.get("subject_instance_id")),
             "instance_identifier": md.get("subject_instance_id") or "",
             "instance_label": md.get("subject_instance_label") or "",
+            **_instance_read_about(md),
         },
         "action": {
             "label": _label_from_uri(verb_iri) if verb_iri != "UNKNOWN" else "General search",
@@ -9822,12 +9852,15 @@ async def _launch_supervisor_job(
         }
         ... on RunConfigValidationInvalid {
           errors {
-            message
+            reason
           }
         }
         ... on PythonError {
           message
           stack
+        }
+        ... on Error {
+          message
         }
       }
     }
@@ -9865,8 +9898,15 @@ async def _launch_supervisor_job(
                 },
             )
             resp.raise_for_status()
+            if getattr(resp, "content", None) in (b"", ""):
+                # Restate sends a None result as an empty 200: the tracker saw Dagster refuse.
+                logger.error(
+                    "Dagster refused the launch: the run tracker returned no run id "
+                    "(see the restate_analyst log for the reason)"
+                )
+                return None
             return resp.json()
-            
+
     except Exception as exc:
         logger.error("Failed to call Dagster GraphQL via Restate: %s", exc)
         return None
@@ -9897,13 +9937,22 @@ async def _get_run_status(run_id: str) -> dict:
         return {}
 
 _STOP_RUN_TRIES = 3
+# Dagster's web server waits 60 s for the run's code location. Listening for less would lose the
+# answer that says the run's process was never told.
+_STOP_READ_S = 75.0
+# Dagster's run monitoring fails a run that has not started in `startTimeoutSeconds` (the chart: 600),
+# so one that is still starting after this long is over soon whatever we do.
+_STOP_STARTING_POLL_S = 5
+_STOP_STARTING_TRIES = 132          # 660 s
+_RUN_STARTING = ("NOT_STARTED", "STARTING")
+_RUN_OVER = ("SUCCESS", "FAILURE", "CANCELED")
 _STOPPING_RUNS: set = set()
 
 _TERMINATE_RUN = """
     mutation StopAnswerRun($runId: String!) {
       terminateRun(runId: $runId) {
         __typename
-        ... on TerminateRunFailure { message }
+        ... on TerminateRunFailure { message run { status } }
         ... on RunNotFoundError { message }
         ... on UnauthorizedError { message }
         ... on PythonError { message }
@@ -9913,30 +9962,56 @@ _TERMINATE_RUN = """
 
 
 async def _terminate_run(run_id: str) -> bool:
-    """Ask Dagster to stop a run. Never raises. True when Dagster accepted the stop.
+    """Ask Dagster to stop a run. Never raises. True when Dagster took the stop or the run is over.
 
     The default (safe) policy: Dagster interrupts the run's own process, so the engine call it is
     waiting on is closed and that engine's run is cancelled in turn. The other policy only writes
-    CANCELED on the record and leaves the work going."""
-    said = ""
-    for attempt in range(1, _STOP_RUN_TRIES + 1):
+    CANCELED on the record and leaves the work going.
+
+    Dagster cancels a QUEUED or a STARTED run and refuses one that is between the two, so a run that
+    is starting is asked again until it has started.
+
+    CANCELING is written BEFORE the process is told. Seen after a lost response, the stop was asked for
+    and nothing confirms it; asking again is refused either way. Seen after Dagster said it could not
+    stop the run, it is that failed stop, and the run is NOT stopped."""
+    said, failed, starting, could_not = "", 0, 0, False
+    while True:
+        status = None
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(timeout=_STOP_READ_S) as client:
                 resp = await client.post(
                     f"{_DAGSTER_WEBSERVER_URL}/graphql",
                     json={"query": _TERMINATE_RUN, "variables": {"runId": run_id}},
                 )
                 resp.raise_for_status()
                 got = (resp.json().get("data") or {}).get("terminateRun") or {}
-            if got.get("__typename") == "TerminateRunSuccess":
+            kind = got.get("__typename")
+            if kind == "TerminateRunSuccess":
                 logger.warning("answer run %s stopped: nobody waits for it any more", run_id)
                 return True
-            said = f"{got.get('__typename')}: {got.get('message')}"
+            status = (got.get("run") or {}).get("status")
+            if status in _RUN_OVER:
+                logger.warning("answer run %s needs no further stop: it is %s", run_id, status)
+                return True
+            if status == "CANCELING" and not could_not:
+                logger.warning("answer run %s was asked to stop, not confirmed: it is CANCELING", run_id)
+                return True
+            if status != "CANCELING":
+                said = f"{kind}: {got.get('message')}"
+            could_not = could_not or kind == "PythonError" or status in ("STARTED", "QUEUED")
         except Exception as exc:  # noqa: BLE001
             said = repr(exc)
-        if attempt < _STOP_RUN_TRIES:
-            await asyncio.sleep(attempt)
-    logger.error("answer run %s NOT stopped after %d tries: %s", run_id, _STOP_RUN_TRIES, said)
+        if status in _RUN_STARTING:
+            starting, failed = starting + 1, 0
+            if starting > _STOP_STARTING_TRIES:
+                break
+            await asyncio.sleep(_STOP_STARTING_POLL_S)
+            continue
+        failed += 1
+        if failed >= _STOP_RUN_TRIES:
+            break
+        await asyncio.sleep(failed)
+    logger.error("answer run %s NOT stopped after %d tries: %s", run_id, starting + failed, said)
     return False
 
 
@@ -10539,6 +10614,7 @@ def _answer_backend():
             queue=client.get_queue,
             withdraw=client.withdraw,
             progress=client.get_progress,
+            last_read_failed=client.last_read_failed,
             stall_s=_durable_stall_s(),
         )
 
@@ -10570,6 +10646,7 @@ def _answer_backend():
         unreadable_s=waiter_idle_from_env(),
         max_ticks=900,
         progress=None,
+        last_read_failed=lambda rid: False,
         stall_s=None,
         stop=lambda rid: _terminate_run(rid),
     )
@@ -10633,11 +10710,15 @@ _LOST_MESSAGE = ("Your question was waiting for its turn when the answer service
                  "so it was not started. Please ask it again.")
 
 
+_LOST_CAUSE = "answer_admission_lost"
+_BUSY_CAUSE = "answer_busy_queue_full"
+
+
 def _lost_error() -> str:
     """The refusal for an answer that lost its place in a restart (ruled 2026-11-24): never an
     admission, and the queue is not rebuilt."""
     return _perror(_LOST_MESSAGE, kind="waiting", retryable=True,
-                   cause="answer_admission_lost")
+                   cause=_LOST_CAUSE)
 
 
 _UNREADABLE_MESSAGE = ("Your question was waiting for its turn, and its place in the queue could "
@@ -10666,8 +10747,17 @@ def _busy_error(queue_max, kind: str = "understanding") -> str:
         _busy_message(queue_max),
         kind=kind,
         retryable=True,
-        cause="answer_busy_queue_full",
+        cause=_BUSY_CAUSE,
     )
+
+
+# The frame's wording and the card's cause are one string each: the stream sends them and
+# `_record_failure_cause` writes them onto the artifact, so the two cannot differ.
+_RUN_FAILED_MESSAGE = "Pipeline failed."
+_ROUTE_INTENT_FAILED_MESSAGE = "The question could not be read, so no answer was started. Ask it again."
+_LAUNCH_FAILED_MESSAGE = "The answer could not be started. Ask it again."
+_RUN_STALLED_MESSAGE = "The answer stopped making progress."
+_PAYLOAD_TIMEOUT_MESSAGE = "Timeout or failed to fetch UI payload."
 
 
 async def _generate_dagster_stream_inner(
@@ -11129,11 +11219,22 @@ async def _generate_dagster_stream_inner(
         except Exception as exc:
             logger.error("Failed to extract intent: %s", exc)
             yield _perror(
-                "Failed to determine execution intent.",
+                _ROUTE_INTENT_FAILED_MESSAGE,
                 kind="understanding",
                 retryable=True,
                 cause="route_intent_failed",
             )
+            # A card, so a reload shows something. The cause never holds str(exc) (it can carry an
+            # internal URL), a host, or a status code; `endpoint` only when no response came at all.
+            _ri_cause = {"exception": "route_intent_failed",
+                         "message": _ROUTE_INTENT_FAILED_MESSAGE, "where": "route_intent"}
+            if trace_id:
+                _ri_cause["trace_id"] = trace_id
+            if isinstance(exc, httpx.TransportError):
+                _ri_cause["endpoint"] = "/route_intent"
+            yield _sse("final_payload", json.dumps(_failure_card("understanding", trace_id or None)))
+            await _dispatch_answer_artifact(_boundary_failure_bundle(
+                request, user_id, user_persona, entitled_domains, entitlement_source, _ri_cause))
             yield _sse("stream_end", "{}")
             return
 
@@ -11662,11 +11763,17 @@ async def _generate_dagster_stream_inner(
         # The run never started: the wait for it fails, and nothing was ever being located.
         yield _stage("waiting", "failed")
         yield _perror(
-            "Failed to trigger Dagster job.",
+            _LAUNCH_FAILED_MESSAGE,
             kind="waiting",
             retryable=True,
             cause="dagster_launch_failed",
         )
+        _record_failure_cause(_artifact_bundle, cause="dagster_launch_failed",
+                              message=_LAUNCH_FAILED_MESSAGE, where="launch",
+                              trace_id=trace_id or None)
+        _artifact_bundle["status"] = "failed"
+        yield _sse("final_payload", json.dumps(_failure_card("waiting", trace_id or None)))
+        await _dispatch_answer_artifact(_artifact_bundle)
         yield _sse("stream_end", "{}")
         return
 
@@ -11752,6 +11859,7 @@ async def _generate_dagster_stream_inner(
             "elapsed_ms": _elapsed,
             "expected_ms": _expected,
             "deadline_ms": (_elapsed + int((_ceiling_s - _used_s) * 1000)) if _ceiling_s > 0 else None,
+            "stall_ms": int(_stall_s * 1000) if _stall_s else None,
         }))
 
     yield _answer_timing()
@@ -11809,9 +11917,14 @@ async def _generate_dagster_stream_inner(
                     yield _stage("waiting", "failed")
                 if _busy.get("reason") == "restarted":
                     yield _lost_error()
+                    _record_failure_cause(_artifact_bundle, cause=_LOST_CAUSE,
+                                          message=_LOST_MESSAGE, where="answer_stream_busy")
                 else:
                     yield _busy_error(_busy.get("queue_max"),
                                       kind="waiting" if _in_wait else "understanding")
+                    _record_failure_cause(_artifact_bundle, cause=_BUSY_CAUSE,
+                                          message=_busy_message(_busy.get("queue_max")),
+                                          where="answer_stream_busy")
                 _artifact_bundle["status"] = "failed"
                 break
             if _last_status == "QUEUED":
@@ -11865,14 +11978,19 @@ async def _generate_dagster_stream_inner(
                 if _waiting_open:
                     _waiting_open = False
                     yield _stage("waiting", "failed")
+                _fail_cause = "session_expired" if _session_expired else _ab.failed_cause
                 yield _perror(
-                    "Pipeline failed.",
+                    _RUN_FAILED_MESSAGE,
                     kind="waiting" if _in_wait else "retrieving",
                     retryable=False,
-                    cause="session_expired" if _session_expired else _ab.failed_cause,
+                    cause=_fail_cause,
                     failed_step=_run_failure["failed_step"],
                     trace_id=_run_failure["trace_id"],
                 )
+                _record_failure_cause(_artifact_bundle, cause=_fail_cause,
+                                      message=_RUN_FAILED_MESSAGE, where="answer_stream_failed",
+                                      step=_run_failure["failed_step"],
+                                      trace_id=_run_failure["trace_id"])
                 # Architect-ruled failure-mode-1 fix per
                 # [[optimistic-defaults-are-dishonest]]: the gateway sees
                 # the pipeline-failure signal; flip the bundle's status
@@ -11909,13 +12027,19 @@ async def _generate_dagster_stream_inner(
                         _waiting_open = False
                         yield _stage("waiting", "failed")
                     yield _perror(
-                        "The answer stopped making progress.",
+                        _RUN_STALLED_MESSAGE,
                         kind="waiting" if _in_wait else "retrieving",
                         retryable=False,
                         cause="answer_run_stalled",
                         failed_step=_run_failure["failed_step"],
                         trace_id=_run_failure["trace_id"],
                     )
+                    _record_failure_cause(_artifact_bundle, cause="answer_run_stalled",
+                                          message=_RUN_STALLED_MESSAGE,
+                                          where="answer_stream_stalled",
+                                          step=_run_failure["failed_step"],
+                                          trace_id=_run_failure["trace_id"],
+                                          stalled_s=_run_failure["stalled_s"])
                     _artifact_bundle["status"] = "failed"
                     break
                 
@@ -12298,6 +12422,8 @@ async def _generate_dagster_stream_inner(
                 retryable=False,
                 cause="ui_payload_fetch_error",
             )
+            _record_failure_cause(_artifact_bundle, cause="ui_payload_fetch_error",
+                                  message=result["error"], where="answer_stream_payload_fetch")
             # Failure-mode-1 fix: gateway sees ui_payload_fetch_error;
             # bundle status flips to 'failed'.
             _artifact_bundle["status"] = "failed"
@@ -12317,7 +12443,11 @@ async def _generate_dagster_stream_inner(
         # A FAILED RUN ENDS WITH A CARD (ADR-0072 8.1). The run's own card when it made one (the final
         # check fails AFTER generate_ui_payload: see assert_every_engine_answered), else the failure
         # card. The bundle stays `failed` with no rendered output: a failure is not an answer.
-        result = await _ab.payload(run_id)
+        if _run_failure.get("stalled_s") is not None and _ab.last_read_failed(run_id):
+            # A stall whose last read failed: the payload read can only wait out its timeout.
+            result = {"error": "the last read of the run failed"}
+        else:
+            result = await _ab.payload(run_id)
         if "error" not in result and result.get("payload") is not None:
             if result.get("referenced_uris"):
                 yield _sse("context_update", json.dumps({
@@ -12337,11 +12467,13 @@ async def _generate_dagster_stream_inner(
             _waiting_open = False
             yield _stage("waiting", "failed")
         yield _perror(
-            "Timeout or failed to fetch UI payload.",
+            _PAYLOAD_TIMEOUT_MESSAGE,
             kind="waiting" if _in_wait else "composing",
             retryable=True,
             cause="ui_payload_timeout",
         )
+        _record_failure_cause(_artifact_bundle, cause="ui_payload_timeout",
+                              message=_PAYLOAD_TIMEOUT_MESSAGE, where="answer_stream_timeout")
         # Failure-mode-1 fix: ui_payload_timeout is the canonical
         # case the architect inspection cited (`_perror` "Timeout or
         # failed to fetch UI payload" branch). Bundle status flips
@@ -12355,6 +12487,24 @@ async def _generate_dagster_stream_inner(
     # ONE WRITER, TWO CALLERS — the direct path calls the same function. See
     # `_dispatch_answer_artifact`.
     await _dispatch_answer_artifact(_artifact_bundle)
+
+
+def _record_failure_cause(bundle: dict, *, cause: str, message: str, where: str,
+                          step: str | None = None, trace_id: str | None = None,
+                          stalled_s: int | None = None) -> None:
+    """Write the cause the stream just sent onto the artifact, so the card a person reloads says
+    what the frame said instead of the writer's `NoCauseRecorded` fallback. A more exact cause
+    written earlier is kept. Never `status_code`: cortex reads its presence as "the engine answered"."""
+    _ri = dict(bundle.get("resolved_intent") or {})
+    _fc = {"exception": cause, "message": message, "where": where}
+    if step:
+        _fc["step"] = step
+    if trace_id:
+        _fc["trace_id"] = trace_id
+    if stalled_s is not None:
+        _fc["stalled_s"] = stalled_s
+    _ri.setdefault("failure_cause", _fc)
+    bundle["resolved_intent"] = _ri
 
 
 def _failure_card(failed_step: str | None, trace_id: str | None,
@@ -12485,26 +12635,60 @@ async def _open_safety_acceptance(
             )
         _ar.raise_for_status()
         # THE TASK'S ID IS THE RUNNER'S: the instance mints it where it registers the task, and
-        # the case answers `opened_task`. Absent (never None) when unanswered; the case opened.
+        # the case answers `opened_task_now`. Absent (never None) when unanswered; the case opened.
+        #
+        # NEVER THE WAITING `opened_task`: an HTTP timeout does not cancel a Restate invocation,
+        # so a `.value()` waiter on a case that never resolves stays suspended for ever, one more
+        # per ask. `opened_task_now` answers at once; the door polls it within the bound.
         _tid = None
+        _source = ""
         _why = ""
-        try:
-            async with httpx.AsyncClient(timeout=_ACCEPTANCE_TASK_WAIT_S) as _tclient:
-                _tr = await _tclient.post(
-                    f"{_RESTATE_INGRESS_URL}/WorkflowRunner/"
-                    f"{_restate_key(_wf_key)}/opened_task",
-                    json={},
-                )
-            _tr.raise_for_status()
-            _got = (_tr.json() or {}).get("task_id")
-            if isinstance(_got, str) and _got:
-                _tid = _got
-            else:
-                _why = "the case answered no task id"
-        except Exception as _texc:  # noqa: BLE001 — the case opened; the card just lacks the id
-            _why = f"{type(_texc).__name__}: {_texc}"
+        _ended = False
+        _deadline = time.monotonic() + _ACCEPTANCE_TASK_WAIT_S
+        _now_url = (f"{_RESTATE_INGRESS_URL}/WorkflowRunner/"
+                    f"{_restate_key(_wf_key)}/opened_task_now")
+        async with httpx.AsyncClient() as _tclient:
+            while True:
+                _left = _deadline - time.monotonic()
+                if _left <= 0:
+                    break
+                try:
+                    _tr = await _tclient.post(_now_url, json={}, timeout=min(5.0, _left))
+                    _tr.raise_for_status()
+                    _ans = _tr.json() or {}
+                    _got = _ans.get("task_id")
+                    if isinstance(_got, str) and _got:
+                        _tid, _source = _got, "case"
+                        break
+                    if "task_id" in _ans:
+                        _ended = True
+                        _why = "the case answered no task id"
+                        break
+                except Exception as _texc:  # noqa: BLE001 — the case opened; poll again
+                    _why = f"{type(_texc).__name__}: {_texc}"
+                if _deadline - time.monotonic() <= 0:
+                    break
+                await asyncio.sleep(_ACCEPTANCE_TASK_POLL_S)
+        if not _tid and not _ended:
+            # THE REGISTER'S OWN ROW for this case: a read of the id the runner minted and
+            # registered, derived from no key format. Exactly one open task, or none is named.
+            try:
+                from starlette.concurrency import run_in_threadpool
+                from . import human_tasks as _ht
+                _open = await run_in_threadpool(_ht.open_task_ids_for_case, _wf_key)
+                if len(_open) == 1:
+                    _tid, _source = _open[0], "register"
+                elif not _open:
+                    _why = (f"the case has opened no task within {_ACCEPTANCE_TASK_WAIT_S:g}s "
+                            "and the register holds none for it")
+                else:
+                    _why = (f"the case has opened no task within {_ACCEPTANCE_TASK_WAIT_S:g}s "
+                            f"and the register holds {len(_open)} open tasks for it")
+            except Exception as _rexc:  # noqa: BLE001 — the card just lacks the id
+                _why = f"{type(_rexc).__name__}: {_rexc}"
         if _tid:
             rr["task_id"] = _tid
+            logger.info("safety acceptance task id: workflow=%s source=%s", _wf_key, _source)
         else:
             logger.warning(
                 "safety acceptance task id not answered: workflow=%s reason=%s", _wf_key, _why)
@@ -14427,9 +14611,23 @@ from fastapi import HTTPException, Query
 from urllib.parse import urlparse
 
 _MINIO_ENDPOINT_URL = os.getenv("MINIO_ENDPOINT_URL", "http://iagent-minio:9000")
-_MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "minio-sandbox")
-_MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "minio-sandbox-secret")
+# From configuration only: the lifespan refuses to start without both (`_require_minio_keys`).
+_MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "")
+_MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "")
 _MINIO_REGION = os.getenv("MINIO_REGION", "us-east-1")
+
+
+def _require_minio_keys(environ=None) -> None:
+    """Refuse the BFF's start without its document store's key pair.
+
+    The pair used to default to a literal in this file. A literal here is a credential in source,
+    and a BFF that starts on it signs every document read with a key nobody configured.
+    """
+    env = os.environ if environ is None else environ
+    missing = [n for n in ("MINIO_ACCESS_KEY", "MINIO_SECRET_KEY") if not (env.get(n) or "").strip()]
+    if missing:
+        raise RuntimeError(f"{' and '.join(missing)} must be set: the document store's key pair has "
+                           "no default")
 
 #: Bucket-name convention: doc-tools writes per-domain buckets like
 #: ``doc-tools-maintenance`` / ``doc-tools-manufacturing``. The portion

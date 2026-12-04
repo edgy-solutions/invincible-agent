@@ -84,7 +84,7 @@ Against the notional seed (`NP-MERIDIAN`, 6 reported periods FY26-01…FY26-06, 
 | `level="work_package"` | **3 rows**: WP-3101 (−1.1M), WP-5101 (−150k), WP-1102 (**+120k, favourable**) |
 | sum | contributions sum to the root variance, both levels |
 | `variance_kind="schedule"`, `level="work_package"` | LOE package WP-4101 either absent (SV=0) or carries the `note` |
-| `top_n=1` | 1 row, carrying `withheld_contributors` and `withheld_contribution` |
+| `top_n=1` | 1 ranked row, then ONE `node_kind: "other"` row (`members`, the summed contribution); no `withheld_*` (ranking module 2.0.0) |
 | `top_n=0` | **422** |
 
 ### `fin_eac_calculation` → single measure (archetype is a cortex build)

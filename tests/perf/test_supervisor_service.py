@@ -108,3 +108,90 @@ def test_app_imports_serves_healthz_and_does_not_import_the_supervisor():
     p = subprocess.run([sys.executable, "-I", "-c", code], cwd=str(ROOT), capture_output=True,
                        text=True, timeout=120)
     assert p.returncode == 0 and "clean" in p.stdout, p.stderr[-800:]
+
+
+# ---- the snapshot read has a retry limit, read from the manifest Restate is served ----------
+
+def _manifest(version=4):
+    """The discovery manifest as the SDK serves it over ASGI, not read off the Python object."""
+    import json
+
+    import restate
+
+    app = restate.app(services=[svc.supervisor_answer])
+    sent = []
+
+    async def go():
+        scope = {"type": "http", "method": "GET", "path": "/discover", "http_version": "2",
+                 "headers": [(b"accept", f"application/vnd.restate.endpointmanifest.v{version}+json".encode())]}
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(msg):
+            sent.append(msg)
+
+        await app(scope, receive, send)
+
+    asyncio.run(go())
+    status = sent[0]["status"]
+    body = b"".join(m.get("body", b"") for m in sent[1:])
+    assert status == 200, body[-300:]
+    out = json.loads(body)
+    return {h["name"]: h for s in out["services"] if s["name"] == "SupervisorAnswer" for h in s["handlers"]}
+
+
+def _bounded(h):
+    return h.get("retryPolicyMaxAttempts") is not None and h.get("retryPolicyOnMaxAttempts") == "KILL"
+
+
+def test_snapshot_declares_a_bounded_kill_policy_in_the_manifest():
+    h = _manifest()["snapshot"]
+    assert h["retryPolicyMaxAttempts"] == 3 and h["retryPolicyOnMaxAttempts"] == "KILL"
+    assert (h["retryPolicyInitialInterval"], h["retryPolicyMaxInterval"], h["retryPolicyExponentiationFactor"]) \
+        == (200, 1000, 2.0)
+
+
+def test_no_other_handler_carries_a_retry_policy():
+    handlers = _manifest()
+    assert {"run", "snapshot", "reserve", "release", "withdraw"} <= set(handlers)
+    for name in ("run", "reserve", "release", "withdraw"):
+        assert not any(k.startswith("retryPolicy") and v is not None for k, v in handlers[name].items()), name
+
+
+def test_every_handler_a_poll_read_calls_is_bounded():
+    """Derive the handlers from DurableAnswers itself: drive each poll read against a recording transport."""
+    import httpx
+
+    from src.iagent.durable_answers import DurableAnswers
+
+    urls = []
+
+    def handler(request):
+        urls.append(str(request.url))
+        return httpx.Response(200, json={"status": "STARTED", "events": [], "steps": [], "result": None})
+
+    da = DurableAnswers("http://ingress.invalid", snapshot_ttl_s=0.0,
+                        client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    async def drive():
+        for read in ("get_run_status", "get_run_events", "get_step_stats", "get_progress", "get_failure",
+                     "get_queue", "get_ui_payload_output"):
+            await getattr(da, read)("a1")
+
+    asyncio.run(drive())
+    called = {u.split("/SupervisorAnswer/a1/")[1].split("?")[0] for u in urls}
+    assert len(urls) >= 7 and called, urls
+    manifest = _manifest()
+    for name in called:
+        assert name in manifest and _bounded(manifest[name]), (name, manifest.get(name))
+
+
+def test_the_policy_needs_discovery_v4_and_a_lower_version_is_refused_not_dropped():
+    """Pins the SDK fact the roll depends on: below v4 the SDK answers 500, it does not serve a manifest without the field."""
+    try:
+        _manifest(version=3)
+    except AssertionError as e:
+        assert "retryPolicy" in str(e)
+    else:
+        raise AssertionError("v3 served a manifest that carries a retry policy")

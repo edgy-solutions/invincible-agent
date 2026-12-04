@@ -2,9 +2,10 @@
 the variance selection are each a row's or a contract's declaration, never the engine's.
 
 B and the sample answer through one engine build, and a mutation that fixes the depth, the calendar or the
-variance selection in code turns it red. Both programs' rows (B's four and the sample's three, one of them the
-by-period copy) are loaded TOGETHER, with both contracts and both calendars, through the engine's real loader,
-into one process behind one `TestClient`. Every expected edge table is computed HERE, with polars and the stated
+variance selection in code turns it red. Every flow row in both programs' directories (read from the directories,
+so a row added there is in the world), a by-period copy of the sample's and a copy of B's without `depth` are
+loaded TOGETHER, with both contracts and both calendars, through the engine's real loader, into one process
+behind one `TestClient`. Every expected edge table is computed HERE, with polars and the stated
 collapse rule, from the same frame, using the levels, the depth, the value and the threshold READ FROM THE ROW'S
 YAML; never from the engine's module and never from a literal edge list.
 
@@ -26,17 +27,18 @@ pl = pytest.importorskip("polars")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from agent_fleet.finance_agent import main as engine  # noqa: E402
+from agent_fleet.finance_agent import main as engine, seed  # noqa: E402
 from tests.finance.test_fin_inputs_resolver import _clean_env, frame_of  # noqa: E402,F401
 from tests.finance.test_a_flow_row_draws_to_its_declared_depth import b_frame  # noqa: E402
 from tests.finance.test_a_flow_total_reads_one_period_or_through_it import (  # noqa: E402
-    B_DIR, FN_B, FN_EV, PROG_B, REPO, SAMPLE_CAL, SAMPLE_ROWS, URN_B, _yaml, b_row, call_of, contracts_raw,
+    B_DIR, FN_B, FN_EV, PROG_B, REPO, SAMPLE_CAL, SAMPLE_ROWS, URN_B, _yaml, call_of, contracts_raw,
     declare, ev_row, serve,
 )
 from tests.finance.test_variance_decomposition_over_the_ev_fixture import PROGRAM, ROW_URN  # noqa: E402
 
 FN_WBS, FN_IPT, FN_CV = "fin_b_flow_wbs", "fin_b_flow_ipt", "fin_b_flow_cv"
-FN_ACWP, FN_SCV = "fin_flow_acwp", "fin_flow_cost_variance"
+FN_WBS_CA = "fin_b_flow_wbs_ca"
+FN_ACWP, FN_SCV, FN_EAC = "fin_flow_acwp", "fin_flow_cost_variance", "fin_flow_eac_variance"
 FN_NODEPTH, FN_THIRD = "fin_b_flow_wbs_nodepth", "fin_b_flow_cv_third"
 ENGINE_DIR = REPO / "agent_fleet" / "finance_agent"
 B_LABELS = [p["label"] for p in _yaml(B_DIR / "fin_calendar" / "program_b_445.yaml")["periods"]]
@@ -63,22 +65,43 @@ def world_frame():
                           .otherwise(pl.col("bcwp")).round(2).alias("bcwp"))
 
 
+#: eac less bac of each of the sample's work packages. By control account, as shares of the 1,000,000 they sum
+#: to without their signs: 0.01 and 0.03 (two below the row's 0.05, so they collapse), EXACTLY 0.05, 0.08
+#: (between 0.05 and 0.1) and 0.83. One work package of a drawn account has none.
+EAC_LESS_BAC = {
+    "WP-1101": 4_000, "WP-1102": 6_000, "WP-2101": -10_000, "WP-2102": -20_000, "WP-3101": -400_000,
+    "WP-3102": -430_000, "WP-4101": 50_000, "WP-5101": -80_000, "WP-5102": 0,
+}
+
+
+def sample_frame():
+    """The sample's frame with the two completion columns its EAC row reads, one figure per work package."""
+    bac = {w.wp_id: int(w.bac) for w in seed.build_seed().work_packages}
+    assert set(bac) == set(EAC_LESS_BAC)
+    wp = pl.col("work_package")
+    return frame_of().with_columns(
+        wp.replace_strict(bac, return_dtype=pl.Int64).alias("bac"),
+        wp.replace_strict({w: v + EAC_LESS_BAC[w] for w, v in bac.items()}, return_dtype=pl.Int64).alias("eac"))
+
+
+def flow_rows_in(directory):
+    """{measure_id: raw dict} of every FLOW_DECOMPOSITION row a directory holds over one of the two
+    assets this world serves. The sample's version rows read a third asset, under a contract of their own
+    (`test_every_flow_function_has_a_sample.py`)."""
+    raws = [_yaml(p) for p in sorted(Path(directory).glob("*.yaml"))]
+    return {r["measure_id"]: r for r in raws
+            if r["render"]["shape"] == "FLOW_DECOMPOSITION" and r["inputs"]["dataset"]["urn"] in PROGRAM_OF}
+
+
 def base_rows():
-    """Every row of both programs, as raw dicts, plus a test-local copy of B's WBS row WITHOUT `depth`."""
+    """Every flow row of both programs' directories, as raw dicts, plus a test-local copy of the sample's ACWP
+    row that reads a period and a test-local copy of B's WBS row WITHOUT `depth`."""
     nodepth = _yaml(B_DIR / "measure_verbs" / f"{FN_WBS}.yaml")
     nodepth["measure_id"], nodepth["verb"] = FN_NODEPTH, "finBFlowWbsActualCostNoDepth"
     nodepth["synonyms"] = ["program b wbs flow to the work package"]
     del nodepth["inputs"]["dataset"]["depth"]
-    return {
-        FN_WBS: _yaml(B_DIR / "measure_verbs" / f"{FN_WBS}.yaml"),
-        FN_B: b_row(),
-        FN_IPT: _yaml(B_DIR / "measure_verbs" / f"{FN_IPT}.yaml"),
-        FN_CV: _yaml(B_DIR / "measure_verbs" / f"{FN_CV}.yaml"),
-        FN_NODEPTH: nodepth,
-        FN_ACWP: _yaml(SAMPLE_ROWS / f"{FN_ACWP}.yaml"),
-        FN_SCV: _yaml(SAMPLE_ROWS / f"{FN_SCV}.yaml"),
-        FN_EV: ev_row(),
-    }
+    return {**flow_rows_in(B_DIR / "measure_verbs"), **flow_rows_in(SAMPLE_ROWS), FN_NODEPTH: nodepth,
+            FN_EV: ev_row()}
 
 
 def build(monkeypatch, tmp_path, rows=None):
@@ -86,7 +109,7 @@ def build(monkeypatch, tmp_path, rows=None):
     d = tmp_path / f"world{next(_WORLDS)}"
     d.mkdir()
     declared = declare(monkeypatch, d, base_rows() if rows is None else rows, contracts_raw())
-    gate = serve(monkeypatch, declared, {URN_B: world_frame(), ROW_URN: frame_of()})
+    gate = serve(monkeypatch, declared, {URN_B: world_frame(), ROW_URN: sample_frame()})
     gate.declared = declared
     return gate
 
@@ -126,6 +149,9 @@ def oracle(frame, raw, *, threshold=None, periods=None):
     if periods is not None:
         f = f.filter(pl.col("period").is_in(list(periods)))
     cols = levels[1:][:depth] if depth else levels[1:]
+    if ds.get("per_path") == "once":
+        f = f.select(*levels, *(value["minus"] if isinstance(value, dict) else [value])).unique()
+        assert f.select(levels).is_unique().all(), "a path carries one amount"
     if isinstance(value, dict):
         plus, less = value["minus"]
         amounts = [Decimal(str(a)) - Decimal(str(b)) for a, b in zip(f[plus], f[less])]
@@ -203,15 +229,30 @@ def sample_period():
 
 # -- 1. both programs answer, in one build, and equal the oracle ---------------------------------------------------
 
+def whole():
+    """The rows that read no period."""
+    return sorted(fn for fn, raw in base_rows().items() if "period" not in raw["inputs"]["params"])
+
+
 #: (the row, its extra params): the by-period rows read a period and a basis, the rest read none
 def cases():
-    through_b = B_LABELS[9]
     mid, _ = sample_period()
-    return [
-        (FN_WBS, {}), (FN_NODEPTH, {}), (FN_IPT, {}), (FN_CV, {}), (FN_ACWP, {}), (FN_SCV, {}),
-        (FN_B, {"period": through_b, "basis": "cumulative"}), (FN_B, {"period": through_b, "basis": "period"}),
-        (FN_EV, {"period": mid, "basis": "cumulative"}), (FN_EV, {"period": mid, "basis": "period"}),
-    ]
+    through = {PROG_B: B_LABELS[9], PROGRAM: mid}
+    raws = base_rows()
+    return [(fn, {}) for fn in whole()] + [
+        (fn, {"period": through[program_of(raws[fn])], "basis": basis})
+        for fn in sorted(set(raws) - set(whole())) for basis in ("cumulative", "period")]
+
+
+def test_the_world_is_every_flow_row_in_both_directories(world):
+    """By file name, so a directory read as empty or a row lost at the load is seen."""
+    ids = {p.stem for d in (B_DIR / "measure_verbs", SAMPLE_ROWS) for p in d.glob("*.yaml")
+           if "shape: FLOW_DECOMPOSITION" in (text := p.read_text(encoding="utf-8"))
+           and (URN_B in text or ROW_URN in text)}
+    assert ids >= {FN_WBS, FN_WBS_CA, FN_B, FN_IPT, FN_CV, FN_ACWP, FN_SCV, FN_EAC}
+    assert set(world.declared) == ids | {FN_NODEPTH, FN_EV} == {fn for fn, _ in cases()}
+    depths = {raw["inputs"]["dataset"].get("depth") for raw in base_rows().values()} - {None}
+    assert min(depths) == 2 < max(depths), "two declared depths, so a cap at the smaller is seen"
 
 
 def periods_of(raw, params):
@@ -239,7 +280,7 @@ def world_raw(world, fn):
 
 # -- 2. the depth is the row's -------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("fn", [FN_WBS, FN_NODEPTH, FN_IPT, FN_CV, FN_ACWP, FN_SCV])
+@pytest.mark.parametrize("fn", whole())
 def test_the_deepest_edge_is_the_rows_depth_else_its_whole_declared_path(world, post, fn):
     raw = world_raw(world, fn)
     status, env = ask(post, fn, raw)
@@ -341,6 +382,19 @@ def test_each_programs_collapse_is_the_oracle_at_that_rows_declared_threshold(wo
         assert oracle(frame, raw, threshold=other) != oracle(frame, raw), (
             fn, "the control: the other program's threshold draws a different table on this frame")
         assert served(env) != oracle(frame, raw, threshold=other)
+
+
+def test_a_share_at_the_threshold_is_drawn_and_so_is_one_between_it_and_a_tenth(world, post):
+    raw = world_raw(world, FN_EAC)
+    frame, t = frame_for(world, raw), Decimal(raw["inputs"]["other_threshold"])
+    accounts = {e[1][-1]: e[2] for e in oracle(frame, raw, threshold="0") if e[4] == 1}
+    shares = {a: v / sum(accounts.values()) for a, v in accounts.items()}
+    assert sum(x < t for x in shares.values()) == 2 and sum(x == t for x in shares.values()) == 1
+    assert sum(t < x < Decimal("0.1") for x in shares.values()) == 1, "the control: the frame holds each share"
+    status, env = ask(post, FN_EAC, raw)
+    assert status == 200, env
+    drawn = {e[1][-1] for e in served(env) if e[4] == 1}
+    assert drawn == {a for a, x in shares.items() if x >= t} | {"All other"}
 
 
 def test_a_third_threshold_on_a_b_copy_changes_bs_answer_and_leaves_the_samples_byte_identical(monkeypatch, tmp_path):
