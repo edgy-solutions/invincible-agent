@@ -40,7 +40,9 @@ holds the shape only. What each level IS (the roles) is the engine's.
 DIMENSIONS. `dimensions` (optional) maps a declared column to the CLASS its values are members of
 (a CURIE string such as `fin:OBSElement`), in declared order. The reader holds the shape only: a
 column must be declared, a class is a non-empty string, and which classes exist is the reading
-engine's.
+engine's. A value may instead be `{class, label_column}`: the column whose value is the label of
+the dimension's value, which must be declared, not personal, and determined by the dimension
+column in `dependencies`, or two rows could give one value two labels.
 
 ROLES. `roles` (optional) maps a role word to the declared column that plays it, in declared order:
 a non-empty mapping of non-empty strings, each value a declared column, never personal data, and no
@@ -52,7 +54,8 @@ VERSION DIMENSION. `version_dimension` (optional) declares `{column, values}`: t
 top-level `version`, which is the contract's own revision and is not read here. The values are
 strings, ever: an identifier of this kind is never read as a number. A reader refuses a row whose
 version is not in the list (`version_outside_list`), and a row compares or filters on versions
-only as this list names them.
+only as this list names them. A value may be a string (its own label) or `{value, label}`; a label
+is text to show and is never matched, so two values may share one.
 
 PERSONAL DATA. A column marked `personal_data: true` records a FACT about the column; the
 classification level and who may see it are the deployment's, applied through its dimensions
@@ -142,12 +145,14 @@ class DatasetContract:
     calendar: str | None = None                              # `period.calendar`, else None
     version_column: str | None = None                        # `version_dimension.column`, else None
     versions: tuple[str, ...] = ()                           # `version_dimension.values`, in order
+    version_labels: tuple[str, ...] = ()                     # parallel to `versions`: each value's label
     period_column: str | None = None                         # `period.column`, else None
     additive_over: dict[str, tuple[str, ...]] = field(default_factory=dict)  # column -> its `additive_over`
     status_column: str | None = None                         # top-level `status_period`, else None
     hierarchy: tuple[str, ...] = ()                          # top-level `hierarchy`, top first, else ()
     dimensions: tuple[tuple[str, str], ...] = ()             # top-level `dimensions`: (column, class), declared order
     roles: tuple[tuple[str, str], ...] | None = None         # top-level `roles`: (role word, column), declared order; None: absent
+    dimension_labels: tuple[tuple[str, str], ...] = ()       # (dimension column, label_column), declared order
 
     @property
     def scoped(self) -> bool:
@@ -310,10 +315,10 @@ def _parse(raw: dict) -> DatasetContract:
             if period_column not in non_nullable:
                 raise ValueError(f"period.column {period_column!r} is nullable; a period column is declared "
                                  f"nullable: false")
-    version_column, versions = _parse_version(raw.get("version_dimension"), types, key)
+    version_column, versions, version_labels = _parse_version(raw.get("version_dimension"), types, key)
     status_column = _parse_status_period(raw.get("status_period"), types, non_nullable, scope, dependencies)
     hierarchy = _parse_hierarchy(raw.get("hierarchy"), types, non_nullable, scope, set(personal), dependencies)
-    dimensions = _parse_dimensions(raw.get("dimensions"), types, set(personal))
+    dimensions, dimension_labels = _parse_dimensions(raw.get("dimensions"), types, set(personal), dependencies)
     roles = _parse_roles(raw.get("roles"), types, set(personal))
     return DatasetContract(contract_id=contract_id, types=types, required=tuple(required),
                            key=key, scope=scope, dependencies=dependencies, rules=dict(rules),
@@ -321,7 +326,8 @@ def _parse(raw: dict) -> DatasetContract:
                            calendar=calendar, version_column=version_column, versions=versions,
                            period_column=period_column, additive_over=additive,
                            status_column=status_column, hierarchy=hierarchy, dimensions=dimensions,
-                           roles=roles)
+                           roles=roles, version_labels=version_labels,
+                           dimension_labels=dimension_labels)
 
 
 def _determined_by(dependencies: tuple[tuple[str, tuple[str, ...]], ...], column: str) -> frozenset[str]:
@@ -349,24 +355,48 @@ def _parse_status_period(value: Any, types: dict[str, str], non_nullable: list[s
     return value
 
 
-def _parse_dimensions(value: Any, types: dict[str, str], personal: set[str]) -> tuple[tuple[str, str], ...]:
+def _parse_dimensions(value: Any, types: dict[str, str], personal: set[str],
+                      dependencies: tuple[tuple[str, tuple[str, ...]], ...] = ()
+                      ) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]]:
     """The optional top-level `dimensions`: a mapping of a declared column to the class its values
     are members of, in declared order; else `()`. The class is a string here (this reader knows no
-    engine's classes). A personal column is refused: its values would become the labels every
-    viewer of a program is offered. ValueError names the key and the column."""
+    engine's classes), or `{class, label_column}`. A personal column is refused: its values would
+    become the labels every viewer of a program is offered. Returns `((column, class), ...)` and
+    `((column, label_column), ...)`. ValueError names the key and the column."""
     if value is None:
-        return ()
+        return (), ()
     if not isinstance(value, dict) or not value:
         raise ValueError(f"dimensions is a mapping of column to class; {value!r} is not")
+    classes: list[tuple[str, str]] = []
+    labels: list[tuple[str, str]] = []
     for col, cls in value.items():
         if not isinstance(col, str) or col not in types:
             raise ValueError(f"dimensions column {col!r} is not a declared column")
         if col in personal:
             raise ValueError(f"dimensions column {col!r} is personal data; a dimension's values are "
                              "offered as members, so a dimension column is never personal")
+        label_col = None
+        if isinstance(cls, dict):
+            unknown = sorted(str(k) for k in set(cls) - {"class", "label_column"})
+            if unknown or set(cls) != {"class", "label_column"}:
+                raise ValueError(f"dimensions column {col!r} is a mapping that holds exactly `class` and "
+                                 f"`label_column`; it carries {sorted(str(k) for k in cls)}")
+            label_col, cls = cls["label_column"], cls["class"]
+            if not isinstance(label_col, str) or label_col not in types:
+                raise ValueError(f"dimensions column {col!r} names label_column {label_col!r}, which is not "
+                                 f"a declared column")
+            if label_col in personal:
+                raise ValueError(f"dimensions column {col!r} names label_column {label_col!r}, which is "
+                                 "personal data; a label is shown to everyone who sees the value")
+            if col not in _determined_by(dependencies, label_col):
+                raise ValueError(f"dimensions column {col} names label_column {label_col}, which no dependency "
+                                 f"says {col} determines; two rows could give one value two labels")
         if not isinstance(cls, str) or not cls.strip():
             raise ValueError(f"dimensions column {col!r} names a class that is not a non-empty string")
-    return tuple((col, cls) for col, cls in value.items())
+        classes.append((col, cls))
+        if label_col is not None:
+            labels.append((col, label_col))
+    return tuple(classes), tuple(labels)
 
 
 def _parse_roles(value: Any, types: dict[str, str], personal: set[str]) -> tuple[tuple[str, str], ...] | None:
@@ -425,10 +455,12 @@ def _parse_hierarchy(value: Any, types: dict[str, str], non_nullable: list[str],
     return tuple(value)
 
 
-def _parse_version(version: Any, types: dict[str, str], key: Any) -> tuple[str | None, tuple[str, ...]]:
-    """`(column, values)` of the optional `version_dimension` block, else `(None, ())`. ValueError."""
+def _parse_version(version: Any, types: dict[str, str], key: Any
+                   ) -> tuple[str | None, tuple[str, ...], tuple[str, ...]]:
+    """`(column, values, labels)` of the optional `version_dimension` block, else `(None, (), ())`.
+    An item of `values` is a string (its own label) or `{value, label}`. ValueError."""
     if version is None:
-        return None, ()
+        return None, (), ()
     if not isinstance(version, dict):
         raise ValueError(f"version_dimension is a mapping of column and values; {version!r} is not")
     unknown = sorted(str(k) for k in set(version) - {"column", "values"})
@@ -444,7 +476,19 @@ def _parse_version(version: Any, types: dict[str, str], key: Any) -> tuple[str |
                          f"apart, so the key holds the version column")
     if not isinstance(values, list) or not values:
         raise ValueError("version_dimension.values is a non-empty list of strings")
-    for v in values:
+    labels: list[str] = []
+    values_out: list[str] = []
+    for item in values:
+        v = item
+        if isinstance(item, dict):
+            if set(item) != {"value", "label"}:
+                raise ValueError(f"version_dimension.values holds the mapping {item!r}; a mapping carries "
+                                 f"exactly `value` and `label`")
+            v, label = item["value"], item["label"]
+            if not isinstance(label, str) or not label.strip():
+                raise ValueError(f"version_dimension.values label for {v!r} is not a non-empty string")
+        else:
+            label = None
         if isinstance(v, bool):
             raise ValueError(f"version_dimension.values holds the boolean {v!r}; a version is a string, so quote it")
         if isinstance(v, int):
@@ -455,9 +499,11 @@ def _parse_version(version: Any, types: dict[str, str], key: Any) -> tuple[str |
             raise ValueError(f"version_dimension.values holds the date {v.isoformat()}; a version is a string, so quote it")
         if not isinstance(v, str) or not v.strip():
             raise ValueError("version_dimension.values holds only non-empty strings")
-    if len(set(values)) != len(values):
+        labels.append(v if label is None else label)
+        values_out.append(v)
+    if len(set(values_out)) != len(values_out):
         raise ValueError("version_dimension.values repeats a value")
-    return column, tuple(values)
+    return column, tuple(values_out), tuple(labels)
 
 
 class ContractViolation(Exception):
