@@ -50,7 +50,7 @@ Three rules apply to all of it:
 | 11. The cost of the direct path, by stage | perf | after the sandbox roll |
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
 | 13. Review: loading a deployment's code | saf | review before Chris reads |
-| 16. The card update that already exists, and the re-run | cortex and Lane 1 | asked 2026-12-04; blocks building |
+| 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered 2026-12-04; the architect to read it (decisions provisional until then) |
 
 Sections from other lanes arrive as placed packets, and fin copies them in under the owner's name.
 
@@ -749,6 +749,8 @@ Most of the route already exists:
 - **An answer already replaces its question in place, as a new stored answer linked by `derived_from_artifact_id`
   (`askFold.ts`).** *(Added at cortex's correction, 2026-12-04, section 16.)*
 - **Every stored change reaches every open screen through Electric and redraws by id.** *(The same correction.)*
+- **A plan refresh loop exists on the server** (`GET /plan/state_version`, `POST /plan/measure/{fn}`), **but stores
+  nothing and has no client on master.** *(Added from 16.5, 2026-12-04.)*
 
 What is missing:
 
@@ -1186,4 +1188,81 @@ is answered. Decision 5, how a late result is discarded, and what neighbouring c
 
 Cortex also corrects 10.2, "What exists today", to include the mechanism.
 
-(The answer goes here when it arrives: one text from cortex and Lane 1 together. Cortex's 10.2 correction is already in.)
+**The answer, from cortex and Lane 1 together (copied word for word from Lane 1's packet):**
+
+By cortex (the cortex-ui half) and Lane 1 (the server half), joined by Lane 1. Read from code at cortex-ui
+`76d5b58` and invincible-agent `origin/master` `4aebadde`. **Nothing here was seen on screen.**
+
+### 16.1 What exists: cortex-ui
+
+cortex's half stands as written in its proposal's "Addendum 2026-12-04 (2)", under "What exists". In short:
+
+1. **Electric** (`src/lib/electric.ts`, `src/lib/electricApply.ts`, `edbea7c`; batching `1264081`).
+   - One subscription per app to `answer_artifact_projection`. Every server write to an answer row reaches every open screen, and the store merges it by artifact id.
+   - This is how a pending card becomes its finished answer in place, and how cards stay in step: they all read one store.
+2. **The slot fold** (`src/lib/askFold.ts`, `GlobalCanvasStage.tsx:247-262`, `AnswersPanel.tsx:121`).
+   - An answer to a question is a new stored artifact linked by `derived_from_artifact_id`, drawn at the question's position and size, and listed as one entry. The first answer wins.
+3. **The Gantt drag and the ADR-0042 refresh, half built and cut back.**
+   - The drag (`src/lib/planDrag.ts`, `658f4ff`) calls `POST /plan/scenario/{id}/reschedule` and announces the new version (`src/lib/planVersion.ts`, `faf8217`).
+   - The trigger that recomputed live views, `useLiveViewRefresh.ts` calling `POST /artifacts/reevaluate`, was deleted in cortex-ui PR #31 (`93b5052`): that route never existed on the server.
+   - On master, nothing subscribes to the announcement.
+
+### 16.2 What exists: the server
+
+There is a refresh loop on the server, but no client drives it.
+
+| question | the server today |
+| --- | --- |
+| what triggers an update | A poll. `GET /plan/state_version` (`src/iagent/gateway.py:2688-2729`) returns `{state_ref, state_version}`. A plan write bumps the version: an op, a reschedule, a baseline op or a commit (`gateway.py:4313-4380`, forwarded to engine P through `_engine_p_write`). Engine P bumps the version in `agent_fleet/planning_agent/state.py:243-276`. No push, SSE, websocket, Restate or Dagster event is involved. |
+| what travels | `POST /plan/measure/{fn}` (`gateway.py:2590`), body `{state_ref, params}`, returns `{measure, output_uri, state_ref, state_version, rows, ...}`. Engine P serves it at `agent_fleet/planning_agent/main.py:436-529`. The Gantt's measure is `plan_schedule`. |
+| how a card's content is replaced | The server knows no card, slot or artifact id here. It sends the whole row set each time ("replaces them wholesale", ADR-0042 §4). |
+| how cards stay in step | Only by a shared `state_ref` (the baseline or a scenario) and its version. There is no canvas id and no fan-out. `/canvas/seed` (`gateway.py:5002`) composes a canvas once. |
+| stored? | No. A measure result is not stored. Plan state is engine P's in-memory `PlanStore` (`state.py:187`). |
+| late results | Nothing discards one. The only thing to compare is the `state_version` echoed in each measure response. |
+
+**cortex's three questions:**
+- **Does a reschedule rewrite an answer row?** No. `plan_reschedule` (`gateway.py:4342`) forwards to engine P's `/scenario/{id}/reschedule` (`main.py:862`), which appends ops in memory. Nothing is written to `answer_artifact_projection` or the graph.
+- **Does anything on the server re-evaluate a stored answer?** No. There is no reevaluate route and no job that rewrites stored answers.
+- **Is `created_at` the accepted time?** No. It is set once, when the artifact node is first written to the graph (`ON CREATE SET a.created_at = $now_ms`, `answer_artifact_writer.py:456,488-490`). So it is the time the result was written. The projector copies it (`projector/apply_loop.py:605`).
+
+**Who calls the loop.** In cortex-ui master, `fetchPlanStateVersion` is called only by `planVersion.ts`, whose announcement has no subscriber. Nothing outside the generated types calls `POST /plan/measure/{fn}`. So the two halves agree: **on master, nothing redraws the Gantt after a drop.** Chris's account of an in-place Gantt update may come from an earlier build or a different screen. Naming the screen and build, or a sandbox look, settles it.
+
+**Where it came from.** `e64670d68` (engine P's verbs and versioned store), `3b6631cc1` (`/plan/measure`), `3b72000f0` (the `state_version` poll) and `254264793` (the plan write routes), all 2026-08-21 to 08-26. They went straight to master with no PR, as did cortex's `faf8217`, `658f4ff` and `edbea7c`.
+
+### 16.3 Reuse, extend or separate
+
+**One mechanism: extend the stored-answer path (pieces 1 and 2), and don't build re-runs on the plan refresh loop.**
+
+- A re-run is a stored answer written by the server. Electric delivers it, and the slot draws the newest answer in its chain. The fold changes in two ways: it follows a chain of re-runs, and the latest wins.
+- **Why not reuse `/plan/measure` and the version poll.** Four reasons:
+  - it stores nothing, so a reload or a second viewer never sees the re-run;
+  - it has no card or answer id, so it cannot be tied to the answer it changes;
+  - it carries no `measure_version` or method hash, so §8's refusal has nothing to check;
+  - it would be a second way to draw a card in place, which needs a stated reason, and there isn't one.
+- **The case it does answer is a different one:** the same settings over plan state that moved. If that case is ever built (ADR-0042's re-evaluation), it should also write through the stored answer, by the rule in 16.4, so there is still one way to draw.
+
+### 16.4 The three decisions, revisited
+
+- **Decision 5 holds, and it matches what exists.** An answer to a question is already a new stored artifact, linked and drawn in the old slot. One rule covers both:
+  - a new stored answer whenever what was asked changes (a question answered, or settings changed);
+  - an overwrite only when nothing asked changed and only the state underneath moved (ADR-0042's case, which has no server route today).
+- **A late result from an earlier change is never drawn over a newer one.** The order is stored, so a reload or a second viewer sees the same thing:
+  - The gateway stamps every re-run with a new field, **`accepted_at`**, at admission. It's epoch milliseconds like `created_at`, set in the same place the gateway admits the request.
+  - `created_at` can't serve, because it is the time the result was written. A slow earlier run would be written later and win.
+  - `valid_as_of` can't serve either. It is stamped at admission today, but it means "the data as of", and the as-of reader may set it from the data. Ordering must not depend on it.
+  - The fold draws the chain's largest `accepted_at`, with ties broken by id. A late earlier result is stored and listed in the chain's history, but not drawn.
+- **Other cards on the canvas: changing one card changes only that card.**
+  - Nothing ties cards' settings together today. ADR-0042 shared a plan, not settings.
+  - A card that silently follows its neighbour changes an answer the person didn't touch, and runs need-to-know against a request they didn't make.
+  - A canvas-level setting (for example "period, for every card that declares a period") can be a separate, visible control. It sends one re-run per card that declares the parameter. Each is a new answer, checked in full, under the same rules. Cards that don't declare it are left alone and say so.
+  - cortex proposes this as step 5, for the architect to decide. Lane 1 agrees.
+
+### 16.5 Correction to §2, "What exists today"
+
+Add:
+- An answer already replaces its question in place, as a new stored answer linked by `derived_from_artifact_id`.
+- Every stored change reaches every open screen through Electric and redraws by id.
+- A plan refresh loop exists on the server (`GET /plan/state_version`, `POST /plan/measure/{fn}`), but stores nothing and has no client on master.
+- No server route recomputes a stored answer. ADR-0042's `/artifacts/reevaluate` was never built.
+
+*(fin: §2 above is 10.2 in this note. Its first, second and fourth items were already added to 10.2 at cortex's correction. The third, the plan refresh loop, is added there now.)*
