@@ -43,9 +43,9 @@ Three rules apply to all of it:
 | 4. The test kit, and what a person sees when an overlay fails | fin | first draft below |
 | 5. One worked example, end to end | fin, with cortex's card | done 2026-12-04: referents and labels in the payloads, a filter on an attribute (5.5), the card on a canvas (5.6) |
 | 6. An outline for a contributor's guide | fin | first draft below |
-| 7. Delivery from the deployment's repository | Lane 1 | after the 0.4.96 cut and roll |
-| 8. How the engine refuses an overlay | Lane 1 | after the 0.4.96 cut and roll |
-| 9. The re-run route | Lane 1 | after the 0.4.96 cut and roll |
+| 7. Delivery from the deployment's repository | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8); gov asks that the copy refuse any top-level file but the package, the cases and the kit report, with the path entry last (gov's PR comment 7414506126) |
+| 8. How the engine refuses an overlay | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8); gov asks who may call `GET /measure_rows` (8.4), and an 8.7 row for a gone measure (gov's PR comment 7414506126) |
+| 9. The re-run route | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word); gov asks that a gone measure be `value_refused`, not `measure_refused` (9.2 step 9, 9.5; gov's PR comment 7414506126); open items in 9.7 |
 | 10. Controls on the card, folded into the phase display | cortex | in, 2026-12-04, with the addendum 10.11 |
 | 11. The cost of the direct path, by stage | perf | after the sandbox roll |
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
@@ -195,7 +195,7 @@ candidates, flow) until a case shows it is needed. Section 15 lists this as an o
 | only declared columns | the read keeps the roles the row names and the dimensions the contract declares. Any other column is never read, so it cannot be grouped, filtered or returned. |
 | the as-of | from the read receipt, on the answer, as today. |
 | evidence and drill | built by the platform from each group's key and input rows. The function never returns an id, so it cannot invent one (gov 12.3). |
-| method and provenance | `method: {measure_id, name, version, module_sha256, package, commit, interface}` on every answer. |
+| method and provenance | `method: {measure_id, name, version, module_sha256, package, commit, interface, overlay_digest}` on every answer from an overlay measure. A built-in measure's carries no `package`, `commit` or `overlay_digest` (8.3). |
 
 The engine hands the function no client, no credentials, no URN and no clock (in version 1 that
 is what it is handed, not what it can reach: 1.6). Its return is checked
@@ -598,7 +598,7 @@ test an algorithm before it connects any real data.
 
 | when | what happens | what the person sees |
 | --- | --- | --- |
-| at start: the commit, the interface version, the report or a module check doesn't match | the engine refuses the overlay (whether that means the whole engine or only those rows is asked in 14.2, and Lane 1's section 8 says how it reads) | the measure isn't on the menu. An administrator sees the reason in the log, naming the file and the check. |
+| at start: the commit, the interface version, the report or a module check doesn't match | the engine refuses the overlay. Lane 1 recommends that the whole engine refuses to start (8.2); that is asked in 14.2, item 5 | the new pin never serves: the pod at the previous pin keeps serving (8.2), so the measure isn't on the menu, or stays at its previous version. An administrator sees the reason in the log, naming the file and the check. |
 | at run time: the function raises an error, exceeds its time limit, or returns an undeclared key, a missing key or a wrong type | the run is refused whole | a refusal card: "*Cost performance* (1.0.0) could not be computed for these settings. Nothing from it is shown." With the trace id. **Never a partial table, and never the unchecked output.** |
 | on a re-run from a control | the same refusal | the previous result stays, labelled "still showing the previous settings", with the reason beside the control (cortex's 10.5) |
 | a control value is refused (3.4) | nothing runs | the reason beside the control, and the previous result stays |
@@ -753,7 +753,8 @@ measures' group counts from the 0.4.96 run, on the sample dataset, so they set a
 deployment's figure.)*
 
 **Step names** (saf, judgement): `overlay_time_limit`, `overlay_busy`, `overlay_input_too_large`.
-Lane 1 words them, with their status codes, in section 8.
+8.5 gives each its outcome and status code, which agree with the outcomes above, and adds
+`input_refused`, `measure_changed`, `overlay_failed` and `overlay_output_invalid`.
 
 **Tests.** 4.4's section 6, with three changes:
 - test 2 goes, with the per-call limit;
@@ -1209,13 +1210,281 @@ by a test as written, as chapter 1's is.
 
 (Lane 1.)
 
+### 7.1 What exists
+
+The chart's `policyOverlay` already delivers YAML from a deployment's private repository (`_helpers.tpl` 668 to 827):
+- An init container fetches the repository at `policyOverlay.ref`. A full 40-hex sha is fetched as itself and compared after checkout, and a mismatch exits the pod's start (757 to 759). Anything else is fetched as a tag. A branch has no tag ref, so it fails at the fetch.
+- It copies the named directories, each a plain name, into an `emptyDir` that the main container mounts **read-only**. The clone itself is mounted only in the init container.
+- One environment variable per row points the engine at its directory.
+- `GIT_REF` is in the pod template, so a changed ref rolls the pods that use it.
+- The repository and its read credential are the policy seed's: one repository, one credential, with TLS verification kept on.
+
+What it does not do: carry Python, record a digest of what it copied, refuse a tag for code, or refuse packaging files. Each of those is added below. Nothing here installs anything, and nothing below adds an install.
+
+### 7.2 What carrying code adds
+
+1. **A code row, for the finance engine only.** A new values block beside `components`:
+   ```yaml
+   policyOverlay:
+     ref: <40-hex commit sha>
+     code:
+       finance-agent:
+         dir: measures            # a plain directory name in the repository
+         package: deploy_measures # the one importable package the overlay provides
+   ```
+   The render fails if `code` names any component other than the finance engine, the one engine with the measure loader. So the gateway's pod and every other pod never receive overlay code. This is half of closing the late load in the gateway's `/menu_blocks` (13.5 point 2); 8.4 is the other half.
+2. **A full commit sha only, when `code` is set.** The render fails on a tag, with "policyOverlay.ref must be a full 40-hex commit sha when policyOverlay.code is set: a tag can move". There is no default. YAML-only overlays keep accepting a tag, as today. One `ref` pins both, so one reviewed commit is one state: the kit (4.1) checks the rows and the code together, and they can't drift apart.
+3. **The copy refuses what isn't source.** For the code directory, the init container exits non-zero, naming the file, if the directory holds, at any depth:
+   - `pyproject.toml`, `setup.py`, `setup.cfg`, any `requirements*.txt`, or a `.pth` file (13.5 point 3: refused, not run);
+   - a native or compiled file (`.so`, `.pyd`, `.dll`, `.pyc`);
+   - a symbolic link, which could point outside the copy.
+
+   Only `.py` source, the cases files and `measure-kit-report.json` are copied. The guide (section 6, chapter 7) states that list.
+4. **A digest of what was delivered.** After the copy, the init container writes a marker beside the code: the commit it checked out, and a sha256 over the sorted list of each copied file's path and sha256. That is the **overlay digest**. The engine recomputes it at start and compares (8.2, step 1).
+5. **The engine imports the package from the copy, once, at start.**
+   - The package name must be a plain identifier, and it must not already be importable from the image. A package named `decimal` or `agent_fleet` would otherwise shadow the platform's own.
+   - The copy's directory is added to the import path once, at start, and only after that check.
+   - Every code row's module must be `<package>.<name>`, and the file it resolves to must lie inside the copy (8.2, step 4). Built-in rows are unchanged.
+6. **No installing.** The init image is the git image and runs only `git` and `cp`. The overlay's libraries are the engine image's, and section 13's list (`PURE_IMPORTS`) is what it may import. A seal greps the rendered engine and init templates for an install command (`pip`, `uv`, `easy_install`, a package manager), and a mutant that adds one goes red.
+
+### 7.3 The order, for a deployment
+
+1. The deployment's team writes the algorithm and its cases in their own repository, and runs the kit in their own CI (4.1). The kit writes `measure-kit-report.json` for that commit.
+2. Their reviewers apply sections 12 and 13's checks, including the four routes past the lint (13.2).
+3. They merge, and pin that commit's full sha in **their own** values file. The code and the pin never enter this repository.
+4. They render with `--dry-run` and read the diff: the ref and the code block, and nothing else, should change.
+5. They roll. The finance engine restarts, and so does every pod that takes YAML from the same ref.
+6. They read back the engine's start line (8.2): commit, digest and the number of overlay rows loaded. Then they check that the measures are on the menu.
+
+To undo, pin the previous sha and roll again. A commit is never re-tagged and never moves, so the previous pin brings back exactly the previous code.
+
+### 7.4 What this section does not change
+
+- The repository credential, how it is configured, and TLS verification: unchanged from the policy overlay.
+- YAML overlays: unchanged. They keep tags, and they gain no copy rules.
+- This repository carries the kit, the guide and the guide's invented example, never a deployment's code.
+
+### 7.5 Tests, each with its control
+
+| rule | the test removes it and expects red | the control |
+| --- | --- | --- |
+| code needs a full sha | a tag with `code` set renders (a second case: a branch name with `code` set) | the same tag without `code`, which renders |
+| code goes to the finance engine only | `code` under another component renders | `code` under the finance engine, which renders |
+| the fetched commit is the pin | the compare deleted, so a different commit starts the pod | the pinned commit, which starts |
+| no packaging or native files | a code directory holding `pyproject.toml` is delivered (one case each for `setup.py`, `setup.cfg`, `requirements.txt`, a `.pth`, a `.pyc`, a `.so` and a symbolic link, plus one with the file in a subdirectory) | the same directory without it, delivered |
+| no install anywhere | an install command added to an engine or init template, and the seal stays green | the templates as rendered, which pass |
+| the answer names what ran | an overlay answer's `method` without `commit` or `overlay_digest`, or with values other than the marker's | a built-in measure's answer, whose `method` carries neither |
+| a package can't shadow the platform | an overlay package named `decimal` loads | an unused name, which loads |
+
 ## 8. How the engine refuses an overlay
 
-(Lane 1.)
+(Lane 1.) This answers 13.6, 14.2 item 5 and 1.4's "Section 8 says how that refusal reads". It also gives the step names and status codes asked in 4.3.1, gov's late-output ask, and gov's condition on `measure_refused`.
+
+### 8.1 Two places, two behaviours
+
+- **At start**, a refused overlay stops the engine from starting (8.2). It never reaches a question.
+- **At run time**, a refused run refuses that one run whole (8.5). The engine keeps serving everyone else.
+
+### 8.2 At start: the engine does not start
+
+**For 14.2 item 5, Lane 1 recommends the whole engine, not only the overlay's rows.** It is how a malformed built-in row behaves today, and it is what saf's 13.5 point 2 asks: "a malformed overlay refuses the boot".
+- **A bad pin never reaches anyone.** The engine's Deployment sets no strategy, so it takes Kubernetes's default rolling update. With one replica, that never takes the old pod down before the new one is Ready. The new pod exits before it is Ready, so the old pod, at the previous pin, keeps serving everyone. The roll doesn't complete, and the post-roll Deployment count shows it.
+- **Refusing only the rows would roll "successfully" and quietly empty the menu.** Every person would lose those measures, and every stored answer from them would stop re-running. That is a silent change for everyone, made by the people least placed to see it.
+- **A pod that has started once starts again.** The pin can't move under a running deployment, so a restart reads the same bytes that already passed.
+- **The cost, stated:** on a fresh install, or on the first roll after a node loss with no old pod left, a bad pin leaves the finance engine down until the pin is fixed. The kit (4.1) exists so that this is found in the deployment's CI, not here.
+
+**The checks, in order.** Each runs before the rows join the engine's table, and each refuses the start:
+
+| step | refuses when | step name |
+| --- | --- | --- |
+| 1 | the delivery marker is missing, its commit isn't the pinned sha, or the recomputed digest differs from the marker's | `overlay_not_delivered`, `overlay_commit_mismatch`, `overlay_digest_mismatch` |
+| 2 | `measure-kit-report.json` is missing, names another commit, records a failed step, or its module and cases hashes differ from the delivered files' | `overlay_kit_report_mismatch` |
+| 3 | the package name isn't a plain identifier, or is already importable from the image | `overlay_package_shadows` |
+| 4 | a code row names a module outside the pinned package, or its file resolves outside the copy (13.6) | `overlay_module_outside_package` |
+| 5 | a row's `computation.interface` isn't in the engine's supported set, or the row and the module disagree (1.4) | `overlay_interface_unsupported` |
+| 6 | any of today's row checks: the import lint, `VERSION`, the signature, the outputs, a slot with no label (1.7) | `overlay_row_invalid`, with today's loader message |
+
+**What the refusal says.** One log line, then the process exits with a non-zero code kept for this case, so it is never mistaken for a crash:
+```
+overlay_refused step=overlay_module_outside_package file=measures/cpi.py check="module agent_fleet.finance_agent.cost is outside package deploy_measures" commit=<40-hex> digest=<first 12 hex>
+```
+- It names the file, the check, and what was expected and found: names and hashes only.
+- It never logs file contents, row values or an exception's message, for the reason 4.2 gives.
+- On the cluster this shows as a pod that never becomes Ready, with that line as its last log.
+
+**What a person sees:** nothing new. The old pod answers as before. With no old pod, the finance measures are not on the menu, and a question that needs them gets today's "engine unavailable" refusal.
+
+**When the start passes**, the engine logs one line: `overlay loaded commit=<40-hex> digest=<12 hex> package=<name> rows=<N> interface=<n>`. The deployment's read-back in 7.3 step 6 reads that line.
+
+### 8.3 Where the answer carries the commit and digest (13.5 point 1)
+
+On every answer from an overlay measure, the stored answer's `method` block carries the values the engine checked at start:
+`method: {measure_id, name, version, module_sha256, package, commit, interface, overlay_digest}`.
+That is 1.3's block plus `overlay_digest`. A built-in measure's `method` carries no `commit`, `package` or `overlay_digest`. So "which code produced this figure" is read from the answer itself, and the digest ties it to the exact files delivered.
+
+### 8.4 Nothing loads after start (13.5 points 2 and 5)
+
+- **In the engine.** Today each answer's `import_module` is a lookup of a module already loaded at start (13.5 point 2, inferred). This design states it as a rule: **after start, no module is imported that wasn't imported at start.** Call-time lookups go through the start table, by the row's id, and never by a name from a request, a control value or a model's output. No environment read at call time selects code: the import path is set once, at start. An id that contains a dot or a path separator is refused before any lookup.
+- **In the gateway: the late load is removed, not guarded.** `/menu_blocks` calls `load_measure_verbs()` on its first request for each environment key (`src/iagent/menu_blocks.py` 147 to 153). That imports measure modules inside the gateway's process, at request time.
+  - Instead, the gateway reads the rows **as data** from the finance engine's start table, through a read route on the engine (proposed name `GET /measure_rows`: each row's verb, menu, cells, labels and method, and no code). It caches them per engine start, keyed by the engine's overlay digest.
+  - The route takes no parameter that selects a row by module or path. The gateway uses its reply as data only and never imports anything named in it.
+  - As a new route, it adds its row to the gating manifest and to the regenerated OpenAPI in the same PR.
+  - With 7.2 item 1, the gateway's pod has no overlay code at all, so even a regression couldn't import it there.
+  - Spec D (the parameters served on `/askable_measures`) reads from the same place, so step 1's server side and this change don't diverge.
+
+### 8.5 At run time: the order of the checks, and what each refusal is
+
+gov's condition (4.3.1) settles the order: a refusal that keeps the figures (`measure_refused`) comes only after this person's checks have passed. So the engine runs every check that reads the person first, then the checks that don't:
+
+| order | check | step name | outcome | engine status |
+| --- | --- | --- | --- | --- |
+| 1 | each value against the declarations and the person's options (3.4) | `value_refused` | `value_refused` | 422 |
+| 2 | the person's read of every input (3.2 step 1): refused or unavailable | `input_refused` | `value_refused` | 422 |
+| 3 | groups in this run over the cap (2,000 `per_group`, 500 `over_periods`; 4.3.1) | `overlay_input_too_large` | `value_refused` | 422 |
+| 4 | re-run only: the measure's `version` or `module_sha256` differs from the stored answer's (section 15) | `measure_changed` | `measure_refused` | 409 |
+| 5 | no slot among the 4 within the rest of the 2 s (4.3.1) | `overlay_busy` | `measure_refused` | 503 |
+| 6 | the run passes 250 ms, read by the deadline wait and after the last call (4.3.1); the refusal comes at about the limit, or late by one native call that holds the interpreter lock | `overlay_time_limit` | `value_refused` | 422 |
+| 7 | the function raised, on rows read in full | `overlay_failed` | `measure_refused` | 500 |
+| 8 | a call returned an undeclared key, a missing key or a wrong type (1.2) | `overlay_output_invalid` | `measure_refused` | 500 |
+
+- **The body is the same for every refusal:** `{"refused": "<step name>", "outcome": "value_refused" | "measure_refused", "trace_id": "<id>"}`. The gateway decides from `outcome` alone, never from the status code or the reason text. A missing or unknown `outcome` is `value_refused`, the doubt rule. A status code is there for logs and for a caller that only reads status.
+- **The gateway never retries an overlay refusal.** `overlay_busy` is marked retryable for the person ("try again in a moment"), and the person decides.
+- **On the stream**, each refusal is today's `pipeline_error` event, with `cause` set to the step name and a new `outcome` field. As every refusal does today, it is written onto the stored answer, so a reload draws the same refusal. The card's wording is 4.2's. `overlay_input_too_large` keeps its own sentence ("too many groups for one card: add a filter or group by fewer dimensions"), which gov allowed, because the count is of rows the person can already see.
+- **Steps 1 to 3 run for a first question and a re-run alike.** Step 4 is a re-run's only. Steps 5 to 8 run only for an overlay measure; a built-in has no slot cap and no deadline in this design.
+
+### 8.6 A late result goes nowhere (gov's ask)
+
+- A run that refuses at its deadline drops its reference to the abandoned call. The call's result, or its exception, is never read into any run, stored or cached.
+- The slot is freed by the call's own completion, not by the refusal (saf, 4.3.1). The completion handler frees the slot and does nothing else with the result. If the call raised, the handler logs the exception's type and the step, never its message.
+- Each run builds its output only from its own list, after every group has passed every check (saf's two conditions). So a value that arrives late can't reach the next run in the same slot.
+- The tests are 4.3.1's:
+  - saf's held-slot test, as drafted: a call blocked on an event is refused at the deadline, and its slot stays held until the call returns. The mutant frees the slot at the refusal.
+  - gov's marked value, which must appear nowhere.
+
+### 8.7 Tests, each with its control (beyond 4.3.1 and 3.4)
+
+| rule | the test removes it and expects red | the control |
+| --- | --- | --- |
+| a refused overlay stops the start | the refusal turned into "skip the row", so the engine starts and the measure is missing | a valid overlay, which starts |
+| each start check fires (one case per row of 8.2's table) | that check deleted | the same overlay with the defect removed |
+| the refusal line holds no content | the module's exception message, or a row value, logged | a refusal from a module that raises with a value in its message: the value is absent from the log, and the step name is present |
+| nothing imports after start | the loader re-run per answer: after start, a full answer and a re-run add a key to `sys.modules` | the same two calls with the start table, which add none |
+| the gateway imports no measure module | `/menu_blocks` calling `load_measure_verbs()` again: its first request adds an overlay key to `sys.modules` (red on master today, with an overlay set) | the gateway reading `/measure_rows`, which adds none |
+| an id outside the start set is refused (13.5 point 5) | an id reaching `import_module` | an id in the start set, which answers |
+| a dotted or path-like id is refused before any lookup (13.5 point 5) | an id holding `.` or a path separator reaching `import_module` | a plain id in the start set, which answers |
+| `import_module` is called only where it is today (13.5 point 5, the optional seal) | a new `import_module` call site in the loader or the engine, and the seal stays green | the four sites listed in the seal, which pass |
+| `measure_refused` comes after the person's checks | step 4 or 5 moved before step 2: a withdrawn grant with a changed hash, or a full pool, gives `measure_refused` | the same changed hash, or full pool, with the grant in place, which gives `measure_refused` (3.4's row) |
+| the gateway reads only `outcome` | the outcome taken from the status code (a 503 meaning `measure_refused`) | a body with `outcome: value_refused` and status 503, drawn as `value_refused` |
 
 ## 9. The re-run route
 
-(Lane 1.)
+(Lane 1.) This answers 10.6's open questions for Lane 1: the field names, long lists (14.1: "Long lists get a search route. Lane 1 proposes it in section 9"), and section 15's two calls a re-run must not make. It builds on 10.6.2's approved layout and on the ruled build order (14.1).
+
+### 9.1 Where it goes
+
+**A re-run is a new field on the turn cortex already sends, `POST /orchestrate`,** beside `askable_pick` and `seed_panel`, not a new route. That way it comes back on the same stream as a pick (10.6.3), with the same cell fields (`active_persona`, `active_domains`) and the same need-to-know entry as every turn. The field names below are Lane 1's proposal for cortex to confirm:
+
+```json
+"rerun": {
+  "of": "<the stored answer's id>",
+  "bindings": { "period": "FY26-Q3", "group_by": ["org", "cost_type"], "cpi_floor": "0.95" },
+  "filters": [{ "dimension": "org", "in": ["N", "S"] }]
+}
+```
+- `bindings` is `Record<string, string | string[]>` for this field only. A number is a decimal string, never a JSON number (section 15). `askable_pick` keeps its own type.
+- `filters` is a list of "is one of" per dimension.
+- **Unknown keys inside `rerun` are refused, not ignored.** That includes `measure` and `verb` (3.4).
+- Step 5's canvas change is its own request (17.4.3), and this field doesn't carry `canvas_id`. The server stamps `canvas_id` on the answers that request fans out (9.2 step 10).
+
+### 9.2 What the server does, in order
+
+1. **The bearer is verified**, as on every turn.
+2. **The body is refused before the stream opens** (status 422, `rerun_body_refused`) if a `rerun` comes with a non-empty `message`, `askable_pick`, `answering_artifact_id`, `seed_panel`, `spoken_slot` or `spoken_answer`, or with an unknown key inside it.
+3. **`of` is loaded, for its owner only.** Not found, and not the caller's own, get **one** refusal: 404 with the same detail, byte for byte ("no such answer"). The archive route already refuses a non-owner with 404 (`gateway.py`, `_set_archive`). Re-running is owner-only even where the caller may read the answer.
+4. **`of` must be the newest answer in its fold** (17.7 (5): the chain with no `canvas_id`, or the chain of one canvas). Otherwise the refusal is 409 `rerun_not_newest`, naming the newest id. That id is in the caller's own chain, so naming it shows them nothing new. This holds decision 7 (controls only on the newest) on the server, not only on the card.
+5. **The measure comes from the stored answer:** its verb, its subject, and its `method` (`version`, `module_sha256`). Nothing in the body can change them.
+6. **Every value is checked, every time** (3.4, gov's 12.1). Each binding must be a parameter the measure declares, of the declared kind, with a value in this person's options worked out now. An optional parameter left out takes its declared default, recorded as `default`. A required one left out refuses the run (`value_refused`). The run's own read (3.2 step 1) then authorises the rows, whatever the options read said.
+7. **`accepted_at` is stamped at admission:** epoch ms on the server's clock, before dispatch, never by the client (17.7, confirmed).
+8. **Admission.** Lane 1's proposal stands: a direct-path re-run takes no answer slot, because it makes no model call (17.7 (4)). **It isn't promised until perf's burst** (4.3.1) shows a filled re-run calls no model. Until then, a re-run is admitted like a pick and takes a slot.
+9. **Dispatch goes straight to the measure's engine**, with the stored subject, the checked bindings and filters, and the stored `method` as `expect_method`. The engine runs 8.5's checks in order; step 4 compares `expect_method` with what it loaded.
+   - **No `/route_intent` and no `/find_compatible_verbs`.** The verb is the stored answer's. Whether the verb still exists is the engine's own start table, so a measure that is gone is `measure_changed` (8.5 step 4).
+   - **No `/render_ui` model fallback.** The card is drawn from the measure's declared presentation (1.2). If the declaration can't draw it, the re-run is refused (`measure_refused`); it never falls back to a model.
+10. **A new stored answer is written, refused or not,** with:
+    - `rerun_of: <of>`, `accepted_at`, `canvas_id` (empty for a single card), and `rerun_cause`: `control`, `data_changed` (9.4) or `canvas` (step 5);
+    - `resolved_intent.settings` in step 1's shape. A value equal to the stored answer's keeps its stored `source`. A value changed on the card is `picked`. A value left out is `default`;
+    - `outcome`: `applied`, `value_refused` or `measure_refused`. A refused re-run has no figures. The card draws `measure_refused` with the figures of the newest `applied` answer in the chain, dimmed and marked "not applied" (17.7 (2)).
+11. **The stream** sends the same events as a pick. Its last event carries the new answer's id, `rerun_of` and `outcome`, and cortex replaces the card's content in place (10.6.3).
+
+### 9.3 The options read, and the search route for long lists
+
+**The options are served on the body route cortex already reads,** `GET /answers/{id}/body`, as the top-level `controls` key beside `resolved_intent` (17.7, Lane 1's answers). They are worked out for this person at read time and never stored (10.11).
+```json
+"controls": {
+  "of": "<id>",
+  "measure": "<verb>",
+  "measure_version": "<method.version>",
+  "params": [
+    { "name": "period", "label": "Period", "kind": "one", "required": true,
+      "value": "FY26-Q3", "value_label": "FY26 Q3", "source": "spoken",
+      "options": [{ "value": "FY26-Q3", "label": "FY26 Q3" }] },
+    { "name": "org", "label": "Organisation", "kind": "filter",
+      "value": [], "source": "default", "search": true }
+  ],
+  "rerun": "allowed"
+}
+```
+- `controls` is served only to the answer's owner, and only on the newest answer of its fold. Anywhere else the key is absent, and cortex draws the settings read-only from `resolved_intent.settings`.
+- `rerun` is `"allowed"`, or a reason sentence when it isn't (for example, the measure changed since this answer). Cortex draws the sentence and no controls (10.6.1).
+- **A parameter with more than 50 values for this person** carries `"search": true` and no `options`. 50 is a placeholder; cortex says what it can draw.
+
+**The search route:** `GET /answers/{id}/controls/{param}/values?q=<text>&after=<cursor>&limit=<1..50>` returns `{"values": [{"value", "label"}], "next": "<cursor>"?}`. It follows 3.4's three rules:
+- **It searches only this person's authorised values.** It is the same read as the options, for this person, now. `q` matches a value or its label, case-insensitively, within that read.
+- **No count or hint of anything unseen.** There is no total, and `next` is present only if more *authorised* matches exist. The cursor is opaque and is tied to the person and the answer.
+- **An absent value and an unseen one get the same reply:** an empty `values`, the same status, and the same shape.
+
+Not the owner, or no such answer: the same 404 as 9.2 step 3. An unknown `param`: 404 with one detail for all unknown names.
+
+### 9.4 Refresh on changed data takes the same route (16.7)
+
+Refresh is step 4 in the ruled order, and it is this route with three differences:
+- **What starts it:** a scenario write that names `canvas_id` and `answer_id` (16.7.1), not a control.
+- **What changes:** nothing in the settings except the canvas's `state_ref`. Every other value is the stored answer's, with its stored source.
+- **What is recorded:** `rerun_cause: data_changed`.
+
+Everything else is 9.2 steps 3 to 11. It runs as the person who made the write (the 11-19 ruling), checks every value again, gets an `outcome` per answer, and stores a new answer and never overwrites one (16.7.3). Once this covers the plan case, the unused plan refresh routes go (16.7.4).
+
+### 9.5 Refusals of the route itself
+
+| when | status | `cause` / detail | outcome |
+| --- | --- | --- | --- |
+| a forbidden companion, or an unknown key in `rerun` (incl. `measure`, `verb`) | 422, before the stream | `rerun_body_refused` | none: nothing ran |
+| `of` not found, or not the caller's | 404, before the stream | "no such answer", one text for both | none |
+| `of` not the newest in its fold | 409, before the stream | `rerun_not_newest`, with the newest id | none |
+| a value refused, or an input refused or unavailable | on the stream | 8.5 steps 1 to 3 | `value_refused` |
+| the measure changed, or is gone | on the stream | `measure_changed` | `measure_refused` |
+| an overlay refusal | on the stream | 8.5 steps 5 to 8 | as 8.5 |
+
+The three refusals before the stream run before admission, so they take no slot and store no answer.
+
+### 9.6 Tests, each with its control (beyond 3.4's rows)
+
+| rule | the test removes it and expects red | the control |
+| --- | --- | --- |
+| a re-run makes no model call and no routing call | `/find_compatible_verbs`, `/route_intent` or the model client called (doubles that fail if called) | a first question, which still calls them |
+| a forbidden companion is refused | `askable_pick` beside `rerun` ignored (one case each for the six fields) | `rerun` alone, which answers |
+| only the newest is re-run | an older answer in the chain re-run | the newest, which re-runs |
+| an unchanged value keeps its source | every re-run value recorded `picked` | a changed value, which is `picked` |
+| `accepted_at` is the admission time | stamped when the run finishes (a run held by a double past admission) | a run that isn't held: the two stamps are equal to within the hold |
+| a refused re-run is stored with its outcome | the refused re-run stores nothing, so a reload loses the refusal | an applied re-run, stored with `applied` |
+| the search reply is the same for absent and unseen | the two replies differ in status, shape or `next` | a value the person can see, which is returned |
+| the search shows no count | a total, or `next` when no more authorised matches exist | `next` when more authorised matches exist |
+| `controls` only for the owner, on the newest | `controls` served to a reader who isn't the owner, or on an older answer | the owner, on the newest |
+
+### 9.7 Still open
+
+- **The answer-slot exemption** (9.2 step 8): waits for perf's burst.
+- **The inline limit of 50** (9.3): cortex's to set.
+- **Can an archived answer be re-run?** Lane 1 proposes yes: archive hides and never revokes (the body route's own rule), and the re-run is checked in full regardless. The architect may say no.
 
 ## 10. Controls on the card
 
@@ -1581,6 +1850,8 @@ So 1.6's "probably get past the check" is now a fact for four routes: `__import_
 
 **13.6 Needed from Lane 1's section 8.** Lane 1's section 8 to state: that the engine refuses a boot when an overlay row names a module outside the pinned package; what the refusal says and where the answer's evidence carries the commit and digest (point 1); and that a malformed overlay stops the boot, not the first question (point 2). saf does not write those.
 
+*(fin, 2026-12-04: Lane 1's 8.2 to 8.4 answer 13.6, and saf confirmed that they meet it once the gaps saf named were closed, in Lane 1's revision of 14:33Z.)*
+
 **13.7 Still open, not answered here.** The time limit for a running function (4.2). A memory bound has no mechanism in the engine today; the design must say whether one exists.
 
 *(fin, 2026-12-04: section 13 is accepted (14.1). The late module load in the BFF's `/menu_blocks` (point 2) is closed as part of this design, in Lane 1's section 8. fin proposes values for the time limit and the memory bound in 4.3, for saf to settle the mechanism and perf the values.)*
@@ -1651,7 +1922,9 @@ So 1.6's "probably get past the check" is now a fact for four routes: `__import_
    warning in the kit's first version and failing from the second, once deployments have had one
    release to add cases.
 5. **A refused overlay at start takes out only its own rows, or the whole engine** (4.2, Lane 1's
-   section 8). Today a malformed built-in row stops the engine from booting.
+   section 8). Today a malformed built-in row stops the engine from booting. Lane 1 recommends the
+   whole engine (8.2): with one replica, a bad pin never takes down the pod that is serving, and
+   refusing only the rows would quietly empty the menu for everyone.
 6. **Where the live phase reports go** (10.9, row 4), since they are not in the ruled order. Cortex
    recommends step 6, last: they need server work nobody has planned yet (12-03 asks 1 and 2), and no
    other step depends on them, because step 1's panel draws from the finished answer.
@@ -1679,6 +1952,9 @@ So 1.6's "probably get past the check" is now a fact for four routes: `__import_
     answers list today. gov leans to a re-check on open, but asks that it be the architect's call.
     fin agrees it is the real question behind Lane 1's withdrawn-grant point, and that it belongs
     to every stored answer, not to the canvas alone.
+13. **Can an archived answer be re-run?** (9.7.) Lane 1 proposes yes: archiving hides an answer
+    and never revokes it, and the re-run is checked in full. gov sees no need-to-know objection
+    (gov's PR comment 7414506126). The architect may say no.
 
 ## 15. Open questions
 
