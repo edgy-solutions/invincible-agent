@@ -52,7 +52,7 @@ Three rules apply to all of it:
 | 13. Review: loading a deployment's code | saf | in, 2026-12-04 (saf's packet, word for word); accepted 2026-12-04 (14.1); fin's proposed limits for a running function in 4.3, for saf and perf |
 | 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
 | 16.7 Refresh when the data underneath changes | Lane 1 and cortex | answered 2026-12-04; three asks for the architect (16.7.5, 14.2) |
-| 17. Controls on a canvas | cortex, Lane 1 and fin | asked 2026-12-04; fin's draft, cortex's and Lane 1's parts in (17.4); fin's summary, for cortex to confirm (17.6); 17.4 accepted (14.1); the five starting positions in, with fin's and Lane 1's answers (17.7), cortex's awaited |
+| 17. Controls on a canvas | cortex, Lane 1 and fin | asked 2026-12-04; fin's draft, cortex's and Lane 1's parts in (17.4); fin's summary, for cortex to confirm (17.6); 17.4 accepted (14.1); the five starting positions agreed by all three lanes (17.7); cortex confirms 17.6 |
 | 18. How the ontology mapping is preserved | fin | done 2026-12-04; gov's review in (18.4); one ask for the architect (14.2, item 8) |
 
 Sections from other lanes arrive as placed packets, and fin copies them in under the owner's name.
@@ -357,6 +357,10 @@ already shows the same labels, from the same read. They are not options: options
 when the card is drawn, never stored (10.11). The field names are proposals, for Lane 1 and cortex
 to agree, as the rest of 10.6 is. 5.2's payload 1 shows them.
 
+*(fin, 2026-12-04: cortex points out that the block must be served on `GET /answers/{id}/body`,
+which today returns `{id, rendered_output, routing, resolved_intent}`, or it never reaches the
+card. Lane 1 to say whether it sits inside `resolved_intent` or beside it (17.7).)*
+
 **Tests for step 1**, each with a control:
 
 | rule | the test removes it and expects red | the control |
@@ -367,6 +371,7 @@ to agree, as the rest of 10.6 is. 5.2's payload 1 shows them.
 | a `label_column` not determined by its dimension is refused | the dependency check removed | a column the contract says is determined, which loads |
 | a value label comes from the person's authorised read | the label read from an unscoped lookup | a person who may see the value, who is shown its label |
 | step 1 stores the label of the value the run used | `value_label` left out of the stored settings | a re-read of the stored answer, which shows the same label as the table |
+| a refused canvas card shows the value as the bar holds it, and never looks up its own label for it (gov) | the card looks the refused value's label up through its own read | a card that applied the value, which shows the label from its authorised read |
 
 The fifth is a need-to-know rule, so it is also a row of 3.4's table.
 
@@ -532,6 +537,7 @@ rather than another row. For `over_periods` functions the period is always the i
 | a read refused in part refuses the run | the run totals what remains | the same run with every input granted, which must answer |
 | in a `deny` deployment, an unreleased attribute is not offered, with the same refusal as an undeclared dimension (gov, 18.4) | the release check removed | the same dimension released, which is offered |
 | a value's label is read from the person's authorised rows (1.7.2) | the label read from an unscoped lookup | a person who may see the value, who is shown its label |
+| a refused canvas card's payload is the same for an absent value and an unseen one (17.7, (2); gov) | the payload, or the card's outcome, differs between the two | a value refused by a different check (a type, a declared list, the measure), whose payload may differ |
 
 ## 4. The test kit, and what a person sees when an overlay fails
 
@@ -623,7 +629,16 @@ smallest part of that.
 
 **Memory.** Nothing in the engine can bound one function's memory while it runs in the engine's
 process: the pod's own limit is the only bound, and passing it restarts the engine for everyone it
-serves. So version 1 bounds what the function is handed and what it returns:
+serves. **So version 1 has no memory bound on a function.** The proposed bound is **256 MiB for one
+run's calls**, and only the separate runner (1.6) can hold it, as an operating-system limit on its
+own process. perf measures it against the engine pod's limit before it is promised.
+
+Until then, version 1 bounds what the function is handed and what it returns. **These are bounds on
+size, not on memory.** The cap on groups is the proxy, and it assumes that one group's input is at
+most the declared roles' totals for each of its periods: for example, 10 roles over 60 periods, at
+roughly 100 bytes a decimal, is about 60 KB a group, so about 120 MB for 2,000 groups held by the
+platform at once. A group-by over a single period is about 1 KB a group. These figures are
+estimates, not measured; perf measures them.
 
 | limit | proposed value | why |
 | --- | --- | --- |
@@ -631,8 +646,8 @@ serves. So version 1 bounds what the function is handed and what it returns:
 | periods in one `over_periods` call | the calendar's length, which the contract already bounds | the function is handed one group's periods, never the frame |
 | what a call returns | the declared outputs only, one value each (1.2) | an undeclared key refuses the answer, so a call can't return a large structure |
 
-Allocations inside one call remain bounded only by the pod. That is the same trust as the rest of
-1.6, and the separate runner in 1.6 would bound them by construction.
+What a function allocates inside one call is bounded only by the pod. That is the same trust as the
+rest of 1.6, and the separate runner in 1.6 would bound it by construction.
 
 ## 5. One worked example, end to end
 
@@ -1424,10 +1439,16 @@ So 1.6's "probably get past the check" is now a fact for four routes: `__import_
 10. **Numbering** (17.7). The note reads "step 4, after single-card controls" as the canvas design's
     place in 14.1's order, which is unchanged: step 4 creates the `canvas_setting` table for the
     plan a canvas shows, and step 5 adds the bar. Is that right, or does the bar move before
-    refresh on changed data?
-11. **(2) in 17.7:** when a canvas value is refused for one card, do its previous figures stay for
-    a value that isn't valid and go for one the person isn't entitled to (Lane 1), or go for both,
-    so the card doesn't say which (fin)?
+    refresh on changed data? *(fin and Lane 1 agree with this reading.)*
+11. **(2) in 17.7: agreed by fin and Lane 1 on 2026-12-04, so no longer asked.** A canvas value
+    refused for one card, whether it isn't valid or the person isn't entitled, hides the card's
+    previous figures and shows the same refusal, so the card doesn't say which case it was (3.4).
+    Kept here because it settles a need-to-know question. gov confirms it (gov's PR comment 7401726287, at `526aaa74`).
+12. **Does opening a stored answer re-check the person's current grants?** (gov, gov's PR comment 7401726287, at `526aaa74`.) A grant
+    withdrawn after an answer was computed leaves its figures reopenable in the chain and the
+    answers list today. gov leans to a re-check on open, but asks that it be the architect's call.
+    fin agrees it is the real question behind Lane 1's withdrawn-grant point, and that it belongs
+    to every stored answer, not to the canvas alone.
 
 ## 15. Open questions
 
@@ -1829,6 +1850,9 @@ below stand on their own. Read from code; nothing is built.
    - Cards that don't declare the parameter are not re-run. Their settings show "period: not used by this card".
 5. **A card the canvas value doesn't fit keeps its previous answer and says why.** For example, a value this person may
    not choose for that card, or that card's measure refuses.
+   *(fin, 2026-12-04: superseded by 17.7 (2), agreed by fin and Lane 1. A refused value, whether it
+   isn't valid or the person isn't entitled, hides the card's previous figures and shows the refusal.
+   Only a failure of the measure itself keeps them, marked "not applied". Cortex agrees: 17.7.)*
    - The bar says "applied to 4 of 5 cards", and names the fifth.
    - The bar offers only values every matching card's options read allows. If no value would fit them all, the setting
      is not offered as global.
@@ -1946,6 +1970,9 @@ The layout value keeps the cards, their positions and their sizes, and holds no 
    - On read, a card whose newest answer ran with an older `setting_version` than the canvas's is marked "not yet applied". The server computes the mark, as for 16.7.6's stale mark.
 5. **No cap beyond the cards on one canvas,** as in 16.7.3. The fan-out goes down the direct path with no model call (§9), so a change costs N measure calls. perf measures that before a large canvas is promised.
 6. **Cards are independent.** A refused card keeps its previous answer and says why (cortex's item 5), and the other cards still run. The setting isn't rolled back: the bar holds what the person chose, and names the cards that didn't take it.
+   *(fin, 2026-12-04, at Lane 1's request: aligned with 17.7 (2). A refused card hides its previous
+   figures and shows the refusal. Only a measure failure keeps them, marked "not applied". The
+   previous answer stays in its chain.)*
 
 ##### 17.4.4 The template's shared slot moves to the 17.2 rule
 
@@ -1999,7 +2026,7 @@ Yes, in two steps.
   corrected text with two lines it added: a canvas filter matches per dimension, and group-by is
   never global in version 1.
 
-### 17.6 The design in one place (fin, for cortex to confirm)
+### 17.6 The design in one place (fin; confirmed by cortex, 2026-12-04)
 
 (fin, 2026-12-04. A summary of 17.2 to 17.5 and 18.5, which hold the detail. It adds nothing new.
 5.6 works it through on the sample.)
@@ -2016,7 +2043,9 @@ Yes, in two steps.
    A filter matches per dimension, by the dimension's class.
 4. **The bar** holds the global settings. An unset one shows "varies" and takes over nothing. A
    set one takes over every matching card, where it shows read-only and marked "from canvas". A
-   card's own settings are hidden until the person opens "Settings" on the card.
+   card's own settings are hidden until the person opens "Settings" on the card. The bar offers
+   only values that every matching card's options read allows. If none fits them all, the setting
+   is not offered as global (cortex, 17.4).
 5. **A change in the bar** is one request, which the server turns into one whole-set re-run per
    matching card. Each is checked in full as the person, stored as a new answer, and ordered by
    `accepted_at`. A card that refuses the value says why and shows no figures computed with
@@ -2031,10 +2060,13 @@ Yes, in two steps.
    from step 1: each stored parameter's `referent` and `kind`; `source` as an open set, with an
    unknown value drawn as plain text; and an optional `canvas_id` beside `of` on a re-run.
    Value labels (1.7) are also stored from step 1, so a "from canvas" value shows its label.
+9. **A card taken off the canvas,** or opened on its own, gets its own controls back, set to the
+   values its newest answer ran with (cortex, 17.4).
 
 **Still open:**
-- Cortex's answer on the five starting positions, and (2) and the numbering (17.7; 14.2, items 10
-  and 11).
+- Lane 1's three points in 17.7 ("For Lane 1").
+- Whether opening a stored answer re-checks current grants (14.2, item 12).
+- The numbering, for the architect to confirm (14.2, item 10).
 - Lane 1's two questions for the architect (17.4.6; 14.2, item 9).
 
 ### 17.7 The architect's five starting positions, and where each lane stands
@@ -2076,7 +2108,9 @@ figures, marked "not applied" with the value they were computed with, as Lane 1 
 
 **On a single card, 4.2's last row keeps the previous result when a value is refused.** Its
 settings still show the old value beside the reason, so nothing there misleads. gov to say whether
-Lane 1's withdrawn-grant point should change that row too.
+Lane 1's withdrawn-grant point should change that row too. *(gov, 2026-12-04, gov's PR comment 7401726287, at `526aaa74`: it doesn't.
+The refused value is the new one, and the old figures stay reopenable in the chain and the list
+anyway. Whether reopening re-checks grants is its own question: 14.2, item 12.)*
 
 #### 17: the five starting positions, Lane 1
 
@@ -2094,6 +2128,9 @@ Read from code at invincible-agent `origin/master` `4aa4648a`. **Proposed, not b
 - **A value that isn't valid for the card, or that the card's measure refuses.** The card keeps its previous figures. Its settings show the value those figures were computed with, marked "not applied", never the canvas's value marked "from canvas". The refusal sentence sits beside it. The server computes the mark (17.4.3 item 4).
 - **The person isn't entitled.** The card shows the refusal only, and not its previous figures. A need-to-know refusal can mean a grant was withdrawn since those figures were computed. A card that shows less than it did is safe; one that keeps showing what the person may no longer see is not.
 
+*(fin, 2026-12-04: Lane 1 concedes this split. Both cases now hide the figures; see "Where the lanes
+differ" below.)*
+
 **(4) At once.** Every matching card is admitted in one request and drawn as it finishes. Whether they also *run* at once depends on the answer limits:
 - A deployment caps concurrent answers. The sandbox runs the supervisor with `answerLimit: 2` and `queueMax: 4`, and a full queue refuses the answer.
 - So a seven-card canvas would run two cards, queue four, and refuse the seventh for a reason that has nothing to do with the person or the value.
@@ -2109,22 +2146,74 @@ Read from code at invincible-agent `origin/master` `4aa4648a`. **Proposed, not b
 
 **Numbering.** The architect's acceptance calls the canvas step "step 4, after single-card controls". The ruled order (14.1) has refresh on changed data as step 4 and a canvas-wide setting as step 5. Lane 1 reads this as the canvas section's place in the ruled order, unchanged, and asks fin to make the note use one numbering.
 
-#### Cortex's part (awaited)
+#### Cortex's part
 
-Asked 2026-12-04. It goes here word for word when it arrives.
+(From cortex's Addendum 2026-12-04 (5), read at `526aaa74`, word for word from its "Cortex's
+part" to its end. Only the heading levels are changed.)
 
-#### Where the lanes differ
+| question | cortex |
+| --- | --- |
+| A card joins with a different value | **Agree,** for a setting the bar has set, as fin says. While the card re-runs, its old figures stay dimmed and read "updating to <the bar's value>", as in 10.5. They are replaced only when the new answer lands. If the canvas value is refused, the second position applies. |
+| The value isn't valid, or the person isn't entitled | **Agree with fin: one behaviour for both.** See (2). |
+| Can one card differ? | **Agree.** The card's own Settings shows each canvas-held setting read-only, marked "from canvas", with no override control. Taking the card off the canvas is the only way to get its own controls back (17.4, item 6). |
+| Changing a canvas setting | **Agree,** with Lane 1's condition (4). Each card shows its own "updating…" and draws its answer as it lands. The bar counts "3 of 5 updated". **A newer bar change wins on every card.** A late answer from an earlier change is never drawn over a newer one (10.5). This holds only if `accepted_at` is when the server admitted the request, not when the run finished. Lane 1 to confirm. |
+| The same answer in the answers list | **Agree** with Lane 1's fold (5), and with `canvas_id` as a projection column. It lands in `answer_artifact_projection` before cortex names it, because Electric refuses a whole shape that names a missing column (16.6). Cortex's fold becomes two rules over one chain: the list takes the newest answer with no `canvas_id`, and canvas C takes the newest answer with `canvas_id` C. |
 
-- **(2), which figures stay on the card.** Lane 1 keeps them for a value that isn't valid and hides
-  them for one the person isn't entitled to. fin hides them for both, because a difference there
-  tells the person which of the two it was, and 3.4 says it must not. Both keep the figures for a
-  failure of the measure itself. For the architect, with gov on the need-to-know side.
+**(2) What the card draws when a canvas value is refused.** Cortex agrees with fin: one behaviour for "not valid" and "not entitled".
+- **Cortex can't tell the two apart, and shouldn't be able to.** Under 3.4 the server gives one refusal for both. A card that behaved differently would need the server to tell it which case it was, and that is the leak 3.4 closes.
+- **So the server sends an outcome per card, and cortex follows it.** Cortex never reads the reason sentence to decide. The outcome has three values; names are proposals for Lane 1:
+  - `applied`: the new answer is drawn.
+  - `value_refused`: the card shows the refusal and the canvas value it could not apply, marked "not applied to this card". It shows **no figures**. The previous answer stays in the chain, and the canvas card doesn't draw it.
+  - `measure_refused`: the measure's version or module hash changed, or it failed at run time (4.2). The card keeps its previous figures, dimmed, with the value they were computed with, marked "not applied", and the server's reason beside them.
+- **An outcome cortex doesn't know is drawn as `value_refused`.** Hiding is the safe default: a card that shows less than it might is safe, and one that shows what the person may no longer see is not.
+- **The bar** says "applied to N of M" and names each card that didn't take the value.
+- **A single card** (4.2's last row) uses the same outcome. If gov rules that a withdrawn grant hides the old figures there too, the same field carries it, and nothing on the wire changes.
+
+**Numbering.** Cortex follows 14.1, as fin does: step 4 is refresh on changed data, and step 5 is the canvas bar.
+
+##### On 17.6
+
+**Confirmed, with two of cortex's 17.4 points to carry into the summary.** Both are already in 17.4, and 17.6 leaves them out:
+- **The bar offers only values that every matching card's options read allows.** If no value fits them all, the setting is not offered as global. This keeps (2) rare: a refusal for "not entitled" then arises only when a grant changes between reading the options and the re-run, or when a card joins.
+- **A card taken off the canvas, or opened on its own, gets its own controls back,** set to the values its newest answer ran with.
+
+Item 5's single request that the server fans out into one re-run per card (17.4.3) is fine for cortex. It also takes care of 10.6.2's "N requests" from the client.
+
+##### On 1.7, and what step 1 reads
+
+Cortex is building step 1 now, from the architect's word of 2026-12-04. It is built in two parts, so the panel is never drawn from a guess:
+- **Part one reads today's record:** `routing`, plus `resolved_intent`'s `accepted_slots`, `refused_slots`, `slot_resolution` and `bound_slot_sources`. A parameter shows its served name until a label is served. **Cortex never makes a label from a name** (1.7.1). A source cortex doesn't know is drawn as the server's word. It is tested against perf's captures after the 0.4.96 roll.
+- **Part two reads the stored settings block** (10.11: `name`, `label`, `kind`, `value`, `value_label`, `source`, `referent`) once it is served. Where it is present, it wins over the old fields for the Settings row.
+  - **It has to be in the body route cortex reads, `GET /answers/{id}/body`.** That route returns `{id, rendered_output, routing, resolved_intent}` today. A block stored but not served there would never reach the card. Lane 1 to say whether it goes inside `resolved_intent` or beside it. Cortex reads either; it needs only to know which.
+
+#### Where the lanes differ, and what they have agreed
+
+- **(2): agreed, 2026-12-04, not a difference.** Lane 1 proposed keeping the figures for a value
+  that isn't valid and hiding them for one the person isn't entitled to. It concedes fin's point:
+  two behaviours would tell the person which case it was, which 3.4's single refusal exists to
+  prevent. So a refused value, for either reason, hides the previous figures and shows the same
+  refusal. Only a failure of the measure itself keeps them, marked "not applied". 17.4.3 item 6 and
+  cortex's item 5 carry brackets that align them. Cortex agrees, and proposes the server send each
+  card an outcome, `applied`, `value_refused` or `measure_refused`, so that cortex never reads the
+  reason sentence to decide, and draws an outcome it doesn't know as `value_refused`. gov confirms
+  the need-to-know side (gov's PR comment 7401726287, at `526aaa74`). If the architect wants a difference anywhere, it may follow only
+  which check refused (a type, a declared list, the measure), never absent against unseen. That is
+  a new row of 3.4's table.
+- **All five positions are agreed by all three lanes.** Cortex adds two notes: a joining card's old
+  figures stay dimmed and read "updating to …" until the new answer lands; and a newer bar change
+  wins on every card.
+- **For Lane 1:**
+  - The outcome field's name and values (cortex's (2)).
+  - Confirm that `accepted_at` is the admission time. 16.6 already says the gateway stamps it at
+    admission, so fin reads cortex's condition as met.
+  - Where the stored settings block (1.7.3, 10.11) sits on `GET /answers/{id}/body`: inside
+    `resolved_intent` or beside it (cortex's "On 1.7").
 - **Numbering.** Lane 1 asks for one numbering (its last paragraph). The note keeps 14.1's ruled
   order: step 4 is refresh on changed data, and creates the `canvas_setting` table for the plan a
   canvas shows (17.4.2); step 5 is the canvas-wide setting, the bar. The architect's "step 4, after
   single-card controls" is read as the canvas design's place after step 2, with the order
   unchanged. If the architect meant to move the bar before refresh, 14.1 changes and this section
-  follows (14.2, item 10).
+  follows (14.2, item 10). Lane 1 agrees with this reading.
 
 ## 18. How the ontology mapping is preserved
 
