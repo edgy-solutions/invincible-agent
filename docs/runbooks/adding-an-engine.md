@@ -377,7 +377,7 @@ not in the running Keycloak).
   secretRef: "financeAgentClientSecret"
 
 # 2. values.yaml -- the secret value itself (placeholder in the tracked file)
-financeAgentClientSecret: "sandbox-finance-agent-secret"
+financeAgentClientSecret: "<placeholder>"
 
 # 3. templates/secrets.yaml -- PROJECT IT TO AN ENV VAR   <-- MISSED TWICE BEFORE
 #    (hasKey-guarded, so a deployment can override without editing the chart)

@@ -290,3 +290,72 @@ def test_verb_alternates_empty_on_missing_compatible_verbs():
     crash. Render-only-what-was-captured."""
     mat = _mat(subject_uri="x", picked_verb_iri="mesh:foo")
     assert _project_graph_trace_alternates(mat) == []
+
+
+# ---------------------------------------------------------------------------
+# WHAT THE RESOLVER READ AS A NAME, AND HOW THE MATCH ENDED. Both arms of `about` carry
+# `extracted_identifier`, `instance_match` and `instance_detail`; a value the
+# materialization does not carry is null, never "" and never "empty" (which means the
+# resolver asked and found nothing). Display and measurement only.
+# ---------------------------------------------------------------------------
+_READ_KEYS = ("extracted_identifier", "instance_match", "instance_detail")
+_ENDPOINT = "http://engine-d.example.svc:8000/answer"
+
+
+def test_the_matched_arm_carries_what_was_read():
+    r = _project_route_decision(_mat(
+        route_status="matched", subject_uri="http://invincible-agent/idp#Table",
+        verb_iri="http://invincible-agent/idp#describe", handler_endpoint=_ENDPOINT,
+        subject_instance_id="urn:li:dataset:9", subject_extracted_identifier="rev summary",
+        subject_instance_match="fuzzy", subject_instance_detail="",
+    ))
+    assert r["fallback"] is False
+    assert r["about"]["extracted_identifier"] == "rev summary"
+    assert r["about"]["instance_match"] == "fuzzy"
+    assert r["about"]["instance_detail"] is None
+
+
+def test_the_fallback_arm_carries_what_was_read():
+    r = _project_route_decision(_mat(
+        route_status="no_match", subject_uri="UNKNOWN", verb_iri="UNKNOWN",
+        fallback_reason="instance_not_found", subject_extracted_identifier="the thing",
+        subject_instance_match="not_specific",
+        subject_instance_detail="the resolver registry could not be read",
+    ))
+    assert r["fallback"] is True
+    assert r["about"]["extracted_identifier"] == "the thing"
+    assert r["about"]["instance_match"] == "not_specific"
+    assert r["about"]["instance_detail"] == "the resolver registry could not be read"
+
+
+@pytest.mark.parametrize("fields", [
+    dict(route_status="matched", subject_uri="http://invincible-agent/idp#Table",
+         verb_iri="http://invincible-agent/idp#describe", handler_endpoint=_ENDPOINT),
+    dict(route_status="no_match", subject_uri="UNKNOWN", verb_iri="UNKNOWN"),
+])
+def test_no_recorded_value_is_null_on_both_arms(fields):
+    """A pre-resolved route calls no resolver: nothing was read. That is null, and it is not
+    "empty"."""
+    about = _project_route_decision(_mat(**fields))["about"]
+    for k in _READ_KEYS:
+        assert k in about and about[k] is None, (k, about)
+
+
+def test_an_empty_match_is_distinguishable_from_an_absent_one():
+    absent = _project_route_decision(_mat(
+        route_status="no_match", subject_uri="UNKNOWN", verb_iri="UNKNOWN"))["about"]
+    empty = _project_route_decision(_mat(
+        route_status="no_match", subject_uri="UNKNOWN", verb_iri="UNKNOWN",
+        subject_instance_match="empty"))["about"]
+    assert absent["instance_match"] is None
+    assert empty["instance_match"] == "empty"
+
+
+def test_instance_identifier_stays_the_resolved_id_when_the_text_differs():
+    about = _project_route_decision(_mat(
+        route_status="matched", subject_uri="http://invincible-agent/idp#Table",
+        verb_iri="http://invincible-agent/idp#describe", handler_endpoint=_ENDPOINT,
+        subject_instance_id="urn:li:dataset:9", subject_extracted_identifier="rev summary",
+    ))["about"]
+    assert about["instance_identifier"] == "urn:li:dataset:9"
+    assert about["extracted_identifier"] == "rev summary"
