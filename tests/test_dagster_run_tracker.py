@@ -386,7 +386,7 @@ def _all_text(caplog) -> str:
 
 
 @pytest.mark.asyncio
-async def test_refused_validation_logs_reason_and_path_never_message(httpx_scripted, caplog):
+async def test_refused_validation_logs_only_the_kind_never_message_or_path(httpx_scripted, caplog):
     caplog.set_level(logging.DEBUG)
     msg = (f'Invalid scalar at path root:ops:supervisor:config:question. Value "{_QUESTION}" of type '
            f'"<class \'str\'>" is not valid for expected type "Int". Value "{_EMAIL}" also bad.')
@@ -394,14 +394,17 @@ async def test_refused_validation_logs_reason_and_path_never_message(httpx_scrip
     got = await _launch_cfg(httpx_scripted, {"data": {"launchRun": {
         "__typename": "RunConfigValidationInvalid",
         "errors": [{"message": msg, "reason": "RUNTIME_TYPE_MISMATCH",
-                    "path": ["ops", "supervisor", "config", "question"]},
+                    "path": ["ops", "supervisor", "config", "slots", "a-key-the-person-typed"]},
                    {"message": "second", "reason": "X", "path": ["z"]}]}}}, cfg)
     assert got is None
     w = _warnings(caplog)
     assert len(w) == 1
     text = w[0].getMessage()
     assert "RunConfigValidationInvalid" in text
-    assert "RUNTIME_TYPE_MISMATCH" in text and "ops.supervisor.config.question" in text
+    assert "RUNTIME_TYPE_MISMATCH" in text
+    # Dagster 1.12 sends path=[]; a later one might fill it, and a map key can be a value the
+    # person supplied. The path is never logged.
+    assert "a-key-the-person-typed" not in _all_text(caplog) and "supervisor" not in text
     everything = _all_text(caplog)
     assert "sentinel-person" not in everything and "sentinel-question" not in everything
     assert "Invalid scalar" not in everything and "is not valid for expected" not in everything

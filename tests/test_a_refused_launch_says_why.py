@@ -62,7 +62,7 @@ async def test_json_body_still_returns_the_run_id(monkeypatch, caplog):
 
 
 @pytest.mark.asyncio
-async def test_validation_fragment_selects_reason_and_path_never_message(monkeypatch):
+async def test_validation_fragment_selects_reason_never_message_or_path(monkeypatch):
     seen: list = []
     _install(monkeypatch, b"", seen)
     await _call()
@@ -70,5 +70,5 @@ async def test_validation_fragment_selects_reason_and_path_never_message(monkeyp
     frag = mutation.split("... on RunConfigValidationInvalid", 1)[1].split("... on PythonError", 1)[0]
     import re
     sel = re.search(r"errors\s*\{([^}]*)\}", frag).group(1).split()
-    assert "reason" in sel and "path" in sel
+    assert "reason" in sel and "path" not in sel
     assert "message" not in sel

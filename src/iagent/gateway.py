@@ -9853,7 +9853,6 @@ async def _launch_supervisor_job(
         ... on RunConfigValidationInvalid {
           errors {
             reason
-            path
           }
         }
         ... on PythonError {

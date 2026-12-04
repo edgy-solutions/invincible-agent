@@ -154,7 +154,7 @@ def _redact_run_config(text: str, variables) -> str:
 def _log_refused_launch(data: dict, run_data: dict, variables=None) -> None:
     """One warning naming Dagster's reason. Never the variables, run config, mutation or URL.
 
-    A config refusal logs the error's kind and field path, never its message (Dagster quotes the
+    A config refusal logs only the error's kind, never its message or path (Dagster quotes the
     value). Any other reason has every run-config value removed, then is cut. Never raises: this
     runs inside a durable step, where an exception would retry the launch.
     """
@@ -165,8 +165,6 @@ def _log_refused_launch(data: dict, run_data: dict, variables=None) -> None:
             parts = []
             if first.get("reason"):
                 parts.append(str(first["reason"]))
-            if first.get("path"):
-                parts.append(".".join(str(p) for p in first["path"]))
             reason = " ".join(parts)
             reason = _redact_run_config(reason, variables)[:_REASON_MAX] if reason else None
         else:  # PythonError: message only, never its stack
