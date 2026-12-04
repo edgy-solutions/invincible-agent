@@ -49,7 +49,7 @@ Three rules apply to all of it:
 | 10. Controls on the card, folded into the phase display | cortex | in, 2026-12-04, with the addendum 10.11 |
 | 11. The cost of the direct path, by stage | perf | after the sandbox roll |
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
-| 13. Review: loading a deployment's code | saf | in, 2026-12-04 (saf's packet, word for word); accepted 2026-12-04 (14.1); fin's proposed limits for a running function in 4.3, for saf and perf |
+| 13. Review: loading a deployment's code | saf | in, 2026-12-04 (saf's packet, word for word); accepted 2026-12-04 (14.1); limits for a running function: fin's proposal in 4.3, saf's answer in 4.4, reconciled in 4.3.1; perf to measure on the pod |
 | 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
 | 16.7 Refresh when the data underneath changes | Lane 1 and cortex | answered 2026-12-04; three asks for the architect (16.7.5, 14.2) |
 | 17. Controls on a canvas | cortex, Lane 1 and fin | asked 2026-12-04; fin's draft, cortex's and Lane 1's parts in (17.4); fin's summary, for cortex to confirm (17.6); 17.4 accepted (14.1); the five starting positions agreed by all three lanes (17.7); cortex confirms 17.6 |
@@ -620,7 +620,8 @@ The rows and the computed values are never logged, and 3.4's table holds a test 
 
 (fin, 2026-12-04. The architect: "The time limit and memory bound for a running overlay function are
 open; propose values in the note." These are proposals. saf settles the mechanism (13.7), and perf's
-section 11 says whether the time values fit.)
+section 11 says whether the time values fit.) *(Revised twice: at perf's review, below, and at
+saf's answer, 4.3.1, which is the current proposal where they differ.)*
 
 **Time.** The direct path's budget is about 2 seconds for the whole re-run (decision 6). The function
 is arithmetic over totals that the platform has already read and summed, so it should be the
@@ -673,6 +674,163 @@ estimates, not measured; perf measures them.
 
 What a function allocates inside one call is bounded only by the pod. That is the same trust as the
 rest of 1.6, and the separate runner in 1.6 would bound it by construction.
+
+#### 4.3.1 After saf's answer (fin, 2026-12-04)
+
+saf's answer is 4.4, word for word. It was written against fin's first values (as at `526aaa74`), so
+this part sets it against the revision above. **Where this part and the tables above differ, this
+part is the current proposal.** Every figure below is saf's, from the dev box, not the pod.
+
+| item | in 4.3 above | now | why |
+| --- | --- | --- | --- |
+| groups in one run, `per_group` | 2,000 | **2,000** | saf's totals-only stand-ins took 3.61 and 4.34 ms over 2,000 groups |
+| groups in one run, `over_periods` | 2,000 | **500** | a cumulative-sized stand-in over 120 periods took 209.66 ms over 2,000 groups, 84% of the run limit before any pod factor, and saf judges the pod could read 300 to 420 ms. 500 groups is about 52 ms on the dev box. 500 is saf's example, and perf's (b) sets it |
+| the run limit | 250 ms, clock read between calls | **250 ms, held by one deadline wait around the whole run**, with the clock also read between calls and after the last call | saf measured the wait at 1.82 ms around a run against 103.53 ms around each call |
+| one call | dropped at perf's review | **stays dropped** | saf agreed with 50 ms only as a check after the call returns. With the deadline around the run, a slow call is abandoned at about the run limit anyway, and perf showed 50 ms would add something only below 5 groups. saf's test 2 goes with it |
+| one case in the kit | 10 times the reference built-in | **unchanged** | saf agreed with 5 ms as a CI check. The ratio is the same check, and holds on any machine |
+| overlay runs at once, per engine pod | not capped | **4**. A fifth waits in arrival order, and is refused `overlay_busy` only if it can't start within the rest of the direct path's 2 s | saf: the pod's 512Mi is the real memory bound, and nothing caps how many runs share it. 4 is fin's judgement, for perf to measure against the pod |
+
+**What "refused" means while a call is still running** (saf, 4.4, section 3). The deadline wait
+abandons the run and refuses it. It does not stop the call: the thread runs on, holding its memory,
+until the call ends. A long native call holds the rest of the engine back for its whole length
+(597.7 ms in saf's take). Only the separate runner (1.6) can stop a call, so "refused" in version 1
+means "the person is answered at about the run limit", not "the work stopped". 4.2 and 1.6 already
+say the trust is the pinned, reviewed commit, and this is part of that trust.
+
+**Refused whole, as 4.2 says, holds on two conditions** (saf), each a test in 4.4's section 6:
+- no group's output is shown, stored or cached until every group has passed every check;
+- the clock is read after the last call too, so the last call can't overrun unseen.
+
+**Which outcome each refusal is on a canvas** (17.7). gov's rule is that `measure_refused`, which
+keeps the old figures, is only for a check that reads nothing about the person, and any doubt is
+`value_refused`.
+- `overlay_busy` depends on other people's load, not this person's rows: `measure_refused`.
+- `overlay_input_too_large` counts the groups in this person's authorised rows, and
+  `overlay_time_limit` depends on that count: by the doubt rule, both are `value_refused`.
+
+gov to confirm.
+
+**The canvas and `overlay_busy`.** A canvas change runs one re-run per card (17.7, (4)). With 4 at
+once, a seven-card change runs four, and three wait about one run limit. Lane 1's "one canvas
+change is never refused by its own queue" holds while the wait fits in the 2 s, which it does at
+250 ms a run. perf measures this with section 11.
+
+**Step names** (saf, judgement): `overlay_time_limit`, `overlay_busy`, `overlay_input_too_large`.
+Lane 1 words them, with their status codes, in section 8.
+
+**Tests.** 4.4's section 6, with three changes:
+- test 2 goes, with the per-call limit;
+- test 6 runs once for each call kind, at 2,001 `per_group` groups and 501 `over_periods` groups;
+- test 9 asserts that a fifth run waits, and is refused only after its wait.
+
+Test 10's ceiling is written beside the measured figure once perf has measured it on the pod.
+
+### 4.4 saf's answer to 4.3
+
+(saf's packet of 2026-12-04, placed by Lane 1, word for word from its title to its end. Only the
+heading levels are changed. It answers 4.3 as at `526aaa74`; 4.3.1 sets it against the revision.)
+
+#### saf's answer to 4.3, value by value
+
+Every figure below is from the dev box at full cpu, not the engine pod (cpu 500m, memory 512Mi, one replica: read from values.yaml). Next to every time, "dev box, not the pod". I did not measure the pod and I give no pod figure. Where I scale for the pod, it is a judgement and is marked so.
+
+##### 0. What my figures are, and are not
+
+- My earlier figures (bounds take) are today's built-ins run over row-level inputs up to the 100,000-row cap. 4.3's overlay is a different input: called once per group on totals the platform already summed. Those earlier figures do not describe an overlay. In particular variance_candidates at 3.79 s and 167.28 MiB (100,000 rows, dev box) is a reference for what a built-in costs at the row cap, NOT an overlay figure. The earlier values I proposed (10 s, 200 MiB) are withdrawn.
+- For this answer I ran one new take with built-ins as stand-ins in the 4.3 shape: one call per group, clock read between calls, 2,000 groups. per_group stand-ins are tcpi_bac and vac_cpi (state-row shape). over_periods stand-ins are ev_series.cumulative and eac_trend on 120 periods per group. These are stand-ins for the size and shape of the call, not fin's overlay code. An overlay that does more work per group than cumulative will cost more.
+- Process note: my first (bounds) take's pass ("1 passed in 80.65s") was read from the log, not from rc, because its run.sh masked the exit code with `| tail`. A run-shape take of mine was voided for the same reason plus a harness unpack bug; nothing from it is cited. Both run.sh files now exit with pytest's own code.
+
+##### 1. What I read versus what I ran
+
+Read (code): every route that runs a measure function is a plain sync `def` (run_measure main.py:2029, package_export :2449, cdrl_export :2699), so FastAPI runs it in a worker thread (pool size about 40 is inferred, not read). Existing bounds: FIN_ASSET_MAX_ROWS default 100,000 (asset_inputs.py:69-70), refused 422 asset_too_large (main.py:1560-1564). The loader's import check is an ast scan of import statements only (measured earlier).
+
+Ran (the take): the lock line is below. Figures in section 2 to 4.
+
+Take and release lines, quoted:
+
+    2026-12-04T04:59:47Z invincible-agent/lane/saf take 01796360084089982700-25952 expect=90s stop=270s waited=303s what="per-group call loop and thread wait facts"
+    2026-12-04T05:00:16Z invincible-agent/lane/saf release 01796360084089982700-25952 rc=0 ran=29s what="per-group call loop and thread wait facts"
+
+pytest line in the same log: "1 passed in 26.60s". rc=0 is now pytest's own code.
+
+Results (dev box, not the pod; best of 3; heap peak is tracemalloc over inputs and retained outputs, not RSS):
+
+| stand-in, 2,000 groups | total | per call avg | slowest call | heap peak |
+| --- | --- | --- | --- | --- |
+| per_group tcpi_bac | 4.34 ms | 2.2 us | 29.0 us | 0.21 MiB |
+| per_group vac_cpi | 3.61 ms | 1.8 us | 18.5 us | 0.21 MiB |
+| over_periods ev_series.cumulative, 120 periods | 209.66 ms | 104.8 us | 653.0 us | 115.60 MiB |
+| over_periods ev_series.eac_trend, 120 periods | 58.36 ms | 29.2 us | 225.4 us | 44.19 MiB |
+
+Note the heap figure for the over_periods rows includes the built-ins' full series outputs retained across 2,000 groups. 4.3 says declared outputs only, one value each, so retained output would be far smaller than these; the figure does not say what a call allocates inside.
+
+##### 2. Time
+
+**250 ms over all of one run's calls: OPEN, leaning disagree at 2,000 groups.**
+- Measured (dev box, not the pod): a cumulative-sized call over 120 periods costs 104.8 us on average, 209.66 ms for 2,000 groups, which is already 84 percent of 250 ms on the dev box. eac_trend-sized: 58.36 ms. per_group totals-only calls: under 5 ms.
+- Judgement, not measured: the pod has 500m cpu. If the pod core is no faster than the dev core and is throttled, 209.66 ms could read as 300 to 420 ms. I have no pod measurement and will not claim one.
+- So 250 ms and 2,000 groups are comfortable for per_group overlays and not for an over_periods overlay doing cumulative-sized work. Either the group cap is lower for over_periods (for example 500: judgement), or the total is larger, or the total is per call-kind. This is fin's and perf's choice; I do not pick.
+- Whether 250 ms fits the roughly 2 s direct path is perf's, in section 11. I do not settle it.
+
+**50 ms per call, measured after the call returns: AGREE as a post-hoc check, with one limit stated plainly.**
+- Measured: slowest single call 653.0 us for cumulative-sized work. 50 ms is about 75 times that, so a correct overlay does not trip it.
+- It is after the fact. It tells you a call was slow once it has returned. It cannot stop a call that does not return. See section 3.
+
+**5 ms per kit case (kit's machine, kit times every transcription case): AGREE, as a CI check, not a runtime bound.** Our slowest stand-in call was 0.653 ms; 5 ms leaves a wide margin on the kit's machine.
+
+##### 3. Mechanism: "a call that never returns can't be stopped from inside the process"
+
+I agree with that sentence for the Python function itself, and here is what a thread-based watchdog can and cannot do.
+
+Read/known (not all run by me): signals reach only the main thread, and the route runs in a worker thread; a Python thread cannot be killed from outside.
+
+Ran (the take, dev box, not the pod):
+- A worker-thread deadline wait of 50 ms on a call that blocks: outcome=refused after 61.1 ms, and the thread was STILL RUNNING afterwards (thread_still_running_after=True). So it can abandon the call and refuse; it cannot stop it. The overshoot was about 11 ms on a 50 ms limit, so a 50 ms limit is a 50-to-60 ms limit in practice.
+- While an abandoned or runaway thread runs, other threads still get the GIL:
+  - pure-Python busy loop (0.56 s): worst gap for another thread asked to run every 1 ms = 26.9 ms (the GIL switch interval is 5 ms; the gap was larger than it);
+  - one native call, `sum(range(3*10**7))` (0.60 s): worst gap = 597.7 ms, i.e. the other thread did not run for the whole call.
+  A long native call therefore starves the rest of the engine for its whole length, and a deadline wait on another thread cannot interrupt it. An abandoned thread also keeps its memory until it ends. (A runaway that never ends is an engine thread lost for ever; that is the case a separate process handles and a thread cannot.)
+- Cost of the mechanism around tcpi_bac x2,000: one deadline-wait hop per call = 103.53 ms total (about 52 us per call, which is about 40 percent of the 250 ms run budget spent on the wait alone); one hop per run = 1.82 ms. So the deadline wait belongs around the whole run, not each call, with the run limit as the abandonment deadline. That gives an abandon-and-refuse at about the run limit, with the same caveat that the thread keeps running.
+
+What this means for 50 ms per call: with the check after the call returns, a 50 ms limit is honest only as "refuse a run after the fact"; a call that takes 5 s still takes 5 s of a pod thread. With a run-level deadline wait it becomes "refuse at about the run limit plus a few ms", still with the thread running on. Neither is a stop.
+
+**Does 4.3's between-call clock give a refusal and not a partial answer (4.2: the run is refused whole)? Only on a condition.** It does if no group's output is shown, stored or cached until every group has passed every check. Also: the clock must be read after the LAST call too (otherwise the last call can overrun unseen); and a single call can overrun by its own length before the clock is read. I read 4.2 and 4.3 and I did not read fin's code, so this is a condition on the design, not a finding about code. The test in section 6 pins it.
+
+**Separate-process delta (no cost figure; I did not measure it):** a runner process can be killed at the deadline, can carry its own memory and cpu limit, and a runaway costs one runner restart instead of a lost engine thread and its memory. It is the only form in which "stopped" is true. I give no latency or memory cost for it.
+
+##### 4. Memory
+
+**"no in-process bound; instead 2,000 groups per run, one group's periods per over_periods call, declared outputs only: AGREE that no in-process bound exists; and the cap is an input and output size cap, not a memory bound.**
+- Answer to Lane 1's question to fin ("is the group cap meant to be the memory bound?"): from my side, NO, it should not be called one. 2,000 groups and declared outputs (one value each) bound the size of the input and of what is kept. They do not bound what one call allocates while it runs: the output check runs after the call returns, and an abandoned thread keeps allocating. 4.3 says as much ("allocations inside one call remain bounded only by the pod"), and I agree with that sentence.
+- What the take shows: the stand-in over_periods rows retained 115.60 MiB (cumulative) and 44.19 MiB (eac_trend) over 2,000 groups when outputs are full series, dev box, tracemalloc. With one value each the retained part shrinks to about the per_group rows (0.21 MiB), but the call's own transient allocation is unmeasured and unbounded by the cap.
+- The real bound is the pod limit (512Mi). Against that, one run's input at 2,000 groups of 120 periods is small, but the number of runs at once is not capped by anything I read. Judgement: a cap on concurrent overlay runs, with a refusal when full, is what keeps a pod from being filled by several runs at once. This is the test in section 6 ("busy").
+
+##### 5. Refusal and wording
+
+4.2's card and log fields apply to all three. Step names I propose (judgement): `overlay_time_limit`, `overlay_busy`, `overlay_input_too_large`. Wording and status codes are left to Lane 1's section 8.
+
+##### 6. A test per value (each green on a correct design, red on a mutant)
+
+Method for each: save the test, make the mutant as a byte copy of the correct code, apply the single change, `cmp` shows they differ, run the same test on both, report the exact N-failed count. Correct design: N failed = 0. Mutant: N failed = 1 (exactly), except test 11, where it is the exact number of kit cases the mutant is called on.
+
+1. Run limit (250 ms or its chosen value): test with a small test limit (for example 20 ms) and an overlay that sleeps; expect refusal whole. Mutant: no deadline wait / clock never read.
+2. Per-call limit (50 ms): test with an overlay that returns after 2x the test limit; expect refusal after return. Mutant: the check is dropped.
+3. Between-call clock refusal is whole: test with 3 groups, the second over the limit; assert the response carries NO group output. Mutant: return the groups finished so far.
+4. Clock read after the last call: last group slow; expect refusal. Mutant: clock read only before each call.
+5. Deadline wait wraps the run, not each call: test counts thread hops (one per run). Mutant: one hop per call (measured cost 103.53 ms vs 1.82 ms above).
+6. Group cap: 2,001 groups refused before any call (assert zero calls made). Mutant: cap checked after the loop.
+7. Periods per call: over-length calendar refused before the call. Mutant: no check.
+8. Declared outputs only: an overlay returning an extra key or a list fails the output check. Mutant: pass extras through.
+9. Busy (concurrent overlay runs capped): N+1th concurrent run refused. Mutant: no cap.
+10. Heap seal: tracemalloc peak over a maximal run (2,000 groups x 120 periods) under a stated ceiling, with the ceiling written beside the measured figure. Mutant: an overlay that keeps a copy of its input per group.
+11. Kit 5 ms per case: every transcription case timed in the kit; green with the correct overlay. Mutant: an overlay that sleeps 10 ms, expect exactly the cases it is called on to fail.
+
+##### 7. What I did not do
+
+I did not read fin's overlay code, did not measure the pod, did not measure a separate process, and did not run any of the section 6 tests (they are specified, not run). No packet placed, no push, no comment.
+
+---
+Placed by the main session, 2026-12-04, from saf's draft 531543b6. Two corrections: in section 3, "half the 250 ms run budget" now reads "about 40 percent" (103.53 / 250); in section 6, the N-failed rule names test 11's count. The draft's status line was removed. Figures were checked against the take's results.txt.
 
 ## 5. One worked example, end to end
 
