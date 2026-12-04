@@ -36,9 +36,10 @@ STEP_S = 0.3
 
 
 class _Engine:
-    """Counts the runs it is asked to start. `held`: never answers. Else answers that status."""
+    """Counts the runs it is asked to start. `held`: never answers. `part`: sends the headers and half
+    the body, then "stalls" or is "dropped". Else answers that status."""
 
-    def __init__(self, status=200, held=False):
+    def __init__(self, status=200, held=False, part=None):
         self.runs, self.open = 0, threading.Event()
         me = self
 
@@ -53,7 +54,10 @@ class _Engine:
                 self.send_response(status)
                 self.send_header("content-length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                self.wfile.write(body[:6] if part else body)
+                if part == "stalls":
+                    self.wfile.flush()
+                    me.open.wait(20)
 
             def log_message(self, *a):
                 pass
@@ -138,6 +142,24 @@ def test_a_run_the_step_stopped_waiting_for_is_started_once(engine, step):
     assert f"did not answer within {STEP_S:g} s" in str(end) and "not started again" in str(end)
 
 
+@pytest.mark.parametrize("status", [200, 500])
+@pytest.mark.parametrize("step", STEPS.values(), ids=list(STEPS))
+def test_an_answer_that_stalls_after_its_headers_is_not_started_again(engine, step, status):
+    e = engine(part="stalls", status=status)
+    tried, end = _as_restate_runs_it(step, e.url)
+    assert (tried, e.runs) == (1, 1), repr(end)
+    assert isinstance(end, TERMINAL) and end.status_code == 504
+    assert f"then sent nothing for {STEP_S:g} s" in str(end) and "not started again" in str(end)
+
+
+@pytest.mark.parametrize("step", STEPS.values(), ids=list(STEPS))
+def test_the_CONTROL_an_answer_the_server_drops_partway_is_retried(engine, step):
+    e = engine(part="dropped")
+    tried, end = _as_restate_runs_it(step, e.url)
+    assert (tried, e.runs) == (TRIES, TRIES) and not isinstance(end, TERMINAL)
+    assert isinstance(end, requests.exceptions.RequestException)
+
+
 @pytest.mark.parametrize("step", STEPS.values(), ids=list(STEPS))
 def test_a_run_the_engine_says_timed_out_is_started_once(engine, step):
     e = engine(status=504)
@@ -183,7 +205,8 @@ def test_the_CONTROL_an_engine_that_answers_is_asked_once(engine, step):
     assert (tried, e.runs, end) == (1, 1, {"answer": 1})
 
 
-@pytest.mark.parametrize("kw", [{"held": True}, {"status": 504}], ids=["held", "504"])
+@pytest.mark.parametrize("kw", [{"held": True}, {"status": 504}, {"part": "stalls"}],
+                         ids=["held", "504", "stalls"])
 def test_an_internal_write_is_no_engine_run_and_is_retried_as_before(engine, kw):
     e = engine(**kw)
     [capability] = pkg.INTERNAL_WRITE_CAPABILITIES

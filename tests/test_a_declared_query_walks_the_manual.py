@@ -45,8 +45,9 @@ import rdflib
 from rdflib.namespace import RDF, RDFS
 
 from tests.test_a_case_runs_from_trigger_to_terminal import wd
+from tests.test_the_fault_walk_reads_through_the_domain_scope import a_verified_person_who_may_walk
 from tests.test_the_maintenance_fault_runs_as_a_case import (  # noqa: F401 -- fixtures by name
-    DECIDE, _MRAD_TTL, _NEAREST, _Resp, _event, _options, _real_policy, _run, _shaped_walk,
+    DECIDE, _MRAD_TTL, _NEAREST, _Resp, _emitted, _event, _options, _real_policy, _run, _shaped_walk,
     registered,
 )
 import spo_step_executor as ex  # noqa: E402 -- the SAME module object main imports the call from
@@ -189,7 +190,14 @@ async def test_D_THE_WIRE_CARRIES_THE_VERBS_NAME_AND_VALUES_NEVER_A_QUERY(regist
     await _run(_event(), [(DECIDE, "replace_now")])
     [post] = wire["posts"]
     assert post["url"].endswith("/declared_query"), post["url"]
-    assert post["json"] == {"verb": WALK_VERB, "params": {"fault_code": KNOWN}}, post["json"]
+    # Over the runner's own credential the wire also states whom the walk is for: the person the
+    # capability was checked as, never the runner (engine O checks that person again). This
+    # event's identity is blank, which only the recording stub allows; the real gate refuses a
+    # blank before it posts (test_a_declared_query_is_checked_as_its_acting_identity, arm C).
+    [(_, person)] = wire["asked"]
+    assert not person.startswith("svc:"), person
+    assert post["json"] == {"verb": WALK_VERB, "params": {"fault_code": KNOWN},
+                            "on_behalf_of": person}, post["json"]
     assert "select" not in json.dumps(post["json"]).casefold()
     assert post["headers"].get("Authorization", "").startswith("Bearer "), post["headers"]
 
@@ -245,6 +253,9 @@ def engine_o(monkeypatch):
         return [{v: (str(r[v]) if r[v] is not None else None) for v in cols} for r in res]
 
     monkeypatch.setattr(eo, "execute_sparql", _sparql)
+    # These arms are about the registry; who may ask is
+    # tests/routing/test_the_declared_query_route_checks_the_person_and_each_module.py.
+    a_verified_person_who_may_walk(eo, monkeypatch)
     # A server exception is a 500 the CALLER sees, never a test-side raise: an arm that expects
     # a 404 must be red when the route crashes instead of refusing.
     return TestClient(eo.app, raise_server_exceptions=False), ran, eo
@@ -577,6 +588,48 @@ async def test_O_A_FAULT_WITH_NO_TOOL_ITEM_OR_WARNING_WALKS_WITH_EMPTY_LISTS(
     assert {k: _walk(c)[k] for k in _ADDED} == {k: [] for k in _ADDED}
 
 
+# ── Q. THE WARNINGS RIDE ON THE OPTIONS ─────────────────────────────────────────────────────
+# The walk's outputs reach no screen; an option's fields do. All four options carry the list,
+# since a maintainer reads a warning before choosing any of them.
+
+def _on_options(c):
+    return [o.get("warnings", "ABSENT") for o in _options(c)]
+
+
+@pytest.mark.asyncio
+async def test_Q_EVERY_OPTION_CARRIES_THE_WALKS_WARNINGS_WHOLE(registered):
+    want = _shaped_walk(WALK_VERB, {"fault_code": KNOWN})[1]["warnings"]
+    assert want and all(w["text"] for w in want), want
+    _, c = await _run(_event(), [(DECIDE, "replace_now")])
+    assert _on_options(c) == [want] * 4
+
+
+@pytest.mark.asyncio
+async def test_Q_NOT_ASKED_STAYS_NULL_AND_NONE_FOUND_STAYS_EMPTY(registered, wire, monkeypatch):
+    _answer_without(monkeypatch, "warnings")
+    _, c = await _run(_event(), [(DECIDE, "replace_now")])
+    assert _on_options(c) == [None] * 4
+
+    def _post(url, json, headers, timeout):
+        if "/internal/cases/" in url:
+            return _Resp({})
+        decl, shaped = _shaped_walk(json["verb"], json["params"])
+        return _Resp({"verb": decl.verb, "domain": decl.domain,
+                      "selects": {**shaped, "warnings": []}})
+    monkeypatch.setattr(ex.requests, "post", _post)
+    _, c = await _run(_event(), [(DECIDE, "replace_now")])
+    assert _on_options(c) == [[]] * 4
+
+
+@pytest.mark.asyncio
+async def test_Q_THE_ACTION_RECORD_DOES_NOT_CARRY_THEM(registered):
+    """The record's schema is the other repo's. What the option gained stays on the option."""
+    _, c = await _run(_event(), [(DECIDE, "replace_now")])
+    assert _on_options(c) != ["ABSENT"] * 4
+    [rec] = _emitted(c)
+    assert rec["work_order"]["parts"] and "warnings" not in json.dumps(rec), rec
+
+
 # ── P. A BUSIER MANUAL ──────────────────────────────────────────────────────────────────────
 # The fixture is small enough to hide what these selects would do with real data. The triples
 # below are INVENTED and added to it in memory, never written to `mrad.ttl`.
@@ -588,7 +641,7 @@ _BUSY = """
 
 # The same fault code on a second node of the same module: every path is walked twice.
 mil:dmc-ODMRAD-A-34-10-01-00A-421A-A mil:hasFaultCode x:fc ; mil:hasWarning "Isolation warning." ;
-    mil:refersToDataModule x:desc , x:many .
+    mil:refersToDataModule x:desc , x:many , x:nolabel .
 x:fc mil:hasFaultCodeValue "MRAD-ARR-0417" ; mil:hasFaultCodeText "Array module fault, section 3." .
 
 # A module that is no procedure: its tool is not asked for, its warning is.
@@ -621,6 +674,15 @@ x:w10 rdfs:label "warning 10" ; mil:hasWarningText "same" .
 
 # A module the isolation module does not refer to.
 x:far a mil:DataModule ; rdfs:label "X-FAR" ; mil:hasWarning "far away" .
+
+# A module with no label of its own: its warning is not lost with it.
+x:nolabel a mil:DataModule ; mil:hasWarning "No label." .
+
+# Another fault, of another isolation module, with warnings of its own. They are not this fault's.
+x:otherfi a mil:FaultIsolationDataModule ; rdfs:label "X-OTHER-421" ; mil:hasFaultCode x:otherfc ;
+    mil:hasWarning "Other isolation." ; mil:refersToDataModule x:otherproc .
+x:otherfc mil:hasFaultCodeValue "OTHER-0001" ; mil:hasFaultCodeText "Another fault." .
+x:otherproc a mil:ProcedureDataModule ; rdfs:label "X-OTHER-520" ; mil:hasWarning "Other procedure." .
 """
 
 
@@ -661,10 +723,11 @@ def test_P_EVERY_ITEM_IS_LISTED_ONCE():
 
 
 def test_P_ANY_WARNING_BEFORE_I_START_IS_EVERY_WARNING_OF_THE_MODULE_AND_THOSE_IT_REFERS_TO():
-    """The maintainer's question. Every warning is returned, with a null paragraph where the graph
-    has only its words, and in the order the manual numbers them."""
+    """The maintainer's question. Every warning the graph holds for THIS fault is returned, with a null
+    paragraph or module where the graph has only its words, in the order the manual numbers them."""
     cut = "Disconnect power before removal."
     assert [(r["dmc"], r["warning"], r["text"]) for r in _busy("warnings")] == [
+        (None, None, "No label."),
         ("ODMRAD-A-34-10-01-00A-421A-A", None, "Isolation warning."),
         (_RM, "warning 1", cut), (_INS, "warning 1", cut),
         ("X-DESC", None, "No node."),
