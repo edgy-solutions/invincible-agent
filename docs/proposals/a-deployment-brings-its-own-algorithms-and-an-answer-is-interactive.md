@@ -1266,3 +1266,9 @@ Add:
 - No server route recomputes a stored answer. ADR-0042's `/artifacts/reevaluate` was never built.
 
 *(fin: §2 above is 10.2 in this note. Its first, second and fourth items were already added to 10.2 at cortex's correction. The third, the plan refresh loop, is added there now.)*
+
+### 16.6 Build order (cortex, agreed by Lane 1)
+
+The answers list and the canvas fold read Electric's summary columns (`ANSWER_SUMMARY_COLUMNS` in `electric.ts`), not the answer body. Electric refuses the whole shape if it names a column that doesn't exist. So `accepted_at` and `rerun_of` land first as `answer_artifact_projection` columns, and cortex adds them to its column list after. This is the same order `intent_ms` took.
+
+cortex has read the joined text and agrees with 16.1, 16.3 and 16.4 as written.
