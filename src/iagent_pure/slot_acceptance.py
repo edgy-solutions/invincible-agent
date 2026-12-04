@@ -197,7 +197,9 @@ def settings_record(
     `kind` is the parameter's shape, `"one"` today. `label` and `referent` appear only when the
     declaration has them. `value_label` appears only when the path already knows the instance's
     label: the resolver's `instance_label` for that slot, or `subject_instance_label` for the
-    param whose value is the subject instance. It is never made from the value.
+    param whose value is the subject instance, or else the declaration's own `value_labels`
+    entry for exactly that value (a declared map looked up by key, never a match). It is never
+    made from the value.
     """
     decls = {str(d.get("name")): d for d in decode_declarations(declared)}
     resolution = resolution or {}
@@ -212,6 +214,10 @@ def settings_record(
         if (not vl and subject_instance_label and subject_instance_id
                 and str(value) == subject_instance_id):
             vl = subject_instance_label
+        if not vl and isinstance(decl.get("value_labels"), Mapping):
+            # the declaration's own label for exactly this value: a key lookup, never a match
+            declared_vl = decl["value_labels"].get(str(value))
+            vl = declared_vl if isinstance(declared_vl, str) else None
         if vl:
             rec["value_label"] = vl
         if decl.get("referent"):

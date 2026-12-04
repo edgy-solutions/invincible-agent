@@ -98,6 +98,40 @@ def test_settings_cover_every_accepted_param_and_each_default_used():
     assert "drill" not in got
 
 
+_VL_DECLS = [
+    {"name": "method", "kind": "spoken-optional", "type": "str", "required": False,
+     "default": "cpi", "label": "Method",
+     "value_labels": {"cpi": "Cost performance index", "tcpi": "To-complete index"}},
+]
+
+
+def test_a_declared_value_label_is_carried_for_exactly_the_value_used():
+    got = settings_record(_VL_DECLS, {"method": "tcpi"}, {"method": "spoken"}, {}, {})
+    assert got["method"]["value_label"] == "To-complete index"
+    # control: a value the declared map does not name gets no value_label
+    got = settings_record(_VL_DECLS, {"method": "eac"}, {"method": "spoken"}, {}, {})
+    assert "value_label" not in got["method"]
+
+
+def test_a_default_carries_its_declared_value_label():
+    got = settings_record(_VL_DECLS, {}, {}, {}, defaults_used(_VL_DECLS, {}))
+    assert got["method"] == {"value": "cpi", "source": "default", "kind": "one",
+                             "label": "Method", "value_label": "Cost performance index"}
+
+
+def test_the_resolvers_label_outranks_the_declared_value_label():
+    got = settings_record(_VL_DECLS, {"method": "tcpi"}, {"method": "picked"},
+                          {"method": {"outcome": "bound", "instance_label": "TCPI (resolved)"}},
+                          {})
+    assert got["method"]["value_label"] == "TCPI (resolved)"
+
+
+def test_a_declared_value_label_that_is_not_text_is_ignored():
+    decls = [{"name": "level", "kind": "spoken-optional", "value_labels": {"2": 2}}]
+    got = settings_record(decls, {"level": 2}, {"level": "spoken"}, {}, {})
+    assert "value_label" not in got["level"]
+
+
 def test_a_value_label_is_never_made_from_the_value():
     got = settings_record(_DECLS, {"program_id": "P1"}, {"program_id": "picked"}, {}, {})
     assert "value_label" not in got["program_id"]
