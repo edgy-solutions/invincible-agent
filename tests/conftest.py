@@ -48,6 +48,11 @@ os.environ.setdefault(
 for _name in ("MINIO_ACCESS_KEY", "MINIO_SECRET_KEY"):
     os.environ.setdefault(_name, "unit-test")
 
+# The graph store's, workflow database's and triple store's passwords have no default: the BFF lifespan, the
+# projector and the neo4j tools refuse without them. A test that wants one unset monkeypatches it.
+for _name in ("NEO4J_PASSWORD", "BPMN_POSTGRES_PASSWORD", "FUSEKI_PASSWORD"):
+    os.environ.setdefault(_name, "unit-test")
+
 # Loggers configured by ensure_stdout_logger that tests assert against. Adding a
 # name here is cheaper than rediscovering why caplog is empty.
 _NON_PROPAGATING = ("mesh_registration",)
