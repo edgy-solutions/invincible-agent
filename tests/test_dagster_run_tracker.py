@@ -436,6 +436,21 @@ async def test_python_error_quoting_run_config_values_is_redacted(httpx_scripted
 
 
 @pytest.mark.asyncio
+async def test_a_value_inside_another_is_redacted_longest_first(httpx_scripted, caplog):
+    # A slot value that also appears inside the question. Replacing the shorter value first
+    # would break the longer one apart and leave the rest of the question in the log.
+    caplog.set_level(logging.WARNING)
+    slot = "Q3-sentinel-slot"
+    question = f"what was {slot} by sentinel-region-north"
+    cfg = {"ops": {"s": {"config": {"slot": slot, "question": question}}}}
+    await _launch_cfg(httpx_scripted, {"data": {"launchRun": {
+        "__typename": "PythonError", "message": f"bad {question} end"}}}, cfg)
+    everything = _all_text(caplog)
+    assert "<redacted>" in everything
+    assert "sentinel-region-north" not in everything and "what was" not in everything
+
+
+@pytest.mark.asyncio
 async def test_graphql_level_error_is_redacted_too(httpx_scripted, caplog):
     caplog.set_level(logging.WARNING)
     await _launch_cfg(httpx_scripted, {"errors": [{"message": f"oops {_EMAIL}"}], "data": None},
