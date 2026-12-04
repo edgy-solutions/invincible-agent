@@ -51,7 +51,7 @@ Three rules apply to all of it:
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
 | 13. Review: loading a deployment's code | saf | review before Chris reads |
 | 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
-| 16.7 Refresh when the data underneath changes | Lane 1 and cortex, with fin's view | asked 2026-12-04 |
+| 16.7 Refresh when the data underneath changes | Lane 1 and cortex | answered 2026-12-04; three asks for the architect (16.7.5, 14.2) |
 
 Sections from other lanes arrive as placed packets, and fin copies them in under the owner's name.
 
@@ -763,7 +763,7 @@ What is missing:
 | No record says which values were defaulted | A default can't be shown, and so can't be changed knowingly | Lane 1 |
 | A pick can't say which answer it changes. The server refuses `askable_pick` beside `answering_artifact_id` | A re-run has no link to the answer it replaces | Lane 1 |
 | `slot_resolution` on the direct path is an unparsed string, and the picked label is lost (12-03 ask 6) | The controls read that record. Lane 1's item 4 | Lane 1 |
-| No server route recomputes a stored answer. ADR-0042's `/artifacts/reevaluate` was never built; the client trigger was deleted in cortex-ui PR #31 (cortex's correction, 2026-12-04) | Only needed for a live view whose state moves with the same settings (ADR-0042). A re-run with new settings doesn't use it; it is a new stored answer | Lane 1, and only if the architect keeps ADR-0042's overwrite case |
+| No server route recomputes a stored answer. ADR-0042's `/artifacts/reevaluate` was never built; the client trigger was deleted in cortex-ui PR #31 (cortex's correction, 2026-12-04) | Only needed for a live view whose state moves with the same settings (ADR-0042). A re-run with new settings doesn't use it; it is a new stored answer | No one: the overwrite case is withdrawn (16.7.3), and a refresh on moved data is a new answer down the re-run route (updated at cortex's request, 2026-12-04) |
 
 ### 10.3 The sketch: a table
 
@@ -1106,6 +1106,11 @@ that is already running inside the engine's process.
 6. **Where the live phase reports go** (10.9, row 4), since they are not in the ruled order. Cortex
    recommends step 6, last: they need server work nobody has planned yet (12-03 asks 1 and 2), and no
    other step depends on them, because step 1's panel draws from the finished answer.
+7. **Three questions from the refresh step** (16.7.5):
+   - On the first drag, does the canvas move to the scenario as a whole? Cortex and Lane 1 recommend yes.
+   - Do other people's answers on a scenario that moved get a stale mark, or nothing?
+   - What does a commit do to open canvases on that scenario? It is outside step 4 unless the
+     architect says otherwise.
 
 ## 15. Open questions
 
@@ -1236,21 +1241,23 @@ There is a refresh loop on the server, but no client drives it.
 
 | question | the server today |
 | --- | --- |
-| what triggers an update | A poll. `GET /plan/state_version` (`src/iagent/gateway.py:2688-2729`) returns `{state_ref, state_version}`. A plan write bumps the version: an op, a reschedule, a baseline op or a commit (`gateway.py:4313-4380`, forwarded to engine P through `_engine_p_write`). Engine P bumps the version in `agent_fleet/planning_agent/state.py:243-276`. No push, SSE, websocket, Restate or Dagster event is involved. |
-| what travels | `POST /plan/measure/{fn}` (`gateway.py:2590`), body `{state_ref, params}`, returns `{measure, output_uri, state_ref, state_version, rows, ...}`. Engine P serves it at `agent_fleet/planning_agent/main.py:436-529`. The Gantt's measure is `plan_schedule`. |
+| what triggers an update | A poll. `GET /plan/state_version` (`src/iagent/gateway.py:3313`) returns `{state_ref, state_version}`. A plan write bumps the version: an op, a reschedule, a baseline op or a commit (`gateway.py:4963-5040`, forwarded to engine P through `_engine_p_write`). Engine P bumps the version in `agent_fleet/planning_agent/state.py:243-276`. No push, SSE, websocket, Restate or Dagster event is involved. |
+| what travels | `POST /plan/measure/{fn}` (`gateway.py:3181`), body `{state_ref, params}`, returns `{measure, output_uri, state_ref, state_version, rows, ...}`. Engine P serves it at `agent_fleet/planning_agent/main.py:436-529`. The Gantt's measure is `plan_schedule`. |
 | how a card's content is replaced | The server knows no card, slot or artifact id here. It sends the whole row set each time ("replaces them wholesale", ADR-0042 §4). |
-| how cards stay in step | Only by a shared `state_ref` (the baseline or a scenario) and its version. There is no canvas id and no fan-out. `/canvas/seed` (`gateway.py:5002`) composes a canvas once. |
+| how cards stay in step | Only by a shared `state_ref` (the baseline or a scenario) and its version. There is no canvas id and no fan-out. `/canvas/seed` (`gateway.py:5719`) composes a canvas once. |
 | stored? | No. A measure result is not stored. Plan state is engine P's in-memory `PlanStore` (`state.py:187`). |
 | late results | Nothing discards one. The only thing to compare is the `state_version` echoed in each measure response. |
 
 **cortex's three questions:**
-- **Does a reschedule rewrite an answer row?** No. `plan_reschedule` (`gateway.py:4342`) forwards to engine P's `/scenario/{id}/reschedule` (`main.py:862`), which appends ops in memory. Nothing is written to `answer_artifact_projection` or the graph.
+- **Does a reschedule rewrite an answer row?** No. `plan_reschedule` (`gateway.py:4993`) forwards to engine P's `/scenario/{id}/reschedule` (`main.py:862`), which appends ops in memory. Nothing is written to `answer_artifact_projection` or the graph.
 - **Does anything on the server re-evaluate a stored answer?** No. There is no reevaluate route and no job that rewrites stored answers.
 - **Is `created_at` the accepted time?** No. It is set once, when the artifact node is first written to the graph (`ON CREATE SET a.created_at = $now_ms`, `answer_artifact_writer.py:456,488-490`). So it is the time the result was written. The projector copies it (`projector/apply_loop.py:605`).
 
 **Who calls the loop.** In cortex-ui master, `fetchPlanStateVersion` is called only by `planVersion.ts`, whose announcement has no subscriber. Nothing outside the generated types calls `POST /plan/measure/{fn}`. So the two halves agree: **on master, nothing redraws the Gantt after a drop.** Chris's account of an in-place Gantt update may come from an earlier build or a different screen. Naming the screen and build, or a sandbox look, settles it.
 
 **Where it came from.** `e64670d68` (engine P's verbs and versioned store), `3b6631cc1` (`/plan/measure`), `3b72000f0` (the `state_version` poll) and `254264793` (the plan write routes), all 2026-08-21 to 08-26. They went straight to master with no PR, as did cortex's `faf8217`, `658f4ff` and `edbea7c`.
+
+*(Corrected 2026-12-04 by Lane 1: the gateway line numbers in 16.2 were first read from an older tree, `55c720ef`. They are now the lines at `4aebadde`, where Lane 1 rechecked each fact and found it holds. The other files' lines were already at `4aebadde`.)*
 
 ### 16.3 Reuse, extend or separate
 
@@ -1263,12 +1270,14 @@ There is a refresh loop on the server, but no client drives it.
   - it carries no `measure_version` or method hash, so §8's refusal has nothing to check;
   - it would be a second way to draw a card in place, which needs a stated reason, and there isn't one.
 - **The case it does answer is a different one:** the same settings over plan state that moved. If that case is ever built (ADR-0042's re-evaluation), it should also write through the stored answer, by the rule in 16.4, so there is still one way to draw.
+  *(Withdrawn at 16.7.3, 2026-12-04, by cortex and Lane 1: a stored answer is never overwritten. A refresh on moved data adds a new answer to the chain.)*
 
 ### 16.4 The three decisions, revisited
 
 - **Decision 5 holds, and it matches what exists.** An answer to a question is already a new stored artifact, linked and drawn in the old slot. One rule covers both:
   - a new stored answer whenever what was asked changes (a question answered, or settings changed);
   - an overwrite only when nothing asked changed and only the state underneath moved (ADR-0042's case, which has no server route today).
+    *(Withdrawn at 16.7.3, 2026-12-04, by cortex and Lane 1: a stored answer is never overwritten. A refresh on moved data adds a new answer to the chain.)*
 - **A late result from an earlier change is never drawn over a newer one.** The order is stored, so a reload or a second viewer sees the same thing:
   - The gateway stamps every re-run with a new field, **`accepted_at`**, at admission. It's epoch milliseconds like `created_at`, set in the same place the gateway admits the request.
   - `created_at` can't serve, because it is the time the result was written. A slow earlier run would be written later and win.
@@ -1296,7 +1305,7 @@ The answers list and the canvas fold read Electric's summary columns (`ANSWER_SU
 
 cortex has read the joined text and agrees with 16.1, 16.3 and 16.4 as written.
 
-### 16.7 Refresh when the data underneath changes (asked, 2026-12-04)
+### 16.7 Refresh when the data underneath changes (asked and answered, 2026-12-04)
 
 **The architect, via Chris:** add a step. After a Gantt drop, or any change to a working scenario,
 the server re-runs the cards that depend on it:
@@ -1314,21 +1323,76 @@ This completes the feature that was half built (16.1, 16.2). It is step 4 of the
 3. **Removing the plan refresh route.** Once the re-run route covers this case, propose removing
    `GET /plan/state_version` and `POST /plan/measure/{fn}`, and say what else calls them.
 
-**fin's view on question 2, for Lane 1 and cortex to confirm or correct: add, don't overwrite.**
-- 16.3 gives the reason against an overwrite after a settings change: it would erase what the
-  person was shown. The plan before the drag is also something the person was shown.
-- The chain already handles it:
-  - `accepted_at` draws the newest;
-  - the answers list shows one entry per chain (decision 5);
-  - the earlier answers stay readable, with their controls read-only (decision 7).
-- A finance figure is sometimes looked up later, to see what was shown when a decision was made.
-  An overwrite loses that.
-- So the rule in 16.4 would become one rule: a new stored answer whenever the answer would change.
-  The cost is more stored answers after a run of drags. Lane 1 to say whether a chain needs a cap
-  or a retention rule.
+*(fin's view on question 2, add, and fin's note on question 1, that the server knows only what the
+answer records, are both confirmed in the answer below.)*
 
-**fin's note on question 1, for Lane 1 to check against the code.** The server can only know what
-an answer read if the answer records it. For example, the `state_ref` and `state_version` of the
-plan state it was computed from. Whether a stored answer records either today is for Lane 1 to
-read. A card on the canvas is not the unit: the answer is, since the same answer can be on more
-than one screen.
+**The answer, from cortex and Lane 1, joined by Lane 1 (copied word for word from Lane 1's packet):**
+
+By cortex (what the card shows) and Lane 1 (the server and the names), joined by Lane 1. cortex's full text is its proposal's "Addendum 2026-12-04 (3)". This joins it, and corrects it where the server differs. Read from code at cortex-ui `76d5b58` and invincible-agent `origin/master` `4aebadde`. **Proposed, not built.**
+
+#### 16.7.1 Which answers count as dependent, and how the server knows
+
+The unit is the answer. An answer is refreshed after a change to a working scenario when all four of these hold:
+
+1. **It is the newest answer in its chain.** Older answers are history.
+2. **Its presentation declares `recomputes: true`.** A presentation that declares `false` (the decision record, a source ledger, an ask) or nothing at all is never refreshed: an absent declaration is not a yes.
+   - *How the server knows:* the presentation contract's `recomputes` goes to the registrar when the presentation registers (`gateway.py:13242-13288`). It is stored on the verb's registry row (`agent_fleet/mesh_registrar/v2_substrate.py:535`), and is left out, never written as false, when the contract doesn't declare it.
+   - A stored answer records its verb, in `resolved_intent.verb_iri` or else the routing action (`_resolve_export_record`, `gateway.py:3740`). So at refresh time the server goes from the answer, to its verb, to that registry row. This reads the contract as it is now, not as it was when the answer was made, which is the right one for a re-run.
+3. **It was computed against the scenario that changed.**
+   - *How the server knows:* a stored answer already records both values today. Engine P echoes `state_ref` and `state_version`, and the presentation agent copies both onto every component (`agent_fleet/presentation_agent/main.py:1266`; baseline's version is legitimately `0`). The gateway reads `state_ref` back from `rendered_output.components[*]` in `_answer_state_refs` (`gateway.py:3771`), and the plan export already refuses scenario answers with it.
+   - They are not projection columns. Step 4 doesn't need them to be, because the set it searches is one canvas, so reading a handful of stored outputs is cheap.
+4. **It is on the canvas where the change was made.** Canvases are stored on the server (ADR-0028), so the server folds each slot to its newest answer by the same chain rule cortex uses. Answers on other canvases are not re-run.
+
+**The request must name the canvas and the answer.** Today `PlanRescheduleBody` (`gateway.py:4944`) carries neither. Lane 1 names two new optional fields, `canvas_id` and `answer_id`, on `reschedule` and on `POST /plan/scenario/{id}/op`. Both are "a change to a working scenario".
+- Without them, the write still succeeds and nothing is refreshed, which is today's behaviour.
+- A baseline op and a commit refresh nothing in this step. The baseline moves only by the commit ceremony, and what a commit does to open canvases is a question for the architect, not part of this step.
+
+**As whom.** The refresh runs as the person who made the change, under their own request, with the need-to-know check applied to each answer, exactly as for a changed control. That follows the 11-19 ruling: a service acts for a person only by declared delegation, so nothing re-runs another person's answer. If a grant was withdrawn, that answer's refresh is a refusal card, never a figure.
+
+**Other people's answers on the same scenario are not re-run.** Lane 1 proposes they show a computed stale mark when read: "the plan moved to version N after this was computed". It compares the answer's `state_version` with engine P's current one, and nothing stored is rewritten. Opening the card and pressing refresh is that person's own re-run. cortex's text leaves these answers alone, and the mark is the only addition. The architect may drop it.
+
+#### 16.7.2 The first drag (for the architect)
+
+cortex's recommendation stands, with the server's part added. A seeded canvas is on baseline, and the first drag forks a working scenario. So the canvas moves to the scenario as a whole, visibly, and its dependent answers re-run against it. `state_ref` is the one setting that changes, and it changes for the whole canvas.
+
+The server's part: the canvas records the plan it shows, in a new canvas field `state_ref`, set by the server when the drag forks. Each refresh then runs with its stored settings and the canvas's `state_ref`. Moving back to baseline is the same move in reverse.
+
+#### 16.7.3 Overwrite or add: add, always
+
+**A stored answer is never overwritten.** cortex withdraws the ADR-0042 citation, and Lane 1 agrees. This also withdraws the overwrite case in §16.4. Reasons:
+- **The before-picture.** Engine P keeps plan state in memory (`PlanStore`, `agent_fleet/planning_agent/state.py:187`). Once a drag moves the scenario, nothing can recompute what was shown before it, so the stored answer is its only record.
+- **Decisions cite answers.** The decision record refuses to recompute so it doesn't drift from the state it was decided against. Overwriting an answer it cites would break that one step removed (cortex).
+- **Need-to-know.** Every figure shown keeps the record of its own check.
+- **One rule.** A question, a changed control and moved data all produce a new stored answer in the chain. The fold, the one-entry-per-chain list and `accepted_at` ordering are unchanged.
+
+**Names.** Each re-run records `rerun_cause`, either `"settings"` or `"state"`. For `"state"`, the version it read is the `state_version` the answer already records. Like `accepted_at` and `rerun_of`, `rerun_cause` is a projection column, added before cortex reads it (§16.6).
+
+**Superseded versions.** A refresh that is queued but not started is dropped when a newer version arrives for the same answer, and the latest version always runs. A run that never started stores nothing. One that started finishes and is stored, but is not drawn over a newer one.
+
+**Cap or retention.** No cap in step 4. Rows grow by the number of drops times the dependent answers on one canvas, which is the price of keeping the before. If that proves too much, old chain entries are archived through the existing `archived_at` column, which hides them and never rewrites them. That is a later rule, decided from measured growth, and never an overwrite.
+
+#### 16.7.4 Removing the unused plan-refresh route
+
+Once step 4 runs through the re-run route, `GET /plan/state_version` (`gateway.py:3313`) and `POST /plan/measure/{fn}` (`gateway.py:3181`) go.
+
+What else names them at `4aebadde`:
+
+| where | what |
+| --- | --- |
+| `tests/planning/test_gateway_plan_routes.py` | 12 references; their tests go with them |
+| `docs/architecture/endpoint_gating_manifest.yaml` | the two rows, at about lines 2467 and 2574. Other rows' notes cite `/plan/measure`, about 817, 2486 and 2501, and are reworded. |
+| `docs/api/cortex-bff.openapi.json` | regenerated |
+| `helm/invincible-agent/values-sandbox.yaml:484` | a comment that names the route; reworded |
+| `agent_fleet/planning_agent/number_check.py:7` | a docstring that names the route; reworded |
+| five `docs/plans/` files and `docs/BOARD.md` | history; left as written |
+| the MCP door | not exposed (`docs/api/mcp.openapi.json` doesn't carry either route) |
+
+Engine P's own `/measure/{fn}` and `/state/{state_ref}/version` stay. The re-run route calls the first, and the stale mark reads the second.
+
+In the same step cortex removes `src/lib/planVersion.ts`, `fetchPlanStateVersion`, the `announcePlanChanged` call, their tests and the regenerated types. The server's removal PR carries both route censuses: the gating-manifest rows and the regenerated OpenAPI.
+
+#### 16.7.5 Asked of the architect
+
+- The first drag: does the canvas move to the scenario as a whole? (cortex's recommendation; Lane 1 agrees.)
+- Do other people's answers on a scenario that moved get the stale mark, or nothing?
+- What does a commit do to open canvases on that scenario? Out of step 4 unless you say otherwise.
