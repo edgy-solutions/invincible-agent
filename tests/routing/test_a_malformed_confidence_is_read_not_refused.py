@@ -12,9 +12,11 @@ Run:  uv run python -m pytest tests/routing/test_a_malformed_confidence_is_read_
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import sys
 import threading
@@ -115,15 +117,134 @@ def _bare():
     return client._inner
 
 
+#: Read: what the architect ruled readable on 2026-12-04, "'0. nine' is 0.9, and a stray space is not
+#: unreadable". `0. five` reads as 0.5 and is NOT marked: the mark says it was not read, not its value.
+READ = [("0. nine", 0.9), ("0.nine", 0.9), ('"0. nine"', 0.9), ("0. Four", 0.4), ("0. 9", 0.9),
+        ("0 . 9 5", 0.95), ("zero point nine", 0.9), ("point nine", 0.9), ('"0,9"', 0.9), ("0. five", 0.5)]
+#: Unread: nothing in them is a number in [0, 1].
+UNREAD = ["high", "nine", "", "null"]
+_UNREAD_LINE, _READ_LINE = "could not be read", "was not a number; read as"
+
+
+def _lines(caplog, text):
+    return [r for r in caplog.records if text in r.getMessage()]
+
+
 @pytest.mark.parametrize("call", list(CALLS))
-@pytest.mark.parametrize("written, read", [
-    ("0. nine", 0.9), ("0.nine", 0.9), ('"0. nine"', 0.9), ("0. Four", 0.4), ("0. 9", 0.9),
-    ("high", rc.UNREADABLE), ("nine", rc.UNREADABLE), ("", rc.UNREADABLE), ("null", rc.UNREADABLE),
-])
+@pytest.mark.parametrize("written, read", READ + [(w, rc.UNREADABLE) for w in UNREAD])
 def test_a_confidence_that_is_not_a_number_is_read(ask, server, call, written, read):
     score, _ = ask(call, written)
     assert score == pytest.approx(read)
     assert server.asked == 1, "the model is asked once: the reply is read again, not asked for again"
+
+
+@pytest.mark.parametrize("call", list(CALLS))
+@pytest.mark.parametrize("written", UNREAD)
+def test_only_a_confidence_that_truly_cannot_be_read_is_marked_and_logged(ask, caplog, call, written):
+    with caplog.at_level(logging.WARNING):
+        _, out = ask(call, written)
+    assert rc.confidence_unread(out) is True
+    assert len(_lines(caplog, _UNREAD_LINE)) == 1 and _lines(caplog, _READ_LINE) == []
+    assert rc.MARK in _lines(caplog, _UNREAD_LINE)[0].getMessage()
+
+
+@pytest.mark.parametrize("call", list(CALLS))
+@pytest.mark.parametrize("written, read", READ)
+def test_control_a_confidence_that_was_read_carries_no_mark(ask, caplog, call, written, read):
+    with caplog.at_level(logging.WARNING):
+        _, out = ask(call, written)
+    assert rc.confidence_unread(out) is False
+    assert len(_lines(caplog, _READ_LINE)) == 1 and _lines(caplog, _UNREAD_LINE) == []
+
+
+@pytest.mark.parametrize("said, value", [
+    ("0. nine", 0.9), ("0 . 9 5", 0.95), ("Zero Point Nine Five", 0.95), ("point nine", 0.9),
+    ("0,9", 0.9), (".9", 0.9), ("0.9 5", 0.95), ("zero", 0.0), ("one", 1.0),
+    ("1. five", None), ("-0.5", None), ("nine", None), ("nineteen", None), ("nan", None), ("inf", None),
+    ("high", None), ("", None), ("9/10", None), ("0,9,5", None),
+])
+def test_the_reading_and_its_bounds(said, value):
+    """A value read must be a confidence: outside [0, 1] it was not read."""
+    assert rc.read(said) == (None if value is None else pytest.approx(value))
+
+
+@pytest.mark.parametrize("reply, unread", [
+    ('"confidence": high', True), ('"confidence": 1. five', True),
+    ('"confidence": 0. nine', False), ('"confidence": "0,9"', False),
+])
+def test_the_rewrite_says_whether_it_read(reply, unread):
+    assert rc.rewrite(reply)[1] is unread
+
+
+def test_resolves_provenance_carries_the_mark_beside_recall_override():
+    marked = rc._mark(NS(confidence_score=0.5))
+    given = {"recall_override": False}
+    assert eo._with_unread_mark(given, marked) == {"recall_override": False, rc.MARK: True}
+    assert given == {"recall_override": False}, "the guard's own dict is not changed"
+    assert eo._with_unread_mark(None, marked) == {rc.MARK: True}
+    # the control: a confidence that was read leaves the provenance as it was
+    read = NS(confidence_score=0.9)
+    assert eo._with_unread_mark(given, read) is given and eo._with_unread_mark(None, read) is None
+
+
+def _confidence_calls() -> set[str]:
+    """Model calls whose reply type has a confidence, from the BAML sources (not the generated client)."""
+    src = "\n".join(p.read_text(encoding="utf-8") for p in (_ROOT / "baml_shared" / "baml_src").glob("*.baml")
+                    if p.name != "clients.baml")
+    typed = {m.group(1) for m in re.finditer(r"(?ms)^class (\w+) \{(.*?)^\}", src)
+             if re.search(r"(?m)^\s+confidence(_score)? float", m.group(2))}
+    return {f for f, t in re.findall(r"(?m)^function (\w+)\([^)]*\) -> (\w+)", src) if t in typed}
+
+
+def _unmarked(source: str) -> list[str]:
+    """Each place engine O's `source` builds a reply from a model reply with a confidence and drops
+    the mark. A reply model must also declare the field: an undeclared keyword is silently dropped."""
+    wanted, missing = _confidence_calls(), []
+    for fn in ast.walk(ast.parse(source)):
+        if not isinstance(fn, ast.AsyncFunctionDef):
+            continue
+        for node in ast.walk(fn):
+            call = isinstance(node, ast.Assign) and isinstance(node.value, ast.Await) and node.value.value
+            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                    and getattr(call.func.value, "id", "") == "b" and call.func.attr in wanted):
+                continue
+            var = node.targets[0].id
+            uses = lambda n: any(isinstance(x, ast.Name) and x.id == var for x in ast.walk(n))  # noqa: E731
+            marks = [n for n in ast.walk(fn) if isinstance(n, ast.Call)
+                     and getattr(n.func, "id", "") in ("_confidence_unread", "_with_unread_mark") and uses(n)]
+            if not marks:
+                missing.append(f"{fn.name}: {var} is never asked for its mark")
+            for reply in ast.walk(fn):
+                if not (isinstance(reply, ast.Call) and getattr(reply.func, "id", "").endswith("Response")
+                        and reply.lineno > node.lineno and uses(reply)):
+                    continue
+                kw = {k.arg: k.value for k in reply.keywords}
+                prov = kw.get("provenance")
+                if not ("confidence_unread" in kw or getattr(getattr(prov, "func", None), "id", "") == "_with_unread_mark"):
+                    missing.append(f"{fn.name}:{reply.lineno} {reply.func.id} drops the mark")
+                elif "confidence_unread" in kw and rc.MARK not in getattr(eo, reply.func.id).model_fields:
+                    missing.append(f"{reply.func.id} does not declare {rc.MARK}")
+    return missing
+
+
+_MAIN = _ROOT / "agent_fleet" / "ontology_service" / "main.py"
+
+
+def test_every_engine_o_reply_built_from_a_model_confidence_carries_its_mark():
+    assert {"ExtractIntent", "ClassifyDomainIntent", "ClassifyPredicate", "FillVerbSlots"} <= _confidence_calls()
+    assert _unmarked(_MAIN.read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize("cut", [
+    "provenance=_with_unread_mark(_prov, result),",
+    "        confidence_unread=_confidence_unread(intent),\n",
+    "        if _confidence_unread(decision):\n            res[_CONFIDENCE_UNREAD] = True\n",
+])
+def test_control_the_census_sees_a_dropped_mark(cut):
+    source = _MAIN.read_text(encoding="utf-8")
+    assert source.count(cut) >= 1
+    swap = "provenance=_prov," if cut.startswith("provenance") else ""
+    assert _unmarked(source.replace(cut, swap, 1)) != []
 
 
 @pytest.mark.parametrize("call", list(CALLS))
@@ -144,6 +265,7 @@ def test_the_choice_and_the_reason_are_the_replys_own(ask):
 def test_a_number_is_never_touched(ask, call, written):
     """A real 0.0 is the model saying no. `9/10` is not a float and the parser reads it, so it stands."""
     assert ask(call, written)[0] == ask(call, written, client=_bare())[0]
+    assert rc.confidence_unread(ask(call, written)[1]) is False
 
 
 def test_a_reply_broken_in_another_way_still_fails_as_it_did(ask):

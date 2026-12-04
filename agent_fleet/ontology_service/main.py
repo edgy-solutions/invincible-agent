@@ -102,10 +102,22 @@ except ImportError:
 # A CONFIDENCE WRITTEN AS WORDS IS READ (Chris, 2026-12-03). Innermost, so the recorder records the
 # one model call as it was made, and every caller gets the reply as read.
 try:
-    from readable_confidence import ReadableConfidenceClient  # type: ignore[no-redef]
+    from readable_confidence import (  # type: ignore[no-redef]
+        MARK as _CONFIDENCE_UNREAD, ReadableConfidenceClient, confidence_unread as _confidence_unread)
 except ImportError:
-    from agent_fleet.ontology_service.readable_confidence import ReadableConfidenceClient
+    from agent_fleet.ontology_service.readable_confidence import (
+        MARK as _CONFIDENCE_UNREAD, ReadableConfidenceClient, confidence_unread as _confidence_unread)
 b = ReadableConfidenceClient(b)
+
+
+def _with_unread_mark(provenance: dict | None, result) -> dict | None:
+    """/resolve's provenance with the subject reply's mark beside `recall_override`, when the model's
+    confidence could not be read. Unchanged otherwise: a confidence that was read carries no mark."""
+    if not _confidence_unread(result):
+        return provenance
+    return {**(provenance or {}), _CONFIDENCE_UNREAD: True}
+
+
 # EACH MODEL CALL IS RECORDED AS A LANGFUSE GENERATION (architect ruling 2026-11-24): model and
 # version, parameters, tokens, a hash of the rendered prompt and of the reply; the TEXT only where
 # a deployment setting turns it on (model_generations.TEXT_SETTING). INSIDE the coalescer, so a
@@ -1366,6 +1378,9 @@ class RouteIntentResponse(BaseModel):
     mode: str  # "ONE_SHOT" | "CONVERSATIONAL"
     entity_refs: list[str]
     confidence: float
+    #: True when the model's confidence could not be read and stands at 0.5 (readable_confidence.py).
+    #: A reply that carries it never seeds a workflow step.
+    confidence_unread: bool = False
     reasoning: str
     user_persona: str | None = None
     entitled_domains: list[str] = []
@@ -1504,6 +1519,9 @@ class LegacyTableDossier(BaseModel):
 class TableClassificationResponse(BaseModel):
     resolved_uri: str | None
     confidence_score: float
+    #: True when the model's confidence could not be read and stands at 0.5 (readable_confidence.py).
+    #: A reply that carries it never seeds a workflow step.
+    confidence_unread: bool = False
     reasoning: str
 
 
@@ -4468,7 +4486,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                     resolved_uri="UNKNOWN",
                     confidence_score=0.0,
                     reasoning=_unserved_subject_msg(identifier, instance_subject),
-                    provenance=instance_provenance,
+                    provenance=_with_unread_mark(instance_provenance, result),
                     candidates=candidates,
                     excluded=_gate_excluded,
                     mode=retrieval_mode,
@@ -4482,7 +4500,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                     f"provider={instance_provenance.get('instance_provider')}). "
                     f"LLM guess: {result.resolved_uri}."
                 ),
-                provenance=instance_provenance,
+                provenance=_with_unread_mark(instance_provenance, result),
                 # The class contest DID run before instance preemption
                 # overrode it — carry the pool so the decision path can
                 # show "LLM guessed X from these candidates; instance
@@ -4521,7 +4539,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                         instance_provenance.get("instance_out_of_domain_domains"))
                     if _abstain == _IR_OUT_OF_DOMAIN
                     else _ir_not_found_msg(identifier)),
-                provenance=instance_provenance,
+                provenance=_with_unread_mark(instance_provenance, result),
                 candidates=candidates,
                 excluded=_gate_excluded,
                 mode=retrieval_mode,
@@ -4547,7 +4565,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
             resolved_uri=str(result.resolved_uri),
             confidence_score=_conf,
             reasoning=_reason,
-            provenance=_prov,
+            provenance=_with_unread_mark(_prov, result),
             candidates=candidates,
             excluded=_gate_excluded,
             mode=retrieval_mode,
@@ -4574,7 +4592,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         resolved_uri=str(result.resolved_uri),
         confidence_score=_conf,
         reasoning=_reason,
-        provenance=_prov,
+        provenance=_with_unread_mark(_prov, result),
         candidates=candidates,
         excluded=_gate_excluded,
         mode=retrieval_mode,
@@ -4999,6 +5017,7 @@ async def classify_legacy_table(request: LegacyTableDossier) -> TableClassificat
     return TableClassificationResponse(
         resolved_uri=str(result.resolved_uri) if result.resolved_uri else None,
         confidence_score=result.confidence_score,
+        confidence_unread=_confidence_unread(result),
         reasoning=result.reasoning
     )
 
@@ -5256,6 +5275,9 @@ class FillSlotsResponse(BaseModel):
     #: Parameter name -> value. `{}` is the common and honest case.
     slots: dict = {}
     confidence: float = 0.0
+    #: True when the model's confidence could not be read and stands at 0.5 (readable_confidence.py).
+    #: A reply that carries it never seeds a workflow step.
+    confidence_unread: bool = False
     reasoning: str = ""
     #: Names the model offered that were NOT accepted, with the reason. Surfaced rather
     #: than swallowed: a dropped slot is a question the system did not answer as asked,
@@ -5509,10 +5531,10 @@ async def fill_slots(request: FillSlotsRequest):
             "fill_slots: %s returned unparseable slots_json %r",
             request.verb_iri, (filled.slots_json or "")[:200],
         )
-        return FillSlotsResponse(confidence=filled.confidence,
+        return FillSlotsResponse(confidence=filled.confidence, confidence_unread=_confidence_unread(filled),
                                  reasoning="model returned unparseable slots")
     if not isinstance(raw, dict):
-        return FillSlotsResponse(confidence=filled.confidence,
+        return FillSlotsResponse(confidence=filled.confidence, confidence_unread=_confidence_unread(filled),
                                  reasoning="model returned a non-object")
 
     # ACCEPTANCE, here as well as at the supervisor. Not redundant: this is the layer
@@ -5788,6 +5810,7 @@ async def fill_slots(request: FillSlotsRequest):
     return FillSlotsResponse(
         slots=accepted,
         confidence=filled.confidence,
+        confidence_unread=_confidence_unread(filled),
         reasoning=filled.reasoning,
         refused=refused,
         resolution=resolution,
@@ -5878,6 +5901,7 @@ async def route_intent(request: RouteIntentRequest) -> RouteIntentResponse:
         mode=extracted_mode,
         entity_refs=extracted_refs,
         confidence=float(intent.confidence),
+        confidence_unread=_confidence_unread(intent),
         reasoning=intent.reasoning,
         user_persona=request.user_persona,
         entitled_domains=request.entitled_domains,
@@ -5922,6 +5946,8 @@ async def route_and_plan(request: RouteAndPlanRequest) -> dict:
             baml_options={"tb": tb}
         )
         res = decision.model_dump()
+        if _confidence_unread(decision):
+            res[_CONFIDENCE_UNREAD] = True
 
         # 🛡️ Guardhouse intercept: short-circuit out-of-scope queries
         if res.get("intent") == "SYSTEM_META_AND_REJECTION":
@@ -7331,6 +7357,9 @@ class ClassifyPredicateResponse(BaseModel):
     """
     resolved_verb_iri: str
     confidence_score: float
+    #: True when the model's confidence could not be read and stands at 0.5 (readable_confidence.py).
+    #: A reply that carries it never seeds a workflow step.
+    confidence_unread: bool = False
     reasoning: str | None = None
     # The full predicate record the supervisor needs to dispatch the
     # subtask: endpoint URL, owner_persona, domains, cost_class, etc.
@@ -7824,6 +7853,7 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
     return ClassifyPredicateResponse(
         resolved_verb_iri=resolved_verb_iri,
         confidence_score=result.confidence_score,
+        confidence_unread=_confidence_unread(result),
         reasoning=result.reasoning,
         predicate=matched_predicate,
         candidate_verb_iris=candidate_iris,
