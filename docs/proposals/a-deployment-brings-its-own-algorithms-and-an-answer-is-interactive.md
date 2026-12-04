@@ -46,7 +46,7 @@ Three rules apply to all of it:
 | 7. Delivery from the deployment's repository | Lane 1 | after the 0.4.96 cut and roll |
 | 8. How the engine refuses an overlay | Lane 1 | after the 0.4.96 cut and roll |
 | 9. The re-run route | Lane 1 | after the 0.4.96 cut and roll |
-| 10. Controls on the card, folded into the phase display | cortex | pending |
+| 10. Controls on the card, folded into the phase display | cortex | in, 2026-12-04, with the addendum 10.11 |
 | 11. The cost of the direct path, by stage | perf | after the sandbox roll |
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
 | 13. Review: loading a deployment's code | saf | review before Chris reads |
@@ -55,27 +55,619 @@ Sections from other lanes arrive as placed packets, and fin copies them in under
 
 ## 1. The overlay interface
 
-(fin; drafting.)
+(fin.) Read from `origin/master` at `4aebadde`.
+
+### 1.1 What is already built
+
+Most of the interface exists, for algorithms that live in this repository. A measure is a declared
+row that points at a function in a module, and the engine checks the pair when it loads it
+(`agent_fleet/finance_agent/measure_verbs.py`, from about line 1132):
+
+- **The row names its function:** `computation: {module, function, version, derived_from}`.
+- **The module is checked for purity at load.** Its source is parsed, and any import outside
+  `PURE_IMPORTS` (`decimal`, `typing`, `__future__`, `math`, `fractions`, line 142) refuses the row.
+- **The module declares `VERSION`, and it must equal the row's `computation.version`.**
+- **The function's keyword-only signature is fixed by the row's shape**, and a mismatch refuses
+  the row at load.
+- **The function never reads data.** The engine reads the asset as the caller and reduces the
+  frame, then hands the function plain values: Decimals, lists of dicts, or path tuples.
+- **Every answer carries `method: {measure_id, name, version, module_sha256}`** (main.py,
+  line 1477), and the drill annotations carry the same hash.
+- **Rows load once, at start** (main.py, lines 556–563). A malformed row stops the engine from
+  booting, and the refusal names the file.
+
+Three things stop this from being the overlay Chris asks for:
+
+1. **The module must be importable from this repository's package.** Nothing loads a module from
+   a deployment's repository.
+2. **The shapes are closed, and each one fixes the function's signature.** There are four:
+   - a state row (one Decimal per keyword);
+   - a flow or waterfall (path tuples);
+   - a dataset series (`periods`);
+   - variance candidates (`elements`).
+
+   None of them takes a grouping, filters or typed parameters.
+3. **Parameters are a closed set of names, each declared only as `{required: bool}`** (lines
+   149, 185 and 1024–1037). A deployment cannot declare a threshold, a choice or a label.
+
+### 1.2 The proposal: one more shape, `GROUPED`, open to overlays
+
+An overlay is a row, plus a function in a package from the deployment's repository. The row is
+YAML, in the same directory as the deployment's other measure rows. The function is Python, in a
+package beside them.
+
+```yaml
+measure_id: cost_performance_by
+verb: fin_cost_performance_by
+name: Cost performance
+description: Earned against actual cost, grouped by any of the dataset's dimensions.
+inputs:
+  dataset: {contract: notional_harbor}
+  roles: [earned, actual]                  # the roles the function reads; the contract maps them to columns
+  params:
+    program_id: {required: true}
+    period: {required: true, range: through}
+    version: {required: false}
+    group_by: {dimensions: declared, max: 3}
+    filter: {dimensions: declared}
+    floor: {type: decimal, default: "0.90", min: "0", max: "2", label: "CPI floor"}
+computation:
+  package: harbor_measures                 # a package in the deployment's repository
+  module: harbor_measures.cost
+  function: cost_performance
+  version: "1.0.0"
+  interface: 1                             # the overlay interface this function is written to
+  form: per_group
+  derived_from: {authority: "ANSI/EIA-748", clause: "CPI = BCWP / ACWP", transcription: cases/cost.yaml}
+outputs:
+  columns:
+    - {key: cv, type: money, label: Cost variance, additive: true}
+    - {key: cpi, type: ratio, label: CPI, additive: false}
+    - {key: below_floor, type: flag, label: Below floor}
+render:
+  shape: GROUPED
+  presentations:
+    - {kind: table}
+    - {kind: bar, value: cv, max_group_by: 2}
+policy: {status: ratified, cells: [...], granted_by: ..., reason: ...}
+```
+
+The function:
+
+```python
+from decimal import Decimal
+
+VERSION = "1.0.0"
+INTERFACE = 1
+
+
+def cost_performance(*, totals: dict[str, Decimal], params: dict) -> dict:
+    earned, actual = totals["earned"], totals["actual"]
+    cpi = earned / actual if actual else None
+    return {"cv": earned - actual, "cpi": cpi,
+            "below_floor": cpi is not None and cpi < params["floor"]}
+```
+
+**What each part declares:**
+
+- **Inputs, by role.** The function reads roles, never column names. The contract's `roles` block
+  maps each role to a column, so one function serves any dataset whose contract maps those roles.
+  Nothing in the function names a customer's column.
+- **Parameters.** The fixed names stay (`program_id`, `period`, `version`). The platform owns two
+  new ones, `group_by` and `filter` (section 3). A deployment may declare its own, with a type
+  from a closed list: `decimal`, `integer`, `choice` (a declared list of values), `boolean`.
+  Each takes a `default`, optional bounds, and a `label`. These are ADR-0053 §3's "ratified
+  parameters": a value a person sets, never a formula.
+- **Output shape.** Each output column has a key, a type (`money`, `ratio`, `count`, `flag`,
+  `text`), a label, and whether it is additive. The engine checks the function's return against
+  these on every call. An undeclared key, a missing key or a wrong type refuses the answer
+  (section 4).
+- **Presentation.** A list of presentations the card may draw. Each presentation says which
+  output it plots and how many group-by dimensions it takes (`max_group_by`), which is cortex's
+  second ask in 10.6.1. A table takes as many as the parameter's `max`.
+
+**Two function forms, both pure:**
+
+- **`per_group`** is called once for each group, with that group's role totals. Totals are
+  summed by the platform, only over dimensions the contract says each role is additive over
+  (section 3). Most earned-value measures have this form, ratios and variances included, and so
+  do today's state rows, which already take one Decimal per keyword.
+- **`over_periods`** is called once for each group, with that group's periods in calendar order,
+  for running and trend measures. It is today's dataset-series form, with the grouping added.
+
+A form that needs the whole set at once, such as a ranking, stays a platform shape (variance
+candidates, flow) until a case shows it is needed. Section 15 lists this as an open question.
+
+### 1.3 What the platform supplies, and what the function never sees
+
+| the platform supplies | how |
+| --- | --- |
+| authorised rows | read as the person, through the mesh ticket and the gateway's `/authorize`, as today. The function receives totals or period lists built from them, never the frame. |
+| only declared columns | the read keeps the roles the row names and the dimensions the contract declares. Any other column is never read, so it cannot be grouped, filtered or returned. |
+| the as-of | from the read receipt, on the answer, as today. |
+| evidence and drill | built by the platform from each group's key and input rows. The function never returns an id, so it cannot invent one (gov 12.3). |
+| method and provenance | `method: {measure_id, name, version, module_sha256, package, commit, interface}` on every answer. |
+
+The engine hands the function no client, no credentials, no URN and no clock (in version 1 that
+is what it is handed, not what it can reach: 1.6). Its return is checked
+against the declared outputs on every call.
+
+### 1.4 The interface version
+
+The platform publishes the overlay interface as a number: `interface: 1`. A module declares
+`INTERFACE`, and its row declares `computation.interface`. The engine supports a stated set of
+interface versions. A row or module outside that set is refused at start, and so is a row and
+module that disagree. Section 8 (Lane 1) says how that refusal reads.
+
+A platform release that changes the interface adds a number and keeps the old one for at least one
+release. The test kit (section 4) is versioned with the interface, so a deployment can find out in
+its own repository, before the upgrade, whether its algorithms still load.
+
+### 1.5 Labels, for cortex
+
+Cortex needs a label for each dimension and for its values (10.2). Proposed:
+
+- **A dimension's label goes on the contract:**
+  `dimensions: {cost_elem: {label: "Cost element"}, cam_code: {label: "Control account"}}`.
+- **A value's label is either a column the contract names** (`label_column: cam_title`) **or
+  absent.** If it is absent, the value is its own label. A value label is read from the same
+  authorised rows, so it is shown only to someone who can already see the value.
+
+Parameter labels are on the row (1.2), and output labels are on `outputs.columns`.
+
+### 1.6 Containment: version 1 trusts the deployment's code
+
+**Ruled 2026-12-04 (the architect, via Chris, relayed by gov):**
+- Version 1 runs an overlay inside the engine's process, as trusted code. It is the deployment's
+  own reviewed code, pinned to a full commit sha and loaded once at start.
+- **This is trust, not a sandbox.** Nothing in version 1 stops an overlay's function from doing
+  whatever the engine's process can do.
+
+**The import check is a lint.** It parses the module's source and refuses an import outside the
+allowed list (1.1). Python reaches modules and code without an import statement:
+- `importlib`;
+- `__import__`;
+- `eval` and `exec`;
+- attributes reached through objects the function is handed.
+
+saf says these probably get past the check, and is testing it. Section 13 records what saf's test
+found, and this note will state that as a fact. Until then, read the check as catching mistakes,
+not as stopping a determined author.
+
+**What follows from the ruling:**
+
+| rule | who holds it in version 1 |
+| --- | --- |
+| the overlay is handed only totals built from rows already filtered by the person's grants on this run | **the engine, tested** (gov 12, item 3) |
+| any drill or evidence id the overlay returns that was not in its input is refused; in this design the overlay returns no ids at all, and an undeclared output key refuses the answer | **the engine, tested** (gov 12, item 3) |
+| the overlay opens no store, uses no credentials and makes no network call | **the deployment's reviewers**, who hold the code to it. The engine does not enforce it. |
+| the overlay's output matches its declaration | **the engine, on every call** (1.2) |
+
+So "the function receives no client, no credentials, no URN and no clock" (1.3) describes what the
+engine hands it. In version 1 it does not describe what the function could reach.
+
+**The stronger option, for a later version.** A separate runner would give "no store, no
+credentials, no network" by construction rather than by review:
+- its own Deployment;
+- no service-account token and no Secrets;
+- a read-only file system;
+- a network policy that refuses all egress.
+
+The engine would send it totals and receive outputs. That costs:
+- one more network hop on every run, first question and re-run alike. perf's section 11 is where
+  its time would be measured against the direct path's 2-second budget (10.8, decision 6);
+- one more Deployment to roll with every overlay commit;
+- serialising Decimals across the hop.
+
+A child process inside the engine's pod would be cheaper. But the pod's network and file system
+are shared, so it would not give the same guarantee.
 
 ## 2. History: what the algorithms directory was for
 
-(fin; drafting.)
+(fin.)
+
+**It was built so that a deployment could bring its own algorithms.** The directory is
+`agent_fleet/finance_agent/measure_modules/`. Moving the finance algorithms there was the first
+step of ADR-0053, "Measure modules: computation as a declared, versioned, pluggable unit". A
+customer's method was one of the cases that ADR set out to make possible.
+
+- **The ADR.** It was drafted on 2026-09-11 (`92901aed`), revised after review the same day
+  (`2024d655`), and accepted the same day as ruling **R-017**: "registry per-deployment, selection
+  per-program; external modules under sha-pinned resolution". Its reasons:
+  - The three EAC methods were inline branches in one function, so a fourth method meant editing
+    that function.
+  - A customer's method could not be represented at all.
+  - Nothing said which version of "CPI" produced a figure.
+- **What R-017 decided for this note.** Its section 2 reads: "A customer module MAY live outside
+  the platform repo — on the condition that makes it a ruling." The condition has two parts:
+  - the row carries the module's sha;
+  - the purity and resolution checks run against the customer's package at registration, and the
+    boot check refuses a module that fails them.
+- **The extractions.** Six algorithms were moved into the directory between 2026-09-12 and
+  2026-09-15 on `lane/91`, each in two separate steps, behaviour first and Decimal second. The
+  first was `7360138a` (the variance-driver ranking), and the last was `4378043e` (the funding
+  grid). The EAC methods became declared rows in `6f188581` (`policy/measures/`).
+- **PR: none.** Lanes then merged straight into master, and no PR carries this work.
+  - ADR-0053 and the first extraction reached master in merge `5856674a`, 2026-09-12: "Merge
+    lane/91 into master: the cost price walk, ADR-0053 steps 1-2, and the pairs principle".
+  - The last extraction and the method rows reached master in merge `5f8c25bf`, 2026-09-26.
+- **What followed, by PR:**
+  - **#513** (merged 2026-11-23): a measure added by declaration alone, with no engine code.
+    This is the row-and-module check of 1.1.
+  - **#522** (merged 2026-11-24): the series-operations proposal. Its ruling (architect,
+    2026-11-23) is "yes, a closed set of operations chosen by a row satisfies the ADR".
+
+**What was never built is the half of R-017 this note needs:** loading a module from outside this
+repository, pinned by sha, checked at registration. The directory, the module checks and the
+`module_sha256` on every answer are the half that was built. This note proposes building the other
+half, with the delivery that Lane 1's sections 7 and 8 describe.
+
+**One line this note keeps from #522.** #522 drew a line between a row and code: a row may only
+choose among a closed set of operations, and anything outside that set is a reviewed module
+version. Under this proposal, a deployment's algorithms sit on the module side of that line. They
+are code, reviewed and pinned in the deployment's repository, and checked by the test kit. A row
+still never carries a formula, and nothing a person types becomes code.
 
 ## 3. Group by any declared dimensions
 
-(fin; drafting.)
+(fin.)
+
+### 3.1 Today
+
+- **A flow row groups along one declared path**, `inputs.dataset.levels`, cut at a `depth`.
+- **A variance-candidates row groups at one level**, set per program in the selection file.
+- **The built-in `fin_variance_drivers` takes `level`**, which is `control_account` or
+  `work_package`.
+- **Extra keys** (grain columns that are not a level, the period or the version) can only be summed
+  away, never grouped by.
+- **The contract may declare `dimensions`, but no row groups by them.**
+- **Filters are fixed:** the program (the scope), the version, and the period.
+
+So a person can't ask "by cost element", or "by control account and cost element", or "only
+labour". In the guide's own sample, `cost_elem` is an extra key and can't be grouped by.
+
+### 3.2 The proposal: the platform does the grouping, for built-ins and overlays alike
+
+On every run, in this order:
+
+1. **Read the authorised rows.** This is unchanged: read as the person, at the program scope, the
+   version and the period range, and keep only the declared columns (1.3).
+2. **Check every control value** against what this read declares and holds (3.4). An unknown
+   parameter or value is refused, never ignored.
+3. **Filter.** Each filter is "dimension is one of these values". Filters on different dimensions
+   all apply (AND).
+4. **Group** by the ordered `group_by` list. An empty list means one group: the total.
+5. **Total each role within each group,** but only where the contract says that role is additive
+   over every grain column the group collapses. `additive_over` already says this per column, so
+   the contract already holds the rule. A role that isn't additive over a collapsed column refuses
+   that grouping, and the refusal names the role and the column.
+6. **Call the function** once per group (`per_group`), or once per group with its periods
+   (`over_periods`).
+7. **Check the outputs** against the declaration, then attach the group's key, evidence and drill.
+
+**Built-ins use the same path.** A state row's function already takes one Decimal per keyword,
+which is a `per_group` function, so CPI, SPI, CV, SV, TCPI and VAC by any dimension need no new
+algorithm. Only their rows gain `group_by` and `filter`. Variance candidates and flow keep their own
+shapes, and gain `filter` where it fits.
+
+### 3.3 Which dimensions are "declared"
+
+A dimension can be grouped by or filtered on if it is one of:
+
+- a `hierarchy` level;
+- a column listed in the contract's `dimensions`;
+- an extra key;
+- the period or the version.
+
+Nothing else can be. A column the contract doesn't name as a dimension is never read for grouping
+(1.3). So a deployment that wants an attribute hidden leaves it out of `dimensions`, and nothing in
+this design can reach it.
+
+**Several at once.** `group_by` is an ordered list, up to the parameter's `max`. The order is the
+order of the columns on a table, and of the axes on a chart (cortex's 10.4).
+
+**Grouping by the period** gives a series, so a line chart is a presentation of the same measure
+rather than another row. For `over_periods` functions the period is always the inner axis.
+
+### 3.4 What stops a control from widening what a person sees (gov 12.2)
+
+- **The program scope is applied in the read, before any grouping**, as it is today. No control
+  reaches it. Changing the subject is a new read with its own grant check, and it is offered only
+  where the server serves that person's choices (ruled, 10.8).
+- **A filter value must be among the values in this person's authorised read.** A value that
+  doesn't exist and a value the person can't see get the same refusal, "not one of the values you
+  can choose", so the refusal can't be used to probe for values.
+- **The options are worked out when the card is read, never stored with the answer** (ruled,
+  10.11). They come from a read made for this person at that time, so a value whose grant has been
+  withdrawn is no longer offered. That read only decides what is offered and never authorises:
+  the re-run checks every value again in full (3.2, step 2).
+- **Inference by aggregation.** Today a grant covers a whole asset, within the program scope.
+  Inside a granted asset, every declared dimension and its rows are already visible to the person
+  through drill, so grouping or filtering reveals nothing they couldn't already open.
+  - The risk would come from a hidden attribute. That is handled by 3.3: an undeclared column is
+    never read.
+  - **Small cells.** Suppressing them adds nothing while drill shows the rows themselves. If a
+    deployment ever has rows a person may total but not open, it needs a column-level or row-level
+    grant, which doesn't exist today. That would be its own design, and section 15 lists it.
+
+**The tests gov asks for**, each paired with a control:
+
+| rule | the test removes it and expects red | the control |
+| --- | --- | --- |
+| scope before grouping | the program filter applied after grouping | the same query by a person granted both programs, which must still differ from the cross-program total |
+| filter value checked | the value check removed | a value in the person's read, which must still answer |
+| unknown parameter refused | unknown keys ignored | a known parameter, which must answer |
+| undeclared column unreadable | the projection keeps every column | grouping by a declared dimension, which must answer |
+| same refusal for absent and unseen | the two messages differ | – (compared with each other) |
 
 ## 4. The test kit, and what a person sees when an overlay fails
 
-(fin; drafting.)
+(fin.)
+
+### 4.1 The kit
+
+The kit is a Python package that this repository publishes, versioned with the overlay interface
+(1.4). A deployment adds it as a development dependency in its own repository and runs it in its
+own CI before it pins a commit for deployment. **The kit runs the engine's own loader and runner
+code at the pinned platform version**, so "passes the kit" and "loads in the engine" are the same
+check, not two.
+
+`measure-kit check <repo>` runs, in order:
+
+1. **Load.** Every contract, calendar, selection row and measure row in the repository, with the
+   same loader and the same refusals the engine uses at start (the guide's section 10).
+2. **Module checks.** For every module a row names, check that:
+   - its imports are from the allowed list (section 13 settles that list);
+   - its `VERSION` and `INTERFACE` match the row;
+   - its signature fits the form;
+   - every declared output is returned.
+3. **Transcription cases.** Each function ships a cases file of inputs and expected outputs,
+   written by hand from the clause in `derived_from` (ADR-0053 §2a). The kit runs every case. A
+   function with no cases is refused, since a figure whose formula nobody checked is the sign-flip
+   case §2a was written for.
+4. **Properties.** On the kit's synthetic rows and on the repository's own sample rows, if it
+   ships any:
+   - Running twice, and running on shuffled rows, gives the same outputs.
+   - For every output declared `additive`, the groups sum to the total.
+   - Filtering then grouping equals grouping and keeping the filtered groups.
+   - The function never sees a column outside its declared roles.
+5. **Mutants.** For each function, the kit swaps operands, drops a term and flips a comparison, and
+   reports which cases each change failed. A change that no case catches is reported by name, as a
+   warning in this version of the kit. Whether it should fail the run is asked in 14.2.
+6. **Report.** It writes `measure-kit-report.json`, holding:
+   - the repository commit;
+   - the kit and interface versions;
+   - a hash of every module and every cases file;
+   - the result of each step.
+
+   The engine reads this report at start (Lane 1, section 8). A report for a different commit, or
+   with any step failed, refuses the overlay.
+
+The kit ships the guide's synthetic sample contract and rows, so a deployment's team can write and
+test an algorithm before it connects any real data.
+
+### 4.2 What a person sees when an overlay fails
+
+| when | what happens | what the person sees |
+| --- | --- | --- |
+| at start: the commit, the interface version, the report or a module check doesn't match | the engine refuses the overlay (whether that means the whole engine or only those rows is asked in 14.2, and Lane 1's section 8 says how it reads) | the measure isn't on the menu. An administrator sees the reason in the log, naming the file and the check. |
+| at run time: the function raises an error, exceeds its time limit, or returns an undeclared key, a missing key or a wrong type | the run is refused whole | a refusal card: "*Cost performance* (1.0.0) could not be computed for these settings. Nothing from it is shown." With the trace id. **Never a partial table, and never the unchecked output.** |
+| on a re-run from a control | the same refusal | the previous result stays, labelled "still showing the previous settings", with the reason beside the control (cortex's 10.5) |
+| a control value is refused (3.4) | nothing runs | the reason beside the control, and the previous result stays |
+
+Every refusal is logged with:
+- the measure, its version and its `module_sha256`;
+- the commit;
+- the step that refused;
+- the person's trace id.
+
+The rows and the computed values are never logged.
 
 ## 5. One worked example, end to end
 
-(fin; drafting.)
+(fin, with cortex's card.)
+
+**The data.** The real-dataset guide's sample, section 7:
+- the program "Notional Harbor Works" (`NTL-HARBOR`);
+- two control accounts, `CAM-HULL` and `CAM-FITOUT`;
+- three charge codes;
+- periods `FY27-M01` to `FY27-M04`;
+- plan versions `REV-A` and `REV-B`;
+- two cost elements, `LABOR` and `MATL`.
+
+The measure is the `cost_performance_by` row and function from 1.2. Every figure below is computed
+from those 48 rows. The overall cost variance, −12,600.00, is the figure the guide's own test
+checks.
+
+The field names below are the proposals of 10.6. Lane 1 and cortex agree the final names (ruled,
+10.11). The layout is what this example shows.
+
+### 5.1 The question, once, in words
+
+> How is Notional Harbor Works doing on cost, by control account, through FY27-M04?
+
+This is the one step that pays for the model, to choose the measure and read the settings from the
+words. The engine then:
+1. reads the authorised rows as the person;
+2. groups by `cam_code` (3.2);
+3. calls the function once per control account, and once for the total.
+
+### 5.2 The first answer
+
+| Control account | Cost variance | CPI | Below floor |
+| --- | ---: | ---: | --- |
+| CAM-FITOUT | −2,100.00 | 0.953 | no |
+| CAM-HULL | −10,500.00 | 0.926 | no |
+| **Total** | **−12,600.00** | **0.932** | no |
+
+The total row is the function called on the ungrouped totals. For the additive output, cost
+variance, it equals the sum of the groups; the kit checks that (4.1, step 4). CPI is not additive,
+so its total is not an average of the rows.
+
+**Payload 1: what the stored answer keeps.** These are the settings the run used. Per the ruling,
+it holds no options (10.11).
+
+```json
+"controls": {
+  "of": "<answer 1>",
+  "measure": "fin_cost_performance_by",
+  "interface_version": "1.0.0",
+  "params": [
+    { "name": "program_id", "label": "Program", "kind": "one",
+      "value": "NTL-HARBOR", "source": "spoken" },
+    { "name": "period", "label": "Through period", "kind": "one",
+      "value": "FY27-M04", "source": "spoken" },
+    { "name": "version", "label": "Plan version", "kind": "one",
+      "value": "REV-A", "source": "default" },
+    { "name": "group_by", "label": "Group by", "kind": "many",
+      "value": ["cam_code"], "source": "spoken" },
+    { "name": "filter", "label": "Filter", "kind": "filter",
+      "value": [], "source": "default" },
+    { "name": "floor", "label": "CPI floor", "kind": "number",
+      "value": "0.90", "source": "default" }
+  ],
+  "rerun": "allowed"
+}
+```
+
+**Payload 2: the options, read when the card is drawn.** This is a separate read, made for this
+person at that moment and keyed by the stored answer: "what may I choose for answer 1". Lane 1
+names the route in section 9.
+
+```json
+{
+  "of": "<answer 1>",
+  "params": [
+    { "name": "program_id", "options": [{ "value": "NTL-HARBOR", "label": "Notional Harbor Works" }] },
+    { "name": "period", "options": [{ "value": "FY27-M01" }, { "value": "FY27-M02" },
+                                    { "value": "FY27-M03" }, { "value": "FY27-M04" }] },
+    { "name": "version", "options": [{ "value": "REV-A" }, { "value": "REV-B" }] },
+    { "name": "group_by", "ordered": true, "max": 3,
+      "options": [{ "value": "cam_code", "label": "Control account" },
+                  { "value": "charge_code", "label": "Charge code" },
+                  { "value": "cost_elem", "label": "Cost element" },
+                  { "value": "dept", "label": "Department" },
+                  { "value": "fiscal_period", "label": "Period" }] },
+    { "name": "filter",
+      "dimensions": [{ "name": "cost_elem", "label": "Cost element",
+                       "options": [{ "value": "LABOR" }, { "value": "MATL" }] },
+                     { "name": "dept", "label": "Department",
+                       "options": [{ "value": "FITOUT-SHOP" }, { "value": "HULL-SHOP" }] }] },
+    { "name": "floor", "min": "0", "max": "2" }
+  ]
+}
+```
+
+Notes on payload 2:
+- **The values come from this person's authorised read** (3.4). A value with no label is its own
+  label (1.5).
+- **The dimension labels come from the contract's `dimensions` block,** which 1.5 proposes. The
+  guide's contract has no labels today.
+- **The person can see one program,** so the subject has one option (decision 8).
+- **Every list here is short, so it is inline.** A long one would name the search route instead
+  (10.11; Lane 1 proposes it in section 9).
+
+Until payload 2 arrives, or if it fails, cortex shows each setting as text (10.11).
+
+### 5.3 One change
+
+The person adds "Cost element" to the group-by. Cortex sends the whole set, with no measure (10.6.2,
+approved):
+
+```json
+"rerun": {
+  "of": "<answer 1>",
+  "bindings": { "program_id": "NTL-HARBOR", "period": "FY27-M04", "version": "REV-A",
+                "group_by": ["cam_code", "cost_elem"], "floor": "0.90" },
+  "filters": []
+}
+```
+
+The server then works through these steps, with no model call:
+1. Check that answer 1 is this person's, and read the measure from it.
+2. Check every value afresh against this person's read (3.4).
+3. Read the authorised rows as the person, a new read, with nothing reused (gov 12, item 1).
+4. Group by control account, then cost element. `cost_elem` is an extra key, and both roles are
+   additive over every column collapsed (3.2, step 5).
+5. Call the function for each of the four groups, and for the total.
+6. Store the result as answer 2, with `rerun_of: "<answer 1>"`.
+
+### 5.4 The new result
+
+| Control account | Cost element | Cost variance | CPI | Below floor |
+| --- | --- | ---: | ---: | --- |
+| CAM-FITOUT | LABOR | −1,470.00 | 0.953 | no |
+| CAM-FITOUT | MATL | −630.00 | 0.953 | no |
+| CAM-HULL | LABOR | −7,350.00 | 0.926 | no |
+| CAM-HULL | MATL | −3,150.00 | 0.926 | no |
+| **Total** | | **−12,600.00** | **0.932** | no |
+
+- **The total is unchanged, and the four variances sum to it.** Within each control account, CPI
+  is the same for both cost elements, because the sample splits every amount 70/30 between labour
+  and material. Real data would differ.
+- **Answer 2 replaces answer 1 on the card, in place** (10.6.3). Its own `controls` block has
+  `group_by: ["cam_code", "cost_elem"]` with `source: "picked"`.
+- **The answers list shows one entry for the chain: answer 2** (ruled, decision 5). Answer 1 is
+  still stored, with its controls read-only (decision 7).
+- **The re-run's time is the direct path's,** which perf measures in section 11. Decision 6 rests
+  on that measurement: under about 2 seconds, a change runs as it is made. Otherwise filters get
+  "Apply".
+
+### 5.5 What today's code can't do yet, in this example
+
+- No row takes `group_by` or `filter`, and `cost_elem`, an extra key, can only be summed away (3.1).
+- The contract carries no dimension labels (1.5).
+- No answer carries a `controls` block. Today the one live control on any card is the drill
+  picker, which opens rows and doesn't recompute.
+- A menu pick sends `askable_pick` with empty bindings. So the re-run route, and the widening of
+  `bindings` to lists, are new (Lane 1's section 9).
+- **Today's direct path is not yet free of other services' work:**
+  - it still asks engine O for compatible verbs before calling the engine;
+  - the card is drawn by `/render_ui`, which can fall back to a model call.
+
+  For a re-run to pay no model call, it must take neither (section 15).
 
 ## 6. An outline for a contributor's guide
 
-(fin; drafting.)
+(fin.) For a deployment's own team, working in their own repository. Each chapter ends with a
+section listing the refusals the reader can meet, as the real-dataset guide's section 10 does.
+
+1. **Bringing a real dataset.** The existing guide,
+   [`bringing-a-real-finance-dataset.md`](../contracts/bringing-a-real-finance-dataset.md): the
+   table, the roles, the contract, the calendar, the versions, the extra keys, and delivery.
+2. **The repository's layout.**
+   - `contracts/`, `fin_calendar/`, `measure_verbs/`, `fin_variance_selection/`, `measures/`
+     (method rows).
+   - The algorithms package, its `pyproject.toml`, and its `cases/`.
+   - The kit as a development dependency, and the CI job that runs it.
+3. **Dimensions and labels.** Declaring the dimensions a person may group and filter by, their
+   labels, and value labels. What leaving a column out of `dimensions` does (section 3.3).
+4. **Selection rows.**
+   - Choosing among methods per program (R-017's "selection per program").
+   - Choosing the variance level, the materiality floor and the default version per program.
+5. **Writing an algorithm.**
+   - The two forms.
+   - Reading roles, never columns.
+   - Typed parameters and their bounds.
+   - Declaring outputs and presentations.
+   - Money in `Decimal`.
+   - What the function may import.
+6. **Cases and the kit.**
+   - Transcribing a clause into cases.
+   - Running `measure-kit check`.
+   - Reading its report and its mutant warnings.
+   - Adding the guide's sample rows as a first test.
+7. **Pinning and delivering.** (From Lane 1's section 7.) Pinning a commit in the values, what
+   loads at start, and rolling it.
+8. **When it refuses.** Every refusal at start and at run time, with its cause and its fix, from
+   sections 4.2 and 8.
+9. **Upgrading.** What an interface version change means, and running the kit for the next
+   platform release before upgrading.
+10. **Before review.** The checks gov and saf apply (sections 12 and 13), written as a list the
+    deployment's own reviewer can run.
+
+Every example in the guide uses an invented dataset, as chapter 1 does, and every example is loaded
+by a test as written, as chapter 1's is.
 
 ## 7. Delivery from the deployment's repository
 
@@ -91,7 +683,280 @@ Sections from other lanes arrive as placed packets, and fin copies them in under
 
 ## 10. Controls on the card
 
-(cortex.)
+(cortex, 2026-12-04, copied in as cortex sent it; its sections 1 to 10 are 10.1 to 10.10 here.)
+It replaces cortex's proposal of 2026-12-03, "what each phase mapped to", whose four decisions are carried
+into 10.8. Read from cortex-ui `b67a513` and invincible-agent `origin/master` at `4aebadde`, by reading code;
+no server was called.
+
+### 10.1 In short
+
+The answer card gets one panel, "How this was read", with a row for each phase: **Subject**, **Action**, **Settings**.
+
+- **The Settings row is where the controls are.** Every parameter the measure declares is drawn as a control, set to
+  the value the run used: period, version, group by, filters, the subject. The row says where each value came from:
+  you said it, you picked it, or it was a default.
+- **Changing a control re-runs the same measure down the direct path with the new settings.** There is no model call
+  and no new question. The result is replaced in place on the same card.
+- The concepts list ("Ontology Map") is removed, as in the 12-03 proposal.
+
+Cortex lists no measures, parameters or values of its own. **Every control is drawn from what the server declares for
+that answer**, and every option offered is one the server says this person may choose.
+
+### 10.2 What exists today, and what is missing
+
+Most of the route already exists:
+
+- **A pick from the menu already skips the model.** `askable_pick: {verb, bindings}` goes down the direct path
+  (`gateway.py` at `4aebadde`, about lines 9147 and 10939). The server takes the verb from its own list, and the cell
+  is checked again on dispatch.
+- **Measures declare their parameters.** Each is declared as `{name, kind, type, required, referent?, values?,
+  default?}`, derived from the function's signature, and period values come from the loaded data
+  (`with_live_vocabularies`).
+- **The finished answer records the values used.** These are `resolved_intent`, `bound_slot_sources` and
+  `slot_resolution`.
+
+What is missing:
+
+| Missing | Why it matters | Whose |
+|---|---|---|
+| Cortex is never sent a measure's parameter declarations. `/askable_measures` has no slots | Nothing to draw a control from | Lane 1 / fin |
+| No labels on parameters or values | Controls would show `program_id`, `org` | fin (declaration) |
+| A parameter takes one string. `bindings` is `Record<string, string>` | Several dimensions at once, and filters, don't fit | Lane 1 + fin |
+| No record says which values were defaulted | A default can't be shown, and so can't be changed knowingly | Lane 1 |
+| A pick can't say which answer it changes. The server refuses `askable_pick` beside `answering_artifact_id` | A re-run has no link to the answer it replaces | Lane 1 |
+| `slot_resolution` on the direct path is an unparsed string, and the picked label is lost (12-03 ask 6) | The controls read that record. Lane 1's item 4 | Lane 1 |
+
+### 10.3 The sketch: a table
+
+Composed values. The dimension names are made up for the sketch, and none is a declared one.
+
+```
+┌ Burn rate · Notional Program Meridian ───────────────────────────────┐
+│ HOW THIS WAS READ                                          details ▸ │
+│ ✓ Subject   Notional Program Meridian          [ change ▾ ]          │
+│ ✓ Action    Burn rate                                                │
+│ ✓ Settings                                                           │
+│    Period     [ FY26-Q3 ▾ ]                     you said "Q3"        │
+│    Version    [ Actuals ▾ ]                     default              │
+│    Group by   [ Organisation × ] [ Cost type × ] [ + ]               │
+│    Filter     Organisation is [ North × ] [ South × ] [ + ]          │
+│                                                                      │
+│  Organisation  Cost type    Spend      Budget     Burn               │
+│  North         Labour       1.20M      1.50M      80%                │
+│  North         Material     0.40M      0.35M      114%               │
+│  South         Labour       0.90M      1.00M      90%                │
+│                                                                      │
+│  as of 2026-11-30 · 3 rows · ran in 1.4 s (no model call)            │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+- **Group by** is an ordered list. Each dimension adds a column at the left, in order. `+` offers only the dimensions
+  the measure declares that aren't already chosen. `×` removes one.
+- **Filter** has one line per dimension, "is one of". The `+` on a line offers that dimension's values this person may
+  see. A filter on a dimension not grouped by still narrows the total.
+- **The rows keep the drill, the as-of and the evidence they have today**; the platform still supplies them (fin's
+  section 1).
+
+### 10.4 The sketch: a chart
+
+```
+┌ Burn rate · Notional Program Meridian ───────────────────────────────┐
+│ ✓ Settings                                                           │
+│    Period     [ FY26-Q1 → FY26-Q3 ▾ ]                                │
+│    Group by   [ Organisation × ]  as bars                            │
+│               [ Cost type × ]     as colour       (a chart takes 2)  │
+│    Filter     —  [ + ]                                               │
+│                                                                      │
+│     ▇▇            ▇▇                                                 │
+│     ▇▇ ▆▆         ▇▇ ▆▆        ■ Labour   ■ Material                 │
+│     North         South                                              │
+│  as of 2026-11-30 · ran in 1.2 s (no model call)                     │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+- **A chart takes as many group-by dimensions as its presentation declares,** here two: bars, then colour. Cortex
+  doesn't decide the limit. The presentation's declaration states it (fin's section 1), and the control shows it.
+- A third dimension can't be added to this chart. The `+` says why and offers "show as a table", but only if the
+  measure declares a table presentation.
+- A period range is drawn only where the parameter declares a range. Otherwise it is a single choice.
+
+### 10.5 While it re-runs, and when it can't
+
+```
+│ ✓ Settings   Group by [ Organisation × ] [ Cost type × ]  updating…  │
+│  (the old result stays, dimmed, until the new one arrives)           │
+```
+
+- **The old result stays on screen, dimmed, and is replaced only when the new one arrives.** It never blanks.
+- **A newer change supersedes an older one in flight.** Cortex keeps only the result of the latest change (by its run
+  id). A late answer from an earlier setting is never drawn.
+- **On a re-run, Subject and Action show as carried** ("– not chosen again: same question"). This is the "already
+  known" row C of the 12-03 sketch. Only Settings changes.
+- **A refused value:** the control shows the server's reason beside it and goes back to the last value that ran. The
+  result stays as it was, labelled "still showing the previous settings".
+
+```
+│    Filter   Organisation is [ East ⚠ ]  not available to you         │
+│    (still showing the previous settings)                             │
+```
+
+- **A failed re-run** uses the same failure card as any other answer, inside the card, with its trace id.
+- **A parameter with no options served is drawn as text, not as a control.** Cortex never offers a value the server
+  didn't.
+
+### 10.6 The wire
+
+This is the part to agree with Lane 1's re-run section. **Field names are proposals**; the layout is what matters.
+
+#### 10.6.1 What the server sends, on the stored answer
+
+**Amended 2026-12-04 (10.11):** the stored answer holds no `options`. They are worked out for the person when the card
+is read, and long lists use a search route.
+
+A `controls` block on the stored answer, not only on the stream, so a reload draws the same controls:
+
+```json
+"controls": {
+  "of": "<this answer's artifact id>",
+  "measure": "<verb, as /askable_measures lists it>",
+  "interface_version": "<the measure's declared version>",
+  "params": [
+    { "name": "period", "label": "Period", "kind": "one",
+      "options": [{ "value": "FY26-Q3", "label": "FY26 Q3" }],
+      "value": "FY26-Q3", "source": "spoken", "required": true },
+    { "name": "group_by", "label": "Group by", "kind": "many", "ordered": true, "max": 2,
+      "options": [{ "value": "org", "label": "Organisation" }],
+      "value": ["org"], "source": "default" },
+    { "name": "filter", "label": "Filter", "kind": "filter",
+      "dimensions": [{ "name": "org", "label": "Organisation",
+                       "options": [{ "value": "N", "label": "North" }] }],
+      "value": [{ "dimension": "org", "in": ["N"] }], "source": "picked" }
+  ],
+  "rerun": "allowed"
+}
+```
+
+- **`options` are the values this person may choose, worked out by the server for this person.** A control can only
+  offer what the person is already entitled to see, which is gov's check. Cortex filters nothing itself.
+- **`value` is what the run actually used,** defaults included, with `source` set to one of `spoken`, `picked`,
+  `supplied` or `default`. This is 12-03 ask 5.
+- **`kind`:**
+  - `one`: one value.
+  - `many`: several, with `ordered` and `max`.
+  - `filter`: "is one of", per dimension.
+  - `range`: from and to.
+
+  An unknown `kind` is drawn as text and not offered as a control, so a newer server doesn't break an older cortex.
+- **`rerun`:** `allowed`, or a reason sentence when it isn't. Cortex draws that sentence and no controls.
+- **Absent, `null` and empty differ.** No `controls` means "an older server", so the card is as today. `params: []`
+  means the measure takes no settings.
+- **Long lists.** A dimension with thousands of values needs a search route instead of an inline list. That is an open
+  question for Lane 1.
+
+#### 10.6.2 What cortex sends on a change
+
+```json
+"rerun": {
+  "of": "<the artifact id shown>",
+  "bindings": { "period": "FY26-Q3", "group_by": ["org", "cost_type"] },
+  "filters": [{ "dimension": "org", "in": ["N", "S"] }]
+}
+```
+
+- **The whole set, not the change.** Each request stands alone, so the server checks every value every time, and a
+  lost earlier request can't leave a half-applied state.
+- **There is no measure in the body.** The server reads the measure from the stored answer `of`, after checking that
+  answer belongs to the caller. A re-run can change settings but never the measure.
+- **Sent with the same cell** (`active_persona`, `active_domains`) as every turn. The need-to-know check runs on this
+  request as on any other.
+- No `message`, no `askable_pick`, no `answering_artifact_id` and no `seed_panel` go beside it. The server refuses any
+  of them alongside it.
+- `bindings` widens from `string` to `string | string[]` for this field only. `askable_pick` keeps its own type.
+
+#### 10.6.3 What comes back
+
+The same stream as a pick today. A new stored answer carries `rerun_of: "<of>"` and its own `controls`. Cortex
+replaces the card's content with it, in place.
+
+**A question for the architect: is a re-run a new stored answer, or does it overwrite the old one?** I recommend a new
+one linked by `rerun_of`, which is decision 5 in 10.8. Overwriting loses the record of what was shown before. A new one
+keeps an audit, and the card still shows only the latest.
+
+### 10.7 Speed
+
+The point of the design is that only the first question pays for the model. A re-run's cost is the direct path's:
+verify the route, then call the engine. **perf's measurement of that path after the sandbox roll is the number this
+design rests on.** Under about 2 s, a change can run as soon as it is made. Much slower than that, and filters need an
+"Apply" button. Cortex shows each re-run's time on the card, as in the sketches.
+
+### 10.8 Decisions for the architect and Chris
+
+**Ruled 2026-12-04:** the architect's answers to all eight are in 10.11.
+
+From the 12-03 proposal, unchanged:
+1. **Draw the panel on finished answers first, before the live phase reports exist?** Recommend yes.
+2. **The new panel replaces the Routing card?** Recommend yes.
+3. **Keep the strip at the foot of the answer?** Recommend yes.
+4. **Confidence numbers only in details mode?** Recommend yes.
+
+New:
+
+5. **A re-run is a new stored answer linked by `rerun_of`, not an overwrite.** Recommend a new answer.
+6. **A change runs as soon as it is made, or after "Apply"?** Recommend as soon as made, if perf's number allows it.
+7. **Are controls always shown, or behind a "change" toggle?** Recommend always shown on the newest answer, and read
+   only on older answers in the chain. An old card that changes when touched would be confusing.
+8. **The subject as a control** (switch to another program). Recommend yes, but only when the server serves that
+   person's choices of subject. Otherwise it is text.
+
+### 10.9 Steps, if approved
+
+| Step | What a person gets | Needs |
+|---|---|---|
+| 1 | The panel on every finished answer, read only, with settings and where each came from. The concepts list is removed | The `slot_resolution` fix. A stored answer to test against |
+| 2 | Settings become controls. A change re-runs in place | `controls` (10.6.1), the re-run route (10.6.2), labels |
+| 3 | Several dimensions and filters | fin's group-by, `bindings` widened |
+| 4 | Live phase reports while the first question runs | 12-03 asks 1 and 2 |
+
+**Checks for each step:**
+- Tests against a captured stored answer, not a composed one.
+- For step 2, a seal that cortex sends back only values the server offered.
+- A sandbox look before the step is called done.
+
+### 10.10 What this does not do
+
+- It adds no model call and changes no prompt. A re-run never asks the model anything.
+- A control can't change the measure, and can't offer a value the server didn't serve for this person.
+- Cortex holds no list of dimensions, measures or customers. Everything drawn is declared by the deployment and
+  served by the server.
+
+### 10.11 Addendum 2026-12-04 (cortex): the architect's answers, via Chris, and what they change in 10.6 and 10.8
+
+**Decisions (10.8):**
+1. Yes.
+2. Yes.
+3. Yes.
+4. Yes.
+5. A re-run is a new stored answer linked by `rerun_of`. **The answers list shows one entry per chain, the latest,** so
+   ten changes don't make ten entries. That is new cortex work, in step 2.
+6. A change runs as soon as it is made if perf measures the direct path under about 2 s. Otherwise filters get an
+   "Apply" button. Chris may overrule.
+7. Controls are always shown on the newest answer, and read-only on older ones. Chris may overrule.
+8. Yes, where the server serves that person's choices.
+
+**The wire layout (10.6.2) is approved:** the whole set each time, no measure in the body, and the server reads the
+measure from the stored answer. Field names are to be agreed between Lane 1 and cortex.
+
+**10.6.1 changes: options are worked out when the card is read, never stored.** A stored list would keep offering
+values after a grant is withdrawn. So:
+- The stored answer keeps what the run used: per parameter `name`, `label`, `kind`, `value` and `source`, plus
+  `measure`, `interface_version` and `rerun`. It holds no `options`.
+- The options come from a read the card makes for this person at the time, keyed by the stored answer: "what may I
+  choose for answer X". A long list is a search route, not an inline list; Lane 1 proposes it in the note.
+- Cortex draws a parameter as a control only once that read has answered. Until then, and if it fails, the value is
+  shown as text with the read's reason. A setting the person can no longer choose still shows the value the old run
+  used, marked as no longer offered.
+- The re-run request is checked again in full regardless. The read only decides what is offered; it never authorises.
+
 
 ## 11. The cost of the direct path, by stage
 
@@ -118,10 +983,12 @@ point, gov asks for a test that fails if the rule is removed, paired with a cont
    - The note says what stops inference by aggregation: a group-by or a filter on an attribute
      hidden from the person, and small cells if they matter.
 3. **An overlay gets only authorised rows.**
-   - The platform hands the overlay rows that are already filtered. The overlay has no handle to
-     the store, no credentials and no network.
-   - The platform builds drill and evidence from the authorised input. An id in the overlay's
-     output that was not in its input is refused.
+   - **Enforced by the engine, and tested:** the engine passes the overlay only rows that are
+     already filtered by the person's grants on this run.
+   - **Enforced by the engine, and tested:** any drill or evidence id the overlay returns that was
+     not in its input is refused.
+   - **Held by the overlay's reviewers, and not enforced by the engine** (version 1, ruled
+     2026-12-04; 1.6): the overlay opens no store, uses no credentials and makes no network call.
    - A failed overlay shows a refusal card, never a partial or unfiltered result.
 
 ## 13. Review: loading a deployment's code
@@ -130,6 +997,73 @@ point, gov asks for a test that fails if the rule is removed, paired with a cont
 run time; which libraries an overlay may rely on; and that nothing a user types can cause code to
 load.
 
-## Decisions asked for
+**Owed by saf, for 1.6:** whether `importlib`, `__import__`, `eval` and `exec` get past the import check.
+saf is testing it, and the note will state the result as a fact.
 
-(Collected once the sections are in.)
+## 14. Decisions
+
+### 14.1 Ruled, 2026-12-04 (the architect, via Chris)
+
+- **The eight card decisions** (10.8): panel first, replacing the Routing card, strip kept,
+  confidence in details mode only; a re-run is a new stored answer linked by `rerun_of`, with one
+  list entry per chain; a change runs at once if the direct path is under about 2 seconds,
+  otherwise "Apply"; controls live on the newest answer only; the subject is a control where
+  served. Chris may overrule 6 and 7. The wording is cortex's, in 10.11.
+- **Options are worked out when the card is read, never stored** (10.11).
+- **The wire's layout is approved** (10.6.2). Lane 1 and cortex agree the field names.
+- **Long lists get a search route.** Lane 1 proposes it in section 9.
+- **Version 1 runs an overlay in the engine, as trusted code,** pinned to a full commit sha and
+  loaded once at start. This is trust, not a sandbox (1.6).
+
+### 14.2 Asked of the architect and Chris
+
+1. **A `GROUPED` shape open to overlays, with two forms,** `per_group` and `over_periods`, with the
+   platform doing all grouping and filtering (1.2, 3.2). fin recommends yes.
+2. **Typed parameters from a closed list** (`decimal`, `integer`, `choice`, `boolean`), each with
+   a default, bounds and a label (1.2). fin recommends yes.
+3. **Dimension and value labels on the contract** (1.5). fin recommends yes.
+4. **The kit fails a run when a mutant survives, or only warns** (4.1, step 5). fin recommends a
+   warning in the kit's first version and failing from the second, once deployments have had one
+   release to add cases.
+5. **A refused overlay at start takes out only its own rows, or the whole engine** (4.2, Lane 1's
+   section 8). Today a malformed built-in row stops the engine from booting.
+
+## 15. Open questions
+
+- **A ranking form.** A function that needs the whole set at once stays a platform shape until a
+  deployment shows a case (1.2).
+- **Column-level or row-level grants.** Without them, small-cell suppression adds nothing, since
+  drill already shows the rows (3.4). Rows a person may total but not open would need their own
+  design.
+- **To reconcile: does a menu pick skip the model on the deployed cortex?** Cortex says a menu pick
+  already skips it, but perf found no screen that sends one. In cortex-ui's source at `b67a513`,
+  the askable-measures panel sends `askable_pick` with empty bindings, and the gateway then skips
+  `/route_intent`. **Cortex to say in one line which is true on the deployed build.**
+- **Two calls a re-run must not make.** Today's direct path:
+  - asks engine O's `/find_compatible_verbs` before calling the engine;
+  - draws the card through `/render_ui`, which can fall back to a model call (chart choice is
+    still a model call: `docs/plans/chart-type-is-a-model-call-over-the-rows.md`).
+
+  For "only the first question pays for the model" to hold, the re-run route needs neither (Lane
+  1's section 9). It reads the measure from the stored answer, and the card is drawn from the
+  measure's declared presentations (1.2). perf's section 11 times each stage.
+- **A cached grant at the gateway.** The gateway's entitlement cache is keyed by the token (`sub`,
+  `jti`) and holds until the token expires, with nothing to drop an entry when a grant is
+  withdrawn. Engine-fin's program and cell checks are not cached.
+  - So within one token's life, a withdrawn grant can still pass the gateway, though not
+    engine-fin.
+  - gov's 12, item 1 asks the note to name any cache's key and expiry. These are they.
+  - Whether the options read and the re-run need anything shorter is gov's call.
+- **A field name that means two things.** In 10.6.1, `interface_version` is the measure's declared
+  version. In 1.4, `computation.interface` is the overlay interface's number. fin proposes
+  `measure_version` for the first, for Lane 1 and cortex to settle.
+- **A kind for a number.** Cortex's kinds are `one`, `many`, `filter` and `range`. A typed decimal
+  parameter (the CPI floor in 5.2) needs `number`, with bounds. An older cortex draws an unknown
+  kind as text, so adding it is safe.
+- **Delivery builds on what exists.** The chart's `policyOverlay` already:
+  - pins a full sha or a tag;
+  - copies named folders from the deployment's policy repository into a read-only directory, at
+    pod start only;
+  - restarts the pods when the ref changes.
+
+  It carries YAML, not a Python package. Lane 1's section 7 says what carrying a package adds.
