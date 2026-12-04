@@ -13,6 +13,8 @@ engineFinance:
   enabled: true
 graphHost:
   enabled: true
+  checkpointsDatabase:
+    enabled: true
 engineCost:
   enabled: true
 engineSafety:
