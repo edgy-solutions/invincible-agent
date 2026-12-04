@@ -150,3 +150,45 @@ def test_the_subject_label_goes_only_to_the_param_whose_value_is_the_subject():
                           subject_instance_id="P1", subject_instance_label="Meridian")
     assert got["program_id"]["value_label"] == "Meridian"
     assert "value_label" not in got["peer_id"]
+
+
+# gov's four asks on #669 at e754bcea: each seals one rule of the declared-label lookup.
+
+def test_a_number_value_finds_its_text_key_in_a_json_declaration():
+    import json
+    decls = json.dumps([{"name": "level", "kind": "spoken-optional",
+                         "value_labels": {"2": "Two"}}])
+    got = settings_record(decls, {"level": 2}, {"level": "spoken"}, {}, {})
+    assert got["level"]["value_label"] == "Two"
+    # control: a number the map does not name gets no value_label
+    got = settings_record(decls, {"level": 3}, {"level": "spoken"}, {}, {})
+    assert "value_label" not in got["level"]
+
+
+def test_a_value_labels_that_is_not_a_map_is_ignored_without_an_error():
+    decls = [{"name": "method", "kind": "spoken-optional", "value_labels": ["cpi", "tcpi"]}]
+    got = settings_record(decls, {"method": "cpi"}, {"method": "spoken"}, {}, {})
+    assert got["method"] == {"value": "cpi", "source": "spoken", "kind": "one"}
+    # control: the same value with a map declared gets its label
+    got = settings_record(_VL_DECLS, {"method": "cpi"}, {"method": "spoken"}, {}, {})
+    assert got["method"]["value_label"] == "Cost performance index"
+
+
+def test_the_subject_label_outranks_the_declared_value_label():
+    decls = [{"name": "program_id", "kind": "spoken-mandatory",
+              "value_labels": {"P1": "Declared"}}]
+    got = settings_record(decls, {"program_id": "P1"}, {"program_id": "picked"}, {}, {},
+                          subject_instance_id="P1", subject_instance_label="Meridian")
+    assert got["program_id"]["value_label"] == "Meridian"
+    # control: with no subject label, the declared one is used
+    got = settings_record(decls, {"program_id": "P1"}, {"program_id": "picked"}, {}, {})
+    assert got["program_id"]["value_label"] == "Declared"
+
+
+def test_a_value_close_to_a_key_but_not_the_key_gets_no_label():
+    for near in ("tc", "TCPI", "tcpi ", "cp"):
+        got = settings_record(_VL_DECLS, {"method": near}, {"method": "spoken"}, {}, {})
+        assert "value_label" not in got["method"], near
+    # control: the exact key is labelled
+    got = settings_record(_VL_DECLS, {"method": "tcpi"}, {"method": "spoken"}, {}, {})
+    assert got["method"]["value_label"] == "To-complete index"
