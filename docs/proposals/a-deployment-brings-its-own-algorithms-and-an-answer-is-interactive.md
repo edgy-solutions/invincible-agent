@@ -53,7 +53,7 @@ Three rules apply to all of it:
 | 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
 | 16.7 Refresh when the data underneath changes | Lane 1 and cortex | answered 2026-12-04; three asks for the architect (16.7.5, 14.2) |
 | 17. Controls on a canvas | cortex, Lane 1 and fin | asked 2026-12-04; fin's draft, cortex's and Lane 1's parts in (17.4); the architect's table of five suggestions awaited |
-| 18. How the ontology mapping is preserved | fin | asked 2026-12-04; fin's draft in; one ask for the architect (14.2, item 8) and one for gov (18.7) |
+| 18. How the ontology mapping is preserved | fin | asked 2026-12-04; fin's draft in; gov's review in (18.4); one ask for the architect (14.2, item 8) |
 
 Sections from other lanes arrive as placed packets, and fin copies them in under the owner's name.
 
@@ -433,6 +433,7 @@ rather than another row. For `over_periods` functions the period is always the i
 | an overlay keeps nothing between calls | the kit property removed (4.1, step 4) | a function with a memo keyed on the parameters, which must fail the property |
 | a failed overlay logs its type, not its message | the exception's message logged | an overlay that raises with a value in its message: the value is absent from the log, and the type is present |
 | a read refused in part refuses the run | the run totals what remains | the same run with every input granted, which must answer |
+| in a `deny` deployment, an unreleased attribute is not offered, with the same refusal as an undeclared dimension (gov, 18.4) | the release check removed | the same dimension released, which is offered |
 
 ## 4. The test kit, and what a person sees when an overlay fails
 
@@ -1846,7 +1847,7 @@ version_dimension: {column: plan_rev, refers_to: {class: "http://invincible-agen
 | | a class dimension | a plain attribute |
 | --- | --- | --- |
 | what grants it | the asset grant and the program scope of the rows, as for every read, **plus** the class's own gates: the class's visibility (`ontology_compartments.yaml`), and an instance grant where the class carries one (today only `fin#Program`) | the asset grant and the program scope of the rows it sits on. **It has no grant of its own** |
-| whether the dimension is offered at all | only if the person may see the class. A person the class is hidden from isn't offered the dimension, and gets the same refusal as for an undeclared one | always, inside a granted asset. 3.3 decides which columns are dimensions |
+| whether the dimension is offered at all | only if the person may see the class. A person the class is hidden from isn't offered the dimension, and gets the same refusal as for an undeclared one | inside a granted asset: always where the deployment's vocabulary is `releasable`; only when released where it is `deny` (gov's answer, below). 3.3 decides which columns are dimensions |
 | which values are offered | values in the person's authorised read (3.4), less any instance the person holds no grant for, where the class carries one | the distinct values in the person's authorised read, and nothing more |
 | on a re-run | each value checked again in full: in the read, the class visible, the instance granted | each value checked again: in the person's authorised read |
 | beyond the card | the value can be resolved from words, matched across a canvas (17.2), and drilled to the entity | none of these (18.5) |
@@ -1868,7 +1869,17 @@ version_dimension: {column: plan_rev, refers_to: {class: "http://invincible-agen
   of `dimensions` (3.3). There is no per-attribute grant (section 15, column-level grants).
 - **Only the declaration says whether a column refers to a hidden class.** If a compartment hides a
   class and the contract declares that column `attribute`, the class gate never sees it, and
-  nothing in this design can find that out. This is asked of gov (section 12, and 18.7).
+  nothing in this design can find that out.
+- **gov's answer** (review of 2026-12-04, at `b24bcaa8`): don't try to detect the mislabel. Make it
+  fail closed where the deployment has said its vocabulary is secret.
+  1. **Under `default_visibility: deny`, an attribute dimension is offered only when the deployment
+     releases it.** The release is an explicit entry (contract, column, `granted_by`, `reason`) in
+     the same overlay file as the compartments, so whoever hides a class sees every column released
+     next to it. An absent release is not a yes.
+  2. **Under `releasable`, an attribute is offered as 18.5 says.** A mislabel there is a review
+     matter, like 1.6's trust rule.
+  3. A test in 3.4's table (and 18.6): in a `deny` deployment, an unreleased attribute is not
+     offered, and its refusal is the same as for an undeclared dimension.
 
 ### 18.5 What a control offers when a dimension is a plain attribute
 
@@ -1906,7 +1917,8 @@ version_dimension: {column: plan_rev, refers_to: {class: "http://invincible-agen
 | a row with no `applies_to`, or a parameter with no `refers_to`, is refused at load | the loader takes a missing `refers_to` as `value` | the same row declared in full, which loads |
 | a contract dimension with no `refers_to` is refused | the loader takes it as `attribute` | the same contract declared in full, which loads |
 | a class URI not in the ontology is refused | the loader carries the URI unchecked | a URI in the loaded ontology, which loads |
-| a dimension whose class is hidden from a person isn't offered | the compartment check removed from the options read | a person who may see the class, who is offered it |
+| a dimension whose class is hidden from a person isn't offered, and its refusal is the same as for an undeclared dimension (gov) | the compartment check removed from the options read, or a refusal that differs from an undeclared dimension's, which would tell the person the hidden class exists | a person who may see the class, who is offered it |
+| in a `deny` deployment, an unreleased attribute is not offered, with the same refusal as an undeclared dimension (gov) | the release check removed | the same dimension released, which is offered |
 | an instance grant on a dimension's class is applied before grouping | the instance filter applied after grouping | a person granted every instance, whose totals are unchanged |
 | an attribute is never global on a canvas | matching by dimension name | two parameters with the same class and kind, which match |
 | an attribute filter takes only listed values | a case-folded or substring match | an exact listed value, which answers |
@@ -1919,5 +1931,5 @@ version_dimension: {column: plan_rev, refers_to: {class: "http://invincible-agen
   cortex's correction (17.4).
 - **Asked of the architect** (14.2, item 8): must `applies_to` be the class of the contract's
   `scope` in version 1? fin recommends yes.
-- **Asked of gov** (section 12): does a column that refers to a hidden class but is declared
-  `attribute` need a check, and if so, what would it check?
+- **Answered by gov** (section 12): a column that refers to a hidden class but is declared
+  `attribute` isn't detected. Under `deny`, an attribute is offered only when released (18.4).
