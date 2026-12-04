@@ -49,7 +49,7 @@ Three rules apply to all of it:
 | 10. Controls on the card, folded into the phase display | cortex | in, 2026-12-04, with the addendum 10.11 |
 | 11. The cost of the direct path, by stage | perf | after the sandbox roll |
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
-| 13. Review: loading a deployment's code | saf | review before Chris reads |
+| 13. Review: loading a deployment's code | saf | in, 2026-12-04 (saf's packet, word for word); the time limit and a memory bound still open (13.7) |
 | 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
 | 16.7 Refresh when the data underneath changes | Lane 1 and cortex | answered 2026-12-04; three asks for the architect (16.7.5, 14.2) |
 | 17. Controls on a canvas | cortex, Lane 1 and fin | asked 2026-12-04; fin's draft, cortex's and Lane 1's parts in (17.4); the architect's table of five suggestions awaited |
@@ -240,6 +240,10 @@ allowed list (1.1). Python reaches modules and code without an import statement:
 saf says these probably get past the check, and is testing it. Section 13 records what saf's test
 found, and this note will state that as a fact. Until then, read the check as catching mistakes,
 not as stopping a determined author.
+
+*(fin, 2026-12-04: saf's test is in, 13.2. `__import__`, `eval`, `exec` and a `__builtins__` route all
+load and run; an `import importlib` statement is refused. Attributes of objects the function is
+handed were not measured.)*
 
 **What follows from the ruling:**
 
@@ -1050,15 +1054,39 @@ point, gov asks for a test that fails if the rule is removed, paired with a cont
 
 ## 13. Review: loading a deployment's code
 
-(saf.) The architect's brief: the pinned commit; loading at start only; no installing libraries at
-run time; which libraries an overlay may rely on; and that nothing a user types can cause code to
-load.
+(saf.) The architect's brief gave five points: the pinned commit; loading at start only; no installing libraries at run time; which libraries an overlay may rely on; and that nothing a user types can cause code to load. 1.6 holds the ruling and the rule table. This section gives what was measured, what the reviewers enforce, and what each point needs the design to say and what would test it.
 
-**Owed by saf, for 1.6:** whether `importlib`, `__import__`, `eval` and `exec` get past the import check.
-saf is testing it, and the note will state the result as a fact.
+**13.1 What version 1 is.** The overlay is the deployment's own reviewed code, run inside the engine's process at a full commit sha, loaded once at start. That is trust, not a sandbox. The import check is a lint.
 
-**Also owed by saf, for 4.2** (noted at gov's review): how a time limit stops an overlay's function
-that is already running inside the engine's process.
+**13.2 What the import check does, measured.** On master 4aebadde, seven modules were each loaded through the engine's real loader, by two routes: `load_measure_verbs` alone, and the engine's own import that fills its table of declared measures. Each module differs from the control only in the stated construct. The results were the same in both routes.
+
+| module source | result | did its body run |
+| --- | --- | --- |
+| `import math` (the control) | loaded | yes |
+| `import os` | refused: "module imports ['os']; a measure module imports only ['__future__', 'decimal', 'fractions', 'math', 'typing'] (no I/O, ADR-0053 section 3)" | not run |
+| `import importlib`, then `importlib.import_module('os')` | refused, same message naming ['importlib'] | not run |
+| `__import__('os')`, no import statement | loaded | yes, `os.getcwd` returned |
+| `eval("__import__('os')")` | loaded | yes |
+| `exec('import os; ...')` | loaded | yes |
+| `__builtins__['__import__']('os')` | loaded | yes |
+
+So 1.6's "probably get past the check" is now a fact for four routes: `__import__`, `eval`, `exec` and a `__builtins__` route all load and run. The check refuses an import statement of a module off the list, and nothing else. Reaching `importlib` without an import statement was not measured on its own; the string-built imports above already show that route. Not measured: `open`, a network call, attributes of objects the function is handed, a side effect reached through an allowed module. The calls only read the working directory; nothing tried a network, a store or a credential. The refusal is the `raise` in `measure_verbs.py` at lines 1143 to 1145, after `_impure_imports`. The probe was one lock take on the shared box (2026-12-04T04:13:24Z to 04:13:50Z).
+
+**13.3 What the reviewers enforce, since the engine does not.** "No store, no credentials, no network", and "keeps nothing between calls", are held by the deployment's reviewers reading the code (1.6, the third row). Reviewers must also read for the four routes above, since a green lint says nothing about them. The design should say this in the contributor's guide (section 6), not leave it to be found.
+
+**13.4 The stronger option, for Chris to choose later.** A separate process with no credentials and no network gives those rules by construction (1.6 lists what it needs). Its time cost is perf's, in section 11; this section gives no figure.
+
+**13.5 The five points: what the design must say, and what tests it.**
+
+1. **Pinned commit.** Say: a full 40-hex sha only, never a tag or a branch for code (a tag can move); no default; a changed pin rolls the pod; the fetched commit is compared to the pin and the digest of what was copied is recorded in the answer's evidence. The policy overlay already fetches a sha as itself and exits on a mismatch (`_helpers.tpl` 755 for the fetch, 757 to 759 for the compare and exit) but accepts a tag; code must not. Tests: a branch or tag refused at render for a code row; a fetch whose sha differs exits non-zero (mutant: delete the compare, expect red); the evidence names the commit.
+2. **Load at start only.** What is true today (all read, none run): the engine builds its table of declared measures once, at import (`main.py` 550 to 557), and that build is where each row's module is imported (`measure_verbs.py` 1146). After boot the engine imports by name again on every answer, but only a module the boot already imported: `MeasureVerbRow.resolve` (334) is called per answer by the executors (1356, 1419, 1470, 1493) and `main.py` 1648 per answer in `_dataset_envelope`; both take `row.resolved_module`, a field of a boot row, so each is a lookup of a module already in `sys.modules` (inferred from how Python caches imports; not measured). `MethodRow.resolve` (`method_registry.py` 98) has no caller in `agent_fleet/` or `src/` (grep; tests not searched). One site loads late: the BFF's `/menu_blocks` (`src/iagent/menu_blocks.py` 147 to 153) calls `load_measure_verbs()` on the first request for each environment key, in the gateway's process, which runs the same import at request time. The design must say: no module is imported after boot that was not loaded at boot, in the engine and in any other process that reads the rows; call-time lookups go through the boot table or `sys.modules`; the BFF either reads the engine's table or loads at its own start. Call-time env reads, as the row loaders do for data (`measure_verbs.py` 129), are not acceptable for code. Tests, green on a correct design and red on a mutant: after boot, a full answer and a control re-run add no key to `sys.modules`; after boot, change the env var and the dir contents and the answers do not change (mutant: re-run the loader per call, expect red); a malformed overlay refuses the boot. For the BFF: its first `/menu_blocks` request adds no overlay module to `sys.modules` (red on master today, if the overlay env is set there; the design must make it green).
+3. **No installing libraries at run time.** Say: nothing in the engine pod runs `pip`, `uv` or a fetch; the overlay is copied, never built; its dependencies are the image's; a `pyproject`, `requirements` or `setup` file in the overlay is refused, not run. The one run-time install in the chart today (the domain broker's start command) is not a model. Tests: a seal that greps the rendered engine and init templates for an install command (mutant: add one); an overlay carrying `pyproject.toml` refused at the copy step.
+4. **Which libraries an overlay may rely on.** Say one of two things, plainly: "the allowlist is `PURE_IMPORTS` (`measure_verbs.py` 142), a review aid that refuses mistakes, and the trust is the pinned reviewed commit"; or name a restricted builtins namespace and test it. Version 1 per the ruling is the first. It must not claim isolation, given 13.2. Any wider list (numeric libraries) must be named with its reason, and every name must be installed in the image, tested by a coverage check. Tests: the seven probe modules, kept as a regression table, each asserting the measured outcome in 13.2, so a later change to the check shows as a diff to this table; if a stricter scan is adopted, the four passing modules become the mutants it must kill.
+5. **Nothing a user types can cause code to load.** Say: module and function names come only from the pinned overlay's own rows, never from a request, a control value or a model's output; a control selects among functions loaded at boot, by id. The four `import_module` calls in the finance engine, each read at its site: `measure_verbs.py` 334 (per answer, name from a boot row, a cached lookup; inferred), 1146 (at boot in the engine; also at the BFF's first `/menu_blocks`, see point 2), `main.py` 1648 (per answer, same name source and same cached lookup), `method_registry.py` 98 (no caller found). Not traced: that nothing upstream of the row loaders lets a request choose the row. Tests: an id outside the boot set is refused and `sys.modules` gains no key (red if a mutant lets the id reach `import_module`); a dotted or path-like id is refused. A grep seal on `import_module`, `__import__`, `exec` and `eval` is possible only as an allowlist of these four sites by file and line, with `__import__`, `exec` and `eval` allowed nowhere in the engine; a grep of `agent_fleet/finance_agent/*.py` on master 4aebadde finds none of those three, so that part is green today (other engines not searched).
+
+**13.6 Needed from Lane 1's section 8.** Lane 1's section 8 to state: that the engine refuses a boot when an overlay row names a module outside the pinned package; what the refusal says and where the answer's evidence carries the commit and digest (point 1); and that a malformed overlay stops the boot, not the first question (point 2). saf does not write those.
+
+**13.7 Still open, not answered here.** The time limit for a running function (4.2). A memory bound has no mechanism in the engine today; the design must say whether one exists.
 
 ## 14. Decisions
 
@@ -1655,11 +1683,11 @@ Yes, in two steps.
 
 ##### 17.4.5 17.3: Lane 1 agrees, with three additions
 
-1. **Referent and kind on every parameter of the stored settings,** not only on the options read. The server matches from the stored answer (17.4.3 item 2.2). Answers stored before step 2 have no referent, so they are never global, and nothing is backfilled.
+1. **Referent and kind on every parameter of the stored settings,** not only on the options read. The server matches from the stored answer (17.4.3 item 2.2). Answers stored before step 2 have no referent, so they are never global, and nothing is backfilled. *(fin: step 1 per 17.5, confirmed by Lane 1, 2026-12-04.)*
 2. **`canvas_id` on the re-run body,** optional and beside `of`, with the same name as 16.7's `canvas_id`. The server records `setting_version` on the stored answer and fills it itself; the client doesn't send it. Both are additions.
 3. **17.3's fourth row holds only with 17.4.2's table.** Today the canvas record is the client's layout value. The table is new, but it is added beside the wire, and nothing in the single-card wire changes for it.
 
-**With those three, Lane 1 confirms that the single-card wire (10.6, 10.11, 16.6, 16.7) rules none of section 17 out.** The single card goes first. The one thing step 2 must not skip is referent and kind on each stored parameter.
+**With those three, Lane 1 confirms that the single-card wire (10.6, 10.11, 16.6, 16.7) rules none of section 17 out.** The single card goes first. The one thing step 2 must not skip is referent and kind on each stored parameter. *(fin: step 1 per 17.5, confirmed by Lane 1, 2026-12-04.)*
 
 ##### 17.4.6 Asked of the architect
 
@@ -1674,7 +1702,9 @@ Yes, in two steps.
 - **Step 1 or step 2 for the referent.** Cortex says a parameter's referent is carried from step 1,
   because the read-only panel is where settings are first stored and drawn. Lane 1's 17.4.5 says
   step 2 must not skip it. fin follows cortex: step 1 is the earlier of the two, so it meets both.
-  17.1, 17.3 and 18.2 now say step 1. Lane 1 to confirm. Lane 1's `kind` beside it is already on
+  17.1, 17.3 and 18.2 now say step 1. **Lane 1 confirmed, 2026-12-04:** the read-only panel already
+  stores each answer's settings, so referent and kind are stored with each parameter from step 1.
+  Its two "step 2"s in 17.4.5 carry a bracket. Lane 1's `kind` beside it is already on
   every parameter in 5.2's payload 1.
 - **The canvas record.** Lane 1's 17.4.1 corrects 16.7.1 item 4 and 16.7.2: the server can't read a
   canvas today, and step 4 creates `canvas_setting` (17.4.2). 16.7 stays word for word, with a
