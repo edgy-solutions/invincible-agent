@@ -57,7 +57,9 @@ def test_THE_ROW_IS_CORTEXS_ENVELOPE():
     assert ARCH in ns["_PROJECTED_ARCHETYPES"], "no WATERFALL row: the card degrades to KNOWLEDGE_DOCUMENT"
     payload_key, carried = ns["_PROJECTED_ARCHETYPES"][ARCH]
     assert payload_key == "rows"
-    assert tuple(carried) == CORTEX_WATERFALL_ENVELOPE_FIELDS
+    # cortex's fields, then the two drill keys (2026-12-02): the engine sends them on a walk answer and the
+    # card contract does not name them yet, so they are asserted apart from the pinned cortex tuple.
+    assert tuple(carried) == CORTEX_WATERFALL_ENVELOPE_FIELDS + ("limits", "drill_unavailable")
 
 
 def test_A_WALK_ENVELOPE_PROJECTS_AS_THE_WATERFALL_CARD(epost):
