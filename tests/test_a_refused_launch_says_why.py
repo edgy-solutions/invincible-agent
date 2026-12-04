@@ -59,3 +59,16 @@ async def test_json_body_still_returns_the_run_id(monkeypatch, caplog):
     caplog.set_level(logging.INFO)
     assert await _call() == "run-123"
     assert "Dagster refused" not in " ".join(r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_validation_fragment_selects_reason_and_path_never_message(monkeypatch):
+    seen: list = []
+    _install(monkeypatch, b"", seen)
+    await _call()
+    mutation = seen[0]["mutation"]
+    frag = mutation.split("... on RunConfigValidationInvalid", 1)[1].split("... on PythonError", 1)[0]
+    import re
+    sel = re.search(r"errors\s*\{([^}]*)\}", frag).group(1).split()
+    assert "reason" in sel and "path" in sel
+    assert "message" not in sel

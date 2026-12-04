@@ -27,6 +27,7 @@ relaunch.
 
 from __future__ import annotations
 
+import json
 import logging
 
 import httpx
@@ -98,24 +99,86 @@ async def _launch_dagster_run(
         run_data = (data.get("data") or {}).get("launchRun") or {}
         if run_data.get("__typename") == "LaunchRunSuccess":
             return run_data["run"]["runId"]
-        _log_refused_launch(data, run_data)
+        _log_refused_launch(data, run_data, variables)
         return None
 
 
-def _log_refused_launch(data: dict, run_data: dict) -> None:
-    """One warning naming Dagster's reason. Never the variables, run config, mutation or URL."""
+_MIN_REDACT = 4
+_MAX_DEPTH = 64
+_WITHHELD = "reason withheld (could not be redacted)"
+
+
+def _string_leaves(node, out: list, depth: int = 0) -> None:
+    if depth > _MAX_DEPTH:
+        raise ValueError("run config nests too deep to redact")
+    if isinstance(node, str):
+        if len(node) >= _MIN_REDACT:
+            out.append(node)
+        if node[:1] in ("{", "["):  # a JSON string of its own: walk into it as well
+            try:
+                inner = json.loads(node)
+            except ValueError:
+                inner = None
+            if isinstance(inner, (dict, list)):
+                _string_leaves(inner, out, depth + 1)
+    elif isinstance(node, dict):
+        for v in node.values():
+            _string_leaves(v, out, depth + 1)
+    elif isinstance(node, (list, tuple)):
+        for v in node:
+            _string_leaves(v, out, depth + 1)
+
+
+def _redact_run_config(text: str, variables) -> str:
+    """Replace every string value of the run config (and its escaped forms) in ``text``.
+
+    No run config at all: nothing to redact. One that cannot be read (bad JSON, nested past the
+    cap) raises, so the caller withholds the reason.
+    """
+    raw = variables.get("runConfig") if isinstance(variables, dict) else None
+    if raw is None:
+        return text
+    cfg = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+    leaves: list = []
+    _string_leaves(cfg, leaves)
+    forms = set()
+    for v in leaves:
+        once = json.dumps(v)[1:-1]
+        forms.update((v, once, repr(v)[1:-1],
+                      json.dumps(json.dumps(v))[1:-1], json.dumps(once)[1:-1]))
+    for f in sorted((f for f in forms if f), key=len, reverse=True):
+        text = text.replace(f, "<redacted>")
+    return text
+
+
+def _log_refused_launch(data: dict, run_data: dict, variables=None) -> None:
+    """One warning naming Dagster's reason. Never the variables, run config, mutation or URL.
+
+    A config refusal logs the error's kind and field path, never its message (Dagster quotes the
+    value). Any other reason has every run-config value removed, then is cut. Never raises: this
+    runs inside a durable step, where an exception would retry the launch.
+    """
     kind = run_data.get("__typename")
-    if kind == "RunConfigValidationInvalid":
-        reason = ((run_data.get("errors") or [{}])[0] or {}).get("message")
-    else:  # PythonError: message only, never its stack
-        reason = run_data.get("message")
-    if not run_data or not reason:
-        gql = data.get("errors") or []
-        if gql:
-            reason = (gql[0] or {}).get("message") if isinstance(gql[0], dict) else str(gql[0])
-    logger.warning(
-        "Dagster refused launchRun: %s: %s", kind, str(reason or "no reason given")[:_REASON_MAX]
-    )
+    try:
+        if kind == "RunConfigValidationInvalid":
+            first = ((run_data.get("errors") or [{}])[0] or {})
+            parts = []
+            if first.get("reason"):
+                parts.append(str(first["reason"]))
+            if first.get("path"):
+                parts.append(".".join(str(p) for p in first["path"]))
+            reason = " ".join(parts)
+            reason = _redact_run_config(reason, variables)[:_REASON_MAX] if reason else None
+        else:  # PythonError: message only, never its stack
+            reason = run_data.get("message")
+            if not run_data or not reason:
+                gql = data.get("errors") or []
+                if gql:
+                    reason = (gql[0] or {}).get("message") if isinstance(gql[0], dict) else str(gql[0])
+            reason = _redact_run_config(str(reason), variables)[:_REASON_MAX] if reason else None
+    except Exception:
+        reason = _WITHHELD
+    logger.warning("Dagster refused launchRun: %s: %s", kind, reason or "no reason given")
 
 
 run_tracker = VirtualObject("DagsterRunTracker")
