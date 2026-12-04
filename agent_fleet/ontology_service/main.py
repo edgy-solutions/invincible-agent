@@ -104,11 +104,16 @@ except ImportError:
 # version, parameters, tokens, a hash of the rendered prompt and of the reply; the TEXT only where
 # a deployment setting turns it on (model_generations.TEXT_SETTING). INSIDE the coalescer, so a
 # call that joins a running call makes no model call and records nothing.
-try:
-    from model_generations import GenerationRecordingClient  # type: ignore[no-redef]
-except ImportError:
-    from agent_fleet.ontology_service.model_generations import GenerationRecordingClient
-b = GenerationRecordingClient(b)
+try:  # pragma: no cover - import path differs by runtime
+    from utils.prompt_ceiling import CeilingClient, ceiling_from_env
+    from utils.model_generations import GenerationRecordingClient
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.prompt_ceiling import CeilingClient, ceiling_from_env
+    from agent_fleet.utils.model_generations import GenerationRecordingClient
+
+#: Read once, so a bad value stops the engine here rather than a call later.
+PROMPT_CEILING_CHARS = ceiling_from_env("O")
+b = CeilingClient(GenerationRecordingClient(b), PROMPT_CEILING_CHARS, "O")
 b = CoalescingClient(b, log=logging.getLogger(__name__))
 # WHAT ONE QUESTION KEEPS FOR A FEW SECONDS (Chris's order, via the architect, 2026-12-03): a
 # provider's reply, and the one thing the question names. Both are off unless set; short_reuse.py
