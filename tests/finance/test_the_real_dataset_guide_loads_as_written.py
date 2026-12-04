@@ -109,6 +109,15 @@ def refusal_quotes() -> list[str]:
     return quotes
 
 
+def refusal_kinds() -> list[str]:
+    """The `when` cell of each row of section 10's table, in table order: the cell after the quoted refusal."""
+    kinds = []
+    for line in section("10. When it refuses").splitlines():
+        if line.startswith("| ``"):
+            kinds.append(line[_SPAN.search(line).end():].split("|")[1].strip())
+    return kinds
+
+
 def figure_rows() -> list[tuple[str, str, str, str]]:
     """The rows of section 7's table of answers: `(ask, version, figure, answer)`."""
     rows = []
@@ -465,8 +474,8 @@ def test_the_candidates_row_ranks_as_the_oracle_does_in_each_version(nw, monkeyp
     assert (body["version"], body["version_source"]) == ("REV-A", "default")
 
 
-def _state_row(nw, fn, key, version, window):
-    want = base.cumulative_state_series(rows_of(), PROGRAM, version, _through(window))
+def _state_row(nw, fn, key, version, window, rows=None):
+    want = base.cumulative_state_series(rows or rows_of(), PROGRAM, version, _through(window))
     status, body = nw.ask(fn, **_args(version, window))
     assert status == 200, body
     assert body["version"] == version and body["version_source"] == "spoken"
@@ -621,6 +630,17 @@ def test_the_guides_figures_are_the_oracles_too(nw):
                 assert Decimal(answer) == base.cents(base.figures(rows, PROGRAM, version, WIN2)["cv"])
 
 
+def test_the_paragraph_under_the_figures_says_the_same_figures():
+    """Section 7's `In words:` paragraph repeats REV-A's figures, so it is held to the oracle as the table is."""
+    (words,) = [p for p in section("7. The worked sample").split("\n\n") if p.startswith("In words: ")]
+    f = base.figures(rows_of(), PROGRAM, "REV-A")
+    eac, vac = f["eac"]["CPI"], f["vac"]["CPI"]
+    assert f["sv"] < 0 and f["cv"] < 0 and vac < 0, "control: behind plan, over cost, an overrun"
+    said = [Decimal(n) for n in re.findall(r"(?<![\w-])\d{4,}(?:\.\d+)?", words)]
+    assert said == [base.cents(x) for x in (-f["sv"], -f["cv"], eac, eac + vac, -vac)]
+    assert f"`{base.ranking(rows_of(), PROGRAM, 'REV-A', 'work_package', 'cost')[0][0]}` is the work package" in words
+
+
 # -- the refusals of section 10 ------------------------------------------------------------------------------
 
 def _mutate_rows(s, edit):
@@ -654,11 +674,16 @@ def _names_no_version(raw):
     del raw["default_version"], raw["inputs"]["params"]["version"]
 
 
+def _requires_and_defaults(raw):
+    assert raw["default_version"] == "REV-A"
+    raw["inputs"]["params"]["version"] = {"required": True}
+
+
 def _names_budget_and_estimate(raw):
     raw["inputs"]["dataset"]["value"]["variances"].update(budget="wp_budget", estimate="est_amt")
 
 
-#: The candidates row is beside the sample only in its own three mutations: a measure row is read before the
+#: The candidates row is beside the sample only in its own four mutations: a measure row is read before the
 #: built-ins' contract check, so with it every contract fault would be told in the row's words.
 #: One mutation per row of section 10's table, in table order:
 #: `(name, boot or read, what is changed, the change, the question a read refusal answers)`.
@@ -701,6 +726,8 @@ MUTATIONS = [
      lambda s: dataclasses.replace(s, state_lists_version=False), None),
     ("candidates_row_names_no_version", "boot", "the candidates row lists no `version` and declares no default",
      lambda s: dataclasses.replace(s, candidates=_names_no_version), None),
+    ("candidates_row_requires_the_version_and_defaults_it", "boot", "the candidates row says both",
+     lambda s: dataclasses.replace(s, candidates=_requires_and_defaults), None),
     ("candidates_row_amount_not_additive_over_extra_key", "boot", "actual loses the extra key, and the row sums it",
      lambda s: dataclasses.replace(s, flow_row=False, candidates=lambda raw: None, contract=edit_line(
          s.contract, "- {name: cost_amt", ", cost_elem]", "]")), None),
@@ -745,6 +772,13 @@ def test_one_mutation_for_each_quoted_refusal():
     assert len(set(quotes)) == len(quotes)
 
 
+def test_section_ten_says_when_each_refusal_comes():
+    """The `when` cell is the point at which the mutation beside it is refused: at boot, or at the read."""
+    kinds = refusal_kinds()
+    assert set(kinds) == {"boot", "read"}, "control: the table holds both"
+    assert list(zip(refusal_quotes(), kinds)) == [(q, m[1]) for q, m in zip(refusal_quotes(), MUTATIONS)]
+
+
 @pytest.mark.parametrize("index", range(len(MUTATIONS)), ids=[m[0] for m in MUTATIONS])
 def test_a_mutation_of_the_sample_produces_the_quoted_refusal(tmp_path, monkeypatch, index):
     name, kind, _what, change, ask = MUTATIONS[index]
@@ -780,6 +814,23 @@ def test_a_budget_that_differs_by_version_is_answered_by_a_built_in_and_refused_
             assert status == 502 and quote in json.dumps(body), (version, status, body)
     with serve(tmp_path / "control", the_sample(), monkeypatch) as w:  # control: one budget, and the row answers
         assert w.ask(FLOW, version="REV-A")[0] == 200
+
+
+def test_the_state_rows_and_the_candidates_row_answer_in_each_version_when_the_budget_differs(tmp_path, monkeypatch):
+    """Section 6: each reads one version, so a budget that differs by version refuses none of the three."""
+    monkeypatch.setattr(base, "LABELS", LABELS)  # the oracle cuts by the calendar's periods
+    s = _mutate_rows(the_sample(), _forecast_budget)
+    # the oracle takes the budget from the rows it is given, so it is given one version's
+    rows = {v: [r for r in oracle_rows(s.rows) if r["scenario"] == v] for v in VERSIONS}
+    before, after = (base.cumulative_state_series(r, PROGRAM, "REV-B", LABELS)[-1] for r in (rows_of(), rows["REV-B"]))
+    assert before["tcpi"] != after["tcpi"] and before["vac"] != after["vac"], "control: the budget moves both"
+    with serve(tmp_path / "by_version", s, monkeypatch) as w:
+        for version in VERSIONS:
+            _state_row(w, "fin_tcpi", "tcpi", version, None, rows[version])
+            _state_row(w, "fin_vac_cpi", "vac", version, None, rows[version])
+            status, body = w.ask(CANDIDATES, period=LABELS[-1], version=version)
+            assert status == 200, (version, body)
+            assert base._served_candidates(body) == base.candidates(rows[version], PROGRAM, version, LABELS[-1]), version
 
 
 def test_every_refusal_the_guide_quotes_is_one_of_section_ten():
