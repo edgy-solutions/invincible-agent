@@ -760,7 +760,7 @@ What is missing:
 | No record says which values were defaulted | A default can't be shown, and so can't be changed knowingly | Lane 1 |
 | A pick can't say which answer it changes. The server refuses `askable_pick` beside `answering_artifact_id` | A re-run has no link to the answer it replaces | Lane 1 |
 | `slot_resolution` on the direct path is an unparsed string, and the picked label is lost (12-03 ask 6) | The controls read that record. Lane 1's item 4 | Lane 1 |
-| No server route recomputes a stored answer. ADR-0042's `/artifacts/reevaluate` was never built; the client trigger was deleted in cortex-ui PR #31 (cortex's correction, 2026-12-04) | – | – |
+| No server route recomputes a stored answer. ADR-0042's `/artifacts/reevaluate` was never built; the client trigger was deleted in cortex-ui PR #31 (cortex's correction, 2026-12-04) | Only needed for a live view whose state moves with the same settings (ADR-0042). A re-run with new settings doesn't use it; it is a new stored answer | Lane 1, and only if the architect keeps ADR-0042's overwrite case |
 
 ### 10.3 The sketch: a table
 
