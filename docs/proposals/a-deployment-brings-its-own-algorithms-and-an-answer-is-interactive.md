@@ -359,7 +359,8 @@ to agree, as the rest of 10.6 is. 5.2's payload 1 shows them.
 
 *(fin, 2026-12-04: cortex points out that the block must be served on `GET /answers/{id}/body`,
 which today returns `{id, rendered_output, routing, resolved_intent}`, or it never reaches the
-card. Lane 1 to say whether it sits inside `resolved_intent` or beside it (17.7).)*
+card. Lane 1 to say whether it sits inside `resolved_intent` or beside it (17.7).)* *(Lane 1: the stored record
+stays in `resolved_intent.slot_resolution`, and step 2's `controls` go beside it; 17.7.)*
 
 **Tests for step 1**, each with a control:
 
@@ -537,6 +538,7 @@ rather than another row. For `over_periods` functions the period is always the i
 | a read refused in part refuses the run | the run totals what remains | the same run with every input granted, which must answer |
 | in a `deny` deployment, an unreleased attribute is not offered, with the same refusal as an undeclared dimension (gov, 18.4) | the release check removed | the same dimension released, which is offered |
 | a value's label is read from the person's authorised rows (1.7.2) | the label read from an unscoped lookup | a person who may see the value, who is shown its label |
+| an input refused or unavailable for this person on a canvas re-run gives `value_refused` and no figures, never `measure_refused` (17.7; gov) | the input refusal mapped to `measure_refused`, which keeps the figures | the same re-run with every input granted, which gives `applied` |
 | a refused canvas card's payload is the same for an absent value and an unseen one (17.7, (2); gov) | the payload, or the card's outcome, differs between the two | a value refused by a different check (a type, a declared list, the measure), whose payload may differ |
 
 ## 4. The test kit, and what a person sees when an overlay fails
@@ -2084,7 +2086,8 @@ Yes, in two steps.
    values its newest answer ran with (cortex, 17.4).
 
 **Still open:**
-- Lane 1's three points in 17.7 ("For Lane 1").
+- What step 1 stores per parameter: `kind`, `referent` and `value_label` beside Lane 1's `value`,
+  `source` and `label` (17.7).
 - Whether opening a stored answer re-checks current grants (14.2, item 12).
 - The numbering, for the architect to confirm (14.2, item 10).
 - Lane 1's two questions for the architect (17.4.6; 14.2, item 9).
@@ -2226,12 +2229,42 @@ Cortex is building step 1 now, from the architect's word of 2026-12-04. It is bu
   re-run makes no model call. If a filled-binding pick calls the model at all, side-by-side re-runs
   would queue on the model host instead, and the exemption would pile them up there. perf counts
   model calls per pick and reports in section 11 before (4) is promised.
-- **For Lane 1:**
-  - The outcome field's name and values (cortex's (2)).
-  - Confirm that `accepted_at` is the admission time. 16.6 already says the gateway stamps it at
-    admission, so fin reads cortex's condition as met.
-  - Where the stored settings block (1.7.3, 10.11) sits on `GET /answers/{id}/body`: inside
-    `resolved_intent` or beside it (cortex's "On 1.7").
+- **Lane 1's answers, 2026-12-04** (by message to fin, cc cortex; fin's summary):
+  - **The outcome field: agreed,** with (2)'s meaning. `value_refused` covers a value that isn't
+    valid and one the person isn't entitled to, with one refusal, the same sentence and no figures,
+    so the field can't tell them apart either. `measure_refused` is the measure itself failing, and
+    keeps the figures marked "not applied". It is on each entry of the fan-out's admission list,
+    and on the stored answer of a re-run that was refused.
+  - **`accepted_at` is the admission time: confirmed.** Epoch ms on the server's clock, stamped when
+    the gateway admits the request, before dispatch. Never when the run finishes, and never by the
+    client.
+  - **Where the settings sit on `GET /answers/{id}/body`:** step 1's panel reads the stored record,
+    `resolved_intent.slot_resolution`, now an object, with each parameter's `value`, `source`
+    (`default` included) and `label` when declared. Step 2's `controls` block goes **beside**
+    `resolved_intent`, as a top-level key: its options are worked out for the person at read time
+    and never stored, and `resolved_intent` is the stored record of what the run used. So the body
+    is `{id, rendered_output, routing, resolved_intent, controls?}`, and no `controls` key means an
+    older server.
+  - **Class labels** resolve in the engine at load, through 18.2's loader. `labels=` takes resolved
+    strings, and the gateway looks nothing up per request.
+- **Still to reconcile (fin): what step 1 stores per parameter.** Lane 1's list for
+  `slot_resolution` is `value`, `source` and `label`. 1.7.3 and 17.4.5 also store, from step 1,
+  `kind`, `referent` (for a parameter that refers to a class) and `value_label`. Without them, a
+  step 1 answer can never be matched on a canvas (17.4.5 says answers stored without a referent are
+  never global, and nothing is backfilled), and the panel would show `NTL-HARBOR` where 1.7 shows
+  its label. Lane 1 to say whether they go into `slot_resolution` in step 1.
+- **An input refused for the person (gov, 2026-12-04, by message to fin; fin agrees).** 3.2 step 1
+  refuses the whole run when any input the measure reads is refused or unavailable for this person.
+  That is the withdrawn-grant case itself, and it isn't one of `measure_refused`'s causes. If it
+  came out as `measure_refused`, the card would keep figures the person may no longer see, and the
+  two outcomes would differ by something about the person. So:
+  - `measure_refused` only for a check that reads nothing about the person: the measure's version
+    or module hash changed, or the function failed at run time on rows that were read in full;
+  - everything 3.2 step 1 refuses, "refused" and "unavailable" alike, is `value_refused`, with no
+    figures. "Unavailable" goes with "refused" so that an outage and a refusal can't be told
+    apart.
+
+  A new row of 3.4's table. Lane 1 and cortex to confirm.
 - **Numbering.** Lane 1 asks for one numbering (its last paragraph). The note keeps 14.1's ruled
   order: step 4 is refresh on changed data, and creates the `canvas_setting` table for the plan a
   canvas shows (17.4.2); step 5 is the canvas-wide setting, the bar. The architect's "step 4, after
