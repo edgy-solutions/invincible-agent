@@ -991,6 +991,14 @@ values after a grant is withdrawn. So:
 - The re-run request is checked again in full regardless. The read only decides what is offered; it never authorises.
 
 
+**Cortex, after gov's review (2026-12-04): two consequences for the card.**
+- **"Not yours" and "no such answer" get one refusal, so the card says one thing for both.** It reads "This answer
+  can't be changed from here", shows the server's reason, and makes the controls read-only. Cortex never words it as
+  "deleted" or "not permitted", since either would tell the person which of the two it was.
+- **No count of unseen values.** The search control shows only what the route returns. It shows "more…" only if the
+  route itself says more authorised values exist. Cortex never shows "N hidden", and never infers a total from the
+  page size.
+
 ## 11. The cost of the direct path, by stage
 
 (perf.)
