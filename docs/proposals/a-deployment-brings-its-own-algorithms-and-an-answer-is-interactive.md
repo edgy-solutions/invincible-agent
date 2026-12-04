@@ -50,7 +50,8 @@ Three rules apply to all of it:
 | 11. The cost of the direct path, by stage | perf | after the sandbox roll |
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
 | 13. Review: loading a deployment's code | saf | review before Chris reads |
-| 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered 2026-12-04; the architect to read it (decisions provisional until then) |
+| 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
+| 16.7 Refresh when the data underneath changes | Lane 1 and cortex, with fin's view | asked 2026-12-04 |
 
 Sections from other lanes arrive as placed packets, and fin copies them in under the owner's name.
 
@@ -957,6 +958,8 @@ New:
 | 3 | Several dimensions and filters | fin's group-by, `bindings` widened |
 | 4 | Live phase reports while the first question runs | 12-03 asks 1 and 2 |
 
+*(fin, 2026-12-04: the architect has ruled a build order (14.1). Steps 1 to 3 here are its first three. Its fourth is refresh when the data underneath changes (16.7), and its fifth a canvas-wide setting. The live phase reports, row 4 above, are not in the ruled order. Cortex to say where they go.)*
+
 **Checks for each step:**
 - Tests against a captured stored answer, not a composed one.
 - For step 2, a seal that cortex sends back only values the server offered.
@@ -1055,8 +1058,25 @@ that is already running inside the engine's process.
 
 ### 14.1 Ruled, 2026-12-04 (the architect, via Chris)
 
-**Provisional (the architect, via Chris, 2026-12-04):** the eight card decisions stand provisionally until section 16
-is answered. Decision 5, how a late result is discarded, and what neighbouring cards do are revisited there.
+**Ruled, 2026-12-04, later (the architect, via Chris), on section 16:**
+- **Section 16 is accepted.** Chris confirms the Gantt refresh was the intended feature and was
+  never completed. Nobody needs to check the sandbox.
+- **The eight card decisions are no longer provisional.** They stand as ruled.
+- **One mechanism.** A re-run is a new stored answer, delivered through the existing path, with
+  the newest in its chain shown.
+  - Decision 5 holds.
+  - `accepted_at` decides which result is drawn.
+  - The two new fields go into the server's table before cortex reads them (16.6).
+- **Refresh when the data underneath changes is a step of its own** (16.7, asked). It goes down the
+  same re-run route.
+- **Nothing is built on the unused plan refresh route.** Once the re-run route covers its case, the
+  note proposes removing it (16.7).
+- **The build order:**
+  1. the read-only panel;
+  2. controls and the re-run, on one card;
+  3. several dimensions and filters;
+  4. refresh when the data underneath changes;
+  5. a canvas-wide setting.
 
 - **The eight card decisions** (10.8): panel first, replacing the Routing card, strip kept,
   confidence in details mode only; a re-run is a new stored answer linked by `rerun_of`, with one
@@ -1066,7 +1086,7 @@ is answered. Decision 5, how a late result is discarded, and what neighbouring c
 - **Options are worked out when the card is read, never stored** (10.11).
 - **The wire's layout is approved** (10.6.2). Lane 1 and cortex agree the field names.
 - **Long lists get a search route.** Lane 1 proposes it in section 9.
-- **A re-run is refused when the measure.s version or module hash has changed;** the card shows
+- **A re-run is refused when the measure's version or module hash has changed;** the card shows
   `measure_version` (settled by Lane 1 and fin, section 15).
 - **Version 1 runs an overlay in the engine, as trusted code,** pinned to a full commit sha and
   loaded once at start. This is trust, not a sandbox (1.6).
@@ -1272,3 +1292,40 @@ Add:
 The answers list and the canvas fold read Electric's summary columns (`ANSWER_SUMMARY_COLUMNS` in `electric.ts`), not the answer body. Electric refuses the whole shape if it names a column that doesn't exist. So `accepted_at` and `rerun_of` land first as `answer_artifact_projection` columns, and cortex adds them to its column list after. This is the same order `intent_ms` took.
 
 cortex has read the joined text and agrees with 16.1, 16.3 and 16.4 as written.
+
+### 16.7 Refresh when the data underneath changes (asked, 2026-12-04)
+
+**The architect, via Chris:** add a step. After a Gantt drop, or any change to a working scenario,
+the server re-runs the cards that depend on it:
+- with their settings unchanged;
+- down the same re-run route.
+
+This completes the feature that was half built (16.1, 16.2). It is step 4 of the ruled order
+(14.1).
+
+**Asked of Lane 1 and cortex:**
+1. **Which cards count as dependent, and how the server knows.**
+2. **For this case only, does the result overwrite the answer or add a new one?** 16.4 keeps
+   ADR-0042's rule that the same settings over moved data may overwrite. Confirm that is still
+   right, given a person may want to see what the plan looked like before the drag.
+3. **Removing the plan refresh route.** Once the re-run route covers this case, propose removing
+   `GET /plan/state_version` and `POST /plan/measure/{fn}`, and say what else calls them.
+
+**fin's view on question 2, for Lane 1 and cortex to confirm or correct: add, don't overwrite.**
+- 16.3 gives the reason against an overwrite after a settings change: it would erase what the
+  person was shown. The plan before the drag is also something the person was shown.
+- The chain already handles it:
+  - `accepted_at` draws the newest;
+  - the answers list shows one entry per chain (decision 5);
+  - the earlier answers stay readable, with their controls read-only (decision 7).
+- A finance figure is sometimes looked up later, to see what was shown when a decision was made.
+  An overwrite loses that.
+- So the rule in 16.4 would become one rule: a new stored answer whenever the answer would change.
+  The cost is more stored answers after a run of drags. Lane 1 to say whether a chain needs a cap
+  or a retention rule.
+
+**fin's note on question 1, for Lane 1 to check against the code.** The server can only know what
+an answer read if the answer records it. For example, the `state_ref` and `state_version` of the
+plan state it was computed from. Whether a stored answer records either today is for Lane 1 to
+read. A card on the canvas is not the unit: the answer is, since the same answer can be on more
+than one screen.
