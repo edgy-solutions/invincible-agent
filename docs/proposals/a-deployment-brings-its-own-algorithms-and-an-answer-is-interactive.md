@@ -746,6 +746,9 @@ Most of the route already exists:
   (`with_live_vocabularies`).
 - **The finished answer records the values used.** These are `resolved_intent`, `bound_slot_sources` and
   `slot_resolution`.
+- **An answer already replaces its question in place, as a new stored answer linked by `derived_from_artifact_id`
+  (`askFold.ts`).** *(Added at cortex's correction, 2026-12-04, section 16.)*
+- **Every stored change reaches every open screen through Electric and redraws by id.** *(The same correction.)*
 
 What is missing:
 
@@ -757,6 +760,7 @@ What is missing:
 | No record says which values were defaulted | A default can't be shown, and so can't be changed knowingly | Lane 1 |
 | A pick can't say which answer it changes. The server refuses `askable_pick` beside `answering_artifact_id` | A re-run has no link to the answer it replaces | Lane 1 |
 | `slot_resolution` on the direct path is an unparsed string, and the picked label is lost (12-03 ask 6) | The controls read that record. Lane 1's item 4 | Lane 1 |
+| No server route recomputes a stored answer. ADR-0042's `/artifacts/reevaluate` was never built; the client trigger was deleted in cortex-ui PR #31 (cortex's correction, 2026-12-04) | – | – |
 
 ### 10.3 The sketch: a table
 
@@ -1182,4 +1186,4 @@ is answered. Decision 5, how a late result is discarded, and what neighbouring c
 
 Cortex also corrects 10.2, "What exists today", to include the mechanism.
 
-(The answer goes here when it arrives.)
+(The answer goes here when it arrives: one text from cortex and Lane 1 together. Cortex's 10.2 correction is already in.)
