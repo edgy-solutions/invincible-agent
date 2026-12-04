@@ -9852,12 +9852,15 @@ async def _launch_supervisor_job(
         }
         ... on RunConfigValidationInvalid {
           errors {
-            message
+            reason
           }
         }
         ... on PythonError {
           message
           stack
+        }
+        ... on Error {
+          message
         }
       }
     }
@@ -9895,8 +9898,15 @@ async def _launch_supervisor_job(
                 },
             )
             resp.raise_for_status()
+            if getattr(resp, "content", None) in (b"", ""):
+                # Restate sends a None result as an empty 200: the tracker saw Dagster refuse.
+                logger.error(
+                    "Dagster refused the launch: the run tracker returned no run id "
+                    "(see the restate_analyst log for the reason)"
+                )
+                return None
             return resp.json()
-            
+
     except Exception as exc:
         logger.error("Failed to call Dagster GraphQL via Restate: %s", exc)
         return None
