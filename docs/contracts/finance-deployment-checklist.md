@@ -22,11 +22,14 @@ Sections 3 and 4 are not checked at startup. They fail at the first read, as a 4
 | `FIN_DATASET_BANNER` | yes, with the URN | must be non-empty. It is the line that stops a synthetic asset from reading as real |
 | `FIN_DATASET_CONTRACT` | yes, with the URN | must name a contract that loads and passes section 2 |
 | `FIN_ASSET_MAX_ROWS` | no (default 100000) | if set, a positive integer. A larger read is a 422 `asset_too_large` |
+| `FIN_DRILL_MAX_ROWS` | no (default 10000, or `FIN_ASSET_MAX_ROWS` when that is lower) | if set, a positive integer no larger than `FIN_ASSET_MAX_ROWS`; boot refuses otherwise. More rows under a drill than this is a 422 `download_too_large` on the download; a page has no cap |
 | `CENTRAL_GATEWAY_URL` | yes, with the URN | must be non-empty. It comes from the chart's shared configmap, not from `engineFinance.env` |
 
 The base `values.yaml` sets none of the `FIN_` keys.
 
 ## 2. The contract
+
+To bring a dataset whose columns have your own names (`roles`), with its own calendar, versions and extra keys, follow [bringing-a-real-finance-dataset.md](bringing-a-real-finance-dataset.md); the table below is the fixed-name form.
 
 | item | needed |
 |---|---|
@@ -37,6 +40,41 @@ The base `values.yaml` sets none of the `FIN_` keys.
 | `scope` | `program_id` |
 | grain (key) | non-empty, and a subset of {`work_package`, `period`} |
 | `dependencies` | `program_name` and `program_bac` determined by `program_id`; `control_account` determined by `work_package` |
+
+**Or name your own columns: `roles`.** A contract that declares a `roles` key maps the built-ins'
+standard roles to its own columns, and then the nine names above are not required. The key is a
+mapping of role word to a declared column: `budget`, `planned`, `earned`, `actual` (all four
+required, each a numeric column, required, `nullable: false`; `planned`, `earned` and `actual` are
+`additive_over` both the work package and the period, so that a cumulative column is refused; the
+budget is not, and is read in one of the two forms below) and optionally `program_name` (a string
+column the scope determines; without it the program's name is its id). The other roles are not
+named here, because the contract already declares them: the program is the `scope` (never `none`),
+the period is `period.column`, and the control account and work package are the last two columns of
+`hierarchy` (so `period.column` and `hierarchy` are required). The grain must contain the work
+package and the period. It may also hold **extra keys**: a key column that is not a hierarchy level,
+the period or the version column (a cost element, say). Each must be a required, `nullable: false`
+string column, and EACH of planned, earned and actual must list it in `additive_over`; a contract
+that does not is refused at boot, naming the amount column and the key, because an amount is never
+summed over a key silently. The built-ins sum planned, earned and actual over the extra keys to one
+row per (hierarchy path, period[, version]) before any measure sees them; the budget is never
+summed over them (it is determined by the program or by the work package, so it is the same on every
+row of a package, and a package whose rows disagree is refused). A drill and its row counts open to
+the finer rows the amount was computed from. A contract with no `roles` key keeps one row per
+(work package, period[, version]). The budget is read in one of two
+forms, whichever the dependencies declare: determined by the scope (the program's single budget), or
+determined by the work package (the program's budget is the sum of one value per work package, taken
+before the window, so a windowed read still sees every package's budget). That form reads every
+period before the window, because the budget needs them, so a windowed question over it reaches the
+row cap sooner than the same window over the program form; past the cap the read refuses
+(`AssetTooLarge`), it never truncates. A budget determined by neither is refused. A column plays one
+role. A contract with no `roles` key reads exactly as before.
+
+A drill value (`fin_variance_drivers` rows) carries the fingerprint of the column map it was served
+under; changing the mapping makes an older value open as `drill_stale` (409).
+
+**A contract that declares versions: a built-in reads one.** When the contract declares `version_dimension`, every built-in that reads the dataset answers over ONE version, never a sum across versions. The version column may sit in the grain (it is its own dimension, never a role, the scope, the period or a hierarchy level). A built-in's row (and a variance-candidates row, which reads one version and must name it: a `version` param or a `default_version`) may declare `default_version`, one of the contract's versions (the engine refuses to start otherwise, naming the measure, the file, the default and the versions). Without a default the `version` slot is mandatory and a question that omits it is asked for one (422, the versions listed); with a default it is optional and the answer says `version_source: default`. The answer carries `version` and `version_source` and its provenance names the version; a drill value carries it, so a changed version is refused. A contract that declares no versions is unchanged, and a `version` sent to it is refused. Over a versioned contract a declared state row (TCPI and VAC in the sample) must list `version`, which is then required; boot refuses one that lists none.
+
+`tests/fixtures/fin_program_c/` is the worked example of a contract with its own names (a `roles` map), its own 13-period calendar, two declared versions and a work-package budget; `tests/finance/test_program_c_answers_every_function.py` serves the engine over it and checks every function against figures computed from its CSV.
 
 **Every read enforces the whole contract**, not only these columns. A broken rule is a 502
 `asset_contract_violation`, which names the rule and the column but never a value.
@@ -81,8 +119,11 @@ The contract's `tags.required` is empty for the sample asset.
 ## 6. The as-of source
 
 There is **no deployment key** for this. What engine-fin cites is whatever the routing ticket carries:
-- **As of dag-tools 0.17.0, no as-of reader is registered** (`AS_OF_READERS` is empty), so nothing
-  reads an as-of when the read is authorized.
+- **As of dag-tools 0.20.0, the broker ships as-of readers for `postgres` and `s3_parquet`, and
+  selects none by default** (`userDeployments.dag-tools.broker.asOf.readers: []`, so
+  `DAG_TOOLS_AS_OF_READERS` is unset). Until a deployment names a type there, nothing reads an
+  as-of when the read is authorized.
+- **dag-tools is now 0.20.0, and an unknown key in a dlt asset-group config is refused.** A dlt asset-group config (`DltAssetGroupConfig`) with an unknown key is refused at load rather than ignored, so a config with a stale or misspelt key fails where it used to pass silently. Check a deployment's dlt config keys before moving to this pin.
 - **When the ticket carries one, it was advertised when the asset was published.** That is, the
   ticket has a top-level `as_of`, `snapshot_id` or `version`, put there by the IO manager's
   `mesh_extra()`. No shipped IO manager adds one.
@@ -105,6 +146,7 @@ nothing, and raises no error.
 | item | needed |
 |---|---|
 | a `fin_calendar` file: `calendar_id` and the `periods` list, in `FIN_CALENDAR_OVERLAY_DIRS` | yes. With none declared, every period is refused (`period_outside_calendar`); with a dataset configured the engine does not boot either (next row) |
+| a `fin_variance_selection` file per program: `program_id`, `form`, and what the form takes, in `FIN_VARIANCE_SELECTION_OVERLAY_DIRS` | only for a deployment that declares a variance-candidates measure row. A program with no file is refused `selection_not_declared` (422) on that row; the engine holds no default. A bad file stops boot |
 | a configured dataset needs a declared calendar | with none declared the engine does not boot (not ready). With several declared, every contract names one in `period.calendar` |
 
 A private policy repo delivered by `policyOverlay` needs a `fin_calendar` directory before it rolls

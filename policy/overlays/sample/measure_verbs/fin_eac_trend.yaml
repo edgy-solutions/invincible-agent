@@ -35,8 +35,8 @@ render:
   shape: MULTI_SERIES
   value_label: Estimate at completion
   series:
-    - {key: eac, label: Estimate at completion, unit: USD}
-    - {key: bac, label: Budget at completion, unit: USD}
+    - {key: eac, label: Estimate at completion, unit: USD, evidence: period}
+    - {key: bac, label: Budget at completion, unit: USD, evidence: program}
   target: {series: bac, label: BAC}
 menu:
   subject: "fin:DeclaredMeasureSeries"

@@ -397,7 +397,7 @@ def _resolve_subject(
     *,
     trace_id: str = "",
     session_id: str = "",
-) -> tuple[str, float, str, str, list, str | None, str]:
+) -> tuple[str, float, str, str, list, str | None, str, list, dict]:
     """Ask Engine O's /resolve for the subject ontology class.
 
     /resolve does vector-recall (Weaviate hybrid over OntologyClass) +
@@ -439,6 +439,13 @@ def _resolve_subject(
     from training data or `dynamic_schema_map` context. The fabrication
     pathway was the bug this thread closes (see deploy checklist §4 and
     state doc 2026-06-16 Tier-3 fix entry).
+
+    The LAST element, ``instance_read``, is what the resolver READ and how the match ended:
+    ``{"identifier", "match", "detail"}`` from ``provenance.instance_identifier`` (the text
+    the model took as a name, NOT the resolved id), ``provenance.instance_match``
+    (exact|fuzzy|mixed|not_specific|empty|...) and ``provenance.instance_detail``. Each is
+    ``""`` when absent, and all three are ``""`` on the unreachable path. DISPLAY AND
+    MEASUREMENT ONLY: nothing routes, falls back or authorizes on it.
     """
     try:
         payload: Dict[str, Any] = {
@@ -511,9 +518,10 @@ def _resolve_subject(
         # was computed), abstention_reason=None (an infra reach failure
         # is NOT a structural instance-not-found), instance_label="" (no
         # instance resolved). Keeps arity uniform with the success path —
-        # the caller unpacks 7.
+        # the caller unpacks all of it at once.
         return (
             "UNKNOWN", 0.0, f"{_RESOLVE_UNREACHABLE_PREFIX}{exc}", "", [], None, "", [],
+            {"identifier": "", "match": "", "detail": ""},
         )
 
     provenance = data.get("provenance") or {}
@@ -553,6 +561,13 @@ def _resolve_subject(
         # its only answerable class looks exactly like a thin pool. Merged with the
         # supervisor's own verb-level records so both layers render as one list.
         list(data.get("excluded") or []),
+        # What the resolver READ as a name and how the match ended. Passed as engine O gave
+        # it; absent is "" (never "empty", which means asked and found nothing).
+        {
+            "identifier": str(provenance.get("instance_identifier") or ""),
+            "match": str(provenance.get("instance_match") or ""),
+            "detail": str(provenance.get("instance_detail") or ""),
+        },
     )
 
 
@@ -903,6 +918,10 @@ def _classify_route(
                 "subject_instance_label": str(
                     pre_resolved.get("subject_instance_label") or ""
                 ),
+                # No resolver ran on this path, so nothing was read: "" (never "empty").
+                "subject_extracted_identifier": "",
+                "subject_instance_match": "",
+                "subject_instance_detail": "",
                 "compatible_verb_iris": [
                     cv.get("verb_iri") for cv in (_pre_verbs or [])
                 ],
@@ -929,7 +948,7 @@ def _classify_route(
     (
         subject_uri, subject_conf, subject_reason, subject_instance_id,
         subject_candidates, subject_abstention_reason, subject_instance_label,
-        subject_excluded,
+        subject_excluded, instance_read,
     ) = _resolve_subject(
         context,
         user_query,
@@ -980,6 +999,9 @@ def _classify_route(
             "subject_confidence": subject_conf,
             "subject_reasoning": subject_reason,
             "subject_candidates": subject_candidates,
+            "subject_extracted_identifier": instance_read["identifier"],
+            "subject_instance_match": instance_read["match"],
+            "subject_instance_detail": instance_read["detail"],
             # ENGINE-O'S CLASS-LEVEL REMOVALS REACH HERE TOO. The verb gates have not run
             # on this path, but the productive-option gate has — and a class it removed is
             # a live reason the subject came back UNKNOWN. Omitting the key on the branch
@@ -1193,6 +1215,9 @@ def _classify_route(
             "subject_confidence": subject_conf,
             "subject_reasoning": subject_reason,
             "subject_candidates": subject_candidates,
+            "subject_extracted_identifier": instance_read["identifier"],
+            "subject_instance_match": instance_read["match"],
+            "subject_instance_detail": instance_read["detail"],
             "eligibility_excluded": _eligibility_trace,
             "fallback_reason": fb_reason,
             # `fb_reason` IS "no_compatible_verbs" OR "domain_scope_excluded" — both are
@@ -1258,6 +1283,9 @@ def _classify_route(
             "subject_uri": subject_uri,
             "subject_confidence": subject_conf,
             "subject_candidates": subject_candidates,
+            "subject_extracted_identifier": instance_read["identifier"],
+            "subject_instance_match": instance_read["match"],
+            "subject_instance_detail": instance_read["detail"],
             "eligibility_excluded": _eligibility_trace,
             "fallback_reason": "infra_error",
             "reason_code": "infra_error",
@@ -1442,6 +1470,10 @@ def _classify_route(
         # URN — so the answer summary can lead with instance · verb. Empty
         # for set/type-level queries (no specific instance resolved).
         "subject_instance_label": subject_instance_label,
+        # What the resolver read as a name and how the match ended (display/measurement only).
+        "subject_extracted_identifier": instance_read["identifier"],
+        "subject_instance_match": instance_read["match"],
+        "subject_instance_detail": instance_read["detail"],
         "compatible_verb_iris": compatible_verb_iris,
         # Full /find_compatible_verbs response (one dict per candidate verb)
         # surfaced for the subtask_graph_trace asset materialization in
@@ -1495,6 +1527,18 @@ def _classify_route(
         verb_iri, verb_conf, candidates, verb_reason,
     )
     return _ROUTING_MATCHED, predicate, telemetry
+
+
+#: How long an ask waits for a specialist engine, and for the generalist. An engine run handed to
+#: Restate must end before its caller stops waiting (the architect, 2026-11-28), so each is also
+#: sent to the engine.
+SPECIALIST_TIMEOUT_S = 1800
+GENERALIST_TIMEOUT_S = 300
+
+
+def _run_deadline(headers: Dict[str, str], timeout_s: float) -> Dict[str, str]:
+    """`headers` plus this caller's own timeout: the engine stops the run before it."""
+    return {**headers, "X-Run-Deadline-S": str(timeout_s)}
 
 
 def _telemetry_headers(config, caller_token: str = "") -> Dict[str, str]:
@@ -2059,8 +2103,8 @@ def _call_engine_a_fallback(
     response = requests.post(
         f"{RESTATE_ANALYST_URL}/analyze",
         json=payload,
-        headers=_tele_headers or None,
-        timeout=300,
+        headers=_run_deadline(_tele_headers, GENERALIST_TIMEOUT_S),
+        timeout=GENERALIST_TIMEOUT_S,
     )
     response.raise_for_status()
     data = response.json()
@@ -2178,6 +2222,9 @@ def _log_subtask_route_assets(
             subject_confidence=telemetry.get("subject_confidence") or 0.0,
             subject_instance_id=telemetry.get("subject_instance_id") or "",
             subject_instance_label=telemetry.get("subject_instance_label") or "",
+            subject_extracted_identifier=telemetry.get("subject_extracted_identifier") or "",
+            subject_instance_match=telemetry.get("subject_instance_match") or "",
+            subject_instance_detail=telemetry.get("subject_instance_detail") or "",
             verb_iri=telemetry.get("verb_iri") or "",
             verb_confidence=telemetry.get("verb_confidence") or 0.0,
             classify_called=telemetry.get("classify_called"),
@@ -3795,8 +3842,9 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
         response = requests.post(
             endpoint,
             json=payload,
-            headers=_telemetry_headers(config, caller_token=_caller_token) or None,
-            timeout=1800,
+            headers=_run_deadline(
+                _telemetry_headers(config, caller_token=_caller_token), SPECIALIST_TIMEOUT_S),
+            timeout=SPECIALIST_TIMEOUT_S,
         )
         # A REFUSAL IS AN ANSWER. An engine that says "this caller lacks the grant" has
         # answered correctly; reading its 401/403/409 as an outage tells the user the system

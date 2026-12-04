@@ -961,9 +961,12 @@ _PROJECTED_ARCHETYPES: Dict[str, tuple] = {
     # one — green on both sides and blank on the card.
     # `data_provenance` ADDED 2026-11-23 (cortex, under the architect's 11-23 order 'show the source and
     # as-of on a finance answer'): an envelope field, carried only when the producer sends it.
+    # `explanations`, `explanations_withheld`, `limits`, `drill_unavailable` ADDED 2026-12-02 (the architect's order via Chris: the drill and the suggested sentence reach
+    # cortex). cortex-ui's packet asked for the two explanation keys here; fin's parity table named `limits` and `drill_unavailable` missing from the projector. Envelope fields, carried only when the producer sends them.
     "CONTRIBUTION_RANKING": ("rows",
                             ("value_label", "value_unit", "scope_label", "verdict",
-                             "threshold", "threshold_defaulted", "method", "data_provenance")),
+                             "threshold", "threshold_defaulted", "method", "data_provenance",
+                             "explanations", "explanations_withheld", "limits", "drill_unavailable")),
     # `data_provenance` ADDED 2026-11-23 (cortex, under the architect's 11-23 order 'show the source and
     # as-of on a finance answer'): an envelope field, carried only when the producer sends it.
     "FORECAST_MEASURE": ("rows", ("value_unit", "scope_label", "verdict", "data_provenance")),
@@ -997,8 +1000,10 @@ _PROJECTED_ARCHETYPES: Dict[str, tuple] = {
     # URN, as-of, ticket id"). It is an ENVELOPE field, so it rides only by being named here. A
     # producer that does not send it (cost, safety) is unchanged: an absent key is not carried.
     # Sealed by tests/finance/test_provenance_arrives_whole.py.
+    # `limits`, `drill_unavailable` ADDED 2026-12-02 (the architect's order via Chris: the drill and the suggested sentence reach
+    # cortex). fin's parity table named them missing from the projector; series points open to rows. Envelope fields, carried only when the producer sends them.
     "MULTI_SERIES": ("rows", ("series", "reference", "verdict", "value_label", "scope_label",
-                              "data_provenance")),
+                              "data_provenance", "limits", "drill_unavailable")),
 
     # ── SOURCE_LEDGER (lane 32, 2026-09-19). Runbook site 2. ──────────────────────────────
     #
@@ -1061,8 +1066,17 @@ _PROJECTED_ARCHETYPES: Dict[str, tuple] = {
     #
     # `absent_reason` ({column key: short phrase}): envelope-level, served so cortex draws the
     # producer's words in a null cell instead of "-". Ruled by Chris 11-19; never a 0.
+    #
+    # `data_provenance` (2026-11-25): the two fin lookups (fin:FiscalCalendarPeriods,
+    # fin:HierarchyChildren) read a declared asset as the caller, and the card must say which one
+    # (ADR-0065:133; tests/finance/test_provenance_arrives_whole.py). Verbatim, like the series
+    # archetypes'. A producer that sends none carries none.
+    #
+    # `selection` (variance candidates): the declaration the ranking was made under, verbatim, so the
+    # card states which selection it shows; the engine ranks and never chooses.
     "INSTANCES_BY_PROPERTY": ("rows", ("title", "target", "columns", "row_identity",
-                                       "state_vocabulary", "group_by", "absent_reason")),
+                                       "state_vocabulary", "group_by", "absent_reason",
+                                       "data_provenance", "selection")),
 
     # ── FLOW_DECOMPOSITION (Lane 1; held from 0.4.81, opened 2026-11-23). Runbook site 2. ──
     #
@@ -1080,7 +1094,25 @@ _PROJECTED_ARCHETYPES: Dict[str, tuple] = {
     # `{start, end}` each `{label, value, value_exact}`. A column row sends none, and the loop below
     # carries a passthrough key only when the producer supplied it, so a column card is unchanged.
     # The seal is tests/finance/test_the_flow_table_reaches_the_card.py.
-    "FLOW_DECOMPOSITION": ("rows", ("value_label", "render", "verdict", "data_provenance", "walk")),
+    # `limits`, `drill_unavailable` ADDED 2026-12-02 (the architect's order via Chris: the drill and the suggested sentence reach
+    # cortex). fin's parity table named them missing from the flow projector. Envelope fields, carried only when the producer sends them.
+    "FLOW_DECOMPOSITION": ("rows", ("value_label", "render", "verdict", "data_provenance", "walk",
+                            "limits", "drill_unavailable")),
+
+    # ── WATERFALL (Lane 1; the architect's order, via Chris, 2026-11-26). Runbook site 2. ──
+    #
+    # The walk over a flow decomposition's level-1 edges. #553 admitted the archetype and declared
+    # `mesh:Waterfall` but left this row out, so a WATERFALL answer degraded to KNOWLEDGE_DOCUMENT
+    # and cortex's Waterfall card never received its fields. The passthrough is cortex-ui's
+    # `WATERFALL_ENVELOPE_FIELDS` (src/archetypes/waterfall/contract.ts), in its order. `walk` is
+    # REQUIRED by that contract (a missing walk is the card's `walk_missing` refusal), but it is
+    # carried here like every passthrough key: only when the producer supplied it. The card draws
+    # the refusal; the projector does not invent a walk. The seal is
+    # tests/finance/test_the_waterfall_reaches_the_card.py.
+    # `limits`, `drill_unavailable` ADDED 2026-12-02 (the architect's order via Chris: the drill and the suggested sentence reach
+    # cortex). fin's parity table named them missing from the flow projector; a walk total opens to rows. Envelope fields, carried only when the producer sends them.
+    "WATERFALL": ("rows", ("walk", "value_label", "render", "verdict", "data_provenance",
+                          "limits", "drill_unavailable")),
 }
 
 

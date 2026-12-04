@@ -322,17 +322,17 @@ services:
         justification: "Serves ruleset Turtle. READ. Same closure condition as /resolve_instance."
       - method: POST
         path: /declared_query
-        identity: none
-        gate: none
+        identity: "the verified caller; `on_behalf_of` only under a `door: engine-o` delegate row"
+        gate: can_invoke
         exposes: gated-content
         consumers: [spo_step_executor.py]
-        class: internal
+        class: gated
         justification: >-
           A declared-query verb served BY NAME. READ. The query text is engine-o's own baked
-          policy tree, never the request. Same closure condition as the other internal reads.
-          The capability gate (`can_invoke` on the verb's declared capability) is the CALLER's,
-          in spo_step_executor.execute_declared_query; engine-o does not repeat it, so any other
-          in-cluster caller reaches the verb ungated while the closure holds.
+          policy tree, never the request. No verified caller -> 401. The bound subject must hold
+          `can_invoke` on the verb's declared capability, asked on every call -> 403. With
+          ENABLE_AGENTIC_AUTH on, each module a row reads is asked `can_read`, and one the subject
+          may not read refuses the whole answer (403). A directory outage at either check is a 503.
       - method: POST
         path: /operable_subjects
         identity: "user_email in body — domain/can_view scope, not a transport gate"
@@ -1361,6 +1361,23 @@ services:
           read), the program's facts come from the asset, and each source carries its
           data_provenance (architect, 2026-11-05: profiles unchanged). 503 (named)
           when the image has no package directory to write to.
+      - method: POST
+        path: /drill_rows/download
+        identity: "caller authz_id (bearer first, body user_email only for a service's delegation)"
+        gate: "program visibility (_require_visible) and the flow row's cells (_require_cell) BEFORE the dataset is read; the read is a ticketed read AS THE CALLER (asset grants, 403 access_denied); transport auth (OBSERVE)"
+        exposes: dataset-rows-as-a-file
+        consumers: ["cortex-bff POST /finance/drill_rows/download"]
+        class: gated
+        justification: >-
+          THE ONE ROUTE THAT CARRIES FILE BYTES (the answer path cannot). It takes the opaque
+          `drill` value a flow answer served on one of its edges, accepts it only in the one
+          canonical encoding and only for a measure loaded now with the same module hash, checks
+          the caller against the program the value names (403 program_not_visible, as
+          /measure/{fn} answers) and the row's cells (403 measure_not_in_cell), reads the row's
+          dataset as the caller, and refuses (409 as_of_moved) when the read's as-of is not the
+          one the value carries, serving no row. Then the rows under that edge, as CSV with exact
+          money strings; more than FIN_DRILL_MAX_ROWS is 422 download_too_large. The value names no
+          column, URN or caller: the predicate is rebuilt from the engine's own row declaration.
 
   docs_agent:
     file: agent_fleet/docs_agent/main.py
@@ -2469,6 +2486,17 @@ services:
           Unlike /plan/measure it forwards the REAL caller, so the engine's program-visibility
           check decides for them; the BFF adds no scoping of its own. An engine 422 needs_slots
           is relayed unchanged; every other refusal goes through relay_refusal."
+      - method: POST
+        path: /finance/drill_rows/download
+        identity: get_current_user
+        gate: "delegates:finance_agent /drill_rows/download _require_visible(program_id, caller) and _require_cell(measure, caller) — the BFF forwards the caller's bearer and authz_id as user_email"
+        exposes: finance-drill-rows-file
+        consumers: [cortex-ui]
+        class: delegates
+        justification: "thin relay (the architect's order, 2026-11-28). The rows behind one served
+          amount, as a file; the page is fin_drill_rows through /finance/measure/{fn}. The engine
+          reads as the caller and refuses a value it never served; the BFF adds no scoping of its
+          own. Not an MCP door."
       # THE PLAN WRITE SEAM. Five MUTATING routes, and not one of them may borrow
       # /plan/measure's row above. That route is releasable_by_design because "plan state is
       # portfolio read-model, entitlement-scoped where the verb runs; the BFF adds no scoping

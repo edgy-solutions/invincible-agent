@@ -50,7 +50,8 @@ except IndexError:
     pass  # Running in CNB container — baml_client is already in /workspace/
 
 from baml_client import b  # noqa: E402  — BAML async client
-from baml_py.errors import BamlValidationError  # noqa: E402
+from baml_py import AbortController  # noqa: E402
+from baml_py.errors import BamlAbortError, BamlValidationError  # noqa: E402
 from baml_client.types import SemanticResolution as BamlSemanticResolution  # noqa: E402
 from baml_client.type_builder import TypeBuilder
 
@@ -372,17 +373,25 @@ def _can_invoke_capability(caller_authz_id: str, capability: str) -> bool:
     """
     if not ENABLE_AGENTIC_AUTH:
         return True
-    if not caller_authz_id or not capability or not TOPAZ_DIRECTORY_URL:
+    return _directory_check("capability", capability, "can_invoke", caller_authz_id)
+
+
+def _directory_check(object_type: str, object_id: str, relation: str, subject_id: str) -> bool:
+    """One `/api/v3/directory/check` on a `user` subject, with NO flag: whether the question is
+    asked at all is the caller's decision. Fail-CLOSED (deny) on an empty subject or object, an
+    unset directory URL, a 404, or a defect here. A Topaz that cannot be reached, answers another
+    non-2xx or answers malformed is a 503 (the outage class), never a "no"."""
+    if not subject_id or not object_id or not TOPAZ_DIRECTORY_URL:
         return False
     try:
         r = httpx.post(
             f"{TOPAZ_DIRECTORY_URL}/api/v3/directory/check",
             json={
-                "object_type": "capability",
-                "object_id": capability,
-                "relation": "can_invoke",
+                "object_type": object_type,
+                "object_id": object_id,
+                "relation": relation,
                 "subject_type": "user",
-                "subject_id": caller_authz_id,
+                "subject_id": subject_id,
             },
             timeout=5.0,
         )
@@ -391,14 +400,14 @@ def _can_invoke_capability(caller_authz_id: str, capability: str) -> bool:
         r.raise_for_status()
         return check_answer(r)
     except httpx.HTTPError as e:  # unreachable, a non-2xx or a malformed answer: the outage class, never a "no"
-        logging.warning("can_invoke unavailable capability=%s: %r", capability, e)
+        logging.warning("%s unavailable %s=%s: %r", relation, object_type, object_id, e)
         raise HTTPException(status_code=503, detail={
             "error": "authorization_unavailable",
             "message": "the authorizer could not be asked, or its answer could not be read",
         }) from e
     except Exception as e:  # noqa: BLE001 — fail-closed on any error
-        logging.warning("can_invoke check failed capability=%s caller=%s (fail-closed deny): %s",
-                        capability, caller_authz_id, e)
+        logging.warning("%s check failed %s=%s caller=%s (fail-closed deny): %s",
+                        relation, object_type, object_id, subject_id, e)
         return False
 
 
@@ -2463,6 +2472,7 @@ try:
         DEFAULT_MIN_SCORE as _IR_DEFAULT_MIN,
         declared_id_namespaces as _ir_declared_namespaces,
         refuse_cross_namespace as _ir_refuse_cross_namespace,
+        rejected_match_note as _ir_rejected_match_note,
     )
 except ImportError:
     from instance_resolution import (  # noqa: E402
@@ -2478,6 +2488,7 @@ except ImportError:
         DEFAULT_MIN_SCORE as _IR_DEFAULT_MIN,
         declared_id_namespaces as _ir_declared_namespaces,
         refuse_cross_namespace as _ir_refuse_cross_namespace,
+        rejected_match_note as _ir_rejected_match_note,
     )
 
 # Canonical full-IRI form for the InstanceIdentifier subject. Session 2's
@@ -3699,8 +3710,8 @@ async def enumerate_instances(request: EnumerateInstancesRequest):
     """
     if _caller_session_expired():
         # REFUSED BEFORE THE BIND, as `/resolve_instance` is (ruled 2026-11-19, Q2): the SDK leaves an
-        # expired token unverified, so `_bound` would read it as no person and answer 422
-        # `no_person`. An expired session is reported as one, never as an absent caller.
+        # expired token unverified, so `_bound` would bind no person, and the `no_person` check
+        # below would answer 422. An expired session is reported as one, never as an absent caller.
         return _session_expired_response()
     request, _ = await _bound(request, route="enumerate_instances")
     # THIS VERB ANSWERS FOR A PERSON. Two rulings: Chris, 2026-10-10 (b) -- "scripts and
@@ -4520,6 +4531,11 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
             str(result.resolved_uri), result.confidence_score,
             candidates, result.reasoning, instance_provenance,
         )
+        # RULED 2026-11-21: a refused claimant is recorded with why, so the weak path says
+        # which match the gate turned away. Which subject is returned does not change.
+        _rejected_note = _ir_rejected_match_note(instance_provenance)
+        if _rejected_note:
+            _reason = f"{_reason} {_rejected_note}".strip()
         return SemanticResolutionResponse(
             resolved_uri=str(result.resolved_uri),
             confidence_score=_conf,
@@ -5771,6 +5787,28 @@ async def fill_slots(request: FillSlotsRequest):
     )
 
 
+def _route_intent_model_timeout_s(env=os.environ) -> float:
+    """How long /route_intent's model call (ExtractIntent) may run before BAML aborts it:
+    ROUTE_INTENT_MODEL_TIMEOUT_S, 150 s by default.
+
+    THE INNER OF TWO LIMITS. The BFF waits ROUTE_INTENT_TIMEOUT_S (180 s by default) for this
+    route, so this must be SHORTER: the model call then ends, and this route answers, while its
+    caller is still waiting. Unset, the call ran to BAML's own limit (300 s, as measured) and
+    could finish after the BFF had gone (2026-11-28: 204 s against 180 s). The chart refuses to
+    render the pair in the wrong order. Read at import: a value that is not a positive number
+    stops engine O at start."""
+    raw = env.get("ROUTE_INTENT_MODEL_TIMEOUT_S") or "150"
+    value = float(raw)
+    if not value > 0:
+        raise ValueError(
+            f"ROUTE_INTENT_MODEL_TIMEOUT_S must be a positive number of seconds, not {raw!r}"
+        )
+    return value
+
+
+_ROUTE_INTENT_MODEL_TIMEOUT_S = _route_intent_model_timeout_s()
+
+
 # ---------------------------------------------------------------------------
 # POST /route_and_plan
 # ---------------------------------------------------------------------------
@@ -5788,11 +5826,21 @@ async def route_intent(request: RouteIntentRequest) -> RouteIntentResponse:
     """
     request, _ = await _bound(request, route="route_intent", email_field=None)
     try:
-        intent = await b.ExtractIntent(user_query=request.query)
+        # A controller per call: BAML aborts the model request itself at the limit (the
+        # in-flight coalescer shields its task, so cancelling our await would not stop it).
+        intent = await b.ExtractIntent(
+            user_query=request.query,
+            baml_options={"abort_controller": AbortController(
+                timeout_ms=int(_ROUTE_INTENT_MODEL_TIMEOUT_S * 1000))},
+        )
     except Exception as exc:
+        reason = (
+            f"the model did not answer within ROUTE_INTENT_MODEL_TIMEOUT_S="
+            f"{_ROUTE_INTENT_MODEL_TIMEOUT_S:g} s" if isinstance(exc, BamlAbortError) else exc
+        )
         raise HTTPException(
             status_code=502,
-            detail=f"BAML ExtractIntent failed: {exc}",
+            detail=f"BAML ExtractIntent failed: {reason}",
         ) from exc
 
     # Silent-degrade detection (paired with /plan above). All-empty
@@ -6621,17 +6669,48 @@ async def policy_rules(request: PolicyRulesRequest) -> dict:
 # ---------------------------------------------------------------------------
 try:  # pragma: no cover - import path differs by runtime
     from utils.declared_query import (  # type: ignore[no-redef]
-        DeclaredQueryError, build_selects, load_query_verbs, policy_root, shape_selects, verb_dirs,
+        DeclaredQueryError, build_selects, documents_read, load_query_verbs, policy_root,
+        shape_selects, to_projection, verb_dirs,
     )
 except ImportError:  # pragma: no cover - flattened runtime has no `agent_fleet` package
     from agent_fleet.utils.declared_query import (
-        DeclaredQueryError, build_selects, load_query_verbs, policy_root, shape_selects, verb_dirs,
+        DeclaredQueryError, build_selects, documents_read, load_query_verbs, policy_root,
+        shape_selects, to_projection, verb_dirs,
     )
 
 
 class DeclaredQueryRequest(BaseModel):
     verb: str
     params: dict[str, str] = Field(default_factory=dict)
+    # Whom a service caller acts for. Honoured only for a verified service with a `door: engine-o`
+    # row naming `declared_query` (policy/gateway_delegates.yaml); see caller_binding.
+    on_behalf_of: str = ""
+
+
+def _declared_query_refused(capability: str) -> HTTPException:
+    return HTTPException(status_code=403, detail={
+        "error": "not_entitled",
+        "message": f"You may not run this declared query ({capability}). You can request access.",
+        "refusal": {
+            "policy_id": f"capability_grants:{capability}",
+            "missing_binding": f"can_invoke {capability}",
+            "candidates": [],
+        },
+    })
+
+
+def _declared_query_document_refused() -> HTTPException:
+    # The document is NOT named: the refusal says what to request, never what the person may not
+    # read or whether it exists.
+    return HTTPException(status_code=403, detail={
+        "error": "not_entitled",
+        "message": "This answer is drawn from a document you may not read. You can request access.",
+        "refusal": {
+            "policy_id": "asset_grants",
+            "missing_binding": "reader(document)",
+            "candidates": [],
+        },
+    })
 
 
 @app.post("/declared_query")
@@ -6641,7 +6720,26 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
     422 (the caller's request); a registry that fails to load -> 500 (engine-o's own tree, not the
     caller's). Each select runs through the SAME `execute_sparql` scope wrap every other route
     uses, so a substrate outage surfaces exactly as it does at `/instances_by_property` — a raise
-    that reaches the caller as a 5xx, never a quiet `[]`."""
+    that reaches the caller as a 5xx, never a quiet `[]`.
+
+    WHO MAY ASK, before any select runs. The caller is the VERIFIED caller (`_bound`); a service
+    that states `on_behalf_of` is bound as that person only with a declared delegate row. No
+    verified caller -> 401. The bound subject must hold `can_invoke` on the verb's declared
+    capability, asked of the directory EVERY time, not behind ENABLE_AGENTIC_AUTH: the case runner
+    asks the same question for the same person, unconditionally, before it calls. No -> 403.
+
+    WHAT THE ANSWER READS, while ENABLE_AGENTIC_AUTH is on (the flag E and W's document gates
+    follow). Each select's declared `documents` are projected too, each distinct id is asked
+    `can_read` once, and the rows are cut back to the declared projection. One unreadable
+    document, or a row naming none, refuses the WHOLE answer (403): a walk with a row taken out
+    reads as a walk with nothing there. A directory outage at either check -> 503."""
+    _, binding = await _bound(request, route="declared_query", email_field=None,
+                              grant_field=None, delegate_field="on_behalf_of")
+    if binding.kind == _caller_binding.ANONYMOUS or not binding.subject:
+        raise HTTPException(status_code=401, detail={
+            "error": "unauthenticated",
+            "message": "a declared query is answered only to a verified caller",
+        })
     try:
         verbs = load_query_verbs(verb_dirs(policy_root()))
     except DeclaredQueryError as exc:
@@ -6650,13 +6748,36 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
     if decl is None:
         raise HTTPException(
             status_code=404, detail=f"no declared-query verb named {request.verb!r}")
+    if not await asyncio.to_thread(_directory_check, "capability", decl.capability, "can_invoke",
+                                   binding.subject):
+        logging.warning("declared query REFUSED: verb=%s capability=%s subject=%s via=%s",
+                        decl.verb, decl.capability, binding.subject, binding.via or "-")
+        raise _declared_query_refused(decl.capability)
+    check_documents = ENABLE_AGENTIC_AUTH
     try:
-        built = build_selects(decl, request.params)
+        built = build_selects(decl, request.params, documents=check_documents)
     except DeclaredQueryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     rows_by_select: dict[str, list[dict]] = {}
     for name, q in built.items():
         rows_by_select[name] = await execute_sparql(q, domain=decl.domain)
+    if check_documents:
+        ids: set[str] = set()
+        for name, s in decl.selects.items():
+            got, unbound = documents_read(s, rows_by_select[name])
+            if unbound:
+                logging.warning("declared query REFUSED: verb=%s select=%s has %d row(s) naming "
+                                "no document", decl.verb, name, unbound)
+                raise _declared_query_document_refused()
+            ids |= got
+        for doc_id in sorted(ids):
+            if not await asyncio.to_thread(_directory_check, "document", doc_id, "can_read",
+                                           binding.subject):
+                logging.warning("declared query REFUSED: verb=%s subject=%s may not read %s",
+                                decl.verb, binding.subject, doc_id)
+                raise _declared_query_document_refused()
+        rows_by_select = {name: to_projection(s, rows_by_select[name])
+                          for name, s in decl.selects.items()}
     try:
         selects = shape_selects(decl, rows_by_select)
     except DeclaredQueryError as exc:

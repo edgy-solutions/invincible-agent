@@ -35,13 +35,14 @@ one supplied by the route from context, the other necessarily spoken — and a t
 cannot tell them apart. So the KIND is declared by hand wherever mandatory-ness does not
 already imply it.
 
-**ENGINE F HAS NO HANDLE SLOTS AND NO CEREMONY VERBS, and that is a FACT rather than an
+**ENGINE F HAS ONE HANDLE SLOT AND NO CEREMONY VERBS, and that is a FACT rather than an
 omission.** Engine P has both because it owns state a room creates: `baseline_state` is
 resolved by the route, and the commit ceremony's rationale arrives through a governed UI
-flow. Engine F does neither — ADR-0045 Decision 1 is that finance analysis is governed
-READING, so there is no scenario handle to inject and no ceremony to supply. The two empty
-kinds are declared below as empty rather than left out, because a reader who finds only two
-of the four kinds used cannot otherwise tell whether the other two were considered.
+flow. Engine F owns no such state — ADR-0045 Decision 1 is that finance analysis is governed
+READING, so there is no scenario handle to inject and no ceremony to supply. Its one handle is
+`fin_drill_rows`' `drill`: an opaque value the engine served on an amount and the caller hands
+back, so no question holds one and no model may write one. The empty kind is declared below as
+empty rather than left out, so that a reader can tell it was considered.
 """
 from __future__ import annotations
 
@@ -61,10 +62,9 @@ except ImportError:
 # vocabulary rather than two that agree" — two that agree is exactly what an extraction removes,
 # and the re-export keeps every `from slots import SLOT_KINDS` working.
 
-#: Injected by the route, never spoken. EMPTY FOR THIS ENGINE — see the module docstring.
-#: Present as an empty mapping rather than absent, so that adding a route-supplied parameter
-#: later has an obvious home and does not become a `str` silently declared spoken.
-HANDLE_SLOTS: Dict[str, set] = {}
+#: Supplied by the caller's own request, never spoken: `{verb: {parameter}}`. The router leaves
+#: these out of what it asks the model to fill — see the module docstring.
+HANDLE_SLOTS: Dict[str, set] = {"fin_drill_rows": {"drill"}}
 
 #: Verbs whose parameters arrive through a governed UI flow. EMPTY FOR THIS ENGINE: no
 #: finance verb mutates anything, so there is no ceremony to supply.
@@ -155,8 +155,8 @@ def slots_for(fn_name: str) -> List[dict]:
     """The slot declarations for one verb, derived from its signature.
 
     The derivation lives in `utils/slot_declarations.py`. What stays here is Engine F's own:
-    that it has NO handles and NO ceremonies (a fact, not an omission — ADR-0045 Decision 1
-    makes this governed reading), and which names are referents and to what class URIs.
+    its handles (one) and its ceremonies (none: ADR-0045 Decision 1 makes this governed
+    reading), and which names are referents and to what class URIs.
 
     No `decorate` hook: this engine's one data-dependent vocabulary is attached by
     `with_live_vocabularies` at registration, deliberately kept out of the pure derivation.

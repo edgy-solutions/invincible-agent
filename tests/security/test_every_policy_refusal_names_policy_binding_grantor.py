@@ -272,6 +272,8 @@ NOT_POLICY: dict[str, str] = {
     "agent_fleet/ontology_service/main.py::fill_slots::<dict> | <?>": AUTHN,
     # lane/74 (Q2, enumerate relay): a provider refused the person's relayed token; signing in again lifts it.
     "agent_fleet/ontology_service/main.py::enumerate_instances::<dict> | <?>": AUTHN,
+    # lane/74 (declared-query check, 12-01): no verified caller; signing in lifts it, no grant does.
+    "agent_fleet/ontology_service/main.py::declared_query_route::unauthenticated | a declared query is answered onl": AUTHN,
     # lane/74 (Q2 condition 3, gov hold 2026-11-20): the person's own token was refused; signing in again lifts it.
     "agent_fleet/restate_analyst/main.py::_person_token_refusal::session_expired: the person's session has expire": AUTHN,
     "agent_fleet/restate_analyst/main.py::_person_token_refusal::caller_refused: Engine O refused the person's to": AUTHN,
@@ -315,6 +317,8 @@ NOT_POLICY: dict[str, str] = {
     f"{FIN}::package_export::panel {{}} ({{}}) is scoped to program {{}}, not {{}} —":
         "a recipient discloses only its own program; no grant widens it",
     # -- 409s and the status= / wrapper forms (2026-10-25) --
+    f"{FIN}::_drill_stale::drill_stale | The measure changed after this a": CONFLICT,  # the engine's measure or params moved since the answer: re-ask
+    f"{FIN}::_require_as_of::as_of_moved | The data was reloaded after this": CONFLICT,  # the dataset was reloaded since the answer: re-ask
     'agent_fleet/docs_agent/main.py::explain_endpoint::<str>': CONFLICT,
     'agent_fleet/ontology_service/main.py::write_decision_record::decision_record_immutable | a DIFFERENT record already exist': CONFLICT,
     'agent_fleet/planning_agent/main.py::fork::<str>': CONFLICT,

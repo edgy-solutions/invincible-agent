@@ -19,8 +19,10 @@ the reason, so the engine does not boot half a declaration.
 Calendars are NAMED. Composition: several `calendar_id`s may be declared; a file with the same
 `calendar_id` in a later directory replaces the earlier one WHOLE; the same `calendar_id` in two files
 of ONE directory is refused. A contract names its calendar (`period.calendar`); a deployment with one
-calendar declares one, and it is the default (`default_calendar`). With a dataset configured and no
-calendar declared the engine is not ready (`asset_inputs.check_config`).
+calendar declares one, and it is the default (`default_calendar`). With several, the built-ins read
+the one the dataset's contract names (`asset_inputs.dataset_calendar_labels`). With a dataset
+configured, no calendar declared, or a contract whose calendar is not, the engine is not ready
+(`asset_inputs.check_config`).
 """
 from __future__ import annotations
 
