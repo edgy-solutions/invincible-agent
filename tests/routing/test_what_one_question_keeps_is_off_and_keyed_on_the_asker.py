@@ -136,13 +136,45 @@ def test_on_a_callers_edit_of_its_own_reply_never_reaches_the_next_caller(ask, m
     assert [c.class_uri for c in again.candidates] == [LOT]
 
 
+def _stepped_outcomes(monkeypatch):
+    """Every provider outcome engine O builds gets its own `elapsed_s` (0.25 s, 0.5 s, ...),
+    whatever the box's load. The clock itself is left alone: `_call_resolver` imports `time` in
+    the function, and a patched `time.monotonic` would move the event loop's clock too."""
+    real, made = eo._ResolverOutcome, [0]
+
+    class _Stepped(real):
+        __slots__ = ()
+
+        def __init__(self, **kw):
+            made[0] += 1
+            super().__init__(**{**kw, "elapsed_s": made[0] * 0.25})
+
+    monkeypatch.setattr(eo, "_ResolverOutcome", _Stepped)
+    return made
+
+
+def _without_timing(value):
+    """The result with every `elapsed_s` taken out: how long a provider took is not the answer."""
+    if isinstance(value, dict):
+        return {k: _without_timing(v) for k, v in value.items() if k != "elapsed_s"}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_without_timing(v) for v in value)
+    return value
+
+
 @pytest.mark.parametrize("value,calls", [(None, 2), ("30", 1)])
 def test_the_subject_steps_own_fan_out_is_what_reuses(ask, monkeypatch, value, calls):
-    """The wiring: `_resolve_instance`, the one fan-out both steps call, goes through the reuse."""
+    """The wiring: `_resolve_instance`, the one fan-out both steps call, goes through the reuse.
+
+    The two answers are compared without `elapsed_s`. That field is a measured time, and a reused
+    reply's is 0.0, so comparing it made this test fail now and then under load (both arms, seen
+    2026-12-04 at 8ac5bfe4). Here each outcome's time is stepped, so the field always differs and
+    the comparison must leave it out."""
     if value:
         monkeypatch.setenv(REUSE, value)
     monkeypatch.setattr(eo, "_discover_instance_resolvers",
                         lambda refresh=False: eo.MeshResult.answered([ROW]))
+    made = _stepped_outcomes(monkeypatch)
     ask.reply["candidates"] = []
     monkeypatch.setattr(eo, "_current_caller", lambda: _person())
 
@@ -150,8 +182,13 @@ def test_the_subject_steps_own_fan_out_is_what_reuses(ask, monkeypatch, value, c
         eo._INBOUND_BEARER.set(TOKEN)
         return await eo._resolve_instance("alpha", "q", ["COST"], user_email=ALICE,
                                           entitled_domains=["COST"])
-    assert asyncio.run(one()) == asyncio.run(one())
+    first, second = asyncio.run(one()), asyncio.run(one())
     assert len(ask.seen) == calls
+    assert made[0] == calls  # an outcome is built per provider call; a kept one is copied
+    assert first != second  # the control: the measured time is in the answer, and it moved
+    assert _without_timing(first) == _without_timing(second)
+    took = [o["elapsed_s"] for o in second[1]["instance_provider_outcomes"]]
+    assert took == ([0.0] if calls == 1 else [0.5])  # a reused reply took no time
 
 
 @pytest.mark.parametrize("change", [

@@ -278,25 +278,30 @@ spec:
             {{- if and .Values.postgresql.enabled (eq (default "postgres" .Values.postgresql.imageStyle) "bitnami") }}
             # Bitnami: separate `postgres` superuser role with the
             # POSTGRESQL_POSTGRES_PASSWORD from the Bitnami image
-            # env. Fall back to the app password only if the overlay
-            # didn't set postgresPassword — same shape as the Postgres
-            # container's env logic.
+            # env. `postgresql.auth.postgresPassword` is required (no
+            # fallback to the app password): the `postgres` role may hold a
+            # different one, and this hook connects as that role.
             - name: PGUSER
               value: "postgres"
             - name: PGPASSWORD
-              value: {{ .Values.postgresql.auth.postgresPassword | default .Values.postgresql.auth.password | quote }}
+              value: {{ include "invincible-agent.pgSuperPassword" . | quote }}
             {{- else }}
             # Official postgres image: `auth.username` becomes the
             # sole superuser via `POSTGRES_USER` at initdb time. Its
             # password is `auth.password`. `auth.postgresPassword` is
             # NOT applicable on this path — there is no separate
-            # `postgres` role. External Postgres deployments should
-            # ALSO set `auth.username` to whichever user is a
-            # superuser at the remote DB.
+            # `postgres` role. The user and password move as a pair
+            # (pgInitUser, pgInitPassword in _helpers.tpl). External
+            # Postgres: if `auth.password` is set, the pair is
+            # `auth.username` with it (set `auth.username` to whichever
+            # user is a superuser at the remote DB, as before); if not,
+            # it is `externalPostgresql.username` with
+            # `externalPostgresql.password`, and no `postgresql.auth.*`
+            # key is required.
             - name: PGUSER
-              value: {{ .Values.postgresql.auth.username | quote }}
+              value: {{ include "invincible-agent.pgInitUser" . | quote }}
             - name: PGPASSWORD
-              value: {{ .Values.postgresql.auth.password | quote }}
+              value: {{ include "invincible-agent.pgInitPassword" . | quote }}
             {{- end }}
           command:
             - sh

@@ -300,9 +300,9 @@ def instrument_model_calls(model, name="analyst.model"):
         except Exception as exc:  # noqa: BLE001
             _count_miss(f"instrument_model_calls {what} failed: {exc!r}")
 
-    def _close(cm, obs, exc_info):
+    def _close(cm, obs):
         if cm is not None:
-            _safe(lambda: cm.__exit__(*exc_info), "end")
+            _safe(lambda: cm.__exit__(None, None, None), "end")
         elif obs is not None:
             _safe(obs.end, "end")
 
@@ -320,13 +320,14 @@ def instrument_model_calls(model, name="analyst.model"):
                     if obs is not None:
                         _safe(lambda: obs.update(level="ERROR", status_message=type(exc).__name__),
                               "update")
-                    _close(cm, obs, (type(exc), exc, exc.__traceback__))
+                    # Not the exception: the span would record its message and its stack.
+                    _close(cm, obs)
                     raise
                 if obs is not None:
                     u = _usage(res)
                     if u is not None:
                         _safe(lambda: obs.update(usage_details=u), "update")
-                _close(cm, obs, (None, None, None))
+                _close(cm, obs)
                 return res
         else:
             @functools.wraps(orig)
@@ -349,7 +350,7 @@ def instrument_model_calls(model, name="analyst.model"):
                               "update")
                     raise
                 finally:
-                    _close(cm, obs, (None, None, None))
+                    _close(cm, obs)
         wrapper._ia_instrumented = True
         return wrapper
 

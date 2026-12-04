@@ -662,6 +662,8 @@ finance-policy/
   fin_export_profiles/
     cdrl_a001_ev_summary.yaml           the profile
     cdrl_a001_ev_summary.xlsx           its template, beside it
+  contracts/                            only if `policyOverlay.deliversContracts`: the dataset contracts
+  fin_calendar/                         only if `deliversContracts`: the calendars those contracts name
 ```
 
 There is no `measures/` directory: method rows are not read by the running service (section 1).
@@ -711,6 +713,20 @@ policyOverlay:
 - Where `networkPolicy.enabled` is on, the git host must be listed in `networkPolicy.extraEgress`.
   The finance service has a default-deny egress, and without the entry the init container times
   out with no message about policy.
+- **Dataset contracts are an opt-in: `policyOverlay.deliversContracts` (default false).** Set it true
+  only when the repo at `ref` carries `contracts/` and the calendars those contracts name in
+  `fin_calendar/`. With it false, nothing about contracts renders: no pod gets `DATASET_CONTRACT_DIR`
+  and every pod reads the image's contracts, as before. With it true, the finance service and cortex-bff
+  get `contracts/` (and cortex-bff `fin_calendar/`) as REQUIRED directories, so the init step exits 1 if
+  the repo lacks one, and `DATASET_CONTRACT_DIR` names the copy. A delivered `contracts/` REPLACES the
+  image's for that pod; it does not sit beside them, so it must hold every contract the pod reads
+  (Lane 1, 2026-12-02: replace, no fallback). The only fallback to the image's contracts is
+  `DATASET_CONTRACT_DIR` unset. Set and naming a missing directory, or one with no `*.yaml`, refuses:
+  the reader raises, naming the variable and the path.
+- **A delivered contract's calendar must also be delivered.** A contract names its calendar
+  (`period.calendar`); ship that calendar in `fin_calendar/`, which cortex-bff receives too when
+  `deliversContracts` is true (`FIN_CALENDAR_OVERLAY_DIRS`). The calendar is not carried by the contract, and a pod without it
+  refuses the contract at load.
 - It is off by default.
 
 **Before you send it.**
@@ -983,7 +999,7 @@ program's own declaration, and the engine holds no default. The declaration is o
 directory named by `FIN_VARIANCE_SELECTION_OVERLAY_DIRS` (separated by `:`). The repo ships one SAMPLE under
 `policy/overlays/sample/fin_variance_selection/`, the standard form for the synthetic EV program.
 
-The row reads ONE version. Over a contract that declares versions it says which: it lists `version` in `inputs.params` (spoken, required) or declares `default_version` (one of the contract's versions; optional, the answer says `version_source: default`), as a built-in does; a versioned contract with a row that names neither is refused at load. `version_a` and `version_b` are refused: comparing versions is the compare row's and the walk's job.
+The row reads ONE version. Over a contract that declares versions it says which: it lists `version` in `inputs.params` (spoken, required) or declares `default_version` (one of the contract's versions; optional, the answer says `version_source: default`), as a built-in does; a versioned contract with a row that names neither is refused at load. A row that declares `default_version` and `version: {required: true}` is refused at load too: a required version is spoken and a defaulted one is optional. `version_a` and `version_b` are refused: comparing versions is the compare row's and the walk's job.
 
 The row's contract may declare extra keys (a `roles` contract's key columns finer than the work package and the period): planned, earned and actual are then summed over them, and each must be declared `additive_over` each one, or the row is refused at load. A candidate opens to the finer rows. A row that also names `budget` and `estimate` is refused over such a contract: its completion figure takes each work package's latest rows, and a budget is one value per package.
 
