@@ -339,3 +339,85 @@ def test_the_stall_card_names_the_step_the_trace_and_the_wait():
     assert "locate_subject" in md and TRACE in md and "61 seconds" in md
     md = gw._failure_card(None, None, stalled_s=61)["components"][0]["markdown_content"]
     assert "not recorded" in md and "no trace id" in md
+
+
+# -- the bound holds in wall time when every read is failing -----------------------------------
+# Measured before the fix: a read that hangs ran out the client's 30 s, each tick made four of
+# them (status, progress, failure, steps) and a failed read was never remembered, so the 300 s
+# bound was first seen passed at 390 s and the error frame went out at 480 s.
+
+POLL_READ_S = 5.0   # durable_answers._SNAPSHOT_TIMEOUT_S, restated: the seal must not follow a change to it
+
+
+def _every_read_costs_its_timeout(monkeypatch, clock, *, stamps=None):
+    """A DurableAnswers (default TTL, the client's 30 s as production builds it) over a transport
+    where every snapshot read costs the timeout of its own request, then raises ReadTimeout."""
+    import src.iagent.durable_answers as da_mod
+    seen = {"reads": [], "n": 0}
+
+    def h(req):
+        if req.url.path.endswith("/run/send"):
+            return httpx.Response(202, json={})
+        t = req.extensions["timeout"]["read"]
+        seen["n"] += 1
+        seen["reads"].append(t)
+        clock["now"] += t
+        raise httpx.ReadTimeout("slow", request=req)
+
+    monkeypatch.setattr(da_mod, "_clock", lambda: clock["now"], raising=False)
+    monkeypatch.setattr(gw, "_DURABLE_ANSWERS", DurableAnswers(
+        "http://r:8080",
+        client_factory=lambda: _RealAsyncClient(transport=httpx.MockTransport(h), timeout=30.0)))
+    monkeypatch.setenv("IAGENT_ANSWER_PATH", "durable")
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_THE_SEAL_the_bound_holds_in_wall_time_when_every_read_times_out(
+    base, clock, monkeypatch
+):
+    monkeypatch.setenv("IAGENT_DURABLE_STALL_S", "300")
+    seen = _every_read_costs_its_timeout(monkeypatch, clock)
+    frames = []     # (event name, the clock when the frame went out, reads made so far)
+    agen = gw._generate_dagster_stream_inner(
+        gw_req(), trace_id=TRACE, user_email="alice@example.com",
+        caller_token="eyJhbGciOiJSUzI1NiJ9.ALICE-FAILCARD.signature")
+    async for ev in agen:
+        for name, _ in _parse(ev):
+            frames.append((name, clock["now"], seen["n"]))
+    named = {n: (t, r) for n, t, r in frames}
+    limit = 300 + 2 * (POLL_READ_S + POLL_S)
+    assert "pipeline_error" in named and "final_payload" in named, frames
+    assert 300 <= named["pipeline_error"][0] <= limit, frames
+    assert named["final_payload"][0] <= limit, frames
+    # no slow read after the error frame: the payload read is skipped, the cached ones answer None
+    assert named["final_payload"][1] == named["pipeline_error"][1], frames
+    # every poll read was the short one
+    assert seen["reads"] and set(seen["reads"]) == {POLL_READ_S}, seen["reads"]
+
+
+def gw_req():
+    from tests.perf.test_a_failed_run_ends_with_a_card import _req
+    return _req()
+
+
+@pytest.mark.asyncio
+async def test_a_stall_whose_last_read_was_good_still_prefers_the_runs_own_card(
+    base, clock, monkeypatch
+):
+    """Control for skipping the payload read: the reads are good, the run is stuck and carries
+    its own card, which is the one sent."""
+    own = {"components": [{"archetype": "TABLE", "marker": "own"}]}
+    _durable(monkeypatch, lambda now, n: {"status": "STARTED", "events": [], "steps": [PLAN, STUCK],
+                                          "result": {"payload": own, "referenced_uris": []}},
+             clock=clock)
+    pairs = _parse(await _drive())
+    assert [e["cause"] for e in _of(pairs, "pipeline_error")] == ["answer_run_stalled"], pairs
+    assert _of(pairs, "final_payload") == [own]
+
+
+def test_the_poll_interval_is_longer_than_the_snapshot_ttl():
+    """A failed read is remembered for the TTL: the next tick must be later than that."""
+    import inspect
+    ttl = inspect.signature(DurableAnswers.__init__).parameters["snapshot_ttl_s"].default
+    assert DurableAnswers.poll_interval_s > ttl
