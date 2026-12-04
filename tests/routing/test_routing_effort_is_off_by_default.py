@@ -262,6 +262,41 @@ def test_init_baml_client_renders_what_it_rendered_before(provider, drive, real_
         assert a == b, fn
 
 
+# 6 -----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("effort", ["low", None], ids=["intent-on", "control-intent-off"])
+def test_the_intent_effort_reaches_the_model_through_engine_os_own_wrappers(effort, eo, drive,
+                                                                            monkeypatch):
+    """The effort travels only as `baml_options["client_registry"]` on the call, so every wrapper
+    around engine O's client must pass it on. The arms above replace `eo.b` whole and never pass
+    through a wrapper; this one keeps the chain engine O composed at import (`eo.b`) and swaps only
+    the innermost real client for a recorder. The recorder renders with that client's own
+    `request`, so the ceiling's render and the coalescer's key run for real. The control is the
+    same route with INTENT off: no `client_registry` arrives. (Lane 1's order, 2026-12-04.)"""
+    from agent_fleet.llm_utils import routing_call_options  # noqa: PLC0415
+    _clear(monkeypatch)
+    monkeypatch.setenv("SMOLAGENTS_PROVIDER", "ollama")
+    if effort:
+        monkeypatch.setenv("IAGENT_ROUTING_EFFORT_INTENT", effort)
+    layers, layer = [], eo.b
+    for name in ("CoalescingClient", "CeilingClient", "GenerationRecordingClient"):
+        assert type(layer).__name__ == name, (name, type(layer))
+        layers.append(layer)
+        layer = layer._inner
+    assert hasattr(layer, "request") and not isinstance(layer, _Rec), type(layer)
+    rec = _Rec()
+    rec.request = layer.request
+    monkeypatch.setattr(layers[-1], "_inner", rec)
+
+    asyncio.run(eo.route_intent(eo.RouteIntentRequest(query="what failed on this part")))
+
+    sent = rec.calls["ExtractIntent"]["baml_options"]
+    assert "collector" in sent  # the call went through the recording wrapper to the recorder
+    if effort:
+        assert sent.get("client_registry") is routing_call_options("INTENT")["client_registry"]
+    else:
+        assert "client_registry" not in sent
+
+
 @pytest.fixture(autouse=True)
 def _the_caller_is_verified(monkeypatch):
     """The engine binds the VERIFIED caller, never the body's identity (lane 74); this file's
