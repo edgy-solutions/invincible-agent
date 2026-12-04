@@ -429,9 +429,9 @@ postgresql:
     repository: "bitnamilegacy/postgresql"
     tag: "17.5.0-debian-12-r2"
   auth:
-    postgresPassword: "changeme-postgres"
+    postgresPassword: ""
     username: "iagent"
-    password: "changeme-iagent"
+    password: ""
     database: "iagent"
     persistence:
       enabled: true
@@ -461,7 +461,7 @@ externalPostgresql:
   port: 5432
   database: "iagent"
   username: "iagent"
-  password: "changeme-iagent"
+  password: ""
 
 # ==========================================================================
 # Restate Server
