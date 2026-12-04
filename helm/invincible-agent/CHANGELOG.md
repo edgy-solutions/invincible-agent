@@ -1,5 +1,9 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.97 — not yet cut
+
+**Opened at the 0.4.96 cut** (the architect's order of 2026-11-22: after every cut, open the next version as not yet cut, as a small PR). Any PR that changes `helm/**` after the cut puts its bullet in this section, never in the dated 0.4.96 one. `Chart.yaml` stays at 0.4.96 until the cut: the chart seal reads this heading as the bump that is owed (`pending`).
+
 ## 0.4.96 — 2026-12-04
 
 **0.4.96 is 0.4.95 (`a951e7be`) plus the 20 merges below, `a951e7be..6592cae5`, merged by sha in this order.** The architect's order (2026-12-03, via Chris): "Sandbox rolls 0.4.96, not 0.4.95: cut it after #659 and #663", and later, "Merge #663 and #665 when clean, then cut 0.4.96."
