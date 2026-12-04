@@ -511,7 +511,7 @@ it holds no options (10.11).
 "controls": {
   "of": "<answer 1>",
   "measure": "fin_cost_performance_by",
-  "interface_version": "1.0.0",
+  "measure_version": "1.0.0",
   "params": [
     { "name": "program_id", "label": "Program", "kind": "one",
       "value": "NTL-HARBOR", "source": "spoken" },
@@ -1012,6 +1012,8 @@ saf is testing it, and the note will state the result as a fact.
 - **Options are worked out when the card is read, never stored** (10.11).
 - **The wire's layout is approved** (10.6.2). Lane 1 and cortex agree the field names.
 - **Long lists get a search route.** Lane 1 proposes it in section 9.
+- **A re-run is refused when the measure.s version or module hash has changed;** the card shows
+  `measure_version` (settled by Lane 1 and fin, section 15).
 - **Version 1 runs an overlay in the engine, as trusted code,** pinned to a full commit sha and
   loaded once at start. This is trust, not a sandbox (1.6).
 
@@ -1066,11 +1068,15 @@ saf is testing it, and the note will state the result as a fact.
   - `computation.version`, the measure's own version, already on every answer as
     `method.version`, beside `module_sha256`.
 
-  **fin proposes the second:** a re-run is refused when the measure's version or module hash now
-  differs from the stored answer's, since the new figures would come from a different method
-  ("this measure has changed since the answer; ask again"). The field would be `measure_version`,
-  carrying `method.version`. If Lane 1 means the interface number, the field carries that value,
-  under a name that says so. Lane 1 and fin settle which. Cortex agrees either way.
+  **Settled by Lane 1 and fin, 2026-12-04: two numbers, two jobs.**
+  - A mismatch of `computation.interface` refuses the overlay at boot and never reaches a single
+    answer. Section 8 says what the log and the card say then.
+  - A re-run is refused when `method.version` or `module_sha256` differs from the stored answer's,
+    since the new figures would come from a different method. The server decides this and sends
+    `rerun` with a reason sentence. The card never compares versions itself.
+  - The card's field is **`measure_version`**. It carries `method.version`, for display only.
+    `module_sha256` stays on the server, which holds the stored one.
+  - So 10.6.1's `interface_version` becomes `measure_version`. Cortex agreed either way.
 - **A kind for a number: agreed with cortex, 2026-12-04.** A typed decimal parameter (the CPI floor
   in 5.2) is `kind: "number"`, with `min`, `max`, and optionally `step` and `unit`.
   - Cortex draws a number input clamped to the bounds, and shows out-of-range typing as refused
