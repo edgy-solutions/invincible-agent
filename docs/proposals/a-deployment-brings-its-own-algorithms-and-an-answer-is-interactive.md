@@ -694,8 +694,19 @@ part is the current proposal.** Every figure below is saf's, from the dev box, n
 abandons the run and refuses it. It does not stop the call: the thread runs on, holding its memory,
 until the call ends. A long native call holds the rest of the engine back for its whole length
 (597.7 ms in saf's take). Only the separate runner (1.6) can stop a call, so "refused" in version 1
-means "the person is answered at about the run limit", not "the work stopped". 4.2 and 1.6 already
-say the trust is the pinned, reviewed commit, and this is part of that trust.
+means "the person is answered at about the run limit, or late by one GIL-holding native call", not
+"the work stopped". 4.2 and 1.6 already
+say the trust is the pinned, reviewed commit, and this is part of that trust. *(saf, after 4.3.1 was
+first written: "about the run limit" holds when the call is pure Python or releases the GIL. A native
+call that holds the GIL kept another thread from running for 597.7 ms on the dev box, so the deadline
+wait wakes late by up to that call's length. That is inferred from the gap figure; no deadline wait
+against such a call was measured.)*
+
+**An abandoned run keeps its slot** (saf, after 4.3.1 was first written). A run refused at the
+deadline holds its place among the 4 until its call actually returns. If the slot were freed at
+refusal, abandoned threads would pile up past 4, each running on and holding its memory, and the cap
+would bound neither memory nor cpu. The cost, stated: four runaway calls make every overlay run on
+that pod `overlay_busy` until they end or the pod restarts. Only the separate runner (1.6) fixes that.
 
 **Refused whole, as 4.2 says, holds on two conditions** (saf), each a test in 4.4's section 6:
 - no group's output is shown, stored or cached until every group has passed every check;
@@ -713,7 +724,8 @@ gov to confirm.
 **The canvas and `overlay_busy`.** A canvas change runs one re-run per card (17.7, (4)). With 4 at
 once, a seven-card change runs four, and three wait about one run limit. Lane 1's "one canvas
 change is never refused by its own queue" holds while the wait fits in the 2 s, which it does at
-250 ms a run. perf measures this with section 11.
+250 ms a run, so long as the four running end at the deadline. Abandoned runs don't (above), so
+while any are running the wait can be longer than that. perf measures this with section 11.
 
 **Step names** (saf, judgement): `overlay_time_limit`, `overlay_busy`, `overlay_input_too_large`.
 Lane 1 words them, with their status codes, in section 8.
@@ -721,7 +733,11 @@ Lane 1 words them, with their status codes, in section 8.
 **Tests.** 4.4's section 6, with three changes:
 - test 2 goes, with the per-call limit;
 - test 6 runs once for each call kind, at 2,001 `per_group` groups and 501 `over_periods` groups;
-- test 9 asserts that a fifth run waits, and is refused only after its wait.
+- test 9 asserts that a fifth run waits, and is refused only after its wait;
+- a new test (saf's): a call blocked on an event the test controls, refused at the deadline. While
+  the event is unset, the slot is still held: a fifth run waits, and is refused `overlay_busy` after its
+  wait. Then the event is set, the call returns, and the slot is free: a new run starts. The mutant
+  frees the slot at refusal, and fails exactly the held-while-unset assertion.
 
 Test 10's ceiling is written beside the measured figure once perf has measured it on the pod.
 
