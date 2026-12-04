@@ -43,6 +43,9 @@ column must be declared, a class is a non-empty string, and which classes exist 
 engine's. A value may instead be `{class, label_column}`: the column whose value is the label of
 the dimension's value, which must be declared, not personal, and determined by the dimension
 column in `dependencies`, or two rows could give one value two labels.
+NOTHING READS `dimension_labels` YET. The reader that does takes a value's label from the same
+authorised read as the value: a value with no row in this person's read has a null label, never
+one taken from a row outside their scope. That reader's PR carries the test and its control.
 
 ROLES. `roles` (optional) maps a role word to the declared column that plays it, in declared order:
 a non-empty mapping of non-empty strings, each value a declared column, never personal data, and no
