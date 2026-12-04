@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import csv
+import dataclasses
 import io
 import json
 import logging
@@ -27,14 +28,14 @@ pl = pytest.importorskip("polars")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from agent_fleet.finance_agent import asset_inputs, drill, measure_verbs  # noqa: E402
+from agent_fleet.finance_agent import asset_inputs, drill, measure_verbs, seed  # noqa: E402
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from tests.finance.test_a_dataset_series_row_draws_from_the_asset import (  # noqa: E402
     CUM, EAC, EAC_REPORTED, ROWS as SAMPLE_ROWS, STATUS, load as load_one, mutated, raw_of,
 )
 from tests.finance.test_a_flow_row_draws_to_its_declared_depth import b_frame  # noqa: E402
 from tests.finance.test_a_flow_total_reads_one_period_or_through_it import (  # noqa: E402
-    B_DIR, PROG_B, URN_B, _yaml, contracts_raw, declare,
+    B_DIR, PROG_B, SAMPLE_CAL, URN_B, _yaml, contracts_raw, declare,
 )
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import ONE, world  # noqa: E402,F401
 from tests.finance.test_a_ranked_driver_opens_to_its_rows import FN as FN_RANKED  # noqa: E402
@@ -483,6 +484,61 @@ def test_4_a_state_row_and_a_flow_row_refuse_evidence_naming_the_file(tmp_path):
     assert load_one(ok, tmp_path), "the control: the same state row loads without it"
 
 
+WRITTEN = [(CUM, k) for k in ("period", "inputs", "evidence", "ev_exact")] + [
+    ("fin_tcpi", k) for k in ("period", "scope_label", "inputs", "undefined")]
+
+
+@pytest.mark.parametrize("fn, key", WRITTEN)
+def test_4_a_series_key_the_engine_writes_on_a_row_is_refused_naming_the_file_and_the_key(fn, key, tmp_path):
+    def loaded(new):
+        raw = raw_of(fn)
+        at = next(i for i, s in enumerate(raw["render"]["series"]) if s["key"] != "ev")
+        raw["render"]["series"][at]["key"] = new
+        try:
+            load_one(raw, tmp_path)
+        except measure_verbs.MeasureVerbError as exc:
+            return str(exc)
+        return "loaded"
+    said = loaded(key)
+    assert "row.yaml" in said and f"key '{key}' is a field the engine writes on every row" in said
+    assert "the engine writes" not in loaded("xx_" + key), "the control: the same row, a name nothing writes"
+
+
+@pytest.mark.parametrize("key", [k for fn, k in WRITTEN if fn == CUM])
+def test_4_a_written_name_is_refused_on_the_last_series_as_on_the_first(key, tmp_path):
+    """gov's N8 on #610: the refusal reads every series, not only the first."""
+    raw = raw_of(CUM)
+    assert len(raw["render"]["series"]) > 1
+    raw["render"]["series"][-1]["key"] = key
+    with pytest.raises(measure_verbs.MeasureVerbError, match=r"row\.yaml.*is a field the engine writes on every row") as e:
+        load_one(raw, tmp_path)
+    assert f"key '{key}'" in str(e.value)
+
+
+def test_4_the_fields_the_engine_writes_are_the_ones_the_refusal_holds(sw, monkeypatch):
+    """Every field of every served row that is neither a declared key nor its `_exact` is one the loader refuses,
+    and every one it refuses is served: the list neither misses a field nor outlives one."""
+    seen = {measure_verbs.KIND_DATASET: set(), measure_verbs.KIND_STATE: set()}
+    for fn, program, _ in SERIES_WORLDS:
+        for r in answer(sw, fn, program)["rows"]:
+            keys = {s["key"] for s in sw.declared[fn].series}
+            assert {k + measure_verbs._EXACT_SUFFIX for k in keys} <= set(r), "each key has its exact string"
+            seen[measure_verbs.KIND_DATASET] |= set(r) - keys - {k + measure_verbs._EXACT_SUFFIX for k in keys}
+    monkeypatch.setenv("FIN_CALENDAR_OVERLAY_DIRS", str(SAMPLE_CAL))      # one calendar, so it is the one in force
+    for env in ("MEASURE_VERB_OVERLAY_DIRS", "DATASET_CONTRACT_DIR"):     # and the sample's rows alone, on its contracts
+        monkeypatch.delenv(env)
+    state = [r for r in measure_verbs.load_measure_verbs(SAMPLE_ROWS) if r.kind == measure_verbs.KIND_STATE]
+    real = seed.build_seed()
+    nothing_earned = dataclasses.replace(real, facts=[dataclasses.replace(f, bcwp=0.0) for f in real.facts])
+    assert state
+    for row in state:
+        for world_state in (real, nothing_earned):
+            for r in measure_verbs.run_declared(world_state, row, program_id=PROGRAM):
+                assert row.series_key in r
+                seen[measure_verbs.KIND_STATE] |= set(r) - {row.series_key, row.series_key + "_exact"}
+    assert seen == measure_verbs._SERIES_ROW_FIELDS
+
+
 def test_4_with_no_as_of_a_walk_and_a_series_count_and_drill_nothing(sw, vw, caplog):
     for w, fn, program, params in ((vw, FN_CMP, PROG_B, {"version_a": GOV, "version_b": PMB}), (sw, FN_BS, PROG_B, {})):
         has = answer(w, fn, program, **params)                                                       # the control
@@ -624,6 +680,28 @@ def test_5_a_series_value_that_is_not_the_one_served_is_refused_before_any_read(
         got, body = both(sw, _tamper(value, params={"period": bad}))
         assert got == 422 and "not_in_model" in body["detail"], what
         assert len(sw.gate.asked) == before, what
+
+
+def test_5_a_period_the_asset_holds_no_rows_for_is_refused_after_the_read(sw):
+    """A label of the row's own calendar, so the value reaches the read and the read is what finds nothing:
+    `period` past the last one held, and `through` before the first one held."""
+    later = engine._row_calendar_labels(sw.declared[EAC])[len(FY)]
+    sw.frames[URN_B] = sw.frames[URN_B].filter(pl.col("period") != B_CALENDAR[0])
+    for word, fn, program, key, label, urn in (
+            ("period", EAC, PROGRAM, "eac", later, ROW_URN),
+            ("through", FN_BS, PROG_B, "pv", B_CALENDAR[0], URN_B)):
+        value = answer(sw, fn, program)["rows"][0]["evidence"][key]["drill"]
+        row, frame = sw.declared[fn], sw.frames[urn]
+        assert words_of(sw, fn)[key] == word and label in engine._row_calendar_labels(row)
+        held = set(frame.filter(pl.col(row.scope_column) == program)[row.period_column])
+        assert held and label not in held, "the fixture: a label of the calendar, and no row of the program's"
+        assert both(sw, value)[0] == 200, "the control: the value as it was served opens"
+        before = len(sw.gate.asked)
+        got, body = both(sw, _tamper(value, params={"period": label}))
+        assert got == 422, (word, body)
+        assert body["detail"] == {"not_in_model": (
+            f"the asset holds no rows for program {program!r} in the point's period")}, word
+        assert len(sw.gate.asked) == before + 2, f"{word}: the page and the download each read once"
 
 
 def test_5_a_declaration_that_changed_since_the_answer_makes_the_value_stale(sw, monkeypatch):
@@ -831,11 +909,20 @@ def test_9_a_ranked_row_keeps_the_exact_value_it_was_served_with(ranked_world):
     for level, kind, window, top_n in list(grid(ranked_world))[:8]:
         env = ask(ranked_world, level, kind, window, top_n)
         for r in env["rows"]:
-            hand = {"program_id": ONE, "level": level}
+            hand = {"program_id": ONE, "level": level,
+                    "mapping": asset_inputs.mapping_fingerprint(asset_inputs.dataset_contract())}
             if window is not None:
                 hand["window"] = json.dumps(sorted(window, key=ranked_world.periods.index), separators=(",", ":"))
-            assert r["drill"] == drill.encode(as_of=AS_OF, measure=FN_RANKED, module_sha256=drill.BUILTIN_MODULE_SHA256[FN_RANKED],
-                                              params=hand, path=(str(r["entity_id"]),), members=None)
+            def minted(path, members):
+                return drill.encode(as_of=AS_OF, measure=FN_RANKED, module_sha256=drill.BUILTIN_MODULE_SHA256[FN_RANKED],
+                                    params=hand, path=path, members=members)
+            if r["node_kind"] == "other":
+                # the remainder row has no entity: its value is its members' (empty path), each member a ranked row's
+                assert r["drill"] == minted((), [(str(m["entity_id"]),) for m in r["members"]])
+                assert all(m["drill"] == minted((str(m["entity_id"]),), None) for m in r["members"])
+                seen += 1
+                continue
+            assert r["drill"] == minted((str(r["entity_id"]),), None)
             seen += 1
     assert seen > 10
 

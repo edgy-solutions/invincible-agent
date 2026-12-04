@@ -92,7 +92,9 @@ def test_mapping_of_snapshots_and_failed_reads():
                 await da.get_step_stats("a"), await da.get_ui_payload_output("a"))
     st, ev, steps, pl = asyncio.run(bad())
     assert st == {} and ev == [] and steps == [] and "error" in pl
-    assert len(calls) == 4  # a failed read is not cached
+    # a failed read is remembered for the TTL: status, events and steps share ONE read, and the
+    # payload read is always fresh
+    assert len(calls) == 2
 
 
 def test_get_failure_reads_the_snapshot():
@@ -222,3 +224,130 @@ def test_the_durable_launch_carries_the_callers_identity(gw, monkeypatch):
     assert path == f"/SupervisorAnswer/{aid}/run/send"
     assert body["user_email"] == "e@x"
     assert body == gw._supervisor_op_config("q", "thr", **kw)
+
+
+# -- the poll read's own timeout, and the remembered failure -------------------------------------
+
+import src.iagent.durable_answers as da_mod  # noqa: E402
+
+
+@pytest.fixture
+def now(monkeypatch):
+    t = {"now": 100.0}
+    monkeypatch.setattr(da_mod, "_clock", lambda: t["now"], raising=False)
+    return t
+
+
+def _timed_client(handler, ttl=0.2):
+    """Records the READ timeout each request carried; the client is built as production builds it."""
+    calls = []
+
+    def h(req):
+        calls.append((req.url.path.rsplit("/", 1)[-1], req.extensions["timeout"]["read"]))
+        return handler(req)
+
+    return DurableAnswers("http://r:8080", snapshot_ttl_s=ttl,
+                          client_factory=lambda: httpx.AsyncClient(
+                              transport=httpx.MockTransport(h), timeout=30.0)), calls
+
+
+def _boom(req):
+    raise httpx.ReadTimeout("slow", request=req)
+
+
+def test_one_tick_whose_read_fails_makes_one_read_and_the_next_tick_reads_again(now):
+    async def go():
+        da, calls = _timed_client(_boom)
+        assert await da.get_run_status("a") == {}
+        assert await da.get_progress("a") is None
+        assert await da.get_failure("a") == {}
+        assert await da.get_step_stats("a") == []
+        assert await da.get_run_events("a") == []
+        assert len(calls) == 1, calls
+        assert da.last_read_failed("a") is True
+        now["now"] += DurableAnswers.poll_interval_s       # the stream's sleep between ticks
+        await da.get_run_status("a")
+        assert len(calls) == 2, calls
+    asyncio.run(go())
+
+
+def test_the_failure_is_stamped_when_the_read_ended(now):
+    async def go():
+        def slow_fail(req):
+            now["now"] += 5.0          # the read ran out its timeout
+            raise httpx.ReadTimeout("slow", request=req)
+        da, calls = _timed_client(slow_fail)
+        await da.get_run_status("a")
+        await da.get_progress("a")      # right after: still within the TTL of the END of the read
+        assert len(calls) == 1, calls
+    asyncio.run(go())
+
+
+def test_a_good_read_after_failed_ones_is_used_at_once(now):
+    async def go():
+        ok = {"v": False}
+        da, calls = _timed_client(
+            lambda r: httpx.Response(200, json=SNAP) if ok["v"] else _boom(r))
+        assert await da.get_run_status("a") == {}
+        now["now"] += 0.25
+        ok["v"] = True
+        assert (await da.get_run_status("a"))["status"] == "SUCCESS"
+        assert da.last_read_failed("a") is False
+        assert (await da.get_run_events("a")) == SNAP["events"]      # served from the good read
+        assert len(calls) == 2
+    asyncio.run(go())
+
+
+def test_a_good_snapshot_within_its_ttl_is_never_replaced_by_a_failure(now):
+    async def go():
+        ok = {"v": True}
+        da, calls = _timed_client(
+            lambda r: httpx.Response(200, json=SNAP) if ok["v"] else _boom(r))
+        await da.get_run_status("a")
+        ok["v"] = False
+        now["now"] += 0.1                                              # inside the TTL
+        assert (await da.get_run_status("a"))["status"] == "SUCCESS"
+        assert len(calls) == 1 and da.last_read_failed("a") is False
+    asyncio.run(go())
+
+
+def test_only_the_cached_poll_read_has_the_short_timeout_and_the_rest_keep_the_clients(now):
+    async def go():
+        da, calls = _timed_client(lambda r: httpx.Response(
+            200, json={"decision": "ADMIT", "released": True, "withdrawn": True, **SNAP}))
+        await da.get_run_status("a")
+        now["now"] += 1.0
+        await da.get_ui_payload_output("a")
+        await da.reserve("a"); await da.release("a"); await da.launch({"q": 1}, "a")
+        await da.withdraw("a")
+        return calls
+    calls = asyncio.run(go())
+    by_order = [t for _, t in calls]
+    assert by_order[0] == da_mod._SNAPSHOT_TIMEOUT_S == 5.0, calls
+    assert by_order[1:] == [30.0] * 5, calls        # payload read, reserve, release, launch, withdraw
+    assert [n for n, _ in calls][1] == "snapshot"
+
+
+def test_release_and_withdraw_drop_a_remembered_failure(now):
+    async def go():
+        da, calls = _timed_client(lambda r: _boom(r) if r.url.path.endswith("snapshot")
+                                  else httpx.Response(200, json={"released": True, "withdrawn": True}))
+        await da.get_run_status("a")
+        assert da.last_read_failed("a") is True
+        await da.release("a")
+        assert da.last_read_failed("a") is False
+        await da.get_run_status("a")
+        await da.withdraw("a")
+        assert da.last_read_failed("a") is False
+    asyncio.run(go())
+
+
+def test_the_cache_bound_holds_for_good_and_failed_entries(now):
+    async def go():
+        da, _ = _timed_client(lambda r: _boom(r) if "/bad" in r.url.path
+                              else httpx.Response(200, json=SNAP))
+        for i in range(300):
+            await da.get_run_status(f"bad{i}" if i % 2 else f"ok{i}")
+            now["now"] += 1.0
+        assert len(da._cache) <= 256
+    asyncio.run(go())

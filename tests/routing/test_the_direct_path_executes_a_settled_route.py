@@ -677,7 +677,8 @@ def test_the_record_carries_EXACTLY_the_contract_it_declares():
     from iagent_pure.routing_record import GRAPH_TRACE_LABELS, ROUTING_LABELS
     assert set(ROUTING_LABELS) == {
         "route_status", "reason_code", "subject_uri", "subject_confidence",
-        "subject_instance_id", "subject_instance_label", "verb_iri", "verb_confidence",
+        "subject_instance_id", "subject_instance_label", "subject_extracted_identifier",
+        "subject_instance_match", "subject_instance_detail", "verb_iri", "verb_confidence",
         "classify_called", "candidate_count", "subject_candidates", "fallback_reason",
         "eligibility_excluded", "acting_persona", "acting_domains", "sub_query",
     }

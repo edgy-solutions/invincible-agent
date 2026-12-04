@@ -43,7 +43,9 @@ lists `version` (a column or minus row, which reads one version) or `version_a` 
 (a compare row) in
 `inputs.params`, the person chooses them as slots, and a value outside the declared list is refused.
 A version-free value over a versioned contract is refused at load (its read would sum every version
-together), and a series row over one waits for a later step.
+together), and a series row over one waits for a later step. A variance-candidates row reads ONE
+version too: over a versioned contract it lists `version` (spoken, required) or declares
+`default_version` (optional), or it is refused at load; `version_a`/`version_b` are a comparison's.
 
 ── THE CUMULATIVE BASIS ─────────────────────────────────────────────────────────────────────
 `cumulative.*` means what the built-in `cum_*` columns mean: summed from the FIRST PERIOD OF THE
@@ -61,6 +63,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import datetime
 import hashlib
 import importlib
 import importlib.util
@@ -73,7 +76,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from iagent_mesh import MeasureSeries, MeasureSeriesReference
-from iagent_mesh.declarations import DeclarationError, compose_rows
+from iagent_mesh.declarations import DeclarationError, compose_rows, read_rows
 
 try:  # flat in the image (/app), packaged in the repo -- see `measures.py`
     import measures as _measures
@@ -92,11 +95,13 @@ except ImportError:
 try:  # engine-fin's own rule ids, with the same two-way import
     from asset_inputs import (EVIDENCE_THROUGH, EVIDENCE_WORDS, RULES as _FIN_RULES,
                               period_phrase as _period_phrase, hierarchy_levels as _hierarchy_levels,
+                              extra_keys as _extra_keys,
                               ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
 except ImportError:
     from agent_fleet.finance_agent.asset_inputs import (
         EVIDENCE_THROUGH, EVIDENCE_WORDS, RULES as _FIN_RULES, period_phrase as _period_phrase,
-        hierarchy_levels as _hierarchy_levels, ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
+        hierarchy_levels as _hierarchy_levels, extra_keys as _extra_keys,
+        ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
 
 def _default_seed_dir() -> Path:
     """`<repo>/policy/measure_verbs`, found by walking up rather than counting levels: in the
@@ -137,7 +142,11 @@ STATE_VOCABULARY = frozenset({
 PURE_IMPORTS = frozenset({"decimal", "typing", "__future__", "math", "fractions"})
 
 _STATUSES = frozenset({"sample", "proposed", "ratified"})
-_PARAMS = frozenset({"program_id", "window"})
+# A state row may also list `version`: over a dataset that declares versions it is then required (the
+# ONE version the answer reads); it takes no `default_version` (a declared row's version is spoken).
+# `default_version` is a VARIANCE-CANDIDATES row's alone (`_build`, `_check_variances`): that row may also
+# declare the version it reads when none is spoken; every other declared row keeps the rule above.
+_PARAMS = frozenset({"program_id", "window", "version"})
 _ID_RE = re.compile(r"^fin_[a-z0-9_]+$")
 # Every top-level key `_build` reads, and so every key a row may carry. `deleted` is not here: a
 # tombstone never reaches `_build` (`compose_rows` pops it), and `deleted: false` is not a key an
@@ -145,7 +154,7 @@ _ID_RE = re.compile(r"^fin_[a-z0-9_]+$")
 _TOP_KEYS = frozenset({
     "measure_id", "verb", "name", "description", "synonyms", "anti_synonyms",
     "inputs", "computation", "outputs", "render", "policy", "menu",
-    "source", "reason", "ratified_by", "example_ask", "group_label",
+    "source", "reason", "ratified_by", "example_ask", "group_label", "default_version",
 })
 #: `source` values. Under `FIN_DATASET_URN`, `asset` is the default and `seed` the declared exception.
 SOURCE_ASSET, SOURCE_SEED = "asset", "seed"
@@ -154,7 +163,7 @@ _SOURCES = frozenset({SOURCE_ASSET, SOURCE_SEED})
 _SOURCE_KEYS = frozenset({"measure_id", "source", "reason", "ratified_by"})
 #: A built-in's row may also list it (`name` and `description`, together): the askable list.
 _BUILTIN_ROW_KEYS = _SOURCE_KEYS | {"name", "description", "example_ask", "group_label",
-                                  "explanations"}
+                                  "explanations", "default_version"}
 #: Optional listing fields, on a declared row and on a built-in's listing row: a non-empty string.
 _LISTING_KEYS = ("example_ask", "group_label")
 #: The render shapes this engine's runner fills: one declared series per period. A MECHANISM list,
@@ -167,6 +176,11 @@ COMPUTED_SHAPES = frozenset({"MULTI_SERIES", "FLOW_DECOMPOSITION", "WATERFALL", 
 KIND_STATE, KIND_DATASET = "state", "dataset"
 _SHAPES_OF_KIND = {KIND_STATE: frozenset({"MULTI_SERIES"}),
                    KIND_DATASET: frozenset({"FLOW_DECOMPOSITION", "MULTI_SERIES", "WATERFALL", "INSTANCES_BY_PROPERTY"})}
+#: The fields the engine itself writes on a served series row, by kind. A series key is a field of the same
+#: row, so a key with one of these names would overwrite it or be overwritten; `_check_series` refuses it.
+_SERIES_ROW_FIELDS = {KIND_STATE: frozenset({"period", "scope_label", "inputs", "undefined"}),
+                      KIND_DATASET: frozenset({"period", "inputs", "evidence"})}
+_EXACT_SUFFIX = "_exact"                # `measures._emit_money` writes `<key>_exact` beside each series key
 # `window` is refused: a read is the whole program, or (a flow row listing `period` and `basis`) one period of it.
 _DATASET_PARAMS = frozenset({"program_id", "version", "version_a", "version_b", "period", "basis"})
 _VERSION_PARAMS = ("version", "version_a", "version_b")
@@ -243,6 +257,9 @@ class SourceRow:
     group_label: str = ""
     #: `(id, template)` restatements of the built-in's own ranking, in declared order (Q6). Checked at load.
     explanations: tuple[tuple[str, str], ...] = ()
+    #: The version a built-in reads when the caller names none, over a deployment dataset that declares
+    #: versions. "" = undeclared: then the version must be spoken.
+    default_version: str = ""
 
 
 @dataclass(frozen=True)
@@ -286,6 +303,8 @@ class MeasureVerbRow:
     variances: dict[str, str] = field(default_factory=dict)   # a variance-candidates row: role -> column
     # A dataset row drawn as MULTI_SERIES (`_check_dataset_series`); every other row the defaults.
     scope_column: str = ""
+    control_account_column: str = ""      # a variance-candidates row: the contract's control-account level
+    work_package_column: str = ""         # a variance-candidates row: the contract's work-package level
     period_column: str = ""
     status_column: str = ""               # "" = the row marks no status period
     per_period: dict[str, str] = field(default_factory=dict)    # keyword -> column, summed per period
@@ -303,6 +322,9 @@ class MeasureVerbRow:
     # The params whose declaration in `inputs.params` says `required: true`. `params` keeps only
     # the names; what the row SAYS about each is here, so no engine decides it by a name.
     required_params: tuple[str, ...] = ()
+    #: A variance-candidates row's declared version: what it reads when none is spoken, over a contract
+    #: that declares versions. "" = undeclared (the version is then spoken). No other declared row has one.
+    default_version: str = ""
 
     @property
     def series_key(self) -> str:
@@ -442,6 +464,23 @@ def _source(raw: dict) -> tuple[str, str, str]:
     return source, "", ""
 
 
+def _default_version(raw: dict) -> str:
+    """A built-in's `default_version`: the version it reads when none is spoken, a non-empty string
+    (stripped). Refused on a `source: seed` row, which reads the seed, and the seed has no versions."""
+    value = raw["default_version"]
+    for kind, test in (("boolean", lambda v: isinstance(v, bool)), ("number", lambda v: isinstance(v, (int, float))),
+                       ("date", lambda v: isinstance(v, datetime.date))):
+        if test(value):
+            shown = value.isoformat() if kind == "date" else repr(value)
+            raise ValueError(f"default_version holds the {kind} {shown}; a version is a string, so quote it")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("default_version must be a non-empty string")
+    if raw.get("source", SOURCE_ASSET) == SOURCE_SEED:
+        raise ValueError("default_version is declared on a `source: seed` row; that built-in reads the seed, "
+                         "which has no versions")
+    return value.strip()
+
+
 def _check_urn_banner(ds: dict) -> tuple[str, str]:
     urn = ds.get("urn")
     if not isinstance(urn, str) or not urn.startswith(_URN_PREFIX) or len(urn) == len(_URN_PREFIX):
@@ -501,13 +540,31 @@ def _check_variances_form(inputs: dict) -> dict:
             "variances": {k: v[k] for k in _VARIANCE_ROLES if k in v}}
 
 
-def _check_variances(ds: dict) -> None:
-    """A variance-candidates row held to its contract, after the join. ValueError."""
+def _check_variances(ds: dict, params: tuple[str, ...] = (), default_version: str = "",
+                     required_params: tuple[str, ...] = ()) -> None:
+    """A variance-candidates row held to its contract, after the join. ValueError.
+
+    The row reads ONE version. Over a contract that declares versions it names which: it lists `version`
+    (spoken, required) or declares `default_version` (optional, defaulted), as a built-in does. One that
+    declares the default AND `version: {required: true}` says both, so it is refused. A
+    comparison of versions is not this row's job (`version_a`/`version_b` are refused)."""
     contract = ds["contract"]
     cid = contract.contract_id
-    if contract.version_column or contract.versions:
-        raise ValueError(f"contract {cid!r} declares a version ({contract.version_column!r}); a variance-"
-                         f"candidates row reads one version only, so it cannot read a versioned contract")
+    column = contract.version_column
+    if column or contract.versions:
+        if "version" not in params and not default_version:
+            raise ValueError(f"contract {cid!r} declares a version ({column!r}, versions {list(contract.versions)}); "
+                             f"a variance-candidates row reads one version, so it must say which: list `version` in "
+                             f"inputs.params (the version is then spoken and required), or declare `default_version` "
+                             f"(one of {list(contract.versions)}; the version is then optional and defaulted)")
+        if default_version and "version" in required_params:
+            raise ValueError("inputs.params declares `version: {required: true}` and the row declares "
+                             f"`default_version: {default_version}`; a required version is spoken and a defaulted "
+                             "one is optional, so remove one: the default, or `required: true`")
+        _version_column_not_nullable(contract)
+    elif "version" in params or default_version:
+        raise ValueError(f"inputs.params lists `version` or the row declares `default_version`; contract {cid!r} "
+                         f"declares no version")
     period = contract.period_column
     if not period:
         raise ValueError(f"contract {cid!r} declares no period column (`period.column`); the candidates are "
@@ -519,9 +576,13 @@ def _check_variances(ds: dict) -> None:
     ca = next((c for c, r in levels if r == _ROLE_CA), None)
     if ca is None:
         raise ValueError(f"contract {cid!r}'s hierarchy holds no control account level (its second-last column)")
-    if set(contract.key) != {wp, period}:
+    # the version column may sit in the grain: each version's rows are one grain apart and the read keeps one.
+    # So may a roles contract's extra keys: the read sums planned, earned and actual over them (held below)
+    extras = _extra_keys(contract)
+    if set(contract.key) - ({column} if column else set()) - set(extras) != {wp, period}:
         raise ValueError(f"contract {cid!r} declares grain {list(contract.key)}; a variance-candidates read "
-                         f"needs one row per work package ({wp!r}) and period ({period!r}), no more")
+                         f"needs one row per work package ({wp!r}) and period ({period!r}) of its one version, and "
+                         f"per extra key when the contract declares `roles`, no more")
     want = [contract.scope, *contract.hierarchy]
     given = list(ds["levels"])
     if given != want[:len(given)]:
@@ -537,6 +598,17 @@ def _check_variances(ds: dict) -> None:
     if short:
         raise ValueError(f"{short} are summed over periods and work packages; contract {cid!r} does not "
                          f"declare them additive over {wp!r} and {period!r}")
+    for key in extras:
+        short = sorted(c for c in flows if key not in contract.additive_over.get(c, ()))
+        if short:
+            raise ValueError(f"{short} are summed over the extra key {key!r}; contract {cid!r} does not declare "
+                             f"them additive over it")
+    if extras and stocks:
+        # the completion figure takes each work package's LATEST rows; with an extra key that is several rows,
+        # and a budget is one value per package: summed, it would count once per row
+        raise ValueError(f"inputs.dataset.value.variances names budget and estimate, and contract {cid!r} declares "
+                         f"the extra key(s) {list(extras)}; a variance-candidates row does not read a budget and an "
+                         f"estimate over an extra key, so name planned, earned and actual only")
     short = sorted(c for c in stocks if wp not in contract.additive_over.get(c, ()))
     if short:
         raise ValueError(f"{short} are summed over work packages; contract {cid!r} does not declare them "
@@ -664,6 +736,15 @@ def _join_contract(ds: dict, series_kind: bool) -> Any:
     return contract
 
 
+def _version_column_not_nullable(contract) -> None:
+    """The version column is held as the row's own columns are (`_join_contract`): a null version would
+    pass `version_outside_list` (`is_in` skips nulls) and fall out of the version filter unseen. ValueError."""
+    column = contract.version_column
+    if column and _contracts.nullable(contract, (column,)):
+        raise ValueError(f"contract {contract.contract_id!r} declares its version column {column!r} without nullable: false; "
+                         f"every row over it reads that column, so a null in it must be refused")
+
+
 def _check_versions(ds: dict, params: tuple[str, ...], series_kind: bool) -> None:
     """The row's version params held to what its contract declares, after the join. ValueError.
 
@@ -672,12 +753,8 @@ def _check_versions(ds: dict, params: tuple[str, ...], series_kind: bool) -> Non
     value that listed neither would sum every version together, a silent wrong answer."""
     contract = ds["contract"]
     cid, column = contract.contract_id, contract.version_column
-    if column and not series_kind and _contracts.nullable(contract, (column,)):
-        # Every row over a versioned contract reads its version column, so the column is held as the
-        # row's own columns are (`_join_contract`): a null version would pass `version_outside_list`
-        # (`is_in` skips nulls) and fall out of the version filter unseen.
-        raise ValueError(f"contract {cid!r} declares its version column {column!r} without nullable: false; "
-                         f"every row over it reads that column, so a null in it must be refused")
+    if column and not series_kind:
+        _version_column_not_nullable(contract)  # every row over a versioned contract reads its version column
     listed = [p for p in _VERSION_PARAMS if p in params]
     if series_kind:
         if column:
@@ -762,6 +839,9 @@ def _check_series(rnd: dict, *, single: bool) -> tuple[tuple[dict[str, Any], ...
     `single` is a state row: its function returns one value per period, so it declares one series,
     and its reference is a constant (a reference series would be the series itself).
 
+    A key the engine writes on a served row itself (`_SERIES_ROW_FIELDS`, or another series'
+    `<key>_exact`) is refused: one field cannot hold both.
+
     A series' `evidence` is the engine's own key, not the SDK model's (which forbids extras): it is
     held by `_check_evidence`, and the model is given the series without it."""
     raw = rnd["series"]
@@ -784,6 +864,11 @@ def _check_series(rnd: dict, *, single: bool) -> tuple[tuple[dict[str, Any], ...
     keys = [s["key"] for s in series]
     if len(set(keys)) != len(keys):
         raise ValueError(f"render.series repeats a key: {keys}")
+    written = _SERIES_ROW_FIELDS[KIND_STATE if single else KIND_DATASET] | {k + _EXACT_SUFFIX for k in keys}
+    taken = [k for k in keys if k in written]
+    if taken:
+        raise ValueError(f"render.series key {taken[0]!r} is a field the engine writes on every row it serves; "
+                         f"give the series another key")
     target = rnd.get("target")
     if not target:
         return series, None
@@ -876,13 +961,14 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
             if not isinstance(raw[k], str) or not raw[k].strip():
                 raise ValueError(f"`{k}` must be a non-empty string")
         explanations = _explanations(raw["measure_id"], raw["explanations"]) if "explanations" in raw else ()
+        default_version = _default_version(raw) if "default_version" in raw else ""
         extras = _listing_fields(raw)
         if extras and not listed:
             raise ValueError(f"a built-in's row carries {', '.join('`'+k+'`' for k in sorted(extras))} only with `name` and "
                              f"`description`: they describe a listing, and this row lists nothing")
         return SourceRow(raw["measure_id"], *_source(raw),
                          name=raw.get("name", "").strip(), description=raw.get("description", "").strip(),
-                         explanations=explanations, **extras)
+                         explanations=explanations, default_version=default_version, **extras)
     moved = sorted(k for k in _MOVED_OUTPUT_KEYS if isinstance(raw.get("outputs"), dict)
                    and k in raw["outputs"])
     if moved:
@@ -961,10 +1047,21 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
             raise ValueError(f"inputs.params.{n}.required is {decl['required']!r}; it is true or "
                              f"false, unquoted")
     required_params = tuple(n for n, decl in inputs["params"].items() if decl.get("required") is True)
-    if variance_kind and set(params) != _VARIANCE_PARAMS:
-        raise ValueError(f"inputs.params lists {sorted(params)}; a variance-candidates row lists exactly "
-                         f"{sorted(_VARIANCE_PARAMS)}: no basis (the candidates are one period and the "
-                         f"program through it), no version, no window")
+    default_version = ""
+    if "default_version" in raw:
+        if not variance_kind:
+            raise ValueError("default_version is declared on a row that is not a variance-candidates row; a "
+                             "declared row's version is spoken, and only a variance-candidates row may default it")
+        default_version = _default_version(raw)
+    if variance_kind:
+        if {"version_a", "version_b"} & set(params):
+            raise ValueError(f"inputs.params lists {sorted({'version_a', 'version_b'} & set(params))}; a variance-"
+                             f"candidates row reads one version, and comparing versions is the job of the compare "
+                             f"row (version_a, version_b) and the walk, not of this row")
+        if not _VARIANCE_PARAMS <= set(params) or set(params) - _VARIANCE_PARAMS - {"version"}:
+            raise ValueError(f"inputs.params lists {sorted(params)}; a variance-candidates row lists "
+                             f"exactly {sorted(_VARIANCE_PARAMS)}, and `version` over a versioned contract: no basis (the "
+                             f"candidates are one period and the program through it), no window")
     if series_kind and [p for p in _PERIOD_PARAMS if p in params]:
         raise ValueError(f"inputs.params lists {[p for p in _PERIOD_PARAMS if p in params]}; a series row draws "
                          f"every period of the program, so `period` and `basis` are a flow row's only")
@@ -974,7 +1071,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
                    else _check_variances_form(inputs) if variance_kind else _check_dataset(inputs))
         dataset["contract"] = _join_contract(dataset, series_kind)
         if variance_kind:
-            _check_variances(dataset)
+            _check_variances(dataset, params, default_version, required_params)
         else:
             _check_versions(dataset, params, series_kind)
         if not series_kind and not variance_kind:
@@ -1111,7 +1208,9 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         description=str(raw.get("description") or "").strip(),
         synonyms=tuple(raw.get("synonyms") or ()),
         anti_synonyms=tuple(raw.get("anti_synonyms") or ()),
-        params=params, state=state, module=module, resolved_module=resolved,
+        # a declared default makes `version` a param the row always has: optional, defaulted
+        params=(*params, "version") if default_version and "version" not in params else params,
+        state=state, module=module, resolved_module=resolved,
         function=comp["function"], version=str(comp["version"]),
         authority=derived["authority"], clause=derived["clause"],
         citation=derived.get("citation", "unstated"), transcription=derived["transcription"],
@@ -1127,6 +1226,8 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         depth=dataset.get("depth"),
         other_threshold=dataset.get("other_threshold"), variances=dataset.get("variances", {}),
         scope_column=dataset.get("scope_column", ""),
+        control_account_column=dataset.get("control_account_column", ""),
+        work_package_column=dataset.get("work_package_column", ""),
         period_column=dataset.get("period_column") or getattr(dataset.get("contract"), "period_column", None) or "",
         status_column=dataset.get("status_column", ""), per_period=dataset.get("per_period", {}),
         per_program=dataset.get("per_program", {}), contract=dataset.get("contract"),
@@ -1135,6 +1236,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         source=source, source_reason=source_reason, ratified_by=ratified_by,
         compare_by=dataset.get("compare_by", ""),
         required_params=required_params,
+        default_version=default_version,
         **_listing_fields(raw),
     )
 
@@ -1222,6 +1324,20 @@ def _compose(policy_dir, overlay_dirs, builtins) -> list[MeasureVerbRow | Source
         d, ov, key_field="measure_id", builder=lambda raw: _build(raw, builtins),
         label="measure verb row", error=MeasureVerbError,
     )
+
+
+def source_files() -> dict[str, str]:
+    """`measure_id -> the file that declares it` after the same composition `_compose` makes (an overlay
+    row replaces the seed row of its key): what a boot refusal names beside the row."""
+    files = {k: f.name for k, (f, _raw) in read_rows(
+        MEASURE_VERB_POLICY_DIR(), key_field="measure_id", error=MeasureVerbError).items()}
+    for od in MEASURE_VERB_OVERLAY_DIRS():
+        for k, (f, raw) in read_rows(od, key_field="measure_id", error=MeasureVerbError).items():
+            if raw.get("deleted"):
+                files.pop(k, None)
+            else:
+                files[k] = f.name
+    return files
 
 
 # ── THE EXECUTOR ─────────────────────────────────────────────────────────────────────────────
