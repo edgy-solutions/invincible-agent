@@ -1564,8 +1564,15 @@ below stand on their own. Read from code; nothing is built.
 A parameter is a candidate for the canvas bar when **two or more cards on the canvas declare a parameter with the same
 `kind` and the same `referent`.**
 
-- `referent` is what the parameter refers to: the concept or dimension IRI in its declaration. Slot declarations
-  already carry an optional `referent`.
+- `referent` is what the parameter refers to: **the class URI from its `refers_to`** (#666 18.2). Slot declarations
+  already carry an optional `referent`. *(Corrected 2026-12-04, after #666 section 18. The first text said "concept or
+  dimension IRI". A plain attribute has no IRI, and matching it would be a match by name. So an attribute is never
+  global in version 1, as 18.5 says.)*
+- **For a `filter`, the match is per dimension, not per parameter.** A canvas filter "Control account is X" reaches
+  each card whose filter offers a dimension with the class `fin#ControlAccount`, whatever that card calls it.
+- **Group-by is never global in version 1.** It is how one card is drawn, and a chart and a table take different
+  numbers of dimensions (section 4). A canvas-wide group-by waits for the architect's table.
+  *(fin: cortex's section 4 is 10.4 here.)*
 - **The name is never enough.** Two `period` parameters that refer to different calendars don't match. A `fy` and a
   `period` that refer to the same fiscal-period concept do.
 - **A parameter with no `referent` is never global.** It stays on its card. That keeps the derivation from falling back
@@ -1709,9 +1716,10 @@ Yes, in two steps.
 - **The canvas record.** Lane 1's 17.4.1 corrects 16.7.1 item 4 and 16.7.2: the server can't read a
   canvas today, and step 4 creates `canvas_setting` (17.4.2). 16.7 stays word for word, with a
   bracket at each of the two places pointing here.
-- **What a referent is.** Cortex's part calls it "the concept or dimension IRI". In section 18, a
-  plain attribute has no referent and is never global (18.5). Cortex and the architect's table to
-  say.
+- **What a referent is: settled with cortex, 2026-12-04.** Only a class gives a referent, so a plain
+  attribute is never global in version 1 (18.5). Cortex corrected its wording, and 17.4 carries the
+  corrected text with two lines it added: a canvas filter matches per dimension, and group-by is
+  never global in version 1.
 
 ## 18. How the ontology mapping is preserved
 
@@ -1846,6 +1854,9 @@ version_dimension: {column: plan_rev, refers_to: {class: "http://invincible-agen
 - **A class adds checks and never removes one.** The read is always made as the person, and the
   class's gates come on top. So a column declared as a class can only offer fewer values than the
   same column declared as an attribute.
+- **Cortex is served only the dimensions a person may see.** It can't tell a hidden dimension from
+  an undeclared one, and shouldn't be able to (the table's second row). The card draws what it is
+  served, so it needs no change for this (cortex, 2026-12-04).
 - **An instance grant is applied in the read, before grouping,** as the program scope is (3.4).
   Otherwise grouping by the dimension would total rows of instances the person can't open, which
   breaks 3.4's drill argument. Today only `fin#Program` carries one, and it is the scope. **If
@@ -1867,7 +1878,10 @@ version_dimension: {column: plan_rev, refers_to: {class: "http://invincible-agen
   - The values are the distinct values in this person's authorised read for the answer's scope,
     version and period range, as in 5.2's payload 2 (`cost_elem`, `dept`).
   - Each is labelled by the contract's `label_column` if it names one, and otherwise by the value
-    itself (1.5). They are listed in label order.
+    itself (1.5). **The server always sends a `label` on each option,** the value itself when there
+    is no `label_column`. Cortex falls back to the value only for an older server that sends none.
+  - **The server sends them in label order.** Cortex draws options in the order served and never
+    re-sorts, so nobody sorts twice (cortex, 2026-12-04).
   - A long list names the search route instead (Lane 1's section 9), under its three rules (3.4).
   - There is no free text, no pattern and no range. A value is one of the listed values or is
     refused, with the same refusal for an absent value and an unseen one (3.4).
@@ -1878,10 +1892,11 @@ version_dimension: {column: plan_rev, refers_to: {class: "http://invincible-agen
     *(fin: cortex's 17.4 speaks of a referent as "the concept or dimension IRI". In fin's reading a
     plain attribute has no IRI, and matching `cost_elem` on two cards over one contract would be a
     match by name. fin proposes that an attribute is never global in version 1. Cortex and the
-    architect's table to say.)*
+    architect's table to say.)* *(Cortex agrees, 2026-12-04, and has corrected its wording in 17.4.)*
   - **Resolution from words.** A spoken value for an attribute is checked against the person's
     authorised values and their labels, exactly. Nothing resolves it to an instance. A value that
-    matches none is refused like any unlisted value, and the card shows the list to pick from.
+    matches none is refused like any unlisted value, and the card shows the list to pick from:
+    cortex's refused-value line, the reason beside the control and then the list (10.5).
   - **Drill to an entity.** Drill opens the rows, as today. There is no entity to open.
 
 ### 18.6 The tests, each with a control (for 3.4's table)
