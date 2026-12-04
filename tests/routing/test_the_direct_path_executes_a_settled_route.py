@@ -731,3 +731,39 @@ def test_the_graph_trace_names_the_verb_that_was_picked(run):
     out, _ = run()
     md = _md(out.graph_trace_mat)
     assert md["picked_verb_iri"] == _VERB and md["subject_uri"] == _SUBJ
+
+
+# ── `settings`: what the run used, defaults included, disclosure only ──────────────────────
+
+_BASIS = {"name": "basis", "type": "string", "required": False, "kind": "spoken-optional",
+          "default": "period", "label": "Basis"}
+
+
+def test_an_unbound_defaulted_param_is_in_settings_and_never_in_the_carried_record(run):
+    out, _ = run(slots=[_LOT, _BASIS], bound={"lot": "4"})
+    assert out.kind == dd.ROUTED, out.reason
+    md = _md(out.slots_mat)
+    settings = json.loads(md["settings"])
+    assert settings["basis"] == {"value": "period", "source": "default", "kind": "one",
+                                 "label": "Basis"}
+    assert settings["lot"]["source"] == "picked"
+    # THE DEFAULT MUST NOT RIDE: it is bound at the next hop if it is in these.
+    assert "basis" not in json.loads(md["bound_slot_sources"])
+    assert "basis" not in json.loads(md["accepted_slots"])
+    # slot_resolution stays the resolver's record, an object, with no setting merged in.
+    assert json.loads(md["slot_resolution"]) == {}
+
+
+def test_the_same_pick_with_the_param_bound_is_picked_not_default(run):
+    out, _ = run(slots=[_LOT, _BASIS], bound={"lot": "4", "basis": "cumulative"})
+    assert out.kind == dd.ROUTED, out.reason
+    settings = json.loads(_md(out.slots_mat)["settings"])
+    assert settings["basis"]["source"] == "picked"
+    assert settings["basis"]["value"] == "cumulative"
+    assert set(settings) == {"lot", "basis"}
+
+
+def test_every_accepted_param_has_a_settings_entry(run):
+    out, _ = run(slots=[_LOT, _BASIS], bound={"lot": "4"})
+    md = _md(out.slots_mat)
+    assert set(json.loads(md["accepted_slots"])) <= set(json.loads(md["settings"]))

@@ -2299,6 +2299,8 @@ from iagent_pure.slot_acceptance import (
     SLOT_SOURCE_SUPPLIED,
     accept_slots,
     decode_declarations,
+    defaults_used,
+    settings_record,
 )
 # EXTRACTED 2026-09-08 so the BFF's direct re-ask calls the SAME two rules rather than a
 # second copy. Aliased to their old private names: every call site and seal below reads
@@ -3533,6 +3535,18 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
                     ),
                     "slot_resolution": MetadataValue.text(
                         json.dumps(resolution, default=str)
+                    ),
+                    # WHAT THE RUN USED: every accepted param plus each declared default nobody
+                    # bound. Display only; `bound_slot_sources` above never holds a default.
+                    "settings": MetadataValue.text(
+                        json.dumps(
+                            settings_record(
+                                declared, accepted.params,
+                                getattr(accepted, "bound_slot_sources", {}) or {},
+                                resolution, defaults_used(declared, accepted.params),
+                            ),
+                            default=str,
+                        )
                     ),
                     # `refused` when engine-o refused the fill for want of a person (see
                     # `FILL_SLOTS_REFUSED`), "" otherwise. Carried to `resolved_intent`.
