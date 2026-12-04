@@ -50,6 +50,7 @@ Three rules apply to all of it:
 | 11. The cost of the direct path, by stage | perf | after the sandbox roll |
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
 | 13. Review: loading a deployment's code | saf | review before Chris reads |
+| 16. The card update that already exists, and the re-run | cortex and Lane 1 | asked 2026-12-04; blocks building |
 
 Sections from other lanes arrive as placed packets, and fin copies them in under the owner's name.
 
@@ -1048,6 +1049,9 @@ that is already running inside the engine's process.
 
 ### 14.1 Ruled, 2026-12-04 (the architect, via Chris)
 
+**Provisional (the architect, via Chris, 2026-12-04):** the eight card decisions stand provisionally until section 16
+is answered. Decision 5, how a late result is discarded, and what neighbouring cards do are revisited there.
+
 - **The eight card decisions** (10.8): panel first, replacing the Routing card, strip kept,
   confidence in details mode only; a re-run is a new stored answer linked by `rerun_of`, with one
   list entry per chain; a change runs at once if the direct path is under about 2 seconds,
@@ -1146,3 +1150,36 @@ that is already running inside the engine's process.
   - restarts the pods when the ref changes.
 
   It carries YAML, not a Python package. Lane 1's section 7 says what carrying a package adds.
+
+## 16. The card update that already exists, and the re-run
+
+(cortex and Lane 1; asked 2026-12-04.)
+
+**The architect, via Chris, 2026-12-04:**
+- The portfolio dashboard and its cards are already synchronised. A card's content is updated in
+  place; the Gantt chart is one example. The interactive-answer design must account for it.
+- **The default is one mechanism for updating a card in place.** A second one needs a stated
+  reason.
+- **Nothing already approved is built until this section is answered.** The eight decisions stand
+  provisionally (14.1).
+
+**Asked of cortex and Lane 1: half a page on the existing mechanism.**
+- What triggers an update.
+- What travels between cortex and the server.
+- How a card's content is replaced.
+- How several cards on one canvas stay in step.
+- Whether each update is stored as a new answer or changes the old one.
+- The files, and the PRs that added it.
+
+**Then the choice for the re-run, with the reason:** reuse it, extend it, or keep them separate.
+
+**Three of today's decisions to revisit in its light:**
+1. **Decision 5:** a re-run is a new stored answer linked by `rerun_of`. If the existing mechanism
+   does it differently, say which is right for both.
+2. **A late result from an earlier change:** how it is discarded.
+3. **The other cards on the same canvas** when one card's settings change. A person who changes
+   the period on one finance card may expect the cards beside it to follow.
+
+Cortex also corrects 10.2, "What exists today", to include the mechanism.
+
+(The answer goes here when it arrives.)
