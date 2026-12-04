@@ -294,3 +294,43 @@ def test_7_control_methods_own_slot_still_says_eac_method():
     method = _by_name("fin_eac_calculation")["method"]
     assert method["label"] == METHOD_WORDS
     assert method["value_labels"] == slots.VALUE_LABELS["method"]
+
+
+# -- 8. a declared value label survives the JSON trip to the settings record ------------------------
+# The registry stores a verb's slots as JSON TEXT (a Neo4j property cannot hold a list of maps), and
+# the gateway decodes that text before `settings_record` reads it. A JSON object's keys are text, so
+# this is the join to seal: the finance slot's `value_labels` -> the declaration JSON ->
+# `decode_declarations` -> the record's `value_label`. (Lane 1's own unit test covers a number value.)
+
+from iagent_pure.slot_acceptance import decode_declarations, settings_record  # noqa: E402
+
+GOV_WORDS = "Government estimate"
+
+
+def _record(slot: dict, value: str) -> dict:
+    text = json.dumps([slot])
+    assert decode_declarations(text)[0]["value_labels"] == slot["value_labels"]
+    return settings_record(text, {slot["name"]: value}, {slot["name"]: "picked"}, None, None)[slot["name"]]
+
+
+def test_8_a_built_ins_version_label_survives_the_json_trip():
+    c = dataset_contracts._parse(_versioned(["PMB", {"value": "EAC-GOV", "label": GOV_WORDS}]))
+    rec = _record(engine._version_slot("fin_eac_calculation", c), "EAC-GOV")
+    assert rec == {"value": "EAC-GOV", "source": "picked", "kind": "one",
+                   "label": "Version", "value_label": GOV_WORDS}
+
+
+def test_8_a_compare_rows_version_label_survives_the_json_trip(monkeypatch, tmp_path):
+    raw = _b_raw()
+    gov = raw["version_dimension"]["values"][-1]
+    raw["version_dimension"]["values"][-1] = {"value": gov, "label": GOV_WORDS}
+    rows = load_rows(tmp_path, monkeypatch, {COMPARE_FN: B_COMPARE}, contracts={"program_b_versions": raw})
+    found = _copied(rows.values())
+    rec = _record(found[(COMPARE_FN, "version_b")], gov)
+    assert (rec["label"], rec["value_label"]) == ("Compared with", GOV_WORDS)
+
+
+def test_8_control_a_bare_version_is_its_own_label_after_the_trip():
+    c = dataset_contracts._parse(_versioned(["PMB", {"value": "EAC-GOV", "label": GOV_WORDS}]))
+    rec = _record(engine._version_slot("fin_eac_calculation", c), "PMB")
+    assert (rec["label"], rec["value_label"]) == ("Version", "PMB")
