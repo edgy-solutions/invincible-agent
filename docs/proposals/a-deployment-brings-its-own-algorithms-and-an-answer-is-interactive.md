@@ -958,7 +958,7 @@ New:
 | 3 | Several dimensions and filters | fin's group-by, `bindings` widened |
 | 4 | Live phase reports while the first question runs | 12-03 asks 1 and 2 |
 
-*(fin, 2026-12-04: the architect has ruled a build order (14.1). Steps 1 to 3 here are its first three. Its fourth is refresh when the data underneath changes (16.7), and its fifth a canvas-wide setting. The live phase reports, row 4 above, are not in the ruled order. Cortex to say where they go.)*
+*(fin, 2026-12-04: the architect has ruled a build order (14.1). Steps 1 to 3 here are its first three. Its fourth is refresh when the data underneath changes (16.7), and its fifth a canvas-wide setting. The live phase reports, row 4 above, are not in the ruled order. It is kept, held as unordered: placement awaits the architect; cortex recommends step 6, after the canvas-wide setting (14.2).)*
 
 **Checks for each step:**
 - Tests against a captured stored answer, not a composed one.
@@ -1103,6 +1103,9 @@ that is already running inside the engine's process.
    release to add cases.
 5. **A refused overlay at start takes out only its own rows, or the whole engine** (4.2, Lane 1's
    section 8). Today a malformed built-in row stops the engine from booting.
+6. **Where the live phase reports go** (10.9, row 4), since they are not in the ruled order. Cortex
+   recommends step 6, last: they need server work nobody has planned yet (12-03 asks 1 and 2), and no
+   other step depends on them, because step 1's panel draws from the finished answer.
 
 ## 15. Open questions
 
