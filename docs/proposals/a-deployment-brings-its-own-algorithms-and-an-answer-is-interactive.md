@@ -1396,3 +1396,13 @@ In the same step cortex removes `src/lib/planVersion.ts`, `fetchPlanStateVersion
 - The first drag: does the canvas move to the scenario as a whole? (cortex's recommendation; Lane 1 agrees.)
 - Do other people's answers on a scenario that moved get the stale mark, or nothing?
 - What does a commit do to open canvases on that scenario? Out of step 4 unless you say otherwise.
+
+#### 16.7.6 Two notes from cortex, agreed by Lane 1
+
+- **The server computes the stale mark, not cortex.** Cortex could only compute it with the version poll that 16.7.4 removes. If the architect keeps the mark, the server attaches it on the same per-answer read that serves the options (10.11): `stale: {state_version_now}`, absent when the answer is current. Cortex draws it as a line on the card with a "refresh" button, and that button is the person's own re-run.
+- **A state refresh can be refused for a reason that isn't the plan.** A refresh reads the measure's registry row as it is now. If the measure's `measure_version` or module hash has changed since the stored answer, §8 refuses the re-run.
+  - The refused refresh stores nothing, and the old answer stays drawn.
+  - The card says "not refreshed: the measure changed since this was computed; ask again". The server sends that reason.
+  - Lane 1's call: it is live only, and stored nowhere the person sees after a reload. The server's log records it, as every refusal is logged. After a reload, the read that serves the options also says "re-run not allowed" with the same reason (the `rerun` field in §6.1), so the person is never left without it.
+
+*(fin: §6.1 above is 10.6.1 in this note.)*
