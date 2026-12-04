@@ -52,7 +52,8 @@ Three rules apply to all of it:
 | 13. Review: loading a deployment's code | saf | review before Chris reads |
 | 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
 | 16.7 Refresh when the data underneath changes | Lane 1 and cortex | answered 2026-12-04; three asks for the architect (16.7.5, 14.2) |
-| 17. Controls on a canvas | cortex, Lane 1 and fin | asked 2026-12-04; fin's draft in; the architect's table of five suggestions awaited |
+| 17. Controls on a canvas | cortex, Lane 1 and fin | asked 2026-12-04; fin's draft, cortex's and Lane 1's parts in (17.4); the architect's table of five suggestions awaited |
+| 18. How the ontology mapping is preserved | fin | asked 2026-12-04; fin's draft in; one ask for the architect (14.2, item 8) and one for gov (18.7) |
 
 Sections from other lanes arrive as placed packets, and fin copies them in under the owner's name.
 
@@ -151,6 +152,8 @@ def cost_performance(*, totals: dict[str, Decimal], params: dict) -> dict:
             "below_floor": cpi is not None and cpi < params["floor"]}
 ```
 
+*(fin, 2026-12-04: section 18 adds `applies_to`, and a `refers_to` on every parameter, to this row.)*
+
 **What each part declares:**
 
 - **Inputs, by role.** The function reads roles, never column names. The contract's `roles` block
@@ -216,7 +219,8 @@ Cortex needs a label for each dimension and for its values (10.2). Proposed:
   absent.** If it is absent, the value is its own label. A value label is read from the same
   authorised rows, so it is shown only to someone who can already see the value.
 
-Parameter labels are on the row (1.2), and output labels are on `outputs.columns`.
+Parameter labels are on the row (1.2), and output labels are on `outputs.columns`. Each dimension
+also declares what it refers to, an ontology class or a plain attribute (18.3).
 
 ### 1.6 Containment: version 1 trusts the deployment's code
 
@@ -367,7 +371,8 @@ A dimension can be grouped by or filtered on if it is one of:
 
 Nothing else can be. A column the contract doesn't name as a dimension is never read for grouping
 (1.3). So a deployment that wants an attribute hidden leaves it out of `dimensions`, and nothing in
-this design can reach it.
+this design can reach it. Each declared dimension also says what it refers to, an ontology class or a
+plain attribute, and what that means for need-to-know is section 18.
 
 **Several at once.** `group_by` is an ordered list, up to the parameter's `max`. The order is the
 order of the columns on a table, and of the axes on a chart (cortex's 10.4).
@@ -1112,6 +1117,12 @@ that is already running inside the engine's process.
    - Do other people's answers on a scenario that moved get a stale mark, or nothing?
    - What does a commit do to open canvases on that scenario? It is outside step 4 unless the
      architect says otherwise.
+8. **In version 1, an overlay's `applies_to` must be the class of the contract's `scope`** (18.2,
+   refusal 4). fin recommends yes: a grant reaches an answer through its program scope, so a
+   measure about another class has no grant path yet.
+9. **Lane 1's two canvas questions** (17.4.6): does a change request name the canvas's answers, or
+   does the server read the cards from the layout value; and does `REFERENT_CELLS` move to the
+   declaration with `SHARED_SLOT_REFERENTS`?
 
 ## 15. Open questions
 
@@ -1343,6 +1354,8 @@ The unit is the answer. An answer is refreshed after a change to a working scena
    - *How the server knows:* a stored answer already records both values today. Engine P echoes `state_ref` and `state_version`, and the presentation agent copies both onto every component (`agent_fleet/presentation_agent/main.py:1266`; baseline's version is legitimately `0`). The gateway reads `state_ref` back from `rendered_output.components[*]` in `_answer_state_refs` (`gateway.py:3771`), and the plan export already refuses scenario answers with it.
    - They are not projection columns. Step 4 doesn't need them to be, because the set it searches is one canvas, so reading a handful of stored outputs is cheap.
 4. **It is on the canvas where the change was made.** Canvases are stored on the server (ADR-0028), so the server folds each slot to its newest answer by the same chain rule cortex uses. Answers on other canvases are not re-run.
+   *(fin, 2026-12-04: Lane 1's 17.4.1 corrects this item. The server can't read a canvas today, so the
+   request names the canvas's answers instead (17.4.2).)*
 
 **The request must name the canvas and the answer.** Today `PlanRescheduleBody` (`gateway.py:4944`) carries neither. Lane 1 names two new optional fields, `canvas_id` and `answer_id`, on `reschedule` and on `POST /plan/scenario/{id}/op`. Both are "a change to a working scenario".
 - Without them, the write still succeeds and nothing is refreshed, which is today's behaviour.
@@ -1357,6 +1370,9 @@ The unit is the answer. An answer is refreshed after a change to a working scena
 cortex's recommendation stands, with the server's part added. A seeded canvas is on baseline, and the first drag forks a working scenario. So the canvas moves to the scenario as a whole, visibly, and its dependent answers re-run against it. `state_ref` is the one setting that changes, and it changes for the whole canvas.
 
 The server's part: the canvas records the plan it shows, in a new canvas field `state_ref`, set by the server when the drag forks. Each refresh then runs with its stored settings and the canvas's `state_ref`. Moving back to baseline is the same move in reverse.
+
+*(fin, 2026-12-04: corrected by Lane 1's 17.4.1 and 17.4.2. There is no canvas record the server can
+read today. Step 4 creates the `canvas_setting` table, and `state_ref` is a row in it.)*
 
 #### 16.7.3 Overwrite or add: add, always
 
@@ -1445,7 +1461,8 @@ and Lane 1 write theirs.)
 - **A period parameter declares no referent.** Engine-fin knows `window` holds periods from a
   name set, `_PERIOD_SLOTS = {"window"}`, and attaches the live period list as its values. So the
   setting a person is most likely to want across a canvas can't be matched by what it refers to
-  yet. Giving periods a declared referent is fin's work, in step 2.
+  yet. Giving periods a declared referent is fin's work, in step 1 (step 2 in fin's first draft;
+  moved at cortex's correction, 17.4; see 18.2).
 
 ### 17.2 Which settings are global: the rule (fin's proposal)
 
@@ -1471,18 +1488,391 @@ Which values the bar offers when cards' options differ is for the architect's ta
 
 | the canvas needs | the single-card wire (10.6) | what keeps it open |
 | --- | --- | --- |
-| each setting's referent, to match settings across cards | `controls.params[*]` carries name, label, kind, value and source. **No referent** | **add `referent` to each param in step 2**, from the declaration. It costs one field. Without it, the canvas would have to re-read every measure's declaration |
+| each setting's referent, to match settings across cards | `controls.params[*]` carries name, label, kind, value and source. **No referent** | **add `referent` to each param in step 1** (step 2 in fin's first draft; moved at cortex's correction, 17.4), from the declaration. It costs one field. Without it, the canvas would have to re-read every measure's declaration |
 | to show a setting as "from the canvas" | `source` is `spoken`, `default` or `picked` | **a fourth value, `canvas`.** Cortex to confirm that an older card draws an unknown `source` as plain text |
 | one change applied to several cards | a re-run carries one answer's whole set (10.6.2) | nothing new: a canvas change is N re-runs, each the whole set with the canvas value in it |
 | the canvas to hold its settings | the canvas record (ADR-0028) gets `state_ref` in step 4 (16.7.2) | the same record holds the canvas's settings. `state_ref` is itself a canvas-wide setting, so one field shape can serve both (Lane 1) |
 | a card's own controls hidden by default | cortex only | nothing on the wire |
 
-With `referent` and the `canvas` source value added in step 2, fin finds nothing in the single-card
-wire that a canvas would have to break. Lane 1 and cortex say whether they agree.
+With `referent` carried from step 1 and the `canvas` source value added when step 5 needs it, fin
+finds nothing in the single-card wire that a canvas would have to break. Lane 1 and cortex say
+whether they agree. *(Both agree, each with additions: 17.4.)*
 
-### 17.4 Still to write
+### 17.4 Cortex's and Lane 1's parts
 
-- **Cortex:** the canvas bar, the read-only mark on each card, and opening a card's own settings.
-- **Lane 1:** where the canvas's settings are stored, how the fan-out of re-runs is admitted and
-  ordered (`accepted_at`), and whether the template's shared slot moves to the rule in 17.2.
-- **All three:** the five suggestions in the architect's table, with where each lane disagrees.
+(Copied in word for word, 2026-12-04. Only the heading levels are changed.)
+
+#### Cortex's part: from cortex's Addendum 2026-12-04 (4), controls on a canvas, the section the architect added
+
+These are Chris's requirements, via the architect, and cortex's design for them. **The architect's paste referred to "the five
+suggestions in the table above". That table did not reach cortex.** It was not in the paste, in either sessions dir, or in
+#666 at `1a1a47f7`. So where cortex agrees or disagrees with it is left open until the table is pasted, and the rules
+below stand on their own. Read from code; nothing is built.
+
+##### How it works
+
+1. **A card on its own has its own controls,** as in 10.3 to 10.6. Nothing changes.
+2. **On a canvas, a canvas bar holds the settings that are global to the canvas.**
+   - Once one is set in the bar, it takes over every card that declares a matching parameter.
+   - Each of those cards shows the value read-only, marked **"from canvas"**. Clicking the mark opens the bar.
+   - A global setting that has not been set shows "varies" in the bar, and takes over nothing.
+3. **A card's own settings are hidden by default on a canvas.** "Settings" on the card opens them. They are the
+   parameters that matched nothing global.
+4. **Changing a canvas setting re-runs each matching card,** one whole-set re-run per card (10.6.2).
+   - Each result is a new stored answer under the same rules: `accepted_at` decides what is drawn, and nothing is
+     overwritten (16.7.3).
+   - Cards that don't declare the parameter are not re-run. Their settings show "period: not used by this card".
+5. **A card the canvas value doesn't fit keeps its previous answer and says why.** For example, a value this person may
+   not choose for that card, or that card's measure refuses.
+   - The bar says "applied to 4 of 5 cards", and names the fifth.
+   - The bar offers only values every matching card's options read allows. If no value would fit them all, the setting
+     is not offered as global.
+6. **A card added to a canvas that has global settings is re-run under them.** The re-run is visible and is a new answer.
+   - A card taken off the canvas, or opened on its own, gets its own controls back. They are set to the values its
+     newest answer ran with.
+
+##### Which settings are global: derived, never listed
+
+A parameter is a candidate for the canvas bar when **two or more cards on the canvas declare a parameter with the same
+`kind` and the same `referent`.**
+
+- `referent` is what the parameter refers to: the concept or dimension IRI in its declaration. Slot declarations
+  already carry an optional `referent`.
+- **The name is never enough.** Two `period` parameters that refer to different calendars don't match. A `fy` and a
+  `period` that refer to the same fiscal-period concept do.
+- **A parameter with no `referent` is never global.** It stays on its card. That keeps the derivation from falling back
+  to names.
+- **Cortex holds no list** of global parameters, measures or dimensions. The derivation is one function over what the
+  cards' answers declare, and it is tested with invented referents.
+- **The plan a canvas shows is the first canvas-global setting.** That is the first-drag case (16.7.2): a `state_ref`
+  on the canvas, which every planning card declares by referring to the plan.
+
+##### Where the canvas setting is stored
+
+- **On the canvas.** Canvases are stored on the server (ADR-0028), so a reload and a second device show the same bar.
+- The canvas setting holds the parameter's referent, its kind and the chosen value. Card answers do not store it.
+- Each card's re-run stores `source: "canvas"` for that value. So a card opened later shows where the value came from,
+  even off the canvas.
+
+##### The single-card wire does not rule any of this out
+
+Stated explicitly, as the architect asked. The single-card wire (10.6, 10.11, 16.6, 16.7) needs **no change of shape**
+for this section. It needs three things carried from step 1, all additive:
+
+1. **Each parameter's `referent`** in the stored settings and in the options read. Without it, step 5 could only match
+   by name, which is ruled out. This is the one thing step 1 must not skip.
+2. **`source` is an open set.** No cortex release reads `source` today: a grep of `src/` at `76d5b58` finds no
+   reader of `bound_slot_sources` or of any `controls` block. So today's cortex ignores the field, and the card looks as
+   it does now. The rule "an unknown `source` is drawn as plain text" is a commitment for step 1, which is the first
+   step to draw `source`. It gets a seal with an invented value. With it, `"canvas"` can be added in step 5 without
+   breaking a step-1 cortex.
+3. **The re-run body (10.6.2) stays per card and whole-set.** A canvas change is N ordinary re-runs, so no new route is
+   needed.
+   - An optional `canvas_id` beside `of` lets the server record that a canvas setting caused the re-run. Lane 1 names
+     it; it may share 16.7's `canvas_id`.
+
+Nothing else is needed from the single-card steps. The bar's options can be worked out from each card's options read.
+If that proves too many reads, a canvas-level options read is a later addition, not a change.
+
+##### Step
+
+This is step 5 of the ruled order, "a canvas-wide setting", now with this content. The build order is unchanged:
+the single card comes first.
+
+#### Lane 1's part: where canvas settings live, the fan-out, the template's shared slot, and 17.3
+
+Read from code at invincible-agent `origin/master` `4aa4648a` and cortex-ui `76d5b58`. **Proposed, not built.** The architect's table of five suggestions hasn't reached Lane 1 either. This part stands on its own until it does.
+
+##### 17.4.1 A correction first: the server can't read a canvas today
+
+- Canvases are stored on the server (ADR-0028), but as one opaque value per person:
+  - `user_canvas` (`src/iagent/user_canvas.py:22`) has one row per person, holding `canvases jsonb`. That is the client's `CustomCanvas[]` stored "verbatim".
+  - `PUT /me/canvases` (`gateway.py:6335`) replaces the person's whole set, and the last write wins.
+  - Nothing on the server parses it.
+- So two things in 16.7 assume a record the server can read and write, and no such record exists:
+  - 16.7.1 item 4 says the server folds each slot to its newest answer;
+  - 16.7.2 says the server sets the canvas's `state_ref` when a drag forks.
+- A server write into that value would also be lost. The client's next `PUT` sends the whole set from its own older copy and overwrites it.
+- A canvas belongs to one person (keyed by `authz_id`). So a canvas fan-out always runs as the canvas's owner, who is also the person who made the change. That fits the 11-19 ruling with nothing added.
+
+##### 17.4.2 Where the canvas settings are stored
+
+**A new server-owned table, `canvas_setting`, kept beside the layout value and never inside it.** It has one row per (person, `canvas_id`, `referent`, `kind`). The columns:
+- `value`, the whole value, as in a card's stored settings;
+- `set_at`, in epoch ms, stamped by the server at admission on the same clock as `accepted_at`;
+- `setting_version`, bumped on every write to that canvas.
+
+How it is written:
+- **Only by the server,** through a per-canvas route that carries the canvas's whole settings set. That matches the way a re-run carries a card's whole set.
+- **With a compare-and-set on `setting_version`,** so two devices can't overwrite each other silently. The later write gets a 409 and the current set.
+
+The layout value keeps the cards, their positions and their sizes, and holds no setting.
+
+**16.7.2's `state_ref` is a row in this table:** the referent is the plan, and the kind is `one`. Step 4 is the first to need the table, so step 4 creates it. That is fin's point in 17.3's fourth row, with the store named.
+
+**Which answers are on a canvas.** The fan-out in 16.7 and in this section both need the canvas's newest answers. Lane 1 proposes that **the request names them**: a change carries the canvas id and the answer ids the screen shows.
+- The server checks that each named answer belongs to the person and is the newest in its chain, and skips any that isn't.
+- That keeps the layout value opaque, and keeps cortex's layout type out of the server.
+- The cost: a card added on another device and not yet on this screen isn't re-run by this change. The next read shows it as not yet applied (17.4.3 item 4), with a button that re-runs it.
+- The alternative is for the server to read `items` out of the layout value at fan-out time. That would be a read only, but it ties the server to cortex's type. Asked of the architect.
+
+##### 17.4.3 How the fan-out is admitted and ordered
+
+1. **One bar change is one request.** It carries the canvas's whole settings set, the `setting_version` it was read at, and the newest answer ids on the canvas.
+2. **Admission, in order:**
+   1. Compare-and-set the canvas's setting rows, and stamp `set_at`. If the version is stale, the server answers 409 with the current set, and nothing runs.
+   2. Find which named answers declare a parameter that matches each setting by referent and kind (17.2). The server reads that from each answer's stored settings, never from a name.
+   3. Admit one re-run per matching answer, each exactly as a single-card re-run (10.6.2): the person's own request, the need-to-know check in full, and its own `accepted_at`, `rerun_of` and `rerun_cause: "settings"`. Each value set from the canvas has `source: "canvas"`. The stored answer records `canvas_id` and the `setting_version` it ran with.
+   4. Answer at once with the list: each card admitted, or refused at admission with its reason. The bar's "applied to 4 of 5" is built from that list and from the results that follow through Electric.
+3. **Ordering is the single-card rule, unchanged.** Each chain draws its largest `accepted_at`.
+   - Two bar changes in quick succession: the second's re-runs are admitted later, so they win on every card, even if the first finishes last.
+   - A re-run queued but not started is dropped when a newer one is admitted for the same chain (16.7.3).
+4. **The server fills the canvas values. It doesn't take them from the client.**
+   - Any re-run that names a `canvas_id`, including a change to one of that card's own controls, gets the canvas's current values for its global parameters, read from `canvas_setting` at admission.
+   - So a card change made just before a bar change can't put the old canvas value back. Whichever is admitted later carries the current canvas values, and wins.
+   - A re-run that names no canvas is a single card with its own values (requirement 1).
+   - On read, a card whose newest answer ran with an older `setting_version` than the canvas's is marked "not yet applied". The server computes the mark, as for 16.7.6's stale mark.
+5. **No cap beyond the cards on one canvas,** as in 16.7.3. The fan-out goes down the direct path with no model call (§9), so a change costs N measure calls. perf measures that before a large canvas is promised.
+6. **Cards are independent.** A refused card keeps its previous answer and says why (cortex's item 5), and the other cards still run. The setting isn't rolled back: the bar holds what the person chose, and names the cards that didn't take it.
+
+##### 17.4.4 The template's shared slot moves to the 17.2 rule
+
+Yes, in two steps.
+
+**Step a, the declaration (any time).**
+- `SharedSlot` gains a declared `referent` (a class URI) and `kind`, as its own code comment already expects ("until `SharedSlot` carries a class").
+- `SHARED_SLOT_REFERENTS` (`canvas_template.py:416`) and its one row go.
+- `REFERENT_CELLS` (line 423) is keyed by referent, so it still works afterwards. But it is also a one-row fixed map in code that names a finance cell, which the 10-30 ruling (config names the case) puts in the template's declaration. Lane 1 proposes that it moves with the referent, and the architect may rule on it separately.
+
+**Step b, the behaviour (with step 5).** A template's shared slot becomes the canvas's first bar setting.
+- The single ask at load still fires (ADR-0050 §3, through ADR-0033's ask).
+- Its answer is written as a `canvas_setting` row.
+- It binds into the panels whose parameter matches by referent and kind. The name mapping `param` goes.
+- A panel that names the slot but declares no referent no longer receives it. That is a visible change, so the ratified templates are checked before the switch. Today only `program_id` has a referent.
+- §3.4's rule stays: a shared slot is the board's subject, so a caller not entitled to it refuses the template, not the panel. A template may mark a setting `required`. A hand-built canvas has no required setting.
+
+**Two meanings of `kind`.** In 17.2, `kind` is the parameter's shape: `one`, `many`, `range`, `filter` or `number`. The slot declaration's `kind` today (`"spoken-mandatory"`, `canvas_template.py:549`) is how the value is asked for. Matching uses the shape. The step-2 wire should say so, so nothing matches on the wrong field.
+
+##### 17.4.5 17.3: Lane 1 agrees, with three additions
+
+1. **Referent and kind on every parameter of the stored settings,** not only on the options read. The server matches from the stored answer (17.4.3 item 2.2). Answers stored before step 2 have no referent, so they are never global, and nothing is backfilled.
+2. **`canvas_id` on the re-run body,** optional and beside `of`, with the same name as 16.7's `canvas_id`. The server records `setting_version` on the stored answer and fills it itself; the client doesn't send it. Both are additions.
+3. **17.3's fourth row holds only with 17.4.2's table.** Today the canvas record is the client's layout value. The table is new, but it is added beside the wire, and nothing in the single-card wire changes for it.
+
+**With those three, Lane 1 confirms that the single-card wire (10.6, 10.11, 16.6, 16.7) rules none of section 17 out.** The single card goes first. The one thing step 2 must not skip is referent and kind on each stored parameter.
+
+##### 17.4.6 Asked of the architect
+
+- Does the change request name the canvas's answers (Lane 1's proposal), or does the server read the cards from the layout value?
+- Does `REFERENT_CELLS` move to the declaration with `SHARED_SLOT_REFERENTS`?
+- 16.7.1 item 4 and 16.7.2 are corrected by 17.4.1 and 17.4.2. Step 4 now creates `canvas_setting`, and its drag request names the canvas's answers.
+
+### 17.5 Still to write, and points to reconcile (fin)
+
+- **All three lanes: the five suggestions in the architect's table,** with where each lane
+  disagrees. Neither cortex nor Lane 1 has the table either. It is asked of Chris.
+- **Step 1 or step 2 for the referent.** Cortex says a parameter's referent is carried from step 1,
+  because the read-only panel is where settings are first stored and drawn. Lane 1's 17.4.5 says
+  step 2 must not skip it. fin follows cortex: step 1 is the earlier of the two, so it meets both.
+  17.1, 17.3 and 18.2 now say step 1. Lane 1 to confirm. Lane 1's `kind` beside it is already on
+  every parameter in 5.2's payload 1.
+- **The canvas record.** Lane 1's 17.4.1 corrects 16.7.1 item 4 and 16.7.2: the server can't read a
+  canvas today, and step 4 creates `canvas_setting` (17.4.2). 16.7 stays word for word, with a
+  bracket at each of the two places pointing here.
+- **What a referent is.** Cortex's part calls it "the concept or dimension IRI". In section 18, a
+  plain attribute has no referent and is never global (18.5). Cortex and the architect's table to
+  say.
+
+## 18. How the ontology mapping is preserved
+
+(fin. Asked by the architect, via Chris, 2026-12-04.)
+
+**The ask:**
+- (a) An overlay declares the class it applies to, its inputs by role, and what each parameter
+  refers to. It is refused at load without them.
+- (b) Every dimension a person can group or filter by declares what it refers to: an ontology class
+  or a plain attribute. Say what need-to-know means for each of the two, and what a control offers
+  when a dimension is a plain attribute.
+
+**In short.** A deployment's algorithm never names a class or a column in its code. It reaches the
+ontology only through declarations on its row and on the contract, and the loader refuses a row or
+a contract that leaves one out. So everything that uses the ontology today works the same for an
+overlay as for a built-in: routing, resolving a spoken name, the class visibility gate, and the
+canvas match in 17.2.
+
+### 18.1 What exists today (fin, read at `4aebadde`)
+
+- **Engine-fin declares referents for two parameters, in code** (`_REFERENT_KIND`,
+  `agent_fleet/finance_agent/slots.py`): `program_id` → `fin#Program` and `ca_id` →
+  `fin#ControlAccount`. The value is a class URI. Three more (`wp_id`, `wbs_id`, `obs_id`) are
+  declared but attached to no parameter.
+- **A period is known by its name** (`_PERIOD_SLOTS = {"window"}`), though the finance ontology
+  has a `fin#FiscalPeriod` class. The plan version has `fin#Version`. Neither is declared as a
+  referent.
+- **A measure row** (`policy/measures/*.yaml`) names its module, function, version and
+  `derived_from`. It names no class.
+- **The contract** (the real-dataset guide) names `scope` (the program column), `roles`,
+  `hierarchy`, `period.column` and `version_dimension.column`. It says nothing about what a column
+  refers to.
+- **A class's visibility is gated per deployment** by `policy/ontology_compartments.yaml`. A
+  deployment can set `default_visibility: deny`, so that every class it has not assigned is hidden.
+- **One class has an instance grant tied to it today.** `REFERENT_CELLS` in
+  `src/iagent/canvas_template.py` maps `fin#Program` to the program-finance cell. Engine-fin's
+  program check reads the directory on every call (section 15).
+
+So today the mapping is held partly in code and partly by name. The two rules below move it into
+declarations, for built-ins and overlays alike.
+
+### 18.2 (a) What an overlay row declares, and what is refused at load
+
+The row in 1.2 gains `applies_to`, and a `refers_to` on every parameter:
+
+```yaml
+applies_to: "http://invincible-agent/fin#Program"     # the class the answer is about
+inputs:
+  dataset: {contract: notional_harbor}
+  roles: [earned, actual]
+  params:
+    program_id: {required: true, refers_to: {class: "http://invincible-agent/fin#Program"}}
+    period: {required: true, range: through, refers_to: {class: "http://invincible-agent/fin#FiscalPeriod"}}
+    version: {required: false, refers_to: {class: "http://invincible-agent/fin#Version"}}
+    group_by: {dimensions: declared, max: 3}        # each dimension declares its own (18.3)
+    filter: {dimensions: declared}
+    floor: {type: decimal, default: "0.90", min: "0", max: "2", label: "CPI floor", refers_to: value}
+```
+
+- **`applies_to`** is one class URI: what the answer is about. The parameter whose class is
+  `applies_to` is the subject (decision 8). The router joins a verb to the class of what was asked
+  about by this field, never by the verb's name.
+- **`roles`.** Each must be a role that the contract's `roles` block maps to a column. The function
+  reads roles, never columns (1.2).
+- **`refers_to` on every parameter**, one of:
+  - `{class: <URI>}`: the value is an instance of that class;
+  - `value`: a number, flag or choice that refers to nothing in the ontology, such as the CPI
+    floor. It is declared, never assumed: a missing `refers_to` doesn't mean `value`;
+  - for `group_by` and `filter`, the platform's own declaration: they refer to the dataset's
+    declared dimensions, and each dimension says what it refers to (18.3).
+- **On the wire** (10.6, 17.3), a parameter whose `refers_to` is a class carries that class URI as
+  its `referent`. A parameter declared `value`, and a dimension declared `attribute` (18.3), carry
+  no `referent`, so neither is ever global on a canvas (17.2).
+
+**Refused at load,** with the file and the check named in the log (4.2):
+1. A row with no `applies_to`, or a parameter with no `refers_to`. An absent declaration is not a
+   yes, as for `recomputes` (16.7.1) and in 17.2.
+2. A class URI that is not in the ontology the engine loaded. A URI that names no class would pass
+   every check and silently match nothing, so it is refused, not carried.
+3. A role that the contract doesn't map.
+4. An `applies_to` that is not the class of the contract's `scope`. In version 1 a grant reaches an
+   answer through its scope, which is the program, so a measure about any other class has no grant
+   path yet. This is asked in 14.2, item 8.
+
+The kit runs the same loader (4.1, step 1), so a deployment sees every refusal in its own CI before
+it pins a commit.
+
+**Built-in rows follow the same rule.** Their referents move from `_REFERENT_KIND` and
+`_PERIOD_SLOTS` onto the rows, and the two maps go once every row declares. Until then the refusal
+can't be switched on without refusing the built-ins. Whether a refusal takes out only the row or
+the whole engine is 14.2, item 5.
+
+**When.** Cortex's correction in 17.4: a parameter's referent is carried from step 1, the read-only
+panel, because that is where settings are first stored and drawn. So these declarations land in
+step 1, not step 2.
+
+### 18.3 (b) What each dimension declares
+
+Every dimension that 3.3 lets a person group or filter by declares `refers_to` on the contract,
+beside its label (1.5). That covers each hierarchy level, each `dimensions` column, each extra key,
+the period and the version. The scope column declares it too.
+
+```yaml
+scope: {column: prog_code, refers_to: {class: "http://invincible-agent/fin#Program"}}
+dimensions:
+  cam_code:    {label: "Control account", refers_to: {class: "http://invincible-agent/fin#ControlAccount"}, label_column: cam_title}
+  dept:        {label: "Department", refers_to: attribute}
+  charge_code: {label: "Charge code", refers_to: attribute}
+  cost_elem:   {label: "Cost element", refers_to: attribute}
+period: {column: fiscal_period, refers_to: {class: "http://invincible-agent/fin#FiscalPeriod"}}
+version_dimension: {column: plan_rev, refers_to: {class: "http://invincible-agent/fin#Version"}}
+```
+
+- `{class: <URI>}`: each value in the column is an instance of that class.
+- `attribute`: the value is a plain label on the row, with no class. This is declared too, never
+  assumed.
+- The contract loader refuses a dimension with no `refers_to`, and a class URI that is not in the
+  ontology: the same refusals as 18.2.
+- **Nothing is inferred from a column's name.** `cam_code` is a control account because the contract
+  says so, not because of its name.
+
+### 18.4 Need-to-know for each
+
+| | a class dimension | a plain attribute |
+| --- | --- | --- |
+| what grants it | the asset grant and the program scope of the rows, as for every read, **plus** the class's own gates: the class's visibility (`ontology_compartments.yaml`), and an instance grant where the class carries one (today only `fin#Program`) | the asset grant and the program scope of the rows it sits on. **It has no grant of its own** |
+| whether the dimension is offered at all | only if the person may see the class. A person the class is hidden from isn't offered the dimension, and gets the same refusal as for an undeclared one | always, inside a granted asset. 3.3 decides which columns are dimensions |
+| which values are offered | values in the person's authorised read (3.4), less any instance the person holds no grant for, where the class carries one | the distinct values in the person's authorised read, and nothing more |
+| on a re-run | each value checked again in full: in the read, the class visible, the instance granted | each value checked again: in the person's authorised read |
+| beyond the card | the value can be resolved from words, matched across a canvas (17.2), and drilled to the entity | none of these (18.5) |
+
+- **A class adds checks and never removes one.** The read is always made as the person, and the
+  class's gates come on top. So a column declared as a class can only offer fewer values than the
+  same column declared as an attribute.
+- **An instance grant is applied in the read, before grouping,** as the program scope is (3.4).
+  Otherwise grouping by the dimension would total rows of instances the person can't open, which
+  breaks 3.4's drill argument. Today only `fin#Program` carries one, and it is the scope. **If
+  another class gains an instance grant later, the read must filter by it before any dimension may
+  declare that class.**
+- **For an attribute, 3.4's argument is the whole protection.** Its values are visible exactly as
+  far as the rows are, and the drill test in 3.4's table holds this. A deployment that needs an
+  attribute's values gated has two choices: map it to a class that carries a grant, or leave it out
+  of `dimensions` (3.3). There is no per-attribute grant (section 15, column-level grants).
+- **Only the declaration says whether a column refers to a hidden class.** If a compartment hides a
+  class and the contract declares that column `attribute`, the class gate never sees it, and
+  nothing in this design can find that out. This is asked of gov (section 12, and 18.7).
+
+### 18.5 What a control offers when a dimension is a plain attribute
+
+- **In group-by:** the dimension, under its contract label (1.5). Grouping by an attribute works
+  like grouping by any other dimension (3.2).
+- **In a filter:** a choice among its values, matched exactly.
+  - The values are the distinct values in this person's authorised read for the answer's scope,
+    version and period range, as in 5.2's payload 2 (`cost_elem`, `dept`).
+  - Each is labelled by the contract's `label_column` if it names one, and otherwise by the value
+    itself (1.5). They are listed in label order.
+  - A long list names the search route instead (Lane 1's section 9), under its three rules (3.4).
+  - There is no free text, no pattern and no range. A value is one of the listed values or is
+    refused, with the same refusal for an absent value and an unseen one (3.4).
+- **What an attribute is not offered:**
+  - **As the subject.** The subject is an instance of `applies_to` (18.2), which is a class.
+  - **On a canvas bar.** It has no referent, so it is never global (17.2). A deployment that wants a
+    canvas-wide filter on it maps it to a class.
+    *(fin: cortex's 17.4 speaks of a referent as "the concept or dimension IRI". In fin's reading a
+    plain attribute has no IRI, and matching `cost_elem` on two cards over one contract would be a
+    match by name. fin proposes that an attribute is never global in version 1. Cortex and the
+    architect's table to say.)*
+  - **Resolution from words.** A spoken value for an attribute is checked against the person's
+    authorised values and their labels, exactly. Nothing resolves it to an instance. A value that
+    matches none is refused like any unlisted value, and the card shows the list to pick from.
+  - **Drill to an entity.** Drill opens the rows, as today. There is no entity to open.
+
+### 18.6 The tests, each with a control (for 3.4's table)
+
+| rule | the test removes it and expects red | the control |
+| --- | --- | --- |
+| a row with no `applies_to`, or a parameter with no `refers_to`, is refused at load | the loader takes a missing `refers_to` as `value` | the same row declared in full, which loads |
+| a contract dimension with no `refers_to` is refused | the loader takes it as `attribute` | the same contract declared in full, which loads |
+| a class URI not in the ontology is refused | the loader carries the URI unchecked | a URI in the loaded ontology, which loads |
+| a dimension whose class is hidden from a person isn't offered | the compartment check removed from the options read | a person who may see the class, who is offered it |
+| an instance grant on a dimension's class is applied before grouping | the instance filter applied after grouping | a person granted every instance, whose totals are unchanged |
+| an attribute is never global on a canvas | matching by dimension name | two parameters with the same class and kind, which match |
+| an attribute filter takes only listed values | a case-folded or substring match | an exact listed value, which answers |
+
+### 18.7 What this changes elsewhere, and what is asked
+
+- 1.2's row and 1.5's contract gain the fields above. 3.3's list is unchanged: 3.3 says which
+  dimensions exist, and 18.3 says what each refers to.
+- 17.1's "giving periods a declared referent is fin's work, in step 2" moves to step 1, at
+  cortex's correction (17.4).
+- **Asked of the architect** (14.2, item 8): must `applies_to` be the class of the contract's
+  `scope` in version 1? fin recommends yes.
+- **Asked of gov** (section 12): does a column that refers to a hidden class but is declared
+  `attribute` need a check, and if so, what would it check?
