@@ -704,6 +704,14 @@ _PG_SITES_POSTGRES = {
 }
 
 
+# The database-split and checkpoints-database hook Jobs are part of the population. The checkpoints Job
+# refuses to render without Electric's role (`electric.db.enabled`), so they are on in the `role` mode only.
+_JOBS_ON = {
+    "grant": {},
+    "role": {"databaseSplit": {"enabled": True}, "graphHost": {"checkpointsDatabase": {"enabled": True}}},
+}
+
+
 # Electric's superuser connection is made by the Deployment's `grant-replication` init container, or, when
 # `electric.db.enabled`, by the `electric-role` Job instead (and the init container goes away).
 @pytest.mark.parametrize("mode", ["grant", "role"])
@@ -711,7 +719,8 @@ _PG_SITES_POSTGRES = {
 def test_each_postgres_site_gets_its_own_password_not_the_other(style, mode, tmp_path, monkeypatch):
     r = _render_pg(tmp_path, monkeypatch, {"postgresql": {"imageStyle": style,
                    "auth": {"password": _PG_APP, "postgresPassword": _PG_SUP}},
-                   "electric": {"db": {"enabled": mode == "role"}}})
+                   "electric": {"db": {"enabled": mode == "role"}},
+                   **_JOBS_ON[mode]})
     assert r.returncode == 0, r.stderr[-300:]
     got = _pg_sites(r.stdout)
     # the superuser connections (Electric, its role hook, db-init) take the superuser value on the
@@ -726,6 +735,10 @@ def test_each_postgres_site_gets_its_own_password_not_the_other(style, mode, tmp
         "ConfigMap/t-config/LANGGRAPH_POSTGRES_URI": "APP",
         "ConfigMap/t-config/DATABASE_URL": "APP",
     })
+    if mode == "role":
+        # the two database hook Jobs connect as the superuser, as the electric-role Job does
+        expected["Job/t-checkpoints-database/checkpoints-database/PGPASSWORD"] = sup
+        expected["Job/t-database-split/database-split/PGPASSWORD"] = sup
     diff = {k: (got.get(k), expected.get(k)) for k in sorted(set(got) | set(expected)) if got.get(k) != expected.get(k)}
     assert got == expected, f"differs (got, expected): {diff}; population: {sorted(got.items())}"
 
@@ -751,6 +764,9 @@ def _render_ext(tmp_path, monkeypatch, style, mode, auth=None, ext_pw=_EXT_PW):
     doc["postgresql"].update({"enabled": False, "imageStyle": style})
     doc["postgresql"]["auth"].update(auth or {})
     doc["electric"] = {**doc.get("electric", {}), "enabled": mode != "off", "db": {"enabled": mode == "role"}}
+    if mode == "role":  # the checkpoints Job needs Electric's role; both database hook Jobs are then rendered
+        doc.setdefault("databaseSplit", {})["enabled"] = True
+        doc.setdefault("graphHost", {}).setdefault("checkpointsDatabase", {})["enabled"] = True
     doc["externalPostgresql"] = {"host": "pg.example.invalid", "username": _EXT_USER, "database": "iagent",
                                  **({"password": ext_pw} if ext_pw else {})}
     return _render(doc, tmp_path, monkeypatch)
@@ -760,7 +776,7 @@ def _ext_pairs(stdout: str) -> dict[str, tuple[str, str]]:
     """(PGUSER, PGPASSWORD) at each hook that connects with one."""
     got = {}
     for k, env in _envs(stdout).items():
-        if "PGPASSWORD" in env and ("db-init" in k or "electric" in k):
+        if "PGPASSWORD" in env and ("db-init" in k or "electric" in k or k.endswith(("/checkpoints-database", "/database-split"))):
             got[k] = (env["PGUSER"], env["PGPASSWORD"])
     return got
 
@@ -776,6 +792,8 @@ def test_an_external_postgres_renders_on_the_external_keys_alone(style, mode, tm
         want["Deployment/t-electric/grant-replication"] = (_EXT_USER, _EXT_PW)
     if mode == "role":
         want["Job/t-electric-role/electric-role"] = (_EXT_USER, _EXT_PW)
+        want["Job/t-checkpoints-database/checkpoints-database"] = (_EXT_USER, _EXT_PW)
+        want["Job/t-database-split/database-split"] = (_EXT_USER, _EXT_PW)
     assert {k: v for k, v in got.items() if k in want} == want, sorted(got)
     assert _PG_APP not in r.stdout and _PG_SUP not in r.stdout
 
@@ -796,6 +814,9 @@ def test_an_external_postgres_with_the_auth_pair_set_renders_what_master_did(sty
     assert got["Job/t-db-init/apply-schema"] == (_AUTH_USER, _PG_APP)
     site = "Job/t-electric-role/electric-role" if mode == "role" else "Deployment/t-electric/grant-replication"
     assert got[site] == ("postgres", electric_pw)
+    if mode == "role":  # the two database hook Jobs take the same pair as the electric-role Job
+        assert got["Job/t-checkpoints-database/checkpoints-database"] == ("postgres", electric_pw)
+        assert got["Job/t-database-split/database-split"] == ("postgres", electric_pw)
 
 
 @pytest.mark.parametrize("style", ["bitnami", "postgres"])
