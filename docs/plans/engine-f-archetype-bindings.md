@@ -205,8 +205,9 @@ home in a filtered-instance table, and the table's framing fields have no source
 > because removing them now would presume the answer. **They are not evidence of a fit.**
 
 The honest target is a **ranked-contribution archetype**: signed magnitudes ordered by absolute
-size, each with its share, the favourable tail visible, and `withheld_contributors` /
-`withheld_contribution` when `top_n` truncates.
+size, each with its share, the favourable tail visible, and, when `top_n` truncates, ONE last
+`node_kind: "other"` row carrying the withheld contributors as `members` and their summed contribution
+(ranking module 2.0.0; this replaced the per-row `withheld_contributors` / `withheld_contribution`).
 
 ---
 
