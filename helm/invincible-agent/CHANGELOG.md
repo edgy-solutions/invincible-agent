@@ -1,10 +1,77 @@
 # invincible-agent helm chart — changelog
 
-## 0.4.96 — not yet cut
+## 0.4.96 — 2026-12-04
 
-**Opened at the 0.4.95 cut** (the architect's order of 2026-11-22: after every cut, open the next version as not yet cut, as a small PR). Any PR that changes `helm/**` after the cut puts its bullet in this section, never in the dated 0.4.95 one. `Chart.yaml` stays at 0.4.95 until the cut: the chart seal reads this heading as the bump that is owed (`pending`).
+**0.4.96 is 0.4.95 (`a951e7be`) plus the 20 merges below, `a951e7be..6592cae5`, merged by sha in this order.** The architect's order (2026-12-03, via Chris): "Sandbox rolls 0.4.96, not 0.4.95: cut it after #659 and #663", and later, "Merge #663 and #665 when clean, then cut 0.4.96."
 
-- **Engine O checks the person who asks for a declared query, and, with the fleet flag on, each module the answer reads** (74, with gov; the architect's order, 2026-12-01). **Chart change:** `files/policy/gateway_delegates.yaml` gains one `door: engine-o` row, `svc:case-runner` on `declared_query`, the same row as the policy file. `/declared_query` answers only a verified caller (401 otherwise). The person it binds must hold `can_invoke` on the verb's declared capability, asked on every call with `ENABLE_AGENTIC_AUTH` on or off (403 otherwise). With the flag on, each data module a row reads is asked `can_read` once, and one the person may not read refuses the whole answer (403, and the module is not named). A directory outage at either check is a 503. The case runner, calling over its own credential, states the person (`on_behalf_of`); the row above is what lets engine O check that person. **Every select of a declared-query verb now names the variables that hold a module (`documents`), and a select without them does not load:** a deployment's own overlay verbs need the field before upgrading. **Before the roll that carries this,** re-run the fault walk against its baseline; the person check is live from that roll, and nothing switches the module check on.
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+| 1 | #653 | `8e326908` | Lane 1 | CHANGELOG: open 0.4.96 as not yet cut |
+| 2 | #642 | `ec8fae69` | fin | A contract may declare extra keys its amounts are additive over |
+| 3 | #641 | `9a12153b` | fin | A variance-candidates row reads one version of a versioned contract |
+| 4 | #627 | `02b8002c` | 74 | Engine O checks the person who asks for a declared query, and each module the answer reads |
+| 5 | #632 | `d2a20d30` | 74 | Declared queries: the select check, and its seal fails closed |
+| 6 | #645 | `f7b216b7` | Lane 1 | A status read of a durable answer has a retry limit |
+| 7 | #626 | `5ba267f9` | Lane 1 | restate-init registers an engine only after its rollout has completed |
+| 8 | #651 | `c90f9e62` | Lane 1 | A list source that can't be read logs why |
+| 9 | #644 | `30cccb5a` | Lane 1 | The door never leaves a waiter on a case |
+| 10 | #657 | `a482f8db` | Lane 1 | Pin cortex-ui 0.4.7 for chart 0.4.96 |
+| 11 | #649 | `84aa1470` | Lane 1 | A failed answer's card keeps the cause its stream sent |
+| 12 | #650 | `87f11dbf` | Lane 1 | The stall bound holds in wall time when every read is failing |
+| 13 | #648 | `c74ad91f` | Lane 1 | The route decision says what the router read as a name |
+| 14 | #655 | `2b0af3a8` | fin | A candidates row that requires the version and defaults it is refused at load |
+| 15 | #654 | `411cda48` | fin | A guide for bringing a real finance dataset, with a sample a test loads |
+| 16 | #658 | `d8c21c72` | fin | Adding an engine: update the values example |
+| 17 | #659 | `d2a6075e` | Lane 1 | Two early failures leave a card: the unread question and the failed launch |
+| 18 | #664 | `4aebadde` | fin | The real-dataset guide says when each refusal comes, and tests it |
+| 19 | #663 | `4aa4648a` | Lane 1 | The early cards are sealed: order, read timeout, trace id, owner |
+| 20 | #665 | `6592cae5` | Lane 1 | The tracker says why Dagster refused a launch |
+
+**Cortex in 0.4.96:** the chart pins cortex-ui 0.4.7, index digest `bd480331` (#657). It moves from 0.4.6 (`f5412de8`). What it adds is in the pin's bullet below.
+
+**Not in 0.4.96** (open at the cut; each goes in a later release once it is approved and current):
+- **For 0.4.97, in the architect's order:** #583, #582, #565, #606 (saf), #631 (fin), #628 and #622 (74); then #660, #662 and #661 (74) and #656 (Lane 1); then the one-word rule and the `slot_resolution` fix.
+- **Held by the architect's order:** #630.
+- **Drafts with no release named:** #514, #524, #639, #667. **Not current:** #503.
+
+**Before the roll:**
+- **A deployment that has not yet crossed 0.4.95** does that release's "Before the roll" first. Its topaz sync is a person's step, and runs before the roll (NP-BOREAL joins `program_members.yaml`, and `persona:ANALYST` is deleted).
+- **A deployment's own declared-query verbs** must name, in every select, the variables that hold a module (`documents`), or they don't load (#627). Check the overlay before upgrading.
+- **Re-run the fault walk against its baseline** before the roll (#627). The person check on a declared query is live from this roll. Nothing switches the module check on.
+- **A deployment that may not create RBAC** sets `restateInit.waitForRollout: false` (#626). Otherwise the restate-init Job renders a ServiceAccount, a Role that may only `get` Deployments in the release namespace, and a RoleBinding.
+- **The values diff.** Chris sees the diff against the live release, rendered from this release's tag, and approves it.
+- **Every pod restarts.** The chart version moves, so every pod template changes, including the stateful pods. List STARTED Dagster runs first: a dead worker holds a slot.
+- **The durable path stays a deployment's own choice.** `cortexBff.answerPath` is unset in every shipped values file.
+- **Drills need an as-of reader.** The chart selects none (`userDeployments.dag-tools.broker.asOf.readers`). Selecting one is the deployment's decision, and it applies to every asset of that type.
+
+**Known issues at 0.4.96:**
+- **The two version rows of the sample refuse** (`fin_flow_version_amount`, `fin_flow_version_difference`, carried from 0.4.95) until their dataset, `ev_versions`, exists and a reader is granted it.
+- **A question with no route from a seeded panel, or from a pick of an askable measure, stores no card** (`seed_panel_unroutable`, `askable_pick_unroutable`). #659 covers the two other early failures. These two are for the next release.
+- **The suspended `opened_task` calls left before this release are not cleared.** #644 stops new ones.
+- **A stopped question is shown to the person as a timeout they can retry** (carried from 0.4.95).
+- **A decided task cannot be read back through cortex-bff** (carried from 0.4.95). A read of one task is not in 0.4.96.
+- **A short name does not match a longer label** (carried from 0.4.95). It was ruled on 2026-12-03 and is for 0.4.97.
+- **Questions asking which tables an asset uses are still misrouted** (carried from 0.4.93).
+- **Short-lived tokens** (carried from 0.4.93): the UI's full-page sign-in drops a typed question when the issuer gives the UI's client no refresh token.
+- **No card draws the fault walk's `tools` or `ipd_items`** (carried from 0.4.94).
+- **Neo4j does not hold the manual's references between documents** (carried from 0.4.95), so engine E cannot follow them. The fault walk's declared queries can.
+
+**Closed since 0.4.95's known issues:**
+- **restate-init no longer registers an engine's old pod during a chart upgrade** (#626). It waits for each engine's rollout, and registers again after engine-reregister.
+- **On the durable path, with the supervisor down:** a stalled answer ends at about five minutes, not eight (#650). Its stored card names the cause (#649). The status reads the BFF gave up on stop retrying after three attempts (#645).
+- **No new suspended `opened_task` call per ask** (#644).
+- **An unread question and a failed launch each leave a card** (#659), and the tracker's log says why Dagster refused a launch (#665).
+
+**After the roll:**
+- **The engines' registrations.** Read back engine-a, engine-e, data-analyst, engine-w and the supervisor in Restate's deployment list, with the approval every Restate read needs. Each is now registered from its new pod by `restate-init-final` (#626). Engine W and the supervisor have new handler definitions (#644, #645).
+- **The cortex image.** The frontend pod's image digest is `bd480331`.
+- **One answer on the durable path, if the deployment selects it:** a finished answer, and a card that names its cause when one fails.
+- **One finance drill, if an as-of reader was selected.**
+- **Dagster's terminate ends the engine's run** (#607, #619): still not measured.
+
+**The changes:**
+
+- **Engine O checks the person who asks for a declared query, and, with the fleet flag on, each module the answer reads** (74, #627 and #632, with gov; the architect's order, 2026-12-01). **Chart change:** `files/policy/gateway_delegates.yaml` gains one `door: engine-o` row, `svc:case-runner` on `declared_query`, the same row as the policy file. `/declared_query` answers only a verified caller (401 otherwise). The person it binds must hold `can_invoke` on the verb's declared capability, asked on every call with `ENABLE_AGENTIC_AUTH` on or off (403 otherwise). With the flag on, each data module a row reads is asked `can_read` once, and one the person may not read refuses the whole answer (403, and the module is not named). A directory outage at either check is a 503. The case runner, calling over its own credential, states the person (`on_behalf_of`); the row above is what lets engine O check that person. **Every select of a declared-query verb now names the variables that hold a module (`documents`), and a select without them does not load:** a deployment's own overlay verbs need the field before upgrading. **Before the roll that carries this,** re-run the fault walk against its baseline; the person check is live from that roll, and nothing switches the module check on.
 - **A contract may declare extra keys its amounts are additive over; the built-ins sum over them** (fin; the architect's order, 2026-12-02). No chart change, no wire change. A `roles` contract whose key holds a column that is not a hierarchy level, the period or the version column (a cost element, say) is accepted when that column is required, `nullable: false`, a string, and listed in `additive_over` on each of planned, earned and actual; one that is not is refused at boot, naming the amount column and the key. The state read sums planned, earned and actual over the extra keys to one row per (hierarchy path, period) before any measure sees them, exactly (decimal addition, rounded once); the budget is never summed over them, and a package whose budget differs between its rows is refused as `not_determined_by`. A drill and its row counts open to the finer rows. A contract with no `roles` key is unchanged.
 - **A variance-candidates row may read a versioned contract when it names its version** (fin; the architect's ruling, 2026-12-02). No chart change. The row reads ONE version: it lists `version` in `inputs.params` (spoken, required) or declares `default_version` (optional, defaulted), as a built-in does, and a versioned contract with a row that names neither is refused at load. The answer carries `version` and `version_source`, and its address includes the version. `version_a`/`version_b` stay refused: comparing versions is the compare row's and the walk's job. Over a `roles` contract with extra keys, planned, earned and actual are summed over them and a candidate opens to the finer rows; an amount not declared `additive_over` an extra key is refused at load, and so is a row that names `budget` and `estimate`.
 - **When Dagster refuses to start an answer, the logs now say why** (Lane 1). No chart change. The run tracker threw away Dagster's reason, and Restate sent the empty result back as an empty reply, so the BFF logged "Expecting value: line 1 column 1", which pointed at the BFF. The tracker now logs one warning with the refusal's type and its reason. A config refusal logs only the error's kind, never its message or field path (Dagster quotes the value, and the config carries the person's question and email); any other reason is logged with every value from the run config removed (including its escaped and nested forms); it is cut to 300 characters and never includes the stack, a run config that cannot be read (not JSON, or nested past 64 levels) withholds the reason, and the logging cannot fail the launch, and the BFF logs "Dagster refused the launch" in place of the decode error. The launch request also asks for the message of a not-found refusal. The answer still fails with the same card as before. **The restate_analyst image must roll for the warning to appear.**
