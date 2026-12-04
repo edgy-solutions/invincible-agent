@@ -45,7 +45,7 @@ Three rules apply to all of it:
 | 6. An outline for a contributor's guide | fin | first draft below |
 | 7. Delivery from the deployment's repository | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8, then with gov's); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618) |
 | 8. How the engine refuses an overlay | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8, then with gov's); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618) |
-| 9. The re-run route | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with gov's read); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618); open items in 9.7 |
+| 9. The re-run route | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with gov's read); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618); revised again with cortex's read of 9 and gov's read of that revision: a left-out param keeps its stored value, a list is checked element by element, the 50 is settled; open items in 9.7 |
 | 10. Controls on the card, folded into the phase display | cortex | in, 2026-12-04, with the addendum 10.11 |
 | 11. The cost of the direct path, by stage | perf | after the sandbox roll |
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
@@ -1397,7 +1397,7 @@ gov's condition (4.3.1) settles the order: a refusal that keeps the figures (`me
 }
 ```
 - `bindings` is `Record<string, string | string[]>` for this field only. A number is a decimal string, never a JSON number (section 15). `askable_pick` keeps its own type.
-- `filters` is a list of "is one of" per dimension.
+- `filters` is a list of "is one of" per dimension. Each entry's `dimension` is the `name` of a `kind: "filter"` param in `controls` (9.3), so the two can't drift apart. A filter param is never sent in `bindings`; one sent there is refused before the stream opens, with 422 `rerun_body_refused` (9.2 step 6, the shape check).
 - **Unknown keys inside `rerun` are refused, not ignored.** That includes `measure` and `verb` (3.4).
 - Step 5's canvas change is its own request (17.4.3), and this field doesn't carry `canvas_id`. The server stamps `canvas_id` on the answers that request fans out (9.2 step 10).
 
@@ -1408,7 +1408,10 @@ gov's condition (4.3.1) settles the order: a refusal that keeps the figures (`me
 3. **`of` is loaded, for its owner only.** Not found, and not the caller's own, get **one** refusal: 404 with the same detail, byte for byte ("no such answer"). The archive route already refuses a non-owner with 404 (`gateway.py`, `_set_archive`). Re-running is owner-only even where the caller may read the answer.
 4. **`of` must be the newest answer in its fold** (17.7 (5): the chain with no `canvas_id`, or the chain of one canvas). Otherwise the refusal is 409 `rerun_not_newest`, naming the newest id. That id is in the caller's own chain, so naming it shows them nothing new. This holds decision 7 (controls only on the newest) on the server, not only on the card.
 5. **The measure comes from the stored answer:** its verb, its subject, and its `method` (`version`, `module_sha256`). Nothing in the body can change them.
-6. **Every value is checked, every time** (3.4, gov's 12.1). Each binding must be a parameter the measure declares, of the declared kind, with a value in this person's options worked out now. An optional parameter left out takes its declared default, recorded as `default`. A required one left out refuses the run (`value_refused`). The run's own read (3.2 step 1) then authorises the rows, whatever the options read said.
+6. **Every value is checked, every time** (3.4, gov's 12.1).
+   - **The shape is checked first, before the stream opens.** Step 5 has the declarations, so a name in `bindings` that the measure doesn't declare, or that names a `kind: "filter"` param, is refused 422 `rerun_body_refused`. So is a `filters` entry whose `dimension` is not a filter param. Nothing runs, no slot is taken and no answer is stored.
+   - **Then the values, on the stream.** Each binding, and each filter, must have a value in this person's options worked out now.
+   - **A list value (`filter` or `many`), sent or kept, is checked element by element** (gov). One element outside the options refuses the whole run as `value_refused`. The list is never narrowed to the elements that pass, because that would silently answer a different question. **A parameter left out keeps the stored answer's value and its source** (cortex). An older cortex can't send a kind it doesn't know, and leaving it out must not silently reset a setting the person never touched. To go back to a default, cortex sends the default value itself, which `controls` serves. Only a parameter the stored answer never had takes its declared default when left out, recorded as `default`; a required one is refused (`value_refused`). A kept value is checked like a sent one: if it is no longer in this person's options, the run is `value_refused`. The run's own read (3.2 step 1) then authorises the rows, whatever the options read said.
 7. **`accepted_at` is stamped at admission:** epoch ms on the server's clock, before dispatch, never by the client (17.7, confirmed).
 8. **Admission.** Lane 1's proposal stands: a direct-path re-run takes no answer slot, because it makes no model call (17.7 (4)). **It isn't promised until perf's burst** (4.3.1) shows a filled re-run calls no model. Until then, a re-run is admitted like a pick and takes a slot.
 9. **Dispatch goes straight to the measure's engine**, with the stored subject, the checked bindings and filters, and the stored `method` as `expect_method`. The engine runs 8.5's checks in order; step 4 compares `expect_method` with what it loaded.
@@ -1416,7 +1419,7 @@ gov's condition (4.3.1) settles the order: a refusal that keeps the figures (`me
    - **No `/render_ui` model fallback.** The card is drawn from the measure's declared presentation (1.2). If the declaration can't draw it, the re-run is refused (`measure_refused`); it never falls back to a model.
 10. **A new stored answer is written, refused or not,** with:
     - `rerun_of: <of>`, `accepted_at`, `canvas_id` (empty for a single card), and `rerun_cause`: `control`, `data_changed` (9.4) or `canvas` (step 5);
-    - `resolved_intent.settings` in step 1's shape. A value equal to the stored answer's keeps its stored `source`. A value changed on the card is `picked`. A value left out is `default`;
+    - `resolved_intent.settings` in step 1's shape. A value equal to the stored answer's keeps its stored `source`. A value changed on the card is `picked`. A value left out keeps its stored value and source. A value the stored answer never had, left out, is `default`;
     - `outcome`: `applied`, `value_refused` or `measure_refused`. A refused re-run has no figures. The card draws `measure_refused` with the figures of the newest `applied` answer in the chain, dimmed and marked "not applied" (17.7 (2)).
 11. **The stream** sends the same events as a pick. Its last event carries the new answer's id, `rerun_of` and `outcome`, and cortex replaces the card's content in place (10.6.3).
 
@@ -1440,7 +1443,8 @@ gov's condition (4.3.1) settles the order: a refusal that keeps the figures (`me
 ```
 - `controls` is served only to the answer's owner, and only on the newest answer of its fold. Anywhere else the key is absent, and cortex draws the settings read-only from `resolved_intent.settings`.
 - `rerun` is `"allowed"`, or a reason sentence when it isn't (for example, the measure changed since this answer). Cortex draws the sentence and no controls (10.6.1).
-- **A parameter with more than 50 values for this person** carries `"search": true` and no `options`. 50 is a placeholder; cortex says what it can draw.
+- **A parameter with more than 50 values for this person** carries `"search": true` and no `options`. 50 is the server's number; cortex holds none and counts nothing (cortex confirmed). **Exactly one of `options` and `search` is served** on a control param. A param with both, or neither, is drawn by cortex as text with no control.
+- **When `value` is a list** (`kind: "filter"` or `"many"`), `value_label` is a list beside it, of the same length, with `null` where the server knows no label. Cortex shows the raw value for a `null`. The same applies to `resolved_intent.settings`. The labels follow step 1's rule: they come from the resolver, the subject or the declaration, and are never made from the value.
 
 **The search route:** `GET /answers/{id}/controls/{param}/values?q=<text>&after=<cursor>&limit=<1..50>` returns `{"values": [{"value", "label"}], "next": "<cursor>"?}`. It follows 3.4's three rules:
 - **It searches only this person's authorised values.** It is the same read as the options, for this person, now. `q` matches a value or its label, case-insensitively, within that read.
@@ -1463,6 +1467,7 @@ Everything else is 9.2 steps 3 to 11. It runs as the person who made the write (
 | when | status | `cause` / detail | outcome |
 | --- | --- | --- | --- |
 | a forbidden companion, or an unknown key in `rerun` (incl. `measure`, `verb`) | 422, before the stream | `rerun_body_refused` | none: nothing ran |
+| a binding the measure doesn't declare, a filter param in `bindings`, or a `filters` dimension that isn't a filter param (checked once `of` is loaded) | 422, before the stream | `rerun_body_refused` | none: nothing ran |
 | `of` not found, or not the caller's | 404, before the stream | "no such answer", one text for both | none |
 | `of` not the newest in its fold | 409, before the stream | `rerun_not_newest`, with the newest id | none |
 | a value refused, or an input refused or unavailable | on the stream | 8.5 steps 1 to 3 | `value_refused` |
@@ -1470,7 +1475,7 @@ Everything else is 9.2 steps 3 to 11. It runs as the person who made the write (
 | the measure changed | on the stream | `measure_changed` | `measure_refused` |
 | an overlay refusal | on the stream | 8.5 steps 5 to 8 | as 8.5 |
 
-The three refusals before the stream run before admission, so they take no slot and store no answer.
+The four refusals before the stream run before admission, so they take no slot and store no answer.
 
 ### 9.6 Tests, each with its control (beyond 3.4's rows)
 
@@ -1479,6 +1484,11 @@ The three refusals before the stream run before admission, so they take no slot 
 | a re-run makes no model call and no routing call | `/find_compatible_verbs`, `/route_intent` or the model client called (doubles that fail if called) | a first question, which still calls them |
 | a forbidden companion is refused | `askable_pick` beside `rerun` ignored (one case each for the six fields) | `rerun` alone, which answers |
 | only the newest is re-run | an older answer in the chain re-run | the newest, which re-runs |
+| a param left out keeps its stored value (cortex) | an unknown kind left out reset to its default and recorded `default` | a known kind that is changed, which is `picked` |
+| a kept value is still checked | a stored value no longer in the person's options, left out, runs | the same value still in the options, which runs |
+| a filter param in `bindings` is refused before the stream, 422 `rerun_body_refused` | `org` sent in `bindings` accepted (or refused on the stream as `value_refused`, storing an answer) | `org` sent in `filters`, which runs |
+| a list is checked element by element, never narrowed (gov) | a kept `[a, x]`, with `x` no longer in the options, runs on `[a]` | `[a, b]`, both in the options, which runs on `[a, b]` |
+| exactly one of `options` and `search` | a param served with both, or neither | a 3-value param (options only) and a 60-value param (search only) |
 | an unchanged value keeps its source | every re-run value recorded `picked` | a changed value, which is `picked` |
 | `accepted_at` is the admission time | stamped when the run finishes (a run held by a double past admission) | a run that isn't held: the two stamps are equal to within the hold |
 | a refused re-run is stored with its outcome | the refused re-run stores nothing, so a reload loses the refusal | an applied re-run, stored with `applied` |
@@ -1489,7 +1499,7 @@ The three refusals before the stream run before admission, so they take no slot 
 ### 9.7 Still open
 
 - **The answer-slot exemption** (9.2 step 8): waits for perf's burst.
-- **The inline limit of 50** (9.3): cortex's to set.
+- **The inline limit of 50** (9.3): settled. It is the server's number, and cortex draws whichever of the two it is served.
 - **Can an archived answer be re-run?** Lane 1 proposes yes: archive hides and never revokes (the body route's own rule), and the re-run is checked in full regardless. gov has no need-to-know objection. It is the architect's call.
 
 ## 10. Controls on the card
