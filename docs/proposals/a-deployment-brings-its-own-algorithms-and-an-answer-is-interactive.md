@@ -37,11 +37,11 @@ Three rules apply to all of it:
 
 | section | owner | state |
 | --- | --- | --- |
-| 1. The overlay interface | fin | first draft below |
+| 1. The overlay interface | fin | done 2026-12-04: section 18's declarations folded into 1.2, and labels for step 1 (1.7) |
 | 2. History: what the algorithms directory was for | fin | first draft below |
-| 3. Group by any declared dimensions | fin | first draft below |
+| 3. Group by any declared dimensions | fin | done 2026-12-04, with gov's tests in 3.4 |
 | 4. The test kit, and what a person sees when an overlay fails | fin | first draft below |
-| 5. One worked example, end to end | fin, with cortex's card | first draft below |
+| 5. One worked example, end to end | fin, with cortex's card | done 2026-12-04: referents and labels in the payloads, a filter on an attribute (5.5), the card on a canvas (5.6) |
 | 6. An outline for a contributor's guide | fin | first draft below |
 | 7. Delivery from the deployment's repository | Lane 1 | after the 0.4.96 cut and roll |
 | 8. How the engine refuses an overlay | Lane 1 | after the 0.4.96 cut and roll |
@@ -49,11 +49,11 @@ Three rules apply to all of it:
 | 10. Controls on the card, folded into the phase display | cortex | in, 2026-12-04, with the addendum 10.11 |
 | 11. The cost of the direct path, by stage | perf | after the sandbox roll |
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
-| 13. Review: loading a deployment's code | saf | in, 2026-12-04 (saf's packet, word for word); the time limit and a memory bound still open (13.7) |
+| 13. Review: loading a deployment's code | saf | in, 2026-12-04 (saf's packet, word for word); accepted 2026-12-04 (14.1); fin's proposed limits for a running function in 4.3, for saf and perf |
 | 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
 | 16.7 Refresh when the data underneath changes | Lane 1 and cortex | answered 2026-12-04; three asks for the architect (16.7.5, 14.2) |
-| 17. Controls on a canvas | cortex, Lane 1 and fin | asked 2026-12-04; fin's draft, cortex's and Lane 1's parts in (17.4); the architect's table of five suggestions awaited |
-| 18. How the ontology mapping is preserved | fin | asked 2026-12-04; fin's draft in; gov's review in (18.4); one ask for the architect (14.2, item 8) |
+| 17. Controls on a canvas | cortex, Lane 1 and fin | asked 2026-12-04; fin's draft, cortex's and Lane 1's parts in (17.4); fin's summary, for cortex to confirm (17.6); 17.4 accepted (14.1); the five starting positions in, with fin's and Lane 1's answers (17.7), cortex's awaited |
+| 18. How the ontology mapping is preserved | fin | done 2026-12-04; gov's review in (18.4); one ask for the architect (14.2, item 8) |
 
 Sections from other lanes arrive as placed packets, and fin copies them in under the owner's name.
 
@@ -105,16 +105,17 @@ measure_id: cost_performance_by
 verb: fin_cost_performance_by
 name: Cost performance
 description: Earned against actual cost, grouped by any of the dataset's dimensions.
+applies_to: "http://invincible-agent/fin#Program"     # the class the answer is about (18.2)
 inputs:
   dataset: {contract: notional_harbor}
   roles: [earned, actual]                  # the roles the function reads; the contract maps them to columns
   params:
-    program_id: {required: true}
-    period: {required: true, range: through}
-    version: {required: false}
-    group_by: {dimensions: declared, max: 3}
-    filter: {dimensions: declared}
-    floor: {type: decimal, default: "0.90", min: "0", max: "2", label: "CPI floor"}
+    program_id: {required: true, refers_to: {class: "http://invincible-agent/fin#Program"}}   # label from the class: "Program" (1.7)
+    period: {required: true, range: through, label: "Through period", refers_to: {class: "http://invincible-agent/fin#FiscalPeriod"}}
+    version: {required: false, label: "Plan version", refers_to: {class: "http://invincible-agent/fin#Version"}}
+    group_by: {dimensions: declared, max: 3}      # the platform's label, "Group by"; each dimension declares its own (18.3)
+    filter: {dimensions: declared}                # the platform's label, "Filter"
+    floor: {type: decimal, default: "0.90", min: "0", max: "2", label: "CPI floor", refers_to: value}
 computation:
   package: harbor_measures                 # a package in the deployment's repository
   module: harbor_measures.cost
@@ -152,7 +153,8 @@ def cost_performance(*, totals: dict[str, Decimal], params: dict) -> dict:
             "below_floor": cpi is not None and cpi < params["floor"]}
 ```
 
-*(fin, 2026-12-04: section 18 adds `applies_to`, and a `refers_to` on every parameter, to this row.)*
+*(fin, 2026-12-04: the row now carries section 18's `applies_to` and `refers_to`, and 1.7's labels.
+`program_id` takes its label from its class.)*
 
 **What each part declares:**
 
@@ -162,7 +164,8 @@ def cost_performance(*, totals: dict[str, Decimal], params: dict) -> dict:
 - **Parameters.** The fixed names stay (`program_id`, `period`, `version`). The platform owns two
   new ones, `group_by` and `filter` (section 3). A deployment may declare its own, with a type
   from a closed list: `decimal`, `integer`, `choice` (a declared list of values), `boolean`.
-  Each takes a `default`, optional bounds, and a `label`. These are ADR-0053 §3's "ratified
+  Each takes a `default`, optional bounds, a `label` and a `refers_to` (1.7,
+  18.2). A `choice` labels each of its values (1.7.2). These are ADR-0053 §3's "ratified
   parameters": a value a person sets, never a formula.
 - **Output shape.** Each output column has a key, a type (`money`, `ratio`, `count`, `flag`,
   `text`), a label, and whether it is additive. The engine checks the function's return against
@@ -222,6 +225,9 @@ Cortex needs a label for each dimension and for its values (10.2). Proposed:
 Parameter labels are on the row (1.2), and output labels are on `outputs.columns`. Each dimension
 also declares what it refers to, an ontology class or a plain attribute (18.3).
 
+*(fin, 2026-12-04: a dimension that refers to a class and declares no label takes the class's label,
+as a parameter does. 1.7 gives the rule for every label: a parameter's and a value's.)*
+
 ### 1.6 Containment: version 1 trusts the deployment's code
 
 **Ruled 2026-12-04 (the architect, via Chris, relayed by gov):**
@@ -272,6 +278,97 @@ The engine would send it totals and receive outputs. That costs:
 
 A child process inside the engine's pod would be cheaper. But the pod's network and file system
 are shared, so it would not give the same guarantee.
+
+### 1.7 Labels on every parameter and every declared value, from step 1
+
+(fin. Asked by the architect, via Chris, 2026-12-04: "Add labels to parameter and value
+declarations, for step 1.")
+
+**Why step 1.** Step 1 draws a finished answer's settings, read-only, with where each came from
+(10.9). A panel that shows `program_id: NTL-HARBOR` shows the code's words, not the person's. So
+the labels must be declared before step 1, not added in step 2 with the controls.
+
+**What exists today** (read at `4aa4648a`). A slot declaration
+(`agent_fleet/utils/slot_declarations.py`, about line 190) carries `name`, `kind`, `type`,
+`required`, an optional `referent`, `values` and `default`. It carries no label. Nor does a value:
+the period list `with_live_vocabularies` attaches is a list of bare strings. The only labels a row
+declares today are for the menu (`example_ask`, `group_label`) and a walk's two ends
+(`render.walk_labels`).
+
+#### 1.7.1 A parameter's label
+
+- **Every parameter declares `label` on its row** (1.2), or takes its class's label.
+  - A parameter whose `refers_to` is a class (18.2) and which declares no `label` takes the class's
+    `rdfs:label` from the loaded ontology. The finance classes carry one today: "Program",
+    "Control Account", "Fiscal Period", "Version".
+  - A declared `label` wins over the class's. 5.2's "Through period" is declared, because the
+    class's "Fiscal Period" doesn't say that the run reads through it.
+  - A parameter declared `refers_to: value` has no class to take a label from, so it must declare
+    one.
+  - The platform's `group_by` and `filter` take the platform's own labels, "Group by" and
+    "Filter", unless the row declares others.
+- **Refused at load:** a parameter with neither a declared label nor a class label. The refusal
+  names the row, the parameter and the fix, through the same loader as 18.2's refusals, so the kit
+  shows it in the deployment's own CI.
+- **A label is never made from a parameter's name.** Title-casing `program_id` into "Program id"
+  would be a match by name in another form, and it would hide a missing declaration. That is the
+  rule 18.2 applies to `refers_to`: an absent declaration is not a yes.
+- **Built-ins follow the same rule.** Their labels go on their rows with their referents (18.2),
+  and the refusal can't be switched on until every built-in row declares one or refers to a
+  class.
+
+#### 1.7.2 A value's label
+
+What a value's label is depends on where its list of values is declared.
+
+| the values come from | the value's label | declared where |
+| --- | --- | --- |
+| a `choice` parameter's declared list | declared with each value: `values: [{value, label}]`. **Required**: a `choice` is new, so nothing older breaks | the measure row |
+| the contract's `version_dimension.values` | declared with each value, `{value: REV-A, label: "Revision A"}`. A bare string still loads, and is its own label | the contract |
+| a dimension column, the scope included | the contract's `label_column` for that dimension (1.5), read from the same rows. If none is named, the value is its own label | the contract |
+| the calendar's periods | the period's `label` in the calendar, which is already its value ("FY27-M03") | the calendar |
+| a `decimal`, `integer` or `boolean` parameter | none. The parameter's label and the value are shown | – |
+
+- **The scope's label column already exists.** The contract's `program_name` role names the column
+  that labels the program (`prog_label` in the sample), so it serves as the scope's
+  `label_column`. Nothing new is declared for it.
+- **A `label_column` must be determined by its dimension column,** in the contract's
+  `dependencies` (the sample already says `prog_code` determines `prog_label`). Otherwise two rows
+  could give one value two labels. The contract loader refuses a `label_column` that no dependency
+  says is determined by its dimension.
+- **A value label is read from the person's authorised rows,** in the same read as the values
+  (1.5). It is never looked up anywhere else, so a label is shown only to someone who can already
+  see the value. For a value whose class carries an instance grant (18.4), the label is filtered
+  with the value.
+- **A label is text to show, and never matched.** The server checks a re-run's values, never their
+  labels (3.4), so two values may share a label without either being reachable through the other.
+  A spoken value is checked against the authorised values and their labels exactly (18.5), and a
+  label that matches two values is refused as ambiguous and the card shows the list.
+
+#### 1.7.3 What step 1 stores and draws
+
+The stored settings (10.11) gain two fields beside `name`, `label`, `kind`, `value` and `source`:
+- **`value_label`**: the label of the value the run used. For `kind: many` it is a list beside
+  `value`. For a filter, each dimension carries its `label`, and each value its own label.
+- **`referent`**, for a parameter that refers to a class (17.4.5, 18.2).
+
+They are stored with the answer because they are what the run used and showed. The answer's table
+already shows the same labels, from the same read. They are not options: options are still read
+when the card is drawn, never stored (10.11). The field names are proposals, for Lane 1 and cortex
+to agree, as the rest of 10.6 is. 5.2's payload 1 shows them.
+
+**Tests for step 1**, each with a control:
+
+| rule | the test removes it and expects red | the control |
+| --- | --- | --- |
+| a parameter with no label and no class is refused at load | the loader makes a label from the parameter's name | the same row with the label declared, which loads |
+| a class parameter with no declared label takes the class's label | the class label not read | a declared label, which wins over the class's |
+| a `choice` value with no label is refused | the loader takes the value as its label | the same list with labels, which loads |
+| a `label_column` not determined by its dimension is refused | the dependency check removed | a column the contract says is determined, which loads |
+| a value label comes from the person's authorised read | the label read from an unscoped lookup | a person who may see the value, who is shown its label |
+| step 1 stores the label of the value the run used | `value_label` left out of the stored settings | a re-read of the stored answer, which shows the same label as the table |
+
+The fifth is a need-to-know rule, so it is also a row of 3.4's table.
 
 ## 2. History: what the algorithms directory was for
 
@@ -434,6 +531,7 @@ rather than another row. For `over_periods` functions the period is always the i
 | a failed overlay logs its type, not its message | the exception's message logged | an overlay that raises with a value in its message: the value is absent from the log, and the type is present |
 | a read refused in part refuses the run | the run totals what remains | the same run with every input granted, which must answer |
 | in a `deny` deployment, an unreleased attribute is not offered, with the same refusal as an undeclared dimension (gov, 18.4) | the release check removed | the same dimension released, which is offered |
+| a value's label is read from the person's authorised rows (1.7.2) | the label read from an unscoped lookup | a person who may see the value, who is shown its label |
 
 ## 4. The test kit, and what a person sees when an overlay fails
 
@@ -505,6 +603,36 @@ The rows and the computed values are never logged, and 3.4's table holds a test 
 
 **How a time limit stops a function already running in the engine's process** is saf's to settle
 (section 13). Until then, "exceeds its time limit" above names a refusal without a mechanism.
+*(fin, 2026-12-04: the values are proposed in 4.3.)*
+
+### 4.3 Proposed limits for a running overlay function (fin, for saf and perf)
+
+(fin, 2026-12-04. The architect: "The time limit and memory bound for a running overlay function are
+open; propose values in the note." These are proposals. saf settles the mechanism (13.7), and perf's
+section 11 says whether the time values fit.)
+
+**Time.** The direct path's budget is about 2 seconds for the whole re-run (decision 6). The function
+is arithmetic over totals that the platform has already read and summed, so it should be the
+smallest part of that.
+
+| limit | proposed value | how it is held in version 1 |
+| --- | --- | --- |
+| all of one run's calls to the function together | **250 ms** | the platform calls the function once per group (3.2, step 6), so it reads the clock between calls and refuses the run whole once the total passes the limit (4.2) |
+| one call | **50 ms** | measured after the call returns, and the run is refused. A call that never returns can't be stopped from inside the process in version 1: that is saf's mechanism to settle (13.7), and until then it is held by review and by the kit's limit below |
+| one case in the kit | **5 ms** on the kit's machine | the kit times every transcription case and fails a function whose slowest case exceeds it, so a slow algorithm is found in the deployment's CI and not in front of a person |
+
+**Memory.** Nothing in the engine can bound one function's memory while it runs in the engine's
+process: the pod's own limit is the only bound, and passing it restarts the engine for everyone it
+serves. So version 1 bounds what the function is handed and what it returns:
+
+| limit | proposed value | why |
+| --- | --- | --- |
+| groups in one run | **2,000** | a table or chart of more groups can't be read on a card. Past it, the run is refused before the function is called, with "too many groups for one card: add a filter or group by fewer dimensions" |
+| periods in one `over_periods` call | the calendar's length, which the contract already bounds | the function is handed one group's periods, never the frame |
+| what a call returns | the declared outputs only, one value each (1.2) | an undeclared key refuses the answer, so a call can't return a large structure |
+
+Allocations inside one call remain bounded only by the pod. That is the same trust as the rest of
+1.6, and the separate runner in 1.6 would bound them by construction.
 
 ## 5. One worked example, end to end
 
@@ -557,13 +685,16 @@ it holds no options (10.11).
   "measure_version": "1.0.0",
   "params": [
     { "name": "program_id", "label": "Program", "kind": "one",
-      "value": "NTL-HARBOR", "source": "spoken" },
+      "referent": "http://invincible-agent/fin#Program",
+      "value": "NTL-HARBOR", "value_label": "Notional Harbor Works", "source": "spoken" },
     { "name": "period", "label": "Through period", "kind": "one",
-      "value": "FY27-M04", "source": "spoken" },
+      "referent": "http://invincible-agent/fin#FiscalPeriod",
+      "value": "FY27-M04", "value_label": "FY27-M04", "source": "spoken" },
     { "name": "version", "label": "Plan version", "kind": "one",
-      "value": "REV-A", "source": "default" },
+      "referent": "http://invincible-agent/fin#Version",
+      "value": "REV-A", "value_label": "REV-A", "source": "default" },
     { "name": "group_by", "label": "Group by", "kind": "many",
-      "value": ["cam_code"], "source": "spoken" },
+      "value": ["cam_code"], "value_label": ["Control account"], "source": "spoken" },
     { "name": "filter", "label": "Filter", "kind": "filter",
       "value": [], "source": "default" },
     { "name": "floor", "label": "CPI floor", "kind": "number",
@@ -572,6 +703,9 @@ it holds no options (10.11).
   "rerun": "allowed"
 }
 ```
+
+*(fin, 2026-12-04: `referent` (18.2, 17.4.5) and `value_label` (1.7.3) added. Both are stored from
+step 1. A plain attribute, and the floor, carry no `referent`.)*
 
 **Payload 2: the options, read when the card is drawn.** This is a separate read, made for this
 person at that moment and keyed by the stored answer: "what may I choose for answer 1". Lane 1
@@ -586,11 +720,13 @@ names the route in section 9.
                                     { "value": "FY27-M03" }, { "value": "FY27-M04" }] },
     { "name": "version", "options": [{ "value": "REV-A" }, { "value": "REV-B" }] },
     { "name": "group_by", "ordered": true, "max": 3,
-      "options": [{ "value": "cam_code", "label": "Control account" },
+      "options": [{ "value": "cam_code", "label": "Control account",
+                    "referent": "http://invincible-agent/fin#ControlAccount" },
                   { "value": "charge_code", "label": "Charge code" },
                   { "value": "cost_elem", "label": "Cost element" },
                   { "value": "dept", "label": "Department" },
-                  { "value": "fiscal_period", "label": "Period" }] },
+                  { "value": "fiscal_period", "label": "Period",
+                    "referent": "http://invincible-agent/fin#FiscalPeriod" }] },
     { "name": "filter",
       "dimensions": [{ "name": "cost_elem", "label": "Cost element",
                        "options": [{ "value": "LABOR" }, { "value": "MATL" }] },
@@ -606,6 +742,10 @@ Notes on payload 2:
   label (1.5).
 - **The dimension labels come from the contract's `dimensions` block,** which 1.5 proposes. The
   guide's contract has no labels today.
+- **A class dimension carries its `referent`, and a plain attribute none** (18.2). Here `cam_code`
+  and `fiscal_period` carry one, and `charge_code`, `cost_elem` and `dept` don't. Each value's label
+  follows 1.7.2. The sample names no `label_column` beyond the program's and declares no version
+  labels, so every other value is its own label.
 - **The person can see one program,** so the subject has one option (decision 8).
 - **Every list here is short, so it is inline.** A long one would name the search route instead
   (10.11; Lane 1 proposes it in section 9).
@@ -634,7 +774,8 @@ The server then works through these steps, with no model call:
 4. Group by control account, then cost element. `cost_elem` is an extra key, and both roles are
    additive over every column collapsed (3.2, step 5).
 5. Call the function for each of the four groups, and for the total.
-6. Store the result as answer 2, with `rerun_of: "<answer 1>"`.
+6. Store the result as answer 2, with `rerun_of: "<answer 1>"` and the `accepted_at` stamped at
+   admission (16.4).
 
 ### 5.4 The new result
 
@@ -657,7 +798,110 @@ The server then works through these steps, with no model call:
   on that measurement: under about 2 seconds, a change runs as it is made. Otherwise filters get
   "Apply".
 
-### 5.5 What today's code can't do yet, in this example
+### 5.5 A filter on a plain attribute
+
+(fin, 2026-12-04.) The person takes "Cost element" back out of the group-by, and filters to
+labour. Cortex sends the whole set again:
+
+```json
+"rerun": {
+  "of": "<answer 2>",
+  "bindings": { "program_id": "NTL-HARBOR", "period": "FY27-M04", "version": "REV-A",
+                "group_by": ["cam_code"], "floor": "0.90" },
+  "filters": [{ "dimension": "cost_elem", "in": ["LABOR"] }]
+}
+```
+
+- `cost_elem` is declared `refers_to: attribute` (18.3). So the check is the one 18.5 gives:
+  `LABOR` must be one of the distinct values in this person's authorised read. It is. A value that
+  is absent and a value the person can't see would get the same refusal (3.4).
+- The filter is applied before grouping (3.2, step 3), and both roles are additive over
+  `cost_elem`, so the totals are sums of labour rows only.
+
+Answer 3, with `rerun_of: "<answer 2>"`:
+
+| Control account | Cost variance | CPI | Below floor |
+| --- | ---: | ---: | --- |
+| CAM-FITOUT | −1,470.00 | 0.953 | no |
+| CAM-HULL | −7,350.00 | 0.926 | no |
+| **Total** | **−8,820.00** | **0.932** | no |
+
+The labour variances are 5.4's labour rows, and they sum to the total. In its stored settings,
+the filter is `{ "dimension": "cost_elem", "label": "Cost element", "in": ["LABOR"] }` with
+`source: "picked"`. It has no `referent`, because a plain attribute has none (18.2).
+
+### 5.6 The same card on a canvas
+
+(fin, 2026-12-04. The rules are 17.2 and cortex's and Lane 1's parts in 17.4. Field names are
+proposals, as in 10.6.)
+
+The person puts answer 3 on a canvas beside a second card, "Schedule performance by control
+account", through FY27-M04. That card is a second overlay row, built like 1.2's: roles
+`[earned, planned]`, outputs schedule variance and SPI. Its parameters are `program_id`,
+`period` (through), `version` and `group_by`, with the same `refers_to` as 1.2's. It has no
+floor and no filter.
+
+**What the bar offers, derived from the two answers' stored settings** (17.2):
+
+| parameter | card A (answer 3) | card B | in the bar? |
+| --- | --- | --- | --- |
+| Program | `one`, `fin#Program` | `one`, `fin#Program` | yes |
+| Through period | `one`, `fin#FiscalPeriod` | `one`, `fin#FiscalPeriod` | yes |
+| Plan version | `one`, `fin#Version` | `one`, `fin#Version` | yes |
+| Group by | `many` | `many` | no: never global in version 1 |
+| Filter: Cost element | an attribute, no referent | – | no: an attribute is never global (18.5) |
+| CPI floor | `value`, no referent | – | no |
+
+So the bar shows Program, Through period and Plan version. None is set yet, so each shows "varies"
+and takes over nothing (cortex's item 2). On card A, the floor and the labour filter sit behind
+"Settings" (requirement 3).
+
+**One change in the bar.** The person sets "Through period" to FY27-M03. Cortex sends one request
+(Lane 1's 17.4.3):
+
+```json
+{
+  "canvas_id": "<canvas>",
+  "setting_version": 0,
+  "settings": [{ "referent": "http://invincible-agent/fin#FiscalPeriod", "kind": "one",
+                 "value": "FY27-M03" }],
+  "answers": ["<answer 3>", "<answer B1>"]
+}
+```
+
+The server then:
+1. Compare-and-sets the canvas's settings at version 0, and stamps `set_at`.
+2. Finds the answers that declare a parameter with that referent and kind. Both do: card A calls it
+   `period`, and so does card B, but the match is by referent and kind, so a card that called it
+   `through` would match too.
+3. Admits two re-runs, each exactly a single-card re-run (5.3), each checked in full as this person,
+   each with its own `accepted_at` and `rerun_of`, and `source: "canvas"` on the period. Card A's
+   re-run keeps its own floor and labour filter.
+4. Answers at once that both were admitted. The bar then says "applied to 2 of 2 cards".
+
+The two new answers:
+
+| Card A, labour only | Cost variance | CPI |
+| --- | ---: | ---: |
+| CAM-FITOUT | −630.00 | 0.970 |
+| CAM-HULL | −5,950.00 | 0.924 |
+| **Total** | **−6,580.00** | **0.934** |
+
+| Card B | Schedule variance | SPI |
+| --- | ---: | ---: |
+| CAM-FITOUT | −2,700.00 | 0.916 |
+| CAM-HULL | −6,500.00 | 0.941 |
+| **Total** | **−9,200.00** | **0.935** |
+
+- On each card, "Through period: FY27-M03" is read-only and marked "from canvas".
+- **Need-to-know is per card.** Had this person been refused FY27-M03 on one of the two cards, that
+  card would show the refusal in place of its figures (its previous answer stays in its chain,
+  17.7 (2)), the other would still run, and the bar would say "applied to 1 of 2" and name the card
+  (cortex's item 5).
+- **No model call.** Each re-run is the direct path, so the change costs two measure calls (perf
+  measures that in section 11).
+
+### 5.7 What today's code can't do yet, in this example
 
 - No row takes `group_by` or `filter`, and `cost_elem`, an extra key, can only be summed away (3.1).
 - The contract carries no dimension labels (1.5).
@@ -670,6 +914,9 @@ The server then works through these steps, with no model call:
   - the card is drawn by `/render_ui`, which can fall back to a model call.
 
   For a re-run to pay no model call, it must take neither (section 15).
+- No parameter or value declares a label (1.7), and no period or version parameter declares a
+  referent (18.1).
+- The server can't hold a canvas's settings: there is no `canvas_setting` table (17.4.1).
 
 ## 6. An outline for a contributor's guide
 
@@ -971,6 +1218,8 @@ New:
 
 *(fin, 2026-12-04: the architect has ruled a build order (14.1). Steps 1 to 3 here are its first three. Its fourth is refresh when the data underneath changes (16.7), and its fifth a canvas-wide setting. The live phase reports, row 4 above, are not in the ruled order. It is kept, held as unordered: placement awaits the architect; cortex recommends step 6, after the canvas-wide setting (14.2).)*
 
+*(fin, 2026-12-04: labels move to step 1, at the architect's ask (1.7). Step 2 still needs them, and finds them there.)*
+
 **Checks for each step:**
 - Tests against a captured stored answer, not a composed one.
 - For step 2, a seal that cortex sends back only values the server offered.
@@ -1089,9 +1338,29 @@ So 1.6's "probably get past the check" is now a fact for four routes: `__import_
 
 **13.7 Still open, not answered here.** The time limit for a running function (4.2). A memory bound has no mechanism in the engine today; the design must say whether one exists.
 
+*(fin, 2026-12-04: section 13 is accepted (14.1). The late module load in the BFF's `/menu_blocks` (point 2) is closed as part of this design, in Lane 1's section 8. fin proposes values for the time limit and the memory bound in 4.3, for saf to settle the mechanism and perf the values.)*
+
 ## 14. Decisions
 
 ### 14.1 Ruled, 2026-12-04 (the architect, via Chris)
+
+**Ruled, 2026-12-04, latest (the architect, via Chris), on 17.4 and section 13:**
+- **Lane 1's 17.4 is accepted as the design.**
+  - A server-owned table holds canvas settings. A setting that drives what several cards show must
+    be known to the server, so need-to-know is checked there and a second screen sees the same.
+  - A canvas change is one ordinary re-run per matching card, with the server filling in the
+    canvas values.
+  - Matching is by what a parameter refers to and its kind. The fixed lookup list goes.
+  - It stays "step 4, after single-card controls". *(fin: read as its place in the order above,
+    which is unchanged; see 17.7 and 14.2, item 10.)*
+- **saf's section 13 is accepted.** The late module load in the gateway's `/menu_blocks` is closed
+  as part of this design, and Lane 1's section 8 covers it.
+- **The time limit and the memory bound for a running overlay function are open.** Values are to
+  be proposed in the note: fin's are in 4.3.
+- **Five starting positions for controls on a canvas** are given, for each lane to say where it
+  disagrees (17.7).
+- **perf:** six picks is right, and the sixth, with nothing filled in, is the fair baseline for
+  what the menu does today.
 
 **Ruled, 2026-12-04, later (the architect, via Chris), on section 16:**
 - **Section 16 is accepted.** Chris confirms the Gantt refresh was the intended feature and was
@@ -1152,6 +1421,13 @@ So 1.6's "probably get past the check" is now a fact for four routes: `__import_
 9. **Lane 1's two canvas questions** (17.4.6): does a change request name the canvas's answers, or
    does the server read the cards from the layout value; and does `REFERENT_CELLS` move to the
    declaration with `SHARED_SLOT_REFERENTS`?
+10. **Numbering** (17.7). The note reads "step 4, after single-card controls" as the canvas design's
+    place in 14.1's order, which is unchanged: step 4 creates the `canvas_setting` table for the
+    plan a canvas shows, and step 5 adds the bar. Is that right, or does the bar move before
+    refresh on changed data?
+11. **(2) in 17.7:** when a canvas value is refused for one card, do its previous figures stay for
+    a value that isn't valid and go for one the person isn't entitled to (Lane 1), or go for both,
+    so the card doesn't say which (fin)?
 
 ## 15. Open questions
 
@@ -1468,7 +1744,7 @@ and Lane 1 write theirs.)
    parameter and what it refers to. Never by name alone, and never from a fixed list.
 5. Take the five suggestions in the architect's table as the starting position, and say where
    you disagree. *(fin: the table did not come with the paste. It is asked of Chris, and goes here
-   when it arrives.)*
+   when it arrives.)* *(fin, 2026-12-04: it arrived; 17.7.)*
 6. The build order is unchanged: a single card first. **The wire for a single card must not rule any
    of this out, and the note says so explicitly** (17.3).
 
@@ -1706,7 +1982,8 @@ Yes, in two steps.
 ### 17.5 Still to write, and points to reconcile (fin)
 
 - **All three lanes: the five suggestions in the architect's table,** with where each lane
-  disagrees. Neither cortex nor Lane 1 has the table either. It is asked of Chris.
+  disagrees. Neither cortex nor Lane 1 has the table either. It is asked of Chris, again on
+  2026-12-04 with the architect's order to finish the note. *(Arrived 2026-12-04: 17.7.)*
 - **Step 1 or step 2 for the referent.** Cortex says a parameter's referent is carried from step 1,
   because the read-only panel is where settings are first stored and drawn. Lane 1's 17.4.5 says
   step 2 must not skip it. fin follows cortex: step 1 is the earlier of the two, so it meets both.
@@ -1721,6 +1998,133 @@ Yes, in two steps.
   attribute is never global in version 1 (18.5). Cortex corrected its wording, and 17.4 carries the
   corrected text with two lines it added: a canvas filter matches per dimension, and group-by is
   never global in version 1.
+
+### 17.6 The design in one place (fin, for cortex to confirm)
+
+(fin, 2026-12-04. A summary of 17.2 to 17.5 and 18.5, which hold the detail. It adds nothing new.
+5.6 works it through on the sample.)
+
+1. **A card on its own** has its own controls (10.3 to 10.6). Nothing changes.
+2. **Which settings are global** is derived each time the canvas is read, from the newest answer on
+   each card. A parameter declared on two or more cards with the **same referent** (a class URI,
+   18.2) and the **same kind** is one canvas setting. Names play no part. Nothing is kept as a
+   list.
+3. **Never global in version 1:**
+   - a parameter with no referent: a `value` parameter, or a plain attribute (18.5);
+   - group-by.
+
+   A filter matches per dimension, by the dimension's class.
+4. **The bar** holds the global settings. An unset one shows "varies" and takes over nothing. A
+   set one takes over every matching card, where it shows read-only and marked "from canvas". A
+   card's own settings are hidden until the person opens "Settings" on the card.
+5. **A change in the bar** is one request, which the server turns into one whole-set re-run per
+   matching card. Each is checked in full as the person, stored as a new answer, and ordered by
+   `accepted_at`. A card that refuses the value says why and shows no figures computed with
+   another value, its previous answer staying in its chain (17.7, (2)), and the bar says
+   "applied to N of M".
+6. **Where it is stored:** the server-owned `canvas_setting` table, one row per (person, canvas,
+   referent, kind), written by compare-and-set (17.4.2). Step 4 creates it for the plan a canvas
+   shows, and step 5 adds the bar's settings.
+7. **The template's shared slot** moves to the same rule: it declares a referent and kind, and
+   `SHARED_SLOT_REFERENTS` goes (17.4.4).
+8. **The single-card wire rules none of this out** (17.3, 17.4). It needs three additive things
+   from step 1: each stored parameter's `referent` and `kind`; `source` as an open set, with an
+   unknown value drawn as plain text; and an optional `canvas_id` beside `of` on a re-run.
+   Value labels (1.7) are also stored from step 1, so a "from canvas" value shows its label.
+
+**Still open:**
+- Cortex's answer on the five starting positions, and (2) and the numbering (17.7; 14.2, items 10
+  and 11).
+- Lane 1's two questions for the architect (17.4.6; 14.2, item 9).
+
+### 17.7 The architect's five starting positions, and where each lane stands
+
+(The architect, via Chris, 2026-12-04: "The five starting positions for controls on a canvas. Say
+where you disagree." Lane 1's answer is copied in word for word, with only the heading level
+changed. Cortex's goes in when it arrives.)
+
+| question | starting position |
+| --- | --- |
+| A card joins a canvas with a different value for a shared setting | It adopts the canvas's value and re-runs, visibly |
+| The canvas value isn't valid for one card, or the person isn't entitled | That card says so and shows nothing misleading; the others update |
+| Can one card differ from the canvas? | Not in the first version; a "detach" can come later |
+| Changing a canvas setting | Every affected card re-runs at once, side by side |
+| The same answer also sits in the answers list | The list keeps it as asked; the canvas holds its own chain |
+
+#### fin's part
+
+| question | fin |
+| --- | --- |
+| A card joins with a different value | **Agree.** Only for a setting the bar has set: one shown as "varies" takes over nothing (17.6, item 4). If the canvas value is refused for the joining card, the second position applies. |
+| The value isn't valid, or the person isn't entitled | **Agree, with one rule: the card behaves the same way for both.** See (2). |
+| Can one card differ? | **Agree.** A card refused the canvas value (the second position) is not detached: it shows that it was not updated, and takes the next canvas value it can. |
+| Changing a canvas setting | **Agree,** with Lane 1's condition (4): all are admitted at once, and each card is drawn as its answer lands, never held back for the others. |
+| The same answer in the answers list | **Agree,** with Lane 1's fold rule (5). It needs `canvas_id` stored on every re-run from step 2, empty for a single card, so the list's fold has something to test. |
+
+**(2) One behaviour for both reasons.** 3.4 gives "not one of the values you can choose" for a value
+that doesn't exist and for one the person can't see, so the refusal can't be used to probe. A card
+whose behaviour differs by reason would undo that: keeping its figures would say "not valid", and
+hiding them would say "not entitled". So, for a value the card refuses, for either reason:
+- the card shows the refusal and the canvas value it could not apply, and **hides its previous
+  figures.** Under a bar that reads FY27-M03, figures for FY27-M04 would mislead, and Lane 1's point
+  holds: a grant may have been withdrawn since they were computed;
+- the previous answer stays in the card's chain, unchanged.
+
+A refusal that is about the measure, not the value (its version or module hash has changed, or it
+failed at run time, 4.2), says nothing about what the person may see. There the card may keep its
+figures, marked "not applied" with the value they were computed with, as Lane 1 proposes.
+
+**On a single card, 4.2's last row keeps the previous result when a value is refused.** Its
+settings still show the old value beside the reason, so nothing there misleads. gov to say whether
+Lane 1's withdrawn-grant point should change that row too.
+
+#### 17: the five starting positions, Lane 1
+
+Read from code at invincible-agent `origin/master` `4aa4648a`. **Proposed, not built.** Lane 1 agrees with all five, with one condition on 4 and one addition each to 2 and 5.
+
+| question | starting position | Lane 1 |
+| --- | --- | --- |
+| A card joins a canvas with a different value for a shared setting | It adopts the canvas's value and re-runs, visibly | **Agree.** Adding the card admits one ordinary re-run, and the server fills the canvas values (17.4.3 item 4). |
+| The canvas value isn't valid for one card, or the person isn't entitled | That card says so and shows nothing misleading; the others update | **Agree, with an addition on what "nothing misleading" means.** See (2). |
+| Can one card differ from the canvas? | Not in the first version; a "detach" can come later | **Agree.** With no detach, the server always fills the canvas values on a canvas card's re-run. A later detach is a per-card exception, which `canvas_setting` can carry later without a change of shape. |
+| Changing a canvas setting | Every affected card re-runs at once, side by side | **Agree that every card is admitted at once. On running at once, there's a condition.** See (4). |
+| The same answer also sits in the answers list | The list keeps it as asked; the canvas holds its own chain | **Agree, with an addition: the fold rule, and one more column.** See (5). |
+
+**(2) Nothing misleading.**
+- **A value that isn't valid for the card, or that the card's measure refuses.** The card keeps its previous figures. Its settings show the value those figures were computed with, marked "not applied", never the canvas's value marked "from canvas". The refusal sentence sits beside it. The server computes the mark (17.4.3 item 4).
+- **The person isn't entitled.** The card shows the refusal only, and not its previous figures. A need-to-know refusal can mean a grant was withdrawn since those figures were computed. A card that shows less than it did is safe; one that keeps showing what the person may no longer see is not.
+
+**(4) At once.** Every matching card is admitted in one request and drawn as it finishes. Whether they also *run* at once depends on the answer limits:
+- A deployment caps concurrent answers. The sandbox runs the supervisor with `answerLimit: 2` and `queueMax: 4`, and a full queue refuses the answer.
+- So a seven-card canvas would run two cards, queue four, and refuse the seventh for a reason that has nothing to do with the person or the value.
+- Those limits protect the model host. A re-run goes down the direct path with no model call (§9), so it does not load the model host.
+- **Lane 1 proposes:** a direct-path re-run doesn't take an answer slot, and one canvas change is never refused by its own queue.
+- perf measures N direct-path re-runs side by side before this is promised. Until then, "at once" means admitted at once.
+
+**(5) Two chains from one answer.** The first canvas re-run of an answer starts the canvas's own chain: `rerun_of` names the listed answer, and the new answer records `canvas_id`. Then:
+- **The answers list** draws the newest answer in the chain that has no `canvas_id`, which is the answer as asked, plus any single-card re-runs.
+- **Canvas C** draws the newest answer in the chain whose `canvas_id` is C, or the listed answer before the first canvas re-run.
+- The same answer on two canvases gets two canvas chains, one each.
+- So `canvas_id` is a projection column, read by both folds. It lands in `answer_artifact_projection` before cortex reads it, with `accepted_at` and `rerun_of` (16.6).
+
+**Numbering.** The architect's acceptance calls the canvas step "step 4, after single-card controls". The ruled order (14.1) has refresh on changed data as step 4 and a canvas-wide setting as step 5. Lane 1 reads this as the canvas section's place in the ruled order, unchanged, and asks fin to make the note use one numbering.
+
+#### Cortex's part (awaited)
+
+Asked 2026-12-04. It goes here word for word when it arrives.
+
+#### Where the lanes differ
+
+- **(2), which figures stay on the card.** Lane 1 keeps them for a value that isn't valid and hides
+  them for one the person isn't entitled to. fin hides them for both, because a difference there
+  tells the person which of the two it was, and 3.4 says it must not. Both keep the figures for a
+  failure of the measure itself. For the architect, with gov on the need-to-know side.
+- **Numbering.** Lane 1 asks for one numbering (its last paragraph). The note keeps 14.1's ruled
+  order: step 4 is refresh on changed data, and creates the `canvas_setting` table for the plan a
+  canvas shows (17.4.2); step 5 is the canvas-wide setting, the bar. The architect's "step 4, after
+  single-card controls" is read as the canvas design's place after step 2, with the order
+  unchanged. If the architect meant to move the bar before refresh, 14.1 changes and this section
+  follows (14.2, item 10).
 
 ## 18. How the ontology mapping is preserved
 
@@ -1780,6 +2184,8 @@ inputs:
     floor: {type: decimal, default: "0.90", min: "0", max: "2", label: "CPI floor", refers_to: value}
 ```
 
+*(fin, 2026-12-04: each parameter also declares a `label`, or takes its class's (1.7). 1.2's row shows both.)*
+
 - **`applies_to`** is one class URI: what the answer is about. The parameter whose class is
   `applies_to` is the subject (decision 8). The router joins a verb to the class of what was asked
   about by this field, never by the verb's name.
@@ -1830,8 +2236,8 @@ dimensions:
   dept:        {label: "Department", refers_to: attribute}
   charge_code: {label: "Charge code", refers_to: attribute}
   cost_elem:   {label: "Cost element", refers_to: attribute}
-period: {column: fiscal_period, refers_to: {class: "http://invincible-agent/fin#FiscalPeriod"}}
-version_dimension: {column: plan_rev, refers_to: {class: "http://invincible-agent/fin#Version"}}
+period: {column: fiscal_period, label: "Period", refers_to: {class: "http://invincible-agent/fin#FiscalPeriod"}}
+version_dimension: {column: plan_rev, label: "Plan version", refers_to: {class: "http://invincible-agent/fin#Version"}}
 ```
 
 - `{class: <URI>}`: each value in the column is an instance of that class.
@@ -1925,7 +2331,8 @@ version_dimension: {column: plan_rev, refers_to: {class: "http://invincible-agen
 
 ### 18.7 What this changes elsewhere, and what is asked
 
-- 1.2's row and 1.5's contract gain the fields above. 3.3's list is unchanged: 3.3 says which
+- 1.2's row and 1.5's contract gain the fields above *(done 2026-12-04: 1.2's row carries them, with
+  1.7's labels)*. 3.3's list is unchanged: 3.3 says which
   dimensions exist, and 18.3 says what each refers to.
 - 17.1's "giving periods a declared referent is fin's work, in step 2" moves to step 1, at
   cortex's correction (17.4).
