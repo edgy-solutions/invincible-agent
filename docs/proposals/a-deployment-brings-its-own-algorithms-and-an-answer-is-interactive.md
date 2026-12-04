@@ -1038,7 +1038,12 @@ saf is testing it, and the note will state the result as a fact.
 - **To reconcile: does a menu pick skip the model on the deployed cortex?** Cortex says a menu pick
   already skips it, but perf found no screen that sends one. In cortex-ui's source at `b67a513`,
   the askable-measures panel sends `askable_pick` with empty bindings, and the gateway then skips
-  `/route_intent`. **Cortex to say in one line which is true on the deployed build.**
+  `/route_intent`. Cortex's line (2026-12-04): "On cortex-ui 0.4.7 (and master), the input bar
+  always draws 'What can I ask?'. Its 'Ask' sends askable_pick {verb, bindings: {}} (InputBar.tsx:268
+  → AskableMeasures.tsx:290 → useInterviewAgent.ts:687). That the server's direct path then skips
+  the model is read from gateway.py at 4aebadde, not measured on a deployed build. perf's
+  measurement after the roll settles it. With empty bindings, a required parameter comes back as
+  an ask card." **Not yet measured on a deployed build;** perf's section 11 settles it.
 - **Two calls a re-run must not make.** Today's direct path:
   - asks engine O's `/find_compatible_verbs` before calling the engine;
   - draws the card through `/render_ui`, which can fall back to a model call (chart choice is
@@ -1054,12 +1059,26 @@ saf is testing it, and the note will state the result as a fact.
     engine-fin.
   - gov's 12, item 1 asks the note to name any cache's key and expiry. These are they.
   - Whether the options read and the re-run need anything shorter is gov's call.
-- **A field name that means two things.** In 10.6.1, `interface_version` is the measure's declared
-  version. In 1.4, `computation.interface` is the overlay interface's number. fin proposes
-  `measure_version` for the first, for Lane 1 and cortex to settle.
-- **A kind for a number.** Cortex's kinds are `one`, `many`, `filter` and `range`. A typed decimal
-  parameter (the CPI floor in 5.2) needs `number`, with bounds. An older cortex draws an unknown
-  kind as text, so adding it is safe.
+- **Which version a re-run is refused on.** Cortex needs, in 10.6.1, the number the server refuses a
+  re-run on when it has changed. Cortex only shows it and sends it back. There are two numbers:
+  - `computation.interface`, the overlay interface (1.4). It is checked once, at start (section 8).
+    A change refuses the overlay at boot, never one answer.
+  - `computation.version`, the measure's own version, already on every answer as
+    `method.version`, beside `module_sha256`.
+
+  **fin proposes the second:** a re-run is refused when the measure's version or module hash now
+  differs from the stored answer's, since the new figures would come from a different method
+  ("this measure has changed since the answer; ask again"). The field would be `measure_version`,
+  carrying `method.version`. If Lane 1 means the interface number, the field carries that value,
+  under a name that says so. Lane 1 and fin settle which. Cortex agrees either way.
+- **A kind for a number: agreed with cortex, 2026-12-04.** A typed decimal parameter (the CPI floor
+  in 5.2) is `kind: "number"`, with `min`, `max`, and optionally `step` and `unit`.
+  - Cortex draws a number input clamped to the bounds, and shows out-of-range typing as refused
+    before anything is sent.
+  - The value goes in `bindings` as a decimal string (`"0.95"`), never a JSON number, so it is not
+    rounded on the way.
+  - The server checks the range again regardless.
+  - An older cortex draws an unknown kind as text, so adding it is safe.
 - **Delivery builds on what exists.** The chart's `policyOverlay` already:
   - pins a full sha or a tag;
   - copies named folders from the deployment's policy repository into a read-only directory, at
