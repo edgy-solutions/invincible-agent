@@ -47,7 +47,7 @@ Three rules apply to all of it:
 | 8. How the engine refuses an overlay | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8, then with gov's); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618) |
 | 9. The re-run route | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with gov's read); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618); revised again with cortex's read of 9 and gov's read of that revision: a left-out param keeps its stored value, a list is checked element by element, the 50 is settled; open items in 9.7 |
 | 10. Controls on the card, folded into the phase display | cortex | in, 2026-12-04, with the addendum 10.11 |
-| 11. The cost of the direct path, by stage | perf | after the sandbox roll |
+| 11. The cost of the direct path, by stage | perf | part 1 in, 2026-12-04: the six picks on 0.4.96 (perf's packet, word for word); part 2, the burst and the (i)/(ii) recommendation, waits for the side-by-side test, which Chris holds |
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
 | 13. Review: loading a deployment's code | saf | in, 2026-12-04 (saf's packet, word for word); accepted 2026-12-04 (14.1); limits for a running function: fin's proposal in 4.3, saf's answer in 4.4, reconciled in 4.3.1; perf to measure on the pod |
 | 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
@@ -1801,7 +1801,60 @@ values after a grant is withdrawn. So:
 
 ## 11. The cost of the direct path, by stage
 
-(perf.)
+**Part 1: the six picks on 0.4.96** (perf's packet of 2026-12-04, sha256 prefix ad6ff932ef5b, word for word; its headings numbered here). Part 2, the burst, follows the side-by-side test.
+
+**Source:** perf's harness run `run-0496-pick5`, 16:37:23–16:46:59Z. The person is alice (cell PROGRAM_FINANCE_ANALYST / PROGRAM_FINANCE), the measure mesh:finVarianceDrivers, the program NP-MERIDIAN. The ticket figures are from fin's packet of 12-04 (`...the-empty-bindings-pick-was-a-timed-out-read-ticket.md`).
+
+### 11.1 Times against the 2 s target
+
+| pick | total | door | route decision at | locating ≈ rendering |
+| --- | --- | --- | --- | --- |
+| 1 (the first) | 53.1 s | 8.5 s | 21.8 s | 31.3 s |
+| 2 | 47.0 s | 8.6 s | 19.8 s | 27.3 s |
+| 3 | 36.8 s | 10.5 s | 26.5 s | 10.3 s |
+| 4 | 37.0 s | 6.5 s | 23.6 s | 13.3 s |
+| 5 | 60.0 s | 13.5 s | 30.7 s | 29.3 s |
+| 6, UI form (`bindings: {}`) | 222.1 s | 8.5 s | 83.2 s | 138.9 s (after 67.4 s of "waiting") |
+
+**The filled picks (1–5):** p50 **47.0 s** and worst **60.0 s**, against 2 s, about 24–30× over.
+- The door alone, median 8.6 s, is more than 4× the target.
+- Each of the five returned the same 5,465-character KNOWLEDGE_DOCUMENT.
+
+**Stage to read first: the read ticket.** engine-fin's six reads in this window waited 2.4–8.4 s for the ticket (mean 5.1 s) and scanned in under 0.2 s. The ticket is inside "locating". perf can't split it further from outside.
+
+### 11.2 The UI form: what a person sees
+
+- **The card:** a "which one" with **0 options**, after 222 s.
+  - ELICITATION, slot_elicitation / ask, slot-unfilled.
+  - free_text_reason no_provider, option_source none.
+  - Trace 71542428124f43328d950b969f0c54c3.
+- **Cause (fin's read):** engine O's enumerate for fin#Program gave up at engine-fin's 5.0 s `timeout_s`, and the ticket took 6.4 s.
+- **Consequence:** while tickets take this long, **every** empty-bindings finance pick shows 0 options.
+- **This is the form the UI actually sends** (`AskableMeasures.tsx:290` → `useInterviewAgent.ts:687`; popover `InputBar.tsx:268`). The filled-pick figures above describe a form the UI doesn't send today.
+
+*(fin, 2026-12-04: the three UI files cited in 11.2 are in the cortex-ui repo.)*
+
+### 11.3 Does a filled pick call the model? (for §9.2 step 8 / §9.7)
+
+- **Langfuse:** no evidence. It holds no record for any trace sent after about 16:19Z, the picks included.
+  - Control: the same read of this morning's traces returns 22 records, 5 of them model calls, each.
+  - So the records are missing and the read is not what failed. perf's "model_calls=0" from the harness is an empty read, not a count.
+- **Pod logs** (Lane 1's read, 16:37:20–16:47:00Z): **0** model-call lines in every iagent pod.
+  - Control: engine O logged its 4 calls in that form during the risk pair.
+  - Limit: the control proves the log form for engine O only.
+- **perf's statement for §9.7:** on the pod-log read, with that limit, the five filled picks made no model call. It is not confirmed by traces.
+
+### 11.4 Not yet measured: the side-by-side test
+
+The side-by-side test **didn't run**, and Chris is holding it. A lookup fault from about 16:20Z failed every engine A question, and the window was stopped at 17:11Z. Until it runs, perf has:
+- no N=4, 5 and 7 times;
+- no admitted or queued times;
+- no figure for how long the 5th–7th wait;
+- no busy refusal.
+
+So the choice between (i) one slot per canvas change and (ii) direct re-runs bypassing admission is **not yet recommended**. Part 2 of §11 follows when the test runs.
+
+The over_periods group still counts as a sample-data floor (4.3.1 b), as agreed.
 
 ## 12. Review: need-to-know, controls, authorised rows
 
