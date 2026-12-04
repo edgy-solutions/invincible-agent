@@ -252,12 +252,14 @@ def period_phrase(period: str, basis: str) -> str:
 
 
 def dataset_provenance(banner: str, urn: str, receipt: Mapping[str, Any],
-                       period: "tuple[str, str] | None" = None) -> str:
+                       period: "tuple[str, str] | None" = None, version: Optional[str] = None) -> str:
     """`provenance` for a dataset-kind row, whose banner is the row's own, not the environment's.
     A row that read one period, or the program through it, says so (`period` is `(period, basis)`),
-    so a period total is never read as the whole program's."""
+    so a period total is never read as the whole program's. A row that read one version says which, as
+    `provenance` does; without one the string is byte-for-byte what it was."""
     read = f" Read: {period_phrase(*period)}." if period else ""
-    return f"{banner} {ticket_clause(receipt)}{read} Source: {urn}"
+    said = "" if version is None else f" Read: version {version}."
+    return f"{banner} {ticket_clause(receipt)}{read} Source: {urn}{said}"
 
 
 def _load_client() -> tuple[Any, type, type]:
@@ -423,6 +425,8 @@ def _legacy_problems(contract: Any) -> list[str]:
         problems.append(f"contract {cid!r} is not scoped by {SCOPE_ROLE}, the column the read filters on")
     problems += _generic_problems(contract)
     problems += _version_collision(contract, set(COLUMNS))
+    # The legacy fixed-name path declares no extra keys: its grain is one row per (work_package, period)
+    # [, version], as before. Extra keys (`extra_keys`) are a roles contract's (`_role_problems`).
     if not contract.key or not set(contract.key) <= GRAIN_ROLES | _version_grain(contract):
         problems.append(f"contract {cid!r} grain is not one row per ({', '.join(sorted(GRAIN_ROLES))})")
     for column, by in DETERMINED_ROLES:
@@ -529,6 +533,36 @@ def window_rows(df: Any, contract: Any, periods: Optional[list[str]]) -> Any:
     return df.filter(pl.col(column_map(contract).period).is_in(periods))
 
 
+def sum_over_extra_keys(df: Any, contract: Any) -> Any:
+    """`df` with planned, earned and actual summed over the contract's extra keys (`extra_keys`): one
+    row per (hierarchy path, period) of the frame, in first-appearance order. THE ONE PLACE a built-in
+    sums over a key finer than (work package, period); `state_from_rows` calls it, after the version
+    filter and the values check (`check_state_rows`), before any fact is built, so no measure sees the
+    finer rows. Nothing else is summed: the budget is determined by the program or the work package
+    (`budget_form`; `check_contract_rows` holds that on the values), so it is the same on every row of
+    a package and is read from the first. `df` itself with no extra key. Each sum is exact: a float
+    column's values are added as decimals (`Decimal(str(x))`) and rounded once, so a split amount sums
+    back to the figure it was split from. The drill is NOT this frame: it opens the finer rows."""
+    import polars as pl
+
+    extras = extra_keys(contract)
+    if not extras:
+        return df
+    m = column_map(contract)
+    group = [c for c, _ in hierarchy_levels(contract)] + [m.period]
+    amounts = (m.planned, m.earned, m.actual)
+    grouped = df.group_by(group, maintain_order=True).agg(pl.col(c) for c in amounts)
+    out = grouped.select(group)
+    for c in amounts:
+        floating = df.schema[c].is_float()
+        sums = []
+        for values in grouped[c]:
+            total = sum((Decimal(str(v)) if floating else v for v in values), Decimal(0) if floating else 0)
+            sums.append(float(total) if floating else total)
+        out = out.with_columns(pl.Series(c, sums, dtype=df.schema[c]))
+    return out
+
+
 def state_from_rows(df: Any, program_id: str, contract: Any,
                     account: Optional[tuple[str, ...]] = None,
                     periods: Optional[list[str]] = None) -> FinanceState:
@@ -564,7 +598,9 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
     state.programs.append(Program(program_id=program_id,
                                   name=first[m.program_name] if m.program_name else program_id, bac=bac))
     accounts: dict[str, str] = {}   # work_package -> control_account, first appearance order
-    for r in df.iter_rows(named=True):
+    # `state.frame` is `df`, the rows the amounts came from (a drill opens them); the facts are read from
+    # the rows summed over the contract's extra keys, one per (hierarchy path, period).
+    for r in sum_over_extra_keys(df, contract).iter_rows(named=True):
         wp, ca = r[m.work_package], r[m.control_account] if account is None else account[-1]
         if wp not in accounts:
             accounts[wp] = ca
@@ -875,32 +911,29 @@ def reduce_dataset_frame(df: Any, levels: tuple[str, ...], value_columns: tuple[
         only_in_a=len(a.keys() - b.keys()), only_in_b=len(b.keys() - a.keys()))
 
 
-def read_variance_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, ...], level: str,
-                       work_package: str, period_column: str, columns: Mapping[str, str],
-                       program_id: str, contract: Any, *, period: str,
-                       calendar_labels: tuple[str, ...]) -> list[dict[str, Any]]:
-    """The variance candidates' inputs: one dict per element at `level` (identified by its FULL path
-    below the scope), from the rows of ONE program, held to the row's `contract` as
-    `read_dataset_rows` holds them (schema, value rules, period inside the calendar, key and
-    dependencies). `columns` maps `planned`, `earned`, `actual` and optionally `budget` and
-    `estimate` to the contract's columns. Every sum is Decimal.
+def variance_frame(read: Callable[[str], Any], urn: str, levels: tuple[str, ...], work_package: str,
+                   period_column: str, columns: Mapping[str, str], program_id: str, contract: Any, *,
+                   period: str, calendar_labels: tuple[str, ...], version: Optional[str] = None) -> Any:
+    """The rows of ONE program a variance-candidates answer is computed from: its rows at or before
+    `period`, held to the row's `contract` as `read_dataset_rows` holds them (schema, value rules,
+    period inside the calendar, key and dependencies). `columns` maps `planned`, `earned`, `actual`
+    and optionally `budget` and `estimate` to the contract's columns. `reduce_variance_frame`
+    reduces it; the drill pages it, so a candidate's count is read off the frame its amount came from.
 
-    PERIODS are cut by position in `calendar_labels`, never by string order: `current` is the rows
-    whose period is `period`, `cumulative` the rows at or before it. A `period` that is not one of
-    the labels is `NotInModel` before any read, naming it; a program with no row in `period` is
-    `NotInModel` as the flow's `basis=period` read is. An element with no row in `period` still
-    carries its cumulative rows; an element with none at or before it is not an element of the read.
+    PERIODS are cut by position in `calendar_labels`, never by string order. A `period` that is not
+    one of the labels is `NotInModel` before any read, naming it; a program with no row in `period`
+    is `NotInModel` as the flow's `basis=period` read is.
 
-    `vac` is the sum over the element's work packages of budget less estimate, each work package
-    taken from its LATEST row at or before `period` (a work package with no such row adds
-    nothing); None when the row names no budget and estimate."""
+    `version` is the ONE version the row reads over a contract that declares versions: the filter runs on
+    the contract's `version_column` on the lazy frame, before the select, the row cap and every check and
+    sum, so a row of another version reaches neither the candidates nor the drill. A versioned contract
+    and no version is a programming error (ValueError): the caller resolves the version first."""
     import polars as pl
 
+    if contract.version_column and version is None:
+        raise ValueError(f"contract {contract.contract_id!r} declares versions; a read names the one it reads")
     if period not in calendar_labels:
         raise NotInModel("period is not a period of the row's calendar")
-    order = {label: i for i, label in enumerate(calendar_labels)}
-    at = order[period]
-    keep = levels[1:levels.index(level) + 1]
     value_columns = tuple(columns.values())
     t0 = time.perf_counter()
     try:
@@ -915,10 +948,15 @@ def read_variance_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, 
     except Exception as exc:
         log.warning("asset scan failed: %s", type(exc).__name__)
         raise AssetUnavailable("the asset could not be scanned") from None
-    selected = check_contract_schema(schema, contract, (*levels, work_package, period_column, *value_columns))
+    named_version = (contract.version_column,) if contract.version_column else ()
+    selected = check_contract_schema(schema, contract,
+                                     (*levels, work_package, period_column, *value_columns, *named_version))
     cap = max_rows()
     try:
-        df = lf.filter(pl.col(levels[0]) == program_id).select(selected).head(cap + 1).collect()
+        q = lf.filter(pl.col(levels[0]) == program_id)
+        if version is not None:
+            q = q.filter(pl.col(contract.version_column) == version)
+        df = q.select(selected).head(cap + 1).collect()
     except Exception as exc:
         log.warning("asset scan failed: %s", type(exc).__name__)
         raise AssetUnavailable("the asset could not be scanned") from None
@@ -935,39 +973,91 @@ def read_variance_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, 
     if df.height == 0:
         raise NotInModel(f"the asset holds no rows for program {program_id!r}")
     check_contract_rows(df, contract)
-    position = pl.col(period_column).replace_strict(order, return_dtype=pl.Int64)
-    df = df.filter(position <= at).with_columns(position.alias("__position"))
-    if df.filter(pl.col("__position") == at).height == 0:
+    df = df.filter(_position(period_column, calendar_labels) <= calendar_labels.index(period))
+    if df.filter(pl.col(period_column) == period).height == 0:
         raise NotInModel(f"the asset holds no rows for program {program_id!r} in period {period}")
+    return df
+
+
+def _position(period_column: str, calendar_labels: tuple[str, ...]) -> Any:
+    """A period column as its place in the calendar: labels sort P10 before P2, places do not."""
+    import polars as pl
+    order = {label: i for i, label in enumerate(calendar_labels)}
+    return pl.col(period_column).replace_strict(order, return_dtype=pl.Int64)
+
+
+#: The ranges a variance category is computed over, as `variance_selection.Category.range` names them.
+RANGE_CURRENT, RANGE_CUMULATIVE, RANGE_COMPLETION = "current", "cumulative", "completion"
+
+
+def variance_range_rows(df: Any, range_: str, *, work_package: str, period_column: str, period: str,
+                        calendar_labels: tuple[str, ...]) -> Any:
+    """The rows of `df` (a `variance_frame`) an amount of one range is computed from: the period's own
+    (`current`), every one of them (`cumulative`), or each work package's latest (`completion`).
+    THE one statement of it: the figures, the counts and the drill all take their rows here."""
+    import polars as pl
+    if range_ == RANGE_CUMULATIVE:
+        return df
+    if range_ == RANGE_CURRENT:
+        return df.filter(pl.col(period_column) == period)
+    if range_ == RANGE_COMPLETION:
+        # a work package's name is its path: the contract's dependencies, held by the frame, say so
+        position = _position(period_column, calendar_labels)
+        return df.filter(position == position.max().over(work_package))
+    raise ValueError("a variance range is current, cumulative or completion")
+
+
+def read_variance_rows(read: Callable[[str], Any], urn: str, levels: tuple[str, ...], level: str,
+                       work_package: str, period_column: str, columns: Mapping[str, str],
+                       program_id: str, contract: Any, *, period: str,
+                       calendar_labels: tuple[str, ...],
+                       version: Optional[str] = None) -> list[dict[str, Any]]:
+    """The variance candidates' inputs: `variance_frame`, reduced by `reduce_variance_frame`."""
+    df = variance_frame(read, urn, levels, work_package, period_column, columns, program_id, contract,
+                        period=period, calendar_labels=calendar_labels, version=version)
+    return reduce_variance_frame(df, levels, level, work_package, period_column, columns,
+                                 period=period, calendar_labels=calendar_labels)
+
+
+def reduce_variance_frame(df: Any, levels: tuple[str, ...], level: str, work_package: str,
+                          period_column: str, columns: Mapping[str, str], *, period: str,
+                          calendar_labels: tuple[str, ...]) -> list[dict[str, Any]]:
+    """`variance_frame`'s rows as one dict per element at `level` (identified by its FULL path below
+    the scope). Every sum is Decimal. `current` is the rows whose period is `period`, `cumulative`
+    the rows at or before it: an element with no row in `period` still carries its cumulative rows,
+    and one with none at or before it is not an element of the read.
+
+    `vac` is the sum over the element's work packages of budget less estimate, each work package
+    taken from its LATEST row at or before `period` (a work package with no such row adds
+    nothing); None when the row names no budget and estimate."""
+    keep = levels[1:levels.index(level) + 1]
+
+    def of(range_: str, keys: tuple[str, ...]) -> Iterable[tuple[tuple[str, ...], dict[str, Decimal]]]:
+        rows = variance_range_rows(df, range_, work_package=work_package, period_column=period_column,
+                                   period=period, calendar_labels=calendar_labels)
+        for r in rows.select([*keep, *(columns[k] for k in keys)]).iter_rows(named=True):
+            yield tuple(str(r[c]) for c in keep), {k: Decimal(str(r[columns[k]])) for k in keys}
+
     zero = Decimal(0)
     flow_keys = ("planned", "earned", "actual")
     elements: dict[tuple[str, ...], dict[str, Any]] = {}
-    for r in df.select([*keep, work_package, "__position", *value_columns]).iter_rows(named=True):
-        path = tuple(str(r[c]) for c in keep)
+    for path, row in of(RANGE_CUMULATIVE, flow_keys):
         el = elements.setdefault(path, {"path": path,
                                         "current": dict.fromkeys(flow_keys, zero),
                                         "cumulative": dict.fromkeys(flow_keys, zero),
-                                        "vac": None, "_wps": {}})
+                                        "vac": None})
         for key in flow_keys:
-            amount = Decimal(str(r[columns[key]]))
-            el["cumulative"][key] += amount
-            if r["__position"] == at:
-                el["current"][key] += amount
-        if "budget" in columns:
-            wp = r[work_package]  # its name is its path: the contract's dependencies, held above, say so
-            seen = el["_wps"].get(wp)
-            if seen is None or r["__position"] > seen[0]:
-                el["_wps"][wp] = (r["__position"], Decimal(str(r[columns["budget"]])),
-                                  Decimal(str(r[columns["estimate"]])))
-    out = []
-    for path in sorted(elements):
-        el = elements[path]
-        wps = el.pop("_wps")
-        if "budget" in columns:
-            el["vac"] = {"budget": sum((b for _, b, _e in wps.values()), zero),
-                         "estimate": sum((e for _, _b, e in wps.values()), zero)}
-        out.append(el)
-    return out
+            el["cumulative"][key] += row[key]
+    for path, row in of(RANGE_CURRENT, flow_keys):
+        for key in flow_keys:
+            elements[path]["current"][key] += row[key]
+    if "budget" in columns:
+        for el in elements.values():
+            el["vac"] = {"budget": zero, "estimate": zero}
+        for path, row in of(RANGE_COMPLETION, ("budget", "estimate")):
+            for key in ("budget", "estimate"):
+                elements[path]["vac"][key] += row[key]
+    return [elements[path] for path in sorted(elements)]
 
 
 class SeriesRead(NamedTuple):
@@ -1141,8 +1231,20 @@ def state_columns(contract: Any) -> tuple[str, ...]:
         return COLUMNS
     m = column_map(contract)
     names = (m.program, m.program_name, m.control_account, m.work_package, m.period,
-             m.budget, m.planned, m.earned, m.actual)
+             m.budget, m.planned, m.earned, m.actual, *extra_keys(contract))
     return tuple(dict.fromkeys(n for n in names if n is not None))
+
+
+def extra_keys(contract: Any) -> tuple[str, ...]:
+    """The columns of a roles contract's `key` that are not a hierarchy level, the period or the
+    version column: the keys finer than (work package, period). A contract may declare them when each
+    amount is `additive_over` each; the built-ins sum the amounts over them (`sum_over_extra_keys`).
+    A contract with no `roles` key has none: the legacy fixed-name path is unchanged, one row per
+    (work_package, period[, version])."""
+    if contract.roles is None:
+        return ()
+    own = {c for c, _ in hierarchy_levels(contract)} | {contract.period_column, contract.version_column}
+    return tuple(k for k in contract.key if k not in own)
 
 
 def budget_form(contract: Any) -> Optional[str]:
@@ -1226,7 +1328,8 @@ def _role_problems(contract: Any) -> list[str]:
     if loose:
         problems.append(f"contract {cid!r} does not declare column(s) nullable: false, "
                         "which the state is built from: " + ", ".join(loose))
-    strings = tuple(c for c in (m.program, m.program_name, m.control_account, m.work_package, m.period) if c)
+    strings = tuple(c for c in (m.program, m.program_name, m.control_account, m.work_package, m.period,
+                                *extra_keys(contract)) if c)
     wrong = _contracts.not_of(contract, strings, {"string"})
     if wrong:
         problems.append(f"contract {cid!r} does not type column(s) as string: " + ", ".join(wrong))
@@ -1234,17 +1337,27 @@ def _role_problems(contract: Any) -> list[str]:
     if wrong:
         problems.append(f"contract {cid!r} does not type column(s) as numbers: " + ", ".join(wrong))
     problems += _generic_problems(contract)
+    extras = extra_keys(contract)
     for role in AMOUNT_ROLES:
         column = mapped[role]
         over = set(contract.additive_over.get(column) or ())
         if not {m.work_package, m.period} <= over:
             problems.append(f"contract {cid!r} {role} column {column!r} is not declared `additive_over` "
                             f"{m.work_package!r} and {m.period!r}; a cumulative column would be summed twice")
-    levels = {column for column, _ in hierarchy_levels(contract)}
-    if (not contract.key or not {m.work_package, m.period} <= set(contract.key)
-            or not set(contract.key) <= levels | {m.period} | _version_grain(contract)):
-        problems.append(f"contract {cid!r} grain is not one row per ({m.work_package}, {m.period}) "
-                        "within its hierarchy and period columns")
+        for key in extras:  # an amount is summed over an extra key only when it says it may be: never silently
+            if key not in over:
+                problems.append(f"contract {cid!r} {role} column {column!r} is not declared `additive_over` the "
+                                f"extra key {key!r}; the built-ins sum an amount over a key finer than "
+                                f"({m.work_package}, {m.period}) only when the contract declares it additive over it")
+    for key in extras:
+        if key in mapped.values():
+            problems.append(f"contract {cid!r} extra key {key!r} is also a role's column ({seen[key]}); an extra "
+                            "key is its own column")
+    if not contract.key or not {m.work_package, m.period} <= set(contract.key):
+        problems.append(f"contract {cid!r} grain is not one row per ({m.work_package}, {m.period}): it does not hold "
+                        f"the work package {m.work_package!r} and the period {m.period!r}; a key column that is not a hierarchy level, the period or the "
+                        "version is an extra key, which the contract declares required, `nullable: false`, a "
+                        "string and `additive_over` on planned, earned and actual")
     if m.program_name is not None and m.program not in contract.determined_by(m.program_name):
         problems.append(f"contract {cid!r} does not declare {m.program_name} determined by {m.program}")
     if m.work_package not in contract.determined_by(m.control_account):

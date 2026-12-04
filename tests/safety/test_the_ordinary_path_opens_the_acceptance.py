@@ -119,8 +119,8 @@ class _Restate:
     async def __aexit__(self, *a):
         return False
 
-    async def post(self, url, json=None, headers=None):
-        if url.endswith("/opened_task"):
+    async def post(self, url, json=None, headers=None, timeout=None):
+        if url.endswith("/opened_task_now"):
             # the question to the case, not a dispatch: kept apart so `posts` stays the sends
             self.asks = getattr(self, "asks", []) + [url]
             return self
