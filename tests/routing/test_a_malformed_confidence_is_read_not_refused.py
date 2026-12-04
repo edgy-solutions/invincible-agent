@@ -318,9 +318,11 @@ def _recorder(client):
 @pytest.mark.parametrize("call", list(CALLS))
 @pytest.mark.parametrize("written", ["0.9", "0. nine"])
 def test_each_call_is_recorded_once_as_the_model_made_it(ask, server, monkeypatch, call, written):
-    """The order on engine O's client. This wrapper sits inside the recorder: if the two swapped, it
-    would hand its own collector down, the recorder would take that for a caller's and record
-    nothing, and every test above would still pass."""
+    """Each call on engine O's client is recorded once, with the reply as the model wrote it. This
+    wrapper sits inside the recorder. Until #622 that order was load-bearing: a recorder handed a
+    caller's collector recorded nothing, so this wrapper outside it would have hidden every call.
+    #622's recorder keeps a caller's collector beside its own, so either order records the call
+    once (the control below)."""
     records = []
     monkeypatch.setattr(_recorder(eo.b), "_emit", records.append)
     ask(call, written)
@@ -328,9 +330,12 @@ def test_each_call_is_recorded_once_as_the_model_made_it(ask, server, monkeypatc
     assert records[0]["reply_sha256"] == hashlib.sha256(server.said.encode()).hexdigest()
 
 
-@pytest.mark.parametrize("readable_inside, recorded", [(True, 1), (False, 0)], ids=["inside", "outside"])
-def test_control_the_swapped_order_records_nothing(ask, readable_inside, recorded):
-    """What makes the test above discriminate: the same parts in the other order record nothing."""
+@pytest.mark.parametrize("readable_inside, recorded", [(True, 1), (False, 1)], ids=["inside", "outside"])
+def test_control_either_order_records_the_call_once(ask, readable_inside, recorded):
+    """The same parts in either order record the call once. Before #622 the swapped order recorded
+    nothing (this arm expected 0, and passed, at 2ffd97d5); #622's recorder keeps the collector
+    this wrapper hands down beside its own. If a recorder ever drops a caller's collector again,
+    the outside arm goes back to 0 and this fails."""
     records, inner = [], _bare()
     rec = type(_recorder(eo.b))
     if readable_inside:
