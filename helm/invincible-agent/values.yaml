@@ -670,14 +670,23 @@ agentFleet:
     BAML_LOG_LEVEL: "info"
     # Reasoning effort on the engine-o routing calls (OFF: none of these is set).
     # Each is read per call from the environment: low | medium | high (anything
-    # else is a warning and OFF). SUBJECT = ClassifyDomainIntent, VERB =
-    # ClassifyPredicate, SLOTS = FillVerbSlots. Unset = off; requests are
+    # else is a warning and OFF). INTENT = ExtractIntent, SUBJECT =
+    # ClassifyDomainIntent, VERB = ClassifyPredicate, SLOTS = FillVerbSlots.
+    # Unset = off; requests are
     # byte-identical to today's. Switching one on is a values change Chris
     # approves, with the routing baseline's before-and-after per combination in
     # hand.
+    # IAGENT_ROUTING_EFFORT_INTENT: "low"
     # IAGENT_ROUTING_EFFORT_SUBJECT: "low"
     # IAGENT_ROUTING_EFFORT_VERB: "low"
     # IAGENT_ROUTING_EFFORT_SLOTS: "low"
+    # Seconds a name-lookup provider's reply is kept, so the slots step reuses
+    # the subject step's lookup of the same name (OFF: unset; at most 60). Kept
+    # only for the same person, token, domains, question and name.
+    # IAGENT_ROUTING_LOOKUP_REUSE_S: "60"
+    # Skip the slots model call when the verb has one spoken slot and the
+    # subject step found the one thing the question names (OFF: unset).
+    # IAGENT_ROUTING_SKIP_KNOWN_SLOT: "1"
 
     # --- Embedding gateway (agent_fleet/utils/embed.py) ---
     # All Weaviate vector writes + reads in iagent code go through this
@@ -2902,6 +2911,12 @@ topazSeed:
 #   * A clone failure stops the new pod starting; a rollout then holds on the old pod. EVERY pod
 #     start clones, so while the git host is down a restarted pod stays down, cortex-bff included.
 #     No boards to deliver? `components.cortex-bff: null` and cortex-bff never clones.
+#   * `contracts` holds the deployment's dataset contracts, and is rendered ONLY when
+#     `deliversContracts` is true (a row with `when: <key>` is skipped unless policyOverlay.<key>
+#     is true; an unknown key fails the render). A delivered `contracts/` REPLACES the image's for
+#     that pod, and the rows are then REQUIRED: the init step exits 1 if the repo lacks the
+#     directory. Deliver the calendars the contracts name in `fin_calendar/` too. Left false, no
+#     pod gets `DATASET_CONTRACT_DIR` and every pod reads the image's contracts.
 #   * Only the listed dirs reach a pod: the repo also holds users and grants, which an engine
 #     must not see. A row without `optional: true` whose dir is missing from the repo is fatal.
 policyOverlay:
@@ -2909,6 +2924,9 @@ policyOverlay:
   ref: ""                 # REQUIRED when enabled: a full commit sha or a tag. No default.
   path: ""                # repo subdirectory holding the dirs below; "" is the repo root
   mountPath: /policy-overlay
+  # true only when the policy repo at `ref` carries `contracts/` (and the calendars those contracts
+  # name, in `fin_calendar/`). Renders the rows marked `when: deliversContracts`.
+  deliversContracts: false
   # component -> the dirs that component is given, and the env its loader reads.
   components:
     engine-fin:
@@ -2917,12 +2935,15 @@ policyOverlay:
       - {dir: fin_instances, env: FIN_INSTANCE_OVERLAY_DIRS, optional: true}
       - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS, optional: true}
       - {dir: fin_variance_selection, env: FIN_VARIANCE_SELECTION_OVERLAY_DIRS, optional: true}
+      - {dir: contracts, env: DATASET_CONTRACT_DIR, when: deliversContracts}
     cortex-bff:
       - {dir: canvases, env: CANVAS_OVERLAY_DIRS, optional: true}
       - {dir: exports, env: INGEST_EXPORT_PROFILE_OVERLAY_DIRS, optional: true}
       - {dir: menu_blocks, env: MENU_BLOCK_OVERLAY_DIRS, optional: true}
       # the same measure rows engine-fin reads: their in-row `menu:` blocks are served by /menu_blocks
       - {dir: measure_verbs, env: MEASURE_VERB_OVERLAY_DIRS, optional: true}
+      - {dir: contracts, env: DATASET_CONTRACT_DIR, when: deliversContracts}
+      - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS, when: deliversContracts}
 
 # STARTUP sync for task_grant_sync ONLY (task_audience `actor` relations —
 # policy/sync/task_grant_sync.py), as a post-install/post-upgrade helm hook Job. Narrower than

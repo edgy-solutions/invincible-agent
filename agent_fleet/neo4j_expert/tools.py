@@ -7,7 +7,9 @@ def get_neo4j_driver():
     """Returns a Neo4j driver configured from the environment."""
     uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
     user = os.getenv("NEO4J_USERNAME", "neo4j")
-    password = os.getenv("NEO4J_PASSWORD", "changeme")
+    password = os.getenv("NEO4J_PASSWORD", "").strip()
+    if not password:
+        raise RuntimeError("NEO4J_PASSWORD must be set: the graph store's password has no default")
     return GraphDatabase.driver(uri, auth=(user, password))
 
 
