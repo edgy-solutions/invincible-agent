@@ -672,8 +672,11 @@ def _containers(node):
             yield from _containers(v)
 
 
+_PG_URIS = ("LANGGRAPH_POSTGRES_URI", "DATABASE_URL")
+
+
 def _pg_sites(stdout: str) -> dict[str, str]:
-    """site -> 'APP' | 'SUP' (or 'OTHER'), for every container env, the fleet secret, and the two URIs."""
+    """site -> 'APP' | 'SUP' (or 'OTHER'), for every container env, the fleet secret, and the two URIs (which the secret holds)."""
     label = {_PG_APP: "APP", _PG_SUP: "SUP"}
     out: dict[str, str] = {}
     for d in yaml.safe_load_all(stdout):
@@ -687,11 +690,11 @@ def _pg_sites(stdout: str) -> dict[str, str]:
         data = d.get("stringData") or d.get("data") or {}
         if kind == "Secret" and "BPMN_POSTGRES_PASSWORD" in data:
             out[f"Secret/{name}/BPMN_POSTGRES_PASSWORD"] = label.get(data["BPMN_POSTGRES_PASSWORD"], "OTHER")
-        if kind == "ConfigMap":
-            for k in ("LANGGRAPH_POSTGRES_URI", "DATABASE_URL"):
-                if k in (d.get("data") or {}):
-                    v = d["data"][k]
-                    out[f"ConfigMap/{name}/{k}"] = ("APP" if _PG_APP in v else "?") + ("+SUP" if _PG_SUP in v else "")
+        if kind == "Secret":
+            for k in _PG_URIS:
+                if k in data:
+                    v = data[k]
+                    out[f"Secret/{name}/{k}"] = ("APP" if _PG_APP in v else "?") + ("+SUP" if _PG_SUP in v else "")
     return out
 
 
@@ -732,8 +735,8 @@ def test_each_postgres_site_gets_its_own_password_not_the_other(style, mode, tmp
         ("Job/t-electric-role/electric-role/PGPASSWORD" if mode == "role"
          else "Deployment/t-electric/grant-replication/PGPASSWORD"): sup,
         "Secret/t-secrets/BPMN_POSTGRES_PASSWORD": "APP",
-        "ConfigMap/t-config/LANGGRAPH_POSTGRES_URI": "APP",
-        "ConfigMap/t-config/DATABASE_URL": "APP",
+        "Secret/t-secrets/LANGGRAPH_POSTGRES_URI": "APP",
+        "Secret/t-secrets/DATABASE_URL": "APP",
     })
     if mode == "role":
         # the two database hook Jobs connect as the superuser, as the electric-role Job does
@@ -741,6 +744,24 @@ def test_each_postgres_site_gets_its_own_password_not_the_other(style, mode, tmp
         expected["Job/t-database-split/database-split/PGPASSWORD"] = sup
     diff = {k: (got.get(k), expected.get(k)) for k in sorted(set(got) | set(expected)) if got.get(k) != expected.get(k)}
     assert got == expected, f"differs (got, expected): {diff}; population: {sorted(got.items())}"
+
+
+@pytest.mark.parametrize("style", ["bitnami", "postgres"])
+def test_no_configmap_holds_a_password_bearing_postgres_address(style, tmp_path, monkeypatch):
+    """The two Postgres addresses carry the password, so they sit in the Secret, never a ConfigMap."""
+    r = _render_pg(tmp_path, monkeypatch, {"postgresql": {"imageStyle": style,
+                   "auth": {"password": _PG_APP, "postgresPassword": _PG_SUP}}})
+    assert r.returncode == 0, r.stderr[-300:]
+    docs = [d for d in yaml.safe_load_all(r.stdout) if isinstance(d, dict)]
+    cms = [d for d in docs if d.get("kind") == "ConfigMap"]
+    assert cms, "control: ConfigMaps render"
+    for d in cms:
+        for k in _PG_URIS:
+            assert k not in (d.get("data") or {}), f"ConfigMap/{d['metadata']['name']} holds {k}"
+        for k, v in (d.get("data") or {}).items():
+            assert _PG_APP not in str(v) and _PG_SUP not in str(v), f"ConfigMap/{d['metadata']['name']}/{k}"
+    secret_keys = {k for d in docs if d.get("kind") == "Secret" for k in (d.get("stringData") or {})}
+    assert set(_PG_URIS) <= secret_keys, "control: the Secret carries both"
 
 
 # ── an external Postgres: the external keys alone are enough, an explicit `auth` pair keeps its meaning ──

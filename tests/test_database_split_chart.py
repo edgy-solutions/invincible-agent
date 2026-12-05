@@ -61,8 +61,8 @@ def _dagster_dbs(docs) -> list[str]:
 
 
 def _checkpoint_db(docs) -> str:
-    cm = next(d for d in docs if d.get("kind") == "ConfigMap" and "LANGGRAPH_POSTGRES_URI" in (d.get("data") or {}))
-    return urlparse(cm["data"]["LANGGRAPH_POSTGRES_URI"]).path.lstrip("/")
+    sec = next(d for d in docs if d.get("kind") == "Secret" and "LANGGRAPH_POSTGRES_URI" in (d.get("stringData") or {}))
+    return urlparse(sec["stringData"]["LANGGRAPH_POSTGRES_URI"]).path.lstrip("/")
 
 
 def _job(docs):
