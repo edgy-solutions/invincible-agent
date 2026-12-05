@@ -100,3 +100,13 @@ def test_there_is_no_way_to_turn_tls_verification_off():
                   "domainBroker.pip.caSecretName=mirror-ca")
     for knob in ("--trusted-host", "PIP_TRUSTED_HOST", "--no-check-certificate"):
         assert knob not in doc
+
+
+@pytest.mark.parametrize("sets", [(), ("domainBroker.meshSdkSource=index",
+                                       f"domainBroker.pip.indexUrl={_INDEX}")])
+def test_the_broker_caps_opentelemetry_api_below_1_46(sets):
+    # fastapi sets only a floor on opentelemetry-api; the cap keeps a restart on the 1.45 line.
+    lines = [ln for ln in _broker(*sets).splitlines() if ln.strip().startswith("pip install")]
+    assert len(lines) == 1, f"expected one pip install line, got {lines!r}"
+    reqs = [t for t in re.findall(r'"[^"]*"', lines[0]) if t.startswith('"opentelemetry-api')]
+    assert reqs == ['"opentelemetry-api<1.46"'], reqs
