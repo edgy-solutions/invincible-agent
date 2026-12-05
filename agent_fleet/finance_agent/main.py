@@ -2226,7 +2226,8 @@ def _drill_read_series(doc: dict[str, Any], row: "measure_verbs.MeasureVerbRow",
     if "group" in params or "filter" in params:
         # What a grouped or filtered point was computed from: the filtered frame, then the group's rows.
         served = grouping.from_token(params, _offered_dimensions(row), row.group_by_max)
-        if served is None or (served[0] and not row.group_by_max) or (served[1] and not row.filterable):
+        # A group on a row with no group_by is refused by from_token (its max is 0).
+        if served is None or (served[1] and not row.filterable):
             raise _drill_invalid()
         group, filters = served
     calendar = _row_calendar_labels(row) or ()

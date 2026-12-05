@@ -466,6 +466,43 @@ def test_a_grouped_point_opens_to_its_group_rows_with_every_grouped_and_filtered
     assert status == 400
 
 
+def test_a_filtered_point_with_no_group_by_opens_to_the_filtered_rows_alone(build):
+    """A filter-only point: its drill is the rows the filter kept, not every row of the program. The
+    filtered dimension is not the grouped one, so no group match can stand in for the filter."""
+    post = build()
+    frame = frame_ext()
+    status, env, _ = post({"filter": [{"dimension": "region", "in": ["east"]}]})
+    assert status == 200, env
+    point = env["rows"][3]["evidence"]["pv"]
+    status, page, _ = post({"drill": point["drill"], "offset": 0, "limit": 500}, fn=drill.DRILL_FN)
+    assert status == 200, page
+    through = pl.col("period").is_in(list(fiscal_periods()[:4]))
+    want = frame.filter(through & (pl.col("region") == "east"))
+    assert page["total_count"] == point["row_count"] == want.height > 0
+    assert {r["region"] for r in page["rows"]} == {"east"}
+    # control: the same periods hold rows of another region, which the drill must leave out
+    assert frame.filter(through).height > want.height
+
+
+def test_a_group_on_a_row_that_declares_no_group_by_is_not_one_this_engine_served(build):
+    post = build(group_by_max=0)
+    status, env, _ = post({"filter": [{"dimension": "region", "in": ["east"]}]})
+    assert status == 200, env
+    doc = drill.decode(env["rows"][3]["evidence"]["pv"]["drill"])
+
+    def opened(params):
+        token = drill.encode(as_of=doc["as_of"], measure=doc["measure"], module_sha256=doc["module_sha256"],
+                             params=params, path=(), members=None)
+        status, body, _ = post({"drill": token, "offset": 0, "limit": 500}, fn=drill.DRILL_FN)
+        return status, body
+
+    # control: the token as served, re-encoded the same way, opens
+    assert opened(doc["params"])[0] == 200
+    # a group of an offered dimension, on a row that declares no group_by
+    status, body = opened({**doc["params"], "group": json.dumps({"region": "east"})})
+    assert status == 400 and body["detail"]["error"] == "drill_invalid", body
+
+
 # ── 10 ────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_frame_passed_on_holds_declared_columns_only(build, monkeypatch):
