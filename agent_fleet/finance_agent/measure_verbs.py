@@ -876,7 +876,28 @@ def _check_evidence(raw: Any, *, refused_on: str = "") -> None:
                              f"not {word!r}")
 
 
-def _check_series(rnd: dict, *, single: bool) -> tuple[tuple[dict[str, Any], ...], Optional[dict[str, Any]]]:
+def _check_additive_over(raw: Any, mid: str) -> None:
+    """The `additive_over` a series of `render.series` may declare: the dimensions of the output's grain
+    its amounts may be summed over. A measure row's grain is `[period]`, so `period` is the only entry.
+    A running total is a stock and a series with no unit is a ratio; neither sums over periods.
+    Absent means `[]`. ValueError names the row and the series."""
+    if not isinstance(raw, list):
+        return
+    for s in raw:
+        if not isinstance(s, dict) or "additive_over" not in s:
+            continue
+        key, over = s.get("key"), s["additive_over"]
+        where = f"measure {mid!r} render.series {key!r} additive_over"
+        if not isinstance(over, list) or any(e != "period" for e in over):
+            raise ValueError(f"{where} {over!r} is not a list of `period` only; a measure row's grain is [period]")
+        if over and s.get("cumulative") is True:
+            raise ValueError(f"{where} is {over!r} on a cumulative series; a running total is a stock "
+                             f"and does not sum over periods")
+        if over and not s.get("unit"):
+            raise ValueError(f"{where} is {over!r} on a series with no unit; a ratio does not sum over periods")
+
+
+def _check_series(rnd: dict, *, single: bool, mid: str = "") -> tuple[tuple[dict[str, Any], ...], Optional[dict[str, Any]]]:
     """`render.series` and `render.target` of a MULTI_SERIES row, validated on the SDK's shared
     models (Fork A1, ruled 2026-11-05): each series a `MeasureSeries`, the target a
     `MeasureSeriesReference`. Served as written; the models only refuse. ValueError.
@@ -888,14 +909,16 @@ def _check_series(rnd: dict, *, single: bool) -> tuple[tuple[dict[str, Any], ...
     `<key>_exact`) is refused: one field cannot hold both.
 
     A series' `evidence` is the engine's own key, not the SDK model's (which forbids extras): it is
-    held by `_check_evidence`, and the model is given the series without it."""
+    held by `_check_evidence`, and the model is given the series without it. A series' `additive_over`
+    is the engine's own key too: held by `_check_additive_over` and kept on the parsed series."""
     raw = rnd["series"]
     if not isinstance(raw, list) or not raw:
         raise ValueError("render.series must be a non-empty list")
     _check_evidence(raw, refused_on="a state row" if single else "")
+    _check_additive_over(raw, mid)
     try:
         for s in raw:
-            MeasureSeries.model_validate({k: v for k, v in s.items() if k != "evidence"}
+            MeasureSeries.model_validate({k: v for k, v in s.items() if k not in ("evidence", "additive_over")}
                                          if isinstance(s, dict) else s)
     except ValueError as exc:  # pydantic's ValidationError is one
         raise ValueError(f"render.series is not the SDK's MeasureSeries shape: {exc}") from None
@@ -1164,7 +1187,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
             f"version_a and version_b)")
     if rnd["shape"] == "MULTI_SERIES":
         _need(raw, "render.series")
-        series, reference = _check_series(rnd, single=kind == KIND_STATE)
+        series, reference = _check_series(rnd, single=kind == KIND_STATE, mid=mid)
     else:
         _check_evidence(rnd.get("series"), refused_on="a flow row" if kind == KIND_DATASET else "a state row")
         series, reference = (), dict(rnd["target"]) if rnd.get("target") else None
