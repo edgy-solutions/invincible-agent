@@ -1,7 +1,7 @@
 # ADR-0011 — Multi-SPO routing in NL (design exploration)
 
-**Status:** Proposed
-**Date:** 2026-05-30
+**Status:** Proposed. A revision dated 2026-12-05 is appended at the end ([the revisit](#revision-2026-12-05-the-revisit)). It was drafted by lane/74 at the architect's order. The Status stays Proposed until Chris approves the revision.
+**Date:** 2026-05-30 (revised 2026-12-05)
 **Deciders:** Platform team
 **Related:**
   - [ADR-0004](ADR-0004-predicate-graph-routing.md) — the predicate
@@ -246,3 +246,125 @@ starting point instead of a blank page.
 - **Capturing intra-engine tool composition rules.** Engines own
   that; the registry sees only the outer verb. Not this ADR's
   business.
+
+## Revision 2026-12-05: the revisit
+
+*Proposed. This is the revisit the Decision section above anticipated, not a departure from it. Where this section and the body above differ, this section wins, once approved.*
+
+### Why now: an indicator fired
+
+The first indicator above ("real user queries that consistently fail single-SPO routing … because they're shaped as chains") has now been measured. The measurement also showed that this ADR's starting assumption was wrong.
+
+**Planning never delivered a second half.** In the two-part run of 2026-12-04, read from engine O's routing log, every run of a whole two-part question (9 of 9) routed one verb only: the first half's. It happened in two ways:
+
+- **One task (7 of 9).** The planner (`DecomposeQuery`, run by `create_task_plan`) kept the question as one task, whose wording named both halves. Routing picked one verb, the first half's.
+- **Two tasks, each reset (2 of 9).** The planner did split the question, but engine O's `/plan` reset each task to the whole question. So both tasks routed to the first half's verb.
+
+So shape 1 in the Context ("`DecomposeQuery` already covers this") did not hold for these questions. Repairing the reset alone would fix the second way only. The planner itself does not reliably split. (This was read from routing only. Whether a card covered the second half anyway was not read.)
+
+### What this revision retires from the body above
+
+- **Context, shape 1:** "`DecomposeQuery` already covers this." Measured as not true (above).
+- **Decision:** "Decision deferred." It is replaced by the three decisions below. The pre-committed framing stands. Intra-domain chains stay in engines, and cross-engine chains route through `/find_path`.
+- **Sketch, step 1:** "`ExtractIntent` … No new fields. Multi-SPO awareness is added downstream." The split into parts now comes from a model stage that reads the question (below), not from `ExtractIntent`.
+- **Sketch, steps 2–3:** pairing up resolved `entity_refs` as path endpoints, and the observation-versus-artifact heuristic. Both ends of a path now come from declarations (below), not from entities heard in the question.
+- **Alternatives, "Always try `/find_path` first … vs only when ExtractIntent flags a multi-step query":** decided as "only when flagged", with the flag set by the parts stage, not by `ExtractIntent`.
+
+### Decision: the parts of a question
+
+A question is split into at most three **parts**, each in the person's own words. Each part is then routed on its own to one (subject, action) pair. The pair is chosen from the actions the graph allows for that subject: one model call to split and shortlist subjects, and one to pair each part with an action. The planner's split is not used for routing. `IAGENT_ROUTING_SKIP_PLAN` (#679) is the switch that takes it out; it defaults to today's behaviour.
+
+- **Independent parts** are routed separately and shown side by side, one card per part in the order asked.
+  - Each part is gated on its own, as the person. One part can be refused while the other is answered, and the refused part shows its own refusal card in its place.
+- **Parts sharing a subject** ("what has failed on CSI-5001, and where is that part used") are independent parts. They are not a chain.
+  - A word that points back to something the person named ("that part", "its budget") is not a dependency. The subject is resolved once, and both parts take it.
+  - A control both parts take is shown once, above the cards. That is only when both actions declare a slot of the same kind and the same value was heard.
+  - When one action answers every part about the same subject, the parts collapse into one. Two parts that pair the same subject with the same verb also collapse into one.
+- **Dependent parts** keep `/find_path` as the rule (next section).
+
+### Decision: dependent parts go through `/find_path`
+
+A part may be about an earlier part's **answer** ("which parts does PCN26-184 affect, and where is each of those parts used"). The parts stage marks such a part, and **the mark is a hint only**. It triggers a graph check through `/find_path`, and the graph decides whether a chain exists and what it is. Neither model call decides the chain.
+
+1. **The ends of the path come from declarations, with no model call.**
+   - The start is K, the class that a dimension of the earlier part's output refers to. This is the output-class declaration of `grain` and `refers_to`, in the terms of the finance data contract.
+   - The end is the output class of the later part's chosen action.
+   - An output that declares no class-valued dimension has no K. Then there is no check, and rule 3 applies.
+2. **A path is found.** The graph's chain runs, whether or not it uses the verb the pairing stage chose.
+   - A one-step chain is **for each** (next section).
+   - The longest chain that may run is an open question (below). Until it is settled, a longer chain is shown on a card naming its steps, and it is not run.
+3. **No path is found.**
+   - If the later part's own words name a subject that resolves, it runs on its own, side by side.
+   - Otherwise the part is answered with a card. The card says what the part needed, and that no allowed chain takes it. The card is not a guess.
+4. **Every step is gated as the person.**
+   - `/find_path` searches the whole graph. It filters on cost class and human approval only, not on person or domain.
+   - So each step it returns is checked against the person's own allowed actions before it runs. A step the person may not take is never run, and the part gets the card.
+   - A later step sees only the earlier step's rows, which were already gated.
+5. **`/find_path` is called only when a part is marked.** That answers Open question 2.
+   - A missed mark means the part is routed on its own words.
+   - A wrong mark costs one graph lookup, and no longer costs an answer.
+
+### Decision, new: combining results
+
+**Code decides which combinations are valid,** from the chosen actions' declared outputs, with no model call:
+
+| combination | valid when | what code does |
+| --- | --- | --- |
+| side by side | always | one card per part, in the order asked |
+| for each | `/find_path` found a one-step chain from K, the class that a dimension of the earlier output's `grain` refers to. That step's action takes K either as its subject (its `input_uri` is K or a superclass of K) or as a slot's referent | asks the later part once per distinct K among the earlier rows, up to a cap, and nests each answer under its row |
+| one time axis | both outputs declare the same period (`period`, with its `calendar`) | one chart with one shared period axis. Each series keeps its own unit and axis. Nothing is added across series |
+
+**The combination follows from the graph check, not from a model's pick.**
+- If a part is marked and a chain is found, the combination is for each.
+- Otherwise it is side by side.
+- One time axis is offered only where the declarations allow it.
+- The model is not asked to choose a combination. In the replay, the model's own choice of combination added misses and nothing else.
+
+**Rules for every combined answer:**
+- **Code combines, and the model never computes.** Every figure on the canvas is one an action returned, or the result of a named, tested combination in code. Any sentence written about the canvas may only quote figures already on it.
+- **The cap.** It comes from the action, with a default of 10. The canvas says "10 of 34 shown"; it never drops rows silently.
+- **Errors and refusals.** A failure on one row shows on that row and does not fail the others. Each card keeps its own provenance and "as of", and a combined card shows both.
+- **An undeclared output is shown side by side only.** That is the safe default.
+- **Arithmetic across parts comes later.** That covers a sum over a for-each, or a difference or ratio of two aligned series. It is allowed only where a measure is declared additive over the dimension and the units match. The model can choose such a function and never performs it.
+
+### Where the evidence stands
+
+The decisions above are about where each choice is made. They do not adopt the two prompts. The overnight replay of 2026-12-05, which ran the prompts against today's routing on recorded inputs, says the prompts are not ready to switch on:
+
+- **One-part questions:** the right verb in 244 of 270 runs, against today's 259.
+  - The gap is two questions whose misses repeat in every round. On the other 28 questions it was 244 of 252, against 241 of 252.
+- **Two-part questions, fully right:**
+
+  | question | runs fully right |
+  | --- | --- |
+  | A | 22 of 27 |
+  | B | 1 of 27 (a wrong "needs" mark. Under the graph check it costs a lookup rather than the answer, but that is not measured) |
+  | C | 10 of 27 |
+
+- **Model time:** about twice today's (median 23.2 s against 10.7 s). The planner was in neither arm, so what removing it saves is not measured.
+
+The prompts stay behind a setting that is off by default. They are switched on only after a replay of their fixes matches today's routing on one-part questions.
+
+### Open questions, revised
+
+1. ~~Where does the (start_uri, end_uri) picker live?~~ Settled: in code, from output-class declarations. There is no new endpoint and no model call.
+2. ~~Always try `/find_path` first?~~ Settled: only when a part is marked.
+3. **Per-step `sub_query`.**
+   - For a one-step for-each, nothing is synthesised. The later part's own words are its query, and code fills its subject or slot with each K.
+   - For a longer chain, this is still open.
+4. **Chain partial success.**
+   - Settled for for-each: a failure stays on its row.
+   - For a longer chain, still open. This includes whether the `path_break` fallback in the Sketch's step 5 stands.
+5. ~~Are entity-driven chains common enough?~~ Answered for chains that come from two-part questions. Discovery-driven chains (shape 3) are still unmeasured and remain out of scope.
+6. **New: the longest chain that may run** (`max_hops` for this use). Until it is set, only one step runs.
+7. **New: where the person gate on a chain lives.** One choice is a check per returned step against the person's allowed actions. The other is `/find_path` taking the person and filtering as it searches.
+8. **New: the valid-combination table is provisional** until output classes declare `grain`, `refers_to`, `period` and units. The table is then derived from those declarations and is no longer hand-written.
+
+### Order of work, each step measured before the next
+
+1. Planning can be switched off (#679, merged; off is not the default).
+2. The two prompts, behind a setting that is off by default. Their fixes are replayed first.
+3. Side by side, with shared controls.
+4. The row-key declaration, and for each through `/find_path`.
+5. The period declaration, and one time axis.
+6. Longer chains, after Open questions 3, 4, 6 and 7 are settled.
