@@ -17,19 +17,52 @@ from pathlib import Path
 _REPO = Path(__file__).resolve().parents[2]
 _ROOTS = ("src", "agent_fleet", "setup", "scripts")
 _SKIP_PARTS = {".venv", "__pycache__", "baml_client", "tests", "node_modules"}
-_NAME = re.compile(r"PASSWORD|SECRET|ACCESS_KEY|TOKEN|LANGGRAPH_POSTGRES_URI")
+_NAME = re.compile(r"PASSWORD|SECRET|ACCESS_KEY|API_KEY|TOKEN|LANGGRAPH_POSTGRES_URI")
 _URL_WITH_PASSWORD = re.compile(r"[a-z][a-z0-9+]*://[^/\s:@]+:[^/\s@]+@")
+#: THE ONE LITERAL AN `*_API_KEY` MAY FALL BACK TO, PENDING gov's RULING (#628 follow-up). "any" is
+#: the value `values.yaml` documents for an OpenAI-compatible server that wants no key (LiteLLM,
+#: vLLM): it is not a credential, and a server that does want one refuses it. Three reads use it
+#: today (`agent_fleet/llm_utils.py` twice, `agent_fleet/utils/embed.py`). It is accepted ONLY for
+#: an `API_KEY` name, and only this exact text.
+_NO_KEY_PLACEHOLDER = "any"
+#: The methods of `os.environ` that read a variable and can carry a default.
+_ENVIRON_READS = ("get", "setdefault")
 
 
-def _is_env_read(call: ast.Call) -> bool:
+def _environ_aliases(tree: ast.AST) -> set[str]:
+    """Names bound to `os.environ` in this module: `E = os.environ`, `from os import environ as E`."""
+    names = {"environ"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and _is_environ(node.value, names):
+            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.ImportFrom) and node.module == "os":
+            names.update(a.asname or a.name for a in node.names if a.name == "environ")
+    return names
+
+
+def _is_environ(node: ast.AST, aliases: set[str]) -> bool:
+    return (isinstance(node, ast.Attribute) and node.attr == "environ") or (
+        isinstance(node, ast.Name) and node.id in aliases)
+
+
+def _is_env_read(call: ast.Call, aliases: set[str] = frozenset({"environ"})) -> bool:
     f = call.func
-    if isinstance(f, ast.Attribute) and f.attr == "get":
-        v = f.value
-        return (isinstance(v, ast.Attribute) and v.attr == "environ") or (
-            isinstance(v, ast.Name) and v.id == "environ")
+    if isinstance(f, ast.Attribute) and f.attr in _ENVIRON_READS:
+        return _is_environ(f.value, aliases)
     if isinstance(f, ast.Attribute) and f.attr == "getenv":
         return True
     return isinstance(f, ast.Name) and f.id == "getenv"
+
+
+def _is_a_default(name: str, text: str) -> bool:
+    """A non-empty literal default for a credential name, or one that carries a URL password."""
+    if not text.strip():
+        return False
+    if _URL_WITH_PASSWORD.search(text):
+        return True
+    if not _NAME.search(name):
+        return False
+    return not ("API_KEY" in name and text == _NO_KEY_PLACEHOLDER)
 
 
 def _const_str(node: ast.AST) -> str | None:
@@ -49,8 +82,10 @@ def _literal_text(node: ast.AST) -> str:
 def find_credential_defaults(source: str) -> list[tuple[int, str]]:
     """(line, variable name) of every credential read that carries a non-empty default."""
     hits: list[tuple[int, str]] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Call) and _is_env_read(node) and node.args:
+    tree = ast.parse(source)
+    aliases = _environ_aliases(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _is_env_read(node, aliases) and node.args:
             name = _const_str(node.args[0])
             if name is None:
                 continue
@@ -62,14 +97,13 @@ def find_credential_defaults(source: str) -> list[tuple[int, str]]:
                     default = kw.value
             if default is None:
                 continue
-            text = _literal_text(default)
-            if text.strip() and (_NAME.search(name) or _URL_WITH_PASSWORD.search(text)):
+            if _is_a_default(name, _literal_text(default)):
                 hits.append((node.lineno, name))
         elif isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
             first, rest = node.values[0], node.values[1:]
-            if isinstance(first, ast.Call) and _is_env_read(first) and first.args:
+            if isinstance(first, ast.Call) and _is_env_read(first, aliases) and first.args:
                 name = _const_str(first.args[0])
-                if name and _NAME.search(name) and any(_literal_text(r).strip() for r in rest):
+                if name and _NAME.search(name) and any(_is_a_default(name, _literal_text(r)) for r in rest):
                     hits.append((node.lineno, name))
     return hits
 
@@ -99,6 +133,80 @@ def test_control_the_detector_flags_a_literal_default_and_not_an_empty_one():
     assert find_credential_defaults('import os\nx = os.getenv("DB_PASSWORD", "")\n') == []
     assert find_credential_defaults('import os\nx = os.getenv("DB_PASSWORD")\n') == []
     assert find_credential_defaults('import os\nx = os.getenv("DB_HOST", "localhost")\n') == []
+
+
+# The three forms gov planted in the mesh registrar on #628, which the census then missed. One
+# planted fixture per form; each was 0 hits before this widening.
+
+def test_control_an_api_key_with_a_literal_default_is_flagged():
+    assert find_credential_defaults('import os\nk = os.getenv("REGISTRY_API_KEY", "abc")\n') == [(2, "REGISTRY_API_KEY")]
+    assert find_credential_defaults('import os\nk = os.environ.get("REGISTRY_API_KEY") or "abc"\n') == [
+        (2, "REGISTRY_API_KEY")]
+    assert find_credential_defaults('import os\nk = os.getenv("REGISTRY_API_KEY")\n') == []
+
+
+def test_control_a_read_through_an_alias_of_environ_is_flagged():
+    assert find_credential_defaults('import os\n_E = os.environ\nk = _E.get("DB_PASSWORD", "abc")\n') == [
+        (3, "DB_PASSWORD")]
+    assert find_credential_defaults('from os import environ as _E\nk = _E.get("DB_PASSWORD", "abc")\n') == [
+        (2, "DB_PASSWORD")]
+    assert find_credential_defaults('from os import environ\nk = environ.get("DB_PASSWORD", "abc")\n') == [
+        (2, "DB_PASSWORD")]
+    # the alias is what makes it a read: the same call on any other mapping is not one
+    assert find_credential_defaults('_E = {}\nk = _E.get("DB_PASSWORD", "abc")\n') == []
+    assert find_credential_defaults('import os\n_E = os.environ\nk = _E.get("DB_PASSWORD")\n') == []
+
+
+def test_control_setdefault_on_environ_is_flagged():
+    assert find_credential_defaults('import os\nos.environ.setdefault("DB_PASSWORD", "abc")\n') == [
+        (2, "DB_PASSWORD")]
+    assert find_credential_defaults('import os\n_E = os.environ\n_E.setdefault("DB_PASSWORD", "abc")\n') == [
+        (3, "DB_PASSWORD")]
+    assert find_credential_defaults('import os\nos.environ.setdefault("DB_PASSWORD", value)\n') == []
+    assert find_credential_defaults('import os\nos.environ.setdefault("DB_HOST", "localhost")\n') == []
+
+
+def test_control_the_no_key_placeholder_is_accepted_only_for_an_api_key():
+    assert find_credential_defaults('import os\nk = os.getenv("OPENAI_API_KEY") or "any"\n') == []
+    assert find_credential_defaults('import os\nk = os.getenv("OPENAI_API_KEY", "any")\n') == []
+    assert find_credential_defaults('import os\nk = os.getenv("DB_PASSWORD") or "any"\n') == [(2, "DB_PASSWORD")]
+    assert find_credential_defaults('import os\nk = os.getenv("API_TOKEN", "any")\n') == [(2, "API_TOKEN")]
+    assert find_credential_defaults('import os\nk = os.getenv("OPENAI_API_KEY") or "anything"\n') == [
+        (2, "OPENAI_API_KEY")]
+
+
+#: Where the placeholder stands today, by file and variable. gov rules whether it stays or these
+#: reads refuse (#628 follow-up); either way a NEW use is a change this census must see.
+_PLACEHOLDER_USES = {
+    ("agent_fleet/llm_utils.py", "OPENAI_API_KEY"): 2,
+    ("agent_fleet/utils/embed.py", "LLM_API_KEY"): 1,
+    ("agent_fleet/utils/mem0_utils.py", "MEM0_OPENAI_API_KEY"): 1,
+}
+
+
+def _placeholder_uses(source: str) -> list[str]:
+    tree = ast.parse(source)
+    aliases = _environ_aliases(tree)
+    out = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+            first = node.values[0]
+            if (isinstance(first, ast.Call) and _is_env_read(first, aliases) and first.args
+                    and any(_const_str(r) == _NO_KEY_PLACEHOLDER for r in node.values[1:])):
+                out.append(_const_str(first.args[0]) or "")
+        elif isinstance(node, ast.Call) and _is_env_read(node, aliases) and len(node.args) > 1:
+            if _const_str(node.args[1]) == _NO_KEY_PLACEHOLDER:
+                out.append(_const_str(node.args[0]) or "")
+    return out
+
+
+def test_the_no_key_placeholder_stands_only_where_it_stood():
+    found: dict[tuple[str, str], int] = {}
+    for p in _source_files():
+        rel = p.relative_to(_REPO).as_posix()
+        for name in _placeholder_uses(p.read_text(encoding="utf-8", errors="replace")):
+            found[(rel, name)] = found.get((rel, name), 0) + 1
+    assert found == _PLACEHOLDER_USES
 
 
 # ---- the example compose file ------------------------------------------------------------------
