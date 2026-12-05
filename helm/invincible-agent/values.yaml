@@ -281,7 +281,16 @@ global:
     # to this digest; an unused tag answers 404; `0.4.6` is f5412de8 (the control).
     # f5069770..0ce6b50e changes no Dockerfile, package.json, entrypoint or workflow, and changes no
     # import.meta.env read.
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:bd4803316f821134609f7f3ce82f2a56d8e9149553b0375d6ae57eb9270a8f3d"
+    # RE-PINNED FOR 0.4.97: cortex-ui-0.4.7 -> cortex-ui-0.4.8 at
+    # b67a51302fe83813c753d99fd4ef5bdd4be8b483, index digest d2510f00 (linux/amd64 and linux/arm64).
+    # 0ce6b50e (0.4.7) is its ancestor, so every 0ce6b50e line above still holds. It adds:
+    # - a failure card that says its step and trace id on every kind of cause, not only a cause the
+    #   server recorded about its own run (cortex b67a5130; #659's early cards need it).
+    # Measured before pinning (2026-12-05, anonymous): `0.4.8`, the full sha and the digest resolve
+    # to this digest; an unused tag answers 404; `0.4.7` is bd480331 (the control).
+    # 0ce6b50e..b67a5130 changes no Dockerfile, package.json, entrypoint or workflow, and changes no
+    # import.meta.env read.
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:d2510f0089b1228ec24e98a74b1f676b672d32f1b44d1db2fc96e1bb1392c18f"
     # v2.45.2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
     "docker.io/alpine/git": "sha256:16ad8e788e1d3b0c30f18da8dde5c0ace3b187445a62d8af893b003ca1e70592"
     # 17.5.0-debian-12-r2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
