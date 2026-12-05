@@ -160,12 +160,10 @@ try:
     from tools import execute_cypher as _module_execute_cypher, get_neo4j_driver, read_rows
     from prompts import PERSONA_PROMPTS
     import graph_schema
-    from prompt_ceiling import OUTCOME as PROMPT_OVER_CEILING, PromptCeiling, ceiling_from_env, past_answers_within
 except ImportError:
     from .tools import execute_cypher as _module_execute_cypher, get_neo4j_driver, read_rows
     from .prompts import PERSONA_PROMPTS
     from . import graph_schema
-    from .prompt_ceiling import OUTCOME as PROMPT_OVER_CEILING, PromptCeiling, ceiling_from_env, past_answers_within
 
 # Phase 3 source attribution wraps `execute_cypher` inside the request
 # handler so each Cypher result's URI/IRI fields flow into
@@ -194,12 +192,19 @@ try:  # pragma: no cover - import path differs by runtime
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.restate_run_limit import RunSettings, add_cancel_handler, begin_run
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, past_answers_within, refusal_body
+    from utils.model_generations import GenerationRecordingClient, record_agent_model
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, past_answers_within, refusal_body
+    from agent_fleet.utils.model_generations import GenerationRecordingClient, record_agent_model
+
 # The Cypher-writing loop can take several minutes per question on a slow model host.
 RUN_SETTINGS = RunSettings.from_env(default_limit_s=900)
 #: Read once, so a bad value stops the engine here rather than a run later.
-PROMPT_CEILING_CHARS = ceiling_from_env()
-#: The status a run step ends with when its prompt was refused; the handler answers the refusal.
-_REFUSED_PROMPT = 413
+PROMPT_CEILING_CHARS = ceiling_from_env("E")
+b = CeilingClient(GenerationRecordingClient(b, text_enabled=False), PROMPT_CEILING_CHARS, "E",
+                  refuse=lambda reason: TerminalError(reason, status_code=REFUSED_PROMPT))
 #: A schema read that takes longer is given up on, and the run goes on without one.
 _SCHEMA_READ_S = 30.0
 service = Service("Neo4jExpertService", **RUN_SETTINGS.service_options())
@@ -869,7 +874,7 @@ get_graph_schema returns. Do not guess.
                     system_prompt_with_memory = system_prompt_with_segregation
 
                 # Initialize the LLM (configurable via env var, defaults to lightweight model)
-                model = get_smolagent_model()
+                model = record_agent_model(get_smolagent_model(), "neo4j_expert.model")
                 
                 # Calibration STEP CALLBACK — the reliable struggle source.
                 # step_callbacks fire DURING the run (once per ActionStep), so
@@ -929,7 +934,7 @@ paths and titles in your final_answer so the downstream formatter can render the
                 # Mirrors Engine A, the reference impl, which uses the same primitives.
                 # A prompt over the ceiling is refused in front of the call. smolagents wraps that
                 # raise, or at its last step turns it into an answer, so the refusal is read here.
-                ceiling = PromptCeiling(PROMPT_CEILING_CHARS, schema=db_schema_string, past=past_experience)
+                ceiling = PromptCeiling(PROMPT_CEILING_CHARS, "E", schema=db_schema_string, past=past_experience)
                 try:
                     result = await ctx.agent_run(agent, final_prompt, before_call=ceiling.check)
                 except Exception:
@@ -938,7 +943,7 @@ paths and titles in your final_answer so the downstream formatter can render the
                 if pdp_unavailable:
                     raise TerminalError("the authorizer could not be asked, or its answer could not be read", status_code=503)
                 if ceiling.refusal:
-                    raise TerminalError(ceiling.refusal, status_code=_REFUSED_PROMPT)
+                    raise TerminalError(ceiling.refusal, status_code=REFUSED_PROMPT)
                 
                 # Build the UI trace from `agent.memory.steps` (smolagents 1.24;
                 # the old `agent.logs` attribute is gone — the previous block
@@ -1043,7 +1048,7 @@ paths and titles in your final_answer so the downstream formatter can render the
                 try:
                     raw_agent_response, execution_trace = await ctx.run("run-smolagent", run_smolagent)
                 except TerminalError as exc:
-                    if exc.status_code != _REFUSED_PROMPT:
+                    if exc.status_code != REFUSED_PROMPT:
                         raise
                     refused_prompt = exc.message
             await ctx.run(
@@ -1055,8 +1060,7 @@ paths and titles in your final_answer so the downstream formatter can render the
         finally:
             _emit_calib()
         if refused_prompt is not None:
-            # The run's answer, so nothing retries it, in the form the card draws a refusal from.
-            return {"refused": True, "outcome": PROMPT_OVER_CEILING, "reason": refused_prompt}
+            return refusal_body(refused_prompt)
 
         # REPLAY SEAL — see the block comment at _SEAL_FAIL_AFTER_WORK. Placed AFTER the
         # try/finally so _emit_calib still runs, and after both ctx.run steps, so a replay
@@ -1110,7 +1114,12 @@ paths and titles in your final_answer so the downstream formatter can render the
             # Returns the Pydantic .model_dump() dict which Restate will serialize to JSON
             return baml_response.model_dump()
             
-        final_structured_dict = await ctx.run("format-baml", format_baml)
+        try:
+            final_structured_dict = await ctx.run("format-baml", format_baml)
+        except TerminalError as exc:
+            if exc.status_code != REFUSED_PROMPT:
+                raise
+            return refusal_body(exc.message)
         
         # --------------------------------------------------------------------------
         # Run 3: Save Successful Event to Memory

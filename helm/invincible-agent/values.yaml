@@ -270,7 +270,18 @@ global:
     # to this digest; the unused `0.4.99` and the short sha answer 404; `0.4.5` is fb41d2c2 (the
     # control). 15666695..f5069770 changes no Dockerfile, package.json, entrypoint or workflow, and
     # changes no import.meta.env read.
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:f5412de8b2c66b9c3b3f6afe94d382c88ee998e95d091ec1d85fa690cdcc56b8"
+    # RE-PINNED FOR 0.4.96 (architect via Chris, 2026-12-03): cortex-ui-0.4.6 -> cortex-ui-0.4.7 at
+    # 0ce6b50ea6a999c576510c9276773ff37124052e, index digest bd480331. f5069770 (0.4.6) is its
+    # ancestor, so every f5069770 line above still holds. It adds:
+    # - a failure card that says the recorded cause, and no longer "the engine did not answer" for a
+    #   cause that names no endpoint (cortex #68; the causes #649 records need it);
+    # - a warning that names its data module beside its label (cortex #69);
+    # - a waiting line that says the served stall bound (cortex #70; `stall_ms`, from #650).
+    # Measured before pinning (2026-12-03, anonymous): `0.4.7`, the full sha and the digest resolve
+    # to this digest; an unused tag answers 404; `0.4.6` is f5412de8 (the control).
+    # f5069770..0ce6b50e changes no Dockerfile, package.json, entrypoint or workflow, and changes no
+    # import.meta.env read.
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:bd4803316f821134609f7f3ce82f2a56d8e9149553b0375d6ae57eb9270a8f3d"
     # v2.45.2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
     "docker.io/alpine/git": "sha256:16ad8e788e1d3b0c30f18da8dde5c0ace3b187445a62d8af893b003ca1e70592"
     # 17.5.0-debian-12-r2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
@@ -418,9 +429,9 @@ postgresql:
     repository: "bitnamilegacy/postgresql"
     tag: "17.5.0-debian-12-r2"
   auth:
-    postgresPassword: "changeme-postgres"
+    postgresPassword: ""
     username: "iagent"
-    password: "changeme-iagent"
+    password: ""
     database: "iagent"
     persistence:
       enabled: true
@@ -428,6 +439,21 @@ postgresql:
       size: 10Gi
     initdb:
       scriptsConfigMap: "{{ .Release.Name }}-initdb"
+  # Electric's role confined to the projections database in pg_hba (off by default). Renders a ConfigMap; ONE POSTGRES
+  # RESTART at the roll (pg_hba is read at start). Normal AND `replication` lines: Electric's role matches only the
+  # projections database (a logical replication connection names its database, so that line admits the slot Electric
+  # opens there); every other database, physical replication and the local socket are rejected for it. The image's other
+  # lines are ASSUMED defaults (not readable from the chart; see templates/_helpers.tpl). Library image: `-c hba_file=`.
+  # Bitnami: the ConfigMap is mounted in /bitnami/postgresql/conf, which its scripts copy (inferred); it REFUSES without
+  # bitnamiDefaultsConfirmed. Always refuses unless postgresql.enabled, electric.enabled and electric.db.enabled (a rule
+  # keyed on Electric's role does nothing while Electric logs in as the main user).
+  electricHba:
+    enabled: false
+    authMethod: scram-sha-256
+    # bitnami only: set true AFTER reading pg_hba_file_rules on the live server (the default lines for that image are inferred).
+    bitnamiDefaultsConfirmed: false
+    # Optional: the default rows as read from the live server, replacing the assumed ones. Empty = the assumed defaults.
+    defaultLines: ""
 
 # Use this when postgresql.enabled=false (bring your own Postgres)
 externalPostgresql:
@@ -435,7 +461,7 @@ externalPostgresql:
   port: 5432
   database: "iagent"
   username: "iagent"
-  password: "changeme-iagent"
+  password: ""
 
 # ==========================================================================
 # Restate Server
@@ -644,14 +670,27 @@ agentFleet:
     BAML_LOG_LEVEL: "info"
     # Reasoning effort on the engine-o routing calls (OFF: none of these is set).
     # Each is read per call from the environment: low | medium | high (anything
-    # else is a warning and OFF). SUBJECT = ClassifyDomainIntent, VERB =
-    # ClassifyPredicate, SLOTS = FillVerbSlots. Unset = off; requests are
+    # else is a warning and OFF). INTENT = ExtractIntent, SUBJECT =
+    # ClassifyDomainIntent, VERB = ClassifyPredicate, SLOTS = FillVerbSlots.
+    # Unset = off; requests are
     # byte-identical to today's. Switching one on is a values change Chris
     # approves, with the routing baseline's before-and-after per combination in
     # hand.
+    # IAGENT_ROUTING_EFFORT_INTENT: "low"
     # IAGENT_ROUTING_EFFORT_SUBJECT: "low"
     # IAGENT_ROUTING_EFFORT_VERB: "low"
     # IAGENT_ROUTING_EFFORT_SLOTS: "low"
+    # Seconds a name-lookup provider's reply is kept, so the slots step reuses
+    # the subject step's lookup of the same name (OFF: unset; at most 60). Kept
+    # only for the same person, token, domains, question and name.
+    # IAGENT_ROUTING_LOOKUP_REUSE_S: "60"
+    # Skip the slots model call when the verb has one spoken slot and the
+    # subject step found the one thing the question names (OFF: unset).
+    # IAGENT_ROUTING_SKIP_KNOWN_SLOT: "1"
+    # Start the subject's model call beside the intent call (OFF: unset). Only
+    # for a model host that answers requests concurrently: on one that takes a
+    # call at a time it saves nothing.
+    # IAGENT_ROUTING_SUBJECT_WITH_INTENT: "1"
 
     # --- Embedding gateway (agent_fleet/utils/embed.py) ---
     # All Weaviate vector writes + reads in iagent code go through this
@@ -898,6 +937,15 @@ graphHost:
     name: graph-host
     tag: ""
   port: 8098
+  # engine-lg's checkpoints in their OWN database (DRAFT, off by default). When on, the Job in
+  # templates/checkpoints-database-job.yaml creates it (CONNECT revoked from PUBLIC) and GRAPH_HOST_POSTGRES_DSN below
+  # names it instead of the shared projections database. REFUSES to render unless electric.enabled and
+  # electric.db.enabled: the revoke excludes a role only when Electric logs in as its OWN role. The database starts
+  # EMPTY: in-flight checkpoints are Chris's decision (start empty, or copy the tables inside the window); the
+  # old tables stay until one graph has resumed on the new database.
+  checkpointsDatabase:
+    enabled: false
+    name: iagent_checkpoints
   env:
     # ── DURABLE CHECKPOINTING (R-012 shape) ───────────────────────────────────────────
     #
@@ -919,6 +967,10 @@ graphHost:
     # THE SAME DATABASE THE GATEWAY HUMAN TASKS USE — ruled, rather than a new one: a graph
     # that interrupts for a human and the task representing that interrupt belong in one
     # store, and two would make "did this resume" answerable only by joining across them.
+    #
+    # SUPERSEDED where graphHost.checkpointsDatabase.enabled is on (above): the census of 2026-11-26 found no
+    # transaction, connection, join, trigger or foreign key shared between the checkpoint tables and the
+    # human-task tables, so no code uses the one-store property. Off, this stays the one shared database.
     GRAPH_HOST_POSTGRES_DSN: "postgresql://$(BPMN_POSTGRES_USER):$(BPMN_POSTGRES_PASSWORD)@$(BPMN_POSTGRES_HOST):$(BPMN_POSTGRES_PORT)/$(BPMN_POSTGRES_DB)"
   resources:
     requests:
@@ -2155,6 +2207,19 @@ projector:
 # with the projector poll loop and watermark column when the
 # Restate+topic successor lands.
 # ==========================================================================
+
+# DATABASE SPLIT (step 4 of the sync-service exposure plan; DRAFT, OFF). A role with REPLICATION can decode every table
+# in its database whatever its SELECT grants say, so Electric's database must hold only the tables Electric may stream.
+# On (and only with electric.enabled): Dagster's tables and the LangGraph checkpoint tables get their own databases;
+# the projections stay in postgresql.auth.database. ON IS A DATA MOVE: the new databases start EMPTY, so Dagster's run
+# history restarts and in-flight graphs lose their checkpoints. Do not turn it on before Chris rules on Dagster history
+# (dump and restore, or restart) and the checkpoints are drained, with no Dagster run STARTED.
+databaseSplit:
+  enabled: false
+  databases:
+    dagster: iagent_dagster
+    checkpoints: iagent_checkpoints
+
 electric:
   enabled: true
   replicas: 1
@@ -2850,6 +2915,12 @@ topazSeed:
 #   * A clone failure stops the new pod starting; a rollout then holds on the old pod. EVERY pod
 #     start clones, so while the git host is down a restarted pod stays down, cortex-bff included.
 #     No boards to deliver? `components.cortex-bff: null` and cortex-bff never clones.
+#   * `contracts` holds the deployment's dataset contracts, and is rendered ONLY when
+#     `deliversContracts` is true (a row with `when: <key>` is skipped unless policyOverlay.<key>
+#     is true; an unknown key fails the render). A delivered `contracts/` REPLACES the image's for
+#     that pod, and the rows are then REQUIRED: the init step exits 1 if the repo lacks the
+#     directory. Deliver the calendars the contracts name in `fin_calendar/` too. Left false, no
+#     pod gets `DATASET_CONTRACT_DIR` and every pod reads the image's contracts.
 #   * Only the listed dirs reach a pod: the repo also holds users and grants, which an engine
 #     must not see. A row without `optional: true` whose dir is missing from the repo is fatal.
 policyOverlay:
@@ -2857,6 +2928,9 @@ policyOverlay:
   ref: ""                 # REQUIRED when enabled: a full commit sha or a tag. No default.
   path: ""                # repo subdirectory holding the dirs below; "" is the repo root
   mountPath: /policy-overlay
+  # true only when the policy repo at `ref` carries `contracts/` (and the calendars those contracts
+  # name, in `fin_calendar/`). Renders the rows marked `when: deliversContracts`.
+  deliversContracts: false
   # component -> the dirs that component is given, and the env its loader reads.
   components:
     engine-fin:
@@ -2865,12 +2939,15 @@ policyOverlay:
       - {dir: fin_instances, env: FIN_INSTANCE_OVERLAY_DIRS, optional: true}
       - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS, optional: true}
       - {dir: fin_variance_selection, env: FIN_VARIANCE_SELECTION_OVERLAY_DIRS, optional: true}
+      - {dir: contracts, env: DATASET_CONTRACT_DIR, when: deliversContracts}
     cortex-bff:
       - {dir: canvases, env: CANVAS_OVERLAY_DIRS, optional: true}
       - {dir: exports, env: INGEST_EXPORT_PROFILE_OVERLAY_DIRS, optional: true}
       - {dir: menu_blocks, env: MENU_BLOCK_OVERLAY_DIRS, optional: true}
       # the same measure rows engine-fin reads: their in-row `menu:` blocks are served by /menu_blocks
       - {dir: measure_verbs, env: MEASURE_VERB_OVERLAY_DIRS, optional: true}
+      - {dir: contracts, env: DATASET_CONTRACT_DIR, when: deliversContracts}
+      - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS, when: deliversContracts}
 
 # STARTUP sync for task_grant_sync ONLY (task_audience `actor` relations —
 # policy/sync/task_grant_sync.py), as a post-install/post-upgrade helm hook Job. Narrower than
