@@ -150,8 +150,17 @@ def test_3_control_methods_value_labels_cover_all_three_in_order():
 
 # -- 4. a label_column not determined by its dimension is refused -----------------------------------
 
-def _with_dimension(*, determined: bool) -> dict:
+def _old_ev() -> dict:
+    """EV_RAW in the OLD form: these tests pin the old reader (accepted for one release)."""
     raw = copy.deepcopy(EV_RAW)
+    raw["scope"] = raw["scope"]["column"]
+    raw["period"] = {k: v for k, v in raw["period"].items() if k not in ("label", "refers_to")}
+    raw.pop("dimensions", None)
+    return raw
+
+
+def _with_dimension(*, determined: bool) -> dict:
+    raw = _old_ev()
     raw["dimensions"] = {"control_account": {"class": "fin:ControlAccount", "label_column": "program_name"}}
     if determined:
         raw["dependencies"].append({"by": "control_account", "determines": ["program_name"]})
@@ -191,7 +200,7 @@ def test_4_a_label_column_must_be_declared_and_not_personal():
 
 
 def test_4_a_plain_class_string_is_unchanged():
-    raw = copy.deepcopy(EV_RAW)
+    raw = _old_ev()
     raw["dimensions"] = {"control_account": "fin:ControlAccount"}
     c = dataset_contracts._parse(raw)
     assert c.dimensions == (("control_account", "fin:ControlAccount"),) and c.dimension_labels == ()

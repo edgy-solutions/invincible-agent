@@ -57,7 +57,10 @@ def contract_text() -> str:
                 "  - {name: region, type: string, required: false, nullable: false}\n"
                 "  - {name: owner_email, type: string, required: false, personal_data: true}\n"
                 "  - {name: notes, type: string, required: false, nullable: false}\n")
-    return text + '\ndimensions: {region: "fin:Region"}\n'
+    # The shipped contract is in the new form, so `region` is a new-form entry. `fin#Region` is not a class
+    # engine-fin resolves, so it is an attribute.
+    anchor = '{class: "http://invincible-agent/fin#WorkPackage"}}  # [ev_fixture]\n'
+    return _sub(text, anchor, anchor + '  region: {label: "Region", refers_to: attribute}\n')
 
 
 def not_additive_over_work_packages(text: str) -> str:
@@ -592,11 +595,14 @@ def test_a_personal_column_is_never_offered_even_from_a_contract_the_loader_did_
         # control: the loader is the first guard, and refuses the same declaration
         (Path(t) / "ev_bad.yaml").write_text(
             contract_text().replace("contract_id: ev_group", "contract_id: ev_bad")
-            .replace('dimensions: {region: "fin:Region"}', 'dimensions: {region: "fin:Region", owner_email: "fin:Owner"}'),
+            .replace('  region: {label: "Region", refers_to: attribute}\n',
+                     '  region: {label: "Region", refers_to: attribute}\n'
+                     '  owner_email: {label: "Owner", refers_to: attribute}\n'),
             encoding="utf-8", newline="\n")
         with pytest.raises(ValueError, match="is personal data"):
             dc.load_contract("ev_bad", Path(t))
-    built = replace(c, dimensions=(*c.dimensions, ("owner_email", "fin:Owner")))
+    built = replace(c, dimensions=(*c.dimensions, ("owner_email", "fin:Owner")),
+                    dimension_decls=(*c.dimension_decls, ("owner_email", "Owner", ("attribute", ""))))
     assert "owner_email" in built.personal
     assert grouping.declared_dimensions(built, row_params=()) == ("control_account", "work_package", "region")
     # control: the same column, not marked personal, would be offered

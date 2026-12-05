@@ -62,7 +62,11 @@ def renamed(raw: dict, ren: dict, contract_id: str, roles=ROLES) -> dict:
     out = copy.deepcopy(raw)
     out["contract_id"] = contract_id
     out["grain"] = [f(c) for c in raw["grain"]]
-    out["scope"] = f(raw["scope"])
+    out["scope"] = ({**raw["scope"], "column": f(raw["scope"]["column"])} if isinstance(raw["scope"], dict)
+                    else f(raw["scope"]))
+    if raw.get("dimensions"):
+        out["dimensions"] = {f(k): ({**v, "label_column": f(v["label_column"])} if "label_column" in v else dict(v))
+                             for k, v in raw["dimensions"].items()}
     out["dependencies"] = [{"by": f(d["by"]), "determines": [f(c) for c in d["determines"]]}
                            for d in raw["dependencies"]]
     out["period"] = {**raw["period"], "column": f(raw["period"]["column"])}
@@ -363,6 +367,9 @@ def test_4_a_value_opens_under_its_mapping_and_is_stale_under_another(rw, monkey
     alt = f"{ca}_alt"
     other_raw = renamed(rw.orig_raw, rename_map(rw.orig_raw), "remapped")
     other_raw["hierarchy"] = [alt if c == ca else c for c in other_raw["hierarchy"]]
+    other_raw["dimensions"] = {(alt if k == ca else k): v for k, v in other_raw.get("dimensions", {}).items()} or None
+    if other_raw["dimensions"] is None:
+        del other_raw["dimensions"]
     other_raw["columns"] = other_raw["columns"] + [{"name": alt, "type": "string", "required": True,
                                                     "nullable": False}]
     for dep in other_raw["dependencies"]:
@@ -424,7 +431,8 @@ REFUSALS = {
     "two required roles missing": (lambda r: [r["roles"].pop("earned"), r["roles"].pop("actual")],
                                    "does not name the required role(s): earned, actual"),
     "scope none": (_scope_none, "`scope: none`; a program is the scope"),
-    "no period column": (lambda r: r["period"].pop("column"), "declares no `period.column`"),
+    "no period column": (lambda r: [r["dimensions"].update(fiscal_month={"label": "Month", "refers_to": "attribute"}),
+                                      r["period"].pop("column")], "declares no `period.column`"),
     "no hierarchy": (lambda r: r.pop("hierarchy"), "declares no `hierarchy`"),
     "a budget typed string": (lambda r: column(r, "project_budget").update(type="string"),
                               "does not type column(s) as numbers: project_budget"),
@@ -447,7 +455,8 @@ REFUSALS = {
         "planned column 'budgeted_cost' is not declared"),
     "a grain without the period": (lambda r: r.update(grain=["charge_no"]), "grain is not one row per"),
     "a grain with a column outside the hierarchy": (
-        lambda r: r.update(grain=["charge_no", "fiscal_month", "spare"]),
+        lambda r: [r.update(grain=["charge_no", "fiscal_month", "spare"]),
+                   r["dimensions"].update(spare={"label": "Spare", "refers_to": "attribute"})],
         "is not declared `additive_over` the extra key 'spare'"),
     "a program name the scope does not determine": (lambda r: _drop_dep(r, "project_code", "project_title"),
                                                     "does not declare project_title determined by project_code"),
@@ -493,13 +502,14 @@ def test_5_a_key_with_an_extra_column_is_refused_under_roles_unless_declared_add
     assert problems_of(raw_ev, tmp_path / "control") == [], "control"
     raw_ev["columns"].append({"name": "ver", "type": "string", "required": True, "nullable": False})
     raw_ev["grain"] = [*raw_ev["grain"], "ver"]
+    raw_ev.setdefault("dimensions", {})["ver"] = {"label": "Ver", "refers_to": "attribute"}
     assert any("is not declared `additive_over` the extra key 'ver'" in p
                for p in problems_of(raw_ev, tmp_path / "refused"))
 
 
 def test_5_the_generic_checks_hold_under_roles(raw_ev, tmp_path):
     assert problems_of(raw_ev, tmp_path / "control") == [], "control"
-    raw_ev["dimensions"] = {"spare": "fin:NoSuchClass"}
+    raw_ev["dimensions"][next(iter(raw_ev["dimensions"]))]["refers_to"] = {"class": "https://example.org/NoSuchClass"}
     assert any("does not resolve" in p for p in problems_of(raw_ev, tmp_path / "refused"))
 
 

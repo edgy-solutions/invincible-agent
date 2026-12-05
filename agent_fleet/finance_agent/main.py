@@ -3063,6 +3063,8 @@ _RESOLVABLE: dict[str, Optional[tuple[str, str, str]]] = {
     FIN + "Version":        None,
     FIN + "FiscalPeriod":   None,
 }
+assert asset_inputs._resolvable == frozenset(_RESOLVABLE), (
+    "asset_inputs holds a different set of resolvable classes than _RESOLVABLE; keep them one set")
 asset_inputs.register_resolvable(_RESOLVABLE)
 
 #: fin:PerformanceMeasurementBaseline is the `input_uri` of two verbs and is DELIBERATELY
