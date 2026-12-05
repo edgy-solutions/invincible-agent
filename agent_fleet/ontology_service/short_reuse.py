@@ -1,12 +1,13 @@
 """What engine O keeps for a few seconds within one question, and the settings that turn it on.
 
-Two things use this, each behind its own setting, and each is OFF when its setting is unset:
+Three things use this, each behind its own setting, and each is OFF when its setting is unset:
 
 * `IAGENT_ROUTING_LOOKUP_REUSE_S`: how many seconds a `mesh:resolveInstance` provider's reply is
   kept. One question looks the same name up twice, once for the subject and once for the slot.
   Each step still makes its own decision from the reply.
 * `IAGENT_ROUTING_SKIP_KNOWN_SLOT`: the slots model call is skipped when the verb has one spoken
   slot and the subject step already found the one thing the question names.
+* `IAGENT_ROUTING_SUBJECT_WITH_INTENT`: the subject's model call starts beside the intent call.
 
 THE KEY IS THE ASKER AND THE QUESTION. `asker_key` is the verified person, a sha256 of their own
 bearer, their domains and the question's exact words. With no verified person and bearer there is
@@ -30,6 +31,8 @@ _log = logging.getLogger(__name__)
 LOOKUP_REUSE_MAX_S = 60.0
 #: How long /resolve's one named thing waits for /fill_slots. The verb's model call is in between.
 NAMED_THING_TTL_S = 120.0
+#: How long an early subject call waits for /resolve. Planning is in between.
+EARLY_SUBJECT_TTL_S = 120.0
 
 
 def flag_on(name: str) -> bool:

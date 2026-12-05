@@ -537,6 +537,10 @@ ANSWERED_LATER = {
     # A background tick, with nobody to answer: a non-403 leaves the row untouched for the next tick,
     # and only a 403 holds it. A malformed answer therefore moves nothing.
     "src/iagent/gateway.py::_apply_manifest_leaf_block",
+    # The early subject step (off by default) runs /resolve's own code in a task with nobody to answer,
+    # and gives nothing but a model reply. /resolve makes every check again itself, and answers 503:
+    # test_the_subject_call_may_start_beside_intent.py::test_on_an_outage_is_still_resolves_503.
+    "agent_fleet/ontology_service/main.py::_ask_subject_early",
 }
 # Each of these arms re-raises the case that matters and turns the rest into something else, so the
 # row holds the guard a person read: any other raise in the arm would pass for this one.

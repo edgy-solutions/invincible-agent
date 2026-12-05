@@ -687,6 +687,10 @@ agentFleet:
     # Skip the slots model call when the verb has one spoken slot and the
     # subject step found the one thing the question names (OFF: unset).
     # IAGENT_ROUTING_SKIP_KNOWN_SLOT: "1"
+    # Start the subject's model call beside the intent call (OFF: unset). Only
+    # for a model host that answers requests concurrently: on one that takes a
+    # call at a time it saves nothing.
+    # IAGENT_ROUTING_SUBJECT_WITH_INTENT: "1"
 
     # --- Embedding gateway (agent_fleet/utils/embed.py) ---
     # All Weaviate vector writes + reads in iagent code go through this
