@@ -9619,17 +9619,91 @@ async def list_answers(
         raise HTTPException(status_code=503, detail="answer store unavailable")
 
 
+_NEWEST_IN_FOLD_CYPHER = """
+OPTIONAL MATCH (r:AnswerArtifact {rerun_of: $id})
+WHERE r.canvas_id IS NULL
+RETURN count(r) = 0 AS newest
+"""
+
+
+def _answer_is_newest(answer_id: str) -> bool:
+    """True when no AnswerArtifact re-runs this id without a canvas_id. Sync Neo4j read."""
+    with neo4j_driver.session() as session:
+        row = session.run(_NEWEST_IN_FOLD_CYPHER, id=answer_id).single()
+    return bool(row and row["newest"])
+
+
+async def _answer_controls(answer_id: str, rec: dict, resolved_intent: dict,
+                           current_user: User, request) -> Optional[dict]:
+    """The `controls` block, or None. Checked in order, each before any read made for controls:
+    the setting, the owner, the newest in its fold. The declaration read is the caller's own."""
+    from starlette.concurrency import run_in_threadpool
+    from iagent_pure.answer_controls import build_controls
+    from iagent_pure.slot_acceptance import decode_declarations
+    from .verb_lookup import find_compatible_verbs
+
+    if not _rerun_enabled() or not rec.get("is_owner"):
+        return None
+    try:
+        if not isinstance(resolved_intent, dict):
+            return None
+        verb_iri, subject_uri = resolved_intent.get("verb_iri"), resolved_intent.get("subject_uri")
+        if not verb_iri or not subject_uri:
+            return None
+        token = _user_bearer(request)
+        if not token:
+            return None
+        try:
+            if not await run_in_threadpool(_answer_is_newest, answer_id):
+                return None
+        except Exception:  # noqa: BLE001
+            logger.warning("answer controls: the newest check failed for %s; controls omitted", answer_id)
+            return None
+        # Every domain the caller holds now, not the default cell's: an answer asked under
+        # another cell can carry a measure the default cell does not offer.
+        entitled_domains = list(dict.fromkeys(
+            c.domain for c in current_user.entitlements.cells if c.domain
+        ))
+        if not entitled_domains:
+            return None
+        verbs, err = await asyncio.to_thread(
+            functools.partial(
+                find_compatible_verbs,
+                subject_uri,
+                entitled_domains,
+                ontology_url=_DAGSONTOLOGY_SVC_URL,
+                timeout=5.0,
+                on_behalf_of=current_user.authz_id or "",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        )
+        if err is not None:
+            # The error is never logged: it can carry the ontology URL.
+            logger.warning("answer controls: the declaration read failed for %s; controls omitted", answer_id)
+            return None
+        entry = next((v for v in verbs or [] if v.get("verb_iri") == verb_iri), None)
+        return build_controls(
+            answer_id, resolved_intent,
+            decode_declarations(entry.get("slots")) if entry else [], entry is not None,
+        )
+    except Exception:  # noqa: BLE001
+        # Controls never break the body; the exception is never logged.
+        logger.warning("answer controls: could not be built for %s; controls omitted", answer_id)
+        return None
+
+
 @app.get("/answers/{answer_id}/body", tags=["answers"])
 async def get_answer_body(
     answer_id: str,
     current_user: User = Depends(get_current_user),
+    request: Request = None,
 ):
     """ONE body, by id, under the SAME entitlement `/artifacts/{id}` applies. Archived answers
     stay readable: archive hides, it never revokes."""
     from .projector.apply_loop import _parse_json
 
     rec = await _entitled_artifact_rec(answer_id, current_user)
-    return {
+    body = {
         "id": str(rec["id"]),
         "rendered_output": _parse_json(rec.get("rendered_output")),
         "routing": _parse_json(rec.get("routing_inline")),
@@ -9638,6 +9712,10 @@ async def get_answer_body(
         "rerun_of": rec.get("rerun_of"),
         "outcome": rec.get("outcome"),
     }
+    controls = await _answer_controls(answer_id, rec, body["resolved_intent"], current_user, request)
+    if controls is not None:
+        body["controls"] = controls
+    return body
 
 
 class ArchiveRequest(_BaseModel):
