@@ -294,9 +294,10 @@ _URI = re.compile(r"https?://\S+")
 def _form_of(raw: dict) -> str:
     """`"new"` or `"old"`: which form the contract's declarations of what its dimensions refer to
     are written in. New when ANY of: `scope` is a mapping; a `dimensions` value is a mapping with
-    `refers_to` or `label`; `period` or `version_dimension` has `label` or `refers_to`. A contract
-    that declares no dimensions, no period, no version_dimension and `scope: none` is the same in
-    both forms, and reads as new. Everything else is old."""
+    `refers_to` or `label`; `period` or `version_dimension` has `label` or `refers_to`. Everything
+    else is old, `scope: none` with none of those included: under `scope: none` every grain key is an
+    extra grain key, and the new form declares each in `dimensions`, so a contract that declares none
+    is in the old form and is accepted, with its warning, for one release."""
     scope, dims = raw.get("scope"), raw.get("dimensions")
     if isinstance(scope, dict):
         return "new"
@@ -306,15 +307,13 @@ def _form_of(raw: dict) -> str:
     for block in (raw.get("period"), raw.get("version_dimension")):
         if isinstance(block, dict) and {"label", "refers_to"} & set(block):
             return "new"
-    if scope == "none" and all(raw.get(k) is None for k in ("dimensions", "period", "version_dimension")):
-        return "new"
     return "old"
 
 
 def _is_strict_new(raw: dict) -> bool:
-    """The new form with every rule of it applied: new, and not the contract that is the same in both forms."""
-    return _form_of(raw) == "new" and not (
-        raw.get("scope") == "none" and all(raw.get(k) is None for k in ("dimensions", "period", "version_dimension")))
+    """The new form, with every rule of it applied. No contract is exempt: one that reads as new is held
+    to all of it."""
+    return _form_of(raw) == "new"
 
 
 def _refuse_mixed(raw: dict) -> None:

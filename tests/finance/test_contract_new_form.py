@@ -109,12 +109,63 @@ def test_the_new_form_loads_and_the_old_form_is_the_control(tmp_path):
     assert o.version_label is None and o.version_refers_to is None and o.versions == ("A", "B")
 
 
-def test_scope_none_with_nothing_else_is_the_same_in_both_forms(tmp_path, caplog):
-    text = ("contract_id: sn\ngrain: [a]\nscope: none\ncolumns:\n"
-            "  - {name: a, type: string, required: true, nullable: false}\n")
+SN_COLUMN = "  - {name: a, type: string, required: true, nullable: false}\n"
+
+
+def test_scope_none_with_no_new_form_piece_is_the_old_form_and_is_warned(tmp_path, caplog):
+    # Under `scope: none` every grain key is an extra grain key, and the new form declares each one in
+    # `dimensions`. This contract declares none, so it is in the old form: it loads, with one warning.
+    text = "contract_id: sn\ngrain: [a]\nscope: none\ncolumns:\n" + SN_COLUMN
     with caplog.at_level(logging.WARNING, logger=dataset_contracts.log.name):
         c = load(tmp_path, text, "sn")
+    assert c.form == "old" and c.scope is None
+    assert len(caplog.records) == 1 and "sn" in caplog.records[0].getMessage()
+
+
+def test_a_scoped_contract_of_the_same_shape_is_warned_too(tmp_path, caplog):
+    # control: the warning is the old form's, not the scope's
+    text = "contract_id: sc\ngrain: [a]\nscope: a\ncolumns:\n" + SN_COLUMN
+    with caplog.at_level(logging.WARNING, logger=dataset_contracts.log.name):
+        c = load(tmp_path, text, "sc")
+    assert c.form == "old" and c.scope == "a" and len(caplog.records) == 1
+
+
+def test_scope_none_declaring_each_grain_key_is_the_new_form_and_is_not_warned(tmp_path, caplog):
+    # control: the same contract with its grain key declared in `dimensions` reads as new, passes the
+    # strict parse, and is not warned
+    text = ('contract_id: sd\ngrain: [a]\nscope: none\ndimensions:\n  a: {label: "A", refers_to: attribute}\n'
+            "columns:\n" + SN_COLUMN)
+    with caplog.at_level(logging.WARNING, logger=dataset_contracts.log.name):
+        c = load(tmp_path, text, "sd")
     assert c.form == "new" and c.scope is None and not caplog.records
+    assert c.dimension_decls == (("a", "A", ("attribute", "")),)
+
+
+def test_scope_none_with_a_grain_key_undeclared_is_refused_by_the_strict_parse(tmp_path):
+    # rule 4 holds for a `scope: none` contract in the new form: no exemption
+    text = ('contract_id: su\ngrain: [a, b]\nscope: none\ndimensions:\n  a: {label: "A", refers_to: attribute}\n'
+            "columns:\n" + SN_COLUMN + "  - {name: b, type: string, required: true, nullable: false}\n")
+    with pytest.raises(ValueError, match="b"):
+        load(tmp_path, text, "su")
+
+
+def _scopeless(tmp_path, cid, dims, scope="scope: none\n", grain="[a]", extra=""):
+    text = (f"contract_id: {cid}\ngrain: {grain}\n{scope}dimensions:\n{dims}columns:\n" + SN_COLUMN + extra)
+    return [p for p in asset_inputs.contract_problems(load(tmp_path, text, cid))
+            if p.startswith("dimension_without_scope")]
+
+
+def test_an_attribute_only_dimension_under_scope_none_is_refused_dimension_without_scope(tmp_path):
+    # `dimensions` (class members only) is empty here; `dimension_decls` is not, and is what is refused
+    got = _scopeless(tmp_path, "aa", '  a: {label: "A", refers_to: attribute}\n')
+    assert len(got) == 1 and "dimensions" in got[0], got
+    # control: a class dimension under `scope: none` is refused the same way
+    got = _scopeless(tmp_path, "ac", f'  a: {{label: "A", refers_to: {{class: "{FIN}WorkPackage"}}}}\n')
+    assert len(got) == 1 and "dimensions" in got[0], got
+    # control: the attribute-only contract under a scope raises no such problem
+    assert _scopeless(tmp_path, "as", '  a: {label: "A", refers_to: attribute}\n',
+                      scope=f'scope: {{column: p, refers_to: {{class: "{FIN}Program"}}}}\n', grain="[p, a]",
+                      extra="  - {name: p, type: string, required: true, nullable: false}\n") == []
 
 
 # 2. Each new-form refusal, rules 1 to 5, naming the column.
