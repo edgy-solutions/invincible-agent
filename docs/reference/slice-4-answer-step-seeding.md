@@ -81,6 +81,14 @@ more field of the provenance.
   low-confidence answer failing this too is correct: a shaky answer shouldn't seed a durable
   workflow regardless of the mechanism.
 
+**A confidence that was never read does not seed either (architect, 2026-12-04).** When engine O
+cannot read the model's confidence it stands at 0.5 and the reply is marked `confidence_unread`:
+in `/resolve`'s provenance for the subject, and as a field of `/classify_predicate`'s reply for the
+verb. The core refuses a marked subject or verb at any floor, read from the part itself or from its
+provenance block. Like `recall_override`, the mark does not reach `routing` until the S4 driver
+threads it; until then the subject's 0.5 is caught by the live `<= 0.50` proxy at the default
+floor, and nothing seeds in production because the core has no caller yet.
+
 ## 3.1 Producer-side prep (lands with the S4 driver) — invert the discard boundary, don't patch it a third time
 
 **Do NOT thread `recall_override` through as one more named field.** That is the third one-line
