@@ -82,10 +82,14 @@ fixes are applied, and none changed the design.
 
 Also open:
 - the time limit and the memory bound for a running overlay function (4.3, 4.3.1);
+- the name of a fourth re-run outcome, `failed`, for a run that ends before the engine gives a
+  verdict (9.2 step 10, Lane 1; fin agrees);
 - the rest of section 15.
 
 **What is built.** Step 1 is being built by Lane 1 and cortex, with fin's labels in draft PR #671.
-Section 3's grouping is next, for step 3. Nothing else is built.
+Section 3's grouping is being built by fin, behind 3.4's tests, for step 3. Nothing else is built.
+Section 6 is the outline of the contributor's guide; the guide is written once the decisions above
+are taken.
 
 ## The three requirements
 
@@ -114,7 +118,7 @@ Three rules apply to all of it:
 | 3. Group by any declared dimensions | fin | done 2026-12-04, with gov's tests in 3.4 |
 | 4. The test kit, and what a person sees when an overlay fails | fin | first draft below |
 | 5. One worked example, end to end | fin, with cortex's card | done 2026-12-04: referents and labels in the payloads, a filter on an attribute (5.5), the card on a canvas (5.6) |
-| 6. An outline for a contributor's guide | fin | first draft below |
+| 6. An outline for a contributor's guide | fin | outline below, ready for review |
 | 7. Delivery from the deployment's repository | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8, then with gov's); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618) |
 | 8. How the engine refuses an overlay | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8, then with gov's); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618) |
 | 9. The re-run route | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with gov's read); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618); revised again with cortex's read of 9 and gov's read of that revision: a left-out param keeps its stored value, a list is checked element by element, the 50 is settled; open items in 9.7 |
@@ -1234,45 +1238,83 @@ The two new answers:
 
 ## 6. An outline for a contributor's guide
 
-(fin.) For a deployment's own team, working in their own repository. Each chapter ends with a
-section listing the refusals the reader can meet, as the real-dataset guide's section 10 does.
+(fin.) For a deployment's own team, working in their own repository. The guide is written once this
+note's decisions are taken; this is its outline, chapter by chapter, with the section of this note
+each chapter draws from.
+
+Three rules hold for every chapter:
+- **It ends with the refusals the reader can meet**, each with its cause and its fix, as the
+  real-dataset guide's section 10 does.
+- **Every example uses an invented dataset**, as chapter 1 does.
+- **Every example is loaded by a test as written**, as chapter 1's is, so a guide that drifts from
+  the code goes red.
 
 1. **Bringing a real dataset.** The existing guide,
    [`bringing-a-real-finance-dataset.md`](../contracts/bringing-a-real-finance-dataset.md): the
    table, the roles, the contract, the calendar, the versions, the extra keys, and delivery.
-2. **The repository's layout.**
+   Unchanged, except that its statement that an extra key can only be summed away is replaced by
+   chapter 3.
+2. **The repository's layout.** (Section 7.)
    - `contracts/`, `fin_calendar/`, `measure_verbs/`, `fin_variance_selection/`, `measures/`
      (method rows).
    - The algorithms package, its `pyproject.toml`, and its `cases/`.
    - The kit as a development dependency, and the CI job that runs it.
-3. **Dimensions and labels.** Declaring the dimensions a person may group and filter by, their
-   labels, and value labels. What leaving a column out of `dimensions` does (section 3.3).
+3. **Dimensions, labels and what each output declares.** (Sections 3.3 and 18, and lane 74's and
+   fin's joint page.)
+   - The dimensions a person may group and filter by: the hierarchy levels, the contract's
+     `dimensions`, the extra keys and, where no version is asked for, the version. Never the
+     program scope, the period or a column marked personal.
+   - What leaving a column out does: it is never read, so it can't be grouped, filtered or shown.
+   - Labels and value labels for each dimension.
+   - `additive_over` on every numeric column. Grouping sums away every grain column not grouped by,
+     so a column that isn't additive over one of them is refused for that grouping. The chapter
+     works one example of each: a cost summed over work packages, and a budget-at-completion figure
+     that can't be summed over periods.
+   - What each output declares about a row: what it refers to (`refers_to`, in section 18.3's
+     form), its period (`calendar: dataset`), and its unit (a literal, compared exactly; absent
+     means dimensionless).
 4. **Selection rows.**
    - Choosing among methods per program (R-017's "selection per program").
    - Choosing the variance level, the materiality floor and the default version per program.
-5. **Writing an algorithm.**
-   - The two forms.
+5. **Writing an algorithm.** (Section 1.)
+   - The two forms, `per_group` and `over_periods`, and when each fits.
    - Reading roles, never columns.
-   - Typed parameters and their bounds.
-   - Declaring outputs and presentations.
+   - Typed parameters and their bounds: these are what a person can change on the card
+     (section 10), so a bound is also a limit on what a person can ask.
+   - Declaring outputs and presentations. A card is drawn only from the declaration, never by a
+     model (9.2), so an output the declaration can't draw is refused.
    - Money in `Decimal`.
-   - What the function may import.
-6. **Cases and the kit.**
+   - What the function may import. The list is a review aid that refuses an import statement off
+     the list, and nothing else (13.2). The guide says so plainly and claims no isolation: the trust
+     is the reviewed, pinned commit (13.5, point 4).
+6. **Cases and the kit.** (Section 4.)
    - Transcribing a clause into cases.
    - Running `measure-kit check`.
    - Reading its report and its mutant warnings.
    - Adding the guide's sample rows as a first test.
-7. **Pinning and delivering.** (From Lane 1's section 7.) Pinning a commit in the values, what
-   loads at start, and rolling it.
-8. **When it refuses.** Every refusal at start and at run time, with its cause and its fix, from
-   sections 4.2 and 8.
+7. **Pinning and delivering.** (Section 7.) Pinning a commit in the values, the files that are
+   copied (only `.py` source, the cases files and `measure-kit-report.json`), what loads at start,
+   and rolling it.
+8. **When it refuses.** (Sections 4.2, 8.5 and 9.2.)
+   - At start: every refusal of the loader, with its cause and its fix.
+   - At run time: 8.5's table in the reader's terms. Which refusals hide the figures
+     (`value_refused`), which keep the last applied figures dimmed (`measure_refused`), and why
+     the order of the checks guarantees that a withdrawn grant never keeps figures.
+   - The grouping refusals: a dimension not offered, a value not among the person's own, a column
+     not additive over what the grouping sums away, and too many groups (500 for `over_periods`,
+     2,000 for `per_group`), with "add a filter or group by fewer dimensions" as the fix.
+   - A run that ends before the engine gives a verdict (`failed`): what the person sees, and that
+     it is not the algorithm's fault.
 9. **Upgrading.** What an interface version change means, and running the kit for the next
    platform release before upgrading.
-10. **Before review.** The checks gov and saf apply (sections 12 and 13), written as a list the
-    deployment's own reviewer can run.
-
-Every example in the guide uses an invented dataset, as chapter 1 does, and every example is loaded
-by a test as written, as chapter 1's is.
+10. **Before review.** (Sections 12 and 13.) The checks gov and saf apply, written as a list the
+    deployment's own reviewer can run. The engine does not enforce these, so the reviewer must
+    read the code for each:
+    - no store, no network and nothing kept between calls (13.3);
+    - no file reads or writes (the "no I/O" of ADR-0053 section 3, which the check names in its refusal);
+    - the four ways code can load a module that the import check doesn't see: `__import__`,
+      `eval`, `exec` and the `__builtins__` route (13.2). A green import check says nothing
+      about them.
 
 ## 7. Delivery from the deployment's repository
 
@@ -1488,7 +1530,7 @@ gov's condition (4.3.1) settles the order: a refusal that keeps the figures (`me
 10. **A new stored answer is written, refused or not,** with:
     - `rerun_of: <of>`, `accepted_at`, `canvas_id` (empty for a single card), and `rerun_cause`: `control`, `data_changed` (9.4) or `canvas` (step 5);
     - `resolved_intent.settings` in step 1's shape. A value equal to the stored answer's keeps its stored `source`. A value changed on the card is `picked`. A value left out keeps its stored value and source. A value the stored answer never had, left out, is `default`;
-    - `outcome`: `applied`, `value_refused` or `measure_refused`. A refused re-run has no figures. The card draws `measure_refused` with the figures of the newest `applied` answer in the chain, dimmed and marked "not applied" (17.7 (2)). A fourth value, `failed` (Lane 1, step 2): the run ended before the engine gave a verdict: the re-run's `deadline_ms` or the stall watch fired, a worker was lost, or the launch or routing failed. It draws the ordinary failure card with its trace id and no figures, under the doubt rule, because nothing about the person was checked. Any body from 8.5's table is a verdict and keeps its own outcome, so a failure of the measure's own function stays `measure_refused` (rows 7 and 8) and the engine's 250 ms limit stays `value_refused` (row 6). cortex draws `failed` as the failure card; any other unknown value is still `value_refused`.
+    - `outcome`: `applied`, `value_refused`, `measure_refused` or `failed`. A refused re-run has no figures. The card draws `measure_refused` with the figures of the newest `applied` answer in the chain, dimmed and marked "not applied" (17.7 (2)). `failed` (Lane 1, step 2) means the run ended before the engine gave a verdict: the re-run's `deadline_ms` or the stall watch fired, a worker was lost, or the launch or routing failed. It draws the ordinary failure card with its trace id and no figures, under the doubt rule, because nothing about the person was checked. Any body from 8.5's table is a verdict and keeps its own outcome, so a failure of the measure's own function stays `measure_refused` (rows 7 and 8) and the engine's 250 ms limit stays `value_refused` (row 6). cortex draws `failed` as the failure card; any other unknown value is still `value_refused`.
 11. **The stream** sends the same events as a pick. Its last event carries the new answer's id, `rerun_of` and `outcome`, and cortex replaces the card's content in place (10.6.3).
 
 ### 9.3 The options read, and the search route for long lists
