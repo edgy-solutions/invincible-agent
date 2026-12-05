@@ -98,7 +98,7 @@ def test_the_period_vocabulary_and_row_cap_are_the_readers(contract):
 
 def test_every_name_the_contract_uses_is_a_declared_column(contract):
     cols = _columns(contract)
-    named = {*contract["grain"], contract["scope"], contract["period"]["column"], contract["status_period"]}
+    named = {*contract["grain"], contract["scope"]["column"], contract["period"]["column"], contract["status_period"]}
     for col in cols.values():
         named |= set(col.get("constant_within", ())) | set(col.get("additive_over", ()))
     for dep in contract["dependencies"]:

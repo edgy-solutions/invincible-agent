@@ -16,13 +16,15 @@ dataset:
 
 # One row per control account, version and period.
 grain: [control_account, version, period]
-scope: program_id
+scope: {column: program_id, refers_to: {class: "http://invincible-agent/fin#Program"}}
 
 dependencies:
   - {by: control_account, determines: [wbs_2, wbs_3, wbs_4, wbs_5]}
 
 period:
   column: period
+  label: "Period"
+  refers_to: {class: "http://invincible-agent/fin#FiscalPeriod"}
   calendar: us_federal_fy26
 
 # PMB is the performance measurement baseline; EAC-CTR and EAC-GOV are the contractor's and the
@@ -30,9 +32,19 @@ period:
 # `version_outside_list`, and a person who names any other version is refused before the read.
 version_dimension:
   column: version
+  label: "Plan version"
+  refers_to: {class: "http://invincible-agent/fin#Version"}
   values: [PMB, EAC-CTR, EAC-GOV]
 
 hierarchy: [wbs_2, wbs_3, wbs_4, wbs_5, control_account]
+
+# Every hierarchy level has an entry. The WBS levels are members of the WBS element class.
+dimensions:
+  wbs_2: {label: "WBS level 2", refers_to: {class: "http://invincible-agent/fin#WBSElement"}}
+  wbs_3: {label: "WBS level 3", refers_to: {class: "http://invincible-agent/fin#WBSElement"}}
+  wbs_4: {label: "WBS level 4", refers_to: {class: "http://invincible-agent/fin#WBSElement"}}
+  wbs_5: {label: "WBS level 5", refers_to: {class: "http://invincible-agent/fin#WBSElement"}}
+  control_account: {label: "Control account", refers_to: {class: "http://invincible-agent/fin#ControlAccount"}}
 
 columns:
   - {name: program_id, type: string, required: true, nullable: false}

@@ -642,7 +642,7 @@ def _nullable_bcws(doc):
 
 
 def _wrong_scope(doc):
-    doc["scope"] = "work_package"
+    doc["scope"]["column"] = "work_package"
     doc.pop("status_period", None)  # both keys need the scope's dependency, which this mutation moves
     doc.pop("hierarchy", None)
 

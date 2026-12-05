@@ -427,7 +427,7 @@ def test_each_row_reads_columns_the_contract_says_reduce_the_way_the_row_reduces
     for fn in (CUM, EAC):
         ds = _ds(raw_of(fn))
         assert (ds["urn"], ds["banner"]) == (contract["dataset"]["urn"], contract["dataset"]["banner"])
-        assert ds["scope"] == contract["scope"] and ds["period"] == contract["period"]["column"]
+        assert ds["scope"] == contract["scope"]["column"] and ds["period"] == contract["period"]["column"]
         assert ds["status"] == contract["status_period"]
         for col in ds["per_period"].values():          # summed over a program's rows at one period
             assert "work_package" in cols[col].get("additive_over", ()), (fn, col)

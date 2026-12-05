@@ -134,7 +134,7 @@ def _ev_versioned_raw():
     raw = yaml.safe_load(EV_CONTRACT.read_text(encoding="utf-8"))
     raw["columns"].append({"name": "version", "type": "string", "required": True, "nullable": False})
     raw["grain"] = [*raw["grain"], "version"]
-    raw["version_dimension"] = {"column": "version", "values": [PMB, CTR, GOV]}
+    raw["version_dimension"] = {"column": "version", "values": [PMB, CTR, GOV], "label": "Version", "refers_to": {"class": "http://invincible-agent/fin#Version"}}
     return raw
 
 

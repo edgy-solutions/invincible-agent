@@ -148,7 +148,9 @@ def _versioned_ev(tmp_path):
     raw = yaml.safe_load((REPO / "contracts" / "ev_fixture.yaml").read_text(encoding="utf-8"))
     raw["columns"].append({"name": "scenario", "type": "string", "required": True, "nullable": False})
     raw["grain"] = [*raw["grain"], "scenario"]
-    raw["version_dimension"] = {"column": "scenario", "values": ["BASE", "FORECAST"]}
+    # In the contract's own (new) form: the label and referent are ev_versions' declared version dimension.
+    declared = yaml.safe_load((REPO / "contracts" / "ev_versions.yaml").read_text(encoding="utf-8"))
+    raw["version_dimension"] = {**declared["version_dimension"], "column": "scenario", "values": ["BASE", "FORECAST"]}
     (tmp_path / "ev_fixture.yaml").write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
     return dataset_contracts.load_contract("ev_fixture", tmp_path)
 

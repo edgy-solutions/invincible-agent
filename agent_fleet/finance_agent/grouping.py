@@ -43,7 +43,11 @@ def declared_dimensions(contract: Any, *, row_params: Iterable[str],
     does not declare. `exclude` adds columns the ROW names in those roles."""
     scope, period, version = contract.scope, contract.period_column, contract.version_column
     row_params = set(row_params)
-    out: list[str] = [*contract.hierarchy, *(c for c, _ in contract.dimensions),
+    # New form: `dimension_decls` holds every declared dimension, an `attribute` one included; `dimensions`
+    # holds its class entries only, a subset. Old form: `dimensions` is all there is.
+    declared = ([c for c, _, _ in contract.dimension_decls]
+                if contract.form == "new" else [c for c, _ in contract.dimensions])
+    out: list[str] = [*contract.hierarchy, *declared,
                       *(k for k in contract.key if k not in (scope, period, version))]
     if version and not row_params & {"version", "version_a", "version_b"}:
         out.append(version)

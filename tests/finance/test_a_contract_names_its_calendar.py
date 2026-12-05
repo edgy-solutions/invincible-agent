@@ -84,17 +84,22 @@ def test_calendar_for_an_undeclared_id_names_it_and_the_declared(monkeypatch):
 def _raw(**over):
     raw = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
     raw.pop("period", None)
+    if "period" not in over:     # a period-less contract: the period column is then an extra grain key
+        raw["dimensions"] = {**raw["dimensions"], "period": {"label": "Period", "refers_to": "attribute"}}
     raw.update(over)
     return raw
 
 
+LR = {"label": "Period", "refers_to": {"class": "http://invincible-agent/fin#FiscalPeriod"}}
+
+
 def test_period_calendar_is_read():
-    assert dataset_contracts._parse(_raw(period={"calendar": B, "column": "period"})).calendar == B
+    assert dataset_contracts._parse(_raw(period={"calendar": B, "column": "period", **LR})).calendar == B
 
 
 def test_an_absent_period_or_a_period_without_a_calendar_is_none():
     assert dataset_contracts._parse(_raw()).calendar is None
-    assert dataset_contracts._parse(_raw(period={"column": "period"})).calendar is None
+    assert dataset_contracts._parse(_raw(period={"column": "period", **LR})).calendar is None
 
 
 @pytest.mark.parametrize("bad", [{"calendar": 3}, {"calendar": ""}, ["x"]])
