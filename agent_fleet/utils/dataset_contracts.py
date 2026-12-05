@@ -134,7 +134,7 @@ RULES = {
     "personal_data": "a reading row names a personal_data column the reading engine did not release",
     "duplicate_key": "more than one row for one grain tuple",
     "not_determined_by": "one value of a dependency's `by` column carries two values of a column "
-                         "it determines",
+                         "it determines (within one version, when the contract declares versions)",
     "null_value": "a column the contract declares nullable: false carries a null",
     "non_finite": "a column the contract declares numeric or float carries a NaN or an infinity",
 }
@@ -829,6 +829,13 @@ def check_contract_rows(df: Any, contract: Any, *, projected: bool = False) -> N
     of one read: one scope value's rows, or the whole asset under `scope: none`. A message names the
     columns, never a value.
 
+    A dependency is held WITHIN EACH VERSION when the contract declares versions and the frame carries the
+    version column (ruled 2026-12-03): a re-baselined budget, or a work package moved to another account in
+    a later version, is not a broken row. The version column is in the key, so every whole-row read carries
+    it. A dependency that determines the version column itself is held over the whole frame, because within
+    one version it could never fail. A projected frame without the version column is held over the whole
+    frame too: it cannot tell two versions apart, so it refuses.
+
     `projected=True` is for a read that selected only the columns it names (engine-fin's lookups).
     Such a frame may lack the whole key, or a dependency's `by`; those checks then hold over the
     columns it carries. The default is the whole-row read: a missing key column is an error there,
@@ -843,9 +850,10 @@ def check_contract_rows(df: Any, contract: Any, *, projected: bool = False) -> N
         present = [c for c in determined if c in df.columns]
         if not present or (projected and by not in df.columns):
             continue
-        counts = df.group_by(by).agg(pl.col(c).n_unique() for c in present)
+        version = contract.version_column
         for c in present:
-            if (counts[c] > 1).any():
+            within = [by, version] if version in df.columns and version not in (by, c) else [by]
+            if (df.group_by(within).agg(pl.col(c).n_unique())[c] > 1).any():
                 raise ContractViolation("not_determined_by",
                                         f"{c} is not determined by {by}: one {by} carries more than one {c}")
 

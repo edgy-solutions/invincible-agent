@@ -2093,6 +2093,10 @@ cortexBff:
   # the chart refuses any other value, and refuses "durable" unless supervisorService.enabled.
   # Set only by a measurement window's overlay, never in a shipped values file.
   answerPath: null
+  # Step 2 re-run of one card: the controls block, the re-run field on /orchestrate and the values search.
+  # Off: none of the three is served.
+  rerun:
+    enabled: false
   resources:
     requests:
       cpu: 100m
