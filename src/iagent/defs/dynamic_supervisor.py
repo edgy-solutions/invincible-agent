@@ -181,6 +181,39 @@ class SupervisorQueryConfig(Config):
     parent_span_id: str = ""
 
 
+#: PLANNING OFF. When this is on, `create_task_plan` makes no `/plan` call (the DecomposeQuery
+#: model call) and the plan is ONE task: the person's whole question, unreworded. Unset is off,
+#: which is today's behaviour. The person, their token and their domains travel on the run's
+#: config, not on the plan, so every later leg is unchanged.
+#:
+#: What only `/plan` supplied, and is absent while this is on:
+#:   * the HUD's concepts (`extracted_concepts`) and the task's `target_persona` are empty, as
+#:     on the gateway's one-task plan for an answered ask;
+#:   * Engine O is no longer reached in this op, so an outage surfaces at the subtask's
+#:     `/resolve` and verb legs (unreachable, then `infra_error`), not as a failure here.
+PLANNING_OFF_FLAG = "IAGENT_ROUTING_SKIP_PLAN"
+
+
+def _planning_off() -> bool:
+    """1, true, yes or on. Unset or empty is off; anything else but a plain "off" warns and is
+    off. The same reading as the other `IAGENT_ROUTING_*` switches, read per run."""
+    raw = (os.getenv(PLANNING_OFF_FLAG) or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw not in ("", "0", "false", "no", "off"):
+        logger.warning("%s=%r is not 1/true/yes/on; it is OFF", PLANNING_OFF_FLAG, raw)
+    return False
+
+
+def _one_task_plan(user_query: str) -> Dict[str, Any]:
+    """The plan without a planner: one task whose `sub_query` is the question VERBATIM. Composing
+    anything here would be the rewrite planning off exists to remove."""
+    return {
+        "tasks": [{"target_persona": "", "sub_query": user_query}],
+        "extracted_concepts": [],
+    }
+
+
 @op(out=DynamicOut(Dict[str, Any]))
 @step_spanned("supervisor.create_task_plan")
 def create_task_plan(context, config: SupervisorQueryConfig):
@@ -197,6 +230,9 @@ def create_task_plan(context, config: SupervisorQueryConfig):
         except Exception as e:
             logger.error(f"Failed to parse task_plan_json: {e}")
             raise e
+    elif _planning_off():
+        logger.info("Planning is off (%s): one task, the question as asked", PLANNING_OFF_FLAG)
+        plan = _one_task_plan(config.user_query)
     else:
         logger.info("Calling Engine O for task planning")
         # svc:supervisor via the helper THIS MODULE ALREADY DEFINES and already applies at the two
