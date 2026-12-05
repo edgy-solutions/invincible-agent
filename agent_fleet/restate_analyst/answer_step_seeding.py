@@ -14,6 +14,10 @@ Three guarantees:
     wrong answer is transient; a wrong answer SEEDED into a repeatable workflow is the error made
     durable and re-executable. The rule falls out of the slice's own principle — weak provenance
     shouldn't seed.
+  * NOT SEEDABLE from a reply whose confidence was never READ (architect, 2026-12-04). Engine O
+    marks a model reply whose confidence it could not read (`confidence_unread`); its confidence
+    then stands at 0.5 by rule, not by the model's judgment. A marked subject or verb never seeds,
+    whatever the floor.
   * INHERITS ENFORCEMENT — a seeded step is validated against the SEEDER's authorized sets
     (select-from-authorized-set). An answer is provenance, not authority; seeding is an
     alternate SOURCE, never an authz bypass.
@@ -33,6 +37,17 @@ _UNGROUNDED = {"", "UNKNOWN"}
 # answer's reported confidence at exactly this ceiling. Seeding treats a subject confidence AT OR
 # BELOW it as weak provenance. Kept in sync with recall_guard._RECALL_OVERRIDE_CEIL by intent.
 _WEAK_CONFIDENCE_CEIL = 0.50
+
+#: Engine O's mark on a reply whose model confidence it could not read
+#: (agent_fleet/ontology_service/readable_confidence.py, `MARK`; a test holds the two names equal).
+#: It may sit on the part itself or in its provenance block (design §3.1).
+_CONFIDENCE_UNREAD = "confidence_unread"
+
+
+def _confidence_unread(part: dict) -> bool:
+    provenance = part.get("provenance")
+    return bool(part.get(_CONFIDENCE_UNREAD)
+                or (isinstance(provenance, dict) and provenance.get(_CONFIDENCE_UNREAD)))
 
 
 def _is_weak_provenance(about: dict, *, confidence_floor: float) -> Optional[str]:
@@ -88,12 +103,18 @@ def seed_step_from_answer(
     if r.get("fallback"):
         return None, "answer was a generalist fallback — no grounded (subject, verb) to seed"
     about = r.get("about") or {}
+    action = r.get("action") or {}
     subject = str(about.get("uri") or "").strip()
-    verb = str((r.get("action") or {}).get("iri") or "").strip()
+    verb = str(action.get("iri") or "").strip()
     if subject in _UNGROUNDED:
         return None, "answer subject not grounded (UNKNOWN) — nothing to seed"
     if verb in _UNGROUNDED:
         return None, "answer verb not grounded (UNKNOWN) — nothing to seed"
+    # A confidence nobody read does not seed, at any floor: 0.5 there is the rule's, not the model's.
+    for name, part in (("subject", about), ("verb", action)):
+        if _confidence_unread(part):
+            return None, (f"answer {name} confidence could not be read ({_CONFIDENCE_UNREAD}) — "
+                          f"a confidence that was never read does not seed")
     # Weak provenance does not seed — a plausible-but-weak answer wrong-seeded into a durable
     # workflow makes the error re-executable (design §2.1). This gate is ANDed after grounding:
     # the subject/verb are present but resolved via the weak path.

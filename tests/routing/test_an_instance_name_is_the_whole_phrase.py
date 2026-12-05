@@ -300,7 +300,9 @@ def test_the_weak_path_appends_the_note_and_keeps_the_classifiers_subject():
     assert "_ir_rejected_match_note(instance_provenance)" in block
     assert re.search(r"_reason = f\"\{_reason\} \{_rejected_note\}\"", block)
     assert "resolved_uri=str(result.resolved_uri)" in block, "the subject returned must not change"
-    assert "provenance=_prov" in block, "provenance must survive the guard"
+    # `_with_unread_mark` returns the provenance itself, or a copy with the unread mark beside it.
+    assert re.search(r"provenance=(?:_with_unread_mark\()?_prov\b", block), \
+        "provenance must survive the guard"
     # the guard copies the provenance dict, so the record survives it
     from agent_fleet.ontology_service.recall_guard import recall_override_guard
     prov = {"instance_match": "not_specific", "instance_rejected_top": [{"why": "w"}]}

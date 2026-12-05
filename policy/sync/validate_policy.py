@@ -747,7 +747,7 @@ BFF_DELEGATE_ROUTES = ("human_tasks.register",)
 #: Engine O's route names a `door: engine-o` row may name (architect 11-19). Engine O owns the list
 #: (`agent_fleet/ontology_service/caller_binding.DELEGATE_ROUTES`) and this is a copy;
 #: tests/security/test_gateway_delegates_rail.py goes red when the two differ.
-ENGINE_O_DELEGATE_ROUTES = ("resolve_instance",)
+ENGINE_O_DELEGATE_ROUTES = ("resolve_instance", "declared_query")
 
 
 def _gd_doors() -> dict[str, tuple[str, ...]]:

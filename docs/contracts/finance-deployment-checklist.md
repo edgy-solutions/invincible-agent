@@ -29,6 +29,8 @@ The base `values.yaml` sets none of the `FIN_` keys.
 
 ## 2. The contract
 
+To bring a dataset whose columns have your own names (`roles`), with its own calendar, versions and extra keys, follow [bringing-a-real-finance-dataset.md](bringing-a-real-finance-dataset.md); the table below is the fixed-name form.
+
 | item | needed |
 |---|---|
 | `DATASET_CONTRACT_DIR` | no. Default: `/app/contracts` in the image, `<repo>/contracts` in a checkout |
@@ -49,7 +51,16 @@ column the scope determines; without it the program's name is its id). The other
 named here, because the contract already declares them: the program is the `scope` (never `none`),
 the period is `period.column`, and the control account and work package are the last two columns of
 `hierarchy` (so `period.column` and `hierarchy` are required). The grain must contain the work
-package and the period and lie within the hierarchy and the period. The budget is read in one of two
+package and the period. It may also hold **extra keys**: a key column that is not a hierarchy level,
+the period or the version column (a cost element, say). Each must be a required, `nullable: false`
+string column, and EACH of planned, earned and actual must list it in `additive_over`; a contract
+that does not is refused at boot, naming the amount column and the key, because an amount is never
+summed over a key silently. The built-ins sum planned, earned and actual over the extra keys to one
+row per (hierarchy path, period[, version]) before any measure sees them; the budget is never
+summed over them (it is determined by the program or by the work package, so it is the same on every
+row of a package, and a package whose rows disagree is refused). A drill and its row counts open to
+the finer rows the amount was computed from. A contract with no `roles` key keeps one row per
+(work package, period[, version]). The budget is read in one of two
 forms, whichever the dependencies declare: determined by the scope (the program's single budget), or
 determined by the work package (the program's budget is the sum of one value per work package, taken
 before the window, so a windowed read still sees every package's budget). That form reads every
@@ -61,7 +72,7 @@ role. A contract with no `roles` key reads exactly as before.
 A drill value (`fin_variance_drivers` rows) carries the fingerprint of the column map it was served
 under; changing the mapping makes an older value open as `drill_stale` (409).
 
-**A contract that declares versions: a built-in reads one.** When the contract declares `version_dimension`, every built-in that reads the dataset answers over ONE version, never a sum across versions. The version column may sit in the grain (it is its own dimension, never a role, the scope, the period or a hierarchy level). A built-in's row may declare `default_version`, one of the contract's versions (the engine refuses to start otherwise, naming the measure, the file, the default and the versions). Without a default the `version` slot is mandatory and a question that omits it is asked for one (422, the versions listed); with a default it is optional and the answer says `version_source: default`. The answer carries `version` and `version_source` and its provenance names the version; a drill value carries it, so a changed version is refused. A contract that declares no versions is unchanged, and a `version` sent to it is refused. Over a versioned contract a declared state row (TCPI and VAC in the sample) must list `version`, which is then required; boot refuses one that lists none.
+**A contract that declares versions: a built-in reads one.** When the contract declares `version_dimension`, every built-in that reads the dataset answers over ONE version, never a sum across versions. The version column may sit in the grain (it is its own dimension, never a role, the scope, the period or a hierarchy level). A built-in's row (and a variance-candidates row, which reads one version and must name it: a `version` param or a `default_version`) may declare `default_version`, one of the contract's versions (the engine refuses to start otherwise, naming the measure, the file, the default and the versions). Without a default the `version` slot is mandatory and a question that omits it is asked for one (422, the versions listed); with a default it is optional and the answer says `version_source: default`. The answer carries `version` and `version_source` and its provenance names the version; a drill value carries it, so a changed version is refused. A contract that declares no versions is unchanged, and a `version` sent to it is refused. Over a versioned contract a declared state row (TCPI and VAC in the sample) must list `version`, which is then required; boot refuses one that lists none.
 
 `tests/fixtures/fin_program_c/` is the worked example of a contract with its own names (a `roles` map), its own 13-period calendar, two declared versions and a work-package budget; `tests/finance/test_program_c_answers_every_function.py` serves the engine over it and checks every function against figures computed from its CSV.
 
