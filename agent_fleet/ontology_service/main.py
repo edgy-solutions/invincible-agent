@@ -17,6 +17,7 @@ Run: uvicorn agent_fleet.ontology_service.main:app --host 0.0.0.0 --port 8084
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import re
@@ -133,6 +134,16 @@ except ImportError:  # pragma: no cover
 PROMPT_CEILING_CHARS = ceiling_from_env("O")
 b = CeilingClient(GenerationRecordingClient(b), PROMPT_CEILING_CHARS, "O")
 b = CoalescingClient(b, log=logging.getLogger(__name__))
+# WHAT ONE QUESTION KEEPS FOR A FEW SECONDS (Chris's order, via the architect, 2026-12-03): a
+# provider's reply, and the one thing the question names. Both are off unless set; short_reuse.py
+# holds the key and the settings.
+try:
+    import short_reuse as _short_reuse  # type: ignore[no-redef]
+except ImportError:
+    from agent_fleet.ontology_service import short_reuse as _short_reuse
+_LOOKUP_REPLIES = _short_reuse.ShortStore()
+_NAMED_THINGS = _short_reuse.ShortStore()
+_EARLY_SUBJECTS = _short_reuse.ShortStore(maxsize=64)
 
 # Shared embedding helper (agent_fleet/utils/embed.py). Container flat-layout
 # and source-layout both supported. embed_query is for READ paths — it
@@ -1226,6 +1237,18 @@ def _relay_authorization() -> tuple[str, dict]:
             and _caller_binding._is_person(str(getattr(caller, "authz_id", "") or ""))):
         return "relay", {"Authorization": f"Bearer {token}"}
     return "none", {}
+
+
+def _asker_key(user_email: str, domains, query: str):
+    """Who is asking, with which token, in which domains, in which words: the key of everything
+    `short_reuse` keeps. None (keep nothing, read nothing) unless a VERIFIED PERSON's own bearer is
+    on this request, the one case in which a provider call carries the person."""
+    mode, headers = _relay_authorization()
+    if mode != "relay" or not user_email:
+        return None
+    # The person twice: who the token verified, and who the body (bound from the token) names.
+    person = (str(_current_caller().authz_id), user_email)
+    return _short_reuse.asker_key(person, headers.get("Authorization", ""), domains, query)
 
 
 def _session_expired_response() -> JSONResponse:
@@ -2875,6 +2898,31 @@ async def _call_resolver(
     return _outcome("ok", _parse_resolver_candidates(data.get("candidates"), provider))
 
 
+async def _call_or_reuse_resolver(
+    resolver: dict, identifier: str, query: str, *,
+    user_email: str = "", entitled_domains: list | tuple = (),
+) -> _ResolverOutcome:
+    """`_call_resolver`, or its reply to the same asker's same question and name from a few seconds
+    ago when `IAGENT_ROUTING_LOOKUP_REUSE_S` is set (off when unset).
+
+    ONLY AN ANSWER IS KEPT: an `ok` outcome, empty or not. A timeout, an error and a refused token
+    are asked again. The whole outcome is copied in and out, so nothing a caller edits reaches the
+    next one. Each caller still scopes, narrows and decides for itself."""
+    keep_s = _short_reuse.seconds("IAGENT_ROUTING_LOOKUP_REUSE_S", _short_reuse.LOOKUP_REUSE_MAX_S)
+    asker = _asker_key(user_email, entitled_domains, query) if keep_s else None
+    key = (resolver.get("provider") or "", resolver.get("endpoint_url", ""), identifier, asker)
+    if asker is not None and (kept := _LOOKUP_REPLIES.get(key)) is not None:
+        print(f"mesh:resolveInstance provider {key[0]!r}: reply reused for {identifier!r}")
+        reused = copy.deepcopy(kept)
+        reused.elapsed_s = 0.0
+        return reused
+    outcome = await _call_resolver(resolver, identifier, query,
+                                   user_email=user_email, entitled_domains=entitled_domains)
+    if asker is not None and outcome.status == "ok":
+        _LOOKUP_REPLIES.put(key, copy.deepcopy(outcome), keep_s)
+    return outcome
+
+
 def _parse_resolver_candidates(raw, provider: str) -> list:
     """A provider's `candidates` list as `_IRCandidate`s, skipping malformed rows. ONE parser for
     the HTTP answer and the in-process answer."""
@@ -3022,8 +3070,8 @@ async def _resolve_instance(
             _lookup_terms.append(_name)
 
     _entitled = list(entitled_domains or [])
-    tasks = [_call_resolver(r, term, query,
-                            user_email=user_email, entitled_domains=_entitled)
+    tasks = [_call_or_reuse_resolver(r, term, query,
+                                     user_email=user_email, entitled_domains=_entitled)
              for r in resolvers for term in _lookup_terms]
     outcomes: list[_ResolverOutcome] = await asyncio.gather(
         *tasks, return_exceptions=False
@@ -4069,6 +4117,108 @@ async def _resolve_docs_subject(request: ResolveRequest) -> SemanticResolutionRe
     )
 
 
+# ── INTENT AND SUBJECT SENT TOGETHER (Chris, 2026-12-03) ────────────────────────────
+#
+# OFF unless IAGENT_ROUTING_SUBJECT_WITH_INTENT is on. It is for a deployment whose model host
+# answers requests concurrently; on a host that takes one call at a time it gains nothing.
+#
+# /route_intent starts the subject step beside the intent call. That step is `resolve` itself, run
+# up to its model call, so the list of classes is the one /resolve would build for this person.
+# /resolve then builds its OWN list as it does today, and uses the early reply only when its own
+# request to the model is the same, byte for byte. Anything else calls the model as today.
+_STOP_AT_SUBJECT_CALL: ContextVar[bool] = ContextVar("engine_o_stop_at_subject_call", default=False)
+_EARLY_TASKS: set = set()  # a running task needs a strong reference
+
+
+class _SubjectCallReady(Exception):
+    """Raised by `resolve` in the early step only, in place of its model call."""
+
+    def __init__(self, call: dict, top_uri: str) -> None:
+        super().__init__("the subject call is ready")
+        self.call, self.top_uri = call, top_uri
+
+
+class _EarlySubject:
+    """One early subject call: the hash of the request sent, and the running call. Both are None
+    until the class list is ready."""
+
+    def __init__(self) -> None:
+        self.loop = asyncio.get_running_loop()
+        self.key: str | None = None
+        self.call: asyncio.Future | None = None
+
+
+def _early_subject_log(outcome: str) -> None:
+    print(f"[Engine O] early subject call: {outcome}", flush=True)
+
+
+async def _ask_subject_early(request: ResolveRequest, early: _EarlySubject, held_as: str) -> None:
+    _STOP_AT_SUBJECT_CALL.set(True)
+    try:
+        await resolve(request)
+        return  # answered without the model: there is no call to make early
+    except _SubjectCallReady as ready:
+        call, top_uri = ready.call, ready.top_uri
+    except Exception as exc:  # noqa: BLE001 -- /resolve meets and reports the same failure itself
+        _early_subject_log(f"not started ({type(exc).__name__})")
+        return
+    if await _preempted_subject_is_unanswerable(top_uri, list(request.domains)):
+        return  # /resolve asks the providers about intent's names first, and may need no model call
+    key = await b._key("ClassifyDomainIntent", (), call)
+    if key is None:
+        return
+    # The awaits above take time. /resolve may have taken the entry in it, or a conversational
+    # question dropped it: then nobody reads a reply, so no call starts. No await from here on.
+    if _EARLY_SUBJECTS.get(held_as) is not early:
+        return
+    early.call = asyncio.ensure_future(b.ClassifyDomainIntent(**call))
+    # Retrieve it: an early call nobody takes must not warn about its exception.
+    early.call.add_done_callback(lambda t: t.cancelled() or t.exception())
+    early.key = key
+    _early_subject_log("started")
+
+
+def _start_subject_early(query: str, user_email: str, domain: str | None, domains: list[str]):
+    """Start the subject step for this question, and return its key; None when nothing started.
+    ``domain`` is the caller's own first domain, as the supervisor sends it to /resolve."""
+    if not _short_reuse.flag_on("IAGENT_ROUTING_SUBJECT_WITH_INTENT"):
+        return None
+    key = _asker_key(user_email, domains, query)
+    if key is None:
+        return None
+    early = _EarlySubject()
+    _EARLY_SUBJECTS.put(key, early, _short_reuse.EARLY_SUBJECT_TTL_S)
+    task = asyncio.create_task(_ask_subject_early(
+        ResolveRequest(query=query, user_email=user_email, domain=domain, domains=domains), early, key))
+    _EARLY_TASKS.add(task)
+    task.add_done_callback(_EARLY_TASKS.discard)
+    return key
+
+
+async def _early_subject_reply(request: ResolveRequest, call: dict):
+    """The early reply to exactly this request, waited for if it is still running; None: ask the
+    model. One use: a second /resolve for the same question asks."""
+    if not _short_reuse.flag_on("IAGENT_ROUTING_SUBJECT_WITH_INTENT"):
+        return None
+    key = _asker_key(request.user_email, request.domains, request.query)
+    early = _EARLY_SUBJECTS.take(key) if key is not None else None
+    if early is None:
+        return None
+    if early.call is None or early.loop is not asyncio.get_running_loop():
+        _early_subject_log("not used (it had not started)")
+        return None
+    if early.key != await b._key("ClassifyDomainIntent", (), call):
+        _early_subject_log("not used (the request is different)")
+        return None
+    try:
+        result = await early.call
+    except Exception as exc:  # noqa: BLE001 -- the model is asked again, as today
+        _early_subject_log(f"failed ({type(exc).__name__}), asking again")
+        return None
+    _early_subject_log("used")
+    return result
+
+
 @app.post("/resolve", response_model=SemanticResolutionResponse)
 async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
     """Resolve a natural-language query to a canonical ontology URI using Late Binding.
@@ -4079,6 +4229,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
     3. Call BAML ClassifyDomainIntent to strictly select the best match.
     """
     request, _ = await _bound(request, route="resolve", grant_field="domains")
+    _forget_named_thing(request)
     # Step 0: a DOCS caller's subject is a page. None means "not a DOCS question, or no page
     # won", and the class contest below runs exactly as before.
     _docs_bound = await _resolve_docs_subject(request)
@@ -4393,6 +4544,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                         provenance=instance_provenance,
                         mode=retrieval_mode,
                     )
+                _remember_named_thing(request, entity_ref, instance_subject)
                 return SemanticResolutionResponse(
                     resolved_uri=instance_subject,
                     confidence_score=0.9,
@@ -4437,12 +4589,14 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         )
 
     # Step 3: Call BAML function with strictly constrained enum
+    _call = {"query": request.query, "domain": request.domain,
+             "baml_options": {"tb": tb, **routing_call_options("SUBJECT")}}
+    if _STOP_AT_SUBJECT_CALL.get():
+        raise _SubjectCallReady(_call, str(candidates[0].get("uri") or ""))
     try:
-        result = await b.ClassifyDomainIntent(
-            query=request.query,
-            domain=request.domain,
-            baml_options={"tb": tb, **routing_call_options("SUBJECT")},
-        )
+        result = await _early_subject_reply(request, _call)
+        if result is None:
+            result = await b.ClassifyDomainIntent(**_call)
     except Exception as exc:
         raise HTTPException(
             status_code=502,
@@ -4496,6 +4650,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                     excluded=_gate_excluded,
                     mode=retrieval_mode,
                 )
+            _remember_named_thing(request, identifier, instance_subject)
             return SemanticResolutionResponse(
                 resolved_uri=instance_subject,
                 confidence_score=max(result.confidence_score, 0.9),
@@ -5477,6 +5632,62 @@ def _parse_slots_reply(text: Any) -> Any:
     return out
 
 
+class _KnownSlot(BaseModel):
+    """What the slots model call would have returned, when there was no need to make it."""
+    slots_json: str
+    confidence: float = 0.9
+    reasoning: str = ""
+
+
+def _forget_named_thing(request: ResolveRequest) -> None:
+    """Drop what an earlier ask of the same words kept. `/resolve` calls this before it decides
+    anything, so no path out of it leaves an older answer for `/fill_slots`."""
+    if _short_reuse.flag_on("IAGENT_ROUTING_SKIP_KNOWN_SLOT"):
+        key = _asker_key(request.user_email, request.domains, request.query)
+        if key is not None:
+            _NAMED_THINGS.take(key)
+
+
+def _remember_named_thing(request: ResolveRequest, name: str, class_uri: str) -> None:
+    """Keep the ONE thing this question names for `/fill_slots`. Nothing is kept when intent or
+    the subject call heard any other name: which of two names a slot takes is the model's to say."""
+    if not _short_reuse.flag_on("IAGENT_ROUTING_SKIP_KNOWN_SLOT"):
+        return
+    key = _asker_key(request.user_email, request.domains, request.query)
+    heard = {str(n).strip().casefold() for n in (name, *request.entity_refs) if str(n).strip()}
+    if key is not None and len(heard) == 1:
+        _NAMED_THINGS.put(key, (name, class_uri), _short_reuse.NAMED_THING_TTL_S)
+
+
+async def _known_slot(request: FillSlotsRequest, by_name: dict[str, dict]) -> _KnownSlot | None:
+    """The slots reply without a model call, or None: ask the model.
+
+    Not None only when `IAGENT_ROUTING_SKIP_KNOWN_SLOT` is on, the verb declares exactly ONE
+    spoken slot, that slot takes one thing of a declared kind, and `/resolve` found, for this same
+    asker and question, one named thing of that kind. It gives the NAME, as the model does: the
+    acceptance and the resolving below run unchanged and put the value in the slot's own form."""
+    if not _short_reuse.flag_on("IAGENT_ROUTING_SKIP_KNOWN_SLOT") or len(by_name) != 1:
+        return None
+    (slot, decl), = by_name.items()
+    referent = decl.get("referent")
+    if (not referent or decl.get("values") or decl.get("narrowed_by")
+            or str(decl.get("type") or "").startswith(("list[", "set[", "tuple["))
+            or _docs_pool_applies(request.acting_domains, request.subject_uri)):
+        return None
+    key = _asker_key(request.user_email, request.acting_domains, request.query)
+    found = _NAMED_THINGS.get(key) if key is not None else None
+    if found is None:
+        return None
+    name, class_uri = found
+    if class_uri != referent:
+        chained = await _attach_class_chains([{"instance_id": name, "class_uri": class_uri}])
+        if not any(referent in (c.get("class_chain") or []) for c in chained):
+            return None
+    return _KnownSlot(slots_json=json.dumps({slot: name}),
+                      reasoning=f"{name!r} is the one thing the question names and {slot} is the "
+                                "verb's one spoken parameter; no model call was made")
+
+
 @app.post("/fill_slots", response_model=FillSlotsResponse)
 async def fill_slots(request: FillSlotsRequest):
     """Extract the parameters the speaker named, for an already-routed verb.
@@ -5510,6 +5721,9 @@ async def fill_slots(request: FillSlotsRequest):
         # was never projected. Do not spend a model call to be told nothing.
         return FillSlotsResponse(reasoning="verb declares no spoken parameters")
 
+    filled = await _known_slot(request, by_name)
+    if filled is not None:
+        print(f"[Engine O] fill_slots: model call skipped for {request.verb_iri}, its one slot is known")
     try:
         # THE ANCHOR. Empty when nothing declares a calendar, and the prompt treats empty as
         # "resolve no relative period" — so a verb with no period slot is unaffected and a
@@ -5518,13 +5732,14 @@ async def fill_slots(request: FillSlotsRequest):
         _slots_kw = {}
         if _slots_opts := routing_call_options("SLOTS"):
             _slots_kw["baml_options"] = _slots_opts
-        filled = await b.FillVerbSlots(
-            question=request.query,
-            verb=request.verb_iri,
-            slot_spec=spec,
-            today=anchor or "unknown",
-            **_slots_kw,
-        )
+        if filled is None:
+            filled = await b.FillVerbSlots(
+                question=request.query,
+                verb=request.verb_iri,
+                slot_spec=spec,
+                today=anchor or "unknown",
+                **_slots_kw,
+            )
     except Exception as exc:  # noqa: BLE001 — degrade to defaults, never 500 the route
         _slots_logger.warning("fill_slots: model call failed for %s: %s", request.verb_iri, exc)
         return FillSlotsResponse(reasoning=f"slot extraction unavailable: {exc}")
@@ -5859,14 +6074,18 @@ async def route_intent(request: RouteIntentRequest) -> RouteIntentResponse:
     Behavior is deliberately stateless and side-effect-free — the gateway
     can call this on every request without worrying about ordering.
     """
-    request, _ = await _bound(request, route="route_intent", email_field=None)
+    _first_domain = next(iter(request.entitled_domains), None)  # as sent, before `_bound` replaces them
+    request, _binding = await _bound(request, route="route_intent", email_field=None)
+    _early_key = _start_subject_early(
+        request.query, getattr(_binding, "subject", ""), _first_domain, list(request.entitled_domains))
     try:
         # A controller per call: BAML aborts the model request itself at the limit (the
         # in-flight coalescer shields its task, so cancelling our await would not stop it).
         intent = await b.ExtractIntent(
             user_query=request.query,
             baml_options={"abort_controller": AbortController(
-                timeout_ms=int(_ROUTE_INTENT_MODEL_TIMEOUT_S * 1000))},
+                timeout_ms=int(_ROUTE_INTENT_MODEL_TIMEOUT_S * 1000)),
+                **routing_call_options("INTENT")},
         )
     except Exception as exc:
         reason = (
@@ -5901,6 +6120,11 @@ async def route_intent(request: RouteIntentRequest) -> RouteIntentResponse:
                 "The LLM appears unreachable or misconfigured."
             ),
         )
+
+    if _early_key is not None and extracted_mode == "CONVERSATIONAL":
+        # No /resolve follows, so nothing will ask for it.
+        if _EARLY_SUBJECTS.take(_early_key) is not None:
+            _early_subject_log("not used (the question is conversational)")
 
     return RouteIntentResponse(
         mode=extracted_mode,
