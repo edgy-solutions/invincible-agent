@@ -1,5 +1,10 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.98 — not yet cut
+
+- **Planning off: the supervisor may skip its planning call, off unless a deployment sets it** (74; Lane 1's order for 0.4.98, after the architect's "planning off goes ahead regardless"). **Chart change: a comment only** in `values.yaml` beside the routing settings; nothing is set, so runs are unchanged from 0.4.97. `IAGENT_ROUTING_SKIP_PLAN` (`1`) makes the supervisor's `create_task_plan` skip engine O's `/plan` (the DecomposeQuery model call), and the plan is one task: the person's whole question, unreworded. The person, their token and their domains travel on the run's config, so every later leg is the same. A plan the gateway already built (an answered ask) is used as before. **Absent while on:** the HUD's concepts and persona for the plan step are empty, and an engine O outage surfaces at the subtask's `/resolve` and verb legs (`infra_error`), not at the plan step. **Before switching it on:** the routing baseline re-run with it off and on, and Chris's approval of the values change.
+- **The domain broker caps opentelemetry-api below 1.46** (Lane 1; the architect's order for 0.4.98). The broker installs its Python dependencies when it starts, and fastapi sets only a floor, so every restart took the newest opentelemetry-api; 1.46 has not been tried in the broker. The start command in `templates/domain-broker.yaml` now asks for `"opentelemetry-api<1.46"` on the same pip line. Lifting the cap is a chart change with a test. **Chart change:** the broker's start command, so the broker pod restarts on the roll. Test: `test_the_broker_caps_opentelemetry_api_below_1_46`, for both `meshSdkSource` renders.
+
 ## 0.4.97 — 2026-12-05
 
 **0.4.97 is 0.4.96 (`42588c99`) plus the 17 merges below, `42588c99..be9e1b20`, merged by sha in this order.** The architect's order (2026-12-03, via Chris): "Open 0.4.97: saf's stack in its order without #630 …, then #660, #662, #661, #656, the one-word rule and the slot_resolution fix." The `slot_resolution` fix rides in #669, the server side of step 1, which the architect approved.

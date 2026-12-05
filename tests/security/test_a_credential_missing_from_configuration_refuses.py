@@ -195,3 +195,105 @@ def test_a_step_that_connects_refuses_before_it_connects(monkeypatch):
     with pytest.raises(SystemExit) as caught:
         pd.prime_neo4j()
     assert "NEO4J_PASSWORD" in str(caught.value)
+
+
+# ---- a one-off script refuses before it connects (#628 follow-up: gov turned each guard off and
+# ---- nothing went red) ---------------------------------------------------------------------------
+
+def _script(name: str):
+    """Import `scripts/<name>.py` as a module, without running its `__main__` block."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(f"_script_{name}", _REPO / "scripts" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _Reached(Exception):
+    """Raised by the stand-in driver: the script got past its guard and tried to connect."""
+
+
+class _Graph:
+    def __init__(self):
+        self.made = []
+
+    def driver(self, uri, auth=None, **k):
+        self.made.append(auth)
+        raise _Reached
+
+
+_SCRIPTS = [
+    # (script, the module's password variable, the guarded function)
+    ("merge_compact_into_canonical", "NEO4J_PASS", "run"),
+    ("seed_sandbox_predicates", "NEO4J_PASSWORD", "seed_neo4j"),
+]
+
+
+@pytest.mark.parametrize("script,var,fn", _SCRIPTS, ids=[s[0] for s in _SCRIPTS])
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_script_refuses_without_the_graph_password_before_it_connects(monkeypatch, script, var, fn, blank):
+    mod = _script(script)
+    graph = _Graph()
+    monkeypatch.setattr(mod, "GraphDatabase", graph)
+    monkeypatch.setattr(mod, var, blank)
+    with pytest.raises(SystemExit) as caught:
+        getattr(mod, fn)()
+    _refusal(caught, "NEO4J_PASSWORD")
+    assert graph.made == []
+
+
+@pytest.mark.parametrize("script,var,fn", _SCRIPTS, ids=[s[0] for s in _SCRIPTS])
+def test_control_a_script_with_the_graph_password_goes_on_to_connect(monkeypatch, script, var, fn):
+    mod = _script(script)
+    graph = _Graph()
+    monkeypatch.setattr(mod, "GraphDatabase", graph)
+    monkeypatch.setattr(mod, var, "unit-test")
+    with pytest.raises(_Reached):
+        getattr(mod, fn)()
+    assert len(graph.made) == 1 and graph.made[0][1] == "unit-test"
+
+
+def test_the_script_variables_are_read_from_the_environment_with_no_default(monkeypatch):
+    """The guard reads a module variable; this ties that variable to the environment, unset = ""."""
+    monkeypatch.delenv("NEO4J_PASSWORD", raising=False)
+    for script, var, _ in _SCRIPTS:
+        assert getattr(_script(script), var) == "", script
+
+
+# ---- the workflow catalog says which cause it degraded on (#628 follow-up, gov's nit) -------------
+
+class _Said:
+    def __init__(self):
+        self.lines = []
+
+    def warning(self, msg, *a):
+        self.lines.append(msg % a if a else msg)
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+def test_the_catalog_names_a_missing_password_as_not_configured(monkeypatch):
+    from iagent.defs import dynamic_factory as df
+    said = _Said()
+    monkeypatch.setattr(df, "get_dagster_logger", lambda: said)
+    monkeypatch.delenv("BPMN_POSTGRES_PASSWORD", raising=False)
+    assert df.fetch_active_bpmn_models() == []
+    assert len(said.lines) == 1, said.lines
+    assert "not configured" in said.lines[0] and "BPMN_POSTGRES_PASSWORD" in said.lines[0]
+    assert "unreachable" not in said.lines[0]
+
+
+def test_control_the_catalog_names_a_database_error_as_unreachable(monkeypatch):
+    from iagent.defs import dynamic_factory as df
+    said = _Said()
+    monkeypatch.setattr(df, "get_dagster_logger", lambda: said)
+    monkeypatch.setenv("BPMN_POSTGRES_PASSWORD", "unit-test")
+
+    def refuse(**_k):
+        raise df.psycopg2.OperationalError("connection refused")
+
+    monkeypatch.setattr(df.psycopg2, "connect", refuse)
+    assert df.fetch_active_bpmn_models() == []
+    assert len(said.lines) == 1, said.lines
+    assert "Postgres unreachable" in said.lines[0] and "not configured" not in said.lines[0]

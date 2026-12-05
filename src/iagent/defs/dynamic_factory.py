@@ -92,9 +92,13 @@ def fetch_active_bpmn_models() -> list[dict[str, Any]]:
 
     try:
         conn = _get_connection()
-    except (psycopg2.Error, MissingCredential) as exc:
+    except MissingCredential as exc:
         # Dagster's code location imports this module and builds its jobs at import, so a missing
-        # password cannot raise here: the location loads with no dynamic jobs, and says why.
+        # password cannot raise here: the location loads with no dynamic jobs, and says why. The
+        # message names the cause: a missing setting is not an unreachable database.
+        logger.warning(f"BPMN catalog: not configured — {exc}")
+        return []
+    except psycopg2.Error as exc:
         logger.warning(f"BPMN catalog: Postgres unreachable — {exc}")
         return []
 
