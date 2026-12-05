@@ -135,3 +135,92 @@ async def test_the_CONTROL_an_ordinary_question_leaves_no_unroutable_cause(base,
     assert not any(c and str(c.get("exception", "")).endswith("_unroutable") for c in causes)
     assert [e for e in _of(pairs, "pipeline_error")
             if str(e.get("cause", "")).endswith("_unroutable")] == []
+
+
+# --- The seeders read that stream as FAILED -------------------------------------------------
+# An unroutable seed turn now sends `pipeline_error` AND THEN `final_payload`. Both seeders
+# (`seed_portfolio_canvas` and `seed_template_canvas`) read a panel as ok only on
+# `saw_final and not saw_error`; the `not saw_error` clause is all that keeps this stream failed.
+# These tests replay the stream the real turn emits, byte for byte, into each seeder.
+
+
+class _Req:
+    headers = {"Authorization": "Bearer t"}
+
+
+def _replaying(blob):
+    """`httpx.AsyncClient` whose every `.stream(...)` returns 200 and replays `blob`'s lines."""
+    lines = blob.splitlines()
+
+    class _Ctx:
+        status_code = 200
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+
+        async def aiter_lines(self):
+            for ln in lines:
+                yield ln
+
+    class _Client:
+        def __init__(self, *a, **k): ...
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def stream(self, *a, **k): return _Ctx()
+
+    return _Client
+
+
+async def _unroutable_seed_blob(monkeypatch):
+    _route_nowhere(monkeypatch, "seed")
+    out = []
+    async for ev in gw._generate_dagster_stream_inner(
+            _request("seed"), trace_id=TRACE, user_email=ALICE, caller_token=TOKEN):
+        out.append(ev)
+    blob = "".join(out)
+    names = [n for n, _ in _parse(blob)]
+    # The premise: the error comes first and the card still follows it.
+    assert names.index("pipeline_error") < names.index("final_payload"), names
+    return blob
+
+
+async def _both_seeders(monkeypatch, blob):
+    from types import SimpleNamespace as NS
+    monkeypatch.setattr(gw.httpx, "AsyncClient", _replaying(blob))
+    portfolio = await gw.seed_portfolio_canvas(
+        gw.SeedPortfolioCanvasRequest(session_id="s-seed-unroutable"), _Req(), None)
+    template = await gw.seed_template_canvas(
+        NS(template_id="t", panels=[NS(verb="mesh:someVerb"), NS(verb="mesh:otherVerb")]),
+        {}, NS(active_persona="P", active_domains=["D"]), _Req(), None)
+    return {"portfolio": portfolio, "template": template}
+
+
+@pytest.mark.asyncio
+async def test_a_seeded_panel_whose_stream_errs_then_sends_a_card_is_recorded_failed(
+        base, monkeypatch):
+    blob = await _unroutable_seed_blob(monkeypatch)
+    for which, out in (await _both_seeders(monkeypatch, blob)).items():
+        assert out["seeded"] == 0, (which, out["results"])
+        assert out["total"] >= 1 and out["artifact_ids"] == [None] * out["total"], which
+        for r in out["results"]:
+            assert r["status"] == "failed" and r["artifact_id"] is None, (which, r)
+            assert r["detail"] == "pipeline_error", (which, r)
+            assert r["failure"]["cause"] == "seed_panel_unroutable", (which, r)
+
+
+@pytest.mark.asyncio
+async def test_the_CONTROL_the_same_card_without_the_error_is_recorded_ok(base, monkeypatch):
+    """Same stream with only the `pipeline_error` frame removed: every panel is ok. So the
+    test above turns on the error frame alone, which is what `not saw_error` reads."""
+    blob = await _unroutable_seed_blob(monkeypatch)
+    kept, skip = [], False
+    for ln in blob.splitlines():
+        if ln.startswith("event: pipeline_error"):
+            skip = True
+            continue
+        if skip and ln.startswith("data:"):
+            skip = False
+            continue
+        kept.append(ln)
+    for which, out in (await _both_seeders(monkeypatch, "\n".join(kept))).items():
+        assert out["seeded"] == out["total"] >= 1, (which, out["results"])
+        assert all(r["status"] == "ok" for r in out["results"]), which
