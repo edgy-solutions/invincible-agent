@@ -130,8 +130,24 @@ def _default_dir() -> Path:
 
 
 def contract_dir() -> Path:
-    """Read from the environment at CALL time, as `measure_verbs` reads its directories."""
-    return Path(os.getenv(_DIR_ENV) or str(_default_dir()))
+    """Read from the environment at CALL time, as `measure_verbs` reads its directories.
+
+    A delivered directory REPLACES the image's; it does not sit beside it (Lane 1's answer of
+    2026-12-02: replace, no fallback). The ONLY fallback to the image's contracts is
+    `DATASET_CONTRACT_DIR` unset. Set and naming a missing directory, or one holding no `*.yaml`,
+    raises: a deployment that declared its contracts must never be served the sample's, unseen.
+    ValueError is what `load_contract` raises, and what its callers turn into a boot refusal (engine-fin's
+    row load, `asset_inputs` readiness) or into "unreadable" (the asset read)."""
+    raw = os.getenv(_DIR_ENV)
+    if not raw:
+        return _default_dir()
+    delivered = Path(raw)
+    if not delivered.is_dir() or not any(delivered.glob("*.yaml")):
+        why = "is not a directory" if not delivered.is_dir() else "holds no *.yaml"
+        raise ValueError(
+            f"{_DIR_ENV}={delivered} {why}: a delivered contracts directory replaces the image's; "
+            f"there is no fallback")
+    return delivered
 
 
 @dataclass(frozen=True)

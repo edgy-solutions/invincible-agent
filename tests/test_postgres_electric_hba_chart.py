@@ -234,7 +234,7 @@ def test_on_adds_no_image(style):
     (["--set", "postgresql.electricHba.bitnamiDefaultsConfirmed=false"], "bitnamiDefaultsConfirmed"),
     (["--set", "electric.db.enabled=false"], "electric.db.enabled"),
     (["--set", "electric.enabled=false"], "electric.enabled"),
-    (["--set", "postgresql.enabled=false"], "external Postgres"),
+    (["--set", "postgresql.enabled=false", "--set", "externalPostgresql.password=placeholder-pw"], "external Postgres"),
     (["--set", "postgresql.imageStyle=other"], "postgres or bitnami"),
     (["--set", "electric.db.role=Bad-Role"], "plain lower-case SQL identifier"),
     (["--set", "postgresql.electricHba.authMethod=trust"], "scram-sha-256 or md5"),

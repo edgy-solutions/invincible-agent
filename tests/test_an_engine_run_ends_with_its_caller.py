@@ -514,8 +514,8 @@ def test_a_cancel_stops_the_loop_after_the_call_in_flight():
 
 def test_engine_das_own_limit_stops_the_loop_too():
     # `asyncio.wait_for(ctx.agent_run(...), timeout=_AGENT_TIMEOUT_S)`, as analyze_data writes it
-    assert ("asyncio.wait_for(ctx.agent_run(agent, augmented_prompt), timeout=_AGENT_TIMEOUT_S)"
-            in ast.unparse(_function("agent_fleet/data_analyst/main.py", "analyze_data")))
+    assert ("asyncio.wait_for(ctx.agent_run(agent, augmented_prompt, before_call=ceiling.check), "
+            "timeout=_AGENT_TIMEOUT_S)" in ast.unparse(_function("agent_fleet/data_analyst/main.py", "analyze_data")))
 
     async def go():
         _ctx, limited, _ = await _begin(60)

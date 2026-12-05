@@ -34,3 +34,8 @@ domainBroker:
 minioBucketInit:
   accessKey: render-only-minioBucketInit-accessKey
   secretKey: render-only-minioBucketInit-secretKey
+
+postgresql:
+  auth:
+    password: render-only-postgresql-auth-password
+    postgresPassword: render-only-postgresql-auth-postgresPassword

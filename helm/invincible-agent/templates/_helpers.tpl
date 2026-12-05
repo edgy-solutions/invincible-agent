@@ -407,6 +407,25 @@ PostgreSQL database name
 {{- end }}
 
 {{/*
+ENGINE-LG'S CHECKPOINT DATABASE (graphHost.checkpointsDatabase.enabled, default off). Prints the database name when the
+switch is on, nothing when off. REFUSES to render unless electric.enabled AND electric.db.enabled: the database's only
+control is that PUBLIC has no CONNECT on it, which excludes a role only when Electric logs in as ITS OWN role. With
+electric.db.enabled off, Electric's DATABASE_URL is the main user (templates/electric.yaml, the else branch), who owns
+this database, and the revoke excludes nobody. The name must be a plain identifier and not the projections database.
+*/}}
+{{- define "invincible-agent.checkpointsDatabase" -}}
+{{- if .Values.graphHost.checkpointsDatabase.enabled -}}
+{{- if not (and .Values.electric.enabled .Values.electric.db.enabled) -}}
+{{- fail "graphHost.checkpointsDatabase.enabled requires electric.enabled and electric.db.enabled: with Electric on the main user's login, a database the main user owns excludes nobody" -}}
+{{- end -}}
+{{- $n := .Values.graphHost.checkpointsDatabase.name -}}
+{{- if not (regexMatch "^[a-z_][a-z0-9_]*$" $n) -}}{{- fail (printf "graphHost.checkpointsDatabase.name: %q is not a plain lower-case SQL identifier" $n) -}}{{- end -}}
+{{- if eq $n (include "invincible-agent.pgDatabase" .) -}}{{- fail (printf "graphHost.checkpointsDatabase.name names the projections database %q: nothing would move" $n) -}}{{- end -}}
+{{- $n -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 PostgreSQL username
 */}}
 {{- define "invincible-agent.pgUser" -}}
@@ -422,10 +441,94 @@ PostgreSQL password
 */}}
 {{- define "invincible-agent.pgPassword" -}}
 {{- if .Values.postgresql.enabled -}}
+{{ include "invincible-agent.pgAuthPassword" . }}
+{{- else -}}
+{{ .Values.externalPostgresql.password | required "externalPostgresql.password is unset: the chart ships no default for this credential" }}
+{{- end -}}
+{{- end }}
+
+{{/*
+The bundled Postgres' application password. No default is shipped: an unset one stops the render
+and names the key (never a value).
+*/}}
+{{- define "invincible-agent.pgAuthPassword" -}}
+{{- .Values.postgresql.auth.password | required "postgresql.auth.password is unset: the chart ships no default for this credential" -}}
+{{- end }}
+
+{{/*
+The bundled Postgres' superuser password. No default is shipped and it does not fall back to the
+application password: the `postgres` role's password need not equal `auth.password` (the tracked
+values files shipped two different ones), and the db-init and electric-role hooks connect as
+`postgres` with this value. An unset one stops the render and names the key (never a value).
+*/}}
+{{- define "invincible-agent.pgSuperPassword" -}}
+{{- .Values.postgresql.auth.postgresPassword | required "postgresql.auth.postgresPassword is unset: the chart ships no default for this credential" -}}
+{{- end }}
+
+{{/*
+The user and password a hook uses to connect as the APPLICATION role (jobs.yaml `db-init`, its
+non-bitnami branch). They move as a PAIR.
+  - bundled database (`postgresql.enabled`): `auth.username` with the required `auth.password`.
+  - external database, `postgresql.auth.password` set: the same pair as the bundled one. jobs.yaml has
+    always documented that an external deployment may set `auth.username` to the remote superuser, so a
+    deployment that followed it renders unchanged.
+  - external database, `postgresql.auth.password` not set: `externalPostgresql.username` with the
+    required `externalPostgresql.password`. No `postgresql.auth.*` key is required.
+*/}}
+{{- define "invincible-agent.pgInitUser" -}}
+{{- if or .Values.postgresql.enabled .Values.postgresql.auth.password -}}
+{{ .Values.postgresql.auth.username }}
+{{- else -}}
+{{ .Values.externalPostgresql.username }}
+{{- end -}}
+{{- end }}
+
+{{- define "invincible-agent.pgInitPassword" -}}
+{{- if .Values.postgresql.enabled -}}
+{{ include "invincible-agent.pgAuthPassword" . }}
+{{- else if .Values.postgresql.auth.password -}}
 {{ .Values.postgresql.auth.password }}
 {{- else -}}
-{{ .Values.externalPostgresql.password }}
+{{ include "invincible-agent.pgPassword" . }}
 {{- end -}}
+{{- end }}
+
+{{/*
+The user and password the Electric hooks use to connect as a SUPERUSER (grant-replication, and the
+electric-role job). They move as a pair.
+  - bundled database: the `postgres` role. With the bitnami image its password is the required
+    `auth.postgresPassword`; with the plain image there is no separate role and it is the required
+    `auth.password`.
+  - external database: `postgres` with whichever of `auth.postgresPassword` (bitnami style only) and
+    `auth.password` is set, in that order, as before; if neither is set, the external pair
+    (`externalPostgresql.username`, the required `externalPostgresql.password`). Granting REPLICATION
+    needs a superuser at the remote database, so that last case can fail at run time if the external
+    user is not one.
+*/}}
+{{- define "invincible-agent.pgAdminUser" -}}
+{{- if or .Values.postgresql.enabled (include "invincible-agent.pgAdminExplicit" .) -}}
+postgres
+{{- else -}}
+{{ .Values.externalPostgresql.username }}
+{{- end -}}
+{{- end }}
+
+{{- define "invincible-agent.pgAdminPassword" -}}
+{{- $bitnami := eq (default "postgres" .Values.postgresql.imageStyle) "bitnami" -}}
+{{- if .Values.postgresql.enabled -}}
+{{- if $bitnami -}}{{ include "invincible-agent.pgSuperPassword" . }}{{- else -}}{{ include "invincible-agent.pgAuthPassword" . }}{{- end -}}
+{{- else if and $bitnami .Values.postgresql.auth.postgresPassword -}}
+{{ .Values.postgresql.auth.postgresPassword }}
+{{- else if .Values.postgresql.auth.password -}}
+{{ .Values.postgresql.auth.password }}
+{{- else -}}
+{{ include "invincible-agent.pgPassword" . }}
+{{- end -}}
+{{- end }}
+
+{{/* "x" when an external deployment set one of the keys the Electric hooks used before; empty otherwise. */}}
+{{- define "invincible-agent.pgAdminExplicit" -}}
+{{- if or (and (eq (default "postgres" .Values.postgresql.imageStyle) "bitnami") .Values.postgresql.auth.postgresPassword) .Values.postgresql.auth.password -}}x{{- end -}}
 {{- end }}
 
 {{/*
@@ -698,6 +801,26 @@ of existingSecret / existingConfigMap; caPem was removed. Called from keycloak.y
 {{- end -}}
 {{- end -}}
 
+{{/*
+  policyOverlayRows -- the rows of ONE component that render, as a YAML list. The ONE filter: the
+  init copy loop, policyOverlayEnv and podOverlayEnv all read their rows through it, so they cannot
+  drift. A row with `when: <key>` is skipped unless `policyOverlay.<key>` is true; an unknown key
+  fails the render. Call: include ... (dict "root" $ "rows" <the component's rows>) | fromYamlArray
+*/}}
+{{- define "invincible-agent.policyOverlayRows" -}}
+{{- $po := .root.Values.policyOverlay -}}
+{{- $keep := list -}}
+{{- range (.rows | default list) -}}
+{{- if and .when (not (hasKey $po (toString .when))) -}}
+{{- fail (printf "policyOverlay.components row %q names when: %s, which is not a policyOverlay key" .dir .when) -}}
+{{- end -}}
+{{- if or (not .when) (index $po (toString .when)) -}}
+{{- $keep = append $keep . -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $keep -}}
+{{- end -}}
+
 {{- define "invincible-agent.policyOverlayInit" -}}
 {{- $po := .root.Values.policyOverlay -}}
 {{- $git := .root.Values.topazSeed.policySource.git -}}
@@ -759,7 +882,7 @@ of existingSecret / existingConfigMap; caPem was removed. Called from keycloak.y
         exit 1
       fi
       echo "policy overlay at commit: $(git rev-parse HEAD)"
-      {{- range index $po.components .component }}
+      {{- range (include "invincible-agent.policyOverlayRows" (dict "root" .root "rows" (index $po.components .component)) | fromYamlArray) }}
       {{- if not (regexMatch "^[A-Za-z0-9_.-]+$" .dir) }}
       {{- fail (printf "policyOverlay.components dir %q must be a plain directory name" .dir) }}
       {{- end }}
@@ -813,7 +936,7 @@ of existingSecret / existingConfigMap; caPem was removed. Called from keycloak.y
 {{- define "invincible-agent.policyOverlayEnv" -}}
 {{- $po := .root.Values.policyOverlay -}}
 {{- $mount := $po.mountPath | default "/policy-overlay" | trimSuffix "/" -}}
-{{- range $i, $row := index $po.components .component -}}
+{{- range $i, $row := (include "invincible-agent.policyOverlayRows" (dict "root" .root "rows" (index $po.components .component)) | fromYamlArray) -}}
 {{- if $i }}{{ "\n" }}{{ end -}}
 - name: {{ $row.env }}
   value: {{ printf "%s/%s" $mount $row.dir | quote }}
@@ -908,7 +1031,7 @@ export {{ $k }}={{ $val | toString | quote }}
 {{- if and $v.policyOverlay.enabled (eq .mode "git") }}
 {{- $repo := printf "/overlay-src/repo%s" (ternary (printf "/%s" ($v.policyOverlay.path | default "")) "" (ne ($v.policyOverlay.path | default "") "")) }}
 {{- range $comp, $rows := $v.policyOverlay.components }}
-{{- range $rows }}
+{{- range (include "invincible-agent.policyOverlayRows" (dict "root" $.root "rows" $rows) | fromYamlArray) }}
 if [ -d "{{ $repo }}/{{ .dir }}" ]; then export {{ .env }}="{{ $repo }}/{{ .dir }}"; fi
 {{- end }}
 {{- end }}
@@ -1109,4 +1232,31 @@ to ask, include "invincible-agent.minioEnvValue" (dict "k" $k "root" $) to read.
 {{- else -}}
 {{- .root.Values.minioBucketInit.secretKey | required (printf "minioBucketInit.secretKey is unset: the chart ships no default for it, and %s takes its value from it" .k) -}}
 {{- end -}}
+{{- end }}
+
+{{/*
+DATABASE SPLIT (databaseSplit.enabled, default off). A role with REPLICATION can open its own slot on a database and
+decode every table in it whatever its SELECT grants say, so Electric's database must hold only what Electric may
+stream. When the split is on AND Electric is on, Dagster's tables and the LangGraph checkpoint tables live in their
+own databases. `electric.enabled` gates it: a deployment without Electric keeps one database.
+Returns "true" or "".
+*/}}
+{{- define "invincible-agent.databaseSplit" -}}
+{{- if and .Values.databaseSplit.enabled .Values.electric.enabled -}}true{{- end -}}
+{{- end }}
+
+{{/*
+The database a concern lives in: pass (dict "concern" "dagster" "root" .). Shared database when the split is off.
+The projections (and everything not named here) stay in the shared database, `invincible-agent.pgDatabase`.
+*/}}
+{{- define "invincible-agent.pgDatabaseFor" -}}
+{{- if include "invincible-agent.databaseSplit" .root -}}
+{{- index .root.Values.databaseSplit.databases .concern -}}
+{{- else -}}
+{{- include "invincible-agent.pgDatabase" .root -}}
+{{- end -}}
+{{- end }}
+
+{{- define "invincible-agent.pgUriFor" -}}
+postgresql://{{ include "invincible-agent.pgUser" .root }}:{{ include "invincible-agent.pgPassword" .root }}@{{ include "invincible-agent.pgHost" .root }}:{{ include "invincible-agent.pgPort" .root }}/{{ include "invincible-agent.pgDatabaseFor" . }}
 {{- end }}
