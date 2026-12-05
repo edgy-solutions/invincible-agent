@@ -145,7 +145,7 @@ def test_scope_none_with_a_grain_key_undeclared_is_refused_by_the_strict_parse(t
     # rule 4 holds for a `scope: none` contract in the new form: no exemption
     text = ('contract_id: su\ngrain: [a, b]\nscope: none\ndimensions:\n  a: {label: "A", refers_to: attribute}\n'
             "columns:\n" + SN_COLUMN + "  - {name: b, type: string, required: true, nullable: false}\n")
-    with pytest.raises(ValueError, match="b"):
+    with pytest.raises(ValueError, match=r"no entry for column\(s\) \['b'\];"):
         load(tmp_path, text, "su")
 
 
