@@ -88,11 +88,14 @@ spec:
 
               `meshSdkSource: index` instead installs `iagent-mesh==<meshSdkVersion minus the v>` from
               that index (the SDK uploaded to an internal PyPI); the version is still the one pin.
+
+              opentelemetry-api is capped below 1.46 because fastapi sets only a floor and 1.46 was not
+              yet tried in the broker; lifting the cap is a chart change with a test.
               */}}
               {{- $sdkVersion := .Values.domainBroker.meshSdkVersion | default "v0.2.1" }}
               {{- $sdkSource := .Values.domainBroker.meshSdkSource | default "url" }}
               {{- $sdkBase := .Values.domainBroker.meshSdkBaseUrl | default "https://github.com/edgy-solutions/iagent-mesh-sdk/archive/refs/tags" | trimSuffix "/" }}
-              pip install --no-cache-dir --quiet fastapi httpx pydantic hypercorn \
+              pip install --no-cache-dir --quiet fastapi httpx pydantic hypercorn "opentelemetry-api<1.46" \
               {{- if eq $sdkSource "index" }}
                 "iagent-mesh=={{ trimPrefix "v" $sdkVersion }}"
               {{- else if eq $sdkSource "url" }}
