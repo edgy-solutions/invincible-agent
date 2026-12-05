@@ -47,7 +47,7 @@ Three rules apply to all of it:
 | 8. How the engine refuses an overlay | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8, then with gov's); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618) |
 | 9. The re-run route | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with gov's read); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618); revised again with cortex's read of 9 and gov's read of that revision: a left-out param keeps its stored value, a list is checked element by element, the 50 is settled; open items in 9.7 |
 | 10. Controls on the card, folded into the phase display | cortex | in, 2026-12-04, with the addendum 10.11 |
-| 11. The cost of the direct path, by stage | perf | part 1 in, 2026-12-04: the six picks on 0.4.96 (perf's packet, word for word); part 2 in, 2026-12-04: the picks on a healthy cluster (they meet 2 s) and the side-by-side test at N=4 (perf's packet, word for word); the (i)/(ii) recommendation waits for N=5 and N=7, which run only on Chris's word |
+| 11. The cost of the direct path, by stage | perf | part 1 in, 2026-12-04: the six picks on 0.4.96 (perf's packet, word for word); part 2 in, 2026-12-04: the picks on a healthy cluster (they meet 2 s) and the side-by-side test at N=4 (perf's packet, word for word); part 3 in, 2026-12-05: picks alone and at 4, 5 and 7 at once (perf's report to Chris and the architect, word for word), replacing part 2's N=4 test; perf recommends (i), one admission per canvas change with its cards run 1 or 2 at a time (11.13); the per-step split, limits and target (the architect's order of 12-05) are in progress |
 | 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
 | 13. Review: loading a deployment's code | saf | in, 2026-12-04 (saf's packet, word for word); accepted 2026-12-04 (14.1); limits for a running function: fin's proposal in 4.3, saf's answer in 4.4, reconciled in 4.3.1; perf to measure on the pod |
 | 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
@@ -1801,7 +1801,7 @@ values after a grant is withdrawn. So:
 
 ## 11. The cost of the direct path, by stage
 
-**Part 1: the six picks on 0.4.96** (perf's packet of 2026-12-04, sha256 prefix ad6ff932ef5b, word for word; its headings numbered here). Part 2, the picks on a healthy cluster and the side-by-side test at N=4, follows in 11.5 to 11.9 and replaces part 1's times.
+**Part 1: the six picks on 0.4.96** (perf's packet of 2026-12-04, sha256 prefix ad6ff932ef5b, word for word; its headings numbered here). Part 2, the picks on a healthy cluster and the side-by-side test at N=4, follows in 11.5 to 11.7 and replaces part 1's times. Part 3, the picks at 4, 5 and 7 at once, follows in 11.8 to 11.13 and replaces part 2's side-by-side test at N=4.
 
 **Source:** perf's harness run `run-0496-pick5`, 16:37:23–16:46:59Z. The person is alice (cell PROGRAM_FINANCE_ANALYST / PROGRAM_FINANCE), the measure mesh:finVarianceDrivers, the program NP-MERIDIAN. The ticket figures are from fin's packet of 12-04 (`...the-empty-bindings-pick-was-a-timed-out-read-ticket.md`).
 
@@ -1901,40 +1901,114 @@ The over_periods group still counts as a sample-data floor (4.3.1 b), as agreed.
 
 Part 1's caveat no longer applies: this is a count, not an empty read.
 
-### 11.8 The side-by-side test: N=4 only
+**Part 3: picks alone and at 4, 5 and 7 at once** (perf's report to Chris and the architect of 2026-12-05, sha256 prefix 9661efcfbaa4, word for word from "In short" to its section 4; its headings numbered here). It replaces part 2's sections 4 and 5, which were 11.8 and 11.9 here. Section numbers inside its text are the report's own: its 1 to 4 are 11.10 to 11.13 here. Its section 5, "Next", is perf's working list and is left out.
 
-The four filled picks were sent at once. All four answered (HTTP 200), with 0 model calls, no stall and no retry.
+### 11.8 In short
 
-| | one alone (median) | four at once (median, range) |
+- **The extra time is one stage: the pick's direct dispatch.** It takes 1.08 s alone, 6.75 s at 4, 6.70 s at 5 and 9.88 s at 7 (medians). The door adds another 0.6–1.4 s. Nothing else moves by more than 0.75 s.
+- **The picks in a run finished together, not in sequence.** All picks in a run finished within 1.3–2.2 s of each other. At N=7, four of them finished in the same 10 ms.
+- **Running them at once bought no throughput.** The last pick finished at about the time that one-at-a-time handling would have reached anyway. Meanwhile it delayed the first result from about 1.8 s to 7–10 s.
+- **Picks never reach admission.** A pick with its program already chosen skips the admission reserve, so N=7 gave no "busy" refusal and can't give one. Option (ii), "bypass admission", is already how picks run today.
+- **The finance engine's read-ticket time isn't in perf's data.** Lane 1 has been asked to read it from engine-fin's logs for each window. Section 3 is filled when that read returns.
+
+### 11.9 The runs
+
+All on chart 0.4.96, as alice (PROGRAM_FINANCE_ANALYST) asking mesh:finVarianceDrivers for NP-MERIDIAN, with the program already filled. Every pick returned HTTP 200, made 0 model calls (1 Langfuse record each) and showed no stall or retry. Every gate before and after read Restate 0, engine E 0 and Dagster 0. The host A ledger is unchanged at 1731 of 2,000.
+
+| run | sent (UTC) | picks | harness dir |
+| --- | --- | --- | --- |
+| alone | 12-04 22:25:12–22:25:39 (one every ~6 s) | 5 | `run-0496-r2-pick6` |
+| 4 at once | 12-04 22:45:49 | 4 | `run-0496-r2-burst4` |
+| 5 at once | 12-05 04:18:45 | 5 | `run-0496-r3-burst5` |
+| 7 at once | 12-05 04:21:10 | 7 | `run-0496-r3-burst7` |
+
+### 11.10 Stage by stage, side by side (medians, seconds)
+
+| stage | alone | 4 at once | 5 at once | 7 at once |
+| --- | --- | --- | --- | --- |
+| door (send → first event) | 0.47 | 1.91 | 1.07 | 1.40 |
+| **direct dispatch** ("understanding" done → "locating" starts) | **1.08** | **6.75** | **6.70** | **9.88** |
+| locating → route decision | 0.00 | 0.00 | 0.01 | 0.01 |
+| route decision → answer (rendering) | 0.23 | 0.31 | 0.36 | 0.98 |
+| **total** | **1.82** | **8.94** | **8.14** | **12.27** |
+| range of totals | 1.52–1.99 | 8.06–9.33 | 7.12–8.51 | 10.05–12.28 |
+
+**Which stage holds the extra time:** the direct dispatch. It adds +5.7 s at 4, +5.6 s at 5 and +8.8 s at 7. The door adds +0.6 to +1.4 s. Rendering adds up to +0.75 s, at 7 only.
+
+**What the direct dispatch is** (read from the 0.4.96 code, `src/iagent/gateway.py` at tag `invincible-agent-0.4.96`):
+- It is one synchronous call, `dispatch_pre_resolved`, run in a worker thread.
+- It covers the route check, the call to the finance engine (and with it the engine's read ticket and data access) and the answer it returns.
+- Its own stage events ("locating", "verifying_route", "calling_engine") are sent only after the whole call returns. That is why locating and calling_engine read about 0 s from outside.
+- The events carry their real elapsed times (`elapsed_ms`), but perf's harness doesn't keep that field. So perf can't split the 6–10 s between the route check, the ticket and the engine from these runs. That is a harness fix on perf's side; the product needs no change.
+
+**The door** is everything before the first event. On a pick that includes the lookup of the chosen program, which now runs ahead of the stream. It grows under concurrency too, but by about a sixth as much.
+
+### 11.11 Together or in sequence
+
+Finish times, in seconds after the burst was sent:
+
+| run | finishes | spread |
 | --- | --- | --- |
-| total | 1.82 s | **8.94 s** (8.06–9.33 s) |
-| door | 0.47 s | 1.91 s |
-| locating | 0.23 s | 0.31 s |
-| rendering | 0.23 s | 0.31 s |
-| `bff.orchestrate` | 1.50 s | **7.28 s** (6.56–7.81 s) |
-| queued or admitted event | — | none seen |
+| 4 at once | 8.06, 8.55, 9.33, 9.33 | 1.27 s |
+| 5 at once | 7.12, 8.14, 8.14, 8.51, 8.51 | 1.39 s |
+| 7 at once | 10.05, 10.84, 11.02, 12.27, 12.28, 12.28, 12.28 | 2.22 s |
 
-**What it shows:**
-- No pick was queued or held by admission.
-- The added time sits inside the gateway's own handling. `bff.orchestrate` is about 4–5 × a single pick's, which fits the four being handled one after another.
-- So at N=4, each pick takes about 9 s, over the 4 s line.
+**They finished together.** If the picks had been handled one after another at the single-pick time, the finishes would have spread by about 5.5 s at 4 and about 11 s at 7, each about 1.8 s after the last. Instead each run finishes in a cluster, with pairs and a group of four on the same instant. That pattern fits a resource the picks share and wait on side by side, such as processor time in the gateway or the finance engine. It doesn't fit a queue. Section 3 and the architect's newer order (section 5) are how that gets named.
 
-**Not measured:** N=5 and N=7. The chain was stopped after N=4. perf read a repeated model call in the two-part leg before it as a retry. Lane 1 has since traced it to a defect in two-task questions, not a retry (see perf's window report to Chris, section 3). The 5th–7th waits and any busy refusal are still unmeasured. They run only on Chris's word.
+**Throughput:**
 
-### 11.9 On the choice between (i) and (ii)
+| run | last finish | one-at-a-time at 1.82 s each |
+| --- | --- | --- |
+| 4 | 9.33 s | 7.3 s |
+| 5 | 8.51 s | 9.1 s |
+| 7 | 12.28 s | 12.7 s |
 
-The two options:
-- (i) one slot per canvas change;
-- (ii) direct re-runs that bypass admission.
+Concurrency did no better than one at a time; the work is effectively shared.
 
-**perf's reading, from N=4 alone:**
-- **(ii) would not help at this size.** Admission held no pick: no queued or admitted event, and the engine stages stayed at about 0.3 s.
-- **(i) would not help either,** if the gateway handles picks one after another. One slot per change still puts four picks through one gateway path.
-- The figure to look at is `bff.orchestrate` under concurrency: why 4 picks take 4 × as long there.
+**This corrects perf's 12-04 reading.** The window report §4 and the fin packet §4–§5 said the four "fit being handled one after another". They weren't: they ran side by side and slowed each other.
 
-**This is not yet a recommendation.** It rests on N=4 alone. N=5 and N=7 would show whether admission starts to bite above 4. perf will give a recommendation when those run.
+### 11.12 The finance engine's read ticket, in each run
 
-The over_periods group still counts as a sample-data floor (4.3.1 b), as agreed.
+**Pending.** perf can't read pod logs; the ticket is logged only by engine-fin. Lane 1 was asked at 04:24Z to read the ticket wait (and scan time) of each engine-fin read in these four windows, and whether the reads overlapped:
+
+| run | window (UTC) | ticket wait per read | overlapped? |
+| --- | --- | --- | --- |
+| alone | 12-04 22:25:12–22:25:39 | (Lane 1) | (Lane 1) |
+| 4 at once | 12-04 22:45:49–22:46:00 | (Lane 1) | (Lane 1) |
+| 5 at once | 12-05 04:18:45–04:18:55 | (Lane 1) | (Lane 1) |
+| 7 at once | 12-05 04:21:10–04:21:23 | (Lane 1) | (Lane 1) |
+
+For scale: on 12-04, during the lookup fault, engine-fin's reads waited 2.4–8.4 s for the ticket (fin's packet). After the fault cleared, a single pick's whole direct dispatch took 0.81–1.33 s.
+
+*(fin, 2026-12-05: since read. engine-fin's `ticket_ms` medians are 0.36 s alone, 1.39 s at 4, 1.00 s at 5 and 1.27 s at 7. The gateway's own handling of each ticket stays at 0.15–0.49 s, against 0.23 s alone, so the added time is in engine-fin, before its request reaches the gateway. Sources: fin's packet to perf of 2026-12-05 (sha256 prefix 49e5d3dd467a) and Lane 1's split by step (17f9d7b19f66). Both feed perf's answer to the architect's order of 12-05, which this note folds when it is placed.)*
+
+### 11.13 How a canvas change should be admitted (perf's recommendation)
+
+**What the data say:**
+- Picks bypass admission today.
+- Running K picks at once makes every card wait about K × 1.5 s, and finishes no sooner than running them one at a time.
+- Admission's queue is built for model-call answers, which take 40–70 s. A pick makes no model call.
+
+**Recommendation.** Option (i), with two conditions:
+1. **One admission per canvas change, not per card.** It takes no place in the model-answer queue, so a change never waits behind a 50 s answer. That keeps Decision 6, "a change runs as soon as it's made".
+2. **Within the change, run the cards with a small fixed concurrency** (1 or 2), and stream each card as it finishes.
+
+At the measured rates, a change that re-runs 7 cards would show:
+
+| | first card | last card |
+| --- | --- | --- |
+| today (all 7 at once) | about 10 s | about 12.3 s |
+| one at a time | about 1.8 s | about 12.7 s |
+
+The cap loses nothing measured and gives the person a first card about five times sooner.
+
+**Limits of this recommendation:**
+- It rests on one person, one measure and one program, on a quiet cluster.
+- It doesn't cover a change that re-runs cards needing the model.
+- It doesn't cover two people changing canvases at once. Then the cap would need to be across the gateway, not per change.
+- If the cause of the sharing is removed (section 5), the per-card cost falls and the cap matters less. The ordering argument still holds.
+
+**Not measured:** what happens when a newer change arrives while an older one's cards are still running (cancel or finish).
 
 ## 12. Review: need-to-know, controls, authorised rows
 
