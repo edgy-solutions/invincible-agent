@@ -38,7 +38,11 @@ RETURN a.id                    AS id,
        owner IS NOT NULL       AS is_owner,
        a.origin_owner_domain   AS origin_owner_domain,
        a.origin_program        AS origin_program,
-       a.seeded_by             AS seeded_by
+       a.seeded_by             AS seeded_by,
+       a.rerun_of              AS rerun_of,
+       a.accepted_at           AS accepted_at,
+       a.outcome               AS outcome,
+       a.rerun_cause           AS rerun_cause
 """
 
 ARTIFACT_BY_ID_CYPHER = """

@@ -29,6 +29,9 @@ Discipline this module enforces:
     `projector_skip_log` with structured detail; the cursor advances
     past it (the loop survives). Silent drops are the trap; observable
     skips with a queryable surface are the right shape.
+    A schema-behind error (Postgres 42703, undefined column) holds the
+    cursor rather than skipping, because the row is good and the table
+    is late.
 
 5.  **Liveness is structural advance** per
     [[liveness-probe-watches-advance-not-just-correctness]]. The
@@ -375,6 +378,18 @@ class ApplyLoop:
                 self._apply_one(art)
                 applied += 1
             except Exception as exc:
+                if _is_undefined_column(exc):
+                    # The row is good and the table is late (db-init adds the
+                    # columns after the new projector can already poll). No
+                    # skip row, no cursor advance: the next poll retries.
+                    logger.warning(
+                        "artifact %s at watermark %s: the projection schema is behind "
+                        "(undefined column); holding the cursor until the schema "
+                        "migration runs",
+                        art.get("id"),
+                        art.get("watermark"),
+                    )
+                    break
                 # Per [[feedback-trailing-steps-nonfatal]]: log + skip +
                 # advance cursor past the offending artifact. The skip
                 # is observable — projector_skip_log row inserted so
@@ -440,7 +455,9 @@ class ApplyLoop:
                   .graph_trace_json,
                   .archived_at,
                   .archived_by,
-                  .archive_reason
+                  .archive_reason,
+                  .accepted_at,
+                  .rerun_of
                 } AS a,
                   [(a)-[:PRODUCED_BY]->(p) | p {
                     .actor_type, .actor_id, .version, .endpoint
@@ -540,7 +557,8 @@ class ApplyLoop:
                         routing, sources, graph_trace, rendered_output,
                         produced_by, produced_for, derived_from_artifact_id,
                         produced_for_user_id,
-                        archived_at, archived_by, archive_reason
+                        archived_at, archived_by, archive_reason,
+                        accepted_at, rerun_of
                     ) VALUES (
                         %(id)s, %(kind)s, %(watermark)s, %(created_at)s,
                         %(updated_at)s, %(valid_as_of)s, %(valid_until)s,
@@ -552,7 +570,8 @@ class ApplyLoop:
                         %(produced_by)s, %(produced_for)s,
                         %(derived_from_artifact_id)s,
                         %(produced_for_user_id)s,
-                        %(archived_at)s, %(archived_by)s, %(archive_reason)s
+                        %(archived_at)s, %(archived_by)s, %(archive_reason)s,
+                        %(accepted_at)s, %(rerun_of)s
                     )
                     ON CONFLICT (id) DO UPDATE SET
                         -- Decision 3 Option C: every apply that touches
@@ -588,7 +607,10 @@ class ApplyLoop:
                         -- this is its projection. Unarchive nulls all three.
                         archived_at = EXCLUDED.archived_at,
                         archived_by = EXCLUDED.archived_by,
-                        archive_reason = EXCLUDED.archive_reason
+                        archive_reason = EXCLUDED.archive_reason,
+                        -- Re-run lineage (step 2): the node's record, projected.
+                        accepted_at = EXCLUDED.accepted_at,
+                        rerun_of = EXCLUDED.rerun_of
                     """,
                     {
                         "id": artifact_id,
@@ -660,6 +682,8 @@ class ApplyLoop:
                         "archived_at": art.get("archived_at"),
                         "archived_by": art.get("archived_by"),
                         "archive_reason": art.get("archive_reason"),
+                        "accepted_at": art.get("accepted_at"),
+                        "rerun_of": art.get("rerun_of"),
                     },
                 )
 
@@ -760,6 +784,17 @@ class ApplyLoop:
                 "failed to advance cursor past skipped watermark %d",
                 watermark,
             )
+
+
+def _is_undefined_column(exc: BaseException) -> bool:
+    """True when `exc` or anything in its cause/context chain is SQLSTATE 42703."""
+    seen: set = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if getattr(exc, "pgcode", None) == "42703":
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 def _parse_json(value: Any) -> Optional[Any]:

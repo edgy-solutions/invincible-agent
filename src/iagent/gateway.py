@@ -1487,6 +1487,12 @@ def _promotion_row_edits_enabled() -> bool:
     return os.environ.get("IAGENT_PROMOTION_ROW_EDITS", "").strip().lower() == "true"
 
 
+def _rerun_enabled() -> bool:
+    """IAGENT_RERUN_ENABLED: True only for 1, true, yes or on (stripped, any case), read at call
+    time. Nothing calls it yet; later slices of the step 2 re-run gate on it. Default off."""
+    return os.environ.get("IAGENT_RERUN_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 class HumanTaskActRequest(_BaseModel):
     decision: str  # "approved" | "rejected"
     comment: str = ""
@@ -9628,6 +9634,9 @@ async def get_answer_body(
         "rendered_output": _parse_json(rec.get("rendered_output")),
         "routing": _parse_json(rec.get("routing_inline")),
         "resolved_intent": _parse_json(rec.get("resolved_intent")) or {},
+        # Null on every answer that is not a re-run, whatever the setting.
+        "rerun_of": rec.get("rerun_of"),
+        "outcome": rec.get("outcome"),
     }
 
 
