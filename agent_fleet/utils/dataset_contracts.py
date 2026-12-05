@@ -134,7 +134,7 @@ RULES = {
     "personal_data": "a reading row names a personal_data column the reading engine did not release",
     "duplicate_key": "more than one row for one grain tuple",
     "not_determined_by": "one value of a dependency's `by` column carries two values of a column "
-                         "it determines",
+                         "it determines (within one version, when the contract declares versions)",
     "null_value": "a column the contract declares nullable: false carries a null",
     "non_finite": "a column the contract declares numeric or float carries a NaN or an infinity",
 }
@@ -294,9 +294,10 @@ _URI = re.compile(r"https?://\S+")
 def _form_of(raw: dict) -> str:
     """`"new"` or `"old"`: which form the contract's declarations of what its dimensions refer to
     are written in. New when ANY of: `scope` is a mapping; a `dimensions` value is a mapping with
-    `refers_to` or `label`; `period` or `version_dimension` has `label` or `refers_to`. A contract
-    that declares no dimensions, no period, no version_dimension and `scope: none` is the same in
-    both forms, and reads as new. Everything else is old."""
+    `refers_to` or `label`; `period` or `version_dimension` has `label` or `refers_to`. Everything
+    else is old, `scope: none` with none of those included: under `scope: none` every grain key is an
+    extra grain key, and the new form declares each in `dimensions`, so a contract that declares none
+    is in the old form and is accepted, with its warning, for one release."""
     scope, dims = raw.get("scope"), raw.get("dimensions")
     if isinstance(scope, dict):
         return "new"
@@ -306,15 +307,13 @@ def _form_of(raw: dict) -> str:
     for block in (raw.get("period"), raw.get("version_dimension")):
         if isinstance(block, dict) and {"label", "refers_to"} & set(block):
             return "new"
-    if scope == "none" and all(raw.get(k) is None for k in ("dimensions", "period", "version_dimension")):
-        return "new"
     return "old"
 
 
 def _is_strict_new(raw: dict) -> bool:
-    """The new form with every rule of it applied: new, and not the contract that is the same in both forms."""
-    return _form_of(raw) == "new" and not (
-        raw.get("scope") == "none" and all(raw.get(k) is None for k in ("dimensions", "period", "version_dimension")))
+    """The new form, with every rule of it applied. No contract is exempt: one that reads as new is held
+    to all of it."""
+    return _form_of(raw) == "new"
 
 
 def _refuse_mixed(raw: dict) -> None:
@@ -829,6 +828,13 @@ def check_contract_rows(df: Any, contract: Any, *, projected: bool = False) -> N
     of one read: one scope value's rows, or the whole asset under `scope: none`. A message names the
     columns, never a value.
 
+    A dependency is held WITHIN EACH VERSION when the contract declares versions and the frame carries the
+    version column (ruled 2026-12-03): a re-baselined budget, or a work package moved to another account in
+    a later version, is not a broken row. The version column is in the key, so every whole-row read carries
+    it. A dependency that determines the version column itself is held over the whole frame, because within
+    one version it could never fail. A projected frame without the version column is held over the whole
+    frame too: it cannot tell two versions apart, so it refuses.
+
     `projected=True` is for a read that selected only the columns it names (engine-fin's lookups).
     Such a frame may lack the whole key, or a dependency's `by`; those checks then hold over the
     columns it carries. The default is the whole-row read: a missing key column is an error there,
@@ -843,9 +849,10 @@ def check_contract_rows(df: Any, contract: Any, *, projected: bool = False) -> N
         present = [c for c in determined if c in df.columns]
         if not present or (projected and by not in df.columns):
             continue
-        counts = df.group_by(by).agg(pl.col(c).n_unique() for c in present)
+        version = contract.version_column
         for c in present:
-            if (counts[c] > 1).any():
+            within = [by, version] if version in df.columns and version not in (by, c) else [by]
+            if (df.group_by(within).agg(pl.col(c).n_unique())[c] > 1).any():
                 raise ContractViolation("not_determined_by",
                                         f"{c} is not determined by {by}: one {by} carries more than one {c}")
 
