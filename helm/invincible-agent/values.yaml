@@ -700,6 +700,10 @@ agentFleet:
     # for a model host that answers requests concurrently: on one that takes a
     # call at a time it saves nothing.
     # IAGENT_ROUTING_SUBJECT_WITH_INTENT: "1"
+    # Planning off: the supervisor makes no planning model call, and the plan is
+    # one task, the person's whole question unreworded (OFF: unset = today's
+    # planning). While on, the HUD shows no concepts or persona for the plan step.
+    # IAGENT_ROUTING_SKIP_PLAN: "1"
 
     # --- Embedding gateway (agent_fleet/utils/embed.py) ---
     # All Weaviate vector writes + reads in iagent code go through this
