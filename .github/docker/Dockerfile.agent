@@ -163,6 +163,10 @@ COPY policy/exports/ /app/policy/exports/
 # walking up. Without it every dataset row is refused at load and the engine starts with none of
 # them. tests/finance/test_a_dataset_contract_loads.py asserts this line.
 COPY contracts/ /app/contracts/
+# THE NINTH: the output rows, `policy/outputs/<class>.yaml`, read by `agent_fleet/utils/output_rows.py`
+# (at /app/utils/ in the image) by walking up. engine-fin checks its built-ins against them at boot, so
+# without this line it does not start. tests/test_a_chaining_table_is_bound_to_its_definition.py asserts it.
+COPY policy/outputs/ /app/policy/outputs/
 # ── THE COST PACKAGE BUILDER AND ITS PINNED RUNTIME ────────────────────────
 #
 # `cost_agent.measures.package_export` builds a self-contained artifact from the

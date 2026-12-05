@@ -1,0 +1,242 @@
+"""OUTPUT ROWS: what each output class declares about itself, one file per class.
+
+A row is `policy/outputs/<class local name>.yaml`. It says what one record of the output is (its
+grain), which dimensions identify a record, whether it is dated (its period), and which numeric
+fields are measures, with their unit and the dimensions a measure may be summed over. The terms
+are the dataset contract's new form (`dataset_contracts.py`): a `label` and a `refers_to`.
+
+    output: "http://invincible-agent/fin#BurnRateSeries"   # absolute http(s) URI
+    grain: [period]                                          # names, or the string `dataset`
+    dimensions: {}                                           # {name: {label, refers_to}}
+    period: {label: "Period", refers_to: {class: "..."}, calendar: dataset}   # or `none`
+    measures:                                                # {key: {label, unit?, additive_over?}}, or `per_row`
+      burn: {label: "Burn", unit: "USD", additive_over: [period]}
+
+Every lane's rows go through this one loader. A row that breaks a rule raises ValueError naming the
+file, the key and the entry; nothing is repaired or defaulted silently. Whether a registered verb
+HAS a row is not decided here: rows land lane by lane, and each lane asserts its own verbs.
+
+`refers_to` is parsed by `dataset_contracts.parse_refers_to` (`{class: <URI>}` or `attribute`).
+This loader adds the word `value`, which an output row may use and a contract dimension may not.
+
+Imports as `utils.output_rows` at `/app/utils/` in the flattened image and as
+`agent_fleet.utils.output_rows` in the repo, so the sibling import is relative.
+"""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Union
+
+import yaml
+
+from . import dataset_contracts as _contracts
+
+_DIR_ENV = "OUTPUT_ROWS_DIR"
+_URI = re.compile(r"https?://\S+")
+_CALENDAR_ID = re.compile(r"[a-z][a-z0-9_]*")
+_TOP_KEYS = frozenset({"output", "grain", "dimensions", "period", "measures"})
+DATASET = "dataset"
+NONE = "none"
+PER_ROW = "per_row"
+PERIOD = "period"
+
+
+@dataclass(frozen=True)
+class Dimension:
+    label: str
+    refers_to: tuple[str, str]          # ("class", URI), ("attribute", ""), or ("value", "")
+
+
+@dataclass(frozen=True)
+class Period:
+    label: str
+    refers_to: tuple[str, str]
+    calendar: str                       # `dataset`, or a literal calendar id compared exactly
+
+
+@dataclass(frozen=True)
+class Measure:
+    label: str
+    unit: Union[str, None] = None       # absent = dimensionless
+    additive_over: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class OutputRow:
+    output: str
+    grain: Union[str, tuple[str, ...]]  # the string `dataset`, or dimension names and `period`
+    dimensions: dict[str, Dimension] = field(default_factory=dict)
+    period: Union[Period, None] = None  # None = the output is not dated
+    measures: Union[str, dict[str, Measure]] = field(default_factory=dict)  # `per_row`, or a mapping
+    source: str = ""                    # the file name, for messages
+
+
+def _default_dir() -> Path:
+    """`<repo>/policy/outputs`, found by walking up rather than counting levels: in the flattened
+    image this file is `/app/utils/output_rows.py`, whose parents are `/app/utils`, `/app`, `/`."""
+    for ancestor in Path(__file__).resolve().parents:
+        candidate = ancestor / "policy" / "outputs"
+        if candidate.is_dir():
+            return candidate
+    return Path("/app/policy/outputs")
+
+
+def output_rows_dir() -> Path:
+    """`OUTPUT_ROWS_DIR` read at CALL time; unset is the image's rows. Set and naming a missing
+    directory raises ValueError: a deployment that declared its rows is never served the seed's."""
+    raw = os.getenv(_DIR_ENV)
+    if not raw:
+        return _default_dir()
+    delivered = Path(raw)
+    if not delivered.is_dir():
+        raise ValueError(f"{_DIR_ENV}={delivered} is not a directory")
+    return delivered
+
+
+def _bad(source: str, key: str, entry: Any, why: str) -> ValueError:
+    return ValueError(f"{source}: {key} {entry!r}: {why}")
+
+
+def _refers_to(value: Any, source: str, key: str, entry: Any) -> tuple[str, str]:
+    if value == "value":
+        return ("value", "")
+    return _contracts.parse_refers_to(value, f"{source}: {key} {entry!r}")
+
+
+def _label(value: Any, source: str, key: str, entry: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise _bad(source, key, entry, f"label {value!r} is not a non-empty string")
+    return value.strip()
+
+
+def _only(block: Any, allowed: set[str], required: set[str], source: str, key: str, entry: Any) -> None:
+    if not isinstance(block, dict):
+        raise _bad(source, key, entry, "is not a mapping")
+    extra = sorted(str(k) for k in set(block) - allowed)
+    if extra:
+        raise _bad(source, key, entry, f"carries {extra}; it holds {sorted(allowed)} only")
+    missing = sorted(required - set(block))
+    if missing:
+        raise _bad(source, key, entry, f"declares no {missing}")
+
+
+def _parse_period(raw: Any, source: str) -> Union[Period, None]:
+    if raw == NONE:
+        return None
+    _only(raw, {"label", "refers_to", "calendar"}, {"label", "refers_to", "calendar"}, source, "period", "period")
+    calendar = raw["calendar"]
+    if not isinstance(calendar, str) or not calendar:
+        raise _bad(source, "period", "calendar", f"{calendar!r} is not a non-empty string")
+    if calendar != DATASET and _CALENDAR_ID.fullmatch(calendar) is None:
+        raise _bad(source, "period", "calendar",
+                   f"{calendar!r} is neither `dataset` nor a calendar id matching ^[a-z][a-z0-9_]*$")
+    return Period(_label(raw["label"], source, "period", "period"),
+                  _refers_to(raw["refers_to"], source, "period", "period"), calendar)
+
+
+def _parse_dimensions(raw: Any, source: str) -> dict[str, Dimension]:
+    if not isinstance(raw, dict):
+        raise _bad(source, "dimensions", "dimensions", "is not a mapping")
+    out: dict[str, Dimension] = {}
+    for name, entry in raw.items():
+        if not isinstance(name, str) or not name:
+            raise _bad(source, "dimensions", name, "the name is not a non-empty string")
+        _only(entry, {"label", "refers_to"}, {"label", "refers_to"}, source, "dimensions", name)
+        out[name] = Dimension(_label(entry["label"], source, "dimensions", name),
+                              _refers_to(entry["refers_to"], source, "dimensions", name))
+    return out
+
+
+def _parse_grain(raw: Any, dimensions: dict[str, Dimension], period: Union[Period, None],
+                 source: str) -> Union[str, tuple[str, ...]]:
+    if raw == DATASET:
+        if dimensions:
+            raise _bad(source, "grain", DATASET, f"a dataset grain declares no dimensions; it declares "
+                                                 f"{sorted(dimensions)}")
+        return DATASET
+    if not isinstance(raw, list):
+        raise _bad(source, "grain", raw, "is neither `dataset` nor a list of names")
+    seen: list[str] = []
+    for name in raw:
+        if name == PERIOD:
+            if period is None:
+                raise _bad(source, "grain", name, "names `period`, and the row declares `period: none`")
+        elif name not in dimensions:
+            raise _bad(source, "grain", name, f"is not a declared dimension; declared {sorted(dimensions)}")
+        seen.append(name)
+    return tuple(seen)
+
+
+def _parse_measures(raw: Any, grain: Union[str, tuple[str, ...]], source: str) -> Union[str, dict[str, Measure]]:
+    if raw == PER_ROW:
+        if grain == ():
+            raise _bad(source, "measures", PER_ROW, "a one-record output (`grain: []`) has no rows to hold per-row measures")
+        return PER_ROW
+    if not isinstance(raw, dict):
+        raise _bad(source, "measures", raw, "is neither `per_row` nor a mapping")
+    out: dict[str, Measure] = {}
+    for key, entry in raw.items():
+        if not isinstance(key, str) or not key:
+            raise _bad(source, "measures", key, "the key is not a non-empty string")
+        _only(entry, {"label", "unit", "additive_over"}, {"label"}, source, "measures", key)
+        unit = entry.get("unit")
+        if "unit" in entry and (not isinstance(unit, str) or not unit.strip()):
+            raise _bad(source, "measures", key, f"unit {unit!r} is not a non-empty string; absent means dimensionless")
+        over = entry.get("additive_over", [])
+        if not isinstance(over, list) or not all(isinstance(o, str) for o in over):
+            raise _bad(source, "measures", key, f"additive_over {over!r} is not a list of names")
+        if over and grain == DATASET:
+            raise _bad(source, "measures", key, "additive_over is not empty and the grain is `dataset`")
+        for name in over:
+            if name not in grain:
+                raise _bad(source, "measures", key, f"additive_over {name!r} is not in the grain {list(grain)}")
+        out[key] = Measure(_label(entry["label"], source, "measures", key), unit, tuple(over))
+    return out
+
+
+def _parse(raw: Any, source: str) -> OutputRow:
+    if not isinstance(raw, dict):
+        raise _bad(source, "row", "row", "is not a mapping")
+    unknown = sorted(str(k) for k in set(raw) - _TOP_KEYS)
+    if unknown:
+        raise _bad(source, "row", unknown, f"unknown top-level key; a row holds {sorted(_TOP_KEYS)} only")
+    missing = sorted(_TOP_KEYS - set(raw))
+    if missing:
+        raise _bad(source, "row", missing, "missing top-level key")
+    output = raw["output"]
+    if not isinstance(output, str) or _URI.fullmatch(output) is None:
+        raise _bad(source, "output", output, "is not an absolute http:// or https:// URI with no whitespace")
+    period = _parse_period(raw["period"], source)
+    dimensions = _parse_dimensions(raw["dimensions"], source)
+    grain = _parse_grain(raw["grain"], dimensions, period, source)
+    if grain == () and period is not None:
+        raise _bad(source, "period", "period", "a one-record output (`grain: []`) is not dated; declare `period: none`")
+    measures = _parse_measures(raw["measures"], grain, source)
+    return OutputRow(output, grain, dimensions, period, measures, source)
+
+
+def load_output_rows(directory: Union[Path, str, None] = None) -> dict[str, OutputRow]:
+    """Every `*.yaml` in `directory` (default: `output_rows_dir()`), keyed by output URI.
+    ValueError names the file, the key and the entry; two files for one output are refused."""
+    root = Path(directory) if directory is not None else output_rows_dir()
+    if not root.is_dir():
+        raise ValueError(f"{root} is not a directory")
+    rows: dict[str, OutputRow] = {}
+    for path in sorted(root.glob("*.yaml")):
+        try:
+            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except yaml.YAMLError as exc:
+            raise ValueError(f"{path.name}: not readable YAML: {exc}") from None
+        row = _parse(raw, path.name)
+        if row.output in rows:
+            raise _bad(path.name, "output", row.output, f"already declared by {rows[row.output].source}")
+        rows[row.output] = row
+    for row in rows.values():  # after every duplicate is seen: two files for one output cannot both be named for it
+        local = row.output.split("#", 1)[1] if "#" in row.output else ""
+        if row.source != f"{local}.yaml":
+            raise _bad(row.source, "output", row.output, f"the file must be named `<local name after #>.yaml`, "
+                                                         f"here `{local}.yaml`")
+    return rows
