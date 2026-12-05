@@ -440,7 +440,9 @@ class ApplyLoop:
                   .graph_trace_json,
                   .archived_at,
                   .archived_by,
-                  .archive_reason
+                  .archive_reason,
+                  .accepted_at,
+                  .rerun_of
                 } AS a,
                   [(a)-[:PRODUCED_BY]->(p) | p {
                     .actor_type, .actor_id, .version, .endpoint
@@ -540,7 +542,8 @@ class ApplyLoop:
                         routing, sources, graph_trace, rendered_output,
                         produced_by, produced_for, derived_from_artifact_id,
                         produced_for_user_id,
-                        archived_at, archived_by, archive_reason
+                        archived_at, archived_by, archive_reason,
+                        accepted_at, rerun_of
                     ) VALUES (
                         %(id)s, %(kind)s, %(watermark)s, %(created_at)s,
                         %(updated_at)s, %(valid_as_of)s, %(valid_until)s,
@@ -552,7 +555,8 @@ class ApplyLoop:
                         %(produced_by)s, %(produced_for)s,
                         %(derived_from_artifact_id)s,
                         %(produced_for_user_id)s,
-                        %(archived_at)s, %(archived_by)s, %(archive_reason)s
+                        %(archived_at)s, %(archived_by)s, %(archive_reason)s,
+                        %(accepted_at)s, %(rerun_of)s
                     )
                     ON CONFLICT (id) DO UPDATE SET
                         -- Decision 3 Option C: every apply that touches
@@ -588,7 +592,10 @@ class ApplyLoop:
                         -- this is its projection. Unarchive nulls all three.
                         archived_at = EXCLUDED.archived_at,
                         archived_by = EXCLUDED.archived_by,
-                        archive_reason = EXCLUDED.archive_reason
+                        archive_reason = EXCLUDED.archive_reason,
+                        -- Re-run lineage (step 2): the node's record, projected.
+                        accepted_at = EXCLUDED.accepted_at,
+                        rerun_of = EXCLUDED.rerun_of
                     """,
                     {
                         "id": artifact_id,
@@ -660,6 +667,8 @@ class ApplyLoop:
                         "archived_at": art.get("archived_at"),
                         "archived_by": art.get("archived_by"),
                         "archive_reason": art.get("archive_reason"),
+                        "accepted_at": art.get("accepted_at"),
+                        "rerun_of": art.get("rerun_of"),
                     },
                 )
 
