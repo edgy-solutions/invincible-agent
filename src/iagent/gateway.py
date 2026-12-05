@@ -10768,6 +10768,8 @@ def _busy_error(queue_max, kind: str = "understanding") -> str:
 _RUN_FAILED_MESSAGE = "Pipeline failed."
 _ROUTE_INTENT_FAILED_MESSAGE = "The question could not be read, so no answer was started. Ask it again."
 _LAUNCH_FAILED_MESSAGE = "The answer could not be started. Ask it again."
+_SEED_PANEL_UNROUTABLE_MESSAGE = "this template's panel declares no subject, so it cannot be dispatched directly"
+_ASKABLE_PICK_UNROUTABLE_MESSAGE = "this askable measure is no longer on the list, so it cannot be dispatched directly"
 _RUN_STALLED_MESSAGE = "The answer stopped making progress."
 _PAYLOAD_TIMEOUT_MESSAGE = "Timeout or failed to fetch UI payload."
 
@@ -11003,22 +11005,38 @@ async def _generate_dagster_stream_inner(
     if _is_seed_panel_turn and not _pre_resolved:
         yield _stage("understanding", "started")
         yield _perror(
-            "this template's panel declares no subject, so it cannot be dispatched directly",
+            _SEED_PANEL_UNROUTABLE_MESSAGE,
             kind="understanding",
             retryable=False,
             cause="seed_panel_unroutable",
         )
+        # A card, so a reload shows something, as at the route_intent site.
+        _up_cause = {"exception": "seed_panel_unroutable",
+                     "message": _SEED_PANEL_UNROUTABLE_MESSAGE, "where": "seed_panel"}
+        if trace_id:
+            _up_cause["trace_id"] = trace_id
+        yield _sse("final_payload", json.dumps(_failure_card("understanding", trace_id or None)))
+        await _dispatch_answer_artifact(_boundary_failure_bundle(
+            request, user_id, user_persona, entitled_domains, entitlement_source, _up_cause))
         yield _sse("stream_end", "{}")
         return
     if _is_askable_pick_turn and not _pre_resolved:
         yield _stage("understanding", "started")
         # Like seed_panel: the message is only a label, so there is nothing to route instead.
         yield _perror(
-            "this askable measure is no longer on the list, so it cannot be dispatched directly",
+            _ASKABLE_PICK_UNROUTABLE_MESSAGE,
             kind="understanding",
             retryable=False,
             cause="askable_pick_unroutable",
         )
+        # A card, so a reload shows something, as at the route_intent site.
+        _up_cause = {"exception": "askable_pick_unroutable",
+                     "message": _ASKABLE_PICK_UNROUTABLE_MESSAGE, "where": "askable_pick"}
+        if trace_id:
+            _up_cause["trace_id"] = trace_id
+        yield _sse("final_payload", json.dumps(_failure_card("understanding", trace_id or None)))
+        await _dispatch_answer_artifact(_boundary_failure_bundle(
+            request, user_id, user_persona, entitled_domains, entitlement_source, _up_cause))
         yield _sse("stream_end", "{}")
         return
     if _pre_resolved:
