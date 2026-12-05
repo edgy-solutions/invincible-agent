@@ -383,14 +383,47 @@ def _many_work_packages(n: int):
     return pl.concat([base.with_columns(pl.lit(f"WP-{i:04d}").alias("work_package")) for i in range(n)])
 
 
-def test_more_than_500_groups_are_refused_and_500_answer(build):
+def test_more_than_500_groups_are_refused_and_500_answer(build, monkeypatch):
+    splits = []
+    real = grouping.groups
+
+    def spy(frame, group_by):
+        splits.append(len(group_by))
+        return real(frame, group_by)
+    monkeypatch.setattr(engine.grouping, "groups", spy)
     post = build(frame=_many_work_packages(501))
     status, body, _ = post({"group_by": ["work_package"]})
     assert status == 422 and body["detail"] == {"refused": "overlay_input_too_large"}
+    assert splits == [], "the cap refuses on the count of keys, before any frame is split"
     assert grouping.MAX_GROUPS == 500
     post = build(frame=_many_work_packages(500))
     status, env, _ = post({"group_by": ["work_package"]})
     assert status == 200 and len(by_group(env["rows"], "work_package")) == 500
+    assert splits == [1], "control: the spy sees the split that answers"
+
+
+def test_a_null_and_the_text_None_are_one_group_value(build):
+    """A group value and a filter value are text, and a null reads as "None" (the drill's word for
+    it). So a null and the text "None" fall in one group, and a filter on "None" matches both."""
+    f = frame_ext()
+    accounts = sorted(f["control_account"].unique().to_list())
+    f = f.with_columns(pl.when(pl.col("control_account") == accounts[0]).then(pl.lit(None, dtype=pl.String))
+                       .when(pl.col("control_account") == accounts[1]).then(pl.lit("None"))
+                       .otherwise(pl.col("region")).alias("region"))
+    nullable = lambda t: _sub(t, "{name: region, type: string, required: false, nullable: false}",  # noqa: E731
+                              "{name: region, type: string, required: false}")
+    post = build(contract=nullable, frame=f)
+    both = running(f.with_columns(pl.col("region").fill_null("None")), where={"region": "None"})
+    text_only = running(f, where={"region": "None"})
+    assert [v["pv"] for v in both.values()] != [v["pv"] for v in text_only.values()]   # the oracle can tell
+    status, env, _ = post({"group_by": ["region"]})
+    assert status == 200, env
+    groups = by_group(env["rows"], "region")
+    assert "None" in groups and None not in groups
+    assert exact(groups["None"], "pv") == [v["pv"] for v in both.values()]
+    status, env, _ = post({"filter": [{"dimension": "region", "in": ["None"]}]})
+    assert status == 200, env
+    assert exact(env["rows"], "pv") == [v["pv"] for v in both.values()]
 
 
 # ── 9 ─────────────────────────────────────────────────────────────────────────────────────────

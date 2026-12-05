@@ -353,6 +353,9 @@ group key), and `filter`, a list of `{"dimension": "...", "in": ["...", ...]}` w
 each dimension at most once; filters on different dimensions all apply. A wrong shape is 422
 `bad_control`, with no value echoed.
 
+A group value and a filter value are text. A null reads as `None`, the drill's word for it, so a null and
+the text `None` are one value: they fall in one group, and a filter on `None` matches both.
+
 The rows are read as the person (the scope is applied in the read), then the controls are checked, the
 frame is filtered, and the row's function runs once per group in the key's sorted order. Each output row
 carries `group` (omitted when `group_by` is empty). The envelope adds `controls` and `calendar_id`. With
@@ -365,6 +368,14 @@ person can read; the same body whether it exists elsewhere or nowhere), `not_add
 
 **Additivity.** The grain columns a grouping collapses (the key less the `group_by`, the period and the
 scope) must each be in the `additive_over` of every column the row sums per period; a column with no
-`additive_over` is additive over nothing. The check also runs with no `group_by`.
+`additive_over` is additive over nothing.
 
-**Cap.** More than 500 groups after filtering is refused, never truncated.
+The check also runs on a request that names neither control. That request collapses every grain column
+(a grouping only ever collapses fewer), so skipping it there would let the widest sum through unchecked.
+So **opting in can turn an answered request into `not_additive`**: a row that sums a column over a grain
+column outside that column's `additive_over` was answered before it opted in, because a row that declares
+no control is not held to the rule. Before opting a row in, check the `additive_over` of every column it
+sums per period.
+
+**Cap.** More than 500 groups after filtering is refused, never truncated. The groups are counted on their
+keys before any frame is split.

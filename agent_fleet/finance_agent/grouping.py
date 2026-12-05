@@ -133,6 +133,16 @@ def check_additive(contract: Any, group_by: Sequence[str], period_column: str,
                            "over": sorted(over)[0]})
 
 
+def count_groups(frame: Any, group_by: Sequence[str]) -> int:
+    """How many groups `groups` would make, counted on the keys alone, so the cap refuses before
+    any frame is split."""
+    if frame.height == 0:
+        return 0
+    if not group_by:
+        return 1
+    return frame.select(*(_text(d).alias(f"__g{i}") for i, d in enumerate(group_by))).unique().height
+
+
 def groups(frame: Any, group_by: Sequence[str]) -> list[tuple[dict[str, str], Any]]:
     """`[(group, sub-frame)]`, `group` as `{dimension: text}` in `group_by` order, sorted by the
     key tuple. No `group_by` is one group over the whole frame, with an empty `group`. A frame

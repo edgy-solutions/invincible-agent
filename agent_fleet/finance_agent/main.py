@@ -1939,8 +1939,8 @@ def _dataset_series_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[s
                     frame = grouping.apply_filter(frame, filters)
                     grouping.check_additive(row.contract, group_by, row.period_column, row.per_period,
                                             row.scope_column)
+                    grouping.check_cap(grouping.count_groups(frame, group_by))   # before any split
                     parts = grouping.groups(frame, group_by)
-                    grouping.check_cap(len(parts))
                 except grouping.Refused as exc:
                     raise HTTPException(status_code=422, detail=exc.detail) from exc
                 if not parts:
