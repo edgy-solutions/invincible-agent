@@ -113,3 +113,15 @@ def test_the_checker_passes_a_well_formed_helper_source():
 ])
 def test_the_checker_fails_each_boundary_mutant(name, mutant):
     assert check(mutant, True), name
+
+
+def test_the_checker_reports_a_lost_closer_before_a_later_comment_in_an_ordinary_template():
+    src = (
+        "{{/* first comment, its closer was lost\n"
+        "apiVersion: v1\n"
+        "kind: ConfigMap\n"
+        "{{/* second comment, complete */}}\n"
+        "data: {}\n"
+    )
+    problems = check(src, underscore=False)
+    assert any(p.startswith("line 1:") and "holds another opener" in p for p in problems), problems
