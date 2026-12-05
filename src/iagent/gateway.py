@@ -12145,6 +12145,9 @@ async def _generate_dagster_stream_inner(
                         "bound_slot_sources": _j("bound_slot_sources", {}),
                         "refused_slots": _j("refused_slots", []),
                         "slot_resolution": _j("slot_resolution", {}),
+                        # What the run used, and where each value came from. See
+                        # `slot_acceptance.settings_record`.
+                        "settings": _j("settings", {}),
                         # The subject the verb was chosen for — see the producer. Without it
                         # `resolved_intent` names an action and not the thing acted on, and a
                         # re-route cannot be dispatched from the artifact alone.
@@ -12895,8 +12898,24 @@ async def _stream_direct_outcome(
         # (the classify path fills it in above) this must not overwrite it with the direct
         # path's view. Only the absent keys are supplied.
         for _k in ("verb_iri", "disposition", "subject_uri", "owner_persona",
-                   "subject_instance_id", "subject_instance_label", "slot_resolution"):
+                   "subject_instance_id", "subject_instance_label", "slot_resolution",
+                   "settings"):
             _v = _slots_md.get(_k)
+            if _k in ("slot_resolution", "settings") and isinstance(_v, str) and _v:
+                # A real object, as the classify path writes it (`_j` above): the record is
+                # read as a dict, and a raw JSON string there reads as no resolution at all.
+                # Malformed text is `{}`; the warning names the key and the length, never the text.
+                try:
+                    _parsed = json.loads(_v)
+                except (ValueError, TypeError):
+                    _parsed = None
+                if not isinstance(_parsed, dict):
+                    logger.warning(
+                        "resolved_intent %s is not a JSON object (len=%d); recorded as {}",
+                        _k, len(_v),
+                    )
+                    _parsed = {}
+                _v = _parsed
             if _v not in (None, ""):
                 bundle["resolved_intent"].setdefault(_k, _v)
 
