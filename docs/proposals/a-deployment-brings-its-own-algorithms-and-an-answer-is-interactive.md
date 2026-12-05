@@ -1310,7 +1310,7 @@ Three rules hold for every chapter:
 10. **Before review.** (Sections 12 and 13.) The checks gov and saf apply, written as a list the
     deployment's own reviewer can run. The engine does not enforce these, so the reviewer must
     read the code for each:
-    - no store, no network and nothing kept between calls (13.3);
+    - no store, no credentials, no network, and nothing kept between calls (13.3; section 12, point 3);
     - no file reads or writes (the "no I/O" of ADR-0053 section 3, which the check names in its refusal);
     - the four ways code can load a module that the import check doesn't see: `__import__`,
       `eval`, `exec` and the `__builtins__` route (13.2). A green import check says nothing
