@@ -48,5 +48,13 @@ A declared STATE row (`kind: state`, e.g. `fin_tcpi`) may list `version` among i
 required (a state row takes no `default_version`): over a versioned dataset the row reads one version,
 the answer carries `version` and `version_source`, and boot refuses a state row that lists none.
 
+A param in `inputs.params` may declare `label`, the words a person sees for it (a non-empty string)
+beside `required`; nothing else is read. The engine declares labels for the params it fills, and a
+param naming a class takes the class's `rdfs:label`; a row's own `label` wins. A label is never made
+from the param's name, and a param left with no label refuses to boot the engine. Each value of a
+closed list carries a label too: a version's comes from the contract, where `version_dimension.values`
+items are a string (its own label) or `{value: EAC-GOV, label: "Government estimate"}`; a label is
+text to show and is never matched, so two values may share one.
+
 A row cannot loosen program visibility: every finance measure is `can_view_program(program_id)`,
 deny by default, and a `policy.visibility` key is refused at load.

@@ -61,7 +61,10 @@ try:  # flat in the image (/app), packaged in the repo — see §5 of the engine
         MethodRequired, NotInModel, SourceUnavailable, Unentitled, fiscal_periods, periods_in,
     )
     from seed import build_seed, check_consistency, notional_banner
-    from slots import missing_mandatory, refusal_for, slots_for, with_live_vocabularies
+    from slots import (
+        VALUE_LABELS, check_labelled, copy_slot, missing_mandatory, refusal_for,
+        resolve_label, slots_for, with_live_vocabularies,
+    )
 except ImportError:
     from agent_fleet.finance_agent import asset_inputs
     from agent_fleet.finance_agent import cdrl
@@ -80,7 +83,8 @@ except ImportError:
     )
     from agent_fleet.finance_agent.seed import build_seed, check_consistency, notional_banner
     from agent_fleet.finance_agent.slots import (
-        missing_mandatory, refusal_for, slots_for, with_live_vocabularies,
+        VALUE_LABELS, check_labelled, copy_slot, missing_mandatory, refusal_for,
+        resolve_label, slots_for, with_live_vocabularies,
     )
 
 try:  # same three-shape idiom; `utils` is a sibling top-level module in the flattened image
@@ -588,6 +592,13 @@ def _state_row_reads_a_version(fn: str) -> bool:
             and asset_inputs.dataset_urn() is not None and _seed_row(fn) is None)
 
 
+def _version_value_labels(contract: Any) -> dict[str, str]:
+    """`{version: label}` from the contract, in declared order; a contract with no declared labels
+    (a bare string is its own label) gives each version as its own."""
+    labels = getattr(contract, "version_labels", None) or contract.versions
+    return dict(zip(contract.versions, labels))
+
+
 def _version_slot(fn: str, contract: Any) -> dict[str, Any]:
     """The `version` slot a built-in registers over a dataset that declares versions: the shape of
     `fin_eac_calculation`'s `method` enum, `values` the contract's versions in declared order. Spoken
@@ -597,7 +608,7 @@ def _version_slot(fn: str, contract: Any) -> dict[str, Any]:
     (enum,) = [s for s in slots_for("fin_eac_calculation") if s["name"] == "method"]
     default = (SOURCES[fn].default_version if fn in SOURCES
                else DECLARED[fn].default_version if fn in DECLARED else "")
-    slot = {**enum, "name": "version", "values": list(contract.versions)}
+    slot = copy_slot(enum, "version", contract.versions, _version_value_labels(contract))
     if default:
         return {**slot, "required": False, "kind": "spoken-optional", "default": default}
     return {**slot, "required": True, "kind": "spoken-mandatory"}
@@ -776,7 +787,7 @@ def _declared_slots(row: "measure_verbs.MeasureVerbRow") -> list[dict[str, Any]]
     slots = [s for s in slots_for("fin_performance_indices") if s["name"] in row.params]
     if row.contract is not None and row.contract.versions:
         (enum,) = [s for s in slots_for("fin_eac_calculation") if s["name"] == "method"]
-        slots += [{**enum, "name": n, "values": list(row.contract.versions)}
+        slots += [copy_slot(enum, n, row.contract.versions, _version_value_labels(row.contract))
                   for n in measure_verbs._VERSION_PARAMS if n in row.params]
     if row.kind == measure_verbs.KIND_STATE and "version" in row.params and asset_inputs.dataset_urn() is not None:
         # A STATE row that lists `version` reads the DEPLOYMENT dataset: its slot is the built-in's
@@ -788,12 +799,21 @@ def _declared_slots(row: "measure_verbs.MeasureVerbRow") -> list[dict[str, Any]]
         (enum,) = [s for s in slots_for("fin_eac_calculation") if s["name"] == "method"]
         values = {"period": list(_row_calendar_labels(row) or ()),
                   "basis": list(asset_inputs.PERIOD_BASES)}
-        slots += [{**enum, "name": n, "values": values[n]}
+        # the calendar's label IS the value; basis's are the engine's declared words
+        value_labels = {n: ({v: v for v in values[n]} if n == measure_verbs._PERIOD_PARAMS[0]
+                            else VALUE_LABELS[n]) for n in measure_verbs._PERIOD_PARAMS}
+        slots += [copy_slot(enum, n, values[n], value_labels[n])
                   for n in measure_verbs._PERIOD_PARAMS if n in row.params]
     # Whether a slot is asked for is the row's, not the copied built-in's: the registration and
     # the route read the same rule (`_declared_param_required`), so the ask never omits a param
     # the engine then refuses for, nor demands one the row waived.
-    return [{**s, "required": req, "kind": "spoken-mandatory" if req else "spoken-optional",
+    # A label the row declares for a param is resolved by `resolve_label`, whose first step makes it
+    # win over the engine's and the class's; every other slot keeps the label it was built with,
+    # copies included.
+    declared = dict(row.param_labels)
+    return [{**s, **({"label": resolve_label(s["name"], s.get("referent"), declared[s["name"]])}
+                     if s["name"] in declared else {}), "required": req,
+             "kind": "spoken-mandatory" if req else "spoken-optional",
              **({"default": row.default_version} if s["name"] == "version" and row.default_version else {})}
             for s in slots for req in (_declared_param_required(row, s["name"]),)]
 
@@ -852,6 +872,9 @@ def _registration_calls() -> list[dict[str, Any]]:
             domains=list(r.cells),
             slots=with_live_vocabularies(_declared_slots(r), periods=periods),
         ))
+    # Every slot of every call carries its words, or the lifespan refuses to boot.
+    for c in calls:
+        check_labelled(f"{c['fn']} ({c['verb']})", c["slots"])
     return calls
 
 

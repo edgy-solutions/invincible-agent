@@ -322,6 +322,8 @@ class MeasureVerbRow:
     # The params whose declaration in `inputs.params` says `required: true`. `params` keeps only
     # the names; what the row SAYS about each is here, so no engine decides it by a name.
     required_params: tuple[str, ...] = ()
+    #: `(param, label)` for each param whose declaration says `label`: the words a person sees for it.
+    param_labels: tuple[tuple[str, str], ...] = ()
     #: A variance-candidates row's declared version: what it reads when none is spoken, over a contract
     #: that declares versions. "" = undeclared (the version is then spoken). No other declared row has one.
     default_version: str = ""
@@ -1034,19 +1036,23 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         raise ValueError(f"inputs.params names {unknown_params}; this engine fills only {sorted(allowed_params)}"
                          + (" for a dataset row (a read is the whole program)" if kind == KIND_DATASET else ""))
     for n, decl in inputs["params"].items():
-        # A declaration is read for `required` alone; anything else would make the param optional
+        # A declaration is read for `required` and `label`; anything else would make the param optional
         # without saying so, so the loader refuses it (the file is named by `compose_rows`).
         if not isinstance(decl, dict) or not decl:
             raise ValueError(f"inputs.params.{n} is {decl!r}; a param is declared as a mapping, "
                              f"e.g. `{n}: {{required: true}}`")
-        other_keys = sorted(set(decl) - {"required"}, key=str)
+        other_keys = sorted(set(decl) - {"required", "label"}, key=str)
         if other_keys:
             raise ValueError(f"inputs.params.{n} declares {other_keys}; a param declares `required` "
-                             f"and nothing else")
+                             f"and `label` and nothing else")
+        if "label" in decl and (not isinstance(decl["label"], str) or not decl["label"].strip()):
+            raise ValueError(f"inputs.params.{n}.label is {decl['label']!r}; it is the words a person "
+                             f"sees for the param, a non-empty string")
         if "required" in decl and not isinstance(decl["required"], bool):
             raise ValueError(f"inputs.params.{n}.required is {decl['required']!r}; it is true or "
                              f"false, unquoted")
     required_params = tuple(n for n, decl in inputs["params"].items() if decl.get("required") is True)
+    param_labels = tuple((n, decl["label"].strip()) for n, decl in inputs["params"].items() if "label" in decl)
     default_version = ""
     if "default_version" in raw:
         if not variance_kind:
@@ -1236,6 +1242,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         source=source, source_reason=source_reason, ratified_by=ratified_by,
         compare_by=dataset.get("compare_by", ""),
         required_params=required_params,
+        param_labels=param_labels,
         default_version=default_version,
         **_listing_fields(raw),
     )

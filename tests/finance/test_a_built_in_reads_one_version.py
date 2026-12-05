@@ -397,9 +397,12 @@ def test_6_with_versions_and_no_default_the_slot_is_mandatory_and_lists_the_vers
         assert slot["required"] is True and slot["kind"] == "spoken-mandatory", key
         assert slot["values"] == VERSIONS and "default" not in slot, key
     (enum,) = [s for s in slots_for(FN_E) if s["name"] == "method"]
-    for slots in found.values():  # the shape of the method enum, its values the contract's
-        assert {k: v for k, v in slots[0].items() if k not in ("name", "values", "description")} == {
-            k: v for k, v in enum.items() if k not in ("name", "values", "description")}
+    own = ("name", "values", "description", "label", "value_labels")
+    for slots in found.values():  # the shape of the method enum, its values and its words the contract's
+        assert {k: v for k, v in slots[0].items() if k not in own} == {
+            k: v for k, v in enum.items() if k not in own}
+        assert slots[0]["label"] == "Version" != enum["label"]
+        assert list(slots[0]["value_labels"]) == VERSIONS
 
 
 def test_6_with_a_default_the_slot_is_optional_and_carries_it(vw):
