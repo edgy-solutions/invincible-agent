@@ -277,7 +277,7 @@ A question is split into at most three **parts**, each in the person's own words
 - **Independent parts** are routed separately and shown side by side, one card per part in the order asked.
   - Each part is gated on its own, as the person. One part can be refused while the other is answered, and the refused part shows its own refusal card in its place.
 - **Parts sharing a subject** ("what has failed on CSI-5001, and where is that part used") are independent parts. They are not a chain.
-  - A word that points back to something the person named ("that part", "its budget") is not a dependency. The subject is resolved once, and both parts take it.
+  - A word that points back to something the person named ("that part", "its budget") is not a dependency. The subject is resolved once, as the person, and both parts take it.
   - A control both parts take is shown once, above the cards. That is only when both actions declare a slot of the same kind and the same value was heard.
   - When one action answers every part about the same subject, the parts collapse into one. Two parts that pair the same subject with the same verb also collapse into one.
 - **Dependent parts** keep `/find_path` as the rule (next section).
@@ -287,7 +287,9 @@ A question is split into at most three **parts**, each in the person's own words
 A part may be about an earlier part's **answer** ("which parts does PCN26-184 affect, and where is each of those parts used"). The parts stage marks such a part, and **the mark is a hint only**. It triggers a graph check through `/find_path`, and the graph decides whether a chain exists and what it is. Neither model call decides the chain.
 
 1. **The ends of the path come from declarations, with no model call.**
-   - The start is K, the class that a dimension of the earlier part's output refers to. This is the output-class declaration of `grain` and `refers_to`, in the terms of the finance data contract.
+   - The start is K, the class that a dimension of the earlier part's output refers to.
+   - That needs output classes to declare `grain` and `refers_to`, in the terms of the finance data contract. **That declaration still has to be added** (Open question 8). Nothing in the tree declares `refers_to` today.
+   - K is never a personal-data column. Grouping already follows the same rule (`agent_fleet/finance_agent/grouping.py`, #682).
    - The end is the output class of the later part's chosen action.
    - An output that declares no class-valued dimension has no K. Then there is no check, and rule 3 applies.
 2. **A path is found.** The graph's chain runs, whether or not it uses the verb the pairing stage chose.
@@ -298,8 +300,11 @@ A part may be about an earlier part's **answer** ("which parts does PCN26-184 af
    - Otherwise the part is answered with a card. The card says what the part needed, and that no allowed chain takes it. The card is not a guess.
 4. **Every step is gated as the person.**
    - `/find_path` searches the whole graph. It filters on cost class and human approval only, not on person or domain.
-   - So each step it returns is checked against the person's own allowed actions before it runs. A step the person may not take is never run, and the part gets the card.
+   - So each step it returns is checked against the person's own allowed actions before it runs. A step the person may not take is never run.
+   - **A path with any step the person may not take is handled exactly as no path:** rule 3, with its fallback and the same card. The answer never shows the person whether there is a path they may not take.
    - A later step sees only the earlier step's rows, which were already gated.
+   - **The known gap in checking after the search.** `/find_path` returns one path (fewest hops, then lowest latency). So a check after the search can refuse an answer the person is entitled to by another path. Option (b) of Open question 7 has neither problem.
+   - **Before step 4 of the order of work:** the gating manifest (`docs/architecture/endpoint_gating_manifest.yaml`) lists `/find_path` as `ungated_by_accident`, with no identity, no gate and no domain filter. That row must be settled first.
 5. **`/find_path` is called only when a part is marked.** That answers Open question 2.
    - A missed mark means the part is routed on its own words.
    - A wrong mark costs one graph lookup, and no longer costs an answer.
@@ -323,7 +328,7 @@ A part may be about an earlier part's **answer** ("which parts does PCN26-184 af
 **Rules for every combined answer:**
 - **Code combines, and the model never computes.** Every figure on the canvas is one an action returned, or the result of a named, tested combination in code. Any sentence written about the canvas may only quote figures already on it.
 - **The cap.** It comes from the action, with a default of 10. The canvas says "10 of 34 shown"; it never drops rows silently.
-- **Errors and refusals.** A failure on one row shows on that row and does not fail the others. Each card keeps its own provenance and "as of", and a combined card shows both.
+- **Errors and refusals.** A failure on one row shows on that row and does not fail the others. A row that times out is cancelled, not left running. Each card keeps its own provenance and "as of", and a combined card shows both.
 - **An undeclared output is shown side by side only.** That is the safe default.
 - **Arithmetic across parts comes later.** That covers a sum over a for-each, or a difference or ratio of two aligned series. It is allowed only where a measure is declared additive over the dimension and the units match. The model can choose such a function and never performs it.
 
@@ -353,11 +358,14 @@ The prompts stay behind a setting that is off by default. They are switched on o
    - For a one-step for-each, nothing is synthesised. The later part's own words are its query, and code fills its subject or slot with each K.
    - For a longer chain, this is still open.
 4. **Chain partial success.**
-   - Settled for for-each: a failure stays on its row.
+   - Settled for for-each: a failure stays on its row, and a row that times out is cancelled.
    - For a longer chain, still open. This includes whether the `path_break` fallback in the Sketch's step 5 stands.
 5. ~~Are entity-driven chains common enough?~~ Answered for chains that come from two-part questions. Discovery-driven chains (shape 3) are still unmeasured and remain out of scope.
 6. **New: the longest chain that may run** (`max_hops` for this use). Until it is set, only one step runs.
-7. **New: where the person gate on a chain lives.** One choice is a check per returned step against the person's allowed actions. The other is `/find_path` taking the person and filtering as it searches.
+7. **New: where the person gate on a chain lives.**
+   - (a) A check per returned step against the person's allowed actions. It can refuse an answer the person is entitled to by another path (rule 4).
+   - (b) `/find_path` takes the person and filters as it searches. It avoids that gap and never searches steps the person may not take.
+   - Either way, the gating manifest's ungated `/find_path` row is settled before step 4 of the order of work.
 8. **New: the valid-combination table is provisional** until output classes declare `grain`, `refers_to`, `period` and units. The table is then derived from those declarations and is no longer hand-written.
 
 ### Order of work, each step measured before the next
@@ -365,6 +373,6 @@ The prompts stay behind a setting that is off by default. They are switched on o
 1. Planning can be switched off (#679, merged; off is not the default).
 2. The two prompts, behind a setting that is off by default. Their fixes are replayed first.
 3. Side by side, with shared controls.
-4. The row-key declaration, and for each through `/find_path`.
+4. The row-key declaration, and for each through `/find_path`. First, the gating manifest's `/find_path` row is settled (Open question 7).
 5. The period declaration, and one time axis.
 6. Longer chains, after Open questions 3, 4, 6 and 7 are settled.
