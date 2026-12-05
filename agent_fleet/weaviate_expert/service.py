@@ -365,6 +365,18 @@ try:  # pragma: no cover - import path differs by runtime
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.restate_run_limit import RunSettings, add_cancel_handler, begin_run
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, refusal_body
+    from utils.model_generations import GenerationRecordingClient, record_agent_model
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, refusal_body
+    from agent_fleet.utils.model_generations import GenerationRecordingClient, record_agent_model
+
+#: Read once, so a bad value stops the engine here rather than a run later.
+PROMPT_CEILING_CHARS = ceiling_from_env("W")
+b = CeilingClient(GenerationRecordingClient(b, text_enabled=False), PROMPT_CEILING_CHARS, "W",
+                  refuse=lambda reason: TerminalError(reason, status_code=REFUSED_PROMPT))
+
 RUN_SETTINGS = RunSettings.from_env(default_limit_s=300)
 service = Service("WeaviateExpertService", **RUN_SETTINGS.service_options())
 add_cancel_handler(service)
@@ -758,7 +770,7 @@ async def query_knowledge(ctx: Context, request: Dict[str, Any]) -> Dict[str, An
             except Exception as e:
                 return f"Error executing semantic search: {str(e)}"
 
-        model = get_smolagent_model()
+        model = record_agent_model(get_smolagent_model(), "weaviate_expert.model")
         # ToolCallingAgent (structured tool-calls) — NOT CodeAgent (free-form
         # Python in <code> tags). gpt-oss intermittently fumbles the CodeAgent
         # envelope (prose-glued-to-code parse errors -> empty answers); the
@@ -792,15 +804,29 @@ final answer so the user knows where the information came from.
 """
 
         full_query = f"{system_prompt}\n{tool_reminder}\n\nUser Query: {user_query}"
-        agent_response = str(await ctx.agent_run(agent, full_query))
+        # A prompt over the ceiling is refused in front of the call. smolagents wraps that raise, or
+        # at its last step turns it into an answer, so the refusal is read here.
+        ceiling = PromptCeiling(PROMPT_CEILING_CHARS, "W", schema=weaviate_schema_string)
+        try:
+            agent_response = str(await ctx.agent_run(agent, full_query, before_call=ceiling.check))
+        except Exception:
+            if not ceiling.refusal:
+                raise
         if pdp_unavailable:
             raise TerminalError("the authorizer could not be asked, or its answer could not be read", status_code=503)
+        if ceiling.refusal:
+            raise TerminalError(ceiling.refusal, status_code=REFUSED_PROMPT)
         # Both pieces of state cross the ctx.run boundary together. On
         # replay the entire dict (including local_sources) is returned
         # from the journal — sources survive.
         return {"agent_response": agent_response, "sources": local_sources}
 
-    smolagent_result = await ctx.run("run-smolagent", run_smolagent)
+    try:
+        smolagent_result = await ctx.run("run-smolagent", run_smolagent)
+    except TerminalError as exc:
+        if exc.status_code != REFUSED_PROMPT:
+            raise
+        return refusal_body(exc.message)
     raw_agent_response = smolagent_result.get("agent_response", "")
     # Replace the outer closure-mutated list with the durable result so
     # the downstream `final_structured_dict["sources"] = sources_collected`
@@ -816,7 +842,12 @@ final answer so the user knows where the information came from.
             raw_agent_response, domain, baml_options=ctx.baml_options())
         return baml_response.model_dump()
         
-    final_structured_dict = await ctx.run("format-baml", format_baml)
+    try:
+        final_structured_dict = await ctx.run("format-baml", format_baml)
+    except TerminalError as exc:
+        if exc.status_code != REFUSED_PROMPT:
+            raise
+        return refusal_body(exc.message)
 
     # Phase 3 source attribution: attach the accumulated source records
     # to the engine's response. The supervisor reads this in

@@ -174,6 +174,21 @@ def test_the_final_job_waits_for_and_registers_what_the_first_does(on):
 
 
 @_needs_helm
+@pytest.mark.parametrize("name", ["t-restate-init", "t-restate-init-final"])
+def test_every_registration_call_sends_force(on, name):
+    """Without `force` Restate keeps what it already holds for a known address, so the Job reports
+    success and changes nothing. Every call in both Jobs is read, not a sample."""
+    job = _hook(on, name)
+    assert job is not None
+    script = _pod(job)["containers"][0]["command"][2]
+    calls = [ln for ln in script.splitlines() if re.search(r"\bcurl\b.*/deployments\b", ln)]
+    bodies = [json.loads(m.group(1)) for ln in calls if (m := re.search(r" -d '([^']*)'", ln))]
+    assert len(bodies) == len(calls) == len(_registered(job)) >= 5, (len(calls), len(bodies))
+    unforced = [b["uri"] for b in bodies if b.get("force") is not True]
+    assert not unforced, f"{name} registers without force: {unforced}"
+
+
+@_needs_helm
 def test_every_restarted_and_registered_deployment_is_waited_for_by_the_final_job(on):
     restarted = set(_restarted(on))
     both = restarted & set(_registered(_job(on)))

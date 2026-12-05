@@ -230,7 +230,7 @@ _routing_registry_cache: dict = {}
 
 
 def routing_effort(call: str):
-    """Reasoning effort for a routing call (SUBJECT, VERB, SLOTS) from
+    """Reasoning effort for a routing call (INTENT, SUBJECT, VERB, SLOTS) from
     IAGENT_ROUTING_EFFORT_<call>. None = off (unset, empty, or invalid)."""
     import logging
     import os
