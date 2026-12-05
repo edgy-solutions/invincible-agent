@@ -138,8 +138,197 @@ def test_apply_loop_gives_none_without_them():
 
 
 def test_apply_loop_reads_both_off_the_node():
-    src = (_REPO / "src" / "iagent" / "projector" / "apply_loop.py").read_text(encoding="utf-8")
-    assert ".accepted_at" in src and ".rerun_of" in src
+    from tests.routing.test_the_projector_reads_what_the_writer_writes import _read_artifact_props
+    assert {"accepted_at", "rerun_of"} <= _read_artifact_props()
+
+
+class _PgErr(Exception):
+    def __init__(self, pgcode):
+        super().__init__("boom")
+        self.pgcode = pgcode
+
+
+def _loop(rows, raises):
+    """An ApplyLoop whose poll yields `rows` and whose `_apply_one` raises per `raises`."""
+    from iagent.projector.apply_loop import ApplyLoop
+
+    loop = ApplyLoop.__new__(ApplyLoop)
+    log = {"applied": [], "skipped": [], "advanced": []}
+    loop._resync_cursor_from_postgres = lambda: None
+    loop._poll_neo4j = lambda: rows
+
+    def _one(art):
+        if art["id"] in raises:
+            raise raises[art["id"]]
+        log["applied"].append(art["id"])
+    loop._apply_one = _one
+    loop._record_skip = lambda **kw: log["skipped"].append(kw["artifact_id"])
+    loop._advance_cursor = lambda wm: log["advanced"].append(wm)
+    return loop, log
+
+
+_ROWS = [{"id": "r1", "watermark": 1, "question_text": "SECRET-Q"},
+         {"id": "r2", "watermark": 2, "question_text": "SECRET-Q2"},
+         {"id": "r3", "watermark": 3}]
+
+
+def test_an_undefined_column_holds_the_cursor_and_stops_the_batch(caplog):
+    loop, log = _loop(_ROWS, {"r2": _PgErr("42703")})
+    with caplog.at_level("WARNING"):
+        n = loop.apply_once()
+    assert n == 1 and log["applied"] == ["r1"]
+    assert log["skipped"] == [] and log["advanced"] == []
+    msgs = [r.getMessage() for r in caplog.records]
+    assert len(msgs) == 1 and "r2" in msgs[0] and "2" in msgs[0] and "behind" in msgs[0]
+    assert "SECRET" not in msgs[0] and "boom" not in msgs[0]
+
+
+def test_an_undefined_column_wrapped_in_another_error_still_holds():
+    try:
+        try:
+            raise _PgErr("42703")
+        except _PgErr as inner:
+            raise RuntimeError("wrapped") from inner
+    except RuntimeError as wrapped:
+        err = wrapped
+    loop, log = _loop(_ROWS, {"r1": err})
+    assert loop.apply_once() == 0
+    assert log["skipped"] == [] and log["advanced"] == [] and log["applied"] == []
+
+
+@pytest.mark.parametrize("err", [ValueError("x"), _PgErr("23505")])
+def test_any_other_error_is_still_skipped_and_advanced(err):
+    loop, log = _loop(_ROWS, {"r2": err})
+    assert loop.apply_once() == 2
+    assert log["applied"] == ["r1", "r3"]
+    assert log["skipped"] == ["r2"] and log["advanced"] == [2]
+
+
+# 4a. the hold against a modelled Postgres: aborted transactions, per-row commits -------------
+
+class _FakePg:
+    """Postgres as the loop sees it. `_apply_one` opens a FRESH connection per row and uses
+    `with conn:`, which psycopg2 rolls back on an exception. A 42703 aborts the transaction:
+    any later statement on a connection that was not rolled back raises 25P02, not 42703.
+    `reuse`/`rollback_on_exit` exist so a mutant can break exactly that."""
+
+    def __init__(self, column_missing=True, reuse=False, rollback_on_exit=True):
+        self.column_missing = column_missing
+        self.rows, self.skips, self.cursor = [], [], 0
+        self.rollback_on_exit = rollback_on_exit
+        self._shared = _FakeConn(self) if reuse else None
+
+    def connect(self):
+        return self._shared or _FakeConn(self)
+
+
+class _FakeConn:
+    def __init__(self, db):
+        self.db, self.aborted, self.pending = db, False, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, et, ev, tb):
+        if et is not None and self.db.rollback_on_exit:
+            self.pending, self.aborted = [], False
+        elif et is None:
+            self.commit()
+        return False
+
+    def cursor(self):
+        return _FakeCur(self)
+
+    def commit(self):
+        for kind, val in self.pending:
+            if kind == "row":
+                self.db.rows.append(val)
+            elif kind == "skip":
+                self.db.skips.append(val)
+            else:
+                self.db.cursor = max(self.db.cursor, val)
+        self.pending = []
+
+
+class _FakeCur:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params=None):
+        c = self.conn
+        if c.aborted:
+            raise _PgErr("25P02")
+        if "answer_artifact_projection" in sql and c.db.column_missing:
+            c.aborted = True
+            raise _PgErr("42703")
+        if "projector_skip_log" in sql:
+            c.pending.append(("skip", params["artifact_id"]))
+        elif "projector_cursor" in sql:
+            c.pending.append(("cursor", params["watermark"]))
+        else:
+            c.pending.append(("row", params["id"]))
+
+
+def _real_loop(rows, db):
+    from iagent.projector.apply_loop import ApplyLoop
+
+    loop = ApplyLoop.__new__(ApplyLoop)
+    loop._pg_connect = db.connect
+    loop._last_applied_watermark = 0
+    loop._last_apply_at_ms = 0
+    loop._apply_count = 0
+    loop._resync_cursor_from_postgres = lambda: None
+    loop._poll_neo4j = lambda: [r for r in rows if r["watermark"] > db.cursor]
+    return loop
+
+
+def _rows(*ids):
+    return [_art(id=i, watermark=n) for n, i in enumerate(ids, 1)]
+
+
+def test_after_a_hold_the_next_poll_applies_the_held_answer_and_advances():
+    db = _FakePg(column_missing=True)
+    loop = _real_loop(_rows("h1"), db)
+    assert loop.apply_once() == 0
+    assert db.skips == [] and db.cursor == 0 and db.rows == []
+    db.column_missing = False  # db-init has run
+    assert loop.apply_once() == 1
+    assert db.rows == ["h1"] and db.cursor == 1 and db.skips == []
+
+
+def test_a_batch_of_good_then_held_keeps_the_good_row_once_and_the_cursor_behind_the_held():
+    db = _FakePg(column_missing=False)
+    loop = _real_loop(_rows("g1", "h2", "g3"), db)
+    real = db.connect
+
+    def _connect():
+        db.column_missing = len(db.rows) >= 1  # the column "vanishes" for the second row
+        return real()
+    loop._pg_connect = _connect
+    assert loop.apply_once() == 1
+    assert db.rows == ["g1"] and db.cursor == 1 and db.skips == []
+
+
+# 4b. the read statement ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("x", ["rerun_of", "accepted_at", "outcome", "rerun_cause"])
+def test_the_return_reads_the_four_fields(x):
+    from iagent.artifact_reads import _RETURN
+    assert re.search(rf"\ba\.{x}\s+AS\s+{x}\b", _RETURN)
+
+
+def test_both_statements_carry_the_return():
+    from iagent import artifact_reads as ar
+    # rstrip: ARTIFACT_BY_ID appends to the stripped _RETURN, so the raw string is not in it
+    r = ar._RETURN.rstrip()
+    assert r in ar.ARTIFACT_BY_ID_CYPHER
+    assert r in ar.ARTIFACTS_VISIBLE_CYPHER
 
 
 # 5. the writer ----------------------------------------------------------------------------

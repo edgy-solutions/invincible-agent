@@ -29,6 +29,9 @@ Discipline this module enforces:
     `projector_skip_log` with structured detail; the cursor advances
     past it (the loop survives). Silent drops are the trap; observable
     skips with a queryable surface are the right shape.
+    A schema-behind error (Postgres 42703, undefined column) holds the
+    cursor rather than skipping, because the row is good and the table
+    is late.
 
 5.  **Liveness is structural advance** per
     [[liveness-probe-watches-advance-not-just-correctness]]. The
@@ -375,6 +378,18 @@ class ApplyLoop:
                 self._apply_one(art)
                 applied += 1
             except Exception as exc:
+                if _is_undefined_column(exc):
+                    # The row is good and the table is late (db-init adds the
+                    # columns after the new projector can already poll). No
+                    # skip row, no cursor advance: the next poll retries.
+                    logger.warning(
+                        "artifact %s at watermark %s: the projection schema is behind "
+                        "(undefined column); holding the cursor until the schema "
+                        "migration runs",
+                        art.get("id"),
+                        art.get("watermark"),
+                    )
+                    break
                 # Per [[feedback-trailing-steps-nonfatal]]: log + skip +
                 # advance cursor past the offending artifact. The skip
                 # is observable — projector_skip_log row inserted so
@@ -769,6 +784,17 @@ class ApplyLoop:
                 "failed to advance cursor past skipped watermark %d",
                 watermark,
             )
+
+
+def _is_undefined_column(exc: BaseException) -> bool:
+    """True when `exc` or anything in its cause/context chain is SQLSTATE 42703."""
+    seen: set = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if getattr(exc, "pgcode", None) == "42703":
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 def _parse_json(value: Any) -> Optional[Any]:
