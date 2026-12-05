@@ -1901,7 +1901,7 @@ The over_periods group still counts as a sample-data floor (4.3.1 b), as agreed.
 
 Part 1's caveat no longer applies: this is a count, not an empty read.
 
-**Part 3: picks alone and at 4, 5 and 7 at once** (perf's report to Chris and the architect of 2026-12-05, sha256 prefix 9661efcfbaa4, word for word from "In short" to its section 4; its headings numbered here). It replaces part 2's sections 4 and 5, which were 11.8 and 11.9 here. Section numbers inside its text are the report's own: its 1 to 4 are 11.10 to 11.13 here. Its section 5, "Next", is perf's working list and is left out.
+**Part 3: picks alone and at 4, 5 and 7 at once** (perf's report to Chris and the architect of 2026-12-05, sha256 prefix 5fe3f53e6bd8, word for word from "In short" to its section 4; its headings numbered here). It replaces part 2's sections 4 and 5, which were 11.8 and 11.9 here. Section numbers inside its text are the report's own: its 1 to 4 are 11.10 to 11.13 here. Its section 5, "Next", is perf's working list and is left out.
 
 ### 11.8 In short
 
@@ -1909,7 +1909,7 @@ Part 1's caveat no longer applies: this is a count, not an empty read.
 - **The picks in a run finished together, not in sequence.** All picks in a run finished within 1.3–2.2 s of each other. At N=7, four of them finished in the same 10 ms.
 - **Running them at once bought no throughput.** The last pick finished at about the time that one-at-a-time handling would have reached anyway. Meanwhile it delayed the first result from about 1.8 s to 7–10 s.
 - **Picks never reach admission.** A pick with its program already chosen skips the admission reserve, so N=7 gave no "busy" refusal and can't give one. Option (ii), "bypass admission", is already how picks run today.
-- **The finance engine's read-ticket time isn't in perf's data.** Lane 1 has been asked to read it from engine-fin's logs for each window. Section 3 is filled when that read returns.
+- **The finance engine's read ticket** took a median of 0.36 s alone, 1.39 s at 4, 1.00 s at 5 and 1.27 s at 7 (fin's read of engine-fin's logs, section 3). It is about a fifth of the extra time. Most of the ticket's growth comes before the central gateway sees the request.
 
 ### 11.9 The runs
 
@@ -1969,18 +1969,28 @@ Concurrency did no better than one at a time; the work is effectively shared.
 
 ### 11.12 The finance engine's read ticket, in each run
 
-**Pending.** perf can't read pod logs; the ticket is logged only by engine-fin. Lane 1 was asked at 04:24Z to read the ticket wait (and scan time) of each engine-fin read in these four windows, and whether the reads overlapped:
+**Filled 12-05 from fin's and Lane 1's reads of the pod logs** (perf can't read them):
+- fin: `2026-12-05-packet-to-perf-cc-lane-01-from-fin-the-ticket-and-the-broker-call-timed.md`, sha256 prefix aefe65e09d13;
+- Lane 1: `2026-12-05-report-to-chris-architect-cc-perf-fin-from-lane-01-one-pick-split-by-step.md`, 17f9d7b19f66.
 
-| run | window (UTC) | ticket wait per read | overlapped? |
-| --- | --- | --- | --- |
-| alone | 12-04 22:25:12–22:25:39 | (Lane 1) | (Lane 1) |
-| 4 at once | 12-04 22:45:49–22:46:00 | (Lane 1) | (Lane 1) |
-| 5 at once | 12-05 04:18:45–04:18:55 | (Lane 1) | (Lane 1) |
-| 7 at once | 12-05 04:21:10–04:21:23 | (Lane 1) | (Lane 1) |
+The figures are engine-fin's own `ticket_ms` and `scan_ms`, as median (range), in seconds:
+
+| run | window (UTC) | ticket | the central gateway's handler | scan (5.7 KB) |
+| --- | --- | --- | --- | --- |
+| alone | 12-04 22:25:12–22:25:39 | 0.36 (0.36–0.49) | 0.23 | 0.09 |
+| 4 at once | 12-04 22:45:49–22:46:00 | 1.39 (1.25–2.10) | 0.22–0.28 | 0.22 (0.15–0.88) |
+| 5 at once | 12-05 04:18:45–04:18:55 | 1.00 (0.81–1.58) | 0.18–0.49 | 0.93 (0.32–1.10) |
+| 7 at once | 12-05 04:21:10–04:21:23 | 1.27 (1.01–2.73) | 0.15–0.24 | 1.22 (0.63–1.52) |
+
+**What it shows:**
+- **The ticket's growth isn't inside the central gateway.** Its handler (Topaz, then the broker) stays at about 0.2 s in every run. The added time comes before the gateway sees the request: 0.95–1.77 s at N=4, against 0.13 s alone. That is engine-fin's client build and connect.
+- **The reads overlapped.** At N=5 the broker answered about 80 ms apart. The scan of the same 5.7 KB frame grew tenfold, which is work done side by side, not in turn.
+- **Before reading, requests waited in engine-fin.** At N=4, reads 2–4 started 2.6–3.2 s after their requests arrived, around when read 1 finished.
+- **Engine-fin's share of the dispatch.** The ticket and the scan together are about 0.5 s alone and about 2–2.5 s under load. The rest of the 6.7–9.9 s is the hand-off to engine-fin (0.1 s alone; 1.7–3.3 s under load), the wait before the read, and the time after the read (Lane 1).
+
+The architect's newer order covers why, with the limits and the proposed changes: `2026-12-05-report-to-chris-architect-cc-lane-01-fin-from-lane-perf-a-pick-under-one-second-limits-calls-target.md`.
 
 For scale: on 12-04, during the lookup fault, engine-fin's reads waited 2.4–8.4 s for the ticket (fin's packet). After the fault cleared, a single pick's whole direct dispatch took 0.81–1.33 s.
-
-*(fin, 2026-12-05: since read. engine-fin's `ticket_ms` medians are 0.36 s alone, 1.39 s at 4, 1.00 s at 5 and 1.27 s at 7. The gateway's own handling of each ticket stays at 0.15–0.49 s, against 0.23 s alone, so the added time is in engine-fin, before its request reaches the gateway. Sources: fin's packet to perf of 2026-12-05 (sha256 prefix 49e5d3dd467a) and Lane 1's split by step (17f9d7b19f66). Both feed perf's answer to the architect's order of 12-05, which this note folds when it is placed.)*
 
 ### 11.13 How a canvas change should be admitted (perf's recommendation)
 
