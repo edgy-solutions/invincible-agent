@@ -327,3 +327,44 @@ card for a flow answer (section 4 lists what that waits on).
 
 The checks run in that order (program, then cells, then the asset), so a person outside the program
 learns nothing about the measure.
+
+## 6. Grouping and filtering a series row
+
+A dataset row drawn as a series over the periods (the `over_periods` form) can offer the caller two
+controls, under `inputs.params`. Neither is on by default; a row that declares neither answers exactly as
+before, and a request that names `group_by` or `filter` on it is the usual 400 for an unknown param.
+
+```yaml
+inputs:
+  params: {program_id: {required: true}, group_by: {dimensions: declared, max: 2}, filter: {dimensions: declared}}
+```
+
+`dimensions` is exactly the word `declared`, `max` (1 to 3) is the most dimensions one `group_by` may
+name, and neither control is ever `required`. Any other key or value, or either control on a row that is
+not a dataset series row, is refused at load.
+
+**Declared dimensions** are computed from the row's contract, in this order: the `hierarchy` levels, the
+`dimensions` columns, the grain (`key`) columns that are not the scope, the period or the version column,
+and the version column when the row takes no version param. Never the scope, the period, a
+`personal_data` column or a column the contract does not declare.
+
+**The request** carries `group_by`, a list of distinct dimension names (their order is the order of the
+group key), and `filter`, a list of `{"dimension": "...", "in": ["...", ...]}` with a non-empty `in` and
+each dimension at most once; filters on different dimensions all apply. A wrong shape is 422
+`bad_control`, with no value echoed.
+
+The rows are read as the person (the scope is applied in the read), then the controls are checked, the
+frame is filtered, and the row's function runs once per group in the key's sorted order. Each output row
+carries `group` (omitted when `group_by` is empty). The envelope adds `controls` and `calendar_id`. With
+more than one group there is no `verdict`. A point's drill opens that group's rows over the filtered frame.
+
+**Refusals** (all 422, `detail.refused`): `dimension_not_offered` (one body for an unknown, undeclared,
+personal, scope or period column), `value_not_offered` (a filter value that is not among the values the
+person can read; the same body whether it exists elsewhere or nowhere), `not_additive` (names `keyword`,
+`column` and the first `over`), and `overlay_input_too_large`.
+
+**Additivity.** The grain columns a grouping collapses (the key less the `group_by`, the period and the
+scope) must each be in the `additive_over` of every column the row sums per period; a column with no
+`additive_over` is additive over nothing. The check also runs with no `group_by`.
+
+**Cap.** More than 500 groups after filtering is refused, never truncated.

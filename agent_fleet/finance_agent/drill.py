@@ -256,7 +256,7 @@ def walk_end_rows(df: Any, version_column: str, params: dict[str, str]) -> Any:
 
 def annotate_series(rows: list[dict[str, Any]], df: Any, *, period_column: str, calendar: Sequence[str],
                     evidence: dict[str, str], as_of: Optional[str], measure: str, module_sha256: str,
-                    program_id: str) -> None:
+                    program_id: str, extra_params: Optional[dict[str, str]] = None) -> None:
     """In place: on each row (a period), `evidence: {<series key>: {row_count, drill}}` for the series
     in `evidence` ({key: word}), counted from `df` (the frame the points were reduced from) in ONE
     pass over it; `drill` only when `as_of` is a string. `calendar` is the row's labels in order, so
@@ -278,7 +278,8 @@ def annotate_series(rows: list[dict[str, Any]], df: Any, *, period_column: str, 
             if as_of is not None:
                 row["evidence"][key]["drill"] = encode(
                     as_of=as_of, measure=measure, module_sha256=module_sha256,
-                    params={"program_id": program_id, "period": period, "series": key, "evidence": word},
+                    params={"program_id": program_id, "period": period, "series": key, "evidence": word,
+                            **(extra_params or {})},
                     path=(), members=None)
 
 
