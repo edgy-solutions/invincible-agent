@@ -19,11 +19,11 @@ _ROOTS = ("src", "agent_fleet", "setup", "scripts")
 _SKIP_PARTS = {".venv", "__pycache__", "baml_client", "tests", "node_modules"}
 _NAME = re.compile(r"PASSWORD|SECRET|ACCESS_KEY|API_KEY|TOKEN|LANGGRAPH_POSTGRES_URI")
 _URL_WITH_PASSWORD = re.compile(r"[a-z][a-z0-9+]*://[^/\s:@]+:[^/\s@]+@")
-#: THE ONE LITERAL AN `*_API_KEY` MAY FALL BACK TO, PENDING gov's RULING (#628 follow-up). "any" is
-#: the value `values.yaml` documents for an OpenAI-compatible server that wants no key (LiteLLM,
-#: vLLM): it is not a credential, and a server that does want one refuses it. Three reads use it
-#: today (`agent_fleet/llm_utils.py` twice, `agent_fleet/utils/embed.py`). It is accepted ONLY for
-#: an `API_KEY` name, and only this exact text.
+#: THE ONE LITERAL AN `*_API_KEY` MAY FALL BACK TO: KEPT, AND PINNED (gov's ruling on #681, the
+#: #628 follow-up). "any" is the value `values.yaml` documents for an OpenAI-compatible server that
+#: wants no key (LiteLLM, vLLM): it is not a credential, and a server that does want one refuses it
+#: at the first call. It is accepted ONLY for an `API_KEY` name, only this exact text, and only
+#: where `_PLACEHOLDER_USES` lists it; a new use fails this census and goes back for a ruling.
 _NO_KEY_PLACEHOLDER = "any"
 #: The methods of `os.environ` that read a variable and can carry a default.
 _ENVIRON_READS = ("get", "setdefault")
@@ -175,8 +175,8 @@ def test_control_the_no_key_placeholder_is_accepted_only_for_an_api_key():
         (2, "OPENAI_API_KEY")]
 
 
-#: Where the placeholder stands today, by file and variable. gov rules whether it stays or these
-#: reads refuse (#628 follow-up); either way a NEW use is a change this census must see.
+#: Where the placeholder stands, by file and variable. gov ruled it is kept at these reads, with
+#: this pin as the guard (#681): a NEW use, or one more read in a listed file, fails here.
 _PLACEHOLDER_USES = {
     ("agent_fleet/llm_utils.py", "OPENAI_API_KEY"): 2,
     ("agent_fleet/utils/embed.py", "LLM_API_KEY"): 1,
