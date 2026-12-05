@@ -339,7 +339,7 @@ The decisions above are about where each choice is made. They do not adopt the t
   | --- | --- |
   | A | 22 of 27 |
   | B | 1 of 27 (a wrong "needs" mark. Under the graph check it costs a lookup rather than the answer, but that is not measured) |
-  | C | 10 of 27 |
+  | C | 10 of 27 under the packet's former rule, which the graph check replaces (5 as first scored). Nothing has been measured under the `/find_path` rule |
 
 - **Model time:** about twice today's (median 23.2 s against 10.7 s). The planner was in neither arm, so what removing it saves is not measured.
 
