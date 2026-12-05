@@ -1,5 +1,9 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.98 — not yet cut
+
+**Opened after the 0.4.97 cut** (the architect's order of 2026-11-22: after every cut, open the next version as not yet cut, as a small PR). Any PR that changes `helm/**` after the cut puts its bullet in this section, never in the dated 0.4.97 one. `Chart.yaml` stays at 0.4.97 until the cut: the chart seal reads this heading as the bump that is owed (`pending`).
+
 ## 0.4.97 — 2026-12-05
 
 **0.4.97 is 0.4.96 (`42588c99`) plus the 17 merges below, `42588c99..be9e1b20`, merged by sha in this order.** The architect's order (2026-12-03, via Chris): "Open 0.4.97: saf's stack in its order without #630 …, then #660, #662, #661, #656, the one-word rule and the slot_resolution fix." The `slot_resolution` fix rides in #669, the server side of step 1, which the architect approved.
