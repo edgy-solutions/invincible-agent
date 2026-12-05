@@ -503,6 +503,28 @@ def test_a_group_on_a_row_that_declares_no_group_by_is_not_one_this_engine_serve
     assert status == 400 and body["detail"]["error"] == "drill_invalid", body
 
 
+def test_a_filter_on_a_row_that_declares_no_filter_is_not_one_this_engine_served(build):
+    """from_token checks a filter's shape and dimensions, not whether the row declares `filter`: the
+    drill's own check is the only one that refuses it."""
+    post = build(filterable=False)
+    status, env, _ = post({"group_by": ["control_account"]})
+    assert status == 200, env
+    doc = drill.decode(env["rows"][3]["evidence"]["pv"]["drill"])
+    assert "group" in doc["params"] and "filter" not in doc["params"]
+
+    def opened(params):
+        token = drill.encode(as_of=doc["as_of"], measure=doc["measure"], module_sha256=doc["module_sha256"],
+                             params=params, path=(), members=None)
+        status, body, _ = post({"drill": token, "offset": 0, "limit": 500}, fn=drill.DRILL_FN)
+        return status, body
+
+    # control: the token as served, re-encoded the same way, opens
+    assert opened(doc["params"])[0] == 200
+    # a filter of an offered dimension, on a row that declares no filter
+    status, body = opened({**doc["params"], "filter": json.dumps([{"dimension": "region", "in": ["east"]}])})
+    assert status == 400 and body["detail"]["error"] == "drill_invalid", body
+
+
 # ── 10 ────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_frame_passed_on_holds_declared_columns_only(build, monkeypatch):
