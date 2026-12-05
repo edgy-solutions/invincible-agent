@@ -261,7 +261,12 @@ def test_base_render_differs_from_the_base_sha_only_by_the_explicit_env(base, ba
     # The two routing limits (the architect, 2026-11-28): the same ConfigMap writes cortex-bff's wait
     # for /route_intent and engine O's shorter limit on the routing model call. Not OIDC lines;
     # tests/perf/test_the_routing_limits_are_ordered_chart.py seals them.
-    assert _diff(_blank_realm(old_rest), _blank_realm(new_rest)) == [
+    # #685: the two Postgres connection keys moved to `templates/secrets.yaml`, so the -config diff also loses them. Only
+    # their key names are compared; a failure here names keys, never a line's value.
+    config_diff = _diff(_blank_realm(old_rest), _blank_realm(new_rest))
+    removed_keys = sorted(l[1:].strip().split(":", 1)[0] for l in config_diff if l.startswith("-"))
+    assert removed_keys == ["DATABASE_URL", "LANGGRAPH_POSTGRES_URI"], removed_keys
+    assert [l for l in config_diff if not l.startswith("-")] == [
         '+  MEM0_TELEMETRY: "False"',
         '+  LITELLM_LOCAL_MODEL_COST_MAP: "True"',
         '+  DATAHUB_TELEMETRY_ENABLED: "false"',

@@ -38,7 +38,6 @@ data:
   HF_HUB_DISABLE_TELEMETRY: "1"
 
   # LangGraph checkpointer
-  LANGGRAPH_POSTGRES_URI: {{ include "invincible-agent.pgUriFor" (dict "concern" "checkpoints" "root" .) | quote }}
 
   # Infrastructure URLs
   RESTATE_INGRESS_URL: {{ include "invincible-agent.restateIngressUrl" . | quote }}
@@ -197,7 +196,6 @@ data:
   # Same `fusekiUrl` helper as its sibling above, so the two cannot drift to different hosts —
   # which a second hardcoded literal would eventually allow.
   JENA_UPDATE_ENDPOINT: "{{ include "invincible-agent.fusekiUrl" . }}/ds/update"
-  DATABASE_URL: {{ include "invincible-agent.pgUri" . | replace "postgresql://" "postgresql+asyncpg://" | quote }}
 
   # Engine service URLs (Internal K8s DNS)
   ONTOLOGY_SERVICE_URL: "http://{{ .Release.Name }}-engine-o{{ include "invincible-agent.svcDomain" . }}:{{ .Values.engineO.port }}"
