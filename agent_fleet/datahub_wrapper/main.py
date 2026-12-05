@@ -1090,11 +1090,13 @@ async def get_tables() -> dict:
 # the /resolve_instance scoring below are unchanged.
 try:
     from instance_match import (  # type: ignore[no-redef]
+        carries_whole_word as _carries_whole_word,
         name_score as _name_score,
         strip_descriptor_tokens as _strip_descriptor_tokens,
     )
 except ImportError:
     from agent_fleet.datahub_wrapper.instance_match import (
+        carries_whole_word as _carries_whole_word,
         name_score as _name_score,
         strip_descriptor_tokens as _strip_descriptor_tokens,
     )
@@ -1264,6 +1266,12 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
 
         score = _name_score(request.identifier, name)
         if score < RESOLVE_INSTANCE_MIN_SCORE:
+            # Ruled 2026-12-03: where a list was cut short, a one-word match is not unique.
+            # A label the floor dropped that carries the word is a carrier the person can see
+            # but the list does not hold, so the list is reported cut and the rule asks.
+            # Scores are unchanged.
+            if _carries_whole_word(request.identifier, name):
+                truncated = True
             continue
         if urn in seen_ids:
             continue

@@ -243,7 +243,7 @@ class _Out:
         self.status, self.endpoint_url, self.elapsed_s = "ok", "http://stub", 0.01
 
 
-def _fill(monkeypatch, visible, *, truncated):
+def _fill(monkeypatch, visible, *, truncated, term="alpha"):
     main = _eo(monkeypatch)
     person = "one@example.org"
     monkeypatch.setattr(main, "_current_caller",
@@ -256,7 +256,7 @@ def _fill(monkeypatch, visible, *, truncated):
         return _Out(list(visible), truncated)
 
     monkeypatch.setattr(main, "_call_resolver", _call)
-    filled = SimpleNamespace(slots_json=json.dumps({"lot": "alpha"}), confidence=0.9, reasoning="stub")
+    filled = SimpleNamespace(slots_json=json.dumps({"lot": term}), confidence=0.9, reasoning="stub")
 
     async def _fake(**kw):
         return filled
@@ -411,3 +411,116 @@ def test_the_truncated_field_defaults_to_false_on_both_response_models():
     from agent_fleet.neo4j_expert import main as e
     assert d.ResolveInstanceResponse(candidates=[]).truncated is False
     assert e.ResolveInstanceResponse(candidates=[]).truncated is False
+
+
+# --- the catalog marks its list cut when its floor drops a carrier of the word (#674) ----------
+
+def _catalog_decide(monkeypatch, ident, names):
+    """The catalog's own resolve_instance over a stubbed DataHub search, then the ontology
+    service's decide on exactly what it returned (its candidates and its `truncated`)."""
+    try:
+        from agent_fleet.datahub_wrapper import main as d
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"datahub_wrapper not importable here ({type(exc).__name__}: {exc})")
+
+    def handler(request):
+        results = [{"entity": {"urn": f"urn:li:dataset:{i}", "type": "DATASET",
+                               "properties": {"name": n}}} for i, n in enumerate(names)]
+        return httpx.Response(200, json={"data": {"searchAcrossEntities": {"searchResults": results}}})
+
+    monkeypatch.setattr(d, "httpx", _HttpxProxy(handler))
+    out = asyncio.run(d.resolve_instance(d.ResolveInstanceRequest(identifier=ident, query="")))
+    cands = [InstanceCandidate(instance_id=c.instance_id, class_uri=c.class_uri, label=c.label,
+                               score=c.score, provider="datahub") for c in out.candidates]
+    return out, decide(cands, identifier=ident, class_chains=None, list_truncated=out.truncated)
+
+
+def test_catalog_floor_drop_of_a_carrier_marks_the_list_cut_and_the_word_asks(monkeypatch):
+    out, dec = _catalog_decide(monkeypatch, "revenue", ["Q3 Revenue", "Revenue Forecast"])
+    assert [c.label for c in out.candidates] == ["Q3 Revenue"]
+    assert out.truncated is True
+    assert dec.provenance["instance_resolved"] is False
+    assert dec.provenance["instance_match"] != "unique_word"
+    assert dec.provenance["instance_list_truncated"] is True
+
+
+def test_catalog_control_both_carriers_returned_is_not_cut_and_asks_ambiguous(monkeypatch):
+    out, dec = _catalog_decide(monkeypatch, "revenue", ["Q3 Revenue", "Net Revenue"])
+    assert len(out.candidates) == 2 and out.truncated is False
+    assert dec.provenance["instance_match"] == "ambiguous_in_class"
+    assert "instance_list_truncated" not in dec.provenance
+
+
+def test_catalog_a_descriptor_word_with_two_dropped_carriers_asks(monkeypatch):
+    out, dec = _catalog_decide(monkeypatch, "pipeline", ["Sales Pipeline", "Hiring Pipeline"])
+    assert out.truncated is True
+    assert dec.provenance["instance_resolved"] is False
+    assert dec.provenance["instance_match"] != "unique_word"
+
+
+def test_catalog_control_an_unrelated_dropped_hit_leaves_the_list_whole(monkeypatch):
+    out, dec = _catalog_decide(monkeypatch, "revenue", ["Q3 Revenue", "Reserve Ledger"])
+    assert [c.label for c in out.candidates] == ["Q3 Revenue"]
+    assert out.truncated is False
+    assert dec.provenance["instance_match"] == "unique_word"
+    assert dec.provenance["instance_label"] == "Q3 Revenue"
+
+
+def test_carries_whole_word():
+    from agent_fleet.datahub_wrapper.instance_match import carries_whole_word as f
+    assert f("revenue", "Revenue Forecast") is True
+    assert f("revenue", "Revenue") is False  # a one-word label has no words
+    assert f("REVENUE", "q3 revenue") is True
+    assert f("  revenue ", "Q3 Revenue") is True
+    assert f("pipeline", "Sales-Pipeline Review") is False
+    assert f("sales-pipeline", "Sales-Pipeline Review") is True
+    assert f("sales pipeline", "Sales Pipeline") is False
+    assert f("sales pipeline", "anything") is False
+    assert f("", "Revenue Forecast") is False
+    assert f("revenue", "Revenues") is False
+
+
+def test_catalog_a_kept_exact_label_is_not_demoted_by_a_dropped_carrier(monkeypatch):
+    out, dec = _catalog_decide(monkeypatch, "revenue", ["Revenue", "Revenue Forecast"])
+    assert [c.label for c in out.candidates] == ["Revenue"]
+    assert out.truncated is True
+    assert dec.provenance["instance_resolved"] is True
+    assert dec.provenance["instance_id"] == "urn:li:dataset:0"
+    assert dec.provenance["instance_match"] != "unique_word"
+
+
+def test_fill_slots_binds_the_exact_label_when_the_list_is_marked_cut(monkeypatch):
+    exact = _c("PL-R", "Revenue", score=1.0)
+    r = _fill(monkeypatch, [exact], truncated=True, term="revenue")
+    res = r.resolution["lot"]
+    assert r.slots.get("lot") and res["instance_id"] == "PL-R"
+    assert res["outcome"] != "ambiguous_in_class"
+
+
+_AGREEMENT_PAIRS = [
+    ("revenue", "Revenue-Forecast"), ("revenue", "Revenue, Q3"), ("revenue", "Revenue_Forecast Plan"),
+    ("revenue", "Q3 Revenue"), ("revenue", "Revenue Forecast"), ("revenue", "Revenue"),
+    ("revenue", "REVENUE forecast"), ("Revenue", "Q3 revenue"), ("Revenue", "Revenue"),
+    ("pipeline", "Sales-Pipeline Review"), ("sales-pipeline", "Sales-Pipeline Review"),
+    ("sales_pipeline", "Sales-Pipeline Review"), ("sales pipeline", "Sales Pipeline Review"),
+    ("", "Revenue Forecast"), ("revenue", ""),
+    ("revenue", "Revenue:"), ("revenue", "(Revenue) Plan"), ("revenue", "Revenue's Plan"),
+    ("revenue", "Q3 Revenue."), ("revenue", "Q3 Revenue\u2019s Plan"), ("revenue,", "Q3 Revenue"),
+    ("'s", "Q3 's Plan"), ("...", "Q3 ... Plan"), ("q3.1", "Plan q3.1"), ("revenue", "Revenues Plan"),
+]
+
+
+def test_carries_whole_word_agrees_with_the_rules_word_test():
+    from agent_fleet.datahub_wrapper.instance_match import carries_whole_word
+    from agent_fleet.ontology_service.instance_resolution import _label_words, _word_form
+    differ = []
+    for ident, label in _AGREEMENT_PAIRS:
+        stripped = ident.strip()
+        rule = bool(stripped) and not any(ch.isspace() for ch in stripped) \
+            and bool(_word_form(ident)) and _word_form(ident) in _label_words(label)
+        mine = carries_whole_word(ident, label)
+        if rule:
+            assert mine, (ident, label)
+        if rule != mine:
+            differ.append((ident, label, rule, mine))
+    assert differ == [], differ

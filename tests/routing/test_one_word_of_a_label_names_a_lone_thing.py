@@ -337,3 +337,50 @@ def test_a_lone_word_of_the_wrong_kind_is_wrong_class_not_unique_word(monkeypatc
     r = _fill(monkeypatch, [_c("PG-A", "Program Alpha One", cls=_PROGRAM)])
     assert "lot" not in r.slots
     assert r.resolution["lot"]["outcome"] == "wrong_class"
+
+
+# --- 7. punctuation and the whitespace guard (#674 review) ----------------------------------
+
+_Q3 = _c("PL-Q3", "Q3 Revenue")
+_RF = _c("PL-RC", "Revenue, Q3")
+
+
+def test_a_comma_after_the_word_is_still_the_word_so_two_carriers_ask():
+    d = _decide([_Q3, _RF], "revenue")
+    assert d.provenance["instance_match"] == "ambiguous_in_class"
+    assert _offered(d) == ["PL-Q3", "PL-RC"]
+
+
+def test_a_plural_is_a_different_word_so_the_lone_carrier_binds():
+    d = _decide([_Q3, _c("PL-RP", "Revenues Plan")], "revenue")
+    assert d.provenance["instance_match"] == "unique_word" and _resolved_to(d) == "PL-Q3"
+
+
+@pytest.mark.parametrize("ident", ["'s", "...", "—", "q3,", "lot,", "production,"])
+def test_a_trimmed_to_nothing_digit_or_kind_identifier_never_binds_unique_word(ident):
+    cands = [_c("PL-Q", "Q3 Revenue"), _c("PL-L", "Lot Q3 Plan"), _c("PL-S", "A 's Plan")]
+    d = _decide(cands, ident)
+    assert d.provenance.get("instance_match") != "unique_word"
+    assert not d.provenance["instance_resolved"] or d.provenance["instance_match"] != "unique_word"
+
+
+def test_a_multi_word_identifier_never_takes_the_one_word_step():
+    # The whitespace guard: "sales pipeline" against a label whose word is "sales-pipeline".
+    cands = [_c("PL-SP", "Sales-Pipeline Review")]
+    d = _decide(cands, "sales pipeline")
+    assert d.provenance.get("instance_match") != "unique_word"
+
+
+def test_a_unique_word_bind_carries_the_declared_confidence():
+    from agent_fleet.ontology_service.instance_resolution import UNIQUE_WORD_CONFIDENCE
+    assert UNIQUE_WORD_CONFIDENCE == 0.8
+    d = _decide([_ALPHA], "alpha")
+    assert d.provenance["instance_match"] == "unique_word" and d.confidence == 0.8
+
+
+def test_the_same_instance_returned_twice_counts_once_two_ids_ask():
+    twice = [_ALPHA, _c("PL-A", "Production Lot Alpha", provider="other")]
+    d = _decide(twice, "alpha")
+    assert d.provenance["instance_match"] == "unique_word" and _resolved_to(d) == "PL-A"
+    two = [_ALPHA, _c("PL-A2", "Production Lot Alpha Two")]
+    assert _decide(two, "alpha").provenance["instance_match"] == "ambiguous_in_class"

@@ -384,15 +384,42 @@ UNIQUE_WORD_CONFIDENCE = 0.8
 def _label_words(label: str) -> list[str]:
     """The whole words of a PHRASE label (whitespace only splits); a one-word label has none,
     because it is its own name and the specificity gate already decides on it."""
-    words = [normalise_identifier(w) for w in (label or "").split()]
+    words = [w for w in (_word_form(w) for w in (label or "").split()) if w]
     return words if len(words) > 1 else []
+
+
+def _trim_ends(s: str) -> str:
+    a, b = 0, len(s)
+    while a < b and not s[a].isalnum():
+        a += 1
+    while b > a and not s[b - 1].isalnum():
+        b -= 1
+    return s[a:b]
+
+
+def _word_form(raw: str) -> str:
+    """One word as the one-word step compares it: casefolded, punctuation trimmed from both
+    ends, a trailing possessive ('s or ’s) removed, then separators normalised. Inner
+    punctuation stays ("sales-pipeline", "q3.1"). Empty when nothing alphanumeric is left.
+    The catalog's `carries_whole_word` mirrors this; an agreement test seals the two."""
+    w = (raw or "").strip().casefold()
+    b = len(w)
+    while b > 0 and not w[b - 1].isalnum():
+        b -= 1
+    w = w[:b]
+    for suf in ("'s", "’s"):
+        if w.endswith(suf):
+            w = w[: -len(suf)]
+            break
+    return _IDENTIFIER_SEPARATORS.sub("-", _trim_ends(w))
 
 
 def _carries_word(identifier: str, c: InstanceCandidate) -> bool:
     """True when the one-word `identifier` is a whole word of the phrase label of `c`. A
     multi-word identifier never takes this path, and the candidate's own kind word is not a
-    name (`lot` says what kind of thing, not which one)."""
-    ident = normalise_identifier(identifier)
+    name (`lot` says what kind of thing, not which one). The identifier is trimmed and
+    normalised like a label word first; one that trims to nothing never matches."""
+    ident = _word_form(identifier)
     if not ident or _WHITESPACE.search((identifier or "").strip()):
         return False
     if ident in _own_kind_word(c.class_uri).split("-"):
