@@ -156,7 +156,7 @@ def test_the_envelope_names_the_series_the_reference_the_status_and_the_source(p
     _status, env = post()
     row = series_rows[CUM]
     assert env["render"]["shape"] == "MULTI_SERIES"
-    assert env["series"] == [dict(s) for s in row.series]
+    assert env["series"] == [{**s, "additive_over": list(s.get("additive_over", ()))} for s in row.series]   # an absent one is stated []
     assert [s["key"] for s in env["series"] if s.get("cumulative")] == ["pv", "ev", "ac"]
     assert env["reference"] == {"series": "bac", "label": "BAC"}
     assert env["status_period"] == STATUS
