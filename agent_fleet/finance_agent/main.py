@@ -63,7 +63,7 @@ try:  # flat in the image (/app), packaged in the repo — see §5 of the engine
     from seed import build_seed, check_consistency, notional_banner
     from slots import (
         VALUE_LABELS, check_labelled, copy_slot, missing_mandatory, refusal_for,
-        slots_for, with_live_vocabularies,
+        resolve_label, slots_for, with_live_vocabularies,
     )
 except ImportError:
     from agent_fleet.finance_agent import asset_inputs
@@ -84,7 +84,7 @@ except ImportError:
     from agent_fleet.finance_agent.seed import build_seed, check_consistency, notional_banner
     from agent_fleet.finance_agent.slots import (
         VALUE_LABELS, check_labelled, copy_slot, missing_mandatory, refusal_for,
-        slots_for, with_live_vocabularies,
+        resolve_label, slots_for, with_live_vocabularies,
     )
 
 try:  # same three-shape idiom; `utils` is a sibling top-level module in the flattened image
@@ -807,10 +807,12 @@ def _declared_slots(row: "measure_verbs.MeasureVerbRow") -> list[dict[str, Any]]
     # Whether a slot is asked for is the row's, not the copied built-in's: the registration and
     # the route read the same rule (`_declared_param_required`), so the ask never omits a param
     # the engine then refuses for, nor demands one the row waived.
-    # A label the row declares for a param wins over the engine's and the class's (`resolve_label`'s
-    # first step); every other slot keeps the label it was built with, copies included.
+    # A label the row declares for a param is resolved by `resolve_label`, whose first step makes it
+    # win over the engine's and the class's; every other slot keeps the label it was built with,
+    # copies included.
     declared = dict(row.param_labels)
-    return [{**s, **({"label": declared[s["name"]]} if s["name"] in declared else {}), "required": req,
+    return [{**s, **({"label": resolve_label(s["name"], s.get("referent"), declared[s["name"]])}
+                     if s["name"] in declared else {}), "required": req,
              "kind": "spoken-mandatory" if req else "spoken-optional",
              **({"default": row.default_version} if s["name"] == "version" and row.default_version else {})}
             for s in slots for req in (_declared_param_required(row, s["name"]),)]

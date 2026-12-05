@@ -105,6 +105,18 @@ def test_2_control_a_label_the_row_declares_wins(tmp_path):
     assert {s["name"]: s["label"] for s in engine._declared_slots(plain)}["program_id"] == "Program"
 
 
+def test_2_a_declared_label_beats_the_engines_own(tmp_path):
+    """`window` HAS an engine label (`PARAM_LABELS`); a row's declared label must still win. Removing
+    the declared-first rule for names in `PARAM_LABELS` turns this red; program_id above can't,
+    because it has no `PARAM_LABELS` entry."""
+    assert slots.PARAM_LABELS["window"] == "Periods", "the fixture this test rests on"
+    d = _write(tmp_path, lambda r: r["inputs"]["params"].update(
+        window={"required": False, "label": "Months"}), name="good.yaml")
+    (row,) = _load([d], tmp=tmp_path)
+    by = {s["name"]: s["label"] for s in engine._declared_slots(row)}
+    assert by["window"] == "Months", "the row's declared label outranks PARAM_LABELS"
+    assert by["program_id"] == "Program", "control: an undeclared param in the same row keeps its own"
+
 @pytest.mark.parametrize("bad", ["", "   ", 3, None, ["Contract"]])
 def test_2_a_declared_label_must_be_a_non_empty_string(tmp_path, bad):
     _refused(tmp_path, lambda r: r["inputs"]["params"].update(program_id={"required": True, "label": bad}),
@@ -165,11 +177,16 @@ def test_4_a_label_column_must_be_declared_and_not_personal():
     raw["dimensions"]["control_account"]["label_column"] = "nope"
     with pytest.raises(ValueError, match="not a declared column"):
         dataset_contracts._parse(raw)
-    raw = _with_dimension(determined=True)
+    # No dependency may name program_name, or the earlier personal-dependency rule refuses first and
+    # the guard under test never runs.
+    raw = _with_dimension(determined=False)
+    raw["dependencies"] = [{**d, "determines": [c for c in d["determines"] if c != "program_name"]}
+                           for d in raw["dependencies"] if d["by"] != "program_name"]
+    raw["dependencies"] = [d for d in raw["dependencies"] if d["determines"]]
     (col,) = [c for c in raw["columns"] if c["name"] == "program_name"]
     col["personal_data"] = True
     col["required"] = False
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="personal data; a label is shown to everyone"):
         dataset_contracts._parse(raw)
 
 
