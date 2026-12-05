@@ -81,9 +81,12 @@ EVIDENCE_WORDS = (EVIDENCE_PERIOD, EVIDENCE_THROUGH, EVIDENCE_PROGRAM)
 FIN = "http://invincible-agent/fin#"
 FIN_CURIE = "fin:"
 
-#: The classes the engine can resolve (`main._RESOLVABLE`'s keys), registered by `main` when it
-#: builds the map: this module cannot import `main`. A contract's `dimensions` class must be one.
-_resolvable: frozenset[str] = frozenset()
+#: The classes the engine can resolve (`main._RESOLVABLE`'s keys). Held HERE as well as registered by `main`
+#: (which refuses a boot where the two differ), because `main` imports the seed before it builds its map and
+#: the seed reads the contract at import: an empty set there would refuse every class a contract names.
+#: A contract's `dimensions` class, and its scope, period and version classes, must be one.
+_resolvable: frozenset[str] = frozenset(FIN + name for name in (
+    "Program", "ControlAccount", "WorkPackage", "WBSElement", "OBSElement", "FundingLine", "Version", "FiscalPeriod"))
 
 
 def register_resolvable(classes) -> None:
@@ -371,7 +374,8 @@ def _generic_problems(contract: Any) -> list[str]:
     problems: list[str] = []
     # A dimension's members belong to programs, so a dimension with no scope has no program to
     # place them in. Refused here, on its own id, so no contract reaches a read that withholds them all.
-    scopeless = [k for k, v in (("dimensions", contract.dimensions), ("hierarchy", contract.hierarchy),
+    scopeless = [k for k, v in (("dimensions", contract.dimensions or contract.dimension_decls),
+                                ("hierarchy", contract.hierarchy),
                                 ("version_dimension", contract.version_column)) if v]
     if contract.scope is None and scopeless:
         problems.append(f"dimension_without_scope: contract {cid!r} declares {', '.join(scopeless)} under "
@@ -383,6 +387,12 @@ def _generic_problems(contract: Any) -> list[str]:
     for column, cls in contract.dimensions:
         if expand_class(cls) not in _resolvable:
             problems.append(f"contract {cid!r} dimension {column!r} names the class {cls!r}, which "
+                            "engine-fin does not resolve")
+    for what, column, refers_to in (("scope", contract.scope, contract.scope_refers_to),
+                                    ("period", contract.period_column, contract.period_refers_to),
+                                    ("version_dimension", contract.version_column, contract.version_refers_to)):
+        if refers_to is not None and refers_to[0] == "class" and expand_class(refers_to[1]) not in _resolvable:
+            problems.append(f"contract {cid!r} {what} column {column!r} names the class {refers_to[1]!r}, which "
                             "engine-fin does not resolve")
     return problems
 
@@ -1387,6 +1397,12 @@ def dimension_columns(contract: Any) -> tuple[tuple[str, str], ...]:
         if out.setdefault(column, uri) != uri:
             raise ValueError(f"contract {contract.contract_id!r} column {column!r} is declared a member of "
                              f"{out[column]!r} by its hierarchy and of {uri!r} by its dimensions")
+    # New form: a level is a member of its role's class, so a level declared `attribute` is refused.
+    for column, _label, refers_to in contract.dimension_decls:
+        if refers_to[0] == "attribute" and column in {c for c, _ in hierarchy_levels(contract)}:
+            raise ValueError(f"contract {contract.contract_id!r} hierarchy level {column!r} is declared "
+                             f"`attribute`; a level is a member of its role's class "
+                             f"{FIN + _ROLE_CLASS[dict(hierarchy_levels(contract))[column]]!r}")
     return tuple(out.items())
 
 

@@ -58,10 +58,12 @@ def contract_raw(variant, *, versions=True, extra_grain=None):
     if versions:
         raw["columns"].append({"name": "version", "type": "string", "required": True, "nullable": False})
         raw["grain"] = [*raw["grain"], "version"]
-        raw["version_dimension"] = {"column": "version", "values": list(VERSIONS)}
+        raw["version_dimension"] = {"column": "version", "values": list(VERSIONS),
+        "label": "Version", "refers_to": {"class": "http://invincible-agent/fin#Version"}}
     if extra_grain:
         raw["columns"].append({"name": extra_grain, "type": "string", "required": True, "nullable": False})
         raw["grain"] = [*raw["grain"], extra_grain]
+        raw["dimensions"] = {**raw.get("dimensions", {}), extra_grain: {"label": extra_grain, "refers_to": "attribute"}}
     if variant == "legacy":
         raw["contract_id"] = cid
         return raw, {}
@@ -69,7 +71,8 @@ def contract_raw(variant, *, versions=True, extra_grain=None):
     version = raw.get("version_dimension")
     raw = renamed(raw, ren, cid)
     if version:
-        raw["version_dimension"] = {"column": ren[version["column"]], "values": version["values"]}
+        raw["version_dimension"] = {"column": ren[version["column"]], "values": version["values"],
+            "label": "Version", "refers_to": {"class": "http://invincible-agent/fin#Version"}}
     return raw, ren
 
 
@@ -577,7 +580,8 @@ def test_9_the_version_column_is_its_own_dimension(variant, collides, tmp_path):
     column = ren.get(collides, collides)
     if column not in raw["grain"]:
         raw["grain"] = [*raw["grain"], column]
-    raw["version_dimension"] = {"column": column, "values": list(VERSIONS)}
+    raw["version_dimension"] = {"column": column, "values": list(VERSIONS),
+        "label": "Version", "refers_to": {"class": "http://invincible-agent/fin#Version"}}
     contract = write_contract(tmp_path, raw)
     problems = asset_inputs.contract_problems(contract)
     assert any("the version column is its own dimension" in p for p in problems), problems
