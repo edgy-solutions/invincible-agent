@@ -35,7 +35,10 @@ ratifies: nothing. No code, no row, no chart change ships with this page.
 
 **Need-to-know** is checked on every run, every re-run and every read of a control's options. A
 control can never widen what a person sees, and each claim has a test with its control (3.4,
-section 12). gov made a final read of the whole note before Chris reads it. Its five wording
+section 12). One window remains, and it is named in section 15. Until a person's token expires
+(3600 s in the chart's identity realm), the gateway's own choices on a turn, such as which cell
+and which domains it runs under, can still reflect a grant that has been withdrawn. The finance
+engine's own checks are not cached. gov made a final read of the whole note before Chris reads it. Its five wording
 fixes are applied, and none changed the design.
 
 **Already ruled (14.1):**
