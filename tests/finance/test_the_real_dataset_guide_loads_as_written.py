@@ -946,7 +946,11 @@ def test_every_refusal_the_guide_quotes_is_one_of_section_ten():
 
 
 def test_the_guides_overlay_values_carry_every_default_row_and_the_added_ones():
-    """Helm replaces a list whole, so the guide's block must hold the chart's default rows, plus what it adds."""
+    """Helm replaces a list whole, so the guide's block must hold the chart's default rows, plus what it adds.
+
+    A row marked `when: <flag>` renders only while the block sets `policyOverlay.<flag>` true, so the contracts and
+    calendar rows count only if they render.
+    """
     shipped = yaml.safe_load((REPO / "helm" / "invincible-agent" / "values.yaml").read_text(encoding="utf-8"))
     defaults = shipped["policyOverlay"]["components"]
     guide = yaml.safe_load(guide_blocks()["overlay_values"])["policyOverlay"]
@@ -956,7 +960,10 @@ def test_the_guides_overlay_values_carry_every_default_row_and_the_added_ones():
         rows = guide["components"][component]
         for row in defaults[component]:
             assert row in rows, f"{component}: the chart's default row {row} is missing from the guide's block"
-        assert {"dir": "contracts", "env": "DATASET_CONTRACT_DIR"} in rows, f"{component} has no contracts row"
-        assert any(r["dir"] == "fin_calendar" and r["env"] == "FIN_CALENDAR_OVERLAY_DIRS" for r in rows), (
-            f"{component} has no calendar row"
+        renders = [r for r in rows if "when" not in r or guide.get(r["when"]) is True]
+        assert any(r["dir"] == "contracts" and r["env"] == "DATASET_CONTRACT_DIR" for r in renders), (
+            f"{component} has no contracts row that renders"
+        )
+        assert any(r["dir"] == "fin_calendar" and r["env"] == "FIN_CALENDAR_OVERLAY_DIRS" for r in renders), (
+            f"{component} has no calendar row that renders"
         )

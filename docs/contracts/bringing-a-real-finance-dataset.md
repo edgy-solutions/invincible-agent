@@ -351,19 +351,22 @@ the engine today:
   `FIN_CALENDAR_OVERLAY_DIRS` and `MEASURE_VERB_OVERLAY_DIRS`. The chart sets those two.
 - **The contract** is read from the contract directory: `/app/contracts` in the image (built from the
   repository's `contracts/`), or the directory `DATASET_CONTRACT_DIR` names. By default it comes from the
-  image. To deliver it from your policy repo today, add `{dir: contracts, env: DATASET_CONTRACT_DIR}` to both
-  `engine-fin` and `cortex-bff` in `policyOverlay.components`, and `{dir: fin_calendar, env:
-  FIN_CALENDAR_OVERLAY_DIRS}` to `cortex-bff` (`engine-fin` has the calendar row by default, marked
-  optional).
+  image. To deliver it from your policy repo, set `policyOverlay.deliversContracts: true`. The chart's default
+  rows marked `when: deliversContracts` then render: `{dir: contracts, env: DATASET_CONTRACT_DIR}` on both
+  `engine-fin` and `cortex-bff`, and `{dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS}` on `cortex-bff`
+  (`engine-fin` has the calendar row by default, marked optional). With the flag false, those rows do not
+  render and every pod reads the image's contracts.
 
-Helm replaces a list whole, so the values must carry the COMPLETE list for each component: the chart's
-default rows plus the added ones. `policyOverlay.enabled` and `policyOverlay.ref` must be set too.
+Helm replaces a list whole, so values that set `policyOverlay.components` must carry the COMPLETE list for
+each component: the chart's default rows, the `when` rows included, plus the added ones.
+`policyOverlay.enabled` and `policyOverlay.ref` must be set too.
 
 ```yaml
 # loads-as: overlay_values
 policyOverlay:
   enabled: true
   ref: "<a full commit sha or a tag of your policy repo>"
+  deliversContracts: true
   components:
     engine-fin:
       - {dir: measure_verbs, env: MEASURE_VERB_OVERLAY_DIRS}
@@ -371,22 +374,19 @@ policyOverlay:
       - {dir: fin_instances, env: FIN_INSTANCE_OVERLAY_DIRS, optional: true}
       - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS, optional: true}
       - {dir: fin_variance_selection, env: FIN_VARIANCE_SELECTION_OVERLAY_DIRS, optional: true}
-      - {dir: contracts, env: DATASET_CONTRACT_DIR}
+      - {dir: contracts, env: DATASET_CONTRACT_DIR, when: deliversContracts}
     cortex-bff:
       - {dir: canvases, env: CANVAS_OVERLAY_DIRS, optional: true}
       - {dir: exports, env: INGEST_EXPORT_PROFILE_OVERLAY_DIRS, optional: true}
       - {dir: menu_blocks, env: MENU_BLOCK_OVERLAY_DIRS, optional: true}
       - {dir: measure_verbs, env: MEASURE_VERB_OVERLAY_DIRS, optional: true}
-      - {dir: contracts, env: DATASET_CONTRACT_DIR}
-      - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS}
+      - {dir: contracts, env: DATASET_CONTRACT_DIR, when: deliversContracts}
+      - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS, when: deliversContracts}
 ```
 
 A delivered directory **replaces** the image's, so it must hold every contract that the measure rows name. A
 row without `optional: true` whose directory is missing from the repo stops the pod from starting (the init
-step fails).
-
-*Once #631 merges:* `policyOverlay.deliversContracts: true` renders those rows for you, and a delivered
-directory that is missing or holds no contract is refused at boot with the reason.
+step fails), and a delivered contract directory that holds no contract is refused at boot with the reason.
 
 Then the rest of the checklist, which this page does not repeat: the dataset env (checklist section 1: the
 URN, the banner, the contract id), the grants (section 3), the route to the bytes (section 4), the tags

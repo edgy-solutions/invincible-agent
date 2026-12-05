@@ -1,0 +1,23 @@
+{
+  "http://invincible-agent/fin#BurnRateSeries": "Burn Rate Series",
+  "http://invincible-agent/fin#ControlAccount": "Control Account",
+  "http://invincible-agent/fin#DeclaredMeasureSeries": "Declared Measure Series",
+  "http://invincible-agent/fin#DrillRowPage": "Drill Row Page",
+  "http://invincible-agent/fin#EarnedValueTechnique": "Earned Value Technique",
+  "http://invincible-agent/fin#EstimateAtCompletion": "Estimate At Completion",
+  "http://invincible-agent/fin#EstimateAtCompletionComparison": "Estimate At Completion Comparison",
+  "http://invincible-agent/fin#FiscalCalendarPeriods": "Fiscal Calendar Periods",
+  "http://invincible-agent/fin#FiscalPeriod": "Fiscal Period",
+  "http://invincible-agent/fin#FundingLine": "Funding Line",
+  "http://invincible-agent/fin#FundingStatusGrid": "Funding Status Grid",
+  "http://invincible-agent/fin#HierarchyChildren": "Hierarchy Children",
+  "http://invincible-agent/fin#OBSElement": "OBS Element",
+  "http://invincible-agent/fin#PerformanceIndexSeries": "Performance Index Series",
+  "http://invincible-agent/fin#PerformanceMeasurementBaseline": "Performance Measurement Baseline",
+  "http://invincible-agent/fin#Program": "Program",
+  "http://invincible-agent/fin#VarianceDecomposition": "Variance Decomposition",
+  "http://invincible-agent/fin#VarianceDriverRanking": "Variance Driver Ranking",
+  "http://invincible-agent/fin#Version": "Version",
+  "http://invincible-agent/fin#WBSElement": "WBS Element",
+  "http://invincible-agent/fin#WorkPackage": "Work Package"
+}

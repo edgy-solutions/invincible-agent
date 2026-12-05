@@ -28,7 +28,7 @@ for _p in (_ROOT, _ROOT / "agent_fleet" / "ontology_service"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from agent_fleet.ontology_service import model_generations as mg  # noqa: E402
+from agent_fleet.utils import model_generations as mg  # noqa: E402
 from agent_fleet.ontology_service.inflight import CoalescingClient  # noqa: E402
 
 PROMPT_MARK = "PROMPT-MARKER-7741"
@@ -90,7 +90,9 @@ class _Fake:
         self.seen.append((args, kw, baml_options))
         if self.delay:
             await asyncio.sleep(self.delay)
-        _fill(baml_options["collector"])
+        collectors = baml_options["collector"]
+        for c in collectors if isinstance(collectors, list) else [collectors]:
+            _fill(c)
         if self.fail:
             raise self.fail
         return self.result
@@ -222,11 +224,17 @@ def test_the_result_is_returned_unchanged_and_the_callers_options_are_not_mutate
     assert sent["tb"] is sentinel and sent["client_registry"] == "reg" and "collector" in sent
 
 
-def test_a_callers_own_collector_leaves_the_call_untouched_and_records_nothing():
+@pytest.mark.parametrize("listed", [False, True])
+def test_a_callers_own_collector_is_filled_and_the_call_is_recorded_too(listed):
     inner, recs = _Fake(), []
     mine = _Collector()
-    _run(_client(inner, recs).ClassifyDomainIntent("q", baml_options={"collector": mine}))
-    assert inner.seen[0][2]["collector"] is mine and recs == []
+    opts = {"collector": [mine] if listed else mine}
+    _run(_client(inner, recs).ClassifyDomainIntent("q", baml_options=opts))
+    sent = inner.seen[0][2]["collector"]
+    assert sent[0] is mine and len(sent) == 2 and sent[1] is not mine
+    assert mine.last is not None and opts == {"collector": [mine] if listed else mine}
+    (r,) = recs
+    assert r["usage"] == {"input_tokens": 120, "output_tokens": 33, "cached_input_tokens": 10}
 
 
 def test_passthrough_attributes_still_work():
@@ -269,8 +277,9 @@ def test_two_concurrent_identical_calls_through_the_coalescer_give_one_record():
 
 
 def test_main_installs_the_recorder_inside_the_coalescer():
-    """The recorder is bound first, the coalescer last (inflight's own wiring test needs `b`)."""
+    """The recorder is bound first (inside the ceiling), the coalescer last (inflight's own wiring
+    test needs `b`)."""
     lines = (_ROOT / "agent_fleet" / "ontology_service" / "main.py").read_text(encoding="utf-8").splitlines()
-    rec = [i for i, ln in enumerate(lines) if ln.startswith("b = GenerationRecordingClient(b")]
+    rec = [i for i, ln in enumerate(lines) if ln.startswith("b = CeilingClient(GenerationRecordingClient(b)")]
     coal = [i for i, ln in enumerate(lines) if ln.startswith("b = CoalescingClient(b")]
     assert len(rec) == 1 and len(coal) == 1 and rec[0] < coal[0]

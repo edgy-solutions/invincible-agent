@@ -768,7 +768,13 @@ def test_a_declared_verbs_slots_equal_its_subject_verbs_and_name_referents_when_
             if s["name"] in engine.measure_verbs._PERIOD_PARAMS + engine.measure_verbs._VERSION_PARAMS:
                 values = {"period": engine._row_calendar_labels(row),
                           "basis": ("period", "cumulative")}.get(s["name"]) or row.contract.versions
-                assert s == {**method, "name": s["name"], "values": list(values)}, row.measure_id
+                # the shape is method's; its words (label, value_labels) are its own, never method's
+                words = ("label", "value_labels")
+                assert {k: v for k, v in s.items() if k not in words} == {
+                    **{k: v for k, v in method.items() if k not in words},
+                    "name": s["name"], "values": list(values)}, row.measure_id
+                assert s["label"] and s["label"] != method["label"], row.measure_id
+                assert list(s["value_labels"]) == list(values), row.measure_id
                 assert s["values"], row.measure_id
                 seen.add(s["name"])
                 continue

@@ -613,6 +613,8 @@ async def lifespan(application: FastAPI):
     _answer_path()
     # MINIO_ACCESS_KEY and MINIO_SECRET_KEY: no default, so a BFF with none refuses the start.
     _require_minio_keys()
+    # NEO4J_PASSWORD: no default either; the BFF reads and writes the graph on most routes.
+    _require_neo4j_password()
     await init_db()
     # A content kind's `on_promotion` row must name a workflow that declares a start this BFF can
     # build; a misdeclared row refuses the start (rows without it are skipped).
@@ -1483,6 +1485,12 @@ def _promotion_row_edits_enabled() -> bool:
     """IAGENT_PROMOTION_ROW_EDITS: ON only for the exact string "true" (after strip, lowercased).
     Default OFF (architect ruling 2026-10-18: server-flagged off until one live correction is proved)."""
     return os.environ.get("IAGENT_PROMOTION_ROW_EDITS", "").strip().lower() == "true"
+
+
+def _rerun_enabled() -> bool:
+    """IAGENT_RERUN_ENABLED: True only for 1, true, yes or on (stripped, any case), read at call
+    time. Nothing calls it yet; later slices of the step 2 re-run gate on it. Default off."""
+    return os.environ.get("IAGENT_RERUN_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 class HumanTaskActRequest(_BaseModel):
@@ -7606,9 +7614,19 @@ async def act_on_human_task(
 # Neo4j Driver Setup
 _NEO4J_URI = os.getenv("NEO4J_URI", "bolt://neo4j:7687")
 _NEO4J_USERNAME = os.getenv("NEO4J_USERNAME", "neo4j")
-_NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "changeme")
+# From configuration only: the lifespan refuses to start without it (`_require_neo4j_password`).
+# The driver is lazy, so building it with a blank password at import connects to nothing.
+_NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "")
 
 neo4j_driver = GraphDatabase.driver(_NEO4J_URI, auth=(_NEO4J_USERNAME, _NEO4J_PASSWORD))
+
+
+def _require_neo4j_password(environ=None) -> None:
+    """Refuse the BFF's start without the graph store's password (it has no default)."""
+    env = os.environ if environ is None else environ
+    if not (env.get("NEO4J_PASSWORD") or "").strip():
+        raise RuntimeError("NEO4J_PASSWORD must be set: the graph store's password has no default")
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -9616,6 +9634,9 @@ async def get_answer_body(
         "rendered_output": _parse_json(rec.get("rendered_output")),
         "routing": _parse_json(rec.get("routing_inline")),
         "resolved_intent": _parse_json(rec.get("resolved_intent")) or {},
+        # Null on every answer that is not a re-run, whatever the setting.
+        "rerun_of": rec.get("rerun_of"),
+        "outcome": rec.get("outcome"),
     }
 
 
@@ -9852,12 +9873,15 @@ async def _launch_supervisor_job(
         }
         ... on RunConfigValidationInvalid {
           errors {
-            message
+            reason
           }
         }
         ... on PythonError {
           message
           stack
+        }
+        ... on Error {
+          message
         }
       }
     }
@@ -9895,8 +9919,15 @@ async def _launch_supervisor_job(
                 },
             )
             resp.raise_for_status()
+            if getattr(resp, "content", None) in (b"", ""):
+                # Restate sends a None result as an empty 200: the tracker saw Dagster refuse.
+                logger.error(
+                    "Dagster refused the launch: the run tracker returned no run id "
+                    "(see the restate_analyst log for the reason)"
+                )
+                return None
             return resp.json()
-            
+
     except Exception as exc:
         logger.error("Failed to call Dagster GraphQL via Restate: %s", exc)
         return None
@@ -12123,6 +12154,9 @@ async def _generate_dagster_stream_inner(
                         "bound_slot_sources": _j("bound_slot_sources", {}),
                         "refused_slots": _j("refused_slots", []),
                         "slot_resolution": _j("slot_resolution", {}),
+                        # What the run used, and where each value came from. See
+                        # `slot_acceptance.settings_record`.
+                        "settings": _j("settings", {}),
                         # The subject the verb was chosen for — see the producer. Without it
                         # `resolved_intent` names an action and not the thing acted on, and a
                         # re-route cannot be dispatched from the artifact alone.
@@ -12873,8 +12907,24 @@ async def _stream_direct_outcome(
         # (the classify path fills it in above) this must not overwrite it with the direct
         # path's view. Only the absent keys are supplied.
         for _k in ("verb_iri", "disposition", "subject_uri", "owner_persona",
-                   "subject_instance_id", "subject_instance_label", "slot_resolution"):
+                   "subject_instance_id", "subject_instance_label", "slot_resolution",
+                   "settings"):
             _v = _slots_md.get(_k)
+            if _k in ("slot_resolution", "settings") and isinstance(_v, str) and _v:
+                # A real object, as the classify path writes it (`_j` above): the record is
+                # read as a dict, and a raw JSON string there reads as no resolution at all.
+                # Malformed text is `{}`; the warning names the key and the length, never the text.
+                try:
+                    _parsed = json.loads(_v)
+                except (ValueError, TypeError):
+                    _parsed = None
+                if not isinstance(_parsed, dict):
+                    logger.warning(
+                        "resolved_intent %s is not a JSON object (len=%d); recorded as {}",
+                        _k, len(_v),
+                    )
+                    _parsed = {}
+                _v = _parsed
             if _v not in (None, ""):
                 bundle["resolved_intent"].setdefault(_k, _v)
 

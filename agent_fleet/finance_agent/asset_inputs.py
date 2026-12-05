@@ -1084,7 +1084,7 @@ def read_dataset_series(read: Callable[[str], Any], urn: str, *, scope: str, per
 def series_frame(read: Callable[[str], Any], urn: str, *, scope: str, period: str,
                  status: str, per_period: tuple[str, ...], per_program: tuple[str, ...],
                  program_id: str, contract: Any,
-                 calendar: tuple[str, ...] | None = None) -> Any:
+                 calendar: tuple[str, ...] | None = None, named: tuple[str, ...] = ()) -> Any:
     """The ROWS a dataset row drawn as MULTI_SERIES reads: the rows of ONE program of the ROW'S
     columns, selected.
 
@@ -1116,7 +1116,7 @@ def series_frame(read: Callable[[str], Any], urn: str, *, scope: str, period: st
     except Exception as exc:
         log.warning("asset scan failed: %s", type(exc).__name__)
         raise AssetUnavailable("the asset could not be scanned") from None
-    text = [scope, period, *((status,) if status else ())]
+    text = [scope, period, *((status,) if status else ()), *named]
     numeric = [*per_period, *per_program]
     selected = check_contract_schema(schema, contract, (*text, *numeric))
     cap = max_rows()
