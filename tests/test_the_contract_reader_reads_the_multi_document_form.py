@@ -234,6 +234,46 @@ def test_absence_of_a_rule_disables_nothing(rules, tmp_path):
     assert e.value.rule == "not_determined_by"
 
 
+def _versioned(tmp_path, dependencies):
+    cols = [{"name": n, "type": "string", "required": True, "nullable": False} for n in ("wp", "ver", "acct")]
+    return _load(tmp_path, _doc("demo", scope="none", grain=["wp", "ver", "acct"], columns=cols,
+                                version_dimension={"column": "ver", "values": ["A", "B"]},
+                                dependencies=dependencies))
+
+
+def _refused(df, contract, **kw):
+    try:
+        dc.check_contract_rows(df, contract, **kw)
+    except dc.ContractViolation as e:
+        return e.rule
+    return None
+
+
+def test_a_dependency_is_held_within_each_version(tmp_path):
+    """Ruled 2026-12-03. Two versions may differ; one version may not, whichever version it is."""
+    pl = pytest.importorskip("polars")
+    c = _versioned(tmp_path, [{"by": "wp", "determines": ["acct"]}])
+    moved = pl.DataFrame({"wp": ["1", "1"], "ver": ["A", "B"], "acct": ["x", "y"]})
+    assert _refused(moved, c) is None
+    for ver in ("A", "B"):
+        split = pl.DataFrame({"wp": ["1", "1"], "ver": [ver, ver], "acct": ["x", "y"]})
+        assert _refused(split, c) == "not_determined_by", ver
+    # a projected read without the version column cannot tell two versions apart, so it refuses
+    assert _refused(moved.drop("ver"), c, projected=True) == "not_determined_by"
+    assert _refused(moved, c, projected=True) is None
+
+
+def test_a_dependency_on_or_by_the_version_column_is_held_over_the_whole_frame(tmp_path):
+    """Grouped by the version as well, `wp determines ver` could never fail; `by: ver` needs no second key."""
+    pl = pytest.importorskip("polars")
+    c = _versioned(tmp_path, [{"by": "wp", "determines": ["ver"]}])
+    assert _refused(pl.DataFrame({"wp": ["1", "1"], "ver": ["A", "B"], "acct": ["x", "x"]}), c) == "not_determined_by"
+    assert _refused(pl.DataFrame({"wp": ["1", "2"], "ver": ["A", "B"], "acct": ["x", "x"]}), c) is None
+    c = _versioned(tmp_path, [{"by": "ver", "determines": ["acct"]}])
+    assert _refused(pl.DataFrame({"wp": ["1", "2"], "ver": ["A", "A"], "acct": ["x", "y"]}), c) == "not_determined_by"
+    assert _refused(pl.DataFrame({"wp": ["1", "2"], "ver": ["A", "B"], "acct": ["x", "y"]}), c) is None
+
+
 @pytest.mark.parametrize("rules", [{"duplicate_key": 7}, ["a"], {"duplicate_key": ""}, [], ""])
 def test_a_malformed_rules_block_is_refused(rules, tmp_path):
     with pytest.raises(ValueError, match="rules maps a rule id to its message"):
