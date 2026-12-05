@@ -277,6 +277,26 @@ async def test_no_request_serves_the_body_without_controls(monkeypatch, on):
     assert env.calls == []
 
 
+class _ReqWith:
+    def __init__(self, headers):
+        self.headers = headers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [{}, {"authorization": "Bearer "}],
+                         ids=["no-authorization-header", "bearer-alone"])
+async def test_a_request_with_no_bearer_serves_the_body_without_controls(monkeypatch, on, headers):
+    # A request is present, so _user_bearer returns "" rather than raising: only the token
+    # guard stands between it and the newest check and the declaration read.
+    monkeypatch.delenv(_VAR, raising=False)
+    off = await _Env(monkeypatch).body()
+    monkeypatch.setenv(_VAR, "true")
+    env = _Env(monkeypatch)
+    got = await env.body(request=_ReqWith(headers))
+    assert json.dumps(got, sort_keys=True) == json.dumps(off, sort_keys=True)
+    assert env.calls == [] and env.newest_calls == []
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kw", [
     {"raw_intent": ""},
