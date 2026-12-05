@@ -9659,12 +9659,18 @@ async def _answer_controls(answer_id: str, rec: dict, resolved_intent: dict,
         except Exception:  # noqa: BLE001
             logger.warning("answer controls: the newest check failed for %s; controls omitted", answer_id)
             return None
-        _, entitled_domains, _ = _resolve_ask_cell(None, None, current_user, session_id=None)
+        # Every domain the caller holds now, not the default cell's: an answer asked under
+        # another cell can carry a measure the default cell does not offer.
+        entitled_domains = list(dict.fromkeys(
+            c.domain for c in current_user.entitlements.cells if c.domain
+        ))
+        if not entitled_domains:
+            return None
         verbs, err = await asyncio.to_thread(
             functools.partial(
                 find_compatible_verbs,
                 subject_uri,
-                entitled_domains or [],
+                entitled_domains,
                 ontology_url=_DAGSONTOLOGY_SVC_URL,
                 timeout=5.0,
                 on_behalf_of=current_user.authz_id or "",

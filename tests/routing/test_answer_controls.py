@@ -16,7 +16,18 @@ _TOKEN = "tok-the-requests-own"
 _VERB = "urn:verb:spend"
 
 
+class _Cell:
+    def __init__(self, persona, domain):
+        self.persona, self.domain = persona, domain
+
+
+class _Ent:
+    def __init__(self, cells):
+        self.cells = cells
+
+
 class _User:
+    entitlements = _Ent([_Cell("P1", "D1")])
     id = "u1"
     authz_id = "authz-u1"
     email = "someone@example.com"
@@ -37,7 +48,7 @@ def _intent(settings=None):
 class _Env:
     """The doubles: the newest read and the ontology helper, recording their arguments."""
 
-    def __init__(self, monkeypatch, *, newest=True, verbs=None, err=None, forbid=False):
+    def __init__(self, monkeypatch, *, newest=True, verbs=None, err=None, forbid=False, offered_if=None):
         import iagent.gateway as gw
         import iagent.verb_lookup as vl
         self.gw, self.calls, self.newest_calls, self.violations = gw, [], [], []
@@ -49,6 +60,8 @@ class _Env:
                 self.violations.append("ontology")
                 raise AssertionError("ontology read made")
             self.calls.append({"subject_uri": subject_uri, "domains": domains, **kw})
+            if offered_if is not None and offered_if not in domains:
+                return [], None
             return (None, self.err) if self.err is not None else (self.verbs, None)
 
         def _is_newest(_id):
@@ -60,9 +73,8 @@ class _Env:
 
         monkeypatch.setattr(vl, "find_compatible_verbs", _find)
         monkeypatch.setattr(gw, "_answer_is_newest", _is_newest)
-        monkeypatch.setattr(gw, "_resolve_ask_cell", lambda *a, **k: ("P", ["D1"], "default"))
 
-    async def body(self, *, owner=True, intent=None, request=_Req(), raw_intent=None):
+    async def body(self, *, owner=True, intent=None, request=_Req(), raw_intent=None, user=None):
         rec = {"id": "a2", "rendered_output": None, "routing_inline": None,
                "resolved_intent": raw_intent if raw_intent is not None else json.dumps(intent or _intent()),
                "is_owner": owner}
@@ -70,7 +82,7 @@ class _Env:
         async def _rec(_id, _user):
             return rec
         self.gw._entitled_artifact_rec = _rec
-        out = await self.gw.get_answer_body("a2", _User(), request)
+        out = await self.gw.get_answer_body("a2", user or _User(), request)
         # The route may swallow a raise from a read, so the record is what is asserted.
         assert not self.violations, self.violations
         return out
@@ -242,10 +254,15 @@ async def test_a_failure_in_building_never_breaks_the_body(monkeypatch, on):
     monkeypatch.setenv(_VAR, "true")
     env = _Env(monkeypatch)
 
-    def _boom(*a, **k):
-        raise RuntimeError("SENTINEL-detail")
-    monkeypatch.setattr(env.gw, "_resolve_ask_cell", _boom)
-    got = await env.body()
+    class _BadEnt:
+        @property
+        def cells(self):
+            raise RuntimeError("SENTINEL-detail")
+
+    class _BadUser(_User):
+        entitlements = _BadEnt()
+
+    got = await env.body(user=_BadUser())
     assert json.dumps(got, sort_keys=True) == json.dumps(off, sort_keys=True)
 
 
@@ -270,3 +287,25 @@ async def test_an_answer_with_no_recorded_measure_has_no_controls(monkeypatch, o
     env = _Env(monkeypatch)
     got = await env.body(**kw)
     assert "controls" not in got and env.calls == []
+
+
+class _TwoCells(_User):
+    entitlements = _Ent([_Cell("P1", "D1"), _Cell("P2", "D2"), _Cell("P2", "D1")])
+
+
+@pytest.mark.asyncio
+async def test_the_read_spans_every_cell_the_caller_holds(monkeypatch, on):
+    env = _Env(monkeypatch, offered_if="D2",
+               verbs=[{"verb_iri": _VERB, "slots": json.dumps([_decl("g")])}])
+    c = (await env.body(user=_TwoCells()))["controls"]
+    assert c["rerun"] == "allowed" and [p["name"] for p in c["params"]] == ["g"]
+    assert env.calls[0]["domains"] == ["D1", "D2"]
+
+
+@pytest.mark.asyncio
+async def test_a_caller_with_no_cells_gets_no_controls_and_no_read(monkeypatch, on):
+    class _None(_User):
+        entitlements = _Ent([])
+    env = _Env(monkeypatch)
+    assert "controls" not in await env.body(user=_None())
+    assert env.calls == []
