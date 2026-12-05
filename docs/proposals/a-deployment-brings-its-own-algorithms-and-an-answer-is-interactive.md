@@ -1,5 +1,5 @@
 ---
-status: draft; joint note, sections still arriving; nothing is built until Chris has read it
+status: draft; joint note, ready for Chris to read (a one-page summary is at the top). Nothing is built until Chris has read it, except what Chris has already ordered: step 1, and section 3's grouping behind tests (14.1)
 owner: invincible-agent/lane/fin (holds the pen)
 contributors: invincible-agent/lane/01, cortex-ui (cortex lane), invincible-agent/lane/perf
 reviewers: invincible-agent/lane/gov, invincible-agent/lane/saf
@@ -14,6 +14,75 @@ ratifies: nothing. No code, no row, no chart change ships with this page.
 ---
 
 # A deployment brings its own algorithms, and an answer is interactive
+
+## In one page, for Chris
+
+**What it proposes.** One design meets Chris's three requirements (below):
+1. **A deployment's own algorithms come as an overlay.** An overlay is a measure module kept in
+   the deployment's own repository, pinned to a full commit sha and loaded once at start. Version
+   1 runs it inside the finance engine as trusted code: trust, not a sandbox (1.6, ruled). Each
+   overlay declares its parameters, its outputs, and what each of its dimensions refers to in
+   the ontology. A row that declares any of these wrongly is refused at load (1.2, 18.2–18.3).
+   Delivery and refusal are Lane 1's sections 7 and 8.
+2. **A person can group a measure by any dimensions the dataset declares,** several at once, with
+   filters. The platform does the grouping and the filtering, for built-in measures and overlays
+   alike. A function sees only totals built from rows already filtered by the person's grants
+   (3.2, 3.4).
+3. **An answer is interactive.** Its settings are controls on the card. A change is a re-run: a
+   new stored answer linked to the one before by `rerun_of`, sent straight to the measure's
+   engine, with no model call (sections 9, 10 and 16). A canvas-wide setting matches cards by
+   what a parameter refers to and its kind, never by its name (17).
+
+**Need-to-know** is checked on every run, every re-run and every read of a control's options. A
+control can never widen what a person sees, and each claim has a test with its control (3.4,
+section 12). gov made a final read of the whole note before Chris reads it. Its five wording
+fixes are applied, and none changed the design.
+
+**Already ruled (14.1):**
+- 17.4 and section 13 are accepted, and so is section 16.
+- The eight card decisions stand.
+- There is one mechanism: a re-run is a new stored answer.
+- The build order is:
+  1. the read-only panel;
+  2. controls and the re-run, on one card;
+  3. several dimensions and filters;
+  4. refresh on changed data;
+  5. a canvas-wide setting.
+- A re-run is refused when the measure's version or module hash has changed.
+- On 12-05, Chris accepted about 2 s for a filled pick, for now, with no optimisation work on the
+  pick path. fin builds section 3's grouping behind tests, for step 3.
+
+**What it costs in time (section 11, perf's measurements on 0.4.96):**
+- A filled pick takes 1.82 s end to end alone (median of five) and makes 0 model calls.
+- Four, five or seven picks sent at once take 8.1–12.3 s. They share a resource and finish
+  together, so concurrency buys no throughput.
+- perf recommends one admission per canvas change, with its cards run one or two at a time. The
+  first card then shows in about 1.8 s instead of about 10 s (11.13).
+
+**For Chris and the architect to decide (14.2):**
+
+| item | the question | recommended |
+| --- | --- | --- |
+| 1 | a `GROUPED` shape open to overlays | yes (fin) |
+| 2 | typed parameters from a closed list | yes (fin) |
+| 3 | labels on the contract | yes (fin) |
+| 4 | the kit warns or fails on a surviving mutant | warn first, fail from the second version (fin) |
+| 5 | a refused overlay stops the whole engine or only its own rows | the whole engine (Lane 1) |
+| 6 | where the live phase reports go in the order | last (cortex) |
+| 7 | three questions on refresh | — |
+| 8 | an overlay's `applies_to` must be the contract's scope class, in version 1 | yes (fin) |
+| 9 | Lane 1's two canvas questions | — |
+| 10 | numbering of steps 4 and 5 | fin and Lane 1 agree on a reading |
+| 12 | does opening a stored answer re-check the person's current grants? | gov leans yes, and asks for the architect's call |
+| 13 | can an archived answer be re-run? | yes (Lane 1) |
+| 11.13 | how a canvas change is admitted | option (i), as above (perf) |
+
+Also open:
+- the time limit and the memory bound for a running overlay function (4.3, 4.3.1);
+- the rest of section 15.
+
+**What is built.** Step 1 is being built by Lane 1 and cortex, with fin's labels in draft PR #671.
+Section 3's grouping is next, for step 3. Nothing else is built.
 
 ## The three requirements
 
@@ -47,8 +116,8 @@ Three rules apply to all of it:
 | 8. How the engine refuses an overlay | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8, then with gov's); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618) |
 | 9. The re-run route | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with gov's read); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618); revised again with cortex's read of 9 and gov's read of that revision: a left-out param keeps its stored value, a list is checked element by element, the 50 is settled; open items in 9.7 |
 | 10. Controls on the card, folded into the phase display | cortex | in, 2026-12-04, with the addendum 10.11 |
-| 11. The cost of the direct path, by stage | perf | part 1 in, 2026-12-04: the six picks on 0.4.96 (perf's packet, word for word); part 2 in, 2026-12-04: the picks on a healthy cluster (they meet 2 s) and the side-by-side test at N=4 (perf's packet, word for word); part 3 in, 2026-12-05: picks alone and at 4, 5 and 7 at once (perf's report to Chris and the architect, word for word), replacing part 2's N=4 test; perf recommends (i), one admission per canvas change with its cards run 1 or 2 at a time (11.13); the per-step split, limits and target (the architect's order of 12-05) are in progress |
-| 12. Review: need-to-know, controls, authorised rows | gov | checklist below; review before Chris reads |
+| 11. The cost of the direct path, by stage | perf | part 1 in, 2026-12-04: the six picks on 0.4.96 (perf's packet, word for word); part 2 in, 2026-12-04: the picks on a healthy cluster (they meet 2 s) and the side-by-side test at N=4 (perf's packet, word for word); part 3 in, 2026-12-05: picks alone and at 4, 5 and 7 at once (perf's report to Chris and the architect, word for word), replacing part 2's N=4 test; perf recommends (i), one admission per canvas change with its cards run 1 or 2 at a time (11.13); the per-step split, limits and target are in perf's joint report to Chris and the architect of 2026-12-05 (sha256 prefix 827305001113, cited in 11.12); the architect's ruling of 12-05 accepts about 2 s for a filled pick for now, with no optimisation on the pick path (14.1) |
+| 12. Review: need-to-know, controls, authorised rows | gov | reviewed: gov's final read before Chris reads (gov's PR comment 7432155475, at `3cd7e5dc`); its five fixes are applied |
 | 13. Review: loading a deployment's code | saf | in, 2026-12-04 (saf's packet, word for word); accepted 2026-12-04 (14.1); limits for a running function: fin's proposal in 4.3, saf's answer in 4.4, reconciled in 4.3.1; perf to measure on the pod |
 | 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
 | 16.7 Refresh when the data underneath changes | Lane 1 and cortex | answered 2026-12-04; three asks for the architect (16.7.5, 14.2) |
@@ -243,13 +312,9 @@ allowed list (1.1). Python reaches modules and code without an import statement:
 - `eval` and `exec`;
 - attributes reached through objects the function is handed.
 
-saf says these probably get past the check, and is testing it. Section 13 records what saf's test
-found, and this note will state that as a fact. Until then, read the check as catching mistakes,
-not as stopping a determined author.
-
-*(fin, 2026-12-04: saf's test is in, 13.2. `__import__`, `eval`, `exec` and a `__builtins__` route all
-load and run; an `import importlib` statement is refused. Attributes of objects the function is
-handed were not measured.)*
+saf measured this (13.2). `__import__`, `eval`, `exec` and a `__builtins__` route all load and run
+past the check. An `import importlib` statement is refused. Attributes of objects the function is
+handed were not measured. So the check catches mistakes; it does not stop a determined author.
 
 **What follows from the ruling:**
 
@@ -1901,7 +1966,7 @@ The over_periods group still counts as a sample-data floor (4.3.1 b), as agreed.
 
 Part 1's caveat no longer applies: this is a count, not an empty read.
 
-**Part 3: picks alone and at 4, 5 and 7 at once** (perf's report to Chris and the architect of 2026-12-05, sha256 prefix 5fe3f53e6bd8, word for word from "In short" to its section 4; its headings numbered here). It replaces part 2's sections 4 and 5, which were 11.8 and 11.9 here. Section numbers inside its text are the report's own: its 1 to 4 are 11.10 to 11.13 here. Its section 5, "Next", is perf's working list and is left out.
+**Part 3: picks alone and at 4, 5 and 7 at once** (perf's report to Chris and the architect of 2026-12-05, sha256 prefix f31a613c4883, word for word from "In short" to its section 4; its headings numbered here; the placed files it names are cited by author, date and sha256 prefix, as elsewhere in this note). It replaces part 2's sections 4 and 5, which were 11.8 and 11.9 here. Section numbers inside its text are the report's own: its 1 to 4 are 11.10 to 11.13 here. Its section 5, "Next", is perf's working list and is left out.
 
 ### 11.8 In short
 
@@ -1970,8 +2035,8 @@ Concurrency did no better than one at a time; the work is effectively shared.
 ### 11.12 The finance engine's read ticket, in each run
 
 **Filled 12-05 from fin's and Lane 1's reads of the pod logs** (perf can't read them):
-- fin: `2026-12-05-packet-to-perf-cc-lane-01-from-fin-the-ticket-and-the-broker-call-timed.md`, sha256 prefix aefe65e09d13;
-- Lane 1: `2026-12-05-report-to-chris-architect-cc-perf-fin-from-lane-01-one-pick-split-by-step.md`, 17f9d7b19f66.
+- fin: fin's packet to perf of 2026-12-05, sha256 prefix aefe65e09d13;
+- Lane 1: Lane 1's report to Chris and the architect of 2026-12-05, sha256 prefix 17f9d7b19f66.
 
 The figures are engine-fin's own `ticket_ms` and `scan_ms`, as median (range), in seconds:
 
@@ -1983,12 +2048,12 @@ The figures are engine-fin's own `ticket_ms` and `scan_ms`, as median (range), i
 | 7 at once | 12-05 04:21:10–04:21:23 | 1.27 (1.01–2.73) | 0.15–0.24 | 1.22 (0.63–1.52) |
 
 **What it shows:**
-- **The ticket's growth isn't inside the central gateway.** Its handler (Topaz, then the broker) stays at about 0.2 s in every run. The added time comes before the gateway sees the request: 0.95–1.77 s at N=4, against 0.13 s alone. That is engine-fin's client build and connect.
-- **The reads overlapped.** At N=5 the broker answered about 80 ms apart. The scan of the same 5.7 KB frame grew tenfold, which is work done side by side, not in turn.
+- **The ticket's growth isn't inside the central gateway.** Its handler (Topaz, then the broker) stays at about 0.2 s in every run. The added time comes before the gateway sees the request: 0.95–1.77 s at N=4, against 0.13 s alone. Reading, not measured: that span is `ticket_ms` minus the handler, and fin and Lane 1 read it as engine-fin's client build and connect; nothing times those steps directly.
+- **The broker handled the tickets one at a time; the scans overlapped.** At N=5 the broker's responses came about 80 ms apart, which fits one-at-a-time handling on its event loop (fin's reading), yet each ticket's handler still stayed near 0.2 s. The scan of the same 5.7 KB frame grew tenfold, which fits work done side by side in engine-fin. Both are readings of log timing, not measurements of the cause.
 - **Before reading, requests waited in engine-fin.** At N=4, reads 2–4 started 2.6–3.2 s after their requests arrived, around when read 1 finished.
 - **Engine-fin's share of the dispatch.** The ticket and the scan together are about 0.5 s alone and about 2–2.5 s under load. The rest of the 6.7–9.9 s is the hand-off to engine-fin (0.1 s alone; 1.7–3.3 s under load), the wait before the read, and the time after the read (Lane 1).
 
-The architect's newer order covers why, with the limits and the proposed changes: `2026-12-05-report-to-chris-architect-cc-lane-01-fin-from-lane-perf-a-pick-under-one-second-limits-calls-target.md`.
+perf's joint report to Chris and the architect of 2026-12-05 (sha256 prefix 827305001113) covers why, with the limits and the proposed changes.
 
 For scale: on 12-04, during the lookup fault, engine-fin's reads waited 2.4–8.4 s for the ticket (fin's packet). After the fault cleared, a single pick's whole direct dispatch took 0.81–1.33 s.
 
@@ -2091,7 +2156,21 @@ So 1.6's "probably get past the check" is now a fact for four routes: `__import_
 
 ## 14. Decisions
 
-### 14.1 Ruled, 2026-12-04 (the architect, via Chris)
+### 14.1 Ruled, 2026-12-04 and 2026-12-05 (the architect, via Chris)
+
+**Ruled, 2026-12-05 (the architect, via Chris):**
+- **About two seconds is accepted for a filled pick, for now.** Reliability and need-to-know come
+  first, and no lane does optimisation work on the pick path. The two measurements already asked
+  for are kept as a record:
+  - a pick makes 3 + G Topaz calls with the caches warm, where G is the number of groups the
+    person belongs to (20 for the sandbox's analyst, who is in 17);
+  - whether the finance engine was held back by its processor limit waits on one read by Chris.
+
+  "Access-check time against group count" is on the board's list for later, with the group count
+  at which a pick would pass 3 s.
+- **fin builds "group by any declared dimensions" (section 3) behind tests, for step 3.**
+- **One way to declare what an output's rows are about, its period and its units** is to be agreed
+  by lane 74 and fin on one page, in the terms of section 18.
 
 **Ruled, 2026-12-04, latest (the architect, via Chris), on 17.4 and section 13:**
 - **Lane 1's 17.4 is accepted as the design.**
@@ -2196,15 +2275,12 @@ So 1.6's "probably get past the check" is now a fact for four routes: `__import_
 - **Column-level or row-level grants.** Without them, small-cell suppression adds nothing, since
   drill already shows the rows (3.4). Rows a person may total but not open would need their own
   design.
-- **To reconcile: does a menu pick skip the model on the deployed cortex?** Cortex says a menu pick
-  already skips it, but perf found no screen that sends one. In cortex-ui's source at `b67a513`,
-  the askable-measures panel sends `askable_pick` with empty bindings, and the gateway then skips
-  `/route_intent`. Cortex's line (2026-12-04): "On cortex-ui 0.4.7 (and master), the input bar
-  always draws 'What can I ask?'. Its 'Ask' sends askable_pick {verb, bindings: {}} (InputBar.tsx:268
-  → AskableMeasures.tsx:290 → useInterviewAgent.ts:687). That the server's direct path then skips
-  the model is read from gateway.py at 4aebadde, not measured on a deployed build. perf's
-  measurement after the roll settles it. With empty bindings, a required parameter comes back as
-  an ask card." **Not yet measured on a deployed build;** perf's section 11 settles it.
+- **Settled: a menu pick skips the model on the deployed build (11.7).** On 0.4.96, each filled
+  pick, and the UI form (`askable_pick` with empty bindings), made 0 model calls, counted in
+  traces. Cortex's line (2026-12-04) on what the screen sends stands: "On cortex-ui 0.4.7 (and
+  master), the input bar always draws 'What can I ask?'. Its 'Ask' sends askable_pick {verb,
+  bindings: {}} (InputBar.tsx:268 → AskableMeasures.tsx:290 → useInterviewAgent.ts:687). … With
+  empty bindings, a required parameter comes back as an ask card."
 - **Two calls a re-run must not make.** Today's direct path:
   - asks engine O's `/find_compatible_verbs` before calling the engine;
   - draws the card through `/render_ui`, which can fall back to a model call (chart choice is
