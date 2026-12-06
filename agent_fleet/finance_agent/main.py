@@ -1334,7 +1334,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
                 params, max_group_by=opt.group_by_max, group_by_declared=bool(opt.group_by_max),
                 filter_declared=opt.filterable)
             grouping.check_dimensions(group_by, filters, () if contract is None else grouping.declared_dimensions(
-                contract, row_params=("program_id", "ca_id", "window"),
+                contract, row_params=("program_id", "ca_id", "window", "version"),  # it reads one version
                 exclude=(contract.scope, contract.period_column)))
         except grouping.Refused as exc:
             raise HTTPException(status_code=422, detail=exc.detail) from exc

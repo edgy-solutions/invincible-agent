@@ -236,7 +236,8 @@ periods:
 something. A cost for one cost element can be added across cost elements, work packages and periods, so
 it lists all three. Grouping adds up (collapses) every grain column you did not group by, so **a column is
 refused for a grouping if it is not additive over a column that grouping collapses.** A column with no
-`additive_over` is additive over nothing (`grouping.py:127`, `check_additive`, in code).
+`additive_over` is additive over nothing (`grouping.py:127`, `check_additive`, in code). A state read
+is of one version, so its grouping collapses nothing over the version column; the amounts need not list it.
 
 Worked, with the contract above, for a series row that sums `bcwp` per period:
 

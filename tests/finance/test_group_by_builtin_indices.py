@@ -88,6 +88,21 @@ def test_2_group_by_is_one_run_per_group(served):
     assert status == 200 and "verdict" in one and len(split(one["rows"])) == 1
 
 
+def test_2_a_summary_and_explanations_describe_one_group_only(served, monkeypatch):
+    """The shipped row declares no explanations and SUMMARY has no entry for this function, so the gates are
+    provoked with stand-ins: over several groups neither is given (each would describe one group), over
+    one group both are."""
+    monkeypatch.setitem(measures.SUMMARY, FN, lambda rows: {"summary_probe": len(rows)})
+    monkeypatch.setattr(engine, "_explanations_of",
+                        lambda fn, rows: ([{"id": "probe", "text": "t"}], [{"id": "held", "missing": ["x"]}]))
+    post = served()
+    probes = {"summary_probe", "explanations", "explanations_withheld"}
+    status, many = post({"group_by": ["region"]}, fn=FN)
+    assert status == 200 and len(split(many["rows"])) == 2 and not probes & set(many)
+    status, one = post({"group_by": ["region"], "filter": [{"dimension": "region", "in": ["east"]}]}, fn=FN)
+    assert status == 200 and len(split(one["rows"])) == 1 and probes <= set(one)
+
+
 def test_3_filter_keeps_the_members_asked_and_refuses_an_unknown_one(served):
     post = served()
     status, env = post({"filter": [{"dimension": "region", "in": ["east"]}]}, fn=FN)

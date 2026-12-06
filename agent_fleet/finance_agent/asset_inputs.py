@@ -685,7 +685,11 @@ def state_groups(df: Any, program_id: str, contract: Any, *, account: Optional[t
     df = _grouping.apply_filter(df, filters)
     if filters and df.height == 0:
         raise NotInModel("the filter leaves no rows of the program")
-    _grouping.check_additive(contract, group_by, contract.period_column,
+    # A state read is of ONE version (`read_rows` refuses a versioned read that names none), so the
+    # grouping collapses nothing over the version column; a frame that holds several still counts it.
+    v = contract.version_column
+    held = [v] if v and (v not in df.columns or df.get_column(v).n_unique() <= 1) else []
+    _grouping.check_additive(contract, [*group_by, *held], contract.period_column,
                              {"planned": m.planned, "earned": m.earned, "actual": m.actual}, contract.scope)
     _grouping.check_cap(_grouping.count_groups(df, group_by))   # before any split
     out = []
