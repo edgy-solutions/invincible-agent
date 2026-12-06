@@ -330,6 +330,8 @@ learns nothing about the measure.
 
 ## 6. Grouping and filtering a series row
 
+(The built-in `fin_performance_indices` opts in through its own row; see the contributor's guide, section 3.4.)
+
 A dataset row drawn as a series over the periods (the `over_periods` form) can offer the caller two
 controls, under `inputs.params`. Neither is on by default; a row that declares neither answers exactly as
 before, and a request that names `group_by` or `filter` on it is the usual 400 for an unknown param.

@@ -779,7 +779,9 @@ def _composer_dicts(name: str) -> list[ast.Dict]:
 # `version` and `version_source` (a version-parameterised built-in): a SCALAR each, spread through
 # `{key: name} if name else {}` so an unversioned answer is byte-identical to before. They read no
 # declaration table; the value on the wire is asserted in test_a_built_in_reads_one_version.py.
-_SCALAR_SPREAD = frozenset({"version", "version_source"})
+# `grain` and `controls` (a built-in whose row opts in to group_by/filter) are the same: conditional
+# spreads reading no table; their values are asserted in test_group_by_builtin_indices.py.
+_SCALAR_SPREAD = frozenset({"version", "version_source", "grain", "controls"})
 
 
 def _scalar_spread_keys(builder: ast.Dict) -> set[str]:
