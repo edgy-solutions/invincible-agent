@@ -69,11 +69,13 @@ class _Resp:
 @pytest.fixture
 def h(monkeypatch):
     monkeypatch.setenv(_VAR, "true")
+    monkeypatch.setattr(gw, "_RERUN_ACTIVE", {})      # the per-person count starts at 0 each test
     r = {"posts": [], "bundles": [], "launch": [], "reserve": [], "verify": [], "dispatch": [],
          "stream_reached": [], "cells_offered": ["CELL_B"], "owner": True, "newest": True,
          "stored_method": _METHOD, "stored_settings": dict(_STORED), "engine_method": _METHOD,
          "verbs": None, "hold": 0.0, "dispatch_raises": None, "override": None,
-         "t_dispatch": None, "composed": True}
+         "t_dispatch": None, "composed": True,
+         "stored_components": [{"archetype": "CHART_WIDGET"}]}
     monkeypatch.setattr(menu_blocks, "askable", lambda: menu_blocks.AskableMeasures(
         r["composed"], [{"verb": _V, "cells": list(r["cells_offered"]), "subject": _SUBJ,
                 "name": "n", "description": "d", "phrasings": [], "shape": None, "unit": None,
@@ -115,7 +117,7 @@ def h(monkeypatch):
 
     def _post(endpoint, **k):
         r["engine"] = k
-        body = {"data": [1]}
+        body = dict(r["engine_body"]) if r.get("engine_body") else {"data": [1]}
         if r["engine_method"] is not None:
             body["method"] = r["engine_method"]
         return _Resp(body)
@@ -138,7 +140,9 @@ def h(monkeypatch):
     async def _rec(_id, _user):
         if _id != _OLD:
             raise HTTPException(status_code=404, detail="x")
-        ro = {"method": r["stored_method"]} if r["stored_method"] else None
+        ro = {"components": r["stored_components"]}
+        if r["stored_method"]:
+            ro["method"] = r["stored_method"]
         return {"id": _OLD, "is_owner": r["owner"], "question_text": "q",
                 "rendered_output": ro,
                 "resolved_intent": json.dumps({"verb_iri": _V, "subject_uri": _SUBJ,
@@ -159,9 +163,12 @@ def h(monkeypatch):
         req = gw.InterviewRequest(message=fields.pop("message", ""), session_id="s-rr",
                                   rerun=rerun if rerun is not None else {"of": _OLD}, **fields)
         ctx = await gw._rerun_prestream(req, _User())
-        evs = [e async for e in gw._rerun_stream(
-            req, ctx=ctx, user_persona="P1", entitled_domains=["CELL_A"], user_id="u1",
-            entitlement_source="none")]
+        try:
+            evs = [e async for e in gw._rerun_stream(
+                req, ctx=ctx, user_persona="P1", entitled_domains=["CELL_A"], user_id="u1",
+                entitlement_source="none")]
+        finally:
+            gw._rerun_release(ctx)
         return "".join(evs)
 
     async def orch(rerun=None, **fields):
@@ -616,3 +623,89 @@ async def test_the_rerun_dispatch_receives_the_callers_identity(h):
     await h["go"]({"of": _OLD})
     (call,) = h["dispatch"]
     assert call["on_behalf_of"] == "a@example.invalid"
+
+
+# ── the per-person limit, and no answer slot (ruled 12-06) ───────────────────────────────
+
+@pytest.mark.asyncio
+async def test_a_rerun_is_served_while_both_answer_slots_are_full(h, monkeypatch):
+    class _Full:
+        async def reserve(self, *a, **k): raise AssertionError("a re-run asked for a slot")
+        async def launch(self, *a, **k): raise AssertionError("a re-run asked for a slot")
+    monkeypatch.setattr(gw, "_answer_backend", lambda *a, **k: _Full())
+    blob = await h["go"]({"of": _OLD})
+    assert _outcome(h) == "applied" and "final_payload" in blob and h["reserve"] == []
+
+
+@pytest.mark.parametrize("raw,want", [(None, 2), ("5", 5), ("0", 2), ("-3", 2), ("x", 2), ("", 2)])
+def test_the_per_person_limit_reads_the_env_at_call_time_and_falls_back_to_2(monkeypatch, raw, want):
+    if raw is None:
+        monkeypatch.delenv("IAGENT_RERUN_PER_PERSON_LIMIT", raising=False)
+    else:
+        monkeypatch.setenv("IAGENT_RERUN_PER_PERSON_LIMIT", raw)
+    assert gw._rerun_per_person_limit() == want
+
+
+@pytest.mark.asyncio
+async def test_a_third_concurrent_rerun_is_refused_429_and_aclose_returns_the_count_to_zero(h):
+    req = gw.InterviewRequest(message="", session_id="s-rr", rerun={"of": _OLD})
+    held = []
+    for _ in range(2):
+        ctx = await gw._rerun_prestream(req, _User())
+        it = gw.generate_dagster_stream(
+            req, user_id="u1", user_email="a@example.invalid", user_persona="P1",
+            entitled_domains=["CELL_A"], entitlement_source="none", rerun_ctx=ctx)
+        await it.__anext__()                       # started: the slot is held
+        held.append(it)
+    assert gw._RERUN_ACTIVE == {"a@example.invalid": 2}
+    with pytest.raises(HTTPException) as ei:
+        await gw._rerun_prestream(req, _User())
+    assert ei.value.status_code == 429 and ei.value.detail["cause"] == "rerun_busy"
+    assert h["bundles"] == [] and len(h["stream_reached"]) == 2
+    for it in held:                                 # the client disconnects
+        await it.aclose()
+    assert gw._RERUN_ACTIVE == {}
+    ctx = await gw._rerun_prestream(req, _User())   # the control: a slot is free again
+    gw._rerun_release(ctx)
+    assert gw._RERUN_ACTIVE == {}
+
+
+class _UserB(_User):
+    authz_id = "b@example.invalid"
+
+
+@pytest.mark.asyncio
+async def test_the_limit_is_per_person_one_person_at_it_does_not_refuse_another(h):
+    req = gw.InterviewRequest(message="", session_id="s-rr", rerun={"of": _OLD})
+    held = []
+    for _ in range(2):                              # person A holds the whole limit
+        ctx = await gw._rerun_prestream(req, _User())
+        it = gw.generate_dagster_stream(
+            req, user_id="u1", user_email="a@example.invalid", user_persona="P1",
+            entitled_domains=["CELL_A"], entitlement_source="none", rerun_ctx=ctx)
+        await it.__anext__()
+        held.append(it)
+    assert gw._RERUN_ACTIVE == {"a@example.invalid": 2}
+    ctx_b = await gw._rerun_prestream(req, _UserB())          # B is still admitted
+    assert gw._RERUN_ACTIVE == {"a@example.invalid": 2, "b@example.invalid": 1}
+    with pytest.raises(HTTPException) as ei:                  # A's next is still refused
+        await gw._rerun_prestream(req, _User())
+    assert ei.value.status_code == 429 and ei.value.detail["cause"] == "rerun_busy"
+    gw._rerun_release(ctx_b)
+    for it in held:
+        await it.aclose()
+    assert gw._RERUN_ACTIVE == {}
+
+
+@pytest.mark.asyncio
+async def test_a_stream_built_and_never_iterated_releases_its_slot_when_collected(h):
+    import gc
+    req = gw.InterviewRequest(message="", session_id="s-rr", rerun={"of": _OLD})
+    ctx = await gw._rerun_prestream(req, _User())
+    it = gw.generate_dagster_stream(
+        req, user_id="u1", user_email="a@example.invalid", user_persona="P1",
+        entitled_domains=["CELL_A"], entitlement_source="none", rerun_ctx=ctx)
+    assert gw._RERUN_ACTIVE == {"a@example.invalid": 1}      # held, and its finally can never run
+    del it, ctx
+    gc.collect()
+    assert gw._RERUN_ACTIVE == {}
