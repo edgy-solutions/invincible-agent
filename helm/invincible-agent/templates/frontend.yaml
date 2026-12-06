@@ -212,6 +212,8 @@ spec:
             {{- end }}
             - name: IAGENT_RERUN_ENABLED
               value: {{ ternary "true" "false" (eq (toString ((.Values.cortexBff.rerun | default dict).enabled | default false)) "true") | quote }}
+            - name: IAGENT_RERUN_PER_PERSON_LIMIT
+              value: {{ (.Values.cortexBff.rerun | default dict).perPersonLimit | default 2 | toString | quote }}
             # Token acceptance (src/iagent/auth.py verified_claims). Always rendered and after cortexBff.env, so
             # a hand-set env cannot widen it; an empty list refuses every token.
             - name: BFF_JWT_ACCEPTED_ISSUERS

@@ -1493,6 +1493,57 @@ def _rerun_enabled() -> bool:
     return os.environ.get("IAGENT_RERUN_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
 
 
+_RERUN_PER_PERSON_DEFAULT = 2
+
+
+def _rerun_per_person_limit() -> int:
+    """IAGENT_RERUN_PER_PERSON_LIMIT, read at call time like `_rerun_enabled`: the most re-runs one
+    person may have in flight. Invalid or non-positive falls back to 2."""
+    try:
+        n = int(os.environ.get("IAGENT_RERUN_PER_PERSON_LIMIT", "").strip())
+    except ValueError:
+        return _RERUN_PER_PERSON_DEFAULT
+    return n if n > 0 else _RERUN_PER_PERSON_DEFAULT
+
+
+# Concurrent re-runs per person, keyed by `authz_id`. HELD IN-PROCESS, so the limit is PER REPLICA,
+# not fleet-wide. A re-run asks no model, so it takes no answer slot and queues behind no question;
+# this small limit is its own.
+_RERUN_ACTIVE: dict[str, int] = {}
+
+
+class _RerunSlot:
+    """One person's hold on the per-person count. `release` is idempotent; `__del__` is the backstop
+    for a stream that was built and never iterated (a client gone before the first byte), whose
+    `finally` therefore never runs."""
+
+    def __init__(self, who: str):
+        self.who, self.held = who, True
+        _RERUN_ACTIVE[who] = _RERUN_ACTIVE.get(who, 0) + 1
+
+    def release(self) -> None:
+        if not self.held:
+            return
+        self.held = False
+        n = _RERUN_ACTIVE.get(self.who, 0) - 1
+        if n > 0:
+            _RERUN_ACTIVE[self.who] = n
+        else:
+            _RERUN_ACTIVE.pop(self.who, None)
+
+    def __del__(self):
+        try:
+            self.release()
+        except Exception:  # noqa: BLE001 - interpreter shutdown
+            pass
+
+
+def _rerun_release(ctx: dict) -> None:
+    slot = ctx.get("slot")
+    if slot is not None:
+        slot.release()
+
+
 class HumanTaskActRequest(_BaseModel):
     decision: str  # "approved" | "rejected"
     comment: str = ""
@@ -10431,13 +10482,16 @@ async def generate_dagster_stream(
     if rerun_ctx is not None:
         # A re-run (slice 3): the pick's own direct path under the STORED answer's measure. It
         # takes the caller's identity exactly as the normal stream does, and never routes.
-        async for _ev in _rerun_stream(
-            request, ctx=rerun_ctx, trace_id=trace_id, user_id=user_id,
-            user_persona=user_persona,
-            entitled_domains=entitled_domains, entitlement_source=entitlement_source,
-            caller_token=caller_token,
-        ):
-            yield _ev
+        try:
+            async for _ev in _rerun_stream(
+                request, ctx=rerun_ctx, trace_id=trace_id, user_id=user_id,
+                user_persona=user_persona,
+                entitled_domains=entitled_domains, entitlement_source=entitlement_source,
+                caller_token=caller_token,
+            ):
+                yield _ev
+        finally:
+            _rerun_release(rerun_ctx)   # complete, failed, or the client went away
         return
     _wrote = False
     # ONE holder per stream, ONE `finally` below: whatever the body reserved and did not launch
@@ -12937,8 +12991,13 @@ async def _stream_direct_outcome(
     frontend_id: str,
     user_persona: str,
     frontend_version: str = "",
+    fixed_presentation: dict | None = None,
 ) -> AsyncGenerator[str, None]:
     """Emit the SSE for a turn the direct path answered, and fill the artifact bundle.
+
+    `fixed_presentation` is a RE-RUN's alone (the pick path never passes it): its keys join the
+    render body (`archetype`, `no_model`), and a `no-model-refused` answer ends the turn as a
+    non-retryable failure, recorded on the bundle as `_presentation_refused` for the caller.
 
     THE SAME PROJECTORS, deliberately. `_project_route_decision`, `_project_graph_trace` and
     `_project_graph_trace_alternates` are the ones the Dagster path uses; the direct path
@@ -13153,6 +13212,7 @@ async def _stream_direct_outcome(
                     "output_uri": _output_uri,
                     "frontend_id": frontend_id or None,
                     "frontend_version": frontend_version or None,
+                    **(fixed_presentation or {}),
                 },
             )
             _resp.raise_for_status()
@@ -13171,6 +13231,16 @@ async def _stream_direct_outcome(
             cause="render_ui_failed",
         )
         bundle["status"] = "failed"
+        return
+
+    if fixed_presentation and _presentation_path == "no-model-refused":
+        # The original's presentation would need a model, and a re-run asks none. Not the generic
+        # `render_ui_failed` branch above: that one is retryable, and retrying cannot help.
+        yield _stage(direct_dispatch.STAGE_RENDERING, "failed")
+        bundle["status"] = "failed"
+        bundle["_presentation_refused"] = (
+            _payload.get("refused") if isinstance(_payload, dict) else None
+        ) or "presentation_needs_model"
         return
 
     logger.info(
@@ -13987,6 +14057,19 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
                              f"binding(s) {unknown} are not parameters of this answer")
     composed, cell = await run_in_threadpool(_rerun_cell, ri["verb_iri"], current_user)
     ro = _parse_json(rec.get("rendered_output"))
+    # THE ORIGINAL'S PRESENTATION: the one archetype its components carry. None or several is not
+    # reusable, and a re-run does not guess which.
+    _comps = ro.get("components") if isinstance(ro, dict) else None
+    _archetypes = {c.get("archetype") for c in (_comps if isinstance(_comps, list) else [])
+                   if isinstance(c, dict) and isinstance(c.get("archetype"), str) and c.get("archetype")}
+    if len(_archetypes) != 1:
+        raise _rerun_refusal(
+            422, "presentation_not_reusable",
+            "the original answer recorded no presentation" if not _archetypes
+            else "the original answer used more than one presentation")
+    _who = current_user.authz_id or ""
+    if _RERUN_ACTIVE.get(_who, 0) >= _rerun_per_person_limit():
+        raise _rerun_refusal(429, "rerun_busy", "too many re-runs in flight; try again shortly")
     return {
         "of": of, "bindings": dict(bindings), "verb": ri["verb_iri"],
         "subject": ri["subject_uri"], "instance_id": ri.get("subject_instance_id") or "",
@@ -13995,6 +14078,8 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
         # The caller's authorization identity, the value `orchestrate` hands the normal stream as
         # `user_email`. It travels in the context so the stream generator's own hop table is unchanged.
         "caller": current_user.authz_id,
+        "archetype": next(iter(_archetypes)),
+        "slot": _RerunSlot(_who),     # released by the stream's `finally` (see `_rerun_release`)
     }
 
 
@@ -14190,8 +14275,15 @@ async def _rerun_stream(
         frontend_id=(request.frontend_id or ""),
         frontend_version=(request.frontend_version or ""),
         user_persona=persona or "",
+        fixed_presentation={"archetype": ctx["archetype"], "no_model": True},
     ):
         yield ev
+    if _artifact_bundle.pop("_presentation_refused", None):
+        for ev in await _end("failed", "presentation_needs_model",
+                             "the original presentation needs a model, and a re-run asks none",
+                             kind=direct_dispatch.STAGE_RENDERING):
+            yield ev
+        return
     if isinstance(new_method, dict) and new_method:
         _artifact_bundle["resolved_intent"]["method"] = new_method
     outcome = "applied" if _artifact_bundle["status"] == "complete" else "failed"
