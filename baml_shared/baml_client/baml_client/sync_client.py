@@ -108,6 +108,20 @@ class BamlSyncClient:
                 "query": query,"domain": domain,
             })
             return typing.cast(types.SemanticResolution, __result__.cast_to(types, types, stream_types, False, __runtime__))
+    def ClassifyDomainIntentMany(self, query: str,domain: typing.Optional[str] = None,choices: typing.Optional[str] = None,
+        baml_options: BamlCallOptions = {},
+    ) -> typing.List["types.SemanticResolution"]:
+        # Check if on_tick is provided
+        if 'on_tick' in baml_options:
+            __stream__ = self.stream.ClassifyDomainIntentMany(query=query,domain=domain,choices=choices,
+                baml_options=baml_options)
+            return __stream__.get_final_response()
+        else:
+            # Original non-streaming code
+            __result__ = self.__options.merge_options(baml_options).call_function_sync(function_name="ClassifyDomainIntentMany", args={
+                "query": query,"domain": domain,"choices": choices,
+            })
+            return typing.cast(typing.List["types.SemanticResolution"], __result__.cast_to(types, types, stream_types, False, __runtime__))
     def ClassifyLegacyTable(self, table_name: str,columns_schema: str,dba_comments: str,orm_class_name: str,sample_data: str,domain: str,
         baml_options: BamlCallOptions = {},
     ) -> types.TableClassificationResult:
@@ -136,6 +150,20 @@ class BamlSyncClient:
                 "query": query,"subject_uri": subject_uri,"subject_reasoning": subject_reasoning,"domain": domain,
             })
             return typing.cast(types.PredicateClassification, __result__.cast_to(types, types, stream_types, False, __runtime__))
+    def ClassifyPredicateMany(self, query: str,subject_uri: str,subject_reasoning: str,domain: typing.Optional[str] = None,choices: typing.Optional[str] = None,
+        baml_options: BamlCallOptions = {},
+    ) -> typing.List["types.PredicateClassification"]:
+        # Check if on_tick is provided
+        if 'on_tick' in baml_options:
+            __stream__ = self.stream.ClassifyPredicateMany(query=query,subject_uri=subject_uri,subject_reasoning=subject_reasoning,domain=domain,choices=choices,
+                baml_options=baml_options)
+            return __stream__.get_final_response()
+        else:
+            # Original non-streaming code
+            __result__ = self.__options.merge_options(baml_options).call_function_sync(function_name="ClassifyPredicateMany", args={
+                "query": query,"subject_uri": subject_uri,"subject_reasoning": subject_reasoning,"domain": domain,"choices": choices,
+            })
+            return typing.cast(typing.List["types.PredicateClassification"], __result__.cast_to(types, types, stream_types, False, __runtime__))
     def DecomposeQuery(self, raw_query: str,active_personas: str,
         baml_options: BamlCallOptions = {},
     ) -> types.SupervisorTaskPlan:
@@ -423,6 +451,18 @@ class BamlStreamClient:
           lambda x: typing.cast(types.SemanticResolution, x.cast_to(types, types, stream_types, False, __runtime__)),
           __ctx__,
         )
+    def ClassifyDomainIntentMany(self, query: str,domain: typing.Optional[str] = None,choices: typing.Optional[str] = None,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.BamlSyncStream[typing.List["stream_types.SemanticResolution"], typing.List["types.SemanticResolution"]]:
+        __ctx__, __result__ = self.__options.merge_options(baml_options).create_sync_stream(function_name="ClassifyDomainIntentMany", args={
+            "query": query,"domain": domain,"choices": choices,
+        })
+        return baml_py.BamlSyncStream[typing.List["stream_types.SemanticResolution"], typing.List["types.SemanticResolution"]](
+          __result__,
+          lambda x: typing.cast(typing.List["stream_types.SemanticResolution"], x.cast_to(types, types, stream_types, True, __runtime__)),
+          lambda x: typing.cast(typing.List["types.SemanticResolution"], x.cast_to(types, types, stream_types, False, __runtime__)),
+          __ctx__,
+        )
     def ClassifyLegacyTable(self, table_name: str,columns_schema: str,dba_comments: str,orm_class_name: str,sample_data: str,domain: str,
         baml_options: BamlCallOptions = {},
     ) -> baml_py.BamlSyncStream[stream_types.TableClassificationResult, types.TableClassificationResult]:
@@ -445,6 +485,18 @@ class BamlStreamClient:
           __result__,
           lambda x: typing.cast(stream_types.PredicateClassification, x.cast_to(types, types, stream_types, True, __runtime__)),
           lambda x: typing.cast(types.PredicateClassification, x.cast_to(types, types, stream_types, False, __runtime__)),
+          __ctx__,
+        )
+    def ClassifyPredicateMany(self, query: str,subject_uri: str,subject_reasoning: str,domain: typing.Optional[str] = None,choices: typing.Optional[str] = None,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.BamlSyncStream[typing.List["stream_types.PredicateClassification"], typing.List["types.PredicateClassification"]]:
+        __ctx__, __result__ = self.__options.merge_options(baml_options).create_sync_stream(function_name="ClassifyPredicateMany", args={
+            "query": query,"subject_uri": subject_uri,"subject_reasoning": subject_reasoning,"domain": domain,"choices": choices,
+        })
+        return baml_py.BamlSyncStream[typing.List["stream_types.PredicateClassification"], typing.List["types.PredicateClassification"]](
+          __result__,
+          lambda x: typing.cast(typing.List["stream_types.PredicateClassification"], x.cast_to(types, types, stream_types, True, __runtime__)),
+          lambda x: typing.cast(typing.List["types.PredicateClassification"], x.cast_to(types, types, stream_types, False, __runtime__)),
           __ctx__,
         )
     def DecomposeQuery(self, raw_query: str,active_personas: str,
@@ -690,6 +742,13 @@ class BamlHttpRequestClient:
             "query": query,"domain": domain,
         }, mode="request")
         return __result__
+    def ClassifyDomainIntentMany(self, query: str,domain: typing.Optional[str] = None,choices: typing.Optional[str] = None,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.baml_py.HTTPRequest:
+        __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ClassifyDomainIntentMany", args={
+            "query": query,"domain": domain,"choices": choices,
+        }, mode="request")
+        return __result__
     def ClassifyLegacyTable(self, table_name: str,columns_schema: str,dba_comments: str,orm_class_name: str,sample_data: str,domain: str,
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
@@ -702,6 +761,13 @@ class BamlHttpRequestClient:
     ) -> baml_py.baml_py.HTTPRequest:
         __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ClassifyPredicate", args={
             "query": query,"subject_uri": subject_uri,"subject_reasoning": subject_reasoning,"domain": domain,
+        }, mode="request")
+        return __result__
+    def ClassifyPredicateMany(self, query: str,subject_uri: str,subject_reasoning: str,domain: typing.Optional[str] = None,choices: typing.Optional[str] = None,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.baml_py.HTTPRequest:
+        __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ClassifyPredicateMany", args={
+            "query": query,"subject_uri": subject_uri,"subject_reasoning": subject_reasoning,"domain": domain,"choices": choices,
         }, mode="request")
         return __result__
     def DecomposeQuery(self, raw_query: str,active_personas: str,
@@ -852,6 +918,13 @@ class BamlHttpStreamRequestClient:
             "query": query,"domain": domain,
         }, mode="stream")
         return __result__
+    def ClassifyDomainIntentMany(self, query: str,domain: typing.Optional[str] = None,choices: typing.Optional[str] = None,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.baml_py.HTTPRequest:
+        __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ClassifyDomainIntentMany", args={
+            "query": query,"domain": domain,"choices": choices,
+        }, mode="stream")
+        return __result__
     def ClassifyLegacyTable(self, table_name: str,columns_schema: str,dba_comments: str,orm_class_name: str,sample_data: str,domain: str,
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
@@ -864,6 +937,13 @@ class BamlHttpStreamRequestClient:
     ) -> baml_py.baml_py.HTTPRequest:
         __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ClassifyPredicate", args={
             "query": query,"subject_uri": subject_uri,"subject_reasoning": subject_reasoning,"domain": domain,
+        }, mode="stream")
+        return __result__
+    def ClassifyPredicateMany(self, query: str,subject_uri: str,subject_reasoning: str,domain: typing.Optional[str] = None,choices: typing.Optional[str] = None,
+        baml_options: BamlCallOptions = {},
+    ) -> baml_py.baml_py.HTTPRequest:
+        __result__ = self.__options.merge_options(baml_options).create_http_request_sync(function_name="ClassifyPredicateMany", args={
+            "query": query,"subject_uri": subject_uri,"subject_reasoning": subject_reasoning,"domain": domain,"choices": choices,
         }, mode="stream")
         return __result__
     def DecomposeQuery(self, raw_query: str,active_personas: str,
@@ -1001,4 +1081,4 @@ class BamlHttpStreamRequestClient:
         return __result__
     
 
-b = BamlSyncClient(DoNotUseDirectlyCallManager({}))
+b = BamlSyncClient(DoNotUseDirectlyCallManager({}))

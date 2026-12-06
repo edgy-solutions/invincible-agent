@@ -29,6 +29,12 @@ class LlmResponseParser:
         __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ClassifyDomainIntent", llm_response=llm_response, mode="request")
         return typing.cast(types.SemanticResolution, __result__)
 
+    def ClassifyDomainIntentMany(
+        self, llm_response: str, baml_options: BamlCallOptions = {},
+    ) -> typing.List["types.SemanticResolution"]:
+        __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ClassifyDomainIntentMany", llm_response=llm_response, mode="request")
+        return typing.cast(typing.List["types.SemanticResolution"], __result__)
+
     def ClassifyLegacyTable(
         self, llm_response: str, baml_options: BamlCallOptions = {},
     ) -> types.TableClassificationResult:
@@ -40,6 +46,12 @@ class LlmResponseParser:
     ) -> types.PredicateClassification:
         __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ClassifyPredicate", llm_response=llm_response, mode="request")
         return typing.cast(types.PredicateClassification, __result__)
+
+    def ClassifyPredicateMany(
+        self, llm_response: str, baml_options: BamlCallOptions = {},
+    ) -> typing.List["types.PredicateClassification"]:
+        __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ClassifyPredicateMany", llm_response=llm_response, mode="request")
+        return typing.cast(typing.List["types.PredicateClassification"], __result__)
 
     def DecomposeQuery(
         self, llm_response: str, baml_options: BamlCallOptions = {},
@@ -169,6 +181,12 @@ class LlmStreamParser:
         __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ClassifyDomainIntent", llm_response=llm_response, mode="stream")
         return typing.cast(stream_types.SemanticResolution, __result__)
 
+    def ClassifyDomainIntentMany(
+        self, llm_response: str, baml_options: BamlCallOptions = {},
+    ) -> typing.List["stream_types.SemanticResolution"]:
+        __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ClassifyDomainIntentMany", llm_response=llm_response, mode="stream")
+        return typing.cast(typing.List["stream_types.SemanticResolution"], __result__)
+
     def ClassifyLegacyTable(
         self, llm_response: str, baml_options: BamlCallOptions = {},
     ) -> stream_types.TableClassificationResult:
@@ -180,6 +198,12 @@ class LlmStreamParser:
     ) -> stream_types.PredicateClassification:
         __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ClassifyPredicate", llm_response=llm_response, mode="stream")
         return typing.cast(stream_types.PredicateClassification, __result__)
+
+    def ClassifyPredicateMany(
+        self, llm_response: str, baml_options: BamlCallOptions = {},
+    ) -> typing.List["stream_types.PredicateClassification"]:
+        __result__ = self.__options.merge_options(baml_options).parse_response(function_name="ClassifyPredicateMany", llm_response=llm_response, mode="stream")
+        return typing.cast(typing.List["stream_types.PredicateClassification"], __result__)
 
     def DecomposeQuery(
         self, llm_response: str, baml_options: BamlCallOptions = {},
