@@ -1,0 +1,18 @@
+# What one estimate at completion declares: one record per program, not dated. The amounts add up
+# across programs; the indices and the percent complete are ratios and do not.
+output: "http://invincible-agent/fin#EstimateAtCompletion"
+grain: [program_id]
+dimensions:
+  program_id: {label: "Program", refers_to: {class: "http://invincible-agent/fin#Program"}}
+period: none
+measures:
+  eac: {label: "Estimate at completion", unit: "USD", additive_over: [program_id]}
+  vac: {label: "Variance at completion", unit: "USD", additive_over: [program_id]}
+  etc: {label: "Estimate to complete", unit: "USD", additive_over: [program_id]}
+  bac: {label: "Budget at completion", unit: "USD", additive_over: [program_id]}
+  bcws: {label: "Planned value (BCWS)", unit: "USD", additive_over: [program_id]}
+  bcwp: {label: "Earned value (BCWP)", unit: "USD", additive_over: [program_id]}
+  acwp: {label: "Actual cost (ACWP)", unit: "USD", additive_over: [program_id]}
+  cpi: {label: "Cost performance index"}
+  spi: {label: "Schedule performance index"}
+  percent_complete: {label: "Percent complete"}

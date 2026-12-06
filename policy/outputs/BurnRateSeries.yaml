@@ -1,0 +1,13 @@
+# What the burn rate series declares: one record per fiscal period. Burn and plan add up over
+# periods. The running totals and the trailing rate are positions, and the runway counts periods.
+output: "http://invincible-agent/fin#BurnRateSeries"
+grain: [period]
+dimensions: {}
+period: {label: "Period", refers_to: {class: "http://invincible-agent/fin#FiscalPeriod"}, calendar: dataset}
+measures:
+  burn: {label: "Burn", unit: "USD", additive_over: [period]}
+  planned: {label: "Plan", unit: "USD", additive_over: [period]}
+  cum_burn: {label: "Burn to date", unit: "USD"}
+  cum_planned: {label: "Plan to date", unit: "USD"}
+  trailing_rate: {label: "Trailing burn rate", unit: "USD"}
+  runway_periods: {label: "Runway", unit: "periods"}

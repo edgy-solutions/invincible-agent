@@ -1,0 +1,16 @@
+# What a variance decomposition declares: one record per node of the nested tree (program, control
+# account, work package), not dated. The amounts are not additive across nodes, because a parent
+# already holds its children, so summing the nodes counts the same money more than once.
+# A node's class depends on its level. It becomes `refers_to: {class_from: ...}` once that term is ratified.
+output: "http://invincible-agent/fin#VarianceDecomposition"
+grain: [entity_id]
+dimensions:
+  entity_id: {label: "Node", refers_to: attribute}
+period: none
+measures:
+  variance: {label: "Variance", unit: "USD"}
+  residual: {label: "Residual", unit: "USD"}
+  bcws: {label: "Planned value (BCWS)", unit: "USD"}
+  bcwp: {label: "Earned value (BCWP)", unit: "USD"}
+  acwp: {label: "Actual cost (ACWP)", unit: "USD"}
+  share_of_root: {label: "Share of the root variance"}

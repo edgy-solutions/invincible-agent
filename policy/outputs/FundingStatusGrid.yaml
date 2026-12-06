@@ -1,0 +1,20 @@
+# What the funding status grid declares: one record per funding line and fiscal period. The amounts
+# add up over lines. They do not add up over periods: each cell is a position to date, and the
+# authorized amount is the same in every period.
+output: "http://invincible-agent/fin#FundingStatusGrid"
+grain: [line_id, period]
+dimensions:
+  line_id: {label: "Funding line", refers_to: {class: "http://invincible-agent/fin#FundingLine"}}
+period: {label: "Period", refers_to: {class: "http://invincible-agent/fin#FiscalPeriod"}, calendar: dataset}
+measures:
+  authorized: {label: "Authorized", unit: "USD", additive_over: [line_id]}
+  obligated: {label: "Obligated", unit: "USD", additive_over: [line_id]}
+  expended: {label: "Expended", unit: "USD", additive_over: [line_id]}
+  required: {label: "Required", unit: "USD", additive_over: [line_id]}
+  committed: {label: "Committed", unit: "USD", additive_over: [line_id]}
+  secured: {label: "Secured", unit: "USD", additive_over: [line_id]}
+  shortfall: {label: "Shortfall", unit: "USD", additive_over: [line_id]}
+  gap: {label: "Gap", unit: "USD", additive_over: [line_id]}
+  at_risk: {label: "At risk", unit: "USD", additive_over: [line_id]}
+  unobligated_balance: {label: "Unobligated balance", unit: "USD", additive_over: [line_id]}
+  unexpended_balance: {label: "Unexpended balance", unit: "USD", additive_over: [line_id]}

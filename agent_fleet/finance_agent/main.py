@@ -56,6 +56,7 @@ try:  # flat in the image (/app), packaged in the repo — see §5 of the engine
     import lookups
     import measure_verbs
     import measures
+    import output_rows_check
     import state_codec
     import variance_selection
     from entities import (
@@ -78,6 +79,7 @@ except ImportError:
     from agent_fleet.finance_agent import lookups
     from agent_fleet.finance_agent import measure_verbs
     from agent_fleet.finance_agent import measures
+    from agent_fleet.finance_agent import output_rows_check
     from agent_fleet.finance_agent import state_codec
     from agent_fleet.finance_agent import variance_selection
     from agent_fleet.finance_agent.entities import (
@@ -96,6 +98,7 @@ try:  # same three-shape idiom; `utils` is a sibling top-level module in the fla
     from utils.entitled_domains import entitled_domains
     from utils.recipient_readers import can_read_recipient
     from utils.export_capability import can_export
+    from utils import output_rows as _output_rows
 except ImportError:
     from agent_fleet.utils.subject_coverage import dead_end_classes as _dead_end
     from agent_fleet.utils.subject_coverage import unroutable_classes as _unroutable
@@ -103,6 +106,7 @@ except ImportError:
     from agent_fleet.utils.entitled_domains import entitled_domains
     from agent_fleet.utils.recipient_readers import can_read_recipient
     from agent_fleet.utils.export_capability import can_export
+    from agent_fleet.utils import output_rows as _output_rows
 
 log = logging.getLogger(__name__)
 
@@ -689,6 +693,14 @@ def _check_default_versions(sources: Optional[dict[str, Any]] = None,
                            + "; ".join(problems))
 
 
+def _check_output_rows() -> None:
+    """Boot: the built-ins' `VALUE_UNIT` and `SERIES` agree with the output rows (`output_rows_check`).
+    A missing row, a row that does not load, or any disagreement raises, naming it. Never at request time."""
+    problems = output_rows_check.check_builtin_rows(_output_rows.load_output_rows())
+    if problems:
+        raise RuntimeError("the output rows disagree with the built-in verbs: " + "; ".join(problems))
+
+
 def _check_state_row_versions(declared: Optional[dict[str, Any]] = None) -> None:
     """Boot: a declared STATE row that reads the deployment dataset lists `version` exactly when the
     contract declares versions (it then reads one). Over a versioned contract a row listing none, and
@@ -891,6 +903,7 @@ async def lifespan(app: FastAPI):
     """
     asset_inputs.check_config()  # FIN_DATASET_URN set but not honourable: fail here, not on a request
     _check_default_versions()  # a built-in row's default_version is a version the contract declares
+    _check_output_rows()  # the built-ins' units and series agree with policy/outputs
     _check_state_row_versions()  # a declared state row lists `version` exactly when the contract declares versions
     variance_selection.declared_selections()  # a bad declared selection stops boot, naming its file
     problems = check_consistency(STATE)

@@ -336,7 +336,7 @@ def _refuse_mixed(raw: dict) -> None:
             raise mixed(f"{key} column {block.get('column')!r}", "carries no label and no refers_to")
 
 
-def _refers_to(value: Any, where: str) -> tuple[str, str]:
+def parse_refers_to(value: Any, where: str) -> tuple[str, str]:
     """`("class", URI)` or `("attribute", "")`. `refers_to` is `{class: <absolute http(s) URI>}` or the
     word `attribute`; anything else is refused, a CURIE included. ValueError names `where`."""
     if value == "attribute":
@@ -367,7 +367,7 @@ def _labelled(block: dict, key: str, column: Any) -> tuple[str, tuple[str, str]]
                          f"never by default")
     if "label" not in block:
         raise ValueError(f"{where} declares no label")
-    return _label(block["label"], where), _refers_to(block["refers_to"], where)
+    return _label(block["label"], where), parse_refers_to(block["refers_to"], where)
 
 
 def _parse_scope(scope: dict) -> tuple[Any, tuple[str, str]]:
@@ -378,7 +378,7 @@ def _parse_scope(scope: dict) -> tuple[Any, tuple[str, str]]:
     column = scope["column"]
     if not isinstance(column, str) or not column.strip():
         raise ValueError(f"scope column {column!r} is not a non-empty string")
-    return column, _refers_to(scope["refers_to"], f"scope column {column!r}")
+    return column, parse_refers_to(scope["refers_to"], f"scope column {column!r}")
 
 
 def _parse(raw: dict) -> DatasetContract:
@@ -622,7 +622,7 @@ def _parse_dimensions_new(value: Any, types: dict[str, str], personal: set[str],
         if "label" not in entry:
             raise ValueError(f"{where} declares no label")
         label = _label(entry["label"], where)
-        refers_to = _refers_to(entry["refers_to"], where)
+        refers_to = parse_refers_to(entry["refers_to"], where)
         if "label_column" in entry:
             label_col = entry["label_column"]
             if not isinstance(label_col, str) or label_col not in types:
