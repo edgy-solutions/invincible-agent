@@ -23,7 +23,14 @@ B = REPO / "tests" / "fixtures" / "fin_program_b" / "contracts" / "program_b.yam
 
 
 def _raw(path: Path = EV) -> dict:
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    """The contract as raw YAML, in the OLD form (these tests pin the old reader, accepted for one release;
+    the new form is pinned by test_contract_new_form.py)."""
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if isinstance(raw.get("scope"), dict):
+        raw["scope"] = raw["scope"]["column"]
+        raw["period"] = {k: v for k, v in raw["period"].items() if k not in ("label", "refers_to")}
+        raw.pop("dimensions", None)
+    return raw
 
 
 def _load(raw: dict, tmp_path: Path):
@@ -165,7 +172,11 @@ def _with_dimensions(value, tmp_path):
 
 
 def test_dimensions_parse_in_the_declared_order_and_are_empty_when_absent(tmp_path):
-    assert dataset_contracts.load_contract("ev_fixture", EV.parent).dimensions == ()
+    assert dataset_contracts.load_contract("ev_fixture", EV.parent).dimensions == (
+        ("control_account", "http://invincible-agent/fin#ControlAccount"),
+        ("work_package", "http://invincible-agent/fin#WorkPackage"))
+    (tmp_path / "o").mkdir()
+    assert _load(_raw(), tmp_path / "o").dimensions == ()
     got = _with_dimensions({"region": "fin:OBSElement", "obs": "fin:OBSElement"}, tmp_path)
     assert got.dimensions == (("region", "fin:OBSElement"), ("obs", "fin:OBSElement"))
     assert [c for c, _ in asset_inputs.dimension_columns(got)] == ["control_account", "work_package", "region", "obs"]

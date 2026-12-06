@@ -322,9 +322,21 @@ class MeasureVerbRow:
     # The params whose declaration in `inputs.params` says `required: true`. `params` keeps only
     # the names; what the row SAYS about each is here, so no engine decides it by a name.
     required_params: tuple[str, ...] = ()
+    #: `(param, label)` for each param whose declaration says `label`: the words a person sees for it.
+    param_labels: tuple[tuple[str, str], ...] = ()
     #: A variance-candidates row's declared version: what it reads when none is spoken, over a contract
     #: that declares versions. "" = undeclared (the version is then spoken). No other declared row has one.
     default_version: str = ""
+    #: A dataset series row's opt-in to `group_by` / `filter` on declared dimensions (`grouping.py`):
+    #: `group_by_max` is 0 when it declares no `group_by`; `filterable` is True when it declares `filter`.
+    #: Neither is in `params`: a row that declares neither is exactly what it was.
+    group_by_max: int = 0
+    filterable: bool = False
+
+    @property
+    def controls(self) -> tuple[str, ...]:
+        """The request params this row accepts beyond `params`: `group_by` and/or `filter`."""
+        return (*(("group_by",) if self.group_by_max else ()), *(("filter",) if self.filterable else ()))
 
     @property
     def series_key(self) -> str:
@@ -616,6 +628,39 @@ def _check_variances(ds: dict, params: tuple[str, ...] = (), default_version: st
     ds["work_package_column"], ds["control_account_column"], ds["period_column"] = wp, ca, period
 
 
+_CONTROL_PARAMS = ("group_by", "filter")
+
+
+def _check_controls(mid: str, params: dict, series_dataset: bool) -> tuple[int, bool]:
+    """`(group_by max, filterable)` of a row's `inputs.params`: `group_by: {dimensions: declared,
+    max: 1..3}` and `filter: {dimensions: declared}`, each optional and never `required`. Only a
+    dataset row drawn as MULTI_SERIES may declare either, in this slice. ValueError names the row
+    and the key."""
+    present = [k for k in _CONTROL_PARAMS if k in params]
+    if not present:
+        return 0, False
+    if not series_dataset:
+        raise ValueError(f"row {mid!r}: group_by/filter: only a dataset series row, in this slice")
+    group_by_max, filterable = 0, False
+    for key in present:
+        decl = params[key]
+        allowed = {"dimensions", "max"} if key == "group_by" else {"dimensions"}
+        if not isinstance(decl, dict) or set(decl) - allowed or "dimensions" not in decl:
+            raise ValueError(f"row {mid!r}: inputs.params.{key} is {decl!r}; it is "
+                             f"{{dimensions: declared{', max: 1..3' if key == 'group_by' else ''}}} and nothing else")
+        if decl["dimensions"] != "declared":
+            raise ValueError(f"row {mid!r}: inputs.params.{key}.dimensions is {decl['dimensions']!r}; "
+                             f"it is the string `declared`")
+        if key == "filter":
+            filterable = True
+            continue
+        mx = decl.get("max")
+        if isinstance(mx, bool) or not isinstance(mx, int) or not 1 <= mx <= 3:
+            raise ValueError(f"row {mid!r}: inputs.params.group_by.max is {mx!r}; it is an integer from 1 to 3")
+        group_by_max = mx
+    return group_by_max, filterable
+
+
 def _check_dataset_series(inputs: dict) -> dict:
     """The validated `inputs.dataset` of a dataset row drawn as MULTI_SERIES. ValueError.
 
@@ -831,7 +876,28 @@ def _check_evidence(raw: Any, *, refused_on: str = "") -> None:
                              f"not {word!r}")
 
 
-def _check_series(rnd: dict, *, single: bool) -> tuple[tuple[dict[str, Any], ...], Optional[dict[str, Any]]]:
+def _check_additive_over(raw: Any, mid: str) -> None:
+    """The `additive_over` a series of `render.series` may declare: the dimensions of the output's grain
+    its amounts may be summed over. A measure row's grain is `[period]`, so `period` is the only entry.
+    A running total is a stock and a series with no unit is a ratio; neither sums over periods.
+    Absent means `[]`. ValueError names the row and the series."""
+    if not isinstance(raw, list):
+        return
+    for s in raw:
+        if not isinstance(s, dict) or "additive_over" not in s:
+            continue
+        key, over = s.get("key"), s["additive_over"]
+        where = f"measure {mid!r} render.series {key!r} additive_over"
+        if not isinstance(over, list) or any(e != "period" for e in over):
+            raise ValueError(f"{where} {over!r} is not a list of `period` only; a measure row's grain is [period]")
+        if over and s.get("cumulative") is True:
+            raise ValueError(f"{where} is {over!r} on a cumulative series; a running total is a stock "
+                             f"and does not sum over periods")
+        if over and not s.get("unit"):
+            raise ValueError(f"{where} is {over!r} on a series with no unit; a ratio does not sum over periods")
+
+
+def _check_series(rnd: dict, *, single: bool, mid: str = "") -> tuple[tuple[dict[str, Any], ...], Optional[dict[str, Any]]]:
     """`render.series` and `render.target` of a MULTI_SERIES row, validated on the SDK's shared
     models (Fork A1, ruled 2026-11-05): each series a `MeasureSeries`, the target a
     `MeasureSeriesReference`. Served as written; the models only refuse. ValueError.
@@ -843,14 +909,16 @@ def _check_series(rnd: dict, *, single: bool) -> tuple[tuple[dict[str, Any], ...
     `<key>_exact`) is refused: one field cannot hold both.
 
     A series' `evidence` is the engine's own key, not the SDK model's (which forbids extras): it is
-    held by `_check_evidence`, and the model is given the series without it."""
+    held by `_check_evidence`, and the model is given the series without it. A series' `additive_over`
+    is the engine's own key too: held by `_check_additive_over` and kept on the parsed series."""
     raw = rnd["series"]
     if not isinstance(raw, list) or not raw:
         raise ValueError("render.series must be a non-empty list")
     _check_evidence(raw, refused_on="a state row" if single else "")
+    _check_additive_over(raw, mid)
     try:
         for s in raw:
-            MeasureSeries.model_validate({k: v for k, v in s.items() if k != "evidence"}
+            MeasureSeries.model_validate({k: v for k, v in s.items() if k not in ("evidence", "additive_over")}
                                          if isinstance(s, dict) else s)
     except ValueError as exc:  # pydantic's ValidationError is one
         raise ValueError(f"render.series is not the SDK's MeasureSeries shape: {exc}") from None
@@ -1027,26 +1095,32 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         raise ValueError(
             f"inputs carries {extra}; a row names quantities from the vocabulary and holds no "
             f"formula, expression or query (ADR-0053 section 3)")
-    params = tuple(inputs["params"])
+    declared_params = {n: d for n, d in inputs["params"].items() if n not in _CONTROL_PARAMS}
+    group_by_max, filterable = _check_controls(mid, inputs["params"], series_kind)
+    params = tuple(declared_params)
     allowed_params = _DATASET_PARAMS if kind == KIND_DATASET else _PARAMS
     unknown_params = sorted(set(params) - allowed_params)
     if unknown_params:
         raise ValueError(f"inputs.params names {unknown_params}; this engine fills only {sorted(allowed_params)}"
                          + (" for a dataset row (a read is the whole program)" if kind == KIND_DATASET else ""))
-    for n, decl in inputs["params"].items():
-        # A declaration is read for `required` alone; anything else would make the param optional
+    for n, decl in declared_params.items():
+        # A declaration is read for `required` and `label`; anything else would make the param optional
         # without saying so, so the loader refuses it (the file is named by `compose_rows`).
         if not isinstance(decl, dict) or not decl:
             raise ValueError(f"inputs.params.{n} is {decl!r}; a param is declared as a mapping, "
                              f"e.g. `{n}: {{required: true}}`")
-        other_keys = sorted(set(decl) - {"required"}, key=str)
+        other_keys = sorted(set(decl) - {"required", "label"}, key=str)
         if other_keys:
             raise ValueError(f"inputs.params.{n} declares {other_keys}; a param declares `required` "
-                             f"and nothing else")
+                             f"and `label` and nothing else")
+        if "label" in decl and (not isinstance(decl["label"], str) or not decl["label"].strip()):
+            raise ValueError(f"inputs.params.{n}.label is {decl['label']!r}; it is the words a person "
+                             f"sees for the param, a non-empty string")
         if "required" in decl and not isinstance(decl["required"], bool):
             raise ValueError(f"inputs.params.{n}.required is {decl['required']!r}; it is true or "
                              f"false, unquoted")
-    required_params = tuple(n for n, decl in inputs["params"].items() if decl.get("required") is True)
+    required_params = tuple(n for n, decl in declared_params.items() if decl.get("required") is True)
+    param_labels = tuple((n, decl["label"].strip()) for n, decl in declared_params.items() if "label" in decl)
     default_version = ""
     if "default_version" in raw:
         if not variance_kind:
@@ -1113,7 +1187,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
             f"version_a and version_b)")
     if rnd["shape"] == "MULTI_SERIES":
         _need(raw, "render.series")
-        series, reference = _check_series(rnd, single=kind == KIND_STATE)
+        series, reference = _check_series(rnd, single=kind == KIND_STATE, mid=mid)
     else:
         _check_evidence(rnd.get("series"), refused_on="a flow row" if kind == KIND_DATASET else "a state row")
         series, reference = (), dict(rnd["target"]) if rnd.get("target") else None
@@ -1236,7 +1310,9 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         source=source, source_reason=source_reason, ratified_by=ratified_by,
         compare_by=dataset.get("compare_by", ""),
         required_params=required_params,
+        param_labels=param_labels,
         default_version=default_version,
+        group_by_max=group_by_max, filterable=filterable,
         **_listing_fields(raw),
     )
 

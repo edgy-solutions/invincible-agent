@@ -81,9 +81,12 @@ EVIDENCE_WORDS = (EVIDENCE_PERIOD, EVIDENCE_THROUGH, EVIDENCE_PROGRAM)
 FIN = "http://invincible-agent/fin#"
 FIN_CURIE = "fin:"
 
-#: The classes the engine can resolve (`main._RESOLVABLE`'s keys), registered by `main` when it
-#: builds the map: this module cannot import `main`. A contract's `dimensions` class must be one.
-_resolvable: frozenset[str] = frozenset()
+#: The classes the engine can resolve (`main._RESOLVABLE`'s keys). Held HERE as well as registered by `main`
+#: (which refuses a boot where the two differ), because `main` imports the seed before it builds its map and
+#: the seed reads the contract at import: an empty set there would refuse every class a contract names.
+#: A contract's `dimensions` class, and its scope, period and version classes, must be one.
+_resolvable: frozenset[str] = frozenset(FIN + name for name in (
+    "Program", "ControlAccount", "WorkPackage", "WBSElement", "OBSElement", "FundingLine", "Version", "FiscalPeriod"))
 
 
 def register_resolvable(classes) -> None:
@@ -371,7 +374,8 @@ def _generic_problems(contract: Any) -> list[str]:
     problems: list[str] = []
     # A dimension's members belong to programs, so a dimension with no scope has no program to
     # place them in. Refused here, on its own id, so no contract reaches a read that withholds them all.
-    scopeless = [k for k, v in (("dimensions", contract.dimensions), ("hierarchy", contract.hierarchy),
+    scopeless = [k for k, v in (("dimensions", contract.dimensions or contract.dimension_decls),
+                                ("hierarchy", contract.hierarchy),
                                 ("version_dimension", contract.version_column)) if v]
     if contract.scope is None and scopeless:
         problems.append(f"dimension_without_scope: contract {cid!r} declares {', '.join(scopeless)} under "
@@ -383,6 +387,12 @@ def _generic_problems(contract: Any) -> list[str]:
     for column, cls in contract.dimensions:
         if expand_class(cls) not in _resolvable:
             problems.append(f"contract {cid!r} dimension {column!r} names the class {cls!r}, which "
+                            "engine-fin does not resolve")
+    for what, column, refers_to in (("scope", contract.scope, contract.scope_refers_to),
+                                    ("period", contract.period_column, contract.period_refers_to),
+                                    ("version_dimension", contract.version_column, contract.version_refers_to)):
+        if refers_to is not None and refers_to[0] == "class" and expand_class(refers_to[1]) not in _resolvable:
+            problems.append(f"contract {cid!r} {what} column {column!r} names the class {refers_to[1]!r}, which "
                             "engine-fin does not resolve")
     return problems
 
@@ -662,9 +672,9 @@ def read_rows(read: Callable[[str], Any], urn: str, program_id: str,
     q = lf.filter(pl.col(contract.scope) == program_id)
     if version is not None:
         # Before the select and the cap, so the cap counts one version's rows and every check after this
-        # read (`check_state_rows`, the determinations) runs on that version. The dataset rows
-        # (`read_dataset_rows`, below) check a declared dependency across EVERY version before their own
-        # filter; a built-in checks it on the version it reads.
+        # read (`check_state_rows`, the determinations) runs on that version. A declared dependency is held
+        # within each version (`check_contract_rows`). The dataset rows (`read_dataset_rows`, below) hold it
+        # in EVERY version before their own filter; a built-in holds it in the version it reads.
         q = q.filter(pl.col(contract.version_column) == version)
     # The work-package budget form needs every work package, including one with nothing in the
     # window: it reads every period and the window is applied after (`window_rows`).
@@ -829,10 +839,10 @@ def dataset_frame(read: Callable[[str], Any], urn: str, levels: tuple[str, ...],
             f"row(s) carry a period not in the row's calendar ({period_column})")
     if df.height == 0:
         raise NotInModel(f"the asset holds no rows for program {program_id!r}")
-    # The key and the dependencies are checked across EVERY version, before the filter, on purpose: this
-    # fails closed. The key holds the version column (contract parse), so two versions never collide on
-    # it; a declared dependency holds across versions, and a broken row in a version nobody asked for
-    # still refuses the read.
+    # The key and the dependencies are checked in EVERY version, before the filter, on purpose: this fails
+    # closed, so a broken row in a version nobody asked for still refuses the read. The key holds the
+    # version column (contract parse), so two versions never collide on it; a declared dependency is held
+    # within each version (ruled 2026-12-03), so two versions may differ.
     check_contract_rows(df, contract)
     if period is not None:
         order = {label: i for i, label in enumerate(calendar_labels)}
@@ -1084,7 +1094,7 @@ def read_dataset_series(read: Callable[[str], Any], urn: str, *, scope: str, per
 def series_frame(read: Callable[[str], Any], urn: str, *, scope: str, period: str,
                  status: str, per_period: tuple[str, ...], per_program: tuple[str, ...],
                  program_id: str, contract: Any,
-                 calendar: tuple[str, ...] | None = None) -> Any:
+                 calendar: tuple[str, ...] | None = None, named: tuple[str, ...] = ()) -> Any:
     """The ROWS a dataset row drawn as MULTI_SERIES reads: the rows of ONE program of the ROW'S
     columns, selected.
 
@@ -1116,7 +1126,7 @@ def series_frame(read: Callable[[str], Any], urn: str, *, scope: str, period: st
     except Exception as exc:
         log.warning("asset scan failed: %s", type(exc).__name__)
         raise AssetUnavailable("the asset could not be scanned") from None
-    text = [scope, period, *((status,) if status else ())]
+    text = [scope, period, *((status,) if status else ()), *named]
     numeric = [*per_period, *per_program]
     selected = check_contract_schema(schema, contract, (*text, *numeric))
     cap = max_rows()
@@ -1387,14 +1397,25 @@ def dimension_columns(contract: Any) -> tuple[tuple[str, str], ...]:
         if out.setdefault(column, uri) != uri:
             raise ValueError(f"contract {contract.contract_id!r} column {column!r} is declared a member of "
                              f"{out[column]!r} by its hierarchy and of {uri!r} by its dimensions")
+    # New form: a level is a member of its role's class, so a level declared `attribute` is refused.
+    for column, _label, refers_to in contract.dimension_decls:
+        if refers_to[0] == "attribute" and column in {c for c, _ in hierarchy_levels(contract)}:
+            raise ValueError(f"contract {contract.contract_id!r} hierarchy level {column!r} is declared "
+                             f"`attribute`; a level is a member of its role's class "
+                             f"{FIN + _ROLE_CLASS[dict(hierarchy_levels(contract))[column]]!r}")
     return tuple(out.items())
 
 
 def _read_projection(read: Callable[[str], Any], urn: str, *, program_id: Optional[str], contract: Any,
-                     columns: tuple[str, ...]) -> Any:
+                     columns: tuple[str, ...], within_version: bool = False) -> Any:
     """The rows of ONE program, of the named `columns` and no others, collected under `max_rows()`.
     With `program_id=None`, the DISTINCT rows of EVERY program, and an empty frame is an answer
     (`read_dimension_rows`).
+
+    `within_version=True`: over a contract that declares versions, the version column is selected as well,
+    so a dependency is held within each version, and it is dropped after the check. The cap then counts the
+    distinct rows of each version. A lookup that takes ONE value from the program's rows
+    (`read_calendar_status`) leaves it False, so a value that differs by version refuses.
 
     The schema is checked against the contract before a row is collected (`check_contract_schema`),
     the filter keeps the rows whose scope column is `program_id`, the cap applies before collect,
@@ -1416,6 +1437,9 @@ def _read_projection(read: Callable[[str], Any], urn: str, *, program_id: Option
         log.warning("asset scan failed: %s", type(exc).__name__)
         raise AssetUnavailable("the asset could not be scanned") from None
     named = list(dict.fromkeys(columns))
+    asked = named
+    if within_version and contract.version_column and contract.version_column not in named:
+        named = [*named, contract.version_column]
     check_contract_schema(schema, contract, tuple(named))
     cap = max_rows()
     try:
@@ -1434,7 +1458,9 @@ def _read_projection(read: Callable[[str], Any], urn: str, *, program_id: Option
     if df.height == 0 and program_id is not None:
         raise NotInModel(f"the asset holds no rows for program {program_id!r}")
     check_contract_rows(df, contract, projected=True)
-    return df
+    if named == asked:
+        return df
+    return df.select(asked) if program_id is not None else df.select(asked).unique()
 
 
 class CalendarRead(NamedTuple):
@@ -1451,7 +1477,8 @@ def read_calendar_status(read: Callable[[str], Any], urn: str, *, program_id: st
     contract's status column when it declares one. The read is made even when it declares none,
     because the caller's access to the program's data is what the answer is gated on. A status
     value outside the declared calendar is `period_outside_calendar`; an undeclared calendar is
-    `NotInModel`, naming the declaration."""
+    `NotInModel`, naming the declaration. The answer has ONE status and no version, so the version column
+    is not read: a status that differs by version is refused, never picked."""
     try:
         calendar = _fiscal_calendar.calendar_for(contract.calendar)
     except _fiscal_calendar.FiscalCalendarError as exc:
@@ -1468,19 +1495,21 @@ def read_calendar_status(read: Callable[[str], Any], urn: str, *, program_id: st
 def read_hierarchy_rows(read: Callable[[str], Any], urn: str, *, program_id: str,
                         contract: Any) -> tuple[tuple[str, ...], ...]:
     """ONE governed read for the hierarchy lookup, as the caller: the scope column and the
-    contract's hierarchy columns, and no other (no amount is selected). Returns the distinct
-    tuples of the hierarchy columns, top level first."""
-    df = _read_projection(read, urn, program_id=program_id, contract=contract,
+    contract's hierarchy columns, and no other (no amount is selected), but the version column when the
+    contract declares versions: the dependencies are held within each version. Returns the distinct
+    tuples of the hierarchy columns, top level first, of every version together."""
+    df = _read_projection(read, urn, program_id=program_id, contract=contract, within_version=True,
                           columns=(contract.scope, *contract.hierarchy))
     return tuple(df.select(list(contract.hierarchy)).unique().iter_rows())
 
 
 def read_dimension_rows(read: Callable[[str], Any], urn: str, *, contract: Any) -> Any:
     """ONE governed read for the dimension members, as the caller: the scope column and every
-    dimension column (`dimension_columns`), and no other (no amount is selected). The DISTINCT rows
+    dimension column (`dimension_columns`), and no other (no amount is selected), but the version column
+    when the contract declares versions: it is read for the check and not returned. The DISTINCT rows
     of EVERY program the caller's ticket lets them read (no program filter), capped by `max_rows()`,
     and checked against the contract."""
-    return _read_projection(read, urn, program_id=None, contract=contract,
+    return _read_projection(read, urn, program_id=None, contract=contract, within_version=True,
                             columns=(contract.scope, *(c for c, _ in dimension_columns(contract))))
 
 

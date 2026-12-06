@@ -207,7 +207,8 @@ differences under `inputs` and `render`:
   - a NaN or infinity in a column declared `numeric` or `float` is `non_finite`;
   - two rows for one value of the contract's `grain` is `duplicate_key`;
   - a `dependencies` entry (`by` determines each of `determines`) broken by one `by` value
-    carrying two values of such a column is `not_determined_by`, naming both columns.
+    carrying two values of such a column, within one version when the contract declares versions, is
+    `not_determined_by`, naming both columns.
 - `inputs.other_threshold` is a Decimal string, 0 up to but not including 1: the share below which
   two or more siblings collapse into an "All other" sink. `0` collapses nothing.
 - `inputs.state` is refused, and the module's function takes exactly the keyword-only `root`,
@@ -662,6 +663,8 @@ finance-policy/
   fin_export_profiles/
     cdrl_a001_ev_summary.yaml           the profile
     cdrl_a001_ev_summary.xlsx           its template, beside it
+  contracts/                            only if `policyOverlay.deliversContracts`: the dataset contracts
+  fin_calendar/                         only if `deliversContracts`: the calendars those contracts name
 ```
 
 There is no `measures/` directory: method rows are not read by the running service (section 1).
@@ -711,6 +714,20 @@ policyOverlay:
 - Where `networkPolicy.enabled` is on, the git host must be listed in `networkPolicy.extraEgress`.
   The finance service has a default-deny egress, and without the entry the init container times
   out with no message about policy.
+- **Dataset contracts are an opt-in: `policyOverlay.deliversContracts` (default false).** Set it true
+  only when the repo at `ref` carries `contracts/` and the calendars those contracts name in
+  `fin_calendar/`. With it false, nothing about contracts renders: no pod gets `DATASET_CONTRACT_DIR`
+  and every pod reads the image's contracts, as before. With it true, the finance service and cortex-bff
+  get `contracts/` (and cortex-bff `fin_calendar/`) as REQUIRED directories, so the init step exits 1 if
+  the repo lacks one, and `DATASET_CONTRACT_DIR` names the copy. A delivered `contracts/` REPLACES the
+  image's for that pod; it does not sit beside them, so it must hold every contract the pod reads
+  (Lane 1, 2026-12-02: replace, no fallback). The only fallback to the image's contracts is
+  `DATASET_CONTRACT_DIR` unset. Set and naming a missing directory, or one with no `*.yaml`, refuses:
+  the reader raises, naming the variable and the path.
+- **A delivered contract's calendar must also be delivered.** A contract names its calendar
+  (`period.calendar`); ship that calendar in `fin_calendar/`, which cortex-bff receives too when
+  `deliversContracts` is true (`FIN_CALENDAR_OVERLAY_DIRS`). The calendar is not carried by the contract, and a pod without it
+  refuses the contract at load.
 - It is off by default.
 
 **Before you send it.**

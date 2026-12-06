@@ -18,7 +18,8 @@
 # Baselines are MEASURED (2026-08-22, pre-prime), not assumed.
 set -uo pipefail
 
-CS="kubectl exec -n sandbox iagent-neo4j-0 -- cypher-shell -u neo4j -p changeme-neo4j-sandbox --format plain"
+: "${NEO4J_PASSWORD:?NEO4J_PASSWORD must be set: the graph password comes from configuration, with no default}"
+CS="kubectl exec -n sandbox iagent-neo4j-0 -- cypher-shell -u neo4j -p ${NEO4J_PASSWORD} --format plain"
 
 # ── AN INSTRUMENT THAT ERRORS MUST NOT REPORT A COUNT ────────────────────────────────────
 #

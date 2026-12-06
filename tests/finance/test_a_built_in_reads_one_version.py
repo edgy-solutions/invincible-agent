@@ -58,10 +58,12 @@ def contract_raw(variant, *, versions=True, extra_grain=None):
     if versions:
         raw["columns"].append({"name": "version", "type": "string", "required": True, "nullable": False})
         raw["grain"] = [*raw["grain"], "version"]
-        raw["version_dimension"] = {"column": "version", "values": list(VERSIONS)}
+        raw["version_dimension"] = {"column": "version", "values": list(VERSIONS),
+        "label": "Version", "refers_to": {"class": "http://invincible-agent/fin#Version"}}
     if extra_grain:
         raw["columns"].append({"name": extra_grain, "type": "string", "required": True, "nullable": False})
         raw["grain"] = [*raw["grain"], extra_grain]
+        raw["dimensions"] = {**raw.get("dimensions", {}), extra_grain: {"label": extra_grain, "refers_to": "attribute"}}
     if variant == "legacy":
         raw["contract_id"] = cid
         return raw, {}
@@ -69,7 +71,8 @@ def contract_raw(variant, *, versions=True, extra_grain=None):
     version = raw.get("version_dimension")
     raw = renamed(raw, ren, cid)
     if version:
-        raw["version_dimension"] = {"column": ren[version["column"]], "values": version["values"]}
+        raw["version_dimension"] = {"column": ren[version["column"]], "values": version["values"],
+            "label": "Version", "refers_to": {"class": "http://invincible-agent/fin#Version"}}
     return raw, ren
 
 
@@ -397,9 +400,12 @@ def test_6_with_versions_and_no_default_the_slot_is_mandatory_and_lists_the_vers
         assert slot["required"] is True and slot["kind"] == "spoken-mandatory", key
         assert slot["values"] == VERSIONS and "default" not in slot, key
     (enum,) = [s for s in slots_for(FN_E) if s["name"] == "method"]
-    for slots in found.values():  # the shape of the method enum, its values the contract's
-        assert {k: v for k, v in slots[0].items() if k not in ("name", "values", "description")} == {
-            k: v for k, v in enum.items() if k not in ("name", "values", "description")}
+    own = ("name", "values", "description", "label", "value_labels")
+    for slots in found.values():  # the shape of the method enum, its values and its words the contract's
+        assert {k: v for k, v in slots[0].items() if k not in own} == {
+            k: v for k, v in enum.items() if k not in own}
+        assert slots[0]["label"] == "Version" != enum["label"]
+        assert list(slots[0]["value_labels"]) == VERSIONS
 
 
 def test_6_with_a_default_the_slot_is_optional_and_carries_it(vw):
@@ -574,7 +580,8 @@ def test_9_the_version_column_is_its_own_dimension(variant, collides, tmp_path):
     column = ren.get(collides, collides)
     if column not in raw["grain"]:
         raw["grain"] = [*raw["grain"], column]
-    raw["version_dimension"] = {"column": column, "values": list(VERSIONS)}
+    raw["version_dimension"] = {"column": column, "values": list(VERSIONS),
+        "label": "Version", "refers_to": {"class": "http://invincible-agent/fin#Version"}}
     contract = write_contract(tmp_path, raw)
     problems = asset_inputs.contract_problems(contract)
     assert any("the version column is its own dimension" in p for p in problems), problems

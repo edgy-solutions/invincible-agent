@@ -70,7 +70,7 @@ quote is the part that names the fault.
 | `columns` | Every column the engine reads: its `type` (`string` or `numeric`), `required: true`, and `nullable: false`. The built-ins build their figures from these columns, so a null in one would be a hole in a sum. A column you do not declare is never read. | `` does not declare column(s) nullable: false, which the state is built from: cost_elem `` |
 | `grain` | The key: the columns that make a row unique. It holds the work package and the period, the version column, and each extra key. | `` grain is not one row per (charge_code, fiscal_period): it does not hold the work package 'charge_code' and the period 'fiscal_period' `` |
 | `additive_over` | Declared on each amount column: the columns it may be summed across. Planned, earned and actual list the work package and the period, and each extra key. It is how you tell the engine that the column is a period amount. | `` planned column 'plan_amt' is not declared `additive_over` 'charge_code' and 'fiscal_period'; a cumulative column would be summed twice `` |
-| `dependencies` | "One value of `by` carries one value of each column it determines." The program determines its name; the work package determines its control account, its department and its budget. The read enforces it on your rows. | at read time, `` wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget `` |
+| `dependencies` | "One value of `by` carries one value of each column it determines." The program determines its name; the work package determines its control account, its department and its budget. Over a contract that declares versions it holds within each version. The read enforces it on your rows. | at read time, `` wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget `` |
 | `scope` | The program column. A read keeps only the rows of the program the caller asked about. | `` declares no scope: a contract names its scope column, or `none` when it has none ``, when the key is missing; `` is `scope: none`; a program is the scope, so the contract declares `scope` ``, when it says `none` (or, when a dataset row you declare names the contract, `` declares scope: none; a fin dataset row filters each read to one program ``) |
 | `hierarchy` | The levels, top down, ending in the control account and the work package. | `` declares no `hierarchy`; the control account and the work package are its last two levels `` |
 | `roles` | Which column plays budget, planned, earned, actual and, if you have one, program name. | `` `roles` does not name the required role(s): actual `` and `` `roles` names 'period'; its column is declared by `period.column` `` |
@@ -157,15 +157,18 @@ scope), and the read refuses a package whose rows disagree (`wp_budget is not de
 section 10). If your budget is split by cost element, the extra key is not the way to carry it: put the
 budget of the package, whole, on every row, or leave the split out of this table.
 
-**A budget that differs by version** (a re-baselined forecast, say) is held differently by the two kinds of
-answer. A built-in checks it on the one version it reads, so it answers, with that version's budget. The TCPI,
-VAC and variance-candidates rows read one version as well, so they answer in each version too. A flow,
-compare or walk row that you declare checks it across every version of the program before it keeps its own,
-so it is refused, with the message a split budget gives:
-`` wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget ``. No
-declaration turns that check off. If your baseline and your forecast carry different budgets, expect the
-built-ins, the TCPI and VAC rows and the variance-candidates row to answer, and the flow, compare and walk rows
-to be refused.
+**A budget that differs by version** (a re-baselined forecast, say) is answered, with the budget of the version
+read. Every dependency is held within each version, so a work package may carry one budget in the baseline and
+another in the forecast, and it may sit under another control account in a later version. The built-ins, the
+TCPI, VAC and variance-candidates rows, and the flow, compare and walk rows you declare all answer. A compare row
+over a package that moved shows it under both accounts, because each version's amounts stay where that version
+put them. The hierarchy lookup has no version, so it lists both places, and an element that stands under two
+parents is refused as ambiguous.
+
+Within one version the rule is as strict as before: two budgets for one package are refused,
+`` wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget ``. A flow, compare
+or walk row checks every version of the program before it keeps its own, so a split budget in a version nobody
+asked for refuses it too. A built-in checks only the version it reads. No declaration turns the check off.
 
 A drill opens to the finer rows. A person looking at a ranked work package can open the rows beneath it, and
 the rows are the extra key's: the amounts of the opened rows add up to the amount of the work package.
@@ -348,19 +351,22 @@ the engine today:
   `FIN_CALENDAR_OVERLAY_DIRS` and `MEASURE_VERB_OVERLAY_DIRS`. The chart sets those two.
 - **The contract** is read from the contract directory: `/app/contracts` in the image (built from the
   repository's `contracts/`), or the directory `DATASET_CONTRACT_DIR` names. By default it comes from the
-  image. To deliver it from your policy repo today, add `{dir: contracts, env: DATASET_CONTRACT_DIR}` to both
-  `engine-fin` and `cortex-bff` in `policyOverlay.components`, and `{dir: fin_calendar, env:
-  FIN_CALENDAR_OVERLAY_DIRS}` to `cortex-bff` (`engine-fin` has the calendar row by default, marked
-  optional).
+  image. To deliver it from your policy repo, set `policyOverlay.deliversContracts: true`. The chart's default
+  rows marked `when: deliversContracts` then render: `{dir: contracts, env: DATASET_CONTRACT_DIR}` on both
+  `engine-fin` and `cortex-bff`, and `{dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS}` on `cortex-bff`
+  (`engine-fin` has the calendar row by default, marked optional). With the flag false, those rows do not
+  render and every pod reads the image's contracts.
 
-Helm replaces a list whole, so the values must carry the COMPLETE list for each component: the chart's
-default rows plus the added ones. `policyOverlay.enabled` and `policyOverlay.ref` must be set too.
+Helm replaces a list whole, so values that set `policyOverlay.components` must carry the COMPLETE list for
+each component: the chart's default rows, the `when` rows included, plus the added ones.
+`policyOverlay.enabled` and `policyOverlay.ref` must be set too.
 
 ```yaml
 # loads-as: overlay_values
 policyOverlay:
   enabled: true
   ref: "<a full commit sha or a tag of your policy repo>"
+  deliversContracts: true
   components:
     engine-fin:
       - {dir: measure_verbs, env: MEASURE_VERB_OVERLAY_DIRS}
@@ -368,22 +374,19 @@ policyOverlay:
       - {dir: fin_instances, env: FIN_INSTANCE_OVERLAY_DIRS, optional: true}
       - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS, optional: true}
       - {dir: fin_variance_selection, env: FIN_VARIANCE_SELECTION_OVERLAY_DIRS, optional: true}
-      - {dir: contracts, env: DATASET_CONTRACT_DIR}
+      - {dir: contracts, env: DATASET_CONTRACT_DIR, when: deliversContracts}
     cortex-bff:
       - {dir: canvases, env: CANVAS_OVERLAY_DIRS, optional: true}
       - {dir: exports, env: INGEST_EXPORT_PROFILE_OVERLAY_DIRS, optional: true}
       - {dir: menu_blocks, env: MENU_BLOCK_OVERLAY_DIRS, optional: true}
       - {dir: measure_verbs, env: MEASURE_VERB_OVERLAY_DIRS, optional: true}
-      - {dir: contracts, env: DATASET_CONTRACT_DIR}
-      - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS}
+      - {dir: contracts, env: DATASET_CONTRACT_DIR, when: deliversContracts}
+      - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS, when: deliversContracts}
 ```
 
 A delivered directory **replaces** the image's, so it must hold every contract that the measure rows name. A
 row without `optional: true` whose directory is missing from the repo stops the pod from starting (the init
-step fails).
-
-*Once #631 merges:* `policyOverlay.deliversContracts: true` renders those rows for you, and a delivered
-directory that is missing or holds no contract is refused at boot with the reason.
+step fails), and a delivered contract directory that holds no contract is refused at boot with the reason.
 
 Then the rest of the checklist, which this page does not repeat: the dataset env (checklist section 1: the
 URN, the banner, the contract id), the grants (section 3), the route to the bytes (section 4), the tags
@@ -447,7 +450,7 @@ such a row, a contract fault may be told in the row's words, not in the words qu
 | `` a variance-candidates row does not read a budget and an estimate over an extra key `` | boot | a variance-candidates row names `budget` and `estimate`, and the contract has an extra key | name planned, earned and actual only |
 | `` which version — REV-A, REV-B? `` | read | no version was spoken and no default is declared | speak a version, or declare `default_version` (section 5) |
 | `` version is not one of the declared versions ['REV-A', 'REV-B'] `` | read | the version spoken is not declared | speak a declared one, or add it to `version_dimension.values` |
-| `` wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget `` | read | rows of one work package carry different budgets | make the budget one value per package; the extract has a split budget or an error, or the budgets differ by version and the row reads every version (section 6) |
+| `` wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget `` | read | rows of one work package carry different budgets | make the budget one value per package; the extract has a split budget or an error, in the version read or, for a flow, compare or walk row, in any version (section 6) |
 | `` a period outside the fiscal calendar `` | read | a row's period is not in the calendar | add the period to the calendar or correct the row |
 | `` missing column(s): earn_amt `` | read | the asset lacks a declared column | the extract must carry it, or the contract must not declare it |
 | `` null value(s) in column cost_amt `` | read | a declared `nullable: false` column carries a null | fix the extract |
