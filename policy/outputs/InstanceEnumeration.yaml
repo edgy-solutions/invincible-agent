@@ -2,7 +2,7 @@
 # Four engines answer it, and each member is {instance_id, label}. `label` is the member's display
 # name, not a dimension. Every member is of the class the request named, which the answer echoes
 # beside the list as `class_uri`, so the class comes from the request, not the row.
-# It becomes `refers_to: {class_from: ...}` once that term is ratified.
+# `instance_id` becomes `refers_to: {class_from: ...}` once that term is ratified.
 # `outcome`, `count`, `bound` and `scoped_by` describe the list, not a member, and are left out.
 # `count` is not a measure of the members: a `too_many` answer carries a count and no rows.
 output: "http://invincible-agent/mesh#InstanceEnumeration"
