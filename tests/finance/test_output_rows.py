@@ -105,6 +105,9 @@ REFUSALS = [
     ("unknown_key", VALID + "extra: 1\n", ["extra", "unknown top-level key"]),
     ("missing_key", _without("measures"), ["measures", "missing top-level key"]),
     ("output_not_uri", _sub('"http://invincible-agent/fin#Thing"', '"fin:Thing"'), ["output", "fin:Thing", "absolute"]),
+    # a URI followed by more text is not a URI: the whole value must match, not a prefix of it
+    ("output_trailing_text", _sub('"http://invincible-agent/fin#Thing"', '"http://invincible-agent/fin#Thing more"'),
+     ["output", "fin#Thing more", "whitespace"]),
     # rule 2: refers_to
     ("refers_to_absent", _sub('thing_id: {label: "Thing", refers_to: {class: "%s"}}' % D, 'thing_id: {label: "Thing"}'),
      ["dimensions", "thing_id", "refers_to"]),
@@ -139,6 +142,13 @@ REFUSALS = [
     ("additive_not_in_grain", _sub("additive_over: [thing_id]", "additive_over: [other]"),
      ["measures", "amount", "other", "grain"]),
     ("additive_on_dataset_grain", None, ["measures", "amount", "dataset"]),
+    # additive_over is a list of names: a mapping, a number, or a list holding a non-name is refused, naming the file
+    ("additive_a_mapping", _sub("additive_over: [thing_id]", "additive_over: {}"),
+     ["measures", "amount", "additive_over {}", "not a list of names"]),
+    ("additive_a_number", _sub("additive_over: [thing_id]", "additive_over: 5"),
+     ["measures", "amount", "additive_over 5", "not a list of names"]),
+    ("additive_a_non_name", _sub("additive_over: [thing_id]", "additive_over: [1]"),
+     ["measures", "amount", "additive_over [1]", "not a list of names"]),
     ("measures_missing_key", _without("measures"), ["measures"]),
 ]
 
@@ -230,6 +240,51 @@ def test_removing_a_row_file_fails_naming_its_class(uri, tmp_path):
     (copy / f"{uri.split('#')[1]}.yaml").unlink()
     missing = _fin_outputs() - set(orows.load_output_rows(copy))
     assert missing == {uri}, missing
+
+
+# ── 3b. engine-fin refuses to start on rows that disagree with its built-ins ───────────────────────────
+# Through the lifespan, so both the call and the raise are held: a direct call to the check would not
+# notice the lifespan dropping it.
+
+def _boot(directory: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from agent_fleet.finance_agent import main as engine
+    monkeypatch.delenv("FIN_DATASET_URN", raising=False)
+    monkeypatch.delenv("MESH_REGISTER_ON_STARTUP", raising=False)
+    monkeypatch.setenv("OUTPUT_ROWS_DIR", str(directory))
+    with TestClient(engine.app):
+        pass
+
+
+def _remove_burn_rate(copy: Path) -> None:
+    (copy / "BurnRateSeries.yaml").unlink()
+
+
+def _burn_in_euros(copy: Path) -> None:
+    path = copy / "BurnRateSeries.yaml"
+    text = path.read_text(encoding="utf-8")
+    old = 'burn: {label: "Burn", unit: "USD"'
+    assert text.count(old) == 1, old
+    path.write_text(text.replace(old, 'burn: {label: "Burn", unit: "EUR"'), encoding="utf-8")
+
+
+@pytest.mark.parametrize("edit,words", [
+    (_remove_burn_rate, ["fin_burn_rate", "BurnRateSeries", "has no output row"]),
+    (_burn_in_euros, ["fin_burn_rate", "'burn'", "'EUR'"]),
+], ids=["a_row_removed", "a_series_unit_changed"])
+def test_engine_fin_refuses_to_start_on_rows_that_disagree_naming_the_verb(edit, words, tmp_path, monkeypatch):
+    copy = tmp_path / "outputs"
+    shutil.copytree(SHIPPED, copy)
+    # the control: the same start, on an unchanged copy of the shipped rows, boots
+    _boot(copy, monkeypatch)
+    edit(copy)
+    with pytest.raises(RuntimeError) as caught:
+        _boot(copy, monkeypatch)
+    message = str(caught.value)
+    assert "the output rows disagree with the built-in verbs" in message, message
+    for word in words:
+        assert word in message, (word, message)
 
 
 # ── 4. every measure key of a built-in row is a numeric field the verb emits ─────────────────────────
