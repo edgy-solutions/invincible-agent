@@ -2,8 +2,10 @@
 # organisation or an initiative depending on `group_by`, so `subject_id` names a different kind
 # of thing per call and carries no class. `gap` is required - committed: linear in components that
 # are additive over [subject_id, period], so it is additive over both and declares no rolls_up.
-# `shortfall` and `at_risk` are floored at zero per record (a surplus never offsets), which is a
-# different measure from `gap`; no row is declared for them here.
+# `shortfall` and `at_risk` are declared but not additive over either dimension, because the floor is
+# taken per record (a surplus never offsets). The figure for a set is the floor of the summed
+# components, max(0, sum(required) - sum(committed)), and sum(secured) for `at_risk`, never a sum of
+# floors. The row declares no rolls_up: the loader has none and no `max`.
 output: http://invincible-agent/mesh#FundingGapSet
 grain: [subject_id, period]
 dimensions:
@@ -14,3 +16,5 @@ measures:
   committed: {label: Committed, unit: USD, additive_over: [subject_id, period]}
   secured: {label: Secured, unit: USD, additive_over: [subject_id, period]}
   gap: {label: Funding gap, unit: USD, additive_over: [subject_id, period]}
+  shortfall: {label: Shortfall, unit: USD, additive_over: []}
+  at_risk: {label: At risk, unit: USD, additive_over: []}
