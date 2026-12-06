@@ -19,7 +19,7 @@ import pytest
 from agent_fleet.planning_agent import measures
 from agent_fleet.planning_agent.entities import FISCAL_PERIODS, Dependency, Interval
 from agent_fleet.planning_agent.seed import build_seed
-from agent_fleet.planning_agent.state import MoveProject, PlanStore, SetCost
+from agent_fleet.planning_agent.state import MoveProject, PlanStore, SetCommitment, SetCost
 from agent_fleet.utils import output_rows as orows
 
 SHIPPED = Path(__file__).resolve().parents[2] / "policy" / "outputs"
@@ -240,7 +240,6 @@ def test_a_dated_row_gets_fiscal_quarter_periods_of_the_fiscal_calendar(uri, fn,
 def test_the_funding_gap_adds_up_over_its_group_and_its_period_with_no_rollup():
     gap = _row(measures.MESH + "FundingGapSet").measures["gap"]
     assert set(gap.additive_over) == {"subject_id", "period"}
-    assert "shortfall" not in _row(measures.MESH + "FundingGapSet").measures
 
 
 @pytest.mark.parametrize("uri,fn", _PAIRS)
@@ -272,6 +271,8 @@ _ADDITIVE = {
     ("FundingGapSet", "required"): (["subject_id", "period"], "requirement amounts, split evenly across co-funders, so column totals hold"),
     ("FundingGapSet", "committed"): (["subject_id", "period"], "commitment amounts, each owned by one org/initiative and one period"),
     ("FundingGapSet", "secured"): (["subject_id", "period"], "the committed/approved subset of commitment amounts"),
+    ("FundingGapSet", "shortfall"): ([], "floored at zero per record; a set's figure is the floor of its summed components, never a sum of floors (architect, 12-06)"),
+    ("FundingGapSet", "at_risk"): ([], "floored at zero per record; a set's figure is the floor of its summed components, never a sum of floors (architect, 12-06)"),
     ("FundingGapSet", "gap"): (["subject_id", "period"], "required - committed, linear in additive components (fin's term; no rolls_up)"),
     ("LoadThresholdGrid", "load"): ([], "a concurrent weight judged against each site's own threshold; summing across sites has no threshold, across periods double-counts a long window"),
     ("LoadThresholdGrid", "threshold"): ([], "a per-site governance constant"),
@@ -319,3 +320,23 @@ def test_a_dimension_refers_to_the_class_the_code_states_and_all_others_are_attr
             else:
                 assert kind == "attribute" and name not in expected, f"{uri} `{name}` must refer to {expected.get(name)}"
     assert seen == expected
+
+
+def test_shortfall_and_at_risk_are_floored_per_record_and_add_up_over_nothing(results):
+    """The architect, 12-06: a funding shortfall is not summable across groups or periods; it rolls up
+    from its summed components and is then clamped. The row declares no rolls_up (the loader has none
+    and no `max`), so `additive_over: []` is what makes a grouping refuse to sum it."""
+    row = _row(measures.MESH + "FundingGapSet")
+    assert row.measures["shortfall"].additive_over == () and row.measures["at_risk"].additive_over == ()
+    # A surplus group and a deficit group: O1 is over-committed in FY26-Q3 on a fork; others fall short.
+    store = PlanStore(build_seed())
+    store.fork("SC2", "over-commit O1")
+    store.append_op("SC2", SetCommitment("P1", "O1", "FY26-Q3", "capex", 50 * M))
+    recs = measures.plan_funding_gap(store.resolve("SC2"))
+    assert any(r["gap"] < 0 for r in recs) and any(r["gap"] > 0 for r in recs), "fixture needs both"
+    for r in recs:
+        assert r["shortfall"] == max(0.0, r["required"] - r["committed"])
+        assert r["at_risk"] == max(0.0, r["required"] - r["secured"])
+    floored_sum = sum(r["shortfall"] for r in recs)
+    floor_of_sum = max(0.0, sum(r["required"] for r in recs) - sum(r["committed"] for r in recs))
+    assert floored_sum != pytest.approx(floor_of_sum), "the fixture cannot tell the two readings apart"
