@@ -188,7 +188,7 @@ def test_a_row_that_declares_nothing_refuses_group_by_as_an_unknown_param(build)
     assert status == 400 and "filter" in body["detail"]
     # control: the same row without the control answers, in today's shape
     status, env, _ = post(fn=PLAIN)
-    assert status == 200 and "controls" not in env and "calendar_id" not in env
+    assert status == 200 and "controls" not in env and env["calendar_id"] == post.rows[PLAIN].calendar_id
     assert all("group" not in r for r in env["rows"])
     # and a row that declares only `filter` refuses `group_by` the same way
     post = build(group_by_max=0)

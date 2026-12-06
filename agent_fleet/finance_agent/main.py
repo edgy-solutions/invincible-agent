@@ -1994,7 +1994,7 @@ def _dataset_series_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[s
         "output_uri": measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
         "artifact_id": _artifact_id(fn, params, rows),
         "value_label": row.render.get("value_label", row.name),
-        "series": [dict(s) for s in row.series],
+        "series": _series_states(row.series),
         "render": copy.deepcopy(row.render),
         **({"reference": dict(row.reference)} if row.reference else {}),
         **({"status_period": read.status} if row.status_column else {}),
@@ -2008,11 +2008,39 @@ def _dataset_series_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[s
            and (_v := measure_verbs.dataset_series_verdict(row, rows, read.status)) is not None else {}),
         **({"limits": {"max_rows": asset_inputs.drill_max_rows()}} if evidence else {}),
         **({"drill_unavailable": "as_of_unavailable"} if evidence and as_of is None else {}),
-        **({"controls": {"group_by": group_by, "filter": filters}, "calendar_id": row.calendar_id}
-           if opted else {}),
+        "grain": _grain(row.contract, group_by),
+        **({"calendar_id": row.calendar_id} if row.calendar_id else {}),
+        **({"controls": {"group_by": group_by, "filter": filters}} if opted else {}),
         "rows": rows,
     }
     return envelope
+
+
+def _refers_to_wire(refers_to: Optional[tuple[str, str]]) -> Any:
+    """A contract's `refers_to` as it was written: `{"class": URI}` for a class, `"attribute"`, or None."""
+    if refers_to is None:
+        return None
+    return {"class": refers_to[1]} if refers_to[0] == "class" else "attribute"
+
+
+def _grain(contract: Any, group_by: list[str]) -> list[dict[str, Any]]:
+    """The grain an answer ran with, copied from the contract: the period, then each `group_by` column in
+    the order the request named them. A label the contract does not declare (the old form) is null, never
+    made up; an old-form dimension refers to its own CURIE's class and nothing else is stated."""
+    if contract.form == "new":
+        decls = {c: (label, refers_to) for c, label, refers_to in contract.dimension_decls}
+        period = (contract.period_label, contract.period_refers_to)
+    else:
+        decls = {c: (None, ("class", asset_inputs.expand_class(curie))) for c, curie in contract.dimensions}
+        period = (None, None)
+    entries = [("period", *period), *((c, *decls.get(c, (None, None))) for c in group_by)]
+    return [{"dimension": d, "label": label, "refers_to": _refers_to_wire(ref)} for d, label, ref in entries]
+
+
+def _series_states(series: Any) -> list[dict[str, Any]]:
+    """Each series of the row as the answer states it: its `label`, `unit` and `additive_over` as the row
+    declares them. An absent unit stays absent (dimensionless); an absent `additive_over` is `[]`."""
+    return [{**s, "additive_over": list(s.get("additive_over") or ())} for s in series]
 
 
 def _offered_dimensions(row: "measure_verbs.MeasureVerbRow") -> tuple[str, ...]:
