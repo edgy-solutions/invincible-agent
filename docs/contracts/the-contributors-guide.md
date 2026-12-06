@@ -11,7 +11,8 @@ section that is not built starts with a line like this:
 
 > **Proposed, not built** (design: note section N).
 
-"The note" is `docs/proposals/a-deployment-brings-its-own-algorithms-and-an-answer-is-interactive.md`.
+"The note" is the joint proposal "a deployment brings its own algorithms, and an answer is interactive",
+open as PR #666 and not yet on master. Its path is added here when it merges.
 Nothing under a "Proposed" line ships today, and nothing in this guide should be read as a promise of a
 date. A section with no such line describes what the code does now. Where a chapter is part built, the
 built part comes first.

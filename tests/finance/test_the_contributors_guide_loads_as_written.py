@@ -141,14 +141,14 @@ def build(tmp_path, monkeypatch):
     """`make(contract)` lays the guide's blocks out as the engine reads overlays and returns `post`."""
     stack = []
 
-    def make(contract_edit=lambda t: t):
+    def make(contract_edit=lambda t: t, row_edit=lambda t: t):
         b = guide_blocks()
         for d in ("contracts", "fin_calendar", "measure_verbs"):
             (tmp_path / d).mkdir(exist_ok=True)
         (tmp_path / "contracts" / "np_meridian_costs.yaml").write_text(contract_edit(b["dataset_contract"]),
                                                                       encoding="utf-8", newline="\n")
         (tmp_path / "fin_calendar" / "np_meridian_fy.yaml").write_text(b["calendar"], encoding="utf-8", newline="\n")
-        (tmp_path / "measure_verbs" / f"{MEASURE}.yaml").write_text(b["measure_verb"], encoding="utf-8", newline="\n")
+        (tmp_path / "measure_verbs" / f"{MEASURE}.yaml").write_text(row_edit(b["measure_verb"]), encoding="utf-8", newline="\n")
         monkeypatch.setenv("DATASET_CONTRACT_DIR", str(tmp_path / "contracts"))
         monkeypatch.setenv("FIN_CALENDAR_OVERLAY_DIRS", str(tmp_path / "fin_calendar"))
         monkeypatch.setenv("MEASURE_VERB_OVERLAY_DIRS", str(tmp_path / "measure_verbs"))
@@ -266,6 +266,18 @@ def test_every_quoted_refusal_is_in_its_file_within_forty_lines_of_a_cited_line(
 
 
 # -- 7: the two numbers ----------------------------------------------------------------------------------------
+
+def test_the_loader_takes_the_largest_group_by_and_refuses_one_more(build):
+    """The guide's limit is the loader's bound, provoked: MAX_GROUP_BY alone is a constant nothing else
+    reads, so the guide sentence and the constant agreeing proves nothing about what loads."""
+    def at(n):
+        return lambda t: t.replace("group_by: {dimensions: declared, max: 2}", f"group_by: {{dimensions: declared, max: {n}}}")
+    assert "max: 2}" in guide_blocks()["measure_verb"]
+    post = build(row_edit=at(grouping.MAX_GROUP_BY))
+    assert post.rows[MEASURE].group_by_max == grouping.MAX_GROUP_BY
+    with pytest.raises(ValueError, match=r"it is an integer from 1 to \d+"):
+        build(row_edit=at(grouping.MAX_GROUP_BY + 1))
+
 
 def test_the_group_cap_and_the_largest_group_by_are_the_codes():
     text = guide_text()
