@@ -45,6 +45,11 @@ try:  # the declared fiscal calendars, with the same two-way import
 except ImportError:
     from agent_fleet.finance_agent import fiscal_calendar as _fiscal_calendar
 
+try:  # the shared group-by helpers, with the same two-way import
+    import grouping as _grouping
+except ImportError:
+    from agent_fleet.finance_agent import grouping as _grouping
+
 try:  # the shared contract reader: /app/utils in the image, agent_fleet/utils in the repo
     from utils import dataset_contracts as _contracts
     from utils.dataset_contracts import (
@@ -593,6 +598,17 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
     check_state_rows(df, program_id, contract)
     if account is not None:
         df = _rows_under_account(df, contract, account)
+    state = _state_of_frame(df, program_id, contract, account, periods)
+    if state is None:
+        raise NotInModel(f"the asset holds no rows for program {program_id!r} in this window")
+    return state
+
+
+def _state_of_frame(df: Any, program_id: str, contract: Any, account: Optional[tuple[str, ...]],
+                    periods: Optional[list[str]]) -> Optional[FinanceState]:
+    """The part of `state_from_rows` after its checks and the account narrowing, over a frame that has
+    both: the budget BEFORE the window, then the window, then the facts. None when the window leaves
+    no row. Shared with `state_groups`, so a group's state is built exactly as the whole program's is."""
     m = column_map(contract)
     first = df.row(0, named=True)
     if budget_form(contract) == "work_package":
@@ -602,7 +618,7 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
         bac = first[m.budget]
     df = window_rows(df, contract, periods)
     if df.height == 0:
-        raise NotInModel(f"the asset holds no rows for program {program_id!r} in this window")
+        return None
     state = AssetState()
     state.frame = df
     state.programs.append(Program(program_id=program_id,
@@ -629,6 +645,57 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
     return state
 
 
+def _varies_within_package(df: Any, contract: Any, dimensions: list[str]) -> Optional[str]:
+    """The first of `dimensions` that takes more than one value among the rows of some work package."""
+    wp = column_map(contract).work_package
+    for d in dimensions:
+        if df.group_by(wp).agg(_grouping._text(d).n_unique().alias("n"))["n"].max() > 1:
+            return d
+    return None
+
+
+def state_groups(df: Any, program_id: str, contract: Any, *, account: Optional[tuple[str, ...]] = None,
+                 periods: Optional[list[str]] = None, group_by: list[str], filters: list[dict[str, Any]],
+                 reads_budget: Optional[str] = None) -> list[tuple[dict[str, str], FinanceState]]:
+    """`[(group, FinanceState)]` of one program's rows, grouped by `group_by` over the rows `filters`
+    keep, each state built as `state_from_rows` builds the whole program's. PURE over the frame.
+
+    The checks of `state_from_rows` run on the WHOLE read first; then the filter's values, the
+    additivity of planned/earned/actual over what the grouping collapses, and the budget:
+    `reads_budget` is the keyword a row binds to `program.bac` (None when it reads none). A program
+    budget is one value no group or filter splits (`not_additive`); a work-package budget is summed
+    per package, so every named dimension must hold one value within a package, checked BEFORE the
+    filter (a package the filter cuts in two would keep its whole budget beside part of its cost).
+    `grouping.Refused` for each; `NotInModel` when the filter leaves no rows or no group has a row
+    in the window. A group with none in the window is skipped."""
+    check_state_rows(df, program_id, contract)
+    if account is not None:
+        df = _rows_under_account(df, contract, account)
+    _grouping.check_values(df, filters)
+    named = list(dict.fromkeys([*group_by, *(f["dimension"] for f in filters)]))
+    m = column_map(contract)
+    if reads_budget is not None and named:
+        if budget_form(contract) != "work_package":
+            raise _grouping.Refused({"refused": "not_additive", "keyword": reads_budget,
+                                     "column": m.budget, "over": named[0]})
+        over = _varies_within_package(df, contract, named)
+        if over is not None:
+            raise _grouping.Refused({"refused": "not_additive", "keyword": reads_budget,
+                                     "column": m.budget, "over": over})
+    df = _grouping.apply_filter(df, filters)
+    _grouping.check_additive(contract, group_by, contract.period_column,
+                             {"planned": m.planned, "earned": m.earned, "actual": m.actual}, contract.scope)
+    _grouping.check_cap(_grouping.count_groups(df, group_by))   # before any split
+    out = []
+    for group, sub in _grouping.groups(df, group_by):
+        state = _state_of_frame(sub, program_id, contract, account, periods)
+        if state is not None:
+            out.append((group, state))
+    if not out:
+        raise NotInModel("the filter leaves no rows of the program")
+    return out
+
+
 # ── a dataset row's contract ────────────────────────────────────────────────────────────
 # The contract's checks live in `utils/dataset_contracts.py` and are imported above; this module
 # calls them on every dataset-row read.
@@ -636,7 +703,8 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
 # ── the read ────────────────────────────────────────────────────────────────────────────
 
 def read_rows(read: Callable[[str], Any], urn: str, program_id: str,
-              periods: Optional[list[str]], contract: Any, version: Optional[str] = None) -> Any:
+              periods: Optional[list[str]], contract: Any, version: Optional[str] = None,
+              named: tuple[str, ...] = ()) -> Any:
     """The program's rows (and the window's, if `periods` is given) as a collected frame.
 
     `version` is the ONE version a built-in reads, when the contract declares versions: the filter is
@@ -667,7 +735,8 @@ def read_rows(read: Callable[[str], Any], urn: str, program_id: str,
     except Exception as exc:
         log.warning("asset scan failed: %s", type(exc).__name__)  # type only: text may hold a credential
         raise AssetUnavailable("the asset could not be scanned") from None
-    selected = check_contract_schema(schema, contract, state_columns(contract))
+    # `named`: the dimensions a request groups or filters by; each is required, none outside the contract
+    selected = check_contract_schema(schema, contract, tuple(dict.fromkeys((*state_columns(contract), *named))))
     cap = max_rows()
     q = lf.filter(pl.col(contract.scope) == program_id)
     if version is not None:
