@@ -631,16 +631,17 @@ def _check_variances(ds: dict, params: tuple[str, ...] = (), default_version: st
 _CONTROL_PARAMS = ("group_by", "filter")
 
 
-def _check_controls(mid: str, params: dict, series_dataset: bool) -> tuple[int, bool]:
+def _check_controls(mid: str, params: dict, series_dataset: bool,
+                    state_row: bool = False) -> tuple[int, bool]:
     """`(group_by max, filterable)` of a row's `inputs.params`: `group_by: {dimensions: declared,
     max: 1..3}` and `filter: {dimensions: declared}`, each optional and never `required`. Only a
-    dataset row drawn as MULTI_SERIES may declare either, in this slice. ValueError names the row
+    dataset row drawn as MULTI_SERIES, or a state row, may declare either, in this slice. ValueError names the row
     and the key."""
     present = [k for k in _CONTROL_PARAMS if k in params]
     if not present:
         return 0, False
-    if not series_dataset:
-        raise ValueError(f"row {mid!r}: group_by/filter: only a dataset series row, in this slice")
+    if not (series_dataset or state_row):
+        raise ValueError(f"row {mid!r}: group_by/filter: only a dataset series row or a state row")
     group_by_max, filterable = 0, False
     for key in present:
         decl = params[key]
@@ -1096,7 +1097,10 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
             f"inputs carries {extra}; a row names quantities from the vocabulary and holds no "
             f"formula, expression or query (ADR-0053 section 3)")
     declared_params = {n: d for n, d in inputs["params"].items() if n not in _CONTROL_PARAMS}
-    group_by_max, filterable = _check_controls(mid, inputs["params"], series_kind)
+    if (kind == KIND_STATE and raw.get("source", SOURCE_ASSET) == SOURCE_SEED
+            and any(k in inputs["params"] for k in _CONTROL_PARAMS)):
+        raise ValueError(f"row {mid!r}: group_by/filter on a source: seed row; the seed has no dimensions")
+    group_by_max, filterable = _check_controls(mid, inputs["params"], series_kind, kind == KIND_STATE)
     params = tuple(declared_params)
     allowed_params = _DATASET_PARAMS if kind == KIND_DATASET else _PARAMS
     unknown_params = sorted(set(params) - allowed_params)

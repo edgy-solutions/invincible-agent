@@ -341,7 +341,8 @@ inputs:
 
 `dimensions` is exactly the word `declared`, `max` (1 to 3) is the most dimensions one `group_by` may
 name, and neither control is ever `required`. Any other key or value, or either control on a row that is
-not a dataset series row, is refused at load.
+neither a dataset series row nor a state row, is refused at load. A state row opts in the same way; its
+extra rules are in the contributor's guide, section 3.4.
 
 **Declared dimensions** are computed from the row's contract, in this order: the `hierarchy` levels, the
 `dimensions` columns, the grain (`key`) columns that are not the scope, the period or the version column,
