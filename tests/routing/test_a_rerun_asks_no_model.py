@@ -236,3 +236,32 @@ async def test_the_pa_with_both_fields_absent_is_unchanged(m):
         raw_data=raw, output_uri="x:Y", user_persona="P", archetype=None, no_model=False), r2)
     assert json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
     assert r1.headers.get("X-Presentation-Path") == r2.headers.get("X-Presentation-Path")
+
+
+# -- #707 ask 1: a stored archetype with NO hardened renderer is refused, not sent to a model -----
+# "TIMELINE_CARD" is in neither the flat nor the projected set and has no renderer, so render_ui
+# reaches its DesignUI fallback; with no_model that call must hit the sentinel's refusal.
+
+@pytest.mark.asyncio
+async def test_an_archetype_with_no_hardened_renderer_is_refused_with_zero_model_calls(pa):
+    blob = await _rerun(pa, [{"archetype": "TIMELINE_CARD"}], _PROJECTED)
+    assert pa["calls"] == []
+    b = pa["bundles"][-1]
+    assert b["outcome"] == "failed" and b["status"] == "failed" and b["rendered_output"] is None
+    assert b["resolved_intent"]["failure_cause"]["exception"] == "presentation_needs_model"
+    assert '"cause": "presentation_needs_model"' in blob
+
+
+# -- #707 ask 2: the stored archetype is fixed; a payload-declared shape never re-selects it -----
+
+@pytest.mark.asyncio
+async def test_a_declared_shape_naming_another_archetype_does_not_reselect(pa):
+    body = dict(_PROJECTED, render={"shape": "ELICITATION"})
+    await _rerun(pa, [{"archetype": "PERIOD_SERIES"}], body)
+    assert pa["calls"] == []
+    b = pa["bundles"][-1]
+    assert b["outcome"] == "applied"
+    out = b["rendered_output"]
+    assert [c["archetype"] for c in out["components"]] == ["PERIOD_SERIES"]
+    assert out["presentation_provenance"] == {
+        "presentation_source": "rerun", "selection_basis": "fixed-archetype"}

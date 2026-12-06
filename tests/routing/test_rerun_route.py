@@ -668,3 +668,44 @@ async def test_a_third_concurrent_rerun_is_refused_429_and_aclose_returns_the_co
     ctx = await gw._rerun_prestream(req, _User())   # the control: a slot is free again
     gw._rerun_release(ctx)
     assert gw._RERUN_ACTIVE == {}
+
+
+class _UserB(_User):
+    authz_id = "b@example.invalid"
+
+
+@pytest.mark.asyncio
+async def test_the_limit_is_per_person_one_person_at_it_does_not_refuse_another(h):
+    req = gw.InterviewRequest(message="", session_id="s-rr", rerun={"of": _OLD})
+    held = []
+    for _ in range(2):                              # person A holds the whole limit
+        ctx = await gw._rerun_prestream(req, _User())
+        it = gw.generate_dagster_stream(
+            req, user_id="u1", user_email="a@example.invalid", user_persona="P1",
+            entitled_domains=["CELL_A"], entitlement_source="none", rerun_ctx=ctx)
+        await it.__anext__()
+        held.append(it)
+    assert gw._RERUN_ACTIVE == {"a@example.invalid": 2}
+    ctx_b = await gw._rerun_prestream(req, _UserB())          # B is still admitted
+    assert gw._RERUN_ACTIVE == {"a@example.invalid": 2, "b@example.invalid": 1}
+    with pytest.raises(HTTPException) as ei:                  # A's next is still refused
+        await gw._rerun_prestream(req, _User())
+    assert ei.value.status_code == 429 and ei.value.detail["cause"] == "rerun_busy"
+    gw._rerun_release(ctx_b)
+    for it in held:
+        await it.aclose()
+    assert gw._RERUN_ACTIVE == {}
+
+
+@pytest.mark.asyncio
+async def test_a_stream_built_and_never_iterated_releases_its_slot_when_collected(h):
+    import gc
+    req = gw.InterviewRequest(message="", session_id="s-rr", rerun={"of": _OLD})
+    ctx = await gw._rerun_prestream(req, _User())
+    it = gw.generate_dagster_stream(
+        req, user_id="u1", user_email="a@example.invalid", user_persona="P1",
+        entitled_domains=["CELL_A"], entitlement_source="none", rerun_ctx=ctx)
+    assert gw._RERUN_ACTIVE == {"a@example.invalid": 1}      # held, and its finally can never run
+    del it, ctx
+    gc.collect()
+    assert gw._RERUN_ACTIVE == {}
