@@ -122,6 +122,7 @@ def test_every_measure_key_is_a_number_in_every_record_the_verb_emits(uri, fn):
 @pytest.mark.parametrize("uri,fn", _PAIRS)
 def test_every_grain_name_is_a_field_of_every_record_the_verb_emits(uri, fn):
     records = _records(_emitted(fn))
+    assert records, fn
     grain = _row(uri).grain
     if not grain:
         # One record, no grain name to find: it is exactly one record, not a list of them.
@@ -138,18 +139,23 @@ def _stated_unit(fn: str, result: dict, key: str):
     return result.get("value_unit")
 
 
-@pytest.mark.parametrize("uri,fn", [p for p in _PAIRS if _row(p[0]).measures])
+@pytest.mark.parametrize("uri,fn", _PAIRS)
 def test_every_measure_unit_is_the_unit_the_verb_states(uri, fn):
     result = _emitted(fn)
+    assert _records(result), fn
     for key, spec in _row(uri).measures.items():
         stated = _stated_unit(fn, result, key)
         assert stated is not None, f"{fn} states no unit for `{key}`"
         assert spec.unit == stated, f"{uri} `{key}`: row says {spec.get('unit')!r}, verb says {stated!r}"
 
 
-@pytest.mark.parametrize("uri,fn", [p for p in _PAIRS if _row(p[0]).period is not None])
+@pytest.mark.parametrize("uri,fn", _PAIRS)
 def test_a_monthly_row_gets_year_month_periods(uri, fn):
-    assert _row(uri).period.calendar == "gregorian_month", "a new calendar needs its own format check"
+    period = _row(uri).period
+    if period is None:
+        return  # an undated output has no period to format
+    assert period.calendar == "gregorian_month", "a new calendar needs its own format check"
     records = _records(_emitted(fn))
+    assert records, fn
     bad = [r["period"] for r in records if not re.fullmatch(r"\d{4}-\d{2}", str(r.get("period")))]
     assert not bad, f"{fn} emits periods that are not YYYY-MM: {bad}"
