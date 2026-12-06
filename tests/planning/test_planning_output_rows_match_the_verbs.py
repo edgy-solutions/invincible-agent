@@ -322,18 +322,23 @@ def test_a_dimension_refers_to_the_class_the_code_states_and_all_others_are_attr
     assert seen == expected
 
 
-def test_shortfall_and_at_risk_are_floored_per_record_and_add_up_over_nothing(results):
+@pytest.mark.parametrize("group_by", ("org", "initiative"))
+def test_shortfall_and_at_risk_are_floored_per_record_and_add_up_over_nothing(results, group_by):
     """The architect, 12-06: a funding shortfall is not summable across groups or periods; it rolls up
     from its summed components and is then clamped. The row declares no rolls_up (the loader has none
-    and no `max`), so `additive_over: []` is what makes a grouping refuse to sum it."""
+    and no `max`). Today `additive_over: []` is a declaration only: no runtime path reads an output row's
+    `additive_over` (the boot check compares units), so this test and the `_ADDITIVE` table are what hold it."""
     row = _row(measures.MESH + "FundingGapSet")
     assert row.measures["shortfall"].additive_over == () and row.measures["at_risk"].additive_over == ()
     # A surplus group and a deficit group: O1 is over-committed in FY26-Q3 on a fork; others fall short.
     store = PlanStore(build_seed())
     store.fork("SC2", "over-commit O1")
     store.append_op("SC2", SetCommitment("P1", "O1", "FY26-Q3", "capex", 50 * M))
-    recs = measures.plan_funding_gap(store.resolve("SC2"))
+    recs = measures.plan_funding_gap(store.resolve("SC2"), group_by=group_by)
+    assert recs and all(r["group_by"] == group_by for r in recs)
     assert any(r["gap"] < 0 for r in recs) and any(r["gap"] > 0 for r in recs), "fixture needs both"
+    assert any(r["required"] - r["secured"] < 0 for r in recs) and any(r["required"] - r["secured"] > 0 for r in recs), \
+        "fixture needs at_risk floored in both directions"
     for r in recs:
         assert r["shortfall"] == max(0.0, r["required"] - r["committed"])
         assert r["at_risk"] == max(0.0, r["required"] - r["secured"])
