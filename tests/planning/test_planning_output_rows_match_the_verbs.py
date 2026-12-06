@@ -8,6 +8,7 @@ and otherwise the one flat dict (a `grain: []` output). Mirrors
 """
 from __future__ import annotations
 
+import dataclasses
 import re
 import shutil
 from decimal import Decimal
@@ -16,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from agent_fleet.planning_agent import measures
-from agent_fleet.planning_agent.entities import FISCAL_PERIODS, Interval
+from agent_fleet.planning_agent.entities import FISCAL_PERIODS, Dependency, Interval
 from agent_fleet.planning_agent.seed import build_seed
 from agent_fleet.planning_agent.state import MoveProject, PlanStore, SetCost
 from agent_fleet.utils import output_rows as orows
@@ -113,14 +114,18 @@ def results() -> dict:
         "plan_cost_curve": measures.plan_cost_curve(base),
         "plan_funding_gap": measures.plan_funding_gap(base),
         "plan_site_load": measures.plan_site_load(base),
-        "plan_dependency_violations": measures.plan_dependency_violations(sc_state),
+        # SC1's one violated dependency, plus one whose successor is not in the plan: the verb emits
+        # that as `unresolvable: True` with no `shortfall_days`.
+        "plan_dependency_violations": measures.plan_dependency_violations(dataclasses.replace(
+            sc_state, dependencies=list(sc_state.dependencies)
+            + [Dependency("DX", "project", "P1", "project", "NOPE", "FS", 0)])),
         "plan_dependency_neighborhood": measures.plan_dependency_neighborhood(
             base, project_id="P5", direction="upstream"),
         "plan_maturity_grid": measures.plan_maturity_grid(base),
         "plan_capability_path": measures.plan_capability_path(base, capability_id="C4"),
         "plan_process_evolution": measures.plan_process_evolution(base, process_id="BP1"),
         "plan_tech_footprint": measures.plan_tech_footprint(base, tech_id="T1"),
-        "plan_schedule": measures.plan_schedule(base),
+        "plan_schedule": measures.plan_schedule(base, group_by="capability"),
         "plan_coverage_gap": measures.plan_coverage_gap(base),
         "plan_session_changes": measures.plan_session_changes(
             base, ops=list(sc.ops), scenario_name=sc.name),
@@ -158,9 +163,24 @@ def test_every_planning_verb_is_asked_of_the_seed(results):
 def test_every_measure_key_is_a_number_in_every_record_the_verb_emits(uri, fn, results):
     records = _records(results[fn])
     assert records, f"{fn} emitted no record on the seed; the seal would pass vacuously"
+    marker = _UNRESOLVABLE.get(fn)
     for key in _row(uri).measures:
-        bad = [r for r in records if not _numeric(r.get(key))]
+        # Numeric wherever the key is present; absent only on a record the verb marks unresolvable.
+        bad = [r for r in records if (key in r and not _numeric(r[key]))
+               or (key not in r and not (marker and r.get(marker[0]) == marker[1]))]
         assert not bad, f"{fn} emits records where `{key}` is not a number: {bad[:1]}"
+
+
+# The field and value the verb itself sets on a record it could not evaluate (`measures.py`,
+# `plan_dependency_violations`: `"unresolvable": True`; every evaluated record says `False`).
+_UNRESOLVABLE = {"plan_dependency_violations": ("unresolvable", True)}
+
+
+def test_the_violations_fixture_has_a_resolvable_and_an_unresolvable_record(results):
+    records = results["plan_dependency_violations"]
+    assert [r for r in records if r["unresolvable"] is False and "shortfall_days" in r]
+    unresolvable = [r for r in records if r["unresolvable"] is True]
+    assert unresolvable and all("shortfall_days" not in r for r in unresolvable)
 
 
 @pytest.mark.parametrize("uri,fn", _PAIRS)
@@ -221,3 +241,81 @@ def test_the_funding_gap_adds_up_over_its_group_and_its_period_with_no_rollup():
     gap = _row(measures.MESH + "FundingGapSet").measures["gap"]
     assert set(gap.additive_over) == {"subject_id", "period"}
     assert "shortfall" not in _row(measures.MESH + "FundingGapSet").measures
+
+
+@pytest.mark.parametrize("uri,fn", _PAIRS)
+def test_a_declared_grain_identifies_one_record(uri, fn, results):
+    records = _records(results[fn])
+    grain = _row(uri).grain
+    if not grain:
+        assert len(records) == 1
+        return
+    keys = [tuple(r[g] for g in grain) for r in records]
+    assert len(keys) == len(set(keys)), f"{fn}: {len(set(keys))} distinct {list(grain)} in {len(keys)} records"
+
+
+@pytest.mark.parametrize("uri,fn", _PAIRS)
+def test_a_row_declares_a_period_exactly_when_its_records_carry_one(uri, fn, results):
+    records = _records(results[fn])
+    carries = [("period" in r) for r in records]
+    if _row(uri).period is None:
+        assert not any(carries), f"{fn} emits `period` and its row declares `period: none`"
+    else:
+        assert all(carries), f"{fn} emits records without `period` and its row declares a period"
+
+
+# What each measure may be summed over, from what the code computes (not from the shipped row).
+_ADDITIVE = {
+    ("PeriodCostSeries", "capex"): (["period"], "requirement amounts of one kind; each lands in one period"),
+    ("PeriodCostSeries", "expense"): (["period"], "requirement amounts of one kind; each lands in one period"),
+    ("PeriodCostSeries", "total"): (["period"], "capex + expense, both additive over period"),
+    ("FundingGapSet", "required"): (["subject_id", "period"], "requirement amounts, split evenly across co-funders, so column totals hold"),
+    ("FundingGapSet", "committed"): (["subject_id", "period"], "commitment amounts, each owned by one org/initiative and one period"),
+    ("FundingGapSet", "secured"): (["subject_id", "period"], "the committed/approved subset of commitment amounts"),
+    ("FundingGapSet", "gap"): (["subject_id", "period"], "required - committed, linear in additive components (fin's term; no rolls_up)"),
+    ("LoadThresholdGrid", "load"): ([], "a concurrent weight judged against each site's own threshold; summing across sites has no threshold, across periods double-counts a long window"),
+    ("LoadThresholdGrid", "threshold"): ([], "a per-site governance constant"),
+    ("ConstraintViolationSet", "shortfall_days"): ([], "days one dependency is short; chained dependencies overlap, so the days do not add"),
+    ("MaturityMatrix", "level"): ([], "a position on a scale"),
+    ("MaturityMatrix", "target_level"): ([], "a position on a scale"),
+    ("MaturityMatrix", "gap"): ([], "target_level - level, positions on a scale"),
+    ("ContributionSequence", "group_weight"): ([], "the code never sums contribution weights"),
+}
+_ADDITIVE = {k: (list(v[0]), v[1]) for k, v in _ADDITIVE.items()}
+
+
+def test_every_measure_adds_up_over_exactly_what_the_code_allows():
+    declared = {(uri.split("#")[1], key): list(m.additive_over)
+                for uri, row in orows.load_output_rows(SHIPPED).items() if uri in _verb_outputs()
+                for key, m in (row.measures.items() if isinstance(row.measures, dict) else [])}
+    assert declared == {k: v[0] for k, v in _ADDITIVE.items()}
+    for uri, row in orows.load_output_rows(SHIPPED).items():
+        if uri in _verb_outputs() and isinstance(row.measures, dict):
+            for key, m in row.measures.items():
+                assert set(m.additive_over) <= set(row.grain), (uri, key)
+
+
+# The class each dimension refers to, from the verbs' input classes in `main.VERBS`
+# (`plan_site_load` is asked of an idp#Site, `plan_maturity_grid` of an idp#Capability). Every
+# other planning dimension is `attribute`: neither the code nor the ontology states its class.
+def _class_of_dimensions() -> dict[str, str]:
+    from agent_fleet.planning_agent import main as planning_main
+    by_fn = {v["fn"]: v["input_uri"] for v in planning_main.VERBS}
+    return {"site_id": by_fn["plan_site_load"], "capability_id": by_fn["plan_maturity_grid"]}
+
+
+def test_a_dimension_refers_to_the_class_the_code_states_and_all_others_are_attributes():
+    expected = _class_of_dimensions()
+    assert expected["site_id"].endswith("#Site") and expected["capability_id"].endswith("#Capability")
+    seen = {}
+    for uri, row in orows.load_output_rows(SHIPPED).items():
+        if uri not in _verb_outputs():
+            continue
+        for name, dim in row.dimensions.items():
+            kind, target = dim.refers_to
+            if kind == "class":
+                assert expected.get(name) == target, f"{uri} `{name}` refers to {target}"
+                seen[name] = target
+            else:
+                assert kind == "attribute" and name not in expected, f"{uri} `{name}` must refer to {expected.get(name)}"
+    assert seen == expected
