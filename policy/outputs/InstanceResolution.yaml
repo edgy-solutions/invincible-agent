@@ -1,0 +1,16 @@
+# What resolving a spoken name declares: one record per candidate instance, highest score first,
+# not dated. Seven engines answer it, and every one emits the same four keys per candidate:
+# instance_id, class_uri, label and score. `label` is the instance's display name, not a dimension.
+# A candidate's class is its own `class_uri`, which differs row by row and provider by provider.
+# It becomes `refers_to: {class_from: class_uri}` once that term is ratified.
+# Resolution is a step before an answer, so this output is never a K. `truncated` describes the
+# list, not a candidate, and is left out. `score` is the provider's relevance, 0 to 1, and is
+# never summed or averaged.
+output: "http://invincible-agent/mesh#InstanceResolution"
+grain: [instance_id]
+dimensions:
+  instance_id: {label: "Instance", refers_to: attribute}
+  class_uri: {label: "Class", refers_to: value}
+period: none
+measures:
+  score: {label: "Match score", additive_over: []}
