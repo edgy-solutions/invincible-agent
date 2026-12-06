@@ -666,8 +666,8 @@ def state_groups(df: Any, program_id: str, contract: Any, *, account: Optional[t
     budget is one value no group or filter splits (`not_additive`); a work-package budget is summed
     per package, so every named dimension must hold one value within a package, checked BEFORE the
     filter (a package the filter cuts in two would keep its whole budget beside part of its cost).
-    `grouping.Refused` for each; `NotInModel` when the filter leaves no rows or no group has a row
-    in the window. A group with none in the window is skipped."""
+    `grouping.Refused` for each; `NotInModel` when the filter leaves no rows, or when no group has a
+    row in the window, each with its own message. A group with none in the window is skipped."""
     check_state_rows(df, program_id, contract)
     if account is not None:
         df = _rows_under_account(df, contract, account)
@@ -683,6 +683,8 @@ def state_groups(df: Any, program_id: str, contract: Any, *, account: Optional[t
             raise _grouping.Refused({"refused": "not_additive", "keyword": reads_budget,
                                      "column": m.budget, "over": over})
     df = _grouping.apply_filter(df, filters)
+    if filters and df.height == 0:
+        raise NotInModel("the filter leaves no rows of the program")
     _grouping.check_additive(contract, group_by, contract.period_column,
                              {"planned": m.planned, "earned": m.earned, "actual": m.actual}, contract.scope)
     _grouping.check_cap(_grouping.count_groups(df, group_by))   # before any split
@@ -692,7 +694,9 @@ def state_groups(df: Any, program_id: str, contract: Any, *, account: Optional[t
         if state is not None:
             out.append((group, state))
     if not out:
-        raise NotInModel("the filter leaves no rows of the program")
+        if filters:
+            raise NotInModel(f"the rows the filter keeps hold none for program {program_id!r} in this window")
+        raise NotInModel(f"the asset holds no rows for program {program_id!r} in this window")
     return out
 
 

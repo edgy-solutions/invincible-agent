@@ -461,3 +461,29 @@ def test_a_filter_that_leaves_nothing_is_not_in_the_model(build):
     status, body = post({"filter": [{"dimension": "region", "in": ["east"]},
                                     {"dimension": "control_account", "in": [west_account]}]})
     assert (status, body["detail"]) == (422, {"not_in_model": "the filter leaves no rows of the program"})
+
+
+def test_an_empty_window_names_the_window_and_an_empty_filter_names_the_filter(tmp_path):
+    from agent_fleet.finance_agent import asset_inputs
+    from agent_fleet.utils import dataset_contracts
+    path = tmp_path / "gb3_prog.yaml"
+    path.write_text(contract_text("prog"), encoding="utf-8", newline="\n")
+    contract = dataset_contracts.load_contracts(path)["gb3_prog"]
+    f = frame("prog")
+    held = set(f["period"].to_list())
+    empty = [p for p in fiscal_periods() if p not in held][:1]
+    assert empty, "the fixture holds every fiscal period; no empty window to ask"
+    east = [{"dimension": "region", "in": ["east"]}]
+
+    def refused(periods, filters, group_by=()):
+        with pytest.raises(asset_inputs.NotInModel) as info:
+            asset_inputs.state_groups(f, PROGRAM, contract, periods=periods, group_by=list(group_by), filters=filters)
+        return str(info.value)
+
+    window = f"the asset holds no rows for program {PROGRAM!r} in this window"
+    assert refused(empty, []) == window                       # an opted row's plain request
+    assert refused(empty, [], ["region"]) == window           # a group_by with no filter
+    assert refused(empty, east) == f"the rows the filter keeps hold none for program {PROGRAM!r} in this window"
+    # control: the same requests over every period answer
+    assert asset_inputs.state_groups(f, PROGRAM, contract, periods=None, group_by=[], filters=[])
+    assert asset_inputs.state_groups(f, PROGRAM, contract, periods=None, group_by=["region"], filters=east)
