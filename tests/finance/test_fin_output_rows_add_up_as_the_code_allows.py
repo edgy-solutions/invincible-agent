@@ -5,7 +5,9 @@ only withholds a total; WIDENING it lets a card add up figures whose sum means n
 total over periods, an authorization repeated in every period, the same budget on every EAC method's
 row). So each declaration is pinned here, beside the reason the producing code gives, and a change to
 any row's `additive_over` must change this table and say why. The planning rows have the same table
-(`tests/planning/test_planning_output_rows_match_the_verbs.py`, `_ADDITIVE`).
+(`tests/planning/test_planning_output_rows_match_the_verbs.py`, `_ADDITIVE`). The funding grid does not declare
+required, committed, secured or gap: those names are planning's (one name, one declaration, ruled
+2026-12-06; `tests/policy/test_one_name_one_declaration.py`).
 """
 from __future__ import annotations
 
@@ -28,8 +30,8 @@ _REPEATED = ("the program's figure repeated on every method's row; over method_l
              "it once per method")
 _POSITION = ("a position to date for one funding line, repeated or rising over periods; lines add, "
              "periods do not")
-_FLOORED = ("max(0, ...) per line (funding_grid): a sum over lines totals each line's own amount, "
-            "and lines do not offset, as one appropriation cannot cover another")
+_FLOORED = ("floored at zero (max(0, ...)): a total is the clamp of the summed components, not the sum "
+            "of clamped rows, over lines or over periods (ruled 2026-12-06)")
 _TREE = ("a node of the decomposition tree; the records mix program, control-account and work-package "
          "levels and a parent contains its children, so no sum over entity_id is meaningful")
 _DRIVER = ("one member of ONE level (control account or work package), each over a disjoint set of "
@@ -67,16 +69,12 @@ _ADDITIVE: dict[tuple[str, str], tuple[list[str], str]] = {
     ("EstimateAtCompletionComparison", "percent_complete"): ([], _RATIO),
 
     ("FundingStatusGrid", "authorized"): (["line_id"], "one authorization per line, on every period; " + _POSITION),
-    ("FundingStatusGrid", "required"): (["line_id"], "the line's authorization under its planning name; " + _POSITION),
     ("FundingStatusGrid", "obligated"): (["line_id"], _POSITION),
-    ("FundingStatusGrid", "committed"): (["line_id"], "obligated under its planning name; " + _POSITION),
     ("FundingStatusGrid", "expended"): (["line_id"], _POSITION),
-    ("FundingStatusGrid", "secured"): (["line_id"], "expended under its planning name; " + _POSITION),
-    ("FundingStatusGrid", "gap"): (["line_id"], "authorized - obligated, signed, linear in positions"),
     ("FundingStatusGrid", "unobligated_balance"): (["line_id"], "authorized - obligated, signed, linear in positions"),
     ("FundingStatusGrid", "unexpended_balance"): (["line_id"], "obligated - expended, signed, linear in positions"),
-    ("FundingStatusGrid", "shortfall"): (["line_id"], "authorized - obligated, " + _FLOORED),
-    ("FundingStatusGrid", "at_risk"): (["line_id"], "authorized - expended, " + _FLOORED),
+    ("FundingStatusGrid", "shortfall"): ([], "authorized - obligated, " + _FLOORED),
+    ("FundingStatusGrid", "at_risk"): ([], "authorized - expended, " + _FLOORED),
 
     ("PerformanceIndexSeries", "bcws"): (["period"], _PERIOD_AMOUNT),
     ("PerformanceIndexSeries", "bcwp"): (["period"], _PERIOD_AMOUNT),
