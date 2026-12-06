@@ -26,6 +26,11 @@ PRESENTATION_PATH_REFUSAL_ENVELOPE = "refusal-envelope"
 # The card's prompt was over the engine's ceiling, so no model was asked to draw it: the answer is
 # shown as text.
 PRESENTATION_PATH_PROMPT_OVER_CEILING = "prompt-over-ceiling"
+# A caller that sent `no_model` (a RE-RUN, which reuses the original's archetype and never asks a
+# model) reached a render that WOULD have asked one: a hardened archetype that falls through to
+# RenderAs*, or a fall-back to DesignUI. The answer is a refusal body, not a drawn card, and no model
+# was called. A distinct path so a canary can tell this from a model failure.
+PRESENTATION_PATH_NO_MODEL_REFUSED = "no-model-refused"
 
 # Statuses that mean "no answer was produced, and the producer SAYS SO". Rendered deliberately
 # rather than inferred from an empty payload.
@@ -65,6 +70,32 @@ except ImportError:  # pragma: no cover
 #: Read once, so a bad value stops the engine here rather than a card later.
 PROMPT_CEILING_CHARS = ceiling_from_env("F")
 b = CeilingClient(GenerationRecordingClient(b, text_enabled=False), PROMPT_CEILING_CHARS, "F")
+
+
+class NoModelRefused(Exception):
+    """A `no_model` render reached a point that would ask a model."""
+
+
+class _NoModelClient:
+    """Stands where `b` stands for a `no_model` request: every model function is refused, so the
+    ONE place a request chooses its client (`_model_client`) is the only guard the six `b.` call
+    sites need."""
+
+    def __getattr__(self, name: str):
+        raise NoModelRefused(name)
+
+
+_NO_MODEL = _NoModelClient()
+
+
+def _model_client(no_model: bool):
+    """`b` is read here, at call time, so it is the module's live client."""
+    return _NO_MODEL if no_model else b
+
+
+def _no_model_refused(response) -> Dict[str, Any]:
+    response.headers["X-Presentation-Path"] = PRESENTATION_PATH_NO_MODEL_REFUSED
+    return {"components": [], "refused": "presentation_needs_model"}
 
 # Mesh-registration helper — Engine F advertises its presentation
 # capabilities as (output_uri, mesh:rendersAs, archetype) triples in
@@ -238,6 +269,11 @@ class RenderRequest(BaseModel):
     # Menus are per (frontend_id, frontend_version): a stale tab's bundle names its own version.
     # Absent -> the newest registered version, i.e. today's behaviour.
     frontend_version: Optional[str] = None
+    # A RE-RUN reuses the presentation chosen for the original answer. `archetype` fixes the
+    # choice (it is not re-made); `no_model` forbids every model call on every path, answering
+    # `no-model-refused` where a render would need one. Both absent: behaviour is unchanged.
+    archetype: Optional[str] = None
+    no_model: bool = False
 
 
 # Canonicalizer + lookup live in capabilities.py — see the import at
@@ -1319,6 +1355,7 @@ async def _render_archetype_hardened(
     str_raw_data: str,
     persona: str,
     raw_data: Any = None,
+    no_model: bool = False,
 ) -> Tuple[Optional[Dict[str, Any]], bool]:
     """Dispatch to the right RenderAs* BAML function for the chosen
     archetype. Returns (components_dict, handled). handled=False means
@@ -1405,19 +1442,22 @@ async def _render_archetype_hardened(
         )
         return None, False
 
+    _m = _model_client(no_model)
     try:
         if archetype == "PROCESS_TOPOLOGY":
-            ui = await b.RenderAsTopology(str_raw_data, persona)
+            ui = await _m.RenderAsTopology(str_raw_data, persona)
         elif archetype == "HAZARD_DECLARATION":
-            ui = await b.RenderAsHazard(str_raw_data, persona)
+            ui = await _m.RenderAsHazard(str_raw_data, persona)
         elif archetype == "ASSET_STATE_METRIC":
-            ui = await b.RenderAsMetric(str_raw_data, persona)
+            ui = await _m.RenderAsMetric(str_raw_data, persona)
         elif archetype == "CHART_WIDGET":
-            ui = await b.RenderAsChart(str_raw_data, persona)
+            ui = await _m.RenderAsChart(str_raw_data, persona)
         else:
             return None, False
     except PromptOverCeiling:
         raise  # DesignUI's prompt holds the same answer, so it would be refused too
+    except NoModelRefused:
+        raise  # a `no_model` render never degrades to DesignUI: the caller answers the refusal
     except Exception as exc:  # noqa: BLE001 - cosmetic layer, never fatal
         logger.warning(
             "render_ui: hardened renderer for archetype=%s FAILED "
@@ -1787,7 +1827,7 @@ async def render_ui(request: RenderRequest, response: Response) -> Any:
     # declared an output_uri (Engine A post-ADR-0017, Engine DA,
     # Engine W), look up the registered presentation capability and
     # dispatch deterministically.
-    if request.output_uri:
+    if request.output_uri or request.archetype:
         # ── THE SEAM: select from the CALLER'S registered menu when it names itself ─────
         # An identified frontend gets menu-scoped selection (filter by output_uri, keep
         # only what the payload satisfies, rank by the published affinities). An
@@ -1811,10 +1851,15 @@ async def render_ui(request: RenderRequest, response: Response) -> Any:
             # A SERVED `render.shape` is the producer's declaration of how this answer is
             # drawn, and it is tried BEFORE the output class: a class an overlay added is on no
             # menu. With none, or when nothing fits, `select_presentation` runs unchanged.
+            if request.archetype:
+                # A RE-RUN: the presentation chosen for the original answer is rendered, the
+                # choice is not re-made (no selection, no declared-shape pass).
+                cap = {"archetype": request.archetype}
+                _sel_prov = {"presentation_source": "rerun", "selection_basis": "fixed-archetype"}
             _render = _agent_resp.get("render")
             _declared_shape = _render.get("shape") if isinstance(_render, dict) else None
             _declared_prov: Dict[str, Any] = {}
-            if isinstance(_declared_shape, str) and _declared_shape:
+            if cap is None and isinstance(_declared_shape, str) and _declared_shape:
                 cap, _sel_prov = _select_by_declared_shape(
                     request.frontend_id, _declared_shape, _sel_payload,
                     frontend_version=request.frontend_version,
@@ -1894,8 +1939,10 @@ async def render_ui(request: RenderRequest, response: Response) -> Any:
             try:
                 hardened, handled = await _render_archetype_hardened(
                     archetype, str_raw_data, effective_persona,
-                    raw_data=request.raw_data,
+                    raw_data=request.raw_data, no_model=request.no_model,
                 )
+            except NoModelRefused:
+                return _no_model_refused(response)
             except PromptOverCeiling as exc:
                 return _with_selection_provenance(
                     _over_the_ceiling(request, response, effective_persona, exc), _sel_prov)
@@ -1924,7 +1971,9 @@ async def render_ui(request: RenderRequest, response: Response) -> Any:
             )
         response.headers["X-Presentation-Path"] = PRESENTATION_PATH_FALLBACK_DESIGNUI
         try:
-            baml_response = await b.DesignUI(str_raw_data, effective_persona)
+            baml_response = await _model_client(request.no_model).DesignUI(str_raw_data, effective_persona)
+        except NoModelRefused:
+            return _no_model_refused(response)
         except PromptOverCeiling as exc:
             return _with_selection_provenance(
                 _over_the_ceiling(request, response, effective_persona, exc), _sel_prov)
@@ -1933,7 +1982,9 @@ async def render_ui(request: RenderRequest, response: Response) -> Any:
     # 4. No output_uri at all. Legacy callers; LLM decides archetype.
     response.headers["X-Presentation-Path"] = PRESENTATION_PATH_FALLBACK_NO_OUTPUT_URI
     try:
-        baml_response = await b.DesignUI(str_raw_data, effective_persona)
+        baml_response = await _model_client(request.no_model).DesignUI(str_raw_data, effective_persona)
+    except NoModelRefused:
+        return _no_model_refused(response)
     except PromptOverCeiling as exc:
         return _with_selection_provenance(  # no selection ran
             _over_the_ceiling(request, response, effective_persona, exc), None)
