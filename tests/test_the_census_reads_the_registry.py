@@ -48,3 +48,73 @@ def test_the_registry_leaves_nothing_unaccounted():
     reg = registered_verbs(_REPO)
     assert reg.unresolved_without_resolver == [], reg.unresolved_without_resolver
     assert reg.resolvers_left_over == [], reg.resolvers_left_over
+
+
+# ── the reports have fixtures: on the real repo both are empty, so nothing else makes them fire ──
+#
+# Registry reports are driven through the REAL `registered_verbs` on a tmp repo (the fewest
+# assumptions: the real scan, the real RESOLVERS lookup). `RESOLVERS` is monkeypatched only to
+# plant a stale entry. The census reports are driven by monkeypatching the registry the census
+# imports at call time, since the real repo never raises or leaves a file unresolved.
+
+_COMPUTED = (
+    "from utils.mesh_registration import register_engine_to_mesh\n"
+    "for entry in CATALOGUE:\n"
+    "    register_engine_to_mesh(verb=entry['verb'])\n"
+)
+_LITERAL = (
+    "from utils.mesh_registration import register_engine_to_mesh\n"
+    "register_engine_to_mesh(verb='mesh:aLiteralVerb')\n"
+)
+
+
+def _tmp_repo(tmp_path, rel, text):
+    f = tmp_path / rel
+    f.parent.mkdir(parents=True)
+    f.write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def test_a_computed_verb_with_no_resolver_is_reported_not_dropped(tmp_path):
+    rel = "agent_fleet/newengine/main.py"
+    reg = registered_verbs(_tmp_repo(tmp_path, rel, _COMPUTED))
+    assert reg.unresolved_without_resolver == [rel]
+    assert reg.verbs == {}, "an unread file's verbs must be absent, and named as unread"
+
+
+def test_a_resolver_for_a_file_that_no_longer_computes_its_verb_is_reported(tmp_path, monkeypatch):
+    from iagent_pure import registration_sites as rs
+
+    rel = "agent_fleet/literalengine/main.py"
+    monkeypatch.setitem(rs.RESOLVERS, rel, lambda repo: {"mesh:stale"})
+    reg = registered_verbs(_tmp_repo(tmp_path, rel, _LITERAL))
+    # every real resolver is "left over" in a tmp repo that registers nothing computed; the planted
+    # one must be among them, and the literal verb must stay attributed to its own file
+    assert rel in reg.resolvers_left_over
+    assert reg.verbs == {"mesh:aLiteralVerb": rel}, "a stale resolver must not add verbs"
+
+
+def test_the_census_reports_an_unreadable_registry_and_still_returns(monkeypatch):
+    from iagent_pure import registration_sites as rs
+
+    def boom(repo):
+        raise RuntimeError("registry unreadable")
+
+    monkeypatch.setattr(rs, "registered_verbs", boom)
+    census = _census()
+    declared = census._declared_verbs(_REPO)  # must report, never fail to run
+    assert declared, "the other census sources still answer"
+    assert any("registration registry UNREADABLE" in s for s in census._WALKED_SOURCES), \
+        census._WALKED_SOURCES
+
+
+def test_the_census_names_a_file_the_registry_could_not_resolve(monkeypatch):
+    from iagent_pure import registration_sites as rs
+
+    rel = "agent_fleet/newengine/main.py"
+    monkeypatch.setattr(rs, "registered_verbs",
+                        lambda repo: rs.Registry(unresolved_without_resolver=[rel]))
+    census = _census()
+    census._declared_verbs(_REPO)
+    lines = [s for s in census._WALKED_SOURCES if "NO resolver" in s]
+    assert len(lines) == 1 and rel in lines[0], census._WALKED_SOURCES
