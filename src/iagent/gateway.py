@@ -10394,6 +10394,7 @@ async def generate_dagster_stream(
     entitled_domains: list[str] | None = None,
     entitlement_source: str = "fallback",
     caller_token: str = "",
+    rerun_ctx: dict | None = None,
 ) -> AsyncGenerator[str, None]:
     """THE OUTER BOUNDARY. Every turn that reaches here produces an artifact.
 
@@ -10427,6 +10428,17 @@ async def generate_dagster_stream(
     The artifact it writes is deliberately thin: id, question, who asked, `failed`, and the cause.
     A richer one would need the body's state, and needing the body's state is what made the gap.
     """
+    if rerun_ctx is not None:
+        # A re-run (slice 3): the pick's own direct path under the STORED answer's measure. It
+        # takes the caller's identity exactly as the normal stream does, and never routes.
+        async for _ev in _rerun_stream(
+            request, ctx=rerun_ctx, trace_id=trace_id, user_id=user_id,
+            user_persona=user_persona,
+            entitled_domains=entitled_domains, entitlement_source=entitlement_source,
+            caller_token=caller_token,
+        ):
+            yield _ev
+        return
     _wrote = False
     # ONE holder per stream, ONE `finally` below: whatever the body reserved and did not launch
     # is given back however the stream ends (an early return, an exception, a closed stream).
@@ -13980,6 +13992,9 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
         "subject": ri["subject_uri"], "instance_id": ri.get("subject_instance_id") or "",
         "settings": settings, "composed": composed, "cell": cell,
         "stored_method": _method_of(ri, ro), "question_text": rec.get("question_text") or "",
+        # The caller's authorization identity, the value `orchestrate` hands the normal stream as
+        # `user_email`. It travels in the context so the stream generator's own hop table is unchanged.
+        "caller": current_user.authz_id,
     }
 
 
@@ -14022,7 +14037,7 @@ def _rerun_settings(stored: dict, bindings: dict, declared: list) -> dict:
 
 async def _rerun_stream(
     request: "InterviewRequest", *, ctx: dict, trace_id: str = "", user_id: str = "",
-    user_email: str = "", entitlement_source: str = "fallback", caller_token: str = "",
+    entitlement_source: str = "fallback", caller_token: str = "",
     user_persona=None, entitled_domains=None,   # the request's DEFAULT cell: never dispatched under
 ) -> AsyncGenerator[str, None]:
     from iagent_pure.answer_controls import value_allowed
@@ -14030,9 +14045,10 @@ async def _rerun_stream(
 
     # STAMPED AT ADMISSION: server epoch ms, before dispatch, never the client's.
     accepted_at = int(time.time() * 1000)
+    user_email = ctx["caller"]
     session_id = request.session_id
     persona, domains = ctx["cell"] if ctx.get("cell") else (None, [])
-    bundle: dict = {
+    _artifact_bundle: dict = {
         "id": request.artifact_id or f"urn:li:answerArtifact:{session_id}-{uuid.uuid4().hex[:8]}",
         "question_text": ctx["question_text"],
         "message_id": session_id,
@@ -14056,20 +14072,20 @@ async def _rerun_stream(
 
     async def _end(outcome: str, cause: str | None = None, message: str = "",
                    kind: str = "verifying_route"):
-        bundle["outcome"] = outcome
+        _artifact_bundle["outcome"] = outcome
         if outcome != "applied":
-            bundle["status"] = "failed"
-            bundle["rendered_output"] = None
-            ri = dict(bundle["resolved_intent"])
+            _artifact_bundle["status"] = "failed"
+            _artifact_bundle["rendered_output"] = None
+            ri = dict(_artifact_bundle["resolved_intent"])
             ri.setdefault("failure_cause", {"exception": cause or outcome,
                                             "message": message, "where": "rerun"})
-            bundle["resolved_intent"] = ri
+            _artifact_bundle["resolved_intent"] = ri
         events = []
         if outcome != "applied":
             events.append(_perror(message, kind=kind, retryable=False, cause=cause or outcome))
         events.append(_sse("stream_end", json.dumps(
-            {"id": bundle["id"], "rerun_of": ctx["of"], "outcome": outcome})))
-        await _dispatch_answer_artifact(bundle)
+            {"id": _artifact_bundle["id"], "rerun_of": ctx["of"], "outcome": outcome})))
+        await _dispatch_answer_artifact(_artifact_bundle)
         return events
 
     if not ctx.get("composed", True):
@@ -14133,7 +14149,7 @@ async def _rerun_stream(
                 yield ev
             return
     if state["bad"]:
-        bundle["resolved_intent"]["settings"] = _rerun_settings(
+        _artifact_bundle["resolved_intent"]["settings"] = _rerun_settings(
             ctx["settings"], ctx["bindings"], state["declared"])
         for ev in await _end("value_refused", "value_refused",
                              f"value not in your options for {sorted(state['bad'])}"):
@@ -14144,7 +14160,7 @@ async def _rerun_stream(
                     for k, s, at in _direct_stages]
     for ev in stage_events:
         yield ev
-    bundle["resolved_intent"]["settings"] = _rerun_settings(
+    _artifact_bundle["resolved_intent"]["settings"] = _rerun_settings(
         ctx["settings"], ctx["bindings"], state["declared"])
     if direct.kind == direct_dispatch.FALL_BACK:
         gone = (direct_dispatch.VERB_NO_LONGER_COMPATIBLE in direct.reason
@@ -14170,29 +14186,19 @@ async def _rerun_stream(
             yield ev
         return
     async for ev in _stream_direct_outcome(
-        outcome=direct, bundle=bundle, session_id=session_id,
+        outcome=direct, bundle=_artifact_bundle, session_id=session_id,
         frontend_id=(request.frontend_id or ""),
         frontend_version=(request.frontend_version or ""),
         user_persona=persona or "",
     ):
         yield ev
     if isinstance(new_method, dict) and new_method:
-        bundle["resolved_intent"]["method"] = new_method
-    outcome = "applied" if bundle["status"] == "complete" else "failed"
-    bundle["outcome"] = outcome
+        _artifact_bundle["resolved_intent"]["method"] = new_method
+    outcome = "applied" if _artifact_bundle["status"] == "complete" else "failed"
+    _artifact_bundle["outcome"] = outcome
     yield _sse("stream_end", json.dumps(
-        {"id": bundle["id"], "rerun_of": ctx["of"], "outcome": outcome}))
-    await _dispatch_answer_artifact(bundle)
-
-
-def _stream_for(rerun_ctx):
-    """The generator `/orchestrate` streams: the re-run's for a re-run, else the ordinary one."""
-    if rerun_ctx is None:
-        return generate_dagster_stream
-
-    def _run(request, **kw):
-        return _rerun_stream(request, ctx=rerun_ctx, **kw)
-    return _run
+        {"id": _artifact_bundle["id"], "rerun_of": ctx["of"], "outcome": outcome}))
+    await _dispatch_answer_artifact(_artifact_bundle)
 
 
 @app.post("/orchestrate", tags=[MCP_TAG], dependencies=_mcp_door(), responses=MCP_REFUSAL_RESPONSES)
@@ -14405,7 +14411,7 @@ async def orchestrate(request: InterviewRequest, http_request: Request,
             # INSIDE the keepalive: `_keepalive_wrap` turns a producer exception into an error
             # event, so only here can the audit line say `outcome=error`.
             _audit_orchestrate_wrap(
-                _stream_for(_rerun_ctx)(
+                generate_dagster_stream(
                     request,
                     trace_id=_trace_id,
                     user_id=current_user.id,
@@ -14440,6 +14446,7 @@ async def orchestrate(request: InterviewRequest, http_request: Request,
                     # origin flag from auth.User down to the produced_for
                     # dict construction inside generate_dagster_stream.
                     entitlement_source=current_user.entitlement_source,
+                    rerun_ctx=_rerun_ctx,
                 ),
                 who=current_user.authz_id,
                 via=getattr(current_user, "azp", None) or "",

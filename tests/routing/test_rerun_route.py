@@ -73,9 +73,9 @@ def h(monkeypatch):
          "stream_reached": [], "cells_offered": ["CELL_B"], "owner": True, "newest": True,
          "stored_method": _METHOD, "stored_settings": dict(_STORED), "engine_method": _METHOD,
          "verbs": None, "hold": 0.0, "dispatch_raises": None, "override": None,
-         "t_dispatch": None}
+         "t_dispatch": None, "composed": True}
     monkeypatch.setattr(menu_blocks, "askable", lambda: menu_blocks.AskableMeasures(
-        True, [{"verb": _V, "cells": list(r["cells_offered"]), "subject": _SUBJ,
+        r["composed"], [{"verb": _V, "cells": list(r["cells_offered"]), "subject": _SUBJ,
                 "name": "n", "description": "d", "phrasings": [], "shape": None, "unit": None,
                 "example_ask": None, "group_label": None}], []))
 
@@ -148,12 +148,12 @@ def h(monkeypatch):
     monkeypatch.setattr(gw, "_rerun_newest_id", lambda _id: _NEW)
     monkeypatch.setattr(gw, "_resolve_ask_cell", lambda *a, **k: ("P1", ["CELL_A"], "default"))
 
-    def _stream_for(ctx):
-        def _run(request, **kw):
-            r["stream_reached"].append(ctx)
-            return gw._rerun_stream(request, ctx=ctx, **kw)
-        return _run
-    monkeypatch.setattr(gw, "_stream_for", _stream_for)
+    _real_rerun_stream = gw._rerun_stream
+
+    def _rerun_stream(request, *, ctx, **kw):
+        r["stream_reached"].append(ctx)
+        return _real_rerun_stream(request, ctx=ctx, **kw)
+    monkeypatch.setattr(gw, "_rerun_stream", _rerun_stream)
 
     async def go(rerun=None, **fields):
         req = gw.InterviewRequest(message=fields.pop("message", ""), session_id="s-rr",
@@ -161,7 +161,7 @@ def h(monkeypatch):
         ctx = await gw._rerun_prestream(req, _User())
         evs = [e async for e in gw._rerun_stream(
             req, ctx=ctx, user_persona="P1", entitled_domains=["CELL_A"], user_id="u1",
-            user_email="a@example.invalid", entitlement_source="none")]
+            entitlement_source="none")]
         return "".join(evs)
 
     async def orch(rerun=None, **fields):
@@ -192,7 +192,8 @@ async def test_flag_off_refuses_rerun_off_before_the_stream(h, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_control_flag_on_a_rerun_alone_reaches_the_stream(h):
-    assert await h["orch"]() is not None
+    resp = await h["orch"]()
+    _ = [c async for c in resp.body_iterator]      # the response streams: drive it
     assert len(h["stream_reached"]) == 1
 
 
@@ -506,3 +507,112 @@ async def test_the_writer_gets_the_four_fields_for_a_rerun_and_none_for_a_first_
     assert (first.rerun_of, first.accepted_at, first.outcome, first.rerun_cause) == (None,) * 4
     assert (rerun.rerun_of, rerun.accepted_at, rerun.outcome, rerun.rerun_cause) == (
         "o", 5, "applied", "control")
+
+
+# ── gov's four (issuecomment-7453425507) ────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_R5_a_403_from_the_lookup_answers_exactly_as_a_missing_answer(h, monkeypatch):
+    """`_entitled_artifact_rec` raises 403 for a caller with no identity. A re-run reports it as
+    the SAME 404 and the SAME body as a missing answer, so a stranger cannot tell the two apart."""
+    async def _no_identity(_id, _user):
+        raise HTTPException(status_code=403, detail="no identity")
+    monkeypatch.setattr(gw, "_entitled_artifact_rec", _no_identity)
+    with pytest.raises(HTTPException) as forbidden:
+        await h["orch"](rerun={"of": "nope"})
+    async def _missing(_id, _user):
+        raise HTTPException(status_code=404, detail="not there")
+    monkeypatch.setattr(gw, "_entitled_artifact_rec", _missing)
+    with pytest.raises(HTTPException) as missing:
+        await h["orch"](rerun={"of": "nope"})
+    assert forbidden.value.status_code == missing.value.status_code == 404
+    assert forbidden.value.detail == missing.value.detail == f"no artifact {'nope'!r} for you"
+    assert h["stream_reached"] == [] and h["bundles"] == []
+
+
+@pytest.mark.asyncio
+async def test_M1_a_stored_method_the_lookup_no_longer_returns_is_measure_refused(h):
+    """The stored answer has a method; the current run returns none. That is a change, not a
+    pass: `measure_refused`, with no figure on the stream or in the store."""
+    h["engine_method"] = None
+    blob = await h["go"]({"of": _OLD})
+    b = h["bundles"][-1]
+    assert b["outcome"] == "measure_refused" and "measure_changed" in blob
+    assert _renders(h) == 0 and "final_payload" not in blob
+    assert b["rendered_output"] is None and b["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_C1_an_unreadable_askable_list_is_failed_and_dispatches_nothing(h):
+    h["composed"] = False
+    blob = await h["go"]({"of": _OLD})
+    assert _outcome(h) == "failed" and "rerun_cannot_check" in blob
+    assert h["dispatch"] == [], "a re-run dispatched with no list to check against"
+    assert _renders(h) == 0 and "engine" not in h and h["launch"] == []
+    h["composed"], h["bundles"] = True, []              # the control: the list reads
+    await h["go"]({"of": _OLD})
+    assert _outcome(h) == "applied" and len(h["dispatch"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_V1_a_mandatory_param_with_no_value_and_no_default_is_value_refused(h):
+    h["stored_settings"] = {"cpi_floor": _STORED["cpi_floor"]}      # `period` was never bound
+    blob = await h["go"]({"of": _OLD})
+    assert _outcome(h) == "value_refused" and "value_refused" in blob
+    assert "engine" not in h, "the engine ran with a mandatory param unbound"
+    assert _renders(h) == 0 and h["launch"] == []
+    # The dispatch IS entered (`accept_slots` runs inside it); the engine post double is not.
+    assert "final_payload" not in blob and h["bundles"][-1]["rendered_output"] is None
+
+
+# ── A2 (gov): the re-run's dispatch hop carries the caller's identity as the normal stream does ──
+
+def _on_behalf_of_in(fn_name):
+    import ast
+    tree = ast.parse((_REPO / "src" / "iagent" / "gateway.py").read_text(encoding="utf-8"))
+    fn = next(n for n in ast.walk(tree)
+              if isinstance(n, (ast.AsyncFunctionDef, ast.FunctionDef)) and n.name == fn_name)
+    hops = [c for c in ast.walk(fn) if isinstance(c, ast.Call) and c.args
+            and ast.unparse(c.args[0]) == "dispatch_pre_resolved"]
+    return [{k.arg: ast.unparse(k.value) for k in c.keywords}.get("on_behalf_of") for c in hops]
+
+
+def test_the_rerun_hop_passes_on_behalf_of_exactly_as_the_normal_stream_does():
+    normal = _on_behalf_of_in("_generate_dagster_stream_inner")
+    rerun = _on_behalf_of_in("_rerun_stream")
+    assert normal == ["user_email or ''"], normal       # the control: the form it is compared to
+    assert rerun == normal, rerun
+
+
+def _src_fn(fn_name):
+    import ast
+    tree = ast.parse((_REPO / "src" / "iagent" / "gateway.py").read_text(encoding="utf-8"))
+    return next(n for n in ast.walk(tree)
+                if isinstance(n, (ast.AsyncFunctionDef, ast.FunctionDef)) and n.name == fn_name)
+
+
+def test_the_callers_identity_in_the_context_is_the_value_orchestrate_hands_the_stream():
+    """ctx["caller"] is assigned from `current_user.authz_id` (what orchestrate passes as
+    `user_email=`), and `_rerun_stream`'s `user_email` is read from ctx["caller"] and nothing else."""
+    import ast
+    fn = _src_fn("_rerun_prestream")
+    callers = [ast.unparse(v) for d in ast.walk(fn) if isinstance(d, ast.Dict)
+               for k, v in zip(d.keys, d.values)
+               if isinstance(k, ast.Constant) and k.value == "caller"]
+    assert callers == ["current_user.authz_id"], callers
+    orch = _src_fn("orchestrate")
+    passed = [ast.unparse(k.value) for c in ast.walk(orch) if isinstance(c, ast.Call)
+              and ast.unparse(c.func) == "generate_dagster_stream"
+              for k in c.keywords if k.arg == "user_email"]
+    assert passed == ["current_user.authz_id"], passed      # the control: the value compared to
+    rs = _src_fn("_rerun_stream")
+    assigns = [ast.unparse(a.value) for a in ast.walk(rs) if isinstance(a, ast.Assign)
+               and any(isinstance(t, ast.Name) and t.id == "user_email" for t in a.targets)]
+    assert assigns == ["ctx['caller']"], assigns
+
+
+@pytest.mark.asyncio
+async def test_the_rerun_dispatch_receives_the_callers_identity(h):
+    await h["go"]({"of": _OLD})
+    (call,) = h["dispatch"]
+    assert call["on_behalf_of"] == "a@example.invalid"
