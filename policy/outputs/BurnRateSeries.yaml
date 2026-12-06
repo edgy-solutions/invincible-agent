@@ -5,9 +5,9 @@ grain: [period]
 dimensions: {}
 period: {label: "Period", refers_to: {class: "http://invincible-agent/fin#FiscalPeriod"}, calendar: dataset}
 measures:
-  burn: {label: "Burn", unit: "USD", additive_over: [period]}
-  planned: {label: "Plan", unit: "USD", additive_over: [period]}
-  cum_burn: {label: "Burn to date", unit: "USD"}
-  cum_planned: {label: "Plan to date", unit: "USD"}
-  trailing_rate: {label: "Trailing burn rate", unit: "USD"}
+  burn: {label: "Burn", unit: contract, additive_over: [period]}
+  planned: {label: "Plan", unit: contract, additive_over: [period]}
+  cum_burn: {label: "Burn to date", unit: contract}
+  cum_planned: {label: "Plan to date", unit: contract}
+  trailing_rate: {label: "Trailing burn rate", unit: contract}
   runway_periods: {label: "Runway", unit: "periods"}
