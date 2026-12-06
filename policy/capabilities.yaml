@@ -1,0 +1,107 @@
+# The grouping of OpenDDIL's capability file. HAND-WRITTEN: the grouping is a judgment.
+# The verb and Protocol lists are NOT: scripts/generate_capability_file.py requires every
+# registered verb and every SDK Protocol to appear here, and every entry here to exist.
+# Output: policy/generated/capabilities.openddil.yaml. Nothing in iagent's runtime reads either.
+
+capabilities:
+  - id: program-finance
+    title: Program finance measures
+  - id: cost-analysis
+    title: Cost analysis
+  - id: planning
+    title: Planning and capability roadmaps
+  - id: safety-risk
+    title: Hazards, failures and risk
+  - id: sustainment
+    title: Sustainment knowledge
+  - id: knowledge-lookup
+    title: Lookups across the knowledge graph
+  - id: entity-resolution
+    title: Find and list instances
+  - id: data-analysis
+    title: Analyse a dataset
+  - id: metadata-catalog
+    title: Dataset and lineage metadata
+  - id: canvas
+    title: Canvases and their seeding
+  - id: mesh-access
+    title: Governed access to graph, vectors, artifacts and data (SDK)
+  - id: identity-delegation
+    title: Acting for a person by declared delegation (SDK)
+
+# verb -> capability id, or `none` (serves no capability; never left out)
+verbs:
+  mesh:analyzeDataset: data-analysis
+  mesh:analyzeWithCodeAgent: none
+  mesh:assessDeferralRisk: safety-risk
+  mesh:assessImpact: metadata-catalog
+  mesh:checkFreshness: metadata-catalog
+  mesh:costCategoryBreakdown: cost-analysis
+  mesh:costLaborComposition: cost-analysis
+  mesh:costLotBreakdown: cost-analysis
+  mesh:costLotCostingReview: cost-analysis
+  mesh:costPriceComposition: cost-analysis
+  mesh:costRateAssumptions: cost-analysis
+  mesh:costRateComparison: cost-analysis
+  mesh:costSupplierConcentration: cost-analysis
+  mesh:costUnitPriceTrend: cost-analysis
+  mesh:describeAsset: metadata-catalog
+  mesh:draftRiskAssessment: safety-risk
+  mesh:enumerateCatalog: metadata-catalog
+  mesh:enumerateInstances: entity-resolution
+  mesh:explain: knowledge-lookup
+  mesh:failureTrendForThisPlatformByMonth: safety-risk
+  mesh:filterByTag: metadata-catalog
+  mesh:finBurnRate: program-finance
+  mesh:finCalendarPeriods: program-finance
+  mesh:finDrillRows: program-finance
+  mesh:finEacCalculation: program-finance
+  mesh:finEacComparison: program-finance
+  mesh:finFundingStatus: program-finance
+  mesh:finHierarchyChildren: program-finance
+  mesh:finPerformanceIndices: program-finance
+  mesh:finProgramBrief: program-finance
+  mesh:finVarianceAnalysis: program-finance
+  mesh:finVarianceDrivers: program-finance
+  mesh:findOrphanedHazards: safety-risk
+  mesh:findSchema: metadata-catalog
+  mesh:lookupOwnership: metadata-catalog
+  mesh:packageExport: cost-analysis
+  mesh:planCapabilityPath: planning
+  mesh:planCommitScenario: planning
+  mesh:planCostCurve: planning
+  mesh:planCoverageGap: planning
+  mesh:planDependencyNeighborhood: planning
+  mesh:planDependencyViolations: planning
+  mesh:planDiff: planning
+  mesh:planFundingGap: planning
+  mesh:planMaturityGrid: planning
+  mesh:planProcessEvolution: planning
+  mesh:planSchedule: planning
+  mesh:planSessionChanges: planning
+  mesh:planSiteLoad: planning
+  mesh:planTechFootprint: planning
+  mesh:proposeDisposition: sustainment
+  mesh:queryKnowledgeGraph: knowledge-lookup
+  mesh:resolveInstance: entity-resolution
+  mesh:retrieveKnowledge: knowledge-lookup
+  mesh:seedCanvas: canvas
+  mesh:seedPortfolioCanvas: canvas
+  mesh:traceLineage: metadata-catalog
+  mesh:whatFailedOnThisPart: safety-risk
+  mesh:whereIsThisPartUsed: knowledge-lookup
+  mesh:whichPartsDoesThisNoticeAffect: knowledge-lookup
+
+# SDK Protocol -> capability id, or `none`
+protocols:
+  Embedder: mesh-access
+  MeshArtifacts: mesh-access
+  MeshData: mesh-access
+  MeshGraph: mesh-access
+  MeshGraphWriter: mesh-access
+  MeshOntology: mesh-access
+  MeshOntologyWriter: mesh-access
+  MeshVectors: mesh-access
+  MeshVectorsWriter: mesh-access
+  SystemOfRecordConnector: mesh-access
+  SystemOfRecordQuery: mesh-access
