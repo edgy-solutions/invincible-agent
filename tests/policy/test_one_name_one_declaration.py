@@ -25,7 +25,9 @@ SHIPPED = Path(__file__).resolve().parents[2] / "policy" / "outputs"
 
 
 def _dated_declarations(rows=None) -> dict[str, dict[str, tuple[str, ...]]]:
-    """{measure name: {row class name: additive_over}} over the rows whose grain has the period."""
+    """{measure name: {row output URI: additive_over}} over the rows whose grain has the period. Keyed
+    by the whole URI, not the class name after `#`: two namespaces may each declare a class of the
+    same name, and a key by class name would let one row overwrite the other unseen."""
     out: dict[str, dict[str, tuple[str, ...]]] = defaultdict(dict)
     for row in (orows.load_output_rows(SHIPPED) if rows is None else rows).values():
         if isinstance(row.grain, str) or orows.PERIOD not in row.grain:
@@ -33,7 +35,7 @@ def _dated_declarations(rows=None) -> dict[str, dict[str, tuple[str, ...]]]:
         if isinstance(row.measures, str):  # `per_row`: no declared names
             continue
         for name, measure in row.measures.items():
-            out[name][row.output.rsplit("#", 1)[-1]] = tuple(measure.additive_over)
+            out[name][row.output] = tuple(measure.additive_over)
     return out
 
 
@@ -67,3 +69,20 @@ def test_the_check_fires_on_the_state_before_the_ruling():
                                         {**grid.measures, "required": old}, grid.source)
     bad = _disagreements(_dated_declarations(rows))
     assert len(bad) == 1 and bad[0].startswith("required:") and "FundingStatusGrid" in bad[0] and "FundingGapSet" in bad[0], bad
+
+
+def test_two_classes_of_one_name_in_two_namespaces_are_two_rows():
+    """Two output URIs that end in the same class name are two rows. This copies FundingGapSet to a
+    second namespace, in memory, with `required` no longer additive over the period, and asserts the
+    check names both URIs."""
+    rows = dict(orows.load_output_rows(SHIPPED))
+    gap = next(r for r in rows.values() if r.output.endswith("#FundingGapSet"))
+    assert orows.PERIOD in gap.measures["required"].additive_over
+    namespace, cls = gap.output.rsplit("#", 1)
+    twin = f"{namespace}-twin#{cls}"
+    assert twin not in rows
+    flat = orows.Measure(gap.measures["required"].label, gap.measures["required"].unit, ())
+    rows[twin] = orows.OutputRow(twin, gap.grain, gap.dimensions, gap.period,
+                                 {**gap.measures, "required": flat}, gap.source)
+    bad = _disagreements(_dated_declarations(rows))
+    assert any(b.startswith("required:") and gap.output in b and twin in b for b in bad), bad
