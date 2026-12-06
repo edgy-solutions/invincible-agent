@@ -580,6 +580,13 @@ def _seed_row(fn: str):
     return row if row is not None and row.source == measure_verbs.SOURCE_SEED else None
 
 
+def _builtin_row(fn: str):
+    """The row naming the BUILT-IN `fn`, whatever its source, or None. A built-in's row opts in to
+    `group_by` / `filter` (`measure_verbs.GROUPABLE_BUILTINS`); `_seed_row` is the same lookup narrowed
+    to the seed."""
+    return None if fn in DECLARED else SOURCES.get(fn)
+
+
 def _reads_a_version(fn: str) -> bool:
     """Whether `fn` is a BUILT-IN measure that reads the deployment dataset's rows (`_asset_state`): the
     ones that take a `version` when the contract declares versions. Not a declared row, not a lookup
@@ -1306,12 +1313,53 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
     asked = params if version is None else {**params, "version": version}  # what the answer is addressed by
     fparams = params if version is None else {k: v for k, v in params.items() if k != "version"}
 
+    # A BUILT-IN WHOSE ROW OPTS IN to `group_by` / `filter` (design note 3.2). A request naming neither
+    # control is answered as it always was (this built-in has shipped answers, and the export profiles read
+    # it: it is NOT held to additivity), and the envelope only says the controls are offered.
+    opt = _builtin_row(fn)
+    opted = opt is not None and bool(opt.controls)
+    named = opted and any(k in params for k in grouping.CONTROL_PARAMS)
+    group_by: list[str] = []
+    filters: list[dict[str, Any]] = []
+    contract = None
+    if opted:
+        urn = asset_inputs.dataset_urn()
+        if urn is not None:  # never a seed row: the loader refuses a seed row with controls
+            with _asset_read_errors(urn):
+                contract = asset_inputs.dataset_contract()
+    if named:
+        fparams = {k: v for k, v in fparams.items() if k not in grouping.CONTROL_PARAMS}
+        try:
+            group_by, filters = grouping.parse(
+                params, max_group_by=opt.group_by_max, group_by_declared=bool(opt.group_by_max),
+                filter_declared=opt.filterable)
+            grouping.check_dimensions(group_by, filters, () if contract is None else grouping.declared_dimensions(
+                contract, row_params=("program_id", "ca_id", "window", "version"),  # it reads one version
+                exclude=(contract.scope, contract.period_column)))
+        except grouping.Refused as exc:
+            raise HTTPException(status_code=422, detail=exc.detail) from exc
+
     try:
         # THE SAME SELECTION `_declared_envelope` makes: with the flag set a built-in computes over
         # the asset as the caller (ruled 2026-11-08), unless its row declares `source: seed`.
         receipts: list[dict[str, Any]] = []
-        state, source = _measure_source(fn, fparams, receipts, version)
-        rows = func(state, **_state_params(fparams, source))
+        if named and contract is not None:
+            states, source = _measure_source(
+                fn, fparams, receipts, version,
+                controls={"group_by": group_by, "filters": filters, "reads_budget": None})
+            parts = []
+            for group, one in states:
+                part = func(one, **_state_params(fparams, source))
+                if group:
+                    part = [{"period": r["period"], "group": dict(group),
+                             **{k: v for k, v in r.items() if k != "period"}} for r in part]
+                parts.append(part)
+            rows = [r for part in parts for r in part]
+            state = None
+        else:
+            state, source = _measure_source(fn, fparams, receipts, version)
+            rows = func(state, **_state_params(fparams, source))
+            parts = [rows]
     except MethodRequired as exc:
         # THE SECOND GATE. Unreachable through this route (the declaration check above fires
         # first) and kept anyway, because ADR-0045 requires the refusal to live in the VERB
@@ -1328,7 +1376,8 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
     except TypeError as exc:
         raise HTTPException(status_code=400, detail=f"bad params for {fn}: {exc}") from exc
 
-    opens = fn in drill.BUILTIN_OPENS and source is not None and source["kind"] == "asset"
+    controls_said = {"group_by": group_by, "filter": filters}  # a name, so the wire census sees one key, `controls`
+    opens = fn in drill.BUILTIN_OPENS and source is not None and source["kind"] == "asset" and state is not None
     if opens:
         # Each ranked row opens to the dataset rows its amount was computed from: counted from the
         # frame the state's facts came from (one read), never a second one.
@@ -1375,16 +1424,17 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         # ABSENT WHEN THERE IS NOTHING TO SAY. A verdict key holding None would make the card
         # render an empty caption slot; omission is the honest-absence rule this envelope
         # already follows for `value_unit`.
+        # More than one group: a verdict (and the summary and restatements below) would describe one group only.
         **(
             {"verdict": _v}
-            if fn in measures.VERDICT and (_v := measures.VERDICT[fn](rows)) is not None
+            if len(parts) <= 1 and fn in measures.VERDICT and (_v := measures.VERDICT[fn](rows)) is not None
             else {}
         ),
         # ENVELOPE FACTS DERIVED FROM THE ROWS. Merged rather than copied onto each row: a
         # per-row copy of an envelope fact is a fact that can disagree with itself.
         **(
             measures.SUMMARY[fn](rows) or {}
-            if fn in measures.SUMMARY else {}
+            if len(parts) <= 1 and fn in measures.SUMMARY else {}
         ),
         **({"limits": {"max_rows": asset_inputs.drill_max_rows()}} if opens else {}),
         # A BUILT-IN ROW'S RESTATEMENTS (Q6), filled from the rows above and ABSENT WHEN THE ROW
@@ -1392,8 +1442,11 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         # under `explanations_withheld`, never served partly filled.
         # Two literal keys, each its own conditional spread, so the wire census reads both names
         # (an opaque `**helper()` is a key source it cannot see).
-        **({"explanations": _ex} if (_ex := (_exw := _explanations_of(fn, rows))[0]) else {}),
-        **({"explanations_withheld": _wh} if (_wh := _exw[1]) else {}),
+        **({"explanations": _ex} if len(parts) <= 1 and (_ex := (_exw := _explanations_of(fn, rows))[0]) else {}),
+        **({"explanations_withheld": _wh} if len(parts) <= 1 and (_wh := _exw[1]) else {}),
+        # An opted-in built-in says the controls are offered, and over the asset its grain.
+        **({"grain": _grain(contract, group_by)} if opted and contract is not None else {}),
+        **({"controls": controls_said} if opted else {}),
         "rows": rows,
     }
 

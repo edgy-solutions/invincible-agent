@@ -12,7 +12,8 @@ place, and so the image carries the path. Its row `fin_funding_status.yaml` is a
 seed (`source: seed`, `reason: contract carries no funding lines yet`, `ratified_by: owner`)
 until the EV contract carries funding lines (ruled 2026-11-09). A row naming a built-in may carry
 only `measure_id`, `source`, `reason`, `ratified_by`, `name` and `description` (together) and, with them,
-`example_ask`, `group_label` and `default_version`;
+`example_ask`, `group_label` and `default_version`, and `inputs` for `fin_performance_indices` only, carrying only
+the two controls (`group_by`, `filter`) under `params` (refused on a `source: seed` row);
 anything else is refused at load. `source` stays required on every such row (an overlay row replaces
 the seed row whole, so a row that left it out would move funding off `seed`). `name` and
 `description` list the built-in in the askable list (each a non-empty string, both or neither; a row

@@ -163,7 +163,10 @@ _SOURCES = frozenset({SOURCE_ASSET, SOURCE_SEED})
 _SOURCE_KEYS = frozenset({"measure_id", "source", "reason", "ratified_by"})
 #: A built-in's row may also list it (`name` and `description`, together): the askable list.
 _BUILTIN_ROW_KEYS = _SOURCE_KEYS | {"name", "description", "example_ask", "group_label",
-                                  "explanations", "default_version"}
+                                  "explanations", "default_version", "inputs"}
+#: The built-ins whose row may opt in to `group_by` / `filter` (design note section 3.2): each reads
+#: one Decimal per keyword from a state, so a grouping runs the same function once per group.
+GROUPABLE_BUILTINS = frozenset({"fin_performance_indices"})
 #: Optional listing fields, on a declared row and on a built-in's listing row: a non-empty string.
 _LISTING_KEYS = ("example_ask", "group_label")
 #: The render shapes this engine's runner fills: one declared series per period. A MECHANISM list,
@@ -260,6 +263,15 @@ class SourceRow:
     #: The version a built-in reads when the caller names none, over a deployment dataset that declares
     #: versions. "" = undeclared: then the version must be spoken.
     default_version: str = ""
+    #: As on `MeasureVerbRow`: `group_by_max` is 0 when the row declares no `group_by`; `filterable` is
+    #: True when it declares `filter`. Only a groupable built-in's row may (`GROUPABLE_BUILTINS`).
+    group_by_max: int = 0
+    filterable: bool = False
+
+    @property
+    def controls(self) -> tuple[str, ...]:
+        """The control params this row declares, in the order `group_by`, `filter`."""
+        return (*(("group_by",) if self.group_by_max else ()), *(("filter",) if self.filterable else ()))
 
 
 @dataclass(frozen=True)
@@ -629,6 +641,29 @@ def _check_variances(ds: dict, params: tuple[str, ...] = (), default_version: st
 
 
 _CONTROL_PARAMS = ("group_by", "filter")
+
+
+def _seed_controls_refusal(mid: str) -> str:
+    """The one refusal of a `source: seed` row that opts in: the seed has no dimensions."""
+    return f"row {mid!r}: group_by/filter on a source: seed row; the seed has no dimensions"
+
+
+def _builtin_controls(mid: str, raw: dict) -> tuple[int, bool]:
+    """`(group_by max, filterable)` of a built-in's `inputs`: a mapping with the one key `params`, whose keys are
+    only the control params, checked as a declared row's are. Only `GROUPABLE_BUILTINS`, and never over the seed."""
+    if mid not in GROUPABLE_BUILTINS:
+        raise ValueError(f"measure_id {mid!r}: group_by/filter on a built-in: only {sorted(GROUPABLE_BUILTINS)}")
+    if raw["source"] == SOURCE_SEED:
+        raise ValueError(_seed_controls_refusal(mid))
+    inputs = raw["inputs"]
+    if not isinstance(inputs, dict) or set(inputs) != {"params"} or not isinstance(inputs["params"], dict):
+        raise ValueError(f"row {mid!r}: inputs on a built-in is {{params: {{group_by, filter}}}} and nothing else; "
+                         f"it carries {sorted(inputs) if isinstance(inputs, dict) else inputs!r}")
+    other = sorted(set(inputs["params"]) - set(_CONTROL_PARAMS))
+    if other:
+        raise ValueError(f"row {mid!r}: inputs.params carries {other}; a built-in's row declares only "
+                         f"{list(_CONTROL_PARAMS)}")
+    return _check_controls(mid, inputs["params"], False, True)
 
 
 def _check_controls(mid: str, params: dict, series_dataset: bool,
@@ -1035,9 +1070,11 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         if extras and not listed:
             raise ValueError(f"a built-in's row carries {', '.join('`'+k+'`' for k in sorted(extras))} only with `name` and "
                              f"`description`: they describe a listing, and this row lists nothing")
+        group_by_max, filterable = _builtin_controls(raw["measure_id"], raw) if "inputs" in raw else (0, False)
         return SourceRow(raw["measure_id"], *_source(raw),
                          name=raw.get("name", "").strip(), description=raw.get("description", "").strip(),
-                         explanations=explanations, default_version=default_version, **extras)
+                         explanations=explanations, default_version=default_version,
+                         group_by_max=group_by_max, filterable=filterable, **extras)
     moved = sorted(k for k in _MOVED_OUTPUT_KEYS if isinstance(raw.get("outputs"), dict)
                    and k in raw["outputs"])
     if moved:
@@ -1099,7 +1136,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
     declared_params = {n: d for n, d in inputs["params"].items() if n not in _CONTROL_PARAMS}
     if (kind == KIND_STATE and raw.get("source", SOURCE_ASSET) == SOURCE_SEED
             and any(k in inputs["params"] for k in _CONTROL_PARAMS)):
-        raise ValueError(f"row {mid!r}: group_by/filter on a source: seed row; the seed has no dimensions")
+        raise ValueError(_seed_controls_refusal(mid))
     group_by_max, filterable = _check_controls(mid, inputs["params"], series_kind, kind == KIND_STATE)
     params = tuple(declared_params)
     allowed_params = _DATASET_PARAMS if kind == KIND_DATASET else _PARAMS

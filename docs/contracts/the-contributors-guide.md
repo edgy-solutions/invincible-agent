@@ -236,7 +236,8 @@ periods:
 something. A cost for one cost element can be added across cost elements, work packages and periods, so
 it lists all three. Grouping adds up (collapses) every grain column you did not group by, so **a column is
 refused for a grouping if it is not additive over a column that grouping collapses.** A column with no
-`additive_over` is additive over nothing (`grouping.py:127`, `check_additive`, in code).
+`additive_over` is additive over nothing (`grouping.py:127`, `check_additive`, in code). A state read
+is of one version, so its grouping collapses nothing over the version column; the amounts need not list it.
 
 Worked, with the contract above, for a series row that sums `bcwp` per period:
 
@@ -339,7 +340,15 @@ rules hold for a state row:
 - **A `source: seed` state row cannot opt in.** The seed has no dimensions, so a seed row that names
   `group_by` or `filter` is refused at load.
 
-**Not built.** Grouping and filtering on anything but a dataset series row or a state row. A flow row
+**The built-in `fin_performance_indices`** opts in through its own row, the same way (`inputs.params`, with
+only the two controls). Its function already takes one amount per keyword, so CPI and SPI by any dimension
+need no new algorithm. A request naming neither control is answered exactly as before (it has shipped
+answers, and the export profiles read it), so it is not held to additivity; the envelope only adds
+`controls` (and `grain` over the asset). Grouped, it reads no budget, so the budget rules above do not apply.
+
+**Not built.** Grouping and filtering on anything but a dataset series row, a state row or the built-in
+`fin_performance_indices`. The other built-ins do not opt in: a row naming one with `inputs` is refused at
+load. A flow row
 groups along its declared path only; a variance-candidates row groups at one level, set in the selection
 file (chapter 4); the built-in `fin_variance_drivers` takes a `level`. Controls on a canvas, and the interactive re-run route, are not built either
 (design: note sections 9, 10 and 17).
@@ -376,8 +385,8 @@ Each quote below was copied from the code; its place is in the comment beside it
 | `` is personal data; a dimension's values are `` <!-- agent_fleet/utils/dataset_contracts.py:612 --> | load | a `personal_data` column is listed as a dimension | take it out of `dimensions` |
 | `` is neither `{class: <URI>}` nor `attribute` `` <!-- agent_fleet/utils/dataset_contracts.py:353 --> | load | `refers_to` is some other word, or a CURIE | write a full URI or `attribute` |
 | `` is additive over `` ... `` which no column declares `` <!-- agent_fleet/utils/dataset_contracts.py:429 --> | load | `additive_over` names a column the contract has not declared | name a declared column |
-| `` row {mid!r}: group_by/filter: only a dataset series row or a state row `` <!-- agent_fleet/finance_agent/measure_verbs.py:644 --> | load | `group_by` or `filter` on a row that is neither a dataset series row nor a state row | remove the control, or draw the row as a series |
-| `` inputs.params.group_by.max is `` ... `` it is an integer from 1 to 3 `` <!-- agent_fleet/finance_agent/measure_verbs.py:659 --> | load | `max` is missing, zero, above 3 or not an integer | an integer from 1 to 3 |
+| `` row {mid!r}: group_by/filter: only a dataset series row or a state row `` <!-- agent_fleet/finance_agent/measure_verbs.py:679 --> | load | `group_by` or `filter` on a row that is neither a dataset series row nor a state row | remove the control, or draw the row as a series |
+| `` inputs.params.group_by.max is `` ... `` it is an integer from 1 to 3 `` <!-- agent_fleet/finance_agent/measure_verbs.py:695 --> | load | `max` is missing, zero, above 3 or not an integer | an integer from 1 to 3 |
 | `{"refused": "bad_control", ...}` <!-- agent_fleet/finance_agent/grouping.py:34 --> | request | a control has the wrong shape (a duplicate, a non-list, an empty `in`) | send the shape in adding-a-measure-by-declaration.md section 6 |
 | `{"refused": "dimension_not_offered", ...}` <!-- agent_fleet/finance_agent/grouping.py:100,102 --> | request | the dimension is not offered (unknown, personal, the scope, the period, or undeclared) | name a dimension the contract declares |
 | `{"refused": "value_not_offered", ...}` <!-- agent_fleet/finance_agent/grouping.py:117 --> | request | a filter value is not one the person can read | pick a value from the person's own |
@@ -448,8 +457,8 @@ returns under `detail.error`, with status 422; the engine keeps running.
 | `` holds both bounds and needs `rule` `` <!-- agent_fleet/finance_agent/variance_selection.py:228 --> | start | `amount` and `percent` with no `rule` | add `rule: both` or `rule: either` |
 | `` holds one bound, and `rule` combines two `` <!-- agent_fleet/finance_agent/variance_selection.py:230 --> | start | a `rule` with one bound | remove the `rule` |
 | `` declare the same program_id `` <!-- agent_fleet/finance_agent/variance_selection.py:255 --> | start | two files in one directory for one program | keep one file per program per directory |
-| `selection_not_declared` <!-- agent_fleet/finance_agent/main.py:1812 --> | ask | no file for the program | add the program's file |
-| `selection_level_not_held` <!-- agent_fleet/finance_agent/main.py:1826 --> | ask | `level` is not a level of the row, or is below the control account | name a level at or above the control account |
+| `selection_not_declared` <!-- agent_fleet/finance_agent/main.py:1864 --> | ask | no file for the program | add the program's file |
+| `selection_level_not_held` <!-- agent_fleet/finance_agent/main.py:1878 --> | ask | `level` is not a level of the row, or is below the control account | name a level at or above the control account |
 
 ---
 
@@ -497,10 +506,10 @@ Quoted from `agent_fleet/finance_agent/measure_verbs.py`, for the built rules of
 
 | the refusal | when | the cause | the fix |
 |---|---|---|---|
-| `` imports `` ... `` ; a measure module imports only `` <!-- agent_fleet/finance_agent/measure_verbs.py:1218 --> | start | the module imports something off the list | remove the import; compute with `Decimal` and the standard library only |
-| `` declares no VERSION, so it has no manifest `` <!-- agent_fleet/finance_agent/measure_verbs.py:1223 --> | start | no `VERSION` in the module | add `VERSION = "1.0.0"` |
-| `` row says version `` ... `` the two must agree `` <!-- agent_fleet/finance_agent/measure_verbs.py:1226 --> | start | the row's `computation.version` differs from `VERSION` | make them equal |
-| `` has no function `` <!-- agent_fleet/finance_agent/measure_verbs.py:1230 --> | start | the row names a function the module lacks | fix the name |
+| `` imports `` ... `` ; a measure module imports only `` <!-- agent_fleet/finance_agent/measure_verbs.py:1259 --> | start | the module imports something off the list | remove the import; compute with `Decimal` and the standard library only |
+| `` declares no VERSION, so it has no manifest `` <!-- agent_fleet/finance_agent/measure_verbs.py:1264 --> | start | no `VERSION` in the module | add `VERSION = "1.0.0"` |
+| `` row says version `` ... `` the two must agree `` <!-- agent_fleet/finance_agent/measure_verbs.py:1268 --> | start | the row's `computation.version` differs from `VERSION` | make them equal |
+| `` has no function `` <!-- agent_fleet/finance_agent/measure_verbs.py:1271 --> | start | the row names a function the module lacks | fix the name |
 
 There are no refusals to list for the proposed parts, because they are not in the code.
 
