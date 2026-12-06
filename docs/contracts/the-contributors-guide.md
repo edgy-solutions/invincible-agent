@@ -95,7 +95,7 @@ The real-dataset guide (its section 8) lists the rows of `policyOverlay.componen
 
 Each directory is read when the engine starts. For the variance-selection directory, a directory that
 does not exist is treated as empty and logged as a warning, not refused (`variance_selection.py:249`,
-in code), several directories in one variable are separated by `:`, and a later directory's row for the
+in code), several directories in one variable are separated by `os.pathsep` (`:` in the pods), and a later directory's row for the
 same program replaces the earlier one. The other directories follow the rules in
 [finance-overlays.md](finance-overlays.md); this guide has not re-checked each of them.
 
@@ -244,7 +244,7 @@ Worked, with the contract above, for a series row that sums `bcwp` per period:
   `cost_element`, and `bcwp` lists both. The figures are summed to one row per group and period.
 - *Refused.* Change `bcwp` to `additive_over: [work_package, period]`, so it no longer lists
   `cost_element`. The same request is refused, `not_additive`, naming the keyword, the column and the
-  first column it is not additive over. The fix is to add `cost_element` if it is really a period amount
+  alphabetically first column it is not additive over. The fix is to add `cost_element` if it is really a period amount
   you may add across cost elements, or to group by `cost_element` so it is not collapsed.
 
 The built-in measures use the budget differently: the budget is one number for a whole work package, so
@@ -423,8 +423,9 @@ deployment's default for that row, **not a per-program choice**.
 
 ### When it refuses
 
-Each quote is copied from `agent_fleet/finance_agent/variance_selection.py`, and a bad file stops the
-engine from starting, naming the file.
+The start refusals are copied from `agent_fleet/finance_agent/variance_selection.py`, and a bad file stops
+the engine from starting, naming the file. The two ask refusals at the end are names the variance route
+returns under `detail.error`, with status 422; the engine keeps running.
 
 | the refusal | when | the cause | the fix |
 |---|---|---|---|
