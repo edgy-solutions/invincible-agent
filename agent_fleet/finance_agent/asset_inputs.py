@@ -40,6 +40,11 @@ except ImportError:
         ControlAccount, FinanceState, NotInModel, PeriodFact, Program, WorkPackage,
     )
 
+try:  # the built-ins' tables (the undeclared currency), with the same two-way import
+    import measures as _measures
+except ImportError:
+    from agent_fleet.finance_agent import measures as _measures
+
 try:  # the declared fiscal calendars, with the same two-way import
     import fiscal_calendar as _fiscal_calendar
 except ImportError:
@@ -610,7 +615,7 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
 def contract_currency(contract: Any) -> str:
     """The unit the contract's amounts are labelled in: its `currency`, or USD when it declares none
     (for one release; `check_config` warns at boot)."""
-    return contract.currency if contract.currency is not None else "USD"
+    return contract.currency if contract.currency is not None else _measures.UNDECLARED_CURRENCY
 
 
 def _state_of_frame(df: Any, program_id: str, contract: Any, account: Optional[tuple[str, ...]],

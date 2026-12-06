@@ -264,7 +264,7 @@ def _remove_burn_rate(copy: Path) -> None:
 def _burn_in_euros(copy: Path) -> None:
     path = copy / "BurnRateSeries.yaml"
     text = path.read_text(encoding="utf-8")
-    old = 'burn: {label: "Burn", unit: "USD"'
+    old = 'burn: {label: "Burn", unit: contract'
     assert text.count(old) == 1, old
     path.write_text(text.replace(old, 'burn: {label: "Burn", unit: "EUR"'), encoding="utf-8")
 
@@ -401,7 +401,7 @@ CHECKS = [
         r, measures={k: v for k, v in r.measures.items() if k != "planned"})),
      "series 'planned' is not a measure"),
     ("b_series_unit_differs", lambda rows: _alter(rows, "fin_burn_rate", lambda r: _measure(r, "planned", unit=None)),
-     "series 'planned' has unit 'USD' and the row of " + FIN + "BurnRateSeries says None"),
+     "series 'planned' has unit 'contract' and the row of " + FIN + "BurnRateSeries says None"),
     ("c_primary_unit_differs", lambda rows: _alter(rows, "fin_eac_calculation", lambda r: _measure(r, "eac", unit=None)),
      "primary measure 'eac' has unit None"),
     ("c_primary_absent", lambda rows: _alter(rows, "fin_funding_status", lambda r: dataclasses.replace(

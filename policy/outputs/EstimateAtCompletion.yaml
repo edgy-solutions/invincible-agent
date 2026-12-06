@@ -6,13 +6,13 @@ dimensions:
   program_id: {label: "Program", refers_to: {class: "http://invincible-agent/fin#Program"}}
 period: none
 measures:
-  eac: {label: "Estimate at completion", unit: "USD", additive_over: [program_id]}
-  vac: {label: "Variance at completion", unit: "USD", additive_over: [program_id]}
-  etc: {label: "Estimate to complete", unit: "USD", additive_over: [program_id]}
-  bac: {label: "Budget at completion", unit: "USD", additive_over: [program_id]}
-  bcws: {label: "Planned value (BCWS)", unit: "USD", additive_over: [program_id]}
-  bcwp: {label: "Earned value (BCWP)", unit: "USD", additive_over: [program_id]}
-  acwp: {label: "Actual cost (ACWP)", unit: "USD", additive_over: [program_id]}
+  eac: {label: "Estimate at completion", unit: contract, additive_over: [program_id]}
+  vac: {label: "Variance at completion", unit: contract, additive_over: [program_id]}
+  etc: {label: "Estimate to complete", unit: contract, additive_over: [program_id]}
+  bac: {label: "Budget at completion", unit: contract, additive_over: [program_id]}
+  bcws: {label: "Planned value (BCWS)", unit: contract, additive_over: [program_id]}
+  bcwp: {label: "Earned value (BCWP)", unit: contract, additive_over: [program_id]}
+  acwp: {label: "Actual cost (ACWP)", unit: contract, additive_over: [program_id]}
   cpi: {label: "Cost performance index"}
   spi: {label: "Schedule performance index"}
   percent_complete: {label: "Percent complete"}

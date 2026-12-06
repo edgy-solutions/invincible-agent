@@ -185,9 +185,9 @@ OWNER_PERSONA = "PROGRAM_FINANCE_ANALYST"
 STATE = build_seed()
 
 
-def _answer_unit(fn: str, rows: list[dict[str, Any]], state: Any) -> Optional[str]:
-    """The unit a money verb's answer is in: the one its rows carry. No rows: the unit of the state the
-    measure computed over (its first program's), else the verb's table entry. None for a verb that
+def _answer_unit(fn: str, rows: list[dict[str, Any]], source: Optional[dict[str, Any]]) -> Optional[str]:
+    """The unit a money verb's answer is in: the one its rows carry. No rows: the dataset contract's
+    currency when the answer's `data_source` is an asset, else the seed's. None for a verb that
     declares no unit (a ratio). Rows of two units cannot come from one state: raise, never pick."""
     if fn not in measures.VALUE_UNIT:
         return None
@@ -196,13 +196,15 @@ def _answer_unit(fn: str, rows: list[dict[str, Any]], state: Any) -> Optional[st
         raise RuntimeError(f"{fn} answered in more than one unit: {sorted(units)}")
     if units:
         return next(iter(units))
-    programs = getattr(state, "programs", None)
-    return programs[0].value_unit if programs else measures.VALUE_UNIT[fn]
+    if source is not None and source["kind"] == "asset":
+        return asset_inputs.contract_currency(asset_inputs.dataset_contract())
+    return measures.SEED_CURRENCY
 
 
 def _series_in(series: list[dict[str, Any]], unit: Optional[str]) -> list[dict[str, Any]]:
-    """A copy of a verb's declared series with each entry that declares a unit declaring `unit`;
-    an entry with none stays without one. The declaration itself is never touched."""
+    """A copy of a verb's declared series with each entry that declares a unit declaring `unit` (the
+    declaration says "contract", the word the rows use; the answer never does); an entry with none
+    stays without one. The declaration itself is never touched."""
     out = copy.deepcopy(series)
     if unit is not None:
         for entry in out:
@@ -1382,12 +1384,10 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
                 parts.append(part)
             rows = [r for part in parts for r in part]
             state = None
-            unit_state = states[0][1] if states else None
         else:
             state, source = _measure_source(fn, fparams, receipts, version)
             rows = func(state, **_state_params(fparams, source))
             parts = [rows]
-            unit_state = state
     except MethodRequired as exc:
         # THE SECOND GATE. Unreachable through this route (the declaration check above fires
         # first) and kept anyway, because ADR-0045 requires the refusal to live in the VERB
@@ -1404,7 +1404,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
     except TypeError as exc:
         raise HTTPException(status_code=400, detail=f"bad params for {fn}: {exc}") from exc
 
-    unit = _answer_unit(fn, rows, unit_state)  # the rows' own unit, never the table's, once rows exist
+    unit = _answer_unit(fn, rows, source)  # the rows' own unit, never the table's, once rows exist
     controls_said = {"group_by": group_by, "filter": filters}  # a name, so the wire census sees one key, `controls`
     opens = fn in drill.BUILTIN_OPENS and source is not None and source["kind"] == "asset" and state is not None
     if opens:
