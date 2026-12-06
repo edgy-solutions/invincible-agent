@@ -185,6 +185,32 @@ OWNER_PERSONA = "PROGRAM_FINANCE_ANALYST"
 STATE = build_seed()
 
 
+def _answer_unit(fn: str, rows: list[dict[str, Any]], state: Any) -> Optional[str]:
+    """The unit a money verb's answer is in: the one its rows carry. No rows: the unit of the state the
+    measure computed over (its first program's), else the verb's table entry. None for a verb that
+    declares no unit (a ratio). Rows of two units cannot come from one state: raise, never pick."""
+    if fn not in measures.VALUE_UNIT:
+        return None
+    units = {u for r in rows if (u := r.get("value_unit")) is not None}
+    if len(units) > 1:
+        raise RuntimeError(f"{fn} answered in more than one unit: {sorted(units)}")
+    if units:
+        return next(iter(units))
+    programs = getattr(state, "programs", None)
+    return programs[0].value_unit if programs else measures.VALUE_UNIT[fn]
+
+
+def _series_in(series: list[dict[str, Any]], unit: Optional[str]) -> list[dict[str, Any]]:
+    """A copy of a verb's declared series with each entry that declares a unit declaring `unit`;
+    an entry with none stays without one. The declaration itself is never touched."""
+    out = copy.deepcopy(series)
+    if unit is not None:
+        for entry in out:
+            if "unit" in entry:
+                entry["unit"] = unit
+    return out
+
+
 def _artifact_id(fn: str, params: dict[str, Any], rows: list[dict[str, Any]]) -> str:
     """Mint a CONTENT-ADDRESSED id for one measure's answer — never a pointer into a store.
 
@@ -1356,10 +1382,12 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
                 parts.append(part)
             rows = [r for part in parts for r in part]
             state = None
+            unit_state = states[0][1] if states else None
         else:
             state, source = _measure_source(fn, fparams, receipts, version)
             rows = func(state, **_state_params(fparams, source))
             parts = [rows]
+            unit_state = state
     except MethodRequired as exc:
         # THE SECOND GATE. Unreachable through this route (the declaration check above fires
         # first) and kept anyway, because ADR-0045 requires the refusal to live in the VERB
@@ -1376,6 +1404,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
     except TypeError as exc:
         raise HTTPException(status_code=400, detail=f"bad params for {fn}: {exc}") from exc
 
+    unit = _answer_unit(fn, rows, unit_state)  # the rows' own unit, never the table's, once rows exist
     controls_said = {"group_by": group_by, "filter": filters}  # a name, so the wire census sees one key, `controls`
     opens = fn in drill.BUILTIN_OPENS and source is not None and source["kind"] == "asset" and state is not None
     if opens:
@@ -1400,12 +1429,12 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         # renderer keeps showing a bare number rather than guessing a currency this payload
         # never sent — which is why `fin_performance_indices` has none: CPI is a ratio, and
         # a dollar sign on 0.85 is a lie the producer told.
-        **({"value_unit": measures.VALUE_UNIT[fn]} if fn in measures.VALUE_UNIT else {}),
+        **({"value_unit": unit} if fn in measures.VALUE_UNIT else {}),
         **({"value_label": measures.VALUE_LABEL[fn]} if fn in measures.VALUE_LABEL else {}),
         # MULTI_SERIES only. Same absent-means-silent rule: a verb that declares no series
         # sends no `series` key, and the archetype refuses rather than guessing which of its
         # numeric columns to plot.
-        **({"series": measures.SERIES[fn]} if fn in measures.SERIES else {}),
+        **({"series": _series_in(measures.SERIES[fn], unit)} if fn in measures.SERIES else {}),
         # The dashed reference line. Static per verb; the card draws it and says nothing
         # about which side of it is good, because that differs by measure.
         **({"reference": measures.REFERENCE[fn]} if fn in measures.REFERENCE else {}),
