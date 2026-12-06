@@ -1,0 +1,7 @@
+# One record is one business process's plateaus and the capabilities that enable it, from plan_process_evolution: a single flat dict (`plateaus` and `enabling_capabilities` lists), not a list of records. It carries lists and
+# scalar counts rather than quantities to add up, so it declares no measures.
+output: http://invincible-agent/mesh#PlateauTimeline
+grain: []
+dimensions: {}
+period: none
+measures: {}

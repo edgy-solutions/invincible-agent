@@ -1,0 +1,7 @@
+# One record is one technology's footprint, from plan_tech_footprint: a single flat dict (`capabilities` and `projects` lists), not a list of records. It carries lists and
+# scalar counts rather than quantities to add up, so it declares no measures.
+output: http://invincible-agent/mesh#FootprintSet
+grain: []
+dimensions: {}
+period: none
+measures: {}

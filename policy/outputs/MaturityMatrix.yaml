@@ -1,0 +1,13 @@
+# One record is one capability at one site that has been assessed on or before the as-of date,
+# from plan_maturity_grid. Never assessed is absent, not zero. Levels are positions on a scale, not
+# quantities to add up.
+output: http://invincible-agent/mesh#MaturityMatrix
+grain: [capability_id, site_id]
+dimensions:
+  capability_id: {label: Capability, refers_to: {class: "http://invincible-agent/idp#Capability"}}
+  site_id: {label: Site, refers_to: {class: "http://invincible-agent/idp#Site"}}
+period: none
+measures:
+  level: {label: Maturity level, additive_over: []}
+  target_level: {label: Target level, additive_over: []}
+  gap: {label: Levels short of target, additive_over: []}
