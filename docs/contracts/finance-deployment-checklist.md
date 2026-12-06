@@ -40,6 +40,7 @@ To bring a dataset whose columns have your own names (`roles`), with its own cal
 | `scope` | `program_id` |
 | grain (key) | non-empty, and a subset of {`work_package`, `period`} |
 | `dependencies` | `program_name` and `program_bac` determined by `program_id`; `control_account` determined by `work_package` |
+| `currency` | optional: three capital letters (ISO 4217), e.g. `EUR`. Without it amounts are labelled USD for one release, with one boot warning |
 
 **Or name your own columns: `roles`.** A contract that declares a `roles` key maps the built-ins'
 standard roles to its own columns, and then the nine names above are not required. The key is a

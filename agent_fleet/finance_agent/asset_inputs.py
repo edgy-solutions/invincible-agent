@@ -328,6 +328,9 @@ def check_config() -> None:
             problems.append(f"{CONTRACT_ENV} {contract_id!r} cannot be loaded ({type(exc).__name__}: {exc})")
         else:
             problems.extend(contract_problems(contract))
+            if contract.currency is None:
+                log.warning("contract %r declares no currency; its amounts are labelled USD for one release; "
+                            "declare `currency:` (a three-letter code) in the contract", contract_id)
             if declared:  # none, or a broken file, is already a problem above
                 try:
                     _fiscal_calendar.calendar_for(contract.calendar)
@@ -604,6 +607,12 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
     return state
 
 
+def contract_currency(contract: Any) -> str:
+    """The unit the contract's amounts are labelled in: its `currency`, or USD when it declares none
+    (for one release; `check_config` warns at boot)."""
+    return contract.currency if contract.currency is not None else "USD"
+
+
 def _state_of_frame(df: Any, program_id: str, contract: Any, account: Optional[tuple[str, ...]],
                     periods: Optional[list[str]]) -> Optional[FinanceState]:
     """The part of `state_from_rows` after its checks and the account narrowing, over a frame that has
@@ -622,7 +631,8 @@ def _state_of_frame(df: Any, program_id: str, contract: Any, account: Optional[t
     state = AssetState()
     state.frame = df
     state.programs.append(Program(program_id=program_id,
-                                  name=first[m.program_name] if m.program_name else program_id, bac=bac))
+                                  name=first[m.program_name] if m.program_name else program_id, bac=bac,
+                                  value_unit=contract_currency(contract)))
     accounts: dict[str, str] = {}   # work_package -> control_account, first appearance order
     # `state.frame` is `df`, the rows the amounts came from (a drill opens them); the facts are read from
     # the rows summed over the contract's extra keys, one per (hierarchy path, period).
