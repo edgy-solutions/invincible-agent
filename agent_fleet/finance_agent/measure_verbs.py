@@ -1422,9 +1422,10 @@ def load_askable_builtins(
                  # pick directly; the served `/askable_measures` entry does not carry it.
                  "subject": by_fn[r.measure_id]["input_uri"]}
         # Optional keys, present only with a value. A built-in declares no shape, so none is served;
-        # a unit is the engine's own (`VALUE_UNIT`), declared and never inferred.
+        # a unit is the engine's own (`VALUE_UNIT` says which verbs have one), declared and never inferred.
+        # Until the menu reads the dataset contract's currency, a money verb's unit is the undeclared one.
         for k, v in (("example_ask", r.example_ask), ("group_label", r.group_label),
-                     ("unit", _measures.VALUE_UNIT.get(r.measure_id, ""))):
+                     ("unit", _measures.UNDECLARED_CURRENCY if r.measure_id in _measures.VALUE_UNIT else "")):
             if v:
                 entry[k] = v
         out.append(entry)

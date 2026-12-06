@@ -117,7 +117,7 @@ def test_2_the_burn_rate_series_are_in_euro_and_the_table_is_not_touched(ew):
     assert [s["key"] for s in body["series"]] == ["burn", "planned"]
     assert body["series"][1]["dashed"] is True
     assert measures.SERIES == before
-    assert [s["unit"] for s in measures.SERIES["fin_burn_rate"]] == ["USD", "USD"]
+    assert [s["unit"] for s in measures.SERIES["fin_burn_rate"]] == [measures.CONTRACT, measures.CONTRACT]
 
 
 @pytest.mark.parametrize("fn,extra", MONEY)
