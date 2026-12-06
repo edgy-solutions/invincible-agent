@@ -50,6 +50,13 @@ def _member(monkeypatch):
     monkeypatch.setattr(fmain, "can_view_program", lambda program, caller_id, **kw: True)
 
 
+def _on_the_seed(series):
+    """A verb's declared series as the seed's answer states it: the declaration says "contract" (the
+    word the output rows use), and every answer says the currency of its rows, which on the seed is
+    `SEED_CURRENCY`. An entry that declares no unit stays without one."""
+    return [({**s, "unit": measures.SEED_CURRENCY} if "unit" in s else dict(s)) for s in series]
+
+
 def _envelope(fn: str) -> dict:
     """The response body `/measure/<fn>` builds, via the app itself rather than a copy of it."""
     from fastapi.testclient import TestClient
@@ -81,8 +88,11 @@ def test_the_measure_response_BODY_carries_every_declared_envelope_field():
     """
     for fn, decl in measures.SERIES.items():
         body = _envelope(fn)
-        assert body.get("series") == decl, (
+        assert body.get("series") == _on_the_seed(decl), (
             f"{fn}: `series` on the wire is {body.get('series')!r}, declared {decl!r}"
+        )
+        assert all(s.get("unit") != measures.CONTRACT for s in body["series"]), (
+            f"{fn}: the word `contract` reached the wire as a series unit"
         )
     for fn, ref in measures.REFERENCE.items():
         assert _envelope(fn).get("reference") == ref, f"{fn}: `reference` absent or altered"
@@ -572,8 +582,26 @@ def test_EVERY_table_the_ENVELOPE_BUILDER_reads_is_asserted_on_the_wire():
     gaps: list[str] = []
     for table in sorted(_envelope_tables()):
         decl = getattr(measures, table)
+        if table == "VALUE_UNIT":
+            # A SET of the verbs whose answer is money. What is held: `value_unit` is on the wire iff the verb
+            # is in the set, and its value is a real currency code (the seed's, here), never the word `contract`.
+            for fn in sorted(set(measures.OUTPUT_URI) - {"fin_drill_rows"}):
+                body = _envelope(fn)
+                if fn not in decl:
+                    if "value_unit" in body:
+                        gaps.append(f"{fn}: not in VALUE_UNIT and `value_unit` is on the wire")
+                elif "value_unit" not in body:
+                    gaps.append(f"{fn}: VALUE_UNIT lists it and the body carries no `value_unit`")
+                elif not re.fullmatch(r"[A-Z]{3}", str(body["value_unit"])) or body["value_unit"] == measures.CONTRACT:
+                    gaps.append(f"{fn}: `value_unit` is {body['value_unit']!r}, not a currency code")
+                elif body["value_unit"] != measures.SEED_CURRENCY:
+                    gaps.append(f"{fn}: `value_unit` is {body['value_unit']!r} over the seed, "
+                                f"{measures.SEED_CURRENCY!r} expected")
+            continue
         for fn in sorted(set(decl) - {"fin_drill_rows"}):  # a page of rows, not a measure envelope: its own seals
             expected = decl[fn]
+            if table == "SERIES":
+                expected = _on_the_seed(expected)
             body = _envelope(fn)
             if callable(expected):
                 rows = getattr(measures, fn)(_STATE, program_id="NP-MERIDIAN", **_KW.get(fn, {}))

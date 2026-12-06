@@ -8,9 +8,9 @@ dimensions:
   entity_id: {label: "Node", refers_to: attribute}
 period: none
 measures:
-  variance: {label: "Variance", unit: "USD"}
-  residual: {label: "Residual", unit: "USD"}
-  bcws: {label: "Planned value (BCWS)", unit: "USD"}
-  bcwp: {label: "Earned value (BCWP)", unit: "USD"}
-  acwp: {label: "Actual cost (ACWP)", unit: "USD"}
+  variance: {label: "Variance", unit: contract}
+  residual: {label: "Residual", unit: contract}
+  bcws: {label: "Planned value (BCWS)", unit: contract}
+  bcwp: {label: "Earned value (BCWP)", unit: contract}
+  acwp: {label: "Actual cost (ACWP)", unit: contract}
   share_of_root: {label: "Share of the root variance"}

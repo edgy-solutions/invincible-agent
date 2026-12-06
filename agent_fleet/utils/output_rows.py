@@ -10,7 +10,12 @@ are the dataset contract's new form (`dataset_contracts.py`): a `label` and a `r
     dimensions: {}                                           # {name: {label, refers_to}}
     period: {label: "Period", refers_to: {class: "..."}, calendar: dataset}   # or `none`
     measures:                                                # {key: {label, unit?, additive_over?}}, or `per_row`
-      burn: {label: "Burn", unit: "USD", additive_over: [period]}
+      burn: {label: "Burn", unit: contract, additive_over: [period]}
+
+`unit: contract` is a money measure in the dataset's currency, which the dataset's contract declares.
+It is refused on the row of a verb that answers in no money, and the seed's own grid
+(`FundingStatusGrid`) states the literal `"USD"`. Engine-fin's boot check (`output_rows_check`) holds
+its rows to this.
 
 Every lane's rows go through this one loader. A row that breaks a rule raises ValueError naming the
 file, the key and the entry; nothing is repaired or defaulted silently. Whether a registered verb
