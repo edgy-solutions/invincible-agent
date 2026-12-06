@@ -1,0 +1,10 @@
+# One record is one part a notice names, from notice_parts.instances_by_property: `instance` is the
+# part's IRI (a pcn:Component) and `mpn` is its part number. The answer carries no figure, so it
+# declares no measure.
+output: http://invincible-agent/mesh#NoticePartSet
+grain: [instance]
+dimensions:
+  instance: {label: "Part", refers_to: {class: "http://internal/sustainment/pcn#Component"}}
+  mpn: {label: "P/N", refers_to: attribute}
+period: none
+measures: {}
