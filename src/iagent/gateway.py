@@ -1489,7 +1489,7 @@ def _promotion_row_edits_enabled() -> bool:
 
 def _rerun_enabled() -> bool:
     """IAGENT_RERUN_ENABLED: True only for 1, true, yes or on (stripped, any case), read at call
-    time. Nothing calls it yet; later slices of the step 2 re-run gate on it. Default off."""
+    time. The step 2 re-run route (`_rerun_prestream`) gates on it. Default off."""
     return os.environ.get("IAGENT_RERUN_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
 
 
@@ -7770,6 +7770,10 @@ class InterviewRequest(BaseModel):
     # dispatches it the way a board ask is dispatched (`dispatch_pre_resolved`), skipping the
     # routing calls. The mesh still confirms the verb on every dispatch.
     askable_pick: dict | None = None
+    # STEP 2's RE-RUN: `{"of": <answer id>, "bindings": {name: value}, "filters": []}`. The
+    # measure is the stored answer's, never the body's. Refused before the stream opens when it
+    # comes with any other turn field (see `_rerun_prestream`). Off unless `_rerun_enabled()`.
+    rerun: dict | None = None
 
 
 class BPMNTask(BaseModel):
@@ -10390,6 +10394,7 @@ async def generate_dagster_stream(
     entitled_domains: list[str] | None = None,
     entitlement_source: str = "fallback",
     caller_token: str = "",
+    rerun_ctx: dict | None = None,
 ) -> AsyncGenerator[str, None]:
     """THE OUTER BOUNDARY. Every turn that reaches here produces an artifact.
 
@@ -10423,6 +10428,17 @@ async def generate_dagster_stream(
     The artifact it writes is deliberately thin: id, question, who asked, `failed`, and the cause.
     A richer one would need the body's state, and needing the body's state is what made the gap.
     """
+    if rerun_ctx is not None:
+        # A re-run (slice 3): the pick's own direct path under the STORED answer's measure. It
+        # takes the caller's identity exactly as the normal stream does, and never routes.
+        async for _ev in _rerun_stream(
+            request, ctx=rerun_ctx, trace_id=trace_id, user_id=user_id,
+            user_persona=user_persona,
+            entitled_domains=entitled_domains, entitlement_source=entitlement_source,
+            caller_token=caller_token,
+        ):
+            yield _ev
+        return
     _wrote = False
     # ONE holder per stream, ONE `finally` below: whatever the body reserved and did not launch
     # is given back however the stream ends (an early return, an exception, a closed stream).
@@ -13340,6 +13356,11 @@ async def _dispatch_answer_artifact(bundle: dict) -> None:
                 derived_from_artifact_id=bundle[
                     "derived_from_artifact_id"
                 ],
+                # Step 2 re-run lineage: absent on a first answer, so none is written.
+                rerun_of=bundle.get("rerun_of"),
+                accepted_at=bundle.get("accepted_at"),
+                outcome=bundle.get("outcome"),
+                rerun_cause=bundle.get("rerun_cause"),
             )
             # Fire-and-await on a separate task so the SSE generator
             # exits immediately; the writer drives the retry loop on
@@ -13853,6 +13874,333 @@ def _resolve_ask_cell(active_persona, active_domains, current_user, *, session_i
             return current_user.persona, current_user.entitled_domains, "none"  # None, []
 
 
+# ── STEP 2, SLICE 3: THE RE-RUN ON /orchestrate ─────────────────────────────────────────────
+#
+# A re-run is a pick whose measure is the STORED answer's. It goes through the pick's own
+# direct path (`dispatch_pre_resolved`, `_stream_direct_outcome`, `/render_ui`) unchanged, and
+# takes exactly a pick's admission: no reservation and no slot (`_res` and `reserve` belong to
+# the routed branch, which a re-run never enters). It never calls `/route_intent` or the
+# supervisor, and never falls back to them: every case where a pick would continue elsewhere
+# ends the re-run as `failed`. `/find_compatible_verbs` is called once on the success path (the
+# dispatch's own verify). Slice 3 covers kind `one` params and built-in measures only.
+
+_RERUN_FIELDS = ("of", "bindings", "filters")
+_RERUN_NOT_OFFERED = "this measure is not offered to you now"
+_RERUN_NO_SUCH_ANSWER = "no artifact {id!r} for you"   # `_set_archive`'s text, byte for byte
+_RERUN_NEWEST_CYPHER = """
+MATCH (r:AnswerArtifact {rerun_of: $id})
+WHERE r.canvas_id IS NULL
+RETURN r.id AS id ORDER BY r.accepted_at DESC LIMIT 1
+"""
+
+
+class _RerunValueRefused(Exception):
+    """Raised inside the injected `accept_slots` so the dispatch cannot run on a value that is
+    not in this person's options (the list is never narrowed to what passes)."""
+
+
+def _rerun_refusal(status_code: int, cause: str, message: str, **extra) -> HTTPException:
+    return HTTPException(status_code=status_code,
+                         detail={"cause": cause, "message": message, **extra})
+
+
+def _rerun_newest_id(answer_id: str) -> str:
+    """The newest answer id in the fold of `answer_id` (no canvas): walk the rerun_of chain."""
+    cur = answer_id
+    with neo4j_driver.session() as session:
+        for _ in range(200):
+            row = session.run(_RERUN_NEWEST_CYPHER, id=cur).single()
+            if not row or not row["id"]:
+                break
+            cur = row["id"]
+    return cur
+
+
+def _rerun_cell(verb: str, current_user) -> tuple[bool, tuple[str, list[str]] | None]:
+    """`(composed, (persona, [domain]))`: the FIRST held cell, in the entitlement order, whose
+    domain offers `verb` on the askable list. The controls read offers a measure under the
+    union of the held domains, so the re-run must run under the cell that offers it, never the
+    request's default cell."""
+    composed = True
+    for c in current_user.entitlements.cells:
+        if not c.domain:
+            continue
+        composed, entry = _askable_pick_entry(verb, [c.domain])
+        if not composed:
+            return False, None
+        if entry is not None:
+            return True, (c.persona, [c.domain])
+    return composed, None
+
+
+async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> dict:
+    """Every refusal that happens BEFORE the stream (9.5 rows 1 to 4, and the flag). They run
+    before admission: no slot is taken and no answer is stored. Returns the re-run's context."""
+    from starlette.concurrency import run_in_threadpool
+    from .projector.apply_loop import _parse_json
+
+    if not _rerun_enabled():
+        raise _rerun_refusal(422, "rerun_off", "re-running an answer is not enabled")
+    rr = request.rerun
+    forbidden = [
+        n for n, v in (
+            ("message", (request.message or "").strip()), ("askable_pick", request.askable_pick),
+            ("answering_artifact_id", request.answering_artifact_id),
+            ("seed_panel", request.seed_panel), ("spoken_slot", request.spoken_slot),
+            ("spoken_answer", request.spoken_answer),
+        ) if v
+    ]
+    if forbidden:
+        raise _rerun_refusal(422, "rerun_body_refused",
+                             f"a re-run carries no {', '.join(forbidden)}")
+    if not isinstance(rr, dict) or set(rr) - set(_RERUN_FIELDS):
+        raise _rerun_refusal(422, "rerun_body_refused", "unknown key in rerun")
+    of = rr.get("of")
+    bindings = rr.get("bindings") or {}
+    if not isinstance(of, str) or not of or not isinstance(bindings, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in bindings.items()
+    ):
+        raise _rerun_refusal(422, "rerun_body_refused",
+                             "rerun needs `of` and string `bindings`")
+    if rr.get("filters"):
+        # No `kind: filter` param exists yet, so every filters entry names a non-filter.
+        raise _rerun_refusal(422, "rerun_body_refused", "filters are not supported")
+    try:
+        rec = await _entitled_artifact_rec(of, current_user)
+    except HTTPException as exc:
+        if exc.status_code in (403, 404):
+            raise HTTPException(status_code=404, detail=_RERUN_NO_SUCH_ANSWER.format(id=of))
+        raise
+    if not rec.get("is_owner"):
+        raise HTTPException(status_code=404, detail=_RERUN_NO_SUCH_ANSWER.format(id=of))
+    if not await run_in_threadpool(_answer_is_newest, of):
+        newest = await run_in_threadpool(_rerun_newest_id, of)
+        raise _rerun_refusal(409, "rerun_not_newest", "only the newest answer is re-run",
+                             newest=newest)
+    ri = _parse_json(rec.get("resolved_intent")) or {}
+    if not isinstance(ri, dict) or not ri.get("verb_iri") or not ri.get("subject_uri"):
+        raise _rerun_refusal(422, "rerun_body_refused", "this answer has no measure to re-run")
+    settings = ri.get("settings") if isinstance(ri.get("settings"), dict) else {}
+    unknown = sorted(set(bindings) - set(settings))
+    if unknown:
+        raise _rerun_refusal(422, "rerun_body_refused",
+                             f"binding(s) {unknown} are not parameters of this answer")
+    composed, cell = await run_in_threadpool(_rerun_cell, ri["verb_iri"], current_user)
+    ro = _parse_json(rec.get("rendered_output"))
+    return {
+        "of": of, "bindings": dict(bindings), "verb": ri["verb_iri"],
+        "subject": ri["subject_uri"], "instance_id": ri.get("subject_instance_id") or "",
+        "settings": settings, "composed": composed, "cell": cell,
+        "stored_method": _method_of(ri, ro), "question_text": rec.get("question_text") or "",
+        # The caller's authorization identity, the value `orchestrate` hands the normal stream as
+        # `user_email`. It travels in the context so the stream generator's own hop table is unchanged.
+        "caller": current_user.authz_id,
+    }
+
+
+def _method_of(resolved_intent, rendered_output) -> dict | None:
+    """The `method` an answer carries (`version`, `module_sha256`), or None when it has none."""
+    for src in (resolved_intent, rendered_output):
+        m = src.get("method") if isinstance(src, dict) else None
+        if isinstance(m, dict) and m:
+            return m
+    return None
+
+
+def _rerun_method_changed(stored: dict | None, new: dict | None) -> bool:
+    """A stored answer with no `method` has nothing to compare, so it re-runs unchecked. With
+    one, a missing or different `version` / `module_sha256` on the new run is a change."""
+    if not stored:
+        return False
+    if not isinstance(new, dict):
+        return True
+    return any(stored.get(k) != new.get(k) for k in ("version", "module_sha256"))
+
+
+def _rerun_settings(stored: dict, bindings: dict, declared: list) -> dict:
+    """`resolved_intent.settings` in the shape slice 2's reader reads: a value equal to the
+    stored one keeps its stored source, a changed one is `picked`, a value left out keeps its
+    stored value and source, and a declared param the stored answer never had takes its
+    default, recorded `default`."""
+    out: dict = {}
+    for name, s in stored.items():
+        if name in bindings and (not isinstance(s, dict) or s.get("value") != bindings[name]):
+            out[name] = {"value": bindings[name], "source": "picked"}
+        else:
+            out[name] = dict(s) if isinstance(s, dict) else {"value": s, "source": "default"}
+    for d in declared or []:
+        n = d.get("name")
+        if n and n not in out and d.get("default") not in (None, ""):
+            out[n] = {"value": d["default"], "source": "default"}
+    return out
+
+
+async def _rerun_stream(
+    request: "InterviewRequest", *, ctx: dict, trace_id: str = "", user_id: str = "",
+    entitlement_source: str = "fallback", caller_token: str = "",
+    user_persona=None, entitled_domains=None,   # the request's DEFAULT cell: never dispatched under
+) -> AsyncGenerator[str, None]:
+    from iagent_pure.answer_controls import value_allowed
+    from iagent_pure.slot_acceptance import decode_declarations
+
+    # STAMPED AT ADMISSION: server epoch ms, before dispatch, never the client's.
+    accepted_at = int(time.time() * 1000)
+    user_email = ctx["caller"]
+    session_id = request.session_id
+    persona, domains = ctx["cell"] if ctx.get("cell") else (None, [])
+    _artifact_bundle: dict = {
+        "id": request.artifact_id or f"urn:li:answerArtifact:{session_id}-{uuid.uuid4().hex[:8]}",
+        "question_text": ctx["question_text"],
+        "message_id": session_id,
+        "valid_as_of": accepted_at,
+        "status": "pending",
+        "produced_by": {"actor_type": "agent", "actor_id": "pending"},
+        "produced_for": {
+            "user_id": user_id, "authz_id": user_email or "", "is_authenticated": True,
+            "user_persona": persona, "entitled_domains": domains,
+            "entitlement_source": entitlement_source,
+        },
+        "resolved_intent": {
+            "verb_iri": ctx["verb"], "subject_uri": ctx["subject"],
+            "subject_instance_id": ctx["instance_id"], "settings": dict(ctx["settings"]),
+        },
+        "routing": None, "sources": [], "graph_trace": [], "rendered_output": None,
+        "derived_from_artifact_id": None,
+        "rerun_of": ctx["of"], "accepted_at": accepted_at, "rerun_cause": "control",
+        "outcome": None,
+    }
+
+    async def _end(outcome: str, cause: str | None = None, message: str = "",
+                   kind: str = "verifying_route"):
+        _artifact_bundle["outcome"] = outcome
+        if outcome != "applied":
+            _artifact_bundle["status"] = "failed"
+            _artifact_bundle["rendered_output"] = None
+            ri = dict(_artifact_bundle["resolved_intent"])
+            ri.setdefault("failure_cause", {"exception": cause or outcome,
+                                            "message": message, "where": "rerun"})
+            _artifact_bundle["resolved_intent"] = ri
+        events = []
+        if outcome != "applied":
+            events.append(_perror(message, kind=kind, retryable=False, cause=cause or outcome))
+        events.append(_sse("stream_end", json.dumps(
+            {"id": _artifact_bundle["id"], "rerun_of": ctx["of"], "outcome": outcome})))
+        await _dispatch_answer_artifact(_artifact_bundle)
+        return events
+
+    if not ctx.get("composed", True):
+        for ev in await _end("failed", "rerun_cannot_check",
+                             "the askable measures list could not be read"):
+            yield ev
+        return
+    if not ctx.get("cell"):
+        for ev in await _end("value_refused", "not_offered", _RERUN_NOT_OFFERED):
+            yield ev
+        return
+
+    stored_values = {
+        n: s["value"] for n, s in ctx["settings"].items()
+        if isinstance(s, dict) and s.get("value") not in (None, "")
+    }
+    merged = {**stored_values, **ctx["bindings"]}
+    state: dict = {"declared": [], "bad": []}
+
+    def _checking_accept(spoken, declared, sources=None):
+        decl = decode_declarations(declared)
+        state["declared"] = decl
+        by = {d["name"]: d for d in decl}
+        bad = [n for n, v in (spoken or {}).items() if n in by and not value_allowed(by[n], v)]
+        bad += [d["name"] for d in decl
+                if d.get("kind") == "spoken-mandatory" and d["name"] not in (spoken or {})
+                and d.get("default") in (None, "")]
+        if bad:
+            state["bad"] = bad
+            raise _RerunValueRefused(bad)
+        return accept_slots(spoken, declared, sources)
+
+    _direct_stages: list = []
+    run_id = "run-" + uuid.uuid4().hex
+    pre = {
+        "subject_uri": ctx["subject"], "subject_instance_id": ctx["instance_id"],
+        "subject_instance_label": "", "verb_iri": ctx["verb"], "owner_persona": "",
+        "accumulated_slots": {k: {"value": v, "source": SLOT_SOURCE_PICKED}
+                              for k, v in merged.items()},
+    }
+    direct = None
+    try:
+        direct = await asyncio.to_thread(functools.partial(
+            dispatch_pre_resolved,
+            pre_resolved=pre, bound_slots=merged, chain_slots=None, spoken_answer="",
+            user_query=ctx["question_text"], run_id=run_id,
+            entitled_domains=domains, acting_persona=persona,
+            ontology_url=_DAGSONTOLOGY_SVC_URL, accept_slots=_checking_accept,
+            on_behalf_of=user_email or "",
+            headers={"Authorization": f"Bearer {caller_token}"} if caller_token else None,
+            on_stage=lambda kind, status: _direct_stages.append((kind, status, time.time())),
+        ))
+    except Exception as exc:  # noqa: BLE001
+        # NO FALL-THROUGH: a pick continues to the routed run here; a re-run ends.
+        if state["bad"]:
+            direct = None
+        else:
+            logger.warning("rerun dispatch raised (%s)", type(exc).__name__)
+            for ev in await _end("failed", "rerun_dispatch_raised",
+                                 f"the re-run's dispatch failed ({type(exc).__name__})"):
+                yield ev
+            return
+    if state["bad"]:
+        _artifact_bundle["resolved_intent"]["settings"] = _rerun_settings(
+            ctx["settings"], ctx["bindings"], state["declared"])
+        for ev in await _end("value_refused", "value_refused",
+                             f"value not in your options for {sorted(state['bad'])}"):
+            yield ev
+        return
+    t0 = _direct_stages[0][2] if _direct_stages else time.time()
+    stage_events = [_stage(k, s, elapsed_ms=max(0, int((at - t0) * 1000)))
+                    for k, s, at in _direct_stages]
+    for ev in stage_events:
+        yield ev
+    _artifact_bundle["resolved_intent"]["settings"] = _rerun_settings(
+        ctx["settings"], ctx["bindings"], state["declared"])
+    if direct.kind == direct_dispatch.FALL_BACK:
+        gone = (direct_dispatch.VERB_NO_LONGER_COMPATIBLE in direct.reason
+                or direct_dispatch.VERB_NOT_IN_CELL in direct.reason)
+        if gone:
+            for ev in await _end("value_refused", "not_offered", _RERUN_NOT_OFFERED):
+                yield ev
+        else:
+            for ev in await _end("failed", "rerun_fell_back",
+                                 "the re-run could not be checked"):
+                yield ev
+        return
+    if direct.kind == direct_dispatch.ASK:
+        for ev in await _end("failed", "rerun_asked", "the re-run needs a value it was not given"):
+            yield ev
+        return
+    new_method = (direct.engine_response or {}).get("method") if direct.kind == direct_dispatch.ROUTED else None
+    if direct.kind == direct_dispatch.ROUTED and _rerun_method_changed(ctx["stored_method"], new_method):
+        # HELD: the engine's result is dropped before any render, so no figure reaches the
+        # stream or the store.
+        for ev in await _end("measure_refused", "measure_changed",
+                             "the measure changed since this answer, so it was not re-run"):
+            yield ev
+        return
+    async for ev in _stream_direct_outcome(
+        outcome=direct, bundle=_artifact_bundle, session_id=session_id,
+        frontend_id=(request.frontend_id or ""),
+        frontend_version=(request.frontend_version or ""),
+        user_persona=persona or "",
+    ):
+        yield ev
+    if isinstance(new_method, dict) and new_method:
+        _artifact_bundle["resolved_intent"]["method"] = new_method
+    outcome = "applied" if _artifact_bundle["status"] == "complete" else "failed"
+    _artifact_bundle["outcome"] = outcome
+    yield _sse("stream_end", json.dumps(
+        {"id": _artifact_bundle["id"], "rerun_of": ctx["of"], "outcome": outcome}))
+    await _dispatch_answer_artifact(_artifact_bundle)
+
+
 @app.post("/orchestrate", tags=[MCP_TAG], dependencies=_mcp_door(), responses=MCP_REFUSAL_RESPONSES)
 @app.post("/interview/stream")
 @_audit_orchestrate_refusals
@@ -13906,6 +14254,9 @@ async def orchestrate(request: InterviewRequest, http_request: Request,
         effective_source,
         current_user.entitlement_source,
     )
+
+    # STEP 2's RE-RUN: its refusals run first, before admission and before the stream.
+    _rerun_ctx = await _rerun_prestream(request, current_user) if request.rerun is not None else None
 
     # ── ADR-0050 §3's SEED_PANEL — VALIDATED BEFORE THE STREAM OPENS, NEVER MID-STREAM ────
     #
@@ -14095,6 +14446,7 @@ async def orchestrate(request: InterviewRequest, http_request: Request,
                     # origin flag from auth.User down to the produced_for
                     # dict construction inside generate_dagster_stream.
                     entitlement_source=current_user.entitlement_source,
+                    rerun_ctx=_rerun_ctx,
                 ),
                 who=current_user.authz_id,
                 via=getattr(current_user, "azp", None) or "",
