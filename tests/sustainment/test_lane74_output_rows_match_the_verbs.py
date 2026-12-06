@@ -4,6 +4,16 @@ NoticePartSet, WhereUsedSet, DispositionReview and CanvasSeedResult each have a 
 `policy/outputs`. The loader checks a row's shape; these tests hold each row to the code that emits
 its answer. restate_analyst/main.py, review_starter.py and gateway.py are read as source text, not
 imported.
+
+Every measure of these rows is held to be a number, not only a name:
+- A DispositionReview measure is a number only if its value in the STARTED answer is `len(...)`, or
+  is `build["k"]` where the composer returns `build.<attr>` for `k` and `ReviewBuild` annotates that
+  attribute `int`.
+- A CanvasSeedResult measure is a number only if its `CanvasSeedResponse` field is annotated `int`
+  or `float`.
+
+Each check has two controls: a copy of the row with a non-numeric key added as a measure, and a
+copy of the producer source with a measure's value or field made a string.
 """
 from __future__ import annotations
 
@@ -26,6 +36,8 @@ NOTICE, WHERE, DISP, CANVAS = (MESH + n for n in
 MAIN_SRC = (REPO / "agent_fleet" / "restate_analyst" / "main.py").read_text(encoding="utf-8")
 STARTER_SRC = (REPO / "agent_fleet" / "restate_analyst" / "review_starter.py").read_text(encoding="utf-8")
 GATEWAY_SRC = (REPO / "src" / "iagent" / "gateway.py").read_text(encoding="utf-8")
+COMPOSER_SRC = (REPO / "agent_fleet" / "restate_analyst" / "review_composer.py").read_text(encoding="utf-8")
+NUMBER_TYPES = {"int", "float"}
 
 
 def _names(row) -> set[str]:
@@ -115,6 +127,106 @@ def test_canvas_seed_names_are_fields_of_the_response_and_registered_three_times
     assert fields, "CanvasSeedResponse moved; update this reader"
     assert _names(rows[CANVAS]) <= fields
     assert GATEWAY_SRC.count(f'output_uri="{CANVAS}"') == 3
+
+
+# (g) the measures of DispositionReview and CanvasSeedResult are numbers, not only names
+def _annotated(src: str, cls: str, types: set[str]) -> set[str]:
+    """Fields of class `cls` whose annotation is a bare name in `types`."""
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.ClassDef) and node.name == cls:
+            return {n.target.id for n in node.body
+                    if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+                    and isinstance(n.annotation, ast.Name) and n.annotation.id in types}
+    raise AssertionError(f"class {cls} moved; update this reader")
+
+
+def _started_values(src: str) -> dict:
+    """The STARTED answer's literal keys, mapped to their value expressions."""
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.Dict):
+            lit = {k.value: v for k, v in zip(node.keys, node.values)
+                   if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+            st = lit.get("status")
+            if isinstance(st, ast.Constant) and st.value == "STARTED" and "workflow_id" in lit:
+                return lit
+    raise AssertionError("the STARTED return dict moved; update this reader")
+
+
+def _composed_values(src: str) -> dict:
+    """The dict `build_review_from_request` returns, its keys mapped to their value expressions."""
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.FunctionDef) and node.name == "build_review_from_request":
+            for ret in ast.walk(node):
+                if isinstance(ret, ast.Return) and isinstance(ret.value, ast.Dict):
+                    return {k.value: v for k, v in zip(ret.value.keys, ret.value.values)
+                            if isinstance(k, ast.Constant)}
+    raise AssertionError("build_review_from_request moved; update this reader")
+
+
+def _is_int_source(expr, composed: dict, int_fields: set[str]) -> bool:
+    if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "len":
+        return True
+    if (isinstance(expr, ast.Subscript) and isinstance(expr.value, ast.Name)
+            and expr.value.id == "build" and isinstance(expr.slice, ast.Constant)):
+        src = composed.get(expr.slice.value)
+        return (isinstance(src, ast.Attribute) and isinstance(src.value, ast.Name)
+                and src.value.id == "build" and src.attr in int_fields)
+    return False
+
+
+def _disposition_non_numbers(row, starter_src: str = STARTER_SRC) -> set[str]:
+    started = _started_values(starter_src)
+    composed = _composed_values(starter_src)
+    int_fields = _annotated(COMPOSER_SRC, "ReviewBuild", {"int"})
+    return {m for m in row.measures
+            if m not in started or not _is_int_source(started[m], composed, int_fields)}
+
+
+def _canvas_non_numbers(row, gateway_src: str = GATEWAY_SRC) -> set[str]:
+    return set(row.measures) - _annotated(gateway_src, "CanvasSeedResponse", NUMBER_TYPES)
+
+
+def _row_with_extra_measure(tmp_path, uri: str, line: str):
+    name = uri.split("#")[1]
+    src = (SHIPPED / f"{name}.yaml").read_text(encoding="utf-8")
+    mutated, n = re.subn(r"^measures:\n", "measures:\n" + line + "\n", src, flags=re.M)
+    assert n == 1
+    (tmp_path / f"{name}.yaml").write_text(mutated, encoding="utf-8")
+    return orows.load_output_rows(tmp_path)[uri]
+
+
+def test_disposition_review_measures_are_numbers(rows):
+    assert rows[DISP].measures
+    assert _disposition_non_numbers(rows[DISP]) == set()
+
+
+@pytest.mark.parametrize("key", ["ruleset_ref", "counts", "workflow_id"])
+def test_control_a_non_numeric_disposition_key_as_a_measure_is_caught(key, tmp_path):
+    row = _row_with_extra_measure(tmp_path, DISP, f'  {key}: {{label: "{key}"}}')
+    assert _disposition_non_numbers(row) == {key}
+
+
+def test_control_a_disposition_count_emitted_as_text_is_caught(rows):
+    mutated, n = re.subn(r'"count": len\(batch_items\)', '"count": str(len(batch_items))', STARTER_SRC)
+    assert n == 1
+    assert _disposition_non_numbers(rows[DISP], mutated) == {"count"}
+
+
+def test_canvas_seed_measures_are_numbers(rows):
+    assert rows[CANVAS].measures
+    assert _canvas_non_numbers(rows[CANVAS]) == set()
+
+
+@pytest.mark.parametrize("key", ["artifact_ids", "template_id"])
+def test_control_a_non_numeric_canvas_field_as_a_measure_is_caught(key, tmp_path):
+    row = _row_with_extra_measure(tmp_path, CANVAS, f'  {key}: {{label: "{key}"}}')
+    assert _canvas_non_numbers(row) == {key}
+
+
+def test_control_a_canvas_measure_annotated_as_text_is_caught(rows):
+    mutated, n = re.subn(r"^(\s+)seeded: int\b", r"\1seeded: str", GATEWAY_SRC, flags=re.M)
+    assert n == 1
+    assert _canvas_non_numbers(rows[CANVAS], mutated) == {"seeded"}
 
 
 # (e) mutation control
