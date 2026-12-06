@@ -1,0 +1,6 @@
+output: http://internal/sustainment/safety#FailureTrend
+grain: [period]
+dimensions: {}
+period: {label: Month, refers_to: attribute, calendar: gregorian_month}
+measures:
+  failure_count: {label: Failures, unit: failures, additive_over: [period]}

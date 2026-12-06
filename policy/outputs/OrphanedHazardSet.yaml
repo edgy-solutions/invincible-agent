@@ -1,0 +1,11 @@
+output: http://internal/sustainment/safety#OrphanedHazardSet
+grain: [hazard]
+dimensions:
+  hazard:
+    label: Hazard
+    refers_to: {class: http://internal/sustainment/safety#Hazard}
+period: none
+measures:
+  contribution:
+    label: Days unattended
+    unit: days

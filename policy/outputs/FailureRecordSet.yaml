@@ -1,0 +1,7 @@
+output: http://internal/sustainment/safety#FailureRecordSet
+grain: [failure_mode]
+dimensions:
+  failure_mode: {label: Failure mode, refers_to: attribute}
+period: none
+measures:
+  contribution: {label: Failures, unit: failures, additive_over: [failure_mode]}
