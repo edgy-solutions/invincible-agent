@@ -1,0 +1,16 @@
+# One record is one end item that uses the part asked about, from where_used. `end_item` in the
+# emitted row is the instance's display label, not a dimension; `instance` is the end item itself.
+# `population` and `stock` have no source today, so they are absent (None, with an absent_reason),
+# never zero. Nothing is additive until it is read whether those figures repeat across rows.
+output: http://invincible-agent/mesh#WhereUsedSet
+grain: [instance]
+dimensions:
+  instance: {label: "End item", refers_to: {class: "http://internal/sustainment/product#EndItem"}}
+  program: {label: "Program", refers_to: {class: "http://invincible-agent/fin#Program"}}
+  configuration: {label: "Configuration", refers_to: attribute}
+  as_of: {label: "As of", refers_to: value}
+period: none
+measures:
+  qty_per: {label: "Qty per", unit: "each", additive_over: []}
+  population: {label: "Population", unit: "each", additive_over: []}
+  stock: {label: "Stock", unit: "each", additive_over: []}
