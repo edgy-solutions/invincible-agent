@@ -288,8 +288,8 @@ def test_the_loader_takes_the_largest_group_by_and_refuses_one_more(build):
 def test_the_group_cap_and_the_largest_group_by_are_the_codes():
     text = guide_text()
     cap = re.findall(r"\| more than (\d+) groups \|", text)
-    cap += re.findall(r"The cap is \*\*(\d+) groups\*\* for these series rows\.", text)
-    cap += re.findall(r"Only the (\d+) for series rows exists\.", text)
+    cap += re.findall(r"The cap is \*\*(\d+) groups\*\* for these rows\.", text)
+    cap += re.findall(r"Only the (\d+) for series and state rows exists\.", text)
     assert len(cap) == 3, cap
     assert {int(c) for c in cap} == {grouping.MAX_GROUPS}
     largest = re.findall(r"`max` is missing, zero, above (\d+) or not an integer \| an integer from 1 to (\d+) \|", text)
@@ -416,7 +416,7 @@ provoke("is neither `{class: <URI>}` nor `attribute`",
 provoke("is additive over",
         _p("", "additive_over names an undeclared column", "contract",
            replacing(BCWS, BCWS.replace("period]}", "period, region]}"))))
-provoke("row {mid!r}: group_by/filter: only a dataset series row, in this slice",
+provoke("row {mid!r}: group_by/filter: only a dataset series row or a state row",
         _p("", "group_by on a row that is not drawn as a series", "row", replacing("shape: MULTI_SERIES", "shape: WATERFALL")))
 provoke("inputs.params.group_by.max is",
         _p("", "max is above the largest", "row", lambda t: sub(t, "max: 2}", f"max: {grouping.MAX_GROUP_BY + 1}}}")),

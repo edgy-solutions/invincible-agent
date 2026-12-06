@@ -63,7 +63,7 @@ Two things to know when you move on to chapter 3:
   no label). The old form is still accepted, and loading it logs one warning per contract. It is
   accepted for one release. New contracts are written in the **new form**, which chapter 3 shows.
 - That guide says an extra key can only be summed away. That is still true for the built-in measures. It
-  is no longer true for a series row that opts in to grouping (chapter 3, section 3.4). The note
+  is no longer true for a series or state row that opts in to grouping (chapter 3, section 3.4). The note
   (section 6) says this sentence of the real-dataset guide is to be replaced by chapter 3; that edit is
   not made in this draft.
 
@@ -141,14 +141,14 @@ your-policy-repo/
 ## 3. Dimensions, labels and what each output declares
 
 Status: partly built. Declared dimensions, the new contract form, `additive_over` and grouping on a
-dataset series row are built. Everything about an algorithm's outputs is proposed.
+dataset series row or a state row are built. Everything about an algorithm's outputs is proposed.
 
 ### 3.1 The dimensions a person may group and filter by
 
 **A dimension** is a column a person can group by ("by control account") or filter on ("only labour").
 The contract declares which columns are dimensions; the engine never decides.
 
-A series row that opts in (section 3.4) offers these columns, in this order
+A series or state row that opts in (section 3.4) offers these columns, in this order
 (`grouping.py:37`, `declared_dimensions`, in code):
 
 1. the `hierarchy` levels;
@@ -257,10 +257,11 @@ collapsed by a series row (the series is over periods), so the check above never
 is additive over the period. The note's design adds grouping by a period and a shape that collapses
 periods; until it is built, there is no such case to work.
 
-### 3.4 Opting a series row in to grouping and filtering
+### 3.4 Opting a series row or a state row in to grouping and filtering
 
-Grouping and filtering are built for one kind of row only: **a dataset row drawn as a series over the
-periods** (`render.shape: MULTI_SERIES`). Neither control is on by default. A row opts in under
+Grouping and filtering are built for two kinds of row: **a dataset row drawn as a series over the
+periods** (`render.shape: MULTI_SERIES`), and **a state row** that reads the program's asset (an
+earned-value quantity such as CPI or TCPI, named under `inputs.state`). Neither control is on by default. A row opts in under
 `inputs.params`. The mechanics, the request shape and the refusals are in
 [adding-a-measure-by-declaration.md](adding-a-measure-by-declaration.md) section 6, and are not repeated
 here. This row reads the contract above, with the platform's cumulative earned-value module:
@@ -327,10 +328,20 @@ that names neither control, because that request collapses every grain column. B
 or `filter` to a row, check the `additive_over` of every column the row sums per period
 (adding-a-measure-by-declaration.md, section 6).
 
-**Not built.** Grouping and filtering on anything but a dataset series row. A flow row groups along its
-declared path only; a variance-candidates row groups at one level, set in the selection file (chapter 4);
-the built-in `fin_variance_drivers` takes a `level`. A state row (CPI, SPI, CV, SV, TCPI, VAC) cannot be
-grouped by a dimension yet. Controls on a canvas, and the interactive re-run route, are not built either
+**A state row** opts in the same way, under `inputs.params`, and the answer holds one state per group:
+each answer row carries its `group`, and a verdict is given only when the answer has one part. Two more
+rules hold for a state row:
+
+- **The budget is refused over a dimension it does not split along** (`not_additive`). A program-form
+  budget is one value, so it is refused over any named dimension. A work-package budget is summed per
+  package, so it is refused over a dimension that varies within a package. That check runs before the
+  filter, so a filter cannot hide the variation.
+- **A `source: seed` state row cannot opt in.** The seed has no dimensions, so a seed row that names
+  `group_by` or `filter` is refused at load.
+
+**Not built.** Grouping and filtering on anything but a dataset series row or a state row. A flow row
+groups along its declared path only; a variance-candidates row groups at one level, set in the selection
+file (chapter 4); the built-in `fin_variance_drivers` takes a `level`. Controls on a canvas, and the interactive re-run route, are not built either
 (design: note sections 9, 10 and 17).
 
 ### 3.5 Labels and value labels
@@ -365,7 +376,7 @@ Each quote below was copied from the code; its place is in the comment beside it
 | `` is personal data; a dimension's values are `` <!-- agent_fleet/utils/dataset_contracts.py:612 --> | load | a `personal_data` column is listed as a dimension | take it out of `dimensions` |
 | `` is neither `{class: <URI>}` nor `attribute` `` <!-- agent_fleet/utils/dataset_contracts.py:353 --> | load | `refers_to` is some other word, or a CURIE | write a full URI or `attribute` |
 | `` is additive over `` ... `` which no column declares `` <!-- agent_fleet/utils/dataset_contracts.py:429 --> | load | `additive_over` names a column the contract has not declared | name a declared column |
-| `` row {mid!r}: group_by/filter: only a dataset series row, in this slice `` <!-- agent_fleet/finance_agent/measure_verbs.py:643 --> | load | `group_by` or `filter` on a row that is not a dataset series row | remove the control, or draw the row as a series |
+| `` row {mid!r}: group_by/filter: only a dataset series row or a state row `` <!-- agent_fleet/finance_agent/measure_verbs.py:644 --> | load | `group_by` or `filter` on a row that is neither a dataset series row nor a state row | remove the control, or draw the row as a series |
 | `` inputs.params.group_by.max is `` ... `` it is an integer from 1 to 3 `` <!-- agent_fleet/finance_agent/measure_verbs.py:659 --> | load | `max` is missing, zero, above 3 or not an integer | an integer from 1 to 3 |
 | `{"refused": "bad_control", ...}` <!-- agent_fleet/finance_agent/grouping.py:34 --> | request | a control has the wrong shape (a duplicate, a non-list, an empty `in`) | send the shape in adding-a-measure-by-declaration.md section 6 |
 | `{"refused": "dimension_not_offered", ...}` <!-- agent_fleet/finance_agent/grouping.py:100,102 --> | request | the dimension is not offered (unknown, personal, the scope, the period, or undeclared) | name a dimension the contract declares |
@@ -437,8 +448,8 @@ returns under `detail.error`, with status 422; the engine keeps running.
 | `` holds both bounds and needs `rule` `` <!-- agent_fleet/finance_agent/variance_selection.py:228 --> | start | `amount` and `percent` with no `rule` | add `rule: both` or `rule: either` |
 | `` holds one bound, and `rule` combines two `` <!-- agent_fleet/finance_agent/variance_selection.py:230 --> | start | a `rule` with one bound | remove the `rule` |
 | `` declare the same program_id `` <!-- agent_fleet/finance_agent/variance_selection.py:255 --> | start | two files in one directory for one program | keep one file per program per directory |
-| `selection_not_declared` <!-- agent_fleet/finance_agent/main.py:1748 --> | ask | no file for the program | add the program's file |
-| `selection_level_not_held` <!-- agent_fleet/finance_agent/main.py:1762 --> | ask | `level` is not a level of the row, or is below the control account | name a level at or above the control account |
+| `selection_not_declared` <!-- agent_fleet/finance_agent/main.py:1812 --> | ask | no file for the program | add the program's file |
+| `selection_level_not_held` <!-- agent_fleet/finance_agent/main.py:1826 --> | ask | `level` is not a level of the row, or is below the control account | name a level at or above the control account |
 
 ---
 
@@ -571,19 +582,19 @@ is refused. The message is in the pod's log. The tables to read are:
 
 ### 8.2 At request time: the grouping refusals (built)
 
-For a series row that opts in (section 3.4), a request is refused with a 422 body whose `detail.refused`
+For a series or state row that opts in (section 3.4), a request is refused with a 422 body whose `detail.refused`
 is one of: a control of the wrong shape (`bad_control`), a dimension that is not offered
 (`dimension_not_offered`), a filter value that is not in the rows the caller may read
 (`value_not_offered`), a column not additive over what the grouping sums away (`not_additive`), and
 too many groups (`overlay_input_too_large`). The body never echoes a value the
-caller named. The cap is **500 groups** for these series rows. The fix for too many groups is "add a
+caller named. The cap is **500 groups** for these rows. The fix for too many groups is "add a
 filter or group by fewer dimensions".
 
 ### 8.3 Proposed, not built
 
 **Proposed, not built** (design: note sections 4.2, 8.5 and 9.2).
 
-- **A cap of 2,000 groups for a `per_group` algorithm.** Only the 500 for series rows exists.
+- **A cap of 2,000 groups for a `per_group` algorithm.** Only the 500 for series and state rows exists.
 - **The run-time table of an overlay's refusals.** The note's table of checks (a value refused, an input
   refused, a time limit, a busy slot, a failed function, an invalid output) and the words `value_refused`
   and `measure_refused` are not in the code. Nothing in the engine, the gateway or the chart carries
