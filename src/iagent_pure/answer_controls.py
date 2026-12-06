@@ -27,6 +27,22 @@ def _options(decl: Mapping[str, Any]) -> list | None:
     return out
 
 
+options_for = _options
+
+
+def value_allowed(decl: Mapping[str, Any], value: Any) -> bool:
+    """THE value check, shared by the controls read and the re-run: is `value` in this
+    declaration's options? A declaration with no plain list offers no options, so nothing is
+    checked here (the run's own acceptance still is). A list value is checked element by
+    element and never narrowed: one element outside the options refuses the whole value."""
+    opts = options_for(decl)
+    if opts is None:
+        return True
+    offered = {str(o["value"]) for o in opts}
+    items = value if isinstance(value, (list, tuple)) else [value]
+    return all(str(v) in offered for v in items)
+
+
 def build_controls(answer_id: str, resolved_intent: Mapping[str, Any],
                    declarations: list, found: bool) -> dict:
     settings = resolved_intent.get("settings") or {}
@@ -51,7 +67,7 @@ def build_controls(answer_id: str, resolved_intent: Mapping[str, Any],
             else:
                 p["value"] = decl.get("default")
                 p["source"] = "default"
-            opts = _options(decl)
+            opts = options_for(decl)
             if opts is not None:
                 p["options"] = opts
             params.append(p)

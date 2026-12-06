@@ -1,0 +1,508 @@
+"""Step 2, slice 3: the re-run field on POST /orchestrate, behind IAGENT_RERUN_ENABLED.
+
+A re-run is a pick whose measure is the STORED answer's: it goes through the pick's own direct
+path (`dispatch_pre_resolved`, `_stream_direct_outcome`, `/render_ui`), takes a pick's admission
+(none), and never routes. The doubles record their calls; the tests read the records.
+
+Run: uv run pytest tests/routing/test_rerun_route.py tests/routing/test_answer_controls.py -q
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
+
+_REPO = Path(__file__).resolve().parents[2]
+for _p in (str(_REPO / "src"), str(_REPO)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import iagent.gateway as gw  # noqa: E402
+from iagent import direct_dispatch as dd  # noqa: E402
+from iagent import menu_blocks  # noqa: E402
+
+_VAR = "IAGENT_RERUN_ENABLED"
+_V = "mesh:finSomeMeasure"
+_SUBJ = "http://example.invalid/ont#Subj"
+_OLD, _NEW = "answer-old", "answer-new"
+_METHOD = {"measure_id": "m1", "name": "m", "version": "1", "module_sha256": "aaa"}
+_DECLS = [
+    {"name": "period", "kind": "spoken-mandatory", "type": "string", "required": True,
+     "values": ["FY26-Q3", "FY26-Q4"]},
+    {"name": "cpi_floor", "kind": "spoken-optional", "type": "string", "values": ["0.9", "0.95"]},
+]
+_STORED = {"period": {"value": "FY26-Q3", "source": "spoken"},
+           "cpi_floor": {"value": "0.9", "source": "picked"}}
+
+
+class _Cell:
+    def __init__(self, persona, domain):
+        self.persona, self.domain = persona, domain
+
+
+class _Ent:
+    cells = [_Cell("P1", "CELL_A"), _Cell("P2", "CELL_B")]
+
+
+class _User:
+    entitlements = _Ent()
+    id, authz_id, email, entitlement_source = "u1", "a@example.invalid", "a@example.invalid", "none"
+    azp = None
+
+
+class _HttpReq:
+    headers: dict = {}
+
+
+class _Resp:
+    headers = {"X-Presentation-Path": "deterministic-document"}
+
+    def __init__(self, body): self._b = body
+    def raise_for_status(self): ...
+    def json(self): return self._b
+
+
+@pytest.fixture
+def h(monkeypatch):
+    monkeypatch.setenv(_VAR, "true")
+    r = {"posts": [], "bundles": [], "launch": [], "reserve": [], "verify": [], "dispatch": [],
+         "stream_reached": [], "cells_offered": ["CELL_B"], "owner": True, "newest": True,
+         "stored_method": _METHOD, "stored_settings": dict(_STORED), "engine_method": _METHOD,
+         "verbs": None, "hold": 0.0, "dispatch_raises": None, "override": None,
+         "t_dispatch": None}
+    monkeypatch.setattr(menu_blocks, "askable", lambda: menu_blocks.AskableMeasures(
+        True, [{"verb": _V, "cells": list(r["cells_offered"]), "subject": _SUBJ,
+                "name": "n", "description": "d", "phrasings": [], "shape": None, "unit": None,
+                "example_ask": None, "group_label": None}], []))
+
+    class _Client:
+        def __init__(self, *a, **k): ...
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, url, *a, **k):
+            r["posts"].append(str(url))
+            if "route_intent" in str(url):
+                raise RuntimeError("route_intent called")
+            return _Resp({"type": "CARD", "figures": [1, 2]})
+    monkeypatch.setattr(gw.httpx, "AsyncClient", _Client)
+
+    async def _store(bundle): r["bundles"].append(bundle)
+    monkeypatch.setattr(gw, "_dispatch_answer_artifact", _store)
+    monkeypatch.setattr(gw, "_accumulated_slots", lambda *a, **k: {})
+
+    async def _launch(*a, **k):
+        r["launch"].append(k)
+        return None
+    monkeypatch.setattr(gw, "_launch_supervisor_job", _launch)
+
+    class _Backend:
+        async def reserve(self, *a, **k): r["reserve"].append(a); return None
+        async def launch(self, *a, **k): r["launch"].append(k); return None
+    monkeypatch.setattr(gw, "_answer_backend", lambda *a, **k: _Backend())
+
+    def _find(subject, domains, **kw):
+        r["verify"].append(list(domains))
+        verbs = r["verbs"] if r["verbs"] is not None else [{
+            "verb_iri": _V, "endpoint_url": "http://engine/x", "owner_persona": "P",
+            "slots": json.dumps(_DECLS), "domains": ["CELL_B"]}]
+        return verbs, None
+    monkeypatch.setattr(dd, "find_compatible_verbs", _find)
+    monkeypatch.setattr(dd, "_VERBS_FOR_MUTANT", None, raising=False)
+
+    def _post(endpoint, **k):
+        r["engine"] = k
+        body = {"data": [1]}
+        if r["engine_method"] is not None:
+            body["method"] = r["engine_method"]
+        return _Resp(body)
+    real = dd.dispatch_pre_resolved
+
+    def _dispatch(**kw):
+        r["dispatch"].append(kw)
+        if r["dispatch_raises"]:
+            raise r["dispatch_raises"]
+        if r["override"] is not None:
+            return r["override"]
+        r["t_dispatch"] = time.time()
+        if r["hold"]:
+            time.sleep(r["hold"])
+        out = real(post=_post, **kw)
+        r["t_end"] = time.time()
+        return out
+    monkeypatch.setattr(gw, "dispatch_pre_resolved", _dispatch)
+
+    async def _rec(_id, _user):
+        if _id != _OLD:
+            raise HTTPException(status_code=404, detail="x")
+        ro = {"method": r["stored_method"]} if r["stored_method"] else None
+        return {"id": _OLD, "is_owner": r["owner"], "question_text": "q",
+                "rendered_output": ro,
+                "resolved_intent": json.dumps({"verb_iri": _V, "subject_uri": _SUBJ,
+                                               "settings": r["stored_settings"]})}
+    monkeypatch.setattr(gw, "_entitled_artifact_rec", _rec)
+    monkeypatch.setattr(gw, "_answer_is_newest", lambda _id: r["newest"])
+    monkeypatch.setattr(gw, "_rerun_newest_id", lambda _id: _NEW)
+    monkeypatch.setattr(gw, "_resolve_ask_cell", lambda *a, **k: ("P1", ["CELL_A"], "default"))
+
+    def _stream_for(ctx):
+        def _run(request, **kw):
+            r["stream_reached"].append(ctx)
+            return gw._rerun_stream(request, ctx=ctx, **kw)
+        return _run
+    monkeypatch.setattr(gw, "_stream_for", _stream_for)
+
+    async def go(rerun=None, **fields):
+        req = gw.InterviewRequest(message=fields.pop("message", ""), session_id="s-rr",
+                                  rerun=rerun if rerun is not None else {"of": _OLD}, **fields)
+        ctx = await gw._rerun_prestream(req, _User())
+        evs = [e async for e in gw._rerun_stream(
+            req, ctx=ctx, user_persona="P1", entitled_domains=["CELL_A"], user_id="u1",
+            user_email="a@example.invalid", entitlement_source="none")]
+        return "".join(evs)
+
+    async def orch(rerun=None, **fields):
+        req = gw.InterviewRequest(message=fields.pop("message", ""), session_id="s-rr",
+                                  rerun=rerun if rerun is not None else {"of": _OLD}, **fields)
+        return await gw.orchestrate(req, _HttpReq(), _User())
+
+    r["go"], r["orch"] = go, orch
+    return r
+
+
+def _renders(h): return len([u for u in h["posts"] if "render_ui" in u])
+def _routed(h): return [u for u in h["posts"] if "route_intent" in u]
+def _outcome(h): return h["bundles"][-1]["outcome"]
+
+
+# ── before the stream: 9.5 rows 1 to 4, and the flag ─────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_flag_off_refuses_rerun_off_before_the_stream(h, monkeypatch):
+    monkeypatch.delenv(_VAR, raising=False)
+    with pytest.raises(HTTPException) as ei:
+        await h["orch"]()
+    assert ei.value.status_code == 422 and ei.value.detail["cause"] == "rerun_off"
+    assert h["stream_reached"] == [] and h["bundles"] == [] and h["reserve"] == []
+    assert gw._rerun_enabled() is False
+
+
+@pytest.mark.asyncio
+async def test_control_flag_on_a_rerun_alone_reaches_the_stream(h):
+    assert await h["orch"]() is not None
+    assert len(h["stream_reached"]) == 1
+
+
+@pytest.mark.parametrize("field,value", [
+    ("message", "hello"), ("askable_pick", {"verb": _V, "bindings": {}}),
+    ("answering_artifact_id", "a1"), ("seed_panel", {"template_id": "t", "panel": 0}),
+    ("spoken_slot", "period"), ("spoken_answer", "x")])
+@pytest.mark.asyncio
+async def test_a_forbidden_companion_is_refused_one_case_each(h, field, value):
+    with pytest.raises(HTTPException) as ei:
+        await h["orch"](**{field: value})
+    assert ei.value.status_code == 422 and ei.value.detail["cause"] == "rerun_body_refused"
+    assert h["stream_reached"] == [] and h["bundles"] == [] and h["reserve"] == []
+
+
+@pytest.mark.parametrize("body", [
+    {"of": _OLD, "measure": "x"}, {"of": _OLD, "verb": "x"},
+    {"of": _OLD, "filters": [{"dimension": "org", "in": ["N"]}]},
+    {"of": _OLD, "bindings": {"nope": "1"}},
+    {"of": _OLD, "bindings": {"period": 5}}])
+@pytest.mark.asyncio
+async def test_an_unknown_key_filters_or_undeclared_binding_is_refused_before_the_stream(h, body):
+    with pytest.raises(HTTPException) as ei:
+        await h["orch"](rerun=body)
+    assert ei.value.status_code == 422 and ei.value.detail["cause"] == "rerun_body_refused"
+    assert h["stream_reached"] == [] and h["bundles"] == [] and h["reserve"] == []
+
+
+@pytest.mark.asyncio
+async def test_not_found_and_not_the_callers_get_one_404_byte_for_byte(h):
+    with pytest.raises(HTTPException) as missing:
+        await h["orch"](rerun={"of": "nope"})
+    h["owner"] = False
+    with pytest.raises(HTTPException) as foreign:
+        await h["orch"](rerun={"of": _OLD})
+    assert missing.value.status_code == foreign.value.status_code == 404
+    assert missing.value.detail == f"no artifact {'nope'!r} for you"
+    assert foreign.value.detail == f"no artifact {_OLD!r} for you"
+    assert h["stream_reached"] == [] and h["bundles"] == []
+    h["owner"] = True
+    assert await h["orch"]() is not None          # the control: the owner
+
+
+@pytest.mark.asyncio
+async def test_only_the_newest_is_rerun(h):
+    h["newest"] = False
+    with pytest.raises(HTTPException) as ei:
+        await h["orch"]()
+    assert ei.value.status_code == 409 and ei.value.detail["cause"] == "rerun_not_newest"
+    assert ei.value.detail["newest"] == _NEW
+    assert h["stream_reached"] == [] and h["bundles"] == [] and h["reserve"] == []
+    h["newest"] = True
+    assert await h["orch"]() is not None          # the control: the newest
+
+
+# ── the stream: no routing, one verify, a pick's admission ──────────────────────────────
+
+@pytest.mark.asyncio
+async def test_a_rerun_makes_no_model_or_routing_call_and_verifies_once(h):
+    blob = await h["go"]({"of": _OLD})
+    assert _outcome(h) == "applied" and "final_payload" in blob
+    assert _routed(h) == [] and h["launch"] == [], "a re-run routed or launched the supervisor"
+    assert len(h["verify"]) == 1, "the verify is called EXACTLY once on the success path"
+    assert _renders(h) == 1
+
+
+@pytest.mark.asyncio
+async def test_control_a_first_question_still_calls_route_intent(h):
+    req = gw.InterviewRequest(message="how are we doing", session_id="s-first")
+    try:
+        _ = [e async for e in gw._generate_dagster_stream_inner(req)]
+    except Exception:  # noqa: BLE001
+        pass
+    assert _routed(h), "the control did not reach /route_intent"
+
+
+@pytest.mark.asyncio
+async def test_a_rerun_takes_exactly_a_picks_admission(h, monkeypatch):
+    """Both go through `dispatch_pre_resolved` and neither reserves, launches or says
+    `answer_admitted`: the same admission state, asserted through the same function."""
+    blob = await h["go"]({"of": _OLD})
+    rerun_dispatch, rerun_reserve, rerun_launch = len(h["dispatch"]), list(h["reserve"]), list(h["launch"])
+    h["dispatch"].clear()
+    monkeypatch.setattr(gw, "_pre_resolved_from_ask", lambda *a, **k: {})
+    req = gw.InterviewRequest(message="label", session_id="s-pick",
+                              askable_pick={"verb": _V, "bindings": {"period": "FY26-Q3"}})
+    pick_blob = "".join([e async for e in gw._generate_dagster_stream_inner(req)])
+    assert (rerun_dispatch, len(h["dispatch"])) == (1, 1), "not the same dispatch function"
+    assert rerun_reserve == h["reserve"] == [] and rerun_launch == h["launch"] == []
+    assert "answer_admitted" not in blob and "answer_admitted" not in pick_blob
+
+
+@pytest.mark.asyncio
+async def test_control_a_first_pick_renders_once(h, monkeypatch):
+    req = gw.InterviewRequest(message="label", session_id="s-pick",
+                              askable_pick={"verb": _V, "bindings": {"period": "FY26-Q3"}})
+    _ = [e async for e in gw._generate_dagster_stream_inner(req)]
+    assert _renders(h) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_miss_is_not_offered_with_exactly_two_verifier_calls_and_no_render(h):
+    h["verbs"] = []
+    blob = await h["go"]({"of": _OLD})
+    b = h["bundles"][-1]
+    assert b["outcome"] == "value_refused"
+    assert "not_offered" in blob and gw._RERUN_NOT_OFFERED in blob
+    # The second call is `_verb_declared_outside_cell`'s unscoped re-check: unchanged behaviour.
+    assert len(h["verify"]) == 2 and h["verify"][1] == []
+    assert _renders(h) == 0 and h["launch"] == [] and _routed(h) == []
+    assert b["rendered_output"] is None and "final_payload" not in blob
+
+
+@pytest.mark.asyncio
+async def test_an_askable_miss_is_not_offered_and_no_engine_is_called(h):
+    h["cells_offered"] = ["SOMEWHERE_ELSE"]
+    blob = await h["go"]({"of": _OLD})
+    assert _outcome(h) == "value_refused" and "not_offered" in blob
+    assert h["dispatch"] == [] and _renders(h) == 0       # nothing was dispatched
+    h2 = h
+    h2["cells_offered"] = ["CELL_B"]
+    h2["bundles"].clear()
+    await h["go"]({"of": _OLD})
+    assert _outcome(h) == "applied"                         # the control: the verb is offered
+
+
+@pytest.mark.asyncio
+async def test_a_verb_offered_only_under_a_non_default_cell_reruns_under_that_cell(h):
+    assert h["cells_offered"] == ["CELL_B"]                 # the default cell is CELL_A
+    await h["go"]({"of": _OLD})
+    (call,) = h["dispatch"]
+    assert call["entitled_domains"] == ["CELL_B"] and call["acting_persona"] == "P2"
+    assert _outcome(h) == "applied"
+    assert h["verify"] == [["CELL_B"]]
+
+
+@pytest.mark.asyncio
+async def test_a_dispatch_fall_back_that_is_not_a_miss_is_failed(h):
+    h["override"] = dd.DirectOutcome(kind=dd.FALL_BACK, reason="verifier unreachable: down")
+    await h["go"]({"of": _OLD})
+    assert _outcome(h) == "failed" and h["launch"] == [] and _routed(h) == []
+    assert _renders(h) == 0
+
+
+@pytest.mark.asyncio
+async def test_an_ask_fall_back_is_failed_and_never_reaches_the_supervisor(h, monkeypatch):
+    h["override"] = dd.DirectOutcome(kind=dd.ASK, reason="a slot is unbound")
+    await h["go"]({"of": _OLD})
+    assert _outcome(h) == "failed" and h["launch"] == [] and _routed(h) == []
+    # THE CONTROL: a pick whose ASK falls back still reaches the supervisor double.
+    monkeypatch.setattr(gw, "_pre_resolved_from_ask", lambda *a, **k: {})
+    req = gw.InterviewRequest(message="label", session_id="s-pick",
+                              askable_pick={"verb": _V, "bindings": {}})
+    _ = [e async for e in gw._generate_dagster_stream_inner(req)]
+    assert len(h["launch"]) == 1, "the control pick did not reach the supervisor"
+
+
+@pytest.mark.asyncio
+async def test_a_dispatch_raise_is_failed_and_never_reaches_the_routed_run(h, monkeypatch):
+    h["dispatch_raises"] = RuntimeError("boom")
+    await h["go"]({"of": _OLD})
+    assert _outcome(h) == "failed" and h["launch"] == [] and _routed(h) == []
+    # THE CONTROL: a pick whose dispatch raises still continues to the routed run.
+    monkeypatch.setattr(gw, "_pre_resolved_from_ask", lambda *a, **k: {})
+    req = gw.InterviewRequest(message="label", session_id="s-pick",
+                              askable_pick={"verb": _V, "bindings": {}})
+    _ = [e async for e in gw._generate_dagster_stream_inner(req)]
+    assert len(h["launch"]) == 1, "the control pick did not continue to the run"
+
+
+# ── the values and the settings ──────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_a_param_left_out_keeps_its_stored_value_and_source(h):
+    await h["go"]({"of": _OLD, "bindings": {"cpi_floor": "0.95"}})
+    (call,) = h["dispatch"]
+    assert call["bound_slots"]["period"] == "FY26-Q3"
+    s = h["bundles"][-1]["resolved_intent"]["settings"]
+    assert s["period"] == {"value": "FY26-Q3", "source": "spoken"}     # left out: kept, not reset
+    assert s["cpi_floor"] == {"value": "0.95", "source": "picked"}     # the control: changed
+
+
+@pytest.mark.asyncio
+async def test_an_unchanged_value_keeps_its_source_and_a_changed_one_is_picked(h):
+    await h["go"]({"of": _OLD, "bindings": {"period": "FY26-Q3", "cpi_floor": "0.95"}})
+    s = h["bundles"][-1]["resolved_intent"]["settings"]
+    assert s["period"]["source"] == "spoken" and s["cpi_floor"]["source"] == "picked"
+
+
+@pytest.mark.asyncio
+async def test_a_kept_value_is_still_checked(h):
+    h["stored_settings"] = {**_STORED, "period": {"value": "FY25-Q1", "source": "spoken"}}
+    blob = await h["go"]({"of": _OLD})
+    assert _outcome(h) == "value_refused" and "value_refused" in blob
+    assert "engine" not in h, "the engine ran on a value outside the person's options"
+    assert _renders(h) == 0
+    h["stored_settings"] = dict(_STORED)       # the control: the same param, in the options
+    h["bundles"].clear()
+    await h["go"]({"of": _OLD})
+    assert _outcome(h) == "applied"
+
+
+@pytest.mark.asyncio
+async def test_a_sent_value_outside_the_options_is_refused_whole(h):
+    await h["go"]({"of": _OLD, "bindings": {"period": "FY99-Q9"}})
+    assert _outcome(h) == "value_refused" and "engine" not in h
+
+
+def test_a_list_is_checked_element_by_element_and_never_narrowed():
+    from iagent_pure.answer_controls import value_allowed
+    d = {"name": "g", "values": ["a", "b"]}
+    assert value_allowed(d, ["a", "b"]) is True
+    assert value_allowed(d, ["a", "x"]) is False        # one outside refuses the whole list
+    assert value_allowed({"name": "g"}, "anything") is True   # no plain list: nothing to check
+
+
+@pytest.mark.asyncio
+async def test_accepted_at_is_the_admission_time(h):
+    h["hold"] = 0.3
+    await h["go"]({"of": _OLD})
+    b = h["bundles"][-1]
+    assert b["accepted_at"] <= int(h["t_dispatch"] * 1000)
+    assert int(h["t_end"] * 1000) - b["accepted_at"] >= 300      # stamped before the hold
+    # THE CONTROL: a run that is not held, the two stamps are within the hold.
+    h["hold"], h["bundles"] = 0.0, []
+    await h["go"]({"of": _OLD})
+    assert int(h["t_end"] * 1000) - h["bundles"][-1]["accepted_at"] < 300
+
+
+# ── the method ───────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_a_changed_method_puts_no_figure_on_the_stream_or_in_the_store(h):
+    h["engine_method"] = {**_METHOD, "module_sha256": "bbb"}
+    blob = await h["go"]({"of": _OLD})
+    b = h["bundles"][-1]
+    assert b["outcome"] == "measure_refused" and "measure_changed" in blob
+    assert _renders(h) == 0 and "final_payload" not in blob and "context_update" not in blob
+    assert b["rendered_output"] is None and b["status"] == "failed"
+    # THE CONTROL: the same method applies and streams its figures.
+    h["engine_method"], h["posts"], h["bundles"] = _METHOD, [], []
+    blob = await h["go"]({"of": _OLD})
+    assert _outcome(h) == "applied" and "final_payload" in blob and _renders(h) == 1
+    assert h["bundles"][-1]["rendered_output"] is not None
+
+
+@pytest.mark.asyncio
+async def test_an_answer_with_no_method_reruns_unchecked(h):
+    h["stored_method"] = None
+    h["engine_method"] = {**_METHOD, "module_sha256": "anything"}
+    await h["go"]({"of": _OLD})
+    b = h["bundles"][-1]
+    assert b["outcome"] == "applied" and _renders(h) == 1
+    assert b["resolved_intent"]["method"]["module_sha256"] == "anything"
+
+
+# ── the record ───────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_a_rerun_answer_is_stored_with_its_lineage_and_no_canvas_id(h, monkeypatch):
+    await h["go"]({"of": _OLD})
+    b = h["bundles"][-1]
+    assert b["rerun_of"] == _OLD and b["rerun_cause"] == "control" and b["outcome"] == "applied"
+    assert isinstance(b["accepted_at"], int)
+    assert "canvas_id" not in b, "a canvas_id would break the newest-in-fold `IS NULL` read"
+    assert gw._NEWEST_IN_FOLD_CYPHER.count("canvas_id IS NULL") == 1
+    assert "rerun_of: $id" in gw._NEWEST_IN_FOLD_CYPHER
+    from iagent.answer_artifact_writer import AnswerArtifactBundle
+    assert "canvas_id" not in AnswerArtifactBundle.__dataclass_fields__
+
+
+def _names(blob): return [l[7:] for l in blob.split("\n") if l.startswith("event: ")]
+
+
+def _last(blob):
+    ev = [l for l in blob.split("\n\n") if l.strip()][-1]
+    return ev.split("\n")[0][7:], json.loads(ev.split("data: ", 1)[1])
+
+
+@pytest.mark.asyncio
+async def test_a_rerun_emits_a_picks_events_and_its_last_names_the_new_answer(h, monkeypatch):
+    blob = await h["go"]({"of": _OLD})
+    kind, data = _last(blob)
+    assert kind == "stream_end"
+    assert data == {"id": h["bundles"][-1]["id"], "rerun_of": _OLD, "outcome": "applied"}
+    monkeypatch.setattr(gw, "_pre_resolved_from_ask", lambda *a, **k: {})
+    req = gw.InterviewRequest(message="label", session_id="s-pick",
+                              askable_pick={"verb": _V, "bindings": {"period": "FY26-Q3"}})
+    pick = "".join([e async for e in gw._generate_dagster_stream_inner(req)])
+    assert set(_names(blob)) == set(_names(pick)), "a re-run invented an event name"
+    assert _last(pick)[0] == "stream_end"        # the control: a pick ends on the same event
+
+
+@pytest.mark.asyncio
+async def test_the_writer_gets_the_four_fields_for_a_rerun_and_none_for_a_first_answer(monkeypatch):
+    seen = []
+
+    class _W:
+        async def dispatch_async(self, bundle): seen.append(bundle)
+    monkeypatch.setattr(gw, "get_writer", lambda: _W())
+    base = {"id": "a", "question_text": "q", "message_id": "m", "valid_as_of": 1,
+            "status": "complete", "produced_by": {}, "produced_for": {}, "resolved_intent": {},
+            "routing": None, "sources": [], "graph_trace": [], "rendered_output": None,
+            "derived_from_artifact_id": None}
+    import asyncio
+    for extra in ({}, {"rerun_of": "o", "accepted_at": 5, "outcome": "applied",
+                       "rerun_cause": "control"}):
+        await gw._dispatch_answer_artifact({**base, **extra})
+        await asyncio.sleep(0)
+    first, rerun = seen
+    assert (first.rerun_of, first.accepted_at, first.outcome, first.rerun_cause) == (None,) * 4
+    assert (rerun.rerun_of, rerun.accepted_at, rerun.outcome, rerun.rerun_cause) == (
+        "o", 5, "applied", "control")
