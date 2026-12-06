@@ -1,0 +1,7 @@
+# One record is one commit's decision artifact, from plan_commit_scenario: a single flat dict, not a list. It carries lists and
+# scalar counts rather than quantities to add up, so it declares no measures.
+output: http://invincible-agent/mesh#DecisionArtifact
+grain: []
+dimensions: {}
+period: none
+measures: {}
