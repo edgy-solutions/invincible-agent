@@ -10,10 +10,16 @@ names `count`, which describes the list. Each row has a mutation control: a fabr
 reported missing by the same `_missing` function the seals use. Safety builds members as
 `{"instance_id": ..., **member}`, so for a dict that spreads, the helper also reads the
 `{"identifier", "label"}` literals the spread comes from.
+
+Two seals answer Lane 1's review. `score` is never summed: its loaded `additive_over` is empty,
+and a copy of the row declaring `[instance_id]` is caught. And the provider check is not
+vacuous on real sources: each provider's source, with `score` renamed, is reported missing
+`score`, and with `class_uri` renamed, is reported missing exactly `class_uri`.
 """
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -58,7 +64,10 @@ def _dict_keysets(tree: ast.AST):
 
 
 def _candidate_keys(rel: str) -> set:
-    tree = _tree(rel)
+    return _candidate_keys_in(_tree(rel))
+
+
+def _candidate_keys_in(tree: ast.AST) -> set:
     out: set = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef) and node.name == "InstanceCandidate":
@@ -149,3 +158,40 @@ def test_mutation_enumeration_extra_name_is_reported():
 
 def test_candidate_helper_is_not_vacuous():
     assert _candidate_keys("agent_fleet/utils/output_rows.py") == set()
+
+
+def _score_is_never_summed(row) -> bool:
+    return row.measures["score"].additive_over == ()
+
+
+def test_score_is_never_summed(rows):
+    assert _score_is_never_summed(rows[RES_URI])
+
+
+def test_control_score_summed_over_instances_is_caught(tmp_path):
+    src = (ROOT / "policy" / "outputs" / "InstanceResolution.yaml").read_text(encoding="utf-8")
+    mutated, n = re.subn(r"additive_over: \[\]", "additive_over: [instance_id]", src)
+    assert n == 1
+    (tmp_path / "InstanceResolution.yaml").write_text(mutated, encoding="utf-8")
+    assert not _score_is_never_summed(load_output_rows(tmp_path)[RES_URI])
+
+
+def _renamed(rel: str, name: str, to: str) -> ast.AST:
+    """The provider's source with `name` renamed as a dict key and as a class field."""
+    src = (ROOT / rel).read_text(encoding="utf-8")
+    src, n = re.subn(rf"([\"']){name}\1", rf"\g<1>{to}\1", src)
+    src, m = re.subn(rf"^(\s+){name}(\s*:)", rf"\g<1>{to}\2", src, flags=re.M)
+    assert n + m > 0, f"{rel} has no {name!r} to rename"
+    return ast.parse(src)
+
+
+@pytest.mark.parametrize("engine", list(RESOLUTION_PROVIDERS), ids=lambda e: f"engine-{e}")
+def test_control_provider_without_score_is_reported(rows, engine):
+    keys = _candidate_keys_in(_renamed(RESOLUTION_PROVIDERS[engine][0], "score", "relevance"))
+    assert "score" in _missing(_row_names(rows[RES_URI]), keys)
+
+
+@pytest.mark.parametrize("engine", list(RESOLUTION_PROVIDERS), ids=lambda e: f"engine-{e}")
+def test_control_provider_without_class_uri_is_reported_alone(rows, engine):
+    keys = _candidate_keys_in(_renamed(RESOLUTION_PROVIDERS[engine][0], "class_uri", "kind_iri"))
+    assert _missing(_row_names(rows[RES_URI]), keys) == {"class_uri"}
