@@ -128,7 +128,7 @@ Three rules apply to all of it:
 | 13. Review: loading a deployment's code | saf | in, 2026-12-04 (saf's packet, word for word); accepted 2026-12-04 (14.1); limits for a running function: fin's proposal in 4.3, saf's answer in 4.4, reconciled in 4.3.1; perf to measure on the pod |
 | 16. The card update that already exists, and the re-run | cortex and Lane 1 | answered and accepted 2026-12-04 (14.1) |
 | 16.7 Refresh when the data underneath changes | Lane 1 and cortex | answered 2026-12-04; three asks for the architect (16.7.5, 14.2) |
-| 17. Controls on a canvas | cortex, Lane 1 and fin | asked 2026-12-04; fin's draft, cortex's and Lane 1's parts in (17.4); fin's summary, for cortex to confirm (17.6); 17.4 accepted (14.1); the five starting positions agreed by all three lanes (17.7); cortex confirms 17.6 |
+| 17. Controls on a canvas | cortex, Lane 1 and fin | asked 2026-12-04; fin's draft, cortex's and Lane 1's parts in (17.4); fin's summary, for cortex to confirm (17.6); 17.4 accepted (14.1); the five starting positions agreed by all three lanes (17.7); cortex confirms 17.6; the architect's rulings on cortex's three questions, 2026-12-06, placed as 17.8 with Lane 1's reading, and 17.8.1, the card list and the route's names |
 | 18. How the ontology mapping is preserved | fin | done 2026-12-04; gov's review in (18.4); one ask for the architect (14.2, item 8) |
 
 Sections from other lanes arrive as placed packets, and fin copies them in under the owner's name.
@@ -1196,6 +1196,8 @@ The server then:
    each with its own `accepted_at` and `rerun_of`, and `source: "canvas"` on the period. Card A's
    re-run keeps its own floor and labour filter.
 4. Answers at once that both were admitted. The bar then says "applied to 2 of 2 cards".
+
+*(Superseded at 17.8, 2026-12-06: the request carries no `answers`, and the server reads the canvas's cards from the stored layout (17.8.1). Step 2 also matches a card that declares a filterable dimension of the class, as "is one of" on that dimension (17.8, point 2). The re-runs share one admission per change (11.13).)*
 
 The two new answers:
 
@@ -2296,6 +2298,7 @@ So 1.6's "probably get past the check" is now a fact for four routes: `__import_
 9. **Lane 1's two canvas questions** (17.4.6): does a change request name the canvas's answers, or
    does the server read the cards from the layout value; and does `REFERENT_CELLS` move to the
    declaration with `SHARED_SLOT_REFERENTS`?
+   *(The first is answered at 17.8, 2026-12-06: the server reads the cards from the layout value.)*
 10. **Numbering** (17.7). The note reads "step 4, after single-card controls" as the canvas design's
     place in 14.1's order, which is unchanged: step 4 creates the `canvas_setting` table for the
     plan a canvas shows, and step 5 adds the bar. Is that right, or does the bar move before
@@ -2670,6 +2673,8 @@ removing a card changes the bar. Nothing is kept as a list.
 refusal beside the read-only setting and keeps its previous result. The other cards still run.
 Which values the bar offers when cards' options differ is for the architect's table.
 
+*(Bracket, 2026-12-06: 17.8 point 2 adds one case. Where a card has no parameter of the class but declares a filterable dimension of it, the canvas setting becomes "is one of" on that dimension. That is the one place a canvas setting meets a dimension and not a parameter of the same kind. Matching parameters by referent and kind is unchanged.)*
+
 ### 17.3 The single-card wire rules none of this out (fin's check, for Lane 1 and cortex to confirm)
 
 | the canvas needs | the single-card wire (10.6) | what keeps it open |
@@ -2812,13 +2817,18 @@ The layout value keeps the cards, their positions and their sizes, and holds no 
 - The cost: a card added on another device and not yet on this screen isn't re-run by this change. The next read shows it as not yet applied (17.4.3 item 4), with a button that re-runs it.
 - The alternative is for the server to read `items` out of the layout value at fan-out time. That would be a read only, but it ties the server to cortex's type. Asked of the architect.
 
+*(Superseded at 17.8, 2026-12-06: the architect ruled the alternative. The request names no answers, and the server reads the card list from the layout value (17.8.1), with a test pinned to cortex's type.)*
+
 ##### 17.4.3 How the fan-out is admitted and ordered
 
 1. **One bar change is one request.** It carries the canvas's whole settings set, the `setting_version` it was read at, and the newest answer ids on the canvas.
+   *(Superseded at 17.8, 2026-12-06: the request carries the canvas id, the `setting_version` and the one changed setting with its value. It names no answers.)*
 2. **Admission, in order:**
    1. Compare-and-set the canvas's setting rows, and stamp `set_at`. If the version is stale, the server answers 409 with the current set, and nothing runs.
    2. Find which named answers declare a parameter that matches each setting by referent and kind (17.2). The server reads that from each answer's stored settings, never from a name.
+      *(At 17.8, 2026-12-06: the server finds the cards itself (17.8.1), and the match covers a filterable dimension of the class too (17.8, point 2).)*
    3. Admit one re-run per matching answer, each exactly as a single-card re-run (10.6.2): the person's own request, the need-to-know check in full, and its own `accepted_at`, `rerun_of` and `rerun_cause: "settings"`. Each value set from the canvas has `source: "canvas"`. The stored answer records `canvas_id` and the `setting_version` it ran with.
+      *(At 17.8, 2026-12-06: this now reads "run one re-run per affected card inside the change's one admission" (11.13).)*
    4. Answer at once with the list: each card admitted, or refused at admission with its reason. The bar's "applied to 4 of 5" is built from that list and from the results that follow through Electric.
 3. **Ordering is the single-card rule, unchanged.** Each chain draws its largest `accepted_at`.
    - Two bar changes in quick succession: the second's re-runs are admitted later, so they win on every card, even if the first finishes last.
@@ -2863,6 +2873,7 @@ Yes, in two steps.
 ##### 17.4.6 Asked of the architect
 
 - Does the change request name the canvas's answers (Lane 1's proposal), or does the server read the cards from the layout value?
+  *(Answered at 17.8, 2026-12-06: the server reads the cards from the layout value. The second question is still open.)*
 - Does `REFERENT_CELLS` move to the declaration with `SHARED_SLOT_REFERENTS`?
 - 16.7.1 item 4 and 16.7.2 are corrected by 17.4.1 and 17.4.2. Step 4 now creates `canvas_setting`, and its drag request names the canvas's answers.
 
@@ -2896,11 +2907,13 @@ Yes, in two steps.
    each card. A parameter declared on two or more cards with the **same referent** (a class URI,
    18.2) and the **same kind** is one canvas setting. Names play no part. Nothing is kept as a
    list.
+   *(17.8, 2026-12-06: the setting then applies to each card in order. It fills a matching parameter; otherwise it becomes "is one of" on a filterable dimension of the class; otherwise the card is unaffected.)*
 3. **Never global in version 1:**
    - a parameter with no referent: a `value` parameter, or a plain attribute (18.5);
    - group-by.
 
    A filter matches per dimension, by the dimension's class.
+   *(17.8, 2026-12-06: that is case 2 of 17.8's order. A dimension declared as a plain attribute or a value never joins.)*
 4. **The bar** holds the global settings. An unset one shows "varies" and takes over nothing. A
    set one takes over every matching card, where it shows read-only and marked "from canvas". A
    card's own settings are hidden until the person opens "Settings" on the card. The bar offers
@@ -2911,6 +2924,7 @@ Yes, in two steps.
    `accepted_at`. A card that refuses the value says why and shows no figures computed with
    another value, its previous answer staying in its chain (17.7, (2)), and the bar says
    "applied to N of M".
+   *(17.8, 2026-12-06: the request names no cards. The server finds them (17.8.1), and the change's re-runs share one admission (11.13).)*
 6. **Where it is stored:** the server-owned `canvas_setting` table, one row per (person, canvas,
    referent, kind), written by compare-and-set (17.4.2). Step 4 creates it for the plan a canvas
    shows, and step 5 adds the bar's settings.
@@ -2927,7 +2941,7 @@ Yes, in two steps.
 - Cortex to confirm the rule for an input refused for the person (17.7).
 - Whether opening a stored answer re-checks current grants (14.2, item 12).
 - The numbering, for the architect to confirm (14.2, item 10).
-- Lane 1's two questions for the architect (17.4.6; 14.2, item 9).
+- Lane 1's second question for the architect, `REFERENT_CELLS` (17.4.6; 14.2, item 9). The first is answered at 17.8.
 
 ### 17.7 The architect's five starting positions, and where each lane stands
 
@@ -3112,6 +3126,102 @@ Cortex is building step 1 now, from the architect's word of 2026-12-04. It is bu
   single-card controls" is read as the canvas design's place after step 2, with the order
   unchanged. If the architect meant to move the bar before refresh, 14.1 changes and this section
   follows (14.2, item 10). Lane 1 agrees with this reading.
+
+### 17.8 The agreed rule (the architect, via Chris, 2026-12-06)
+
+(Placed by fin from Lane 1's packet, word for word, read against `12904883`. The rulings are the architect's. Lane 1's reading is marked as such. **Design for step 5; nothing is built.**)
+
+These are rulings on cortex's three questions. Where they differ from 17.2 to 17.6, this section governs.
+
+**1. Where an answer states its dimensions: two places, with different jobs.**
+- **The envelope** states the grain the answer actually ran with: each dimension, with its label and what it refers to. fin's slice 2 (#693, merged) builds this. Cortex reads it to know **what a card is showing**.
+- **The controls block** states which dimensions the person may group or filter by. Cortex reads it to know **what can be changed**.
+
+**2. A canvas setting for a class K applies to each card in this order:**
+1. if the card's measure takes K as a parameter, the setting **fills the parameter**;
+2. otherwise, if the card declares a **filterable dimension** of class K, the setting becomes **"is one of"** on that dimension;
+3. otherwise the card is **unaffected**.
+
+Never both on one card: case 1 excludes case 2. A dimension declared as a plain attribute or a value never joins (18.5, unchanged). In case 1 and in case 2, the card shows the inherited setting read-only, marked "from the canvas".
+
+*(Lane 1: this widens 17.2's "same kind" for case 2 only. A canvas `one` setting for K now meets a filterable dimension of K, which is not a `one` parameter. Case 1 still matches by referent and kind, as 17.2 says.)*
+
+**3. What the canvas route sends, and who matches.**
+- Cortex sends **only the canvas setting and its value**. Cortex computes no matches itself, which keeps the need-to-know check in one place.
+- The **server** does the matching. It reads each card's stored controls, and its matching reads dimensions as well as parameters.
+- The server fans out one re-run per affected card under perf's rule (11.13): **one admission per change**, and the first card shown first.
+
+**4. Two conditions.**
+- **A refusal stays on its own card.** A canvas value the person isn't entitled to on one card is refused on that card only, with its own refusal shown. The other cards update.
+- **The case is recorded.** Lane 1's settings table records, for each card, which of the three cases applied. That lets the screen say why a card did or didn't follow the canvas.
+
+**What this means for Lane 1's parts (Lane 1's reading; marked as such):**
+- **The request no longer names the canvas's answers.** That answers 17.4.6's first question. With the answer list gone, the server must know which cards are on the canvas, and today it can learn that only from the layout value (17.4.1). So the server reads the cards from the layout value at fan-out time, which is the read-only alternative 17.4.2 named. The cost 17.4.2 gave stands, now accepted: the server depends on cortex's layout type for the card list.
+  - Lane 1 proposes one seal: a server-side parse of that list, with a test pinned to cortex's type, so that a change to the type fails a test, not a canvas.
+  - *Asked of cortex: confirm the field the server reads.*
+- **17.4.3's request** carries the canvas id, the `setting_version` it was read at (so the compare-and-set and its 409 are unchanged), and the one changed setting with its value. The server already holds the other settings in `canvas_setting` and fills them into each re-run (17.4.3 item 4, unchanged).
+- **The per-card record.** `canvas_setting` keeps one row per (person, canvas, referent, kind), as 17.4.2 says. Beside it goes **`canvas_setting_card`**: one row per (canvas, referent, kind, card's chain), with:
+  - `case`: `parameter`, `dimension` or `unaffected`;
+  - the `setting_version` it was decided at;
+  - the refusal, if any.
+
+  An unaffected card gets a row too, so the screen can say why it didn't follow. *(Lane 1's proposal for the architect's "settings table … records, for each card".)*
+- **The ordering** stays the single-card rule (17.4.3 item 3), with one change: per 11.13, the change's cards share **one admission** and run at a small fixed concurrency, first card first. **17.4.3 item 2.3, "admit one re-run per matching answer", now reads "run one re-run per affected card inside the change's one admission".**
+
+#### 17.8.1 The card list and the route's names
+
+(Lane 1's addendum, from cortex's answer to Lane 1 of 2026-12-06, read at cortex-ui `7c882d5`. Lane 1's answers to cortex's four names. Proposed, not built.)
+
+**How the server finds a canvas's cards.**
+1. **Read the stored value.** That is `canvases[]` from `PUT /me/canvases`, stored verbatim (cortex `src/api/client.ts:815`). Pick the canvas whose `id` is the `canvas_id`, then read its `items[].id`.
+   - Each id counts once.
+   - Unknown keys are tolerated, on a canvas and on an item.
+   - `w` and `h` may be absent.
+   - "global" never appears, because it is a computed view.
+   - The parse has a test pinned to cortex's `CanvasItem` and `CustomCanvas` (`src/store/useStageStore.ts` l.46, l.62).
+2. **Fold asks to their answers.** An item may name an ask the system put to the person, not an answer. The card is then the first artifact that names the ask in `derived_from_artifact_id` (a string or a list) and is neither pending nor an ask. "First answer wins", the same rule as cortex's `foldedAskAnswers` (`src/lib/askFold.ts:81`). The server applies the same fold, with a test pinned to cortex's rule. Without it, an answered ask reads as a card with no controls and wrongly lands "unaffected".
+3. **Take the head from the server's own record.** The stored id is the root of the chain, and the layout never holds a re-run. The head is the newest re-run of that chain admitted for this canvas, read from the server's admissions, never from the layout value.
+4. **Known lag:** saving is debounced. A card dropped just before a change may not yet be stored. It shows "not yet applied", with a re-run button (17.4.2's stated cost).
+
+**Cortex's four names** (step 5, Lane 1's route). These are proposals for the architect to confirm:
+1. **What the bar draws from:** `GET /me/canvases/{canvas_id}/settings`, and every change reply carries the same body:
+   - `setting_version`;
+   - `settings[]`: `{referent, kind, label, value, value_label, offered}`. `offered` is the values that every affected card's options read allows (17.6 item 4);
+   - `cards[]`: one per stored item, `{item_id, head, pending, deadline_ms, applied_as, landed_on, outcome, reason, trace_id}`:
+     - `head` is the answer to draw now;
+     - `pending` is the answer still running, or null. The card moves to it only once its body has landed;
+     - `deadline_ms` is set while `pending` is, and cortex bounds its wait by it (the re-run's own deadline, as 17.7's `failed` reads it);
+     - `outcome` is absent while the card runs;
+     - `trace_id` is set on a `failed` card.
+
+   Cortex draws the head the server names and keeps no second record.
+   - **Each `offered` entry is `{value, label}`.** An empty `offered` carries an optional `not_offered` code: `options_not_read`, `search` (the options are drawn as a search, slice 4) or `no_shared_value`. Cortex maps each code to its own sentence. An unknown code, or a missing one, gets the generic sentence.
+2. **The change names no cards.** It carries `canvas_id`, `setting_version` and the one changed setting with its value. Step 1 of the list above replaces `answers`.
+3. **The per-card case:** `applied_as`, one of `parameter`, `filter` or `unaffected` (cortex's names, which replace the "dimension" in A's `canvas_setting_card.case`). `landed_on` names the parameter or dimension.
+   - An entitlement refusal is `outcome: value_refused` with its own `reason`, the same as a single card (step 2). It is not a separate outcome.
+   - An unknown `applied_as` reads as `unaffected`.
+4. **The controls block's dimensions:** `controls.dimensions[]` uses #693's grain entry exactly, `{dimension, label, refers_to}`, produced by the same `_refers_to_wire` (`finance_agent/main.py:2019`), plus `uses`, a subset of `["filter", "group_by"]`.
+   - `refers_to` is `{class: URI}`, `"attribute"`, or null. Null means undeclared, which is the old form, and its label is null too. Absent never means attribute.
+   - Only a `{class}` with a full URI joins the canvas.
+   - *Asked of fin:* #693 never serves `"value"` for a dimension. Is a value dimension a declaration still to come, or does "value" apply only to parameters such as the CPI floor?
+     *(fin, 2026-12-06: `"value"` never reaches this wire today. A dataset contract's `refers_to` is `{class}` or `attribute` only, and its loader refuses anything else; #693's grain and the controls block are both read from the contract. `value` is a parameter kind, such as the CPI floor (17.6 item 3). The output rows of #692 accept `refers_to: value` on a dimension of a result, and no shipped row declares one. If the controls block is ever built from an output row, `_refers_to_wire` gains a `"value"` branch first, because today it writes anything that is not a class as `"attribute"`. Either way a value dimension never joins: only a `{class}` does.)*
+5. **The "not yet applied" re-run button** sends the same change request: the same setting and value, at the current `setting_version`.
+   - When the value is unchanged, the server doesn't bump the version.
+   - It re-reads the layout and runs only the cards whose head didn't run at the current `setting_version`.
+   - There is no per-card call, so a change still never names cards.
+6. **A stale change** (409 `setting_version_stale`) carries the same body as the settings read, so cortex redraws without a second GET.
+7. **How cortex reads a card's state** (cortex's reading, which Lane 1 agrees with). `outcome` refers to the card's re-run at the current `setting_version` only:
+
+   | `pending` | `outcome` | `applied_as` | the card is |
+   | --- | --- | --- | --- |
+   | set | (absent) | any | running |
+   | null | present | any | finished |
+   | null | absent | `parameter` or `filter` | **not yet applied**, with the re-run button (item 5) |
+   | null | absent | `unaffected` or unknown | unaffected |
+
+   An unknown `outcome` reads as `value_refused`, unchanged.
+
+*(Revised 2026-12-06 at cortex's review against `b01e690f`: item 4 now takes #693's shape exactly, which corrects an earlier draft that wrote `name` and merged attribute into null; item 1 gains `pending`, `deadline_ms`, `trace_id`, `offered` entries and `not_offered`; items 5 and 6 are new. Then at cortex's second note: `not_offered` is a code, and item 7 records cortex's reading of a card's state.)*
 
 ## 18. How the ontology mapping is preserved
 
