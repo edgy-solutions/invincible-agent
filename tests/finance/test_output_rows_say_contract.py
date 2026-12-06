@@ -86,6 +86,16 @@ def test_4_a_literal_usd_on_a_dataset_row_is_refused():
     assert any("fin_burn_rate" in p and "'burn'" in p and "'USD'" in p for p in problems), problems
 
 
+def test_4_a_literal_usd_on_the_index_row_is_refused():
+    """The index verb answers a ratio, so it is not in VALUE_UNIT, but its row carries money measures:
+    rule (e) holds it because it runs over CURRENCY_ROWS, not over VALUE_UNIT."""
+    assert "fin_performance_indices" not in measures.VALUE_UNIT
+    uri = URI["fin_performance_indices"]
+    assert rows()[uri].measures["bcws"].unit == "contract", "the control: as shipped it says contract"
+    problems = check.check_builtin_rows(alter(rows(), uri, "bcws", "USD"))
+    assert any("fin_performance_indices" in p and "'bcws'" in p and "'USD'" in p for p in problems), problems
+
+
 def test_5_the_same_row_with_contract_on_a_money_verb_loads():
     all_rows = rows()
     uri = URI["fin_burn_rate"]
