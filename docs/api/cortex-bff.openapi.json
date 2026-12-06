@@ -3875,6 +3875,18 @@
             "title": "Message",
             "type": "string"
           },
+          "rerun": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerun"
+          },
           "seed_panel": {
             "anyOf": [
               {
