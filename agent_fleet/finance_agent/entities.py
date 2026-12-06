@@ -168,7 +168,7 @@ class Program:
     name: str
     #: Budget at completion — the total budgeted cost of all authorized work.
     bac: float
-    value_unit: str = "USD"
+    value_unit: str
 
 
 @dataclass(frozen=True)

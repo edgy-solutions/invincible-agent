@@ -41,6 +41,12 @@ PERIOD CALENDAR. `period.calendar` (optional) names the declared period calendar
 period values are drawn from. The reader resolves it, not this module. In the new form `period` also
 carries its `label` and `refers_to` (`period_label`, `period_refers_to`).
 
+CURRENCY. `currency` (optional, top level) names the currency the dataset's amounts are in: a string
+of exactly three capital ASCII letters (an ISO 4217 code, e.g. `EUR`). The built-ins label their
+amounts with it. Scaled units (`kUSD`), lowercase, words (`hours`), numbers, `null` and `""` are
+refused; absence is how a contract declares none. This module holds the shape only: what an engine
+does without one is the engine's.
+
 STATUS PERIOD. `status_period` (optional, top level) names the column that carries the period the
 scope's data is reported through. It must be a declared string column, `nullable: false`, and
 declared determined by the scope (a dependency on the scope determines it), so a scope's rows
@@ -191,6 +197,7 @@ class DatasetContract:
     period_column: str | None = None                         # `period.column`, else None
     additive_over: dict[str, tuple[str, ...]] = field(default_factory=dict)  # column -> its `additive_over`
     status_column: str | None = None                         # top-level `status_period`, else None
+    currency: str | None = None                              # top-level `currency` (ISO 4217), else None
     hierarchy: tuple[str, ...] = ()                          # top-level `hierarchy`, top first, else ()
     dimensions: tuple[tuple[str, str], ...] = ()             # top-level `dimensions`: (column, class), declared order
     roles: tuple[tuple[str, str], ...] | None = None         # top-level `roles`: (role word, column), declared order; None: absent
@@ -493,6 +500,7 @@ def _parse_fields(raw: dict, strict: bool) -> DatasetContract:
     if strict and version_column is not None:
         version_label, version_refers_to = _labelled(raw["version_dimension"], "version_dimension", version_column)
     status_column = _parse_status_period(raw.get("status_period"), types, non_nullable, scope, dependencies)
+    currency = _parse_currency(raw["currency"]) if "currency" in raw else None
     hierarchy = _parse_hierarchy(raw.get("hierarchy"), types, non_nullable, scope, set(personal), dependencies)
     decls: tuple[tuple[str, str, tuple[str, str]], ...] = ()
     if strict:
@@ -513,7 +521,7 @@ def _parse_fields(raw: dict, strict: bool) -> DatasetContract:
                            non_nullable=tuple(non_nullable), personal=frozenset(personal),
                            calendar=calendar, version_column=version_column, versions=versions,
                            period_column=period_column, additive_over=additive,
-                           status_column=status_column, hierarchy=hierarchy, dimensions=dimensions,
+                           status_column=status_column, currency=currency, hierarchy=hierarchy, dimensions=dimensions,
                            roles=roles, version_labels=version_labels,
                            dimension_labels=dimension_labels, scope_refers_to=scope_refers_to,
                            period_label=period_label, period_refers_to=period_refers_to,
@@ -523,6 +531,15 @@ def _parse_fields(raw: dict, strict: bool) -> DatasetContract:
 
 def _determined_by(dependencies: tuple[tuple[str, tuple[str, ...]], ...], column: str) -> frozenset[str]:
     return frozenset(by for by, cols in dependencies if column in cols)
+
+
+def _parse_currency(value: Any) -> str:
+    """The optional top-level `currency`: three capital ASCII letters, else ValueError."""
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Z]{3}", value):
+        raise ValueError(f"currency {value!r} is not a three-letter currency code (ISO 4217), e.g. EUR; "
+                         f"a scaled unit such as kUSD and a word such as hours are not currencies, "
+                         f"and a contract that declares none leaves `currency` out")
+    return value
 
 
 def _parse_status_period(value: Any, types: dict[str, str], non_nullable: list[str], scope: str | None,

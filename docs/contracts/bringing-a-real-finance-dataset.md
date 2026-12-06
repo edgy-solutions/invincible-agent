@@ -83,6 +83,12 @@ An extra key (section 6) adds one more refusal, for an amount that is not additi
 quoted refusal again with its cause and its fix; the test holds that every string quoted on this page is
 produced by the real checks.
 
+**The currency.** A contract may declare, at the top level, `currency: EUR`: the currency its amounts are in. The
+built-ins label every amount, and the unit of every series, with it. It is exactly three capital letters, an ISO
+4217 code. A scaled unit (`kUSD`), lowercase (`usd`), a word (`hours`), a number, `null` and an empty string are
+refused when the contract loads. Declare no currency and the amounts are labelled USD for one release; the engine
+says so in one warning at boot.
+
 ## 4. Declare the calendar
 
 A period in your rows is a label ("FY27-M03"). The calendar says which labels exist, in what order, and which
