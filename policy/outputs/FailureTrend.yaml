@@ -1,3 +1,6 @@
+# One record is one calendar month of one platform's failure history, from
+# failure_trend_for_this_platform_by_month. `failure_count` sums across months (each failure
+# lands in exactly one), so it is additive over `period`.
 output: http://internal/sustainment/safety#FailureTrend
 grain: [period]
 dimensions: {}

@@ -1,3 +1,6 @@
+# One record is one hazard's drafted risk assessment, from draft_risk_assessment: a single flat card
+# (`grain: []`), not a list. It carries findings and citations rather than quantities, so it
+# declares no measures and nothing to add up.
 output: http://internal/sustainment/safety#RiskAssessmentDraft
 grain: []
 dimensions: {}

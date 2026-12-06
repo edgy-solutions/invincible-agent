@@ -1,11 +1,13 @@
+# One record is one hazard with no mitigation owner, from find_orphaned_hazards; `entity_id` is
+# the hazard's id (`hazard_id`). `contribution` is the days the hazard has gone unattended. Days
+# open is a real quantity: it sums across hazards and each hazard's share of the total means
+# something, so it is additive over `entity_id`.
 output: http://internal/sustainment/safety#OrphanedHazardSet
-grain: [hazard]
+grain: [entity_id]
 dimensions:
-  hazard:
+  entity_id:
     label: Hazard
     refers_to: {class: http://internal/sustainment/safety#Hazard}
 period: none
 measures:
-  contribution:
-    label: Days unattended
-    unit: days
+  contribution: {label: Days unattended, unit: days, additive_over: [entity_id]}
