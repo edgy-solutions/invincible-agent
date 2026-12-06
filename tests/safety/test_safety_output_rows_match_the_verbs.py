@@ -146,7 +146,7 @@ def test_every_measure_unit_is_the_unit_the_verb_states(uri, fn):
     for key, spec in _row(uri).measures.items():
         stated = _stated_unit(fn, result, key)
         assert stated is not None, f"{fn} states no unit for `{key}`"
-        assert spec.unit == stated, f"{uri} `{key}`: row says {spec.get('unit')!r}, verb says {stated!r}"
+        assert spec.unit == stated, f"{uri} `{key}`: row says {spec.unit!r}, verb says {stated!r}"
 
 
 @pytest.mark.parametrize("uri,fn", _PAIRS)

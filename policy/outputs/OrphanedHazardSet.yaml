@@ -1,4 +1,4 @@
-# One record is one hazard with no mitigation owner, from find_orphaned_hazards; `entity_id` is
+# One record is one live hazard with no owned, field-verified mitigation, from find_orphaned_hazards; `entity_id` is
 # the hazard's id (`hazard_id`). `contribution` is the days the hazard has gone unattended. Days
 # open is a real quantity: it sums across hazards and each hazard's share of the total means
 # something, so it is additive over `entity_id`.
