@@ -57,7 +57,7 @@ def _sub(text: str, old: str, new: str, count: int = 1) -> str:
     return text.replace(old, new)
 
 
-def contract_text(variant: str, *, earned_additive: bool = True) -> str:
+def contract_text(variant: str, *, earned_additive: bool = True, not_additive: str = "") -> str:
     text = _sub(CONTRACT.read_text(encoding="utf-8"), "contract_id: ev_fixture", f"contract_id: gb3_{variant}")
     text = _sub(text, "columns:  # [format]\n", "columns:  # [format]\n"
                 "  - {name: region, type: string, required: false, nullable: false}\n"
@@ -66,8 +66,11 @@ def contract_text(variant: str, *, earned_additive: bool = True) -> str:
     text = _sub(text, anchor, anchor + '  region: {label: "Region", refers_to: attribute}\n'
                                        '  shift: {label: "Shift", refers_to: attribute}\n')
     if not earned_additive:
-        # bcwp is additive over the period alone: collapsing the work packages is not meaningful
-        text, n = re.subn(r"(name: bcwp.*?additive_over: )\[[^\]]*\]", r"\g<1>[period]", text, flags=re.S)
+        not_additive = "bcwp"
+    if not_additive:
+        # the amount is additive over the period alone: collapsing the work packages is not meaningful
+        text, n = re.subn(rf"(name: {not_additive}\b.*?additive_over: )\[[^\]]*\]", r"\g<1>[period]", text,
+                          flags=re.S)
         assert n == 1
     if variant == "prog":
         return text
@@ -147,13 +150,14 @@ def build(tmp_path, monkeypatch):
     """`make(...)` installs the contract, the rows and the frame, and returns `post`."""
     stack = []
 
-    def make(variant="prog", *, asset=True, earned_additive=True, controls=OPT):
+    def make(variant="prog", *, asset=True, earned_additive=True, not_additive="", controls=OPT):
         monkeypatch.syspath_prepend(str(tmp_path / "mods"))
         (tmp_path / "mods").mkdir(exist_ok=True)
         (tmp_path / "mods" / f"{MODULE}.py").write_text(MODULE_SOURCE, encoding="utf-8", newline="\n")
         cdir = tmp_path / "contracts"
         cdir.mkdir(exist_ok=True)
-        (cdir / f"gb3_{variant}.yaml").write_text(contract_text(variant, earned_additive=earned_additive),
+        (cdir / f"gb3_{variant}.yaml").write_text(contract_text(variant, earned_additive=earned_additive,
+                                                                        not_additive=not_additive),
                                                   encoding="utf-8", newline="\n")
         monkeypatch.setenv("DATASET_CONTRACT_DIR", str(cdir))
         overlay = tmp_path / "overlay"
@@ -372,11 +376,12 @@ def test_the_refusals_have_the_bodies_of_a_series_row(build, monkeypatch):
     assert post({"group_by": ["control_account"]})[0] == 200
 
 
-def test_an_amount_not_additive_over_what_the_grouping_collapses_is_refused(build):
-    post = build("prog", earned_additive=False)
+@pytest.mark.parametrize("keyword,column", [("planned", "bcws"), ("earned", "bcwp"), ("actual", "acwp")])
+def test_an_amount_not_additive_over_what_the_grouping_collapses_is_refused(build, keyword, column):
+    post = build("prog", not_additive=column)
     status, body = post({"group_by": ["region"]})
     assert status == 422
-    assert body["detail"] == {"refused": "not_additive", "keyword": "earned", "column": "bcwp",
+    assert body["detail"] == {"refused": "not_additive", "keyword": keyword, "column": column,
                               "over": "work_package"}
     # control: grouping by the key it would collapse collapses nothing
     status, env = post({"group_by": ["work_package"]})
