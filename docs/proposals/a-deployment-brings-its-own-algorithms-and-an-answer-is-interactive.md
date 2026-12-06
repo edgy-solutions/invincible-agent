@@ -763,6 +763,8 @@ part is the current proposal.** Every figure below is saf's, from the dev box, n
 | one case in the kit | 10 times the reference built-in | **unchanged** | saf agreed with 5 ms as a CI check. The ratio is the same check, and holds on any machine |
 | overlay runs at once, per engine pod | not capped | **4**. A fifth waits in arrival order, and is refused `overlay_busy` only if it can't start within the rest of the direct path's 2 s | saf: the pod's 512Mi is the real memory bound, and nothing caps how many runs share it. 4 is fin's judgement, for perf to measure against the pod |
 
+*(fin, 2026-12-06, from perf's finding (11.8), relayed by Lane 1: on master `b01e690f` a direct-path pick takes no admission reservation and no answer slot. So the deployment's answer limits (`answerLimit`, `queueMax`) don't bound a burst of picks, and all of a burst runs at once. For overlay picks on one engine pod, the cap of 4 in the last row would then be the only bound. Whether admission should be measured with the fallback rows is perf's question for Chris, once the burst is approved.)*
+
 **What "refused" means while a call is still running** (saf, 4.4, section 3). The deadline wait
 abandons the run and refuses it. It does not stop the call: the thread runs on, holding its memory,
 until the call ends. A long native call holds the rest of the engine back for its whole length
@@ -3008,6 +3010,7 @@ differ" below.)*
 **(4) At once.** Every matching card is admitted in one request and drawn as it finishes. Whether they also *run* at once depends on the answer limits:
 - A deployment caps concurrent answers. The sandbox runs the supervisor with `answerLimit: 2` and `queueMax: 4`, and a full queue refuses the answer.
 - So a seven-card canvas would run two cards, queue four, and refuse the seventh for a reason that has nothing to do with the person or the value.
+  *(fin, 2026-12-06: perf measured otherwise (11.8). A direct-path pick takes no reservation and no answer slot, so all seven run at once and none is refused busy. Lane 1's proposal below is already how picks run. The bounds are 11.13's one admission per change and, for overlays, 4.3.1's cap of 4 per pod.)*
 - Those limits protect the model host. A re-run goes down the direct path with no model call (§9), so it does not load the model host.
 - **Lane 1 proposes:** a direct-path re-run doesn't take an answer slot, and one canvas change is never refused by its own queue.
 - perf measures N direct-path re-runs side by side before this is promised. Until then, "at once" means admitted at once.
