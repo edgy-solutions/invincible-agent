@@ -1,6 +1,7 @@
 # ADR-0011 — Multi-SPO routing in NL (design exploration)
 
 **Status:** Proposed. A revision dated 2026-12-05 is appended at the end ([the revisit](#revision-2026-12-05-the-revisit)). It was drafted by lane/74 at the architect's order. The Status stays Proposed until Chris approves the revision.
+**On hold:** the 2026-12-05 revision is on hold until the rerun of its prompts (v2, due by 15:00Z on 2026-12-06) is read and Chris approves. Until then it is a proposal, not a decision.
 **Date:** 2026-05-30 (revised 2026-12-05)
 **Deciders:** Platform team
 **Related:**
