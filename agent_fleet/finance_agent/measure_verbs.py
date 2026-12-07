@@ -68,6 +68,7 @@ import hashlib
 import importlib
 import importlib.util
 import inspect
+import logging
 import os
 import re
 from dataclasses import dataclass, field
@@ -104,6 +105,9 @@ except ImportError:
         EVIDENCE_THROUGH, EVIDENCE_WORDS, RULES as _FIN_RULES, period_phrase as _period_phrase,
         hierarchy_levels as _hierarchy_levels, extra_keys as _extra_keys,
         ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
+
+_log = logging.getLogger(__name__)
+
 
 def _default_seed_dir() -> Path:
     """`<repo>/policy/measure_verbs`, found by walking up rather than counting levels: in the
@@ -1458,9 +1462,15 @@ def load_askable_builtins(
                  "subject": by_fn[r.measure_id]["input_uri"]}
         # Optional keys, present only with a value. A built-in declares no shape, so none is served;
         # a unit is the engine's own (`VALUE_UNIT` says which verbs have one), declared and never inferred.
-        # Until the menu reads the dataset contract's currency, a money verb's unit is the undeclared one.
-        for k, v in (("example_ask", r.example_ask), ("group_label", r.group_label),
-                     ("unit", _measures.UNDECLARED_CURRENCY if r.measure_id in _measures.VALUE_UNIT else "")):
+        # The unit is `declared_unit`'s: one rule for the menu and the engine. A contract that cannot
+        # be read leaves the entry with no unit (and a warning); a currency is never guessed.
+        try:
+            unit = declared_unit(r.measure_id, r)
+        except _asset_inputs.AssetUnavailable:
+            unit = None
+            _log.warning("askable measure %s shows no unit: the dataset contract cannot be read",
+                         r.measure_id)
+        for k, v in (("example_ask", r.example_ask), ("group_label", r.group_label), ("unit", unit)):
             if v:
                 entry[k] = v
         out.append(entry)
