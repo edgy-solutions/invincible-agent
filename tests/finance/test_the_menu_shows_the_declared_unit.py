@@ -125,8 +125,14 @@ def test_over_a_contract_declaring_euros_the_asset_verbs_say_euros_and_the_seed_
 
 def test_an_unreadable_contract_shows_no_unit_names_the_verb_and_still_loads(listed, monkeypatch, caplog):
     _env(monkeypatch, URN, "no_such_contract")
+    # asset_inputs' logger does not propagate (its own handler prints it); let caplog see the cause too.
+    monkeypatch.setattr(asset_inputs.log, "propagate", True)
     with caplog.at_level(logging.WARNING):
         entries = listed()
+    # "Logs why", the cause: the contract reader names the setting and why it cannot be read.
+    causes = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+              and r.name == asset_inputs.log.name]
+    assert any(asset_inputs.CONTRACT_ENV in m and "cannot be read" in m for m in causes), causes
     assert [e["verb"] for e in entries] == sorted(e["verb"] for e in _direct_without_contract(monkeypatch))
     # Only the seed row, which never reads the contract, carries a unit: no entry has a guessed one.
     with_unit = {_fn(e): e["unit"] for e in entries if "unit" in e}
@@ -197,5 +203,9 @@ def test_with_the_values_the_chart_renders_for_the_bff_a_money_verb_has_a_declar
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     rows = {r.measure_id: r for r in measure_verbs.load_measure_sources()}
+    # The sandbox's contract declares no currency, so the menu shows the one-release default (the
+    # CHANGELOG's "the sandbox menu shows USD"); the seed row shows the seed's.
+    assert dataset_contracts.load_contract(env[asset_inputs.CONTRACT_ENV]).currency is None
     for fn in MONEY:
-        assert measure_verbs.declared_unit(fn, rows.get(fn)), fn
+        want = measures.SEED_CURRENCY if fn == SEED_ROW_VERB else measures.UNDECLARED_CURRENCY
+        assert measure_verbs.declared_unit(fn, rows.get(fn)) == want, fn
