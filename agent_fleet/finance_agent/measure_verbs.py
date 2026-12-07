@@ -93,11 +93,13 @@ try:  # the declared fiscal calendars, with the same two-way import
 except ImportError:
     from agent_fleet.finance_agent import fiscal_calendar as _fiscal_calendar
 try:  # engine-fin's own rule ids, with the same two-way import
+    import asset_inputs as _asset_inputs
     from asset_inputs import (EVIDENCE_THROUGH, EVIDENCE_WORDS, RULES as _FIN_RULES,
                               period_phrase as _period_phrase, hierarchy_levels as _hierarchy_levels,
                               extra_keys as _extra_keys,
                               ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
 except ImportError:
+    from agent_fleet.finance_agent import asset_inputs as _asset_inputs
     from agent_fleet.finance_agent.asset_inputs import (
         EVIDENCE_THROUGH, EVIDENCE_WORDS, RULES as _FIN_RULES, period_phrase as _period_phrase,
         hierarchy_levels as _hierarchy_levels, extra_keys as _extra_keys,
@@ -1383,6 +1385,39 @@ def load_measure_sources(
 ) -> list[SourceRow]:
     """The source-only rows naming built-ins, from the same composition as `load_measure_verbs`."""
     return [r for r in _compose(policy_dir, overlay_dirs, builtins) if isinstance(r, SourceRow)]
+
+
+def answer_source(row: "SourceRow | MeasureVerbRow | None") -> Optional[str]:
+    """What a verb whose row is `row` answers from in this deployment: None when `FIN_DATASET_URN` is
+    unset (the seed, and the answer names no source), `SOURCE_SEED` when the row says `source: seed`,
+    else `SOURCE_ASSET`. The same rule `main._measure_source` applies; a pure function of the
+    deployment's settings and the row, so a process that is not the engine reads the same answer."""
+    if _asset_inputs.dataset_urn() is None:
+        return None
+    if row is not None and row.source == SOURCE_SEED:
+        return SOURCE_SEED
+    return SOURCE_ASSET
+
+
+def unit_of_source(fn: str, kind: Optional[str]) -> Optional[str]:
+    """The unit an answer of `fn` from a source of `kind` is in when no row of it says one. None for a
+    verb with no unit (a ratio). Over the asset, the dataset contract's currency (`contract_currency`:
+    USD for one release when the contract declares none). Over the seed, or no source, the seed's.
+
+    Raises `asset_inputs.AssetUnavailable` when the named contract cannot be read: never a guess."""
+    if fn not in _measures.VALUE_UNIT:
+        return None
+    if kind == SOURCE_ASSET:
+        return _asset_inputs.contract_currency(_asset_inputs.dataset_contract())
+    return _measures.SEED_CURRENCY
+
+
+def declared_unit(fn: str, row: "SourceRow | MeasureVerbRow | None") -> Optional[str]:
+    """The unit `fn` answers in under this deployment, before any answer: the menu's unit, and the one
+    the engine states for an answer with no rows (`main._answer_unit`). `row` is the verb's row from
+    `load_measure_sources` (None: no row names it). Raises `asset_inputs.AssetUnavailable` when the
+    named contract cannot be read; a caller that lists units shows none and logs why."""
+    return unit_of_source(fn, answer_source(row))
 
 
 def _engine_main():

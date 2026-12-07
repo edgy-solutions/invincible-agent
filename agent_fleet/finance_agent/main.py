@@ -186,9 +186,10 @@ STATE = build_seed()
 
 
 def _answer_unit(fn: str, rows: list[dict[str, Any]], source: Optional[dict[str, Any]]) -> Optional[str]:
-    """The unit a money verb's answer is in: the one its rows carry. No rows: the dataset contract's
-    currency when the answer's `data_source` is an asset, else the seed's. None for a verb that
-    declares no unit (a ratio). Rows of two units cannot come from one state: raise, never pick."""
+    """The unit a money verb's answer is in: the one its rows carry. No rows: the unit of the answer's
+    `data_source` (`measure_verbs.unit_of_source`, the rule the menu reads through `declared_unit`).
+    None for a verb that declares no unit (a ratio). Rows of two units cannot come from one state:
+    raise, never pick."""
     if fn not in measures.VALUE_UNIT:
         return None
     units = {u for r in rows if (u := r.get("value_unit")) is not None}
@@ -196,9 +197,7 @@ def _answer_unit(fn: str, rows: list[dict[str, Any]], source: Optional[dict[str,
         raise RuntimeError(f"{fn} answered in more than one unit: {sorted(units)}")
     if units:
         return next(iter(units))
-    if source is not None and source["kind"] == "asset":
-        return asset_inputs.contract_currency(asset_inputs.dataset_contract())
-    return measures.SEED_CURRENCY
+    return measure_verbs.unit_of_source(fn, None if source is None else source["kind"])
 
 
 def _series_in(series: list[dict[str, Any]], unit: Optional[str]) -> list[dict[str, Any]]:
@@ -780,12 +779,13 @@ def _measure_source(fn: str, params: dict[str, Any], receipts: list[dict[str, An
     opted-in declared state row: the asset read then returns `[(group, state)]` instead of one state.
     A `source: seed` row never carries them (refused at load), and an unset flag never reaches them
     (the dimensions are refused before the read)."""
-    urn = asset_inputs.dataset_urn()
-    if urn is None:
+    kind = measure_verbs.answer_source(DECLARED.get(fn) or SOURCES.get(fn))  # the rule the menu reads
+    if kind is None:
         return STATE, None
-    seed = _seed_row(fn)
-    if seed is not None:
+    if kind == measure_verbs.SOURCE_SEED:
+        seed = _seed_row(fn)
         return STATE, {"kind": "seed", "reason": seed.source_reason, "ratified_by": seed.ratified_by}
+    urn = asset_inputs.dataset_urn()
     return _asset_state(urn, params, receipts, version, **(controls or {})), {"kind": "asset", "urn": urn}
 
 
