@@ -42,6 +42,23 @@ class GenerationError(Exception):
     """The map and the sources disagree; nothing is written."""
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """safe_load, except a key given twice in one mapping is refused (plain YAML keeps the last)."""
+
+
+def _unique_mapping(loader: _UniqueKeyLoader, node: yaml.MappingNode, deep: bool = False):
+    seen: "set" = set()
+    for key_node, _ in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in seen:
+            raise GenerationError(f"key given twice in the map: {key!r} (line {key_node.start_mark.line + 1})")
+        seen.add(key)
+    return loader.construct_mapping(node, deep)
+
+
+_UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping)
+
+
 def sdk_protocols() -> "dict[str, str]":
     """Protocol class name -> `iagent_mesh/<module>.py`, by AST (the modules are never imported)."""
     spec = importlib.util.find_spec("iagent_mesh")
@@ -72,7 +89,8 @@ def build(repo: Path = _REPO, map_path: "Path | None" = None, *, registry=None,
         raise GenerationError(
             f"registry files with a computed verb and no resolver: {reg.unresolved_without_resolver}")
     protos = sdk_protocols() if protocols is None else protocols
-    m = yaml.safe_load((map_path or repo / "policy" / "capabilities.yaml").read_text(encoding="utf-8")) or {}
+    m = yaml.load((map_path or repo / "policy" / "capabilities.yaml").read_text(encoding="utf-8"),
+                  Loader=_UniqueKeyLoader) or {}
     caps = m.get("capabilities") or []
     ids = [c["id"] for c in caps]
     dup = sorted({i for i in ids if ids.count(i) > 1})

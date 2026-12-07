@@ -127,3 +127,22 @@ def test_check_exits_nonzero_when_the_committed_file_differs(gen, tmp_path, monk
     monkeypatch.setattr(gen, "OUT", changed)
     assert gen.main(["--check"]) == 1
     assert "planDiff" in capsys.readouterr().err, "the first differing lines are printed"
+
+
+def test_a_verb_listed_twice_in_the_map_fails_naming_it(gen, tmp_path):
+    # Plain YAML keeps the last of two equal keys, so the first placement would vanish silently.
+    text = _MAP.read_text(encoding="utf-8")
+    victim = next(iter(yaml.safe_load(text)["verbs"]))
+    p = tmp_path / "capabilities.yaml"
+    p.write_text(text.replace("\nverbs:\n", f"\nverbs:\n  {victim}: none\n", 1), encoding="utf-8")
+    assert text.count("\nverbs:\n") == 1, "the map's layout changed; re-aim this test"
+    with pytest.raises(gen.GenerationError, match=victim):
+        gen.build(_REPO, p)
+
+
+def test_a_generic_protocol_base_counts_as_a_protocol(gen):
+    # Every SDK Protocol is bare today; a Protocol[T] or typing.Protocol[T] base must still count.
+    import ast
+    tree = ast.parse("class A(Protocol[T]): ...\nclass B(typing.Protocol[T]): ...\nclass C(Generic[T]): ...\n")
+    found = {n.name for n in tree.body if any(gen._is_protocol(b) for b in n.bases)}
+    assert found == {"A", "B"}
