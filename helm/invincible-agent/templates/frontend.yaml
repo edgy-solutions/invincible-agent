@@ -210,6 +210,17 @@ spec:
             - name: IAGENT_ANSWER_PATH
               value: {{ . | quote }}
             {{- end }}
+            # The menu's unit is the dataset contract's currency (architect ruling 2026-12-07): the two settings
+            # come only from engineFinance.env, after cortexBff.env, so the menu and engine F cannot disagree.
+            {{- if $.Values.engineFinance.enabled }}
+            {{- $finEnv := $.Values.engineFinance.env | default dict }}
+            {{- range $k := list "FIN_DATASET_URN" "FIN_DATASET_CONTRACT" }}
+            {{- if hasKey $finEnv $k }}
+            - name: {{ $k }}
+              value: {{ get $finEnv $k | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             - name: IAGENT_RERUN_ENABLED
               value: {{ ternary "true" "false" (eq (toString ((.Values.cortexBff.rerun | default dict).enabled | default false)) "true") | quote }}
             - name: IAGENT_RERUN_PER_PERSON_LIMIT
