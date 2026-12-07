@@ -387,7 +387,7 @@ The prompts stay behind a setting that is off by default. They are switched on o
 - **"Decision: dependent parts go through `/find_path`"**, for a one-step dependent part. That is the only kind this revision runs. `/find_path` is not called on this path.
 - **The "for each" row of the combinations table:** it is valid when the walk below offered the follow-on, not when `/find_path` found a chain.
 - **"The cap. It comes from the action, with a default of 10."** It is replaced by the cap below.
-- **Open question 8, in part.** Output rows now declare `grain`, `dimensions` with `refers_to`, `period` and measures (`policy/outputs/*.yaml`, loaded by `agent_fleet/utils/output_rows.py`). Of the 36 rows, 13 have a dimension whose `refers_to` names a class.
+- **Open question 8, in part.** Output rows now declare `grain`, `dimensions` with `refers_to`, `period` and measures (`policy/outputs/*.yaml`, loaded by `agent_fleet/utils/output_rows.py`). Of the 36 rows, 13 name a class in a `refers_to`: 9 in a dimension and 4 only in the period.
 - **Order of work, step 4.** It no longer waits on the gating manifest's `/find_path` row, because one-step for-each does not call `/find_path`. Longer chains still do (step 6).
 
 ### Why
@@ -421,13 +421,13 @@ The prompts stay behind a setting that is off by default. They are switched on o
    - Each W call is gated as the person, with the person's own grants. A row the person may not see is refused on that row, and the others still answer.
    - Each answer nests under its row.
 6. **The cap.**
-   - It is declared in the deployment's policy, default 20.
+   - It is declared in the deployment's policy, default 20 (the architect's ruling of 2026-12-07, which this section records).
    - A plain for each that reaches the cap shows the first 20 and says how many were not run.
    - A reduction over the set (a sum, a count or a ranking across the rows) is refused when the set exceeds the cap. It is never computed over part of the set.
 
 ### Where the evidence stands (2026-12-06)
 
-Each change was tested alone, through the generated BAML client, against recorded inputs:
+Each change was tested alone, through the generated BAML client, against recorded inputs. Both functions are defined on the branch `lane/74-return-many` (`baml_shared/baml_src/routing_many.baml`). Neither is on master, and nothing in the fleet calls them yet.
 
 | change | stage 1 | stage 2 | next |
 | --- | --- | --- | --- |
@@ -435,7 +435,7 @@ Each change was tested alone, through the generated BAML client, against recorde
 | The subject function returns a list (`ClassifyDomainIntentMany`) | question C: not fixed, 0 of 5 | not run | closed for C; this revision replaces it |
 
 This revision's own prompt change is step 3: the follow-on offered, with its clause.
-- **Stage 1:** question C, run after stage 3 of the action-function change, with its own budget of 300 calls.
+- **Stage 1:** question C, run after stage 3 of the action-function change, with up to 60 calls, as the prompt-change protocol of 2026-12-06 caps stage 1. This change has its own budget of 300 calls for stages 1 and 2 together (Chris, 2026-12-06).
 - **Fixed means:** in 5 of 5 repeats, exactly `whichPartsDoesThisNoticeAffect` and the follow-on `whereIsThisPartUsed`.
 - **Steps 1, 2, 4, 5 and 6** are code. They are sealed by tests that make no model call.
 
