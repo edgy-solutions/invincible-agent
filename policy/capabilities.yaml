@@ -2,7 +2,8 @@
 # HAND-WRITTEN. A verb's capability is NOT here: each action declares its own where it is
 # declared (`capability=` / a table row / a manifest), and scripts/generate_capability_file.py
 # refuses an action with none. Protocols are declared in the SDK repo, so their map stays here.
-# Output: policy/generated/capabilities.openddil.yaml. Nothing in iagent's runtime reads either.
+# Output: policy/generated/capabilities.openddil.yaml. The finance engine reads the ids at load, to check an
+# overlay measure's declared `policy.capability` (so the agent image copies this file).
 
 capabilities:
   - id: program-finance

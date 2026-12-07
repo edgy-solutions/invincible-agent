@@ -148,6 +148,11 @@ _STATUSES = frozenset({"sample", "proposed", "ratified"})
 # declare the version it reads when none is spoken; every other declared row keeps the rule above.
 _PARAMS = frozenset({"program_id", "window", "version"})
 _ID_RE = re.compile(r"^fin_[a-z0-9_]+$")
+#: The capability this engine serves, and the default for an overlay measure (ruled 2026-12-07:
+#: finance's overlay measures take program-finance from the engine by default; a deployment's own
+#: measure may declare a different one under `policy.capability`, none shipped does).
+ENGINE_CAPABILITY = "program-finance"
+
 # Every top-level key `_build` reads, and so every key a row may carry. `deleted` is not here: a
 # tombstone never reaches `_build` (`compose_rows` pops it), and `deleted: false` is not a key an
 # author writes. Docs: `docs/contracts/finance-overlays.md` section 2; the seal compares the two.
@@ -344,6 +349,10 @@ class MeasureVerbRow:
     #: Neither is in `params`: a row that declares neither is exactly what it was.
     group_by_max: int = 0
     filterable: bool = False
+    #: The capability this measure registers under (`policy.capability`): the engine's own,
+    #: `ENGINE_CAPABILITY`, when the row declares none. `capability_reason` is only for "none".
+    capability: str = ENGINE_CAPABILITY
+    capability_reason: Optional[str] = None
 
     @property
     def controls(self) -> tuple[str, ...]:
@@ -1241,6 +1250,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
     cells = tuple(pol["cells"])
     if not cells:
         raise ValueError("policy.cells is empty")
+    capability, capability_reason = _capability(pol)
     menu = _menu(raw["menu"], str(rnd["shape"]), cells) if "menu" in raw else None
     undefined = out.get("undefined")
     if undefined is not None and not (isinstance(undefined, dict) and undefined.get("reason")):
@@ -1354,6 +1364,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         param_labels=param_labels,
         default_version=default_version,
         group_by_max=group_by_max, filterable=filterable,
+        capability=capability, capability_reason=capability_reason,
         **_listing_fields(raw),
     )
 
@@ -1636,3 +1647,39 @@ def dataset_series_verdict(row: MeasureVerbRow, rows: list[dict[str, Any]],
     last = rows[-1]
     figures = ", ".join(f"{s['label']} {last[s['key']]:.2f}" for s in row.series)
     return f"{figures} at {last['period']}" + (f"; reported through {status}" if status else "")
+
+
+def _listed_capabilities() -> "set[str]":
+    """The ids in `policy/capabilities.yaml`, found by walking up like `_default_seed_dir`.
+    A missing file raises: an id cannot be checked against a list that is not there."""
+    import yaml
+
+    for ancestor in Path(__file__).resolve().parents:
+        f = ancestor / "policy" / "capabilities.yaml"
+        if f.is_file():
+            doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+            return {c["id"] for c in doc.get("capabilities") or []}
+    raise ValueError("policy.capability is declared but policy/capabilities.yaml is not found "
+                     "beside this engine, so the id cannot be checked against the listed ids")
+
+
+def _capability(pol: dict) -> "tuple[str, Optional[str]]":
+    """`(capability, reason)` of a row's `policy` block: the engine's own when it declares none."""
+    if "capability" not in pol:
+        if "capability_reason" in pol:
+            raise ValueError("policy.capability_reason is only for policy.capability: none")
+        return ENGINE_CAPABILITY, None
+    cap, reason = pol["capability"], pol.get("capability_reason")
+    if not isinstance(cap, str) or not cap.strip():
+        raise ValueError("policy.capability must be a non-empty string naming a listed capability id")
+    if cap == "none":
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError('policy.capability "none" needs a non-empty policy.capability_reason')
+        return cap, reason
+    if reason is not None:
+        raise ValueError('policy.capability_reason is only for capability "none"')
+    listed = _listed_capabilities()
+    if cap not in listed:
+        raise ValueError(f"policy.capability {cap!r} is not listed in policy/capabilities.yaml "
+                         f"({sorted(listed)})")
+    return cap, None

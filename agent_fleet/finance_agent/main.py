@@ -927,7 +927,8 @@ def _registration_calls() -> list[dict[str, Any]]:
             name="engine_fin_finance",
             description=r.description or r.name,
             verb="mesh:" + r.verb,
-            capability="program-finance",  # provisional: pending the architect's confirmation
+            capability=r.capability,  # the row's own, else the engine's (measure_verbs.ENGINE_CAPABILITY)
+            capability_reason=r.capability_reason,
             input_uri=_declared_input_uri(),
             output_uri=measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
             verb_synonyms=list(r.synonyms),
@@ -1054,6 +1055,7 @@ async def lifespan(app: FastAPI):
                 description=_call["description"],
                 verb=_call["verb"],
                 capability=_call["capability"],
+                capability_reason=_call.get("capability_reason"),
                 input_uri=_call["input_uri"],
                 output_uri=_call["output_uri"],
                 verb_synonyms=_call["verb_synonyms"],
