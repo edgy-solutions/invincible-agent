@@ -1,6 +1,7 @@
-# The grouping of OpenDDIL's capability file. HAND-WRITTEN: the grouping is a judgment.
-# The verb and Protocol lists are NOT: scripts/generate_capability_file.py requires every
-# registered verb and every SDK Protocol to appear here, and every entry here to exist.
+# OpenDDIL's capability file: the ids, SDK Protocol grouping and not-yet-released names.
+# HAND-WRITTEN. A verb's capability is NOT here: each action declares its own where it is
+# declared (`capability=` / a table row / a manifest), and scripts/generate_capability_file.py
+# refuses an action with none. Protocols are declared in the SDK repo, so their map stays here.
 # Output: policy/generated/capabilities.openddil.yaml. Nothing in iagent's runtime reads either.
 
 capabilities:
@@ -29,69 +30,6 @@ capabilities:
   - id: identity-delegation
     title: Acting for a person by declared delegation (SDK)
 
-# verb -> capability id, or `none` (serves no capability; never left out)
-verbs:
-  mesh:analyzeDataset: data-analysis
-  mesh:analyzeWithCodeAgent: none
-  mesh:assessDeferralRisk: safety-risk
-  mesh:assessImpact: metadata-catalog
-  mesh:checkFreshness: metadata-catalog
-  mesh:costCategoryBreakdown: cost-analysis
-  mesh:costLaborComposition: cost-analysis
-  mesh:costLotBreakdown: cost-analysis
-  mesh:costLotCostingReview: cost-analysis
-  mesh:costPriceComposition: cost-analysis
-  mesh:costRateAssumptions: cost-analysis
-  mesh:costRateComparison: cost-analysis
-  mesh:costSupplierConcentration: cost-analysis
-  mesh:costUnitPriceTrend: cost-analysis
-  mesh:describeAsset: metadata-catalog
-  mesh:draftRiskAssessment: safety-risk
-  mesh:enumerateCatalog: metadata-catalog
-  mesh:enumerateInstances: entity-resolution
-  mesh:explain: knowledge-lookup
-  mesh:failureTrendForThisPlatformByMonth: safety-risk
-  mesh:filterByTag: metadata-catalog
-  mesh:finBurnRate: program-finance
-  mesh:finCalendarPeriods: program-finance
-  mesh:finDrillRows: program-finance
-  mesh:finEacCalculation: program-finance
-  mesh:finEacComparison: program-finance
-  mesh:finFundingStatus: program-finance
-  mesh:finHierarchyChildren: program-finance
-  mesh:finPerformanceIndices: program-finance
-  mesh:finProgramBrief: program-finance
-  mesh:finVarianceAnalysis: program-finance
-  mesh:finVarianceDrivers: program-finance
-  mesh:findOrphanedHazards: safety-risk
-  mesh:findSchema: metadata-catalog
-  mesh:lookupOwnership: metadata-catalog
-  mesh:packageExport: cost-analysis
-  mesh:planCapabilityPath: planning
-  mesh:planCommitScenario: planning
-  mesh:planCostCurve: planning
-  mesh:planCoverageGap: planning
-  mesh:planDependencyNeighborhood: planning
-  mesh:planDependencyViolations: planning
-  mesh:planDiff: planning
-  mesh:planFundingGap: planning
-  mesh:planMaturityGrid: planning
-  mesh:planProcessEvolution: planning
-  mesh:planSchedule: planning
-  mesh:planSessionChanges: planning
-  mesh:planSiteLoad: planning
-  mesh:planTechFootprint: planning
-  mesh:proposeDisposition: sustainment
-  mesh:queryKnowledgeGraph: knowledge-lookup
-  mesh:resolveInstance: entity-resolution
-  mesh:retrieveKnowledge: knowledge-lookup
-  mesh:seedCanvas: canvas
-  mesh:seedPortfolioCanvas: canvas
-  mesh:traceLineage: metadata-catalog
-  mesh:whatFailedOnThisPart: safety-risk
-  mesh:whereIsThisPartUsed: knowledge-lookup
-  mesh:whichPartsDoesThisNoticeAffect: knowledge-lookup
-
 # SDK Protocol -> capability id, or `none`
 protocols:
   Embedder: mesh-access
@@ -105,3 +43,17 @@ protocols:
   MeshVectorsWriter: mesh-access
   SystemOfRecordConnector: mesh-access
   SystemOfRecordQuery: mesh-access
+
+# Named by the SDK source but absent from the pinned release. The file states what the pinned
+# release provides; the generator refuses a name here once the installed package has it
+# (move it to `protocols:`).
+not_yet_released:
+  - name: InboundTokenSource
+    capability: identity-delegation
+    source: "iagent-mesh-sdk mcp_server/bff_tools.py"
+  - name: JWKSKeySource
+    capability: identity-delegation
+    source: "iagent-mesh-sdk mcp_server/bff_tools.py"
+  - name: TokenExchanger
+    capability: identity-delegation
+    source: "iagent-mesh-sdk mcp_server/bff_tools.py"

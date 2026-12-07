@@ -437,6 +437,7 @@ def _register_all() -> None:
             name=p["name"],
             description=p["description"],
             verb=p["verb_iri"],
+            capability=p["capability"],
             input_uri=p["input_uri"],
             output_uri=p["output_uri"],
             endpoint_url=p["endpoint_url"],

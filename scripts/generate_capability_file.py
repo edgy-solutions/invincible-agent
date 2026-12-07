@@ -6,11 +6,14 @@
 
 THE VERB LIST IS NEVER HAND-KEPT (architect, 12-06). Every verb row comes from
 `iagent_pure.registration_sites.registered_verbs`, the same registry the route census reads.
-Every Protocol row comes from an AST read of the installed `iagent_mesh` package. What IS
-hand-written is the grouping, `policy/capabilities.yaml`: which capability each verb or Protocol
-serves, or `none`. The generator refuses (non-zero exit, no file written) when the two disagree:
-a verb or Protocol the map omits, an entry for something that does not exist, an unknown or
-duplicated capability id, or a registry file whose verbs it could not read.
+Every Protocol row comes from an AST read of the installed `iagent_mesh` package.
+
+EACH ACTION DECLARES ITS CAPABILITY where it is declared (architect, 12-07); the registry reads
+it. `policy/capabilities.yaml` holds only the ids, the SDK Protocols' grouping (declared in the
+SDK repo) and `not_yet_released`. The generator is the loader that refuses (non-zero exit, no
+file written): an action with no capability, two declarations that disagree, an unknown id, a
+`none` with no reason, a not-yet-released name the installed package already has, a Protocol the
+map omits or invents, a duplicated id, or a registry file whose verbs it could not read.
 
 Nothing in iagent's runtime reads the output; it is for OpenDDIL.
 """
@@ -96,39 +99,70 @@ def build(repo: Path = _REPO, map_path: "Path | None" = None, *, registry=None,
     dup = sorted({i for i in ids if ids.count(i) > 1})
     if dup:
         raise GenerationError(f"capability id declared twice: {dup}")
-    vmap, pmap = m.get("verbs") or {}, m.get("protocols") or {}
+    pmap = m.get("protocols") or {}
+    nyr = m.get("not_yet_released") or []
 
-    missing = sorted(set(reg.verbs) - set(vmap))
-    if missing:
-        raise GenerationError(f"registered verb(s) missing from the map: {missing}")
+    if reg.undeclared:
+        raise GenerationError("action(s) declared with no capability: " + "; ".join(
+            f"{v} ({f})" for v, f in reg.undeclared))
+    if reg.conflicting:
+        raise GenerationError("verb(s) declared with conflicting capabilities: " + "; ".join(
+            f"{v} ({', '.join(fs)})" for v, fs in reg.conflicting))
+    vcap = {v: reg.capabilities[v] for v in reg.verbs}
+    bad = sorted(v for v, (c, why) in vcap.items() if c == NONE and not (why or "").strip())
+    if bad:
+        raise GenerationError("verb(s) declared `none` with no reason: " + "; ".join(
+            f"{v} ({reg.verbs[v]})" for v in bad))
+    bad = sorted(v for v, (c, why) in vcap.items() if c != NONE and why)
+    if bad:
+        raise GenerationError("verb(s) give a reason for a capability other than `none`: " + "; ".join(
+            f"{v} ({reg.verbs[v]})" for v in bad))
+    unknown = sorted((v, reg.verbs[v], c) for v, (c, _) in vcap.items() if c != NONE and c not in ids)
+    if unknown:
+        raise GenerationError("verb(s) declare an unknown capability id: " + "; ".join(
+            f"{v} ({f}): {c!r}" for v, f, c in unknown))
+    released = sorted(r["name"] for r in nyr if r["name"] in protos)
+    if released:
+        raise GenerationError(
+            f"not_yet_released name(s) now in the installed package: {released}; "
+            "move them to `protocols:` in policy/capabilities.yaml")
     missing = sorted(set(protos) - set(pmap))
     if missing:
         raise GenerationError(f"SDK Protocol(s) missing from the map: {missing}")
-    extra = sorted(set(vmap) - set(reg.verbs))
-    if extra:
-        raise GenerationError(f"map names verb(s) that are not registered: {extra}")
     extra = sorted(set(pmap) - set(protos))
     if extra:
         raise GenerationError(f"map names Protocol(s) that were not found: {extra}")
-    used = {*vmap.values(), *pmap.values()} - {NONE}
-    unknown = sorted(used - set(ids))
+    unknown = sorted({c for c in pmap.values() if c != NONE} - set(ids))
+    if unknown:
+        raise GenerationError(f"capability id(s) used but not declared: {unknown}")
+    unknown = sorted({r["capability"] for r in nyr} - set(ids))
     if unknown:
         raise GenerationError(f"capability id(s) used but not declared: {unknown}")
 
-    services = [{"kind": "verb", "name": v, "capability": vmap[v], "source": reg.verbs[v]}
-                for v in reg.verbs]
+    services = []
+    for v in reg.verbs:
+        row = {"kind": "verb", "name": v, "capability": vcap[v][0], "source": reg.verbs[v]}
+        if vcap[v][0] == NONE:
+            row["reason"] = vcap[v][1].strip()
+        services.append(row)
     services += [{"kind": "protocol", "name": p, "capability": pmap[p], "source": protos[p]}
                  for p in protos]
     services.sort(key=lambda r: (r["kind"], r["name"]))
+    not_yet = sorted(({"kind": "protocol", "name": r["name"], "capability": r["capability"],
+                       "source": r["source"]} for r in nyr), key=lambda r: r["name"])
     header = (
         "# GENERATED. DO NOT EDIT.\n"
         "# generated-by: scripts/generate_capability_file.py\n"
         "# source: iagent_pure.registration_sites.registered_verbs\n"
         f"# iagent_mesh: {importlib.metadata.version('iagent_mesh')}\n"
-        "# grouping: policy/capabilities.yaml\n")
+        "# capabilities: declared on each action\n"
+        "# ids, SDK Protocols and not-yet-released: policy/capabilities.yaml\n")
     body = yaml.safe_dump({"capabilities": [{"id": c["id"], "title": c["title"]} for c in caps],
                            "services": services}, sort_keys=False, allow_unicode=True, width=1000)
-    return header + body
+    nbody = yaml.safe_dump({"not_yet_released": not_yet}, sort_keys=False, allow_unicode=True,
+                           width=1000)
+    return (header + body + "\n# Absent from the pinned release (iagent_mesh above); named by the SDK\n"
+            "# source. Not services of this release.\n" + nbody)
 
 
 def check(repo: Path = _REPO, out_path: "Path | None" = None, **kw) -> "list[str]":

@@ -516,6 +516,18 @@ class RegistrationResult:
                 f"reason={self.reason!r})")
 
 
+def _capability_refusal(capability, reason) -> "Optional[str]":
+    """Why this capability declaration is refused, or None when it is well formed."""
+    if not isinstance(capability, str) or not capability.strip():
+        return "capability is required: a non-empty string naming the capability this verb serves"
+    if capability == "none":
+        if not isinstance(reason, str) or not reason.strip():
+            return 'capability "none" needs a non-empty capability_reason'
+    elif reason is not None:
+        return 'capability_reason is only for capability "none"'
+    return None
+
+
 def register_engine_to_mesh(
     *,
     mint=None,
@@ -539,10 +551,18 @@ def register_engine_to_mesh(
     arity: Optional[str] = None,
     required_args: Optional[Iterable[str]] = None,
     id_namespaces: Optional[Iterable[str]] = None,
+    capability: str,
+    capability_reason: Optional[str] = None,
 ) -> "RegistrationResult":
     """Emit a DataHub MCP describing this engine as a predicate edge.
 
     All registration emits are opt-in via ``MESH_REGISTER_ON_STARTUP``.
+    ``capability`` (and, for ``"none"``, ``capability_reason``) is the capability this action
+    serves, declared where the action is declared. It is validated FIRST, before the enabled
+    check, so a declaration without one is refused whether or not registration is on. Neither
+    value goes into the emit: they are declared for the generated capability file
+    (`scripts/generate_capability_file.py`) and nothing in the runtime reads them.
+
     The helper performs three checks in order; any failure leaves a
     clear log line and returns without raising:
 
@@ -555,6 +575,11 @@ def register_engine_to_mesh(
     that fail any check keep serving requests; routing for them just
     won't be discoverable by ``/find_tool`` until the next startup.
     """
+    refusal = _capability_refusal(capability, capability_reason)
+    if refusal:
+        logger.error("Refusing to register verb %s: %s", verb, refusal)
+        return RegistrationResult(verb, False, refusal)
+
     if os.getenv("MESH_REGISTER_ON_STARTUP", "false").lower() not in _TRUTHY:
         logger.info(
             "Skipping DataHub registration for engine %s "
