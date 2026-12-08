@@ -78,7 +78,7 @@ def test_a_component_naming_a_missing_key_is_refused(tmp_path):
 
 def test_a_component_naming_the_measure_itself_is_refused(tmp_path):
     bad = {"label": "CPI", "rolls_up": {**CPI, "components": {"bcwp": "bcwp", "acwp": "cpi"}}}
-    with pytest.raises(ValueError, match="itself"):
+    with pytest.raises(ValueError, match="names the measure itself"):  # its own phrase, not the later check's
         _load(tmp_path, _money(cpi=bad))
 
 
@@ -91,8 +91,30 @@ def test_a_component_that_is_not_additive_is_refused(tmp_path):
 def test_a_component_that_itself_rolls_up_is_refused(tmp_path):
     blk = _money(cpi={"label": "CPI", "rolls_up": CPI})
     blk["cpi2"] = {"label": "CPI2", "rolls_up": {**CPI, "components": {"bcwp": "bcwp", "acwp": "cpi"}}}
-    with pytest.raises(ValueError, match="additive|rolls_up"):
+    with pytest.raises(ValueError, match="which itself declares rolls_up"):  # not the non-additive check's
         _load(tmp_path, blk)
+
+
+def test_the_loader_hands_each_components_unit_to_the_unit_check(tmp_path):
+    """The loader passes each component's OWN unit to the parser. `bcwp / hours` computes contract per
+    hour, and an index declares no unit, so the row is refused by file and measure. Were the loader to
+    pass no units, the formula would compute dimensionless and load."""
+    blk = _money(hours={"label": "Hours", "unit": "hours", "additive_over": ["thing_id"]})
+    blk["cpi"] = {"label": "CPI", "rolls_up": {**CPI, "components": {"bcwp": "bcwp", "acwp": "hours"}}}
+    with pytest.raises(ValueError, match=r"Thing\.yaml.*cpi.*computes unit"):
+        _load(tmp_path, blk)
+
+
+def test_a_ratio_rolls_up_only_over_the_dimensions_every_component_is_additive_over(tmp_path):
+    """The intersection, never the union: bcwp is additive over both grain names and acwp over
+    `thing_id` only, so the ratio rolls up over `thing_id` alone. The control: when both components
+    are additive over both, both come back, in grain order."""
+    both = {"label": "Earned", "unit": "contract", "additive_over": ["period", "thing_id"]}
+    row = _load(tmp_path / "a", _money(bcwp=both, cpi={"label": "CPI", "rolls_up": CPI}))[f"{FIN}Thing"]
+    assert orows.rollup_dimensions(row, "cpi") == ("thing_id",)
+    wide = _money(bcwp=both, acwp={**both, "label": "Cost"}, cpi={"label": "CPI", "rolls_up": CPI})
+    row = _load(tmp_path / "b", wide)[f"{FIN}Thing"]
+    assert orows.rollup_dimensions(row, "cpi") == ("thing_id", "period")
 
 
 def test_a_rolls_up_formula_that_breaks_a_rule_is_named_by_file_and_measure(tmp_path):
