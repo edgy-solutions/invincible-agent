@@ -4359,6 +4359,119 @@ question set `questions-r2-b.yaml`). A PR:
 
 ---
 
+## R-125 — THE FOR-EACH CAP: 20 BY DEFAULT, DECLARED IN THE DEPLOYMENT'S POLICY; A REDUCTION OVER A LARGER SET IS REFUSED
+
+**RULED 2026-12-07.** Source: the architect, relayed by the owner. The ruling, verbatim:
+
+> *"Cap of 20: on record here. The default is 20, declared in the deployment's policy, and a
+> reduction over a larger set is refused."*
+
+**The rule.**
+- The cap on a "for each" follow-on (ADR-0011, revision 2026-12-07) is a policy value. It is
+  declared in the deployment's policy, and its default is 20. It is not a constant in code.
+- A reduction over the set, meaning a sum, a count or a ranking across the rows, is refused when
+  the set is larger than the cap. It is never computed over part of the set.
+
+**What it does NOT decide.**
+- **A plain "for each" that reaches the cap.** ADR-0011 proposes that it shows the first 20 and
+  says how many were not run. That is the ADR's text, and the ADR stays Proposed.
+- **ADR-0011's design as a whole.** This entry records one value and one refusal inside it.
+
+**Recorded in:** `docs/adr/ADR-0011-multi-spo-routing.md`, section "The cap" of the 2026-12-07
+revision (#714).
+
+---
+
+## R-126 — A ROW WHOSE ONLY CLASS-VALUED KEY IS ITS FISCAL PERIOD OFFERS NO FOLLOW-ON
+
+**RULED 2026-12-07.** Source: the architect, relayed by the owner. The ruling, verbatim:
+
+> *"A row whose only class-valued key is its fiscal period offers no follow-on. A set of periods
+> combines along the time axis and is handled by the period setting, not 'for each'."*
+
+This answers the open question that ADR-0011's revision of 2026-12-07 left as "Proposed here, not
+yet ruled" (#714).
+
+**The rule.**
+- An output row offers a follow-on only through a class-valued key other than its `period`. A row
+  whose only class-valued key is the `period` offers none.
+- Combining several periods is the period setting's job, along the time axis. It is never a "for
+  each" over periods.
+
+At `aad5d481` this covers 4 of the 36 rows in `policy/outputs/`. That count belongs to that commit;
+recount it before citing it at a later one.
+
+**What it does NOT decide.** Rows that carry another class-valued key besides the period. Their
+follow-ons fall under ADR-0011's general rule, which stays Proposed.
+
+**Recorded in:** ADR-0011 (#715, open at the time of writing).
+
+---
+
+## R-127 — A FIXTURE THAT REPORTS A MISLEADING SKIP IS FIXED IN THE TEST, NOT IN CI
+
+**RULED 2026-12-07.** Source: the architect, relayed by the owner. The ruling, verbatim except
+that the lanes are named by role:
+
+> *"[The finance lane's] skip follow-up: yes, do it, and it replaces the CI fix I ruled. [The
+> finance lane's] measurement is right and [the reviewer's] note was wrong: CI already guards the
+> euro path. The small test-only PR that stops the fixture reporting misleading skips can be
+> written and merged now, since it touches no running system."*
+
+**SUPERSEDES** the CI fix relayed earlier on 2026-12-07, which was to follow the 2026-12-09 window.
+That fix rested on a reviewer's note that CI skipped the euro-path cases. The note was wrong, and
+corrections are posted on #709 and #712.
+
+**The facts behind it.** The `world` fixture is parametrized over two contracts
+(`tests/finance/test_a_declared_dimension_resolves_for_its_programs_members.py`). The `ew` fixture
+skips only when the contract is not `ev_fixture` (`tests/finance/test_a_contract_declares_its_currency.py`).
+So the skips CI reports are the other contract's half, and the euro-path cases run on CI.
+
+**The rule.**
+- A fixture whose skips read as missing coverage is fixed in the test, so that it stops reporting
+  those skips. CI is not changed for it.
+- A test-only PR that touches no running system may merge during a hold on rolls and model calls.
+
+---
+
+## R-128 — THE REVIEW PANE TAKES THE PINNED-ROW GAP FIX; THE FIVE-LINE DEFAULT CARD HEIGHT STAYS
+
+**RULED 2026-12-07.** Source: the architect, relayed by the owner. The ruling, verbatim except
+that the repo is named by role:
+
+> *"[The frontend's] review pane: fix it too. It has the same gap under the pinned row and gets the
+> same fix. The five-line default card height stays."*
+
+**The rule.**
+- The frontend's review pane gets the same fix as the gap under the pinned row.
+- The fix leaves the default card height at five lines.
+
+**Built by:** the frontend repo (`cortex-ui`). No PR was open at the time of writing.
+
+---
+
+## R-129 — STAGE 3 OF A PROMPT-CHANGE TEST RUNS THE 563 COMMITTED QUESTIONS, ON THE OWNER'S WORD
+
+**RULED 2026-12-07,** on top of the prompt-change protocol of 2026-12-06. Source: the architect,
+relayed by the owner. The 2026-12-06 protocol was relayed without verbatim wording. The 2026-12-07
+rulings, verbatim:
+
+> *"Stage 3 uses the 563 committed questions, so anyone can rerun it from the repository."*
+>
+> *"Stage 3 (563 calls) still waits on your word after the 9th."* ("Your word" is the owner's.)
+
+**The protocol (2026-12-06), as relayed.** A prompt change is tested alone, one fix per run,
+through the real generated BAML client at every stage:
+1. **Stage 1:** the question that shows the problem, the changed call only, 5 repeats. What counts
+   as fixed is written down beforehand. Up to 60 calls; stop if it is not fixed.
+2. **Stage 2:** about 10 neighbouring questions. Up to 200 calls.
+3. **Stage 3:** only on the owner's word, over the 563 committed questions in
+   `tests/eval/question_sets/baseline-563.yaml`.
+
+**What it does NOT decide.** When stage 3 runs. That waits on the owner after 2026-12-09.
+
+---
+
 ## Why this file exists at all
 
 Two lanes independently refused work today on the grounds that a cited ruling could not be
