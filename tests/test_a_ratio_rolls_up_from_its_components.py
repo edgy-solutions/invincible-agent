@@ -44,7 +44,7 @@ def test_the_node_keeps_its_whitespace_normalised_source():
     assert parse_formula("(bac-bcwp)/(bac - acwp)").text == "(bac - bcwp) / (bac - acwp)"
 
 
-@pytest.mark.parametrize("formula", ["__import__('os')", "bcwp ** 2", "-bcwp / acwp", "min(bcwp, acwp)",
+@pytest.mark.parametrize("formula", ["__import__('os')", "bcwp ** 2", "-bcwp / acwp", "max(bcwp, acwp)",
                                      "bcwp / acwp; x", "", "   ", "bcwp acwp", "bcwp /", "(bcwp / acwp",
                                      "bcwp / acwp)", "BCWP / acwp", "1.5.2 / bcwp"])
 def test_the_grammar_refuses(formula):

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import decimal
 import os
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -295,6 +296,36 @@ def roll_up_offer(row: OutputRow, key: str, set_class: str) -> Union[Offer, NotO
 # ---- roll-up: run time --------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
+class EngineFormula:
+    """A measure's own formula as an engine registers it (`ROLL_UP_FORMULAS`): plain data, so the engine
+    imports nothing from here. `components` are the local names in the order `fn` takes them."""
+    output: str
+    key: str
+    components: tuple[str, ...]
+    fn: Callable
+    text: str
+
+    @staticmethod
+    def from_plain(t: Sequence[Any]) -> "EngineFormula":
+        output, key, components, fn, text = t
+        return EngineFormula(output, key, tuple(components), fn, text)
+
+
+def _engine_value(ef: EngineFormula, sums: Mapping[str, Decimal]) -> Decimal:
+    return _rollup.to_decimal(ef.fn(*(sums[name] for name in ef.components)))
+
+
+def _engine_working(ef: EngineFormula, sums: Mapping[str, Decimal], value: Decimal) -> str:
+    def shown(m: "re.Match[str]") -> str:
+        name = m.group(0)
+        if name not in sums:
+            return name
+        d = format(sums[name], "f")
+        return f"({d})" if d.startswith("-") else d
+    return f"{ef.text} = {re.sub(r'[a-z][a-z0-9_]*', shown, ef.text)} = {format(value, 'f')}"
+
+
+@dataclass(frozen=True)
 class RollMember:
     iri: str
     rows: tuple[Mapping[str, Any], ...]
@@ -317,12 +348,28 @@ class RolledUp:
 def roll_up_set(members: Sequence[RollMember], *, measure: Any,
                 ancestors: Union[Mapping[str, frozenset[str]], None] = None,
                 class_has_hierarchy: bool = False,
-                component_units: Union[Mapping[str, Union[str, None]], None] = None) -> Union[RolledUp, Refused]:
+                component_units: Union[Mapping[str, Union[str, None]], None] = None,
+                engine_formula: Union[EngineFormula, None] = None,
+                output: Union[str, None] = None, key: Union[str, None] = None) -> Union[RolledUp, Refused]:
     """The figure of a set: the measure's formula over the SUMS of its components across every member's rows.
     Each member's own figure is the same formula over that member's rows. The rules run in the order written.
     `component_units` (component measure key -> declared unit) is optional: given, each component is checked
-    against its declaration as `average` checks a measure; absent, the members' units must still agree."""
+    against its declaration as `average` checks a measure; absent, the members' units must still agree.
+    A measure that declares `engine_formula` needs the engine's registered formula, and `output` and `key`
+    (the row and the measure it is declared on, which the Measure itself does not carry) to match it against:
+    the sums are taken first, then that function is applied, so a clamp is never a sum of per-member clamps."""
     spec = measure.rolls_up
+    if spec.engine:
+        names = tuple(local for local, _ in spec.components)
+        if engine_formula is None:
+            raise ValueError(f"{output} {key!r} declares engine_formula and no engine formula was passed")
+        if (engine_formula.output, engine_formula.key, engine_formula.components) != (output, key, names):
+            raise ValueError(f"engine formula for {engine_formula.output} {engine_formula.key!r} "
+                             f"{list(engine_formula.components)} does not match the declared row {output} {key!r} "
+                             f"{list(names)}")
+    elif engine_formula is not None:
+        raise ValueError(f"{measure.label!r} declares a formula, not engine_formula; an engine formula "
+                         f"was passed and would be ignored")
     # a. empty
     if not members:
         return Refused("empty", "no members to roll up")
@@ -367,12 +414,26 @@ def roll_up_set(members: Sequence[RollMember], *, measure: Any,
             elif unit != declared_component:
                 return Refused("unit_declared", f"members carry {unit!r} for {key}; it declares {declared_component!r}")
         literal[local] = unit
-    try:
-        computed = _rollup.result_unit(spec, literal)
-    except ValueError as exc:
-        return Refused("unit_declared", str(exc))
     declared = measure.unit
-    if declared == "contract":
+    if spec.engine:
+        # No grammar to compute a unit from. Every registered engine formula is a clamped difference, so
+        # its components carry one literal unit and the figure is in it; a literal declared unit must be
+        # that unit, and `contract` resolves to it. A formula of another shape changes this rule.
+        lits = set(literal.values())
+        if len(lits) != 1 or None in lits:
+            return Refused("unit_declared", f"an engine formula's components carry one literal unit; they carry "
+                                            f"{sorted(map(repr, lits))}")
+        unit_out = next(iter(lits))
+        if declared != "contract" and unit_out != declared:
+            return Refused("unit_declared", f"the components carry {unit_out!r}; the measure declares {declared!r}")
+    else:
+        try:
+            computed = _rollup.result_unit(spec, literal)
+        except ValueError as exc:
+            return Refused("unit_declared", str(exc))
+    if spec.engine:
+        pass                                  # unit_out is set above
+    elif declared == "contract":
         if len(computed) != 1 or next(iter(computed.values())) != 1:
             return Refused("unit_declared", f"the measure answers in the contract's currency; its formula "
                                             f"computes {_rollup._fmt(computed)}")
@@ -385,12 +446,18 @@ def roll_up_set(members: Sequence[RollMember], *, measure: Any,
     try:
         all_rows = [row for m in members for row in m.rows]
         sums = _rollup.component_sums(spec, all_rows)
-        value = _rollup.evaluate(spec, sums)
-        figures = tuple((m.iri, _rollup.roll_up(spec, m.rows)) for m in members)
+        if spec.engine:
+            value = _engine_value(engine_formula, sums)
+            figures = tuple((m.iri, _engine_value(engine_formula, _rollup.component_sums(spec, m.rows)))
+                            for m in members)
+        else:
+            value = _rollup.evaluate(spec, sums)
+            figures = tuple((m.iri, _rollup.roll_up(spec, m.rows)) for m in members)
     except ValueError as exc:
         return Refused("component_missing", str(exc))
     totals = tuple((local, sums[local]) for local, _ in spec.components)
-    return RolledUp(value, unit_out, totals, figures, _rollup.working(spec, sums, value),
+    text = _engine_working(engine_formula, sums, value) if spec.engine else _rollup.working(spec, sums, value)
+    return RolledUp(value, unit_out, totals, figures, text,
                     _roll_up_text(measure.label), len(members))
 
 

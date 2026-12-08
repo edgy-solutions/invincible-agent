@@ -10,9 +10,10 @@ never the mean of the members' ratios. An output row declares this on the measur
 `components` maps a local name used in the formula to the key of a sibling measure of the same row
 (each of which is itself additive). `formula` is a closed arithmetic grammar over those names. It is
 parsed by a small recursive-descent parser into frozen nodes and evaluated exactly in `Decimal`;
-nothing is ever handed to `eval`, `compile` or a Python parser. `max(a, b)` is the one function: exactly two
-arguments, each a full expression (the clamp `max(0, required - committed)` is not linear, so a measure
-that needs it declares `rolls_up` and is never summed). `undefined_when` is optional and only
+nothing is ever handed to `eval`, `compile` or a Python parser. There is no function in the grammar, and no
+`max`: a measure whose own formula is not arithmetic over its components (a clamped shortfall) declares
+`engine_formula: true` instead of `formula`, and the engine code applies it to the summed components.
+`undefined_when` is optional and only
 gives the REASON when a component is zero (`<name> == 0`); ANY zero divisor makes the figure
 undefined, declared or not. An undefined figure is an `Undefined` value, never 0, 1 or infinity.
 
@@ -29,9 +30,9 @@ from decimal import Context, Decimal, InvalidOperation
 from typing import Any, Iterable, Mapping, Optional, Union
 
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
-_TOKEN = re.compile(r"\s*(?:(?P<num>[0-9]+(?:\.[0-9]+)?)|(?P<name>[a-z][a-z0-9_]*)|(?P<op>[-+*/(),]))")
+_TOKEN = re.compile(r"\s*(?:(?P<num>[0-9]+(?:\.[0-9]+)?)|(?P<name>[a-z][a-z0-9_]*)|(?P<op>[-+*/()]))")
 _UNDEFINED_WHEN = re.compile(r"\s*([a-z][a-z0-9_]*)\s*==\s*0\s*")
-_ALLOWED_KEYS = frozenset({"components", "formula", "undefined_when"})
+_ALLOWED_KEYS = frozenset({"components", "formula", "engine_formula", "undefined_when"})
 _HELD = ("`held` is withdrawn (12-06): a component is summed; a row that needs a held component "
          "brings it back with its live case")
 _CTX = Context(prec=34)
@@ -71,18 +72,7 @@ class BinOp:
         return f"{_wrapped(self.left)} {self.op} {_wrapped(self.right)}"
 
 
-@dataclass(frozen=True)
-class Max:
-    left: "Node"
-    right: "Node"
-    paren: bool = False
-
-    @property
-    def text(self) -> str:
-        return f"max({self.left.text}, {self.right.text})"
-
-
-Node = Union[Name, Num, BinOp, Max]
+Node = Union[Name, Num, BinOp]
 
 
 def _wrapped(node: Node) -> str:
@@ -92,9 +82,10 @@ def _wrapped(node: Node) -> str:
 @dataclass(frozen=True)
 class RollUp:
     components: tuple[tuple[str, str], ...]     # (local name, measure key), declaration order
-    formula: str                                # whitespace-normalised
+    formula: Optional[str]                      # whitespace-normalised; None when `engine`
     undefined_when: Optional[str]               # normalised `<name> == 0`, or None
-    tree: Node
+    tree: Optional[Node]                        # None when `engine`
+    engine: bool = False                        # `engine_formula: true`: the measure's own formula, in engine code
 
 
 @dataclass(frozen=True)
@@ -165,16 +156,6 @@ class _Parser:
     def _atom(self) -> Node:
         kind, tok = self._peek()
         if kind == "name":
-            follows_paren = self.i + 1 < len(self.tokens) and self.tokens[self.i + 1][1] == "("
-            if follows_paren and tok != "max":
-                raise ValueError(f"formula {self.formula!r}: `{tok}(` is a call to a function; the only "
-                                 f"function is `max`")
-            if tok == "max":
-                if not follows_paren:
-                    self.i += 1
-                    raise self._fail("`max` is a function and needs `(a, b)`")
-                self.i += 1
-                return self._max()
             self.i += 1
             return Name(tok)
         if kind == "num":
@@ -188,20 +169,6 @@ class _Parser:
             self.i += 1
             return _with_paren(inner)
         raise self._fail("expected a name, a number or `(`")
-
-
-    def _max(self) -> Node:
-        self.i += 1                                  # the `(`
-        args = [self._expr()]
-        while self._peek() == ("op", ","):
-            self.i += 1
-            args.append(self._expr())
-        if self._peek() != ("op", ")"):
-            raise self._fail("expected `,` or `)` in `max(...)`")
-        if len(args) != 2:
-            raise ValueError(f"formula {self.formula!r}: `max` takes exactly two arguments, found {len(args)}")
-        self.i += 1
-        return Max(args[0], args[1])
 
 
 def _with_paren(node: Node) -> Node:
@@ -226,21 +193,7 @@ def _names(node: Node) -> list[str]:
 def _has_division(node: Node) -> bool:
     if isinstance(node, BinOp):
         return node.op == "/" or _has_division(node.left) or _has_division(node.right)
-    if isinstance(node, Max):
-        return _has_division(node.left) or _has_division(node.right)
     return False
-
-
-def _has_max(node: Node) -> bool:
-    if isinstance(node, Max):
-        return True
-    if isinstance(node, BinOp):
-        return _has_max(node.left) or _has_max(node.right)
-    return False
-
-
-def _is_zero_numeral(node: Node) -> bool:
-    return isinstance(node, Num) and Decimal(node.literal) == 0
 
 
 # ---- units ----------------------------------------------------------------------------------------
@@ -269,15 +222,6 @@ def _unit_check(node: Node, units: Mapping[str, Unit], formula: str) -> Unit:
         return {}
     left = _unit_check(node.left, units, formula)
     right = _unit_check(node.right, units, formula)
-    if isinstance(node, Max):
-        if _is_zero_numeral(node.left):
-            return right                      # zero is zero in any unit
-        if _is_zero_numeral(node.right):
-            return left
-        if left != right:
-            raise ValueError(f"formula {formula!r}: `{node.text}` compares unlike units "
-                             f"({_fmt(left)} and {_fmt(right)}); a numeral other than zero is dimensionless")
-        return left
     if node.op in "+-":
         if left != right:
             raise ValueError(f"formula {formula!r}: `{node.text}` adds or subtracts unlike units "
@@ -299,9 +243,17 @@ def parse_rollup(raw: Any, *, components_units: Mapping[str, Optional[str]],
     extra = sorted(str(k) for k in set(raw) - _ALLOWED_KEYS)
     if extra:
         raise ValueError(f"rolls_up carries {extra}; it holds {sorted(_ALLOWED_KEYS)} only")
-    for key in ("components", "formula"):
-        if key not in raw:
-            raise ValueError(f"rolls_up declares no {key!r}")
+    if "components" not in raw:
+        raise ValueError("rolls_up declares no 'components'")
+    if ("formula" in raw) == ("engine_formula" in raw):
+        raise ValueError("rolls_up holds exactly one of `formula` and `engine_formula`, found "
+                         + ("both" if "formula" in raw else "neither"))
+    engine = "engine_formula" in raw
+    if engine and raw["engine_formula"] is not True:
+        raise ValueError(f"rolls_up engine_formula {raw['engine_formula']!r}: is not the literal `true`")
+    if engine and "undefined_when" in raw:
+        raise ValueError("rolls_up: `undefined_when` is refused with `engine_formula`; the engine's formula "
+                         "says itself when a figure is undefined")
     comps = raw["components"]
     if not isinstance(comps, Mapping) or not comps:
         raise ValueError(f"rolls_up components {comps!r}: is not a non-empty mapping")
@@ -311,11 +263,13 @@ def parse_rollup(raw: Any, *, components_units: Mapping[str, Optional[str]],
             raise ValueError(f"rolls_up component {local!r}: {_HELD}")
         if not isinstance(local, str) or _NAME.fullmatch(local) is None:
             raise ValueError(f"rolls_up component name {local!r}: is not a name matching ^[a-z][a-z0-9_]*$")
-        if local == "max":
-            raise ValueError("rolls_up component name 'max': is reserved for the function `max(a, b)`")
         if not isinstance(key, str) or not key:
             raise ValueError(f"rolls_up component {local!r}: {key!r} is not a measure key (a string)")
         pairs.append((local, key))
+    if engine:
+        if declared_unit is None or not str(declared_unit).strip():
+            raise ValueError("rolls_up engine_formula: the measure declares no `unit`")
+        return RollUp(tuple(pairs), None, None, None, True)
     formula_raw = raw["formula"]
     tree = parse_formula(formula_raw)
     text = tree.text
@@ -327,10 +281,9 @@ def parse_rollup(raw: Any, *, components_units: Mapping[str, Optional[str]],
     unused = sorted(declared - used)
     if unused:
         raise ValueError(f"formula {text!r}: declared components {unused} are not used")
-    if not _has_division(tree) and not _has_max(tree):
-        raise ValueError(f"formula {text!r}: has no division and no `max`; a formula over additive components "
-                         f"with only `+ - *` is additive itself: declare `additive_over`, not `rolls_up` "
-                         f"(`max` is not linear, so a formula with it is rolled up)")
+    if not _has_division(tree):
+        raise ValueError(f"formula {text!r}: has no division; a formula over additive components with only "
+                         f"`+ - *` is additive itself: declare `additive_over`, not `rolls_up`")
     missing = sorted(declared - set(components_units))
     if missing:
         raise ValueError(f"rolls_up: no unit supplied for components {missing}")
@@ -346,8 +299,6 @@ def parse_rollup(raw: Any, *, components_units: Mapping[str, Optional[str]],
             raise ValueError(f"undefined_when {uw!r}: is not `<name> == 0`")
         if m.group(1) not in declared:
             raise ValueError(f"undefined_when {uw!r}: {m.group(1)!r} is not a declared component {sorted(declared)}")
-        if not _has_division(tree):
-            raise ValueError(f"undefined_when {uw!r}: formula {text!r} has no division, so no divisor can be zero")
         undefined_when = f"{m.group(1)} == 0"
     return RollUp(tuple(pairs), text, undefined_when, tree)
 
@@ -379,8 +330,6 @@ def _value(node: Node, values: Mapping[str, Decimal]) -> Decimal:
         return Decimal(node.literal)
     a = _value(node.left, values)
     b = _value(node.right, values)
-    if isinstance(node, Max):
-        return a if a >= b else b
     if node.op == "+":
         return _CTX.add(a, b)
     if node.op == "-":
@@ -396,6 +345,8 @@ def _value(node: Node, values: Mapping[str, Decimal]) -> Decimal:
 
 def evaluate(rollup: RollUp, values: Mapping[str, Decimal]) -> Union[Decimal, Undefined]:
     """Exact Decimal value of the formula over `values` (keyed by LOCAL name), or an `Undefined`."""
+    if rollup.engine:
+        raise ValueError("this roll-up declares `engine_formula`; its formula lives in engine code, not here")
     want = {local for local, _ in rollup.components}
     if set(values) != want:
         raise ValueError(f"values name {sorted(values)}; the roll-up's components are {sorted(want)}")
@@ -436,6 +387,8 @@ def roll_up(rollup: RollUp, rows: Iterable[Mapping[str, Any]]) -> Union[Decimal,
 def result_unit(rollup: RollUp, units: Mapping[str, Optional[str]]) -> Unit:
     """The unit the formula computes when each component (keyed by local name) carries `units[local]`.
     ValueError when the formula adds, subtracts or compares unlike units."""
+    if rollup.engine:
+        raise ValueError("this roll-up declares `engine_formula`; there is no grammar to check units against")
     return _unit_check(rollup.tree, {local: _unit_of(units[local]) for local, _ in rollup.components}, rollup.formula)
 
 
@@ -445,11 +398,9 @@ def _substituted(node: Node, values: Mapping[str, Decimal]) -> str:
         text = f"({d})" if d.startswith("-") else d
     elif isinstance(node, Num):
         text = node.literal
-    elif isinstance(node, Max):
-        text = f"max({_substituted(node.left, values)}, {_substituted(node.right, values)})"
     else:
         text = f"{_substituted(node.left, values)} {node.op} {_substituted(node.right, values)}"
-    return f"({text})" if node.paren and not isinstance(node, (Name, Num, Max)) else text
+    return f"({text})" if node.paren and not isinstance(node, (Name, Num)) else text
 
 
 def working(rollup: RollUp, values: Mapping[str, Decimal], result: Union[Decimal, Undefined]) -> str:

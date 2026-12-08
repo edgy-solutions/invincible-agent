@@ -7,9 +7,10 @@ from decimal import Decimal
 
 import pytest
 
+from agent_fleet.planning_agent import measures as planning
 from agent_fleet.utils import reducers, rollup
 from agent_fleet.utils.output_rows import Measure, load_output_rows
-from agent_fleet.utils.reducers import (FUNCTIONS, NotOffered, Offer, Refused, RollMember, RolledUp, roll_up_offer,
+from agent_fleet.utils.reducers import (FUNCTIONS, EngineFormula, NotOffered, Offer, Refused, RollMember, RolledUp, roll_up_offer,
                                         roll_up_set)
 
 ROWS = load_output_rows()
@@ -81,6 +82,8 @@ GOLDEN = [
     ("EstimateAtCompletionComparison", "cpi", FIN + "Program", "program_id"),
     ("EstimateAtCompletionComparison", "percent_complete", FIN + "Program", "program_id"),
     ("EstimateAtCompletionComparison", "spi", FIN + "Program", "program_id"),
+    ("FundingStatusGrid", "at_risk", FIN + "FundingLine", "line_id"),
+    ("FundingStatusGrid", "shortfall", FIN + "FundingLine", "line_id"),
     ("PerformanceIndexSeries", "cpi", FIN + "FiscalPeriod", "period"),
     ("PerformanceIndexSeries", "spi", FIN + "FiscalPeriod", "period"),
 ]
@@ -206,11 +209,14 @@ def test_e_a_money_result_resolves_contract_to_the_members_literal():
     shortfall = load_output_rows()["http://invincible-agent/mesh#FundingGapSet"].measures["shortfall"]
     m = Measure("Shortfall", "contract", (), shortfall.rolls_up)
     rows = ({"required": 1700, "committed": 1500},)
-    got = roll_up_set([RollMember("a", rows, {"required": "EUR", "committed": "EUR"})], measure=m)
+    ef = EngineFormula.from_plain(next(t for t in planning.ROLL_UP_FORMULAS if t[1] == "shortfall"))
+    uri = "http://invincible-agent/mesh#FundingGapSet"
+    got = roll_up_set([RollMember("a", rows, {"required": "EUR", "committed": "EUR"})], measure=m,
+                      engine_formula=ef, output=uri, key="shortfall")
     assert isinstance(got, RolledUp) and got.unit == "EUR" and got.value == 200
     assert got.working == "max(0, required - committed) = max(0, 1700 - 1500) = 200"
     low = roll_up_set([RollMember("a", ({"required": 1200, "committed": 1500},), {"required": "EUR", "committed": "EUR"})],
-                      measure=m)
+                      measure=m, engine_formula=ef, output=uri, key="shortfall")
     assert low.value == 0 and low.working.endswith("= max(0, 1200 - 1500) = 0")
 
 

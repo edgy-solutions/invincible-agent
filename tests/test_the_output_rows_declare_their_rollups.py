@@ -3,7 +3,7 @@
 `rolls_up` lives on an OUTPUT ROW measure (`policy/outputs/*.yaml`), never on a measure-verb row's
 `render.series`, because the reducers read the output row's `unit` and `additive_over` and the components
 must be sibling measures with their own units. The loader's refusals each have a control that loads; the
-shipped declarations are exactly the ten the spec names; and, THE JOIN, the declared formula reproduces
+shipped declarations are exactly the twelve the spec names; and, THE JOIN, the declared formula reproduces
 every ratio the finance verbs actually serve.
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ CPI = {"components": {"bcwp": "bcwp", "acwp": "acwp"}, "formula": "bcwp / acwp",
 SPI = {"components": {"bcwp": "bcwp", "bcws": "bcws"}, "formula": "bcwp / bcws", "undefined_when": "bcws == 0"}
 PCT = {"components": {"bcwp": "bcwp", "bac": "bac"}, "formula": "bcwp / bac", "undefined_when": "bac == 0"}
 
-# the ten (row, measure) pairs that carry `rolls_up`, with their formulas
+# the twelve (row, measure) pairs that carry `rolls_up`, with their formulas (None: the engine's own formula)
 EXPECTED = {
     ("EstimateAtCompletion", "cpi"): "bcwp / acwp",
     ("EstimateAtCompletion", "spi"): "bcwp / bcws",
@@ -39,8 +39,10 @@ EXPECTED = {
     ("EstimateAtCompletionComparison", "percent_complete"): "bcwp / bac",
     ("PerformanceIndexSeries", "cpi"): "bcwp / acwp",
     ("PerformanceIndexSeries", "spi"): "bcwp / bcws",
-    ("FundingGapSet", "shortfall"): "max(0, required - committed)",
-    ("FundingGapSet", "at_risk"): "max(0, required - secured)",
+    ("FundingGapSet", "shortfall"): None,
+    ("FundingGapSet", "at_risk"): None,
+    ("FundingStatusGrid", "shortfall"): None,
+    ("FundingStatusGrid", "at_risk"): None,
 }
 
 
@@ -128,6 +130,33 @@ def test_a_rolls_up_formula_that_breaks_a_rule_is_named_by_file_and_measure(tmp_
         _load(tmp_path, _money(cpi=bad))
 
 
+ENGINE = {"components": {"bcwp": "bcwp", "acwp": "acwp"}, "engine_formula": True}
+
+
+def test_the_control_an_engine_formula_loads_with_no_grammar(tmp_path):
+    row = _load(tmp_path, _money(cpi={"label": "Short", "unit": "USD", "rolls_up": ENGINE}))[f"{FIN}Thing"]
+    spec = row.measures["cpi"].rolls_up
+    assert spec.engine and spec.formula is None and spec.tree is None
+    assert orows.rollup_dimensions(row, "cpi") == ("thing_id",)
+
+
+@pytest.mark.parametrize("rolls_up,match", [
+    ({**ENGINE, "formula": "bcwp / acwp"}, "exactly one of `formula` and `engine_formula`.*both"),
+    ({"components": ENGINE["components"]}, "exactly one of `formula` and `engine_formula`.*neither"),
+    ({**ENGINE, "engine_formula": "true"}, "literal `true`"),
+    ({**ENGINE, "engine_formula": False}, "literal `true`"),
+    ({**ENGINE, "undefined_when": "acwp == 0"}, "undefined_when"),
+])
+def test_an_engine_formula_declaration_that_breaks_a_rule_is_refused(tmp_path, rolls_up, match):
+    with pytest.raises(ValueError, match=match):
+        _load(tmp_path, _money(cpi={"label": "Short", "unit": "USD", "rolls_up": rolls_up}))
+
+
+def test_an_engine_formula_on_a_measure_with_no_unit_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="declares no `unit`"):
+        _load(tmp_path, _money(cpi={"label": "Short", "rolls_up": ENGINE}))
+
+
 def test_the_shipped_rows_load_clean():
     assert orows.load_output_rows(SHIPPED)
 
@@ -138,7 +167,7 @@ def _shipped():
     return {k.split("#")[1]: v for k, v in orows.load_output_rows(SHIPPED).items()}
 
 
-def test_exactly_the_ten_pairs_carry_rolls_up_with_those_formulas():
+def test_exactly_the_twelve_pairs_carry_rolls_up_with_those_formulas():
     found = {}
     for local, row in _shipped().items():
         if isinstance(row.measures, dict):
@@ -187,7 +216,7 @@ def _exact(row, key):
     return row.get(f"{key}_exact", row[key])
 
 
-@pytest.mark.parametrize("local,key", sorted(EXPECTED))
+@pytest.mark.parametrize("local,key", sorted(k for k, v in EXPECTED.items() if v is not None))
 def test_the_declared_formula_reproduces_every_served_ratio(served, local, key):
     rollup = _shipped()[local].measures[key].rolls_up
     rows = served[local]
