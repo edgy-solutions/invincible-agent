@@ -26,6 +26,16 @@ A ratio does not sum: `rolls_up` says how a SET's figure comes from its additive
 row, each itself additive over some dimensions; `rollup_dimensions` gives the dimensions the ratio may
 be rolled up over (the intersection of the components').
 
+`subject` is a reserved name (the architect's ruling of 2026-12-08, on flag 1 of the reducer test
+list). A measure's `additive_over` may list it, meaning "summable across the subjects the answer was
+asked about": when a for-each stacks one answer per subject, and no grain dimension of the row
+refers to the set's class, the member dimension is `subject`, matched by class like any other entry.
+It is never in the grain, and no dimension may be named `subject`. A dataset grain still takes no
+`additive_over` at all.
+
+`max_n` (optional; the same ruling's order) is the largest N that `top_n` may show from this row. A
+row that does not declare it gets no `top_n`. It is a positive integer, on a row that has measures.
+
 Every lane's rows go through this one loader. A row that breaks a rule raises ValueError naming the
 file, the key and the entry; nothing is repaired or defaulted silently. Whether a registered verb
 HAS a row is not decided here: rows land lane by lane, and each lane asserts its own verbs.
@@ -54,7 +64,9 @@ _DIR_ENV = "OUTPUT_ROWS_DIR"
 _URI = re.compile(r"https?://\S+")
 _CALENDAR_ID = re.compile(r"[a-z][a-z0-9_]*")
 _TOP_KEYS = frozenset({"output", "grain", "dimensions", "period", "measures"})
+_OPTIONAL_TOP_KEYS = frozenset({"max_n"})
 DATASET = "dataset"
+SUBJECT = "subject"
 NONE = "none"
 PER_ROW = "per_row"
 PERIOD = "period"
@@ -89,6 +101,7 @@ class OutputRow:
     period: Union[Period, None] = None  # None = the output is not dated
     measures: Union[str, dict[str, Measure]] = field(default_factory=dict)  # `per_row`, or a mapping
     source: str = ""                    # the file name, for messages
+    max_n: Union[int, None] = None      # None = not declared, so no `top_n`
 
 
 def _default_dir() -> Path:
@@ -161,6 +174,9 @@ def _parse_dimensions(raw: Any, source: str) -> dict[str, Dimension]:
     for name, entry in raw.items():
         if not isinstance(name, str) or not name:
             raise _bad(source, "dimensions", name, "the name is not a non-empty string")
+        if name == SUBJECT:
+            raise _bad(source, "dimensions", name, "`subject` is reserved for the subjects of a for-each; "
+                                                   "name the dimension for what it is")
         _only(entry, {"label", "refers_to"}, {"label", "refers_to"}, source, "dimensions", name)
         out[name] = Dimension(_label(entry["label"], source, "dimensions", name),
                               _refers_to(entry["refers_to"], source, "dimensions", name))
@@ -208,7 +224,7 @@ def _parse_measures(raw: Any, grain: Union[str, tuple[str, ...]], source: str) -
         if over and grain == DATASET:
             raise _bad(source, "measures", key, "additive_over is not empty and the grain is `dataset`")
         for name in over:
-            if name not in grain:
+            if name not in grain and name != SUBJECT:
                 raise _bad(source, "measures", key, f"additive_over {name!r} is not in the grain {list(grain)}")
         if over and "rolls_up" in entry:
             raise _bad(source, "measures", key, "declares both additive_over and rolls_up; it is one or the other")
@@ -254,15 +270,17 @@ def rollup_dimensions(row: OutputRow, key: str) -> tuple[str, ...]:
     if spec is None or not isinstance(row.grain, tuple):
         return ()
     overs = [set(row.measures[target].additive_over) for _, target in spec.components]
-    return tuple(name for name in row.grain if all(name in over for over in overs))
+    names = list(row.grain) + [SUBJECT]  # `subject` is never in the grain; it comes last
+    return tuple(name for name in names if all(name in over for over in overs))
 
 
 def _parse(raw: Any, source: str) -> OutputRow:
     if not isinstance(raw, dict):
         raise _bad(source, "row", "row", "is not a mapping")
-    unknown = sorted(str(k) for k in set(raw) - _TOP_KEYS)
+    unknown = sorted(str(k) for k in set(raw) - _TOP_KEYS - _OPTIONAL_TOP_KEYS)
     if unknown:
-        raise _bad(source, "row", unknown, f"unknown top-level key; a row holds {sorted(_TOP_KEYS)} only")
+        raise _bad(source, "row", unknown, f"unknown top-level key; a row holds {sorted(_TOP_KEYS)} "
+                                           f"and optionally {sorted(_OPTIONAL_TOP_KEYS)} only")
     missing = sorted(_TOP_KEYS - set(raw))
     if missing:
         raise _bad(source, "row", missing, "missing top-level key")
@@ -275,7 +293,13 @@ def _parse(raw: Any, source: str) -> OutputRow:
     if grain == () and period is not None:
         raise _bad(source, "period", "period", "a one-record output (`grain: []`) is not dated; declare `period: none`")
     measures = _parse_measures(raw["measures"], grain, source)
-    return OutputRow(output, grain, dimensions, period, measures, source)
+    max_n = raw.get("max_n")
+    if "max_n" in raw:
+        if isinstance(max_n, bool) or not isinstance(max_n, int) or max_n < 1:
+            raise _bad(source, "max_n", max_n, "is not a positive integer")
+        if not measures:
+            raise _bad(source, "max_n", max_n, "the row declares no measures, so there is nothing to rank")
+    return OutputRow(output, grain, dimensions, period, measures, source, max_n)
 
 
 def load_output_rows(directory: Union[Path, str, None] = None) -> dict[str, OutputRow]:
