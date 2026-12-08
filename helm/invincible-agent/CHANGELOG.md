@@ -16,6 +16,7 @@
 | 6 | #730 | `ee4aae60` | fin | The average reducer: one declared row, offered exactly where sum applies |
 | 7 | #732 | `16d32848` | fin | The agent image carries `policy/reducers/` |
 | 8 | #733 | `1ec22138` | fin | Estimate at completion has one name: the comparison row declares `eac` only |
+| 9 | #737 | `b1d0be5c` | fin | Engine F caches the domains a person holds for 30 seconds |
 
 **Known issues so far:** none open.
 - ~~The agent image has no `/app/policy/reducers/`, so #730's `average` row is not in it.~~ **Closed by #732**: `Dockerfile.agent` now copies `policy/reducers/`, and a test asserts the line.
@@ -29,6 +30,7 @@
 - **The average reducer** (fin, #730): one declared row, `policy/reducers/average.yaml`, offered exactly where sum applies, and refused where it cannot average. It is built and tested, but nothing calls it yet, so no answer changes. The image carries the row from #732 on.
 - **The agent image carries `policy/reducers/`** (fin, #732; the architect's order of 2026-12-08). `Dockerfile.agent` gains one `COPY policy/reducers/ /app/policy/reducers/` line, after the follow-on cap's, so the `average` row from #730 is in the image at `/app/policy/reducers/`. A test asserts the line, the same form as the follow-on cap's. No chart change.
 - **Estimate at completion has one name: `EstimateAtCompletionComparison` declares `eac` only** (fin, #733; the architect's order of 2026-12-08, item 5). The row declared one figure twice, as `eac` and as `value`, under the same label; it now declares it once, as `eac`. The wire is unchanged: `fin_eac_comparison` still emits `value`, `lowest_value` and `highest_value`, which the cortex card reads, so `value` stays a key on the wire, not a second measure. `PRIMARY_MEASURE["fin_eac_comparison"]` is now `eac`. The output-row loader now refuses two measures in one row that share a label, naming the file, the label and both keys. **Before the roll:** an overlay output row with two measures sharing a label now refuses engine F's boot. The chart sets no `OUTPUT_ROWS_DIR` today, so no shipped deployment carries such a row; check any overlay that adds output rows before it is turned on.
+- **Engine F caches the domains a person holds for 30 seconds** (fin, #737; the architect's order of 2026-12-08, item 3). Before this, every filled pick walked the caller's grants in the directory: one call for the groups, plus one per group. Engine F now keeps each person's holding for `ENGINE_F_GRANT_TTL_S` seconds, default 30, as engine O does; 0 or below turns the cache off, and an unparsable value falls back to 30. An empty holding is cached; a failed walk is not, so a directory error is retried on the next call. Service callers and empty callers never reach the cache. No chart change: the chart does not set `ENGINE_F_GRANT_TTL_S`, so the default applies. **What changes for a person:** a withdrawn grant takes up to 30 s to apply, and a grant already cached stands through a directory outage for the rest of its 30 s; after that the outage is a 503, as before.
 
 ## 0.4.98 — 2026-12-08
 
