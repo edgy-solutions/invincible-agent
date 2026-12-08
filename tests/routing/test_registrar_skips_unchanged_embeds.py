@@ -173,3 +173,89 @@ def test_h_control_agent_fleet_on_sys_path_still_hits_the_fake(monkeypatch, requ
     monkeypatch.delenv("LLM_EMBED_MODEL", raising=False)
     op, kw = _run(Coll(_stored()), description="changed")
     assert len(calls) == 1 and kw["vector"] == {VECTOR_SPACE: [9.0, 9.0]}
+
+
+# --- the reuse count, and where it is shown --------------------------------
+
+
+def test_i_reuse_counts_once_and_an_embed_does_not(embed, monkeypatch):
+    monkeypatch.setitem(sub._EMBED_REUSED, "n", 0)
+    _run(Coll(_stored()))
+    assert embed == [] and sub._EMBED_REUSED["n"] == 1
+    _run(Coll(_stored()), description="changed")
+    _run(Coll(None))
+    assert len(embed) == 2 and sub._EMBED_REUSED["n"] == 1
+
+
+def test_j_health_reports_the_reuse_count(monkeypatch):
+    """/health reads the counter itself, not a constant: a distinctive value must come back."""
+    import importlib.util
+    import sys
+    import types
+    from pathlib import Path
+
+    name = "mesh_registrar_main__embed_reuse_seal"
+    reg = sys.modules.get(name)
+    if reg is None:
+        path = Path(sub.__file__).resolve().parent / "main.py"
+        spec = importlib.util.spec_from_file_location(name, path)
+        reg = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, name, reg)
+        spec.loader.exec_module(reg)
+
+    class Driver:
+        def verify_connectivity(self):
+            return None
+
+    monkeypatch.setattr(reg, "_get_neo4j_driver", lambda: Driver())
+    monkeypatch.setattr(reg, "_vector_coverage", lambda: {})
+    monkeypatch.setattr(reg, "emit_misses", lambda: 0)
+    monkeypatch.setitem(reg._v2substrate._EMBED_REUSED, "n", 7)
+    body = reg.health(types.SimpleNamespace(status_code=200))
+    assert body["embeds_reused"] == 7
+
+
+# --- the embed_key property in the collection schema -----------------------
+
+
+class SchemaColl:
+    def __init__(self, names):
+        self.names, self.added = names, []
+        self.config = self
+
+    def get(self):
+        import types
+        return types.SimpleNamespace(properties=[types.SimpleNamespace(name=n) for n in self.names])
+
+    def add_property(self, prop):
+        self.added.append(prop.name)
+
+
+class SchemaClient:
+    def __init__(self, coll=None):
+        self.coll, self.created = coll, None
+        self.collections = self
+
+    def exists(self, name):
+        return self.coll is not None
+
+    def get(self, name):
+        return self.coll
+
+    def create(self, **kw):
+        self.created = kw
+
+
+def test_k_a_new_collection_declares_embed_key():
+    c = SchemaClient()
+    sub._ensure_predicate_collection(c)
+    assert "embed_key" in [p.name for p in c.created["properties"]]
+
+
+def test_l_an_old_collection_gets_embed_key_added_once():
+    old = SchemaColl(["verb_iri", "search_text"])
+    sub._ensure_predicate_collection(SchemaClient(old))
+    assert old.added == ["embed_key"]
+    current = SchemaColl(["verb_iri", "embed_key"])
+    sub._ensure_predicate_collection(SchemaClient(current))
+    assert current.added == []
