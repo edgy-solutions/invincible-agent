@@ -295,8 +295,8 @@ FootprintSet | * | rank | refused: the row declares no measures
 FootprintSet | * | top_n | refused: the row declares no measures
 FootprintSet | * | difference | refused: the row declares no measures
 FundingGapSet | * | count | offered
-FundingGapSet | at_risk | sum over subject | refused: at_risk is not additive over subject (additive over [])
-FundingGapSet | at_risk | average over subject | refused: at_risk is not additive over subject (additive over [])
+FundingGapSet | at_risk | sum over subject | refused: at_risk rolls up from its components; it is not summed
+FundingGapSet | at_risk | average over subject | refused: at_risk rolls up from its components (the engine's formula over required, secured); it is never averaged
 FundingGapSet | at_risk | rank | offered
 FundingGapSet | at_risk | top_n | refused: the row declares no max_n
 FundingGapSet | at_risk | difference | offered
@@ -320,18 +320,18 @@ FundingGapSet | secured | average over subject | refused: secured is not additiv
 FundingGapSet | secured | rank | offered
 FundingGapSet | secured | top_n | refused: the row declares no max_n
 FundingGapSet | secured | difference | offered
-FundingGapSet | shortfall | sum over subject | refused: shortfall is not additive over subject (additive over [])
-FundingGapSet | shortfall | average over subject | refused: shortfall is not additive over subject (additive over [])
+FundingGapSet | shortfall | sum over subject | refused: shortfall rolls up from its components; it is not summed
+FundingGapSet | shortfall | average over subject | refused: shortfall rolls up from its components (the engine's formula over required, committed); it is never averaged
 FundingGapSet | shortfall | rank | offered
 FundingGapSet | shortfall | top_n | refused: the row declares no max_n
 FundingGapSet | shortfall | difference | offered
 FundingStatusGrid | * | count | offered
-FundingStatusGrid | at_risk | sum over line_id | refused: at_risk is not additive over line_id (additive over [])
-FundingStatusGrid | at_risk | sum over period | refused: at_risk is not additive over period (additive over [])
-FundingStatusGrid | at_risk | sum over subject | refused: at_risk is not additive over subject (additive over [])
-FundingStatusGrid | at_risk | average over line_id | refused: at_risk is not additive over line_id (additive over [])
-FundingStatusGrid | at_risk | average over period | refused: at_risk is not additive over period (additive over [])
-FundingStatusGrid | at_risk | average over subject | refused: at_risk is not additive over subject (additive over [])
+FundingStatusGrid | at_risk | sum over line_id | refused: at_risk rolls up from its components; it is not summed
+FundingStatusGrid | at_risk | sum over period | refused: at_risk rolls up from its components; it is not summed
+FundingStatusGrid | at_risk | sum over subject | refused: at_risk rolls up from its components; it is not summed
+FundingStatusGrid | at_risk | average over line_id | refused: at_risk rolls up from its components (the engine's formula over authorized, expended); it is never averaged
+FundingStatusGrid | at_risk | average over period | refused: at_risk rolls up from its components (the engine's formula over authorized, expended); it is never averaged
+FundingStatusGrid | at_risk | average over subject | refused: at_risk rolls up from its components (the engine's formula over authorized, expended); it is never averaged
 FundingStatusGrid | at_risk | rank | offered
 FundingStatusGrid | at_risk | top_n | refused: the row declares no max_n
 FundingStatusGrid | at_risk | difference | offered
@@ -362,12 +362,12 @@ FundingStatusGrid | obligated | average over subject | refused: obligated is not
 FundingStatusGrid | obligated | rank | offered
 FundingStatusGrid | obligated | top_n | refused: the row declares no max_n
 FundingStatusGrid | obligated | difference | offered
-FundingStatusGrid | shortfall | sum over line_id | refused: shortfall is not additive over line_id (additive over [])
-FundingStatusGrid | shortfall | sum over period | refused: shortfall is not additive over period (additive over [])
-FundingStatusGrid | shortfall | sum over subject | refused: shortfall is not additive over subject (additive over [])
-FundingStatusGrid | shortfall | average over line_id | refused: shortfall is not additive over line_id (additive over [])
-FundingStatusGrid | shortfall | average over period | refused: shortfall is not additive over period (additive over [])
-FundingStatusGrid | shortfall | average over subject | refused: shortfall is not additive over subject (additive over [])
+FundingStatusGrid | shortfall | sum over line_id | refused: shortfall rolls up from its components; it is not summed
+FundingStatusGrid | shortfall | sum over period | refused: shortfall rolls up from its components; it is not summed
+FundingStatusGrid | shortfall | sum over subject | refused: shortfall rolls up from its components; it is not summed
+FundingStatusGrid | shortfall | average over line_id | refused: shortfall rolls up from its components (the engine's formula over authorized, obligated); it is never averaged
+FundingStatusGrid | shortfall | average over period | refused: shortfall rolls up from its components (the engine's formula over authorized, obligated); it is never averaged
+FundingStatusGrid | shortfall | average over subject | refused: shortfall rolls up from its components (the engine's formula over authorized, obligated); it is never averaged
 FundingStatusGrid | shortfall | rank | offered
 FundingStatusGrid | shortfall | top_n | refused: the row declares no max_n
 FundingStatusGrid | shortfall | difference | offered

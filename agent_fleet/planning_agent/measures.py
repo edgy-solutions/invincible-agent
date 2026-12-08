@@ -169,6 +169,29 @@ def plan_cost_curve(
     return rows
 
 
+def shortfall_of(required: Any, committed: Any) -> Any:
+    """The measure's own formula: what the requirement leaves uncommitted, never below zero. The zero is
+    `d - d`, the zero of d's own type, so a float stays a float and a Decimal stays a Decimal. A set's
+    figure is this function over the summed components, never a sum of per-row results."""
+    d = required - committed
+    return max(d - d, d)
+
+
+def at_risk_of(required: Any, secured: Any) -> Any:
+    """The measure's own formula: what the requirement leaves uncovered by secured money, never below zero."""
+    d = required - secured
+    return max(d - d, d)
+
+
+#: What the roll-up of a set applies to the summed components: (output, measure key, component local
+#: names in the order the function takes them, function, text for the working). Plain data: the engine
+#: imports nothing from utils, and the seal reads this against `policy/outputs`.
+ROLL_UP_FORMULAS = (
+    (MESH + "FundingGapSet", "shortfall", ("required", "committed"), shortfall_of, "max(0, required - committed)"),
+    (MESH + "FundingGapSet", "at_risk", ("required", "secured"), at_risk_of, "max(0, required - secured)"),
+)
+
+
 def _shortfall_state(required: float, committed: float, secured: float) -> str:
     """SHORTFALL_GRID's verdict, stated by the producer because the renderer cannot infer it.
 
@@ -251,7 +274,7 @@ def plan_funding_gap(
                     # The contract's name for this number, floored at zero. `gap` is kept
                     # beside it and is NOT the same field: gap goes negative when a group is
                     # over-committed, and a shortfall never does.
-                    "shortfall": max(0.0, required - committed),
+                    "shortfall": shortfall_of(required, committed),
                     "state": _shortfall_state(required, committed, secured),
                     "value_unit": "USD",
                     "group_by": "initiative", "initiative_id": gid, "period": period,
@@ -260,7 +283,7 @@ def plan_funding_gap(
                     "gap": required - committed,
                     # What the requirement leaves uncovered by SECURED money. Never negative:
                     # over-securing one group is not negative risk elsewhere.
-                    "at_risk": max(0.0, required - secured),
+                    "at_risk": at_risk_of(required, secured),
                 })
             continue
 
@@ -293,14 +316,14 @@ def plan_funding_gap(
                 # funding short", and dropping them would hide the largest gap in the grid.
                 "subject_id": oid,
                 "subject_name": org.name if org else oid,
-                "shortfall": max(0.0, v["required"] - v["committed"]),
+                "shortfall": shortfall_of(v["required"], v["committed"]),
                 "state": _shortfall_state(v["required"], v["committed"], v["secured"]),
                 "value_unit": "USD",
                 "group_by": "org", "org_id": oid, "period": period,
                 "required": v["required"], "committed": v["committed"],
                 "secured": v["secured"],
                 "gap": v["required"] - v["committed"],
-                "at_risk": max(0.0, v["required"] - v["secured"]),
+                "at_risk": at_risk_of(v["required"], v["secured"]),
             })
     return rows
 

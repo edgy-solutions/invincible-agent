@@ -10,7 +10,10 @@ never the mean of the members' ratios. An output row declares this on the measur
 `components` maps a local name used in the formula to the key of a sibling measure of the same row
 (each of which is itself additive). `formula` is a closed arithmetic grammar over those names. It is
 parsed by a small recursive-descent parser into frozen nodes and evaluated exactly in `Decimal`;
-nothing is ever handed to `eval`, `compile` or a Python parser. `undefined_when` is optional and only
+nothing is ever handed to `eval`, `compile` or a Python parser. There is no function in the grammar, and no
+`max`: a measure whose own formula is not arithmetic over its components (a clamped shortfall) declares
+`engine_formula: true` instead of `formula`, and the engine code applies it to the summed components.
+`undefined_when` is optional and only
 gives the REASON when a component is zero (`<name> == 0`); ANY zero divisor makes the figure
 undefined, declared or not. An undefined figure is an `Undefined` value, never 0, 1 or infinity.
 
@@ -29,7 +32,7 @@ from typing import Any, Iterable, Mapping, Optional, Union
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 _TOKEN = re.compile(r"\s*(?:(?P<num>[0-9]+(?:\.[0-9]+)?)|(?P<name>[a-z][a-z0-9_]*)|(?P<op>[-+*/()]))")
 _UNDEFINED_WHEN = re.compile(r"\s*([a-z][a-z0-9_]*)\s*==\s*0\s*")
-_ALLOWED_KEYS = frozenset({"components", "formula", "undefined_when"})
+_ALLOWED_KEYS = frozenset({"components", "formula", "engine_formula", "undefined_when"})
 _HELD = ("`held` is withdrawn (12-06): a component is summed; a row that needs a held component "
          "brings it back with its live case")
 _CTX = Context(prec=34)
@@ -79,9 +82,10 @@ def _wrapped(node: Node) -> str:
 @dataclass(frozen=True)
 class RollUp:
     components: tuple[tuple[str, str], ...]     # (local name, measure key), declaration order
-    formula: str                                # whitespace-normalised
+    formula: Optional[str]                      # whitespace-normalised; None when `engine`
     undefined_when: Optional[str]               # normalised `<name> == 0`, or None
-    tree: Node
+    tree: Optional[Node]                        # None when `engine`
+    engine: bool = False                        # `engine_formula: true`: the measure's own formula, in engine code
 
 
 @dataclass(frozen=True)
@@ -239,9 +243,17 @@ def parse_rollup(raw: Any, *, components_units: Mapping[str, Optional[str]],
     extra = sorted(str(k) for k in set(raw) - _ALLOWED_KEYS)
     if extra:
         raise ValueError(f"rolls_up carries {extra}; it holds {sorted(_ALLOWED_KEYS)} only")
-    for key in ("components", "formula"):
-        if key not in raw:
-            raise ValueError(f"rolls_up declares no {key!r}")
+    if "components" not in raw:
+        raise ValueError("rolls_up declares no 'components'")
+    if ("formula" in raw) == ("engine_formula" in raw):
+        raise ValueError("rolls_up holds exactly one of `formula` and `engine_formula`, found "
+                         + ("both" if "formula" in raw else "neither"))
+    engine = "engine_formula" in raw
+    if engine and raw["engine_formula"] is not True:
+        raise ValueError(f"rolls_up engine_formula {raw['engine_formula']!r}: is not the literal `true`")
+    if engine and "undefined_when" in raw:
+        raise ValueError("rolls_up: `undefined_when` is refused with `engine_formula`; the engine's formula "
+                         "says itself when a figure is undefined")
     comps = raw["components"]
     if not isinstance(comps, Mapping) or not comps:
         raise ValueError(f"rolls_up components {comps!r}: is not a non-empty mapping")
@@ -254,6 +266,10 @@ def parse_rollup(raw: Any, *, components_units: Mapping[str, Optional[str]],
         if not isinstance(key, str) or not key:
             raise ValueError(f"rolls_up component {local!r}: {key!r} is not a measure key (a string)")
         pairs.append((local, key))
+    if engine:
+        if declared_unit is None or not str(declared_unit).strip():
+            raise ValueError("rolls_up engine_formula: the measure declares no `unit`")
+        return RollUp(tuple(pairs), None, None, None, True)
     formula_raw = raw["formula"]
     tree = parse_formula(formula_raw)
     text = tree.text
@@ -329,6 +345,8 @@ def _value(node: Node, values: Mapping[str, Decimal]) -> Decimal:
 
 def evaluate(rollup: RollUp, values: Mapping[str, Decimal]) -> Union[Decimal, Undefined]:
     """Exact Decimal value of the formula over `values` (keyed by LOCAL name), or an `Undefined`."""
+    if rollup.engine:
+        raise ValueError("this roll-up declares `engine_formula`; its formula lives in engine code, not here")
     want = {local for local, _ in rollup.components}
     if set(values) != want:
         raise ValueError(f"values name {sorted(values)}; the roll-up's components are {sorted(want)}")
@@ -342,9 +360,9 @@ def evaluate(rollup: RollUp, values: Mapping[str, Decimal]) -> Union[Decimal, Un
         return Undefined(f"undefined: a divisor is zero ({zero.text})", False, rollup.formula)
 
 
-def roll_up(rollup: RollUp, rows: Iterable[Mapping[str, Any]]) -> Union[Decimal, Undefined]:
-    """The figure of one member or of a set: the formula over each component's SUM across `rows`.
-    A row without a component's measure, or holding None there, raises: it is not a zero."""
+def component_sums(rollup: RollUp, rows: Iterable[Mapping[str, Any]]) -> dict[str, Decimal]:
+    """Each component's SUM across `rows`, keyed by local name. A row without a component's measure, or
+    holding None there, raises: it is not a zero."""
     rows = list(rows)
     if not rows:
         raise ValueError("roll_up over no rows")
@@ -357,4 +375,36 @@ def roll_up(rollup: RollUp, rows: Iterable[Mapping[str, Any]]) -> Union[Decimal,
                                  f"a member without the component is not a zero")
             total = _CTX.add(total, to_decimal(row[key]))
         values[local] = total
-    return evaluate(rollup, values)
+    return values
+
+
+def roll_up(rollup: RollUp, rows: Iterable[Mapping[str, Any]]) -> Union[Decimal, Undefined]:
+    """The figure of one member or of a set: the formula over each component's SUM across `rows`.
+    A row without a component's measure, or holding None there, raises: it is not a zero."""
+    return evaluate(rollup, component_sums(rollup, rows))
+
+
+def result_unit(rollup: RollUp, units: Mapping[str, Optional[str]]) -> Unit:
+    """The unit the formula computes when each component (keyed by local name) carries `units[local]`.
+    ValueError when the formula adds, subtracts or compares unlike units."""
+    if rollup.engine:
+        raise ValueError("this roll-up declares `engine_formula`; there is no grammar to check units against")
+    return _unit_check(rollup.tree, {local: _unit_of(units[local]) for local, _ in rollup.components}, rollup.formula)
+
+
+def _substituted(node: Node, values: Mapping[str, Decimal]) -> str:
+    if isinstance(node, Name):
+        d = format(values[node.name], "f")
+        text = f"({d})" if d.startswith("-") else d
+    elif isinstance(node, Num):
+        text = node.literal
+    else:
+        text = f"{_substituted(node.left, values)} {node.op} {_substituted(node.right, values)}"
+    return f"({text})" if node.paren and not isinstance(node, (Name, Num)) else text
+
+
+def working(rollup: RollUp, values: Mapping[str, Decimal], result: Union[Decimal, Undefined]) -> str:
+    """The formula, then the formula with the totals substituted, then the result:
+    `bcwp / acwp = 1234000 / 1300000 = 0.949...`. An undefined result ends `= undefined (<reason>)`."""
+    tail = f"undefined ({result.reason})" if isinstance(result, Undefined) else format(result, "f")
+    return f"{rollup.formula} = {_substituted(rollup.tree, values)} = {tail}"
