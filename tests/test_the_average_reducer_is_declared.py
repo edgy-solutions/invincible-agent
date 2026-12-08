@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from agent_fleet.utils import reducers
-from agent_fleet.utils.output_rows import load_output_rows
+from agent_fleet.utils.output_rows import Dimension, Measure, OutputRow, load_output_rows
 from agent_fleet.utils.reducers import (FUNCTIONS, NotOffered, Offer, average_offer, load_reducers,
                                          sum_applies)
 
@@ -183,3 +183,20 @@ def test_the_offer_text_uses_the_label_not_the_key():
         assert label in got.text
         assert key == label or key not in got.text.replace(label, "")
     assert count == len(GOLDEN)
+
+
+def _two_programs(second: str) -> OutputRow:
+    """A synthetic row whose grain has two dimensions; `second` is the class the second one refers to."""
+    return OutputRow(output=FIN + "Synthetic", grain=("from_program", "to_program"),
+                     dimensions={"from_program": Dimension("From", ("class", FIN + "Program")),
+                                 "to_program": Dimension("To", ("class", second))},
+                     measures={"amount": Measure("Amount", "contract", ("from_program", "to_program"))},
+                     source="synthetic")
+
+
+def test_two_grain_dimensions_referring_to_the_set_class_are_refused_naming_both():
+    got = average_offer(_two_programs(FIN + "Program"), "amount", FIN + "Program")
+    assert isinstance(got, NotOffered) and "more than one grain dimension" in got.reason
+    assert "from_program" in got.reason and "to_program" in got.reason
+    control = average_offer(_two_programs(FIN + "Contract"), "amount", FIN + "Program")
+    assert isinstance(control, Offer) and control.dimension == "from_program"
