@@ -43,6 +43,17 @@ GOLDEN = {
 }
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _no_flat_utils_left_by_another_test():
+    """main.py imports `utils.output_rows` flat first, as in the image. A real `utils.output_rows`
+    that an earlier test left in `sys.modules` reads that test's tmp rows, and the engine would
+    take it over the shimmed `utils`. Drop every flat `utils.*` for this module and restore it after."""
+    with pytest.MonkeyPatch.context() as mp:
+        for name in [n for n in sys.modules if n == "utils" or n.startswith("utils.")]:
+            mp.delitem(sys.modules, name)
+        yield
+
+
 @pytest.fixture(scope="module")
 def rows():
     return load_output_rows()
@@ -68,6 +79,30 @@ def test_the_notice_parts_row_class_is_the_class_the_answer_names(rows):
     answer = notice_parts.instances_by_property("N1", [{"uri": "http://x/a", "mpn": "M1"}])
     _key, klass = fo.row_class(_by_local(rows, "NoticePartSet"))
     assert klass.split("#")[1] == answer["target"]["class"].split(":")[1]
+
+
+_FP = "http://invincible-agent/fin#FiscalPeriod"
+_PERIOD_BLOCK = f'period: {{label: "Period", refers_to: {{class: "{_FP}"}}, calendar: dataset}}\n'
+_PERIOD_DIM = f'period: {{label: "Period", refers_to: {{class: "{_FP}"}}}}'
+
+
+@pytest.mark.parametrize("local, grain, dims, expected", [
+    ("PeriodOnly", "[period]", "{" + _PERIOD_DIM + "}", None),
+    ("PeriodAndPart", "[period, part]",
+     "{" + _PERIOD_DIM + f', part: {{label: "Part", refers_to: {{class: "{PCN}"}}}}' + "}", ("part", PCN)),
+], ids=["period-only", "period-and-part"])
+def test_a_period_never_yields_a_row_class_even_when_a_dimension_shares_its_name(
+        tmp_path, local, grain, dims, expected):
+    """R-126: a period yields no K. The shipped rows never put a period in `dimensions`, so the
+    golden list above cannot tell `row_class`'s period check from its absence. The loader does
+    accept a dimension named `period` beside the period block, and these rows reach that check."""
+    (tmp_path / f"{local}.yaml").write_text(
+        f'output: "http://invincible-agent/test#{local}"\ngrain: {grain}\ndimensions: {dims}\n'
+        + _PERIOD_BLOCK + "measures: per_row\n", encoding="utf-8")
+    row = load_output_rows(tmp_path)[f"http://invincible-agent/test#{local}"]
+    # Control: the row reaches the check (a class-referring grain dimension named `period`).
+    assert "period" in row.grain and row.dimensions["period"].refers_to == ("class", _FP)
+    assert fo.row_class(row) == expected
 
 
 # ── 3: offer_follow_ons ─────────────────────────────────────────────────────────────────────
@@ -312,6 +347,14 @@ def test_route_setting_off_is_todays_response_and_loads_no_rows(engine_o, monkey
 
 def test_route_setting_on_appends_the_follow_on_by_the_same_person_and_hops(engine_o, monkeypatch):
     _store(monkeypatch)
+    # Each link the on-path crosses, through the ENGINE's own imports: an empty result below
+    # cannot say which one broke, and a mocked or stale import fails silently (it logs nothing).
+    engine_rows = engine_o.load_output_rows()
+    assert notice_parts.OUTPUT_URI in engine_rows, (
+        "the engine reads the shipped rows, not rows another test left behind: "
+        f"{engine_o.load_output_rows!r} from {getattr(engine_o.load_output_rows, '__module__', None)}")
+    k = engine_o.follow_on_row_class(engine_rows[notice_parts.OUTPUT_URI])
+    assert k is not None and k[1] == PCN, f"row class {k!r} from {engine_o.follow_on_row_class!r}"
     monkeypatch.delenv(fo.OFFERS_ENV, raising=False)
     off = _route._Stage(engine_o, monkeypatch, flag=True)
     base = _route._verbs(off.ask(on_behalf_of=PERSON, max_hops=3))
@@ -319,11 +362,11 @@ def test_route_setting_on_appends_the_follow_on_by_the_same_person_and_hops(engi
     on = _route._Stage(engine_o, monkeypatch, flag=True)
     out = _route._verbs(on.ask(on_behalf_of=PERSON, max_hops=3))
     assert out[:len(base)] == base
+    assert _calls_of(on) == 2, "the walk on the row class ran (one walk = it never started)"
     extra = out[len(base):]
     assert [(v["verb_iri"], v["compatibility"], v["follows"], v["follow_on_class"], v["follow_on_key"])
             for v in extra] == [("mesh:fanOut", "follow_on", "http://invincible-agent/cost#noticeParts",
                                  PCN, "instance")]
-    assert _calls_of(on) == 2
     assert {(i.subject, i.kind) for i in on.graph_initiators} == {(PERSON, "person")}
     assert _route._hops_walked(on) == sorted(_route._hops_walked(off) * 2)
 
