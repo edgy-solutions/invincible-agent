@@ -4558,6 +4558,80 @@ host's `latest`. #717's description records what has and hasn't been shown.
 
 ---
 
+## R-133 — A ROW MAY SUM OVER THE SUBJECTS AN ANSWER WAS ASKED ABOUT
+
+**RULED 2026-12-08.** Source: the architect, relayed by the owner, on the reducer test list (flag 1). The words are recorded as given in the reducer-tests lane's test-list packet of 2026-12-07, section "Rulings of 8 December". The ruling, verbatim:
+
+> *"Flag 1: sum over a set of subjects when the subject is not in the grain. A row may list the
+> reserved name subject in additive_over. It means the subject the answer was asked about, and it
+> is matched by class like any other entry. The example "sum of Burn over the programs" stands,
+> for rows that declare it."*
+
+**The rule.**
+- `subject` is a reserved name in an output row's `additive_over`. It names the subject the answer was asked about, and it is matched by class like any other entry.
+- A row that lists it may be summed across a set of subjects even though the subject is not in its grain. A row that doesn't list it is refused as "not additive over subject".
+
+**What it does NOT decide.** Which shipped rows declare `subject`. None does yet.
+
+**Recorded in:** #736.
+
+---
+
+## R-134 — A SET'S CLAMPED SHORTFALL IS A ROLL-UP, NOT A REDUCER OR A GRAMMAR MAX
+
+**RULED 2026-12-08.** Source as R-133 (flag 9). The ruling, verbatim:
+
+> *"Flag 9: clamped shortfall of a set. No new reducer, and no max in the roll-up grammar. A
+> roll-up means: sum the declared components, then apply the measure's own formula in engine code.
+> For shortfall that gives max(0, Σrequired − Σcommitted). It is the same rule that makes a set's
+> CPI equal Σbcwp ÷ Σacwp. fin builds this; your tests pin it."*
+
+**The rule.**
+- No new reducer for a set's shortfall.
+- The roll-up grammar has no `max`. A roll-up sums the declared components, then applies the measure's own formula in engine code. The clamp is part of that formula and is applied after the sums.
+- The finance lane builds it; the reducer tests pin it.
+
+**What it does NOT decide.** The roll-up's other operators.
+
+**Recorded in:** #734 (being reworked to this ruling).
+
+---
+
+## R-135 — DAYS UNATTENDED ACROSS HAZARDS IS NOT OFFERED AS A SUM
+
+**RULED 2026-12-08.** Source as R-133 (flag 12). The ruling, verbatim:
+
+> *"Flag 12: days unattended across hazards. Not offered as a sum. additive_over becomes empty,
+> so sum and average are refused and rank stays. saf may reverse this if it shows a real use for
+> the total."*
+
+**The rule.**
+- The orphaned-hazard set's `contribution` row gets `additive_over: []`. `sum` and `average` are refused on it; `rank` stays.
+- The safety lane may reverse this by showing a real use for the total.
+
+**What it does NOT decide.** Any other safety row.
+
+**Recorded in:** #736, if the row change joins it.
+
+---
+
+## R-136 — `max_n` IS AN OUTPUT-ROW KEY, AND `top_n` NEEDS IT
+
+**RULED 2026-12-08.** Source as R-133 (the same order). The ruling, verbatim:
+
+> *"Also from the same order: max_n becomes an allowed key in output rows, and top_n stays
+> refused on any row that doesn't declare it."*
+
+**The rule.**
+- `max_n` is an allowed key on an output row.
+- `top_n` is offered up to a row's own `max_n`, and refused on any row that doesn't declare it.
+
+**What it does NOT decide.** Which rows declare `max_n`, or its value. None does yet.
+
+**Recorded in:** #736.
+
+---
+
 ## Why this file exists at all
 
 Two lanes independently refused work today on the grounds that a cited ruling could not be
