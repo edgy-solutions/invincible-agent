@@ -212,7 +212,12 @@ def _parse_measures(raw: Any, grain: Union[str, tuple[str, ...]], source: str) -
                 raise _bad(source, "measures", key, f"additive_over {name!r} is not in the grain {list(grain)}")
         if over and "rolls_up" in entry:
             raise _bad(source, "measures", key, "declares both additive_over and rolls_up; it is one or the other")
-        first[key] = Measure(_label(entry["label"], source, "measures", key), unit, tuple(over))
+        label = _label(entry["label"], source, "measures", key)
+        for earlier, seen in first.items():
+            if seen.label == label:
+                raise _bad(source, "measures", key,
+                           f"label {label!r} is also the label of measure {earlier!r}; a label picks out one measure")
+        first[key] = Measure(label, unit, tuple(over))
     out: dict[str, Measure] = {}
     for key, entry in raw.items():          # second pass: every measure is known, so a component can be resolved
         if "rolls_up" not in entry:

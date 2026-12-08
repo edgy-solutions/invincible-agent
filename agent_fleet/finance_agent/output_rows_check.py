@@ -45,7 +45,8 @@ except ImportError:
 PRIMARY_MEASURE: dict[str, str] = {
     "fin_variance_analysis": "variance",
     "fin_eac_calculation": "eac",
-    "fin_eac_comparison": "value",
+    # the row declares the figure once, as `eac`; `value` is the card's alias, carried on the wire only
+    "fin_eac_comparison": "eac",
     "fin_burn_rate": "burn",
     "fin_variance_drivers": "contribution",
     "fin_funding_status": "authorized",

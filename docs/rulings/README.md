@@ -4472,6 +4472,92 @@ through the real generated BAML client at every stage:
 
 ---
 
+## R-130 — A GRAPH MANIFEST DECLARES ITS CAPABILITY IN THE SDK'S MANIFEST MODEL
+
+**RULED 2026-12-08.** Source: the architect, relayed by the owner. The ruling, verbatim:
+
+> *"Graph manifests: choice (a). The SDK adds capability to the manifest model; #711 leaves draft
+> once that SDK release is pinned."*
+
+**The choices it settles** (Lane 1's #711 packet of 2026-12-07). Two verbs, `finProgramBrief` and
+`costLotCostingReview`, are declared by manifests in `policy/graphs/`. The manifest model belongs
+to the SDK (`iagent_mesh.graph_manifest`) and refuses unknown keys, so a manifest can't carry a
+`capability` line today. The three options were:
+- (a) the SDK adds the field;
+- (b) graph_host keeps a separate table from graph id to capability;
+- (c) a key carried outside the model and removed before the model reads the manifest.
+
+**The rule.**
+- The SDK adds `capability` to the graph manifest model. iagent bumps its SDK pin and
+  regenerates the manifest JSON schema in the same PR.
+- #711 stays a draft until that SDK release is pinned. Until then, the capability-file generator
+  refuses on exactly these two verbs.
+- No separate map from graph id to capability, and no key outside the model.
+
+**What it does NOT decide.** When the SDK release ships. That is the SDK lane's.
+
+---
+
+## R-131 — AN OVERLAY MEASURE TAKES ITS ENGINE'S CAPABILITY BY DEFAULT
+
+**RULED 2026-12-08.** Source: the architect, relayed by the owner. The ruling, verbatim:
+
+> *"Overlay measures: each takes its engine's capability by default, as commit a5bcf094 already
+> does. This is the engine's own capability, not a hard-coded "program-finance" literal. A row may
+> declare its own later if a real case appears; no change to fin's row model now."*
+
+**The rule.**
+- A measure declared as a deployment overlay row is registered with the capability of the engine
+  that registers it. The value comes from the engine's own declaration, never from a literal
+  typed at the call site.
+- fin's overlay row model does not change now. A per-row capability is added only when a real
+  case needs one.
+
+**What it does NOT decide.** The shape of a per-row capability, if one is ever needed.
+
+**Recorded in:** #711. **One difference from the ruling's description of that commit:**
+`a5bcf094` gives an overlay row the engine's capability (`measure_verbs.ENGINE_CAPABILITY`) when
+the row declares none, as ruled. It *also* accepts an optional `policy.capability` and
+`policy.capability_reason` on the row, checked against `policy/capabilities.yaml`. It built that
+under the architect's 2026-12-07 wording, as quoted in #711: *"A deployment's own measure may
+declare a different one, but none shipped does."* **This ruling narrows that:** the per-row
+declaration waits for a real case. Under it, the per-row field comes out of #711 before #711
+leaves draft, unless the architect says otherwise.
+
+---
+
+## R-132 — THE EMBEDDING PIN MOVES IN LOCKSTEP IF THE ENDPOINT REPORTS THE TAG
+
+**RULED 2026-12-08.** Source: the architect, relayed by the owner. This is separate from R-130 and
+R-131. The ruling, verbatim:
+
+> *"Embedding pin (#717), separate from #711: if the endpoint reports the tagged name, pin in
+> lockstep. doc-tools pins the same named version and re-stamps its markers in the same roll; the
+> marker check stays an exact match; the one-time re-embed is accepted. If the endpoint still
+> reports the bare name, nothing more is needed. The host read that settles it waits for Chris's
+> word after the roll."*
+
+**The question it settles** (#717, decision A). A collection's marker names the embedding model,
+and iagent's reader refuses the collection when that name differs from the one the embed
+endpoint reports. The check is an exact string match. #717 pins the model to a named version
+(`nomic-embed-text:v1.5`). Nobody has measured what the endpoint reports for a tagged request.
+
+**The rule.**
+- **If the endpoint reports the tagged name:** doc-tools pins the same named version and re-stamps
+  its collection markers in the same roll as #717. The marker check stays an exact match; no
+  equivalence between the bare and tagged names is declared. The one-time re-embed this causes is
+  accepted.
+- **If the endpoint still reports the bare name:** nothing more is needed.
+- The model-host read that tells which case holds waits for the owner's word after the roll.
+
+**Related, from the same day's order:** whether the roll carrying #717 also sets the ontology
+refresh switch depends on whether the named version can be shown to be the same model as the
+host's `latest`. #717's description records what has and hasn't been shown.
+
+**What it does NOT decide.** When the host read is taken. That waits on the owner.
+
+---
+
 ## Why this file exists at all
 
 Two lanes independently refused work today on the grounds that a cited ruling could not be
