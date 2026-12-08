@@ -6,6 +6,10 @@ is built so far; the other five reducers extend the vocabularies below when they
 
 Pure: no network call, no model call, no engine import. Imports as `utils.reducers` at `/app/utils/` in
 the flattened image and as `agent_fleet.utils.reducers` in the repo, so the sibling imports are relative.
+
+Roll-up (`roll_up_offer`, `roll_up_set`) is not a seventh declared reducer: the aggregation page closes the
+list at six, and a roll-up is declared on the measure itself (`rolls_up`), so it has no `policy/reducers`
+row and no `FUNCTIONS` entry.
 """
 from __future__ import annotations
 
@@ -19,7 +23,7 @@ from typing import Any, Callable, Mapping, Sequence, Union
 import yaml
 
 from . import rollup as _rollup
-from .output_rows import OutputRow
+from .output_rows import OutputRow, rollup_dimensions
 
 _DIR_ENV = "REDUCERS_DIR"
 _PRECISION = 34  # the same precision as `rollup._CTX`
@@ -195,6 +199,21 @@ class Averaged:
     additive_over: tuple[str, ...] = ()   # A3: an average is not itself additive over anything
 
 
+def _disjointness(iris: Sequence[str], ancestors: Union[Mapping[str, frozenset[str]], None],
+                  class_has_hierarchy: bool) -> Union[Refused, None]:
+    """The hierarchy and overlap rules, shared by `average` and `roll_up_set`: a set whose members nest
+    would count a descendant's figure twice."""
+    if class_has_hierarchy and ancestors is None:
+        return Refused("hierarchy", "the hierarchy could not be read; not assumed disjoint")
+    if ancestors is not None:
+        for iri in iris:
+            above = ancestors.get(iri, frozenset())
+            for other in iris:
+                if other != iri and other in above:
+                    return Refused("overlap", f"{iri} is a descendant of {other}; its figure would be counted twice")
+    return None
+
+
 def average(members: Sequence[Member], *, measure: Any, ancestors: Union[Mapping[str, frozenset[str]], None] = None,
             class_has_hierarchy: bool = False) -> Union[Averaged, Refused]:
     """Mean of one measure over a set of members, sum / count. The rules run in the order written."""
@@ -230,16 +249,10 @@ def average(members: Sequence[Member], *, measure: Any, ancestors: Union[Mapping
                                             "carry no unit")
     elif unit != declared:  # a literal, or None (dimensionless): the members match it exactly
         return Refused("unit_declared", f"members carry {unit!r}; the measure declares {declared!r}")
-    # 6. the hierarchy
-    if class_has_hierarchy and ancestors is None:
-        return Refused("hierarchy", "the hierarchy could not be read; not assumed disjoint")
-    # 7. overlap
-    if ancestors is not None:
-        for m in uniq:
-            above = ancestors.get(m.iri, frozenset())
-            for other in uniq:
-                if other.iri != m.iri and other.iri in above:
-                    return Refused("overlap", f"{m.iri} is a descendant of {other.iri}; its figure would be counted twice")
+    # 6. the hierarchy, 7. overlap
+    disjoint = _disjointness([m.iri for m in uniq], ancestors, class_has_hierarchy)
+    if disjoint is not None:
+        return disjoint
     # 8. compute: the one conversion, then sum / count
     pairs: list[tuple[str, Decimal]] = []
     for m in uniq:
@@ -253,6 +266,132 @@ def average(members: Sequence[Member], *, measure: Any, ancestors: Union[Mapping
         value = total / Decimal(count_after)
     return Averaged(value, unit, count_before, count_after, tuple(pairs),
                     f"Average {measure.label} over {count_after} members")
+
+
+# ---- roll-up: offer time -----------------------------------------------------------------------------
+
+def _roll_up_text(label: str) -> str:
+    return f"{label} of the set, recomputed from its summed components"
+
+
+def roll_up_offer(row: OutputRow, key: str, set_class: str) -> Union[Offer, NotOffered]:
+    """`roll_up` is offered for a measure that declares `rolls_up`, over the dimension D of `set_class`,
+    when every component is additive over D. It is never offered for a measure without `rolls_up`."""
+    dim = member_dimension(row, set_class)
+    if isinstance(dim, NotOffered):
+        return dim
+    measure = row.measures.get(key)  # type: ignore[union-attr]  # a dict, member_dimension checked
+    if measure is None:
+        return NotOffered(f"{row.output} declares no measure {key!r}")
+    if measure.rolls_up is None:
+        return NotOffered(f"{key} declares no rolls_up; it is summed or averaged, not rolled up")
+    if dim not in rollup_dimensions(row, key):
+        stuck = [target for _, target in measure.rolls_up.components
+                 if dim not in row.measures[target].additive_over]  # type: ignore[index]
+        return NotOffered(f"{key} cannot be rolled up over {dim}: its components {stuck} are not additive over {dim}")
+    return Offer("roll_up", dim, _roll_up_text(measure.label))
+
+
+# ---- roll-up: run time --------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class RollMember:
+    iri: str
+    rows: tuple[Mapping[str, Any], ...]
+    units: Mapping[str, Union[str, None]]     # per component MEASURE key: the unit the member's figures carry
+    failure: Union[str, None] = None
+
+
+@dataclass(frozen=True)
+class RolledUp:
+    value: Union[Decimal, _rollup.Undefined]
+    unit: Union[str, None]
+    totals: tuple[tuple[str, Decimal], ...]
+    members: tuple[tuple[str, Union[Decimal, _rollup.Undefined]], ...]
+    working: str
+    label: str
+    count: int
+    additive_over: tuple[str, ...] = ()   # a rolled-up figure is not itself additive over anything
+
+
+def roll_up_set(members: Sequence[RollMember], *, measure: Any,
+                ancestors: Union[Mapping[str, frozenset[str]], None] = None,
+                class_has_hierarchy: bool = False,
+                component_units: Union[Mapping[str, Union[str, None]], None] = None) -> Union[RolledUp, Refused]:
+    """The figure of a set: the measure's formula over the SUMS of its components across every member's rows.
+    Each member's own figure is the same formula over that member's rows. The rules run in the order written.
+    `component_units` (component measure key -> declared unit) is optional: given, each component is checked
+    against its declaration as `average` checks a measure; absent, the members' units must still agree."""
+    spec = measure.rolls_up
+    # a. empty
+    if not members:
+        return Refused("empty", "no members to roll up")
+    # a'. a member listed twice would have its rows counted twice
+    names = [m.iri for m in members]
+    for iri in dict.fromkeys(names):
+        if names.count(iri) > 1:
+            return Refused("dedupe", f"{iri} appears more than once; its rows would be counted twice")
+    # b. a failed member refuses the set; every one is named
+    bad = [m for m in members if m.failure]
+    if bad:
+        return Refused("member_failed", "; ".join(f"{m.iri}: {m.failure}" for m in bad))
+    # c. overlap and disjointness: exactly average's rule
+    disjoint = _disjointness(names, ancestors, class_has_hierarchy)
+    if disjoint is not None:
+        return disjoint
+    # d. a member with no rows, or a component missing or None: not a zero
+    for m in members:
+        if not m.rows:
+            return Refused("component_missing", f"{m.iri} has no rows")
+        for local, key in spec.components:
+            for i, row in enumerate(m.rows):
+                if key not in row or row[key] is None:
+                    return Refused("component_missing", f"{m.iri}: row {i} has no value for component {local!r} "
+                                                        f"(measure {key!r}); a missing component is not a zero")
+    # e. units, per component
+    literal: dict[str, Union[str, None]] = {}
+    for local, key in spec.components:
+        seen = [m.units.get(key) for m in members]
+        if any(u == "contract" for u in seen):
+            return Refused("unit", f"a member's unit for {key} is the unresolved word 'contract', not a literal")
+        distinct = set(seen)
+        if len(distinct) > 1:
+            return Refused("unit", f"members carry different units for {key} {sorted(map(repr, distinct))}")
+        unit = seen[0]
+        if component_units is not None and key in component_units:
+            declared_component = component_units[key]
+            if declared_component == "contract":
+                if unit is None:
+                    return Refused("unit_declared", f"{key} answers in the contract's currency and the members "
+                                                    f"carry no unit")
+            elif unit != declared_component:
+                return Refused("unit_declared", f"members carry {unit!r} for {key}; it declares {declared_component!r}")
+        literal[local] = unit
+    try:
+        computed = _rollup.result_unit(spec, literal)
+    except ValueError as exc:
+        return Refused("unit_declared", str(exc))
+    declared = measure.unit
+    if declared == "contract":
+        if len(computed) != 1 or next(iter(computed.values())) != 1:
+            return Refused("unit_declared", f"the measure answers in the contract's currency; its formula "
+                                            f"computes {_rollup._fmt(computed)}")
+        unit_out: Union[str, None] = next(iter(computed))
+    elif computed != _rollup._unit_of(declared):
+        return Refused("unit_declared", f"the formula computes {_rollup._fmt(computed)}; the measure declares {declared!r}")
+    else:
+        unit_out = declared
+    # f. compute
+    try:
+        all_rows = [row for m in members for row in m.rows]
+        sums = _rollup.component_sums(spec, all_rows)
+        value = _rollup.evaluate(spec, sums)
+        figures = tuple((m.iri, _rollup.roll_up(spec, m.rows)) for m in members)
+    except ValueError as exc:
+        return Refused("component_missing", str(exc))
+    totals = tuple((local, sums[local]) for local, _ in spec.components)
+    return RolledUp(value, unit_out, totals, figures, _rollup.working(spec, sums, value),
+                    _roll_up_text(measure.label), len(members))
 
 
 FUNCTIONS: dict[str, Callable] = {"average": average}

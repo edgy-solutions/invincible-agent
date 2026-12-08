@@ -3,7 +3,7 @@
 `rolls_up` lives on an OUTPUT ROW measure (`policy/outputs/*.yaml`), never on a measure-verb row's
 `render.series`, because the reducers read the output row's `unit` and `additive_over` and the components
 must be sibling measures with their own units. The loader's refusals each have a control that loads; the
-shipped declarations are exactly the eight the spec names; and, THE JOIN, the declared formula reproduces
+shipped declarations are exactly the ten the spec names; and, THE JOIN, the declared formula reproduces
 every ratio the finance verbs actually serve.
 """
 from __future__ import annotations
@@ -16,6 +16,9 @@ import yaml
 
 from agent_fleet.finance_agent import measures
 from agent_fleet.finance_agent.seed import build_seed
+from agent_fleet.planning_agent import measures as plan_measures
+from agent_fleet.planning_agent.seed import build_seed as build_plan_seed
+from agent_fleet.planning_agent.state import PlanStore
 from agent_fleet.utils import output_rows as orows
 from agent_fleet.utils.rollup import Undefined, roll_up, to_decimal
 from tests.finance.test_output_rows import VALID, _write
@@ -26,7 +29,7 @@ CPI = {"components": {"bcwp": "bcwp", "acwp": "acwp"}, "formula": "bcwp / acwp",
 SPI = {"components": {"bcwp": "bcwp", "bcws": "bcws"}, "formula": "bcwp / bcws", "undefined_when": "bcws == 0"}
 PCT = {"components": {"bcwp": "bcwp", "bac": "bac"}, "formula": "bcwp / bac", "undefined_when": "bac == 0"}
 
-# the eight (row, measure) pairs that carry `rolls_up`, with their formulas
+# the ten (row, measure) pairs that carry `rolls_up`, with their formulas
 EXPECTED = {
     ("EstimateAtCompletion", "cpi"): "bcwp / acwp",
     ("EstimateAtCompletion", "spi"): "bcwp / bcws",
@@ -36,6 +39,8 @@ EXPECTED = {
     ("EstimateAtCompletionComparison", "percent_complete"): "bcwp / bac",
     ("PerformanceIndexSeries", "cpi"): "bcwp / acwp",
     ("PerformanceIndexSeries", "spi"): "bcwp / bcws",
+    ("FundingGapSet", "shortfall"): "max(0, required - committed)",
+    ("FundingGapSet", "at_risk"): "max(0, required - secured)",
 }
 
 
@@ -133,7 +138,7 @@ def _shipped():
     return {k.split("#")[1]: v for k, v in orows.load_output_rows(SHIPPED).items()}
 
 
-def test_exactly_the_eight_pairs_carry_rolls_up_with_those_formulas():
+def test_exactly_the_ten_pairs_carry_rolls_up_with_those_formulas():
     found = {}
     for local, row in _shipped().items():
         if isinstance(row.measures, dict):
@@ -164,13 +169,17 @@ _SERVED = Context(prec=28)
 @pytest.fixture(scope="module")
 def served():
     state = build_seed()
-    out = {"EstimateAtCompletion": [], "EstimateAtCompletionComparison": [], "PerformanceIndexSeries": []}
+    out = {"EstimateAtCompletion": [], "EstimateAtCompletionComparison": [], "PerformanceIndexSeries": [],
+           "FundingGapSet": []}
     for p in state.programs:
         pid = p.program_id
         for method in measures.EAC_METHODS:
             out["EstimateAtCompletion"] += measures.fin_eac_calculation(state, program_id=pid, method=method)
         out["EstimateAtCompletionComparison"] += measures.fin_eac_comparison(state, program_id=pid)
         out["PerformanceIndexSeries"] += measures.fin_performance_indices(state, program_id=pid)
+    for group_by in ("org", "initiative"):
+        out["FundingGapSet"] += plan_measures.plan_funding_gap(PlanStore(build_plan_seed()).resolve("baseline"),
+                                                               group_by=group_by)
     return out
 
 
