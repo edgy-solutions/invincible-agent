@@ -23,7 +23,7 @@ pl = pytest.importorskip("polars")
 from agent_fleet.finance_agent import asset_inputs, lookups  # noqa: E402
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import (  # noqa: E402,F401
-    ALICE, ONE, _clean_env, world,
+    ALICE, ONE, _clean_env, world, world_b,
 )
 from tests.finance.test_a_flow_row_draws_to_its_declared_depth import b_frame  # noqa: E402
 from tests.finance.test_a_hierarchy_lookup_lists_the_children import ask  # noqa: E402
@@ -33,10 +33,8 @@ DUP = "DUP-3"
 
 
 @pytest.fixture
-def b_world(world):
-    if world.contract.contract_id != "program_b":
-        pytest.skip("the EV fixture declares no WBS level")
-    return world
+def b_world(world_b):
+    return world_b
 
 
 def serve(world, frame, tmp_path):
