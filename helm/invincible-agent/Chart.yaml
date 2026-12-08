@@ -31,5 +31,6 @@ type: application
 # 0.4.95 = 8c63f83a..e314b660 (25 merges, #515 to #647; the list and the known issues are in CHANGELOG.md), cut 2026-12-03.
 # 0.4.96 = a951e7be..6592cae5 (20 merges, #626 to #665; the list and the known issues are in CHANGELOG.md), cut 2026-12-04.
 # 0.4.97 = 42588c99..be9e1b20 (17 merges, #565 to #675; the list and the known issues are in CHANGELOG.md), cut 2026-12-05.
-version: 0.4.97
+# 0.4.98 = f41a260c..ed1b30bf (44 merges, #667 to #728; the list, the bullets and the known issues are in CHANGELOG.md), cut 2026-12-08.
+version: 0.4.98
 appVersion: "2026.07.02"
