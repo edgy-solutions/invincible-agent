@@ -5,7 +5,7 @@
 # `shortfall` and `at_risk` are declared but not additive over either dimension, because the floor is
 # taken per record (a surplus never offsets). The figure for a set is the floor of the summed
 # components, max(0, sum(required) - sum(committed)), and sum(secured) for `at_risk`, never a sum of
-# floors. The row declares no rolls_up: the loader has none and no `max`.
+# floors. The row declares no rolls_up: its grammar has no `max`.
 output: http://invincible-agent/mesh#FundingGapSet
 grain: [subject_id, period]
 dimensions:

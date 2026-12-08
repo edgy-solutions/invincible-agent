@@ -9,13 +9,22 @@ are the dataset contract's new form (`dataset_contracts.py`): a `label` and a `r
     grain: [period]                                          # names, or the string `dataset`
     dimensions: {}                                           # {name: {label, refers_to}}
     period: {label: "Period", refers_to: {class: "..."}, calendar: dataset}   # or `none`
-    measures:                                                # {key: {label, unit?, additive_over?}}, or `per_row`
+    measures:                                                # {key: {label, unit?, additive_over?, rolls_up?}}, or `per_row`
       burn: {label: "Burn", unit: contract, additive_over: [period]}
+      bcwp: {label: "Earned value", unit: contract, additive_over: [period]}
+      acwp: {label: "Actual cost", unit: contract, additive_over: [period]}
+      cpi: {label: "CPI", rolls_up: {components: {bcwp: bcwp, acwp: acwp}, formula: "bcwp / acwp",
+                                     undefined_when: "acwp == 0"}}
 
 `unit: contract` is a money measure in the dataset's currency, which the dataset's contract declares.
 It is refused on the row of a verb that answers in no money, and the seed's own grid
 (`FundingStatusGrid`) states the literal `"USD"`. Engine-fin's boot check (`output_rows_check`) holds
 its rows to this.
+
+A ratio does not sum: `rolls_up` says how a SET's figure comes from its additive components (see
+`rollup.py`), and is declared INSTEAD of `additive_over`. Its components are sibling measures of this
+row, each itself additive over some dimensions; `rollup_dimensions` gives the dimensions the ratio may
+be rolled up over (the intersection of the components').
 
 Every lane's rows go through this one loader. A row that breaks a rule raises ValueError naming the
 file, the key and the entry; nothing is repaired or defaulted silently. Whether a registered verb
@@ -29,6 +38,7 @@ Imports as `utils.output_rows` at `/app/utils/` in the flattened image and as
 """
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 from dataclasses import dataclass, field
@@ -38,6 +48,7 @@ from typing import Any, Union
 import yaml
 
 from . import dataset_contracts as _contracts
+from . import rollup as _rollup
 
 _DIR_ENV = "OUTPUT_ROWS_DIR"
 _URI = re.compile(r"https?://\S+")
@@ -67,6 +78,7 @@ class Measure:
     label: str
     unit: Union[str, None] = None       # absent = dimensionless
     additive_over: tuple[str, ...] = ()
+    rolls_up: Union[_rollup.RollUp, None] = None
 
 
 @dataclass(frozen=True)
@@ -182,11 +194,11 @@ def _parse_measures(raw: Any, grain: Union[str, tuple[str, ...]], source: str) -
         return PER_ROW
     if not isinstance(raw, dict):
         raise _bad(source, "measures", raw, "is neither `per_row` nor a mapping")
-    out: dict[str, Measure] = {}
+    first: dict[str, Measure] = {}
     for key, entry in raw.items():
         if not isinstance(key, str) or not key:
             raise _bad(source, "measures", key, "the key is not a non-empty string")
-        _only(entry, {"label", "unit", "additive_over"}, {"label"}, source, "measures", key)
+        _only(entry, {"label", "unit", "additive_over", "rolls_up"}, {"label"}, source, "measures", key)
         unit = entry.get("unit")
         if "unit" in entry and (not isinstance(unit, str) or not unit.strip()):
             raise _bad(source, "measures", key, f"unit {unit!r} is not a non-empty string; absent means dimensionless")
@@ -198,8 +210,51 @@ def _parse_measures(raw: Any, grain: Union[str, tuple[str, ...]], source: str) -
         for name in over:
             if name not in grain:
                 raise _bad(source, "measures", key, f"additive_over {name!r} is not in the grain {list(grain)}")
-        out[key] = Measure(_label(entry["label"], source, "measures", key), unit, tuple(over))
+        if over and "rolls_up" in entry:
+            raise _bad(source, "measures", key, "declares both additive_over and rolls_up; it is one or the other")
+        first[key] = Measure(_label(entry["label"], source, "measures", key), unit, tuple(over))
+    out: dict[str, Measure] = {}
+    for key, entry in raw.items():          # second pass: every measure is known, so a component can be resolved
+        if "rolls_up" not in entry:
+            out[key] = first[key]
+            continue
+        declared = entry["rolls_up"]
+        comps = declared.get("components") if isinstance(declared, dict) else None
+        units: dict[str, Union[str, None]] = {}
+        for local, target in (comps.items() if isinstance(comps, dict) else ()):
+            if not isinstance(target, str):
+                continue                    # the roll-up parser names a component that is not a measure key
+            if target == key:
+                raise _bad(source, "measures", key, f"component {local!r} names the measure itself")
+            if target not in first:
+                raise _bad(source, "measures", key,
+                           f"component {local!r} names {target!r}, which is not a measure of this row {sorted(first)}")
+            if "rolls_up" in raw[target]:
+                raise _bad(source, "measures", key,
+                           f"component {local!r} names {target!r}, which itself declares rolls_up; a component is additive")
+            if not first[target].additive_over:
+                raise _bad(source, "measures", key,
+                           f"component {local!r} names {target!r}, which is not additive: every component is "
+                           f"itself declared additive_over some dimension")
+            units[local] = first[target].unit
+        try:
+            parsed = _rollup.parse_rollup(declared, components_units=units, declared_unit=first[key].unit)
+        except ValueError as exc:
+            raise _bad(source, "measures", key, str(exc)) from None
+        out[key] = dataclasses.replace(first[key], rolls_up=parsed)
     return out
+
+
+def rollup_dimensions(row: OutputRow, key: str) -> tuple[str, ...]:
+    """The grain names over which measure `key` may be rolled up: the intersection of its components'
+    `additive_over`, in grain order. `()` for a measure with no `rolls_up`."""
+    if not isinstance(row.measures, dict) or key not in row.measures:
+        return ()
+    spec = row.measures[key].rolls_up
+    if spec is None or not isinstance(row.grain, tuple):
+        return ()
+    overs = [set(row.measures[target].additive_over) for _, target in spec.components]
+    return tuple(name for name in row.grain if all(name in over for over in overs))
 
 
 def _parse(raw: Any, source: str) -> OutputRow:

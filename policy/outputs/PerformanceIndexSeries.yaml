@@ -13,7 +13,7 @@ measures:
   cum_bcws: {label: "Planned value to date", unit: contract}
   cum_bcwp: {label: "Earned value to date", unit: contract}
   cum_acwp: {label: "Actual cost to date", unit: contract}
-  cpi: {label: "Cost performance index"}
-  spi: {label: "Schedule performance index"}
+  cpi: {label: "Cost performance index", rolls_up: {components: {bcwp: bcwp, acwp: acwp}, formula: "bcwp / acwp", undefined_when: "acwp == 0"}}
+  spi: {label: "Schedule performance index", rolls_up: {components: {bcwp: bcwp, bcws: bcws}, formula: "bcwp / bcws", undefined_when: "bcws == 0"}}
   cum_cpi: {label: "Cost performance index to date"}
   cum_spi: {label: "Schedule performance index to date"}
