@@ -4515,7 +4515,12 @@ to the SDK (`iagent_mesh.graph_manifest`) and refuses unknown keys, so a manifes
 
 **What it does NOT decide.** The shape of a per-row capability, if one is ever needed.
 
-**Recorded in:** #711, commit `a5bcf094`.
+**Recorded in:** #711. **One difference from the ruling's description of that commit:**
+`a5bcf094` gives an overlay row the engine's capability (`measure_verbs.ENGINE_CAPABILITY`) when
+the row declares none, as ruled. It *also* accepts an optional `policy.capability` and
+`policy.capability_reason` on the row, checked against `policy/capabilities.yaml`. That is the
+per-row declaration this ruling defers. Under this ruling it comes out of #711 before #711 leaves
+draft, unless the architect says otherwise.
 
 ---
 
