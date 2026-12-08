@@ -23,7 +23,7 @@ from agent_fleet.finance_agent import measure_verbs, measures  # noqa: E402
 from agent_fleet.finance_agent import output_rows_check as check  # noqa: E402
 from agent_fleet.utils import output_rows as orows  # noqa: E402
 from tests.finance.test_a_contract_declares_its_currency import MONEY, ask, ew  # noqa: E402,F401
-from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import world  # noqa: E402,F401
+from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import world_ev  # noqa: E402,F401
 
 SHIPPED = Path(__file__).resolve().parents[2] / "policy" / "outputs"
 URI = measures.OUTPUT_URI
