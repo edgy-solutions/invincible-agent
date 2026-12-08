@@ -298,6 +298,25 @@ def test_base_render_differs_from_the_base_sha_only_by_the_explicit_env(base, ba
         "# After keycloak is up (restate-init is weight 0); before the syncs that assume identities.",
         "name: t-secrets",                                    # a broker's secretKeyRef moved to the bodies Secret
     }
+    # One env entry of the Job changed form: a literal value on the base sha (positive control), a
+    # reference now. Compared by NAME. The one removed line allowed for it is that entry's `value:` line,
+    # dropped here without being printed. Every env name of the Job is unchanged.
+    m = re.search(r"- name: KC_ADMIN_PASSWORD\n\s+(value: .+)\n", old_job)
+    assert m, "positive control: the base sha's KC_ADMIN_PASSWORD entry carried a literal value"
+    removed.discard(m.group(1).strip())
+
+    def _job_env(rendered: str) -> dict:
+        return {e["name"]: e for e in _job(rendered)["spec"]["template"]["spec"]["containers"][0]["env"]}
+
+    old_env, new_env = _job_env(old), _job_env(new)
+    assert list(new_env) == list(old_env), sorted(set(new_env) ^ set(old_env))
+    old_keys, new_keys = sorted(old_env["KC_ADMIN_PASSWORD"]), sorted(new_env["KC_ADMIN_PASSWORD"])
+    assert "value" in old_keys and "value" not in new_keys, (old_keys, new_keys)
+    ref = new_env["KC_ADMIN_PASSWORD"]["valueFrom"]["secretKeyRef"]
+    assert ref["key"] == "admin-password" and ref["name"].endswith("-realm-reconcile-bodies"), sorted(ref)
+    held = sorted(bodies_doc["stringData"])
+    assert "admin-password" in held, held
+    assert [n for n, e in new_env.items() if "secretKeyRef" in e.get("valueFrom", {})] == ["KC_ADMIN_PASSWORD"]
     assert removed <= {
         "# Keycloak `sub` UUID. Does not overwrite an existing mapper: an operator who",
         "# deliberately changed one should not have it silently reverted by an upgrade.",
@@ -520,7 +539,13 @@ def test_enabled_broker_on_the_email_claim_fails_the_render():
 def _no_broker(out: str) -> None:
     job = json.dumps(_job(out))
     assert "identity-provider" not in _script(out) and "BROKER_OPENDDIL" not in job
-    assert "openddil-first-login" not in out and "secretKeyRef" not in job
+    # The one reference a broker-less Job carries is KC_ADMIN_PASSWORD's; any other would be a broker's.
+    # Compared by env NAME.
+    env = _job(out)["spec"]["template"]["spec"]["containers"][0]["env"]
+    refs = sorted(e["name"] for e in env if "secretKeyRef" in e.get("valueFrom", {}))
+    leaked = "openddil-first-login" in out
+    assert not leaked
+    assert refs == ["KC_ADMIN_PASSWORD"], refs
 
 
 def test_sandbox_renders_no_broker(sandbox, broker):

@@ -108,24 +108,29 @@ def test_no_env_value_of_a_touched_workload_holds_a_password(docs):
 
 def test_the_domain_broker_reads_its_password_by_reference(docs):
     e = _env(docs, "domain-broker", "CH_PASSWORD")
-    assert "value" not in e
+    keys = sorted(e)
+    assert "value" not in keys, keys
     ref = e["valueFrom"]["secretKeyRef"]
     assert ref["name"] == "t-secrets" and ref["key"] == "DOMAIN_BROKER_CH_PASSWORD"
-    assert _secret(docs, "-secrets")[ref["key"]] == _CH
+    same = _secret(docs, "-secrets")[ref["key"]] == _CH
+    assert same
 
 
 def test_the_realm_reconcile_job_reads_the_admin_password_by_reference(docs):
     e = _env(docs, "realm-reconcile", "KC_ADMIN_PASSWORD")
-    assert "value" not in e
+    keys = sorted(e)
+    assert "value" not in keys, keys
     ref = e["valueFrom"]["secretKeyRef"]
     assert ref["name"] == "t-realm-reconcile-bodies" and ref["key"] == "admin-password"
-    assert _secret(docs, "-realm-reconcile-bodies")[ref["key"]] == _KC
+    same = _secret(docs, "-realm-reconcile-bodies")[ref["key"]] == _KC
+    assert same
 
 
 def test_engine_b_sets_no_checkpoint_dsn_and_reads_the_secret(docs):
     names = [e["name"] for p, _c, e in _env_entries(docs) if p == "engine-b"]
     assert "LANGGRAPH_POSTGRES_URI" not in names
-    assert "LANGGRAPH_POSTGRES_URI" in _secret(docs, "-secrets")
+    held = sorted(_secret(docs, "-secrets"))
+    assert "LANGGRAPH_POSTGRES_URI" in held, held
     dep = next(d for d in docs if d.get("kind") == "Deployment" and d["metadata"]["name"].endswith("engine-b"))
     refs = [x.get("secretRef", {}).get("name") for x in _pod_spec(dep)["containers"][0].get("envFrom") or []]
     assert "t-secrets" in refs
