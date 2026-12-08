@@ -325,8 +325,8 @@ def test_a_dimension_refers_to_the_class_the_code_states_and_all_others_are_attr
 @pytest.mark.parametrize("group_by", ("org", "initiative"))
 def test_shortfall_and_at_risk_are_floored_per_record_and_add_up_over_nothing(results, group_by):
     """The architect, 12-06: a funding shortfall is not summable across groups or periods; it rolls up
-    from its summed components and is then clamped. The row declares no rolls_up (the loader has none
-    and no `max`). Today `additive_over: []` is a declaration only: no runtime path reads an output row's
+    from its summed components and is then clamped. The row declares no rolls_up (the roll-up grammar
+    has no `max`). Today `additive_over: []` is a declaration only: no runtime path reads an output row's
     `additive_over` (the boot check compares units), so this test and the `_ADDITIVE` table are what hold it."""
     row = _row(measures.MESH + "FundingGapSet")
     assert row.measures["shortfall"].additive_over == () and row.measures["at_risk"].additive_over == ()
