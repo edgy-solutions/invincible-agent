@@ -4518,9 +4518,11 @@ to the SDK (`iagent_mesh.graph_manifest`) and refuses unknown keys, so a manifes
 **Recorded in:** #711. **One difference from the ruling's description of that commit:**
 `a5bcf094` gives an overlay row the engine's capability (`measure_verbs.ENGINE_CAPABILITY`) when
 the row declares none, as ruled. It *also* accepts an optional `policy.capability` and
-`policy.capability_reason` on the row, checked against `policy/capabilities.yaml`. That is the
-per-row declaration this ruling defers. Under this ruling it comes out of #711 before #711 leaves
-draft, unless the architect says otherwise.
+`policy.capability_reason` on the row, checked against `policy/capabilities.yaml`. It built that
+under the architect's 2026-12-07 wording, as quoted in #711: *"A deployment's own measure may
+declare a different one, but none shipped does."* **This ruling narrows that:** the per-row
+declaration waits for a real case. Under it, the per-row field comes out of #711 before #711
+leaves draft, unless the architect says otherwise.
 
 ---
 
