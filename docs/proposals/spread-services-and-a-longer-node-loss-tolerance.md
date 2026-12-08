@@ -191,6 +191,13 @@ global:
 - **Every pod restarts on the roll that turns either setting on**, because the pod template
   changes. Any chart release already restarts every pod, because the chart label is in every
   pod. If the change rides a release roll, it adds no restart of its own.
+- **One worker partitioned while the others stay reachable: its services are out for up to N,
+  not five minutes.** Every `replicas` in `values.yaml` is 1, so each service on that worker has
+  no second copy. Today its pods are evicted after 300 s and can start on a reachable worker.
+  Under Proposal 1 they stay bound to the partitioned worker for up to N. This is the case where
+  eviction helps, and Proposal 1 gives it up. 6 December was the opposite case: no worker was
+  reachable, so eviction had nowhere to move anything. Choosing N weighs these two cases against
+  each other.
 - **A dead node under the Dagster daemon stalls the run queue and the run monitor for up to N.**
   The daemon is a single pod. Until it is evicted, nothing dequeues runs and nothing notices a
   dead run worker.
@@ -211,8 +218,9 @@ global:
 - **Nothing in the authorization path depends on eviction.** The token issuer (Keycloak) is in
   the stateful core, on its pinned node. The authorizer (Topaz) is pinned by its own volume.
   Under Proposal 1, neither is ever evicted.
-- **Unchanged:** availability while the network is down. A pod on an unreachable node is
-  unreachable either way.
+- **Availability while the network is down** is unchanged only when every worker is unreachable,
+  as on 6 December. When one worker is partitioned, it is worse under Proposal 1 for up to N:
+  see "What it costs".
 
 ## Asked
 
