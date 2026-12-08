@@ -97,7 +97,11 @@ def check_builtin_rows(rows: Mapping[str, Any], sources: Mapping[str, Any]) -> l
                                 f"{measures[key].unit!r}")
         money = _money_unit(verb, source)
         if verb in MONEY_VERBS:
-            if not declared:  # (c), the measure row
+            if source is None:  # (c), the measure row is gone: a tombstone removed it
+                problems.append(f"{verb} answers in money and has no measure row, so nothing declares "
+                                f"its `unit`: a money built-in's row cannot be tombstoned. To change it, "
+                                f"overlay a full row of the same `measure_id` that declares `unit`")
+            elif not declared:  # (c), the measure row
                 problems.append(f"{verb} answers in money and its measure row declares no `unit` (a "
                                 f"`source: asset` row says `unit: {_CONTRACT}`, a `source: seed` row "
                                 f"says `unit: {_measures.SEED_CURRENCY}`)")

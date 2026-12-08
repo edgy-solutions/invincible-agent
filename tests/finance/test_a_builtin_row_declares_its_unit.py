@@ -112,8 +112,14 @@ def test_3_a_money_verb_row_written_before_this_change_is_refused(tmp_path):
 
 
 def test_3_a_tombstoned_money_verb_is_refused(tmp_path):
+    """A money built-in's row cannot be deleted. The refusal says so and names the remedy, a full row,
+    and the remedy boots."""
     problems = _problems([{"measure_id": "fin_eac_calculation", "deleted": True}], tmp_path)
-    assert any(p.startswith("fin_eac_calculation") and "declares no `unit`" in p for p in problems), problems
+    mine = [p for p in problems if p.startswith("fin_eac_calculation")]
+    assert any("cannot be tombstoned" in p and "full row" in p and "declares `unit`" in p for p in mine), problems
+    full = _dir(tmp_path, [{"measure_id": "fin_eac_calculation", "source": "asset", "unit": "contract"}], "full")
+    replaced = check.check_builtin_rows(orows.load_output_rows(SHIPPED), _sources([full]))
+    assert not [p for p in replaced if p.startswith("fin_eac_calculation")], replaced
 
 
 def test_3_a_unit_on_the_index_verb_is_refused(tmp_path):

@@ -35,7 +35,9 @@ rows in an overlay:
     MEASURE_VERB_OVERLAY_DIRS=/app/policy/overlays/sample/measure_verbs
 
 (`os.pathsep`-separated, default empty). `MEASURE_VERB_POLICY_DIR` moves the seed. An overlay row
-replaces a row of the same `measure_id` whole; `deleted: true` tombstones one. A malformed row set
+replaces a row of the same `measure_id` whole; `deleted: true` tombstones one, except a built-in that
+answers in money: its row declares the `unit`, so boot refuses a tombstone of it. Overlay a full row
+that declares `unit` instead. A malformed row set
 refuses to boot the engine, naming the file.
 
 `default_version` is the one version the built-in reads when its caller names none, over a dataset
