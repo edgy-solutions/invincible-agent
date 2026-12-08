@@ -6,8 +6,8 @@ directive: >-
   architect, 2026-12-07, via Chris, Lane 1 item 4: "a values proposal to spread services across
   workers and lengthen the node-unreachable tolerance. This is a proposal only; Chris approves
   any values change."
-builds-on: the 6 December node-loss record (placed packets, and saf's runbook on losing the
-  network gear, not yet merged), templates/_helpers.tpl placement helpers
+builds-on: the 6 December node-loss record (placed packets), docs/runbooks/losing-the-network-gear.md
+  (saf), templates/_helpers.tpl placement helpers
 ratifies: nothing. No template, no values file and no cluster object changes with this page.
 ---
 
@@ -107,7 +107,7 @@ makes 7 templates with no limit and 14 with `N`.
 
 **Jobs and CronJobs are left alone.** They are short-lived and re-run by their own controllers
 or hooks. A hook Job on a dead node is a separate problem: a roll is already blocked while a
-worker is down (see the runbook's do-not-touch list).
+worker is down (see §4 "Do not touch" in `docs/runbooks/losing-the-network-gear.md`).
 
 ## Proposal 2: a soft spread for stateless pods
 
