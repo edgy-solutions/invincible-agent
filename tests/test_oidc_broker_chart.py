@@ -309,14 +309,16 @@ def test_base_render_differs_from_the_base_sha_only_by_the_explicit_env(base, ba
         return {e["name"]: e for e in _job(rendered)["spec"]["template"]["spec"]["containers"][0]["env"]}
 
     old_env, new_env = _job_env(old), _job_env(new)
-    assert list(new_env) == list(old_env), sorted(set(new_env) ^ set(old_env))
+    old_names, new_names = list(old_env), list(new_env)
+    assert new_names == old_names, sorted(set(new_names) ^ set(old_names))
     old_keys, new_keys = sorted(old_env["KC_ADMIN_PASSWORD"]), sorted(new_env["KC_ADMIN_PASSWORD"])
     assert "value" in old_keys and "value" not in new_keys, (old_keys, new_keys)
     ref = new_env["KC_ADMIN_PASSWORD"]["valueFrom"]["secretKeyRef"]
     assert ref["key"] == "admin-password" and ref["name"].endswith("-realm-reconcile-bodies"), sorted(ref)
     held = sorted(bodies_doc["stringData"])
     assert "admin-password" in held, held
-    assert [n for n, e in new_env.items() if "secretKeyRef" in e.get("valueFrom", {})] == ["KC_ADMIN_PASSWORD"]
+    ref_names = [n for n, e in new_env.items() if "secretKeyRef" in e.get("valueFrom", {})]
+    assert ref_names == ["KC_ADMIN_PASSWORD"], ref_names
     assert removed <= {
         "# Keycloak `sub` UUID. Does not overwrite an existing mapper: an operator who",
         "# deliberately changed one should not have it silently reverted by an upgrade.",
