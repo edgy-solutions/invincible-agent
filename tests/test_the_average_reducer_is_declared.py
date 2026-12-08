@@ -200,3 +200,9 @@ def test_two_grain_dimensions_referring_to_the_set_class_are_refused_naming_both
     assert "from_program" in got.reason and "to_program" in got.reason
     control = average_offer(_two_programs(FIN + "Contract"), "amount", FIN + "Program")
     assert isinstance(control, Offer) and control.dimension == "from_program"
+
+
+def test_the_image_ships_the_reducers():
+    """Without the COPY the image declares no reducer, and the loader's /app fallback finds nothing."""
+    dockerfile = (Path(__file__).resolve().parents[1] / ".github" / "docker" / "Dockerfile.agent").read_text(encoding="utf-8")
+    assert "COPY policy/reducers/ /app/policy/reducers/" in dockerfile.splitlines()
