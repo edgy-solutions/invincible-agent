@@ -1475,11 +1475,13 @@ def load_askable_builtins(
     overlay_dirs: list[Path] | None = None,
     *,
     builtins: tuple[Iterable[str], Iterable[str]] | None = None,
+    unreadable: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """The built-ins a row lists (a row with a `name`), in the shape of the askable list.
 
     `phrasings` are the verb's routing synonyms and `cells` the engine's own `DOMAINS`, both read
     from `main`: a built-in is not cell-gated, and a phrasing offered here routes to its own verb.
+    A verb whose unit could not be read (contract unavailable) is appended to `unreadable`, if given.
     """
     _main = _engine_main()
     by_fn = {v["fn"]: v for v in _main.VERBS}
@@ -1500,6 +1502,8 @@ def load_askable_builtins(
             unit = declared_unit(r.measure_id, r)
         except _asset_inputs.AssetUnavailable:
             unit = None
+            if unreadable is not None:
+                unreadable.append(r.measure_id)
             _log.warning("askable measure %s shows no unit: the dataset contract cannot be read",
                          r.measure_id)
         for k, v in (("example_ask", r.example_ask), ("group_label", r.group_label), ("unit", unit)):
