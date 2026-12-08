@@ -49,9 +49,11 @@ def docs() -> list[dict]:
         "--set", "engineB.enabled=true",
     ]
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(_REPO), timeout=300)
-    assert r.returncode == 0, r.stderr[-600:]
+    rc, stderr_tail = r.returncode, r.stderr[-600:]
+    assert rc == 0, stderr_tail
     out = [d for d in yaml.safe_load_all(r.stdout) if isinstance(d, dict)]
-    assert out, "the render was empty"
+    n_docs = len(out)
+    assert n_docs, "the render was empty"
     return out
 
 
@@ -88,7 +90,8 @@ def _secret(docs: list[dict], suffix: str) -> dict:
 
 def _env(docs: list[dict], part: str, name: str) -> dict:
     hits = [e for p, _c, e in _env_entries(docs) if p == part and e["name"] == name]
-    assert len(hits) == 1, (part, name, len(hits))
+    n_hits = len(hits)
+    assert n_hits == 1, (part, name, n_hits)
     return hits[0]
 
 
