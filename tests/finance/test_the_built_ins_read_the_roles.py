@@ -244,9 +244,8 @@ def test_1_a_drill_value_served_under_the_renamed_contract_opens_to_rows_with_th
 
 # -- 2. Program B's depth under other names ------------------------------------------------------------
 
+@pytest.mark.parametrize("world", ["program_b"], indirect=True)
 def test_2_program_bs_depth_renamed_answers_ranks_opens_and_walks(rw, monkeypatch, tmp_path):
-    if rw.contract.contract_id != "program_b":
-        pytest.skip("Program B's six levels")
     contract, inverse, served = serve_renamed(rw, monkeypatch, tmp_path)
     rw.contract, rw.frame = contract, served
     assert [r for _, r in asset_inputs.hierarchy_levels(contract)] == [
