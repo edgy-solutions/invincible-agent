@@ -22,7 +22,10 @@ non-empty string (stripped), and only on a row that also carries `name`; a decla
 too. `example_ask` is one question that answers with this measure, and `group_label` the heading it is
 listed under. An `example_ask` must route to its own verb; the seal for that is a sandbox eval still
 to come, so no row in this tree carries either field yet. A built-in's listing also serves its `unit`
-when the engine declares one (`measures.VALUE_UNIT`), never a shape. `cells` and `synonyms` stay refused on a built-in's
+when its row declares one, never a shape. The row declares it with `unit`, on a built-in's row only: a
+`source: seed` row says exactly `USD` (the seed's figures are in dollars), a `source: asset` row says exactly
+`contract` (the dataset's currency, which the dataset contract declares and a row never writes). A verb whose
+answer is not money (a ratio, a lookup) declares none, and the boot check refuses a unit on it. `cells` and `synonyms` stay refused on a built-in's
 row: it is not cell-gated, its listed cells are the engine's own `DOMAINS`, and its listed phrasings
 are its routing synonyms (`VERBS`), so every phrasing offered routes to its own verb. This directory
 carries one row per built-in. Under

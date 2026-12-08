@@ -169,7 +169,7 @@ _SOURCES = frozenset({SOURCE_ASSET, SOURCE_SEED})
 _SOURCE_KEYS = frozenset({"measure_id", "source", "reason", "ratified_by"})
 #: A built-in's row may also list it (`name` and `description`, together): the askable list.
 _BUILTIN_ROW_KEYS = _SOURCE_KEYS | {"name", "description", "example_ask", "group_label",
-                                  "explanations", "default_version", "inputs"}
+                                  "explanations", "default_version", "inputs", "unit"}
 #: The built-ins whose row may opt in to `group_by` / `filter` (design note section 3.2): each reads
 #: one Decimal per keyword from a state, so a grouping runs the same function once per group.
 GROUPABLE_BUILTINS = frozenset({"fin_performance_indices"})
@@ -273,6 +273,10 @@ class SourceRow:
     #: True when it declares `filter`. Only a groupable built-in's row may (`GROUPABLE_BUILTINS`).
     group_by_max: int = 0
     filterable: bool = False
+    #: The unit the verb's answer is in, declared by the row: the seed's literal code on a `source: seed`
+    #: row, `contract` on a `source: asset` row (the dataset contract's currency). "" = the verb answers no
+    #: unit (a ratio, a lookup).
+    unit: str = ""
 
     @property
     def controls(self) -> tuple[str, ...]:
@@ -492,6 +496,24 @@ def _source(raw: dict) -> tuple[str, str, str]:
         raise ValueError(f"row carries {stray} with source {source!r}; they say why a measure "
                          f"reads the seed, and only a `source: seed` row does")
     return source, "", ""
+
+
+def _unit(raw: dict, source: str) -> str:
+    """A built-in's `unit`, "" when the row declares none. A `source: seed` row says exactly the seed's
+    currency (its figures are in dollars); a `source: asset` row says exactly `contract` (the currency is the
+    one its dataset contract declares, never written in a row)."""
+    if "unit" not in raw:
+        return ""
+    unit, mid = raw["unit"], raw["measure_id"]
+    if not isinstance(unit, str):
+        raise ValueError(f"measure_id {mid!r}: `unit` must be a string, not {unit!r}")
+    allowed = _measures.SEED_CURRENCY if source == SOURCE_SEED else _measures.CONTRACT
+    if unit != allowed:
+        why = ("the seed's figures are in dollars" if source == SOURCE_SEED else
+               "the currency is the one its dataset contract declares, never written in a row")
+        raise ValueError(f"measure_id {mid!r} (source: {source}): `unit` is {unit!r}; a `source: {source}` "
+                         f"row says exactly {allowed!r}: {why}")
+    return unit
 
 
 def _default_version(raw: dict) -> str:
@@ -1077,7 +1099,8 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
             raise ValueError(f"a built-in's row carries {', '.join('`'+k+'`' for k in sorted(extras))} only with `name` and "
                              f"`description`: they describe a listing, and this row lists nothing")
         group_by_max, filterable = _builtin_controls(raw["measure_id"], raw) if "inputs" in raw else (0, False)
-        return SourceRow(raw["measure_id"], *_source(raw),
+        source_fields = _source(raw)
+        return SourceRow(raw["measure_id"], *source_fields, unit=_unit(raw, source_fields[0]),
                          name=raw.get("name", "").strip(), description=raw.get("description", "").strip(),
                          explanations=explanations, default_version=default_version,
                          group_by_max=group_by_max, filterable=filterable, **extras)
@@ -1403,14 +1426,23 @@ def answer_source(row: "SourceRow | MeasureVerbRow | None") -> Optional[str]:
     return SOURCE_ASSET
 
 
-def unit_of_source(fn: str, kind: Optional[str]) -> Optional[str]:
-    """The unit an answer of `fn` from a source of `kind` is in when no row of it says one. None for a
-    verb with no unit (a ratio). Over the asset, the dataset contract's currency (`contract_currency`:
-    USD for one release when the contract declares none). Over the seed, or no source, the seed's.
+def row_unit(row: "SourceRow | MeasureVerbRow | None") -> str:
+    """The unit a verb's row declares: `SourceRow.unit`; "" for no row or a declared (non-built-in) row."""
+    return row.unit if isinstance(row, SourceRow) else ""
+
+
+def unit_of_source(row: "SourceRow | MeasureVerbRow | None", kind: Optional[str]) -> Optional[str]:
+    """The unit an answer of the verb whose row is `row`, from a source of `kind`, is in when no row of the
+    answer says one. None for a verb whose row declares no unit (a ratio). A literal code is returned as is.
+    `contract` over the asset is the dataset contract's currency (`contract_currency`: USD for one release
+    when the contract declares none); `contract` over the seed, or no source, is the seed's.
 
     Raises `asset_inputs.AssetUnavailable` when the named contract cannot be read: never a guess."""
-    if fn not in _measures.VALUE_UNIT:
+    declared = row_unit(row)
+    if not declared:
         return None
+    if declared != _measures.CONTRACT:
+        return declared
     if kind == SOURCE_ASSET:
         return _asset_inputs.contract_currency(_asset_inputs.dataset_contract())
     return _measures.SEED_CURRENCY
@@ -1421,7 +1453,7 @@ def declared_unit(fn: str, row: "SourceRow | MeasureVerbRow | None") -> Optional
     the engine states for an answer with no rows (`main._answer_unit`). `row` is the verb's row from
     `load_measure_sources` (None: no row names it). Raises `asset_inputs.AssetUnavailable` when the
     named contract cannot be read; a caller that lists units shows none and logs why."""
-    return unit_of_source(fn, answer_source(row))
+    return unit_of_source(row, answer_source(row))
 
 
 def _engine_main():
@@ -1461,7 +1493,7 @@ def load_askable_builtins(
                  # pick directly; the served `/askable_measures` entry does not carry it.
                  "subject": by_fn[r.measure_id]["input_uri"]}
         # Optional keys, present only with a value. A built-in declares no shape, so none is served;
-        # a unit is the engine's own (`VALUE_UNIT` says which verbs have one), declared and never inferred.
+        # a unit is the ROW's own (`unit:` says which verbs have one), declared and never inferred.
         # The unit is `declared_unit`'s: one rule for the menu and the engine. A contract that cannot
         # be read leaves the entry with no unit (and a warning); a currency is never guessed.
         try:

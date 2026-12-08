@@ -32,8 +32,7 @@ SEED_ROW_VERB = "fin_funding_status"
 
 def _listed_money():
     """The money verbs the menu lists (a verb with no `name` is not listed)."""
-    return sorted(fn for fn in measures.VALUE_UNIT
-                  if fn in {r.measure_id for r in measure_verbs.load_measure_sources() if r.name})
+    return sorted(r.measure_id for r in measure_verbs.load_measure_sources() if r.unit and r.name)
 
 
 MONEY = _listed_money()
@@ -90,7 +89,7 @@ def test_the_money_verbs_this_reads():
     rows = {r.measure_id: r for r in measure_verbs.load_measure_sources()}
     assert rows[SEED_ROW_VERB].source == measure_verbs.SOURCE_SEED and SEED_ROW_VERB in MONEY
     assert ASSET_MONEY, "no asset-reading money verb is listed"
-    assert "fin_performance_indices" not in measures.VALUE_UNIT
+    assert not rows["fin_performance_indices"].unit
 
 
 # -- (a, b) the three states, through the loader and through the menu --------------------------------------

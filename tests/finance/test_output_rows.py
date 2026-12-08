@@ -4,7 +4,7 @@
 dataset contract's new-form terms. These seals hold (1) that the shipped rows load, (2) that each loader
 rule refuses and names its entry, (3) that every finance verb's output has a row, (4) that every measure
 key of a built-in row is a numeric field the verb emits, (5) that every class a row names is declared in
-the ontologies, (6) that `check_builtin_rows` agrees with `VALUE_UNIT` and `SERIES`, and (7) that a measure
+the ontologies, (6) that `check_builtin_rows` agrees with the measure rows' `unit` and `SERIES`, and (7) that a measure
 row's `additive_over` is held and refused as specified. Every arm that refuses has a control that accepts.
 """
 from __future__ import annotations
@@ -379,6 +379,11 @@ def test_a_made_up_class_is_reported():
 
 # ── 6. check_builtin_rows ────────────────────────────────────────────────────────────────────────────
 
+def _sources():
+    """The built-ins' measure rows (`unit` is declared there): what the check reads beside the output rows."""
+    return {r.measure_id: r for r in measure_verbs.load_measure_sources()}
+
+
 def _alter(rows, verb, edit):
     uri = measures.OUTPUT_URI[verb]
     out = dict(rows)
@@ -391,7 +396,7 @@ def _measure(row, key, **change):
 
 
 def test_check_builtin_rows_is_empty_on_the_shipped_rows():
-    assert check.check_builtin_rows(orows.load_output_rows(SHIPPED)) == []
+    assert check.check_builtin_rows(orows.load_output_rows(SHIPPED), _sources()) == []
 
 
 CHECKS = [
@@ -418,19 +423,19 @@ CHECKS = [
 @pytest.mark.parametrize("name,edit,expected", CHECKS, ids=[c[0] for c in CHECKS])
 def test_check_builtin_rows_reports_each_of_a_to_e(name, edit, expected):
     rows = orows.load_output_rows(SHIPPED)
-    assert check.check_builtin_rows(rows) == [], "the control: the shipped rows agree"
-    problems = check.check_builtin_rows(edit(rows))
+    assert check.check_builtin_rows(rows, _sources()) == [], "the control: the shipped rows agree"
+    problems = check.check_builtin_rows(edit(rows), _sources())
     assert any(expected in p for p in problems), (expected, problems)
 
 
-def test_periods_is_a_legal_unit_on_a_row_in_value_unit():
+def test_periods_is_a_legal_unit_on_a_row_of_a_money_verb():
     rows = orows.load_output_rows(SHIPPED)
     assert rows[measures.OUTPUT_URI["fin_burn_rate"]].measures["runway_periods"].unit == "periods"
-    assert check.check_builtin_rows(rows) == []
+    assert check.check_builtin_rows(rows, _sources()) == []
 
 
-def test_the_primary_table_names_every_verb_in_value_unit_and_no_other():
-    assert set(check.PRIMARY_MEASURE) == set(measures.VALUE_UNIT)
+def test_the_primary_table_names_every_verb_whose_row_declares_a_unit_and_no_other():
+    assert set(check.PRIMARY_MEASURE) == {fn for fn, r in _sources().items() if r.unit} == set(check.MONEY_VERBS)
 
 
 # ── 7. a measure row's additive_over ─────────────────────────────────────────────────────────────────
