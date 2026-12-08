@@ -81,6 +81,15 @@ docs:runbook-backfilling-the-vector-space a mesh:DocPage ;
   mesh:body_sha "4c483230769cf707b3725e9b770f5c986f7020aa8ada9169525571e88c932f82" .
 # backfilling-the-vector-space.md: explains none — an honest row, not an omission.
 
+docs:runbook-losing-the-network-gear a mesh:DocPage ;
+  rdfs:label "Runbook: the network gear is lost while the cluster stays powered" ;
+  mesh:doc_kind "how-to" ;
+  mesh:audience_hint "ARCHITECT" ;
+  mesh:source "docs/pages/7b6c9476e6a988a6e6da8644d7507bee847b89c1d826bb7fd727116a7e3cea3d/losing-the-network-gear.md" ;
+  mesh:source_committed_at "2026-12-07T23:40:00-06:00" ;
+  mesh:body_sha "7b6c9476e6a988a6e6da8644d7507bee847b89c1d826bb7fd727116a7e3cea3d" .
+# losing-the-network-gear.md: explains none — an honest row, not an omission.
+
 docs:runbook-pinning-the-fleet-sdk a mesh:DocPage ;
   rdfs:label "Runbook — pinning the fleet to an SDK release" ;
   mesh:doc_kind "how-to" ;
