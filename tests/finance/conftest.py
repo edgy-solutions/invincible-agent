@@ -34,6 +34,14 @@ def _the_directory_says_every_caller_holds_the_sample_cell(request, monkeypatch)
         monkeypatch.setattr(m, "entitled_domains", lambda user_id, **kw: DEFAULT_DOMAINS)
 
 
+@pytest.fixture(autouse=True)
+def _no_held_domains_survive_a_test():
+    """The engine caches a caller's domains for 30 s in a module-level cache; clear it (in every
+    module object) before each test so one test's directory answer never reaches the next."""
+    for m in _engine_modules():
+        m._GRANT_CACHE.clear()
+
+
 @pytest.fixture
 def no_default_directory():
     """Ask for this and the autouse default above stands down."""
