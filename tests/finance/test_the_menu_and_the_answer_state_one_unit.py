@@ -44,8 +44,9 @@ def test_the_tables_this_reads():
     """Control: the states below exist at this head. One money verb's row says `source: seed`, and the
     others read the asset."""
     seed_rows = {fn for fn, r in rows().items() if r.source == measure_verbs.SOURCE_SEED}
-    assert seed_rows & measures.VALUE_UNIT == {SEED_ROW_VERB}
-    assert set(EXTRA) | {SEED_ROW_VERB} <= measures.VALUE_UNIT
+    money = {fn for fn, r in rows().items() if r.unit}
+    assert seed_rows & money == {SEED_ROW_VERB}
+    assert set(EXTRA) | {SEED_ROW_VERB} <= money
 
 
 # -- 1 no FIN_DATASET_URN: the seed ------------------------------------------------------------------------
@@ -56,7 +57,7 @@ def test_1_without_a_dataset_the_list_and_the_answer_say_the_seeds_unit(monkeypa
     monkeypatch.setattr(engine, "can_view_program", lambda program, caller_id, **kw: True)
     assert measure_verbs.answer_source(rows().get("fin_burn_rate")) is None
     with TestClient(engine.app) as client:
-        for fn in sorted(measures.VALUE_UNIT):
+        for fn in sorted(fn for fn, r in rows().items() if r.unit):
             params = {"program_id": SEED_PROGRAM, **EXTRA.get(fn, {})}
             r = client.post(f"/measure/{fn}", json={"params": params, "user_email": "alice@example.com"})
             assert r.status_code == 200, (fn, r.text[:200])

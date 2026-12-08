@@ -3,6 +3,7 @@
 # no default, so they ask which version.
 measure_id: fin_variance_analysis
 source: asset
+unit: contract
 name: Variance analysis
 description: A cost or schedule variance broken into the parts that produced it, each explained down to a materiality floor.
 default_version: BASELINE
