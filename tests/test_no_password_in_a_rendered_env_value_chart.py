@@ -49,9 +49,11 @@ def docs() -> list[dict]:
         "--set", "engineB.enabled=true",
     ]
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(_REPO), timeout=300)
-    assert r.returncode == 0, r.stderr[-600:]
+    rc, stderr_tail = r.returncode, r.stderr[-600:]
+    assert rc == 0, stderr_tail
     out = [d for d in yaml.safe_load_all(r.stdout) if isinstance(d, dict)]
-    assert out, "the render was empty"
+    n_docs = len(out)
+    assert n_docs, "the render was empty"
     return out
 
 
