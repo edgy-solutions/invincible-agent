@@ -172,6 +172,8 @@ def _post_embedding(input_payload, timeout: float) -> list:
 #: the second is invisible to every constant on either side of the wire.
 #: Measured 2026-09-15 against the configured endpoint: the response carries
 #: `"model": "nomic-embed-text"`, unversioned, in the same payload as the vector it describes.
+#: That was for a request naming the bare model. What the endpoint reports for a TAGGED request
+#: (`nomic-embed-text:v1.5`, pinned by #717) has not been measured; it is the first host read owed.
 _LAST_SERVED: tuple[str | None, str] | None = None
 
 
