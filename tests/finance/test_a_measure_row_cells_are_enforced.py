@@ -280,6 +280,11 @@ def test_d_a_directory_outage_is_a_503_on_every_route_never_a_200_or_a_403(
         assert c.get(f"/artifact/{name}").status_code == 200
 
         directory.down = True
+        # The control above filled engine F's 30-second grant cache for ALICE. This test is of an
+        # outage with nothing cached, so the cache is emptied as the directory goes down; a cached
+        # grant riding out an outage inside its TTL is pinned in
+        # test_engine_f_caches_a_persons_groups_for_30_seconds.py.
+        engine._GRANT_CACHE.clear()
         monkeypatch.setattr(engine, "_repo_root", lambda: REPO)
         got = {
             "measure": _measure(c, "fin_tcpi"),
