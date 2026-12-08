@@ -39,9 +39,10 @@ Three things follow.
 1. **Eviction bought nothing.** A replacement can only start on a reachable node, and none was
    reachable until the originals' nodes came back. The outage would have been the same length
    without eviction.
-2. **Eviction caused every restart.** The machines had power. The containers on them were very
-   probably still running when the nodes returned. Because they had been evicted, they were
-   stopped, and the replacements started cold. That produced the Restate restart, the
+2. **Eviction caused every restart.** The logs show at least three workers stayed powered.
+   Whether every worker did is Chris's to confirm. On a worker that stayed powered, the
+   containers were probably still running when it returned. Because they had been evicted, they
+   were stopped, and the replacements started cold. That produced the Restate restart, the
    re-registration burst and its re-embedding queue on the model host, and any Dagster run left
    `STARTED` by a dead worker pod.
 3. **Eviction piled the replacements onto one worker.** The pending pods were all scheduled
@@ -63,11 +64,17 @@ the same node share a fate. The eviction came from the cluster's default, not fr
   `invincible-agent.statefulSpreadLabel` and a *preferred* anti-affinity
   (`invincible-agent.statefulSpreadAffinity`, `global.statefulSpread`). MinIO is outside this
   chart.
-- **Every other long-running pod** (15 pod templates: the engines, gateway, supervisor,
-  registrar, Dagster daemon and webserver, user code, LiteLLM, Topaz, Electric, projector,
-  broker, frontend) includes `invincible-agent.avoidStatefulNodes`. This *required* node
-  affinity keeps it off nodes labelled `global.statefulNodes.labelKey`. Nothing spreads these
-  pods among the remaining workers.
+- **Topaz is pinned too, though it is not in the stateful core.** It is a Deployment with the
+  `Recreate` strategy, and it holds a `ReadWriteOnce` claim on the cluster's default storage
+  class (`topaz-deployment.yaml`, `topaz-pvc.yaml`). So its volume, and therefore the pod, is
+  bound to one node, as the stateful core's are. It includes `avoidStatefulNodes`, so that node
+  is a worker, not a stateful node.
+- **Every other long-running pod** (14 pod templates: the engines, gateway, supervisor,
+  registrar, Dagster daemon and webserver, user code, LiteLLM, Electric, projector, broker,
+  frontend) includes `invincible-agent.avoidStatefulNodes`. This *required* node affinity keeps
+  it off nodes labelled `global.statefulNodes.labelKey`. Nothing spreads these pods among the
+  remaining workers.
+- **No PodDisruptionBudget** exists in the chart.
 
 ## Proposal 1: a longer node-loss tolerance
 
@@ -79,7 +86,7 @@ tolerations:
   - key: node.kubernetes.io/unreachable
     operator: Exists
     effect: NoExecute
-    tolerationSeconds: <N>      # omitted for the stateful core: tolerate without a limit
+    tolerationSeconds: <N>      # omitted for the stateful core and Topaz: no limit
   - key: node.kubernetes.io/not-ready
     operator: Exists
     effect: NoExecute
@@ -88,13 +95,15 @@ tolerations:
 
 **Stateless pods: `N` = 3600 proposed.** 6 December lasted about 37 minutes (20:14 to 20:51),
 so 3600 seconds would have covered it with room. With 3600, no pod would have been evicted.
-When the nodes returned, the pods on them would still have been running, with no cold start and
-no re-registration burst. 1800 seconds would *not* have covered 6 December. The number is
+When a worker that had stayed powered returned, the pods on it would very probably still have
+been running, with no cold start and no re-registration burst. 1800 seconds would *not* have covered 6 December. The number is
 Chris's choice.
 
-**Stateful core: no limit.** Its volumes are pinned to a node, so a replacement can only ever
-run on the same node. Eviction never moves it anywhere. It only turns "the node came back" into
-"the pod restarted". Restate's restart on 6 December is the case.
+**Stateful core and Topaz: no limit.** Their volumes are pinned to a node, so a replacement can
+only ever run on the same node. Eviction never moves them anywhere. It only turns "the node came
+back" into "the pod restarted". Restate's restart on 6 December is the case. Topaz takes the
+stateful core's toleration for the same reason, though it keeps its own placement rules. That
+makes 7 templates with no limit and 14 with `N`.
 
 **Jobs and CronJobs are left alone.** They are short-lived and re-run by their own controllers
 or hooks. A hook Job on a dead node is a separate problem: a roll is already blocked while a
@@ -144,12 +153,22 @@ The two complement each other, and Proposal 1 is the one that addresses 6 Decemb
   - `invincible-agent.nodeLossTolerations`, taking a flag for the stateful core;
   - `invincible-agent.statelessSpread`, for the constraint. The label goes in through its own
     helper, the same as `statefulSpreadLabel`.
-- Include them beside each existing `avoidStatefulNodes` include (15 long-running templates)
-  and each `statefulSpreadAffinity` include (6 templates). Neither key is `affinity:`, so
-  nothing has to merge with the existing affinity blocks.
+- Include the toleration helper with `N` in the 14 stateless long-running templates, and with no
+  limit in the 6 stateful-core templates and Topaz. The spread goes in the 14 only: Topaz cannot
+  move, so spreading it means nothing. Neither key is `affinity:`, so nothing has to merge with
+  the existing affinity blocks.
 - **Off by default in `values.yaml`.** The plumbing PR then renders byte-identical manifests.
-  That is its seal: a render diff against the current chart is empty. Switching the settings on
-  is a values change, made in the sandbox values file only after Chris approves.
+  Switching the settings on is a values change, made in the sandbox values file only after
+  Chris approves.
+- **Two seals.**
+  1. With both flags off, the render diff against the current chart is empty.
+  2. With both flags on, every one of the 21 templates carries the toleration it should: `N` in
+     the 14, no limit in the 7. Each of the 14 also carries the spread, and the new label
+     appears in no `selector`.
+  Seal 2 is shown to fail against three mutants:
+  - `DoNotSchedule` in place of `ScheduleAnyway`;
+  - the label added to the selector labels;
+  - one template's include dropped.
 
 Proposed values keys:
 
@@ -157,7 +176,7 @@ Proposed values keys:
 global:
   nodeLoss:
     enabled: false                 # true renders the explicit tolerations
-    toleranceSeconds: 3600         # stateless pods; the stateful core gets no limit
+    toleranceSeconds: 3600         # stateless pods; the stateful core and Topaz get no limit
   statelessSpread:
     enabled: false
     maxSkew: 1
@@ -172,8 +191,15 @@ global:
 - **Every pod restarts on the roll that turns either setting on**, because the pod template
   changes. Any chart release already restarts every pod, because the chart label is in every
   pod. If the change rides a release roll, it adds no restart of its own.
-- **Dagster run pods are not covered.** They are created by the run launcher, not by these
-  templates.
+- **A dead node under the Dagster daemon stalls the run queue and the run monitor for up to N.**
+  The daemon is a single pod. Until it is evicted, nothing dequeues runs and nothing notices a
+  dead run worker.
+- **For a pod with no limit, the node going `NotReady` is the only signal.** Such a pod never
+  goes `Pending` and is never re-created elsewhere. Anyone watching pods alone sees nothing
+  change, so the node is what has to be watched.
+- **Dagster runs are covered.** The instance uses `DefaultRunLauncher`
+  (`dagster-instance.yaml`), so a run is a subprocess of the user-code pod, and it carries that
+  pod's toleration.
 
 ## For saf's review
 
@@ -182,8 +208,9 @@ global:
   on the partitioned one. That makes two Dagster daemons, two supervisors or two registrars.
   This did not happen on 6 December, because no worker was reachable. A longer toleration
   narrows that window. *This is reasoning, not a measurement.*
-- **Nothing in the authorization path depends on eviction.** The token issuer is in the stateful
-  core, on its pinned node. Under Proposal 1 it is never evicted at all.
+- **Nothing in the authorization path depends on eviction.** The token issuer (Keycloak) is in
+  the stateful core, on its pinned node. The authorizer (Topaz) is pinned by its own volume.
+  Under Proposal 1, neither is ever evicted.
 - **Unchanged:** availability while the network is down. A pod on an unreachable node is
   unreachable either way.
 
