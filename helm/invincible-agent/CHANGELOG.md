@@ -62,7 +62,7 @@
 **Before the roll:**
 - **A deployment that has not yet crossed 0.4.97** does that release's "Before the roll" first, and 0.4.96's before that if it has not crossed 0.4.96. The Postgres passwords (#606) and every credential a program reads (#628) must be set.
 - **Two keys move from the ConfigMap to the Secret** (#685). The values diff shows `LANGGRAPH_POSTGRES_URI` and `DATABASE_URL` leaving `<release>-config` and entering `<release>-secrets`. The variable names and every consumer are unchanged.
-- **Engine F checks its rows at boot** (#692, #709). A built-in verb whose class has no output row, a series that is not a measure of its row in that unit, or `unit: contract` in a row that no money verb outputs stops boot and names it. A deployment with its own overlay rows checks them before the roll.
+- **Engine F checks its rows at boot** (#671, #692, #709). A param left with no label, a built-in verb whose class has no output row, a series that is not a measure of its row in that unit, or `unit: contract` in a row that no money verb outputs stops boot and names it. A deployment with its own overlay rows checks them before the roll.
 - **Two contract forms are accepted for one release, with a warning** (#689, #704): a dataset contract in the old form, and one that declares no currency (labelled USD).
 - **The projection gains two columns** (#686), added by the database init after the upgrade with `ADD COLUMN IF NOT EXISTS`. The projector holds its cursor until the schema has them; it skips nothing.
 - **Rendered changes:** the domain broker's start command (#680), so the broker restarts; three env entries become Secret key references, in the domain broker, the realm-reconcile job and engine B, with every variable name the same (#722); the cortex-bff container gains `IAGENT_RERUN_PER_PERSON_LIMIT` (#707), and `FIN_DATASET_URN` and `FIN_DATASET_CONTRACT` when engine F is enabled and sets them (#713).
@@ -88,7 +88,7 @@
 **After the roll:**
 - **The domain broker** is Ready, and its opentelemetry-api reads 1.45.x (#680).
 - **The two moved keys** are listed by name in `<release>-secrets` (#685); their absence from `<release>-config` is read from the render diff.
-- **Engine F booted.** Its boot checks passed (#692, #709), and it logs one warning for each old-form or currency-less contract (#689, #704).
+- **Engine F booted.** Its boot checks passed (#671, #692, #709), and it logs one warning for each old-form or currency-less contract (#689, #704).
 - **The engines' registrations.** Read back the engines in Restate's deployment list, with the approval every Restate read needs.
 - **The menu's units** (#713, #718): each money measure shows the deployment's declared unit.
 - **The cortex image.** The frontend pod's image digest is still `d2510f00`.
@@ -102,7 +102,7 @@
 
 - **#628's follow-up: the graph scripts' password guards are tested, the no-default census is wider, and the BPMN catalog says why it is empty** (74, #681; the three items #628's review left open). No chart change. `scripts/merge_compact_into_canonical.py` and `scripts/seed_sandbox_predicates.py` refuse with `NEO4J_PASSWORD must be set` before any driver is built; a test now covers the variable unset, empty and whitespace only. The no-default census (`test_no_credential_has_a_default_in_source.py`) now matches names ending in `API_KEY`, follows a read through an alias of `os.environ`, and flags `os.environ.setdefault(NAME, literal)`; each form has a control. `fetch_active_bpmn_models` now logs `BPMN catalog: not configured` or `BPMN catalog: Postgres unreachable`, where it logged "unreachable" in both cases.
 
-- **Each setting a finance answer asks for carries the words a person sees** (fin, #671; step 1 labels). A measure row may declare a `label` per param, a declared label beats the engine's own, and a personal-data setting is refused one. No chart change. Until a row declares a label, nothing a person sees changes.
+- **Each setting a finance answer asks for carries the words a person sees** (fin, #671; step 1 labels). A measure row may declare a `label` per param, and a row's own label beats the engine's. A param that names a class takes the class's label, and each value of a closed list carries its own. A param left with no label stops boot and names it, so a deployment whose overlay rows add params checks them before the roll. A dimension's label may not come from a personal-data column. No chart change.
 
 - **Group by and filter on declared dimensions, for a series row that opts in** (fin; the architect's step 3, slice 1, #682). A dataset row drawn as a series over the periods may declare `group_by` and/or `filter` under `inputs.params`; a row that declares neither answers as before. The dimensions are those its contract declares, never the scope, the period or a personal_data column. The rows are read as the person, and only the named dimensions are added to the read. Refusals (422): `bad_control`, `dimension_not_offered`, `value_not_offered` (one body whether a value is elsewhere or nowhere), `not_additive` (also on an opted-in row asked with no control) and `overlay_input_too_large` (over 500 groups, never truncated). A point's drill opens its group's rows. **No chart change.** Tests: `tests/finance/test_group_by_declared_dimensions.py`.
 
