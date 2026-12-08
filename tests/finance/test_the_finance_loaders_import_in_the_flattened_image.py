@@ -11,6 +11,8 @@ spells a `"policy" / "<dir>"` path. A new loader of that shape is covered the da
 """
 from __future__ import annotations
 
+import contextlib
+import importlib
 import importlib.util
 import re
 import sys
@@ -104,30 +106,69 @@ def test_the_loader_imports_when_its_file_sits_two_levels_deep_as_at_slash_app(
 _UTILS = _FIN.parent / "utils"
 
 
+def _is_flat_utils(name: str) -> bool:
+    return name == "utils" or name.startswith("utils.")
+
+
+@contextlib.contextmanager
 def _flat_utils(app: Path, monkeypatch):
     """`/app/utils/` as the image has it: the whole `utils` directory under `app`, `app` on the path, and
-    no `utils` module already imported (the repo's own would be found first otherwise)."""
+    no `utils` module already imported (the repo's own would be found first otherwise).
+
+    ON EXIT `sys.modules` holds exactly the `utils` and `utils.*` entries it held on entry: the same
+    values, and the same ABSENCES. Every flat module imported inside is dropped, never put back.
+    `monkeypatch.delitem` after the import does not do this: it records the tmp module as the value to
+    restore. So the tmp `utils`, whose `policy/outputs` is empty, outlived the test. A later
+    `import utils.output_rows`, or the ontology fixture's absence guard, then bound it, and
+    `load_output_rows()` answered `{}` (#723's advisory red, traced by gov and 74, 12-08)."""
     import shutil
 
     shutil.copytree(_UTILS, app / "utils", ignore=shutil.ignore_patterns("__pycache__", "mesh_writers"))
-    for name in [n for n in sys.modules if n == "utils" or n.startswith("utils.")]:
-        monkeypatch.delitem(sys.modules, name)
-    monkeypatch.syspath_prepend(str(app))
-    monkeypatch.delenv("OUTPUT_ROWS_DIR", raising=False)
+    saved = {n: m for n, m in sys.modules.items() if _is_flat_utils(n)}
+    try:
+        for name in saved:
+            del sys.modules[name]
+        monkeypatch.syspath_prepend(str(app))
+        monkeypatch.delenv("OUTPUT_ROWS_DIR", raising=False)
+        yield
+    finally:
+        for name in [n for n in sys.modules if _is_flat_utils(n)]:
+            del sys.modules[name]
+        sys.modules.update(saved)
 
 
 def test_the_output_row_loader_imports_and_finds_its_rows_in_the_flattened_layout(tmp_path, monkeypatch):
     app = tmp_path / "app"
     (app / "policy" / "outputs").mkdir(parents=True)
-    _flat_utils(app, monkeypatch)
-    import importlib
-
-    module = importlib.import_module("utils.output_rows")  # an ImportError or IndexError here IS the defect
-    monkeypatch.delitem(sys.modules, "utils.output_rows")
-    monkeypatch.delitem(sys.modules, "utils.dataset_contracts")
-    monkeypatch.delitem(sys.modules, "utils")
+    with _flat_utils(app, monkeypatch):
+        module = importlib.import_module("utils.output_rows")  # an ImportError or IndexError here IS the defect
     assert Path(module.__file__).resolve() == (app / "utils" / "output_rows.py").resolve()
     assert module.output_rows_dir() == (app / "policy" / "outputs").resolve()
+
+
+@pytest.mark.parametrize("before", ["absent", "present"])
+def test_the_flat_utils_helper_puts_back_values_and_absences(before, tmp_path, monkeypatch):
+    """The seal on `_flat_utils`. Whatever `utils` / `utils.*` held before (absent, or a module of its own),
+    it holds the same after, and no module from the tmp copy survives. The `present` case puts back a
+    VALUE; the `absent` case puts back an ABSENCE, which is the half the old `delitem` form got wrong."""
+    sentinel = type(sys)("utils")
+    if before == "present":
+        monkeypatch.setitem(sys.modules, "utils", sentinel)
+        monkeypatch.setitem(sys.modules, "utils.output_rows", sentinel)
+    else:
+        for name in [n for n in sys.modules if _is_flat_utils(n)]:
+            monkeypatch.delitem(sys.modules, name)
+    entry = {n: m for n, m in sys.modules.items() if _is_flat_utils(n)}
+    app = tmp_path / "app"
+    (app / "policy" / "outputs").mkdir(parents=True)
+    with _flat_utils(app, monkeypatch):
+        importlib.import_module("utils.output_rows")
+        inside = sys.modules["utils"]
+        assert Path(inside.__file__).resolve().is_relative_to(app.resolve())  # the control: the copy was bound
+    exit_ = {n: m for n, m in sys.modules.items() if _is_flat_utils(n)}
+    assert exit_.keys() == entry.keys(), sorted(exit_.keys() ^ entry.keys())
+    assert all(exit_[n] is entry[n] for n in entry)
+    assert inside not in sys.modules.values()
 
 
 def test_the_output_row_loader_falls_back_to_slash_app_when_two_levels_deep(monkeypatch):
