@@ -165,27 +165,6 @@ SUMMARY: dict[str, Any] = {
     "fin_eac_comparison": _eac_comparison_summary,
 }
 
-#: DECLARED, NEVER INFERRED: the planning engine's absent-means-silent contract. A verb
-#: absent from this set sends no `value_unit` and the renderer keeps showing a bare number
-#: rather than guessing a currency this payload never sent. MEMBERSHIP MEANS THE ENVELOPE SENDS
-#: `value_unit`: the six verbs whose ANSWER is money. The unit is the one the rows carry (the
-#: dataset's currency, or the seed's), never written here.
-#: NOT fin_performance_indices: CPI and SPI are DIMENSIONLESS RATIOS, and a unit on them would
-#: put a dollar sign on 0.84. The absence is the assertion.
-VALUE_UNIT: frozenset[str] = frozenset({
-    "fin_variance_analysis",
-    "fin_eac_calculation",
-    "fin_eac_comparison",
-    "fin_burn_rate",
-    "fin_variance_drivers",
-    "fin_funding_status",
-})
-
-#: The verbs whose output ROWS carry amounts in the program's currency: VALUE_UNIT plus
-#: `fin_performance_indices`, whose rows carry bcws/bcwp/acwp although its answer is a ratio, so
-#: it is in this set and NOT in VALUE_UNIT (the envelope sends no unit for it).
-CURRENCY_ROWS: frozenset[str] = VALUE_UNIT | {"fin_performance_indices"}
-
 #: The seed's own figures are in dollars; permanent.
 SEED_CURRENCY = "USD"
 
@@ -220,8 +199,8 @@ SERIES: dict[str, list[dict[str, Any]]] = {
         {"key": "planned", "label": "Plan", "unit": CONTRACT, "dashed": True},
     ],
     # NO `unit` KEY AT ALL, not `"unit": None`. Absent means DIMENSIONLESS by the contract —
-    # a ratio, not an unknown currency — which is the same assertion VALUE_UNIT makes above
-    # by omitting this verb.
+    # a ratio, not an unknown currency — which is the same assertion its measure row makes
+    # by declaring no `unit`.
     "fin_performance_indices": [
         {"key": "cpi", "label": "CPI"},
         {"key": "spi", "label": "SPI"},
@@ -1574,7 +1553,7 @@ def fin_funding_status(
 #
 # TWO LOOKUPS, NO AMOUNTS (ruled 2026-11-25): the periods of the declared fiscal calendar, and the
 # children of a named element of the declared hierarchy. Neither has a unit or a verdict, so
-# neither is in VALUE_UNIT, VERDICT or SUMMARY. They answer ONLY from the deployment's declared
+# neither declares a `unit` in its measure row, nor is in VERDICT or SUMMARY. They answer ONLY from the deployment's declared
 # dataset, as the caller (`main._lookup_envelope`, `lookups`, `asset_inputs.read_*`); the seed
 # carries neither a calendar nor a hierarchy declaration. These functions exist so the slots derive
 # from a signature as every verb's do (ADR-0030: `slots_for` reads `getattr(measures, fn)`), and

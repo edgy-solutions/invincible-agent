@@ -22,7 +22,10 @@ non-empty string (stripped), and only on a row that also carries `name`; a decla
 too. `example_ask` is one question that answers with this measure, and `group_label` the heading it is
 listed under. An `example_ask` must route to its own verb; the seal for that is a sandbox eval still
 to come, so no row in this tree carries either field yet. A built-in's listing also serves its `unit`
-when the engine declares one (`measures.VALUE_UNIT`), never a shape. `cells` and `synonyms` stay refused on a built-in's
+when its row declares one, never a shape. The row declares it with `unit`, on a built-in's row only: a
+`source: seed` row says exactly `USD` (the seed's figures are in dollars), a `source: asset` row says exactly
+`contract` (the dataset's currency, which the dataset contract declares and a row never writes). A verb whose
+answer is not money (a ratio, a lookup) declares none, and the boot check refuses a unit on it. `cells` and `synonyms` stay refused on a built-in's
 row: it is not cell-gated, its listed cells are the engine's own `DOMAINS`, and its listed phrasings
 are its routing synonyms (`VERBS`), so every phrasing offered routes to its own verb. This directory
 carries one row per built-in. Under
@@ -32,7 +35,9 @@ rows in an overlay:
     MEASURE_VERB_OVERLAY_DIRS=/app/policy/overlays/sample/measure_verbs
 
 (`os.pathsep`-separated, default empty). `MEASURE_VERB_POLICY_DIR` moves the seed. An overlay row
-replaces a row of the same `measure_id` whole; `deleted: true` tombstones one. A malformed row set
+replaces a row of the same `measure_id` whole; `deleted: true` tombstones one, except a built-in that
+answers in money: its row declares the `unit`, so boot refuses a tombstone of it. Overlay a full row
+that declares `unit` instead. A malformed row set
 refuses to boot the engine, naming the file.
 
 `default_version` is the one version the built-in reads when its caller names none, over a dataset

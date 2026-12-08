@@ -211,9 +211,11 @@ def test_a_listed_built_in_carries_the_unit_of_its_value_and_no_other():
     by_verb = {v["verb"]: v["fn"] for v in engine.VERBS}
     got = _askable()
     assert got
+    declares_a_unit = {r.measure_id for r in measure_verbs.load_measure_sources() if r.unit}
+    assert declares_a_unit, "no row declares a unit: the control is gone"
     for e in got:
         fn = by_verb[e["verb"]]
-        if fn in measures.VALUE_UNIT:
+        if fn in declares_a_unit:
             assert e["unit"] == measures.UNDECLARED_CURRENCY
         else:
             assert "unit" not in e

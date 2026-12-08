@@ -1188,7 +1188,7 @@ engine's own directory are the ones that get forgotten.
 1. `setup/ontologies/finance_extension.ttl` — 14 classes, both Contract D ends
 2. `agent_fleet/finance_agent/entities.py` — model + refusal types
 3. `agent_fleet/finance_agent/seed.py` — notional data + `check_consistency`
-4. `agent_fleet/finance_agent/measures.py` — 6 verbs + `OUTPUT_URI` / `VALUE_UNIT` / `VALUE_LABEL`
+4. `agent_fleet/finance_agent/measures.py` — 6 verbs + `OUTPUT_URI` / `VALUE_LABEL` (the unit is declared in the measure rows: `policy/measure_verbs/*.yaml` say `unit: USD` on a seed row and `unit: contract` on an asset row; boot refuses a money row without one)
 5. `agent_fleet/finance_agent/slots.py` — declarations + the declaration-built refusal
 6. `agent_fleet/finance_agent/main.py` — app, catalogue, registration, 2 providers
 7. `agent_fleet/finance_agent/{Procfile,pyproject.toml,project.toml}` — port 8096 in all three
