@@ -4404,7 +4404,7 @@ recount it before citing it at a later one.
 **What it does NOT decide.** Rows that carry another class-valued key besides the period. Their
 follow-ons fall under ADR-0011's general rule, which stays Proposed.
 
-**Recorded in:** ADR-0011 (#715, open at the time of writing).
+**Recorded in:** ADR-0011, merged in #715 at `0814291a`.
 
 ---
 
