@@ -28,7 +28,6 @@ from __future__ import annotations
 import collections
 import copy
 import hashlib
-import importlib
 import json
 import logging
 import os
@@ -55,6 +54,7 @@ try:  # flat in the image (/app), packaged in the repo — see §5 of the engine
     import instance_overlays
     import lookups
     import measure_verbs
+    import overlay_start
     import measures
     import output_rows_check
     import state_codec
@@ -80,6 +80,7 @@ except ImportError:
     from agent_fleet.finance_agent import measure_verbs
     from agent_fleet.finance_agent import measures
     from agent_fleet.finance_agent import output_rows_check
+    from agent_fleet.finance_agent import overlay_start
     from agent_fleet.finance_agent import state_codec
     from agent_fleet.finance_agent import variance_selection
     from agent_fleet.finance_agent.entities import (
@@ -585,9 +586,13 @@ def _load_declared() -> dict[str, "measure_verbs.MeasureVerbRow"]:
     Read from `MEASURE_VERB_OVERLAY_DIRS` at call time; none declared is the default and an
     empty dict. A malformed row set RAISES, so the engine does not boot half a catalogue.
     """
-    return {r.measure_id: r for r in measure_verbs.load_measure_verbs(
-        builtins=(measures.OUTPUT_URI, [v["verb"].split(":", 1)[-1] for v in VERBS]),
-    )}
+    builtins = (measures.OUTPUT_URI, [v["verb"].split(":", 1)[-1] for v in VERBS])
+    cfg = overlay_start.config_from_env()
+    if cfg is not None:
+        # An overlay that carries code: the start checks run first, and a refusal exits the process
+        # (`overlay_start.OVERLAY_REFUSED_EXIT`) so the pod never becomes Ready.
+        return {r.measure_id: r for r in overlay_start.start(cfg, builtins=builtins)}
+    return {r.measure_id: r for r in measure_verbs.load_measure_verbs(builtins=builtins)}
 
 
 #: measure_id -> row. Loaded ONCE, here, like every other compose loader. The routes read this
@@ -1277,6 +1282,18 @@ def _source_sources(source: Optional[dict[str, str]], receipts: list[dict[str, A
     return []
 
 
+def _refuse_pathlike_id(fn: str, refusal: Callable[[], Exception]) -> None:
+    """Raise `refusal()` when an id taken from a request holds a dot, a slash or a backslash. Called BEFORE the
+    id is looked up in `DECLARED`, with the refusal the route gives an unknown id, so a dotted or
+    path-like id never reaches a lookup (proposal #666, 8.4). Measure ids are `fin_[a-z0-9_]+`."""
+    if any(c in fn for c in "./\\"):
+        raise refusal()
+
+
+def _unknown_measure(fn: str) -> Callable[[], Exception]:
+    return lambda: HTTPException(status_code=404, detail=f"unknown measure {fn!r}")
+
+
 def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bool = False) -> dict[str, Any]:
     """Execute one verb and build the envelope `/measure/{fn}` serves.
 
@@ -1299,6 +1316,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
     registered menu (ADR-0042 §2). An engine that named a view here would re-open
     `archetype-chosen-before-data` from the other end.
     """
+    _refuse_pathlike_id(fn, _unknown_measure(fn))
     if fn == drill.DRILL_FN:
         if not route:  # a drill is a follow-up on one answer, never a panel of a package
             raise HTTPException(status_code=404, detail=f"unknown measure {fn!r}")
@@ -1831,7 +1849,7 @@ def _dataset_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, Any
         "artifact_id": _artifact_id(fn, params, rows),
         "value_label": row.render.get("value_label", row.name),
         "render": {**copy.deepcopy(row.render),
-                   "other_label": importlib.import_module(row.resolved_module).OTHER_LABEL},
+                   "other_label": row.module_attr("OTHER_LABEL")},
         "data_provenance": asset_inputs.dataset_provenance(row.banner, urn, _the_receipt(receipts, urn),
                                                            period=scope),
         "data_source": {"kind": "asset", "urn": urn},
@@ -2297,6 +2315,7 @@ def run_measure(fn: str, req: MeasureRequest) -> dict[str, Any]:
     `program_not_visible`; a declared measure whose cells the caller holds none of is 403
     `measure_not_in_cell`. Visibility first, so a caller outside the program learns nothing about
     the measure's cells."""
+    _refuse_pathlike_id(fn, _unknown_measure(fn))
     if fn not in measures.OUTPUT_URI and fn not in DECLARED:  # a verb name is not a program secret: 404 stays first
         raise HTTPException(status_code=404, detail=f"unknown measure {fn!r}")
     caller = _verb_caller(req.user_email)
@@ -2353,6 +2372,7 @@ def _drill_read(value: Any, caller: str) -> DrillRead:
         raise _drill_invalid() from None
     if doc["measure"] in drill.BUILTIN_OPENS:
         return _drill_read_builtin(doc, caller)
+    _refuse_pathlike_id(doc["measure"], _drill_stale)
     row = DECLARED.get(doc["measure"])
     if row is not None and row.kind == measure_verbs.KIND_DATASET and row.archetype == "MULTI_SERIES":
         return _drill_read_series(doc, row, caller)

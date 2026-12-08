@@ -74,6 +74,7 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Iterable, Optional
 
 from iagent_mesh import MeasureSeries, MeasureSeriesReference
@@ -365,7 +366,29 @@ class MeasureVerbRow:
         return self.series[0]["key"]
 
     def resolve(self):
-        return getattr(importlib.import_module(self.resolved_module), self.function)
+        """The function this row names, read from the start table. NEVER imports: after start no
+        module is imported that was not imported at start (proposal #666, 8.4)."""
+        return getattr(self._loaded_module(), self.function)
+
+    def module_attr(self, name: str) -> Any:
+        """An attribute of this row's module (`OTHER_LABEL`), read from the start table."""
+        return getattr(self._loaded_module(), name)
+
+    def _loaded_module(self) -> ModuleType:
+        try:
+            return _LOADED[self.resolved_module]
+        except KeyError:
+            raise ModuleNotLoaded(
+                f"module {self.resolved_module!r} was not loaded at start") from None
+
+
+class ModuleNotLoaded(LookupError):
+    """A row's module is not in the start table (`_LOADED`): it was not loaded by `_build`."""
+
+
+#: resolved module name -> the module `_build` imported for a row. The ONLY place a row's code is
+#: looked up after start: `resolve()` and `module_attr()` read it and never import.
+_LOADED: dict[str, ModuleType] = {}
 
 
 def _resolve_module(name: str) -> str:
@@ -1288,6 +1311,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
             f"module {module!r} imports {impure}; a measure module imports only "
             f"{sorted(PURE_IMPORTS)} (no I/O, ADR-0053 section 3)")
     mod = importlib.import_module(resolved)
+    _LOADED[resolved] = mod
     declared = getattr(mod, "VERSION", None)
     if declared is None:
         raise ValueError(f"module {module!r} declares no VERSION, so it has no manifest")

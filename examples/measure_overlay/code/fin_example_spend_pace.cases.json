@@ -1,0 +1,9 @@
+{
+  "measure_id": "fin_example_spend_pace",
+  "cases": [
+    {"name": "a quarter spent", "inputs": {"bac": "1000", "acwp": "250"}, "expected": {"spend_pace": "0.25"}},
+    {"name": "all spent", "inputs": {"bac": "800", "acwp": "800"}, "expected": {"spend_pace": "1"}},
+    {"name": "overspent", "inputs": {"bac": "500", "acwp": "750"}, "expected": {"spend_pace": "1.5"}},
+    {"name": "no budget", "inputs": {"bac": "0", "acwp": "0"}, "expected": {"spend_pace": null}}
+  ]
+}
