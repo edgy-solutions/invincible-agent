@@ -6,8 +6,8 @@ directive: >-
   architect, 2026-12-07, via Chris, Lane 1 item 4: "a values proposal to spread services across
   workers and lengthen the node-unreachable tolerance. This is a proposal only; Chris approves
   any values change."
-builds-on: the 6 December node-loss record (placed packets, and the saf runbook
-  docs/runbooks/losing-the-network-gear.md once merged), templates/_helpers.tpl placement helpers
+builds-on: the 6 December node-loss record (placed packets, and saf's runbook on losing the
+  network gear, not yet merged), templates/_helpers.tpl placement helpers
 ratifies: nothing. No template, no values file and no cluster object changes with this page.
 ---
 
