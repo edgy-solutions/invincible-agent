@@ -106,8 +106,8 @@ _EAC_KEYS = ["eac", "vac", "etc", "bac", "bcws", "bcwp", "acwp"]
 GOLDEN = sorted(
     # EstimateAtCompletion (grain program_id): the seven money measures declare additive_over [program_id].
     [("EstimateAtCompletion", k, FIN + "Program", "program_id") for k in _EAC_KEYS]
-    # EstimateAtCompletionComparison (grain program_id, method_label): the same, plus `value`.
-    + [("EstimateAtCompletionComparison", k, FIN + "Program", "program_id") for k in ["eac", "value"] + _EAC_KEYS[1:]]
+    # EstimateAtCompletionComparison (grain program_id, method_label): the same seven (`value` is the wire alias of `eac`, not a measure).
+    + [("EstimateAtCompletionComparison", k, FIN + "Program", "program_id") for k in _EAC_KEYS]
     # FundingStatusGrid (grain line_id, period): additive over line_id only; shortfall and at_risk are not.
     + [("FundingStatusGrid", k, FIN + "FundingLine", "line_id")
        for k in ["authorized", "obligated", "expended", "unobligated_balance", "unexpended_balance"]]
@@ -200,3 +200,9 @@ def test_two_grain_dimensions_referring_to_the_set_class_are_refused_naming_both
     assert "from_program" in got.reason and "to_program" in got.reason
     control = average_offer(_two_programs(FIN + "Contract"), "amount", FIN + "Program")
     assert isinstance(control, Offer) and control.dimension == "from_program"
+
+
+def test_the_image_ships_the_reducers():
+    """Without the COPY the image declares no reducer, and the loader's /app fallback finds nothing."""
+    dockerfile = (Path(__file__).resolve().parents[1] / ".github" / "docker" / "Dockerfile.agent").read_text(encoding="utf-8")
+    assert "COPY policy/reducers/ /app/policy/reducers/" in dockerfile.splitlines()

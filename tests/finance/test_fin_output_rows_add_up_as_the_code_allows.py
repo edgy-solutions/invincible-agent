@@ -57,7 +57,6 @@ _ADDITIVE: dict[tuple[str, str], tuple[list[str], str]] = {
     ("EstimateAtCompletion", "percent_complete"): ([], _RATIO),
 
     ("EstimateAtCompletionComparison", "eac"): (["program_id"], _ONE_PER_METHOD),
-    ("EstimateAtCompletionComparison", "value"): (["program_id"], _ONE_PER_METHOD),
     ("EstimateAtCompletionComparison", "vac"): (["program_id"], _ONE_PER_METHOD),
     ("EstimateAtCompletionComparison", "etc"): (["program_id"], _ONE_PER_METHOD),
     ("EstimateAtCompletionComparison", "bac"): (["program_id"], _REPEATED),

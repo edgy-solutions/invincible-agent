@@ -1158,7 +1158,8 @@ def fin_eac_comparison(
             # inflation indices want this card and none of them has an "eac". Emitting both
             # means the card reads its own vocabulary and an analyst reading the payload still
             # sees theirs, which is the translation layer ADR-0045 refused at the ontology
-            # layer for the same reason.
+            # layer for the same reason. `value` is the card's structural alias of `eac`,
+            # carried on the wire only; the output row declares the figure once, as `eac`.
             "value": None if eac is None else float(_money(eac)),
             "vac_exact": None if eac is None else str(_money(d_bac - eac)),
             "etc_exact": None if eac is None else str(_money(eac - d_acwp)),
