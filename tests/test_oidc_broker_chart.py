@@ -72,6 +72,11 @@ def _missing(hay: str, *needles: str) -> list:
     return [n for n in needles if n not in hay]
 
 
+def _obo(render: str, delegate: str):
+    """One delegate's subs from the rendered DELEGATE_ON_BEHALF_OF. Computed before an assert, so a failure prints subs, not the render."""
+    return json.loads(_config(render)["DELEGATE_ON_BEHALF_OF"])[delegate]
+
+
 def _render_fails(*args: str) -> str:
     r = _helm(str(_REPO / _CHART), *args)
     rc = r.returncode
@@ -629,8 +634,10 @@ def test_enabled_broker_without_its_secret_renders_nothing_and_does_not_fail(san
 def test_onbehalfof_names_a_declared_principal_whether_or_not_the_broker_renders(sandbox, broker):
     want = sorted(["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", _LIAISON_SUB,
                    "55555555-5555-4555-8555-555555555555"])
-    assert json.loads(_config(broker)["DELEGATE_ON_BEHALF_OF"])["svc:openddil"] == want
-    assert json.loads(_config(sandbox)["DELEGATE_ON_BEHALF_OF"])["svc:openddil"] == want  # broker off: still renders
+    got_broker = _obo(broker, "svc:openddil")
+    assert got_broker == want
+    got_sandbox = _obo(sandbox, "svc:openddil")
+    assert got_sandbox == want  # broker off: still renders
     # A name nobody declares is still refused.
     err = _render_fails(*_SANDBOX, *_set("keycloak.brokers.openddil.principals", []))
     assert "operator.atlantia" in err and "declared keycloak.brokers" in err
@@ -648,7 +655,8 @@ def test_the_openddil_delegate_may_act_for_every_declared_openddil_principal(san
     vs = yaml.safe_load((_REPO / _CHART / "values-sandbox.yaml").read_text(encoding="utf-8"))
     declared = {p["sub"] for p in vs["keycloak"]["brokers"]["openddil"]["principals"]}
     assert "55555555-5555-4555-8555-555555555555" in declared
-    assert set(json.loads(_config(sandbox)["DELEGATE_ON_BEHALF_OF"])["svc:openddil"]) == declared
+    got = set(_obo(sandbox, "svc:openddil"))
+    assert got == declared
 
 
 # ------------------------------------------------------------------ (h) grants bind to the sub
@@ -736,7 +744,8 @@ def _local_users(rendered: str) -> dict[str, dict]:
 
 def test_every_local_user_gets_authz_id_equal_to_its_email_by_default(sandbox):
     users = _local_users(sandbox)
-    assert len(users) >= 5, len(users)     # positive control: 4 imported + platform-registrar
+    n_users = len(users)
+    assert n_users >= 5, n_users           # positive control: 4 imported + platform-registrar
     assert {"alice", "bob", "carol", "agent-user", "platform-registrar"} <= set(users)
     for name, u in users.items():
         email = u.get("email")
@@ -744,7 +753,8 @@ def test_every_local_user_gets_authz_id_equal_to_its_email_by_default(sandbox):
         got = [v for k, v in u.items() if k in ("import", "job")]
         agree = bool(got) and all(v == u["email"] for v in got)
         assert agree, (name, sorted(u))
-    assert users["alice"].keys() >= {"import", "job"} and "job" in users["platform-registrar"]
+    alice_keys, registrar_keys = set(users["alice"]), set(users["platform-registrar"])
+    assert alice_keys >= {"import", "job"} and "job" in registrar_keys
 
 
 def test_an_explicit_authz_id_wins_over_the_email_default():
@@ -762,7 +772,8 @@ def test_an_explicit_authz_id_wins_over_the_email_default():
     s = _script(out)
     missing = _missing(s, 'ensure_attr "alice" "E-1001"', 'ensure_attr $UN "E-9"', 'ensure_attr "bob" "bob@example.com"')
     assert not missing, missing
-    assert json.loads(_config(out)["DELEGATE_ON_BEHALF_OF"])["svc:case-runner"] == ["E-9"]
+    got = _obo(out, "svc:case-runner")
+    assert got == ["E-9"]
 
 
 # ------------------------------------------------------------------ (c2) the stale-mapper migration, run
@@ -850,7 +861,9 @@ def test_a_pre_flip_chart_mapper_is_migrated_in_place(sandbox, order):
 def test_an_operator_mapper_is_never_touched(sandbox):
     r = _run_engine_d(sandbox, "[%s,%s]" % (_mapper_json("id-first", value="svc:somebody-else"), _audience_mapper()))
     assert r.returncode == 0, r.stderr
-    assert _writes(r) == [], r.stderr
+    writes = _writes(r)
+    n_writes = len(writes)
+    assert n_writes == 0, n_writes
     assert "migrated" not in r.stdout
 
 
@@ -858,7 +871,9 @@ def test_an_operator_mapper_is_never_touched(sandbox):
 def test_a_mapper_already_on_the_claim_is_left_alone(sandbox):
     r = _run_engine_d(sandbox, "[%s,%s]" % (_mapper_json("id-first", name="authz_id"), _audience_mapper()))
     assert r.returncode == 0, r.stderr
-    assert _writes(r) == [], r.stderr
+    writes = _writes(r)
+    n_writes = len(writes)
+    assert n_writes == 0, n_writes
     assert "present, mapper ok" in r.stdout
 
 
@@ -893,7 +908,9 @@ def test_control_a_present_bff_audience_mapper_is_left_alone(sandbox):
     r = _run_engine_d(sandbox, "[%s,%s,%s]" % (_mapper_json("id-first", name="authz_id"), _OTHER_MAPPER,
                                               _audience_mapper()))
     assert r.returncode == 0, r.stderr
-    assert _writes(r) == [], r.stderr
+    writes = _writes(r)
+    n_writes = len(writes)
+    assert n_writes == 0, n_writes
 
 
 # ------------------------------------------------------------------ (i) local humans: create, parity, join, groups

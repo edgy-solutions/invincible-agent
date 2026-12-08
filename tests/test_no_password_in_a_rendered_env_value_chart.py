@@ -90,7 +90,8 @@ def _secret(docs: list[dict], suffix: str) -> dict:
 
 def _env(docs: list[dict], part: str, name: str) -> dict:
     hits = [e for p, _c, e in _env_entries(docs) if p == part and e["name"] == name]
-    assert len(hits) == 1, (part, name, len(hits))
+    n_hits = len(hits)
+    assert n_hits == 1, (part, name, n_hits)
     return hits[0]
 
 
