@@ -193,7 +193,7 @@ def _hash_map_diff(kind: str, report: Any, delivered: dict[str, str]) -> str | N
         if path not in report:
             return f"{kind} file {path} is not in the report"
         if path not in delivered:
-            return f"report {kind} entry {path} has no delivered file"
+            return f"report {kind} holds an entry with no delivered file"
         if report[path] != delivered[path]:
             return f"{kind} file {path} hash differs from the report"
     return None
@@ -205,7 +205,8 @@ REQUIRED_STEPS = ("load", "module_checks", "cases")
 
 def check_report(cfg: OverlayConfig) -> None:
     """Step 2: the kit report is present, names the pin, has the three REQUIRED_STEPS as pass or warn,
-    holds no other step but pass, warn or not_run, and its hash maps match the delivered files."""
+    holds no other step but pass, warn or not_run, and its hash maps match the delivered files.
+    No refusal text quotes the report: a check names only the required steps and delivered files."""
     def refuse(check: str):
         return OverlayRefused("overlay_kit_report_mismatch", REPORT, check)
 
@@ -232,15 +233,15 @@ def check_report(cfg: OverlayConfig) -> None:
             raise refuse(f"report step {name} is missing")
         result = result_of(name)
         if result not in ("pass", "warn"):
-            raise refuse(f"report step {name} is {result!r}, not pass or warn")
+            raise refuse(f"report step {name} is not pass or warn")
     for name in sorted(steps):
         if name in REQUIRED_STEPS:
             continue
         result = result_of(name)
         if result == "fail":
-            raise refuse(f"report step {name} failed")
+            raise refuse("a report step outside the required three failed")
         if result not in ("pass", "warn", "not_run"):
-            raise refuse(f"report step {name} is {result!r}, not pass, warn or not_run")
+            raise refuse("a report step outside the required three is not pass, warn or not_run")
     modules, cases = delivered_hashes(cfg)
     for kind, delivered in (("modules", modules), ("cases", cases)):
         diff = _hash_map_diff(kind, report.get(kind), delivered)

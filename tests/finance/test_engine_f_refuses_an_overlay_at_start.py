@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import json
 import logging
 import shutil
 import subprocess
@@ -510,3 +511,46 @@ def test_the_seal_sees_a_new_site(tmp_path):  # the control: the scan fires on o
         "import importlib\nclass A:\n    def m(self):\n        return importlib.import_module('a')\n"
         "def f():\n    return __import__('b')\n", encoding="utf-8")
     assert _import_sites(tmp_path) == {("x.py", "A.m"), ("x.py", "f")}
+
+
+# ── no text from the kit report reaches the refusal line ─────────────────────────────────────
+
+MARK = 'x"q-REPORTVALUE-7f3a'
+
+
+def test_no_report_value_reaches_the_refused_line(tmp_path):
+    def good():
+        return {n: {"result": "pass", "detail": ""} for n in overlay_start.REQUIRED_STEPS}
+
+    def refused_line(name, steps, mutate=None):
+        cfg, _rows = build(tmp_path / name, report=False)
+        write_report(cfg, steps=steps)
+        if mutate:
+            p = cfg.copy_dir / overlay_start.REPORT
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            mutate(doc)
+            p.write_text(json.dumps(doc), encoding="utf-8")
+        with pytest.raises(overlay_start.OverlayRefused) as ei:
+            overlay_start.check_report(cfg)
+        assert ei.value.step == "overlay_kit_report_mismatch"
+        line = overlay_start.refusal_line(ei.value)
+        assert "REPORTVALUE" not in line, line
+        assert line.count('"') == 2, line
+        return line
+
+    # the control: the same report as (a) with the result "pass" gets past step 2
+    cfg, _rows = build(tmp_path / "control", report=False)
+    write_report(cfg, steps=good())
+    overlay_start.check_report(cfg)
+
+    a = good()
+    a["load"] = {"result": MARK, "detail": ""}
+    refused_line("a", a)
+    b1 = good()
+    b1[MARK] = {"result": "fail", "detail": ""}
+    refused_line("b1", b1)
+    b2 = good()
+    b2[MARK] = {"result": MARK, "detail": ""}
+    refused_line("b2", b2)
+    for kind in ("modules", "cases"):
+        refused_line(f"c-{kind}", good(), lambda doc, kind=kind: doc[kind].update({MARK: MARK}))
