@@ -449,7 +449,7 @@ def compensate_neo4j_predicate_edge(
 _PREDICATE_COLLECTION = "Predicate"
 
 #: Running count of Predicate rows whose vector was reused (embed skipped) in this process.
-#: Reported once per registration by the caller, never per row.
+#: Shown since process start as ``embeds_reused`` on the registrar's status surface (main.py).
 _EMBED_REUSED = {"n": 0}
 
 

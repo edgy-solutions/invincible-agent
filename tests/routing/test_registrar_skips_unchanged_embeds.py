@@ -50,6 +50,24 @@ class Client:
         return self.coll
 
 
+def _patch_embed_document(monkeypatch, fn):
+    """Put ``fn`` in place of embed_document under BOTH names the registrar may import.
+
+    v2_substrate tries ``utils.embed`` first (the container layout) and falls back to
+    ``agent_fleet.utils.embed``. When ``agent_fleet/`` is on sys.path (tests/test_llm_utils.py
+    puts it there at collection), ``utils.embed`` imports as a second module object, and a patch
+    on the ``agent_fleet`` name alone never reaches the code under test.
+    """
+    import importlib
+
+    for name in ("agent_fleet.utils.embed", "utils.embed"):
+        try:
+            mod = importlib.import_module(name)
+        except ImportError:
+            continue
+        monkeypatch.setattr(mod, "embed_document", fn)
+
+
 @pytest.fixture
 def embed(monkeypatch):
     calls = []
@@ -58,7 +76,7 @@ def embed(monkeypatch):
         calls.append(text)
         return [9.0, 9.0]
 
-    monkeypatch.setattr("agent_fleet.utils.embed.embed_document", fake)
+    _patch_embed_document(monkeypatch, fake)
     monkeypatch.setattr(sub, "_ensure_predicate_collection", lambda c: None)
     monkeypatch.delenv("LLM_EMBED_MODEL", raising=False)
     return calls
@@ -114,7 +132,7 @@ def test_e_key_matches_but_no_vector_embeds(embed):
 def test_f_embed_failure_writes_no_vector_and_no_key(embed, monkeypatch):
     def boom(text, timeout=30.0):
         raise RuntimeError("down")
-    monkeypatch.setattr("agent_fleet.utils.embed.embed_document", boom)
+    _patch_embed_document(monkeypatch, boom)
     op, kw = _run(Coll(_stored(key=None)))
     assert "vector" not in kw and "embed_key" not in kw["properties"]
 
@@ -124,3 +142,34 @@ def test_g_new_row_embeds_and_stores_key(embed):
     assert op == "insert" and len(embed) == 1
     assert kw["properties"]["embed_key"] == _key()
     assert kw["vector"] == {VECTOR_SPACE: [9.0, 9.0]}
+
+
+def test_h_control_agent_fleet_on_sys_path_still_hits_the_fake(monkeypatch, request):
+    """The suite's case, alone: agent_fleet/ on sys.path makes utils.embed a second module object."""
+    import importlib
+    import sys
+    from pathlib import Path
+
+    fleet = Path(sub.__file__).resolve().parents[1]
+    before = {k for k in sys.modules if k == "utils" or k.startswith("utils.")}
+
+    def drop_new_utils_modules():
+        for k in [k for k in sys.modules if (k == "utils" or k.startswith("utils.")) and k not in before]:
+            del sys.modules[k]
+
+    request.addfinalizer(drop_new_utils_modules)
+    monkeypatch.syspath_prepend(str(fleet))
+    second = importlib.import_module("utils.embed")
+    assert second is not importlib.import_module("agent_fleet.utils.embed")  # the case is reproduced
+
+    calls = []
+
+    def fake(text, timeout=30.0):
+        calls.append(text)
+        return [9.0, 9.0]
+
+    _patch_embed_document(monkeypatch, fake)
+    monkeypatch.setattr(sub, "_ensure_predicate_collection", lambda c: None)
+    monkeypatch.delenv("LLM_EMBED_MODEL", raising=False)
+    op, kw = _run(Coll(_stored()), description="changed")
+    assert len(calls) == 1 and kw["vector"] == {VECTOR_SPACE: [9.0, 9.0]}
