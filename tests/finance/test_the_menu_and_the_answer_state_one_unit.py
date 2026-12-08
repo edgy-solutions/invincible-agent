@@ -23,7 +23,7 @@ pl = pytest.importorskip("polars")
 from agent_fleet.finance_agent import asset_inputs, measure_verbs, measures  # noqa: E402
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from tests.finance.test_a_contract_declares_its_currency import MONEY, ask, ew  # noqa: E402,F401
-from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import world  # noqa: E402,F401
+from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import world_ev  # noqa: E402,F401
 from tests.finance.test_the_built_ins_read_the_roles import call  # noqa: E402
 
 SEED_PROGRAM = "NP-MERIDIAN"
