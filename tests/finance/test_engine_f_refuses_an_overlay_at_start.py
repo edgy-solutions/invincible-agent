@@ -121,7 +121,9 @@ def test_an_incomplete_configuration_is_not_delivered(tmp_path, caplog):
 
 def test_a_failed_step_in_the_report_refuses_and_a_not_run_one_does_not(tmp_path, caplog):
     def steps(result):
-        return {"load": {"result": "pass", "detail": ""}, "mutants": {"result": result, "detail": ""}}
+        out = {n: {"result": "pass", "detail": ""} for n in overlay_start.REQUIRED_STEPS}
+        out["mutants"] = {"result": result, "detail": ""}
+        return out
 
     cfg, rows = build(tmp_path / "bad", report=False)
     write_report(cfg, steps=steps("fail"))
@@ -130,6 +132,64 @@ def test_a_failed_step_in_the_report_refuses_and_a_not_run_one_does_not(tmp_path
     write_report(cfg, steps=steps("not_run"))
     write_marker(cfg.copy_dir)
     assert _start(cfg, rows, caplog)  # the control: not_run does not refuse
+
+
+def test_the_three_required_steps_must_be_pass_or_warn_and_no_step_may_be_unknown(tmp_path, caplog):
+    def good():
+        return {n: {"result": "pass", "detail": ""} for n in overlay_start.REQUIRED_STEPS}
+
+    def refused(steps, name):
+        cfg, rows = build(tmp_path / name, report=False)
+        write_report(cfg, steps=steps)
+        write_marker(cfg.copy_dir)
+        line = _refusal(cfg, rows, caplog)
+        assert "step=overlay_kit_report_mismatch " in line
+        reset_imports()
+
+    refused({}, "empty")
+    for req in overlay_start.REQUIRED_STEPS:
+        missing = good()
+        del missing[req]
+        refused(missing, f"missing-{req}")
+        not_run = good()
+        not_run[req] = {"result": "not_run", "detail": ""}
+        refused(not_run, f"not-run-{req}")
+        bare = good()
+        bare[req] = "not_run"
+        refused(bare, f"bare-{req}")
+    unknown = good()
+    unknown["mutants"] = {"result": "skipped", "detail": ""}
+    refused(unknown, "unknown")
+    # the control: the required three as warn, mutants not_run
+    cfg, rows = build(tmp_path / "ok", report=False)
+    ok = {n: {"result": "warn", "detail": ""} for n in overlay_start.REQUIRED_STEPS}
+    ok["mutants"] = {"result": "not_run", "detail": ""}
+    write_report(cfg, steps=ok)
+    write_marker(cfg.copy_dir)
+    assert _start(cfg, rows, caplog)
+
+
+def test_a_row_naming_an_image_module_is_not_a_code_row(tmp_path):
+    image_module = "agent_fleet.finance_agent.measure_modules.vac"
+    assert (Path(measure_verbs.__file__).parent / "measure_modules" / "vac.py").is_file()
+
+    def with_module(module):
+        cfg, rows = build(tmp_path / module.replace(".", "_"))
+        row = rows / ROW_FILE
+        text = row.read_text(encoding="utf-8")
+        old = [ln for ln in text.splitlines() if ln.strip().startswith("module:")]
+        assert len(old) == 1, old
+        row.write_text(text.replace(old[0], old[0].split("module:")[0] + f"module: {module}"), encoding="utf-8")
+        return cfg, rows
+
+    # (i) under the packaged spelling; (ii) a top-level name the image can import, not the pinned package
+    for module in (image_module, "statistics.mean"):
+        cfg, rows = with_module(module)
+        assert overlay_start.check_rows(cfg, [rows]) == [], module
+    cfg, rows = with_module("other_measures.x")
+    with pytest.raises(overlay_start.OverlayRefused) as ei:
+        overlay_start.check_rows(cfg, [rows])
+    assert ei.value.step == "overlay_module_outside_package"
 
 
 def test_a_report_for_another_commit_refuses(tmp_path, caplog):

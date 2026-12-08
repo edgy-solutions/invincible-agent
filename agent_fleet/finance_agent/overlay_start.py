@@ -24,7 +24,9 @@ runs:
 THE CHECKS, in the order of 8.2's table. Each raises `OverlayRefused(step, file, check)`:
 1 `overlay_not_delivered` / `overlay_commit_mismatch` / `overlay_digest_mismatch`;
 2 `overlay_kit_report_mismatch`; 3 `overlay_package_shadows` (after it passes the copy is appended to
-`sys.path`, last, once); 4 `overlay_module_outside_package`; 5 `overlay_interface_unsupported`;
+`sys.path`, last, once); 4 `overlay_module_outside_package` (for a code row: one whose module the
+image does not hold, or whose top-level name is the pinned package; a row naming an image module is
+not one); 5 `overlay_interface_unsupported`;
 6 `overlay_row_invalid`. `start()` catches the refusal, writes ONE `overlay_refused` line and exits
 with `OVERLAY_REFUSED_EXIT`. The line holds names and hashes: never a file's contents, a row's
 values, or an exception's message.
@@ -197,8 +199,13 @@ def _hash_map_diff(kind: str, report: Any, delivered: dict[str, str]) -> str | N
     return None
 
 
+# The kit's steps a start cannot do without: each must be in the report and be pass or warn.
+REQUIRED_STEPS = ("load", "module_checks", "cases")
+
+
 def check_report(cfg: OverlayConfig) -> None:
-    """Step 2."""
+    """Step 2: the kit report is present, names the pin, has the three REQUIRED_STEPS as pass or warn,
+    holds no other step but pass, warn or not_run, and its hash maps match the delivered files."""
     def refuse(check: str):
         return OverlayRefused("overlay_kit_report_mismatch", REPORT, check)
 
@@ -216,10 +223,24 @@ def check_report(cfg: OverlayConfig) -> None:
     steps = report.get("steps")
     if not isinstance(steps, dict):
         raise refuse("report holds no steps")
+    def result_of(name: str):
+        step = steps[name]
+        return step.get("result") if isinstance(step, dict) else step
+
+    for name in REQUIRED_STEPS:
+        if name not in steps:
+            raise refuse(f"report step {name} is missing")
+        result = result_of(name)
+        if result not in ("pass", "warn"):
+            raise refuse(f"report step {name} is {result!r}, not pass or warn")
     for name in sorted(steps):
-        result = steps[name].get("result") if isinstance(steps[name], dict) else steps[name]
+        if name in REQUIRED_STEPS:
+            continue
+        result = result_of(name)
         if result == "fail":
             raise refuse(f"report step {name} failed")
+        if result not in ("pass", "warn", "not_run"):
+            raise refuse(f"report step {name} is {result!r}, not pass, warn or not_run")
     modules, cases = delivered_hashes(cfg)
     for kind, delivered in (("modules", modules), ("cases", cases)):
         diff = _hash_map_diff(kind, report.get(kind), delivered)
@@ -287,6 +308,10 @@ def check_package(cfg: OverlayConfig) -> None:
         raise refuse(pkg, "package directory missing")
     # The digest covers every file in the copy, so an import must not add a `__pycache__` to it: a
     # restart on the same volume would recompute a different digest and refuse.
+    # Process-wide, deliberately. sys.pycache_prefix is not used: it moves reads as well as writes, so the
+    # image's own __pycache__ would be skipped and every image module recompiled at start; this flag still
+    # reads existing .pyc. A .pyc the engine wrote into the container's writable layer does not survive a
+    # restart, so not writing one costs nothing beyond this process.
     sys.dont_write_bytecode = True
     if not any(_same_path(p, cfg.copy_dir) for p in sys.path):
         sys.path.append(str(cfg.copy_dir))
@@ -329,7 +354,12 @@ def overlay_rows(rows_dirs: Iterable[Path]) -> dict[str, tuple[Path, dict]]:
 
 
 def check_rows(cfg: OverlayConfig, rows_dirs: Iterable[Path]) -> list[CodeRow]:
-    """Steps 4 and 5 (the row half), on the RAW rows, before `load_measure_verbs` imports anything."""
+    """Steps 4 and 5 (the row half), on the RAW rows, before `load_measure_verbs` imports anything.
+
+    A CODE ROW is an overlay row whose module the image does not hold, or whose top-level name is the
+    pinned package. An overlay row that names an image module (e.g. agent_fleet.finance_agent.measure_modules.vac)
+    brings no new code: it is not a code row, step 4 does not apply, and step 6 checks it as today (an import
+    failure there is overlay_row_invalid). #666 §7.2 item 5: built-in rows are unchanged."""
     try:
         raw_rows = overlay_rows(rows_dirs)
     except ValueError as exc:
@@ -375,7 +405,8 @@ def load_rows(code: list[CodeRow], rows_dirs: Iterable[Path], *, builtins=None) 
     never its message: a module's own import error can hold anything."""
     try:
         rows = measure_verbs.load_measure_verbs(overlay_dirs=list(rows_dirs), builtins=builtins)
-    except Exception as exc:  # noqa: BLE001 -- the message is deliberately never read
+    except Exception as exc:  # noqa: BLE001
+        # The message is never logged or returned; it is only searched for a code row's file name.
         text = str(exc)
         names = [c.file for c in code]
         raise OverlayRefused("overlay_row_invalid", next((n for n in names if n in text), "-"),

@@ -53,7 +53,8 @@ def write_report(cfg: overlay_start.OverlayConfig, *, steps=None, commit=None) -
     modules, cases = overlay_start.delivered_hashes(cfg)
     doc = {"commit": commit or cfg.commit, "kit_version": "0.1.0", "interface_versions": [1],
            "modules": modules, "cases": cases,
-           "steps": steps or {"load": {"result": "pass", "detail": ""}}}
+           "steps": {n: {"result": "pass", "detail": ""} for n in overlay_start.REQUIRED_STEPS}
+           if steps is None else steps}
     (cfg.copy_dir / overlay_start.REPORT).write_text(json.dumps(doc), encoding="utf-8")
 
 
