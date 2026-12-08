@@ -1,0 +1,674 @@
+BurnRateSeries | * | count | offered
+BurnRateSeries | burn | sum over period | offered
+BurnRateSeries | burn | sum over subject | refused: burn is not additive over subject (additive over ['period'])
+BurnRateSeries | burn | average over period | offered
+BurnRateSeries | burn | average over subject | refused: burn is not additive over subject (additive over ['period'])
+BurnRateSeries | burn | rank | offered
+BurnRateSeries | burn | top_n | refused: the row declares no max_n
+BurnRateSeries | burn | difference | offered
+BurnRateSeries | cum_burn | sum over period | refused: cum_burn is not additive over period (additive over [])
+BurnRateSeries | cum_burn | sum over subject | refused: cum_burn is not additive over subject (additive over [])
+BurnRateSeries | cum_burn | average over period | refused: cum_burn is not additive over period (additive over [])
+BurnRateSeries | cum_burn | average over subject | refused: cum_burn is not additive over subject (additive over [])
+BurnRateSeries | cum_burn | rank | offered
+BurnRateSeries | cum_burn | top_n | refused: the row declares no max_n
+BurnRateSeries | cum_burn | difference | offered
+BurnRateSeries | cum_planned | sum over period | refused: cum_planned is not additive over period (additive over [])
+BurnRateSeries | cum_planned | sum over subject | refused: cum_planned is not additive over subject (additive over [])
+BurnRateSeries | cum_planned | average over period | refused: cum_planned is not additive over period (additive over [])
+BurnRateSeries | cum_planned | average over subject | refused: cum_planned is not additive over subject (additive over [])
+BurnRateSeries | cum_planned | rank | offered
+BurnRateSeries | cum_planned | top_n | refused: the row declares no max_n
+BurnRateSeries | cum_planned | difference | offered
+BurnRateSeries | planned | sum over period | offered
+BurnRateSeries | planned | sum over subject | refused: planned is not additive over subject (additive over ['period'])
+BurnRateSeries | planned | average over period | offered
+BurnRateSeries | planned | average over subject | refused: planned is not additive over subject (additive over ['period'])
+BurnRateSeries | planned | rank | offered
+BurnRateSeries | planned | top_n | refused: the row declares no max_n
+BurnRateSeries | planned | difference | offered
+BurnRateSeries | runway_periods | sum over period | refused: runway_periods is not additive over period (additive over [])
+BurnRateSeries | runway_periods | sum over subject | refused: runway_periods is not additive over subject (additive over [])
+BurnRateSeries | runway_periods | average over period | refused: runway_periods is not additive over period (additive over [])
+BurnRateSeries | runway_periods | average over subject | refused: runway_periods is not additive over subject (additive over [])
+BurnRateSeries | runway_periods | rank | offered
+BurnRateSeries | runway_periods | top_n | refused: the row declares no max_n
+BurnRateSeries | runway_periods | difference | offered
+BurnRateSeries | trailing_rate | sum over period | refused: trailing_rate is not additive over period (additive over [])
+BurnRateSeries | trailing_rate | sum over subject | refused: trailing_rate is not additive over subject (additive over [])
+BurnRateSeries | trailing_rate | average over period | refused: trailing_rate is not additive over period (additive over [])
+BurnRateSeries | trailing_rate | average over subject | refused: trailing_rate is not additive over subject (additive over [])
+BurnRateSeries | trailing_rate | rank | offered
+BurnRateSeries | trailing_rate | top_n | refused: the row declares no max_n
+BurnRateSeries | trailing_rate | difference | offered
+CanvasSeedResult | * | count | offered
+CanvasSeedResult | seeded | sum over subject | refused: seeded is not additive over subject (additive over [])
+CanvasSeedResult | seeded | average over subject | refused: seeded is not additive over subject (additive over [])
+CanvasSeedResult | seeded | rank | offered
+CanvasSeedResult | seeded | top_n | refused: the row declares no max_n
+CanvasSeedResult | seeded | difference | offered
+CanvasSeedResult | total | sum over subject | refused: total is not additive over subject (additive over [])
+CanvasSeedResult | total | average over subject | refused: total is not additive over subject (additive over [])
+CanvasSeedResult | total | rank | offered
+CanvasSeedResult | total | top_n | refused: the row declares no max_n
+CanvasSeedResult | total | difference | offered
+ChangeLog | * | count | offered
+ChangeLog | * | sum | refused: the row declares no measures
+ChangeLog | * | average | refused: the row declares no measures
+ChangeLog | * | rank | refused: the row declares no measures
+ChangeLog | * | top_n | refused: the row declares no measures
+ChangeLog | * | difference | refused: the row declares no measures
+ConstraintViolationSet | * | count | offered
+ConstraintViolationSet | shortfall_days | sum over subject | refused: shortfall_days is not additive over subject (additive over [])
+ConstraintViolationSet | shortfall_days | average over subject | refused: shortfall_days is not additive over subject (additive over [])
+ConstraintViolationSet | shortfall_days | rank | offered
+ConstraintViolationSet | shortfall_days | top_n | refused: the row declares no max_n
+ConstraintViolationSet | shortfall_days | difference | offered
+ContributionSequence | * | count | offered
+ContributionSequence | group_weight | sum over subject | refused: group_weight is not additive over subject (additive over [])
+ContributionSequence | group_weight | average over subject | refused: group_weight is not additive over subject (additive over [])
+ContributionSequence | group_weight | rank | offered
+ContributionSequence | group_weight | top_n | refused: the row declares no max_n
+ContributionSequence | group_weight | difference | offered
+CoverageGapSet | * | count | offered
+CoverageGapSet | * | sum | refused: the row declares no measures
+CoverageGapSet | * | average | refused: the row declares no measures
+CoverageGapSet | * | rank | refused: the row declares no measures
+CoverageGapSet | * | top_n | refused: the row declares no measures
+CoverageGapSet | * | difference | refused: the row declares no measures
+DecisionArtifact | * | count | offered
+DecisionArtifact | * | sum | refused: the row declares no measures
+DecisionArtifact | * | average | refused: the row declares no measures
+DecisionArtifact | * | rank | refused: the row declares no measures
+DecisionArtifact | * | top_n | refused: the row declares no measures
+DecisionArtifact | * | difference | refused: the row declares no measures
+DeclaredMeasureSeries | * | count | offered
+DeclaredMeasureSeries | * | sum | per row: each measure's own declaration in policy/measures decides (flag 17)
+DeclaredMeasureSeries | * | average | per row: each measure's own declaration in policy/measures decides (flag 17)
+DeclaredMeasureSeries | * | rank | per row: each measure's own declaration in policy/measures decides (flag 17)
+DeclaredMeasureSeries | * | top_n | per row: each measure's own declaration in policy/measures decides (flag 17)
+DeclaredMeasureSeries | * | difference | per row: each measure's own declaration in policy/measures decides (flag 17)
+DeferralRiskCard | * | count | offered
+DeferralRiskCard | * | sum | refused: the row declares no measures
+DeferralRiskCard | * | average | refused: the row declares no measures
+DeferralRiskCard | * | rank | refused: the row declares no measures
+DeferralRiskCard | * | top_n | refused: the row declares no measures
+DeferralRiskCard | * | difference | refused: the row declares no measures
+DependencyNeighborhoodSet | * | count | offered
+DependencyNeighborhoodSet | * | sum | refused: the row declares no measures
+DependencyNeighborhoodSet | * | average | refused: the row declares no measures
+DependencyNeighborhoodSet | * | rank | refused: the row declares no measures
+DependencyNeighborhoodSet | * | top_n | refused: the row declares no measures
+DependencyNeighborhoodSet | * | difference | refused: the row declares no measures
+DispositionReview | * | count | offered
+DispositionReview | count | sum over subject | refused: count is not additive over subject (additive over [])
+DispositionReview | count | average over subject | refused: count is not additive over subject (additive over [])
+DispositionReview | count | rank | offered
+DispositionReview | count | top_n | refused: the row declares no max_n
+DispositionReview | count | difference | offered
+DispositionReview | resolved | sum over subject | refused: resolved is not additive over subject (additive over [])
+DispositionReview | resolved | average over subject | refused: resolved is not additive over subject (additive over [])
+DispositionReview | resolved | rank | offered
+DispositionReview | resolved | top_n | refused: the row declares no max_n
+DispositionReview | resolved | difference | offered
+DispositionReview | unresolved | sum over subject | refused: unresolved is not additive over subject (additive over [])
+DispositionReview | unresolved | average over subject | refused: unresolved is not additive over subject (additive over [])
+DispositionReview | unresolved | rank | offered
+DispositionReview | unresolved | top_n | refused: the row declares no max_n
+DispositionReview | unresolved | difference | offered
+DrillRowPage | * | count | offered
+DrillRowPage | * | sum | refused: the row declares no measures
+DrillRowPage | * | average | refused: the row declares no measures
+DrillRowPage | * | rank | refused: the row declares no measures
+DrillRowPage | * | top_n | refused: the row declares no measures
+DrillRowPage | * | difference | refused: the row declares no measures
+EffectSet | * | count | offered
+EffectSet | * | sum | refused: the row declares no measures
+EffectSet | * | average | refused: the row declares no measures
+EffectSet | * | rank | refused: the row declares no measures
+EffectSet | * | top_n | refused: the row declares no measures
+EffectSet | * | difference | refused: the row declares no measures
+EstimateAtCompletion | * | count | offered
+EstimateAtCompletion | acwp | sum over program_id | offered
+EstimateAtCompletion | acwp | sum over subject | refused: acwp is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | acwp | average over program_id | offered
+EstimateAtCompletion | acwp | average over subject | refused: acwp is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | acwp | rank | offered
+EstimateAtCompletion | acwp | top_n | refused: the row declares no max_n
+EstimateAtCompletion | acwp | difference | offered
+EstimateAtCompletion | bac | sum over program_id | offered
+EstimateAtCompletion | bac | sum over subject | refused: bac is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | bac | average over program_id | offered
+EstimateAtCompletion | bac | average over subject | refused: bac is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | bac | rank | offered
+EstimateAtCompletion | bac | top_n | refused: the row declares no max_n
+EstimateAtCompletion | bac | difference | offered
+EstimateAtCompletion | bcwp | sum over program_id | offered
+EstimateAtCompletion | bcwp | sum over subject | refused: bcwp is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | bcwp | average over program_id | offered
+EstimateAtCompletion | bcwp | average over subject | refused: bcwp is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | bcwp | rank | offered
+EstimateAtCompletion | bcwp | top_n | refused: the row declares no max_n
+EstimateAtCompletion | bcwp | difference | offered
+EstimateAtCompletion | bcws | sum over program_id | offered
+EstimateAtCompletion | bcws | sum over subject | refused: bcws is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | bcws | average over program_id | offered
+EstimateAtCompletion | bcws | average over subject | refused: bcws is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | bcws | rank | offered
+EstimateAtCompletion | bcws | top_n | refused: the row declares no max_n
+EstimateAtCompletion | bcws | difference | offered
+EstimateAtCompletion | cpi | sum over program_id | refused: cpi rolls up from its components; it is not summed
+EstimateAtCompletion | cpi | sum over subject | refused: cpi rolls up from its components; it is not summed
+EstimateAtCompletion | cpi | average over program_id | refused: cpi rolls up from its components (bcwp / acwp); it is never averaged
+EstimateAtCompletion | cpi | average over subject | refused: cpi rolls up from its components (bcwp / acwp); it is never averaged
+EstimateAtCompletion | cpi | rank | offered
+EstimateAtCompletion | cpi | top_n | refused: the row declares no max_n
+EstimateAtCompletion | cpi | difference | offered
+EstimateAtCompletion | eac | sum over program_id | offered
+EstimateAtCompletion | eac | sum over subject | refused: eac is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | eac | average over program_id | offered
+EstimateAtCompletion | eac | average over subject | refused: eac is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | eac | rank | offered
+EstimateAtCompletion | eac | top_n | refused: the row declares no max_n
+EstimateAtCompletion | eac | difference | offered
+EstimateAtCompletion | etc | sum over program_id | offered
+EstimateAtCompletion | etc | sum over subject | refused: etc is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | etc | average over program_id | offered
+EstimateAtCompletion | etc | average over subject | refused: etc is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | etc | rank | offered
+EstimateAtCompletion | etc | top_n | refused: the row declares no max_n
+EstimateAtCompletion | etc | difference | offered
+EstimateAtCompletion | percent_complete | sum over program_id | refused: percent_complete rolls up from its components; it is not summed
+EstimateAtCompletion | percent_complete | sum over subject | refused: percent_complete rolls up from its components; it is not summed
+EstimateAtCompletion | percent_complete | average over program_id | refused: percent_complete rolls up from its components (bcwp / bac); it is never averaged
+EstimateAtCompletion | percent_complete | average over subject | refused: percent_complete rolls up from its components (bcwp / bac); it is never averaged
+EstimateAtCompletion | percent_complete | rank | offered
+EstimateAtCompletion | percent_complete | top_n | refused: the row declares no max_n
+EstimateAtCompletion | percent_complete | difference | offered
+EstimateAtCompletion | spi | sum over program_id | refused: spi rolls up from its components; it is not summed
+EstimateAtCompletion | spi | sum over subject | refused: spi rolls up from its components; it is not summed
+EstimateAtCompletion | spi | average over program_id | refused: spi rolls up from its components (bcwp / bcws); it is never averaged
+EstimateAtCompletion | spi | average over subject | refused: spi rolls up from its components (bcwp / bcws); it is never averaged
+EstimateAtCompletion | spi | rank | offered
+EstimateAtCompletion | spi | top_n | refused: the row declares no max_n
+EstimateAtCompletion | spi | difference | offered
+EstimateAtCompletion | vac | sum over program_id | offered
+EstimateAtCompletion | vac | sum over subject | refused: vac is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | vac | average over program_id | offered
+EstimateAtCompletion | vac | average over subject | refused: vac is not additive over subject (additive over ['program_id'])
+EstimateAtCompletion | vac | rank | offered
+EstimateAtCompletion | vac | top_n | refused: the row declares no max_n
+EstimateAtCompletion | vac | difference | offered
+EstimateAtCompletionComparison | * | count | offered
+EstimateAtCompletionComparison | acwp | sum over program_id | offered
+EstimateAtCompletionComparison | acwp | sum over subject | refused: acwp is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | acwp | average over program_id | offered
+EstimateAtCompletionComparison | acwp | average over subject | refused: acwp is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | acwp | rank | offered
+EstimateAtCompletionComparison | acwp | top_n | refused: the row declares no max_n
+EstimateAtCompletionComparison | acwp | difference | offered
+EstimateAtCompletionComparison | bac | sum over program_id | offered
+EstimateAtCompletionComparison | bac | sum over subject | refused: bac is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | bac | average over program_id | offered
+EstimateAtCompletionComparison | bac | average over subject | refused: bac is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | bac | rank | offered
+EstimateAtCompletionComparison | bac | top_n | refused: the row declares no max_n
+EstimateAtCompletionComparison | bac | difference | offered
+EstimateAtCompletionComparison | bcwp | sum over program_id | offered
+EstimateAtCompletionComparison | bcwp | sum over subject | refused: bcwp is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | bcwp | average over program_id | offered
+EstimateAtCompletionComparison | bcwp | average over subject | refused: bcwp is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | bcwp | rank | offered
+EstimateAtCompletionComparison | bcwp | top_n | refused: the row declares no max_n
+EstimateAtCompletionComparison | bcwp | difference | offered
+EstimateAtCompletionComparison | bcws | sum over program_id | offered
+EstimateAtCompletionComparison | bcws | sum over subject | refused: bcws is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | bcws | average over program_id | offered
+EstimateAtCompletionComparison | bcws | average over subject | refused: bcws is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | bcws | rank | offered
+EstimateAtCompletionComparison | bcws | top_n | refused: the row declares no max_n
+EstimateAtCompletionComparison | bcws | difference | offered
+EstimateAtCompletionComparison | cpi | sum over program_id | refused: cpi rolls up from its components; it is not summed
+EstimateAtCompletionComparison | cpi | sum over subject | refused: cpi rolls up from its components; it is not summed
+EstimateAtCompletionComparison | cpi | average over program_id | refused: cpi rolls up from its components (bcwp / acwp); it is never averaged
+EstimateAtCompletionComparison | cpi | average over subject | refused: cpi rolls up from its components (bcwp / acwp); it is never averaged
+EstimateAtCompletionComparison | cpi | rank | offered
+EstimateAtCompletionComparison | cpi | top_n | refused: the row declares no max_n
+EstimateAtCompletionComparison | cpi | difference | offered
+EstimateAtCompletionComparison | eac | sum over program_id | offered
+EstimateAtCompletionComparison | eac | sum over subject | refused: eac is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | eac | average over program_id | offered
+EstimateAtCompletionComparison | eac | average over subject | refused: eac is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | eac | rank | offered
+EstimateAtCompletionComparison | eac | top_n | refused: the row declares no max_n
+EstimateAtCompletionComparison | eac | difference | offered
+EstimateAtCompletionComparison | etc | sum over program_id | offered
+EstimateAtCompletionComparison | etc | sum over subject | refused: etc is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | etc | average over program_id | offered
+EstimateAtCompletionComparison | etc | average over subject | refused: etc is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | etc | rank | offered
+EstimateAtCompletionComparison | etc | top_n | refused: the row declares no max_n
+EstimateAtCompletionComparison | etc | difference | offered
+EstimateAtCompletionComparison | percent_complete | sum over program_id | refused: percent_complete rolls up from its components; it is not summed
+EstimateAtCompletionComparison | percent_complete | sum over subject | refused: percent_complete rolls up from its components; it is not summed
+EstimateAtCompletionComparison | percent_complete | average over program_id | refused: percent_complete rolls up from its components (bcwp / bac); it is never averaged
+EstimateAtCompletionComparison | percent_complete | average over subject | refused: percent_complete rolls up from its components (bcwp / bac); it is never averaged
+EstimateAtCompletionComparison | percent_complete | rank | offered
+EstimateAtCompletionComparison | percent_complete | top_n | refused: the row declares no max_n
+EstimateAtCompletionComparison | percent_complete | difference | offered
+EstimateAtCompletionComparison | spi | sum over program_id | refused: spi rolls up from its components; it is not summed
+EstimateAtCompletionComparison | spi | sum over subject | refused: spi rolls up from its components; it is not summed
+EstimateAtCompletionComparison | spi | average over program_id | refused: spi rolls up from its components (bcwp / bcws); it is never averaged
+EstimateAtCompletionComparison | spi | average over subject | refused: spi rolls up from its components (bcwp / bcws); it is never averaged
+EstimateAtCompletionComparison | spi | rank | offered
+EstimateAtCompletionComparison | spi | top_n | refused: the row declares no max_n
+EstimateAtCompletionComparison | spi | difference | offered
+EstimateAtCompletionComparison | vac | sum over program_id | offered
+EstimateAtCompletionComparison | vac | sum over subject | refused: vac is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | vac | average over program_id | offered
+EstimateAtCompletionComparison | vac | average over subject | refused: vac is not additive over subject (additive over ['program_id'])
+EstimateAtCompletionComparison | vac | rank | offered
+EstimateAtCompletionComparison | vac | top_n | refused: the row declares no max_n
+EstimateAtCompletionComparison | vac | difference | offered
+FailureRecordSet | * | count | offered
+FailureRecordSet | contribution | sum over subject | refused: contribution is not additive over subject (additive over ['entity_id'])
+FailureRecordSet | contribution | average over subject | refused: contribution is not additive over subject (additive over ['entity_id'])
+FailureRecordSet | contribution | rank | offered
+FailureRecordSet | contribution | top_n | refused: the row declares no max_n
+FailureRecordSet | contribution | difference | offered
+FailureTrend | * | count | offered
+FailureTrend | failure_count | sum over subject | refused: failure_count is not additive over subject (additive over ['period'])
+FailureTrend | failure_count | average over subject | refused: failure_count is not additive over subject (additive over ['period'])
+FailureTrend | failure_count | rank | offered
+FailureTrend | failure_count | top_n | refused: the row declares no max_n
+FailureTrend | failure_count | difference | offered
+FiscalCalendarPeriods | * | count | offered
+FiscalCalendarPeriods | * | sum | refused: the row declares no measures
+FiscalCalendarPeriods | * | average | refused: the row declares no measures
+FiscalCalendarPeriods | * | rank | refused: the row declares no measures
+FiscalCalendarPeriods | * | top_n | refused: the row declares no measures
+FiscalCalendarPeriods | * | difference | refused: the row declares no measures
+FootprintSet | * | count | offered
+FootprintSet | * | sum | refused: the row declares no measures
+FootprintSet | * | average | refused: the row declares no measures
+FootprintSet | * | rank | refused: the row declares no measures
+FootprintSet | * | top_n | refused: the row declares no measures
+FootprintSet | * | difference | refused: the row declares no measures
+FundingGapSet | * | count | offered
+FundingGapSet | at_risk | sum over subject | refused: at_risk rolls up from its components; it is not summed
+FundingGapSet | at_risk | average over subject | refused: at_risk rolls up from its components (required / secured); it is never averaged
+FundingGapSet | at_risk | rank | offered
+FundingGapSet | at_risk | top_n | refused: the row declares no max_n
+FundingGapSet | at_risk | difference | offered
+FundingGapSet | committed | sum over subject | refused: committed is not additive over subject (additive over ['subject_id', 'period'])
+FundingGapSet | committed | average over subject | refused: committed is not additive over subject (additive over ['subject_id', 'period'])
+FundingGapSet | committed | rank | offered
+FundingGapSet | committed | top_n | refused: the row declares no max_n
+FundingGapSet | committed | difference | offered
+FundingGapSet | gap | sum over subject | refused: gap is not additive over subject (additive over ['subject_id', 'period'])
+FundingGapSet | gap | average over subject | refused: gap is not additive over subject (additive over ['subject_id', 'period'])
+FundingGapSet | gap | rank | offered
+FundingGapSet | gap | top_n | refused: the row declares no max_n
+FundingGapSet | gap | difference | offered
+FundingGapSet | required | sum over subject | refused: required is not additive over subject (additive over ['subject_id', 'period'])
+FundingGapSet | required | average over subject | refused: required is not additive over subject (additive over ['subject_id', 'period'])
+FundingGapSet | required | rank | offered
+FundingGapSet | required | top_n | refused: the row declares no max_n
+FundingGapSet | required | difference | offered
+FundingGapSet | secured | sum over subject | refused: secured is not additive over subject (additive over ['subject_id', 'period'])
+FundingGapSet | secured | average over subject | refused: secured is not additive over subject (additive over ['subject_id', 'period'])
+FundingGapSet | secured | rank | offered
+FundingGapSet | secured | top_n | refused: the row declares no max_n
+FundingGapSet | secured | difference | offered
+FundingGapSet | shortfall | sum over subject | refused: shortfall rolls up from its components; it is not summed
+FundingGapSet | shortfall | average over subject | refused: shortfall rolls up from its components (required / committed); it is never averaged
+FundingGapSet | shortfall | rank | offered
+FundingGapSet | shortfall | top_n | refused: the row declares no max_n
+FundingGapSet | shortfall | difference | offered
+FundingStatusGrid | * | count | offered
+FundingStatusGrid | at_risk | sum over line_id | refused: at_risk rolls up from its components; it is not summed
+FundingStatusGrid | at_risk | sum over period | refused: at_risk rolls up from its components; it is not summed
+FundingStatusGrid | at_risk | sum over subject | refused: at_risk rolls up from its components; it is not summed
+FundingStatusGrid | at_risk | average over line_id | refused: at_risk rolls up from its components (authorized / expended); it is never averaged
+FundingStatusGrid | at_risk | average over period | refused: at_risk rolls up from its components (authorized / expended); it is never averaged
+FundingStatusGrid | at_risk | average over subject | refused: at_risk rolls up from its components (authorized / expended); it is never averaged
+FundingStatusGrid | at_risk | rank | offered
+FundingStatusGrid | at_risk | top_n | refused: the row declares no max_n
+FundingStatusGrid | at_risk | difference | offered
+FundingStatusGrid | authorized | sum over line_id | offered
+FundingStatusGrid | authorized | sum over period | refused: authorized is not additive over period (additive over ['line_id'])
+FundingStatusGrid | authorized | sum over subject | refused: authorized is not additive over subject (additive over ['line_id'])
+FundingStatusGrid | authorized | average over line_id | offered
+FundingStatusGrid | authorized | average over period | refused: authorized is not additive over period (additive over ['line_id'])
+FundingStatusGrid | authorized | average over subject | refused: authorized is not additive over subject (additive over ['line_id'])
+FundingStatusGrid | authorized | rank | offered
+FundingStatusGrid | authorized | top_n | refused: the row declares no max_n
+FundingStatusGrid | authorized | difference | offered
+FundingStatusGrid | expended | sum over line_id | offered
+FundingStatusGrid | expended | sum over period | refused: expended is not additive over period (additive over ['line_id'])
+FundingStatusGrid | expended | sum over subject | refused: expended is not additive over subject (additive over ['line_id'])
+FundingStatusGrid | expended | average over line_id | offered
+FundingStatusGrid | expended | average over period | refused: expended is not additive over period (additive over ['line_id'])
+FundingStatusGrid | expended | average over subject | refused: expended is not additive over subject (additive over ['line_id'])
+FundingStatusGrid | expended | rank | offered
+FundingStatusGrid | expended | top_n | refused: the row declares no max_n
+FundingStatusGrid | expended | difference | offered
+FundingStatusGrid | obligated | sum over line_id | offered
+FundingStatusGrid | obligated | sum over period | refused: obligated is not additive over period (additive over ['line_id'])
+FundingStatusGrid | obligated | sum over subject | refused: obligated is not additive over subject (additive over ['line_id'])
+FundingStatusGrid | obligated | average over line_id | offered
+FundingStatusGrid | obligated | average over period | refused: obligated is not additive over period (additive over ['line_id'])
+FundingStatusGrid | obligated | average over subject | refused: obligated is not additive over subject (additive over ['line_id'])
+FundingStatusGrid | obligated | rank | offered
+FundingStatusGrid | obligated | top_n | refused: the row declares no max_n
+FundingStatusGrid | obligated | difference | offered
+FundingStatusGrid | shortfall | sum over line_id | refused: shortfall rolls up from its components; it is not summed
+FundingStatusGrid | shortfall | sum over period | refused: shortfall rolls up from its components; it is not summed
+FundingStatusGrid | shortfall | sum over subject | refused: shortfall rolls up from its components; it is not summed
+FundingStatusGrid | shortfall | average over line_id | refused: shortfall rolls up from its components (authorized / obligated); it is never averaged
+FundingStatusGrid | shortfall | average over period | refused: shortfall rolls up from its components (authorized / obligated); it is never averaged
+FundingStatusGrid | shortfall | average over subject | refused: shortfall rolls up from its components (authorized / obligated); it is never averaged
+FundingStatusGrid | shortfall | rank | offered
+FundingStatusGrid | shortfall | top_n | refused: the row declares no max_n
+FundingStatusGrid | shortfall | difference | offered
+FundingStatusGrid | unexpended_balance | sum over line_id | offered
+FundingStatusGrid | unexpended_balance | sum over period | refused: unexpended_balance is not additive over period (additive over ['line_id'])
+FundingStatusGrid | unexpended_balance | sum over subject | refused: unexpended_balance is not additive over subject (additive over ['line_id'])
+FundingStatusGrid | unexpended_balance | average over line_id | offered
+FundingStatusGrid | unexpended_balance | average over period | refused: unexpended_balance is not additive over period (additive over ['line_id'])
+FundingStatusGrid | unexpended_balance | average over subject | refused: unexpended_balance is not additive over subject (additive over ['line_id'])
+FundingStatusGrid | unexpended_balance | rank | offered
+FundingStatusGrid | unexpended_balance | top_n | refused: the row declares no max_n
+FundingStatusGrid | unexpended_balance | difference | offered
+FundingStatusGrid | unobligated_balance | sum over line_id | offered
+FundingStatusGrid | unobligated_balance | sum over period | refused: unobligated_balance is not additive over period (additive over ['line_id'])
+FundingStatusGrid | unobligated_balance | sum over subject | refused: unobligated_balance is not additive over subject (additive over ['line_id'])
+FundingStatusGrid | unobligated_balance | average over line_id | offered
+FundingStatusGrid | unobligated_balance | average over period | refused: unobligated_balance is not additive over period (additive over ['line_id'])
+FundingStatusGrid | unobligated_balance | average over subject | refused: unobligated_balance is not additive over subject (additive over ['line_id'])
+FundingStatusGrid | unobligated_balance | rank | offered
+FundingStatusGrid | unobligated_balance | top_n | refused: the row declares no max_n
+FundingStatusGrid | unobligated_balance | difference | offered
+HierarchyChildren | * | count | offered
+HierarchyChildren | * | sum | refused: the row declares no measures
+HierarchyChildren | * | average | refused: the row declares no measures
+HierarchyChildren | * | rank | refused: the row declares no measures
+HierarchyChildren | * | top_n | refused: the row declares no measures
+HierarchyChildren | * | difference | refused: the row declares no measures
+InstanceEnumeration | * | count | offered
+InstanceEnumeration | * | sum | refused: the row declares no measures
+InstanceEnumeration | * | average | refused: the row declares no measures
+InstanceEnumeration | * | rank | refused: the row declares no measures
+InstanceEnumeration | * | top_n | refused: the row declares no measures
+InstanceEnumeration | * | difference | refused: the row declares no measures
+InstanceResolution | * | count | offered
+InstanceResolution | score | sum over subject | refused: score is not additive over subject (additive over [])
+InstanceResolution | score | average over subject | refused: score is not additive over subject (additive over [])
+InstanceResolution | score | rank | offered
+InstanceResolution | score | top_n | refused: the row declares no max_n
+InstanceResolution | score | difference | offered
+IntervalSchedule | * | count | offered
+IntervalSchedule | * | sum | refused: the row declares no measures
+IntervalSchedule | * | average | refused: the row declares no measures
+IntervalSchedule | * | rank | refused: the row declares no measures
+IntervalSchedule | * | top_n | refused: the row declares no measures
+IntervalSchedule | * | difference | refused: the row declares no measures
+LoadThresholdGrid | * | count | offered
+LoadThresholdGrid | load | sum over site_id | refused: load is not additive over site_id (additive over [])
+LoadThresholdGrid | load | sum over subject | refused: load is not additive over subject (additive over [])
+LoadThresholdGrid | load | average over site_id | refused: load is not additive over site_id (additive over [])
+LoadThresholdGrid | load | average over subject | refused: load is not additive over subject (additive over [])
+LoadThresholdGrid | load | rank | offered
+LoadThresholdGrid | load | top_n | refused: the row declares no max_n
+LoadThresholdGrid | load | difference | offered
+LoadThresholdGrid | threshold | sum over site_id | refused: threshold is not additive over site_id (additive over [])
+LoadThresholdGrid | threshold | sum over subject | refused: threshold is not additive over subject (additive over [])
+LoadThresholdGrid | threshold | average over site_id | refused: threshold is not additive over site_id (additive over [])
+LoadThresholdGrid | threshold | average over subject | refused: threshold is not additive over subject (additive over [])
+LoadThresholdGrid | threshold | rank | offered
+LoadThresholdGrid | threshold | top_n | refused: the row declares no max_n
+LoadThresholdGrid | threshold | difference | offered
+MaturityMatrix | * | count | offered
+MaturityMatrix | gap | sum over capability_id | refused: gap is not additive over capability_id (additive over [])
+MaturityMatrix | gap | sum over site_id | refused: gap is not additive over site_id (additive over [])
+MaturityMatrix | gap | sum over subject | refused: gap is not additive over subject (additive over [])
+MaturityMatrix | gap | average over capability_id | refused: gap is not additive over capability_id (additive over [])
+MaturityMatrix | gap | average over site_id | refused: gap is not additive over site_id (additive over [])
+MaturityMatrix | gap | average over subject | refused: gap is not additive over subject (additive over [])
+MaturityMatrix | gap | rank | offered
+MaturityMatrix | gap | top_n | refused: the row declares no max_n
+MaturityMatrix | gap | difference | offered
+MaturityMatrix | level | sum over capability_id | refused: level is not additive over capability_id (additive over [])
+MaturityMatrix | level | sum over site_id | refused: level is not additive over site_id (additive over [])
+MaturityMatrix | level | sum over subject | refused: level is not additive over subject (additive over [])
+MaturityMatrix | level | average over capability_id | refused: level is not additive over capability_id (additive over [])
+MaturityMatrix | level | average over site_id | refused: level is not additive over site_id (additive over [])
+MaturityMatrix | level | average over subject | refused: level is not additive over subject (additive over [])
+MaturityMatrix | level | rank | offered
+MaturityMatrix | level | top_n | refused: the row declares no max_n
+MaturityMatrix | level | difference | offered
+MaturityMatrix | target_level | sum over capability_id | refused: target_level is not additive over capability_id (additive over [])
+MaturityMatrix | target_level | sum over site_id | refused: target_level is not additive over site_id (additive over [])
+MaturityMatrix | target_level | sum over subject | refused: target_level is not additive over subject (additive over [])
+MaturityMatrix | target_level | average over capability_id | refused: target_level is not additive over capability_id (additive over [])
+MaturityMatrix | target_level | average over site_id | refused: target_level is not additive over site_id (additive over [])
+MaturityMatrix | target_level | average over subject | refused: target_level is not additive over subject (additive over [])
+MaturityMatrix | target_level | rank | offered
+MaturityMatrix | target_level | top_n | refused: the row declares no max_n
+MaturityMatrix | target_level | difference | offered
+NoticePartSet | * | count | offered
+NoticePartSet | * | sum | refused: the row declares no measures
+NoticePartSet | * | average | refused: the row declares no measures
+NoticePartSet | * | rank | refused: the row declares no measures
+NoticePartSet | * | top_n | refused: the row declares no measures
+NoticePartSet | * | difference | refused: the row declares no measures
+OrphanedHazardSet | * | count | offered
+OrphanedHazardSet | contribution | sum over entity_id | refused: contribution is not additive over entity_id (additive over [])
+OrphanedHazardSet | contribution | sum over subject | refused: contribution is not additive over subject (additive over [])
+OrphanedHazardSet | contribution | average over entity_id | refused: contribution is not additive over entity_id (additive over [])
+OrphanedHazardSet | contribution | average over subject | refused: contribution is not additive over subject (additive over [])
+OrphanedHazardSet | contribution | rank | offered
+OrphanedHazardSet | contribution | top_n | refused: the row declares no max_n
+OrphanedHazardSet | contribution | difference | offered
+PerformanceIndexSeries | * | count | offered
+PerformanceIndexSeries | acwp | sum over period | offered
+PerformanceIndexSeries | acwp | sum over subject | refused: acwp is not additive over subject (additive over ['period'])
+PerformanceIndexSeries | acwp | average over period | offered
+PerformanceIndexSeries | acwp | average over subject | refused: acwp is not additive over subject (additive over ['period'])
+PerformanceIndexSeries | acwp | rank | offered
+PerformanceIndexSeries | acwp | top_n | refused: the row declares no max_n
+PerformanceIndexSeries | acwp | difference | offered
+PerformanceIndexSeries | bcwp | sum over period | offered
+PerformanceIndexSeries | bcwp | sum over subject | refused: bcwp is not additive over subject (additive over ['period'])
+PerformanceIndexSeries | bcwp | average over period | offered
+PerformanceIndexSeries | bcwp | average over subject | refused: bcwp is not additive over subject (additive over ['period'])
+PerformanceIndexSeries | bcwp | rank | offered
+PerformanceIndexSeries | bcwp | top_n | refused: the row declares no max_n
+PerformanceIndexSeries | bcwp | difference | offered
+PerformanceIndexSeries | bcws | sum over period | offered
+PerformanceIndexSeries | bcws | sum over subject | refused: bcws is not additive over subject (additive over ['period'])
+PerformanceIndexSeries | bcws | average over period | offered
+PerformanceIndexSeries | bcws | average over subject | refused: bcws is not additive over subject (additive over ['period'])
+PerformanceIndexSeries | bcws | rank | offered
+PerformanceIndexSeries | bcws | top_n | refused: the row declares no max_n
+PerformanceIndexSeries | bcws | difference | offered
+PerformanceIndexSeries | cost_variance | sum over period | offered
+PerformanceIndexSeries | cost_variance | sum over subject | refused: cost_variance is not additive over subject (additive over ['period'])
+PerformanceIndexSeries | cost_variance | average over period | offered
+PerformanceIndexSeries | cost_variance | average over subject | refused: cost_variance is not additive over subject (additive over ['period'])
+PerformanceIndexSeries | cost_variance | rank | offered
+PerformanceIndexSeries | cost_variance | top_n | refused: the row declares no max_n
+PerformanceIndexSeries | cost_variance | difference | offered
+PerformanceIndexSeries | cpi | sum over period | refused: cpi rolls up from its components; it is not summed
+PerformanceIndexSeries | cpi | sum over subject | refused: cpi rolls up from its components; it is not summed
+PerformanceIndexSeries | cpi | average over period | refused: cpi rolls up from its components (bcwp / acwp); it is never averaged
+PerformanceIndexSeries | cpi | average over subject | refused: cpi rolls up from its components (bcwp / acwp); it is never averaged
+PerformanceIndexSeries | cpi | rank | offered
+PerformanceIndexSeries | cpi | top_n | refused: the row declares no max_n
+PerformanceIndexSeries | cpi | difference | offered
+PerformanceIndexSeries | cum_acwp | sum over period | refused: cum_acwp is not additive over period (additive over [])
+PerformanceIndexSeries | cum_acwp | sum over subject | refused: cum_acwp is not additive over subject (additive over [])
+PerformanceIndexSeries | cum_acwp | average over period | refused: cum_acwp is not additive over period (additive over [])
+PerformanceIndexSeries | cum_acwp | average over subject | refused: cum_acwp is not additive over subject (additive over [])
+PerformanceIndexSeries | cum_acwp | rank | offered
+PerformanceIndexSeries | cum_acwp | top_n | refused: the row declares no max_n
+PerformanceIndexSeries | cum_acwp | difference | offered
+PerformanceIndexSeries | cum_bcwp | sum over period | refused: cum_bcwp is not additive over period (additive over [])
+PerformanceIndexSeries | cum_bcwp | sum over subject | refused: cum_bcwp is not additive over subject (additive over [])
+PerformanceIndexSeries | cum_bcwp | average over period | refused: cum_bcwp is not additive over period (additive over [])
+PerformanceIndexSeries | cum_bcwp | average over subject | refused: cum_bcwp is not additive over subject (additive over [])
+PerformanceIndexSeries | cum_bcwp | rank | offered
+PerformanceIndexSeries | cum_bcwp | top_n | refused: the row declares no max_n
+PerformanceIndexSeries | cum_bcwp | difference | offered
+PerformanceIndexSeries | cum_bcws | sum over period | refused: cum_bcws is not additive over period (additive over [])
+PerformanceIndexSeries | cum_bcws | sum over subject | refused: cum_bcws is not additive over subject (additive over [])
+PerformanceIndexSeries | cum_bcws | average over period | refused: cum_bcws is not additive over period (additive over [])
+PerformanceIndexSeries | cum_bcws | average over subject | refused: cum_bcws is not additive over subject (additive over [])
+PerformanceIndexSeries | cum_bcws | rank | offered
+PerformanceIndexSeries | cum_bcws | top_n | refused: the row declares no max_n
+PerformanceIndexSeries | cum_bcws | difference | offered
+PerformanceIndexSeries | cum_cpi | sum over period | refused: cum_cpi is not additive over period (additive over [])
+PerformanceIndexSeries | cum_cpi | sum over subject | refused: cum_cpi is not additive over subject (additive over [])
+PerformanceIndexSeries | cum_cpi | average over period | refused: cum_cpi is not additive over period (additive over [])
+PerformanceIndexSeries | cum_cpi | average over subject | refused: cum_cpi is not additive over subject (additive over [])
+PerformanceIndexSeries | cum_cpi | rank | offered
+PerformanceIndexSeries | cum_cpi | top_n | refused: the row declares no max_n
+PerformanceIndexSeries | cum_cpi | difference | offered
+PerformanceIndexSeries | cum_spi | sum over period | refused: cum_spi is not additive over period (additive over [])
+PerformanceIndexSeries | cum_spi | sum over subject | refused: cum_spi is not additive over subject (additive over [])
+PerformanceIndexSeries | cum_spi | average over period | refused: cum_spi is not additive over period (additive over [])
+PerformanceIndexSeries | cum_spi | average over subject | refused: cum_spi is not additive over subject (additive over [])
+PerformanceIndexSeries | cum_spi | rank | offered
+PerformanceIndexSeries | cum_spi | top_n | refused: the row declares no max_n
+PerformanceIndexSeries | cum_spi | difference | offered
+PerformanceIndexSeries | schedule_variance | sum over period | offered
+PerformanceIndexSeries | schedule_variance | sum over subject | refused: schedule_variance is not additive over subject (additive over ['period'])
+PerformanceIndexSeries | schedule_variance | average over period | offered
+PerformanceIndexSeries | schedule_variance | average over subject | refused: schedule_variance is not additive over subject (additive over ['period'])
+PerformanceIndexSeries | schedule_variance | rank | offered
+PerformanceIndexSeries | schedule_variance | top_n | refused: the row declares no max_n
+PerformanceIndexSeries | schedule_variance | difference | offered
+PerformanceIndexSeries | spi | sum over period | refused: spi rolls up from its components; it is not summed
+PerformanceIndexSeries | spi | sum over subject | refused: spi rolls up from its components; it is not summed
+PerformanceIndexSeries | spi | average over period | refused: spi rolls up from its components (bcwp / bcws); it is never averaged
+PerformanceIndexSeries | spi | average over subject | refused: spi rolls up from its components (bcwp / bcws); it is never averaged
+PerformanceIndexSeries | spi | rank | offered
+PerformanceIndexSeries | spi | top_n | refused: the row declares no max_n
+PerformanceIndexSeries | spi | difference | offered
+PeriodCostSeries | * | count | offered
+PeriodCostSeries | capex | sum over subject | refused: capex is not additive over subject (additive over ['period'])
+PeriodCostSeries | capex | average over subject | refused: capex is not additive over subject (additive over ['period'])
+PeriodCostSeries | capex | rank | offered
+PeriodCostSeries | capex | top_n | refused: the row declares no max_n
+PeriodCostSeries | capex | difference | offered
+PeriodCostSeries | expense | sum over subject | refused: expense is not additive over subject (additive over ['period'])
+PeriodCostSeries | expense | average over subject | refused: expense is not additive over subject (additive over ['period'])
+PeriodCostSeries | expense | rank | offered
+PeriodCostSeries | expense | top_n | refused: the row declares no max_n
+PeriodCostSeries | expense | difference | offered
+PeriodCostSeries | total | sum over subject | refused: total is not additive over subject (additive over ['period'])
+PeriodCostSeries | total | average over subject | refused: total is not additive over subject (additive over ['period'])
+PeriodCostSeries | total | rank | offered
+PeriodCostSeries | total | top_n | refused: the row declares no max_n
+PeriodCostSeries | total | difference | offered
+PlateauTimeline | * | count | offered
+PlateauTimeline | * | sum | refused: the row declares no measures
+PlateauTimeline | * | average | refused: the row declares no measures
+PlateauTimeline | * | rank | refused: the row declares no measures
+PlateauTimeline | * | top_n | refused: the row declares no measures
+PlateauTimeline | * | difference | refused: the row declares no measures
+RiskAssessmentDraft | * | count | offered
+RiskAssessmentDraft | * | sum | refused: the row declares no measures
+RiskAssessmentDraft | * | average | refused: the row declares no measures
+RiskAssessmentDraft | * | rank | refused: the row declares no measures
+RiskAssessmentDraft | * | top_n | refused: the row declares no measures
+RiskAssessmentDraft | * | difference | refused: the row declares no measures
+VarianceDecomposition | * | count | offered
+VarianceDecomposition | acwp | sum over subject | refused: acwp is not additive over subject (additive over [])
+VarianceDecomposition | acwp | average over subject | refused: acwp is not additive over subject (additive over [])
+VarianceDecomposition | acwp | rank | offered
+VarianceDecomposition | acwp | top_n | refused: the row declares no max_n
+VarianceDecomposition | acwp | difference | offered
+VarianceDecomposition | bcwp | sum over subject | refused: bcwp is not additive over subject (additive over [])
+VarianceDecomposition | bcwp | average over subject | refused: bcwp is not additive over subject (additive over [])
+VarianceDecomposition | bcwp | rank | offered
+VarianceDecomposition | bcwp | top_n | refused: the row declares no max_n
+VarianceDecomposition | bcwp | difference | offered
+VarianceDecomposition | bcws | sum over subject | refused: bcws is not additive over subject (additive over [])
+VarianceDecomposition | bcws | average over subject | refused: bcws is not additive over subject (additive over [])
+VarianceDecomposition | bcws | rank | offered
+VarianceDecomposition | bcws | top_n | refused: the row declares no max_n
+VarianceDecomposition | bcws | difference | offered
+VarianceDecomposition | residual | sum over subject | refused: residual is not additive over subject (additive over [])
+VarianceDecomposition | residual | average over subject | refused: residual is not additive over subject (additive over [])
+VarianceDecomposition | residual | rank | offered
+VarianceDecomposition | residual | top_n | refused: the row declares no max_n
+VarianceDecomposition | residual | difference | offered
+VarianceDecomposition | share_of_root | sum over subject | refused: share_of_root is not additive over subject (additive over [])
+VarianceDecomposition | share_of_root | average over subject | refused: share_of_root is not additive over subject (additive over [])
+VarianceDecomposition | share_of_root | rank | offered
+VarianceDecomposition | share_of_root | top_n | refused: the row declares no max_n
+VarianceDecomposition | share_of_root | difference | offered
+VarianceDecomposition | variance | sum over subject | refused: variance is not additive over subject (additive over [])
+VarianceDecomposition | variance | average over subject | refused: variance is not additive over subject (additive over [])
+VarianceDecomposition | variance | rank | offered
+VarianceDecomposition | variance | top_n | refused: the row declares no max_n
+VarianceDecomposition | variance | difference | offered
+VarianceDriverRanking | * | count | offered
+VarianceDriverRanking | acwp | sum over subject | refused: acwp is not additive over subject (additive over ['entity_id'])
+VarianceDriverRanking | acwp | average over subject | refused: acwp is not additive over subject (additive over ['entity_id'])
+VarianceDriverRanking | acwp | rank | offered
+VarianceDriverRanking | acwp | top_n | refused: the row declares no max_n
+VarianceDriverRanking | acwp | difference | offered
+VarianceDriverRanking | bcwp | sum over subject | refused: bcwp is not additive over subject (additive over ['entity_id'])
+VarianceDriverRanking | bcwp | average over subject | refused: bcwp is not additive over subject (additive over ['entity_id'])
+VarianceDriverRanking | bcwp | rank | offered
+VarianceDriverRanking | bcwp | top_n | refused: the row declares no max_n
+VarianceDriverRanking | bcwp | difference | offered
+VarianceDriverRanking | bcws | sum over subject | refused: bcws is not additive over subject (additive over ['entity_id'])
+VarianceDriverRanking | bcws | average over subject | refused: bcws is not additive over subject (additive over ['entity_id'])
+VarianceDriverRanking | bcws | rank | offered
+VarianceDriverRanking | bcws | top_n | refused: the row declares no max_n
+VarianceDriverRanking | bcws | difference | offered
+VarianceDriverRanking | contribution | sum over subject | refused: contribution is not additive over subject (additive over ['entity_id'])
+VarianceDriverRanking | contribution | average over subject | refused: contribution is not additive over subject (additive over ['entity_id'])
+VarianceDriverRanking | contribution | rank | offered
+VarianceDriverRanking | contribution | top_n | refused: the row declares no max_n
+VarianceDriverRanking | contribution | difference | offered
+VarianceDriverRanking | share_of_total | sum over subject | refused: share_of_total is not additive over subject (additive over [])
+VarianceDriverRanking | share_of_total | average over subject | refused: share_of_total is not additive over subject (additive over [])
+VarianceDriverRanking | share_of_total | rank | offered
+VarianceDriverRanking | share_of_total | top_n | refused: the row declares no max_n
+VarianceDriverRanking | share_of_total | difference | offered
+VarianceDriverRanking | value | sum over subject | refused: value is not additive over subject (additive over ['entity_id'])
+VarianceDriverRanking | value | average over subject | refused: value is not additive over subject (additive over ['entity_id'])
+VarianceDriverRanking | value | rank | offered
+VarianceDriverRanking | value | top_n | refused: the row declares no max_n
+VarianceDriverRanking | value | difference | offered
+VarianceDriverRanking | variance_total | sum over subject | refused: variance_total is not additive over subject (additive over [])
+VarianceDriverRanking | variance_total | average over subject | refused: variance_total is not additive over subject (additive over [])
+VarianceDriverRanking | variance_total | rank | offered
+VarianceDriverRanking | variance_total | top_n | refused: the row declares no max_n
+VarianceDriverRanking | variance_total | difference | offered
+WhereUsedSet | * | count | offered
+WhereUsedSet | population | sum over instance | refused: population is not additive over instance (additive over [])
+WhereUsedSet | population | sum over subject | refused: population is not additive over subject (additive over [])
+WhereUsedSet | population | average over instance | refused: population is not additive over instance (additive over [])
+WhereUsedSet | population | average over subject | refused: population is not additive over subject (additive over [])
+WhereUsedSet | population | rank | offered
+WhereUsedSet | population | top_n | refused: the row declares no max_n
+WhereUsedSet | population | difference | offered
+WhereUsedSet | qty_per | sum over instance | refused: qty_per is not additive over instance (additive over [])
+WhereUsedSet | qty_per | sum over subject | refused: qty_per is not additive over subject (additive over [])
+WhereUsedSet | qty_per | average over instance | refused: qty_per is not additive over instance (additive over [])
+WhereUsedSet | qty_per | average over subject | refused: qty_per is not additive over subject (additive over [])
+WhereUsedSet | qty_per | rank | offered
+WhereUsedSet | qty_per | top_n | refused: the row declares no max_n
+WhereUsedSet | qty_per | difference | offered
+WhereUsedSet | stock | sum over instance | refused: stock is not additive over instance (additive over [])
+WhereUsedSet | stock | sum over subject | refused: stock is not additive over subject (additive over [])
+WhereUsedSet | stock | average over instance | refused: stock is not additive over instance (additive over [])
+WhereUsedSet | stock | average over subject | refused: stock is not additive over subject (additive over [])
+WhereUsedSet | stock | rank | offered
+WhereUsedSet | stock | top_n | refused: the row declares no max_n
+WhereUsedSet | stock | difference | offered

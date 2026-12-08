@@ -24,7 +24,7 @@ from typing import Any, Callable, Mapping, Sequence, Union
 import yaml
 
 from . import rollup as _rollup
-from .output_rows import OutputRow, rollup_dimensions
+from .output_rows import SUBJECT, OutputRow, rollup_dimensions
 
 _DIR_ENV = "REDUCERS_DIR"
 _PRECISION = 34  # the same precision as `rollup._CTX`
@@ -125,7 +125,8 @@ class Offer:
 
 def member_dimension(row: OutputRow, set_class: str) -> Union[str, NotOffered]:
     """The one grain name of `row` that refers to class `set_class`, matched by class only, never by column
-    name. An `attribute` or `value` refers_to never matches (flag 2)."""
+    name; when none does, the reserved `subject` (flag 1). An `attribute` or `value` refers_to never
+    matches (flag 2), so such a row's members are the `subject`."""
     who = row.output
     if row.grain == "dataset" or not isinstance(row.grain, tuple):
         return NotOffered(f"{who} is a dataset-grain row; it has no member dimension")
@@ -139,9 +140,9 @@ def member_dimension(row: OutputRow, set_class: str) -> Union[str, NotOffered]:
     if len(hits) == 1:
         return hits[0]
     if not hits:
-        # Flag 1, open with the architect: when the row has no such dimension, `subject` is in no
-        # `additive_over`, so `sum` cannot be offered. Pinned as today's behaviour.
-        return NotOffered(f"no grain dimension of {who} refers to {set_class}")
+        # Flag 1, ruled 2026-12-08: the subjects the answer was asked about are the reserved `subject`,
+        # which a measure names in `additive_over` to be summable across them.
+        return SUBJECT
     return NotOffered(f"more than one grain dimension of {who} refers to {set_class}: {', '.join(hits)}")
 
 

@@ -9,7 +9,7 @@ import pytest
 
 from agent_fleet.finance_agent.measure_modules import funding_grid
 from agent_fleet.planning_agent import measures as planning
-from agent_fleet.utils.output_rows import load_output_rows
+from agent_fleet.utils.output_rows import SUBJECT, load_output_rows
 from agent_fleet.utils.reducers import EngineFormula, NotOffered, RollMember, Refused, RolledUp, member_dimension, \
     roll_up_offer, roll_up_set
 
@@ -99,10 +99,12 @@ def test_an_engine_formula_passed_to_a_grammar_row_is_refused():
     assert isinstance(roll_up_set([m], measure=cpi_row.measures["cpi"]), RolledUp)   # control
 
 
-def test_shortfall_is_not_offered_over_a_set_because_its_dimensions_are_attributes():
+def test_shortfall_is_not_offered_over_a_set_because_its_components_are_not_additive_over_subject():
+    # FundingGapSet's dimensions are attributes, so a set of programs is the reserved `subject` (#736, flag
+    # 1); required and committed do not declare `subject` in additive_over, so no roll-up is offered over it
     row = ROWS["http://invincible-agent/mesh#FundingGapSet"]
-    reason = member_dimension(row, "http://invincible-agent/fin#Program")
-    assert isinstance(reason, NotOffered) and "no grain dimension of" in reason.reason
-    got = roll_up_offer(row, "shortfall", "http://invincible-agent/fin#Program")
-    assert got == reason
+    assert member_dimension(row, "http://invincible-agent/fin#Program") == SUBJECT
+    for key in ("shortfall", "at_risk"):
+        got = roll_up_offer(row, key, "http://invincible-agent/fin#Program")
+        assert isinstance(got, NotOffered) and "not additive over subject" in got.reason
     assert isinstance(roll_up_offer(row, "gap", "http://invincible-agent/fin#Program"), NotOffered)

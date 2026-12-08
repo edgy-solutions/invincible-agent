@@ -9,7 +9,7 @@ import pytest
 
 from agent_fleet.planning_agent import measures as planning
 from agent_fleet.utils import reducers, rollup
-from agent_fleet.utils.output_rows import Measure, load_output_rows
+from agent_fleet.utils.output_rows import SUBJECT, Measure, load_output_rows
 from agent_fleet.utils.reducers import (FUNCTIONS, EngineFormula, NotOffered, Offer, Refused, RollMember, RolledUp, roll_up_offer,
                                         roll_up_set)
 
@@ -54,9 +54,13 @@ def test_a_measure_without_rolls_up_is_not_offered_a_roll_up():
     assert isinstance(roll_up_offer(EAC, "cpi", PROGRAM), Offer)       # control
 
 
-def test_a_class_the_row_does_not_range_over_passes_member_dimension_through():
+def test_a_class_the_row_does_not_range_over_is_the_subject_and_cpi_is_not_rolled_up_over_it():
+    # #736 (flag 1): a class no grain dimension names is the reserved `subject`; cpi's components do not
+    # declare `subject` in additive_over, so the roll-up over it is refused
+    assert reducers.member_dimension(EAC, FIN + "Nothing") == SUBJECT
     got = roll_up_offer(EAC, "cpi", FIN + "Nothing")
-    assert isinstance(got, NotOffered) and "no grain dimension" in got.reason
+    assert isinstance(got, NotOffered) and "not additive over subject" in got.reason
+    assert isinstance(roll_up_offer(EAC, "cpi", PROGRAM), Offer)          # control: program_id is a grain dimension
 
 
 def test_an_unknown_measure_is_not_offered():
