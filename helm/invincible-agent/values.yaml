@@ -722,7 +722,8 @@ agentFleet:
     # Changing this model requires REBUILDING any Weaviate collections
     # populated under the old name — vectors are NOT compatible across
     # embedding models even when dimensions match.
-    LLM_EMBED_MODEL: "nomic-embed-text"
+    # Pinned by tag, never `latest`: same weights as the untagged name.
+    LLM_EMBED_MODEL: "nomic-embed-text:v1.5"
     # LLM_BASE_URL: "http://litellm:4000/v1"   # else falls back to OPENAI_BASE_URL
     # LLM_API_KEY: "any"                        # else falls back to OPENAI_API_KEY
     
