@@ -166,7 +166,11 @@ def average_offer(row: OutputRow, key: str, set_class: str) -> Union[Offer, NotO
     measures = row.measures if isinstance(row.measures, dict) else {}
     measure = measures.get(key)
     if measure is not None and measure.rolls_up is not None:
-        parts = " / ".join(target for _, target in measure.rolls_up.components)
+        spec = measure.rolls_up
+        # The declared formula where there is one; an engine formula has none to quote, so its components
+        # are named and not joined by an operator (a clamped difference is not a quotient).
+        parts = spec.formula if spec.formula is not None else \
+            "the engine's formula over " + ", ".join(target for _, target in spec.components)
         return NotOffered(f"{key} rolls up from its components ({parts}); it is never averaged")
     dim = sum_applies(row, key, set_class)
     if isinstance(dim, NotOffered):
