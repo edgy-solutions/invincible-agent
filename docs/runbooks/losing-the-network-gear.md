@@ -12,7 +12,7 @@ audience_hint: ARCHITECT
 
 > Written 2026-12-07 by lane/saf, **from a record and from the repo, not from a drill.** Nothing
 > on the cluster was touched to write it. The 6 December timeline below is Lane 1's read-only
-> rebuild (placed packet `2026-12-07-answer-to-architect-chris-from-lane-01-embeddings-addendum-filing-and-6-december-restart.md`), with the time of contact lost corrected by Lane 1's later placed answer `2026-12-08-answer-to-architect-chris-from-lane-01-the-issuers-node-and-when-contact-was-lost-on-6-december.md`, which supersedes the 12-07 inference on that time;
+> rebuild (its placed answer to the architect of 7 December), with the time of contact lost corrected by its later placed answer of 8 December, which supersedes the 12-07 inference on that time;
 > the checks and the do-not-touch list come from the repo and the memory files named beside each
 > line. A step marked **UNTESTED** has not been run for this event.
 
@@ -45,7 +45,7 @@ hour, so the sequence was rebuilt from pod and node timestamps, not from events.
 
 ### What was seen on 6 December: Chris to fill
 
-Logs show at least three workers stayed powered and lost contact; whether the power cut took the network gear, and whether the other workers lost power, is Chris's to say. This page is then corrected:
+Logs show at least three workers stayed powered and lost contact; whether a power cut took the network gear, and whether the other workers lost power, is Chris's to say. This page is then corrected:
 
 - [ ] what was lost (and whether the machines were powered throughout);
 - [ ] how it was noticed, and what the first symptom in Cortex was;
@@ -63,13 +63,17 @@ roll in that window adds a second event to the first.
 
 ## §1 Check (read-only)
 
-Use the sandbox context named in the out-of-repo infra notes. Print names and states only.
+Use the sandbox context named in the out-of-repo infra notes. Print names and states only. Node
+names stay in your terminal: anything quoted into a report says "worker 1", "worker 2", as the
+table above does.
 
 1. **Which nodes are Ready.** `kubectl get nodes`. A worker `NotReady` with the control plane
    `Ready` is this event. All of them `NotReady` is something else; stop and report.
 2. **How long.** Note the time the first worker went `NotReady`. Under five minutes: wait.
-3. **Which pods are not Running, and where.** `kubectl get pods -A -o wide`, filtered to
-   anything not `Running`. Stateful pods stay `Pending` or `Terminating` until their own node
+3. **Which pods are not Running, and where.**
+   `kubectl get pods -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,PHASE:.status.phase,NODE:.spec.nodeName,DELETING:.metadata.deletionTimestamp`
+   (no addresses; never `-o wide`), filtered to anything whose PHASE is not `Running` or whose
+   DELETING is set (a `Terminating` pod keeps the phase `Running`). Stateful pods stay `Pending` or `Terminating` until their own node
    returns: their volumes are pinned to it. Losing a node removes a share of the substrate, and
    a node loss blocks every chart upgrade at the weight-2 hook.
 4. **What the release says.** `helm history <release>`. Note the current revision. Expect no new one. A new one means
