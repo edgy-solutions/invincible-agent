@@ -120,7 +120,7 @@ Three rules apply to all of it:
 | 5. One worked example, end to end | fin, with cortex's card | done 2026-12-04: referents and labels in the payloads, a filter on an attribute (5.5), the card on a canvas (5.6) |
 | 6. An outline for a contributor's guide | fin | outline below, ready for review |
 | 7. Delivery from the deployment's repository | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8, then with gov's); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618) |
-| 8. How the engine refuses an overlay | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8, then with gov's); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618) |
+| 8. How the engine refuses an overlay | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with saf's read of 7 and 8, then with gov's); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618); example corrected 2026-12-08, from gov's read of #741 |
 | 9. The re-run route | Lane 1 | in, 2026-12-04 (Lane 1's packet, word for word, revised with gov's read); gov's read (gov's PR comment 7414506126) is applied, and gov confirmed it at `037148f7` (gov's PR comment 7416078618); revised again with cortex's read of 9 and gov's read of that revision: a left-out param keeps its stored value, a list is checked element by element, the 50 is settled; open items in 9.7 |
 | 10. Controls on the card, folded into the phase display | cortex | in, 2026-12-04, with the addendum 10.11 |
 | 11. The cost of the direct path, by stage | perf | part 1 in, 2026-12-04: the six picks on 0.4.96 (perf's packet, word for word); part 2 in, 2026-12-04: the picks on a healthy cluster (they meet 2 s) and the side-by-side test at N=4 (perf's packet, word for word); part 3 in, 2026-12-05: picks alone and at 4, 5 and 7 at once (perf's report to Chris and the architect, word for word), replacing part 2's N=4 test; perf recommends (i), one admission per canvas change with its cards run 1 or 2 at a time (11.13); the per-step split, limits and target are in perf's joint report to Chris and the architect of 2026-12-05 (sha256 prefix 827305001113, cited in 11.12); the architect's ruling of 12-05 accepts about 2 s for a filled pick for now, with no optimisation on the pick path (14.1) |
@@ -1422,7 +1422,7 @@ To undo, pin the previous sha and roll again. A commit is never re-tagged and ne
 
 **What the refusal says.** One log line, then the process exits with a non-zero code kept for this case, so it is never mistaken for a crash:
 ```
-overlay_refused step=overlay_module_outside_package file=measures/cpi.py check="module agent_fleet.finance_agent.cost is outside package deploy_measures" commit=<40-hex> digest=<first 12 hex>
+overlay_refused step=overlay_module_outside_package file=measures/cpi.py check="module other_measures.cpi is outside package deploy_measures" commit=<40-hex> digest=<first 12 hex>
 ```
 - It names the file, the check, and what was expected and found: names and hashes only.
 - It never logs file contents, row values or an exception's message, for the reason 4.2 gives.
