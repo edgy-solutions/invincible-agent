@@ -23,7 +23,7 @@ from agent_fleet.finance_agent import asset_inputs, measures  # noqa: E402
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from agent_fleet.utils import dataset_contracts  # noqa: E402
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import (  # noqa: E402,F401
-    ALICE, ONE, world,
+    ALICE, ONE, world_ev,
 )
 from tests.finance.test_a_ranked_driver_opens_to_its_rows import _with_variance  # noqa: E402
 from tests.finance.test_contract_new_form import OLD_TEXT, new_text  # noqa: E402
@@ -73,10 +73,9 @@ def test_1_a_refusal_in_the_old_form_is_the_same(tmp_path):
 # -- the answers -----------------------------------------------------------------------------------------
 
 @pytest.fixture
-def ew(world, monkeypatch, tmp_path):
+def ew(world_ev, monkeypatch, tmp_path):
     """The EV world; `ew.serve(currency)` re-serves the same asset under the EV contract declaring it."""
-    if world.contract.contract_id != "ev_fixture":
-        pytest.skip("the EV fixture's contract is what these tests extend")
+    world = world_ev
     world.gate.frame = _with_variance(world.frame).lazy()
 
     def serve(currency):
