@@ -167,6 +167,24 @@ except ImportError:
         observe_query_embedding,
     )
 
+# Follow-on offers (ADR-0011, revision 2026-12-07): off unless FOLLOW_ON_OFFERS is set.
+try:
+    from utils.follow_ons import (  # container flat layout
+        accept as follow_on_accept,
+        offer_follow_ons,
+        offers_enabled,
+        row_class as follow_on_row_class,
+    )
+    from utils.output_rows import load_output_rows
+except ImportError:  # pragma: no cover - source layout
+    from agent_fleet.utils.follow_ons import (
+        accept as follow_on_accept,
+        offer_follow_ons,
+        offers_enabled,
+        row_class as follow_on_row_class,
+    )
+    from agent_fleet.utils.output_rows import load_output_rows
+
 # ---------------------------------------------------------------------------
 # Fleet-standard utilities
 # ---------------------------------------------------------------------------
@@ -7122,6 +7140,11 @@ class CompatibleVerb(BaseModel):
     #: operate on ProductionLot provide supplier-concentration information". It was
     #: right about the framing and the framing was wrong.
     compatibility: str = "subject"
+    #: `compatibility` may also be `follow_on` (FOLLOW_ON_OFFERS on): the verb acts on the rows of
+    #: `follows`, whose row class is `follow_on_class`, keyed by `follow_on_key`.
+    follows: str | None = None
+    follow_on_class: str | None = None
+    follow_on_key: str | None = None
     # WHAT THE VERB TAKES — the same family as `arity` and `required_args` below: a
     # DECLARED fact asserted at registration and never inferred. Carried as the JSON
     # STRING the graph holds, because a Neo4j property cannot hold a list of maps;
@@ -7453,95 +7476,116 @@ async def find_compatible_verbs(
         raise HTTPException(status_code=503, detail="Neo4j driver not initialized.")
 
     max_hops = max(0, min(10, int(request.max_hops or 5)))
-    if COMPATIBLE_VERBS_VIA_MESH:
-        rows, cypher = await asyncio.to_thread(
-            _compat_rows_via_mesh_sync, request.subject_uri, max_hops, request.on_behalf_of
-        )
-    else:
-        cypher = (
-            _FIND_COMPAT_VERBS_CYPHER
-            .replace("$MAXHOPS$", str(max_hops))
-            .replace("$UNREACHABLE$", str(UNREACHABLE))
-        )
-        def _run() -> list[dict]:
-            with _NEO4J_DRIVER.session() as session:
-                return [
-                    dict(r)
-                    for r in session.run(cypher, subject_uri=request.subject_uri)
-                ]
-
-        try:
-            rows = await asyncio.to_thread(_run)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Neo4j compatibility query failed: {exc}",
-            ) from exc
-
-    # ── DEDUPE THE TWO LEGS, SUBJECT WINNING ────────────────────────────────────────────
-    #
-    # A verb that declares a required slot whose referent IS its own subject class is admitted
-    # by BOTH legs — `costLotBreakdown` operates on ProductionLot and takes a `lot`. Measured
-    # 2026-09-15 on the live graph: twelve rows for cost#ProductionLot, SEVEN DISTINCT VERBS,
-    # five of them returned twice.
-    #
-    # It is not a correctness bug — the classifier picks one verb and a duplicate candidate
-    # cannot produce a wrong answer — but it is a WRONG COUNT everywhere a count is shown, and
-    # padding in the enum the LLM reads. `candidate_count: 12` on a card is a statement about
-    # seven things.
-    #
-    # SUBJECT WINS, and the direction matters rather than being arbitrary: a verb reachable
-    # BOTH ways is one that operates on the subject, and that is the stronger claim. Reporting
-    # it as `referent` would say the answer is about some other class when it is about this one,
-    # which is the binding that decides whether an instance is bound or goes in a slot.
-    _seen: dict = {}
-    _deduped: list[dict] = []
-    for _r in rows:
-        _key = (_r.get("verb_iri"), _r.get("endpoint_url"))
-        _prev = _seen.get(_key)
-        if _prev is None:
-            _seen[_key] = len(_deduped)
-            _deduped.append(_r)
-        elif _r.get("compatibility") == "subject" and _deduped[_prev].get("compatibility") != "subject":
-            _deduped[_prev] = _r
-    rows = _deduped
-
-    entitled = {d.upper() for d in (request.entitled_domains or [])}
-    verbs: list[CompatibleVerb] = []
-    for row in rows:
-        verb_domains = [d.upper() for d in (row.get("domains") or [])]
-        # required_args: robust to native list (Neo4j array) OR comma-joined
-        # string (some registrars serialize lists as CSV for parity).
-        _raw_req = row.get("required_args")
-        if isinstance(_raw_req, str):
-            verb_required_args = [a.strip() for a in _raw_req.split(",") if a.strip()]
+    async def _walk(subject_uri: str) -> tuple[list[CompatibleVerb], str]:
+        """Today's rows, dedupe and entitled-domain filter, for one subject class."""
+        if COMPATIBLE_VERBS_VIA_MESH:
+            rows, cypher = await asyncio.to_thread(
+                _compat_rows_via_mesh_sync, subject_uri, max_hops, request.on_behalf_of
+            )
         else:
-            verb_required_args = [str(a).strip() for a in (_raw_req or []) if str(a).strip()]
-        # Scope filter: same semantics as /search_predicates. Empty entitled
-        # = pass through; empty verb domains = domain-agnostic (always
-        # keep); intersection > 0 = compatible.
-        if entitled and verb_domains:
-            if not entitled.intersection(verb_domains):
-                continue
-        verbs.append(CompatibleVerb(
-            verb_iri=str(row["verb_iri"]),
-            verb_local=str(row["verb_local"]),
-            input_uri=str(row["input_uri"]),
-            output_uri=str(row["output_uri"]),
-            endpoint_url=row.get("endpoint_url"),
-            owner_persona=row.get("owner_persona"),
-            domains=verb_domains,
-            cost_class=row.get("cost_class"),
-            requires_human_approval=bool(row.get("requires_human_approval", False)),
-            arity=row.get("arity"),
-            required_args=verb_required_args,
-            # THE SEVENTH AND LAST ENUMERATION on this key's journey. The Cypher must
-            # RETURN it, the model must declare it, and this constructor must pass it —
-            # miss any one and the verb reports declaring nothing, with no error anywhere.
-            slots=str(row.get("slots") or "[]"),
-            hops=int(row.get("hops") or 0),
-            compatibility=str(row.get("compatibility") or "subject"),
-        ))
+            cypher = (
+                _FIND_COMPAT_VERBS_CYPHER
+                .replace("$MAXHOPS$", str(max_hops))
+                .replace("$UNREACHABLE$", str(UNREACHABLE))
+            )
+            def _run() -> list[dict]:
+                with _NEO4J_DRIVER.session() as session:
+                    return [
+                        dict(r)
+                        for r in session.run(cypher, subject_uri=subject_uri)
+                    ]
+
+            try:
+                rows = await asyncio.to_thread(_run)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Neo4j compatibility query failed: {exc}",
+                ) from exc
+
+        # ── DEDUPE THE TWO LEGS, SUBJECT WINNING ────────────────────────────────────────────
+        #
+        # A verb that declares a required slot whose referent IS its own subject class is admitted
+        # by BOTH legs — `costLotBreakdown` operates on ProductionLot and takes a `lot`. Measured
+        # 2026-09-15 on the live graph: twelve rows for cost#ProductionLot, SEVEN DISTINCT VERBS,
+        # five of them returned twice.
+        #
+        # It is not a correctness bug — the classifier picks one verb and a duplicate candidate
+        # cannot produce a wrong answer — but it is a WRONG COUNT everywhere a count is shown, and
+        # padding in the enum the LLM reads. `candidate_count: 12` on a card is a statement about
+        # seven things.
+        #
+        # SUBJECT WINS, and the direction matters rather than being arbitrary: a verb reachable
+        # BOTH ways is one that operates on the subject, and that is the stronger claim. Reporting
+        # it as `referent` would say the answer is about some other class when it is about this one,
+        # which is the binding that decides whether an instance is bound or goes in a slot.
+        _seen: dict = {}
+        _deduped: list[dict] = []
+        for _r in rows:
+            _key = (_r.get("verb_iri"), _r.get("endpoint_url"))
+            _prev = _seen.get(_key)
+            if _prev is None:
+                _seen[_key] = len(_deduped)
+                _deduped.append(_r)
+            elif _r.get("compatibility") == "subject" and _deduped[_prev].get("compatibility") != "subject":
+                _deduped[_prev] = _r
+        rows = _deduped
+
+        entitled = {d.upper() for d in (request.entitled_domains or [])}
+        verbs: list[CompatibleVerb] = []
+        for row in rows:
+            verb_domains = [d.upper() for d in (row.get("domains") or [])]
+            # required_args: robust to native list (Neo4j array) OR comma-joined
+            # string (some registrars serialize lists as CSV for parity).
+            _raw_req = row.get("required_args")
+            if isinstance(_raw_req, str):
+                verb_required_args = [a.strip() for a in _raw_req.split(",") if a.strip()]
+            else:
+                verb_required_args = [str(a).strip() for a in (_raw_req or []) if str(a).strip()]
+            # Scope filter: same semantics as /search_predicates. Empty entitled
+            # = pass through; empty verb domains = domain-agnostic (always
+            # keep); intersection > 0 = compatible.
+            if entitled and verb_domains:
+                if not entitled.intersection(verb_domains):
+                    continue
+            verbs.append(CompatibleVerb(
+                verb_iri=str(row["verb_iri"]),
+                verb_local=str(row["verb_local"]),
+                input_uri=str(row["input_uri"]),
+                output_uri=str(row["output_uri"]),
+                endpoint_url=row.get("endpoint_url"),
+                owner_persona=row.get("owner_persona"),
+                domains=verb_domains,
+                cost_class=row.get("cost_class"),
+                requires_human_approval=bool(row.get("requires_human_approval", False)),
+                arity=row.get("arity"),
+                required_args=verb_required_args,
+                # THE SEVENTH AND LAST ENUMERATION on this key's journey. The Cypher must
+                # RETURN it, the model must declare it, and this constructor must pass it —
+                # miss any one and the verb reports declaring nothing, with no error anywhere.
+                slots=str(row.get("slots") or "[]"),
+                hops=int(row.get("hops") or 0),
+                compatibility=str(row.get("compatibility") or "subject"),
+            ))
+        return verbs, cypher
+
+    verbs, cypher = await _walk(request.subject_uri)
+    if offers_enabled():
+        try:
+            _rows = load_output_rows()
+            _s = [v.model_dump() for v in verbs]
+            _walks: dict[str, list[dict]] = {}
+            for _v in _s:
+                _o = _rows.get(_v["output_uri"])
+                _k = follow_on_row_class(_o) if _o is not None else None
+                if _k is not None and _k[1] not in _walks:
+                    _walks[_k[1]] = [w.model_dump() for w in (await _walk(_k[1]))[0]]
+            _offered = offer_follow_ons(_s, _rows, lambda k: _walks[k])
+            _more = [CompatibleVerb(**o) for o in _offered]
+        except Exception as exc:  # never a 500 and never a partial follow-on list
+            logging.getLogger(__name__).warning("follow-on offers skipped: %s", exc)
+        else:
+            verbs = verbs + _more
 
     return FindCompatibleVerbsResponse(
         subject_uri=request.subject_uri,
@@ -7604,6 +7648,8 @@ class ClassifyPredicateRequest(BaseModel):
     #: Absent or unknown reads as "subject", which is the pre-widening behaviour, so a
     #: supervisor that has not learned the field gets exactly the old enum text.
     verb_compatibility: dict[str, str] = Field(default_factory=dict)
+    #: follow-on verb_iri -> the verb_iri whose rows it runs on (FOLLOW_ON_OFFERS). Empty = today.
+    follow_on_of: dict[str, str] = Field(default_factory=dict)
 
 
 class ClassifyPredicateResponse(BaseModel):
@@ -8022,7 +8068,13 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # This is the same refusal the `_pick_best_per_verb` comment above already records,
         # reached by a new road.
         _compat = (request.verb_compatibility or {}).get(verb_iri) or "subject"
-        if _compat == "referent" and input_uri:
+        _follows = (request.follow_on_of or {}).get(verb_iri)
+        if _compat == "follow_on" and _follows:
+            desc_bits.append(
+                f"FOR EACH ROW OF {_follows}: runs once per member that {_follows} returns, "
+                f"with that member as its subject. Choose it only when the question also asks {_follows}."
+            )
+        elif _compat == "referent" and input_uri:
             # The verb answers about ITS OWN class and takes the resolved subject as a
             # PARAMETER. Said in the terms the answer path already uses, because the binding
             # is the same fact: the instance goes in the slot, not in the subject.
@@ -8094,6 +8146,18 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         ) from exc
 
     resolved_verb_iri = str(result.resolved_verb_iri)
+    if resolved_verb_iri in (request.follow_on_of or {}):
+        # One verb is returned today, so a follow-on is always chosen without its subject verb.
+        _refusal = follow_on_accept([resolved_verb_iri], request.follow_on_of).refused
+        _why = _refusal[0][1] if _refusal else "follow-on chosen without its subject verb"
+        _audit(cands=candidates, picked=None, fallback_reason="follow_on_without_subject",
+               confidence=result.confidence_score, reasoning=_why)
+        return ClassifyPredicateResponse(
+            resolved_verb_iri="UNKNOWN",
+            confidence_score=0.0,
+            reasoning=_why,
+            candidate_verb_iris=candidate_iris,
+        )
     # Find the full predicate record for the chosen verb so the supervisor
     # can dispatch without a second Weaviate hit. UNKNOWN → None.
     matched_predicate: dict | None = None

@@ -1210,6 +1210,8 @@ def _classify_route(
         for v in (compatible_verbs or [])
         if v.get("verb_iri")
     }
+    # follow-on verb -> the verb whose rows it runs on; {} when none was offered.
+    follow_on_of = {v["verb_iri"]: v["follows"] for v in compatible_verbs or [] if v.get("follows")}
 
     # When the subject is resolved AND Neo4j returns ZERO compatible
     # verbs, that's a hard no-match: no engine in the registry can
@@ -1291,6 +1293,7 @@ def _classify_route(
                 # which is exactly the pre-widening behaviour, so an engine-o that has
                 # not yet learned the field keeps working and reads the old story.
                 "verb_compatibility": verb_compatibility,
+                "follow_on_of": follow_on_of,
                 # The person the read is attributed to. Engine-o's predicate search is the
                 # second route behind ONTOLOGY_CLASS_POOL_VIA_MESH, and with that flag on the
                 # mesh arm refuses a blank subject rather than minting an anonymous person --

@@ -404,7 +404,7 @@ The prompts stay behind a setting that is off by default. They are switched on o
    - K is read from R. It is never declared a second time.
    - A seal holds R's class equal to the class the answer itself names (`target.class`). For the notice's parts this is `tests/sustainment/test_lane74_output_rows_match_the_verbs.py::test_notice_part_rows_carry_every_grain_and_dimension`. Any row that yields a K gets the same seal before its follow-ons are offered.
    - K is never a personal-data column. This is the rule grouping already follows (`agent_fleet/finance_agent/grouping.py`).
-   - **Ruled by the architect on 2026-12-07:** a grain dimension that the row also declares as its `period` yields no K, so a row whose only class-valued key is its fiscal period offers no follow-on. A set of periods combines along the time axis and is handled by the period setting, not by for each. Four rows are of this kind. Grouping already never groups by the period (`grouping.py`).
+   - **Ruled by the architect on 2026-12-07, recorded as R-126:** a grain dimension that the row also declares as its `period` yields no K, so a row whose only class-valued key is its fiscal period offers no follow-on. A set of periods combines along the time axis and is handled by the period setting, not by for each. Four rows are of this kind. Grouping already never groups by the period (`grouping.py`).
 2. **The compatible-verbs walk adds follow-ons.**
    - `find_compatible_verbs` (`agent_fleet/ontology_service/main.py`) keeps today's set S: the actions registered on the subject's class or its ancestors.
    - For each V in S that has a K, it also collects each action W whose `input_uri` covers K, by the same `subClassOf*` rule.
@@ -421,7 +421,7 @@ The prompts stay behind a setting that is off by default. They are switched on o
    - Each W call is gated as the person, with the person's own grants. A row the person may not see is refused on that row, and the others still answer.
    - Each answer nests under its row.
 6. **The cap.**
-   - It is declared in the deployment's policy, default 20 (the architect's ruling of 2026-12-07, which this section records).
+   - It is declared in the deployment's policy, default 20 (the architect's ruling of 2026-12-07, recorded as R-125 in `docs/rulings/README.md`).
    - A plain for each that reaches the cap shows the first 20 and says how many were not run.
    - A reduction over the set (a sum, a count or a ranking across the rows) is refused when the set exceeds the cap. It is never computed over part of the set.
 
