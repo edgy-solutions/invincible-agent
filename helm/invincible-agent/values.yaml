@@ -829,8 +829,8 @@ engineB:
   image: { name: "langgraph-support", tag: "" }
   port: 8082
   resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { cpu: "1", memory: 1Gi } }
-  env:
-    LANGGRAPH_POSTGRES_URI: "postgresql://iagent:iagent@postgresql:5432/iagent"
+  # The checkpoint DSN is served from the chart Secret (envFrom), not set here.
+  env: {}
 
 engineC:
   enabled: true

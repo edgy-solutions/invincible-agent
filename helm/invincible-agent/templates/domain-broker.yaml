@@ -139,7 +139,10 @@ spec:
             - name: CH_USER
               value: {{ .Values.domainBroker.chUser | default "iagent" | quote }}
             - name: CH_PASSWORD
-              value: {{ .Values.domainBroker.chPassword | required "domainBroker.chPassword is unset: the chart ships no default for this credential; set it in a values file kept out of git" | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-secrets
+                  key: DOMAIN_BROKER_CH_PASSWORD
             - name: CH_DATABASE
               value: {{ .Values.domainBroker.chDatabase | default "iagent" | quote }}
             - name: S3_ENDPOINT_URL

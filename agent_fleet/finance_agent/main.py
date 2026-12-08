@@ -188,16 +188,17 @@ STATE = build_seed()
 def _answer_unit(fn: str, rows: list[dict[str, Any]], source: Optional[dict[str, Any]]) -> Optional[str]:
     """The unit a money verb's answer is in: the one its rows carry. No rows: the unit of the answer's
     `data_source` (`measure_verbs.unit_of_source`, the rule the menu reads through `declared_unit`).
-    None for a verb that declares no unit (a ratio). Rows of two units cannot come from one state:
-    raise, never pick."""
-    if fn not in measures.VALUE_UNIT:
+    None for a verb whose measure row declares no `unit` (a ratio). Rows of two units cannot come from one
+    state: raise, never pick."""
+    row = SOURCES.get(fn)
+    if not measure_verbs.row_unit(row):
         return None
     units = {u for r in rows if (u := r.get("value_unit")) is not None}
     if len(units) > 1:
         raise RuntimeError(f"{fn} answered in more than one unit: {sorted(units)}")
     if units:
         return next(iter(units))
-    return measure_verbs.unit_of_source(fn, None if source is None else source["kind"])
+    return measure_verbs.unit_of_source(row, None if source is None else source["kind"])
 
 
 def _series_in(series: list[dict[str, Any]], unit: Optional[str]) -> list[dict[str, Any]]:
@@ -728,9 +729,10 @@ def _check_default_versions(sources: Optional[dict[str, Any]] = None,
 
 
 def _check_output_rows() -> None:
-    """Boot: the built-ins' `VALUE_UNIT` and `SERIES` agree with the output rows (`output_rows_check`).
-    A missing row, a row that does not load, or any disagreement raises, naming it. Never at request time."""
-    problems = output_rows_check.check_builtin_rows(_output_rows.load_output_rows())
+    """Boot: the built-ins' measure rows (`SOURCES`: which verbs declare a `unit`) and `SERIES` agree with the
+    output rows (`output_rows_check`). A missing row, a row that does not load, or any disagreement raises,
+    naming it. Never at request time."""
+    problems = output_rows_check.check_builtin_rows(_output_rows.load_output_rows(), SOURCES)
     if problems:
         raise RuntimeError("the output rows disagree with the built-in verbs: " + "; ".join(problems))
 
@@ -1425,11 +1427,11 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         # THE KEY THE BRIEF CITES (`fin_program_brief.py` reads `artifact_id`). Absent, every
         # finding carried `artifact: null`. Content-addressed — see `_artifact_id`.
         "artifact_id": _artifact_id(fn, asked, rows),
-        # DECLARED, NEVER INFERRED. A verb absent from VALUE_UNIT emits no such key and the
-        # renderer keeps showing a bare number rather than guessing a currency this payload
-        # never sent — which is why `fin_performance_indices` has none: CPI is a ratio, and
-        # a dollar sign on 0.85 is a lie the producer told.
-        **({"value_unit": unit} if fn in measures.VALUE_UNIT else {}),
+        # DECLARED, NEVER INFERRED. The verb's measure ROW declares the unit; a verb whose row declares
+        # none emits no such key and the renderer keeps showing a bare number rather than guessing a
+        # currency this payload never sent — which is why `fin_performance_indices`'s row declares none:
+        # CPI is a ratio, and a dollar sign on 0.85 is a lie the producer told.
+        **({"value_unit": unit} if measure_verbs.row_unit(SOURCES.get(fn)) else {}),
         **({"value_label": measures.VALUE_LABEL[fn]} if fn in measures.VALUE_LABEL else {}),
         # MULTI_SERIES only. Same absent-means-silent rule: a verb that declares no series
         # sends no `series` key, and the archetype refuses rather than guessing which of its

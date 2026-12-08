@@ -125,7 +125,7 @@ A version the contract does not declare is a 422 `not_in_model`: `` version is n
 Comparing versions is the job of a compare or walk row that you declare, not of a built-in's answer.
 
 A default is a measure row that sits beside the built-in's own and adds one key. The sample's is in section 7:
-it names `fin_variance_analysis`, `source: asset`, and `default_version: REV-A`. The rows are delivered like
+it names `fin_variance_analysis`, `source: asset`, `unit: contract`, and `default_version: REV-A`. The row declares the unit of an amount (a `source: seed` row says `unit: USD`, a `source: asset` row says `contract`, the currency your dataset contract declares); boot refuses a money row without one. The rows are delivered like
 the calendar, in the `measure_verbs` directory of `policyOverlay`. Boot refuses a default that is not one of
 the declared versions: `` declares default_version 'REV-C', but contract 'notional_harbor' declares the versions ['REV-A', 'REV-B'] ``.
 
@@ -257,6 +257,7 @@ periods:
 # loads-as: measure_verb
 measure_id: fin_variance_analysis
 source: asset
+unit: contract
 name: Variance analysis
 description: A cost or schedule variance broken into the parts that produced it, each explained down to a materiality floor.
 default_version: REV-A
