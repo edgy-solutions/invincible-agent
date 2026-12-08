@@ -34,6 +34,7 @@ import os
 import sys
 from contextlib import asynccontextmanager, contextmanager
 import threading
+import time
 from datetime import datetime, timezone
 from decimal import Context, Decimal
 from typing import Any, Callable, Iterable, NamedTuple, Optional
@@ -3602,14 +3603,52 @@ def _require_visible(program_id: Any, caller: str) -> None:
         )
 
 
+class _GrantCache:
+    """A small TTL cache of a caller's held domains, keyed by the stripped caller string.
+
+    Every filled pick walks the caller's grants in the directory (one call for the groups plus one
+    per group); a withdrawn grant takes effect here within `ttl_s`, the bound engine O keeps too
+    (`ENGINE_O_GRANT_TTL_S`). A lookup that raises is NOT cached; an empty holding is. A ttl of
+    zero or less turns the cache off.
+    """
+
+    def __init__(self, ttl_s: float | None = None, clock=time.monotonic):
+        if ttl_s is None:
+            try:
+                ttl_s = float(os.getenv("ENGINE_F_GRANT_TTL_S", "30"))
+            except ValueError:
+                ttl_s = 30.0
+        self.ttl_s = ttl_s
+        self._clock = clock
+        self._rows: dict[str, tuple[float, frozenset[str]]] = {}
+
+    def get(self, caller: str, walk) -> frozenset[str]:
+        """The caller's domains; raises whatever `walk` raises and stores nothing."""
+        now = self._clock()
+        if self.ttl_s > 0:
+            hit = self._rows.get(caller)
+            if hit is not None and now - hit[0] < self.ttl_s:
+                return hit[1]
+        held = frozenset(str(d).upper() for d in walk(caller))
+        if self.ttl_s > 0:
+            self._rows[caller] = (now, held)
+        return held
+
+    def clear(self) -> None:
+        self._rows.clear()
+
+
+_GRANT_CACHE = _GrantCache()
+
+
 def _held_domains(caller: str) -> frozenset[str]:
-    """The domains `caller` holds, from the directory. A service holds none (it is never a
-    program member either) and an empty caller holds none, both without a lookup.
-    `httpx.HTTPError` propagates."""
+    """The domains `caller` holds, from the directory (cached for `ENGINE_F_GRANT_TTL_S`, 30 s). A
+    service holds none (it is never a program member either) and an empty caller holds none, both
+    without a lookup. `httpx.HTTPError` propagates and is not cached."""
     caller = (caller or "").strip()
     if not caller or caller.startswith("svc:"):
         return frozenset()
-    return frozenset(str(d).upper() for d in entitled_domains(caller))
+    return _GRANT_CACHE.get(caller, lambda c: entitled_domains(c))
 
 
 def _require_cell(fn: str, caller: str) -> None:

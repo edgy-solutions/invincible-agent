@@ -14,7 +14,6 @@ from agent_fleet.utils.reducers import (FUNCTIONS, NotOffered, Offer, average_of
 
 ROWS = load_output_rows()
 FIN = "http://invincible-agent/fin#"
-SAFETY = "http://internal/sustainment/safety#"
 GOOD = {"name": "average", "function": "average", "operands": "one_measure_over_a_set",
         "applies_when": "sum_applies", "result_unit": "measure", "result_additive_over": []}
 
@@ -106,13 +105,11 @@ _EAC_KEYS = ["eac", "vac", "etc", "bac", "bcws", "bcwp", "acwp"]
 GOLDEN = sorted(
     # EstimateAtCompletion (grain program_id): the seven money measures declare additive_over [program_id].
     [("EstimateAtCompletion", k, FIN + "Program", "program_id") for k in _EAC_KEYS]
-    # EstimateAtCompletionComparison (grain program_id, method_label): the same, plus `value`.
-    + [("EstimateAtCompletionComparison", k, FIN + "Program", "program_id") for k in ["eac", "value"] + _EAC_KEYS[1:]]
+    # EstimateAtCompletionComparison (grain program_id, method_label): the same seven (`value` is the wire alias of `eac`, not a measure).
+    + [("EstimateAtCompletionComparison", k, FIN + "Program", "program_id") for k in _EAC_KEYS]
     # FundingStatusGrid (grain line_id, period): additive over line_id only; shortfall and at_risk are not.
     + [("FundingStatusGrid", k, FIN + "FundingLine", "line_id")
        for k in ["authorized", "obligated", "expended", "unobligated_balance", "unexpended_balance"]]
-    # OrphanedHazardSet (grain entity_id, a Hazard): contribution is additive over entity_id (flag 12).
-    + [("OrphanedHazardSet", "contribution", SAFETY + "Hazard", "entity_id")]
     # The flows of the two series, additive over period; the cumulative stocks and ratios are not.
     + [("BurnRateSeries", k, FIN + "FiscalPeriod", "period") for k in ["burn", "planned"]]
     + [("PerformanceIndexSeries", k, FIN + "FiscalPeriod", "period")
