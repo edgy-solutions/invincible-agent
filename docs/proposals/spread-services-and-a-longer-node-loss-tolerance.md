@@ -101,7 +101,7 @@ Chris's choice.
 
 **Stateful core and Topaz: no limit.** Their volumes are pinned to a node, so a replacement can
 only ever run on the same node. Eviction never moves them anywhere. It only turns "the node came
-back" into "the pod restarted". Restate's restart on 6 December is the case. Topaz takes the
+back" into "the pod restarted". Restate's restart on 6 December is the case, if its node stayed powered. Topaz takes the
 stateful core's toleration for the same reason, though it keeps its own placement rules. That
 makes 7 templates with no limit and 14 with `N`.
 
