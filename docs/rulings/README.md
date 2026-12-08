@@ -4611,7 +4611,7 @@ host's `latest`. #717's description records what has and hasn't been shown.
 
 **What it does NOT decide.** Any other safety row.
 
-**Recorded in:** #736, if the row change joins it.
+**Recorded in:** #736 (the row change joined it at `168d1c15`, with the safety lane's go).
 
 ---
 
