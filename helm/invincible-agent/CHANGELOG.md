@@ -1,5 +1,31 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.99 — not yet cut
+
+**Opened after the 0.4.98 cut** (the architect's order of 2026-11-22: after every cut, open the next version as not yet cut, in a small PR). Any PR that changes `helm/**` after the cut puts its bullet in this section, never in the dated 0.4.98 section. `Chart.yaml` stays at 0.4.98 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
+
+**Landed since 0.4.98 (`77a6b421`), in the order they landed.** None of them is rolled. Each merged at the head gov approved, carried after a master merge with its fingerprint unchanged (#730's fingerprint moved only when its stacked base, #727, landed; gov confirmed the new value), and each passed Build and its advisory at the 37-failed, 149-skipped baseline.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+| 1 | #723 | `60bc83d3` | 74 | Dependent-part follow-ons from the graph, behind `FOLLOW_ON_OFFERS` (off) |
+| 2 | #726 | `9d8e9ff2` | fin | The flatten test puts sys.modules back as it found it (test only) |
+| 3 | #719 | `f667dbc2` | Lane 1 | The registrar skips the embed when a verb row's text and model are unchanged |
+| 4 | #725 | `22850481` | fin | A built-in money measure's row declares its unit |
+| 5 | #727 | `40825377` | fin | A ratio measure rolls up from its additive components |
+| 6 | #730 | `ee4aae60` | fin | The average reducer: one declared row, offered exactly where sum applies |
+
+**Known issues so far:**
+- `.github/docker/Dockerfile.agent` copies its policy directories one by one and has no line for `policy/reducers/`, so the agent image has no `/app/policy/reducers/`, and #730's `average` row is not in it. gov raised this in its #730 verdict as a follow-up; it did not gate the merge. It must be fixed, or stated, before 0.4.99 is cut.
+
+**The changes:**
+- **A dependent part's action is offered as a follow-on, behind `FOLLOW_ON_OFFERS` (off)** (74; the architect's packet of 2026-12-07, item 2, and ADR-0011's dependent-parts revision, #723). No chart change; nothing sets the setting, so runs are unchanged. Off, `find_compatible_verbs` still makes one walk and loads no output rows. Each verb in the response gains `follows`, `follow_on_class` and `follow_on_key`, all null, and the supervisor's classify payload gains an empty `follow_on_of`, which leaves the enum text as it is. On, engine O reads the row class from the output row's grain `refers_to` in `policy/outputs` (never the period; ruled 2026-12-07), then walks that class once, one hop, as the same person, and offers each verb not already in the set as "for each row of" the verb it follows. A failure in that walk is logged and returns the set alone. The model's pick of a follow-on is refused as `UNKNOWN` until returning-many lands. `for_each` and `check_reduction` (cap from the new `policy/follow_ons.yaml`, `cap: 20`; `FOLLOW_ONS_FILE` overrides it, and a named file that is missing is refused) are built and tested but not yet called from the answer path. `Dockerfile.agent` copies `policy/follow_ons.yaml`, and a test asserts that line. 33 tests in `tests/routing/test_follow_on_offers.py`, from recorded fixtures with no model calls.
+- **The flatten test puts `sys.modules` back as it found it** (fin, #726). Test only: the finance loaders' flattened-image test no longer leaves a module behind for the tests that run after it.
+- **The registrar skips the embed when a verb row's text and model are unchanged** (Lane 1, #719). A re-registration whose embed text and embed model match the stored row reuses the stored vector instead of calling the embedder; a change in either embeds again. No chart change.
+- **engine-fin: a built-in money measure's row declares its unit** (fin, #725): `USD` on a seed row, `contract` on an asset row. An overlay row that replaces a money built-in must now declare `unit`, and a money built-in cannot be tombstoned. The engine refuses boot in either case and names the remedy. **Before the roll:** check that every finance overlay row that replaces a money built-in declares `unit` and that no overlay tombstones one.
+- **Output rows: a ratio measure (CPI, SPI, percent complete) declares `rolls_up`** (fin, #727), and a set's figure is computed from its summed components rather than the mean of its members' ratios. A zero divisor gives an undefined result, not a number.
+- **The average reducer** (fin, #730): one declared row, `policy/reducers/average.yaml`, offered exactly where sum applies, and refused where it cannot average. See the known issue above: the image does not yet carry `policy/reducers/`.
+
 ## 0.4.98 — 2026-12-08
 
 **0.4.98 is 0.4.97 (`f41a260c`) plus the 44 merges below, `f41a260c..ed1b30bf`, in the order they landed.** The architect's order of 2026-12-07 (Lane 1, item 3): cut 0.4.98 when master is ready; cutting is not rolling. Nothing rolls with this cut; the values diff goes to Chris first.
