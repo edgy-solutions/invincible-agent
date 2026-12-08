@@ -61,6 +61,8 @@ module with three in-module callers and a seal that monkeypatches the global by 
 Measured 2026-09-15 against the configured endpoint: the response carries ``"model":
 "nomic-embed-text"``, unversioned. ``identity()`` therefore returns ``None`` for the version, which
 ``CollectionMarker`` treats as a state rather than as a value to invent.
+That was for a request naming the bare model. What the endpoint reports for a TAGGED request
+(``nomic-embed-text:v1.5``, pinned by #717) has not been measured; it is the first host read owed.
 """
 
 from __future__ import annotations

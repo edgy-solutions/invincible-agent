@@ -58,7 +58,15 @@ import httpx
 # (vectors stored under the old model are not numerically compatible with
 # vectors from a new model, even if the dimensions match). Keep the default
 # stable; override per cluster via LLM_EMBED_MODEL when migrating.
-DEFAULT_EMBED_MODEL = "nomic-embed-text"
+#
+# PINNED BY TAG (ordered 2026-12-07): a bare Ollama name resolves to
+# ``:latest`` on the server, which can move under us. ``nomic-embed-text:v1.5``
+# and the untagged ``nomic-embed-text`` serve the SAME weights (nomic-bert
+# v1.5, 768-dim), so stored vectors stay compatible. The model host MUST have
+# the ``v1.5`` tag pulled BEFORE a release carrying this rolls; otherwise the
+# embed call fails and rows are written without vectors. A guard test refuses
+# an untagged or ``:latest`` default (tests/test_embed_model_is_pinned.py).
+DEFAULT_EMBED_MODEL = "nomic-embed-text:v1.5"
 
 # Expected embedding dimensionality for the default model. nomic-embed-text
 # is nomic-bert-v1.5, which outputs 768-dim vectors. Used by:
@@ -173,6 +181,8 @@ def _post_embedding(input_payload, timeout: float) -> list:
 #: the second is invisible to every constant on either side of the wire.
 #: Measured 2026-09-15 against the configured endpoint: the response carries
 #: `"model": "nomic-embed-text"`, unversioned, in the same payload as the vector it describes.
+#: That was for a request naming the bare model. What the endpoint reports for a TAGGED request
+#: (`nomic-embed-text:v1.5`, pinned by #717) has not been measured; it is the first host read owed.
 _LAST_SERVED: tuple[str | None, str] | None = None
 
 

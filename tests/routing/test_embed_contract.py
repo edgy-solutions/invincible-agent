@@ -13,12 +13,13 @@ them score garbage. This guard fails the build BEFORE that lands.
 
 Pairs with the doc-tools guard
 ``tests/test_embed_contract.py``. The cross-repo agreement on the model
-NAME (currently ``nomic-embed-text``) is enforced by code review on the
+NAME (``nomic-embed-text:v1.5`` here since #717; doc-tools still declares the
+bare name until it pins the same tag) is enforced by code review on the
 two ``DEFAULT_EMBED_MODEL`` constants; this guard enforces in-repo
 single-source-of-truth.
 
 Allow-listed mentions:
-  - ``DEFAULT_EMBED_MODEL = "nomic-embed-text"`` in ``utils/embed.py``
+  - ``DEFAULT_EMBED_MODEL = "nomic-embed-text:v1.5"`` in ``utils/embed.py``
     (the canonical declaration; one ALLOWED match here).
   - Doc-string examples / error-message hints that NAME the model in
     prose (e.g. "e.g. nomic-embed-text via Ollama-behind-LiteLLM") —

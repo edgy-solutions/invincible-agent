@@ -717,12 +717,14 @@ agentFleet:
     # an extra knob. Set LLM_EMBED_MODEL only if you've routed a different
     # model name through LiteLLM than the default.
     #
-    # Default model "nomic-embed-text" matches the chart's litellm.config
-    # model_list entry (`ollama/nomic-embed-text` → ai2 at 192.168.1.169:11434).
+    # Default model "nomic-embed-text:v1.5" matches the chart's litellm.config
+    # model_list entry of the same name (backend `ollama/nomic-embed-text:v1.5`).
+    # The bare `nomic-embed-text` entry is kept for callers that still send it.
     # Changing this model requires REBUILDING any Weaviate collections
     # populated under the old name — vectors are NOT compatible across
     # embedding models even when dimensions match.
-    LLM_EMBED_MODEL: "nomic-embed-text"
+    # Pinned by tag, never `latest`: same weights as the untagged name.
+    LLM_EMBED_MODEL: "nomic-embed-text:v1.5"
     # LLM_BASE_URL: "http://litellm:4000/v1"   # else falls back to OPENAI_BASE_URL
     # LLM_API_KEY: "any"                        # else falls back to OPENAI_API_KEY
     
@@ -3136,11 +3138,14 @@ litellm:
       # 120b's KV cache stays on ai1 without thrash. Note: .188 and .179
       # are RESERVED for goat-yard-archive production and MUST NOT be
       # referenced by this project. Use only ai1 (.126) and ai2 (.169).
-      - model_name: nomic-embed-text
-        litellm_params:
-          model: ollama/nomic-embed-text
+      - model_name: nomic-embed-text:v1.5
+        litellm_params: &nomic_embed
+          model: ollama/nomic-embed-text:v1.5
           api_base: http://192.168.1.169:11434
           api_key: "any"
+      # Bare alias kept for callers that still send the untagged name; same backend.
+      - model_name: nomic-embed-text
+        litellm_params: *nomic_embed
     litellm_settings:
       drop_params: true
 
