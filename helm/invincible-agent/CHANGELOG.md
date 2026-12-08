@@ -15,6 +15,7 @@
 | 5 | #727 | `40825377` | fin | A ratio measure rolls up from its additive components |
 | 6 | #730 | `ee4aae60` | fin | The average reducer: one declared row, offered exactly where sum applies |
 | 7 | #732 | `16d32848` | fin | The agent image carries `policy/reducers/` |
+| 8 | #733 | `1ec22138` | fin | Estimate at completion has one name: the comparison row declares `eac` only |
 
 **Known issues so far:** none open.
 - ~~The agent image has no `/app/policy/reducers/`, so #730's `average` row is not in it.~~ **Closed by #732**: `Dockerfile.agent` now copies `policy/reducers/`, and a test asserts the line.
@@ -27,6 +28,7 @@
 - **Output rows: a ratio measure (CPI, SPI, percent complete) declares `rolls_up`** (fin, #727): a formula over its additive components, on the eight ratio measures of `EstimateAtCompletion`, `EstimateAtCompletionComparison` and `PerformanceIndexSeries`. The output-row loader checks each declaration (its names, its division, its units and `undefined_when`). A row that fails does not load, and engine F refuses boot. `roll_up` computes a set's figure from the summed components, never the mean of its members' ratios, and a zero divisor gives an undefined result, not a number. It is built and tested, but no answer path calls it yet.
 - **The average reducer** (fin, #730): one declared row, `policy/reducers/average.yaml`, offered exactly where sum applies, and refused where it cannot average. It is built and tested, but nothing calls it yet, so no answer changes. The image carries the row from #732 on.
 - **The agent image carries `policy/reducers/`** (fin, #732; the architect's order of 2026-12-08). `Dockerfile.agent` gains one `COPY policy/reducers/ /app/policy/reducers/` line, after the follow-on cap's, so the `average` row from #730 is in the image at `/app/policy/reducers/`. A test asserts the line, the same form as the follow-on cap's. No chart change.
+- **Estimate at completion has one name: `EstimateAtCompletionComparison` declares `eac` only** (fin, #733; the architect's order of 2026-12-08, item 5). The row declared one figure twice, as `eac` and as `value`, under the same label; it now declares it once, as `eac`. The wire is unchanged: `fin_eac_comparison` still emits `value`, `lowest_value` and `highest_value`, which the cortex card reads, so `value` stays a key on the wire, not a second measure. `PRIMARY_MEASURE["fin_eac_comparison"]` is now `eac`. The output-row loader now refuses two measures in one row that share a label, naming the file, the label and both keys. **Before the roll:** an overlay output row with two measures sharing a label now refuses engine F's boot. The chart sets no `OUTPUT_ROWS_DIR` today, so no shipped deployment carries such a row; check any overlay that adds output rows before it is turned on.
 
 ## 0.4.98 — 2026-12-08
 
