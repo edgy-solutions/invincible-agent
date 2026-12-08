@@ -470,10 +470,10 @@ NoticePartSet | * | rank | refused: the row declares no measures
 NoticePartSet | * | top_n | refused: the row declares no measures
 NoticePartSet | * | difference | refused: the row declares no measures
 OrphanedHazardSet | * | count | offered
-OrphanedHazardSet | contribution | sum over entity_id | offered
-OrphanedHazardSet | contribution | sum over subject | refused: contribution is not additive over subject (additive over ['entity_id'])
-OrphanedHazardSet | contribution | average over entity_id | offered
-OrphanedHazardSet | contribution | average over subject | refused: contribution is not additive over subject (additive over ['entity_id'])
+OrphanedHazardSet | contribution | sum over entity_id | refused: contribution is not additive over entity_id (additive over [])
+OrphanedHazardSet | contribution | sum over subject | refused: contribution is not additive over subject (additive over [])
+OrphanedHazardSet | contribution | average over entity_id | refused: contribution is not additive over entity_id (additive over [])
+OrphanedHazardSet | contribution | average over subject | refused: contribution is not additive over subject (additive over [])
 OrphanedHazardSet | contribution | rank | offered
 OrphanedHazardSet | contribution | top_n | refused: the row declares no max_n
 OrphanedHazardSet | contribution | difference | offered
