@@ -35,10 +35,9 @@ def test_every_built_in_window_slot_is_the_dataset_contracts_calendar(world, mon
             assert slot["values"] == labels, fn
 
 
+@pytest.mark.parametrize("world", ["ev_fixture"], indirect=True)
 def test_with_no_dataset_the_slot_is_what_it_was(world, monkeypatch):
     """Control: the seed's own periods when no dataset is configured (one calendar declared)."""
-    if world.contract.contract_id != "ev_fixture":
-        pytest.skip("the seed's own facts are the EV fixture's")
     monkeypatch.delenv("FIN_DATASET_URN")
     fiscal_calendar._cache.clear()
     seeded = [p for p in engine.fiscal_periods() if any(f.period == p for f in engine.STATE.facts)]
