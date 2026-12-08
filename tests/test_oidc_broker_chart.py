@@ -61,14 +61,16 @@ def _helm(chart: str, *args: str) -> subprocess.CompletedProcess:
 
 def _render(*args: str) -> str:
     r = _helm(str(_REPO / _CHART), *args)
-    assert r.returncode == 0, f"helm template failed:\n{r.stderr[-1500:]}"
-    assert r.stdout.strip(), "helm rendered nothing and reported success"
+    rc, stderr_tail, empty = r.returncode, r.stderr[-1500:], not r.stdout.strip()
+    assert rc == 0, f"helm template failed:\n{stderr_tail}"
+    assert not empty, "helm rendered nothing and reported success"
     return r.stdout
 
 
 def _render_fails(*args: str) -> str:
     r = _helm(str(_REPO / _CHART), *args)
-    assert r.returncode != 0, "expected the render to FAIL, but it succeeded"
+    rc = r.returncode
+    assert rc != 0, "expected the render to FAIL, but it succeeded"
     return r.stderr
 
 
@@ -151,7 +153,8 @@ def base_sha_base() -> str:
         ex = subprocess.run(["tar", "-x"], input=tar.stdout, capture_output=True, cwd=td, timeout=60)
         assert ex.returncode == 0, ex.stderr.decode(errors="replace")
         r = _helm(str(Path(td) / _CHART))
-        assert r.returncode == 0, r.stderr[-1500:]
+        rc, stderr_tail = r.returncode, r.stderr[-1500:]
+        assert rc == 0, stderr_tail
         return r.stdout
 
 
@@ -236,7 +239,8 @@ def test_base_render_differs_from_the_base_sha_only_by_the_explicit_env(base, ba
     old_realm, new_realm = _realm(old_rest), _realm(new_rest)
     assert old_realm["users"], "positive control: the base sha imported users"
     by_name = {u["username"]: u for u in new_realm["users"]}
-    assert [by_name[u["username"]] for u in old_realm["users"]] == old_realm["users"]
+    drifted = sorted(u["username"] for u in old_realm["users"] if by_name[u["username"]] != u)
+    assert not drifted, drifted
     added = [u["username"] for u in new_realm["users"] if u["username"] not in {x["username"] for x in old_realm["users"]}]
     assert set(added) <= {u["username"] for u in _values_local_humans()}, added
     # 2026-10-24 (the architect): cortex-ui's wildcard redirect is gone. With no cortexUi ingress to
@@ -250,7 +254,8 @@ def test_base_render_differs_from_the_base_sha_only_by_the_explicit_env(base, ba
     assert "attributes" not in _cui(new_realm) and "attributes" not in _cui(old_realm)
     old_realm = copy.deepcopy(old_realm)
     _cui(old_realm).update(redirectUris=[], webOrigins=[])
-    assert {**old_realm, "users": []} == {**new_realm, "users": []}
+    differing = sorted(k for k in set(old_realm) | set(new_realm) if k != "users" and old_realm.get(k) != new_realm.get(k))
+    assert not differing, differing
     # #427 (GET /menu_blocks): the shared -config ConfigMap names the sample menu-block overlay by default,
     # because an unset MENU_BLOCK_OVERLAY_DIRS serves `composed: false`. It is a line in a template the OIDC change
     # touched, not an OIDC line, and is the one other allowed addition.
@@ -298,14 +303,38 @@ def test_base_render_differs_from_the_base_sha_only_by_the_explicit_env(base, ba
         "# After keycloak is up (restate-init is weight 0); before the syncs that assume identities.",
         "name: t-secrets",                                    # a broker's secretKeyRef moved to the bodies Secret
     }
-    assert removed <= {
+    # One env entry of the Job changed form: a literal value on the base sha (positive control), a
+    # reference now. Compared by NAME. The one removed line allowed for it is that entry's `value:` line,
+    # dropped here without being printed. Every env name of the Job is unchanged.
+    m = re.search(r"- name: KC_ADMIN_PASSWORD\n\s+(value: .+)\n", old_job)
+    assert m, "positive control: the base sha's KC_ADMIN_PASSWORD entry carried a literal value"
+    removed.discard(m.group(1).strip())
+
+    def _job_env(rendered: str) -> dict:
+        return {e["name"]: e for e in _job(rendered)["spec"]["template"]["spec"]["containers"][0]["env"]}
+
+    old_env, new_env = _job_env(old), _job_env(new)
+    old_names, new_names = list(old_env), list(new_env)
+    assert new_names == old_names, sorted(set(new_names) ^ set(old_names))
+    old_keys, new_keys = sorted(old_env["KC_ADMIN_PASSWORD"]), sorted(new_env["KC_ADMIN_PASSWORD"])
+    assert "value" in old_keys and "value" not in new_keys, (old_keys, new_keys)
+    ref = new_env["KC_ADMIN_PASSWORD"]["valueFrom"]["secretKeyRef"]
+    assert ref["key"] == "admin-password" and ref["name"].endswith("-realm-reconcile-bodies"), sorted(ref)
+    held = sorted(bodies_doc["stringData"])
+    assert "admin-password" in held, held
+    ref_names = [n for n, e in new_env.items() if "secretKeyRef" in e.get("valueFrom", {})]
+    assert ref_names == ["KC_ADMIN_PASSWORD"], ref_names
+    allowed = {
         "# Keycloak `sub` UUID. Does not overwrite an existing mapper: an operator who",
         "# deliberately changed one should not have it silently reverted by an upgrade.",
         'HAS=$(curl -sf -H "$AUTH" "$API/clients/$UUID/protocol-mappers/models" \\',
         "| grep -c 'authz-id-svc' || true)",
         'if [ "$HAS" = "0" ]; then',
         'echo "   present, mapper ok"',
-    }, removed
+    }
+    extra = removed - allowed
+    extra_keys = sorted(l.split(":", 1)[0].strip() for l in extra)
+    assert not extra_keys, extra_keys
 
 
 def test_the_scope_excludes_a_feature_the_oidc_change_never_touched(base, base_sha_base):
@@ -433,7 +462,8 @@ def test_the_client_secret_reaches_the_job_only_through_secretkeyref(broker):
     e = env["BROKER_OPENDDIL_CLIENT_SECRET"]
     assert "value" not in e
     assert e["valueFrom"]["secretKeyRef"] == {"name": "iagent-broker-openddil", "key": "client-secret"}
-    assert "iagent-broker-openddil" not in json.dumps(_config(broker))
+    leaked = "iagent-broker-openddil" in json.dumps(_config(broker))
+    assert not leaked
 
 
 # ------------------------------------------------------------------ (d) no auto-link survives
@@ -519,14 +549,24 @@ def test_enabled_broker_on_the_email_claim_fails_the_render():
 
 def _no_broker(out: str) -> None:
     job = json.dumps(_job(out))
-    assert "identity-provider" not in _script(out) and "BROKER_OPENDDIL" not in job
-    assert "openddil-first-login" not in out and "secretKeyRef" not in job
+    idp = "identity-provider" in _script(out)
+    broker_env = "BROKER_OPENDDIL" in job
+    assert not idp and not broker_env
+    # The one reference a broker-less Job carries is KC_ADMIN_PASSWORD's; any other would be a broker's.
+    # Compared by env NAME.
+    env = _job(out)["spec"]["template"]["spec"]["containers"][0]["env"]
+    refs = sorted(e["name"] for e in env if "secretKeyRef" in e.get("valueFrom", {}))
+    leaked = "openddil-first-login" in out
+    assert not leaked
+    assert refs == ["KC_ADMIN_PASSWORD"], refs
 
 
 def test_sandbox_renders_no_broker(sandbox, broker):
     _no_broker(sandbox)
-    assert "no existingSecret or clientSecret" not in _script(sandbox)  # disabled says nothing; enabled-without-secret says NOTE
-    assert "identity-provider" in _script(broker)  # the positive control: the same render, broker on
+    noted = "no existingSecret or clientSecret" in _script(sandbox)
+    assert not noted  # disabled says nothing; enabled-without-secret says NOTE
+    idp = "identity-provider" in _script(broker)
+    assert idp  # the positive control: the same render, broker on
 
 
 def test_enabled_broker_with_its_secret_renders_idp_mappers_flow_and_the_secretkeyref(broker):
@@ -546,8 +586,10 @@ def test_enabled_broker_without_its_secret_renders_nothing_and_does_not_fail(san
                   *_set("keycloak.brokers.openddil.publicCA", True),
                   *_set("keycloak.brokers.openddil.existingSecret", ""))
     _no_broker(out)
-    assert "openddil enabled but no existingSecret or clientSecret: skipped" in _script(out)
-    assert "enabled but no existingSecret or clientSecret" not in _script(sandbox)  # sandbox (disabled) says nothing
+    skipped = "openddil enabled but no existingSecret or clientSecret: skipped" in _script(out)
+    assert skipped
+    noted = "enabled but no existingSecret or clientSecret" in _script(sandbox)
+    assert not noted  # sandbox (disabled) says nothing
 
 
 # ------------------------------------------------------------------ (g) onBehalfOf
@@ -635,7 +677,8 @@ def test_the_committed_sandbox_renders_the_broker_from_the_out_of_band_secret(co
     env = {e["name"]: e for e in _job(committed)["spec"]["template"]["spec"]["containers"][0]["env"]}
     assert env["BROKER_OPENDDIL_CLIENT_SECRET"]["valueFrom"]["secretKeyRef"] == {
         "name": "openddil-broker-client", "key": "client-secret"}
-    assert "broker-openddil-client-secret" not in committed
+    leaked = "broker-openddil-client-secret" in committed
+    assert not leaked
 
 
 # ------------------------------------------------------------------ (i) authz_id defaults to email
@@ -951,7 +994,8 @@ def test_truststore_a_existing_secret_mounts_a_secret_volume_and_renders_no_conf
     assert m["readOnly"] is True
     (v,) = [v for v in pod["spec"]["volumes"] if v["name"] == "truststore"]
     assert v.get("secret") == {"secretName": "leaf-trust"} and "configMap" not in v, v
-    assert [d for d in _docs(out) if "truststore" in d["metadata"]["name"]] == []
+    ts_docs = sorted(d["metadata"]["name"] for d in _docs(out) if "truststore" in d["metadata"]["name"])
+    assert not ts_docs, ts_docs
     assert "checksum/truststore" in pod["metadata"]["annotations"]
 
 
@@ -976,13 +1020,15 @@ def test_truststore_c2_the_configmap_alone_is_still_a_source():
 
 def test_truststore_d_setting_capem_fails_with_the_removal_message():
     err = _render_fails(*_SANDBOX, *_TRUST_ON, *_set("keycloak.truststore.caPem", "x"))
-    assert "caPem was removed" in err and "keycloak.truststore.existingSecret" in err
+    said = "caPem was removed" in err and "keycloak.truststore.existingSecret" in err
+    assert said
 
 
 def test_truststore_e_disabled_renders_no_truststore_volume_or_env(sandbox):
     out = sandbox
     pod = _kc_pod(out)
-    assert "KC_TRUSTSTORE_PATHS" not in out
+    hit = "KC_TRUSTSTORE_PATHS" in out
+    assert not hit
     assert all(v["name"] != "truststore" for v in pod["spec"]["volumes"])
     assert "annotations" not in pod["metadata"] or "checksum/truststore" not in pod["metadata"]["annotations"]
 
