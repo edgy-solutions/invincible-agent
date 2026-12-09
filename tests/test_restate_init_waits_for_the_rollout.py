@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests._render_repr import shown
 
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = _REPO / "helm" / "invincible-agent"
@@ -59,12 +60,12 @@ def _registered(job: dict) -> list[str]:
 
 @pytest.fixture(scope="module")
 def on() -> list[dict]:
-    return _render()
+    return shown(_render())
 
 
 @pytest.fixture(scope="module")
 def off() -> list[dict]:
-    return _render("--set", "restateInit.waitForRollout=false")
+    return shown(_render("--set", "restateInit.waitForRollout=false"))
 
 
 # ── the rendered Job ─────────────────────────────────────────────────────────────────────────

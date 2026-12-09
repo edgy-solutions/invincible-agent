@@ -25,6 +25,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests._render_repr import Docs
+
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = "helm/invincible-agent"
 
@@ -54,7 +56,7 @@ def docs() -> list[dict]:
     out = [d for d in yaml.safe_load_all(r.stdout) if isinstance(d, dict)]
     n_docs = len(out)
     assert n_docs, "the render was empty"
-    return out
+    return Docs(out)
 
 
 def _pod_spec(doc: dict) -> dict:

@@ -609,3 +609,11 @@ def _popen_init_with_overlay(self, args, *a, **kw):  # noqa: D103
 
 
 _subprocess.Popen.__init__ = _popen_init_with_overlay  # type: ignore[method-assign]
+
+
+# A failed `in` / `==` on a render prints the render in pytest's own explanation; see _render_repr.
+from tests._render_repr import explain as _explain_render  # noqa: E402
+
+
+def pytest_assertrepr_compare(config, op, left, right):  # noqa: D103
+    return _explain_render(op, left, right)
