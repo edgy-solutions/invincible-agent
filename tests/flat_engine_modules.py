@@ -20,18 +20,15 @@ during the first test of its scope and torn down during the last, so the per-tes
 its changes as that test's and undo them: a module fixture that deletes `utils*` for its module
 would hold for one test only, and its teardown's restoration would be reversed again. So the guard
 keeps its `before` snapshot where the hooks can reach it and folds into it what such a fixture's
-setup, and its finalizers, changed. A FUNCTION-scoped fixture's changes are never folded in: they
-belong to the test, and undoing them is the point (#723, where monkeypatch teardown re-installs a
-tmp module). `pytest_fixture_post_finalizer` fires after a fixture's finalizers have run, so the
-snapshot for finalization is taken by a finalizer registered at the end of setup, which pytest
-runs first.
+setup changed. A FUNCTION-scoped fixture's changes are never folded in: they belong to the test,
+and undoing them is the point (#723, where monkeypatch teardown re-installs a tmp module).
 
-Those changes live for the fixture's scope, no longer. For every guarded name a wider fixture's
-setup touched (added, replaced or removed), the guard remembers the value it had (or its absence)
-BEFORE the setup, and when that fixture is finalized it puts that value back into the baseline. So
-a module fixture that sets `sys.modules["utils"]` and never cleans up holds for its module, and the
-guard undoes it at the end of the module's last test; changes its finalizers make to other names
-are folded in as before.
+Setup changes are kept for the fixture's scope, no longer. For every guarded name a wider
+fixture's setup touched (added, replaced or removed), the guard remembers the value it had (or its
+absence) BEFORE the setup, and when that fixture is finalized, after its own finalizers have run,
+it puts that value back into the baseline. So a module fixture that sets `sys.modules["utils"]` and
+never cleans up holds for its module, and the guard undoes it at the end of the module's last
+test. Anything else a fixture's finalizers change is undone with the test, like any test's change.
 
 Around each TEST, not each collected module: several test modules import an engine flat at
 module scope (`import main` with `agent_fleet/restate_analyst` on `sys.path`) and rely on that
@@ -67,9 +64,6 @@ _ABSENT = object()
 # The current test's `before` snapshot; None outside a test's protocol.
 _BEFORE: dict | None = None
 
-# fixturedef -> snapshot taken just before its finalizers run.
-_PRE_FINISH: dict = {}
-
 # fixturedef -> {name: value before its setup, or _ABSENT} for each guarded name its setup touched.
 _TOUCHED: dict = {}
 
@@ -78,10 +72,8 @@ def _snapshot() -> dict:
     return {n: m for n, m in list(sys.modules.items()) if _guarded(n)}
 
 
-def _absorb(pre: dict, post: dict, skip=frozenset()) -> None:
+def _absorb(pre: dict, post: dict) -> None:
     """Make what happened between two snapshots part of the current test's baseline."""
-    pre = {n: m for n, m in pre.items() if n not in skip}
-    post = {n: m for n, m in post.items() if n not in skip}
     for n in [n for n in pre if n not in post]:
         _BEFORE.pop(n, None)
     for n, m in post.items():
@@ -128,18 +120,14 @@ def pytest_fixture_setup(fixturedef, request):
                 for n in set(pre) | set(post)
                 if pre.get(n, _ABSENT) is not post.get(n, _ABSENT)
             }
-            # Added after the fixture's own teardown, so it runs before it (finalizers pop last-first).
-            fixturedef.addfinalizer(lambda: _PRE_FINISH.__setitem__(fixturedef, _snapshot()))
 
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_fixture_post_finalizer(fixturedef, request):
     yield
-    pre = _PRE_FINISH.pop(fixturedef, None)
     touched = _TOUCHED.pop(fixturedef, {})
-    if pre is None or _BEFORE is None or fixturedef.scope == "function":
+    if _BEFORE is None or fixturedef.scope == "function":
         return
-    _absorb(pre, _snapshot(), skip=touched)
     for n, old in touched.items():
         if old is _ABSENT:
             _BEFORE.pop(n, None)

@@ -226,3 +226,173 @@ def test_PIN_UNCLEANED_A_MODULE_FIXTURES_STAGING_ENDS_WITH_ITS_MODULE(tmp_path):
                    "-p", "tests.flat_engine_modules")
     assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-500:]
     assert "3 passed" in r.stdout, r.stdout[-500:]
+
+
+# --- Pins for the fold's edges --------------------------------------------------------------------
+# Each file A installs an "orig" fake `utils` at import (collection time); file B, sorted after it,
+# must find orig back. The fixtures below never clean up: only the guard can.
+
+_ORIG_A_HEAD = '''
+import sys
+import types
+
+import pytest
+
+_orig = types.ModuleType("utils")
+_orig.__path__ = []
+_orig.ORIG = True
+sys.modules["utils"] = _orig  # collection time, outside any test's protocol
+'''
+
+_ORIG_B = '''
+import sys
+
+
+def test_b_sees_orig_utils():
+    assert getattr(sys.modules.get("utils"), "ORIG", False), sys.modules.get("utils")
+'''
+
+_REMOVED_A = _ORIG_A_HEAD + '''
+
+@pytest.fixture(scope="module", autouse=True)
+def _delete_utils_no_restore():
+    del sys.modules["utils"]
+    yield
+
+
+def test_first_sees_no_utils():
+    assert "utils" not in sys.modules
+
+
+def test_second_sees_no_utils():
+    assert "utils" not in sys.modules
+'''
+
+_REPLACED_A = _ORIG_A_HEAD + '''
+
+@pytest.fixture(scope="module", autouse=True)
+def _replace_utils_no_restore():
+    r = types.ModuleType("utils")
+    r.__path__ = []
+    r.REPLACEMENT = True
+    sys.modules["utils"] = r
+    yield
+
+
+def test_first_sees_the_replacement():
+    assert sys.modules["utils"].REPLACEMENT
+
+
+def test_second_sees_the_replacement():
+    assert sys.modules["utils"].REPLACEMENT
+'''
+
+_FUNCTION_A = _ORIG_A_HEAD + '''
+
+@pytest.fixture
+def _fake_utils_no_cleanup():
+    f = types.ModuleType("utils")
+    f.__path__ = []
+    f.FAKE = True
+    sys.modules["utils"] = f
+
+
+def test_first_uses_the_fixture(_fake_utils_no_cleanup):
+    assert sys.modules["utils"].FAKE
+
+
+def test_second_does_not():
+    assert not getattr(sys.modules.get("utils"), "FAKE", False)
+'''
+
+_FINALIZER_A = '''
+import sys
+import types
+
+import pytest
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _changes_graphs_only_in_teardown():
+    yield
+    g = types.ModuleType("graphs")
+    g.__path__ = []
+    g.FAKE = True
+    sys.modules["graphs"] = g  # no cleanup
+
+
+def test_a_runs():
+    pass
+'''
+
+_FINALIZER_B = '''
+import sys
+
+
+def test_b_no_fake_graphs():
+    assert not getattr(sys.modules.get("graphs"), "FAKE", False)
+'''
+
+
+def _pin(tmp_path, a, b, passed):
+    r = _run_files(tmp_path, {"test_a_pin.py": a, "test_b_after.py": b}, "-p", "tests.flat_engine_modules")
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-500:]
+    assert f"{passed} passed" in r.stdout, r.stdout[-500:]
+
+
+def test_PIN_REMOVED_A_MODULE_FIXTURES_DELETION_ENDS_WITH_ITS_MODULE(tmp_path):
+    _pin(tmp_path, _REMOVED_A, _ORIG_B, 3)
+
+
+def test_PIN_REPLACED_A_MODULE_FIXTURES_REPLACEMENT_ENDS_WITH_ITS_MODULE(tmp_path):
+    _pin(tmp_path, _REPLACED_A, _ORIG_B, 3)
+
+
+def test_PIN_FUNCTION_FIXTURE_A_FUNCTION_FIXTURES_CHANGE_ENDS_WITH_ITS_TEST(tmp_path):
+    _pin(tmp_path, _FUNCTION_A, _ORIG_B, 3)
+
+
+def test_PIN_FINALIZER_ONLY_A_CHANGE_MADE_IN_TEARDOWN_IS_UNDONE_WITH_THE_TEST(tmp_path):
+    from tests.flat_engine_modules import FLAT_NAMES
+
+    assert "graphs" in FLAT_NAMES
+    _pin(tmp_path, _FINALIZER_A, _FINALIZER_B, 2)
+
+
+_FINALIZER_REMOVES_A = _ORIG_A_HEAD + '''
+
+@pytest.fixture(scope="module", autouse=True)
+def _deletes_utils_only_in_teardown():
+    yield
+    sys.modules.pop("utils", None)  # no restore
+
+
+def test_first_sees_orig():
+    assert sys.modules["utils"].ORIG
+
+
+def test_second_sees_orig():
+    assert sys.modules["utils"].ORIG
+'''
+
+
+def test_PIN_FINALIZER_REMOVES_A_DELETION_MADE_IN_TEARDOWN_IS_UNDONE_WITH_THE_TEST(tmp_path):
+    _pin(tmp_path, _FINALIZER_REMOVES_A, _ORIG_B, 3)
+
+
+_TEST_REPLACES_A = _ORIG_A_HEAD + '''
+
+def test_first_replaces_utils_with_no_restore():
+    r = types.ModuleType("utils")
+    r.__path__ = []
+    r.REPLACEMENT = True
+    sys.modules["utils"] = r  # plain assignment, no monkeypatch
+
+
+def test_second_sees_orig():
+    assert sys.modules["utils"].ORIG
+'''
+
+
+def test_PIN_TEST_REPLACES_A_ROOT_IS_PUT_BACK_FOR_THE_NEXT_TEST(tmp_path):
+    _pin(tmp_path, _TEST_REPLACES_A, _ORIG_B, 3)
