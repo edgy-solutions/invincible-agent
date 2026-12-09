@@ -76,3 +76,121 @@ def test_THE_DERIVED_ROOTS_INCLUDE_PACKAGES():
     assert {"utils", "measure_modules", "graphs", "orchestrator"} <= FLAT_NAMES
     assert _guarded("utils.output_rows") and _guarded("utils")
     assert not _guarded("utilsx") and not _guarded("json.decoder")
+
+
+# --- Fixtures wider than a function ---------------------------------------------------------------
+# A module-scoped fixture is set up during the first test of its module and torn down during the last.
+# The per-test guard must count what those two steps change as the baseline of that test, not undo it.
+
+
+def _run_files(tmp_path, files, *plugin):
+    paths = []
+    for name, text in files.items():
+        f = tmp_path / name
+        f.write_text(text, encoding="utf-8")
+        paths.append(str(f))
+    ini = tmp_path / "pytest.ini"
+    ini.write_text("[pytest]\n", encoding="utf-8")
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
+         "-p", "no:random_order", "-c", str(ini), "--rootdir", str(tmp_path), *plugin, *paths],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+
+
+_SETUP_A = '''
+import sys
+import types
+
+import pytest
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _staged_utils():
+    with pytest.MonkeyPatch.context() as mp:
+        m = types.ModuleType("utils")
+        m.__path__ = []
+        m.TMP = True
+        mp.setitem(sys.modules, "utils", m)
+        yield
+
+
+def test_first_sees_the_staged_utils():
+    assert sys.modules["utils"].TMP
+
+
+def test_second_still_sees_the_staged_utils():
+    assert sys.modules["utils"].TMP
+'''
+
+_SETUP_B = '''
+import sys
+
+
+def test_b_no_tmp_utils_survives():
+    assert not getattr(sys.modules.get("utils"), "TMP", False)
+'''
+
+
+def test_PIN_SETUP_A_MODULE_FIXTURES_STAGING_SURVIVES_THE_MODULES_FIRST_TEST(tmp_path):
+    r = _run_files(tmp_path, {"test_a_setup.py": _SETUP_A, "test_b_after.py": _SETUP_B},
+                   "-p", "tests.flat_engine_modules")
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-500:]
+    assert "3 passed" in r.stdout, r.stdout[-500:]
+
+
+_TEARDOWN_A = '''
+import sys
+import types
+
+_m = types.ModuleType("utils")
+_m.__path__ = []
+_m.TOKEN = "__TOKEN__"
+sys.modules["utils"] = _m  # collection time, outside any test's protocol
+
+
+def test_a_runs():
+    pass
+'''
+
+_TEARDOWN_B = '''
+import sys
+
+import pytest
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _no_flat_utils():
+    with pytest.MonkeyPatch.context() as mp:
+        for n in [n for n in sys.modules if n == "utils" or n.startswith("utils.")]:
+            mp.delitem(sys.modules, n)
+        yield
+
+
+def test_first_sees_no_utils():
+    assert "utils" not in sys.modules
+
+
+def test_second_sees_no_utils():
+    assert "utils" not in sys.modules
+'''
+
+_TEARDOWN_C = '''
+import sys
+
+
+def test_c_utils_was_restored_by_the_fixtures_teardown():
+    assert getattr(sys.modules.get("utils"), "TOKEN", None) == "__TOKEN__"
+'''
+
+
+def test_PIN_TEARDOWN_A_MODULE_FIXTURES_RESTORATION_IS_NOT_UNDONE_BY_THE_GUARD(tmp_path):
+    token = "tok-" + tmp_path.name
+    files = {
+        "test_a_collect.py": _TEARDOWN_A.replace("__TOKEN__", token),
+        "test_b_delete.py": _TEARDOWN_B,
+        "test_c_restored.py": _TEARDOWN_C.replace("__TOKEN__", token),
+    }
+    r = _run_files(tmp_path, files, "-p", "tests.flat_engine_modules")
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-500:]
+    assert "4 passed" in r.stdout, r.stdout[-500:]

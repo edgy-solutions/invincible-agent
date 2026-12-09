@@ -15,6 +15,17 @@ AND its dotted children (`utils.output_rows`): a flat PACKAGE leaks the same way
 tmp `utils` outlived its test (#723). It is test-side only because production runs each engine as its own
 flat process, where only one engine's modules exist.
 
+A fixture whose scope is wider than a function (module, class, package, session) is set up
+during the first test of its scope and torn down during the last, so the per-test guard would see
+its changes as that test's and undo them: a module fixture that deletes `utils*` for its module
+would hold for one test only, and its teardown's restoration would be reversed again. So the guard
+keeps its `before` snapshot where the hooks can reach it and folds into it what such a fixture's
+setup, and its finalizers, changed. A FUNCTION-scoped fixture's changes are never folded in: they
+belong to the test, and undoing them is the point (#723, where monkeypatch teardown re-installs a
+tmp module). `pytest_fixture_post_finalizer` fires after a fixture's finalizers have run, so the
+snapshot for finalization is taken by a finalizer registered at the end of setup, which pytest
+runs first.
+
 Around each TEST, not each collected module: several test modules import an engine flat at
 module scope (`import main` with `agent_fleet/restate_analyst` on `sys.path`) and rely on that
 binding staying cached. Popping it after collection makes the next `import main` search a
@@ -46,13 +57,35 @@ def _guarded(name: str) -> bool:
 
 _ABSENT = object()
 
+# The current test's `before` snapshot; None outside a test's protocol.
+_BEFORE: dict | None = None
+
+# fixturedef -> snapshot taken just before its finalizers run.
+_PRE_FINISH: dict = {}
+
+
+def _snapshot() -> dict:
+    return {n: m for n, m in list(sys.modules.items()) if _guarded(n)}
+
+
+def _absorb(pre: dict, post: dict) -> None:
+    """Make what happened between two snapshots part of the current test's baseline."""
+    for n in [n for n in pre if n not in post]:
+        _BEFORE.pop(n, None)
+    for n, m in post.items():
+        if pre.get(n, _ABSENT) is not m:
+            _BEFORE[n] = m
+
 
 @contextlib.contextmanager
 def _guard():
-    before = {n: m for n, m in list(sys.modules.items()) if _guarded(n)}
+    global _BEFORE
+    before = _snapshot()
+    _BEFORE = before
     try:
         yield
     finally:
+        _BEFORE = None
         for n in [n for n in list(sys.modules) if _guarded(n) and n not in before]:
             sys.modules.pop(n, None)
         for n, old in before.items():
@@ -64,3 +97,26 @@ def _guard():
 def pytest_runtest_protocol(item, nextitem):
     with _guard():
         yield
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_fixture_setup(fixturedef, request):
+    if _BEFORE is None or fixturedef.scope == "function":
+        yield
+        return
+    pre = _snapshot()
+    try:
+        yield
+    finally:
+        if _BEFORE is not None:
+            _absorb(pre, _snapshot())
+            # Added after the fixture's own teardown, so it runs before it (finalizers pop last-first).
+            fixturedef.addfinalizer(lambda: _PRE_FINISH.__setitem__(fixturedef, _snapshot()))
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_fixture_post_finalizer(fixturedef, request):
+    yield
+    pre = _PRE_FINISH.pop(fixturedef, None)
+    if pre is not None and _BEFORE is not None and fixturedef.scope != "function":
+        _absorb(pre, _snapshot())
