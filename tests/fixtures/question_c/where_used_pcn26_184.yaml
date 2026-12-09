@@ -1,0 +1,72 @@
+# SYNTHETIC bill of materials for question C, offline (74, 2026-12-08): "Which parts does PCN26-184
+# affect, and where is each of those parts used?" Same shape as the shipped sample
+# (policy/overlays/sample/product_structure/where_used.yaml), which is not changed; this file holds
+# PCN26-184's two parts. Every identity, part number and CAGE value below is invented.
+#
+#   * N-184 (5530-184) sits under SUB-B, so it reaches E1 and E2 through ASM-A, and E3 directly.
+#     E3 has NO sustained_under row: deny by default, never served.
+#   * N-185 (5530-185) sits directly under ASM-A for E1 only.
+# Expected where-used: 5530-184 -> E1, E2; 5530-185 -> E1.
+# Expected count of distinct end items: 2 (3 before, 1 duplicate removed: E1).
+# With program BRAVO not visible: 5530-184 -> E1; 5530-185 -> E1; count 1 (2 before).
+inputs:
+  product_structure:
+    dataset_urn: null
+    as_of: "2026-12-08"
+    classification: null
+    notional: true
+  sustained_under:
+    dataset_urn: null
+    as_of: "2026-12-08"
+    classification: null
+    notional: true
+
+identities:
+  - identity: "urn:uuid:01930000-0000-7000-8000-000000000001"
+    label: "E1"
+    aliases:
+      - {scheme: "cage_part_number", value: "0SYN1:EI-0001", authority: "synthetic", valid_from: "2026-01-01"}
+  - identity: "urn:uuid:01930000-0000-7000-8000-000000000002"
+    label: "E2"
+    aliases:
+      - {scheme: "cage_part_number", value: "0SYN1:EI-0002", authority: "synthetic", valid_from: "2026-01-01"}
+  - identity: "urn:uuid:01930000-0000-7000-8000-000000000003"
+    label: "E3"
+    aliases:
+      - {scheme: "cage_part_number", value: "0SYN1:EI-0003", authority: "synthetic", valid_from: "2026-01-01"}
+  - identity: "urn:uuid:01930000-0000-7000-8000-000000000010"
+    label: "ASM-A"
+    aliases:
+      - {scheme: "cage_part_number", value: "0SYN1:PN-2001", authority: "synthetic", valid_from: "2026-01-01"}
+  - identity: "urn:uuid:01930000-0000-7000-8000-000000000011"
+    label: "SUB-B"
+    aliases:
+      - {scheme: "cage_part_number", value: "0SYN1:PN-2002", authority: "synthetic", valid_from: "2026-01-01"}
+  - identity: "urn:uuid:01930000-0000-7000-8000-000000000040"
+    label: "N-184"
+    aliases:
+      - {scheme: "notice_part_number", value: "5530-184", authority: "synthetic", valid_from: "2026-01-01"}
+      - {scheme: "graph_component", value: "http://internal/components/5530-184", authority: "synthetic", valid_from: "2026-01-01"}
+  - identity: "urn:uuid:01930000-0000-7000-8000-000000000041"
+    label: "N-185"
+    aliases:
+      - {scheme: "notice_part_number", value: "5530-185", authority: "synthetic", valid_from: "2026-01-01"}
+      - {scheme: "graph_component", value: "http://internal/components/5530-185", authority: "synthetic", valid_from: "2026-01-01"}
+
+end_items:
+  - {identity: "urn:uuid:01930000-0000-7000-8000-000000000001", configurations: [as_designed]}
+  - {identity: "urn:uuid:01930000-0000-7000-8000-000000000002", configurations: [as_designed]}
+  - {identity: "urn:uuid:01930000-0000-7000-8000-000000000003", configurations: [as_designed]}
+
+usages:
+  - {parent: "urn:uuid:01930000-0000-7000-8000-000000000001", child: "urn:uuid:01930000-0000-7000-8000-000000000010", quantity: 2, reference_designator: "A1"}
+  - {parent: "urn:uuid:01930000-0000-7000-8000-000000000002", child: "urn:uuid:01930000-0000-7000-8000-000000000010", quantity: 1, reference_designator: "A1"}
+  - {parent: "urn:uuid:01930000-0000-7000-8000-000000000010", child: "urn:uuid:01930000-0000-7000-8000-000000000011", quantity: 3, reference_designator: "B1"}
+  - {parent: "urn:uuid:01930000-0000-7000-8000-000000000003", child: "urn:uuid:01930000-0000-7000-8000-000000000011", quantity: 1, reference_designator: "B1"}
+  - {parent: "urn:uuid:01930000-0000-7000-8000-000000000011", child: "urn:uuid:01930000-0000-7000-8000-000000000040", quantity: 2, reference_designator: "N1"}
+  - {parent: "urn:uuid:01930000-0000-7000-8000-000000000010", child: "urn:uuid:01930000-0000-7000-8000-000000000041", quantity: 1, reference_designator: "N2",
+     applicability: ["urn:uuid:01930000-0000-7000-8000-000000000001"]}
+
+sustained_under:
+  - {end_item: "urn:uuid:01930000-0000-7000-8000-000000000001", program: SANDBOX_PROGRAM_ALPHA}
+  - {end_item: "urn:uuid:01930000-0000-7000-8000-000000000002", program: SANDBOX_PROGRAM_BRAVO}
