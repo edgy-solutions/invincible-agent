@@ -17,10 +17,14 @@ import yaml
 
 try:
     from agent_fleet.utils.output_rows import DATASET, PERIOD, OutputRow
+    from agent_fleet.utils.reducers import NO_MEMBER_IDENTITY, Counted, Member, Offer, Refused, count, count_offer
 except ImportError:  # pragma: no cover - container flat layout
     from utils.output_rows import DATASET, PERIOD, OutputRow  # type: ignore[no-redef]
+    from utils.reducers import (NO_MEMBER_IDENTITY, Counted, Member, Offer, Refused,  # type: ignore[no-redef]
+                                count, count_offer)
 
 OFFERS_ENV = "FOLLOW_ON_OFFERS"
+REDUCTIONS_ENV = "FOLLOW_ON_REDUCTIONS"
 _POLICY_ENV = "FOLLOW_ONS_FILE"
 DEFAULT_CAP = 20
 COMPATIBILITY = "follow_on"
@@ -29,6 +33,12 @@ COMPATIBILITY = "follow_on"
 def offers_enabled() -> bool:
     """`FOLLOW_ON_OFFERS` read at CALL time; off unless `true`, `1` or `yes`."""
     return os.getenv(OFFERS_ENV, "").strip().lower() in ("true", "1", "yes")
+
+
+def reductions_enabled() -> bool:
+    """`FOLLOW_ON_REDUCTIONS` read at CALL time; off unless `true`, `1` or `yes`. It gates reducing a
+    follow-on's results; it is separate from `FOLLOW_ON_OFFERS`, which gates offering the follow-on."""
+    return os.getenv(REDUCTIONS_ENV, "").strip().lower() in ("true", "1", "yes")
 
 
 @dataclass(frozen=True)
@@ -179,3 +189,69 @@ def check_reduction(members: int, cap: int) -> Optional[str]:
         return None
     return (f"refused: the set has {members} members, over the cap of {cap}; "
             f"a reduction is never computed over part of the set")
+
+
+# ---- reducing a follow-on's results -------------------------------------------------------------
+
+_BUILT = ("count",)
+
+
+def follow_on_reductions(w_row: OutputRow) -> list[Offer]:
+    """The reductions offered over W's results, pooled across every member V ran W for. None while
+    `FOLLOW_ON_REDUCTIONS` is off, or when W's row has no row class (no class-valued member to count).
+    Only `count` is built; it counts W's row-class members, which are IRIs, never an attribute."""
+    if not reductions_enabled():
+        return []
+    rc = row_class(w_row)
+    if rc is None:
+        return []
+    return [count_offer(w_row, rc[0])]
+
+
+def reduce_follow_on(result: ForEachResult, w_row: OutputRow, reducer: str = "count") -> Union[Counted, Refused]:
+    """Reduce the pooled rows of every W answer in `result` (code, never a model). The rules run in the
+    order written, and every refusal is whole: a reduction is never computed over part of the set.
+
+    1. the setting is off; 2. the reducer is not built; 3. W's row has no row class; 4. V's set is over
+    the cap, or any member was not run; 5. any member's W did not answer ok (each is named); 6. an
+    answer is not W's output, or one of its rows has no member IRI; then the members are W's row-class
+    values, and the reducer runs."""
+    if not reductions_enabled():
+        return Refused("off", f"{REDUCTIONS_ENV} is off")
+    if reducer not in _BUILT:
+        return Refused("not_built", f"reducer {reducer!r} is not built for follow-on results; built: {list(_BUILT)}")
+    rc = row_class(w_row)
+    if rc is None:
+        return Refused("no_row_class", f"{w_row.output} has no class-valued member to reduce over")
+    over = check_reduction(result.total, result.cap)
+    if over is not None:
+        return Refused("over_cap", over)
+    if result.not_run:
+        return Refused("over_cap", f"{result.not_run} of {result.total} members were not run")
+    bad = [i for i in result.items if i.get("status") != "ok"]
+    if bad:
+        return Refused("member_failed", "; ".join(f"{i.get('member')}: {i.get('status')} "
+                                                  f"({_why(i)})" for i in bad))
+    key, _cls = rc
+    members: list[Member] = []
+    for item in result.items:
+        answer = item["answer"]
+        if answer.get("output_uri") != w_row.output:
+            return Refused("wrong_output", f"{item['member']}: answered {answer.get('output_uri')!r}, "
+                                           f"not {w_row.output!r}")
+        for n, row in enumerate(answer.get("rows") or []):
+            iri = row.get(key) if isinstance(row, dict) else None
+            if not iri:
+                return Refused(NO_MEMBER_IDENTITY, f"row {n} of {item['member']} has no member IRI "
+                                                   f"(a remainder or summary row)")
+            members.append(Member(iri, None))
+    return count(members, label=w_row.dimensions[key].label)
+
+
+def _why(item: dict) -> str:
+    if "reason" in item:
+        return str(item["reason"])
+    answer = item.get("answer")
+    if isinstance(answer, dict):
+        return str(answer.get("reason") or answer.get("status") or "no reason given")
+    return "no answer"

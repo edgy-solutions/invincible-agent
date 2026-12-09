@@ -1,8 +1,8 @@
 """REDUCERS: the declared reducers that fold a set of members' figures into one (aggregation page, section 2).
 
 A reducer is one function in code (`FUNCTIONS`) and one declaration row, `policy/reducers/<name>.yaml`.
-The loader refuses a row that names no function, and refuses a function that has no row. Only `average`
-is built so far; the other five reducers extend the vocabularies below when they land.
+The loader refuses a row that names no function, and refuses a function that has no row. `average` and
+`count` are built so far; the other four reducers extend the vocabularies below when they land.
 
 Pure: no network call, no model call, no engine import. Imports as `utils.reducers` at `/app/utils/` in
 the flattened image and as `agent_fleet.utils.reducers` in the repo, so the sibling imports are relative.
@@ -30,10 +30,10 @@ _DIR_ENV = "REDUCERS_DIR"
 _PRECISION = 34  # the same precision as `rollup._CTX`
 
 _KEYS = frozenset({"name", "function", "operands", "applies_when", "result_unit", "result_additive_over"})
-# Closed vocabularies. The other five reducers extend each of these when they land.
-_OPERANDS = frozenset({"one_measure_over_a_set"})
-_APPLIES_WHEN = frozenset({"sum_applies"})
-_RESULT_UNIT = frozenset({"measure"})
+# Closed vocabularies. The other four reducers extend each of these when they land.
+_OPERANDS = frozenset({"one_measure_over_a_set", "members_of_a_set"})
+_APPLIES_WHEN = frozenset({"sum_applies", "always"})
+_RESULT_UNIT = frozenset({"measure", "count"})
 
 
 # ---- the declaration rows -------------------------------------------------------------------------
@@ -178,6 +178,20 @@ def average_offer(row: OutputRow, key: str, set_class: str) -> Union[Offer, NotO
     return Offer("average", dim, f"Average {measure.label} per member of the set")  # type: ignore[union-attr]
 
 
+def count_offer(row: OutputRow, member: str = SUBJECT) -> Union[Offer, NotOffered]:
+    """`count` is offered for every row, measures or none (C1). It counts the distinct members named by
+    `member`: a dimension of `row`, whose label it uses, or the reserved `subject`. It dedupes by IRI,
+    so a dimension that refers to an attribute or a value, which has no IRI, is not counted over."""
+    if member == SUBJECT:
+        return Offer("count", member, "Count of distinct members")
+    spec = row.dimensions.get(member)
+    if spec is None:
+        return NotOffered(f"{member!r} is not a dimension of the row")
+    if spec.refers_to[0] != "class":
+        return NotOffered(f"{member!r} refers to {spec.refers_to[0]}, which has no IRI; a count dedupes by IRI")
+    return Offer("count", member, f"Count of distinct {spec.label}")
+
+
 # ---- run time -------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -272,6 +286,49 @@ def average(members: Sequence[Member], *, measure: Any, ancestors: Union[Mapping
         value = total / Decimal(count_after)
     return Averaged(value, unit, count_before, count_after, tuple(pairs),
                     f"Average {measure.label} over {count_after} members")
+
+
+NO_MEMBER_IDENTITY = "no_member_identity"
+
+
+@dataclass(frozen=True)
+class Counted:
+    value: int
+    unit: str
+    count_before: int
+    count_after: int
+    members: tuple[str, ...]
+    label: str
+    additive_over: tuple[str, ...] = ()   # C3: a count is not itself additive over anything
+
+
+def count(members: Sequence[Member], *, label: str = "members") -> Union[Counted, Refused]:
+    """The number of distinct members, by IRI (C1). The counts before and after deduplication are both
+    stated (C2); the unit is `count` and the result is additive over nothing (C3). A member's figure is
+    not read. The rules run in the order written."""
+    # 1. dedupe by iri, keep the first; a count has no figure to disagree on
+    seen: dict[str, Member] = {}
+    for m in members:
+        seen.setdefault(m.iri, m)
+    count_before, uniq = len(members), list(seen.values())
+    count_after = len(uniq)
+    # 2. empty
+    if not uniq:
+        return Refused("empty", "no members to count")
+    # 3. a failed member refuses the set; every one is named. A count over part of the set is never given.
+    bad = [m for m in members if m.failure]
+    if bad:
+        return Refused("member_failed", "; ".join(f"{m.iri or '(no iri)'}: {m.failure}" for m in bad))
+    # 4. a row with no member IRI is not a member (a remainder or summary row): refused, never dropped.
+    #    `no_member_identity` is the name top_n uses for the same refusal (the max_n proposal, rule 2).
+    nameless = [n for n, m in enumerate(members) if not m.iri]
+    if nameless:
+        return Refused(NO_MEMBER_IDENTITY, "; ".join(f"row {n} has no member IRI (a remainder or summary row)"
+                                                     for n in nameless))
+    removed = count_before - count_after
+    stated = (f"{count_after} distinct {label} ({count_before} before {removed} duplicate"
+              f"{'' if removed == 1 else 's'} removed)" if removed else f"{count_after} distinct {label}")
+    return Counted(count_after, "count", count_before, count_after, tuple(m.iri for m in uniq), stated)
 
 
 # ---- roll-up: offer time -----------------------------------------------------------------------------
@@ -466,4 +523,4 @@ def roll_up_set(members: Sequence[RollMember], *, measure: Any,
                     _roll_up_text(measure.label), len(members))
 
 
-FUNCTIONS: dict[str, Callable] = {"average": average}
+FUNCTIONS: dict[str, Callable] = {"average": average, "count": count}
