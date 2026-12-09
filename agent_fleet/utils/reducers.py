@@ -300,6 +300,7 @@ class Counted:
     members: tuple[str, ...]
     label: str
     additive_over: tuple[str, ...] = ()   # C3: a count is not itself additive over anything
+    zero_members: tuple[str, ...] = ()    # follow-on members that contributed zero, stated
 
 
 def count(members: Sequence[Member], *, label: str = "members") -> Union[Counted, Refused]:

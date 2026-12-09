@@ -36,6 +36,12 @@ It is never in the grain, and no dimension may be named `subject`. A dataset gra
 `max_n` (optional; the same ruling's order) is the largest N that `top_n` may show from this row. A
 row that does not declare it gets no `top_n`. It is a positive integer, on a row that has measures.
 
+`empty_when` (optional; the architect's ruling of 2026-12-09, option B) lists the refusal reasons of
+this row's verb that mean "this member has no rows": a reduction over follow-on results counts such
+a member as contributing zero and states it, instead of refusing the whole set. Any other refusal
+still refuses the reduction. A reason that disguises withholding (one answer for "unknown" and
+"hidden") must never be listed here: it would count a hidden member as zero.
+
 Every lane's rows go through this one loader. A row that breaks a rule raises ValueError naming the
 file, the key and the entry; nothing is repaired or defaulted silently. Whether a registered verb
 HAS a row is not decided here: rows land lane by lane, and each lane asserts its own verbs.
@@ -64,7 +70,7 @@ _DIR_ENV = "OUTPUT_ROWS_DIR"
 _URI = re.compile(r"https?://\S+")
 _CALENDAR_ID = re.compile(r"[a-z][a-z0-9_]*")
 _TOP_KEYS = frozenset({"output", "grain", "dimensions", "period", "measures"})
-_OPTIONAL_TOP_KEYS = frozenset({"max_n"})
+_OPTIONAL_TOP_KEYS = frozenset({"max_n", "empty_when"})
 DATASET = "dataset"
 SUBJECT = "subject"
 NONE = "none"
@@ -102,6 +108,7 @@ class OutputRow:
     measures: Union[str, dict[str, Measure]] = field(default_factory=dict)  # `per_row`, or a mapping
     source: str = ""                    # the file name, for messages
     max_n: Union[int, None] = None      # None = not declared, so no `top_n`
+    empty_when: tuple[str, ...] = ()    # refusal reasons of this row's verb that mean "no rows"
 
 
 def _default_dir() -> Path:
@@ -304,7 +311,24 @@ def _parse(raw: Any, source: str) -> OutputRow:
             raise _bad(source, "max_n", max_n, "is not a positive integer")
         if not measures:
             raise _bad(source, "max_n", max_n, "the row declares no measures, so there is nothing to rank")
-    return OutputRow(output, grain, dimensions, period, measures, source, max_n)
+    empty_when: tuple[str, ...] = ()
+    if "empty_when" in raw:
+        listed = raw["empty_when"]
+        if not isinstance(listed, list) or not listed:
+            raise _bad(source, "empty_when", listed, "is not a non-empty list of refusal reasons")
+        for entry in listed:
+            if not isinstance(entry, str) or not entry or any(c.isspace() for c in entry):
+                raise _bad(source, "empty_when", entry, "is not a refusal reason (a non-empty word)")
+        for entry in listed:
+            if listed.count(entry) > 1:
+                raise _bad(source, "empty_when", entry, "is listed twice")
+        classes = [n for n in (grain if isinstance(grain, tuple) else ())
+                   if n != PERIOD and n in dimensions and dimensions[n].refers_to[0] == "class"]
+        if len(classes) != 1:
+            raise _bad(source, "empty_when", listed, "the row does not have exactly one class-valued "
+                                                     "grain dimension, so it has no members to be empty of")
+        empty_when = tuple(listed)
+    return OutputRow(output, grain, dimensions, period, measures, source, max_n, empty_when)
 
 
 def load_output_rows(directory: Union[Path, str, None] = None) -> dict[str, OutputRow]:
