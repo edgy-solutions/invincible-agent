@@ -194,3 +194,35 @@ def test_PIN_TEARDOWN_A_MODULE_FIXTURES_RESTORATION_IS_NOT_UNDONE_BY_THE_GUARD(t
     r = _run_files(tmp_path, files, "-p", "tests.flat_engine_modules")
     assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-500:]
     assert "4 passed" in r.stdout, r.stdout[-500:]
+
+
+_UNCLEANED_A = '''
+import sys
+import types
+
+import pytest
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _staged_utils_never_cleaned_up():
+    m = types.ModuleType("utils")
+    m.__path__ = []
+    m.TMP = True
+    sys.modules["utils"] = m  # no cleanup: only the guard can end it
+    yield
+
+
+def test_first_sees_the_staged_utils():
+    assert sys.modules["utils"].TMP
+
+
+def test_second_still_sees_the_staged_utils():
+    assert sys.modules["utils"].TMP
+'''
+
+
+def test_PIN_UNCLEANED_A_MODULE_FIXTURES_STAGING_ENDS_WITH_ITS_MODULE(tmp_path):
+    r = _run_files(tmp_path, {"test_a_uncleaned.py": _UNCLEANED_A, "test_b_after.py": _SETUP_B},
+                   "-p", "tests.flat_engine_modules")
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-500:]
+    assert "3 passed" in r.stdout, r.stdout[-500:]

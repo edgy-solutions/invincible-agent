@@ -26,6 +26,13 @@ tmp module). `pytest_fixture_post_finalizer` fires after a fixture's finalizers 
 snapshot for finalization is taken by a finalizer registered at the end of setup, which pytest
 runs first.
 
+Those changes live for the fixture's scope, no longer. For every guarded name a wider fixture's
+setup touched (added, replaced or removed), the guard remembers the value it had (or its absence)
+BEFORE the setup, and when that fixture is finalized it puts that value back into the baseline. So
+a module fixture that sets `sys.modules["utils"]` and never cleans up holds for its module, and the
+guard undoes it at the end of the module's last test; changes its finalizers make to other names
+are folded in as before.
+
 Around each TEST, not each collected module: several test modules import an engine flat at
 module scope (`import main` with `agent_fleet/restate_analyst` on `sys.path`) and rely on that
 binding staying cached. Popping it after collection makes the next `import main` search a
@@ -63,13 +70,18 @@ _BEFORE: dict | None = None
 # fixturedef -> snapshot taken just before its finalizers run.
 _PRE_FINISH: dict = {}
 
+# fixturedef -> {name: value before its setup, or _ABSENT} for each guarded name its setup touched.
+_TOUCHED: dict = {}
+
 
 def _snapshot() -> dict:
     return {n: m for n, m in list(sys.modules.items()) if _guarded(n)}
 
 
-def _absorb(pre: dict, post: dict) -> None:
+def _absorb(pre: dict, post: dict, skip=frozenset()) -> None:
     """Make what happened between two snapshots part of the current test's baseline."""
+    pre = {n: m for n, m in pre.items() if n not in skip}
+    post = {n: m for n, m in post.items() if n not in skip}
     for n in [n for n in pre if n not in post]:
         _BEFORE.pop(n, None)
     for n, m in post.items():
@@ -109,7 +121,13 @@ def pytest_fixture_setup(fixturedef, request):
         yield
     finally:
         if _BEFORE is not None:
-            _absorb(pre, _snapshot())
+            post = _snapshot()
+            _absorb(pre, post)
+            _TOUCHED[fixturedef] = {
+                n: pre.get(n, _ABSENT)
+                for n in set(pre) | set(post)
+                if pre.get(n, _ABSENT) is not post.get(n, _ABSENT)
+            }
             # Added after the fixture's own teardown, so it runs before it (finalizers pop last-first).
             fixturedef.addfinalizer(lambda: _PRE_FINISH.__setitem__(fixturedef, _snapshot()))
 
@@ -118,5 +136,12 @@ def pytest_fixture_setup(fixturedef, request):
 def pytest_fixture_post_finalizer(fixturedef, request):
     yield
     pre = _PRE_FINISH.pop(fixturedef, None)
-    if pre is not None and _BEFORE is not None and fixturedef.scope != "function":
-        _absorb(pre, _snapshot())
+    touched = _TOUCHED.pop(fixturedef, {})
+    if pre is None or _BEFORE is None or fixturedef.scope == "function":
+        return
+    _absorb(pre, _snapshot(), skip=touched)
+    for n, old in touched.items():
+        if old is _ABSENT:
+            _BEFORE.pop(n, None)
+        else:
+            _BEFORE[n] = old
