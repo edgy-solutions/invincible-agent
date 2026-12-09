@@ -274,6 +274,19 @@ def test_without_the_variable_the_litany_names_no_context(stub):
     assert not any("--context" in c for c in calls), calls
 
 
+def test_every_litany_kubectl_call_goes_through_the_context_array():
+    # The two runs above stop at LEG1, so they exercise only the rollout calls. This covers the
+    # other legs: outside comments, the only bare `kubectl` in the script is the array's own
+    # definition, and every call site invokes the array. A call written as plain `kubectl` on
+    # any leg would go to the machine's default context instead of the upgrade's cluster.
+    code = [ln for ln in LITANY.read_text(encoding="utf-8").splitlines()
+            if not ln.lstrip().startswith("#")]
+    bare = [ln for ln in code if re.search(r"(?<![\w\[\"])kubectl\b", ln)]
+    assert bare == ["KUBECTL=(kubectl)"], bare
+    sites = sum(ln.count('"${KUBECTL[@]}"') for ln in code)
+    assert sites == 16, sites
+
+
 @needs_bash
 def test_the_lane_is_derived_as_repo_slash_branch(stub):
     r = _run(stub, "acquire", lane=None)
