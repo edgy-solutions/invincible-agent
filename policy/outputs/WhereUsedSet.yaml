@@ -10,6 +10,10 @@ dimensions:
   configuration: {label: "Configuration", refers_to: attribute}
   as_of: {label: "As of", refers_to: value}
 period: none
+# A part that is known and used in no end item contributes zero end items (architect, 2026-12-09,
+# option B). unknown_part is never listed: it is also the answer for a part whose end items are all
+# withheld, so counting it as zero would treat hidden as none.
+empty_when: [no_usage]
 measures:
   qty_per: {label: "Qty per", unit: "each", additive_over: []}
   population: {label: "Population", unit: "each", additive_over: []}
