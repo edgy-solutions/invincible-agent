@@ -6,6 +6,8 @@
 #   * N-184 (5530-184) sits under SUB-B, so it reaches E1 and E2 through ASM-A, and E3 directly.
 #     E3 has NO sustained_under row: deny by default, never served.
 #   * N-185 (5530-185) sits directly under ASM-A for E1 only.
+#   * N-187 (5530-187) is known and sits under nothing: where-used answers no_usage, and the count
+#     takes it as zero.
 # Expected where-used: 5530-184 -> E1, E2; 5530-185 -> E1.
 # Expected count of distinct end items: 2 (3 before, 1 duplicate removed: E1).
 # With program BRAVO not visible: 5530-184 -> E1; 5530-185 -> E1; count 1 (2 before).
@@ -52,6 +54,11 @@ identities:
     aliases:
       - {scheme: "notice_part_number", value: "5530-185", authority: "synthetic", valid_from: "2026-01-01"}
       - {scheme: "graph_component", value: "http://internal/components/5530-185", authority: "synthetic", valid_from: "2026-01-01"}
+  - identity: "urn:uuid:01930000-0000-7000-8000-000000000042"
+    label: "N-187"
+    aliases:
+      - {scheme: "notice_part_number", value: "5530-187", authority: "synthetic", valid_from: "2026-01-01"}
+      - {scheme: "graph_component", value: "http://internal/components/5530-187", authority: "synthetic", valid_from: "2026-01-01"}
 
 end_items:
   - {identity: "urn:uuid:01930000-0000-7000-8000-000000000001", configurations: [as_designed]}
