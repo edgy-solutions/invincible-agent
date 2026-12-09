@@ -245,6 +245,35 @@ def test_the_lock_follows_helms_context(stub):
     assert first.startswith("--context some-ctx -n sandbox ")
 
 
+def _run_litany(stub, *args, lane="invincible-agent/lane/01", **env):
+    bindir, state = stub
+    e = dict(os.environ)
+    e["PATH"] = str(bindir) + os.pathsep + e.get("PATH", "")
+    e["STUB_DIR"] = state.as_posix() if sys.platform != "win32" else _posix(state)
+    e.pop("HELM_KUBECONTEXT", None)
+    if lane is not None:
+        e["ROLL_LANE"] = lane
+    e.update(env)
+    return subprocess.run([BASH, LITANY.as_posix(), *args], capture_output=True, text=True, env=e, timeout=60)
+
+
+@needs_bash
+def test_the_litany_follows_helms_context(stub):
+    # The stub exits 9 on the rollout calls, so the litany stops at LEG1; the calls are all we read.
+    _run_litany(stub, "iagent-engine-w", HELM_KUBECONTEXT="some-ctx")
+    calls = (stub[1] / "calls").read_text().splitlines()
+    assert any("rollout restart deploy/iagent-engine-w" in c for c in calls), calls
+    assert all(c.startswith("--context some-ctx ") for c in calls), calls
+
+
+@needs_bash
+def test_without_the_variable_the_litany_names_no_context(stub):
+    _run_litany(stub, "iagent-engine-w")
+    calls = (stub[1] / "calls").read_text().splitlines()
+    assert any("rollout restart deploy/iagent-engine-w" in c for c in calls), calls
+    assert not any("--context" in c for c in calls), calls
+
+
 @needs_bash
 def test_the_lane_is_derived_as_repo_slash_branch(stub):
     r = _run(stub, "acquire", lane=None)
@@ -287,7 +316,7 @@ def test_roll_litany_takes_the_lock_then_renews_it_before_its_first_rollout():
     assert re.search(r'^_lock="\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)/roll-lock\.sh"$', src, re.M)
     acq = src.index('bash "${_lock}" acquire --minutes 30')
     ren = src.index('bash "${_lock}" renew --minutes 30')
-    assert acq < ren < src.index("kubectl -n \"$NS\" rollout restart")
+    assert acq < ren < src.index("\"${KUBECTL[@]}\" -n \"$NS\" rollout restart")
     for at in (acq, ren):
         assert src[at:src.index("\n", at)].endswith("|| exit 3")
 
