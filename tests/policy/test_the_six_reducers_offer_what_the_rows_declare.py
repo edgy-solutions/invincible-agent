@@ -6,18 +6,18 @@ declaration shows as one diff line. `goldens/reducer_offers.txt` is that file, o
 
     <row> | <measure, or * for the row> | <reducer>[ over <member dimension>] | offered / refused: <why>
 
-Where a reducer is built, its line comes from the code: `sum` from `reducers.sum_applies` and `average`
-from `reducers.average_offer`. Where it is not built yet, its line comes from the test list's rule, and
-the rule is written once, below:
+Where a reducer is built, its line comes from the code: `sum` from `reducers.sum_applies`, `average`
+from `reducers.average_offer` and `count` from `reducers.count_offer` (C1: offered for every row,
+measures or none). Where it is not built yet, its line comes from the test list's rule, and the rule is
+written once, below:
 
-- `count` (C1): offered for every row, measures or none.
 - `rank` (R1): offered for every measure of a row that declares measures. The units' literal is a
   run-time check, not an offer-time one.
 - `top_n` (T1, T2, ruled 2026-12-08): offered for every measure of a row that declares `max_n`, and
   refused on any row that does not.
 - `difference` (D1): offered for every measure. Its two operands' unit is a run-time check.
 
-When `count`, `rank`, `top_n` or `difference` lands in `agent_fleet/utils/reducers.py`, its rule here is
+When `rank`, `top_n` or `difference` lands in `agent_fleet/utils/reducers.py`, its rule here is
 replaced by the code's predicate, and the golden must not move.
 
 `sum` and `average` are asked once per candidate member dimension: each grain dimension (the period
@@ -39,7 +39,8 @@ import pytest
 import yaml
 
 from agent_fleet.utils.output_rows import PER_ROW, SUBJECT, OutputRow, load_output_rows, rollup_dimensions
-from agent_fleet.utils.reducers import NotOffered, Offer, average_offer, member_dimension, sum_applies
+from agent_fleet.utils.reducers import (NotOffered, Offer, average_offer, count_offer, member_dimension,
+                                         sum_applies)
 
 GOLDEN = Path(__file__).parent / "goldens" / "reducer_offers.txt"
 REDUCERS = ("count", "sum", "average", "rank", "top_n", "difference")
@@ -71,7 +72,7 @@ def _verdict(got: object) -> str:
 
 def lines_for(row: OutputRow) -> list[str]:
     name = _local(row)
-    out = [f"{name} | * | count | offered"]
+    out = [f"{name} | * | count | {_verdict(count_offer(row))}"]
     if row.measures == PER_ROW:
         out += [f"{name} | * | {r} | per row: each measure's own declaration in policy/measures decides (flag 17)"
                 for r in REDUCERS[1:]]

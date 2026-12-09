@@ -16,6 +16,8 @@ ROWS = load_output_rows()
 FIN = "http://invincible-agent/fin#"
 GOOD = {"name": "average", "function": "average", "operands": "one_measure_over_a_set",
         "applies_when": "sum_applies", "result_unit": "measure", "result_additive_over": []}
+COUNT = {"name": "count", "function": "count", "operands": "members_of_a_set",
+         "applies_when": "always", "result_unit": "count", "result_additive_over": []}
 
 
 def _write(tmp_path: Path, body: dict, stem: str = "average") -> Path:
@@ -44,7 +46,7 @@ def _cases():
 
 def test_the_shipped_row_loads_and_functions_match_it():
     rows = load_reducers()
-    assert set(rows) == set(FUNCTIONS) == {"average"}
+    assert set(rows) == set(FUNCTIONS) == {"average", "count"}
     assert rows["average"].result_additive_over == []
 
 
@@ -54,18 +56,20 @@ def test_the_shipped_row_loads_and_functions_match_it():
     ({**GOOD, "name": "mean"}, "file stem"),
     ({**GOOD, "function": "median"}, "names no function"),
     ({**GOOD, "operands": "two_figures"}, "operands"),
-    ({**GOOD, "applies_when": "always"}, "applies_when"),
-    ({**GOOD, "result_unit": "count"}, "result_unit"),
+    ({**GOOD, "applies_when": "sometimes"}, "applies_when"),
+    ({**GOOD, "result_unit": "percent"}, "result_unit"),
     ({**GOOD, "result_additive_over": "none"}, "not a list"),
 ])
 def test_the_loader_refuses_a_bad_row_and_loads_the_control(tmp_path, bad, reason):
     control = tmp_path / "control"
     control.mkdir()
     _write(control, GOOD)
+    _write(control, COUNT, "count")
     assert "average" in load_reducers(control)
     broken = tmp_path / "broken"
     broken.mkdir()
     _write(broken, bad)
+    _write(broken, COUNT, "count")
     with pytest.raises(ValueError) as err:
         load_reducers(broken)
     assert reason in str(err.value) and "average.yaml" in str(err.value)
