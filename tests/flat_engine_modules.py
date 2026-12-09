@@ -1,13 +1,18 @@
-"""Keep an engine's flat sibling modules from outliving the test or module that imported them.
+"""Keep an engine's flat sibling modules and packages from outliving the test that imported them.
 
 Several engines under `agent_fleet/` share bare module names (`seed`, `entities`, `measures`, ...).
 Each engine module imports its siblings flat first and falls back to the package
 (`try: import seed / except ImportError: from agent_fleet.cost_agent import seed`). In one
 process, whichever engine's bare `seed` is in `sys.modules` first is bound by every engine imported
 after it, so a test that stages one engine flat leaves a stranger's module for the next. This
-plugin snapshots every flat name (derived from the top-level `*.py` stems of `agent_fleet/*/`)
-around each test, and puts back any entry that changed: absent stays absent, a replaced entry
-returns to the old object. It is test-side only because production runs each engine as its own
+plugin snapshots every flat root around each test and puts back any entry that changed: absent
+stays absent, a replaced entry returns to the old object, a removed one is re-inserted. A root is
+derived from the tree: a top-level `*.py` stem of `agent_fleet/*/`, a directory directly under
+`agent_fleet/` that holds an `__init__.py` (`utils`, ...), or a package directory directly under
+`agent_fleet/*/` (`measure_modules`, `graphs`, `orchestrator`, ...). The snapshot covers each root
+AND its dotted children (`utils.output_rows`): a flat PACKAGE leaks the same way, and
+`monkeypatch.delitem` made after an import records the tmp module as the value to restore, so the
+tmp `utils` outlived its test (#723). It is test-side only because production runs each engine as its own
 flat process, where only one engine's modules exist.
 
 Around each TEST, not each collected module: several test modules import an engine flat at
@@ -26,27 +31,32 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parents[1]
 
+_FLEET = _ROOT / "agent_fleet"
+
 FLAT_NAMES = frozenset(
-    p.stem
-    for p in (_ROOT / "agent_fleet").glob("*/*.py")
-    if p.stem != "__init__" and "." not in p.stem
+    {p.stem for p in _FLEET.glob("*/*.py") if p.stem != "__init__" and "." not in p.stem}
+    | {p.parent.name for p in _FLEET.glob("*/__init__.py")}
+    | {p.parent.name for p in _FLEET.glob("*/*/__init__.py")}
 )
+
+
+def _guarded(name: str) -> bool:
+    root, _, _ = name.partition(".")
+    return root in FLAT_NAMES
 
 _ABSENT = object()
 
 
 @contextlib.contextmanager
 def _guard():
-    before = {n: sys.modules.get(n, _ABSENT) for n in FLAT_NAMES}
+    before = {n: m for n, m in list(sys.modules.items()) if _guarded(n)}
     try:
         yield
     finally:
+        for n in [n for n in list(sys.modules) if _guarded(n) and n not in before]:
+            sys.modules.pop(n, None)
         for n, old in before.items():
-            if sys.modules.get(n, _ABSENT) is old:
-                continue
-            if old is _ABSENT:
-                sys.modules.pop(n, None)
-            else:
+            if sys.modules.get(n, _ABSENT) is not old:
                 sys.modules[n] = old
 
 
