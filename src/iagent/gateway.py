@@ -14103,20 +14103,31 @@ def _rerun_method_changed(stored: dict | None, new: dict | None) -> bool:
 
 
 def _rerun_settings(stored: dict, bindings: dict, declared: list) -> dict:
-    """`resolved_intent.settings` in the shape slice 2's reader reads: a value equal to the
-    stored one keeps its stored source, a changed one is `picked`, a value left out keeps its
-    stored value and source, and a declared param the stored answer never had takes its
-    default, recorded `default`."""
+    """`resolved_intent.settings` in the shape slice 2's reader reads. Four cases:
+    - a value equal to the stored one keeps its stored entry as it was (`dict(s)`);
+    - a changed value is `picked`, built by `settings_record` (the pick path's own writer), so
+      it carries `kind` and, where declared, `label`, `referent` and the declared `value_label`;
+    - a stored value that is not a dict, left alone, is built the same way with source `""`
+      (nobody recorded its origin, so none is claimed);
+    - a declared param the stored answer never had takes its default, recorded `default`,
+      built the same way."""
+    from iagent_pure.slot_acceptance import settings_record
+
     out: dict = {}
     for name, s in stored.items():
         if name in bindings and (not isinstance(s, dict) or s.get("value") != bindings[name]):
-            out[name] = {"value": bindings[name], "source": "picked"}
+            out[name] = settings_record(
+                declared, {name: bindings[name]}, {name: "picked"}, None, None)[name]
+        elif isinstance(s, dict):
+            out[name] = dict(s)
         else:
-            out[name] = dict(s) if isinstance(s, dict) else {"value": s, "source": "default"}
+            out[name] = settings_record(declared, {name: s}, {name: ""}, None, None)[name]
     for d in declared or []:
         n = d.get("name")
         if n and n not in out and d.get("default") not in (None, ""):
-            out[n] = {"value": d["default"], "source": "default"}
+            out[n] = settings_record(
+                declared, None, None, None,
+                {n: {"value": d["default"], "source": "default"}})[n]
     return out
 
 

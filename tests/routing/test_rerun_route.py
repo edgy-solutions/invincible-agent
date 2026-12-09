@@ -33,10 +33,13 @@ _METHOD = {"measure_id": "m1", "name": "m", "version": "1", "module_sha256": "aa
 _DECLS = [
     {"name": "period", "kind": "spoken-mandatory", "type": "string", "required": True,
      "values": ["FY26-Q3", "FY26-Q4"]},
-    {"name": "cpi_floor", "kind": "spoken-optional", "type": "string", "values": ["0.9", "0.95"]},
+    {"name": "cpi_floor", "kind": "spoken-optional", "type": "string", "values": ["0.9", "0.95"],
+     "label": "CPI floor", "referent": "http://example.invalid/ont#Floor"},
 ]
-_STORED = {"period": {"value": "FY26-Q3", "source": "spoken"},
-           "cpi_floor": {"value": "0.9", "source": "picked"}}
+_STORED = {"period": {"value": "FY26-Q3", "source": "spoken", "kind": "one",
+                      "label": "Period", "referent": "http://example.invalid/ont#Period"},
+           "cpi_floor": {"value": "0.9", "source": "picked", "kind": "one",
+                         "label": "CPI floor", "referent": "http://example.invalid/ont#Floor"}}
 
 
 class _Cell:
@@ -379,8 +382,51 @@ async def test_a_param_left_out_keeps_its_stored_value_and_source(h):
     (call,) = h["dispatch"]
     assert call["bound_slots"]["period"] == "FY26-Q3"
     s = h["bundles"][-1]["resolved_intent"]["settings"]
-    assert s["period"] == {"value": "FY26-Q3", "source": "spoken"}     # left out: kept, not reset
-    assert s["cpi_floor"] == {"value": "0.95", "source": "picked"}     # the control: changed
+    assert s["period"] == _STORED["period"]     # left out: kept whole, label and referent too
+    cpi = next(d for d in _DECLS if d["name"] == "cpi_floor")
+    assert s["cpi_floor"] == {"value": "0.95", "source": "picked", "kind": "one",
+                              "label": cpi["label"], "referent": cpi["referent"]}   # changed
+
+
+_PROG = {"name": "program", "kind": "spoken-optional", "type": "string", "label": "Program",
+         "referent": "http://example.invalid/ont#Program", "value_labels": {"P2": "Meridian"}}
+
+
+def test_rerun_changed_value_carries_label_kind_referent_and_declared_value_label():
+    out = gw._rerun_settings({"program": {"value": "P1", "source": "picked"}},
+                             {"program": "P2"}, [_PROG])
+    assert out["program"] == {"value": "P2", "source": "picked", "kind": "one",
+                              "label": "Program", "referent": _PROG["referent"],
+                              "value_label": "Meridian"}
+
+
+def test_rerun_changed_value_not_in_value_labels_has_no_value_label():
+    out = gw._rerun_settings({"program": {"value": "P1", "source": "picked"}},
+                             {"program": "P3"}, [_PROG])
+    assert "value_label" not in out["program"]
+    assert out["program"]["value"] == "P3" and out["program"]["source"] == "picked"
+    assert out["program"]["label"] == "Program" and out["program"]["kind"] == "one"
+
+
+def test_rerun_changed_value_without_a_declared_label_drops_the_stored_value_label():
+    stored = {"program": {"value": "P2", "source": "picked", "kind": "one", "label": "Program",
+                          "referent": _PROG["referent"], "value_label": "Meridian"}}
+    out = gw._rerun_settings(stored, {"program": "P3"}, [_PROG])
+    assert "value_label" not in out["program"]      # the old value's words never ride along
+    assert out["program"]["value"] == "P3" and out["program"]["source"] == "picked"
+
+
+def test_rerun_default_carries_label_kind_referent_and_source_default():
+    out = gw._rerun_settings({}, {}, [{**_PROG, "default": "P2"}])
+    assert out["program"] == {"value": "P2", "source": "default", "kind": "one",
+                              "label": "Program", "referent": _PROG["referent"],
+                              "value_label": "Meridian"}
+
+
+def test_rerun_non_dict_stored_value_left_alone_claims_no_source():
+    out = gw._rerun_settings({"program": "P1"}, {}, [_PROG])
+    assert out["program"]["value"] == "P1" and out["program"]["source"] == ""
+    assert out["program"]["label"] == "Program" and out["program"]["kind"] == "one"
 
 
 @pytest.mark.asyncio
