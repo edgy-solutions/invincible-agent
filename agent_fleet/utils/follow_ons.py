@@ -213,9 +213,9 @@ def reduce_follow_on(result: ForEachResult, w_row: OutputRow, reducer: str = "co
     order written, and every refusal is whole: a reduction is never computed over part of the set.
 
     1. the setting is off; 2. the reducer is not built; 3. W's row has no row class; 4. V's set is over
-    the cap, or any member was not run; 5. any member's W did not answer ok (each is named); 6. an
-    answer is not W's output, or one of its rows has no member IRI; then the members are W's row-class
-    values, and the reducer runs."""
+    the cap (for_each leaves a member unrun only then); 5. any member's W did not answer ok (each is
+    named); 6. an answer is not W's output, or one of its rows has no member IRI; then the members are
+    W's row-class values, and the reducer runs."""
     if not reductions_enabled():
         return Refused("off", f"{REDUCTIONS_ENV} is off")
     if reducer not in _BUILT:
@@ -226,8 +226,6 @@ def reduce_follow_on(result: ForEachResult, w_row: OutputRow, reducer: str = "co
     over = check_reduction(result.total, result.cap)
     if over is not None:
         return Refused("over_cap", over)
-    if result.not_run:
-        return Refused("over_cap", f"{result.not_run} of {result.total} members were not run")
     bad = [i for i in result.items if i.get("status") != "ok"]
     if bad:
         return Refused("member_failed", "; ".join(f"{i.get('member')}: {i.get('status')} "
