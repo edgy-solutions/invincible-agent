@@ -85,7 +85,7 @@ def test_arm1_the_flip_renders_the_openddil_broker(flipped, off):
     assert env["BROKER_OPENDDIL_CLIENT_SECRET"]["valueFrom"]["secretKeyRef"] == _CLIENT_SECRET_REF
     # the negative half of the pair: the same values with the two switches off render none of it
     assert "== broker openddil ==" not in _script(off) and "identity-provider" not in _script(off)
-    assert "BROKER_OPENDDIL" not in json.dumps(_job(off)) and "openddil-first-login" not in off
+    assert "BROKER_OPENDDIL" not in shown(json.dumps(_job(off))) and "openddil-first-login" not in off
 
 
 # ---------------------------------------------------------------- arm 2: by reference only

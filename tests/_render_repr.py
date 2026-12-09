@@ -42,3 +42,25 @@ def shown(x):
     if isinstance(x, list):
         return Docs(x)
     return x
+
+
+def _label(x) -> str:
+    """A count for any operand. A render type prints its own label; a plain value prints no text."""
+    if isinstance(x, (Render, Docs, RenderMap)):
+        return repr(x)
+    if isinstance(x, str):
+        return f"<str {len(x)} chars>"
+    if isinstance(x, dict):
+        return f"<dict {len(x)} keys>"
+    if isinstance(x, (list, tuple, set, frozenset)):
+        return f"<{type(x).__name__} {len(x)} items>"
+    return f"<{type(x).__name__}>"
+
+
+def explain(op, left, right):
+    """pytest_assertrepr_compare: the explanation of a failed `in` / `==` prints both operands in
+    full and never calls __repr__, so a comparison with a render prints the render. When either
+    side is a render type, say it with counts only. Otherwise None: pytest keeps its own diff."""
+    if isinstance(left, (Render, Docs, RenderMap)) or isinstance(right, (Render, Docs, RenderMap)):
+        return [f"{_label(left)} {op} {_label(right)}"]
+    return None

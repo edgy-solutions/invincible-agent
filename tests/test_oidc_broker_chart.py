@@ -123,7 +123,7 @@ def _script(rendered: str) -> str:
     """The reconcile script: the ConfigMap file the Job mounts at /scripts (it is no longer the container's args)."""
     for d in _docs(rendered):
         if d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-realm-reconcile-script"):
-            return d["data"]["reconcile.sh"]
+            return Render(d["data"]["reconcile.sh"])
     raise AssertionError("no realm-reconcile script ConfigMap")
 
 

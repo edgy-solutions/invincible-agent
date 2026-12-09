@@ -72,7 +72,7 @@ def _render(*extra: str) -> str:
         f"empty output:\n{r.stderr[-1200:]}"
     )
     assert r.stdout.strip(), "helm rendered nothing and reported success"
-    return r.stdout
+    return shown(r.stdout)
 
 
 def _sandbox_values_args() -> list[str]:
