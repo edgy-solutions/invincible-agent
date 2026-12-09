@@ -175,4 +175,6 @@ def test_the_create_names_the_charts_pg_user_as_owner():
     # PUBLIC's CONNECT is revoked, so a database owned by `postgres` would refuse the app user.
     script = _script(_job(_split("--set", "postgresql.auth.username=zz_owner"))[0])
     for db in _SPLIT.values():
-        assert re.search(rf"CREATE DATABASE %I OWNER %I', '{db}', 'zz_owner'\)", script), script
+        found = re.search(rf"CREATE DATABASE %I OWNER %I', '{db}', 'zz_owner'\)", script)
+        n_chars = len(script)
+        assert found, f"no create-with-owner line for {db} in the reconcile script ({n_chars} chars)"

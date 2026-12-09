@@ -35,6 +35,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests._render_repr import shown
 
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = _REPO / "helm" / "invincible-agent"
@@ -228,7 +229,7 @@ def test_d_contracts_are_not_rendered_unless_delivered():
     for name, spec in deps.items():
         assert "DATASET_CONTRACT_DIR" not in _env(spec["containers"][0]), name
     for name in ("t-engine-fin", "t-cortex-bff"):
-        script = " ".join(_init(deps[name])["args"])
+        script = shown(" ".join(_init(deps[name])["args"]))
         assert "contracts" not in script, name
         assert "delivered measure_verbs" in script, "positive control: the init still copies the rest"
     assert "FIN_CALENDAR_OVERLAY_DIRS" not in _env(deps["t-cortex-bff"]["containers"][0])
@@ -245,7 +246,7 @@ def test_d_delivered_contracts_reach_the_two_pods_and_no_other_and_are_required(
     assert bff["DATASET_CONTRACT_DIR"] == "/policy-overlay/contracts"
     assert bff["FIN_CALENDAR_OVERLAY_DIRS"] == "/policy-overlay/fin_calendar"
     for name in ("t-engine-fin", "t-cortex-bff"):
-        script = " ".join(_init(deps[name])["args"])
+        script = shown(" ".join(_init(deps[name])["args"]))
         for d in ("contracts", "fin_calendar"):
             req = f"required directory {d} is missing from the repo"
             if name == "t-engine-fin" and d == "fin_calendar":
@@ -368,7 +369,7 @@ def script():
     if not (_HAVE_HELM and _HAVE_SH_GIT):
         pytest.skip("needs helm, sh and git")
     spec = _deployments(_render(*_ON))["t-engine-fin"]
-    return _init(spec)["args"][0]
+    return shown(_init(spec)["args"][0])
 
 
 @pytest.fixture()

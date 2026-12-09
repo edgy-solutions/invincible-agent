@@ -18,6 +18,7 @@ import pytest
 identity = pytest.importorskip("dag_tools.central_gateway.identity")
 
 from tests.test_oidc_broker_chart import _BROKER_OFF, _SANDBOX, _docs, _render, _render_fails, _set  # noqa: E402
+from tests._render_repr import shown
 
 pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm not installed")
 
@@ -55,7 +56,7 @@ def _as_gateway(env: dict, monkeypatch, fn):
 
 @pytest.fixture(scope="module")
 def sandbox() -> str:
-    return _render(*_SANDBOX, *_BROKER_OFF)
+    return shown(_render(*_SANDBOX, *_BROKER_OFF))
 
 
 def test_the_sandbox_gateway_accepts_exactly_the_bffs_lists(sandbox, monkeypatch):

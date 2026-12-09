@@ -32,6 +32,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests._render_repr import Render
+
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = "helm/invincible-agent"
 _BASE_SHA = "209077d1"  # master the OIDC change was branched from
@@ -64,7 +66,7 @@ def _render(*args: str) -> str:
     rc, stderr_tail, empty = r.returncode, r.stderr[-1500:], not r.stdout.strip()
     assert rc == 0, f"helm template failed:\n{stderr_tail}"
     assert not empty, "helm rendered nothing and reported success"
-    return r.stdout
+    return Render(r.stdout)
 
 
 def _missing(hay: str, *needles: str) -> list:
@@ -121,7 +123,7 @@ def _script(rendered: str) -> str:
     """The reconcile script: the ConfigMap file the Job mounts at /scripts (it is no longer the container's args)."""
     for d in _docs(rendered):
         if d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-realm-reconcile-script"):
-            return d["data"]["reconcile.sh"]
+            return Render(d["data"]["reconcile.sh"])
     raise AssertionError("no realm-reconcile script ConfigMap")
 
 
@@ -165,7 +167,7 @@ def base_sha_base() -> str:
         r = _helm(str(Path(td) / _CHART))
         rc, stderr_tail = r.returncode, r.stderr[-1500:]
         assert rc == 0, stderr_tail
-        return r.stdout
+        return Render(r.stdout)
 
 
 # ------------------------------------------------------------------ (a) base unchanged

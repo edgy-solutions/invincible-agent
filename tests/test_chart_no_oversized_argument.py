@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests._render_repr import shown
 
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = _REPO / "helm" / "invincible-agent"
@@ -119,7 +120,7 @@ _CASES = {
 @pytest.fixture(scope="module", params=sorted(_CASES))
 def rendered(request) -> list[dict]:
     extra, upgrade = _CASES[request.param]
-    return _render(*extra, upgrade=upgrade)
+    return shown(_render(*extra, upgrade=upgrade))
 
 
 # ------------------------------------------------------------------ the seal
