@@ -408,6 +408,14 @@ def test_rerun_changed_value_not_in_value_labels_has_no_value_label():
     assert out["program"]["label"] == "Program" and out["program"]["kind"] == "one"
 
 
+def test_rerun_changed_value_without_a_declared_label_drops_the_stored_value_label():
+    stored = {"program": {"value": "P2", "source": "picked", "kind": "one", "label": "Program",
+                          "referent": _PROG["referent"], "value_label": "Meridian"}}
+    out = gw._rerun_settings(stored, {"program": "P3"}, [_PROG])
+    assert "value_label" not in out["program"]      # the old value's words never ride along
+    assert out["program"]["value"] == "P3" and out["program"]["source"] == "picked"
+
+
 def test_rerun_default_carries_label_kind_referent_and_source_default():
     out = gw._rerun_settings({}, {}, [{**_PROG, "default": "P2"}])
     assert out["program"] == {"value": "P2", "source": "default", "kind": "one",
