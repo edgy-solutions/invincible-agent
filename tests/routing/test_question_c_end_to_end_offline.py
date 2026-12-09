@@ -403,6 +403,7 @@ def test_the_shipped_where_used_row_loads_with_its_declaration(tmp_path):
     ("empty_when: no_usage", "empty_when"),
     ("empty_when: [no_usage, no_usage]", "listed twice"),
     ('empty_when: [""]', "empty_when"),
+    ("empty_when: [no usage]", "non-empty word"),
 ])
 def test_a_malformed_empty_when_is_refused(tmp_path, line, needle):
     with pytest.raises(ValueError, match=needle):
