@@ -35,6 +35,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests._render_repr import shown
 
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = _REPO / "helm" / "invincible-agent"
@@ -368,7 +369,7 @@ def script():
     if not (_HAVE_HELM and _HAVE_SH_GIT):
         pytest.skip("needs helm, sh and git")
     spec = _deployments(_render(*_ON))["t-engine-fin"]
-    return _init(spec)["args"][0]
+    return shown(_init(spec)["args"][0])
 
 
 @pytest.fixture()

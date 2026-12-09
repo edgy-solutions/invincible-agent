@@ -42,6 +42,7 @@ if str(_SYNC) not in sys.path:
     sys.path.insert(0, str(_SYNC))
 
 from topaz_sync import TopazClient  # noqa: E402
+from tests._render_repr import shown  # noqa: E402
 from load_manifest import (  # noqa: E402
     load_manifest,
     missing_after_load,
@@ -91,12 +92,12 @@ def _sandbox_values_args() -> list[str]:
 
 @pytest.fixture(scope="module")
 def bare() -> str:
-    return _render()
+    return shown(_render())
 
 
 @pytest.fixture(scope="module")
 def sandbox() -> str:
-    return _render(*_sandbox_values_args())
+    return shown(_render(*_sandbox_values_args()))
 
 
 # ── (a) chart render ─────────────────────────────────────────────────────────

@@ -37,6 +37,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests._render_repr import shown
 
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = "helm/invincible-agent"
@@ -196,7 +197,7 @@ _DupKeyLoader.add_constructor(
 
 @pytest.fixture(scope="module")
 def sandbox() -> str:
-    return _render(*_sandbox_values_args())
+    return shown(_render(*_sandbox_values_args()))
 
 
 @pytest.fixture(scope="module")
@@ -204,12 +205,12 @@ def statefulsets(sandbox: str) -> dict[str, dict]:
     sts = _statefulsets(sandbox)
     missing = [n for n in _STATEFULSETS if n not in sts]
     assert not missing, f"expected StatefulSets missing from the sandbox render: {missing}"
-    return sts
+    return shown(sts)
 
 
 @pytest.fixture(scope="module")
 def pod_templates(sandbox: str) -> list[tuple[str, str, dict, dict]]:
-    return _pod_templates(sandbox)
+    return shown(_pod_templates(sandbox))
 
 
 # ── positive control: there are no MORE spread-labelled StatefulSets than expected, and MinIO

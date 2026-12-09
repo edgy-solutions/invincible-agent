@@ -32,6 +32,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests._render_repr import Render
+
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = "helm/invincible-agent"
 _BASE_SHA = "209077d1"  # master the OIDC change was branched from
@@ -64,7 +66,7 @@ def _render(*args: str) -> str:
     rc, stderr_tail, empty = r.returncode, r.stderr[-1500:], not r.stdout.strip()
     assert rc == 0, f"helm template failed:\n{stderr_tail}"
     assert not empty, "helm rendered nothing and reported success"
-    return r.stdout
+    return Render(r.stdout)
 
 
 def _missing(hay: str, *needles: str) -> list:
@@ -165,7 +167,7 @@ def base_sha_base() -> str:
         r = _helm(str(Path(td) / _CHART))
         rc, stderr_tail = r.returncode, r.stderr[-1500:]
         assert rc == 0, stderr_tail
-        return r.stdout
+        return Render(r.stdout)
 
 
 # ------------------------------------------------------------------ (a) base unchanged

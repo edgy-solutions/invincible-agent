@@ -20,6 +20,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests._render_repr import shown
 
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = "helm/invincible-agent"
@@ -76,12 +77,12 @@ def _sandbox_values_args() -> list[str]:
 
 @pytest.fixture(scope="module")
 def bare() -> str:
-    return _render()
+    return shown(_render())
 
 
 @pytest.fixture(scope="module")
 def sandbox() -> str:
-    return _render(*_sandbox_values_args())
+    return shown(_render(*_sandbox_values_args()))
 
 
 # ── (a) bare defaults: no task-grant Job ────────────────────────────────────
