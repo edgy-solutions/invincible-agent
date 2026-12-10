@@ -209,7 +209,8 @@ def test_one_part_that_answers_no_refuses_the_count_and_the_others_still_show(ro
     assert [i["status"] for i in res.items] == ["ok", "ok", "refused"]
     got = fo.reduce_follow_on(res, _w_row(rows))
     assert isinstance(got, Refused) and got.rule == "member_failed"
-    assert notice_parts.COMPONENT_IRI_PREFIX + "5530-186" in got.detail
+    assert RULED_NOT_FOUND.format(part="5530-186") in got.detail
+    assert "unknown_part" not in got.detail
     assert P184 not in got.detail and P185 not in got.detail
 
 
@@ -297,7 +298,9 @@ def test_count_is_not_offered_over_a_member_that_has_no_iri(rows):
 
 # ---- a part used nowhere counts as zero (architect, 2026-12-09, option B) ----------------------
 
-_ZERO_MSG = "N-187 is known and is used in no end item."
+_ZERO_MSG = "N-187 is known and is used in no end item."  # the engine's own message: never relayed
+RULED_ZERO = "No end items use part {part} among those you can read. It is counted as 0."
+RULED_NOT_FOUND = "The count was not made: part {part} was not found among the parts you can read."
 
 
 def test_a_part_used_nowhere_counts_as_zero_and_is_stated(rows, on):
@@ -308,7 +311,11 @@ def test_a_part_used_nowhere_counts_as_zero_and_is_stated(rows, on):
     assert isinstance(got, Counted), got
     assert (got.value, got.count_before, got.members) == (2, 3, (E1, E2))
     assert got.zero_members == (P187,)
-    assert got.label == f"2 distinct End item (3 before 1 duplicate removed); 0 from {P187} ({_ZERO_MSG})"
+    assert got.label == ("2 distinct End item (3 before 1 duplicate removed); "
+                         + RULED_ZERO.format(part="5530-187"))
+    assert got.label == ("2 distinct End item (3 before 1 duplicate removed); No end items use part "
+                         "5530-187 among those you can read. It is counted as 0.")
+    assert "is known" not in got.label and _ZERO_MSG not in got.label
 
 
 def test_a_notice_whose_parts_are_all_used_nowhere_counts_zero(rows, on):
@@ -316,14 +323,16 @@ def test_a_notice_whose_parts_are_all_used_nowhere_counts_zero(rows, on):
     got = fo.reduce_follow_on(res, _w_row(rows))
     assert isinstance(got, Counted), got
     assert (got.value, got.count_before, got.members, got.zero_members) == (0, 0, (), (P187,))
-    assert got.label == f"0 distinct End item; 0 from {P187} ({_ZERO_MSG})"
+    assert got.label == "0 distinct End item; " + RULED_ZERO.format(part="5530-187")
+    assert got.label == ("0 distinct End item; No end items use part 5530-187 among those you can "
+                         "read. It is counted as 0.")
+    assert "is known" not in got.label and _ZERO_MSG not in got.label
 
 
 def test_an_unknown_part_still_blocks_the_count_and_a_zero_part_is_not_named(rows, on):
     res = _w_results(_v_answer(["5530-184", "5530-185", "5530-186", "5530-187"])["rows"])
     got = fo.reduce_follow_on(res, _w_row(rows))
     assert isinstance(got, Refused) and got.rule == "member_failed"
-    assert notice_parts.COMPONENT_IRI_PREFIX + "5530-186" in got.detail
     assert P187 not in got.detail and P184 not in got.detail and P185 not in got.detail
 
 
@@ -357,8 +366,33 @@ def test_an_unknown_part_and_a_hidden_part_refuse_the_count_identically(rows, on
     got_unknown = fo.reduce_follow_on(unknown, _w_row(rows))
     assert isinstance(got_hidden, Refused) and got_hidden.rule == "member_failed"
     assert got_hidden == got_unknown
+    assert got_hidden.detail == RULED_NOT_FOUND.format(part="5530-185")
+    assert got_unknown.detail == got_hidden.detail
     for word in ("hidden", "withheld", "visible", "alpha"):
         assert word not in got_hidden.detail.lower()
+
+
+def test_unknown_and_hidden_produce_identical_text(rows, on, tmp_path):
+    def not_alpha(program, who):
+        return program != ALPHA
+
+    v = _v_answer(["5530-184", "5530-185"])
+    hidden = _w_results(v["rows"], run=_run_as(not_alpha))
+    raw = yaml.safe_load((FIX / "where_used_pcn26_184.yaml").read_text(encoding="utf-8"))
+    gone = next(i["identity"] for i in raw["identities"] if i["label"] == "N-185")
+    raw["identities"] = [i for i in raw["identities"] if i["identity"] != gone]
+    raw["usages"] = [u for u in raw["usages"] if u["child"] != gone]
+    path = tmp_path / "without_n185.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    ds = where_used.load_dataset(path)
+
+    async def unknown_run(member):
+        return where_used.where_used(ds, member, caller_id="person", can_view_program=not_alpha)
+
+    unknown = _w_results(v["rows"], run=unknown_run)
+    d_hidden = fo.reduce_follow_on(hidden, _w_row(rows)).detail
+    d_unknown = fo.reduce_follow_on(unknown, _w_row(rows)).detail
+    assert d_hidden == d_unknown == RULED_NOT_FOUND.format(part="5530-185")
 
 
 def test_with_the_setting_off_a_zero_part_does_not_unlock_anything(rows, monkeypatch):
@@ -370,6 +404,23 @@ def test_with_the_setting_off_a_zero_part_does_not_unlock_anything(rows, monkeyp
 def test_where_used_declares_no_usage_empty_and_never_unknown_part(rows):
     assert _w_row(rows).empty_when == ("no_usage",)
     assert "unknown_part" not in _w_row(rows).empty_when
+
+
+def test_where_used_declares_the_ruled_wording(rows):
+    row = _w_row(rows)
+    assert row.empty_text == RULED_ZERO
+    assert row.not_found_text == RULED_NOT_FOUND
+    assert row.not_found_when == ("unknown_part",)
+    assert "among those you can read" in row.empty_text
+    assert "among the parts you can read" in row.not_found_text
+
+
+def test_a_row_with_empty_when_and_no_empty_text_keeps_the_generic_statement(rows, on):
+    bare = dataclasses.replace(_w_row(rows), empty_text=None)
+    res = _w_results(_v_answer(["5530-184", "5530-185", "5530-187"])["rows"])
+    got = fo.reduce_follow_on(res, bare)
+    assert isinstance(got, Counted), got
+    assert got.label.endswith(f"0 from {P187} ({_ZERO_MSG})")
 
 
 def test_a_row_without_empty_when_refuses_on_no_usage(rows, on):
@@ -412,7 +463,41 @@ def test_a_malformed_empty_when_is_refused(tmp_path, line, needle):
 
 def test_empty_when_on_a_row_with_no_class_grain_is_refused(tmp_path):
     text = _SHIPPED.read_text(encoding="utf-8").replace("grain: [instance]", "grain: [configuration]")
-    (tmp_path / "WhereUsedSet.yaml").write_text(text.replace(_DECL + "\n", ""), encoding="utf-8")
+    bare = "".join(ln for ln in text.splitlines(keepends=True)
+                   if not ln.startswith(("empty_when", "empty_text", "not_found_")))
+    (tmp_path / "WhereUsedSet.yaml").write_text(bare, encoding="utf-8")
     assert load_output_rows(tmp_path), "the control: the same edit without the declaration loads"
     with pytest.raises(ValueError, match="exactly one class-valued"):
         _load_variant(tmp_path, "grain: [instance]", "grain: [configuration]")
+
+
+_NF = 'not_found_text: "The count was not made: part {part} was not found among the parts you can read."'
+_ET = 'empty_text: "No end items use part {part} among those you can read. It is counted as 0."'
+
+
+def _variant(tmp_path, edits):
+    text = _SHIPPED.read_text(encoding="utf-8")
+    for old, new in edits:
+        assert old in text, old
+        text = text.replace(old, new)
+    (tmp_path / "WhereUsedSet.yaml").write_text(text, encoding="utf-8")
+    return load_output_rows(tmp_path)
+
+
+@pytest.mark.parametrize("edits,needle", [
+    ([("empty_when: [no_usage]\n", ""), ("not_found_when: [unknown_part]\n", ""), (_NF + "\n", "")], "empty_text"),
+    ([(_ET, 'empty_text: "No end items use this part. It is counted as 0."')], "empty_text"),
+    ([(_ET, 'empty_text: "{part} and {part}"')], "empty_text"),
+    ([(_ET, 'empty_text: "Part {part} and {x}"')], "empty_text"),
+    ([("not_found_when: [unknown_part]\n", ""), (_NF + "\n", _NF + "\n")], "not_found_text"),
+    ([(_NF + "\n", "")], "not_found_when"),
+    ([("not_found_when: [unknown_part]", "not_found_when: [no_usage]")], "overlaps"),
+])
+def test_a_malformed_ruled_wording_is_refused(tmp_path, edits, needle):
+    with pytest.raises(ValueError, match=needle):
+        _variant(tmp_path, edits)
+
+
+def test_the_ruled_wording_loads_when_whole(tmp_path):
+    got = _variant(tmp_path, [])[where_used.OUTPUT_URI]
+    assert (got.empty_text, got.not_found_text) == (RULED_ZERO, RULED_NOT_FOUND)
