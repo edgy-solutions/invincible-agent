@@ -90,6 +90,52 @@ probe_path() {
   esac
 }
 
+# A user-plane service: its front door is a person's verified bearer, not service transport.
+# Maps a deployment to "METHOD PATH" on a route guarded by get_current_user; empty for every
+# other deployment.
+#
+# This is the mirror of `_EXCLUDED` in tests/test_transport_auth_applied_everywhere.py, and a
+# test (test_the_user_plane_list_is_the_ruled_exclusion) keeps the two equal.
+#
+# Such a service has no service-transport posture line, by ruling. Its posture is that its
+# front door refuses a request that is not a verified person's. Grepping it for
+# `transport auth:` is a check that can never pass, and a check that never passes hides a
+# real failure (it failed every cortex-bff roll from 2026-10-26 on and told us nothing).
+user_plane_door() {
+  case "$1" in
+    iagent-cortex-bff) echo "GET /mesh/config" ;;
+    *)                 echo "" ;;
+  esac
+}
+
+# Door probe, run INSIDE the pod. Prints only the HTTP status (ERR on a non-HTTP failure).
+# argv: mode ("anon" = no Authorization header; "forged" = an RS256 JWT signed with a key
+# generated per run and discarded: never written, never printed, and the claims name no
+# person), METHOD, URL. Prints NOKEY if jwt/cryptography cannot be imported in the pod.
+DOOR_PY='
+import sys, time, urllib.request, urllib.error
+mode, method, url = sys.argv[1], sys.argv[2], sys.argv[3]
+h = {}
+if mode == "forged":
+    try:
+        import jwt
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        tok = jwt.encode({"sub": "roll-litany-throwaway", "iss": "roll-litany", "aud": "roll-litany",
+                          "exp": int(time.time()) + 300}, k, algorithm="RS256",
+                         headers={"kid": "roll-litany-throwaway"})
+    except Exception:
+        print("NOKEY"); sys.exit(0)
+    h["Authorization"] = "Bearer " + tok
+r = urllib.request.Request(url, headers=h, method=method)
+try:
+    print(urllib.request.urlopen(r, timeout=25).status)
+except urllib.error.HTTPError as e:
+    print(e.code)
+except Exception:
+    print("ERR")
+'
+
 # THE ROLL LOCK (ruled 2026-10-24). A rollout restart is a roll: it must not start while another
 # lane holds sandbox/roll-lock, and another lane's roll must not start under it -- so it takes
 # the lock itself. Held already by this lane (an upgrade's gates running the litany), acquire is
@@ -170,6 +216,37 @@ for DEP in "$@"; do
   echo "  LEG3 sdk in img: ${V:-ABSENT}"
   [ -z "$V" ] && { echo "  STOPPING: image does not carry the SDK"; exit 1; }
 
+  UPD=$(user_plane_door "$DEP")
+  if [ -n "$UPD" ]; then
+  # USER-PLANE SERVICE: legs 4 and 5 check the front door instead (see user_plane_door()).
+  UV=${UPD%% *}; UP=${UPD#* }
+  UPORT=$("${KUBECTL[@]}" -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].ports[0].containerPort}' 2>/dev/null | tr -d '\r')
+  UURL="http://127.0.0.1:${UPORT}${UP}"
+
+  C4=$("${KUBECTL[@]}" -n "$NS" exec "$POD" -- python -c "$DOOR_PY" anon "$UV" "$UURL" 2>/dev/null | tr -d '\r')
+  if [ "$C4" = "401" ]; then
+    echo "  LEG4 door      : ok — ${UV} ${UP} without a bearer: 401"
+  else
+    echo "  LEG4 door      : FAIL — ${UV} ${UP} without a bearer: ${C4:-ERR}"
+    echo "                   A front door that does not refuse an anonymous caller is open."
+    exit 1
+  fi
+
+  C5=$("${KUBECTL[@]}" -n "$NS" exec "$POD" -- python -c "$DOOR_PY" forged "$UV" "$UURL" 2>/dev/null | tr -d '\r')
+  # The forged login is signed with an RSA key generated per run inside the pod and discarded.
+  if [ "$C5" = "401" ]; then
+    echo "  LEG5 door      : ok — a forged bearer: 401"
+  elif [ "$C5" = "NOKEY" ]; then
+    echo "  LEG5 door      : FAIL — cannot build the throwaway-signed bearer in this image"
+    fail=1
+  else
+    echo "  LEG5 door      : FAIL — a forged bearer: ${C5:-ERR}"
+    echo "                   A 503 means the realm's keys could not be fetched; a 2xx means the"
+    echo "                   door accepted a forgery."
+    fail=1
+  fi
+  echo "                   (the litany holds no person's token, so it proves refusal only; acceptance is the e2e's)"
+  else
   ANN=$("${KUBECTL[@]}" -n "$NS" logs "$POD" 2>/dev/null | grep -m1 "transport auth:")
   echo "  LEG4 announce  : ${ANN:-MISSING}"
   [ -z "$ANN" ] && { echo "  STOPPING: no posture announcement"; exit 1; }
@@ -204,6 +281,8 @@ except Exception: pass
       echo "                   or the gauge is dark. A zero here is not 'clean'."
       fail=1
     fi
+  fi
+
   fi
 
   # LEG 6 — DID THE ENGINE ACTUALLY JOIN THE MESH, or only start serving?
