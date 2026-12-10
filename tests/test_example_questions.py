@@ -161,18 +161,44 @@ def test_every_shipped_file_loads_clean_and_holds_three_to_five():
 
 # ---- c. each declared action is one the engine registers; cells are the engine's DOMAINS ------
 
+def _domains_value(value: ast.expr, names: dict[str, str]):
+    """DOMAINS as a list of strings: a literal, or a list whose items are string literals or names
+    bound earlier at module level to a string literal (cost_agent: `DOMAINS = [DOMAIN]`). Anything
+    else is None, which the caller reports as a mismatch rather than a crash."""
+    if isinstance(value, ast.List):
+        out = []
+        for elt in value.elts:
+            if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                out.append(elt.value)
+            elif isinstance(elt, ast.Name) and elt.id in names:
+                out.append(names[elt.id])
+            else:
+                return None
+        return out
+    try:
+        return ast.literal_eval(value)
+    except ValueError:
+        return None
+
+
 def _check_against_main(main_text: str, cells: list[str], verbs: list[str]) -> list[str]:
-    """Problems: DOMAINS (a module-level literal) must equal `cells`; each verb must occur as a string
-    constant in the engine's main.py. The module is parsed, never imported."""
+    """Problems: DOMAINS (a module-level list of string literals, or of names bound at module level
+    to one) must equal `cells`; each verb must occur as a string constant in the engine's main.py.
+    The module is parsed, never imported."""
     tree = ast.parse(main_text)
     domains = None
+    names: dict[str, str] = {}
     for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)):
+            names[node.targets[0].id] = node.value.value
         if isinstance(node, ast.Assign) and any(
                 isinstance(t, ast.Name) and t.id == "DOMAINS" for t in node.targets):
-            domains = ast.literal_eval(node.value)
+            domains = _domains_value(node.value, names)
         elif (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
               and node.target.id == "DOMAINS" and node.value is not None):
-            domains = ast.literal_eval(node.value)
+            domains = _domains_value(node.value, names)
     consts = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)
               and isinstance(n.value, str)}
     problems = []
@@ -200,6 +226,14 @@ def test_control_cells_that_differ_from_domains_are_caught():
     text = 'DOMAINS = ["C"]\nX = "mesh:held"\n'
     assert _check_against_main(text, ["D"], ["mesh:held"])
     assert _check_against_main("X = 1\n", ["C"], [])
+
+
+def test_control_domains_through_a_module_constant_is_read_and_still_checked():
+    text = 'DOMAIN = "C"\nDOMAINS = [DOMAIN]\nX = "mesh:held"\n'
+    assert _check_against_main(text, ["C"], ["mesh:held"]) == []
+    assert _check_against_main(text, ["D"], ["mesh:held"])
+    # a name never bound to a string literal is a mismatch, not a crash
+    assert _check_against_main('DOMAINS = [ELSEWHERE]\n', ["C"], [])
 
 
 def test_finance_verbs_are_rows_of_its_verb_table_and_none_is_a_lookup():
@@ -263,7 +297,9 @@ def test_loading_imports_nothing_that_reaches_a_model_or_an_engine():
                        encoding="utf-8", errors="replace", timeout=300)
     line = [ln for ln in p.stdout.splitlines() if ln.startswith("PROBE ")]
     assert len(line) == 1, p.stderr[-1500:]
-    assert line[0] == "PROBE 5 [] []", line[0]
+    shipped = sum(len(yaml.safe_load((FLEET / e / "examples.yaml").read_text(encoding="utf-8"))
+                      ["examples"]) for e in _shipped_engines())
+    assert line[0] == f"PROBE {shipped} [] []", line[0]
 
 
 def test_load_needs_no_network(monkeypatch):
@@ -302,6 +338,16 @@ def test_the_finance_holder_gets_the_five():
     assert j["composed"] is True and j["invalid"] == []
     assert len(j["examples"]) == 5 and {e["engine"] for e in j["examples"]} == {"finance_agent"}
     assert j["domains"] == ["PROGRAM_FINANCE"]
+
+
+def test_the_cost_holder_gets_the_cost_examples_and_no_finance_ones():
+    data = yaml.safe_load((FLEET / "cost_agent" / "examples.yaml").read_text(encoding="utf-8"))
+    r = _get(_User([("COST_ANALYST", "PRODUCTION_COST")], default=True))
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["composed"] is True and j["invalid"] == []
+    assert [e["question"] for e in j["examples"]] == [e["question"] for e in data["examples"]]
+    assert {e["engine"] for e in j["examples"]} == {"cost_agent"}
 
 
 def test_a_caller_without_the_domain_gets_none():

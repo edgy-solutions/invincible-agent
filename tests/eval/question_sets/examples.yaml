@@ -1,3 +1,95 @@
+- id: example-cost_agent-1
+  tier: 1
+  kind: route
+  snr_reason: null
+  phrasing: example
+  question: Has each new lot come in cheaper per unit than the one before?
+  user: alice
+  persona: COST_ANALYST
+  domains:
+  - PRODUCTION_COST
+  expect:
+    subject_uri: null
+    verb_iri: mesh:costUnitPriceTrend
+    slots: {}
+    cell:
+    - COST_ANALYST
+    - PRODUCTION_COST
+  source: examples:cost_agent
+- id: example-cost_agent-2
+  tier: 1
+  kind: route
+  snr_reason: null
+  phrasing: example
+  question: What share of a lot's total went to material, and how did that share move
+    from the lot before?
+  user: alice
+  persona: COST_ANALYST
+  domains:
+  - PRODUCTION_COST
+  expect:
+    subject_uri: null
+    verb_iri: mesh:costCategoryBreakdown
+    slots: {}
+    cell:
+    - COST_ANALYST
+    - PRODUCTION_COST
+  source: examples:cost_agent
+- id: example-cost_agent-3
+  tier: 1
+  kind: route
+  snr_reason: null
+  phrasing: example
+  question: How does a lot's labor split between hands-on production, support, and
+    engineering or management?
+  user: alice
+  persona: COST_ANALYST
+  domains:
+  - PRODUCTION_COST
+  expect:
+    subject_uri: null
+    verb_iri: mesh:costLaborComposition
+    slots: {}
+    cell:
+    - COST_ANALYST
+    - PRODUCTION_COST
+  source: examples:cost_agent
+- id: example-cost_agent-4
+  tier: 1
+  kind: route
+  snr_reason: null
+  phrasing: example
+  question: Which suppliers hold more than a fifth of a lot's purchased value?
+  user: alice
+  persona: COST_ANALYST
+  domains:
+  - PRODUCTION_COST
+  expect:
+    subject_uri: null
+    verb_iri: mesh:costSupplierConcentration
+    slots: {}
+    cell:
+    - COST_ANALYST
+    - PRODUCTION_COST
+  source: examples:cost_agent
+- id: example-cost_agent-5
+  tier: 1
+  kind: route
+  snr_reason: null
+  phrasing: example
+  question: How does a lot's price build up from base cost to the final price?
+  user: alice
+  persona: COST_ANALYST
+  domains:
+  - PRODUCTION_COST
+  expect:
+    subject_uri: null
+    verb_iri: mesh:costPriceComposition
+    slots: {}
+    cell:
+    - COST_ANALYST
+    - PRODUCTION_COST
+  source: examples:cost_agent
 - id: example-finance_agent-1
   tier: 1
   kind: route
