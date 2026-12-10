@@ -8,6 +8,7 @@ action, a class, a member.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -213,9 +214,10 @@ def reduce_follow_on(result: ForEachResult, w_row: OutputRow, reducer: str = "co
     order written, and every refusal is whole: a reduction is never computed over part of the set.
 
     1. the setting is off; 2. the reducer is not built; 3. W's row has no row class; 4. V's set is over
-    the cap (for_each leaves a member unrun only then); 5. any member's W did not answer ok (each is
-    named); 6. an answer is not W's output, or one of its rows has no member IRI; then the members are
-    W's row-class values, and the reducer runs."""
+    the cap (for_each leaves a member unrun only then); 5. any member's W did not answer ok refuses
+    (each named), unless its refusal reason is one W's row declares in `empty_when`: that member
+    contributes zero and is stated; 6. an answer is not W's output, or one of its rows has no member
+    IRI; then the members are W's row-class values, and the reducer runs."""
     if not reductions_enabled():
         return Refused("off", f"{REDUCTIONS_ENV} is off")
     if reducer not in _BUILT:
@@ -226,13 +228,18 @@ def reduce_follow_on(result: ForEachResult, w_row: OutputRow, reducer: str = "co
     over = check_reduction(result.total, result.cap)
     if over is not None:
         return Refused("over_cap", over)
-    bad = [i for i in result.items if i.get("status") != "ok"]
+    def _is_empty(i: dict) -> bool:
+        a = i.get("answer")
+        return i.get("status") == "refused" and isinstance(a, dict) and a.get("reason") in w_row.empty_when
+
+    empty = [i for i in result.items if _is_empty(i)]
+    bad = [i for i in result.items if i.get("status") != "ok" and not _is_empty(i)]
     if bad:
         return Refused("member_failed", "; ".join(f"{i.get('member')}: {i.get('status')} "
                                                   f"({_why(i)})" for i in bad))
     key, _cls = rc
     members: list[Member] = []
-    for item in result.items:
+    for item in (i for i in result.items if i.get("status") == "ok"):
         answer = item["answer"]
         if answer.get("output_uri") != w_row.output:
             return Refused("wrong_output", f"{item['member']}: answered {answer.get('output_uri')!r}, "
@@ -243,7 +250,23 @@ def reduce_follow_on(result: ForEachResult, w_row: OutputRow, reducer: str = "co
                 return Refused(NO_MEMBER_IDENTITY, f"row {n} of {item['member']} has no member IRI "
                                                    f"(a remainder or summary row)")
             members.append(Member(iri, None))
-    return count(members, label=w_row.dimensions[key].label)
+    label = w_row.dimensions[key].label
+    if not empty:
+        return count(members, label=label)
+    zero_members = tuple(str(i.get("member")) for i in empty)
+    stated = "; ".join(f"0 from {i.get('member')} ({_zero_message(i)})" for i in empty)
+    if not members:
+        return Counted(0, "count", 0, 0, (), f"0 distinct {label}; {stated}", (), zero_members)
+    got = count(members, label=label)
+    if isinstance(got, Counted):
+        return dataclasses.replace(got, zero_members=zero_members, label=f"{got.label}; {stated}")
+    return got
+
+
+def _zero_message(item: dict) -> str:
+    answer = item["answer"]
+    msg = answer.get("message")
+    return msg if isinstance(msg, str) and msg else str(answer.get("reason"))
 
 
 def _why(item: dict) -> str:
