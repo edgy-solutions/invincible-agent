@@ -50,6 +50,22 @@ needs_bash = pytest.mark.skipif(BASH is None, reason="no bash that can run the s
 # script's read and its patch -- the race renew's compare-and-set exists for.
 STUB = r"""#!/usr/bin/env bash
 d="$STUB_DIR"; echo "$*" >> "$d/calls"
+if [ -n "${STUB_LITANY:-}" ]; then
+  case " $* " in
+    *" rollout "*) exit 0 ;;
+    *" get endpoints "*) printf pod-1; exit 0 ;;
+    *" get pod "*imageID*) printf "reg/img@sha256:0123456789abcdef0123"; exit 0 ;;
+    *" get pod "*) printf "reg/img:abc123"; exit 0 ;;
+    *" get deploy "*) printf 8000; exit 0 ;;
+    *" logs "*) [ -f "$d/logs" ] && cat "$d/logs"; exit 0 ;;
+    *" exec "*importlib*) echo 0.9.0; exit 0 ;;
+    *" exec "*urllib*)
+      # door probe: argv is <mode> <METHOD> <URL>; answer per mode. Keep the snippet text.
+      printf "%s\n" "$*" >> "$d/door_snippets"
+      m="${@: -3:1}"; if [ "$m" = anon ]; then echo "${STUB_DOOR_ANON:-401}"; else echo "${STUB_DOOR_FORGED:-401}"; fi
+      exit 0 ;;
+  esac
+fi
 [ -n "${STUB_FAIL_GET:-}" ] && [[ " $* " == *" get "* ]] && { echo "connection refused" >&2; exit 1; }
 f="$d/cm"
 case " $* " in
@@ -284,7 +300,7 @@ def test_every_litany_kubectl_call_goes_through_the_context_array():
     bare = [ln for ln in code if re.search(r"(?<![\w\[\"])kubectl\b", ln)]
     assert bare == ["KUBECTL=(kubectl)"], bare
     sites = sum(ln.count('"${KUBECTL[@]}"') for ln in code)
-    assert sites == 16, sites
+    assert sites == 19, sites
 
 
 @needs_bash
@@ -404,3 +420,59 @@ def test_an_unreadable_lock_is_not_renewed(stub):
 
 def test_the_stale_bound_is_the_ruled_90_minutes():
     assert re.search(r"^STALE_MIN=90$", LOCK.read_text(), re.M)
+
+
+# ── the litany checks a user-plane service on its own plane ──────────────────────────────
+
+def _litany_ok(stub, dep, logs="", **env):
+    (stub[1] / "logs").write_text(logs, newline="\n")
+    return _run_litany(stub, dep, STUB_LITANY="1", **env)
+
+
+@needs_bash
+def test_the_gateway_is_checked_on_its_own_plane(stub):
+    r = _litany_ok(stub, "iagent-cortex-bff", logs="transport auth: OBSERVE\nmesh registration: OK\n")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "LEG4 door      : ok" in r.stdout and "LEG5 door      : ok" in r.stdout
+    assert "transport auth" not in r.stdout
+    assert "acceptance is the e2e's" in r.stdout
+    snippet = (stub[1] / "door_snippets").read_text()
+    assert "generate_private_key" in snippet and "@" not in snippet
+
+
+@needs_bash
+def test_an_open_door_stops_the_litany(stub):
+    r = _litany_ok(stub, "iagent-cortex-bff", STUB_DOOR_ANON="200")
+    assert r.returncode != 0
+    assert "LEG4 door      : FAIL" in r.stdout
+
+
+@needs_bash
+def test_a_door_that_accepts_a_forgery_fails(stub):
+    r = _litany_ok(stub, "iagent-cortex-bff", STUB_DOOR_ANON="401", STUB_DOOR_FORGED="200")
+    assert "LEG4 door      : ok" in r.stdout
+    assert "LEG5 door      : FAIL" in r.stdout
+    assert r.returncode != 0
+
+
+@needs_bash
+def test_an_engine_still_needs_its_posture_line(stub):
+    r = _litany_ok(stub, "iagent-engine-w", logs="")
+    assert "STOPPING: no posture announcement" in r.stdout
+    assert "door" not in r.stdout
+    assert r.returncode != 0
+
+
+def test_the_user_plane_list_is_the_ruled_exclusion():
+    # Each excluded file must be given its deployment here; a new exclusion fails this test
+    # until the litany's user_plane_door() knows it.
+    deployments = {"src/iagent/gateway.py": "iagent-cortex-bff"}
+    src = (ROOT / "tests" / "test_transport_auth_applied_everywhere.py").read_text(encoding="utf-8")
+    block = re.search(r"^_EXCLUDED = \{(.*?)^\}", src, re.M | re.S).group(1)
+    excluded = set(re.findall(r'^\s{4}"([^"]+)":', block, re.M))
+    assert excluded, "could not parse _EXCLUDED"
+    assert excluded <= set(deployments), excluded - set(deployments)
+    script = LITANY.read_text(encoding="utf-8")
+    fn = re.search(r"^user_plane_door\(\) \{(.*?)^\}", script, re.M | re.S).group(1)
+    arms = set(re.findall(r'^\s+(iagent-[\w-]+)\)', fn, re.M))
+    assert arms == {deployments[p] for p in excluded}, arms
