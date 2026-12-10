@@ -245,6 +245,48 @@ def test_the_lock_follows_helms_context(stub):
     assert first.startswith("--context some-ctx -n sandbox ")
 
 
+def _run_litany(stub, *args, lane="invincible-agent/lane/01", **env):
+    bindir, state = stub
+    e = dict(os.environ)
+    e["PATH"] = str(bindir) + os.pathsep + e.get("PATH", "")
+    e["STUB_DIR"] = state.as_posix() if sys.platform != "win32" else _posix(state)
+    e.pop("HELM_KUBECONTEXT", None)
+    if lane is not None:
+        e["ROLL_LANE"] = lane
+    e.update(env)
+    return subprocess.run([BASH, LITANY.as_posix(), *args], capture_output=True, text=True, env=e, timeout=60)
+
+
+@needs_bash
+def test_the_litany_follows_helms_context(stub):
+    # The stub exits 9 on the rollout calls, so the litany stops at LEG1; the calls are all we read.
+    _run_litany(stub, "iagent-engine-w", HELM_KUBECONTEXT="some-ctx")
+    calls = (stub[1] / "calls").read_text().splitlines()
+    assert any("rollout restart deploy/iagent-engine-w" in c for c in calls), calls
+    assert all(c.startswith("--context some-ctx ") for c in calls), calls
+
+
+@needs_bash
+def test_without_the_variable_the_litany_names_no_context(stub):
+    _run_litany(stub, "iagent-engine-w")
+    calls = (stub[1] / "calls").read_text().splitlines()
+    assert any("rollout restart deploy/iagent-engine-w" in c for c in calls), calls
+    assert not any("--context" in c for c in calls), calls
+
+
+def test_every_litany_kubectl_call_goes_through_the_context_array():
+    # The two runs above stop at LEG1, so they exercise only the rollout calls. This covers the
+    # other legs: outside comments, the only bare `kubectl` in the script is the array's own
+    # definition, and every call site invokes the array. A call written as plain `kubectl` on
+    # any leg would go to the machine's default context instead of the upgrade's cluster.
+    code = [ln for ln in LITANY.read_text(encoding="utf-8").splitlines()
+            if not ln.lstrip().startswith("#")]
+    bare = [ln for ln in code if re.search(r"(?<![\w\[\"])kubectl\b", ln)]
+    assert bare == ["KUBECTL=(kubectl)"], bare
+    sites = sum(ln.count('"${KUBECTL[@]}"') for ln in code)
+    assert sites == 16, sites
+
+
 @needs_bash
 def test_the_lane_is_derived_as_repo_slash_branch(stub):
     r = _run(stub, "acquire", lane=None)
@@ -287,7 +329,7 @@ def test_roll_litany_takes_the_lock_then_renews_it_before_its_first_rollout():
     assert re.search(r'^_lock="\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)/roll-lock\.sh"$', src, re.M)
     acq = src.index('bash "${_lock}" acquire --minutes 30')
     ren = src.index('bash "${_lock}" renew --minutes 30')
-    assert acq < ren < src.index("kubectl -n \"$NS\" rollout restart")
+    assert acq < ren < src.index("\"${KUBECTL[@]}\" -n \"$NS\" rollout restart")
     for at in (acq, ren):
         assert src[at:src.index("\n", at)].endswith("|| exit 3")
 
