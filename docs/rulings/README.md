@@ -4632,6 +4632,50 @@ host's `latest`. #717's description records what has and hasn't been shown.
 
 ---
 
+## R-137 — A PART USED NOWHERE COUNTS AS ZERO; UNKNOWN OR HIDDEN BLOCKS THE COUNT, IN ONE WORDING
+
+**RULED 2026-12-09.** The ruling, verbatim:
+
+> *"Ruling: option B. Zero use counts as zero and is stated. Unknown or hidden blocks the count, with
+> one refusal wording for both so a hidden part is never revealed. Build it behind the existing
+> setting, with a test that the two refusals are identical."*
+
+**The rule.**
+- A part known and used in no end item counts as zero, and the zero is stated.
+- A part that is unknown or hidden blocks the count, with one refusal wording for both, so a hidden
+  part is never revealed.
+- Built behind the existing setting (`FOLLOW_ON_REDUCTIONS`, off by default), with a test that the
+  two refusals are identical.
+
+**Recorded in:** #746.
+
+---
+
+## R-138 — THE WORDING OF A ZERO AND OF A NOT-FOUND PART
+
+**RULED 2026-12-10.** The architect, via Chris. The two sentences, verbatim:
+
+> *"No end items use part {part} among those you can read. It is counted as 0."*
+>
+> *"The count was not made: part {part} was not found among the parts you can read."*
+
+The principle: the person must not be able to tell "this part doesn't exist" from "this part exists
+but you can't see it", and a zero must not claim more than the person is allowed to know. "The phrase
+'among those you can read' is essential in both."
+
+**The rule.**
+- The output row declares both texts (`empty_text`, and `not_found_when` with `not_found_text`); the
+  generic reduction names no engine reason code and never relays an engine's message.
+- `{part}` is the member's identifier: the last path segment of the member IRI, taken from the
+  row of the answer the follow-on ran from, so it is the same for an unknown part and a hidden part.
+
+**What it does NOT decide.** Q2: whether the row or the reduction code lists the empty refusals is
+still with the architect. If it is ruled the other way, the texts move with the declaration.
+
+**Recorded in:** #TBD.
+
+---
+
 ## Why this file exists at all
 
 Two lanes independently refused work today on the grounds that a cited ruling could not be

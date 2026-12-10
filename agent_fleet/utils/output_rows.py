@@ -42,6 +42,14 @@ a member as contributing zero and states it, instead of refusing the whole set. 
 still refuses the reduction. A reason that disguises withholding (one answer for "unknown" and
 "hidden") must never be listed here: it would count a hidden member as zero.
 
+`empty_text`, `not_found_when` and `not_found_text` (optional; the architect's ruling of 2026-12-10)
+let the row declare the wording, so the generic reduction never names an engine reason code.
+`empty_text` (only with `empty_when`) is the sentence that states a zero member; `not_found_when`
+lists the refusal reasons that mean "not found among the parts you can read" (the same word-list rules
+as `empty_when`, no overlap with it), and `not_found_text` (required with it, allowed only then) is
+the one sentence that refuses the count for all of them. Each text holds `{part}` exactly once and no
+other brace; `{part}` is the member's identifier.
+
 Every lane's rows go through this one loader. A row that breaks a rule raises ValueError naming the
 file, the key and the entry; nothing is repaired or defaulted silently. Whether a registered verb
 HAS a row is not decided here: rows land lane by lane, and each lane asserts its own verbs.
@@ -70,7 +78,7 @@ _DIR_ENV = "OUTPUT_ROWS_DIR"
 _URI = re.compile(r"https?://\S+")
 _CALENDAR_ID = re.compile(r"[a-z][a-z0-9_]*")
 _TOP_KEYS = frozenset({"output", "grain", "dimensions", "period", "measures"})
-_OPTIONAL_TOP_KEYS = frozenset({"max_n", "empty_when"})
+_OPTIONAL_TOP_KEYS = frozenset({"max_n", "empty_when", "empty_text", "not_found_when", "not_found_text"})
 DATASET = "dataset"
 SUBJECT = "subject"
 NONE = "none"
@@ -109,6 +117,9 @@ class OutputRow:
     source: str = ""                    # the file name, for messages
     max_n: Union[int, None] = None      # None = not declared, so no `top_n`
     empty_when: tuple[str, ...] = ()    # refusal reasons of this row's verb that mean "no rows"
+    empty_text: Union[str, None] = None  # the sentence that states a zero member; has {part}
+    not_found_when: tuple[str, ...] = ()  # refusal reasons that mean "not found among those you can read"
+    not_found_text: Union[str, None] = None  # the one refusal sentence for them; has {part}
 
 
 def _default_dir() -> Path:
@@ -311,24 +322,45 @@ def _parse(raw: Any, source: str) -> OutputRow:
             raise _bad(source, "max_n", max_n, "is not a positive integer")
         if not measures:
             raise _bad(source, "max_n", max_n, "the row declares no measures, so there is nothing to rank")
-    empty_when: tuple[str, ...] = ()
-    if "empty_when" in raw:
-        listed = raw["empty_when"]
+    classes = [n for n in (grain if isinstance(grain, tuple) else ())
+               if n != PERIOD and n in dimensions and dimensions[n].refers_to[0] == "class"]
+
+    def _words(key: str) -> tuple[str, ...]:
+        listed = raw[key]
         if not isinstance(listed, list) or not listed:
-            raise _bad(source, "empty_when", listed, "is not a non-empty list of refusal reasons")
+            raise _bad(source, key, listed, "is not a non-empty list of refusal reasons")
         for entry in listed:
             if not isinstance(entry, str) or not entry or any(c.isspace() for c in entry):
-                raise _bad(source, "empty_when", entry, "is not a refusal reason (a non-empty word)")
+                raise _bad(source, key, entry, "is not a refusal reason (a non-empty word)")
         for entry in listed:
             if listed.count(entry) > 1:
-                raise _bad(source, "empty_when", entry, "is listed twice")
-        classes = [n for n in (grain if isinstance(grain, tuple) else ())
-                   if n != PERIOD and n in dimensions and dimensions[n].refers_to[0] == "class"]
+                raise _bad(source, key, entry, "is listed twice")
         if len(classes) != 1:
-            raise _bad(source, "empty_when", listed, "the row does not have exactly one class-valued "
-                                                     "grain dimension, so it has no members to be empty of")
-        empty_when = tuple(listed)
-    return OutputRow(output, grain, dimensions, period, measures, source, max_n, empty_when)
+            raise _bad(source, key, listed, "the row does not have exactly one class-valued "
+                                            "grain dimension, so it has no members to be empty of")
+        return tuple(listed)
+
+    def _text(key: str) -> str:
+        text = raw[key]
+        if not isinstance(text, str) or text.count("{part}") != 1 \
+                or "{" in text.replace("{part}", "") or "}" in text.replace("{part}", ""):
+            raise _bad(source, key, text, "is not a sentence holding {part} exactly once and no other brace")
+        return text
+
+    empty_when: tuple[str, ...] = _words("empty_when") if "empty_when" in raw else ()
+    empty_text = _text("empty_text") if "empty_text" in raw else None
+    if empty_text is not None and not empty_when:
+        raise _bad(source, "empty_text", empty_text, "the row declares no empty_when")
+    not_found_when: tuple[str, ...] = _words("not_found_when") if "not_found_when" in raw else ()
+    not_found_text = _text("not_found_text") if "not_found_text" in raw else None
+    if not_found_when and not_found_text is None:
+        raise _bad(source, "not_found_when", list(not_found_when), "the row declares no not_found_text")
+    if not_found_text is not None and not not_found_when:
+        raise _bad(source, "not_found_text", not_found_text, "the row declares no not_found_when")
+    if set(not_found_when) & set(empty_when):
+        raise _bad(source, "not_found_when", list(not_found_when), "overlaps empty_when")
+    return OutputRow(output, grain, dimensions, period, measures, source, max_n, empty_when,
+                     empty_text, not_found_when, not_found_text)
 
 
 def load_output_rows(directory: Union[Path, str, None] = None) -> dict[str, OutputRow]:
