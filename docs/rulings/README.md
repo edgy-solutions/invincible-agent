@@ -4676,6 +4676,71 @@ still with the architect. If it is ruled the other way, the texts move with the 
 
 ---
 
+## R-139 — THE RELEASER IS THE LAST APPROVER
+
+**RULED 2026-12-10.** The architect, via Chris, recording today's rulings. The ruling, verbatim:
+
+> *"releaser is the last approver"*
+
+It rests on the architect's ruling of 2026-10-28, which was never recorded here until now:
+
+> *"the supervisor's approval is the release."*
+
+**The rule.**
+- A maintenance case has no separate release act. `maint_release` is an `emit` with no human
+  step. The last approval releases the case, so the releaser recorded for a case is the person
+  whose approval was last.
+- A maintenance action record that names the last approver as its releaser is correct.
+
+**What it does NOT decide.** Who may give that approval. That is the task's audience and the
+existing same-person rule, both unchanged. Nor does it decide whether the person who filed the
+fault may give it (R-140).
+
+**Recorded in:** #157 (the 2026-10-28 ruling: `maint_release` drops its acknowledgement step);
+#751 (the policy comments and a test that pin it).
+
+---
+
+## R-140 — THE PERSON WHO FILED A FAULT CANNOT RELEASE IT, BY DEFAULT
+
+**RULED 2026-12-10.** Chris's decision, relayed by the architect. The ruling, verbatim:
+
+> *"filer cannot release by default (Chris's decision)"*
+
+**The rule.**
+- By default, the person recorded as a fault's filer cannot release its disposition.
+
+**What it does NOT decide.** How this is built, or what the exception looks like. A proposal goes
+to the architect and Chris, and it is not ruled. Until it is ruled and built, no policy rule about
+filers is added. Today's policy still lets a filer release, as designed, and this entry does not
+change that.
+
+**Recorded in:** this entry. The implementing PR cites it.
+
+---
+
+## R-141 — CITATIONS SURVIVE A RE-INGEST
+
+**RULED 2026-12-10.** The architect, via Chris. The ruling, verbatim:
+
+> *"citations survive re-ingest"*
+
+The defect it answers: re-ingesting a document lost four inbound citations. The re-ingest wipe
+matches nodes on uri alone. A document's root uri is carried both by the imported resource node and
+by a source node that the answer store wrote, so the wipe deleted the answer store's node and its
+citations with it.
+
+**The rule.**
+- Re-ingesting a document never deletes a citation that another writer made into it.
+
+**What it does NOT decide.** The mechanism. doc-tools has proposed scoping the wipe to the labels
+the document import itself writes. It notes that carrying "any inbound edge" across a re-ingest would
+bring back dropped subjects. The fix lands in doc-tools and cites this entry.
+
+**Recorded in:** this entry.
+
+---
+
 ## Why this file exists at all
 
 Two lanes independently refused work today on the grounds that a cited ruling could not be
