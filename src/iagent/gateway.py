@@ -20240,7 +20240,12 @@ def _read_action_records(case_id: str) -> list[dict]:
 
 def _action_chain(record: dict, transitions: list) -> list[dict]:
     """The acts of one action record, in order chose -> approved* -> released. An act is present
-    only if it was recorded; no who/at is ever defaulted."""
+    only if it was recorded; no who/at is ever defaulted.
+
+    The releaser is the last approver (ruled 2026-12-10): the last approval is the release, so the
+    `released` act's id is the last approver's (the supervisor's when a supervisor review ran, else
+    the maintainer who chose). A separate release step, if ever added, must carry its own id and
+    must not reuse an approver's."""
     transitions = [t for t in (transitions or []) if isinstance(t, dict)]
     work_order = record.get("work_order") if isinstance(record.get("work_order"), dict) else {}
     chain: list[dict] = []
