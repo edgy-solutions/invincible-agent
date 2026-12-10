@@ -5,7 +5,8 @@
 #   - Each example declares the verb it must route to (`verb`, keyed on the verb, never on a
 #     registration name).
 #   - An example is shown only to a person whose cell holds one of `cells` (the engine's DOMAINS).
-#   - No lot, supplier, customer or person is named, and no digit appears: the question binds
+#   - No lot, supplier, customer or person is named, no digit appears, and no bound, rate or
+#     share is stated (a stated bound would fill an optional slot): the question binds
 #     nothing, and the engine asks for the lot (and, for the price build-up, the rate vintage)
 #     after routing.
 #   - Top-level keys are exactly `cells` and `examples`; an entry's keys are exactly `question`
@@ -25,7 +26,7 @@ examples:
     verb: mesh:costCategoryBreakdown
   - question: "How does a lot's labor split between hands-on production, support, and engineering or management?"
     verb: mesh:costLaborComposition
-  - question: "Which suppliers hold more than a fifth of a lot's purchased value?"
+  - question: "Which suppliers hold an outsized share of a lot's purchased value?"
     verb: mesh:costSupplierConcentration
   - question: "How does a lot's price build up from base cost to the final price?"
     verb: mesh:costPriceComposition

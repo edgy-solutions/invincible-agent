@@ -59,7 +59,7 @@
   kind: route
   snr_reason: null
   phrasing: example
-  question: Which suppliers hold more than a fifth of a lot's purchased value?
+  question: Which suppliers hold an outsized share of a lot's purchased value?
   user: alice
   persona: COST_ANALYST
   domains:

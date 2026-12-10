@@ -162,23 +162,21 @@ def test_every_shipped_file_loads_clean_and_holds_three_to_five():
 # ---- c. each declared action is one the engine registers; cells are the engine's DOMAINS ------
 
 def _domains_value(value: ast.expr, names: dict[str, str]):
-    """DOMAINS as a list of strings: a literal, or a list whose items are string literals or names
-    bound earlier at module level to a string literal (cost_agent: `DOMAINS = [DOMAIN]`). Anything
-    else is None, which the caller reports as a mismatch rather than a crash."""
-    if isinstance(value, ast.List):
-        out = []
-        for elt in value.elts:
-            if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
-                out.append(elt.value)
-            elif isinstance(elt, ast.Name) and elt.id in names:
-                out.append(names[elt.id])
-            else:
-                return None
-        return out
-    try:
-        return ast.literal_eval(value)
-    except ValueError:
+    """DOMAINS as a list of strings: a list whose items are string literals or names bound earlier
+    at module level to a string literal (cost_agent: `DOMAINS = [DOMAIN]`). Every engine declares a
+    list. Anything else (a tuple, a call, an unbound name) is None, which the caller reports as a
+    mismatch rather than a crash."""
+    if not isinstance(value, ast.List):
         return None
+    out = []
+    for elt in value.elts:
+        if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+            out.append(elt.value)
+        elif isinstance(elt, ast.Name) and elt.id in names:
+            out.append(names[elt.id])
+        else:
+            return None
+    return out
 
 
 def _check_against_main(main_text: str, cells: list[str], verbs: list[str]) -> list[str]:
@@ -233,7 +231,9 @@ def test_control_domains_through_a_module_constant_is_read_and_still_checked():
     assert _check_against_main(text, ["C"], ["mesh:held"]) == []
     assert _check_against_main(text, ["D"], ["mesh:held"])
     # a name never bound to a string literal is a mismatch, not a crash
-    assert _check_against_main('DOMAINS = [ELSEWHERE]\n', ["C"], [])
+    assert _check_against_main('DOMAINS = [C]\n', ["C"], [])  # unbound, even when its name is the cell
+    # only the list form is read: a tuple of the right value is still a mismatch
+    assert _check_against_main('DOMAINS = ("C",)\n', ["C"], [])
 
 
 def test_finance_verbs_are_rows_of_its_verb_table_and_none_is_a_lookup():
