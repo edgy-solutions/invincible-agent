@@ -161,9 +161,11 @@ def base_sha_base() -> str:
     with tempfile.TemporaryDirectory(prefix="ia-oidc-base-") as td:
         tar = subprocess.run(["git", "archive", _BASE_SHA, "--", _CHART], capture_output=True,
                              cwd=str(_REPO), timeout=60)
-        assert tar.returncode == 0, tar.stderr.decode(errors="replace")
+        rc, n_err = tar.returncode, len(tar.stderr)
+        assert rc == 0, f"git archive exited {rc}; stderr {n_err} bytes"
         ex = subprocess.run(["tar", "-x"], input=tar.stdout, capture_output=True, cwd=td, timeout=60)
-        assert ex.returncode == 0, ex.stderr.decode(errors="replace")
+        rc, n_err = ex.returncode, len(ex.stderr)
+        assert rc == 0, f"tar -x exited {rc}; stderr {n_err} bytes"
         r = _helm(str(Path(td) / _CHART))
         rc, stderr_tail = r.returncode, r.stderr[-1500:]
         assert rc == 0, stderr_tail
@@ -184,7 +186,8 @@ def _oidc_templates() -> set[str]:
     """
     r = subprocess.run(["git", "diff", "--name-only", _BASE_SHA, _OIDC_HEAD, "--", f"{_CHART}/templates"],
                        capture_output=True, cwd=str(_REPO), timeout=60)
-    assert r.returncode == 0, r.stderr.decode(errors="replace")
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"git diff exited {rc}; stderr {n_err} bytes"
     names = {Path(l.strip()).name for l in r.stdout.decode().splitlines() if l.strip()}
     return names - {"_helpers.tpl"}
 
@@ -565,8 +568,10 @@ curl() {{
 {body}
 """
     r = subprocess.run([_BASH, "-c", harness], capture_output=True, text=True, timeout=60)
-    assert r.returncode == 0, r.stderr
-    assert "disabled:" in r.stdout, (r.stdout, r.stderr)
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"the rendered guard exited {rc}; stderr {n_err} chars"
+    found = "disabled:" in r.stdout
+    assert found, f"the rendered guard printed no 'disabled:' line; stdout {len(r.stdout)} chars, stderr {n_err} chars"
     sent = [json.loads(l[4:]) for l in r.stderr.splitlines() if l.startswith("PUT ")]
     disabled = {x["id"] for x in sent}
     assert all(x["requirement"] == "DISABLED" for x in sent)
@@ -848,7 +853,8 @@ def _writes(r: subprocess.CompletedProcess) -> list[tuple[str, str, dict]]:
 @pytest.mark.parametrize("order", ["id-first", "id-last"])
 def test_a_pre_flip_chart_mapper_is_migrated_in_place(sandbox, order):
     r = _run_engine_d(sandbox, "[%s,%s,%s]" % (_OTHER_MAPPER, _mapper_json(order), _audience_mapper()))
-    assert r.returncode == 0, r.stderr
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"engine-D script exited {rc}; stderr {n_err} chars"
     w = _writes(r)
     assert [x[0] for x in w] == ["PUT"], w
     _, url, body = w[0]
@@ -862,7 +868,8 @@ def test_a_pre_flip_chart_mapper_is_migrated_in_place(sandbox, order):
 @pytest.mark.skipif(_BASH is None, reason="a POSIX bash is not available")
 def test_an_operator_mapper_is_never_touched(sandbox):
     r = _run_engine_d(sandbox, "[%s,%s]" % (_mapper_json("id-first", value="svc:somebody-else"), _audience_mapper()))
-    assert r.returncode == 0, r.stderr
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"engine-D script exited {rc}; stderr {n_err} chars"
     writes = _writes(r)
     n_writes = len(writes)
     assert n_writes == 0, n_writes
@@ -872,7 +879,8 @@ def test_an_operator_mapper_is_never_touched(sandbox):
 @pytest.mark.skipif(_BASH is None, reason="a POSIX bash is not available")
 def test_a_mapper_already_on_the_claim_is_left_alone(sandbox):
     r = _run_engine_d(sandbox, "[%s,%s]" % (_mapper_json("id-first", name="authz_id"), _audience_mapper()))
-    assert r.returncode == 0, r.stderr
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"engine-D script exited {rc}; stderr {n_err} chars"
     writes = _writes(r)
     n_writes = len(writes)
     assert n_writes == 0, n_writes
@@ -882,7 +890,8 @@ def test_a_mapper_already_on_the_claim_is_left_alone(sandbox):
 @pytest.mark.skipif(_BASH is None, reason="a POSIX bash is not available")
 def test_a_missing_mapper_is_still_created(sandbox):
     r = _run_engine_d(sandbox, "[%s,%s]" % (_OTHER_MAPPER, _audience_mapper()))
-    assert r.returncode == 0, r.stderr
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"engine-D script exited {rc}; stderr {n_err} chars"
     w = _writes(r)
     assert [x[0] for x in w] == ["POST"], w
     assert w[0][1].endswith("/clients/uuid-1/protocol-mappers/models")
@@ -893,7 +902,8 @@ def test_a_missing_mapper_is_still_created(sandbox):
 def test_a_missing_bff_audience_mapper_is_added_with_the_served_audience(sandbox):
     """Without it on a service client the BFF refuses that client's tokens after the roll."""
     r = _run_engine_d(sandbox, "[%s,%s]" % (_mapper_json("id-first", name="authz_id"), _OTHER_MAPPER))
-    assert r.returncode == 0, r.stderr
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"engine-D script exited {rc}; stderr {n_err} chars"
     w = _writes(r)
     assert [x[0] for x in w] == ["POST"], w
     _, url, body = w[0]
@@ -909,7 +919,8 @@ def test_control_a_present_bff_audience_mapper_is_left_alone(sandbox):
     operator's name. No write: the repair keys on what is emitted, never on the name."""
     r = _run_engine_d(sandbox, "[%s,%s,%s]" % (_mapper_json("id-first", name="authz_id"), _OTHER_MAPPER,
                                               _audience_mapper()))
-    assert r.returncode == 0, r.stderr
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"engine-D script exited {rc}; stderr {n_err} chars"
     writes = _writes(r)
     n_writes = len(writes)
     assert n_writes == 0, n_writes
