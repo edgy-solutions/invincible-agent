@@ -476,3 +476,106 @@ def test_the_user_plane_list_is_the_ruled_exclusion():
     fn = re.search(r"^user_plane_door\(\) \{(.*?)^\}", script, re.M | re.S).group(1)
     arms = set(re.findall(r'^\s+(iagent-[\w-]+)\)', fn, re.M))
     assert arms == {deployments[p] for p in excluded}, arms
+
+
+@needs_bash
+def test_a_door_probe_that_cannot_build_the_bearer_fails(stub):
+    r = _litany_ok(stub, "iagent-cortex-bff", STUB_DOOR_ANON="401", STUB_DOOR_FORGED="NOKEY")
+    assert "LEG4 door      : ok" in r.stdout
+    # the dash is not asserted: text=True decodes the child's UTF-8 as the console codepage on Windows
+    assert re.search(r"LEG5 door      : FAIL \S+ cannot build the throwaway-signed bearer", r.stdout)
+    assert r.returncode != 0
+    # control: a forged probe that answers 401 still passes
+    ok = _litany_ok(stub, "iagent-cortex-bff", STUB_DOOR_ANON="401", STUB_DOOR_FORGED="401")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "LEG5 door      : ok" in ok.stdout
+
+
+# ── the real DOOR_PY, run against a local server ─────────────────────────────────────────
+
+_MUTANT_LINE = '    h["Authorization"] = "Bearer " + tok'
+
+
+def _door_py() -> str:
+    text = LITANY.read_text(encoding="utf-8")
+    m = re.search(r"^DOOR_PY='\n(.*?)\n'$", text, re.M | re.S)
+    assert m, "DOOR_PY block not found in roll-litany.sh"
+    body = m.group(1)
+    assert body and "urllib.request" in body
+    return body
+
+
+def _probe_door(door_py: str, mode: str):
+    import http.server
+    import threading
+
+    seen: list[dict] = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append({"method": self.command, "path": self.path, "headers": dict(self.headers)})
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        port = srv.server_address[1]
+        p = subprocess.run(
+            [sys.executable, "-c", door_py, mode, "GET", f"http://127.0.0.1:{port}/mesh/config"],
+            capture_output=True, text=True, timeout=60,
+        )
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert len(seen) == 1, (seen, p.stderr)
+    return p.stdout.strip(), seen[0]
+
+
+def _need(mod: str):
+    try:
+        return __import__(mod)
+    except ImportError as e:  # no skip: the assertion is worthless without it
+        pytest.fail(f"module {mod!r} is not importable in this venv: {e}")
+
+
+def _auth(headers: dict) -> str | None:
+    for k, v in headers.items():
+        if k.lower() == "authorization":
+            return v
+    return None
+
+
+def test_the_forged_probe_carries_a_throwaway_bearer_and_the_anonymous_one_none():
+    jwt = _need("jwt")
+    _need("cryptography")
+    door = _door_py()
+    out, req = _probe_door(door, "anon")
+    assert out == "401" and req["path"] == "/mesh/config"
+    assert _auth(req["headers"]) is None
+    out, req = _probe_door(door, "forged")
+    assert out == "401"
+    auth = _auth(req["headers"])
+    assert auth and auth.startswith("Bearer "), req["headers"]
+    tok = auth[len("Bearer "):]
+    assert jwt.get_unverified_header(tok)["alg"] == "RS256"
+    claims = jwt.decode(tok, options={"verify_signature": False})
+    assert claims["sub"] == "roll-litany-throwaway"
+    for c in ("sub", "iss", "aud"):
+        assert "@" not in str(claims[c])
+
+
+def test_control_a_probe_without_the_bearer_line_arrives_without_the_header():
+    _need("jwt")
+    _need("cryptography")
+    door = _door_py()
+    assert door.count(_MUTANT_LINE) == 1
+    mutant = door.replace(_MUTANT_LINE, "    pass")
+    out, req = _probe_door(mutant, "forged")
+    assert out == "401"
+    assert _auth(req["headers"]) is None
