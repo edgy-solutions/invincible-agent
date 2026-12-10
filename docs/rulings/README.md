@@ -4672,7 +4672,7 @@ but you can't see it", and a zero must not claim more than the person is allowed
 **What it does NOT decide.** Q2: whether the row or the reduction code lists the empty refusals is
 still with the architect. If it is ruled the other way, the texts move with the declaration.
 
-**Recorded in:** #TBD.
+**Recorded in:** #749.
 
 ---
 
