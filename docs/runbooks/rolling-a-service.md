@@ -339,6 +339,11 @@ There is no escape hatch and no ref argument. `--dry-run` still renders from any
 when that tree could not roll, so the values diff can be taken anywhere. `scripts/roll-litany.sh`
 rolls a service under a chart already released and is not covered by this guard.
 
+The litany, the roll lock and helm all take the cluster from `HELM_KUBECONTEXT` when it is set,
+and from kubectl's current context otherwise. Set it on the command line of the roll and of the
+litany (`HELM_KUBECONTEXT=<context> scripts/roll-litany.sh ...`), never by changing the machine's
+kube config.
+
 `helm upgrade --timeout 10m` marked release 100 **failed** while the prime hook ran on
 healthily underneath — the third instance across two lanes. The guard now resolves what helm
 will actually receive (the env value, then the *last* `--timeout` in `"$@"`, both flag forms)
