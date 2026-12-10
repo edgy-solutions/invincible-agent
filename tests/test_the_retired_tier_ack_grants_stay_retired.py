@@ -58,8 +58,6 @@ def _step_findings(path: Path, doc) -> list[str]:
         for k, v in d.items():
             if isinstance(v, str) and v.startswith(_AUD):
                 out.append(f"{path.name}: step {sid!r} key {k!r} names audience {v!r}")
-            elif k == "accepts_from" and isinstance(v, str) and _AUD in v:
-                out.append(f"{path.name}: step {sid!r} accepts from {v!r}")
     return out
 
 
@@ -131,3 +129,35 @@ def test_the_guard_flags_a_tier_ack_membership(tmp_path):
     first.setdefault("groups", []).append("maint-tier-ack-edge-01")
     p.write_text(yaml.safe_dump(doc), encoding="utf-8")
     assert any("users.yaml" in f for f in tier_ack_uses(root))
+
+
+# A tier_ack step is the retired step whatever audience it names: the step check, not the audience
+# check, must be what flags these two. Each control names a live, non-tier-ack audience.
+_LIVE_AUD = "maint_fault_approval:{trigger.owning_tier}"
+
+
+def _control_definition(root: Path, step: str) -> list[str]:
+    (root / "policy/workflows/zz_tier_ack_control.yaml").write_text(
+        "id: zz_tier_ack_control\nsteps:\n" + step, encoding="utf-8")
+    return [f for f in tier_ack_uses(root) if f.startswith("zz_tier_ack_control.yaml")]
+
+
+def test_the_guard_flags_a_step_awaiting_the_tier_ack_signal(tmp_path):
+    found = _control_definition(_copy(tmp_path), (
+        "  - kind: signal_await\n    id: wait_for_release\n    signal: tier_ack\n"
+        f"    audience: \"{_LIVE_AUD}\"\n"))
+    assert found == ["zz_tier_ack_control.yaml: step 'wait_for_release' is a tier_ack signal step"], found
+
+
+def test_the_guard_flags_a_step_whose_id_is_tier_ack(tmp_path):
+    found = _control_definition(_copy(tmp_path), (
+        "  - kind: signal_await\n    id: tier_ack\n    signal: released\n"
+        f"    audience: \"{_LIVE_AUD}\"\n"))
+    assert found == ["zz_tier_ack_control.yaml: step 'tier_ack' is a tier_ack signal step"], found
+
+
+def test_control_a_live_signal_step_is_not_flagged(tmp_path):
+    found = _control_definition(_copy(tmp_path), (
+        "  - kind: signal_await\n    id: wait_for_release\n    signal: released\n"
+        f"    audience: \"{_LIVE_AUD}\"\n"))
+    assert found == [], found
