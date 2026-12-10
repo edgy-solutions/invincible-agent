@@ -44,6 +44,14 @@ And after every roll, in this order:
 
 `scripts/roll-litany.sh` does all three. Raw `kubectl rollout restart` does none of them.
 
+**A user-plane service is checked at its front door.** For a user-plane service (today, only
+cortex-bff), legs 4 and 5 do not look for a `transport auth:` line, which that service never
+writes by ruling. They probe the front door from inside the pod: no bearer gives 401, and a
+forged bearer (signed with a throwaway key made for that run) gives 401. The list is
+`user_plane_door()` in the script, and it mirrors the ruled exclusion `_EXCLUDED` in
+`tests/test_transport_auth_applied_everywhere.py`; a test keeps the two equal. The litany holds
+no person's token, so it proves refusal only; acceptance is the e2e's.
+
 ## THE RELEASE RECORD IS THE TRUTH THE CENSUS TRUSTS — so every roll updates it
 
 **RULED 2026-09-11, after a roll that worked and a census that lied about it.**
