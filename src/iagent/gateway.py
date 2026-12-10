@@ -2223,6 +2223,63 @@ async def get_askable_measures(
             "persona": persona, "domains": domains, "cell_source": cell_source}
 
 
+class ExampleQuestion(_BaseModel):
+    question: str
+    verb: str
+    engine: str
+    cells: list[str]
+
+
+class ExampleQuestionsResponse(_BaseModel):
+    composed: bool
+    examples: list[ExampleQuestion]
+    invalid: list[MenuBlockInvalid]
+    persona: str | None
+    domains: list[str]
+    cell_source: str
+
+
+@app.get("/example_questions", response_model=ExampleQuestionsResponse)
+async def get_example_questions(
+    current_user: User = Depends(get_current_user),
+    active_persona: str | None = _Query(None),
+    active_domains: list[str] | None = _Query(None),
+):
+    """The example questions this caller can try, for discovery: typed text, each declared by an
+    engine in `agent_fleet/<engine>/examples.yaml` together with the verb it should route to. An
+    example is listed only when the caller holds a domain in its engine's cells, the cell gate
+    the engine refuses on, so the list never offers a question the caller would be refused. The
+    engine still refuses on its own gate; this filter is for discovery, not authority.
+
+    Built from files baked into the image, with no engine call and no model call. Separate from
+    `/askable_measures`: an example is typed text that goes through routing, while an askable
+    measure is picked and asked without routing. An example names no program, account, customer
+    or person; the engine asks for the program after routing.
+
+    The cell is resolved by the ask's own rule (`_resolve_ask_cell`), as `/askable_measures`
+    does: with neither param, the caller's default cell; with params, every domain must be held
+    under the persona, else 400 / 403, never narrowed silently.
+
+    The examples are read from the image, so until engine registration carries them (after #711)
+    the list can name an engine that is not running. `composed: false` means nothing was read; it
+    never means "none". A file that breaks the form is left out, named in `invalid` and logged at
+    ERROR.
+    """
+    from starlette.concurrency import run_in_threadpool
+    from . import example_questions, menu_blocks
+
+    persona, domains, cell_source = _resolve_ask_cell(
+        active_persona, active_domains, current_user, session_id=None,
+    )
+    result = await run_in_threadpool(example_questions.load)
+    for bad in result.invalid:
+        logger.error("example questions are unreadable (%s): %s", bad["source"], bad["reason"])
+    return {"composed": result.composed,
+            "examples": menu_blocks.visible_to(result.examples, domains),
+            "invalid": result.invalid,
+            "persona": persona, "domains": domains, "cell_source": cell_source}
+
+
 @app.get("/task_kinds")
 async def get_task_kinds(current_user: User = Depends(get_current_user)):
     """Every declared species and its contract — the menu, readable without attempting it.
