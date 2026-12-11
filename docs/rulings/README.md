@@ -4741,6 +4741,130 @@ bring back dropped subjects. The fix lands in doc-tools and cites this entry.
 
 ---
 
+## R-142 — CHRIS APPROVED THE JOINT NOTE IN #666
+
+**RULED 2026-12-10.** Chris's decision, relayed by the architect. The relay, verbatim:
+
+> *"Record that Chris approved #666 on 10 December."*
+
+#666 is the joint note `docs/proposals/a-deployment-brings-its-own-algorithms-and-an-answer-is-interactive.md`
+(a deployment brings its own algorithms, and an answer is interactive). Its directive (the
+architect, 2026-12-04) was that nothing is built until Chris has read it. On 10 December the PR's
+head was `b88015d3`.
+
+**The rule.**
+- Chris approved the joint note in #666 on 10 December.
+
+**What it does NOT decide.**
+- It does not merge #666. On 10 December the PR was a draft. It merges on the standard gate after
+  gov's review.
+- It does not answer the questions the note still asks (its sections 14.2 and 15, and each "asked
+  of the architect" section). Those stay open until they are ruled.
+- It does not ratify an ADR or change any earlier ruling the note cites.
+
+**Recorded in:** this entry.
+
+---
+
+## R-143 — FOUR ROWS DECLARE `max_n: 10`; WHEREUSEDSET STAYS UNDECLARED
+
+**RULED 2026-12-10.** The architect, via Chris, on lane 74 and fin's `max_n` proposal of
+2026-12-09. It answers what R-136 left open. The rulings, verbatim:
+
+> *"`max_n: 10` on four rows: yes. EstimateAtCompletion, FailureRecordSet, OrphanedHazardSet and
+> ConstraintViolationSet. Each owner confirms its own row first; fin already has."*
+>
+> *"WhereUsedSet: leave it undeclared for now. The proposal itself calls it the weakest case. Add it
+> when a real question needs it, since a declared limit nobody uses is one more thing to maintain."*
+>
+> *"One value, 10: yes. It stays under the follow-on cap of 20, and it lives on the row, so a
+> deployment that needs a different number changes one reviewed line."*
+>
+> *"Drop VarianceDecomposition and VarianceDriverRanking: yes. The first is a tree whose top is
+> always the root. The second is already a top-N inside its own action."*
+>
+> *"Defer the two funding grids: yes, until top-N can rank within one pinned period. Then both get
+> 10 together."*
+
+**The rule.**
+- EstimateAtCompletion, FailureRecordSet, OrphanedHazardSet and ConstraintViolationSet each declare
+  `max_n: 10` on their output row. The value lives on the row.
+- Each row's owner confirms it before the change. fin has confirmed EstimateAtCompletion. The
+  safety lane confirms FailureRecordSet and OrphanedHazardSet. For ConstraintViolationSet, Lane 1
+  names the owner of the planning engine's output rows, and that owner confirms. If no lane owns
+  them, Lane 1 confirms.
+- WhereUsedSet, VarianceDecomposition and VarianceDriverRanking declare no `max_n`.
+- The two funding grids declare none until top-N can rank within one pinned period. Then both get
+  10 together.
+- Lane 74 opens one PR with the four one-line policy changes and the golden file moved by exactly
+  those rows' top-N lines. gov reviews it.
+
+**What it does NOT decide.** Whether the days-unattended ruling (R-135) changes. The architect notes
+that ranking is unaffected by it.
+
+**Recorded in:** this entry. Lane 74's PR cites it.
+
+---
+
+## R-144 — A TOP-N REQUEST NAMES ITS DIRECTION
+
+**RULED 2026-12-10.** Source as R-143. The ruling, verbatim:
+
+> *"Rule 1, a top-N request must name its direction: yes. No default. "Worst" means the lowest CPI
+> but the most negative variance, and a default would silently return the best five when someone
+> asked for the worst."*
+
+**The rule.**
+- The top-N reducer receives an explicit direction on every request. There is no default.
+
+**What it does NOT decide.** How a person's "worst" or "best" becomes a direction. That is asked as
+a proposal, not ruled: each rankable measure would declare on its row which end is unfavourable,
+so "worst" and "best" resolve from the declaration and never from a guess, and the reducer still
+receives an explicit direction. A measure that declares no unfavourable end could be ranked only
+when the person states the direction outright. Lane 74 and fin propose it, naming which measures
+on the four rows would declare it and with what value. Nothing is built.
+
+**Recorded in:** this entry.
+
+---
+
+## R-145 — A REMAINDER OR SUMMARY ROW IS NEVER RANKED
+
+**RULED 2026-12-10.** Source as R-143. The ruling, verbatim:
+
+> *"Rule 2, a remainder or summary row is never ranked: yes, with the refusal named
+> `no_member_identity`, the same name the count reducer uses."*
+
+**The rule.**
+- Top-N never ranks a remainder or summary row. It refuses it as `no_member_identity`, the count
+  reducer's name for the same refusal.
+
+**What it does NOT decide.** Any reducer other than top-N.
+
+**Recorded in:** this entry.
+
+---
+
+## R-146 — TOP-N IS BUILT BEHIND A SETTING THAT IS OFF
+
+**RULED 2026-12-10.** Source as R-143. The ruling, verbatim:
+
+> *"When top-N is built, it goes behind a setting that is off, like the other reducers, with tests
+> for: no direction given is refused; a `no_member_identity` row is refused, not dropped; N above
+> `max_n` is refused."*
+
+**The rule.**
+- Top-N ships behind a setting that is off by default, as the other reducers do.
+- It ships with three tests: a request with no direction is refused (R-144); a `no_member_identity`
+  row is refused, not dropped (R-145); and an N above the row's `max_n` is refused (R-136).
+
+**What it does NOT decide.** When the setting is turned on. That is a roll, and it needs Chris's
+word.
+
+**Recorded in:** this entry. The building PR cites it.
+
+---
+
 ## Why this file exists at all
 
 Two lanes independently refused work today on the grounds that a cited ruling could not be
