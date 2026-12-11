@@ -4526,7 +4526,7 @@ leaves draft, unless the architect says otherwise.
 
 ---
 
-## R-132 — THE EMBEDDING PIN MOVES IN LOCKSTEP IF THE ENDPOINT REPORTS THE TAG
+## R-132 — ~~THE EMBEDDING PIN MOVES IN LOCKSTEP IF THE ENDPOINT REPORTS THE TAG~~ — WITHDRAWN BY R-147
 
 **RULED 2026-12-08.** Source: the architect, relayed by the owner. This is separate from R-130 and
 R-131. The ruling, verbatim:
@@ -4862,6 +4862,53 @@ on the four rows would declare it and with what value. Nothing is built.
 word.
 
 **Recorded in:** this entry. The building PR cites it.
+
+---
+
+## R-147 — R-132 (THE EMBEDDING PIN MOVES IN LOCKSTEP) IS WITHDRAWN
+
+**RULED 2026-12-10**, withdrawing an earlier ruling of the architect's own. Source: the architect,
+relayed by the owner. The withdrawal, verbatim:
+
+> *"my 8 December embedding-pin ruling withdrawn"*
+
+The 8 December embedding-pin ruling is R-132. The relay gives no reason, and this entry does not
+supply one.
+
+**The rule.** R-132 no longer governs. Nothing done for #717 may cite it as authority: not the
+lockstep pin in doc-tools, not the marker re-stamp in the same roll, and not the acceptance of a
+one-time re-embed.
+
+**What it does NOT decide.**
+- What replaces R-132. Nothing does yet. Whether the endpoint reports the tagged or the bare name,
+  and what follows in either case, is an open question again.
+- #717 itself. It stays a draft, and its description still cites R-132; that citation is now stale.
+- Anything R-130 or R-131 decided. R-132 was recorded as separate from them.
+
+**Recorded in:** this entry, and the struck heading of R-132.
+
+---
+
+## R-148 — MEMORY'S EMBEDDER ADDRESS FIX WENT OUT IN SANDBOX REVISION 251
+
+**RECORDED 2026-12-10.** Source: the architect, relayed by the owner: *"memory host address fix
+(revision 251)"*.
+
+**What it records.** #758 corrected the address at which memory's embedder calls the second model
+host, which had moved. It cites the architect's order of 2026-12-10. Before the fix, engines that
+set up memory at start could not do so after the 0.4.98 roll. The fix went out in sandbox release
+revision 251, on 2026-12-10. That was a values-only roll on chart 0.4.98.
+
+**How it was checked.** The release values of revisions 250 and 251 were compared with secret-bearing
+keys filtered out. Exactly one line differs: memory's embedder address. Compared by hash, revision 250
+carries #758's old value and revision 251 carries #758's new value. No address appears here.
+
+**What it does NOT decide.**
+- That every consumer of the old address is fixed. #758 also corrected two model-gateway entries,
+  and this check did not compare those against the live release.
+- Anything about the chart cut that carries #758's CHANGELOG bullet.
+
+**Recorded in:** this entry.
 
 ---
 
