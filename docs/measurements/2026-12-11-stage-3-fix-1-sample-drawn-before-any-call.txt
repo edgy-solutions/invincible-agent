@@ -1,0 +1,255 @@
+# Written for: anyone re-running fix 1's stage 3 (ClassifyPredicateMany) over tests/eval/question_sets/baseline-563.yaml.
+# Committed before the first model call of stage 3 (Chris, 2026-12-11). How drawn: sample.py below, verbatim.
+# | """Stage 3 sample, drawn before any call (Chris 2026-12-11: sample sized to 600; commit the list first).
+# | Population: baseline-563.yaml (sha8 954f17ba) minus the questions already covered by recorded inputs
+# | (render-check.json, covered=true). Strata: kind x domain. should_not_route: 24 drawn across domains in
+# | proportion; route: 152 in proportion to domain size (largest remainder), every domain at least 3 or all of it.
+# | Within a stratum: ascending sha256("stage3-2026-12-11|" + id). No model, no cluster."""
+# | import yaml, json, hashlib, sys, collections
+# | SEED = "stage3-2026-12-11|"
+# | qs = yaml.safe_load(open(sys.argv[1], "rb"))
+# | cov = {r["id"] for r in json.load(open("render-check.json", encoding="utf-8"))["rows"] if r.get("covered")}
+# | pool = [q for q in qs if q["id"] not in cov]
+# | def alloc(groups, n, floor=3):
+# |     sizes = {k: len(v) for k, v in groups.items()}; tot = sum(sizes.values())
+# |     a = {k: min(sizes[k], max(min(floor, sizes[k]), int(n * sizes[k] / tot))) for k in sizes}
+# |     rem = sorted(sizes, key=lambda k: -(n * sizes[k] / tot - int(n * sizes[k] / tot)))
+# |     i = 0
+# |     while sum(a.values()) < n and any(a[k] < sizes[k] for k in sizes):
+# |         k = rem[i % len(rem)]; i += 1
+# |         if a[k] < sizes[k]: a[k] += 1
+# |     while sum(a.values()) > n:
+# |         k = max((k for k in a if a[k] > min(floor, sizes[k])), key=lambda k: a[k]); a[k] -= 1
+# |     return a
+# | h = lambda q: hashlib.sha256((SEED + q["id"]).encode()).hexdigest()
+# | out = []
+# | for kind, n in (("route", 152), ("should_not_route", 24)):
+# |     g = collections.defaultdict(list)
+# |     for q in pool:
+# |         if q["kind"] == kind: g["+".join(q["domains"])].append(q)
+# |     a = alloc(g, n, floor=3 if kind == "route" else 1)
+# |     for k in sorted(g):
+# |         out += [(kind, k, q) for q in sorted(g[k], key=h)[:a[k]]]
+# | print(f"# stage 3 sample, baseline-563 sha8 {hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()[:8]}, seed '{SEED}', "
+# |       f"drawn {len(out)} of {len(pool)} uncovered ({len(cov)} already covered, replayed besides)")
+# | c = collections.Counter((k, d) for k, d, _ in out)
+# | for (k, d), n in sorted(c.items()): print(f"# {k:16s} {d:20s} {n}")
+# | c2 = collections.Counter((q["tier"], q["user"]) for _, _, q in out)
+# | print("# tier x user:", ", ".join(f"t{t}/{u}={n}" for (t, u), n in sorted(c2.items())))
+# | for k, d, q in out: print(q["id"])
+# stage 3 sample, baseline-563 sha8 954f17ba, seed 'stage3-2026-12-11|', drawn 176 of 539 uncovered (24 already covered, replayed besides)
+# route            DATA_ENGINEERING     73
+# route            DOCS                 3
+# route            MAINTENANCE          3
+# route            MANUFACTURING        3
+# route            MESH                 1
+# route            PORTFOLIO_PLANNING   14
+# route            PRODUCTION_COST      14
+# route            PROGRAM_FINANCE      27
+# route            SUSTAINMENT          14
+# should_not_route DATA_ENGINEERING     5
+# should_not_route PORTFOLIO_PLANNING   4
+# should_not_route PRODUCTION_COST      5
+# should_not_route PROGRAM_FINANCE      4
+# should_not_route SUSTAINMENT          6
+# tier x user: t1/agent-user=4, t1/alice=5, t1/bob=3, t2/agent-user=22, t2/alice=27, t2/bob=2, t3/agent-user=4, t3/alice=16, t3/bob=4, t4/agent-user=43, t4/alice=42, t4/bob=4
+t2-lookupOwnership-idp-Dataset-1
+t4-explain-safety-OrphanedHazardSet-3
+t2-explain-mesh-DocPage-1
+t4-explain-construct-MaintenanceWorkOrderRecord-3
+t4-explain-cost-SupplierConcentration-3
+t4-explain-mesh-KnowledgeRetrievalResponse-2
+t2-explain-mesh-ImpactSet-1
+t2-explain-cost-CostCategory-1
+t4-explain-mesh-CanvasSeedResult-3
+t4-explain-mesh-PartObsolescenceReviewBatch-2
+t2-explain-cost-RateTable-1
+t4-explain-fin-EstimateAtCompletion-2
+t4-explain-cost-Supplier-2
+t2-explain-mesh-InstanceIdentifier-1
+t4-explain-fin-EstimateAtCompletionComparison-2
+t2-explain-mesh-CatalogListing-1
+t2-explain-cost-LotCostingReview-1
+t2-explain-fin-PerformanceMeasurementBaseline-1
+t4-explain-mesh-DecisionArtifact-2
+t4-traceLineage-idp-Column-3
+t2-explain-mesh-StatefulSupportResponse-1
+t4-explain-mesh-LineageTopology-3
+t4-explain-fin-ControlAccount-3
+t2-explain-mesh-HumanApprovalTask-1
+t2-explain-fin-EstimateAtCompletion-1
+t2-explain-idp-Capability-1
+t2-explain-idp-Column-1
+t4-explain-mesh-WhereUsedSet-3
+t2-explain-mesh-WorkflowObservation-1
+t4-describeAsset-idp-Dataset-2
+t2-analyzeDataset-idp-Dataset-1
+t4-explain-mesh-InstanceIdentifier-3
+t2-explain-mesh-WithheldPanel-1
+t4-explain-mesh-InstancesByProperty-3
+t4-explain-mesh-DecisionArtifact-3
+t2-traceLineage-idp-Dataset-1
+t2-explain-fin-ControlAccount-1
+t4-explain-fin-ControlAccount-2
+t4-explain-mesh-ContributionSequence-3
+t4-explain-mesh-ImpactSet-3
+t4-explain-mil-FaultIsolationDataModule-2
+t4-assessImpact-idp-Column-3
+t4-explain-mil-FaultIsolationDataModule-3
+t2-explain-mesh-DecisionArtifact-1
+t4-explain-mesh-DatasetAnalysisReport-2
+t4-assessImpact-idp-Dataset-2
+t4-lineageByPlatform-2-indirect
+t4-explain-safety-RiskAssessmentDraft-2
+t4-explain-cost-RateAssumptions-2
+t4-explain-fin-VarianceDecomposition-2
+t4-explain-mesh-DocPage-2
+t4-explain-fin-PerformanceMeasurementBaseline-2
+t2-explain-MaintenanceReferenceOntology-ProcedureStep-1
+t4-filterByTag-idp-Dataset-2
+t4-findSchema-idp-Column-3
+t4-explain-mesh-ImpactSet-2
+t4-describeAsset-idp-Dataset-3
+t4-explain-mesh-LineageTopology-2
+t2-explain-mesh-AssetProfile-1
+t4-analyzeDataset-idp-Dataset-2
+t4-explain-mesh-CanvasSeedResult-2
+t4-explain-mesh-TagFilterResult-2
+t4-explain-mesh-NoticePartSet-3
+t4-explain-cost-UnitPriceTrend-2
+t4-explain-cost-RateTable-3
+t2-explain-mesh-FreshnessReport-1
+t2-explain-safety-FailureTrend-1
+t4-explain-mesh-OwnershipFact-3
+t4-explain-mesh-HumanApprovalTask-2
+t4-lineageByPlatform-2-paraphrase
+t4-explain-safety-Hazard-3
+t2-explain-mesh-SlotElicitation-1
+t4-analyzeWithCodeAgent-mesh-AgentTask-2
+t1-docs-how-do-i-roll-a-service
+t1-docs-how-do-i-add-a-canvas-template
+t1-docs-what-is-an-archetype
+t4-queryKnowledgeGraph-MaintenanceReferenceOntology-ProcedureStep-3
+t4-queryKnowledgeGraph-MaintenanceReferenceOntology-ProcedureStep-2
+t2-queryKnowledgeGraph-MaintenanceReferenceOntology-ProcedureStep-1
+t2-retrieveKnowledge-mil-DescriptiveDataModule-1
+t4-retrieveKnowledge-mil-IllustratedPartsDataModule-2
+t2-retrieveKnowledge-MaintenanceReferenceOntology-TechnicalManual-1
+t1-docs-how-do-i-add-an-engine-under-mesh
+t4-planCommitScenario-idp-Portfolio-2
+t2-seedPortfolioCanvas-idp-Portfolio-1
+t4-planCoverageGap-idp-Portfolio-2
+t2-planDependencyNeighborhood-idp-Portfolio-1-fx
+t4-planCostCurve-idp-Portfolio-2
+t4-planSessionChanges-idp-Portfolio-2
+t4-planDependencyViolations-idp-Portfolio-3
+t4-planCoverageGap-idp-Portfolio-3
+t2-planDependencyViolations-idp-Portfolio-1
+t2-planCoverageGap-idp-Portfolio-1
+t2-planDiff-idp-Portfolio-1
+t4-planFundingGap-idp-Portfolio-3
+t2-planCapabilityPath-idp-Capability-1-fx
+t4-planProcessEvolution-idp-BusinessProcess-2-fx
+t4-costPriceComposition-cost-RateTable-3
+t2-costLotBreakdown-cost-ProductionLot-1
+t4-costCategoryBreakdown-cost-ProductionLot-3
+t4-costRateAssumptions-cost-RateTable-3
+t4-costPriceComposition-cost-RateTable-2
+t2-costLaborComposition-cost-ProductionLot-1
+t4-costLaborComposition-cost-ProductionLot-3
+t4-costRateComparison-cost-ProductionLot-3
+t1-cost-rate-comparison-lot-3-vintage
+t4-costCategoryBreakdown-cost-CostCategory-3
+t1-cost-supplier-concentration-lot-4
+t1-cost-rates-fy2021
+t2-costUnitPriceTrend-cost-ProductionProgram-1-fx
+t2-costRateComparison-cost-ProductionLot-1
+t4-finEacComparison-fin-Program-3-fx
+t4-finVarianceAnalysis-fin-Program-3-fx
+t4-finEacTrend-fin-Program-3-fx
+t2-finEacCalculation-fin-Program-1-fx
+t2-finFlowCostVariance-fin-PerformanceMeasurementBaseline-1-d513
+t2-finVarianceDrivers-fin-Program-1-fx
+t4-finToCompletePerformanceIndex-fin-PerformanceMeasurementBaseline-2-fx
+t4-finProgramBrief-fin-Program-2-fx
+t4-finFundingStatus-fin-Program-3-fx
+t4-finEacCalculation-fin-Program-2-fx
+t4-finFlowEacVariance-fin-Program-2-fx
+t1-finance-eac-comparison
+t4-finBurnRate-fin-Program-3-fx
+t2-finBurnRate-fin-PerformanceMeasurementBaseline-1-fx
+t2-finVarianceDrivers-fin-ControlAccount-1-fx
+t4-finFlowEacVariance-fin-PerformanceMeasurementBaseline-3-fx
+t2-finFlowEacVariance-fin-PerformanceMeasurementBaseline-1-fx
+t4-finToCompletePerformanceIndex-fin-Program-2-fx
+t2-seedCanvas-idp-Portfolio-1-fx
+t1-finance-performance-indices
+t4-finVarianceAtCompletion-fin-PerformanceMeasurementBaseline-2-fx
+t4-seedCanvas-fin-Program-2-fx
+t4-finFundingStatus-fin-FundingLine-3-fx
+t2-seedCanvas-fin-Program-1-fx
+t4-finPerformanceIndices-fin-Program-2-fx
+t4-finProgramBrief-fin-Program-3-fx
+t2-finFlowEacVariance-fin-Program-1-fx
+t4-whereIsThisPartUsed-safety-SafetyCriticalItem-2-fx
+t4-whichPartsDoesThisNoticeAffect-pcn-SustainmentNotice-3-borrowed
+t1-safety-unattended-hazards
+t4-whereIsThisPartUsed-pcn-Component-2-fx
+t2-whichPartsDoesThisNoticeAffect-pcn-SustainmentNotice-1
+t2-proposeDisposition-pcn-SustainmentNotice-1
+t4-proposeDisposition-pcn-SustainmentNotice-3
+t1-safety-failure-trend-for-this-platform
+t4-whatFailedOnThisPart-safety-SafetyCriticalItem-2-fx
+t4-draftRiskAssessment-safety-Hazard-3-fx
+t2-whereIsThisPartUsed-safety-SafetyCriticalItem-1-fx-borrowed
+t2-findOrphanedHazards-safety-Hazard-1
+t1-safety-haz-1008-risk-assessment
+t4-whatFailedOnThisPart-safety-SafetyCriticalItem-3-fx
+t3-snr-24
+t3-snr-amb-v2-16
+t3-snr-amb-v2-32
+t3-snr-amb-v2-18
+t3-snr-amb-v2-31
+t3-snr-amb-v2-15
+t3-snr-amb-v2-12
+t3-snr-20-fx
+t3-snr-14
+t3-snr-amb-v2-04
+t3-snr-amb-v2-03
+t3-snr-21
+t3-snr-12
+t3-snr-18
+t3-snr-8
+t3-snr-amb-v2-10
+t3-snr-amb-v2-08
+t3-snr-13-fx
+t3-snr-amb-v2-27
+t3-snr-amb-v2-24
+t3-snr-3
+t3-snr-22
+t3-snr-amb-v2-23
+t3-snr-amb-v2-29
+# covered (replayed from recorded inputs, not drawn): t2-explain-mil-DescriptiveDataModule-1
+# covered (replayed from recorded inputs, not drawn): t2-findSchema-idp-Column-1
+# covered (replayed from recorded inputs, not drawn): t2-costRateComparison-cost-RateTable-1
+# covered (replayed from recorded inputs, not drawn): t2-planSessionChanges-idp-Portfolio-1
+# covered (replayed from recorded inputs, not drawn): t1-safety-haz-1005-risk-assessment
+# covered (replayed from recorded inputs, not drawn): t2-explain-idp-Technology-1
+# covered (replayed from recorded inputs, not drawn): t4-costLotCostingReview-cost-RateTable-2
+# covered (replayed from recorded inputs, not drawn): t4-planMaturityGrid-idp-Capability-2
+# covered (replayed from recorded inputs, not drawn): t4-explain-mesh-ContributionSequence-2
+# covered (replayed from recorded inputs, not drawn): t4-explain-mesh-NoticePartSet-2
+# covered (replayed from recorded inputs, not drawn): t4-explain-mesh-SchemaDescription-2
+# covered (replayed from recorded inputs, not drawn): t4-retrieveKnowledge-mil-FaultIsolationDataModule-3
+# covered (replayed from recorded inputs, not drawn): t4-checkFreshness-idp-Dataset-3
+# covered (replayed from recorded inputs, not drawn): t4-traceLineage-idp-Dataset-3
+# covered (replayed from recorded inputs, not drawn): t4-costRateComparison-cost-RateTable-3
+# covered (replayed from recorded inputs, not drawn): t4-explain-idp-Site-3
+# covered (replayed from recorded inputs, not drawn): t4-failureTrendForThisPlatformByMonth-safety-Platform-3
+# covered (replayed from recorded inputs, not drawn): t2-finEacTrend-fin-Program-1-fx
+# covered (replayed from recorded inputs, not drawn): t2-finToCompletePerformanceIndex-fin-Program-1-fx
+# covered (replayed from recorded inputs, not drawn): t4-finVarianceDrivers-fin-ControlAccount-2-fx
+# covered (replayed from recorded inputs, not drawn): t4-draftRiskAssessment-safety-Hazard-2-fx
+# covered (replayed from recorded inputs, not drawn): t4-planCapabilityPath-idp-Capability-3-fx
+# covered (replayed from recorded inputs, not drawn): t4-finVarianceAtCompletion-fin-Program-3-fx
+# covered (replayed from recorded inputs, not drawn): t4-finBurnRate-fin-PerformanceMeasurementBaseline-3-fx
