@@ -718,7 +718,7 @@ agentFleet:
     # model name through LiteLLM than the default.
     #
     # Default model "nomic-embed-text" matches the chart's litellm.config
-    # model_list entry (`ollama/nomic-embed-text` → ai2 at 192.168.1.169:11434).
+    # model_list entry (`ollama/nomic-embed-text` → ai2 at 192.168.1.213:11434).
     # Changing this model requires REBUILDING any Weaviate collections
     # populated under the old name — vectors are NOT compatible across
     # embedding models even when dimensions match.
@@ -3131,15 +3131,15 @@ litellm:
           model: ollama_chat/gpt-oss-128k:120b
           api_base: http://192.168.1.126:11434
           api_key: "any"
-      # ai2 (Strix Halo + R97000 PRO, 192.168.1.169) — secondary inference
+      # ai2 (Strix Halo + R97000 PRO, 192.168.1.213) — secondary inference
       # host added 2026-06-21. Hosts embeddings and lighter models so the
       # 120b's KV cache stays on ai1 without thrash. Note: .188 and .179
       # are RESERVED for goat-yard-archive production and MUST NOT be
-      # referenced by this project. Use only ai1 (.126) and ai2 (.169).
+      # referenced by this project. Use only ai1 (.126) and ai2 (.213).
       - model_name: nomic-embed-text
         litellm_params:
           model: ollama/nomic-embed-text
-          api_base: http://192.168.1.169:11434
+          api_base: http://192.168.1.213:11434
           api_key: "any"
     litellm_settings:
       drop_params: true
