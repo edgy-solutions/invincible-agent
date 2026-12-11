@@ -4756,8 +4756,8 @@ head was `b88015d3`.
 - Chris approved the joint note in #666 on 10 December.
 
 **What it does NOT decide.**
-- It does not merge #666. The PR is a draft. gov reviews it when it leaves draft, and it merges on
-  the standard gate.
+- It does not merge #666. On 10 December the PR was a draft. It merges on the standard gate after
+  gov's review.
 - It does not answer the questions the note still asks (its sections 14.2 and 15, and each "asked
   of the architect" section). Those stay open until they are ruled.
 - It does not ratify an ADR or change any earlier ruling the note cites.
