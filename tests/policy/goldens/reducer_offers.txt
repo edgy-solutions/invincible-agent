@@ -62,7 +62,7 @@ ConstraintViolationSet | * | count | offered
 ConstraintViolationSet | shortfall_days | sum over subject | refused: shortfall_days is not additive over subject (additive over [])
 ConstraintViolationSet | shortfall_days | average over subject | refused: shortfall_days is not additive over subject (additive over [])
 ConstraintViolationSet | shortfall_days | rank | offered
-ConstraintViolationSet | shortfall_days | top_n | refused: the row declares no max_n
+ConstraintViolationSet | shortfall_days | top_n | offered, N up to 10
 ConstraintViolationSet | shortfall_days | difference | offered
 ContributionSequence | * | count | offered
 ContributionSequence | group_weight | sum over subject | refused: group_weight is not additive over subject (additive over [])
@@ -134,70 +134,70 @@ EstimateAtCompletion | acwp | sum over subject | refused: acwp is not additive o
 EstimateAtCompletion | acwp | average over program_id | offered
 EstimateAtCompletion | acwp | average over subject | refused: acwp is not additive over subject (additive over ['program_id'])
 EstimateAtCompletion | acwp | rank | offered
-EstimateAtCompletion | acwp | top_n | refused: the row declares no max_n
+EstimateAtCompletion | acwp | top_n | offered, N up to 10
 EstimateAtCompletion | acwp | difference | offered
 EstimateAtCompletion | bac | sum over program_id | offered
 EstimateAtCompletion | bac | sum over subject | refused: bac is not additive over subject (additive over ['program_id'])
 EstimateAtCompletion | bac | average over program_id | offered
 EstimateAtCompletion | bac | average over subject | refused: bac is not additive over subject (additive over ['program_id'])
 EstimateAtCompletion | bac | rank | offered
-EstimateAtCompletion | bac | top_n | refused: the row declares no max_n
+EstimateAtCompletion | bac | top_n | offered, N up to 10
 EstimateAtCompletion | bac | difference | offered
 EstimateAtCompletion | bcwp | sum over program_id | offered
 EstimateAtCompletion | bcwp | sum over subject | refused: bcwp is not additive over subject (additive over ['program_id'])
 EstimateAtCompletion | bcwp | average over program_id | offered
 EstimateAtCompletion | bcwp | average over subject | refused: bcwp is not additive over subject (additive over ['program_id'])
 EstimateAtCompletion | bcwp | rank | offered
-EstimateAtCompletion | bcwp | top_n | refused: the row declares no max_n
+EstimateAtCompletion | bcwp | top_n | offered, N up to 10
 EstimateAtCompletion | bcwp | difference | offered
 EstimateAtCompletion | bcws | sum over program_id | offered
 EstimateAtCompletion | bcws | sum over subject | refused: bcws is not additive over subject (additive over ['program_id'])
 EstimateAtCompletion | bcws | average over program_id | offered
 EstimateAtCompletion | bcws | average over subject | refused: bcws is not additive over subject (additive over ['program_id'])
 EstimateAtCompletion | bcws | rank | offered
-EstimateAtCompletion | bcws | top_n | refused: the row declares no max_n
+EstimateAtCompletion | bcws | top_n | offered, N up to 10
 EstimateAtCompletion | bcws | difference | offered
 EstimateAtCompletion | cpi | sum over program_id | refused: cpi rolls up from its components; it is not summed
 EstimateAtCompletion | cpi | sum over subject | refused: cpi rolls up from its components; it is not summed
 EstimateAtCompletion | cpi | average over program_id | refused: cpi rolls up from its components (bcwp / acwp); it is never averaged
 EstimateAtCompletion | cpi | average over subject | refused: cpi rolls up from its components (bcwp / acwp); it is never averaged
 EstimateAtCompletion | cpi | rank | offered
-EstimateAtCompletion | cpi | top_n | refused: the row declares no max_n
+EstimateAtCompletion | cpi | top_n | offered, N up to 10
 EstimateAtCompletion | cpi | difference | offered
 EstimateAtCompletion | eac | sum over program_id | offered
 EstimateAtCompletion | eac | sum over subject | refused: eac is not additive over subject (additive over ['program_id'])
 EstimateAtCompletion | eac | average over program_id | offered
 EstimateAtCompletion | eac | average over subject | refused: eac is not additive over subject (additive over ['program_id'])
 EstimateAtCompletion | eac | rank | offered
-EstimateAtCompletion | eac | top_n | refused: the row declares no max_n
+EstimateAtCompletion | eac | top_n | offered, N up to 10
 EstimateAtCompletion | eac | difference | offered
 EstimateAtCompletion | etc | sum over program_id | offered
 EstimateAtCompletion | etc | sum over subject | refused: etc is not additive over subject (additive over ['program_id'])
 EstimateAtCompletion | etc | average over program_id | offered
 EstimateAtCompletion | etc | average over subject | refused: etc is not additive over subject (additive over ['program_id'])
 EstimateAtCompletion | etc | rank | offered
-EstimateAtCompletion | etc | top_n | refused: the row declares no max_n
+EstimateAtCompletion | etc | top_n | offered, N up to 10
 EstimateAtCompletion | etc | difference | offered
 EstimateAtCompletion | percent_complete | sum over program_id | refused: percent_complete rolls up from its components; it is not summed
 EstimateAtCompletion | percent_complete | sum over subject | refused: percent_complete rolls up from its components; it is not summed
 EstimateAtCompletion | percent_complete | average over program_id | refused: percent_complete rolls up from its components (bcwp / bac); it is never averaged
 EstimateAtCompletion | percent_complete | average over subject | refused: percent_complete rolls up from its components (bcwp / bac); it is never averaged
 EstimateAtCompletion | percent_complete | rank | offered
-EstimateAtCompletion | percent_complete | top_n | refused: the row declares no max_n
+EstimateAtCompletion | percent_complete | top_n | offered, N up to 10
 EstimateAtCompletion | percent_complete | difference | offered
 EstimateAtCompletion | spi | sum over program_id | refused: spi rolls up from its components; it is not summed
 EstimateAtCompletion | spi | sum over subject | refused: spi rolls up from its components; it is not summed
 EstimateAtCompletion | spi | average over program_id | refused: spi rolls up from its components (bcwp / bcws); it is never averaged
 EstimateAtCompletion | spi | average over subject | refused: spi rolls up from its components (bcwp / bcws); it is never averaged
 EstimateAtCompletion | spi | rank | offered
-EstimateAtCompletion | spi | top_n | refused: the row declares no max_n
+EstimateAtCompletion | spi | top_n | offered, N up to 10
 EstimateAtCompletion | spi | difference | offered
 EstimateAtCompletion | vac | sum over program_id | offered
 EstimateAtCompletion | vac | sum over subject | refused: vac is not additive over subject (additive over ['program_id'])
 EstimateAtCompletion | vac | average over program_id | offered
 EstimateAtCompletion | vac | average over subject | refused: vac is not additive over subject (additive over ['program_id'])
 EstimateAtCompletion | vac | rank | offered
-EstimateAtCompletion | vac | top_n | refused: the row declares no max_n
+EstimateAtCompletion | vac | top_n | offered, N up to 10
 EstimateAtCompletion | vac | difference | offered
 EstimateAtCompletionComparison | * | count | offered
 EstimateAtCompletionComparison | acwp | sum over program_id | offered
@@ -274,7 +274,7 @@ FailureRecordSet | * | count | offered
 FailureRecordSet | contribution | sum over subject | refused: contribution is not additive over subject (additive over ['entity_id'])
 FailureRecordSet | contribution | average over subject | refused: contribution is not additive over subject (additive over ['entity_id'])
 FailureRecordSet | contribution | rank | offered
-FailureRecordSet | contribution | top_n | refused: the row declares no max_n
+FailureRecordSet | contribution | top_n | offered, N up to 10
 FailureRecordSet | contribution | difference | offered
 FailureTrend | * | count | offered
 FailureTrend | failure_count | sum over subject | refused: failure_count is not additive over subject (additive over ['period'])
@@ -468,7 +468,7 @@ OrphanedHazardSet | contribution | sum over subject | refused: contribution is n
 OrphanedHazardSet | contribution | average over entity_id | refused: contribution is not additive over entity_id (additive over [])
 OrphanedHazardSet | contribution | average over subject | refused: contribution is not additive over subject (additive over [])
 OrphanedHazardSet | contribution | rank | offered
-OrphanedHazardSet | contribution | top_n | refused: the row declares no max_n
+OrphanedHazardSet | contribution | top_n | offered, N up to 10
 OrphanedHazardSet | contribution | difference | offered
 PerformanceIndexSeries | * | count | offered
 PerformanceIndexSeries | acwp | sum over period | offered

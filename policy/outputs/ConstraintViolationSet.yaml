@@ -6,5 +6,6 @@ grain: [dependency_id]
 dimensions:
   dependency_id: {label: Dependency, refers_to: attribute}
 period: none
+max_n: 10
 measures:
   shortfall_days: {label: Days short, unit: days, additive_over: []}

@@ -9,5 +9,6 @@ dimensions:
     label: Hazard
     refers_to: {class: http://internal/sustainment/safety#Hazard}
 period: none
+max_n: 10
 measures:
   contribution: {label: Days unattended, unit: days, additive_over: []}
