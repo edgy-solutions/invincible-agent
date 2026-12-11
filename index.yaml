@@ -16,6 +16,18 @@ entries:
   invincible-agent:
   - apiVersion: v2
     appVersion: 2026.07.02
+    created: "2026-12-11T16:37:09.069450164Z"
+    description: Invincible Agent — Multi-engine AI agent mesh orchestrated by Dagster.
+      Includes Restate durable execution, LangGraph support, Swarms.ai scraper, DataHub
+      wrapper, Ontology reasoner, and a dynamic BPMN workflow interpreter.
+    digest: e44793a176d5903b52b3b2238be2671a75197098a926ee6ff50ba4fcc09eaaef
+    name: invincible-agent
+    type: application
+    urls:
+    - https://github.com/edgy-solutions/invincible-agent/releases/download/invincible-agent-0.4.99/invincible-agent-0.4.99.tgz
+    version: 0.4.99
+  - apiVersion: v2
+    appVersion: 2026.07.02
     created: "2026-12-08T12:21:40.017290072Z"
     description: Invincible Agent — Multi-engine AI agent mesh orchestrated by Dagster.
       Includes Restate durable execution, LangGraph support, Swarms.ai scraper, DataHub
@@ -2498,4 +2510,4 @@ entries:
     urls:
     - https://github.com/edgy-solutions/invincible-agent/releases/download/invincible-agent-0.1.1/invincible-agent-0.1.1.tgz
     version: 0.1.1
-generated: "2026-12-08T12:21:40.017775244Z"
+generated: "2026-12-11T16:37:09.069937022Z"
