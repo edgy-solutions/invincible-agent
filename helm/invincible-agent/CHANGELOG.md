@@ -1,5 +1,9 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.100 — not yet cut
+
+Opened after the 0.4.99 cut (#762, `6433a875`); nothing has merged since. Every open `helm/**` PR puts its bullet here. By the architect's decision of 2026-12-11, the question A fix and the empty-answer change ship in this small release.
+
 ## 0.4.99 — 2026-12-11
 
 **0.4.99 is 0.4.98 (`77a6b421`) plus the 36 merges below, `77a6b421..5f895d1a`, in the order they landed, and the cortex pin in this cut's first commit.** The architect's decisions of 2026-12-11: cut 0.4.99 now, without the question A fix; pin the cortex release named in cortex's packet before the cut. None of it is rolled. Each merge landed at a head that carried gov's approval.
