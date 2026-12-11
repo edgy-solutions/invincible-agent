@@ -4741,6 +4741,31 @@ bring back dropped subjects. The fix lands in doc-tools and cites this entry.
 
 ---
 
+## R-142 — CHRIS APPROVED THE JOINT NOTE IN #666
+
+**RULED 2026-12-10.** Chris's decision, relayed by the architect. The relay, verbatim:
+
+> *"Record that Chris approved #666 on 10 December."*
+
+#666 is the joint note `docs/proposals/a-deployment-brings-its-own-algorithms-and-an-answer-is-interactive.md`
+(a deployment brings its own algorithms, and an answer is interactive). Its directive (the
+architect, 2026-12-04) was that nothing is built until Chris has read it. On 10 December the PR's
+head was `b88015d3`.
+
+**The rule.**
+- Chris approved the joint note in #666 on 10 December.
+
+**What it does NOT decide.**
+- It does not merge #666. The PR is a draft. gov reviews it when it leaves draft, and it merges on
+  the standard gate.
+- It does not answer the questions the note still asks (its sections 14.2 and 15, and each "asked
+  of the architect" section). Those stay open until they are ruled.
+- It does not ratify an ADR or change any earlier ruling the note cites.
+
+**Recorded in:** this entry.
+
+---
+
 ## Why this file exists at all
 
 Two lanes independently refused work today on the grounds that a cited ruling could not be
