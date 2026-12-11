@@ -290,7 +290,18 @@ global:
     # to this digest; an unused tag answers 404; `0.4.7` is bd480331 (the control).
     # 0ce6b50e..b67a5130 changes no Dockerfile, package.json, entrypoint or workflow, and changes no
     # import.meta.env read.
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:d2510f0089b1228ec24e98a74b1f676b672d32f1b44d1db2fc96e1bb1392c18f"
+    # RE-PINNED FOR 0.4.99: cortex-ui-0.4.8 -> cortex-ui-0.4.9 at
+    # 2490ea589a5c695d79c54610a93387f0676e377a, index digest 056d7583 (the architect's decisions of
+    # 2026-12-11: pin the cortex release named in cortex's packet before the cut).
+    # b67a5130 (0.4.8) is its ancestor (18 commits), so every b67a5130 line above still holds. With no
+    # flag it shows the "How this was read" panel and the "Example questions" section (which reads
+    # GET /example_questions); answerControls, canvasSettings, livePhases and caseFailures stay
+    # hidden until VITE_FEATURES names them, and no values file here names them.
+    # Measured before pinning (2026-12-11, anonymous): `0.4.9` and the full sha resolve to this
+    # digest; `0.4.10` answers 404; `0.4.8` is d2510f00 (the control).
+    # b67a5130..2490ea58 changes no Dockerfile, package.json, entrypoint or workflow, and changes no
+    # import.meta.env read.
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:056d75835f042b64016509de704f1dd83aa6c7a8415147d42a6335812d16aa63"
     # v2.45.2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
     "docker.io/alpine/git": "sha256:16ad8e788e1d3b0c30f18da8dde5c0ace3b187445a62d8af893b003ca1e70592"
     # 17.5.0-debian-12-r2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
