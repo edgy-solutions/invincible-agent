@@ -5,6 +5,7 @@ grain: [program_id]
 dimensions:
   program_id: {label: "Program", refers_to: {class: "http://invincible-agent/fin#Program"}}
 period: none
+max_n: 10
 measures:
   eac: {label: "Estimate at completion", unit: contract, additive_over: [program_id]}
   vac: {label: "Variance at completion", unit: contract, additive_over: [program_id]}

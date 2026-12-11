@@ -242,10 +242,25 @@ def test_without_max_n_top_n_is_refused(tmp_path):
     assert f"{_local(row)} | burn | top_n | refused: the row declares no max_n" in lines_for(row)
 
 
-def test_no_shipped_row_declares_max_n_so_top_n_is_refused_on_all_of_them():
-    assert all(r.max_n is None for r in ROWS.values())
-    text = GOLDEN.read_text(encoding="utf-8")
-    assert "| top_n | offered" not in text
+#: The rows that declare `max_n`, and its value (R-143, ruled 2026-12-10; R-136 left both open):
+#: one value, 10, under the follow-on cap of 20 (R-125), each confirmed by its row's owner. WhereUsedSet stays undeclared; VarianceDecomposition and
+#: VarianceDriverRanking are dropped; FundingStatusGrid and FundingGapSet are deferred.
+DECLARED_MAX_N = {"EstimateAtCompletion": 10, "FailureRecordSet": 10, "OrphanedHazardSet": 10,
+                  "ConstraintViolationSet": 10}
+
+
+def test_exactly_the_ruled_rows_declare_max_n_with_the_ruled_value():
+    assert {_local(r): r.max_n for r in ROWS.values() if r.max_n is not None} == DECLARED_MAX_N
+
+
+def test_top_n_is_offered_on_exactly_the_measures_of_the_ruled_rows_and_refused_elsewhere():
+    lines = [line for line in GOLDEN.read_text(encoding="utf-8").splitlines() if " | top_n | " in line]
+    offered = {tuple(line.split(" | ")[:2]) for line in lines if " | top_n | offered" in line}
+    want = {(_local(r), m) for r in ROWS.values() if _local(r) in DECLARED_MAX_N for m in r.measures}
+    assert offered == want
+    assert all(line.endswith(" | top_n | offered, N up to 10") for line in lines if " | top_n | offered" in line)
+    assert all(" | top_n | refused: " in line or " | top_n | per row: " in line
+               for line in lines if " | top_n | offered" not in line)
 
 
 @pytest.mark.parametrize("value", [0, -3, True, "5", 2.5, None], ids=["zero", "negative", "bool", "str", "float", "null"])
