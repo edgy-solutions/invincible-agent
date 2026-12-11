@@ -31,9 +31,16 @@ pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm not i
 _REGISTERED_RE = re.compile(r"\{\{-?\s*\$asOfRegistered := list([^}]*)\}\}")
 
 
-def _helm(chart: Path, *extra: str) -> subprocess.CompletedProcess:
+# The chart's default, put back over the sandbox file: values-sandbox.yaml sets `s3_parquet` (the
+# architect's order of 2026-12-11), and these seals are about what the CHART does with no readers.
+# Helm applies --set-json before --set, so a test's own `--set {_KEY}=...` still wins.
+_CHART_DEFAULT = ("--set-json", f"{_KEY}=[]")
+
+
+def _helm(chart: Path, *extra: str, sandbox_as_is: bool = False) -> subprocess.CompletedProcess:
+    reset = () if sandbox_as_is else _CHART_DEFAULT
     return subprocess.run(
-        ["helm", "template", "t", str(chart), "-f", str(chart / _SANDBOX), *extra],
+        ["helm", "template", "t", str(chart), "-f", str(chart / _SANDBOX), *reset, *extra],
         capture_output=True, text=True, timeout=300,
     )
 
@@ -114,6 +121,15 @@ def test_default_renders_no_env_and_the_pod_template_is_unchanged(tmp_path: Path
     assert "asOf" not in (old / "values.yaml").read_text(encoding="utf-8")
     assert "asOfReaders" not in (old / _TPL).read_text(encoding="utf-8")
     assert _template_hash(out) == _template_hash(_render(old)), "the default changed the pod template"
+
+
+def test_the_sandbox_file_carries_its_reader():
+    """values-sandbox.yaml sets `s3_parquet` (the architect's order of 2026-12-11): a setting kept
+    only in the release history is dropped by the next roll that does not retype it."""
+    r = _helm(_CHART, sandbox_as_is=True)
+    assert r.returncode == 0, f"helm template failed:\n{r.stderr[-700:]}"
+    assert _broker_env(r.stdout)[_ENVKEY] == "s3_parquet"
+    assert _ENVKEY not in _broker_env(_render(_CHART))  # control: the reset above removes it
 
 
 def test_unregistered_type_is_refused_at_render():

@@ -2091,7 +2091,8 @@ cortexBff:
   port: 8090
   # The answer path (ADR-0072 §4): unset (the default) answers on Dagster. "dagster" or "durable" only;
   # the chart refuses any other value, and refuses "durable" unless supervisorService.enabled.
-  # Set only by a measurement window's overlay, never in a shipped values file.
+  # Unset here, in the base file. values-sandbox.yaml sets durable (the architect's order of 2026-12-11:
+  # a setting kept only in the release history is dropped by the next roll that does not retype it).
   answerPath: null
   # Step 2 re-run of one card: the controls block, the re-run field on /orchestrate and the values search.
   # Off: none of the three is served.
