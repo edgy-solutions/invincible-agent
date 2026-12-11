@@ -21,6 +21,13 @@ runs:
 
     cd "$COPY" && find . -type f ! -path ./overlay-delivery.txt | sed 's|^\\./||' | LC_ALL=C sort | while IFS= read -r f; do sha256sum "$f"; done | sha256sum | cut -c1-64
 
+TRUST, as approved in #666. An overlay's code is TRUSTED. It is pinned to one full commit sha, loaded
+once at start and never again, and imported into the engine's own process with the engine's own
+permissions. The checks below establish that the delivered copy is that commit and has the shape the
+engine expects. The import check (a measure module imports only `measure_verbs.PURE_IMPORTS`) is a
+LINT on the source, so that an honest mistake fails at start. It is NOT A SANDBOX: nothing here
+confines code written to do harm. The trust rests on the pin and on the review of the pinned commit.
+
 THE CHECKS, in the order of 8.2's table. Each raises `OverlayRefused(step, file, check)`:
 1 `overlay_not_delivered` / `overlay_commit_mismatch` / `overlay_digest_mismatch`;
 2 `overlay_kit_report_mismatch`; 3 `overlay_package_shadows` (after it passes the copy is appended to

@@ -9,7 +9,9 @@ Exit 0 when no step is `fail`, else 1.
 
 The kit runs the ENGINE'S OWN start checks (`overlay_start.check_package`, `check_rows`,
 `load_rows`, `check_loaded`: steps 3 to 6 of 8.2), so "passes the kit" and "loads in the engine" are
-one check. It writes `measure-kit-report.json`, which the engine reads at start (step 2).
+one check. It writes `measure-kit-report.json`, which the engine reads at start (step 2). Like the
+engine, the kit imports and runs the overlay's code in its own process: its import check is a lint,
+not a sandbox (see `overlay_start`'s TRUST).
 
 Steps: `load`, `module_checks`, `cases`, `properties` (`deterministic` and `keeps_nothing` run; the
 rest are `not_run`, "draft"), `mutants` (`not_run`, "draft"), `report`. Each is `pass`, `fail`,
