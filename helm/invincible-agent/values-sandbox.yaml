@@ -824,7 +824,7 @@ cortexUi:
 # two admitted together were measured at 79.3 s and 93.4 s against 79 s alone (0.4.87). M=4: a
 # 4th waiter finishes about 3.8 min after asking, the worst wait sandbox already showed (217 s on
 # 0.4.87, 4 min 05 s in the rehearsal). These are starting values, re-measured on `durable` in
-# perf's window. The BFF's IAGENT_ANSWER_PATH is not changed here, so no answer takes this path yet.
+# perf's window. The BFF answers on this path: `cortexBff.answerPath: durable` below.
 supervisorService:
   enabled: true
   answerLimit: 2
@@ -834,6 +834,11 @@ cortexBff:
   enabled: true
   image:
     tag: ""
+  # The answer path (ADR-0072 §4). The sandbox has answered on `durable` since perf's measurement
+  # window, but until now the setting lived only in the release history: each roll had to retype it
+  # with --set, and a roll without it would have put the sandbox back on Dagster unannounced. Carried
+  # here by the architect's order of 2026-12-11. It renders only with supervisorService.enabled (above).
+  answerPath: durable
   # CPU limit 2, not the base 500m. One GET /me/entitlements costs ~2.6 s of CPU: ~37 Topaz directory
   # calls, each building its own httpx.Client. At 500m the pod was throttled in 40% of periods, and the
   # UI's 15 s entitlements timeout expired on every attempt (2026-11-12 incident). At 2 it was 4%.
@@ -1256,3 +1261,14 @@ networkPolicy:
       - {store: postgresql, via: DATABASE_URL, expires: "2026-12-14"}
     pub-tools:  # table B: configured consumer the store policy did not admit
       - {store: postgresql, via: DATABASE_URL, expires: "2026-12-14"}
+
+# THE AS-OF SETTING (values.yaml, userDeployments.dag-tools.broker.asOf). The sandbox broker reads a
+# data as-of for s3_parquet sources, set at an earlier roll with --set and so far kept only in the
+# release history; a roll that did not retype it would silently go back to "as-of unavailable".
+# Carried here by the architect's order of 2026-12-11. Helm merges this map into the base block, so
+# only `readers` changes; the chart refuses a type the pinned broker image does not register.
+userDeployments:
+  dag-tools:
+    broker:
+      asOf:
+        readers: [s3_parquet]
