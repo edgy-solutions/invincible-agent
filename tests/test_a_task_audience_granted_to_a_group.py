@@ -105,7 +105,7 @@ def test_resolver_group_member_listing_error_raises_not_partial():
 # ── sync ────────────────────────────────────────────────────────────────────
 
 def _group_audience(groups=("maintenance-tier-org",), users=()):
-    return tgs.AudienceRecord(key="maint_tier_ack:ORG", grant_to=tuple(users),
+    return tgs.AudienceRecord(key="maint_fault_approval:ORG", grant_to=tuple(users),
                               granted_by="c", reason="r", grant_to_groups=tuple(groups))
 
 
@@ -138,17 +138,17 @@ def test_sync_writes_the_group_subject_with_the_member_relation():
     c = _Rec()
     tgs.sync_audiences(c, [_group_audience()])
     assert c.set_rels == [DirRelation(
-        object_type="task_audience", object_id="maint_tier_ack:ORG", relation="actor",
+        object_type="task_audience", object_id="maint_fault_approval:ORG", relation="actor",
         subject_type="group", subject_id="maintenance-tier-org", subject_relation="member")]
     # the group object is never created by this sync
     assert all(o.type != "group" for o in c.set_objects)
 
 
 def test_prune_revokes_a_group_grant_removed_from_the_yaml():
-    stale = DirRelation("task_audience", "maint_tier_ack:ORG", "actor", "group",
+    stale = DirRelation("task_audience", "maint_fault_approval:ORG", "actor", "group",
                         "maintenance-tier-org", "member")
     c = _Rec(live_rels=[stale])
-    keep = tgs.AudienceRecord(key="maint_tier_ack:ORG", grant_to=("bob@example.com",),
+    keep = tgs.AudienceRecord(key="maint_fault_approval:ORG", grant_to=("bob@example.com",),
                               granted_by="c", reason="r")
     tgs.sync_audiences(c, [keep])
     assert c.del_rels == [stale]
@@ -209,7 +209,7 @@ GROUPS = {"maintenance-tier-org": {}, "empty-group": {}}
 
 def test_validate_unknown_group_refused():
     errs = unusable_group_audiences([_group_audience(groups=("ghost",))], GROUPS, USERS)
-    assert len(errs) == 1 and "maint_tier_ack:ORG" in errs[0] and "ghost" in errs[0]
+    assert len(errs) == 1 and "maint_fault_approval:ORG" in errs[0] and "ghost" in errs[0]
     assert "NOT a group" in errs[0]
 
 
@@ -249,10 +249,10 @@ def test_every_real_audience_resolves_to_at_least_one_user():
         assert who, f"audience {a.key} routes to NOBODY"
 
 
-def test_the_two_maintenance_tier_audiences_resolve_to_bob():
+def test_the_maintenance_tier_audience_resolves_to_bob():
     audiences, members = _real()
     by_key = {a.key: a for a in audiences}
-    for key in ("maint_fault_approval:ORG", "maint_tier_ack:ORG"):
+    for key in ("maint_fault_approval:ORG",):
         a = by_key[key]
         assert a.grant_to == () and a.grant_to_groups == ("maintenance-tier-org",)
         assert members["maintenance-tier-org"] == {"bob@example.com"}
