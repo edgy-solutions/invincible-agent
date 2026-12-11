@@ -1,26 +1,69 @@
 # invincible-agent helm chart — changelog
 
-## 0.4.99 — not yet cut
+## 0.4.99 — 2026-12-11
 
-**Opened after the 0.4.98 cut** (the architect's order of 2026-11-22: after every cut, open the next version as not yet cut, in a small PR). Any PR that changes `helm/**` after the cut puts its bullet in this section, never in the dated 0.4.98 section. `Chart.yaml` stays at 0.4.98 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
-
-**Landed since 0.4.98 (`77a6b421`), in the order they landed.** None of them is rolled. Each merged at a head that carried gov's approval, after a master merge with its fingerprint unchanged (#730's fingerprint moved only when its stacked base, #727, landed; gov confirmed the new value), and each passed Build and its advisory at the 37-failed, 149-skipped baseline.
+**0.4.99 is 0.4.98 (`77a6b421`) plus the 36 merges below, `77a6b421..5f895d1a`, in the order they landed, and the cortex pin in this cut's first commit.** The architect's decisions of 2026-12-11: cut 0.4.99 now, without the question A fix; pin the cortex release named in cortex's packet before the cut. None of it is rolled. Each merge landed at a head that carried gov's approval.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
-| 1 | #723 | `60bc83d3` | 74 | Dependent-part follow-ons from the graph, behind `FOLLOW_ON_OFFERS` (off) |
-| 2 | #726 | `9d8e9ff2` | fin | The flatten test puts sys.modules back as it found it (test only) |
+| 1 | #723 | `60bc83d3` | 74 | Offer dependent-part follow-ons from the graph, behind a setting that is off |
+| 2 | #726 | `9d8e9ff2` | fin | The flatten test puts sys.modules back as it found it |
 | 3 | #719 | `f667dbc2` | Lane 1 | The registrar skips the embed when a verb row's text and model are unchanged |
-| 4 | #725 | `22850481` | fin | A built-in money measure's row declares its unit |
+| 4 | #725 | `22850481` | fin | Built-in measures declare a literal unit in their rows |
 | 5 | #727 | `40825377` | fin | A ratio measure rolls up from its additive components |
 | 6 | #730 | `ee4aae60` | fin | The average reducer: one declared row, offered exactly where sum applies |
-| 7 | #732 | `16d32848` | fin | The agent image carries `policy/reducers/` |
-| 8 | #733 | `1ec22138` | fin | Estimate at completion has one name: the comparison row declares `eac` only |
-| 9 | #737 | `b1d0be5c` | fin | Engine F caches the domains a person holds for 30 seconds |
-| 10 | #736 | `6e83fef1` | 74 | Output rows take `subject` and `max_n`; one golden file holds the six reducers' offers |
-| 11 | #734 | `1e16eb78` | fin | Roll-up is sum the components, then apply the measure's own formula: shortfall in engine code, the ratios in the grammar |
+| 7 | #731 | `2244849c` | Lane 1 | CHANGELOG: open 0.4.99 as not yet cut, with the six merges since 0.4.98 |
+| 8 | #732 | `16d32848` | fin | Copy policy/reducers/ into the agent image |
+| 9 | #735 | `6039aa7e` | Lane 1 | Rulings register: R-130 to R-132, the rulings of 2026-12-08 |
+| 10 | #733 | `1ec22138` | fin | Estimate at completion has one name: the comparison row declares eac only |
+| 11 | #740 | `99fdc9b1` | Lane 1 | Rulings register: R-133 to R-136, the reducer rulings of 2026-12-08 |
+| 12 | #737 | `b1d0be5c` | fin | Engine F caches a person's groups for 30 seconds |
+| 13 | #736 | `6e83fef1` | 74 | Output rows take subject and max_n; one golden file holds the six reducers' offers |
+| 14 | #739 | `985cfbaa` | saf | Chart tests: no assert in the OIDC or seal files prints a render |
+| 15 | #734 | `1e16eb78` | fin | Roll-up is sum the components, then apply the measure's own formula: shortfall in engine code, the ratios in the grammar |
+| 16 | #738 | `7c9ad210` | Lane 1 | 0.4.99 entry: #732 lands, and the reducers known issue closes |
+| 17 | #743 | `f4488f88` | 74 | Question C offline: count reducer on follow-on results, behind FOLLOW_ON_REDUCTIONS (off) |
+| 18 | #742 | `5a46daaf` | Lane 1 | A re-run keeps a setting's label and display value |
+| 19 | #744 | `df522308` | saf | Chart tests: a render fixture prints as a short label in a failure |
+| 20 | #745 | `44191006` | Lane 1 | Tests: a flat engine package does not outlive its test |
+| 21 | #746 | `ea9225d2` | 74 | A part used nowhere counts as zero in a follow-on count; unknown or hidden still refuses |
+| 22 | #749 | `0d5aad82` | Lane 1 | Where-used: say a zero and a not-found only among the parts the person can read |
+| 23 | #747 | `a583181e` | Lane 1 | roll-litany takes its cluster from HELM_KUBECONTEXT, as the upgrade and the lock do |
+| 24 | #750 | `a09ff33e` | saf | Chart tests: a failed subprocess assert prints its exit code only |
+| 25 | #751 | `21af30b1` | Lane 1 | The role label is not a check; the releaser is the last approver |
+| 26 | #748 | `9d0743aa` | Lane 1 | roll-litany checks the gateway at its front door, not for a transport-auth line |
+| 27 | #752 | `30dfb47e` | gov | Rulings register: R-139 to R-141 (releaser, filer default, citations survive re-ingest) |
+| 28 | #754 | `c37bcab3` | Lane 1 | Example questions: a per-engine form and a filtered route, finance first |
+| 29 | #753 | `309e026b` | Lane 1 | Retire the unused tier-ack grants, with a seal that keeps them retired |
+| 30 | #755 | `dae054f7` | 74 | Example questions: five for production cost, reviewed by fin |
+| 31 | #756 | `90725a6c` | gov | Rulings: R-142 to R-146, the rulings of 10 December (#666 approved; max_n) |
+| 32 | #757 | `e8bc5110` | 74 | max_n: 10 on the four ruled rows (R-143) |
+| 33 | #758 | `44da7ed6` | Lane 1 | Memory's embedder is called at the second model host's current address |
+| 34 | #759 | `4b6fbc85` | perf | Census: the populated what-failed row expects KNOWLEDGE_DOCUMENT, the binding since 10-21 |
+| 35 | #760 | `3bf9ae68` | Lane 1 | values-sandbox.yaml carries the answer path and the as-of reader |
+| 36 | #666 | `5f895d1a` | fin | Proposal: a deployment brings its own algorithms, and an answer is interactive (joint note) |
 
-**Known issues so far:** none open.
+**Cortex:** `cortex-ui-0.4.9` at `2490ea58`, index `056d7583`, replacing `cortex-ui-0.4.8` (`d2510f00`). Pinned in this cut's first commit; see the bullet.
+
+**Not in 0.4.99:** the question A routing fix and the empty-answer change (an empty result says plainly what was looked for and that nothing matched). They continue and ship as the next small release, which must be rolled with the six asks passing by 2026-12-16.
+
+**Before the roll:** Lane 1 shows Chris the values diff against the live release and what will restart, and rolls only on his yes. Every setting that lived only in the release history is carried by `values-sandbox.yaml` (#760). Lane 1 tells OpenDDIL lane 02 when the roll starts and ends.
+
+**After the roll:**
+- The six-leg check.
+- Then OpenDDIL files one proof fault (health line, watch, proof-case read).
+- Then perf's start word for the post-roll 28 with planning on.
+
+**Later, each as its own values diff for Chris, one at a time, each with a check before the next:**
+- Planning off, with the supervisor restart, after the 28 have run with planning on. Planning goes back on when perf's planning-off run of the 28 ends.
+- Re-runs.
+- Follow-on offers and reductions.
+
+The "How this was read" panel and the "Example questions" section are shown by cortex-ui-0.4.9 with no flag, so they arrive with this roll rather than as a later switch-on.
+
+**Known issues:**
+- Question A still misroutes: two of its asks were matched to the explain action and refused before any engine ran ("I could not find anything called 'data module'"). The fix is in the next small release.
+- When the supervisor abstains, the card reads as an empty answer. The empty-answer change is in the next small release.
 - ~~The agent image has no `/app/policy/reducers/`, so #730's `average` row is not in it.~~ **Closed by #732**: `Dockerfile.agent` now copies `policy/reducers/`, and a test asserts the line.
 
 **The changes:**
@@ -35,8 +78,17 @@
 - **Engine F caches the domains a person holds for 30 seconds** (fin, #737; the architect's order of 2026-12-08, item 3). Before this, every filled pick walked the caller's grants in the directory: one call for the groups, plus one per group. Engine F now keeps each person's holding for `ENGINE_F_GRANT_TTL_S` seconds, default 30, as engine O does; 0 or below turns the cache off, and an unparsable value falls back to 30. An empty holding is cached; a failed walk is not, so a directory error is retried on the next call. Service callers and empty callers never reach the cache. No chart change: the chart does not set `ENGINE_F_GRANT_TTL_S`, so the default applies. **What changes for a person:** a withdrawn grant takes up to 30 s to apply, and a grant already cached stands through a directory outage for the rest of its 30 s; after that the outage is a 503, as before.
 - **Output rows take `subject` in `additive_over`, and `max_n`; one golden file holds the six reducers' offers; OrphanedHazardSet's days unattended are no longer offered as a sum** (74, #736; the architect's rulings of 2026-12-08, R-133, R-135 and R-136). A measure may list the reserved name `subject` to be summable across the subjects an answer was asked about. When no grain dimension refers to the set's class, `member_dimension` now names `subject` instead of refusing. `max_n` is an optional positive integer on a row with measures, and without it `top_n` is refused. No shipped row declares either key yet. OrphanedHazardSet's `contribution` declares `additive_over: []`, so sum and average are refused on it and rank stays; saf may reverse this. The safety engine's own share of the total is unchanged. `tests/policy/goldens/reducer_offers.txt` pins every offer and refusal over the 36 rows.
 - **A set's CPI, SPI and percent complete are recomputed from its summed components, and shortfall and at_risk roll up as the measure's own clamp over the sums** (fin, #734; item 2 of the architect's order of 2026-12-08, and R-134). A measure's `rolls_up` now holds either a `formula`, which is arithmetic over its components with no function and no `max`, or `engine_formula: true`, where the engine registers the measure's own function. The four shortfall and at_risk measures on FundingGapSet and FundingStatusGrid declare `engine_formula`, so a set's shortfall is max(0, Σrequired − Σcommitted) and never a sum of per-record clamps. Sum and average now refuse those measures ("rolls up from its components"), and 16 lines move in `tests/policy/goldens/reducer_offers.txt`. Planning's and the funding grid's per-row shortfall and at_risk now call those registered functions. One behaviour change: a NaN float component now gives NaN, where it gave 0.0 before. Nothing calls `roll_up_set` at run time yet. Two notes for its first caller: shortfall and at_risk are not offered over `subject`, and `member_dimension` does not check a class against the set's member class.
+- **Question C offline: a count reducer on follow-on results, behind `FOLLOW_ON_REDUCTIONS` (off)** (74, #743). Code and policy only: `policy/reducers/count.yaml` and `reduce_follow_on` in `follow_ons.py`. The count takes distinct members by IRI, states the count before and after removing duplicates, and refuses an empty set, a member with a failure, and a row with no member identity. The setting is off, nothing in the answer path calls the reduction yet, and the chart does not change.
+- **A re-run keeps a setting's label and display value** (Lane 1, #742). `_rerun_settings` in the gateway now writes each setting with the same writer the pick path uses, so a row drawn as a program's name no longer comes back as its bare key after a re-run. A stored value whose origin was never recorded no longer claims `default`. Re-runs stay off.
+- **A part used nowhere counts as zero in a follow-on count; unknown or hidden still refuses** (74, #746; the architect's ruling of 2026-12-09). `WhereUsedSet` declares `empty_when: [no_usage]`, and the output-row loader checks the new key. An unknown part and a hidden part read the same, so a hidden part is never revealed. The setting stays off, so no answer changes.
+- **Where-used says a zero and a not-found only among the parts the person can read** (Lane 1, #749). `WhereUsedSet` declares the two ruled sentences word for word, and the loader refuses a text without exactly one `{part}` or with an overlap between the two reason lists. The zero sentence and the not-found sentence are the only two a person can see, and the follow-on setting is still off.
+- **`roll-litany.sh` takes its cluster from `HELM_KUBECONTEXT`, as the upgrade and the lock do** (Lane 1, #747). Before, its kubectl calls ignored the variable and used the machine's current context. All sixteen calls now go through one array, and the roll runbook says to set the variable on the command line. No chart change.
+- **`roll-litany.sh` checks the gateway at its front door, not for a transport-auth line** (Lane 1, #748). The gateway is the user plane and never logs that line, so leg 4 failed on every gateway roll. For it, legs 4 and 5 now probe a user route from inside the pod: no bearer must answer 401, and a forged RS256 bearer must answer 401. Other services' legs are unchanged.
+- **The retired tier-ack grants are removed** (Lane 1, #753; the architect's order of 2026-12-10). `policy/task_grants.yaml`, `groups.yaml` and `users.yaml` drop the three acknowledgement grants and two groups that no workflow has named since 2026-10-29. A new test fails if a step names a tier ack again. The topaz sync reads these files, so it carries the removal.
+- **`max_n: 10` on the four ruled rows** (74, #757; R-143). `EstimateAtCompletion`, `FailureRecordSet`, `OrphanedHazardSet` and `ConstraintViolationSet` declare it, so `top_n` is offered on their measures, up to 10, and still refused on every other row. The reducer golden moves by exactly those lines.
 - **Memory's embedder is called at the second model host's current address** (Lane 1; the architect's order of 2026-12-10). The host moved on 2026-12-06, and `MEM0_OLLAMA_BASE_URL` in `values-sandbox.yaml` still named the old one, so engines E and A could not set up memory after the 0.4.98 roll restarted them. The same address is corrected in `values.yaml` (the LiteLLM embedder entry, which renders only when `litellm.enabled` is true; it is false for the sandbox) and in `values-sandbox-litellm-rehearsal.yaml` (not one of the files the sandbox roll applies). Rendered for the sandbox, the one changed line is `MEM0_OLLAMA_BASE_URL` in `iagent-config`. Same port. No chart template changes.
 - **`values-sandbox.yaml` carries the two settings that lived only in the release history** (Lane 1; the architect's order of 2026-12-11). `cortexBff.answerPath: durable` and `userDeployments.dag-tools.broker.asOf.readers: [s3_parquet]` were set with `--set` at earlier rolls, so every roll had to retype them, and one that did not would have moved the sandbox back to the Dagster answer path and turned the as-of reader off without saying so. Both now sit in the file, beside the memory address that #758 corrected. Nothing that is running changes: revision 251 already has both values. The base `values.yaml` still leaves both unset; only its comment on `answerPath`, which said no shipped values file would set it, is reworded. The as-of seal (`tests/test_broker_as_of_readers_chart.py`) rendered over the sandbox file and took it to set no reader; it now puts the chart default back for the seals about the chart, and one new test asserts the sandbox file renders `s3_parquet`.
+- **Docs, tests, data and session tooling only** (#731, #735, #738, #739, #740, #744, #745, #750, #751, #752, #755, #756, #759, #666). The CHANGELOG's opening and update (#731, #738); the rulings register (#735, #740, #752, #756); chart tests that no longer print a render or a bare exit code (#739, #744, #750); a test that a flat engine package does not outlive its test (#745); comments, docstrings and one test saying the role label is not a check and the releaser is the last approver (#751); five example questions for production cost (#755); the census row for what failed (#759); and the deployment-algorithms proposal (#666).
 - **Cortex is pinned to `cortex-ui-0.4.9`** (Lane 1; the architect's decisions of 2026-12-11: pin the cortex release named in cortex's packet before the cut). The frontend digest moves from `d2510f00` (`cortex-ui-0.4.8`) to `056d7583` at cortex `2490ea58`; 0.4.8's commit is its ancestor. Measured anonymously before pinning: `0.4.9` and the full sha resolve to `056d7583`, `0.4.10` answers 404, and `0.4.8` still resolves to `d2510f00`. The 18 commits change no Dockerfile, `package.json`, entrypoint or workflow, and no `import.meta.env` read. With no flag, the new image shows the "How this was read" panel and the "Example questions" section, which reads `GET /example_questions` (#754, in this release). `answerControls` (re-runs), `canvasSettings`, `livePhases` and `caseFailures` stay hidden: no values file names them in `VITE_FEATURES`.
 
 ## 0.4.98 — 2026-12-08
