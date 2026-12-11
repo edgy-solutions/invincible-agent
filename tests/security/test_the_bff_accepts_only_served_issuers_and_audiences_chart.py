@@ -13,6 +13,7 @@ import shutil
 
 import pytest
 import yaml
+from tests._render_repr import shown
 
 from tests.test_oidc_broker_chart import (
     _BROKER_OFF,
@@ -73,7 +74,7 @@ def _last(env: list[dict], name: str):
 
 @pytest.fixture(scope="module")
 def sandbox() -> str:
-    return _render(*_SANDBOX, *_BROKER_OFF)
+    return shown(_render(*_SANDBOX, *_BROKER_OFF))
 
 
 def test_the_sandbox_serves_both_lists_from_the_values_file(sandbox):

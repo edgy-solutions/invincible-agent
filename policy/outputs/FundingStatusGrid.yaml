@@ -1,6 +1,17 @@
 # What the funding status grid declares: one record per funding line and fiscal period. The amounts
 # add up over lines. They do not add up over periods: each cell is a position to date, and the
 # authorized amount is the same in every period.
+#
+# The row also carries required, committed, secured and gap, because the shortfall grid archetype
+# asks for them on the row. Required, committed and secured repeat authorized, obligated and expended
+# under the shortfall grid's names, and gap is the unobligated balance. None of the four is declared
+# here: those names belong to planning's FundingGapSet, where each is an amount for one period that
+# adds over the period, and this grid's cells are positions to date (one name, one declaration, ruled
+# 2026-12-06). Shortfall and at_risk are floored at zero, so a set's figure is max(0, sum(authorized)
+# - sum(obligated)) for shortfall and max(0, sum(authorized) - sum(expended)) for at_risk. The clamp is
+# applied by the measure's own formula in engine code, after the components are summed, and is never a
+# sum of clamped rows. The roll-up grammar has no `max` (ruling of 8 December), so each says
+# `engine_formula: true` and the engine registers the formula.
 output: "http://invincible-agent/fin#FundingStatusGrid"
 grain: [line_id, period]
 dimensions:
@@ -10,11 +21,7 @@ measures:
   authorized: {label: "Authorized", unit: "USD", additive_over: [line_id]}
   obligated: {label: "Obligated", unit: "USD", additive_over: [line_id]}
   expended: {label: "Expended", unit: "USD", additive_over: [line_id]}
-  required: {label: "Required", unit: "USD", additive_over: [line_id]}
-  committed: {label: "Committed", unit: "USD", additive_over: [line_id]}
-  secured: {label: "Secured", unit: "USD", additive_over: [line_id]}
-  shortfall: {label: "Shortfall", unit: "USD", additive_over: [line_id]}
-  gap: {label: "Gap", unit: "USD", additive_over: [line_id]}
-  at_risk: {label: "At risk", unit: "USD", additive_over: [line_id]}
+  shortfall: {label: "Shortfall", unit: "USD", rolls_up: {components: {authorized: authorized, obligated: obligated}, engine_formula: true}}
+  at_risk: {label: "At risk", unit: "USD", rolls_up: {components: {authorized: authorized, expended: expended}, engine_formula: true}}
   unobligated_balance: {label: "Unobligated balance", unit: "USD", additive_over: [line_id]}
   unexpended_balance: {label: "Unexpended balance", unit: "USD", additive_over: [line_id]}

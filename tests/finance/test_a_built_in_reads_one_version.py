@@ -25,11 +25,11 @@ pl = pytest.importorskip("polars")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from agent_fleet.finance_agent import asset_inputs, drill, lookups, measure_verbs, measures  # noqa: E402
+from agent_fleet.finance_agent import asset_inputs, drill, grouping, lookups, measure_verbs, measures  # noqa: E402
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from agent_fleet.finance_agent.slots import slots_for  # noqa: E402
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import (  # noqa: E402,F401
-    ALICE, ONE, ROW_URN, token, world,
+    ALICE, ONE, ROW_URN, token, world_ev,
 )
 from tests.finance.test_a_ranked_driver_opens_to_its_rows import _with_variance  # noqa: E402
 from tests.finance.test_the_built_ins_read_the_roles import (  # noqa: E402
@@ -113,14 +113,12 @@ def overlay_with_defaults(mp, tmp_path, defaults):
 
 
 @pytest.fixture(params=["legacy", "roles"])
-def vw(request, world, monkeypatch, tmp_path):
+def vw(request, world_ev, monkeypatch, tmp_path):
     """The two-program EV world, with variance in its rows, and the variant to serve it under."""
-    if world.contract.contract_id != "ev_fixture":
-        pytest.skip("the EV fixture's contract is what these tests extend")
-    world.variant = request.param
-    world.base = _with_variance(world.frame)
-    world.mp, world.tmp = monkeypatch, tmp_path
-    return world
+    world_ev.variant = request.param
+    world_ev.base = _with_variance(world_ev.frame)
+    world_ev.mp, world_ev.tmp = monkeypatch, tmp_path
+    return world_ev
 
 
 def serve(w, *, versions=True, only=None, **kw):
@@ -621,3 +619,36 @@ def test_10_a_declared_state_measure_over_a_versioned_contract_is_refused_not_fa
     status, body = ask(vw, "fin_tcpi")
     assert status in (404, 422), body
     assert status != 500
+
+
+# -- 6. the version is not a dimension a built-in groups by (#702) -------------------------------------------
+
+def test_6_the_performance_indices_do_not_offer_the_version_to_group_or_filter_by(vw):
+    """The built-in reads ONE version (`_builtin_version`), so the version column is its own param, never a
+    dimension: grouped by it, there would be one group and a verdict that seemed to compare versions."""
+    contract = serve(vw)
+    version = contract.version_column
+    for control in ({"group_by": [version]}, {"filter": [{"dimension": version, "in": ["PMB"]}]}):
+        status, body = ask(vw, "fin_performance_indices", version="PMB", **control)
+        assert (status, body["detail"]) == (422, {"refused": "dimension_not_offered",
+                                                  "param": next(iter(control))}), control
+    # control: the work package, a grain column of the same contract, is offered and groups. The amounts are
+    # not additive over the version, and need not be: the read holds one, so nothing is summed over it.
+    package = next(c for c in contract.key if c not in (contract.scope, contract.period_column, version))
+    status, body = ask(vw, "fin_performance_indices", version="PMB", group_by=[package])
+    assert status == 200, body
+    assert body["controls"]["group_by"] == [package] and all("group" in r for r in body["rows"])
+
+
+def test_6_a_frame_that_holds_two_versions_is_still_refused_as_summing_over_the_version(vw):
+    """The version is held only when the read holds one: a frame of both versions would sum them."""
+    contract = serve(vw)
+    version = contract.version_column
+    package = next(c for c in contract.key if c not in (contract.scope, contract.period_column, version))
+    mine = vw.frame.filter(pl.col(contract.scope) == ONE)
+    with pytest.raises(grouping.Refused) as info:
+        asset_inputs.state_groups(mine, ONE, contract, group_by=[package], filters=[])
+    assert info.value.detail["refused"] == "not_additive" and info.value.detail["over"] == version
+    # control: one version's rows of the same frame group
+    assert asset_inputs.state_groups(mine.filter(pl.col(version) == "PMB"), ONE, contract,
+                                     group_by=[package], filters=[])

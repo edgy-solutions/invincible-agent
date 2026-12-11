@@ -5,14 +5,15 @@ grain: [program_id]
 dimensions:
   program_id: {label: "Program", refers_to: {class: "http://invincible-agent/fin#Program"}}
 period: none
+max_n: 10
 measures:
-  eac: {label: "Estimate at completion", unit: "USD", additive_over: [program_id]}
-  vac: {label: "Variance at completion", unit: "USD", additive_over: [program_id]}
-  etc: {label: "Estimate to complete", unit: "USD", additive_over: [program_id]}
-  bac: {label: "Budget at completion", unit: "USD", additive_over: [program_id]}
-  bcws: {label: "Planned value (BCWS)", unit: "USD", additive_over: [program_id]}
-  bcwp: {label: "Earned value (BCWP)", unit: "USD", additive_over: [program_id]}
-  acwp: {label: "Actual cost (ACWP)", unit: "USD", additive_over: [program_id]}
-  cpi: {label: "Cost performance index"}
-  spi: {label: "Schedule performance index"}
-  percent_complete: {label: "Percent complete"}
+  eac: {label: "Estimate at completion", unit: contract, additive_over: [program_id]}
+  vac: {label: "Variance at completion", unit: contract, additive_over: [program_id]}
+  etc: {label: "Estimate to complete", unit: contract, additive_over: [program_id]}
+  bac: {label: "Budget at completion", unit: contract, additive_over: [program_id]}
+  bcws: {label: "Planned value (BCWS)", unit: contract, additive_over: [program_id]}
+  bcwp: {label: "Earned value (BCWP)", unit: contract, additive_over: [program_id]}
+  acwp: {label: "Actual cost (ACWP)", unit: contract, additive_over: [program_id]}
+  cpi: {label: "Cost performance index", rolls_up: {components: {bcwp: bcwp, acwp: acwp}, formula: "bcwp / acwp", undefined_when: "acwp == 0"}}
+  spi: {label: "Schedule performance index", rolls_up: {components: {bcwp: bcwp, bcws: bcws}, formula: "bcwp / bcws", undefined_when: "bcws == 0"}}
+  percent_complete: {label: "Percent complete", rolls_up: {components: {bcwp: bcwp, bac: bac}, formula: "bcwp / bac", undefined_when: "bac == 0"}}

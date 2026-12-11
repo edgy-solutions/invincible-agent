@@ -5,15 +5,15 @@ grain: [period]
 dimensions: {}
 period: {label: "Period", refers_to: {class: "http://invincible-agent/fin#FiscalPeriod"}, calendar: dataset}
 measures:
-  bcws: {label: "Planned value (BCWS)", unit: "USD", additive_over: [period]}
-  bcwp: {label: "Earned value (BCWP)", unit: "USD", additive_over: [period]}
-  acwp: {label: "Actual cost (ACWP)", unit: "USD", additive_over: [period]}
-  cost_variance: {label: "Cost variance", unit: "USD", additive_over: [period]}
-  schedule_variance: {label: "Schedule variance", unit: "USD", additive_over: [period]}
-  cum_bcws: {label: "Planned value to date", unit: "USD"}
-  cum_bcwp: {label: "Earned value to date", unit: "USD"}
-  cum_acwp: {label: "Actual cost to date", unit: "USD"}
-  cpi: {label: "Cost performance index"}
-  spi: {label: "Schedule performance index"}
+  bcws: {label: "Planned value (BCWS)", unit: contract, additive_over: [period]}
+  bcwp: {label: "Earned value (BCWP)", unit: contract, additive_over: [period]}
+  acwp: {label: "Actual cost (ACWP)", unit: contract, additive_over: [period]}
+  cost_variance: {label: "Cost variance", unit: contract, additive_over: [period]}
+  schedule_variance: {label: "Schedule variance", unit: contract, additive_over: [period]}
+  cum_bcws: {label: "Planned value to date", unit: contract}
+  cum_bcwp: {label: "Earned value to date", unit: contract}
+  cum_acwp: {label: "Actual cost to date", unit: contract}
+  cpi: {label: "Cost performance index", rolls_up: {components: {bcwp: bcwp, acwp: acwp}, formula: "bcwp / acwp", undefined_when: "acwp == 0"}}
+  spi: {label: "Schedule performance index", rolls_up: {components: {bcwp: bcwp, bcws: bcws}, formula: "bcwp / bcws", undefined_when: "bcws == 0"}}
   cum_cpi: {label: "Cost performance index to date"}
   cum_spi: {label: "Schedule performance index to date"}

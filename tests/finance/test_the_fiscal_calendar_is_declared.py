@@ -327,8 +327,8 @@ def test_the_seed_reports_the_first_six_declared_periods(cal_dir, monkeypatch):
     import sys
     spec = importlib.util.spec_from_file_location("_seed_under_test", seed.__file__)
     copy = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = copy
-    try:
+    try:  # the write sits inside the try, so the sys.modules ratchet reads its restore
+        sys.modules[spec.name] = copy
         spec.loader.exec_module(copy)
     finally:
         sys.modules.pop(spec.name, None)

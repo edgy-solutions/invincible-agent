@@ -165,20 +165,14 @@ SUMMARY: dict[str, Any] = {
     "fin_eac_comparison": _eac_comparison_summary,
 }
 
-#: DECLARED, NEVER INFERRED — the planning engine's absent-means-silent contract. A verb
-#: absent from a table below emits no such key, and the renderer keeps showing a bare number
-#: rather than guessing a currency this payload never sent. Every finance verb IS in
-#: VALUE_UNIT, because every one of them answers in money or in a ratio derived from money.
-VALUE_UNIT: dict[str, str] = {
-    "fin_variance_analysis":   "USD",
-    "fin_eac_calculation":     "USD",
-    "fin_eac_comparison":      "USD",
-    "fin_burn_rate":           "USD",
-    "fin_variance_drivers":    "USD",
-    "fin_funding_status":      "USD",
-    # NOT fin_performance_indices. CPI and SPI are DIMENSIONLESS RATIOS, and stamping them
-    # "USD" would put a dollar sign on 0.84. The absence is the assertion.
-}
+#: The seed's own figures are in dollars; permanent.
+SEED_CURRENCY = "USD"
+
+#: A dataset contract with no `currency:` answers in dollars for one release (`check_config` warns).
+UNDECLARED_CURRENCY = "USD"
+
+#: The word the output rows use for a money measure in the dataset's currency.
+CONTRACT = "contract"
 
 #: WHICH KEYS ARE SERIES, for MULTI_SERIES. Declared, never inferred — and the inference is
 #: not merely unavailable, it is REFUSED by the archetype: cortex's contract makes `series`
@@ -201,12 +195,12 @@ SERIES: dict[str, list[dict[str, Any]]] = {
     # comparison is a fact about the domain. Dashing "whichever is second" would be arbitrary
     # here and actively wrong for CPI beside SPI, where neither is a plan.
     "fin_burn_rate": [
-        {"key": "burn",    "label": "Burn", "unit": "USD"},
-        {"key": "planned", "label": "Plan", "unit": "USD", "dashed": True},
+        {"key": "burn",    "label": "Burn", "unit": CONTRACT},
+        {"key": "planned", "label": "Plan", "unit": CONTRACT, "dashed": True},
     ],
     # NO `unit` KEY AT ALL, not `"unit": None`. Absent means DIMENSIONLESS by the contract —
-    # a ratio, not an unknown currency — which is the same assertion VALUE_UNIT makes above
-    # by omitting this verb.
+    # a ratio, not an unknown currency — which is the same assertion its measure row makes
+    # by declaring no `unit`.
     "fin_performance_indices": [
         {"key": "cpi", "label": "CPI"},
         {"key": "spi", "label": "SPI"},
@@ -1164,7 +1158,8 @@ def fin_eac_comparison(
             # inflation indices want this card and none of them has an "eac". Emitting both
             # means the card reads its own vocabulary and an analyst reading the payload still
             # sees theirs, which is the translation layer ADR-0045 refused at the ontology
-            # layer for the same reason.
+            # layer for the same reason. `value` is the card's structural alias of `eac`,
+            # carried on the wire only; the output row declares the figure once, as `eac`.
             "value": None if eac is None else float(_money(eac)),
             "vac_exact": None if eac is None else str(_money(d_bac - eac)),
             "etc_exact": None if eac is None else str(_money(eac - d_acwp)),
@@ -1559,7 +1554,7 @@ def fin_funding_status(
 #
 # TWO LOOKUPS, NO AMOUNTS (ruled 2026-11-25): the periods of the declared fiscal calendar, and the
 # children of a named element of the declared hierarchy. Neither has a unit or a verdict, so
-# neither is in VALUE_UNIT, VERDICT or SUMMARY. They answer ONLY from the deployment's declared
+# neither declares a `unit` in its measure row, nor is in VERDICT or SUMMARY. They answer ONLY from the deployment's declared
 # dataset, as the caller (`main._lookup_envelope`, `lookups`, `asset_inputs.read_*`); the seed
 # carries neither a calendar nor a hierarchy declaration. These functions exist so the slots derive
 # from a signature as every verb's do (ADR-0030: `slots_for` reads `getattr(measures, fn)`), and

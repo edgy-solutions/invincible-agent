@@ -718,7 +718,7 @@ agentFleet:
     # model name through LiteLLM than the default.
     #
     # Default model "nomic-embed-text" matches the chart's litellm.config
-    # model_list entry (`ollama/nomic-embed-text` → ai2 at 192.168.1.169:11434).
+    # model_list entry (`ollama/nomic-embed-text` → ai2 at 192.168.1.213:11434).
     # Changing this model requires REBUILDING any Weaviate collections
     # populated under the old name — vectors are NOT compatible across
     # embedding models even when dimensions match.
@@ -829,8 +829,8 @@ engineB:
   image: { name: "langgraph-support", tag: "" }
   port: 8082
   resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { cpu: "1", memory: 1Gi } }
-  env:
-    LANGGRAPH_POSTGRES_URI: "postgresql://iagent:iagent@postgresql:5432/iagent"
+  # The checkpoint DSN is served from the chart Secret (envFrom), not set here.
+  env: {}
 
 engineC:
   enabled: true
@@ -2091,7 +2091,8 @@ cortexBff:
   port: 8090
   # The answer path (ADR-0072 §4): unset (the default) answers on Dagster. "dagster" or "durable" only;
   # the chart refuses any other value, and refuses "durable" unless supervisorService.enabled.
-  # Set only by a measurement window's overlay, never in a shipped values file.
+  # Unset here, in the base file. values-sandbox.yaml sets durable (the architect's order of 2026-12-11:
+  # a setting kept only in the release history is dropped by the next roll that does not retype it).
   answerPath: null
   # Step 2 re-run of one card: the controls block, the re-run field on /orchestrate and the values search.
   # Off: none of the three is served.
@@ -3131,15 +3132,15 @@ litellm:
           model: ollama_chat/gpt-oss-128k:120b
           api_base: http://192.168.1.126:11434
           api_key: "any"
-      # ai2 (Strix Halo + R97000 PRO, 192.168.1.169) — secondary inference
+      # ai2 (Strix Halo + R97000 PRO, 192.168.1.213) — secondary inference
       # host added 2026-06-21. Hosts embeddings and lighter models so the
       # 120b's KV cache stays on ai1 without thrash. Note: .188 and .179
       # are RESERVED for goat-yard-archive production and MUST NOT be
-      # referenced by this project. Use only ai1 (.126) and ai2 (.169).
+      # referenced by this project. Use only ai1 (.126) and ai2 (.213).
       - model_name: nomic-embed-text
         litellm_params:
           model: ollama/nomic-embed-text
-          api_base: http://192.168.1.169:11434
+          api_base: http://192.168.1.213:11434
           api_key: "any"
     litellm_settings:
       drop_params: true

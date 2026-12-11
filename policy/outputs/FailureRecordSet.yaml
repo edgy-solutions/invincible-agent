@@ -7,5 +7,6 @@ grain: [entity_id]
 dimensions:
   entity_id: {label: Failure mode, refers_to: attribute}
 period: none
+max_n: 10
 measures:
   contribution: {label: Failures, unit: failures, additive_over: [entity_id]}

@@ -310,13 +310,27 @@ def _declared_verbs(repo: Path) -> "dict[str, str]":
     # walked. Matching the helper by NAME and not by ALIAS hid the gateway's two entirely.
     sys.path.insert(0, str(repo / "src"))
     try:
-        from iagent_pure.registration_sites import scan as _scan, python_files as _pyf
+        from iagent_pure.registration_sites import registered_verbs as _registered
     except Exception:  # noqa: BLE001 - a census must report, never fail to run
-        _scan = None
-    if _scan is not None:
-        _sites = _scan(_pyf(repo / "agent_fleet", repo / "src"), root=repo)
-        for _v, _where in _sites.verbs.items():
+        _registered = None
+    _reg = None
+    if _registered is not None:
+        # the shared REGISTRY: literal sites plus the named per-file resolved tables
+        try:
+            _reg = _registered(repo)
+        except Exception as _e:  # noqa: BLE001 - report the blindness, never fail to run
+            walked.append(f"registration registry UNREADABLE ({type(_e).__name__}): blind to it")
+            _WALKED_SOURCES.clear()
+            _WALKED_SOURCES.extend(walked)
+            _reg = None
+    if _reg is not None:
+        for _v, _where in _reg.verbs.items():
             out.setdefault(_v, "registration: " + _where)
+        if _reg.unresolved_without_resolver:
+            walked.append("registration files with a computed verb and NO resolver (blind): "
+                          + ", ".join(_reg.unresolved_without_resolver))
+            _WALKED_SOURCES.clear()
+            _WALKED_SOURCES.extend(walked)
 
     # FOURTH SOURCE: THE PRIMED ONTOLOGIES. A structural relation - subClassOf, hasPart,
     # rendersAs - is declared in a TTL and REGISTERED BY NOBODY, so every call-site source

@@ -9,8 +9,46 @@ are the dataset contract's new form (`dataset_contracts.py`): a `label` and a `r
     grain: [period]                                          # names, or the string `dataset`
     dimensions: {}                                           # {name: {label, refers_to}}
     period: {label: "Period", refers_to: {class: "..."}, calendar: dataset}   # or `none`
-    measures:                                                # {key: {label, unit?, additive_over?}}, or `per_row`
-      burn: {label: "Burn", unit: "USD", additive_over: [period]}
+    measures:                                                # {key: {label, unit?, additive_over?, rolls_up?}}, or `per_row`
+      burn: {label: "Burn", unit: contract, additive_over: [period]}
+      bcwp: {label: "Earned value", unit: contract, additive_over: [period]}
+      acwp: {label: "Actual cost", unit: contract, additive_over: [period]}
+      cpi: {label: "CPI", rolls_up: {components: {bcwp: bcwp, acwp: acwp}, formula: "bcwp / acwp",
+                                     undefined_when: "acwp == 0"}}
+
+`unit: contract` is a money measure in the dataset's currency, which the dataset's contract declares.
+It is refused on the row of a verb that answers in no money, and the seed's own grid
+(`FundingStatusGrid`) states the literal `"USD"`. Engine-fin's boot check (`output_rows_check`) holds
+its rows to this.
+
+A ratio does not sum: `rolls_up` says how a SET's figure comes from its additive components (see
+`rollup.py`), and is declared INSTEAD of `additive_over`. Its components are sibling measures of this
+row, each itself additive over some dimensions; `rollup_dimensions` gives the dimensions the ratio may
+be rolled up over (the intersection of the components').
+
+`subject` is a reserved name (the architect's ruling of 2026-12-08, on flag 1 of the reducer test
+list). A measure's `additive_over` may list it, meaning "summable across the subjects the answer was
+asked about": when a for-each stacks one answer per subject, and no grain dimension of the row
+refers to the set's class, the member dimension is `subject`, matched by class like any other entry.
+It is never in the grain, and no dimension may be named `subject`. A dataset grain still takes no
+`additive_over` at all.
+
+`max_n` (optional; the same ruling's order) is the largest N that `top_n` may show from this row. A
+row that does not declare it gets no `top_n`. It is a positive integer, on a row that has measures.
+
+`empty_when` (optional; the architect's ruling of 2026-12-09, option B) lists the refusal reasons of
+this row's verb that mean "this member has no rows": a reduction over follow-on results counts such
+a member as contributing zero and states it, instead of refusing the whole set. Any other refusal
+still refuses the reduction. A reason that disguises withholding (one answer for "unknown" and
+"hidden") must never be listed here: it would count a hidden member as zero.
+
+`empty_text`, `not_found_when` and `not_found_text` (optional; the architect's ruling of 2026-12-10)
+let the row declare the wording, so the generic reduction never names an engine reason code.
+`empty_text` (only with `empty_when`) is the sentence that states a zero member; `not_found_when`
+lists the refusal reasons that mean "not found among the parts you can read" (the same word-list rules
+as `empty_when`, no overlap with it), and `not_found_text` (required with it, allowed only then) is
+the one sentence that refuses the count for all of them. Each text holds `{part}` exactly once and no
+other brace; `{part}` is the member's identifier.
 
 Every lane's rows go through this one loader. A row that breaks a rule raises ValueError naming the
 file, the key and the entry; nothing is repaired or defaulted silently. Whether a registered verb
@@ -24,6 +62,7 @@ Imports as `utils.output_rows` at `/app/utils/` in the flattened image and as
 """
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 from dataclasses import dataclass, field
@@ -33,12 +72,15 @@ from typing import Any, Union
 import yaml
 
 from . import dataset_contracts as _contracts
+from . import rollup as _rollup
 
 _DIR_ENV = "OUTPUT_ROWS_DIR"
 _URI = re.compile(r"https?://\S+")
 _CALENDAR_ID = re.compile(r"[a-z][a-z0-9_]*")
 _TOP_KEYS = frozenset({"output", "grain", "dimensions", "period", "measures"})
+_OPTIONAL_TOP_KEYS = frozenset({"max_n", "empty_when", "empty_text", "not_found_when", "not_found_text"})
 DATASET = "dataset"
+SUBJECT = "subject"
 NONE = "none"
 PER_ROW = "per_row"
 PERIOD = "period"
@@ -62,6 +104,7 @@ class Measure:
     label: str
     unit: Union[str, None] = None       # absent = dimensionless
     additive_over: tuple[str, ...] = ()
+    rolls_up: Union[_rollup.RollUp, None] = None
 
 
 @dataclass(frozen=True)
@@ -72,6 +115,11 @@ class OutputRow:
     period: Union[Period, None] = None  # None = the output is not dated
     measures: Union[str, dict[str, Measure]] = field(default_factory=dict)  # `per_row`, or a mapping
     source: str = ""                    # the file name, for messages
+    max_n: Union[int, None] = None      # None = not declared, so no `top_n`
+    empty_when: tuple[str, ...] = ()    # refusal reasons of this row's verb that mean "no rows"
+    empty_text: Union[str, None] = None  # the sentence that states a zero member; has {part}
+    not_found_when: tuple[str, ...] = ()  # refusal reasons that mean "not found among those you can read"
+    not_found_text: Union[str, None] = None  # the one refusal sentence for them; has {part}
 
 
 def _default_dir() -> Path:
@@ -144,6 +192,9 @@ def _parse_dimensions(raw: Any, source: str) -> dict[str, Dimension]:
     for name, entry in raw.items():
         if not isinstance(name, str) or not name:
             raise _bad(source, "dimensions", name, "the name is not a non-empty string")
+        if name == SUBJECT:
+            raise _bad(source, "dimensions", name, "`subject` is reserved for the subjects of a for-each; "
+                                                   "name the dimension for what it is")
         _only(entry, {"label", "refers_to"}, {"label", "refers_to"}, source, "dimensions", name)
         out[name] = Dimension(_label(entry["label"], source, "dimensions", name),
                               _refers_to(entry["refers_to"], source, "dimensions", name))
@@ -177,11 +228,11 @@ def _parse_measures(raw: Any, grain: Union[str, tuple[str, ...]], source: str) -
         return PER_ROW
     if not isinstance(raw, dict):
         raise _bad(source, "measures", raw, "is neither `per_row` nor a mapping")
-    out: dict[str, Measure] = {}
+    first: dict[str, Measure] = {}
     for key, entry in raw.items():
         if not isinstance(key, str) or not key:
             raise _bad(source, "measures", key, "the key is not a non-empty string")
-        _only(entry, {"label", "unit", "additive_over"}, {"label"}, source, "measures", key)
+        _only(entry, {"label", "unit", "additive_over", "rolls_up"}, {"label"}, source, "measures", key)
         unit = entry.get("unit")
         if "unit" in entry and (not isinstance(unit, str) or not unit.strip()):
             raise _bad(source, "measures", key, f"unit {unit!r} is not a non-empty string; absent means dimensionless")
@@ -191,18 +242,68 @@ def _parse_measures(raw: Any, grain: Union[str, tuple[str, ...]], source: str) -
         if over and grain == DATASET:
             raise _bad(source, "measures", key, "additive_over is not empty and the grain is `dataset`")
         for name in over:
-            if name not in grain:
+            if name not in grain and name != SUBJECT:
                 raise _bad(source, "measures", key, f"additive_over {name!r} is not in the grain {list(grain)}")
-        out[key] = Measure(_label(entry["label"], source, "measures", key), unit, tuple(over))
+        if over and "rolls_up" in entry:
+            raise _bad(source, "measures", key, "declares both additive_over and rolls_up; it is one or the other")
+        label = _label(entry["label"], source, "measures", key)
+        for earlier, seen in first.items():
+            if seen.label == label:
+                raise _bad(source, "measures", key,
+                           f"label {label!r} is also the label of measure {earlier!r}; a label picks out one measure")
+        first[key] = Measure(label, unit, tuple(over))
+    out: dict[str, Measure] = {}
+    for key, entry in raw.items():          # second pass: every measure is known, so a component can be resolved
+        if "rolls_up" not in entry:
+            out[key] = first[key]
+            continue
+        declared = entry["rolls_up"]
+        comps = declared.get("components") if isinstance(declared, dict) else None
+        units: dict[str, Union[str, None]] = {}
+        for local, target in (comps.items() if isinstance(comps, dict) else ()):
+            if not isinstance(target, str):
+                continue                    # the roll-up parser names a component that is not a measure key
+            if target == key:
+                raise _bad(source, "measures", key, f"component {local!r} names the measure itself")
+            if target not in first:
+                raise _bad(source, "measures", key,
+                           f"component {local!r} names {target!r}, which is not a measure of this row {sorted(first)}")
+            if "rolls_up" in raw[target]:
+                raise _bad(source, "measures", key,
+                           f"component {local!r} names {target!r}, which itself declares rolls_up; a component is additive")
+            if not first[target].additive_over:
+                raise _bad(source, "measures", key,
+                           f"component {local!r} names {target!r}, which is not additive: every component is "
+                           f"itself declared additive_over some dimension")
+            units[local] = first[target].unit
+        try:
+            parsed = _rollup.parse_rollup(declared, components_units=units, declared_unit=first[key].unit)
+        except ValueError as exc:
+            raise _bad(source, "measures", key, str(exc)) from None
+        out[key] = dataclasses.replace(first[key], rolls_up=parsed)
     return out
+
+
+def rollup_dimensions(row: OutputRow, key: str) -> tuple[str, ...]:
+    """The grain names over which measure `key` may be rolled up: the intersection of its components'
+    `additive_over`, in grain order. `()` for a measure with no `rolls_up`."""
+    if not isinstance(row.measures, dict) or key not in row.measures:
+        return ()
+    spec = row.measures[key].rolls_up
+    if spec is None or not isinstance(row.grain, tuple):
+        return ()
+    overs = [set(row.measures[target].additive_over) for _, target in spec.components]
+    names = list(row.grain) + [SUBJECT]  # `subject` is never in the grain; it comes last
+    return tuple(name for name in names if all(name in over for over in overs))
 
 
 def _parse(raw: Any, source: str) -> OutputRow:
     if not isinstance(raw, dict):
         raise _bad(source, "row", "row", "is not a mapping")
-    unknown = sorted(str(k) for k in set(raw) - _TOP_KEYS)
+    unknown = sorted(str(k) for k in set(raw) - _TOP_KEYS - _OPTIONAL_TOP_KEYS)
     if unknown:
-        raise _bad(source, "row", unknown, f"unknown top-level key; a row holds {sorted(_TOP_KEYS)} only")
+        raise _bad(source, "row", unknown, f"unknown top-level key; a row holds {sorted(_TOP_KEYS)} "
+                                           f"and optionally {sorted(_OPTIONAL_TOP_KEYS)} only")
     missing = sorted(_TOP_KEYS - set(raw))
     if missing:
         raise _bad(source, "row", missing, "missing top-level key")
@@ -215,7 +316,51 @@ def _parse(raw: Any, source: str) -> OutputRow:
     if grain == () and period is not None:
         raise _bad(source, "period", "period", "a one-record output (`grain: []`) is not dated; declare `period: none`")
     measures = _parse_measures(raw["measures"], grain, source)
-    return OutputRow(output, grain, dimensions, period, measures, source)
+    max_n = raw.get("max_n")
+    if "max_n" in raw:
+        if isinstance(max_n, bool) or not isinstance(max_n, int) or max_n < 1:
+            raise _bad(source, "max_n", max_n, "is not a positive integer")
+        if not measures:
+            raise _bad(source, "max_n", max_n, "the row declares no measures, so there is nothing to rank")
+    classes = [n for n in (grain if isinstance(grain, tuple) else ())
+               if n != PERIOD and n in dimensions and dimensions[n].refers_to[0] == "class"]
+
+    def _words(key: str) -> tuple[str, ...]:
+        listed = raw[key]
+        if not isinstance(listed, list) or not listed:
+            raise _bad(source, key, listed, "is not a non-empty list of refusal reasons")
+        for entry in listed:
+            if not isinstance(entry, str) or not entry or any(c.isspace() for c in entry):
+                raise _bad(source, key, entry, "is not a refusal reason (a non-empty word)")
+        for entry in listed:
+            if listed.count(entry) > 1:
+                raise _bad(source, key, entry, "is listed twice")
+        if len(classes) != 1:
+            raise _bad(source, key, listed, "the row does not have exactly one class-valued "
+                                            "grain dimension, so it has no members to be empty of")
+        return tuple(listed)
+
+    def _text(key: str) -> str:
+        text = raw[key]
+        if not isinstance(text, str) or text.count("{part}") != 1 \
+                or "{" in text.replace("{part}", "") or "}" in text.replace("{part}", ""):
+            raise _bad(source, key, text, "is not a sentence holding {part} exactly once and no other brace")
+        return text
+
+    empty_when: tuple[str, ...] = _words("empty_when") if "empty_when" in raw else ()
+    empty_text = _text("empty_text") if "empty_text" in raw else None
+    if empty_text is not None and not empty_when:
+        raise _bad(source, "empty_text", empty_text, "the row declares no empty_when")
+    not_found_when: tuple[str, ...] = _words("not_found_when") if "not_found_when" in raw else ()
+    not_found_text = _text("not_found_text") if "not_found_text" in raw else None
+    if not_found_when and not_found_text is None:
+        raise _bad(source, "not_found_when", list(not_found_when), "the row declares no not_found_text")
+    if not_found_text is not None and not not_found_when:
+        raise _bad(source, "not_found_text", not_found_text, "the row declares no not_found_when")
+    if set(not_found_when) & set(empty_when):
+        raise _bad(source, "not_found_when", list(not_found_when), "overlaps empty_when")
+    return OutputRow(output, grain, dimensions, period, measures, source, max_n, empty_when,
+                     empty_text, not_found_when, not_found_text)
 
 
 def load_output_rows(directory: Union[Path, str, None] = None) -> dict[str, OutputRow]:

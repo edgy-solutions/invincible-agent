@@ -14,6 +14,7 @@ Run: uv run --no-sync pytest -c pyproject.toml --rootdir=. -p no:cacheprovider -
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import logging
@@ -112,9 +113,9 @@ def _views(program, who):
                               (ONE, ERIN), (TWO, ERIN), (seed, ERIN)}
 
 
-@pytest.fixture(params=["ev_fixture", "program_b"])
-def world(request, tmp_path, monkeypatch):
-    if request.param == "ev_fixture":
+@contextlib.contextmanager
+def _world(name, tmp_path, monkeypatch):
+    if name == "ev_fixture":
         contract_dir = EV_DIR
         contract, frame = dataset_contracts.load_contract("ev_fixture", EV_DIR), frame_of()
         cal_dirs = [SAMPLE_CAL]
@@ -131,7 +132,7 @@ def world(request, tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "can_view_program", lambda program, caller_id, **kw: _views(program, caller_id))
     monkeypatch.setenv("FIN_DATASET_URN", ROW_URN)
     monkeypatch.setenv("FIN_DATASET_BANNER", "SYNTHETIC TEST ASSET - not a real program.")
-    monkeypatch.setenv("FIN_DATASET_CONTRACT", request.param)
+    monkeypatch.setenv("FIN_DATASET_CONTRACT", name)
     monkeypatch.setenv("DATASET_CONTRACT_DIR", str(contract_dir))
     assert engine.asset_inputs.dataset_contract() == contract
     monkeypatch.setenv("CENTRAL_GATEWAY_URL", "http://gateway.test")
@@ -146,6 +147,26 @@ def world(request, tmp_path, monkeypatch):
             yield World(contract, frame, c, gate, bearer, tmp_path)
     finally:
         fiscal_calendar._cache.clear()
+
+
+@pytest.fixture(params=["ev_fixture", "program_b"])
+def world(request, tmp_path, monkeypatch):
+    with _world(request.param, tmp_path, monkeypatch) as w:
+        yield w
+
+
+@pytest.fixture
+def world_ev(tmp_path, monkeypatch):
+    """Only the EV fixture's world, for tests that extend its contract."""
+    with _world("ev_fixture", tmp_path, monkeypatch) as w:
+        yield w
+
+
+@pytest.fixture
+def world_b(tmp_path, monkeypatch):
+    """Only program B's world, for tests that need its hierarchy."""
+    with _world("program_b", tmp_path, monkeypatch) as w:
+        yield w
 
 
 ROW_CONTRACT = "row_versions"

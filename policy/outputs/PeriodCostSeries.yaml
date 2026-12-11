@@ -1,0 +1,13 @@
+# One record is one fiscal period of the portfolio's funding requirement, from plan_cost_curve:
+# the requirement summed by kind, as columns (capex, expense, total), not one record per kind.
+# Each requirement lands in exactly one period, so all three add up over `period`. `cap` and
+# `overage` are None in an uncapped period (honestly uncapped, never zero), so they are not
+# numeric in every record and are not declared here.
+output: http://invincible-agent/mesh#PeriodCostSeries
+grain: [period]
+dimensions: {}
+period: {label: "Fiscal period", refers_to: attribute, calendar: us_federal_fiscal_quarter}
+measures:
+  capex: {label: Capex, unit: USD, additive_over: [period]}
+  expense: {label: Expense, unit: USD, additive_over: [period]}
+  total: {label: Total requirement, unit: USD, additive_over: [period]}

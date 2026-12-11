@@ -330,6 +330,8 @@ learns nothing about the measure.
 
 ## 6. Grouping and filtering a series row
 
+(The built-in `fin_performance_indices` opts in through its own row; see the contributor's guide, section 3.4.)
+
 A dataset row drawn as a series over the periods (the `over_periods` form) can offer the caller two
 controls, under `inputs.params`. Neither is on by default; a row that declares neither answers exactly as
 before, and a request that names `group_by` or `filter` on it is the usual 400 for an unknown param.
@@ -341,7 +343,8 @@ inputs:
 
 `dimensions` is exactly the word `declared`, `max` (1 to 3) is the most dimensions one `group_by` may
 name, and neither control is ever `required`. Any other key or value, or either control on a row that is
-not a dataset series row, is refused at load.
+neither a dataset series row nor a state row, is refused at load. A state row opts in the same way; its
+extra rules are in the contributor's guide, section 3.4.
 
 **Declared dimensions** are computed from the row's contract, in this order: the `hierarchy` levels, the
 `dimensions` columns, the grain (`key`) columns that are not the scope, the period or the version column,

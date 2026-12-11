@@ -35,6 +35,7 @@ import os
 import sys
 from contextlib import asynccontextmanager, contextmanager
 import threading
+import time
 from datetime import datetime, timezone
 from decimal import Context, Decimal
 from typing import Any, Callable, Iterable, NamedTuple, Optional
@@ -183,6 +184,34 @@ OWNER_PERSONA = "PROGRAM_FINANCE_ANALYST"
 #: The notional model. Read-only for the life of the process — no verb here mutates it, which
 #: is ADR-0045 Decision 1 expressed in the one place it cannot be argued with.
 STATE = build_seed()
+
+
+def _answer_unit(fn: str, rows: list[dict[str, Any]], source: Optional[dict[str, Any]]) -> Optional[str]:
+    """The unit a money verb's answer is in: the one its rows carry. No rows: the unit of the answer's
+    `data_source` (`measure_verbs.unit_of_source`, the rule the menu reads through `declared_unit`).
+    None for a verb whose measure row declares no `unit` (a ratio). Rows of two units cannot come from one
+    state: raise, never pick."""
+    row = SOURCES.get(fn)
+    if not measure_verbs.row_unit(row):
+        return None
+    units = {u for r in rows if (u := r.get("value_unit")) is not None}
+    if len(units) > 1:
+        raise RuntimeError(f"{fn} answered in more than one unit: {sorted(units)}")
+    if units:
+        return next(iter(units))
+    return measure_verbs.unit_of_source(row, None if source is None else source["kind"])
+
+
+def _series_in(series: list[dict[str, Any]], unit: Optional[str]) -> list[dict[str, Any]]:
+    """A copy of a verb's declared series with each entry that declares a unit declaring `unit` (the
+    declaration says "contract", the word the rows use; the answer never does); an entry with none
+    stays without one. The declaration itself is never touched."""
+    out = copy.deepcopy(series)
+    if unit is not None:
+        for entry in out:
+            if "unit" in entry:
+                entry["unit"] = unit
+    return out
 
 
 def _artifact_id(fn: str, params: dict[str, Any], rows: list[dict[str, Any]]) -> str:
@@ -580,6 +609,13 @@ def _seed_row(fn: str):
     return row if row is not None and row.source == measure_verbs.SOURCE_SEED else None
 
 
+def _builtin_row(fn: str):
+    """The row naming the BUILT-IN `fn`, whatever its source, or None. A built-in's row opts in to
+    `group_by` / `filter` (`measure_verbs.GROUPABLE_BUILTINS`); `_seed_row` is the same lookup narrowed
+    to the seed."""
+    return None if fn in DECLARED else SOURCES.get(fn)
+
+
 def _reads_a_version(fn: str) -> bool:
     """Whether `fn` is a BUILT-IN measure that reads the deployment dataset's rows (`_asset_state`): the
     ones that take a `version` when the contract declares versions. Not a declared row, not a lookup
@@ -694,9 +730,10 @@ def _check_default_versions(sources: Optional[dict[str, Any]] = None,
 
 
 def _check_output_rows() -> None:
-    """Boot: the built-ins' `VALUE_UNIT` and `SERIES` agree with the output rows (`output_rows_check`).
-    A missing row, a row that does not load, or any disagreement raises, naming it. Never at request time."""
-    problems = output_rows_check.check_builtin_rows(_output_rows.load_output_rows())
+    """Boot: the built-ins' measure rows (`SOURCES`: which verbs declare a `unit`) and `SERIES` agree with the
+    output rows (`output_rows_check`). A missing row, a row that does not load, or any disagreement raises,
+    naming it. Never at request time."""
+    problems = output_rows_check.check_builtin_rows(_output_rows.load_output_rows(), SOURCES)
     if problems:
         raise RuntimeError("the output rows disagree with the built-in verbs: " + "; ".join(problems))
 
@@ -729,7 +766,8 @@ def _check_state_row_versions(declared: Optional[dict[str, Any]] = None) -> None
 
 
 def _measure_source(fn: str, params: dict[str, Any], receipts: list[dict[str, Any]],
-                    version: Optional[str] = None) -> tuple[Any, Optional[dict[str, str]]]:
+                    version: Optional[str] = None, *, controls: Optional[dict[str, Any]] = None
+                    ) -> tuple[Any, Optional[dict[str, str]]]:
     """`(state, data_source)` one state-kind measure computes over. Flag unset: the seed and no
     source, byte-identical to before the flag. Set: the asset as the caller, unless the measure's
     row declares `source: seed`, which answers from the seed and says so, with the row's reason.
@@ -738,14 +776,20 @@ def _measure_source(fn: str, params: dict[str, Any], receipts: list[dict[str, An
     An asset read appends its ticket's receipt to `receipts`, the caller's own list for THIS
     answer, so the answer cites the read it computed over (`_source_provenance`). The receipt is
     not in `data_source`, whose members the wire seal pins. `version` is the one version a built-in
-    reads over a dataset that declares versions (`_builtin_version`)."""
-    urn = asset_inputs.dataset_urn()
-    if urn is None:
+    reads over a dataset that declares versions (`_builtin_version`).
+
+    `controls` (`group_by`, `filters`, `reads_budget`, from `_declared_envelope`) is the grouping of an
+    opted-in declared state row: the asset read then returns `[(group, state)]` instead of one state.
+    A `source: seed` row never carries them (refused at load), and an unset flag never reaches them
+    (the dimensions are refused before the read)."""
+    kind = measure_verbs.answer_source(DECLARED.get(fn) or SOURCES.get(fn))  # the rule the menu reads
+    if kind is None:
         return STATE, None
-    seed = _seed_row(fn)
-    if seed is not None:
+    if kind == measure_verbs.SOURCE_SEED:
+        seed = _seed_row(fn)
         return STATE, {"kind": "seed", "reason": seed.source_reason, "ratified_by": seed.ratified_by}
-    return _asset_state(urn, params, receipts, version), {"kind": "asset", "urn": urn}
+    urn = asset_inputs.dataset_urn()
+    return _asset_state(urn, params, receipts, version, **(controls or {})), {"kind": "asset", "urn": urn}
 
 
 def _state_params(params: dict[str, Any], source: Optional[dict[str, str]]) -> dict[str, Any]:
@@ -1300,12 +1344,53 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
     asked = params if version is None else {**params, "version": version}  # what the answer is addressed by
     fparams = params if version is None else {k: v for k, v in params.items() if k != "version"}
 
+    # A BUILT-IN WHOSE ROW OPTS IN to `group_by` / `filter` (design note 3.2). A request naming neither
+    # control is answered as it always was (this built-in has shipped answers, and the export profiles read
+    # it: it is NOT held to additivity), and the envelope only says the controls are offered.
+    opt = _builtin_row(fn)
+    opted = opt is not None and bool(opt.controls)
+    named = opted and any(k in params for k in grouping.CONTROL_PARAMS)
+    group_by: list[str] = []
+    filters: list[dict[str, Any]] = []
+    contract = None
+    if opted:
+        urn = asset_inputs.dataset_urn()
+        if urn is not None:  # never a seed row: the loader refuses a seed row with controls
+            with _asset_read_errors(urn):
+                contract = asset_inputs.dataset_contract()
+    if named:
+        fparams = {k: v for k, v in fparams.items() if k not in grouping.CONTROL_PARAMS}
+        try:
+            group_by, filters = grouping.parse(
+                params, max_group_by=opt.group_by_max, group_by_declared=bool(opt.group_by_max),
+                filter_declared=opt.filterable)
+            grouping.check_dimensions(group_by, filters, () if contract is None else grouping.declared_dimensions(
+                contract, row_params=("program_id", "ca_id", "window", "version"),  # it reads one version
+                exclude=(contract.scope, contract.period_column)))
+        except grouping.Refused as exc:
+            raise HTTPException(status_code=422, detail=exc.detail) from exc
+
     try:
         # THE SAME SELECTION `_declared_envelope` makes: with the flag set a built-in computes over
         # the asset as the caller (ruled 2026-11-08), unless its row declares `source: seed`.
         receipts: list[dict[str, Any]] = []
-        state, source = _measure_source(fn, fparams, receipts, version)
-        rows = func(state, **_state_params(fparams, source))
+        if named and contract is not None:
+            states, source = _measure_source(
+                fn, fparams, receipts, version,
+                controls={"group_by": group_by, "filters": filters, "reads_budget": None})
+            parts = []
+            for group, one in states:
+                part = func(one, **_state_params(fparams, source))
+                if group:
+                    part = [{"period": r["period"], "group": dict(group),
+                             **{k: v for k, v in r.items() if k != "period"}} for r in part]
+                parts.append(part)
+            rows = [r for part in parts for r in part]
+            state = None
+        else:
+            state, source = _measure_source(fn, fparams, receipts, version)
+            rows = func(state, **_state_params(fparams, source))
+            parts = [rows]
     except MethodRequired as exc:
         # THE SECOND GATE. Unreachable through this route (the declaration check above fires
         # first) and kept anyway, because ADR-0045 requires the refusal to live in the VERB
@@ -1322,7 +1407,9 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
     except TypeError as exc:
         raise HTTPException(status_code=400, detail=f"bad params for {fn}: {exc}") from exc
 
-    opens = fn in drill.BUILTIN_OPENS and source is not None and source["kind"] == "asset"
+    unit = _answer_unit(fn, rows, source)  # the rows' own unit, never the table's, once rows exist
+    controls_said = {"group_by": group_by, "filter": filters}  # a name, so the wire census sees one key, `controls`
+    opens = fn in drill.BUILTIN_OPENS and source is not None and source["kind"] == "asset" and state is not None
     if opens:
         # Each ranked row opens to the dataset rows its amount was computed from: counted from the
         # frame the state's facts came from (one read), never a second one.
@@ -1341,16 +1428,16 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         # THE KEY THE BRIEF CITES (`fin_program_brief.py` reads `artifact_id`). Absent, every
         # finding carried `artifact: null`. Content-addressed — see `_artifact_id`.
         "artifact_id": _artifact_id(fn, asked, rows),
-        # DECLARED, NEVER INFERRED. A verb absent from VALUE_UNIT emits no such key and the
-        # renderer keeps showing a bare number rather than guessing a currency this payload
-        # never sent — which is why `fin_performance_indices` has none: CPI is a ratio, and
-        # a dollar sign on 0.85 is a lie the producer told.
-        **({"value_unit": measures.VALUE_UNIT[fn]} if fn in measures.VALUE_UNIT else {}),
+        # DECLARED, NEVER INFERRED. The verb's measure ROW declares the unit; a verb whose row declares
+        # none emits no such key and the renderer keeps showing a bare number rather than guessing a
+        # currency this payload never sent — which is why `fin_performance_indices`'s row declares none:
+        # CPI is a ratio, and a dollar sign on 0.85 is a lie the producer told.
+        **({"value_unit": unit} if measure_verbs.row_unit(SOURCES.get(fn)) else {}),
         **({"value_label": measures.VALUE_LABEL[fn]} if fn in measures.VALUE_LABEL else {}),
         # MULTI_SERIES only. Same absent-means-silent rule: a verb that declares no series
         # sends no `series` key, and the archetype refuses rather than guessing which of its
         # numeric columns to plot.
-        **({"series": measures.SERIES[fn]} if fn in measures.SERIES else {}),
+        **({"series": _series_in(measures.SERIES[fn], unit)} if fn in measures.SERIES else {}),
         # The dashed reference line. Static per verb; the card draws it and says nothing
         # about which side of it is good, because that differs by measure.
         **({"reference": measures.REFERENCE[fn]} if fn in measures.REFERENCE else {}),
@@ -1369,16 +1456,17 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         # ABSENT WHEN THERE IS NOTHING TO SAY. A verdict key holding None would make the card
         # render an empty caption slot; omission is the honest-absence rule this envelope
         # already follows for `value_unit`.
+        # More than one group: a verdict (and the summary and restatements below) would describe one group only.
         **(
             {"verdict": _v}
-            if fn in measures.VERDICT and (_v := measures.VERDICT[fn](rows)) is not None
+            if len(parts) <= 1 and fn in measures.VERDICT and (_v := measures.VERDICT[fn](rows)) is not None
             else {}
         ),
         # ENVELOPE FACTS DERIVED FROM THE ROWS. Merged rather than copied onto each row: a
         # per-row copy of an envelope fact is a fact that can disagree with itself.
         **(
             measures.SUMMARY[fn](rows) or {}
-            if fn in measures.SUMMARY else {}
+            if len(parts) <= 1 and fn in measures.SUMMARY else {}
         ),
         **({"limits": {"max_rows": asset_inputs.drill_max_rows()}} if opens else {}),
         # A BUILT-IN ROW'S RESTATEMENTS (Q6), filled from the rows above and ABSENT WHEN THE ROW
@@ -1386,8 +1474,11 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         # under `explanations_withheld`, never served partly filled.
         # Two literal keys, each its own conditional spread, so the wire census reads both names
         # (an opaque `**helper()` is a key source it cannot see).
-        **({"explanations": _ex} if (_ex := (_exw := _explanations_of(fn, rows))[0]) else {}),
-        **({"explanations_withheld": _wh} if (_wh := _exw[1]) else {}),
+        **({"explanations": _ex} if len(parts) <= 1 and (_ex := (_exw := _explanations_of(fn, rows))[0]) else {}),
+        **({"explanations_withheld": _wh} if len(parts) <= 1 and (_wh := _exw[1]) else {}),
+        # An opted-in built-in says the controls are offered, and over the asset its grain.
+        **({"grain": _grain(contract, group_by)} if opted and contract is not None else {}),
+        **({"controls": controls_said} if opted else {}),
         "rows": rows,
     }
 
@@ -1486,13 +1577,50 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         with _asset_read_errors(asset_inputs.dataset_urn()):
             contract = asset_inputs.dataset_contract()
         version, how = _builtin_version(row.measure_id, params, contract)
-    fparams = {k: v for k, v in params.items() if k != "version"}
+    fparams = {k: v for k, v in params.items() if k not in ("version", *grouping.CONTROL_PARAMS)}
+    opted = bool(row.controls)
+    group_by: list[str] = []
+    filters: list[dict[str, Any]] = []
+    contract = None
+    if opted:
+        # As `_dataset_series_envelope`: shapes, then the dimensions (declarations: nothing is read to
+        # check them), then the read. The seed has no contract and so offers no dimension.
+        urn = asset_inputs.dataset_urn()
+        if urn is not None:
+            with _asset_read_errors(urn):
+                contract = asset_inputs.dataset_contract()
+        try:
+            group_by, filters = grouping.parse(
+                params, max_group_by=row.group_by_max, group_by_declared=bool(row.group_by_max),
+                filter_declared=row.filterable)
+            grouping.check_dimensions(group_by, filters, () if contract is None else grouping.declared_dimensions(
+                contract, row_params=row.params, exclude=(contract.scope, contract.period_column)))
+        except grouping.Refused as exc:
+            raise HTTPException(status_code=422, detail=exc.detail) from exc
+    # An opted-in row over an asset ALWAYS takes the grouped path, a request naming neither control
+    # included (one group, `{}`), as `_dataset_series_envelope` does: it is held to additivity too.
+    grouped = opted and contract is not None
     try:
         # THE ONE SELECTION OF THE STATE (`_measure_source`): unset, the seed; set, the asset as
         # the caller, or the seed where the row declares `source: seed`.
         receipts: list[dict[str, Any]] = []
-        state, source = _measure_source(row.measure_id, fparams, receipts, version)
-        rows = measure_verbs.run_declared(state, row, **fparams)
+        if grouped:
+            reads_budget = next((kw for kw, name in row.state.items() if name == "program.bac"), None)
+            states, source = _measure_source(
+                row.measure_id, fparams, receipts, version,
+                controls={"group_by": group_by, "filters": filters, "reads_budget": reads_budget})
+            parts = []
+            for group, one in states:
+                part = measure_verbs.run_declared(one, row, **fparams)
+                if group:
+                    part = [{"period": r["period"], "group": dict(group),
+                             **{k: v for k, v in r.items() if k != "period"}} for r in part]
+                parts.append(part)
+            rows = [r for part in parts for r in part]
+        else:
+            state, source = _measure_source(row.measure_id, fparams, receipts, version)
+            rows = measure_verbs.run_declared(state, row, **fparams)
+            parts = [rows]
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     fn = row.measure_id
@@ -1513,7 +1641,11 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         **({"version_source": how} if version is not None else {}),
         "method": {"measure_id": row.measure_id, "name": row.name, "version": row.version,
                    "module_sha256": row.module_sha256},
-        **({"verdict": _v} if (_v := measure_verbs.declared_verdict(row, rows)) is not None else {}),
+        # More than one group: a verdict would describe one group only.
+        **({"verdict": _v} if len(parts) <= 1
+           and (_v := measure_verbs.declared_verdict(row, rows)) is not None else {}),
+        **({"grain": _grain(contract, group_by)} if opted and contract is not None else {}),
+        **({"controls": {"group_by": group_by, "filter": filters}} if opted else {}),
         "rows": rows,
     }
     return envelope
@@ -1541,14 +1673,21 @@ def _the_receipt(receipts: list[dict[str, Any]], urn: str) -> dict[str, Any]:
 
 
 def _asset_state(urn: str, params: dict[str, Any], receipts: list[dict[str, Any]],
-                 version: Optional[str] = None) -> Any:
+                 version: Optional[str] = None, *, group_by: Optional[list[str]] = None,
+                 filters: Optional[list[dict[str, Any]]] = None, reads_budget: Optional[str] = None) -> Any:
     """The `FinanceState` of one program (and window) read from the catalogued asset, as the
     caller. Every outcome the spec tabulates leaves here as its own status; none degrades to the
     seed. `NotInModel` (an unknown period, no rows) is left to the caller's 422. The read's
     ticket receipt is appended to `receipts` (`_ticketed_reader`). A `ca_id` that is a member's path
     (what the resolver binds for an asset's control account) narrows the state to that account.
     `version` is the ONE version read when the contract declares versions (`_builtin_version`); a
-    reader that has none (a declared state-kind measure) is refused 422, never given every version's rows."""
+    reader that has none (a declared state-kind measure) is refused 422, never given every version's rows.
+
+    With `group_by` (a list, `[]` allowed: an opted-in declared state row's request) the read also selects the
+    dimensions they name and the return is `[(group, state)]` (`asset_inputs.state_groups`); a
+    `grouping.Refused` is the 422 of its `detail`. Without them the return is the one state, as ever."""
+    grouped = group_by is not None
+    group_by, filters = group_by or [], filters or []
     program_id = params.get("program_id")
     if not isinstance(program_id, str) or not program_id:
         raise NotInModel(f"unknown program {program_id!r}")
@@ -1561,7 +1700,17 @@ def _asset_state(urn: str, params: dict[str, Any], receipts: list[dict[str, Any]
                 "error": "version_required",
                 "message": f"contract {contract.contract_id!r} declares versions; this measure names none, "
                            "and a read is of one version"})
-        df = asset_inputs.read_rows(_ticketed_reader(receipts), urn, program_id, periods, contract, version)
+        named = tuple(dict.fromkeys([*group_by, *(f["dimension"] for f in filters)]))
+        df = asset_inputs.read_rows(_ticketed_reader(receipts), urn, program_id, periods, contract, version,
+                                    named=named)
+        if grouped:
+            try:
+                return asset_inputs.state_groups(df, program_id, contract,
+                                                 account=asset_inputs.member_path(params.get("ca_id")),
+                                                 periods=periods, group_by=group_by, filters=filters,
+                                                 reads_budget=reads_budget)
+            except grouping.Refused as exc:
+                raise HTTPException(status_code=422, detail=exc.detail) from exc
         return asset_inputs.state_from_rows(df, program_id, contract,
                                             account=asset_inputs.member_path(params.get("ca_id")),
                                             periods=periods)
@@ -3434,14 +3583,52 @@ def _require_visible(program_id: Any, caller: str) -> None:
         )
 
 
+class _GrantCache:
+    """A small TTL cache of a caller's held domains, keyed by the stripped caller string.
+
+    Every filled pick walks the caller's grants in the directory (one call for the groups plus one
+    per group); a withdrawn grant takes effect here within `ttl_s`, the bound engine O keeps too
+    (`ENGINE_O_GRANT_TTL_S`). A lookup that raises is NOT cached; an empty holding is. A ttl of
+    zero or less turns the cache off.
+    """
+
+    def __init__(self, ttl_s: float | None = None, clock=time.monotonic):
+        if ttl_s is None:
+            try:
+                ttl_s = float(os.getenv("ENGINE_F_GRANT_TTL_S", "30"))
+            except ValueError:
+                ttl_s = 30.0
+        self.ttl_s = ttl_s
+        self._clock = clock
+        self._rows: dict[str, tuple[float, frozenset[str]]] = {}
+
+    def get(self, caller: str, walk) -> frozenset[str]:
+        """The caller's domains; raises whatever `walk` raises and stores nothing."""
+        now = self._clock()
+        if self.ttl_s > 0:
+            hit = self._rows.get(caller)
+            if hit is not None and now - hit[0] < self.ttl_s:
+                return hit[1]
+        held = frozenset(str(d).upper() for d in walk(caller))
+        if self.ttl_s > 0:
+            self._rows[caller] = (now, held)
+        return held
+
+    def clear(self) -> None:
+        self._rows.clear()
+
+
+_GRANT_CACHE = _GrantCache()
+
+
 def _held_domains(caller: str) -> frozenset[str]:
-    """The domains `caller` holds, from the directory. A service holds none (it is never a
-    program member either) and an empty caller holds none, both without a lookup.
-    `httpx.HTTPError` propagates."""
+    """The domains `caller` holds, from the directory (cached for `ENGINE_F_GRANT_TTL_S`, 30 s). A
+    service holds none (it is never a program member either) and an empty caller holds none, both
+    without a lookup. `httpx.HTTPError` propagates and is not cached."""
     caller = (caller or "").strip()
     if not caller or caller.startswith("svc:"):
         return frozenset()
-    return frozenset(str(d).upper() for d in entitled_domains(caller))
+    return _GRANT_CACHE.get(caller, lambda c: entitled_domains(c))
 
 
 def _require_cell(fn: str, caller: str) -> None:

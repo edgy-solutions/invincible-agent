@@ -60,6 +60,11 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+try:  # the seed's own currency, with the same two-way import
+    import measures as _measures
+except ImportError:
+    from agent_fleet.finance_agent import measures as _measures
+
 try:  # flat in the image (/app), packaged in the repo — see §5 of the engine runbook
     from entities import (
         ControlAccount, FinanceState, FundingLine, OBSElement, PeriodFact,
@@ -201,7 +206,7 @@ def build_seed() -> FinanceState:
         # assertion would have been the only thing standing between that and a wrong answer.
         # Destructuring from the END is stable under further widening.
         bac=sum(bac for *_, bac in _ACCOUNTS),
-        value_unit="USD",
+        value_unit=_measures.SEED_CURRENCY,
     ))
 
     for ca_id, ca_name, wbs_id, wbs_name, obs_id, obs_name, bac in _ACCOUNTS:

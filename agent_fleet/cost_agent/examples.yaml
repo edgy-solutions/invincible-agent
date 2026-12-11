@@ -1,0 +1,32 @@
+# The production-cost domain's example questions: typed text a person can try, each routed like
+# any question they type. Writer lane: 74. Reviewer: fin.
+#
+# Rules (sealed by tests/test_example_questions.py):
+#   - Each example declares the verb it must route to (`verb`, keyed on the verb, never on a
+#     registration name).
+#   - An example is shown only to a person whose cell holds one of `cells` (the engine's DOMAINS).
+#   - No lot, supplier, customer or person is named, no digit appears, and no bound, rate or
+#     share is stated (a stated bound would fill an optional slot): the question binds
+#     nothing, and the engine asks for the lot (and, for the price build-up, the rate vintage)
+#     after routing.
+#   - Top-level keys are exactly `cells` and `examples`; an entry's keys are exactly `question`
+#     and `verb`. A question is one line, at most 200 characters, and unique within the file.
+#   - Whether each one routes to its verb is measured on the sandbox by the performance harness
+#     (tests/eval/question_sets/examples.yaml, generated), never locally.
+#
+# Each question paraphrases its verb rather than repeating a declared synonym, so routing it
+# tests the description and not a string match. The neighbour each must stay off is the one the
+# CATALOGUE in main.py names: costLotBreakdown, which decomposes the same totals in money.
+# No packageExport example: a release to an outside party is not something a panel invites.
+cells: [PRODUCTION_COST]
+examples:
+  - question: "Has each new lot come in cheaper per unit than the one before?"
+    verb: mesh:costUnitPriceTrend
+  - question: "What share of a lot's total went to material, and how did that share move from the lot before?"
+    verb: mesh:costCategoryBreakdown
+  - question: "How does a lot's labor split between hands-on production, support, and engineering or management?"
+    verb: mesh:costLaborComposition
+  - question: "Which suppliers hold an outsized share of a lot's purchased value?"
+    verb: mesh:costSupplierConcentration
+  - question: "How does a lot's price build up from base cost to the final price?"
+    verb: mesh:costPriceComposition

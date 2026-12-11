@@ -30,10 +30,19 @@ or from a `"verb":` dict entry — because engines genuinely use both.
 **IT DELIBERATELY DOES NOT GUESS.** A call whose `verb=` is not a literal — built from a variable,
 a loop, an f-string — is reported in `unresolved` rather than dropped. A registration this module
 cannot read is a fact its callers need; silently omitting it is how a population becomes a sample.
+
+THE RESOLVED TABLES ARE PART OF THE SAME DERIVATION. A file whose verbs are computed is read by a
+rule NAMED PER FILE in `RESOLVERS` (the table it iterates: a dict literal, a module constant, the
+ratified graph manifests), and `registered_verbs(repo)` is the one function every reader calls:
+literal sites first, then the resolved tables, first writer wins. An unresolved file with no
+resolver is REPORTED (`unresolved_without_resolver`), never dropped; a resolver naming a file
+that no longer registers non-literally is reported too (`resolvers_left_over`). The capability
+file generated from the registry of declared actions reads this function, not a hand-kept list.
 """
 from __future__ import annotations
 
 import ast
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -139,3 +148,87 @@ def python_files(*roots: Path) -> "list[Path]":
         if r.is_dir():
             files.extend(p for p in sorted(r.rglob("*.py")) if "__pycache__" not in str(p))
     return files
+
+
+# ── the resolved tables ─────────────────────────────────────────────────────────────────────────
+
+def _dict_verb_entries(path: Path) -> "set[str]":
+    """Every `"verb": "<prefix>:<name>"` string entry in a dict literal in `path`. These are the
+    tables the table-driven engines iterate when they register."""
+    out: "set[str]" = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Dict):
+            for k, v in zip(node.keys, node.values):
+                if (isinstance(k, ast.Constant) and k.value == "verb"
+                        and isinstance(v, ast.Constant) and isinstance(v.value, str)):
+                    out.add(v.value)
+    return out
+
+
+def _module_constant(path: Path, name: str) -> "set[str]":
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name
+                and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)):
+            return {node.value.value}
+    return set()
+
+
+def _graph_manifest_verbs(repo: Path) -> "set[str]":
+    """graph_host registers `p["verb_iri"]` once per ratified manifest in `policy/graphs/`."""
+    import yaml  # third-party: imported here only, so the module itself stays stdlib-only
+
+    out = set()
+    for p in sorted((repo / "policy" / "graphs").glob("*.yaml")):
+        verb = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("verb")
+        if isinstance(verb, str):
+            out.add(verb)
+    return out
+
+
+def _in_file(rel: str) -> "Callable[[Path], set[str]]":
+    return lambda repo: _dict_verb_entries(repo / rel)
+
+
+#: file -> how its non-literal `verb=` is read; each takes the repo root. Named per file: adding a
+#: table-driven engine is a red until somebody says where its verbs live.
+RESOLVERS: "dict[str, Callable[[Path], set[str]]]" = {
+    "agent_fleet/cost_agent/main.py": _in_file("agent_fleet/cost_agent/main.py"),
+    "agent_fleet/docs_agent/main.py": _in_file("agent_fleet/docs_agent/main.py"),
+    "agent_fleet/finance_agent/main.py": _in_file("agent_fleet/finance_agent/main.py"),
+    "agent_fleet/planning_agent/main.py": _in_file("agent_fleet/planning_agent/main.py"),
+    "agent_fleet/safety_agent/main.py": _in_file("agent_fleet/safety_agent/main.py"),
+    "agent_fleet/graph_host/main.py": _graph_manifest_verbs,
+    # `verb=_notice_parts.VERB` and `verb=_where_used.VERB`
+    "agent_fleet/ontology_service/main.py": lambda repo: (
+        _module_constant(repo / "agent_fleet/ontology_service/notice_parts.py", "VERB")
+        | _module_constant(repo / "agent_fleet/ontology_service/where_used.py", "VERB")),
+}
+
+
+@dataclass
+class Registry:
+    """The one registry of declared verbs, and what it could not account for."""
+
+    #: verb -> registering file: literal sites first, then resolved tables, first writer wins
+    verbs: "dict[str, str]" = field(default_factory=dict)
+    #: unresolved files no resolver covers (sorted); their verbs are NOT in `verbs`
+    unresolved_without_resolver: "list[str]" = field(default_factory=list)
+    #: resolvers whose file is no longer unresolved (sorted)
+    resolvers_left_over: "list[str]" = field(default_factory=list)
+
+
+def registered_verbs(repo: Path) -> Registry:
+    """Every verb registered under `agent_fleet/` and `src/` of `repo`, from the shared scan plus
+    the named resolvers."""
+    sites = scan(python_files(repo / "agent_fleet", repo / "src"), root=repo)
+    reg = Registry(verbs=dict(sites.verbs))
+    for rel in sorted(sites.unresolved):
+        resolver = RESOLVERS.get(rel)
+        if resolver is None:
+            reg.unresolved_without_resolver.append(rel)
+            continue
+        for verb in sorted(resolver(repo)):
+            reg.verbs.setdefault(verb, rel)
+    reg.resolvers_left_over = sorted(set(RESOLVERS) - set(sites.unresolved))
+    return reg
