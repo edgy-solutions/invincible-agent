@@ -308,20 +308,20 @@ reason at `agent_fleet/presentation_agent/capabilities.py:565-575`).
   "reason": "missing required slot(s)",
   "missing": ["part_number"],
   "slots": [{"name": "part_number", "kind": "spoken-mandatory", "type": "str", "required": true,
-             "referent": "http://internal/sustainment/pcn#Component"}]
+             "referent": "http://internal/sustainment/safety#SafetyCriticalItem"}]
 }
 ```
 
 ### Checks that distinguish
 
 - The refusal **names `part_number`** and says it is spoken-mandatory.
-- The referent is **`pcn:Component`** (`agent_fleet/safety_agent/slots.py:73`, since 9a84634f3 on
-  2026-10-15): the broadest class the verb takes. RULED 2026-10-15 (b) registers the verb on
-  `pcn:Component` as well as on `safety:SafetyCriticalItem`, the already-owned class ADR-0056
-  §Decision-1 reuses rather than minting a new "Part" concept (`safety_agent/main.py:252-254`). The
-  original capture above predates that change and carried SafetyCriticalItem; the referent line was
-  restated from `slots.py:73` on 2026-12-11. If this ever reads as a bare string with no
-  referent, `agent_fleet/safety_agent/slots.py`'s `_REFERENT_KIND` lost its `part_number` entry.
+- The capture above (from before 2026-10-15) carries the referent **`safety:SafetyCriticalItem`** —
+  the already-owned class ADR-0056 §Decision-1 reuses rather than minting a new "Part" concept. A walk
+  today shows **`pcn:Component`** instead (`agent_fleet/safety_agent/slots.py:73`, since 9a84634f3 on
+  2026-10-15): the broadest class the verb takes, since RULED 2026-10-15 (b) registers the verb on
+  `pcn:Component` as well as on `safety:SafetyCriticalItem` (`safety_agent/main.py:252-254`). If this
+  ever reads as a bare string with no referent, `agent_fleet/safety_agent/slots.py`'s
+  `_REFERENT_KIND` lost its `part_number` entry.
 - **The surface ASKS the walker for a part number.** A refusal that renders as generalist prose,
   or as "No content available", is the same defect named in Q3 — *nothing drew* is what both a
   missing refusal and a missing card look like from the wire.
