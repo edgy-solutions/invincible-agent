@@ -142,7 +142,10 @@ def test_site_7_the_artifactory_mirror():
     """A work cluster cannot fall back to ghcr, so an unmirrored image is an ImagePullBackOff the
     moment the chart flag flips. Default-off is a default, not protection."""
     mirror = _read("scripts/mirror-to-artifactory.ps1")
-    assert f"invincible-agent/{IMAGE}:latest" in mirror, f"site 7: {IMAGE} not mirrored"
+    # The row carries no tag: the release file supplies the digest.
+    assert f"src='ghcr.io/edgy-solutions/invincible-agent/{IMAGE}'" in mirror, (
+        f"site 7: {IMAGE} not mirrored"
+    )
 
 
 def test_site_8_the_public_url_THE_SILENT_ONE():
