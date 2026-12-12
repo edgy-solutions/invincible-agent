@@ -2636,3 +2636,40 @@ def test_a_field_withheld_from_a_card_is_emitted_and_really_withheld():
             if f in carried:
                 stale.append(f"{fn} withholds {f!r} but {bindings[fn]} still carries it")
     assert not stale, "\n  ".join(stale)
+
+
+# -- #767 (gov, 2026-12-12) -- a card declares the provenance its projection sends ---------------
+
+# The two fin lookups have sent `data_provenance` since 2026-11-25 (main.py's INSTANCES_BY_PROPERTY
+# note) without declaring it. That predates #767 and is outside the 12-11 ruling's cards, so it is
+# listed here, by name, instead of being hidden; the test below fails if the list goes stale.
+_LOOKUPS_NOT_YET_DECLARING_PROVENANCE = frozenset({"fin:FiscalCalendarPeriods", "fin:HierarchyChildren"})
+
+
+def test_a_finance_card_declares_data_provenance_wherever_its_projection_emits_it():
+    """The 12-11 ruling: each finance card declares the `data_provenance` the engine sends.
+
+    In-repo on purpose: the cross-repo mirror seal needs a cortex-ui checkout and is red on
+    master, so it cannot catch this declaration being removed (gov's mutants D1 and D4 on
+    capabilities.py both survived it)."""
+    from agent_fleet.presentation_agent.capabilities import PRESENTATION_CAPABILITIES
+
+    passthrough = _projector_passthrough()
+    checked, missing = [], set()
+    for cap in PRESENTATION_CAPABILITIES:
+        subj = cap["subject_uri"]
+        if not subj.startswith("fin:"):
+            continue
+        assert cap["archetype"] in passthrough, f"{subj}: {cap['archetype']} is not a projected archetype"
+        if "data_provenance" not in passthrough[cap["archetype"]][1]:
+            continue
+        checked.append(subj)
+        if "data_provenance" not in cap["expected_fields"]:
+            missing.add(subj)
+    # The floor keeps the test from passing over nothing: the eight cards #767 declares.
+    assert len(checked) - len(_LOOKUPS_NOT_YET_DECLARING_PROVENANCE) >= 8, checked
+    assert missing == _LOOKUPS_NOT_YET_DECLARING_PROVENANCE, (
+        f"cards whose projection sends data_provenance but whose expected_fields omit it: "
+        f"{sorted(missing - _LOOKUPS_NOT_YET_DECLARING_PROVENANCE)}; listed lookups that now "
+        f"declare it (drop them from the list): {sorted(_LOOKUPS_NOT_YET_DECLARING_PROVENANCE - missing)}"
+    )
