@@ -589,14 +589,6 @@ if ($Release) {
             exit 1
         }
     }
-    if ($IncludeExternal) {
-        foreach ($img in $ExternalImages) {
-            if ((Test-Floating $img.src) -or (Test-Floating $img.dst)) {
-                Write-Host "ERROR: external row $($img.src) -> $($img.dst) has no tag or digest, or uses the latest tag; pin it" -ForegroundColor Red
-                exit 1
-            }
-        }
-    }
     foreach ($repo in $relDigests.Keys) {
         if ($taken[$repo]) { continue }
         $dstRepo = $repo.Substring($repo.IndexOf('/') + 1)
@@ -609,6 +601,7 @@ if ($Release) {
 
 # Final guard: no planned image may be written to, or read from, :latest,
 # and a reference with neither a tag nor a digest is the same thing unsaid.
+# This is the only check the external rows get: the release file has no digest for them.
 $latestHits = @()
 foreach ($img in $Images) {
     if (Test-Floating $img.dst) { $latestHits += "dst $($img.dst)" }

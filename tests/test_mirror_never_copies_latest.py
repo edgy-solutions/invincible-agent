@@ -163,12 +163,14 @@ def _plan_with_external(tmp_path: Path, script: Path):
 
 
 @needs_ps
-def test_the_script_refuses_a_bare_external_row(tmp_path):
-    src, dst = next(r for r in _external_rows() if "@" not in r[0])
-    bare = re.sub(r":[^:/]+$", "", src)
+@pytest.mark.parametrize("tail", ["", ":latest"])
+@pytest.mark.parametrize("side", ["src", "dst"])
+def test_the_script_refuses_an_external_row_that_pins_nothing(tmp_path, side, tail):
+    ref = dict(zip(("src", "dst"), next(r for r in _external_rows() if "@" not in r[0])))[side]
+    bare = re.sub(r":[^:/]+$", "", ref) + tail
     raw = _SCRIPT.read_bytes()
-    old, new = f"src='{src}'".encode(), f"src='{bare}'".encode()
-    assert raw.count(old) == 1, (src, raw.count(old))
+    old, new = f"{side}='{ref}'".encode(), f"{side}='{bare}'".encode()
+    assert raw.count(old) == 1, (ref, raw.count(old))
 
     control = tmp_path / "control.ps1"
     control.write_bytes(raw)
@@ -179,5 +181,5 @@ def test_the_script_refuses_a_bare_external_row(tmp_path):
     broken.write_bytes(raw.replace(old, new))
     r = _plan_with_external(tmp_path, broken)
     assert r.returncode == 1, (r.returncode, r.stdout[-800:], r.stderr[-800:])
-    assert bare in r.stdout
+    assert re.search(rf"{side} (\S*/)?{re.escape(bare)}\s*$", r.stdout, re.M), r.stdout[-800:]
     assert not _plan(r.stdout)
