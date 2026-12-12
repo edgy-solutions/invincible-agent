@@ -88,8 +88,11 @@ Exclusion holds only between users of the SAME base directory. An old holder on 
 tool do not exclude each other. So the cutover is one step: `install.py --retire <old lock.py>`. It
 reads the old base (`IA_LOCK_DIR`, else `DEFAULT_DIR` in that file), holds the old `pytest.lock` as a
 guard, refuses while the old lock is held or anyone live is in line there or at the new base,
-installs, swaps the old file for `forwarder.py` (the old file is kept as `.pre-forwarder`), and
-removes the guard. There is no window in which an old run can start on the old base.
+installs, and swaps the old file for `forwarder.py` (the old file is kept as `.pre-forwarder`).
+The guard is LEFT IN PLACE: an old-form run already started but not yet in line waits on it and
+stops at the wait limit (exit 75) instead of running on the old base, which the new lock never
+uses. A missing old base is made so the guard is always taken. A refused retire removes the guard
+it took. Running `--retire` again on a file that is already the forwarder installs `lock.py` only.
 
 ## Limits
 

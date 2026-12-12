@@ -121,23 +121,32 @@ def main(argv=None) -> int:
             if not old.is_file():
                 print(f"install.py: not installed, {old} is not a file", file=sys.stderr)
                 return 1
+            if FORWARDER.is_file() and old.read_bytes() == FORWARDER.read_bytes():
+                # ALREADY RETIRED. The guard a successful retire left behind is expected to be
+                # there, so it is not read as "held": lock.py is installed and nothing is swapped.
+                print(f"install.py: {old} is already the forwarder; installing lock.py only",
+                      file=sys.stderr)
+                old = None
+        if old is not None:
             base = old_base(old)
             if base is None:
                 print("install.py: not installed, the old base is unknown: IA_LOCK_DIR is unset and "
                       f"{old} has no literal DEFAULT_DIR", file=sys.stderr)
                 return 1
-            if base.exists():
-                guard = base / "pytest.lock"
-                try:
-                    os.mkdir(guard)
-                    made = True
-                except FileExistsError:
-                    print(f"install.py: not installed, the old lock is held ({guard})", file=sys.stderr)
-                    return 1
-                why = old_queue_live(base / "pytest.lock.queue")
-                if why:
-                    print(f"install.py: not installed, the old queue is in use: {why}", file=sys.stderr)
-                    return 1
+            # A MISSING BASE IS MADE, so the guard is always taken: an old-form run that has not
+            # yet made its base would otherwise make it after the swap and run unguarded.
+            base.mkdir(parents=True, exist_ok=True)
+            guard = base / "pytest.lock"
+            try:
+                os.mkdir(guard)
+                made = True
+            except FileExistsError:
+                print(f"install.py: not installed, the old lock is held ({guard})", file=sys.stderr)
+                return 1
+            why = old_queue_live(base / "pytest.lock.queue")
+            if why:
+                print(f"install.py: not installed, the old queue is in use: {why}", file=sys.stderr)
+                return 1
         why = busy(target / "state")
         if why:
             print(f"install.py: not installed, the lock is in use: {why}", file=sys.stderr)
@@ -145,7 +154,11 @@ def main(argv=None) -> int:
         install(target, FORWARDER.read_bytes() if old is not None else None, old)
         print("installed lock.py", hashlib.sha256((target / "lock.py").read_bytes()).hexdigest()[:12])
         if old is not None:
-            print(f"retired {old}; old base {base} guarded during the swap")
+            # THE GUARD STAYS. An old-form run that started before the swap but joined the old
+            # queue after the scan waits on it and times out (exit 75) instead of running
+            # unexcluded on the old base once it is gone. The new lock never uses the old base.
+            made = False
+            print(f"retired {old}; old base {base} guard {guard} left in place")
         return 0
     finally:
         if made:

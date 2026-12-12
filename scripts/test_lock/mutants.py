@@ -44,6 +44,10 @@ I = [
     ("IA_LOCK_DIR is ignored", "env = os.environ.get(\"IA_LOCK_DIR\")", "env = None", "Retire.test_retire_honours_ia_lock_dir_over_default_dir"),
     ("the guard is released before the swap", "        install(target, FORWARDER", "        if made:\n            os.rmdir(guard)\n            made = False\n        install(target, FORWARDER", "Retire.test_the_guard_is_held_at_the_moment_of_the_swap"),
     ("the new base's line is not checked", "why = busy(target / \"state\")", "why = \"\"", "Retire.test_install_refuses_while_someone_is_in_line_at_the_new_base"),
+    ("a retire skips the new base's line", "why = busy(target / \"state\")", "why = busy(target / \"state\") if old is None else \"\"", "Retire.test_retire_refuses_a_busy_new_base_and_leaves_the_old_file"),
+    ("the guard goes after a successful retire", "            made = False\n            print(f\"retired", "            print(f\"retired", "Retire.test_the_guard_remains_after_a_successful_retire"),
+    ("an already-retired file is guarded again", "                old = None\n        if old is not None:", "                pass\n        if old is not None:", "Retire.test_retire_again_installs_lock_py_only"),
+    ("a missing old base is not made", "            base.mkdir(parents=True, exist_ok=True)\n", "", "Retire.test_retire_makes_a_missing_old_base_and_guards_it"),
 ]
 
 

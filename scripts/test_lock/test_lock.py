@@ -452,10 +452,42 @@ class Retire(Case):
         self.assertIn("retired", p.stdout)
         self.assertEqual(self.old.read_bytes(), (HERE / "forwarder.py").read_bytes())
         self.assertEqual(Path(str(self.old) + ".pre-forwarder").read_bytes(), self.before)
-        self.assertFalse((self.oldbase / "pytest.lock").exists())
+        self.assertTrue((self.oldbase / "pytest.lock").is_dir())  # the guard stays
         self.assertTrue((self.home / ".test-lock" / "lock.py").is_file())
         self.assertTrue((self.home / ".test-lock" / "state").is_dir())
         self.assertFalse(Path(str(self.old) + ".new").exists())
+
+    def test_the_guard_remains_after_a_successful_retire(self):
+        # gov's window: an old-form run that joins the old queue after the scan waits on the
+        # guard and times out, instead of running on the old base once the guard is gone.
+        p = self.install("--retire", str(self.old))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue((self.oldbase / "pytest.lock").is_dir())
+        self.assertIn("left in place", p.stdout)
+
+    def test_retire_refuses_a_busy_new_base_and_leaves_the_old_file(self):  # R10
+        self.live_ticket(self.home / ".test-lock" / "state" / "pytest.lock.queue")
+        p = self.install("--retire", str(self.old))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("in line", p.stderr)
+        self.assertFalse((self.oldbase / "pytest.lock").exists())  # a refusal removes its guard
+        self.assertUntouched()
+
+    def test_retire_again_installs_lock_py_only(self):
+        self.assertEqual(self.install("--retire", str(self.old)).returncode, 0)
+        p = self.install("--retire", str(self.old))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("already the forwarder", p.stderr)
+        self.assertEqual(self.old.read_bytes(), (HERE / "forwarder.py").read_bytes())
+        self.assertEqual(Path(str(self.old) + ".pre-forwarder").read_bytes(), self.before)
+        self.assertFalse(Path(str(self.old) + ".pre-forwarder.1").exists())
+        self.assertTrue((self.oldbase / "pytest.lock").is_dir())
+
+    def test_retire_makes_a_missing_old_base_and_guards_it(self):
+        self.oldbase.rmdir()
+        p = self.install("--retire", str(self.old))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue((self.oldbase / "pytest.lock").is_dir())
 
     def test_retire_keeps_an_existing_pre_forwarder_copy(self):
         keep = Path(str(self.old) + ".pre-forwarder")
@@ -541,7 +573,7 @@ class Retire(Case):
             if old_env is not None:
                 os.environ["IA_LOCK_DIR"] = old_env
         self.assertEqual(seen, [True])
-        self.assertFalse((self.oldbase / "pytest.lock").exists())
+        self.assertTrue((self.oldbase / "pytest.lock").is_dir())  # and it stays after
 
 
 class Forwarder(Case):
