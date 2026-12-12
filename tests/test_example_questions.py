@@ -350,6 +350,16 @@ def test_the_cost_holder_gets_the_cost_examples_and_no_finance_ones():
     assert {e["engine"] for e in j["examples"]} == {"cost_agent"}
 
 
+def test_the_sustainment_holder_gets_the_safety_examples_and_no_finance_or_cost_ones():
+    data = yaml.safe_load((FLEET / "safety_agent" / "examples.yaml").read_text(encoding="utf-8"))
+    r = _get(_User([("SAFETY_ENGINEER", "SUSTAINMENT")], default=True))
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["composed"] is True and j["invalid"] == []
+    assert [e["question"] for e in j["examples"]] == [e["question"] for e in data["examples"]]
+    assert len(j["examples"]) == 5 and {e["engine"] for e in j["examples"]} == {"safety_agent"}
+
+
 def test_a_caller_without_the_domain_gets_none():
     r = _get(_User([("OTHER", "OTHER_DOMAIN")], default=True))
     assert r.status_code == 200, r.text
