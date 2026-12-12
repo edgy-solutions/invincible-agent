@@ -580,7 +580,7 @@ requires-dist = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "hypercorn" },
-    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.26" },
+    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.29" },
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "polars", specifier = ">=1.20" },
     { name = "pydantic" },
@@ -744,8 +744,8 @@ wheels = [
 
 [[package]]
 name = "iagent-mesh"
-version = "0.9.26"
-source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.26#b9560dcf3965b8620f0cc342986cb5df5488f06b" }
+version = "0.9.29"
+source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.29#0011a41768d516e198cc1976baaf3b0f683275ba" }
 dependencies = [
     { name = "acryl-datahub" },
     { name = "httpx" },

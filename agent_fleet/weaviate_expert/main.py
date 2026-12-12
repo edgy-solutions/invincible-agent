@@ -50,6 +50,7 @@ async def lifespan(app: FastAPI):
             "Markdown summaries and citations from technical manuals."
         ),
         verb="mesh:retrieveKnowledge",
+        capability="knowledge-lookup",
         input_uri="https://spec.industrialontologies.org/ontology/maintenance/MaintenanceReferenceOntology/TechnicalManual",
         output_uri="http://invincible-agent/mesh#KnowledgeRetrievalResponse",
         verb_synonyms=[
@@ -88,6 +89,7 @@ async def lifespan(app: FastAPI):
             "Markdown summaries and citations from technical manuals."
         ),
         verb="mesh:retrieveKnowledge",
+        capability="knowledge-lookup",
         input_uri="http://edgy-solutions.com/ontology/mil#FaultIsolationDataModule",
         output_uri="http://invincible-agent/mesh#KnowledgeRetrievalResponse",
         verb_synonyms=[
@@ -155,6 +157,7 @@ async def lifespan(app: FastAPI):
             "Markdown summaries and citations from technical manuals."
         ),
         verb="mesh:retrieveKnowledge",
+        capability="knowledge-lookup",
         input_uri="http://edgy-solutions.com/ontology/mil#IllustratedPartsDataModule",
         output_uri="http://invincible-agent/mesh#KnowledgeRetrievalResponse",
         verb_synonyms=[
@@ -258,6 +261,7 @@ async def lifespan(app: FastAPI):
             "Markdown summaries and citations from technical manuals."
         ),
         verb="mesh:retrieveKnowledge",
+        capability="knowledge-lookup",
         input_uri="http://edgy-solutions.com/ontology/mil#DescriptiveDataModule",
         output_uri="http://invincible-agent/mesh#KnowledgeRetrievalResponse",
         verb_synonyms=[
@@ -314,6 +318,7 @@ async def lifespan(app: FastAPI):
             "Markdown summaries and citations from technical manuals."
         ),
         verb="mesh:retrieveKnowledge",
+        capability="knowledge-lookup",
         input_uri="http://edgy-solutions.com/ontology/mfg#WorkInstruction",
         output_uri="http://invincible-agent/mesh#KnowledgeRetrievalResponse",
         verb_synonyms=[
