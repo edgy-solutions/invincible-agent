@@ -1020,6 +1020,7 @@ async def lifespan(app: FastAPI):
                     "pcn/pdn are identifier fragments, never stripped; MPNs are matched verbatim."
                 ),
                 verb="mesh:resolveInstance",
+                capability="entity-resolution",
                 input_uri="http://invincible-agent/mesh#InstanceIdentifier",
                 output_uri="http://invincible-agent/mesh#InstanceResolution",
                 verb_synonyms=["resolve part", "look up MPN", "which component", "identify notice", "resolve PCN"],
@@ -1067,6 +1068,7 @@ async def lifespan(app: FastAPI):
                     "subject to this notice."
                 ),
                 verb=_notice_parts.VERB,
+                capability=_notice_parts.CAPABILITY,
                 input_uri=_notice_parts.INPUT_URI,
                 output_uri=_notice_parts.OUTPUT_URI,
                 verb_synonyms=[
@@ -1128,6 +1130,7 @@ async def lifespan(app: FastAPI):
                         "they are absent on every row, never 0. READ-ONLY."
                     ),
                     verb=_where_used.VERB,
+                    capability=_where_used.CAPABILITY,
                     input_uri=input_uri,
                     output_uri=_where_used.OUTPUT_URI,
                     verb_synonyms=[

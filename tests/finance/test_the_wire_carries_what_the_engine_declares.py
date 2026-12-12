@@ -1566,12 +1566,84 @@ def test_every_archetype_cortex_can_draw_has_SOME_projector_path():
     # INSTANCES_BY_PROPERTY LEFT THIS SET 2026-10-08 (roll #23). It was never hardened: no BAML
     # renderer serves it, and the only one drawn came from a gateway feeder that hand-sets the
     # archetype. It is now in _PROJECTED_ARCHETYPES, so the excuse would only hide its removal.
-    orphans = sorted(set(declared) - projected - hardened)
+    orphans = sorted(set(declared) - projected - hardened - _cortex_proposed_archetypes())
     assert not orphans, (
         f"{len(orphans)} archetype(s) cortex declares with NO backend projection path: "
         f"{orphans}. Each degrades to KNOWLEDGE_DOCUMENT silently. Add a projector entry, or "
-        f"add it to the hardened-renderer set in this test if a BAML renderer serves it."
+        f"add it to the hardened-renderer set in this test if a BAML renderer serves it. If cortex "
+        f"proposed the card and nothing serves it yet, cortex marks its contract `proposed: true`."
     )
+
+
+#: CORTEX-PROPOSED AND UNSERVED is read from cortex's own contract, never listed here by name.
+#: This is not the hardened set: that set means "a BAML renderer serves it", which would be a
+#: false reason for a card nothing serves. cortex writes `proposed: true` in the contract object
+#: of a card whose payload shape it hand-built ahead of any producer (first: MODEL_EXPLANATION,
+#: mesh:explainModel, ADR-0057 Proposed, behind the modelCanvas flag). A projector for such a card
+#: would have to invent the wire shape, and building the producer is the architect's call.
+_PROPOSED_MARK = re.compile(r"^\s*proposed:\s*true\b", re.M)
+
+
+def _cortex_proposed_archetypes() -> set:
+    """Archetypes whose cortex contract file carries `proposed: true`."""
+    out = set()
+    if not _CORTEX_DIR.is_dir():
+        return out
+    for p in _cortex_contract_files(_CORTEX_DIR):
+        src = p.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r'archetype:\s*"([A-Z_]+)"', src)
+        if m and _PROPOSED_MARK.search(src):
+            out.add(m.group(1))
+    return out
+
+
+def _proposed_but_projected() -> list:
+    """The cards cortex marks `proposed: true` that the backend projects today: the ratchet's one
+    check, shared with its can-fail control so the control exercises the same line."""
+    projected = set(_projector_passthrough()) | set(_flat_archetypes())
+    return sorted(_cortex_proposed_archetypes() & projected)
+
+
+def test_a_proposed_archetype_has_no_projector_path_yet():
+    """THE RATCHET on the exemption. The day a projector serves a card cortex marked proposed, the
+    mark is false and must come off in cortex; until then the projector-path check never sees the
+    card at all."""
+    if not _cortex_declared_archetypes():
+        pytest.skip("cortex-ui not checked out beside this repo")
+    served = _proposed_but_projected()
+    assert not served, (
+        f"cortex marks these `proposed: true` and the backend now projects them: {served}. "
+        f"Tell cortex to remove the mark from their contracts."
+    )
+
+
+def test_the_proposed_mark_is_read_from_a_contract(tmp_path, monkeypatch):
+    """THE CONTROL: the parser finds the mark in a contract object and nowhere else."""
+    pkg = tmp_path / "src" / "archetypes"
+    (pkg / "marked").mkdir(parents=True)
+    (pkg / "marked" / "contract.ts").write_text(
+        'export const c = {\n  archetype: "MARKED_CARD",\n  proposed: true,\n};\n', encoding="utf-8")
+    (pkg / "plain").mkdir()
+    (pkg / "plain" / "contract.ts").write_text(
+        'export const c = {\n  archetype: "PLAIN_CARD",\n  // proposed: true in a comment\n'
+        '  fields: { x: { required: true } },\n};\n', encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "_CORTEX_DIR", tmp_path)
+    assert _cortex_proposed_archetypes() == {"MARKED_CARD"}
+
+
+def test_the_ratchet_reports_a_marked_card_the_backend_projects(tmp_path, monkeypatch):
+    """THE RATCHET'S CAN-FAIL CONTROL. A tmp contract marks a card the backend projects TODAY,
+    read from the projector rather than typed, and the ratchet's own check must report it. Without
+    this, a check that never reports anything passes the ratchet for ever."""
+    projected = sorted(_projector_passthrough())
+    assert projected, "the projector passes nothing through; the control has no card to mark"
+    card = projected[0]
+    pkg = tmp_path / "src" / "archetypes" / "marked"
+    pkg.mkdir(parents=True)
+    (pkg / "contract.ts").write_text(
+        f'export const c = {{\n  archetype: "{card}",\n  proposed: true,\n}};\n', encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "_CORTEX_DIR", tmp_path)
+    assert _proposed_but_projected() == [card]
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1908,6 +1980,15 @@ _MIRROR_GAPS_AT_RATIFICATION = {
     # ContributionRanking, safety:FailureTrend -> MultiSeries) were deleted on the join to master
     # 2026-10-09: cortex-ui master binds both (cortex PR #1, `assembleCapabilities.ts`), and the
     # ratchet below reddened exactly as the staging note said it would.
+    #
+    # BACKEND ADVERTISES, FRONTEND DOES NOT BIND — 2, both fin: lookups, staged 2026-12-12.
+    # engine-fin's two lookups have been advertised since bf2e3eca (2026-11-25). cortex binds from
+    # the served `menu:` block at the DERIVED_BINDINGS migration, and under the 11-07 rule it adds
+    # no hand-written binding. Until then, a lookup answer has no component bound to it and draws as
+    # KNOWLEDGE_DOCUMENT. A binding sooner than the migration is the architect's call. The ratchet
+    # below deletes these entries when the served binding lands.
+    (_expand("fin:FiscalCalendarPeriods"), _MESH + "InstancesByProperty"),
+    (_expand("fin:HierarchyChildren"), _MESH + "InstancesByProperty"),
 }
 
 

@@ -62,6 +62,10 @@ COPY policy/domain_consumption.yaml /app/policy/domain_consumption.yaml
 # "last" means from this file (default /app/policy/fin_period_phrases.yaml, found the way measure_verbs finds
 # its policy dir). It loads on first use, never at boot: absent, relative phrases refuse and exact periods read.
 COPY policy/fin_period_phrases.yaml /app/policy/fin_period_phrases.yaml
+# CAPABILITY IDS — the finance engine checks a declared overlay measure's `policy.capability`
+# against this list at load (the architect's 12-07 ruling on #711). Without this line a row
+# that declares one is refused in the image while every test passes on a checkout.
+COPY policy/capabilities.yaml /app/policy/capabilities.yaml
 # RATIFIED GRAPH ROWS (ADR-0046). engine-lg admits a graph ONLY from a row here, so
 # without this line the host ships with its graph MODULES and none of its contracts:
 # it boots, admits zero graphs, registers zero verbs and answers healthy. That is
