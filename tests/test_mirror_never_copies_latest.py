@@ -47,6 +47,31 @@ def test_no_row_anywhere_is_latest():
     assert not re.search(r"(src|dst)='[^']*:latest'", _text())
 
 
+def _external_rows() -> list[tuple[str, str]]:
+    m = re.search(r"\$ExternalImages = @\((.*?)\n\)\n", _text(), re.S)
+    assert m, "could not find the $ExternalImages block"
+    code = "\n".join(ln for ln in m.group(1).splitlines() if not ln.lstrip().startswith("#"))
+    rows = re.findall(r"src='([^']*)';\s*dst='([^']*)'", code)
+    assert len(rows) >= 5, f"the external table parsed to {len(rows)} rows; regex is wrong"
+    assert len(rows) == code.count("src="), "an external row is written in a form the regex misses"
+    return rows
+
+
+def _pinned(ref: str) -> bool:
+    if re.search(r"@sha256:[0-9a-f]{64}$", ref):
+        return True
+    tag = re.search(r":([^:/@]+)$", ref)
+    return bool(tag) and tag.group(1) != "latest"
+
+
+def test_every_external_row_carries_a_tag_or_a_digest():
+    """The release file does not cover these, so a bare row is pulled as the moving tag."""
+    assert not _pinned("alpine/git") and not _pinned("localhost:5000/x")  # the control
+    for src, dst in _external_rows():
+        assert _pinned(src), f"external source pins nothing: {src}"
+        assert _pinned(dst), f"external destination pins nothing: {dst}"
+
+
 # --------------------------------------------------------------------- behavioural
 
 _PS = shutil.which("pwsh") or shutil.which("powershell")
@@ -124,4 +149,35 @@ def test_a_release_with_every_repo_plans_every_row(tmp_path):
 def test_release_is_mandatory(tmp_path):
     r = _run("-PlanOnly", "-RepoBase", "example.invalid/base")
     assert r.returncode != 0
+    assert not _plan(r.stdout)
+
+
+def _plan_with_external(tmp_path: Path, script: Path):
+    _, kept = _repos_except_unpinned()
+    fixture = _fixture(tmp_path, kept, "r.yaml")
+    cmd = [_PS, "-NoProfile", "-NonInteractive"]
+    if Path(_PS).stem.lower() == "powershell":
+        cmd += ["-ExecutionPolicy", "Bypass"]
+    cmd += ["-File", str(script), *_args(fixture, "-SkipUnpinned", "-IncludeExternal")]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+
+
+@needs_ps
+def test_the_script_refuses_a_bare_external_row(tmp_path):
+    src, dst = next(r for r in _external_rows() if "@" not in r[0])
+    bare = re.sub(r":[^:/]+$", "", src)
+    raw = _SCRIPT.read_bytes()
+    old, new = f"src='{src}'".encode(), f"src='{bare}'".encode()
+    assert raw.count(old) == 1, (src, raw.count(old))
+
+    control = tmp_path / "control.ps1"
+    control.write_bytes(raw)
+    ok = _plan_with_external(tmp_path, control)
+    assert ok.returncode == 0, (ok.returncode, ok.stdout[-800:], ok.stderr[-800:])
+
+    broken = tmp_path / "broken.ps1"
+    broken.write_bytes(raw.replace(old, new))
+    r = _plan_with_external(tmp_path, broken)
+    assert r.returncode == 1, (r.returncode, r.stdout[-800:], r.stderr[-800:])
+    assert bare in r.stdout
     assert not _plan(r.stdout)

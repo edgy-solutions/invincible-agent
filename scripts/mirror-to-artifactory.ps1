@@ -498,6 +498,14 @@ function Get-TagOf {
     return ''
 }
 
+# True when a reference pins nothing: no tag and no digest (a registry reads
+# that as the moving default tag), or the moving tag spelled out.
+function Test-Floating {
+    param([string]$Ref)
+    if ($Ref -match '@sha256:[0-9a-f]{64}$') { return $false }
+    return (Get-TagOf $Ref) -in @('', 'latest')
+}
+
 # -----------------------------------------------------------------------
 # The repository as the release file keys it: registry host included,
 # Docker Hub's implicit docker.io/ and library/ written out.
@@ -583,8 +591,8 @@ if ($Release) {
     }
     if ($IncludeExternal) {
         foreach ($img in $ExternalImages) {
-            if ((Get-TagOf $img.src) -eq 'latest' -or (Get-TagOf $img.dst) -eq 'latest') {
-                Write-Host "ERROR: external row $($img.src) -> $($img.dst) uses the latest tag; pin it" -ForegroundColor Red
+            if ((Test-Floating $img.src) -or (Test-Floating $img.dst)) {
+                Write-Host "ERROR: external row $($img.src) -> $($img.dst) has no tag or digest, or uses the latest tag; pin it" -ForegroundColor Red
                 exit 1
             }
         }
@@ -599,14 +607,15 @@ if ($Release) {
     $Images = $byDigest + $byTag
 }
 
-# Final guard: no planned image may be written to, or read from, :latest.
+# Final guard: no planned image may be written to, or read from, :latest,
+# and a reference with neither a tag nor a digest is the same thing unsaid.
 $latestHits = @()
 foreach ($img in $Images) {
-    if ((Get-TagOf $img.dst) -eq 'latest') { $latestHits += "dst $($img.dst)" }
-    if ((Get-TagOf $img.src) -eq 'latest') { $latestHits += "src $($img.src)" }
+    if (Test-Floating $img.dst) { $latestHits += "dst $($img.dst)" }
+    if (Test-Floating $img.src) { $latestHits += "src $($img.src)" }
 }
 if ($latestHits.Count -gt 0) {
-    foreach ($h in $latestHits) { Write-Host "ERROR: planned image uses latest: $h" -ForegroundColor Red }
+    foreach ($h in $latestHits) { Write-Host "ERROR: planned image uses latest, or has no tag or digest: $h" -ForegroundColor Red }
     Write-Host "Nothing was copied." -ForegroundColor Yellow
     exit 1
 }
