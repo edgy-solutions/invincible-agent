@@ -346,6 +346,7 @@ VERBS: list[dict[str, Any]] = [
     {
         "fn": "fin_variance_analysis",
         "verb": "mesh:finVarianceAnalysis",
+        "capability": "program-finance",
         "input_uri": FIN + "Program",
         "desc": (
             "A cost or schedule variance decomposed into the parts that produced it, drilled "
@@ -366,6 +367,7 @@ VERBS: list[dict[str, Any]] = [
     {
         "fn": "fin_eac_comparison",
         "verb": "mesh:finEacComparison",
+        "capability": "program-finance",
         "input_uri": FIN + "Program",
         "desc": (
             "All three recognised estimate-at-completion methods computed on one program at "
@@ -388,6 +390,7 @@ VERBS: list[dict[str, Any]] = [
     {
         "fn": "fin_eac_calculation",
         "verb": "mesh:finEacCalculation",
+        "capability": "program-finance",
         "input_uri": FIN + "Program",
         "desc": (
             "The forecast total cost at the finish by ONE NAMED FORMULA, stated together with "
@@ -411,6 +414,7 @@ VERBS: list[dict[str, Any]] = [
     {
         "fn": "fin_performance_indices",
         "verb": "mesh:finPerformanceIndices",
+        "capability": "program-finance",
         "input_uri": FIN + "PerformanceMeasurementBaseline",
         # ALSO ASKABLE OF THE PROGRAM. The subject above is what this verb MEASURES and
         # stays the primary; this is what a person NAMES. Measured 2026-09-02: every
@@ -438,6 +442,7 @@ VERBS: list[dict[str, Any]] = [
     {
         "fn": "fin_burn_rate",
         "verb": "mesh:finBurnRate",
+        "capability": "program-finance",
         "input_uri": FIN + "PerformanceMeasurementBaseline",
         # ALSO ASKABLE OF THE PROGRAM. The subject above is what this verb MEASURES and
         # stays the primary; this is what a person NAMES. Measured 2026-09-02: every
@@ -465,6 +470,7 @@ VERBS: list[dict[str, Any]] = [
     {
         "fn": "fin_variance_drivers",
         "verb": "mesh:finVarianceDrivers",
+        "capability": "program-finance",
         "input_uri": FIN + "ControlAccount",
         # ALSO ASKABLE OF THE PROGRAM. The subject above is what this verb MEASURES and
         # stays the primary; this is what a person NAMES. Measured 2026-09-02: every
@@ -493,6 +499,7 @@ VERBS: list[dict[str, Any]] = [
     {
         "fn": "fin_funding_status",
         "verb": "mesh:finFundingStatus",
+        "capability": "program-finance",
         "input_uri": FIN + "FundingLine",
         # ALSO ASKABLE OF THE PROGRAM. The subject above is what this verb MEASURES and
         # stays the primary; this is what a person NAMES. Measured 2026-09-02: every
@@ -522,6 +529,7 @@ VERBS: list[dict[str, Any]] = [
     {
         "fn": "fin_calendar_periods",
         "verb": "mesh:finCalendarPeriods",
+        "capability": "program-finance",
         "input_uri": FIN + "Program",
         "also_askable_of": [],
         "desc": (
@@ -541,6 +549,7 @@ VERBS: list[dict[str, Any]] = [
     {
         "fn": "fin_hierarchy_children",
         "verb": "mesh:finHierarchyChildren",
+        "capability": "program-finance",
         "input_uri": FIN + "Program",
         "also_askable_of": [],
         "desc": (
@@ -560,6 +569,7 @@ VERBS: list[dict[str, Any]] = [
     {
         "fn": "fin_drill_rows",
         "verb": "mesh:finDrillRows",
+        "capability": "program-finance",
         "input_uri": FIN + "Program",
         "also_askable_of": [],
         "desc": (
@@ -909,6 +919,7 @@ def _registration_calls() -> list[dict[str, Any]]:
             name=reg_name,
             description=v["desc"],
             verb=v["verb"],
+            capability=v["capability"],
             input_uri=subject_uri,
             output_uri=measures.OUTPUT_URI[v["fn"]],
             verb_synonyms=v["synonyms"],
@@ -924,6 +935,8 @@ def _registration_calls() -> list[dict[str, Any]]:
             name="engine_fin_finance",
             description=r.description or r.name,
             verb="mesh:" + r.verb,
+            capability=r.capability,  # the row's own, else the engine's (measure_verbs.ENGINE_CAPABILITY)
+            capability_reason=r.capability_reason,
             input_uri=_declared_input_uri(),
             output_uri=measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
             verb_synonyms=list(r.synonyms),
@@ -1049,6 +1062,8 @@ async def lifespan(app: FastAPI):
                 name=_call["name"],
                 description=_call["description"],
                 verb=_call["verb"],
+                capability=_call["capability"],
+                capability_reason=_call.get("capability_reason"),
                 input_uri=_call["input_uri"],
                 output_uri=_call["output_uri"],
                 verb_synonyms=_call["verb_synonyms"],
@@ -1083,6 +1098,7 @@ async def lifespan(app: FastAPI):
                 "confidently wrong answer reaches a verb."
             ),
             verb="mesh:resolveInstance",
+            capability="entity-resolution",
             input_uri=MESH + "InstanceIdentifier",
             output_uri=MESH + "InstanceResolution",
             verb_synonyms=["which program", "which control account", "which work package",
@@ -1124,6 +1140,7 @@ async def lifespan(app: FastAPI):
                 "unboundedness, never where nobody attempted enumeration."
             ),
             verb="mesh:enumerateInstances",
+            capability="entity-resolution",
             input_uri=MESH + "InstanceClass",
             output_uri=MESH + "InstanceEnumeration",
             verb_synonyms=["which programs", "list control accounts", "what work packages",

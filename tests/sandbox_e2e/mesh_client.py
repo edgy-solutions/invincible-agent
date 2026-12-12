@@ -120,6 +120,11 @@ async def orchestrate(
                             md = comp.get("markdown_content") if isinstance(comp, dict) else None
                             if md:
                                 final_text = (final_text or "") + md
+                        # The answer's account rides top-level when no component carries
+                        # markdown (a projected card); a document card already has it inline.
+                        _acct = payload.get("account_text")
+                        if isinstance(_acct, str) and _acct and _acct not in (final_text or ""):
+                            final_text = (final_text or "") + "\n\n" + _acct
                     if print_status:
                         print(f"  [{elapsed:5.1f}s] <{cur_event}>")
                 elif cur_event in ("text", "delta"):

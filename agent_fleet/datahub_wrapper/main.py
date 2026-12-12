@@ -685,6 +685,7 @@ async def lifespan(app: FastAPI):
                 "type does."
             ),
             verb="mesh:resolveInstance",
+            capability="entity-resolution",
             input_uri="http://invincible-agent/mesh#InstanceIdentifier",
             output_uri="http://invincible-agent/mesh#InstanceResolution",
             verb_synonyms=[
