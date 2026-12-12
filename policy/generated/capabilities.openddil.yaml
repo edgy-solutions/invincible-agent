@@ -1,8 +1,9 @@
 # GENERATED. DO NOT EDIT.
 # generated-by: scripts/generate_capability_file.py
 # source: iagent_pure.registration_sites.registered_verbs
-# iagent_mesh: 0.9.26
-# grouping: policy/capabilities.yaml
+# iagent_mesh: 0.9.29
+# capabilities: declared on each action
+# ids, SDK Protocols and not-yet-released: policy/capabilities.yaml
 capabilities:
 - id: program-finance
   title: Program finance measures
@@ -81,6 +82,7 @@ services:
   name: mesh:analyzeWithCodeAgent
   capability: none
   source: agent_fleet/restate_analyst/main.py
+  reason: the general fallback; it serves no named capability
 - kind: verb
   name: mesh:assessDeferralRisk
   capability: safety-risk
@@ -313,3 +315,19 @@ services:
   name: mesh:whichPartsDoesThisNoticeAffect
   capability: knowledge-lookup
   source: agent_fleet/ontology_service/main.py
+
+# Absent from the pinned release (iagent_mesh above); named by the SDK
+# source. Not services of this release.
+not_yet_released:
+- kind: protocol
+  name: InboundTokenSource
+  capability: identity-delegation
+  source: iagent-mesh-sdk mcp_server/bff_tools.py
+- kind: protocol
+  name: JWKSKeySource
+  capability: identity-delegation
+  source: iagent-mesh-sdk mcp_server/bff_tools.py
+- kind: protocol
+  name: TokenExchanger
+  capability: identity-delegation
+  source: iagent-mesh-sdk mcp_server/bff_tools.py
