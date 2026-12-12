@@ -23,7 +23,6 @@ Run: uv run --frozen --extra agent-fleet pytest tests/docs/test_every_registered
 """
 from __future__ import annotations
 
-import ast
 import re
 import sys
 from pathlib import Path
@@ -36,7 +35,7 @@ if str(_REPO / "src") not in sys.path:
 
 rdflib = pytest.importorskip("rdflib", reason="the agent-fleet extra carries rdflib")
 
-from iagent_pure.registration_sites import python_files, scan  # noqa: E402
+from iagent_pure.registration_sites import RESOLVERS, registered_verbs as _registry  # noqa: E402
 
 _CORPUS = _REPO / "setup" / "ontologies" / "docs_corpus.ttl"
 _MESH = "http://invincible-agent/mesh#"
@@ -47,75 +46,9 @@ _COMPACT = re.compile(r"^[a-z][a-zA-Z0-9]*:[a-z][A-Za-z0-9]*$")
 
 # ── the population ──────────────────────────────────────────────────────────────────────────────
 
-def _dict_verb_entries(path: Path) -> set[str]:
-    """Every `"verb": "<prefix>:<name>"` string entry in a dict literal in `path`. These are the
-    tables the table-driven engines iterate when they register."""
-    out: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Dict):
-            for k, v in zip(node.keys, node.values):
-                if (isinstance(k, ast.Constant) and k.value == "verb"
-                        and isinstance(v, ast.Constant) and isinstance(v.value, str)):
-                    out.add(v.value)
-    return out
-
-
-def _module_constant(path: Path, name: str) -> set[str]:
-    for node in ast.parse(path.read_text(encoding="utf-8")).body:
-        if (isinstance(node, ast.Assign) and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name
-                and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)):
-            return {node.value.value}
-    return set()
-
-
-def _graph_manifest_verbs() -> set[str]:
-    """graph_host registers `p["verb_iri"]` once per ratified manifest in `policy/graphs/`."""
-    import yaml
-
-    out = set()
-    for p in sorted((_REPO / "policy" / "graphs").glob("*.yaml")):
-        verb = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("verb")
-        if isinstance(verb, str):
-            out.add(verb)
-    return out
-
-
-def _in_file(rel: str):
-    return lambda: _dict_verb_entries(_REPO / rel)
-
-
-# file -> how its non-literal `verb=` is read. Named per file: adding a table-driven engine is a
-# red here until somebody says where its verbs live.
-_RESOLVERS = {
-    "agent_fleet/cost_agent/main.py": _in_file("agent_fleet/cost_agent/main.py"),
-    "agent_fleet/docs_agent/main.py": _in_file("agent_fleet/docs_agent/main.py"),
-    "agent_fleet/finance_agent/main.py": _in_file("agent_fleet/finance_agent/main.py"),
-    "agent_fleet/planning_agent/main.py": _in_file("agent_fleet/planning_agent/main.py"),
-    "agent_fleet/safety_agent/main.py": _in_file("agent_fleet/safety_agent/main.py"),
-    "agent_fleet/graph_host/main.py": _graph_manifest_verbs,
-    # `verb=_notice_parts.VERB` and `verb=_where_used.VERB`
-    "agent_fleet/ontology_service/main.py": lambda: (
-        _module_constant(_REPO / "agent_fleet/ontology_service/notice_parts.py", "VERB")
-        | _module_constant(_REPO / "agent_fleet/ontology_service/where_used.py", "VERB")),
-}
-
-
-def _sites():
-    return scan(python_files(_REPO / "agent_fleet", _REPO / "src"), root=_REPO)
-
-
 def registered_verbs() -> dict[str, str]:
     """verb -> the file that registers it, literal sites first, then the resolved tables."""
-    sites = _sites()
-    out = dict(sites.verbs)
-    for rel in sorted(sites.unresolved):
-        resolver = _RESOLVERS.get(rel)
-        if resolver is None:
-            continue  # reds in test_every_unresolved_registration_has_a_named_resolver
-        for verb in sorted(resolver()):
-            out.setdefault(verb, rel)
-    return out
+    return _registry(_REPO).verbs
 
 
 # ── the corpus ──────────────────────────────────────────────────────────────────────────────────
@@ -219,21 +152,21 @@ _ALLOWLIST = frozenset({
 # ── the population is real ──────────────────────────────────────────────────────────────────────
 
 def test_every_unresolved_registration_has_a_named_resolver():
-    missing = sorted(set(_sites().unresolved) - set(_RESOLVERS))
+    missing = _registry(_REPO).unresolved_without_resolver
     assert not missing, (
-        f"{missing} register a verb this gate cannot read: say where its verbs live in _RESOLVERS. "
+        f"{missing} register a verb this gate cannot read: say where its verbs live in registration_sites.RESOLVERS. "
         f"Skipping it would let every verb it registers pass the gate by being absent.")
 
 
-@pytest.mark.parametrize("rel", sorted(_RESOLVERS))
+@pytest.mark.parametrize("rel", sorted(RESOLVERS))
 def test_every_resolver_yields_a_compact_verb(rel):
-    got = _RESOLVERS[rel]()
+    got = RESOLVERS[rel](_REPO)
     assert got, f"the resolver for {rel} yields no verb: its table moved or was renamed"
     assert all(_COMPACT.match(v) for v in got), sorted(v for v in got if not _COMPACT.match(v))
 
 
 def test_no_resolver_is_left_over():
-    stale = sorted(set(_RESOLVERS) - set(_sites().unresolved))
+    stale = _registry(_REPO).resolvers_left_over
     assert not stale, f"{stale} no longer register through a computed verb; remove the resolver"
 
 

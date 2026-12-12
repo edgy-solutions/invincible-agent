@@ -53,6 +53,7 @@ import yaml
 from agent_fleet.restate_analyst import case_routing as R
 from agent_fleet.restate_analyst import decision_table as dt
 from agent_fleet.restate_analyst import workflow_definition as wd
+from agent_fleet.utils import output_rows as orows
 
 _REPO = Path(__file__).resolve().parents[1]
 _POLICY = _REPO / "policy"
@@ -420,7 +421,8 @@ def test_A_SEED_DEFINITION_AN_OVERLAY_REPLACES_STILL_LOADS(tmp_path, monkeypatch
 
 def _seed_dirs() -> "list[Path]":
     """Every seed directory a case-runner loader reads, from the loaders themselves."""
-    return [wd.definition_dirs()[0], dt.decision_dirs()[0], R.trigger_dirs()[0], wd.verb_dirs()[0]]
+    return [wd.definition_dirs()[0], dt.decision_dirs()[0], R.trigger_dirs()[0], wd.verb_dirs()[0],
+            orows.output_rows_dir()]
 
 
 def test_EVERY_SEED_DIRECTORY_A_LOADER_READS_IS_BAKED():
@@ -434,6 +436,6 @@ def test_EVERY_SEED_DIRECTORY_A_LOADER_READS_IS_BAKED():
 
 
 def test_THE_SEED_DIRECTORIES_ARE_DISTINCT():
-    """THE CONTROL: four loaders that all resolved to one directory would pass the arm above
+    """THE CONTROL: five loaders that all resolved to one directory would pass the arm above
     with one COPY line."""
-    assert len({d.resolve() for d in _seed_dirs()}) == 4
+    assert len({d.resolve() for d in _seed_dirs()}) == 5

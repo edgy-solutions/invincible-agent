@@ -25,11 +25,11 @@ pl = pytest.importorskip("polars")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from agent_fleet.finance_agent import asset_inputs, drill, lookups, measure_verbs, measures  # noqa: E402
+from agent_fleet.finance_agent import asset_inputs, drill, grouping, lookups, measure_verbs, measures  # noqa: E402
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from agent_fleet.finance_agent.slots import slots_for  # noqa: E402
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import (  # noqa: E402,F401
-    ALICE, ONE, ROW_URN, token, world,
+    ALICE, ONE, ROW_URN, token, world_ev,
 )
 from tests.finance.test_a_ranked_driver_opens_to_its_rows import _with_variance  # noqa: E402
 from tests.finance.test_the_built_ins_read_the_roles import (  # noqa: E402
@@ -58,10 +58,12 @@ def contract_raw(variant, *, versions=True, extra_grain=None):
     if versions:
         raw["columns"].append({"name": "version", "type": "string", "required": True, "nullable": False})
         raw["grain"] = [*raw["grain"], "version"]
-        raw["version_dimension"] = {"column": "version", "values": list(VERSIONS)}
+        raw["version_dimension"] = {"column": "version", "values": list(VERSIONS),
+        "label": "Version", "refers_to": {"class": "http://invincible-agent/fin#Version"}}
     if extra_grain:
         raw["columns"].append({"name": extra_grain, "type": "string", "required": True, "nullable": False})
         raw["grain"] = [*raw["grain"], extra_grain]
+        raw["dimensions"] = {**raw.get("dimensions", {}), extra_grain: {"label": extra_grain, "refers_to": "attribute"}}
     if variant == "legacy":
         raw["contract_id"] = cid
         return raw, {}
@@ -69,7 +71,8 @@ def contract_raw(variant, *, versions=True, extra_grain=None):
     version = raw.get("version_dimension")
     raw = renamed(raw, ren, cid)
     if version:
-        raw["version_dimension"] = {"column": ren[version["column"]], "values": version["values"]}
+        raw["version_dimension"] = {"column": ren[version["column"]], "values": version["values"],
+            "label": "Version", "refers_to": {"class": "http://invincible-agent/fin#Version"}}
     return raw, ren
 
 
@@ -110,14 +113,12 @@ def overlay_with_defaults(mp, tmp_path, defaults):
 
 
 @pytest.fixture(params=["legacy", "roles"])
-def vw(request, world, monkeypatch, tmp_path):
+def vw(request, world_ev, monkeypatch, tmp_path):
     """The two-program EV world, with variance in its rows, and the variant to serve it under."""
-    if world.contract.contract_id != "ev_fixture":
-        pytest.skip("the EV fixture's contract is what these tests extend")
-    world.variant = request.param
-    world.base = _with_variance(world.frame)
-    world.mp, world.tmp = monkeypatch, tmp_path
-    return world
+    world_ev.variant = request.param
+    world_ev.base = _with_variance(world_ev.frame)
+    world_ev.mp, world_ev.tmp = monkeypatch, tmp_path
+    return world_ev
 
 
 def serve(w, *, versions=True, only=None, **kw):
@@ -397,9 +398,12 @@ def test_6_with_versions_and_no_default_the_slot_is_mandatory_and_lists_the_vers
         assert slot["required"] is True and slot["kind"] == "spoken-mandatory", key
         assert slot["values"] == VERSIONS and "default" not in slot, key
     (enum,) = [s for s in slots_for(FN_E) if s["name"] == "method"]
-    for slots in found.values():  # the shape of the method enum, its values the contract's
-        assert {k: v for k, v in slots[0].items() if k not in ("name", "values", "description")} == {
-            k: v for k, v in enum.items() if k not in ("name", "values", "description")}
+    own = ("name", "values", "description", "label", "value_labels")
+    for slots in found.values():  # the shape of the method enum, its values and its words the contract's
+        assert {k: v for k, v in slots[0].items() if k not in own} == {
+            k: v for k, v in enum.items() if k not in own}
+        assert slots[0]["label"] == "Version" != enum["label"]
+        assert list(slots[0]["value_labels"]) == VERSIONS
 
 
 def test_6_with_a_default_the_slot_is_optional_and_carries_it(vw):
@@ -574,7 +578,8 @@ def test_9_the_version_column_is_its_own_dimension(variant, collides, tmp_path):
     column = ren.get(collides, collides)
     if column not in raw["grain"]:
         raw["grain"] = [*raw["grain"], column]
-    raw["version_dimension"] = {"column": column, "values": list(VERSIONS)}
+    raw["version_dimension"] = {"column": column, "values": list(VERSIONS),
+        "label": "Version", "refers_to": {"class": "http://invincible-agent/fin#Version"}}
     contract = write_contract(tmp_path, raw)
     problems = asset_inputs.contract_problems(contract)
     assert any("the version column is its own dimension" in p for p in problems), problems
@@ -614,3 +619,36 @@ def test_10_a_declared_state_measure_over_a_versioned_contract_is_refused_not_fa
     status, body = ask(vw, "fin_tcpi")
     assert status in (404, 422), body
     assert status != 500
+
+
+# -- 6. the version is not a dimension a built-in groups by (#702) -------------------------------------------
+
+def test_6_the_performance_indices_do_not_offer_the_version_to_group_or_filter_by(vw):
+    """The built-in reads ONE version (`_builtin_version`), so the version column is its own param, never a
+    dimension: grouped by it, there would be one group and a verdict that seemed to compare versions."""
+    contract = serve(vw)
+    version = contract.version_column
+    for control in ({"group_by": [version]}, {"filter": [{"dimension": version, "in": ["PMB"]}]}):
+        status, body = ask(vw, "fin_performance_indices", version="PMB", **control)
+        assert (status, body["detail"]) == (422, {"refused": "dimension_not_offered",
+                                                  "param": next(iter(control))}), control
+    # control: the work package, a grain column of the same contract, is offered and groups. The amounts are
+    # not additive over the version, and need not be: the read holds one, so nothing is summed over it.
+    package = next(c for c in contract.key if c not in (contract.scope, contract.period_column, version))
+    status, body = ask(vw, "fin_performance_indices", version="PMB", group_by=[package])
+    assert status == 200, body
+    assert body["controls"]["group_by"] == [package] and all("group" in r for r in body["rows"])
+
+
+def test_6_a_frame_that_holds_two_versions_is_still_refused_as_summing_over_the_version(vw):
+    """The version is held only when the read holds one: a frame of both versions would sum them."""
+    contract = serve(vw)
+    version = contract.version_column
+    package = next(c for c in contract.key if c not in (contract.scope, contract.period_column, version))
+    mine = vw.frame.filter(pl.col(contract.scope) == ONE)
+    with pytest.raises(grouping.Refused) as info:
+        asset_inputs.state_groups(mine, ONE, contract, group_by=[package], filters=[])
+    assert info.value.detail["refused"] == "not_additive" and info.value.detail["over"] == version
+    # control: one version's rows of the same frame group
+    assert asset_inputs.state_groups(mine.filter(pl.col(version) == "PMB"), ONE, contract,
+                                     group_by=[package], filters=[])

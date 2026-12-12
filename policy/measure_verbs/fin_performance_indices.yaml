@@ -4,3 +4,7 @@ measure_id: fin_performance_indices
 source: asset
 name: Performance indices (CPI, SPI)
 description: Cost and schedule performance indices per period and cumulative, with the quantities each ratio came from.
+inputs:
+  params:
+    group_by: {dimensions: declared, max: 2}
+    filter: {dimensions: declared}

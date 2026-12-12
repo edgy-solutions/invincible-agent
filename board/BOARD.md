@@ -387,4 +387,4 @@ Where it is: 5 blocked · 6 review · 2 claimed · 36 open · 34 done; next: Rul
 - [Tasking: the board for people — three additions (design note, not a dispatch)](items/01M6WGBQCN3Y7D2WPXQ66JM639.md) — invincible-agent/lane/01 · later · updated 2026-11-08
 - [Merge the answer-export loader into the export-profile loader](items/01M75A0S4X1E9T3N7WQ2D6HKZB.md) — invincible-agent/lane/saf · later · updated 2026-11-10
 - [dlt per-pipeline schedule skip guard filters by job name, so same-named pipelines hold each other's ticks](items/01M79K14NXEQWKF07G23XF4609.md) — unclaimed · later · PR dag-tools#39 · updated 2026-11-12
-- [Access-check time against group count](items/01M9289XBDAT3XSDWY4KR6DYRA.md) — unclaimed · later · updated 2026-12-05
+- [Access-check time against group count](items/01M9289XBDAT3XSDWY4KR6DYRA.md) — unclaimed · later · updated 2026-12-12

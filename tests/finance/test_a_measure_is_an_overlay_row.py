@@ -320,7 +320,12 @@ def test_5_the_envelope_is_the_builtins_plus_method(double, client):
     assert builtin.status_code == 200, builtin.text
     declared_keys = set(_ask(client).json())
     # `render` joined the declared envelope with the row's render block (spec RB); built-ins have none.
-    assert declared_keys == set(builtin.json()) | {"method", "render"}
+    # The performance indices' row opts in to group_by/filter (#702), so even its plain request says
+    # `controls` (and `grain` when the asset is the source): a card knows the controls are offered.
+    # fin_tcpi opts in to neither, so it carries neither.
+    opted_in = {"controls", "grain"}
+    assert "controls" in builtin.json()
+    assert declared_keys == (set(builtin.json()) - opted_in) | {"method", "render"}
 
 
 def test_5_a_budget_already_spent_is_undefined_with_its_reason(double, client, monkeypatch):

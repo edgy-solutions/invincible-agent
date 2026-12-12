@@ -19,6 +19,7 @@ out (`tests/fixtures/fin_program_c/`), and serves the engine over them. It holds
 
 from __future__ import annotations
 
+import copy
 import csv
 import dataclasses
 import io
@@ -143,6 +144,7 @@ class Sample:
     state_lists_version: bool = True
     flow_row: bool = True   # the declared dataset row beside the sample
     candidates: Callable[[dict], None] | None = lambda raw: None   # an edit of the candidates row; None: no row
+    beside: tuple = ()      # an edit of the flow row for each further dataset row to declare beside it
 
 
 def the_sample() -> Sample:
@@ -210,6 +212,10 @@ def write_layout(root: Path, s: Sample) -> Path:
                                      value={"minus": ["earn_amt", "cost_amt"]})
     if s.flow_row:
         (verbs / f"{FLOW}.yaml").write_text(yaml.safe_dump(flow, sort_keys=False), encoding="utf-8")
+    for change in s.beside:
+        raw = copy.deepcopy(flow)
+        change(raw)
+        (verbs / f"{raw['measure_id']}.yaml").write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
     if s.candidates is not None:
         raw = yaml.safe_load((base.C_DIR / "measure_verbs" / "fin_c_candidates.yaml").read_text(encoding="utf-8"))
         raw.update(measure_id=CANDIDATES, verb="finNotionalCandidates", name="Notional harbor variance candidates",
@@ -800,20 +806,120 @@ def _forecast_budget(rows):
             r["wp_budget"] = "125000"
 
 
-def test_a_budget_that_differs_by_version_is_answered_by_a_built_in_and_refused_by_a_dataset_row(tmp_path, monkeypatch):
-    """Section 6: the built-in holds the budget on the version it reads; the flow row holds it on every version."""
-    s = _mutate_rows(the_sample(), _forecast_budget)
-    quote = "wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget"
-    assert quote in refusal_quotes()
+COMPARE, WALK = "fin_notional_flow_compare", "fin_notional_walk_cv"
+
+
+def _compare_row(raw):
+    raw.update(measure_id=COMPARE, verb="finNotionalFlowCompare", name="Notional harbor version difference",
+               synonyms=["notional harbor version difference"], anti_synonyms=["notional harbor cost variance flow"],
+               description="Planned value in version_a less planned value in version_b, split down the departments.")
+    raw["inputs"]["params"] = {p: {"required": True} for p in ("program_id", "version_a", "version_b")}
+    raw["inputs"]["dataset"]["value"] = {"compare": {"column": "plan_amt", "by": "plan_rev"}}
+    del raw["render"]["walk_labels"]  # its ends are the two versions the caller names
+
+
+def _walk_row(raw):
+    raw.update(measure_id=WALK, verb="finNotionalWalkCostVariance", name="Notional harbor cost variance walk",
+               synonyms=["notional harbor cost variance walk"], anti_synonyms=["notional harbor cost variance flow"])
+    raw["render"].update(shape="WATERFALL", walk_labels={"start": "Actual cost", "end": "Earned value"})
+    raw["menu"]["archetype"] = "mesh:Waterfall"
+
+
+def _edges(body):
+    return {tuple(r["target"]): (Decimal(r["value_exact"]), r["sign"]) for r in body["rows"]}
+
+
+def _differences(rows):
+    """The oracle of the compare row: each path's planned value in REV-A less its planned value in REV-B."""
+    out = {}
+    for r in rows:
+        amount = Decimal(r["plan_amt"]) * (1 if r["plan_rev"] == "REV-A" else -1)
+        for path in ((PROGRAM,), (PROGRAM, r["dept"]), (PROGRAM, r["dept"], r["cam_code"])):
+            out[path] = out.get(path, 0) + amount
+    return out
+
+
+def _dataset_rows_answer(w, rows):
+    """The flow, the walk and the compare row over `rows`, each against its oracle."""
+    for version in VERSIONS:
+        want = {p: (base.cents(v), s) for p, (v, s, _) in base.flow_edges(oracle_rows(rows), PROGRAM, version).items()}
+        status, body = w.ask(FLOW, version=version)
+        assert status == 200 and _edges(body) == want, (version, status, body)
+        status, body = w.ask(WALK, version=version)
+        assert status == 200 and _edges(body) == want, (version, status, body)
+    status, body = w.ask(COMPARE, version_a="REV-A", version_b="REV-B")
+    assert status == 200, body
+    got = {p: v if s == "positive" else -v for p, (v, s) in _edges(body).items()}
+    assert {p: v for p, v in got.items() if v} == {p: v for p, v in _differences(rows).items() if v}
+
+
+def test_a_budget_that_differs_by_version_is_answered_by_every_kind_of_row(tmp_path, monkeypatch):
+    """Section 6: the budget is held within each version, so each answer has its version's budget."""
+    s = dataclasses.replace(_mutate_rows(the_sample(), _forecast_budget), beside=(_compare_row, _walk_row))
     with serve(tmp_path / "by_version", s, monkeypatch) as w:
         for version, budget in (("REV-A", 270000), ("REV-B", 275000)):
             status, body = w.ask("fin_eac_calculation", method="CPI", version=version)
             assert status == 200, body
             assert Decimal(body["rows"][0]["bac_exact"]) == budget, version
-            status, body = w.ask(FLOW, version=version)
-            assert status == 502 and quote in json.dumps(body), (version, status, body)
-    with serve(tmp_path / "control", the_sample(), monkeypatch) as w:  # control: one budget, and the row answers
-        assert w.ask(FLOW, version="REV-A")[0] == 200
+        _dataset_rows_answer(w, s.rows)
+
+
+def test_a_budget_split_in_one_version_is_refused_by_a_dataset_row_that_asked_for_the_other(tmp_path, monkeypatch):
+    """Section 6: two budgets in REV-A refuse every dataset row, whichever version it names. A built-in holds only
+    the version it reads, so over REV-B it answers."""
+    quote = "wp_budget is not determined by charge_code: one charge_code carries more than one wp_budget"
+    assert quote in refusal_quotes()
+    s = dataclasses.replace(_mutate_rows(the_sample(), _vary_budget), beside=(_compare_row, _walk_row))
+    with serve(tmp_path / "split", s, monkeypatch) as w:
+        for fn, args in ((FLOW, {"version": "REV-A"}), (FLOW, {"version": "REV-B"}), (WALK, {"version": "REV-B"}),
+                         (COMPARE, {"version_a": "REV-A", "version_b": "REV-B"})):
+            status, body = w.ask(fn, **args)
+            assert status == 502 and quote in json.dumps(body), (fn, args, status, body)
+        assert w.ask("fin_eac_calculation", method="CPI", version="REV-A")[0] == 502
+        assert w.ask("fin_eac_calculation", method="CPI", version="REV-B")[0] == 200
+
+
+def _moved_account(rows):
+    """In REV-B alone, one work package sits under the other department's control account."""
+    to = next(r for r in rows if r["dept"] == "FITOUT-SHOP")
+    for r in rows:
+        if r["charge_code"] == "WP-HULL-1" and r["plan_rev"] == "REV-B":
+            r["dept"], r["cam_code"] = to["dept"], to["cam_code"]
+
+
+def test_a_work_package_that_moves_between_versions_is_answered_and_listed_in_both_places(tmp_path, monkeypatch):
+    """Section 6: the rows answer, the hierarchy lookup lists both places and refuses the element itself, and the
+    dimension search still lists the members."""
+    s = dataclasses.replace(_mutate_rows(the_sample(), _moved_account), beside=(_compare_row, _walk_row))
+    places = {(r["dept"], r["cam_code"]) for r in s.rows if r["charge_code"] == "WP-HULL-1"}
+    assert len(places) == 2, "control: the package moves"
+    with serve(tmp_path / "moved", s, monkeypatch) as w:
+        _dataset_rows_answer(w, s.rows)
+        status, body = w.ask("fin_hierarchy_children", element=PROGRAM, depth=3)
+        assert status == 200, body
+        listed = {(d["name"], c["name"]) for d in body["children"] for c in d["children"]
+                  if "WP-HULL-1" in {t["name"] for t in c["children"]}}
+        assert listed == places
+        status, body = w.ask("fin_hierarchy_children", element="WP-HULL-1")
+        assert status == 422 and body["detail"]["error"] == "element_ambiguous", (status, body)
+        found = _search(w, "/enumerate_instances", {"class_uri": DIMENSIONS["charge_code"], "limit": 10_000})
+        mine = [m["label"] for m in found["members"] if "provenance" in m]
+        assert set(mine) == {r["charge_code"] for r in s.rows} and mine.count("WP-HULL-1") == 2
+
+
+def _split_account(rows):
+    next(r for r in rows if r["charge_code"] == "WP-HULL-1" and r["plan_rev"] == "REV-B")["cam_code"] = "CAM-OTHER"
+
+
+def test_a_work_package_in_two_accounts_of_one_version_is_refused_by_the_lookup_and_the_search(tmp_path, monkeypatch):
+    with serve(tmp_path / "split", _mutate_rows(the_sample(), _split_account), monkeypatch) as w:
+        status, body = w.ask("fin_hierarchy_children", element=PROGRAM, depth=3)
+        assert status == 502 and "cam_code is not determined by charge_code" in json.dumps(body), (status, body)
+        w._bearer(WHO)
+        r = w.client.post("/enumerate_instances", json={"class_uri": DIMENSIONS["charge_code"], "limit": 10_000,
+                                                        "user_email": WHO},
+                          headers={"Authorization": f"Bearer {token(WHO)}"})
+        assert not [m for m in r.json().get("members", []) if "provenance" in m], r.text
 
 
 def test_the_state_rows_and_the_candidates_row_answer_in_each_version_when_the_budget_differs(tmp_path, monkeypatch):

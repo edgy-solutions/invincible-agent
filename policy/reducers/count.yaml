@@ -1,0 +1,9 @@
+# One reducer, one function, one row (the aggregation page, section 2). Adding a reducer is a code change
+# plus a reviewed row, never a prompt change. `count` counts distinct members by IRI and reads no figure,
+# so it applies to every row, measures or none (C1); its result is a count, additive over nothing (C3).
+name: count
+function: count
+operands: members_of_a_set
+applies_when: always
+result_unit: count
+result_additive_over: []

@@ -50,6 +50,13 @@ def _member(monkeypatch):
     monkeypatch.setattr(fmain, "can_view_program", lambda program, caller_id, **kw: True)
 
 
+def _on_the_seed(series):
+    """A verb's declared series as the seed's answer states it: the declaration says "contract" (the
+    word the output rows use), and every answer says the currency of its rows, which on the seed is
+    `SEED_CURRENCY`. An entry that declares no unit stays without one."""
+    return [({**s, "unit": measures.SEED_CURRENCY} if "unit" in s else dict(s)) for s in series]
+
+
 def _envelope(fn: str) -> dict:
     """The response body `/measure/<fn>` builds, via the app itself rather than a copy of it."""
     from fastapi.testclient import TestClient
@@ -81,8 +88,11 @@ def test_the_measure_response_BODY_carries_every_declared_envelope_field():
     """
     for fn, decl in measures.SERIES.items():
         body = _envelope(fn)
-        assert body.get("series") == decl, (
+        assert body.get("series") == _on_the_seed(decl), (
             f"{fn}: `series` on the wire is {body.get('series')!r}, declared {decl!r}"
+        )
+        assert all(s.get("unit") != measures.CONTRACT for s in body["series"]), (
+            f"{fn}: the word `contract` reached the wire as a series unit"
         )
     for fn, ref in measures.REFERENCE.items():
         assert _envelope(fn).get("reference") == ref, f"{fn}: `reference` absent or altered"
@@ -566,14 +576,17 @@ def test_EVERY_table_the_ENVELOPE_BUILDER_reads_is_asserted_on_the_wire():
     """TOTAL BY CONSTRUCTION rather than by a coverage register: the population is the
     builder's own source, so a ninth table added there arrives under this arm with no edit
     here, and there is no hand-written excuse list to go stale against a table that later
-    starts travelling. OUTPUT_URI, VALUE_UNIT and VALUE_LABEL reach the wire and were
-    asserted nowhere before this arm.
+    starts travelling. OUTPUT_URI and VALUE_LABEL reach the wire and were asserted nowhere before
+    this arm. (`value_unit` is no longer a table's: its measure row declares it, and
+    `test_value_unit_is_on_the_wire_iff_the_verbs_ROW_declares_a_unit` holds it.)
     """
     gaps: list[str] = []
     for table in sorted(_envelope_tables()):
         decl = getattr(measures, table)
         for fn in sorted(set(decl) - {"fin_drill_rows"}):  # a page of rows, not a measure envelope: its own seals
             expected = decl[fn]
+            if table == "SERIES":
+                expected = _on_the_seed(expected)
             body = _envelope(fn)
             if callable(expected):
                 rows = getattr(measures, fn)(_STATE, program_id="NP-MERIDIAN", **_KW.get(fn, {}))
@@ -601,6 +614,33 @@ def test_EVERY_table_the_ENVELOPE_BUILDER_reads_is_asserted_on_the_wire():
     assert not gaps, "declared by the engine, and did not arrive:\n  " + "\n  ".join(gaps)
 
 
+def test_value_unit_is_on_the_wire_iff_the_verbs_ROW_declares_a_unit():
+    """THE ARM THAT HELD `VALUE_UNIT`, moved 12-07 when the unit moved into the measure rows (Chris's
+    ruling "Move unit into the rows"). The same three things, now from the ROWS: `value_unit` is on the wire
+    iff the verb's measure row declares a `unit`; it is a three-letter currency code, never the word
+    `contract`; and over the seed it is the seed's currency. The population is every verb of
+    `measures.OUTPUT_URI` but `fin_drill_rows` (a page of rows, not a measure envelope)."""
+    from agent_fleet.finance_agent import measure_verbs
+    rows = {r.measure_id: r for r in measure_verbs.load_measure_sources()}
+    gaps: list[str] = []
+    for fn in sorted(set(measures.OUTPUT_URI) - {"fin_drill_rows"}):
+        body = _envelope(fn)
+        declared = bool(rows[fn].unit)
+        if not declared:
+            if "value_unit" in body:
+                gaps.append(f"{fn}: its row declares no unit and `value_unit` is on the wire")
+        elif "value_unit" not in body:
+            gaps.append(f"{fn}: its row declares `unit: {rows[fn].unit}` and the body carries no `value_unit`")
+        elif not re.fullmatch(r"[A-Z]{3}", str(body["value_unit"])) or body["value_unit"] == measures.CONTRACT:
+            gaps.append(f"{fn}: `value_unit` is {body['value_unit']!r}, not a currency code")
+        elif body["value_unit"] != measures.SEED_CURRENCY:
+            gaps.append(f"{fn}: `value_unit` is {body['value_unit']!r} over the seed, "
+                        f"{measures.SEED_CURRENCY!r} expected")
+    assert any(r.unit for r in rows.values()) and any(not r.unit for r in rows.values()), (
+        "the control is gone: some row must declare a unit and some must not")
+    assert not gaps, "declared by the engine, and did not arrive:\n  " + "\n  ".join(gaps)
+
+
 def test_every_envelope_table_emits_UNDER_ITS_OWN_LOWERCASED_NAME():
     """THE ASSUMPTION THE ARM ABOVE RESTS ON, sealed instead of trusted. `table.lower()` is
     how that arm knows which body key to compare, so a table emitting under some other key
@@ -618,8 +658,11 @@ def test_every_envelope_table_emits_UNDER_ITS_OWN_LOWERCASED_NAME():
     )
 
 
+# `VALUE_UNIT` removed 12-07, by a DELIBERATE EDIT: the unit moved into the measure rows (Chris's ruling
+# "Move unit into the rows") and the envelope builder no longer reads a table for it. The arm that held it
+# is `test_value_unit_is_on_the_wire_iff_the_verbs_ROW_declares_a_unit`.
 _TRAVELS_TODAY = frozenset(
-    {"OUTPUT_URI", "VALUE_UNIT", "VALUE_LABEL", "SERIES", "REFERENCE", "VERDICT", "SUMMARY"}
+    {"OUTPUT_URI", "VALUE_LABEL", "SERIES", "REFERENCE", "VERDICT", "SUMMARY"}
 )
 
 
@@ -627,7 +670,7 @@ def test_the_envelope_POPULATION_ONLY_GROWS():
     """THE RATCHET, and it exists because deriving a population from its consumer has one
     blind spot: a table DELETED from the builder leaves the population, and the arm above then
     iterates a smaller set and passes. The derivation cannot see its own subject being
-    removed. So the seven names that travel today are written down once -- the register may
+    removed. So the six names that travel today are written down once -- the register may
     grow without an edit here and may never shrink silently.
 
     MEASURED 2026-09-26, AND THEN RE-MEASURED THE SAME DAY WITH A MUTANT THAT ACTUALLY TESTS IT.
@@ -779,7 +822,12 @@ def _composer_dicts(name: str) -> list[ast.Dict]:
 # `version` and `version_source` (a version-parameterised built-in): a SCALAR each, spread through
 # `{key: name} if name else {}` so an unversioned answer is byte-identical to before. They read no
 # declaration table; the value on the wire is asserted in test_a_built_in_reads_one_version.py.
-_SCALAR_SPREAD = frozenset({"version", "version_source"})
+# `grain` and `controls` (a built-in whose row opts in to group_by/filter) are the same: conditional
+# spreads reading no table; their values are asserted in test_group_by_builtin_indices.py.
+# `value_unit` joined 12-07 (the unit moved into the measure rows): the same conditional spread, gated on
+# the verb's ROW declaring a unit; its value on the wire is asserted in
+# `test_value_unit_is_on_the_wire_iff_the_verbs_ROW_declares_a_unit`.
+_SCALAR_SPREAD = frozenset({"version", "version_source", "grain", "controls", "value_unit"})
 
 
 def _scalar_spread_keys(builder: ast.Dict) -> set[str]:
@@ -1281,9 +1329,9 @@ def test_the_wire_gap_detector_and_its_prose_stripper_can_actually_FAIL():
     """THE CONTROL, on data this file owns. A detector returning None for everything reads
     exactly like a clean wire, and a stripper that strips nothing reads exactly like one that
     works -- this file has already paid once for a token matched in prose about itself."""
-    assert _wire_gap("VALUE_UNIT", "f", "USD", {"value_unit": "USD"}) is None
-    assert _wire_gap("VALUE_UNIT", "f", "USD", {}), "an absent key read as present"
-    assert _wire_gap("VALUE_UNIT", "f", "USD", {"value_unit": "EUR"}), "a wrong value read as right"
+    assert _wire_gap("VALUE_LABEL", "f", "Burn", {"value_label": "Burn"}) is None
+    assert _wire_gap("VALUE_LABEL", "f", "Burn", {}), "an absent key read as present"
+    assert _wire_gap("VALUE_LABEL", "f", "Burn", {"value_label": "Plan"}), "a wrong value read as right"
     assert _wire_gap("SUMMARY", "f", {"n": 3}, {"n": 3}) is None
     assert _wire_gap("SUMMARY", "f", {"n": 3}, {"n": 2}), "a wrong count read as right"
     assert _wire_gap("SUMMARY", "f", {"n": 3}, {}), "a dropped summary read as delivered"
@@ -1514,12 +1562,84 @@ def test_every_archetype_cortex_can_draw_has_SOME_projector_path():
     # INSTANCES_BY_PROPERTY LEFT THIS SET 2026-10-08 (roll #23). It was never hardened: no BAML
     # renderer serves it, and the only one drawn came from a gateway feeder that hand-sets the
     # archetype. It is now in _PROJECTED_ARCHETYPES, so the excuse would only hide its removal.
-    orphans = sorted(set(declared) - projected - hardened)
+    orphans = sorted(set(declared) - projected - hardened - _cortex_proposed_archetypes())
     assert not orphans, (
         f"{len(orphans)} archetype(s) cortex declares with NO backend projection path: "
         f"{orphans}. Each degrades to KNOWLEDGE_DOCUMENT silently. Add a projector entry, or "
-        f"add it to the hardened-renderer set in this test if a BAML renderer serves it."
+        f"add it to the hardened-renderer set in this test if a BAML renderer serves it. If cortex "
+        f"proposed the card and nothing serves it yet, cortex marks its contract `proposed: true`."
     )
+
+
+#: CORTEX-PROPOSED AND UNSERVED is read from cortex's own contract, never listed here by name.
+#: This is not the hardened set: that set means "a BAML renderer serves it", which would be a
+#: false reason for a card nothing serves. cortex writes `proposed: true` in the contract object
+#: of a card whose payload shape it hand-built ahead of any producer (first: MODEL_EXPLANATION,
+#: mesh:explainModel, ADR-0057 Proposed, behind the modelCanvas flag). A projector for such a card
+#: would have to invent the wire shape, and building the producer is the architect's call.
+_PROPOSED_MARK = re.compile(r"^\s*proposed:\s*true\b", re.M)
+
+
+def _cortex_proposed_archetypes() -> set:
+    """Archetypes whose cortex contract file carries `proposed: true`."""
+    out = set()
+    if not _CORTEX_DIR.is_dir():
+        return out
+    for p in _cortex_contract_files(_CORTEX_DIR):
+        src = p.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r'archetype:\s*"([A-Z_]+)"', src)
+        if m and _PROPOSED_MARK.search(src):
+            out.add(m.group(1))
+    return out
+
+
+def _proposed_but_projected() -> list:
+    """The cards cortex marks `proposed: true` that the backend projects today: the ratchet's one
+    check, shared with its can-fail control so the control exercises the same line."""
+    projected = set(_projector_passthrough()) | set(_flat_archetypes())
+    return sorted(_cortex_proposed_archetypes() & projected)
+
+
+def test_a_proposed_archetype_has_no_projector_path_yet():
+    """THE RATCHET on the exemption. The day a projector serves a card cortex marked proposed, the
+    mark is false and must come off in cortex; until then the projector-path check never sees the
+    card at all."""
+    if not _cortex_declared_archetypes():
+        pytest.skip("cortex-ui not checked out beside this repo")
+    served = _proposed_but_projected()
+    assert not served, (
+        f"cortex marks these `proposed: true` and the backend now projects them: {served}. "
+        f"Tell cortex to remove the mark from their contracts."
+    )
+
+
+def test_the_proposed_mark_is_read_from_a_contract(tmp_path, monkeypatch):
+    """THE CONTROL: the parser finds the mark in a contract object and nowhere else."""
+    pkg = tmp_path / "src" / "archetypes"
+    (pkg / "marked").mkdir(parents=True)
+    (pkg / "marked" / "contract.ts").write_text(
+        'export const c = {\n  archetype: "MARKED_CARD",\n  proposed: true,\n};\n', encoding="utf-8")
+    (pkg / "plain").mkdir()
+    (pkg / "plain" / "contract.ts").write_text(
+        'export const c = {\n  archetype: "PLAIN_CARD",\n  // proposed: true in a comment\n'
+        '  fields: { x: { required: true } },\n};\n', encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "_CORTEX_DIR", tmp_path)
+    assert _cortex_proposed_archetypes() == {"MARKED_CARD"}
+
+
+def test_the_ratchet_reports_a_marked_card_the_backend_projects(tmp_path, monkeypatch):
+    """THE RATCHET'S CAN-FAIL CONTROL. A tmp contract marks a card the backend projects TODAY,
+    read from the projector rather than typed, and the ratchet's own check must report it. Without
+    this, a check that never reports anything passes the ratchet for ever."""
+    projected = sorted(_projector_passthrough())
+    assert projected, "the projector passes nothing through; the control has no card to mark"
+    card = projected[0]
+    pkg = tmp_path / "src" / "archetypes" / "marked"
+    pkg.mkdir(parents=True)
+    (pkg / "contract.ts").write_text(
+        f'export const c = {{\n  archetype: "{card}",\n  proposed: true,\n}};\n', encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "_CORTEX_DIR", tmp_path)
+    assert _proposed_but_projected() == [card]
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1856,6 +1976,15 @@ _MIRROR_GAPS_AT_RATIFICATION = {
     # ContributionRanking, safety:FailureTrend -> MultiSeries) were deleted on the join to master
     # 2026-10-09: cortex-ui master binds both (cortex PR #1, `assembleCapabilities.ts`), and the
     # ratchet below reddened exactly as the staging note said it would.
+    #
+    # BACKEND ADVERTISES, FRONTEND DOES NOT BIND — 2, both fin: lookups, staged 2026-12-12.
+    # engine-fin's two lookups have been advertised since bf2e3eca (2026-11-25). cortex binds from
+    # the served `menu:` block at the DERIVED_BINDINGS migration, and under the 11-07 rule it adds
+    # no hand-written binding. Until then, a lookup answer has no component bound to it and draws as
+    # KNOWLEDGE_DOCUMENT. A binding sooner than the migration is the architect's call. The ratchet
+    # below deletes these entries when the served binding lands.
+    (_expand("fin:FiscalCalendarPeriods"), _MESH + "InstancesByProperty"),
+    (_expand("fin:HierarchyChildren"), _MESH + "InstancesByProperty"),
 }
 
 
@@ -2127,7 +2256,7 @@ def test_every_prefix_EITHER_mirror_USES_can_actually_be_EXPANDED():
 # every landmark key and is NOT routed; the decoy module `other` is not measures.
 _DOCTORED_MAIN = """
 import measures as m
-from agent_fleet.finance_agent.measures import VALUE_UNIT as VU
+from agent_fleet.finance_agent.measures import REFERENCE as REF
 import entities as other
 
 
@@ -2142,9 +2271,9 @@ def run_measure(fn):
         "measure": fn,
         "rows": rows,
         "data_provenance": prov,
-        "by_alias": m.VALUE_UNIT[fn],
+        "by_alias": m.VERDICT[fn],
         "by_getattr": getattr(m, "SERIES")[fn],
-        "by_direct_name": VU[fn],
+        "by_direct_name": REF[fn],
         "from_another_module": other.NOT_A_TABLE,
         "through_a_local": held[fn],
     }
@@ -2184,8 +2313,8 @@ def test_the_BUILDER_SELECTOR_and_the_BINDING_RESOLVER_can_actually_FAIL():
         "the resolver bound the name `measures` against a source that never imports it under that "
         "name -- the module name is typed in somewhere"
     )
-    assert direct == {"VU": "VALUE_UNIT"}, (
-        f"the resolver did not bind `from ...measures import VALUE_UNIT as VU`: {direct} -- a table "
+    assert direct == {"REF": "REFERENCE"}, (
+        f"the resolver did not bind `from ...measures import REFERENCE as REF`: {direct} -- a table "
         f"imported by name reads as a bare local and is invisible to the population"
     )
 
@@ -2199,9 +2328,9 @@ def test_the_BUILDER_SELECTOR_and_the_BINDING_RESOLVER_can_actually_FAIL():
     # EVERY SPELLING, AND NOTHING FROM ANOTHER MODULE. Dropping the alias guard admits
     # `other.NOT_A_TABLE` and `DECOY` and reds here.
     refs = _table_refs(builder, (aliases, direct))
-    assert refs == {"VALUE_UNIT", "SERIES"}, (
+    assert refs == {"VERDICT", "SERIES", "REFERENCE"}, (
         f"the resolver read {sorted(refs)} from the doctored builder, expected "
-        f"['SERIES', 'VALUE_UNIT'] -- alias, getattr and direct-name spellings must all count, and "
+        f"['REFERENCE', 'SERIES', 'VERDICT'] -- alias, getattr and direct-name spellings must all count, and "
         f"an uppercase attribute on another module must not"
     )
 
@@ -2369,9 +2498,9 @@ def _doctored_builder(*lines: str) -> str:
 
 
 _OPERANDS_ACCEPTED = {
-    "no merge at all": _doctored_builder('"value_unit": measures.VALUE_UNIT[fn],'),
+    "no merge at all": _doctored_builder('"value_label": measures.VALUE_LABEL[fn],'),
     "a dict literal, merged conditionally": _doctored_builder(
-        '**({"value_unit": measures.VALUE_UNIT[fn]} if fn in measures.VALUE_UNIT else {}),'
+        '**({"value_unit": unit} if measure_verbs.row_unit(SOURCES.get(fn)) else {}),'
     ),
     "the accounted table, called, or-ed and merged": _doctored_builder(
         "**(measures.SUMMARY[fn](rows) or {} if fn in measures.SUMMARY else {}),"

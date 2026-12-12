@@ -181,6 +181,39 @@ class SupervisorQueryConfig(Config):
     parent_span_id: str = ""
 
 
+#: PLANNING OFF. When this is on, `create_task_plan` makes no `/plan` call (the DecomposeQuery
+#: model call) and the plan is ONE task: the person's whole question, unreworded. Unset is off,
+#: which is today's behaviour. The person, their token and their domains travel on the run's
+#: config, not on the plan, so every later leg is unchanged.
+#:
+#: What only `/plan` supplied, and is absent while this is on:
+#:   * the HUD's concepts (`extracted_concepts`) and the task's `target_persona` are empty, as
+#:     on the gateway's one-task plan for an answered ask;
+#:   * Engine O is no longer reached in this op, so an outage surfaces at the subtask's
+#:     `/resolve` and verb legs (unreachable, then `infra_error`), not as a failure here.
+PLANNING_OFF_FLAG = "IAGENT_ROUTING_SKIP_PLAN"
+
+
+def _planning_off() -> bool:
+    """1, true, yes or on. Unset or empty is off; anything else but a plain "off" warns and is
+    off. The same reading as the other `IAGENT_ROUTING_*` switches, read per run."""
+    raw = (os.getenv(PLANNING_OFF_FLAG) or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw not in ("", "0", "false", "no", "off"):
+        logger.warning("%s=%r is not 1/true/yes/on; it is OFF", PLANNING_OFF_FLAG, raw)
+    return False
+
+
+def _one_task_plan(user_query: str) -> Dict[str, Any]:
+    """The plan without a planner: one task whose `sub_query` is the question VERBATIM. Composing
+    anything here would be the rewrite planning off exists to remove."""
+    return {
+        "tasks": [{"target_persona": "", "sub_query": user_query}],
+        "extracted_concepts": [],
+    }
+
+
 @op(out=DynamicOut(Dict[str, Any]))
 @step_spanned("supervisor.create_task_plan")
 def create_task_plan(context, config: SupervisorQueryConfig):
@@ -197,6 +230,9 @@ def create_task_plan(context, config: SupervisorQueryConfig):
         except Exception as e:
             logger.error(f"Failed to parse task_plan_json: {e}")
             raise e
+    elif _planning_off():
+        logger.info("Planning is off (%s): one task, the question as asked", PLANNING_OFF_FLAG)
+        plan = _one_task_plan(config.user_query)
     else:
         logger.info("Calling Engine O for task planning")
         # svc:supervisor via the helper THIS MODULE ALREADY DEFINES and already applies at the two
@@ -1174,6 +1210,8 @@ def _classify_route(
         for v in (compatible_verbs or [])
         if v.get("verb_iri")
     }
+    # follow-on verb -> the verb whose rows it runs on; {} when none was offered.
+    follow_on_of = {v["verb_iri"]: v["follows"] for v in compatible_verbs or [] if v.get("follows")}
 
     # When the subject is resolved AND Neo4j returns ZERO compatible
     # verbs, that's a hard no-match: no engine in the registry can
@@ -1255,6 +1293,7 @@ def _classify_route(
                 # which is exactly the pre-widening behaviour, so an engine-o that has
                 # not yet learned the field keeps working and reads the old story.
                 "verb_compatibility": verb_compatibility,
+                "follow_on_of": follow_on_of,
                 # The person the read is attributed to. Engine-o's predicate search is the
                 # second route behind ONTOLOGY_CLASS_POOL_VIA_MESH, and with that flag on the
                 # mesh arm refuses a blank subject rather than minting an anonymous person --
@@ -2290,6 +2329,14 @@ from iagent_pure.predicate_routing import (
 # supervisor and the unit tests can each import it without standing up the others.
 from iagent_pure.primary_selection import pick_primary
 from iagent_pure.engine_abstain import route_status_for
+from iagent_pure.unplaced_phrases import unplaced_phrases
+from iagent_pure.answer_account import (
+    UNREACHABLE as _ACCT_UNREACHABLE,
+    abstain_entry,
+    account_entry,
+    account_from_results,
+    render_account,
+)
 # The R-076 reader, shared with the gateway so both paths agree on what a request is.
 from iagent_pure import acceptance_request
 from iagent_pure.slot_acceptance import (
@@ -2484,6 +2531,9 @@ class _FillResult(NamedTuple):
     # outcome (filled, defaulted, unavailable); `FILL_SLOTS_REFUSED` is engine-o's 422
     # `no_person`. Defaulted so the honest-empty `_FillResult({}, {})` keeps its shape.
     fill_slots: str = ""
+    # Engine O's STRUCTURED refusals (`{name, reason, spoken}`): a stated slot value the filler
+    # offered and the engine did not accept. Carried so the answer records them, not only a log.
+    refusals: tuple = ()
 
 
 # RULED 2026-10-16 (Chris): keep "never raise" -- routing must not break on a slot extractor;
@@ -2620,7 +2670,30 @@ def _fill_slots_from_query(
                 verb_iri, name, rec.get("outcome"), rec.get("spoken", ""),
                 len(rec.get("candidates") or []),
             )
-    return _FillResult(slots, resolution)
+    refusals = tuple(
+        {"name": r["name"], "reason": r.get("reason", ""), "spoken": r.get("spoken")}
+        for r in (body.get("refusals") or [])
+        if isinstance(r, dict) and isinstance(r.get("name"), str) and r["name"]
+    ) if isinstance(body.get("refusals") or [], list) else ()
+    return _FillResult(slots, resolution, "", refusals)
+
+
+def _refused_slot_records(acceptance, extraction, not_extracted) -> list:
+    """The `refused_slots` metadata: acceptance, then extraction, then not-extracted records,
+    each tagged with its `stage`, one row per slot name (the earliest stage wins)."""
+    out: list = []
+    seen: set = set()
+    for r in acceptance:
+        out.append({"name": r.name, "reason": r.reason, "spoken": r.spoken, "stage": "acceptance"})
+        seen.add(r.name)
+    for stage, recs in (("extraction", extraction), ("not_extracted", not_extracted)):
+        for r in recs:
+            if r["name"] in seen:
+                continue
+            seen.add(r["name"])
+            out.append({"name": r["name"], "reason": r["reason"], "spoken": r["spoken"],
+                        "stage": stage})
+    return out
 
 
 def _log_subtask_sources_asset(
@@ -2752,6 +2825,57 @@ def _log_subtask_review_request_asset(
 
 
 _RELAYED_REFUSAL_STATUSES = (401, 403, 409)
+
+
+def _account_of(sub_query, expert_response, refused: list) -> Optional[Dict[str, Any]]:
+    """The answer's account for one subtask result. Never raises into the answer."""
+    try:
+        return account_entry(
+            dict(sub_query=sub_query, expert_response=expert_response), refused)
+    except Exception:  # noqa: BLE001 -- the account must never break a dispatch
+        logger.warning("execute_subtask: could not build the answer's account", exc_info=True)
+        return None
+
+
+def _abstain_account_of(sub_query, disposition, refused: list) -> Optional[Dict[str, Any]]:
+    """A slot abstain's account: not answered, no match. Reads only (slot, spoken). Never raises."""
+    try:
+        return abstain_entry(sub_query, disposition.slot, disposition.spoken, refused)
+    except Exception:  # noqa: BLE001 -- the account must never break a dispatch
+        logger.warning("execute_subtask: could not build the abstain account", exc_info=True)
+        return None
+
+
+def _without_account(results: List[Dict[str, Any]]) -> List[Any]:
+    """The results as the engines downstream knew them: the answer's account is read only by the
+    render step and `assert_every_engine_answered`. Engine F's fallback hands `raw_data` to a model,
+    so an extra key there would be a prompt change nobody staged."""
+    return [{k: v for k, v in r.items() if k != "account"} if isinstance(r, dict) else r
+            for r in results]
+
+
+def _window_refusal_from_422(context, endpoint, response) -> Optional[Dict[str, Any]]:
+    """The refusal dict for an engine's 422 that names a refused window, else None. Never raises."""
+    try:
+        if getattr(response, "status_code", None) != 422:
+            return None
+        body = response.json()
+        detail = body.get("detail") if isinstance(body, dict) else None
+        if not isinstance(detail, dict):
+            detail = body
+        if not isinstance(detail, dict):
+            return None
+        code = detail.get("window_refused")
+        if not isinstance(code, str) or not code:
+            return None
+        context.log.info("execute_subtask: engine at %s refused the window with 422 %s",
+                         endpoint, code)
+        return {"refused": True, "outcome": "window_refused", "window_refused": code,
+                "asked": list(detail.get("asked") or []),
+                "reason": detail.get("message"), "message": detail.get("message"),
+                "status_code": 422}
+    except Exception:  # noqa: BLE001 -- not a window refusal
+        return None
 
 
 def _refusal_from_engine_4xx(context, endpoint, response) -> Optional[Dict[str, Any]]:
@@ -3385,6 +3509,8 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
             resolution = {**resolution, **bound_resolution}
 
     _fill_slots_outcome = ""
+    _extraction_refusals: tuple = ()
+    _filler_ran = False
     if getattr(config, "message_is_label", False):
         # THE QUERY IS A LABEL (a measure picked from the askable list): never slot-filled.
         # An unbound mandatory parameter becomes the ask at the disposition point below.
@@ -3406,6 +3532,8 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
         )
         spoken, resolution = filled.slots, filled.resolution
         _fill_slots_outcome = filled.fill_slots
+        _extraction_refusals = tuple(getattr(filled, "refusals", ()) or ())
+        _filler_ran = True
         # Extracted from the question by the slot filler, which resolves against the graph.
         _slot_sources.update({k: SLOT_SOURCE_FILLED for k in (spoken or {})})
 
@@ -3421,6 +3549,24 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
         context.log.warning(
             "slot_refused verb_iri=%s %s", predicate.get("verb_iri"), refusal
         )
+
+    # A phrase from a slot's fixed list that was spoken but placed nowhere: recorded, not dropped.
+    _not_extracted: list = []
+    if _filler_ran:
+        _not_extracted = unplaced_phrases(
+            sub_query,
+            declared,
+            accepted.params,
+            [r.name for r in accepted.refusals] + [r["name"] for r in _extraction_refusals],
+        )
+        for _u in _not_extracted:
+            context.log.warning(
+                "slot_not_extracted verb_iri=%s %s=%r",
+                predicate.get("verb_iri"), _u["name"], _u["spoken"],
+            )
+
+    _refused_records = _refused_slot_records(
+        accepted.refusals, _extraction_refusals, _not_extracted)
 
     # -----------------------------------------------------------------------------------
     # THE DISPOSITION POINT - ADR-0033's `route | ask | abstain`, decided here because this
@@ -3525,11 +3671,9 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
                     # thing a renderer reads.
                     "refused_slots": MetadataValue.text(
                         json.dumps(
-                            [
-                                {"name": r.name, "reason": r.reason,
-                                 "spoken": r.spoken}
-                                for r in accepted.refusals
-                            ],
+                            _refused_slot_records(
+                                accepted.refusals, _extraction_refusals, _not_extracted
+                            ),
                             default=str,
                         )
                     ),
@@ -3599,11 +3743,16 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
             # does. an ask IS the answer for a matched route
             "route_status": "matched",
             "disposition": disposition.action,
-            "expert_response": ask_card(
+            "expert_response": (_ask_er := ask_card(
                 disposition,
                 verb_iri=predicate.get("verb_iri") or "",
                 sub_query=sub_query,
                 accepted=accepted.params,
+            )),
+            "account": (
+                _abstain_account_of(sub_query, disposition, _refused_records)
+                if disposition.action == ABSTAIN
+                else _account_of(sub_query, _ask_er, _refused_records)
             ),
         }
 
@@ -3849,8 +3998,11 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
                 })
             except Exception:  # pragma: no cover
                 pass
-            return {**_caller_identity_result(
-                config, predicate, sub_query, answerer_persona, _icause), "disposition": ROUTE}
+            return {**(_idr := _caller_identity_result(
+                config, predicate, sub_query, answerer_persona, _icause)),
+                "disposition": ROUTE,
+                "account": _account_of(
+                    sub_query, _idr.get("expert_response"), _refused_records)}
 
     try:
         response = requests.post(
@@ -3865,6 +4017,8 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
         # is broken when it is the grant that is missing. So a refusal-bearing body travels
         # the success path as the same `{refused: true, ...}` dict a 200-refusal does.
         data = _refusal_from_engine_4xx(context, endpoint, response)
+        if data is None:
+            data = _window_refusal_from_422(context, endpoint, response)
         if data is None:
             response.raise_for_status()
             data = response.json()
@@ -3889,9 +4043,11 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
                     })
                 except Exception:  # pragma: no cover
                     pass
-                return {**_caller_identity_result(
-                    config, predicate, sub_query, answerer_persona, "session_expired"),
-                        "disposition": ROUTE}
+                return {**(_idr := _caller_identity_result(
+                    config, predicate, sub_query, answerer_persona, "session_expired")),
+                        "disposition": ROUTE,
+                        "account": _account_of(
+                            sub_query, _idr.get("expert_response"), _refused_records)}
         # ValueError covers a 200 with an unparseable body — the engine answered with
         # something that is not JSON, which is a failure to answer, not a successful answer.
         # THE REFUSAL'S OWN BODY, because it names the fix and this route discarded it.
@@ -3951,6 +4107,8 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
                 "sources": [],
                 "error": _detail,
             },
+            "account": _account_of(
+                sub_query, {"status": "engine_unreachable"}, _refused_records),
         }
 
     trace = data.get("execution_trace")
@@ -4045,6 +4203,7 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
         "route_status": route_status,
         "disposition": ROUTE,
         "expert_response": data,
+        "account": _account_of(sub_query, data, _refused_records),
     }
 
 
@@ -4068,7 +4227,7 @@ def synthesize_stateful(context, config: SupervisorQueryConfig, results: List[Di
                 "thread_id": config.thread_id,
                 "user_id": config.user_id,
                 "user_query": config.user_query,
-                "dagster_context": results,
+                "dagster_context": _without_account(results),
             },
             timeout=300,
             **_bearer_kwargs(_tok),
@@ -4089,6 +4248,25 @@ def synthesize_stateful(context, config: SupervisorQueryConfig, results: List[Di
         return {"status": "skipped", "reason": "engine_b_error"}
 
 
+def _attach_account(payload: Any, account: dict, text: str) -> None:
+    """Put the account on the payload: the record always, the words only when there are some.
+
+    Never adds a component or a key to one (the re-run path refuses more than one archetype):
+    the text joins the first component that already carries `markdown_content`, and is also
+    carried top-level as `account_text` for payloads whose components have none.
+    """
+    if not isinstance(payload, dict):
+        return
+    payload["account"] = account
+    if not text:
+        return
+    payload["account_text"] = text
+    for comp in payload.get("components") or []:
+        if isinstance(comp, dict) and isinstance(comp.get("markdown_content"), str):
+            comp["markdown_content"] = comp["markdown_content"] + "\n\n" + text
+            break
+
+
 @op(ins={"results": In(List[Dict[str, Any]])}, out=Out(Any))
 @step_spanned("supervisor.generate_ui_payload")
 def generate_ui_payload(context, results, config: SupervisorQueryConfig) -> Any:
@@ -4097,6 +4275,16 @@ def generate_ui_payload(context, results, config: SupervisorQueryConfig) -> Any:
     Engine F (Presentation Agent) to map the structured data to a Server-Driven UI
     Component layout. Returns the result as a raw JSON string to avoid truncation.
     """
+    # THE ANSWER'S ACCOUNT, computed before `results` is re-ordered by `_primary`: task
+    # indices refer to the plan order.
+    try:
+        _account = account_from_results(results)
+        _account_text = render_account(_account)
+    except Exception:  # noqa: BLE001 -- the account must never break the card
+        context.log.warning("generate_ui_payload: could not build the answer's account",
+                            exc_info=True)
+        _account, _account_text = {"asks": [], "conditions": [], "shown": None}, ""
+
     # Extract referenced URIs from all experts to send back for the Data Bindings HUD
     all_uris = []
     for res in results:
@@ -4120,11 +4308,13 @@ def generate_ui_payload(context, results, config: SupervisorQueryConfig) -> Any:
                 "markdown_content": "# ⚠️ SYSTEM ALERT\nNo relevant records or hazards found in the Graph Database for this query. Do not proceed without manual verification."
             }]
         }
+        _attach_account(ui_payload_dict, _account, _account_text)
         yield Output(
             value=ui_payload_dict,
             metadata={
                 "ui_json_payload": MetadataValue.json(ui_payload_dict),
-                "referenced_uris": MetadataValue.json(unique_uris)
+                "referenced_uris": MetadataValue.json(unique_uris),
+                "answer_account": MetadataValue.json(_account),
             }
         )
         return
@@ -4178,7 +4368,7 @@ def generate_ui_payload(context, results, config: SupervisorQueryConfig) -> Any:
     response = requests.post(
         f"{PRESENTATION_AGENT_SVC_URL}/render_ui",
         json={
-            "raw_data": results,
+            "raw_data": _without_account(results),
             "user_persona": config.user_persona,
             # Legacy alias: keep `persona` set to user_persona for engines
             # that haven't migrated. Engine F's current implementation reads
@@ -4212,12 +4402,14 @@ def generate_ui_payload(context, results, config: SupervisorQueryConfig) -> Any:
         f"Generated UI Payload for user_persona {config.user_persona} "
         f"via presentation_path={presentation_path}"
     )
+    _attach_account(ui_payload_dict, _account, _account_text)
     yield Output(
         value=ui_payload_dict,
         metadata={
             "ui_json_payload": MetadataValue.json(ui_payload_dict),
             "referenced_uris": MetadataValue.json(unique_uris),
             "presentation_path": MetadataValue.text(presentation_path),
+            "answer_account": MetadataValue.json(_account),
         }
     )
 
@@ -4309,10 +4501,9 @@ def assert_every_engine_answered(context, results: List[Dict[str, Any]], ui_payl
 
     Red-with-honest-card is loud and correct. Green-with-blank-card was the defect.
     """
+    acct = account_from_results(results)
     unreachable = [
-        r for r in results
-        if isinstance(r, dict)
-        and (r.get("expert_response") or {}).get("status") == "engine_unreachable"
+        results[a["task"]] for a in acct["asks"] if a["reason"] == _ACCT_UNREACHABLE
     ]
     if not unreachable:
         return

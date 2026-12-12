@@ -1,0 +1,12 @@
+# One record is one seeded canvas (POST /canvas/seed; mesh:seedPortfolioCanvas and mesh:seedCanvas).
+# `artifact_ids` is a slot-ordered list, not a column: its order is the template's slot order and is
+# load-bearing, so it is left out of the row and never re-sorted. `template_id` is absent on a
+# partial or empty seed.
+output: http://invincible-agent/mesh#CanvasSeedResult
+grain: []
+dimensions:
+  template_id: {label: "Template", refers_to: value}
+period: none
+measures:
+  seeded: {label: "Panels seeded", unit: "panels"}
+  total: {label: "Panels declared", unit: "panels"}

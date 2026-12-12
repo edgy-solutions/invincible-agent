@@ -383,9 +383,8 @@ def test_7_the_download_is_the_drilled_rows_with_exact_money(served, monkeypatch
 
 # -- 8. one name under two parents ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize("world", ["program_b"], indirect=True)
 def test_8_one_control_account_name_under_two_parents_opens_to_both_accounts_rows(served):
-    if served.contract.contract_id != "program_b":
-        pytest.skip("the EV fixture's control account has no parent")
     frame = served.frame.with_columns(
         pl.when(pl.col("control_account").is_in(["CA-01", "CA-20"])).then(pl.lit("CA-01"))
         .otherwise(pl.col("control_account")).alias("control_account"))

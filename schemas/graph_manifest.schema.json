@@ -120,6 +120,11 @@
       "title": "Builder",
       "type": "string"
     },
+    "capability": {
+      "minLength": 1,
+      "title": "Capability",
+      "type": "string"
+    },
     "checkpointer": {
       "default": false,
       "title": "Checkpointer",
@@ -230,7 +235,8 @@
     "name",
     "description",
     "input_uri",
-    "output_uri"
+    "output_uri",
+    "capability"
   ],
   "title": "GraphManifest",
   "type": "object"

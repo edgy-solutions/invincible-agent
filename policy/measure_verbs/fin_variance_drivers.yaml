@@ -2,6 +2,7 @@
 # under FIN_DATASET_URN; cells and phrasings are the engine's own.
 measure_id: fin_variance_drivers
 source: asset
+unit: contract
 name: Variance drivers
 description: The control accounts or work packages behind a variance, ranked by their share of it.
 explanations:

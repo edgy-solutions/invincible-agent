@@ -78,9 +78,9 @@ def pages(store):
 # ── THE MATCHER, over the real pool ──────────────────────────────────────────────────────────
 
 def test_the_pool_is_every_page_in_the_corpus(pages):
-    """Nine pages, and the engine, canvas and graph pages among them, or every arm below is vacuous."""
+    """Ten pages, and the engine, canvas and graph pages among them, or every arm below is vacuous."""
     iris = {p["iri"] for p in pages}
-    assert len(iris) == 9, sorted(iris)
+    assert len(iris) == 10, sorted(iris)
     assert {ENGINE_PAGE, CANVAS_PAGE, GRAPH_PAGE} <= iris
 
 

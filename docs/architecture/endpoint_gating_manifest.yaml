@@ -2463,6 +2463,23 @@ services:
           never names a measure the caller
           would be refused. The engine still refuses on its own gate; the BFF filter is for
           discovery, not authority.
+      - method: GET
+        path: /example_questions
+        identity: get_current_user
+        gate: "auth + the caller's domains against each example's engine cells"
+        exposes: schema
+        consumers: [cortex-ui]
+        class: gated
+        justification: |
+          The example questions a caller can try, for discovery: per example its question text,
+          the verb it should route to, its engine and that engine's cells. Built from
+          `agent_fleet/<engine>/examples.yaml` baked into the image, with no engine call and no
+          model call. SCOPED like /askable_measures: an example is listed only when the caller
+          holds a domain in its engine's cells (the cell gate the engine refuses on, upper-cased
+          both sides), resolved by the ask's own `_resolve_ask_cell`, so a cell not held is
+          refused (400 / 403), never narrowed silently. The shipped text names no customer,
+          program, account or instance (a test seals it). The engine still refuses on its own
+          gate; the BFF filter is for discovery, not authority.
       - method: POST
         path: /plan/measure/{fn}
         identity: get_current_user

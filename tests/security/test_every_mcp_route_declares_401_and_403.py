@@ -68,6 +68,8 @@ DEBT = "a policy refusal on the ratchet's PENDING list"
 STRUCTURAL = "no grant lifts it (the ratchet's NOT_POLICY); declared as StructuralRefusalDetail, never an envelope"
 CAUGHT = ("reached only inside a handler that catches every exception and reports it in the 200 body; "
           "the walk cannot see the catch, so the 403 is listed, never sent")
+REPORTED_AS_404 = ("re-run lookup of the caller's own answer; a 403 is reported as 404 so that a stranger "
+                   "cannot tell a missing answer from another person's")
 
 #: Measured 2026-11-07 on lane/gov-mcp-refusal-responses. Keys are the ratchet's.
 ENVELOPELESS_403: dict[str, str] = {
@@ -87,6 +89,7 @@ ENVELOPELESS_403: dict[str, str] = {
     # The act reaches the review start through gateway._start_declared_review, which reports a
     # failed start as review.status "failed"; the promotion stands (2026-11-17).
     f"{GW}::_start_review_core::<out>": CAUGHT,
+    f"{GW}::_entitled_artifact_rec::no caller identity on this request": REPORTED_AS_404,  # via _rerun_prestream
 }
 
 

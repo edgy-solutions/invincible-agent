@@ -11,6 +11,7 @@ Run: uv run --no-sync pytest tests/finance/test_fin_inputs_resolver.py
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import re
@@ -331,6 +332,31 @@ def test_the_route_over_a_parquet_asset_answers_the_seeds_figures(client, seam, 
         same_figures(r.json()["rows"], json.loads(json.dumps(seed_rows(declared)[fn], default=str)))
 
 
+def test_a_declared_row_saying_seed_answers_from_the_seed_with_its_reason(client, seam, declared, monkeypatch):
+    """RULED 2026-11-09, per row: a DECLARED state row (not a built-in's source row) that says
+    `source: seed` answers from the seed under the flag, says so with the row's reason, and reads no
+    asset. The control: the same row as shipped (no `source`) reads the asset."""
+    fn = "fin_tcpi"
+    seam.frame = frame_of().lazy()
+    asked: list = []
+    real = engine._asset_state
+    monkeypatch.setattr(engine, "_asset_state", lambda *a, **kw: asked.append(a) or real(*a, **kw))
+    assert declared[fn].source == measure_verbs.SOURCE_ASSET and fn not in engine.SOURCES
+    r = measure(client, fn)
+    assert r.status_code == 200, r.text
+    assert r.json()["data_source"] == {"kind": "asset", "urn": URN} and asked, "the control: it reads the asset"
+
+    asked.clear()
+    reason = "the asset carries no history for this index yet"
+    monkeypatch.setitem(engine.DECLARED, fn, dataclasses.replace(
+        declared[fn], source=measure_verbs.SOURCE_SEED, source_reason=reason, ratified_by="owner"))
+    r = measure(client, fn)
+    assert r.status_code == 200, r.text
+    assert r.json()["data_source"] == {"kind": "seed", "reason": reason, "ratified_by": "owner"}
+    assert asked == [], "a row saying seed reads no asset"
+    same_figures(r.json()["rows"], json.loads(json.dumps(seed_rows(declared)[fn], default=str)))
+
+
 # ── the window keeps BAC ────────────────────────────────────────────────────────────────
 
 def test_dropping_a_work_package_from_the_window_does_not_move_the_programs_bac(declared):
@@ -642,7 +668,7 @@ def _nullable_bcws(doc):
 
 
 def _wrong_scope(doc):
-    doc["scope"] = "work_package"
+    doc["scope"]["column"] = "work_package"
     doc.pop("status_period", None)  # both keys need the scope's dependency, which this mutation moves
     doc.pop("hierarchy", None)
 

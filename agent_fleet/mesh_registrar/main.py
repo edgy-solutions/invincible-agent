@@ -758,6 +758,8 @@ def health(response: Response) -> dict:
         # the embed and not the fallback; it was any surface on which
         # "rows without vectors" was VISIBLE. This is that surface.
         **_vector_coverage(),
+        # Predicate rows whose stored vector was reused (embed skipped) since process start.
+        "embeds_reused": _v2substrate._EMBED_REUSED["n"],
     }
 
 
