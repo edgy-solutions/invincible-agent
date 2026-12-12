@@ -44,26 +44,37 @@ def test_every_expected_action_is_one_the_engine_has_for_the_subject(row):
         assert subject in (verb["input_uri"], *verb.get("also_askable_of", ()))
 
 
+def _calls(row) -> list[dict]:
+    """The expected actions, and the second calls code makes after them."""
+    expect = row["expect"]
+    return expect["actions"] + [a["then_reads"] for a in expect["asks"] if "then_reads" in a]
+
+
 @each_row
 def test_every_expected_slot_is_one_the_action_takes(row):
-    for action in row["expect"]["actions"]:
-        fn = VERBS[action["verb_iri"]]["fn"]
+    for call in _calls(row):
+        fn = VERBS[call["verb_iri"]]["fn"]
         takes = set(inspect.signature(getattr(measures, fn)).parameters) - {"state"}
-        assert set(action["slots"]) <= takes | _controls(fn)
-        assert "window" not in action["slots"], "a period stays in the question's own words"
-        if "window" in action:
+        assert set(call["slots"]) <= takes | _controls(fn)
+        assert "window" not in call["slots"], "a period stays in the question's own words"
+        if "window" in call:
             assert "window" in takes
-            assert action["window"].removeprefix("the ") in row["question"]
+            assert call["window"].removeprefix("the ") in row["question"]
 
 
 @each_row
-def test_every_ask_names_an_expected_action_or_is_not_offered(row):
+def test_every_ask_is_answered_from_an_expected_action(row):
     expect = row["expect"]
-    actions = {a["verb_iri"] for a in expect["actions"]}
     assert len(expect["asks"]) > 1
-    named = {a["from"] for a in expect["asks"]}
-    assert actions == named - {None}, "each action answers an ask, and each ask's action is expected"
-    assert sum(a["from"] is None for a in expect["asks"]) == len(expect["not_offered"])
+    assert {a["verb_iri"] for a in expect["actions"]} == {a["from"] for a in expect["asks"]}
+
+
+@each_row
+def test_a_second_read_differs_from_the_first_and_says_why(row):
+    for ask in row["expect"]["asks"]:
+        if second := ask.get("then_reads"):
+            call = {k: v for k, v in second.items() if k != "why"}
+            assert second["why"] and call not in row["expect"]["actions"]
 
 
 @each_row
@@ -77,12 +88,10 @@ def test_every_named_combination_is_one_the_output_row_allows(row):
             assert all(r["over"] in out["measures"][c]["additive_over"] for c in components)
 
 
-def test_the_accounts_combined_index_is_still_not_offered():
-    """F5's second ask expects a refusal in words. If this fails, the index can now be combined over
-    accounts and the row should expect the figure."""
-    out = yaml.safe_load((ROOT / "policy/outputs/PerformanceIndexSeries.yaml").read_text(encoding="utf-8"))
-    assert out["measures"]["cpi"]["rolls_up"]["components"] == {"bcwp": "bcwp", "acwp": "acwp"}
-    assert out["measures"]["bcwp"]["additive_over"] == out["measures"]["acwp"]["additive_over"] == ["period"]
+@each_row
+def test_a_row_that_groups_or_filters_says_it_needs_a_dataset(row):
+    controls = any({"group_by", "filter"} & set(call["slots"]) for call in _calls(row))
+    assert bool(row.get("needs_dataset")) is controls
 
 
 @each_row

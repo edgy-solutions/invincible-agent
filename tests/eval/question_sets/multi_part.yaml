@@ -24,8 +24,8 @@
       from: mesh:finVarianceDrivers
     - ask: why the largest one is over
       from: mesh:finVarianceAnalysis
-      code: read the analysis at the branch of the largest account in the ranking
-    not_offered: []
+      # The ranking is by size, so a favourable account can be in the top three.
+      code: read the analysis at the branch of the largest ranked account that is over (favourable is false)
 
 - id: mp-F2
   kind: multi_part
@@ -48,7 +48,6 @@
     - ask: which lines have more than ten percent unobligated
       from: mesh:finFundingStatus
       code: keep the lines where unobligated_balance / authorized is above 0.10
-    not_offered: []
 
 - id: mp-F3
   kind: multi_part
@@ -71,12 +70,12 @@
       reduces: {output: EstimateAtCompletion, measure: eac, by: sum over program_id}
     - ask: how far over budget that is
       from: mesh:finEacCalculation
+      # vac is negative when over budget, so the amount over is its sign turned round.
       reduces: {output: EstimateAtCompletion, measure: vac, by: sum over program_id}
     - ask: their combined cost performance index
       from: mesh:finEacCalculation
       # Pooled: total earned value over total actual cost. Never the mean of the two indices.
       rolls_up: {output: EstimateAtCompletion, measure: cpi, over: program_id}
-    not_offered: []
 
 - id: mp-F4
   kind: multi_part
@@ -100,9 +99,13 @@
       reduces: {output: BurnRateSeries, measure: burn, by: rank}
     - ask: how many periods of budget remain at that average
       from: mesh:finBurnRate
+      # A windowed read counts only the spend inside its window, so its budget_remaining is too high.
       # The engine's runway_periods divides by its trailing rate, which is not the rate asked for.
-      code: divide the remaining budget by the six-period average, and say that this is the rate used
-    not_offered: []
+      then_reads:
+        verb_iri: mesh:finBurnRate
+        slots: {program_id: NP-MERIDIAN}
+        why: no window, so the last period's budget_remaining counts all the spend to date
+      code: divide that budget_remaining by the six-period average, and say that this is the rate used
 
 - id: mp-F5
   kind: multi_part
@@ -111,6 +114,7 @@
   persona: PROGRAM_FINANCE_ANALYST
   domains: [PROGRAM_FINANCE]
   runnable: true
+  needs_dataset: true
   expect:
     subject_uri: http://invincible-agent/fin#Program
     actions:
@@ -123,6 +127,11 @@
       from: mesh:finPerformanceIndices
       code: keep the accounts whose cpi is below 0.9 in all three periods
     - ask: their combined cost performance index over those periods
-      from: null
-    not_offered:
-    - The accounts' combined cost performance index. The index rolls up over periods only, not over control accounts. The answer gives the list and says that this part was not answered.
+      from: mesh:finPerformanceIndices
+      # The grouped rows can't be combined over accounts, so this reads again for the accounts kept.
+      then_reads:
+        verb_iri: mesh:finPerformanceIndices
+        slots: {program_id: NP-MERIDIAN, filter: [{dimension: control_account, in: the accounts the first ask kept}]}
+        window: the last three periods
+        why: no group_by, so each period's bcwp and acwp are the kept accounts' together
+      rolls_up: {output: PerformanceIndexSeries, measure: cpi, over: period}
