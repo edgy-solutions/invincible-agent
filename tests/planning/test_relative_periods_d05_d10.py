@@ -66,6 +66,28 @@ MASTER_RULE5 = (
     "   period as unresolvable and leave it out."
 )
 
+# The finance branch of rule 5, as rendered: the ruled text of 2026-12-11, word for word. A heading alone let the
+# off-list paragraph be deleted and the example reversed, so the whole rule is held, as MASTER_RULE5 holds planning's.
+FINANCE_RULE5 = (
+    "5. A PERIOD THE SPEAKER NAMES RELATIVE TO NOW IS PICKED, NEVER WORKED OUT.\n"
+    "   You cannot see the calendar or the date the figures run to, so you cannot\n"
+    "   turn \"last quarter\" into a period, and you must not try. This operation's\n"
+    "   permitted period values include relative phrases, and rule 3 applies to\n"
+    "   them as to any value: \"last quarter's variance\" and \"the previous\n"
+    "   quarter\" name `last quarter`; \"the past two quarters\" names\n"
+    "   `last 2 quarters`; \"so far this year\" names `year to date`. Emit the\n"
+    "   phrase exactly as listed: [\"last quarter\"], never [\"FY26-Q2\"]. The\n"
+    "   operation computes the periods from its own calendar.\n"
+    "\n"
+    "   A PERIOD PHRASE THAT IS NOT ON THE LIST IS PASSED ON IN THE SPEAKER'S\n"
+    "   OWN WORDS: [\"since March\"], [\"the last five quarters\"], [\"recently\"].\n"
+    "   The operation refuses it and the answer says so. This is the one\n"
+    "   exception to leaving a parameter out, because a period left out is\n"
+    "   answered over a default span and the speaker's words vanish without a\n"
+    "   trace. Never swap those words for the nearest listed phrase or a period\n"
+    "   label: \"recently\" is not `last quarter`, and \"since March\" is not\n"
+    "   `year to date`."
+)
 FINANCE_MARKERS = ("IS PICKED, NEVER WORKED OUT", "PASSED ON IN THE SPEAKER'S")
 VERB = "plan_cost_curve"  # a planning verb with a window slot; the battery JSON records none
 
@@ -177,5 +199,6 @@ def test_d_control_finance_spec_renders_the_other_branch():
     cases = [{"question": "what does spend look like this quarter", "verb": VERB,
               "slot_spec": FINANCE_SPEC, "today": ANCHOR_LABEL}]
     (text,) = _render(cases)
-    assert "IS PICKED, NEVER WORKED OUT" in text
+    # Rule 5 is exactly this text: nothing missing, changed or added between rule 4 and rule 6.
+    assert 'never "FY26-Q4".\n' + FINANCE_RULE5 + "\n\n6. " in text
     assert "resolve it against the\n   anchor" not in text
