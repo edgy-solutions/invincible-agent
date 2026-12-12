@@ -223,3 +223,86 @@ def test_the_engines_downstream_never_receive_the_account():
         src = inspect.getsource(getattr(fn, "compute_fn", fn).decorated_fn
                                 if hasattr(fn, "compute_fn") else fn)
         assert key in src, fn
+
+
+# -- gov #776: the details the kit left unasserted ------------------------------------------
+
+def test_the_closing_op_fails_honestly_on_precomputed_accounts_whose_asks_carry_no_task():
+    """`execute_subtask` precomputes accounts without a task index; the closing op reads
+    `results[ask.task]`, so the re-index in `account_from_results` is what stands between an
+    unreachable engine and a TypeError."""
+    results = []
+    for sq, verb, er in (("a", "v1", {"summary": "answered"}),
+                         ("b", "v2", {"status": "engine_unreachable", "error": "boom"})):
+        results.append({"sub_query": sq, "predicate_verb_iri": verb, "expert_response": er,
+                        "account": ds._account_of(sq, er, [])})
+    assert [a["task"] for r in results for a in r["account"]["asks"]] == [None, None]
+    fn = ds.assert_every_engine_answered.compute_fn.decorated_fn
+    with pytest.raises(Failure) as ei:  # a TypeError would not be a Failure
+        fn(_Ctx(), results, None)
+    assert "v2" in str(ei.value) and "boom" in str(ei.value) and "v1" not in str(ei.value)
+
+
+def test_a_refused_reply_is_not_answered_and_says_it_was_refused():
+    ent = account_entry({"sub_query": "q", "expert_response": {"refused": True, "reason": "no grant"}})
+    ask = ent["asks"][0]
+    assert (ask["status"], ask["reason"]) == (aa.NOT_ANSWERED, aa.REFUSED)
+    ok = account_entry({"sub_query": "q", "expert_response": {"summary": "answered"}})
+    assert ok["asks"][0]["status"] == aa.ANSWERED
+
+
+def test_the_payload_carries_the_structured_account_record(monkeypatch):
+    res = {"sub_query": "q", "expert_response": {"summary": "answered", "rows": [],
+                                                "window": WINDOW, "window_source": "default"}}
+    res["account"] = account_entry(res, [FELL])
+    expected = account_from_results([res])
+    assert expected["conditions"]
+    doc = {"components": [{"archetype": "KNOWLEDGE_DOCUMENT", "markdown_content": "# T"}]}
+    assert _drive_render(monkeypatch, [res], f_payload=doc).value["account"] == expected
+    empty = {**res, "expert_response": {**res["expert_response"], "data": "EMPTY_RESULT_SET"}}
+    assert _drive_render(monkeypatch, [empty], f_payload={}).value["account"] == expected
+
+
+def test_an_unreachable_ask_prints_no_line():
+    acct = {"asks": [make_ask("Which plant?", aa.NOT_ANSWERED, aa.UNREACHABLE)],
+            "conditions": [], "shown": None}
+    assert render_account(acct) == ""
+
+
+def test_two_identical_conditions_print_once():
+    c = make_condition("window", "next quarter", aa.NOT_APPLIED, aa.REFUSED, detail="Words.")
+    out = render_account({"asks": [], "conditions": [c, dict(c)], "shown": None})
+    assert out == '"next quarter" was not applied: Words.'
+
+
+def test_a_refused_slot_and_a_refused_window_for_one_slot_merge_into_one_condition():
+    res = {"sub_query": "q", "expert_response": _422(code="window_after_cutoff", message="FIN WORDS")}
+    ent = account_entry(res, [FELL])
+    assert len(ent["conditions"]) == 1
+    c = ent["conditions"][0]
+    assert (c["slot"], c["spoken"], c["status"]) == ("window", "last quarter", aa.NOT_APPLIED)
+    assert (c["detail"], c["code"]) == ("FIN WORDS", "window_after_cutoff")
+
+
+def test_an_asked_window_that_was_applied_is_recorded_as_applied():
+    res = {"sub_query": "q", "expert_response": {
+        "window": ["FY26-01", "FY26-02"], "window_source": "asked",
+        "window_asked": ["last quarter"], "summary": "answered"}}
+    conds = account_entry(res)["conditions"]
+    assert len(conds) == 1
+    c = conds[0]
+    assert (c["slot"], c["spoken"], c["status"], c["reason"]) == (
+        "window", "last quarter", aa.APPLIED, None)
+    assert c["periods"] == ["FY26-01", "FY26-02"]
+    assert render_account(account_from_results([res])) == ""
+
+
+def test_two_results_with_withheld_tails_say_one_summed_showing():
+    def er(shown, withheld):
+        return {"rows": [{"node_kind": "k"}] * shown
+                + [{"node_kind": "other", "members": list(range(withheld))}]}
+    results = [{"sub_query": "a", "expert_response": er(3, 2)},
+               {"sub_query": "b", "expert_response": er(2, 2)}]
+    acct = account_from_results(results)
+    assert acct["shown"] == {"count": 5, "of": 9}
+    assert render_account(acct) == "Showing 5 of 9."
