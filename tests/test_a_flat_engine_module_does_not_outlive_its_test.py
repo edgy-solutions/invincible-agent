@@ -75,5 +75,7 @@ def test_THE_DERIVED_SET_IS_REAL():
 
     assert {"seed", "entities", "measures"} <= FLAT_NAMES
     assert "__init__" not in FLAT_NAMES
-    for n in FLAT_NAMES:
-        assert list((ROOT / "agent_fleet").glob(f"*/{n}.py")), n
+    fleet = ROOT / "agent_fleet"
+    for n in FLAT_NAMES:  # a module stem, an engine package, or a package under an engine
+        assert (list(fleet.glob(f"*/{n}.py")) or (fleet / n / "__init__.py").exists()
+                or list(fleet.glob(f"*/{n}/__init__.py"))), n

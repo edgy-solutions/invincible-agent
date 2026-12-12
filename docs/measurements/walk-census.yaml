@@ -258,8 +258,11 @@ rows:
 
   # POPULATED PATHS FOR THE TWO FRACAS VERBS, 2026-10-08. These exist because the two output
   # classes now have DECLARED bindings (capabilities.py: safety:FailureRecordSet ->
-  # CONTRIBUTION_RANKING, safety:FailureTrend -> MULTI_SERIES) and the engine shapes its payload to
-  # them; the refusal rows above keep the slot_required path. bob is a member of
+  # KNOWLEDGE_DOCUMENT, safety:FailureTrend -> MULTI_SERIES) and the engine shapes its payload to
+  # them; the refusal rows above keep the slot_required path. FailureRecordSet was declared
+  # CONTRIBUTION_RANKING on 10-08 and FLIPPED to KNOWLEDGE_DOCUMENT on 2026-10-21 (a58c7780; the
+  # reason is at capabilities.py:565-575: the ranking kept no part, no count and no records). The
+  # populated row below followed the flip on 2026-12-11. bob is a member of
   # SANDBOX_PROGRAM_ALPHA only (policy/program_members.yaml), which is the sheet's caller, so the
   # floor is ONE row: PN-8801's PLT-BRAVO failure is filtered out per record. NOT YET WALKED LIVE.
   - id: safety-what-failed-on-this-part-populated
@@ -270,7 +273,7 @@ rows:
     persona: SAFETY_ENGINEER
     domains: [SUSTAINMENT]
     expect_verb: what_failed_on_this_part
-    expect_archetype: CONTRIBUTION_RANKING
+    expect_archetype: KNOWLEDGE_DOCUMENT
     min_rows: 1
     dispositions: [drawn]
 

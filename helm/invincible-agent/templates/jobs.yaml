@@ -1,22 +1,35 @@
+{{- /*
+The restate-init Job, ONE template rendered twice (see the end of this block). It takes the job-name
+suffix and the hook weight: `<release>-restate-init` at weight 5, and `<release>-restate-init-final`
+above engine-reregister's weight (restate-init-rollout-wait.yaml says why). Nothing is copied: the
+waits, the registrations and the service account are this one body.
+*/ -}}
+{{- define "invincible-agent.restateInitJob" -}}
+{{- $suffix := .suffix -}}
+{{- $weight := .weight -}}
+{{- with .root }}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ .Release.Name }}-restate-init
+  name: {{ .Release.Name }}-restate-init{{ $suffix }}
   labels:
     {{- include "invincible-agent.labels" . | nindent 4 }}
     app.kubernetes.io/component: restate-init
   annotations:
     "helm.sh/hook": post-install,post-upgrade
-    "helm.sh/hook-weight": "5"
+    "helm.sh/hook-weight": {{ $weight | quote }}
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
   template:
     metadata:
-      name: {{ .Release.Name }}-restate-init
+      name: {{ .Release.Name }}-restate-init{{ $suffix }}
       labels:
         {{- include "invincible-agent.selectorLabels" (dict "component" "restate-init" "root" .) | nindent 8 }}
     spec:
       restartPolicy: OnFailure
+      {{- if .Values.restateInit.waitForRollout }}
+      serviceAccountName: {{ .Release.Name }}-restate-init
+      {{- end }}
       {{- include "invincible-agent.avoidStatefulNodes" . | nindent 6 }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
@@ -32,7 +45,25 @@ spec:
               {{- $restateAdmin := (include "invincible-agent.restateAdminUrl" .) }}
               echo "Waiting for Restate Admin at {{ $restateAdmin }}..."
               until curl -sf {{ $restateAdmin }}/health; do sleep 2; done
-              
+              {{- if .Values.restateInit.waitForRollout }}
+              {{- /* Register only from the NEW pods: mid-roll, a Service answers from an old pod. */}}
+              {{- if .Values.engineA.enabled }}
+              sh /restate-init/wait-rollout.sh {{ .Release.Name }}-engine-a
+              {{- end }}
+              {{- if .Values.engineE.enabled }}
+              sh /restate-init/wait-rollout.sh {{ .Release.Name }}-engine-e
+              {{- end }}
+              {{- if .Values.dataAnalyst.enabled }}
+              sh /restate-init/wait-rollout.sh {{ .Release.Name }}-data-analyst
+              {{- end }}
+              {{- if .Values.engineW.enabled }}
+              sh /restate-init/wait-rollout.sh {{ .Release.Name }}-engine-w
+              {{- end }}
+              {{- if .Values.supervisorService.enabled }}
+              sh /restate-init/wait-rollout.sh {{ .Release.Name }}-supervisor
+              {{- end }}
+              {{- end }}
+
               {{- if .Values.engineA.enabled }}
               echo "Waiting for Engine A..."
               until curl -sf http://{{ .Release.Name }}-engine-a{{ include "invincible-agent.svcDomain" . }}:8081/health; do sleep 2; done
@@ -60,6 +91,21 @@ spec:
 
               echo "Awaiting total readiness..."
               sleep 5
+          {{- if .Values.restateInit.waitForRollout }}
+          env:
+            - name: NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+          volumeMounts:
+            - name: restate-init-scripts
+              mountPath: /restate-init
+              readOnly: true
+          {{- end }}
+      {{- if .Values.restateInit.waitForRollout }}
+      volumes:
+        - name: restate-init-scripts
+          configMap:
+            name: {{ .Release.Name }}-restate-init-scripts
+      {{- end }}
       containers:
         - name: register-services
           image: {{ include "invincible-agent.image" (dict "name" "curl" "registry" .Values.utilImages.curl.registry "repository" .Values.utilImages.curl.repository "tag" .Values.utilImages.curl.tag "root" .) }}
@@ -133,6 +179,14 @@ spec:
               echo "Registering the supervisor (SupervisorAnswer)..."
               curl -X POST {{ $restateAdmin }}/deployments -H 'Content-Type: application/json' -d '{"uri": "http://{{ .Release.Name }}-supervisor{{ include "invincible-agent.svcDomain" . }}:{{ .Values.supervisorService.port }}/restate", "force": true, "use_http_11": true}'
               {{- end }}
+{{- end }}
+{{- end }}
+
+{{ include "invincible-agent.restateInitJob" (dict "root" . "suffix" "" "weight" "5") }}
+{{- if and .Values.restateInit.waitForRollout .Values.primeSubstrate.enabled .Values.primeSubstrate.reregisterEngines.enabled }}
+---
+{{ include "invincible-agent.restateInitJob" (dict "root" . "suffix" "-final" "weight" (add (int .Values.primeSubstrate.hook.weight) 15)) }}
+{{- end }}
 
 ---
 apiVersion: batch/v1
@@ -224,25 +278,30 @@ spec:
             {{- if and .Values.postgresql.enabled (eq (default "postgres" .Values.postgresql.imageStyle) "bitnami") }}
             # Bitnami: separate `postgres` superuser role with the
             # POSTGRESQL_POSTGRES_PASSWORD from the Bitnami image
-            # env. Fall back to the app password only if the overlay
-            # didn't set postgresPassword — same shape as the Postgres
-            # container's env logic.
+            # env. `postgresql.auth.postgresPassword` is required (no
+            # fallback to the app password): the `postgres` role may hold a
+            # different one, and this hook connects as that role.
             - name: PGUSER
               value: "postgres"
             - name: PGPASSWORD
-              value: {{ .Values.postgresql.auth.postgresPassword | default .Values.postgresql.auth.password | quote }}
+              value: {{ include "invincible-agent.pgSuperPassword" . | quote }}
             {{- else }}
             # Official postgres image: `auth.username` becomes the
             # sole superuser via `POSTGRES_USER` at initdb time. Its
             # password is `auth.password`. `auth.postgresPassword` is
             # NOT applicable on this path — there is no separate
-            # `postgres` role. External Postgres deployments should
-            # ALSO set `auth.username` to whichever user is a
-            # superuser at the remote DB.
+            # `postgres` role. The user and password move as a pair
+            # (pgInitUser, pgInitPassword in _helpers.tpl). External
+            # Postgres: if `auth.password` is set, the pair is
+            # `auth.username` with it (set `auth.username` to whichever
+            # user is a superuser at the remote DB, as before); if not,
+            # it is `externalPostgresql.username` with
+            # `externalPostgresql.password`, and no `postgresql.auth.*`
+            # key is required.
             - name: PGUSER
-              value: {{ .Values.postgresql.auth.username | quote }}
+              value: {{ include "invincible-agent.pgInitUser" . | quote }}
             - name: PGPASSWORD
-              value: {{ .Values.postgresql.auth.password | quote }}
+              value: {{ include "invincible-agent.pgInitPassword" . | quote }}
             {{- end }}
           command:
             - sh

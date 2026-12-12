@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests._render_repr import shown
 
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = _REPO / "helm" / "invincible-agent"
@@ -50,7 +51,7 @@ def _render(*extra: str) -> list[dict]:
 
 @pytest.fixture(scope="module")
 def docs() -> list[dict]:
-    return _render("--set", "networkPolicy.enabled=true")
+    return shown(_render("--set", "networkPolicy.enabled=true"))
 
 
 _WORKLOAD_KINDS = ("Deployment", "StatefulSet", "Job", "CronJob")

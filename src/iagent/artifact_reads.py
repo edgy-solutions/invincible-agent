@@ -38,7 +38,11 @@ RETURN a.id                    AS id,
        owner IS NOT NULL       AS is_owner,
        a.origin_owner_domain   AS origin_owner_domain,
        a.origin_program        AS origin_program,
-       a.seeded_by             AS seeded_by
+       a.seeded_by             AS seeded_by,
+       a.rerun_of              AS rerun_of,
+       a.accepted_at           AS accepted_at,
+       a.outcome               AS outcome,
+       a.rerun_cause           AS rerun_cause
 """
 
 ARTIFACT_BY_ID_CYPHER = """
@@ -72,6 +76,18 @@ RETURN a.id          AS id,
        owner IS NOT NULL AS is_owner,
        a.seeded_by   AS seeded_by
 ORDER BY id
+"""
+
+
+# How long the caller's own answers took, newest first: the source of the time an answer is
+# expected to take. Scoped to the caller by the PRODUCED_FOR edge, the writer's key, so a row the
+# caller cannot open is never read. `duration_ms` is stamped only on a complete answer.
+RECENT_DURATIONS_CYPHER = """
+MATCH (a:AnswerArtifact)-[:PRODUCED_FOR]->(:Actor {actor_id: $user_id})
+WHERE a.status = 'complete' AND a.duration_ms IS NOT NULL
+RETURN a.duration_ms AS duration_ms
+ORDER BY a.valid_as_of DESC
+LIMIT $limit
 """
 
 

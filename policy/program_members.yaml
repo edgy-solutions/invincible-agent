@@ -52,6 +52,17 @@ programs:
     grant_to:
       - alice@example.com
       - erin@example.com
+  NP-BOREAL:
+    granted_by: seed
+    ratified_by: owner
+    reason: >-
+      Sandbox fixture: the one program of dag-tools' versioned sample dataset (ev_versions). engine-fin
+      answers only a program the caller can_view_program. erin holds the program and the measure's
+      cell and is never granted the dataset: the refusal control. Not a claim about any real
+      program's membership.
+    grant_to:
+      - alice@example.com
+      - erin@example.com
   NP-PLANT-DUPLICATE-WORK-PACKAGE-PERIOD:
     granted_by: seed
     ratified_by: owner

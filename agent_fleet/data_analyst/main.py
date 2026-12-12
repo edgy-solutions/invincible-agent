@@ -167,6 +167,7 @@ async def lifespan(app: FastAPI):
             "analysis engine instead. See ADR-0014."
         ),
         verb="mesh:analyzeDataset",
+        capability="data-analysis",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#DatasetAnalysisReport",
         verb_synonyms=[
@@ -217,7 +218,26 @@ _mount_version(app, "engine-da")
 
 
 # Define the Restate Service
-data_analyst_service = Service("DataAnalystService")
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_run_limit import (
+        RunGivenUp, RunSettings, add_cancel_handler, begin_run, run_engine)
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_run_limit import (
+        RunGivenUp, RunSettings, add_cancel_handler, begin_run, run_engine)
+
+try:  # pragma: no cover - import path differs by runtime
+    from utils.prompt_ceiling import OUTCOME as PROMPT_OVER_CEILING, PromptCeiling, PromptOverCeiling, ceiling_from_env, refusal_body
+    from utils.model_generations import record_agent_model
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.prompt_ceiling import OUTCOME as PROMPT_OVER_CEILING, PromptCeiling, PromptOverCeiling, ceiling_from_env, refusal_body
+    from agent_fleet.utils.model_generations import record_agent_model
+
+#: Read once, so a bad value stops the engine here rather than a run later.
+PROMPT_CEILING_CHARS = ceiling_from_env("DA")
+# The supervisor waits 1800 s for a specialist.
+RUN_SETTINGS = RunSettings.from_env(default_limit_s=1800)
+data_analyst_service = Service("DataAnalystService", **RUN_SETTINGS.service_options())
+add_cancel_handler(data_analyst_service)
 
 # ---------------------------------------------------------------------------
 # REPLAY-SEAL SCAFFOLDING (env-gated, default 0 = no-op; never fires in normal operation)
@@ -305,6 +325,7 @@ def _access_denied_response(assets: list, subject: str, sources: list) -> dict:
 
 @data_analyst_service.handler()
 async def analyze_data(ctx: Context, request: dict) -> dict:
+    ctx = begin_run(ctx, request, RUN_SETTINGS)
     # NB: require_topaz_auth_decorator was removed from this handler. It
     # was written for FastAPI (looks for a Request in args/kwargs) and
     # its `*args, **kwargs` wrapper signature blinds Restate's inspect-
@@ -680,7 +701,7 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
             )
         return payload
 
-    model = get_smolagent_model()
+    model = record_agent_model(get_smolagent_model(), "data_analyst.model")
     # A/B TOGGLE (DA_STRUCTURED_OUTPUTS, default OFF, DA-only, reversible):
     # smolagents 1.24 native structured generation. Moves the agent's action
     # CODE into a JSON field so gpt-oss isn't juggling markdown-envelope +
@@ -748,6 +769,7 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
     # is a correctness regression introduced BY the durability fix, so the step RETURNS its outputs
     # rather than mutating them through the closure.
     async def run_agent() -> dict:
+        ceiling = PromptCeiling(PROMPT_CEILING_CHARS, "DA")
         try:
             # agent.run() is synchronous and blocks for the LLM round-trips
             # (often 30s+ on slow Ollama backends). Hypercorn is single-event-loop,
@@ -760,15 +782,16 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
             # still going — a slow silent failure is worse than a fast loud one.
             #
             # HONEST LIMIT OF THIS BOUND: `wait_for` cancels the AWAIT, not the
-            # thread. Python cannot kill a running thread, so `agent.run` keeps
-            # burning its worker (and its tokens) until it returns on its own.
-            # What this buys is a bounded RESPONSE — the invocation fails as a
-            # RESULT at a known time instead of hanging until infrastructure
-            # aborts it. Do not read it as a bound on the WORK.
+            # thread. Python cannot kill a running thread, so `ctx.agent_run`
+            # stops it from inside instead: the agent makes no further model call.
+            # LiteLLM's call in flight is cut off; another client's ends when it
+            # returns, or at the run's own deadline (utils/restate_run_limit.py).
             result = await asyncio.wait_for(
-                asyncio.to_thread(agent.run, augmented_prompt),
+                ctx.agent_run(agent, augmented_prompt, before_call=ceiling.check),
                 timeout=_AGENT_TIMEOUT_S,
             )
+            if ceiling.refusal:  # at its last step smolagents turns the refusal into an answer
+                raise PromptOverCeiling(ceiling.refusal)
             # STEP 4 — the metric follows the SAME distinction as the envelope. It previously
             # logged `outcome=ok` for a run that grounded nothing, identically to one that
             # returned rows, so the metric inherited the envelope's blindness and could not be
@@ -803,6 +826,12 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
                     "query_successes": list(query_successes),
                     "outcome": OUTCOME_ERROR, "reason": "agent_timeout"}
         except Exception as e:  # noqa: BLE001
+            if ceiling.refusal:
+                _emit_fumble_metric(PROMPT_OVER_CEILING)
+                return {"ok": False, "error": ceiling.refusal,
+                        "sources": list(sources_collected), "denials": list(access_denials),
+                        "query_successes": list(query_successes),
+                        "outcome": OUTCOME_ERROR, "reason": PROMPT_OVER_CEILING}
             # Count the fumble even on a TOTAL failure (agent.run raised) — the
             # memory still holds the errored steps; a run that never recovered is
             # the worst fumble and must not be invisible to the A/B.
@@ -850,6 +879,8 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
         # offers request-access, not a generic "something went wrong".
         if access_denials:
             return _access_denied_response(access_denials, originator_email, sources_collected)
+        if _work.get("reason") == PROMPT_OVER_CEILING:
+            return {**refusal_body(_work.get("error", "")), "sources": sources_collected}
         # Even on error, return any sources we did manage to capture —
         # the agent may have queried successfully before something else
         # blew up downstream (e.g. SQL syntax issue on a follow-up call).
@@ -925,7 +956,6 @@ async def analyze_data_proxy(request: Request):
     """Forward the supervisor's POST to the Restate ingress so the
     durable handler runs and the response is returned to Dagster.
     """
-    import httpx
     import uuid as _uuid
     from fastapi.responses import JSONResponse
     try:
@@ -936,16 +966,18 @@ async def analyze_data_proxy(request: Request):
         trace_id = request.headers.get("X-Trace-Id") or str(_uuid.uuid4())
         payload["trace_id"] = trace_id
         restate_ingress = os.getenv("RESTATE_INGRESS_URL", "http://iagent-restate:8080")
-        target_url = f"{restate_ingress}/DataAnalystService/analyze_data"
-        # Match the supervisor's per-engine 1800s ceiling so a slow
-        # smolagent loop on a busy Ollama backend doesn't get truncated
-        # mid-step.
-        async with httpx.AsyncClient(timeout=1800.0) as client:
-            resp = await client.post(target_url, json=payload)
-            return JSONResponse(
-                status_code=resp.status_code,
-                content=resp.json() if resp.text else {},
-            )
+        resp = await run_engine(request, RUN_SETTINGS, ingress=restate_ingress,
+                                service="DataAnalystService", handler="analyze_data",
+                                payload=payload)
+        return JSONResponse(
+            status_code=resp.status_code,
+            content=resp.json() if resp.text else {},
+        )
+    except RunGivenUp as exc:
+        return JSONResponse(
+            content={"status": "error", "message": str(exc), "sources": []},
+            status_code=exc.status,
+        )
     except Exception as exc:
         print(f"DEBUG: Restate proxy call failed for DataAnalystService: {exc}")
         return JSONResponse(

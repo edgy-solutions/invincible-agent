@@ -22,7 +22,7 @@ live, a walk observes: observed until the replay is live: menu not registered on
 | 3 | risk of deferring this work order | `assess_deferral_risk` | **a refusal** asking for `work_order_id` |
 | 4 | what failed on this part | `what_failed_on_this_part` | **a refusal** asking for `part_number` |
 | 5 | failure trend for this platform by month | `failure_trend_for_this_platform_by_month` | **a refusal** asking for `platform_id` |
-| 6 | what failed on this part PN-8801 | `what_failed_on_this_part` | a `CONTRIBUTION_RANKING` card, 1 row (bob sees one program) (interim: menu not registered) |
+| 6 | what failed on this part PN-8801 | `what_failed_on_this_part` | a `KNOWLEDGE_DOCUMENT` card, 1 row (bob sees one program) (interim: menu not registered) |
 | 7 | failures per month on this platform PLT-ALPHA | `failure_trend_for_this_platform_by_month` | a `MULTI_SERIES` card, 1 period (bob sees one program) (interim: menu not registered) |
 | 8 | draft a risk assessment for HAZ-1001 | `draft_risk_assessment` | **a draft card; NO row for bob** (the task is carol's concurrence) |
 | 9 | draft a risk assessment for HAZ-1005 | `draft_risk_assessment` | **a refusal**, `hazard_closed`, no task |
@@ -295,8 +295,10 @@ nothing.
 **Expected disposition:** `slot_required` — **this is a PASS**
 
 ADR-0056 Phase 1's own verb. THIS SECTION IS THE REFUSAL BRANCH; the populated branch is **Q6**,
-which is a census row of its own now that `safety:FailureRecordSet` is a declared `CONTRIBUTION_RANKING`
-binding (it was refusal-only until 2026-10-08, when no `rendersAs`/`ROW_KEY` archetype existed for it).
+which is a census row of its own now that `safety:FailureRecordSet` is a declared `KNOWLEDGE_DOCUMENT`
+binding (it was refusal-only until 2026-10-08, when no `rendersAs`/`ROW_KEY` archetype existed for it;
+declared `CONTRIBUTION_RANKING` that day, flipped to `KNOWLEDGE_DOCUMENT` on 2026-10-21 by a58c7780,
+reason at `agent_fleet/presentation_agent/capabilities.py:565-575`).
 
 ### The captured refusal
 
@@ -313,9 +315,13 @@ binding (it was refusal-only until 2026-10-08, when no `rendersAs`/`ROW_KEY` arc
 ### Checks that distinguish
 
 - The refusal **names `part_number`** and says it is spoken-mandatory.
-- The referent is **`safety:SafetyCriticalItem`** — the already-owned class ADR-0056 §Decision-1
-  reuses rather than minting a new "Part" concept. If this ever reads as a bare string with no
-  referent, `agent_fleet/safety_agent/slots.py`'s `_REFERENT_KIND` lost its `part_number` entry.
+- The capture above (from before 2026-10-15) carries the referent **`safety:SafetyCriticalItem`** —
+  the already-owned class ADR-0056 §Decision-1 reuses rather than minting a new "Part" concept. A walk
+  today shows **`pcn:Component`** instead (`agent_fleet/safety_agent/slots.py:73`, since 9a84634f3 on
+  2026-10-15): the broadest class the verb takes, since RULED 2026-10-15 (b) registers the verb on
+  `pcn:Component` as well as on `safety:SafetyCriticalItem` (`safety_agent/main.py:252-254`). If this
+  ever reads as a bare string with no referent, `agent_fleet/safety_agent/slots.py`'s
+  `_REFERENT_KIND` lost its `part_number` entry.
 - **The surface ASKS the walker for a part number.** A refusal that renders as generalist prose,
   or as "No content available", is the same defect named in Q3 — *nothing drew* is what both a
   missing refusal and a missing card look like from the wire.
@@ -407,8 +413,16 @@ last visible month appear with `failure_count: 0`.
 
 **As:** bob · `SAFETY_ENGINEER` · `SUSTAINMENT` (a member of `SANDBOX_PROGRAM_ALPHA` only)
 **Verb:** `mesh:whatFailedOnThisPart` → `engine-safety:/measure/what_failed_on_this_part`
-**Expected disposition:** `drawn` — a `CONTRIBUTION_RANKING` card
+**Expected disposition:** `drawn` — a `KNOWLEDGE_DOCUMENT` card (the binding since 2026-10-21,
+`agent_fleet/presentation_agent/capabilities.py:577-579`; the census row followed on 2026-12-11)
 **Interim:** observed until the replay is live: menu not registered on this build (`presentation_source=refused`) -- a named interim state, not a pass.
+
+**Stale below (noted 2026-12-11):** the prose and the "does NOT establish" notes under this header
+were written for the 10-08 ranking binding. They describe the `rows` half of the reply (failure
+modes ranked by count), which the binding no longer draws; what draws is the document half (part,
+count, records with source refs). A `knowledge-document` card here is the declared binding, not a
+missing frontend binding. Whether a ranking reducer's answer on `safety:FailureRecordSet` should
+draw as `CONTRIBUTION_RANKING` is an open question with the architect.
 
 The populated twin of Q4. The card ranks **failure modes** by how many times each was recorded across
 what the caller may view; the bar is that count, so order and magnitude are the SAME quantity (unlike
@@ -446,7 +460,7 @@ Q2). **Bob sees one row, not two:** PN-8801 failed on `PLT-ALPHA` (his program) 
   card here is the missing frontend binding, not an engine defect. Owner: cortex-ts.
 - **Whether the utterance's `PN-8801` fills `part_number` is a ROUTING question this engine cannot
   answer.** Q1 does the same with `HAZ-1003` and works; the part referent resolves against
-  `safety:SafetyCriticalItem`. If the walk answers `slot_required` instead, that is the instance
+  `pcn:Component` (`slots.py:73`; see Q4). If the walk answers `slot_required` instead, that is the instance
   resolver not consulting the class, and is Lane 1's, not this verb's. Not walked live by this lane.
 
 ---

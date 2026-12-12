@@ -77,8 +77,6 @@ users:
                             # fixture status as the finance grant below -- it makes the
                             # demo path reachable, it is not a claim about who should
                             # hold production cost data.
-      - maint-tier-ack-edge-01   # 2026-10-11 ruling: actor-only (no cell); see groups.yaml. No step waits on a tier ack since 2026-10-28; kept by ruling
-      - maint-tier-ack-edge-02   # 2026-10-27: the edge-02 mirror, actor-only (no cell)
       - alert-processors         # FIXTURE grant, 2026-10-28: alice is the sandbox alert processor (PCN/PDN drops); not a claim about who drops notices in production.
       - alignment-reviewers      # FIXTURE grant, 2026-11-02 ruling: sandbox alignment reviewer (can_review:alignment); not a claim about who reviews in production.
       - training-admins          # FIXTURE grant, 2026-11-02 ruling: sandbox deck template admin (can_configure:deck_template); not a claim about who configures it in production
@@ -177,8 +175,6 @@ users:
       - defense-engineers
       - enterprise-architects
       - cost-analysts
-      - maint-tier-ack-edge-01
-      - maint-tier-ack-edge-02
       - obsolescence-deciders    # 2026-11-10 ruling: the walkers mirror alice, so they decide obsolescence options too
       - finance-analysts
       - portfolio-leads
@@ -197,8 +193,6 @@ users:
       - defense-engineers
       - enterprise-architects
       - cost-analysts
-      - maint-tier-ack-edge-01
-      - maint-tier-ack-edge-02
       - obsolescence-deciders    # 2026-11-10 ruling: the walkers mirror alice, so they decide obsolescence options too
       - finance-analysts
       - portfolio-leads
@@ -264,13 +258,19 @@ users:
       domains: [MAINTENANCE]
 
   # operator.regioneast (2026-10-20, architect directive item 1), mapped the way borduria was: a
-  # mechanic, the one MECHANIC·MAINTENANCE cell through openddil-maintainers, no task audience.
+  # mechanic, the one MECHANIC·MAINTENANCE cell through openddil-maintainers.
   # The id is the fixed one in OpenDDIL's realm-openddil.json template. OpenDDIL has not restated
   # it, so it is UNCONFIRMED against the live realm until a brokered login lands on this cell.
+  #
+  # From 2026-12-11 (architect directive) it is also in maint-approvers-edge-02, the
+  # maint_fault_approval:edge-02 audience. An edge-02 choice is a task on a MAINTENANCE-labelled
+  # case, and the label rule (ADR-0068 s6) serves it only to an audience member who holds a
+  # MAINTENANCE cell; this member holds one through openddil-maintainers.
   - id: 55555555-5555-4555-8555-555555555555
     display_name: Operator (OpenDDIL brokered principal operator.regioneast - MAINTENANCE mechanic)
     groups:
       - openddil-maintainers
+      - maint-approvers-edge-02   # 2026-12-11: actor-only (no cell); see groups.yaml
     default:
       persona: MECHANIC
       domains: [MAINTENANCE]

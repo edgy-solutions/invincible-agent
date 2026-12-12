@@ -32,7 +32,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from agent_fleet.finance_agent import main as engine  # noqa: E402
-from agent_fleet.finance_agent import measures, slots  # noqa: E402
+from agent_fleet.finance_agent import lookups, measure_verbs, measures, slots  # noqa: E402
 from agent_fleet.finance_agent.entities import MethodRequired  # noqa: E402
 from agent_fleet.finance_agent.seed import build_seed, check_consistency  # noqa: E402
 
@@ -439,8 +439,8 @@ def test_indices_rows_never_name_a_field_value_unit():
 
 def test_performance_indices_carry_no_currency(member):
     """CPI is a ratio. A dollar sign on 0.85 is a lie the producer told, and the absence of
-    the verb from VALUE_UNIT is the assertion that prevents it."""
-    assert "fin_performance_indices" not in measures.VALUE_UNIT
+    the verb's row declaring no `unit` is the assertion that prevents it."""
+    assert not measure_verbs.row_unit(engine.SOURCES["fin_performance_indices"])
     from fastapi.testclient import TestClient
     with TestClient(engine.app) as client:
         body = client.post("/measure/fin_performance_indices",
@@ -454,6 +454,8 @@ def test_every_response_discloses_that_the_data_is_notional(member):
     from fastapi.testclient import TestClient
     with TestClient(engine.app) as client:
         for fn in measures.OUTPUT_URI:
+            if fn in lookups.LOOKUP_FNS | {"fin_drill_rows"}:
+                continue  # (fin_drill_rows: a page of rows, no program, its own seals) asset-only lookups (ruled 2026-11-25): the asset's own banner, never the seed's
             params = {"program_id": "NP-MERIDIAN"}
             if fn == "fin_eac_calculation":
                 params["method"] = "CPI"
@@ -757,8 +759,26 @@ def test_a_declared_verbs_slots_equal_its_subject_verbs_and_name_referents_when_
     declared = engine._load_declared()
     monkeypatch.setattr(engine, "DECLARED", declared)
     twin = {s["name"]: s for s in slots.slots_for("fin_performance_indices")}
+    (method,) = [s for s in slots.slots_for("fin_eac_calculation") if s["name"] == "method"]
+    seen = set()
     for row in declared.values():
         for s in engine._declared_slots(row):
+            # no twin: the ROW'S calendar, its two bases, or its contract's versions, each in its declared
+            # order and in the shape of an existing required enum
+            if s["name"] in engine.measure_verbs._PERIOD_PARAMS + engine.measure_verbs._VERSION_PARAMS:
+                values = {"period": engine._row_calendar_labels(row),
+                          "basis": ("period", "cumulative")}.get(s["name"]) or row.contract.versions
+                # the shape is method's; its words (label, value_labels) are its own, never method's
+                words = ("label", "value_labels")
+                assert {k: v for k, v in s.items() if k not in words} == {
+                    **{k: v for k, v in method.items() if k not in words},
+                    "name": s["name"], "values": list(values)}, row.measure_id
+                assert s["label"] and s["label"] != method["label"], row.measure_id
+                assert list(s["value_labels"]) == list(values), row.measure_id
+                assert s["values"], row.measure_id
+                seen.add(s["name"])
+                continue
             assert s == twin[s["name"]], f"{row.measure_id}.{s['name']} drifted from its twin"
             if s["name"].endswith("_id") and s["kind"].startswith("spoken"):
                 assert s.get("referent", "").startswith(FIN), f"{row.measure_id}.{s['name']}"
+    assert seen == set(engine.measure_verbs._PERIOD_PARAMS + engine.measure_verbs._VERSION_PARAMS), "a sample lists each"

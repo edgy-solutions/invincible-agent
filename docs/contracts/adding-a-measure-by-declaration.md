@@ -83,6 +83,11 @@ refuses `period_outside_calendar`. A calendar is named: your contract names its 
 `period.calendar`; with one calendar declared it is the default and the key may be omitted. A
 configured dataset with no calendar declared fails at boot.
 
+Two optional contract keys are read for a flow row that reads one period or through it (below):
+`period.column`, the string column, declared `nullable: false`, that holds the period labels; and
+`additive_over` on a column, the list of declared columns along which summing it is meaningful. An
+`additive_over` that names a column the contract does not declare refuses the contract.
+
 ### Which rule ids are general
 
 A contract's `rules` block gives each rule id a message. It cannot add a rule. The ids fall into
@@ -113,6 +118,17 @@ then compares two with `value: {compare: {column: amount, by: version}}` and lis
 The paths are summed per version and subtracted (a path in one version only counts as zero in the
 other), and the verdict says how many paths only one version holds. A row that reads one version
 lists `version`; over a versioned contract a row that lists none is refused at load. Full contract:
+`docs/contracts/finance-overlays.md` section 2.
+
+### Reading one period, or through it
+
+A flow row sums every period of the program unless it says otherwise. To let a person ask for one fiscal
+period, or the program through it, list `period` and `basis` together in `inputs.params`. This needs two
+things in your contract: `period.column` (the string column, `nullable: false`, that holds the period
+labels) and, on each value column the row sums, `additive_over` naming that column (a cumulative read adds
+the column across periods, so the contract must say that is meaningful; a column that is a stock, or a
+figure repeated on each period's row, does not say it). The periods are cut in the order of your declared
+calendar, never as strings. The answer says which period and basis it read. Full contract:
 `docs/contracts/finance-overlays.md` section 2.
 
 ## 3. How it is checked
@@ -226,6 +242,7 @@ your deployment's private policy repo, not in this one. Then change these keys:
 | `other_threshold` | the share below which small siblings are grouped as "All other" | `"0.05"` |
 | `render.value_label` | the label of the figure | `Cost variance (EV - AC)` |
 | `policy.cells`, `policy.granted_by`, `policy.reason` | who may see it, who approved it, and why | `[PROGRAM_FINANCE]`, `seed`, … |
+| `policy.capability` (optional) | the capability the measure registers under; absent means the engine's own, `program-finance`; present, an id listed in `policy/capabilities.yaml` (or `none` with `policy.capability_reason`) | `program-finance` |
 
 Leave `computation` as it is: it names the reviewed function the row reuses. Keep the asset's
 `urn`, `banner` and `contract` unless your measure reads a different asset.
@@ -311,3 +328,58 @@ card for a flow answer (section 4 lists what that waits on).
 
 The checks run in that order (program, then cells, then the asset), so a person outside the program
 learns nothing about the measure.
+
+## 6. Grouping and filtering a series row
+
+(The built-in `fin_performance_indices` opts in through its own row; see the contributor's guide, section 3.4.)
+
+A dataset row drawn as a series over the periods (the `over_periods` form) can offer the caller two
+controls, under `inputs.params`. Neither is on by default; a row that declares neither answers exactly as
+before, and a request that names `group_by` or `filter` on it is the usual 400 for an unknown param.
+
+```yaml
+inputs:
+  params: {program_id: {required: true}, group_by: {dimensions: declared, max: 2}, filter: {dimensions: declared}}
+```
+
+`dimensions` is exactly the word `declared`, `max` (1 to 3) is the most dimensions one `group_by` may
+name, and neither control is ever `required`. Any other key or value, or either control on a row that is
+neither a dataset series row nor a state row, is refused at load. A state row opts in the same way; its
+extra rules are in the contributor's guide, section 3.4.
+
+**Declared dimensions** are computed from the row's contract, in this order: the `hierarchy` levels, the
+`dimensions` columns, the grain (`key`) columns that are not the scope, the period or the version column,
+and the version column when the row takes no version param. Never the scope, the period, a
+`personal_data` column or a column the contract does not declare.
+
+**The request** carries `group_by`, a list of distinct dimension names (their order is the order of the
+group key), and `filter`, a list of `{"dimension": "...", "in": ["...", ...]}` with a non-empty `in` and
+each dimension at most once; filters on different dimensions all apply. A wrong shape is 422
+`bad_control`, with no value echoed.
+
+A group value and a filter value are text. A null reads as `None`, the drill's word for it, so a null and
+the text `None` are one value: they fall in one group, and a filter on `None` matches both.
+
+The rows are read as the person (the scope is applied in the read), then the controls are checked, the
+frame is filtered, and the row's function runs once per group in the key's sorted order. Each output row
+carries `group` (omitted when `group_by` is empty). The envelope adds `controls` and `calendar_id`. With
+more than one group there is no `verdict`. A point's drill opens that group's rows over the filtered frame.
+
+**Refusals** (all 422, `detail.refused`): `dimension_not_offered` (one body for an unknown, undeclared,
+personal, scope or period column), `value_not_offered` (a filter value that is not among the values the
+person can read; the same body whether it exists elsewhere or nowhere), `not_additive` (names `keyword`,
+`column` and the first `over`), and `overlay_input_too_large`.
+
+**Additivity.** The grain columns a grouping collapses (the key less the `group_by`, the period and the
+scope) must each be in the `additive_over` of every column the row sums per period; a column with no
+`additive_over` is additive over nothing.
+
+The check also runs on a request that names neither control. That request collapses every grain column
+(a grouping only ever collapses fewer), so skipping it there would let the widest sum through unchecked.
+So **opting in can turn an answered request into `not_additive`**: a row that sums a column over a grain
+column outside that column's `additive_over` was answered before it opted in, because a row that declares
+no control is not held to the rule. Before opting a row in, check the `additive_over` of every column it
+sums per period.
+
+**Cap.** More than 500 groups after filtering is refused, never truncated. The groups are counted on their
+keys before any frame is split.

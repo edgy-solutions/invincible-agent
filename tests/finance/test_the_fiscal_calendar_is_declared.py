@@ -11,6 +11,7 @@ declaration afresh.
 """
 from __future__ import annotations
 
+import dataclasses
 import re
 from datetime import date, timedelta
 from pathlib import Path
@@ -255,20 +256,29 @@ def _declared(cal_dir, monkeypatch):
     return labels
 
 
+def _naming(calendar_id):
+    """The EV contract, naming `calendar_id`: a state read is held to the calendar its contract names."""
+    return dataclasses.replace(EV(), calendar=calendar_id)
+
+
 @BOTH
 def test_the_engine_reads_the_declared_labels_not_the_sample(cal_dir, monkeypatch):
     labels = _declared(cal_dir, monkeypatch)
+    (contract,) = map(_naming, load_calendars([cal_dir]))
     first3 = frame_of().filter(pl.col("period").is_in(["FY26-01", "FY26-02", "FY26-03"]))
     pid = first3["program_id"][0]
     mapping = dict(zip(["FY26-01", "FY26-02", "FY26-03"], labels))
     relabelled = first3.with_columns(pl.col("period").replace(mapping))
-    assert asset_inputs.state_from_rows(relabelled, pid, EV()).facts
+    assert asset_inputs.state_from_rows(relabelled, pid, contract).facts
     assert periods_in(None) == labels
     assert fiscal_periods() == tuple(labels)
     assert entities.period_order() == {p: i for i, p in enumerate(labels)}
     if cal_dir == PROGRAM_B:
         with pytest.raises(ContractViolation) as e:      # FY26 is outside this deployment's calendar
-            asset_inputs.state_from_rows(first3, pid, EV())
+            asset_inputs.state_from_rows(first3, pid, contract)
+        assert e.value.rule == "period_outside_calendar"
+        with pytest.raises(ContractViolation) as e:      # the contract names a calendar not declared
+            asset_inputs.state_from_rows(relabelled, pid, EV())
         assert e.value.rule == "period_outside_calendar"
         with pytest.raises(NotInModel, match="unknown fiscal period"):
             periods_in(["FY26-01"])
@@ -280,10 +290,10 @@ def test_the_engine_reads_a_declared_fy27_calendar_not_the_sample(tmp_path, monk
     first3 = frame_of().filter(pl.col("period").is_in(["FY26-01", "FY26-02", "FY26-03"]))
     pid = first3["program_id"][0]
     with pytest.raises(ContractViolation) as e:
-        asset_inputs.state_from_rows(first3, pid, EV())
+        asset_inputs.state_from_rows(first3, pid, _naming("fy27"))
     assert e.value.rule == "period_outside_calendar"
     relabelled = first3.with_columns(pl.col("period").str.replace("FY26", "FY27"))
-    assert asset_inputs.state_from_rows(relabelled, pid, EV()).facts      # the control: same frame, FY27
+    assert asset_inputs.state_from_rows(relabelled, pid, _naming("fy27")).facts      # the control: same frame, FY27
     assert periods_in(None) == ["FY27-01", "FY27-02", "FY27-03"]
 
 
@@ -317,8 +327,8 @@ def test_the_seed_reports_the_first_six_declared_periods(cal_dir, monkeypatch):
     import sys
     spec = importlib.util.spec_from_file_location("_seed_under_test", seed.__file__)
     copy = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = copy
-    try:
+    try:  # the write sits inside the try, so the sys.modules ratchet reads its restore
+        sys.modules[spec.name] = copy
         spec.loader.exec_module(copy)
     finally:
         sys.modules.pop(spec.name, None)

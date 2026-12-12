@@ -46,7 +46,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 NEO4J_URI = os.environ.get("NEO4J_URI", "bolt://iagent-neo4j:7687")
 NEO4J_USERNAME = os.environ.get("NEO4J_USERNAME", "neo4j")
-NEO4J_PASSWORD = os.environ.get("NEO4J_PASSWORD", "changeme-neo4j-sandbox")
+# No default: read from configuration; `_get_neo4j_driver` refuses without it.
+NEO4J_PASSWORD = os.environ.get("NEO4J_PASSWORD", "")
 
 # Normalize the (overloaded) DATAHUB_GMS_URL for the REST emitter — the
 # SAME shape collision fixed in the engines' direct-emit fallback: the
@@ -109,6 +110,8 @@ _NEO4J_DRIVER: Optional[Any] = None
 def _get_neo4j_driver():
     global _NEO4J_DRIVER
     if _NEO4J_DRIVER is None:
+        if not NEO4J_PASSWORD.strip():
+            raise RuntimeError("NEO4J_PASSWORD must be set: the graph store's password has no default")
         _NEO4J_DRIVER = GraphDatabase.driver(
             NEO4J_URI, auth=(NEO4J_USERNAME, NEO4J_PASSWORD)
         )
@@ -755,6 +758,8 @@ def health(response: Response) -> dict:
         # the embed and not the fallback; it was any surface on which
         # "rows without vectors" was VISIBLE. This is that surface.
         **_vector_coverage(),
+        # Predicate rows whose stored vector was reused (embed skipped) since process start.
+        "embeds_reused": _v2substrate._EMBED_REUSED["n"],
     }
 
 

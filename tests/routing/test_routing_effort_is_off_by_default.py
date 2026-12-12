@@ -1,9 +1,10 @@
-"""REASONING EFFORT ON THE SUBJECT, VERB AND SLOTS CALLS IS OFF UNLESS CONFIGURED.
+"""REASONING EFFORT ON THE INTENT, SUBJECT, VERB AND SLOTS CALLS IS OFF UNLESS CONFIGURED.
 
 Architect ruling (via Chris, 2026-11-16): the effort is a per-call setting read from
 configuration, unset by default, so merging changes nothing. `IAGENT_ROUTING_EFFORT_SUBJECT`
 (ClassifyDomainIntent, /resolve), `_VERB` (ClassifyPredicate, /classify_predicate) and `_SLOTS`
-(FillVerbSlots, /fill_slots): low | medium | high.
+(FillVerbSlots, /fill_slots): low | medium | high. `_INTENT` (ExtractIntent, /route_intent) was added
+on the architect's order of 2026-12-03, off by default like the others.
 
 Every arm drives the REAL route with the model client replaced by a recorder, then renders what the
 route passed with the REAL generated BAML client (`request.<Function>`) and asserts on the HTTP
@@ -21,7 +22,7 @@ import pytest
 
 pytest.importorskip("rdflib")
 
-CALLS = {"SUBJECT": "ClassifyDomainIntent", "VERB": "ClassifyPredicate", "SLOTS": "FillVerbSlots"}
+CALLS = {"INTENT": "ExtractIntent", "SUBJECT": "ClassifyDomainIntent", "VERB": "ClassifyPredicate", "SLOTS": "FillVerbSlots"}
 VARS = [f"IAGENT_ROUTING_EFFORT_{c}" for c in CALLS]
 CLASS_URI = "http://internal/sustainment/safety#SafetyCriticalItem"
 VERB_IRI = "mesh:queryKnowledgeGraph"
@@ -32,6 +33,16 @@ class _Rec:
 
     def __init__(self):
         self.calls = {}
+
+    async def ExtractIntent(self, **kw):  # noqa: N802
+        self.calls["ExtractIntent"] = kw
+
+        class _R:
+            mode = "ONE_SHOT"
+            entity_refs: list = []
+            confidence = 0.9
+            reasoning = "stub"
+        return _R()
 
     async def ClassifyDomainIntent(self, **kw):  # noqa: N802
         self.calls["ClassifyDomainIntent"] = kw
@@ -80,7 +91,7 @@ def real_raw(eo):
 
 @pytest.fixture
 def drive(eo, monkeypatch, real_raw):
-    """Run the three real routes against a recorder; return {Function: kwargs}."""
+    """Run the four real routes against a recorder; return {Function: kwargs}."""
     async def _docs(request):
         return None
 
@@ -105,6 +116,7 @@ def drive(eo, monkeypatch, real_raw):
     def run():
         rec = _Rec()
         monkeypatch.setattr(eo, "b", rec)
+        asyncio.run(eo.route_intent(eo.RouteIntentRequest(query="what failed on this part")))
         asyncio.run(eo.resolve(eo.ResolveRequest(
             query="what failed on this part", domain="SUSTAINMENT", domains=["SUSTAINMENT"],
             user_email="bob@example.com")))
@@ -150,6 +162,7 @@ def test_off_renders_todays_body_and_slots_passes_no_baml_options(drive, real_ra
     for fn, body in bodies.items():
         assert "reasoning_effort" not in body, fn
     assert "baml_options" not in calls["FillVerbSlots"]
+    assert set(calls["ExtractIntent"]["baml_options"]) == {"abort_controller"}
     assert set(calls["ClassifyDomainIntent"]["baml_options"]) == {"tb"}
     assert set(calls["ClassifyPredicate"]["baml_options"]) == {"tb"}
 
@@ -247,6 +260,41 @@ def test_init_baml_client_renders_what_it_rendered_before(provider, drive, real_
         a = asyncio.run(_await(getattr(old.request, fn)(**kw))).body.json()
         b = asyncio.run(_await(getattr(new.request, fn)(**kw))).body.json()
         assert a == b, fn
+
+
+# 6 -----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("effort", ["low", None], ids=["intent-on", "control-intent-off"])
+def test_the_intent_effort_reaches_the_model_through_engine_os_own_wrappers(effort, eo, drive,
+                                                                            monkeypatch):
+    """The effort travels only as `baml_options["client_registry"]` on the call, so every wrapper
+    around engine O's client must pass it on. The arms above replace `eo.b` whole and never pass
+    through a wrapper; this one keeps the chain engine O composed at import (`eo.b`) and swaps only
+    the innermost real client for a recorder. The recorder renders with that client's own
+    `request`, so the ceiling's render and the coalescer's key run for real. The control is the
+    same route with INTENT off: no `client_registry` arrives. (Lane 1's order, 2026-12-04.)"""
+    from agent_fleet.llm_utils import routing_call_options  # noqa: PLC0415
+    _clear(monkeypatch)
+    monkeypatch.setenv("SMOLAGENTS_PROVIDER", "ollama")
+    if effort:
+        monkeypatch.setenv("IAGENT_ROUTING_EFFORT_INTENT", effort)
+    layers, layer = [], eo.b
+    for name in ("CoalescingClient", "CeilingClient", "GenerationRecordingClient"):
+        assert type(layer).__name__ == name, (name, type(layer))
+        layers.append(layer)
+        layer = layer._inner
+    assert hasattr(layer, "request") and not isinstance(layer, _Rec), type(layer)
+    rec = _Rec()
+    rec.request = layer.request
+    monkeypatch.setattr(layers[-1], "_inner", rec)
+
+    asyncio.run(eo.route_intent(eo.RouteIntentRequest(query="what failed on this part")))
+
+    sent = rec.calls["ExtractIntent"]["baml_options"]
+    assert "collector" in sent  # the call went through the recording wrapper to the recorder
+    if effort:
+        assert sent.get("client_registry") is routing_call_options("INTENT")["client_registry"]
+    else:
+        assert "client_registry" not in sent
 
 
 @pytest.fixture(autouse=True)

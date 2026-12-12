@@ -156,7 +156,7 @@ def test_the_envelope_names_the_series_the_reference_the_status_and_the_source(p
     _status, env = post()
     row = series_rows[CUM]
     assert env["render"]["shape"] == "MULTI_SERIES"
-    assert env["series"] == [dict(s) for s in row.series]
+    assert env["series"] == [{**s, "additive_over": list(s.get("additive_over", ()))} for s in row.series]   # an absent one is stated []
     assert [s["key"] for s in env["series"] if s.get("cumulative")] == ["pv", "ev", "ac"]
     assert env["reference"] == {"series": "bac", "label": "BAC"}
     assert env["status_period"] == STATUS
@@ -427,7 +427,7 @@ def test_each_row_reads_columns_the_contract_says_reduce_the_way_the_row_reduces
     for fn in (CUM, EAC):
         ds = _ds(raw_of(fn))
         assert (ds["urn"], ds["banner"]) == (contract["dataset"]["urn"], contract["dataset"]["banner"])
-        assert ds["scope"] == contract["scope"] and ds["period"] == contract["period"]["column"]
+        assert ds["scope"] == contract["scope"]["column"] and ds["period"] == contract["period"]["column"]
         assert ds["status"] == contract["status_period"]
         for col in ds["per_period"].values():          # summed over a program's rows at one period
             assert "work_package" in cols[col].get("additive_over", ()), (fn, col)

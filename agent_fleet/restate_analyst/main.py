@@ -432,7 +432,29 @@ def _select_verb_prompt_block(routed_verb_iri: str | None) -> dict:
 # ---------------------------------------------------------------------------
 # Restate Service — AnalystService
 # ---------------------------------------------------------------------------
-analyst_service = Service("AnalystService")
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_run_limit import (
+        RunGivenUp, RunSettings, add_cancel_handler, begin_run, run_engine)
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_run_limit import (
+        RunGivenUp, RunSettings, add_cancel_handler, begin_run, run_engine)
+
+try:  # pragma: no cover - import path differs by runtime
+    from utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, refusal_body
+    from utils.model_generations import GenerationRecordingClient
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, refusal_body
+    from agent_fleet.utils.model_generations import GenerationRecordingClient
+
+#: Read once, so a bad value stops the engine here rather than a run later.
+PROMPT_CEILING_CHARS = ceiling_from_env("A")
+b = CeilingClient(GenerationRecordingClient(b, text_enabled=False), PROMPT_CEILING_CHARS, "A",
+                  refuse=lambda reason: restate.TerminalError(reason, status_code=REFUSED_PROMPT))
+
+# The supervisor waits 1800 s for a specialist: the loop can take many minutes on a slow model host.
+RUN_SETTINGS = RunSettings.from_env(default_limit_s=1800)
+analyst_service = Service("AnalystService", **RUN_SETTINGS.service_options())
+add_cancel_handler(analyst_service)
 
 
 # Deterministic ontology-class → DataHub entity_type mapping lives in
@@ -763,6 +785,7 @@ async def analyze(ctx: Context, request: dict) -> dict:
     Every side-effectful operation is wrapped in ``ctx.run()`` so Restate
     can guarantee exactly-once execution even across pod restarts.
     """
+    ctx = begin_run(ctx, request, RUN_SETTINGS, optional=("save-memory",))
     # The supervisor sends `user_query` (and no `dataset_id` for analyst
     # tasks that aren't tied to a specific asset). AgentTask requires
     # task_description and dataset_id, so map defensively. Direct callers
@@ -1249,6 +1272,7 @@ async def analyze(ctx: Context, request: dict) -> dict:
                     f"itself the tool call."
                 )
 
+                memory_strings = ""
                 if user_id:
                     # Bridge to a worker thread — m.search() is sync gRPC and
                     # must not block the asyncio loop.
@@ -1305,7 +1329,17 @@ to decide the next call. Use only what the tools return — never invent data.
                 # litellm ollama_chat/ route (ollama/ dropped tool_calls).
                 agent = ToolCallingAgent(tools=all_tools, model=model)
                 
-                result = await asyncio.to_thread(agent.run, agent_prompt)
+                # A prompt over the ceiling is refused in front of the call. smolagents wraps that
+                # raise, or at its last step turns it into an answer, so the refusal is read here.
+                ceiling = PromptCeiling(
+                    PROMPT_CEILING_CHARS, "A", schema=str(dynamic_schema_map or ""), past=memory_strings)
+                try:
+                    result = await ctx.agent_run(agent, agent_prompt, before_call=ceiling.check)
+                except Exception:
+                    if not ceiling.refusal:
+                        raise
+                if ceiling.refusal:
+                    raise restate.TerminalError(ceiling.refusal, status_code=REFUSED_PROMPT)
 
                 formatted_trace = "--- Agent Execution Trace ---\n"
                 if hasattr(agent, 'logs'):
@@ -1366,7 +1400,8 @@ to decide the next call. Use only what the tools return — never invent data.
             #    A failure here degrades to "no filter" (full lineage), never
             #    to a wrong filter.
             try:
-                scope = await b.ExtractPlatformScope(user_query, _known_platforms_str())
+                scope = await b.ExtractPlatformScope(
+                    user_query, _known_platforms_str(), baml_options=ctx.baml_options())
                 platform_scope = {
                     "platforms": [str(p).strip().lower() for p in (scope.platforms or []) if str(p).strip()],
                     "platform_mentioned": bool(scope.platform_mentioned),
@@ -1512,13 +1547,21 @@ to decide the next call. Use only what the tools return — never invent data.
                 subject_class=(semantic_ctx.get("resolved_uri") or None),
                 resolved_via=("supervisor" if semantic_ctx.get("from_supervisor") else "engine_o"),
             )
+            refused_prompt = None
             with boundary_parent(_boundary_ids, mapping=MAPPING, values=_boundary_values) as _boundary_timing:
-                raw_agent_response, execution_trace, conf = await ctx.run("run-smolagent", run_smolagent)
+                try:
+                    raw_agent_response, execution_trace, conf = await ctx.run("run-smolagent", run_smolagent)
+                except restate.TerminalError as exc:
+                    if exc.status_code != REFUSED_PROMPT:
+                        raise
+                    refused_prompt = exc.message
             await ctx.run(
                 "emit-analyst-boundary",
                 lambda: emit_boundary(MAPPING, _boundary_values, ids=_boundary_ids,
                                       name="analyst", timing=_boundary_timing),
             )
+            if refused_prompt is not None:
+                return refusal_body(refused_prompt)
 
             # REPLAY SEAL — placement is load-bearing. AFTER the work and AFTER the
             # boundary emit, so on replay both ctx.run steps are memoized and the only
@@ -1651,7 +1694,12 @@ to decide the next call. Use only what the tools return — never invent data.
 # ---------------------------------------------------------------------------
 # Restate Workflow — BPMNWorkflowRunner
 # ---------------------------------------------------------------------------
-bpmn_workflow = Workflow("BPMNWorkflowRunner")
+try:
+    from spo_step_executor import workflow_options  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.restate_analyst.spo_step_executor import workflow_options
+
+bpmn_workflow = Workflow("BPMNWorkflowRunner", **workflow_options(AGENT_HTTP_TIMEOUT))
 
 
 def _execute_service_task(task: dict) -> dict:
@@ -1669,7 +1717,8 @@ def _execute_service_task(task: dict) -> dict:
     workflows that hit denials could accumulate parked state). A denial is NOT the
     designed-await that legitimately suspends (that's the UserTask branch); it's a
     failure, and failures release state. Transient errors (5xx / network) stay
-    RETRYABLE via raise_for_status — those SHOULD retry.
+    RETRYABLE via raise_for_status — those SHOULD retry. A timeout is not one of
+    them: see `post_engine_run`.
     """
     agent_endpoint = task["agent_endpoint"]
     payload = {
@@ -1688,7 +1737,17 @@ def _execute_service_task(task: dict) -> dict:
     # 401/403 that the denial handling above turns into a terminal fail-and-release.
     if isinstance(task.get("service_payload"), dict):
         payload.update(task["service_payload"])
-    resp = requests.post(agent_endpoint, json=payload, headers=headers, timeout=AGENT_HTTP_TIMEOUT)
+    # An engine run ends before this wait does (utils/restate_run_limit.py).
+    headers["X-Run-Deadline-S"] = str(AGENT_HTTP_TIMEOUT)
+    try:
+        from spo_step_executor import StepFailAndRelease, post_engine_run  # type: ignore[no-redef]  # noqa: PLC0415
+    except ImportError:  # pragma: no cover — import path differs by runtime
+        from agent_fleet.restate_analyst.spo_step_executor import StepFailAndRelease, post_engine_run  # noqa: PLC0415
+    try:
+        resp = post_engine_run(agent_endpoint, payload=payload, headers=headers,
+                               timeout=AGENT_HTTP_TIMEOUT, what=f"service task {task['id']!r}")
+    except StepFailAndRelease as exc:
+        raise restate.TerminalError(str(exc), status_code=exc.status_code) from exc
     if resp.status_code in (401, 403):
         # TERMINAL — fail-and-release, do NOT retry-and-park. Situation C.
         raise restate.TerminalError(
@@ -1696,7 +1755,7 @@ def _execute_service_task(task: dict) -> dict:
             f"{task['id']!r} -> {agent_endpoint}; failing workflow (state released)",
             status_code=403,
         )
-    resp.raise_for_status()  # 5xx / network stay RETRYABLE (transient, should retry)
+    resp.raise_for_status()  # other 5xx / network stay RETRYABLE (transient, should retry)
     return resp.json()
 
 
@@ -2734,7 +2793,8 @@ async def _run_definition(
                     raise restate.TerminalError(str(e), status_code=e.status_code)
             _selects = await ctx.run(f"exec_{step.id}", _do_query)
             result = _render(
-                _decl.returns, {"params": _params, **_selects},
+                # An answer journalled before a select was added has no entry for it.
+                _decl.returns, {"params": _params, **_decl.not_asked, **_selects},
                 where=f"declared query {step.verb}.returns",
             )
             outputs[wf.id][step.id] = result
@@ -3699,6 +3759,7 @@ async def lifespan(fastapi_app: FastAPI):
             "schema — use mesh:traceLineage or mesh:findSchema for those."
         ),
         verb="mesh:lookupOwnership",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#OwnershipFact",
         verb_synonyms=[
@@ -3723,6 +3784,7 @@ async def lifespan(fastapi_app: FastAPI):
             "is the source of truth for X' questions."
         ),
         verb="mesh:traceLineage",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#LineageTopology",
         verb_synonyms=[
@@ -3761,6 +3823,7 @@ async def lifespan(fastapi_app: FastAPI):
             "changed schema or broke."
         ),
         verb="mesh:assessImpact",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#ImpactSet",
         verb_synonyms=[
@@ -3785,6 +3848,7 @@ async def lifespan(fastapi_app: FastAPI):
             "questions. Does NOT return row data — that's Engine DA's job."
         ),
         verb="mesh:findSchema",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#SchemaDescription",
         verb_synonyms=[
@@ -3808,6 +3872,7 @@ async def lifespan(fastapi_app: FastAPI):
             "stale', or freshness-SLA questions."
         ),
         verb="mesh:checkFreshness",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#FreshnessReport",
         verb_synonyms=[
@@ -3834,6 +3899,7 @@ async def lifespan(fastapi_app: FastAPI):
             "feature predicate: tag-match AND optional-condition-check."
         ),
         verb="mesh:filterByTag",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#TagFilterResult",
         verb_synonyms=[
@@ -3863,6 +3929,7 @@ async def lifespan(fastapi_app: FastAPI):
             "only), the more specific verbs rank higher."
         ),
         verb="mesh:describeAsset",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#AssetProfile",
         verb_synonyms=[
@@ -3929,6 +3996,7 @@ async def lifespan(fastapi_app: FastAPI):
             "questions. Does NOT return row data — that's Engine DA's job."
         ),
         verb="mesh:findSchema",
+        capability="metadata-catalog",
         # SECOND SUBJECT: a specific column's TYPE.
         # Authorised by idp_extension.ttl's own Column definition — "Queries about a
         # specific column's type, lineage, quality, or downstream consumers target
@@ -3967,6 +4035,7 @@ async def lifespan(fastapi_app: FastAPI):
             "is the source of truth for X' questions."
         ),
         verb="mesh:traceLineage",
+        capability="metadata-catalog",
         # SECOND SUBJECT: a specific column's LINEAGE ('what feeds the revenue column').
         # Authorised by idp_extension.ttl's own Column definition — "Queries about a
         # specific column's type, lineage, quality, or downstream consumers target
@@ -4006,6 +4075,7 @@ async def lifespan(fastapi_app: FastAPI):
             "changed schema or broke."
         ),
         verb="mesh:assessImpact",
+        capability="metadata-catalog",
         # SECOND SUBJECT: a column's DOWNSTREAM CONSUMERS ('which dashboards use the orders.amount column').
         # Authorised by idp_extension.ttl's own Column definition — "Queries about a
         # specific column's type, lineage, quality, or downstream consumers target
@@ -4047,6 +4117,7 @@ async def lifespan(fastapi_app: FastAPI):
             "only), the more specific verbs rank higher."
         ),
         verb="mesh:describeAsset",
+        capability="metadata-catalog",
         # SECOND SUBJECT: the generic 'tell me about this column'.
         # Authorised by idp_extension.ttl's own Column definition — "Queries about a
         # specific column's type, lineage, quality, or downstream consumers target
@@ -4085,6 +4156,7 @@ async def lifespan(fastapi_app: FastAPI):
             "lineage topology graph."
         ),
         verb="mesh:enumerateCatalog",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#CatalogListing",
         verb_synonyms=[
@@ -4126,6 +4198,8 @@ async def lifespan(fastapi_app: FastAPI):
             "underlying rows of any dataset — that's a separate engine."
         ),
         verb="mesh:analyzeWithCodeAgent",
+        capability="none",
+        capability_reason="the general fallback; it serves no named capability",
         input_uri="http://invincible-agent/mesh#AgentTask",
         output_uri="http://invincible-agent/mesh#AgentResponse",
         verb_synonyms=[
@@ -4181,6 +4255,7 @@ async def lifespan(fastapi_app: FastAPI):
             "a notice; it does not merely describe one."
         ),
         verb="mesh:proposeDisposition",
+        capability="sustainment",
         input_uri="http://internal/sustainment/pcn#SustainmentNotice",
         output_uri="http://invincible-agent/mesh#DispositionReview",
         verb_synonyms=[
@@ -4408,24 +4483,18 @@ async def analyze_proxy(request: Request) -> JSONResponse:
         if session_id:
             payload["session_id"] = session_id
 
-        target_url = f"{RESTATE_INGRESS_URL}/AnalystService/analyze"
-
-        # Match the supervisor's per-engine call timeout (1800s post-
-        # ADR-0017). The Engine A smolagent loop can take many minutes
-        # per multi-step reasoning task on slow Ollama backends; 300s
-        # reliably timed out mid-loop, 900s started failing when
-        # per-verb prompts narrowed the agent into deeper recursive
-        # lineage walks (Q3 lineage_src, Q8 catalog_superset).
-        async with httpx.AsyncClient(timeout=1800.0) as client:
-            resp = await client.post(
-                target_url,
-                json=payload,
-            )
-            # Bubble up the exact response and status code from Restate
-            return JSONResponse(
-                status_code=resp.status_code,
-                content=resp.json() if resp.text else {}
-            )
+        resp = await run_engine(request, RUN_SETTINGS, ingress=RESTATE_INGRESS_URL,
+                                service="AnalystService", handler="analyze", payload=payload)
+        # Bubble up the exact response and status code from Restate
+        return JSONResponse(
+            status_code=resp.status_code,
+            content=resp.json() if resp.text else {}
+        )
+    except RunGivenUp as exc:
+        return JSONResponse(
+            content={"status": AgentStatus.FAILED.value, "summary": str(exc), "extracted_metrics": {}},
+            status_code=exc.status,
+        )
     except Exception as exc:
         print(f"DEBUG: Restate proxy call failed for AnalystService: {exc}")
         return JSONResponse(

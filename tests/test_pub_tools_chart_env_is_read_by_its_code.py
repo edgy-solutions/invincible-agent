@@ -24,6 +24,7 @@ import subprocess
 
 import pytest
 import yaml
+from tests._render_repr import shown
 
 _CHART = "helm/invincible-agent"
 _DEPLOYMENTS = {"t-pub-tools": "code-location", "t-pub-tools-broker": "broker"}
@@ -91,7 +92,7 @@ def _unread(names: set[str]) -> list[str]:
 @pytest.fixture(scope="module", params=["bare", "sandbox"])
 def env(request) -> dict[str, set[str]]:
     extra = () if request.param == "bare" else ("-f", f"{_CHART}/values-sandbox.yaml")
-    return _pub_tools_env(_render(*extra))
+    return shown(_pub_tools_env(_render(*extra)))
 
 
 def test_both_pub_tools_containers_render_with_env(env):

@@ -36,7 +36,7 @@ for _p in (_ROOT, _ROOT / "agent_fleet" / "ontology_service"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from agent_fleet.ontology_service import model_generations as mg  # noqa: E402
+from agent_fleet.utils import model_generations as mg  # noqa: E402
 from agent_fleet.ontology_service.inflight import CoalescingClient  # noqa: E402
 
 MODEL = "seal-model-4417"

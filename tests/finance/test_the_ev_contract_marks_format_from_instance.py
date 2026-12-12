@@ -77,6 +77,11 @@ def _shipped():
 def _without_key(key: str, tmp_path: Path):
     raw = yaml.safe_load(TEXT)
     del raw[key]
+    if key == "dependencies":
+        # `status_period` and `hierarchy` are declared determined by `dependencies` (2026-11-25), so
+        # the dependencies are optional exactly as far as nothing declared needs them: delete what does.
+        raw.pop("status_period", None)
+        raw.pop("hierarchy", None)
     path = tmp_path / "ev_fixture.yaml"
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     return dataset_contracts.load_contracts(path)["ev_fixture"]
@@ -104,7 +109,7 @@ def test_a_top_level_key_carries_one_key_tag_and_it_is_the_derived_one(key, tmp_
 
 def _column_subkeys_from_parse() -> dict[str, set[str]]:
     """How `_parse` reads each column sub-key: subscript (format) or `.get` (optional)."""
-    tree = ast.parse(inspect.getsource(dataset_contracts._parse))
+    tree = ast.parse(inspect.getsource(dataset_contracts._parse_fields))
     subscript, getter = set(), set()
     for node in ast.walk(tree):
         if (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name)
@@ -191,15 +196,15 @@ def test_a_key_under_an_unread_parent_is_unread():
             assert "unread" in tags_of(line), f"line {i + 1}: {line[:70]}"
 
 
-def test_under_period_only_the_calendar_is_read():
-    """The parser reads `period.calendar` and nothing else under `period` (ruled 2026-11-23)."""
+def test_under_period_only_the_calendar_and_the_column_are_read():
+    """The parser reads `period.calendar`, `period.column`, `period.label` and `period.refers_to`, nothing else."""
     seen = set()
     for i, line in enumerate(LINES):
         m = re.match(r"^  ([\w/]+):", line)
         if m and _section_of(i) == "period":
             seen.add(m.group(1))
             read = "unread" not in tags_of(line)
-            assert read == (m.group(1) == "calendar"), f"line {i + 1}: {line[:70]}"
+            assert read == (m.group(1) in {"calendar", "column", "label", "refers_to"}), f"line {i + 1}: {line[:70]}"
     assert "calendar" in seen
 
 

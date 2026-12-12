@@ -11,6 +11,7 @@ Run: uv run --no-sync pytest tests/finance/test_fin_inputs_resolver.py
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import re
@@ -331,6 +332,31 @@ def test_the_route_over_a_parquet_asset_answers_the_seeds_figures(client, seam, 
         same_figures(r.json()["rows"], json.loads(json.dumps(seed_rows(declared)[fn], default=str)))
 
 
+def test_a_declared_row_saying_seed_answers_from_the_seed_with_its_reason(client, seam, declared, monkeypatch):
+    """RULED 2026-11-09, per row: a DECLARED state row (not a built-in's source row) that says
+    `source: seed` answers from the seed under the flag, says so with the row's reason, and reads no
+    asset. The control: the same row as shipped (no `source`) reads the asset."""
+    fn = "fin_tcpi"
+    seam.frame = frame_of().lazy()
+    asked: list = []
+    real = engine._asset_state
+    monkeypatch.setattr(engine, "_asset_state", lambda *a, **kw: asked.append(a) or real(*a, **kw))
+    assert declared[fn].source == measure_verbs.SOURCE_ASSET and fn not in engine.SOURCES
+    r = measure(client, fn)
+    assert r.status_code == 200, r.text
+    assert r.json()["data_source"] == {"kind": "asset", "urn": URN} and asked, "the control: it reads the asset"
+
+    asked.clear()
+    reason = "the asset carries no history for this index yet"
+    monkeypatch.setitem(engine.DECLARED, fn, dataclasses.replace(
+        declared[fn], source=measure_verbs.SOURCE_SEED, source_reason=reason, ratified_by="owner"))
+    r = measure(client, fn)
+    assert r.status_code == 200, r.text
+    assert r.json()["data_source"] == {"kind": "seed", "reason": reason, "ratified_by": "owner"}
+    assert asked == [], "a row saying seed reads no asset"
+    same_figures(r.json()["rows"], json.loads(json.dumps(seed_rows(declared)[fn], default=str)))
+
+
 # ── the window keeps BAC ────────────────────────────────────────────────────────────────
 
 def test_dropping_a_work_package_from_the_window_does_not_move_the_programs_bac(declared):
@@ -642,7 +668,9 @@ def _nullable_bcws(doc):
 
 
 def _wrong_scope(doc):
-    doc["scope"] = "work_package"
+    doc["scope"]["column"] = "work_package"
+    doc.pop("status_period", None)  # both keys need the scope's dependency, which this mutation moves
+    doc.pop("hierarchy", None)
 
 
 def _no_name_dependency(doc):
@@ -1244,7 +1272,8 @@ def test_a_built_in_with_the_flag_set_reads_the_asset_as_the_caller(client, seam
     assert seam.urns == [URN] and {kw["originator_email"] for kw in seam.kwargs} == {ALICE}
 
 
-_BUILT_IN_PARAMS = {"fin_eac_calculation": {"method": "CPI"}}
+_BUILT_IN_PARAMS = {"fin_eac_calculation": {"method": "CPI"},
+                    "fin_hierarchy_children": {"element": frame_of()["control_account"][0]}}
 
 #: RULED 2026-11-09, the shipped row: `fin_funding_status` is the one built-in that reads a
 #: collection the contract does not carry (`state.funding`), and its row keeps it on the seed until
@@ -1255,7 +1284,7 @@ _SEED_SOURCED = {"fin_funding_status": {"kind": "seed", "reason": "contract carr
 
 def _built_ins():
     from agent_fleet.finance_agent import measures
-    return sorted(measures.OUTPUT_URI)
+    return sorted(set(measures.OUTPUT_URI) - {"fin_drill_rows"})  # a page of rows: no program, its own seals
 
 
 def test_the_shipped_source_rows_are_the_ruled_ones():
@@ -1267,7 +1296,7 @@ def test_the_shipped_source_rows_are_the_ruled_ones():
 def test_every_built_in_under_the_flag_answers_from_where_its_row_says(client, seam, fn):
     """The asset as the caller, unless the row declares the seed. A seed-sourced answer never asks
     the asset and carries the notional banner and the row's reason."""
-    seam.frame = frame_of().lazy()
+    seam.frame = frame_of().with_columns(pl.lit("FY26-06").alias("status_period")).lazy()
     r = measure(client, fn, params={"program_id": PROGRAM, **_BUILT_IN_PARAMS.get(fn, {})})
     assert r.status_code == 200, r.text
     env = r.json()

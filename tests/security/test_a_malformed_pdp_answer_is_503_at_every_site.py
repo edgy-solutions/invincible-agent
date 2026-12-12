@@ -521,10 +521,9 @@ def _tracked() -> dict[str, str]:
             if p.endswith(".py") and "baml_client" not in p}
 
 
-# The tool's raise cannot leave the agent loop, so these three swallow by design and latch; the
+# The tool's raise cannot leave the agent loop, so these two swallow by design and latch; the
 # handler fails after the loop. Each is asserted below to append to the latch.
 LATCHED = {
-    "agent_fleet/weaviate_expert/service.py::query_knowledge.search_knowledge_base",
     "agent_fleet/weaviate_expert/service.py::query_knowledge.run_smolagent.search_knowledge_base_local",
     "agent_fleet/neo4j_expert/service.py::query_graph._may_read",
 }
@@ -537,6 +536,10 @@ ANSWERED_LATER = {
     # A background tick, with nobody to answer: a non-403 leaves the row untouched for the next tick,
     # and only a 403 holds it. A malformed answer therefore moves nothing.
     "src/iagent/gateway.py::_apply_manifest_leaf_block",
+    # The early subject step (off by default) runs /resolve's own code in a task with nobody to answer,
+    # and gives nothing but a model reply. /resolve makes every check again itself, and answers 503:
+    # test_the_subject_call_may_start_beside_intent.py::test_on_an_outage_is_still_resolves_503.
+    "agent_fleet/ontology_service/main.py::_ask_subject_early",
 }
 # Each of these arms re-raises the case that matters and turns the rest into something else, so the
 # row holds the guard a person read: any other raise in the arm would pass for this one.
@@ -1607,7 +1610,8 @@ def _engine_w(monkeypatch, seen, search=None):
     monkeypatch.setattr(w, "ToolCallingAgent", _agent_double(
         {"search_knowledge_base_local": {"semantic_query": "q"}}, seen))
     ctx = _SdkCtx("format-baml")
-    asyncio.run(w.query_knowledge(ctx, {"user_query": "q", "domain": "X", "user_email": "a@x"}))
+    asyncio.run(w.query_knowledge(ctx, {"user_query": "q", "domain": "X", "user_email": "a@x",
+                                       "run_deadline_epoch_s": 9e12}))   # the proxy stamps it
     return ctx
 
 
@@ -1631,7 +1635,7 @@ def _engine_e(monkeypatch, seen, uris=("u-1",)):
 
     monkeypatch.setattr(e, "ENABLE_AGENTIC_AUTH", True)
     monkeypatch.setattr(e, "TOPAZ_DIRECTORY_URL", URL)
-    monkeypatch.setattr(e, "fetch_dynamic_schema_from_neo4j", lambda: "schema")
+    monkeypatch.setattr(e, "fetch_dynamic_schema_from_neo4j", lambda *a: "schema")
     monkeypatch.setattr(e, "get_weaviate_client", lambda: object())
     monkeypatch.setattr(e, "get_mem0_memory", _mem0)
     monkeypatch.setattr(e, "fetch_weaviate_schema", lambda *a: "schema")
@@ -1641,7 +1645,8 @@ def _engine_e(monkeypatch, seen, uris=("u-1",)):
     monkeypatch.setattr(e, "ToolCallingAgent", _agent_double({"fetch_content": {"uris": list(uris)}}, seen))
     monkeypatch.setattr(e, "emit_boundary", lambda *a, **k: None)
     ctx = _SdkCtx("emit-engine-e-boundary")
-    asyncio.run(e.query_graph(ctx, {"user_query": "q", "domain": "X", "user_email": "a@x"}))
+    asyncio.run(e.query_graph(ctx, {"user_query": "q", "domain": "X", "user_email": "a@x",
+                                   "run_deadline_epoch_s": 9e12}))       # the proxy stamps it
     return ctx
 
 
