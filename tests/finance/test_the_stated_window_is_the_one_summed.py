@@ -211,3 +211,22 @@ def test_7_a_state_narrowed_to_periods_is_the_one_read_over_them(served, periods
     assert {k: getattr(narrowed, k) for k in read.CARRIED} == {k: getattr(labels, k) for k in read.CARRIED}
     assert narrowed.frame.equals(labels.frame)
     assert read.state_in_periods(whole, w.contract, ["FY27-01"]) is None
+
+
+@ev_only
+@pytest.mark.parametrize("fn", OVER_THE_ASSET)
+def test_8_a_phrase_for_a_month_with_no_rows_is_the_labels_refusal(served, fn):
+    """The status period can be later than the last period with data."""
+    w = with_status(served, "FY26-08")
+    phrase, label = ask(w, fn, ["last month"]), ask(w, fn, ["FY26-08"])
+    assert phrase[0] == label[0] == 422 and phrase[1]["detail"] == label[1]["detail"]
+
+
+def test_8_a_grouped_phrase_for_a_month_with_no_rows_is_the_labels_refusal(build, monkeypatch):  # noqa: F811
+    shipped = gb.frame
+    monkeypatch.setattr(gb, "frame", lambda variant="prog": shipped(variant).with_columns(
+        pl.lit("FY26-08").alias("status_period")))
+    post = build()
+    phrase, label = (post({"window": x, "group_by": ["region"]}, fn="fin_performance_indices")
+                     for x in (["last month"], ["FY26-08"]))
+    assert phrase[0] == label[0] == 422 and phrase[1]["detail"] == label[1]["detail"]

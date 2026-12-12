@@ -115,6 +115,17 @@ class _Counting(set):
         return super().__contains__(who)
 
 
+@pytest.mark.parametrize("fn", ["fin_performance_indices", "fin_variance_drivers"])
+def test_a_phrase_is_read_in_the_contracts_calendar(both, fn):
+    """With two calendars declared no single one is in force, so a phrase needs the contract's."""
+    status, body = ask(both, both.two, fn, window=["last quarter"])
+    assert status == 200, body
+    labels = ask(both, both.two, fn, window=body["window"])
+    assert len(body["window"]) == 3 and set(body["window"]) <= set(both.own)
+    assert labels[0] == 200
+    assert [r.get("period") for r in labels[1]["rows"]] == [r.get("period") for r in body["rows"]]
+
+
 def test_the_period_names_are_the_contracts_calendars(both):
     assert entities.fiscal_periods() == both.own
     assert entities.period_order() == {p: i for i, p in enumerate(both.own)}
