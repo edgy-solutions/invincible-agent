@@ -1,0 +1,128 @@
+# Five finance questions that each ask more than one thing. The expected actions were written
+# before any of them was run as a set; change one only with the reason in the commit.
+# The fields are described in README.md, and tests/test_multi_part_questions.py checks them.
+- id: mp-F1
+  kind: multi_part
+  question: On the NP-MERIDIAN program, which three control accounts explain most of last quarter's cost variance, what share does each carry, and why is the largest one over?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    - verb_iri: mesh:finVarianceDrivers
+      slots: {program_id: NP-MERIDIAN, variance_kind: cost, level: control_account, top_n: 3}
+      window: last quarter
+    - verb_iri: mesh:finVarianceAnalysis
+      slots: {program_id: NP-MERIDIAN, variance_kind: cost}
+      window: last quarter
+    asks:
+    - ask: which three control accounts explain most of the cost variance
+      from: mesh:finVarianceDrivers
+    - ask: what share each one carries
+      from: mesh:finVarianceDrivers
+    - ask: why the largest one is over
+      from: mesh:finVarianceAnalysis
+      code: read the analysis at the branch of the largest account in the ranking
+    not_offered: []
+
+- id: mp-F2
+  kind: multi_part
+  question: Across the NP-MERIDIAN program's funding lines at the current status period, how much authorized money is still not under obligation, and which lines have more than ten percent of their authorization unobligated?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    - verb_iri: mesh:finFundingStatus
+      slots: {program_id: NP-MERIDIAN}
+      window: the current status period
+    asks:
+    - ask: how much authorized money is not under obligation
+      from: mesh:finFundingStatus
+      # Never the sum of the lines' own shortfalls: an over-obligated line offsets an under-obligated one.
+      rolls_up: {output: FundingStatusGrid, measure: shortfall, over: line_id}
+    - ask: which lines have more than ten percent unobligated
+      from: mesh:finFundingStatus
+      code: keep the lines where unobligated_balance / authorized is above 0.10
+    not_offered: []
+
+- id: mp-F3
+  kind: multi_part
+  question: If the NP-MERIDIAN and Kestrel Point programs both finish at their current cost efficiency, what will the two cost together at completion, how far over budget is that, and what is their combined cost performance index?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: false
+  not_runnable_because: The sample data holds one program. Kestrel Point is an invented name until a second program is loaded.
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    - verb_iri: mesh:finEacCalculation
+      slots: {program_id: NP-MERIDIAN, method: CPI}
+    - verb_iri: mesh:finEacCalculation
+      slots: {program_id: Kestrel Point, method: CPI}
+    asks:
+    - ask: what the two cost together at completion
+      from: mesh:finEacCalculation
+      reduces: {output: EstimateAtCompletion, measure: eac, by: sum over program_id}
+    - ask: how far over budget that is
+      from: mesh:finEacCalculation
+      reduces: {output: EstimateAtCompletion, measure: vac, by: sum over program_id}
+    - ask: their combined cost performance index
+      from: mesh:finEacCalculation
+      # Pooled: total earned value over total actual cost. Never the mean of the two indices.
+      rolls_up: {output: EstimateAtCompletion, measure: cpi, over: program_id}
+    not_offered: []
+
+- id: mp-F4
+  kind: multi_part
+  question: Over the last six periods on the NP-MERIDIAN program, what was the average spend per period, which period peaked, and at that average how many periods of budget remain?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    - verb_iri: mesh:finBurnRate
+      slots: {program_id: NP-MERIDIAN}
+      window: the last six periods
+    asks:
+    - ask: the average spend per period
+      from: mesh:finBurnRate
+      reduces: {output: BurnRateSeries, measure: burn, by: average over period}
+    - ask: which period peaked
+      from: mesh:finBurnRate
+      reduces: {output: BurnRateSeries, measure: burn, by: rank}
+    - ask: how many periods of budget remain at that average
+      from: mesh:finBurnRate
+      # The engine's runway_periods divides by its trailing rate, which is not the rate asked for.
+      code: divide the remaining budget by the six-period average, and say that this is the rate used
+    not_offered: []
+
+- id: mp-F5
+  kind: multi_part
+  question: Which control accounts on the NP-MERIDIAN program had a cost performance index below 0.9 in each of the last three periods, and what is their combined cost performance index over those periods?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    # One grouped read. It replaces listing the accounts and then asking for each one's index.
+    - verb_iri: mesh:finPerformanceIndices
+      slots: {program_id: NP-MERIDIAN, group_by: [control_account]}
+      window: the last three periods
+    asks:
+    - ask: which control accounts were below 0.9 in each of the last three periods
+      from: mesh:finPerformanceIndices
+      code: keep the accounts whose cpi is below 0.9 in all three periods
+    - ask: their combined cost performance index over those periods
+      from: null
+    not_offered:
+    - The accounts' combined cost performance index. The index rolls up over periods only, not over control accounts. The answer gives the list and says that this part was not answered.
