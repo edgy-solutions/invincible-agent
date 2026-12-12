@@ -4912,6 +4912,103 @@ carries #758's old value and revision 251 carries #758's new value. No address a
 
 ---
 
+## R-149 — AN ACTION CAN BE REGISTERED AND NOT OFFERED TO THE MODEL
+
+**RULED 2026-12-11.** Source: the architect, relayed by the owner: *"actions not offered to the
+model"*.
+
+**The question it answers.** Lane 1's proposal of 2026-12-12 asked about six actions in F1's
+action-call list. Four were sandbox-only refusal-fixture probes, one was canvas seeding, and one
+was row drilling. None of the probes or the row drill can serve a typed first question. The
+proposal offered two routes. In one, these verbs stay registered (route, grant, docs page and
+capability file unchanged) but are dropped from the candidate list before the action call builds
+its options, and are recorded among the excluded. In the other, they are not registered at all.
+The proposal recommended the first, and kept canvas seeding in the list.
+
+**The rule.** A verb can be registered on the mesh and still not be offered to the model.
+Registration and being offered are separate.
+
+**What it does NOT decide.** The relay is four words, and this entry supplies none of the following:
+- the field's name and where it is read;
+- which verbs carry it (the four probes, the row drill, or both);
+- who builds the filter and its seal;
+- the staging.
+The proposal's staging (each change alone: F1 x5, then the program-finance questions, then the
+whole set) is what the 2026-12-06 prompt-change protocol (R-129) already requires. This ruling neither
+relaxes nor replaces that rule. Nothing is built on this entry alone.
+
+**Recorded in:** this entry.
+
+---
+
+## R-150 — EVERY TEST RUN TAKES THE SHARED LOCK
+
+**RULED 2026-12-11.** Source: the architect, relayed by the owner: *"every test run takes the
+lock"*. Lane 1 relayed the fuller form to all lanes the same night.
+
+**The rule.**
+- Every pytest run takes the shared test lock, however small. That includes subset runs and
+  single files.
+- No subset runs alongside a full suite. A short run holds the lock only briefly, and that is the
+  point.
+- A watcher compares in one command, never in one process per file. It never overlaps itself, and
+  it looks only at recent files.
+
+**Why.** Runs started alongside a full suite stretched that suite to several times its length on
+the night of the ruling. On this box, concurrent suites also exhaust memory and fail without a
+message.
+
+**What it does NOT decide.** The rest of the lock ruling comes as a Lane 1 PR and is recorded
+when it lands:
+- the holder is taken in one atomic step;
+- the holder's process and start time are recorded;
+- a holder is stale only when that process is dead;
+- each creation and removal is logged.
+
+**Recorded in:** this entry.
+
+---
+
+## R-151 — A SWITCHED-OFF ARM MAY BE DELETED, ON THREE CONDITIONS
+
+**RULED 2026-12-11.** Source: the architect, relayed by the owner: *"switched-off arms may be
+deleted on three conditions"*.
+
+**The rule.** Code kept behind a setting that is off may be deleted rather than kept, when three
+conditions hold.
+
+**What it does NOT decide.** The relay does not state the three conditions, and this entry does not
+supply them. Until they are recorded here, no arm is deleted on this ruling's authority. A PR that
+deletes one cites the conditions once this entry carries them.
+
+**Recorded in:** this entry. It is amended when the conditions are relayed.
+
+---
+
+## R-152 — THE OWNERSHIP-STAMP WIPE SKIPS UNSTAMPED NODES
+
+**RULED 2026-12-11.** Source: the architect, relayed by the owner: *"ownership stamps skip
+unstamped nodes"*.
+
+**The question it answers.** doc-tools' ownership-stamp proposal of 2026-12-10 stamps the graph
+nodes doc-tools writes, so that a re-ingest wipes only its own. It asked what the wipe does with a
+node that no stamping arm covers.
+
+**The rule.** The wipe skips an unstamped node. Such a node is not assumed to be doc-tools' own,
+and it is not deleted.
+
+**What it does NOT decide.**
+- Whether the wipe also warns. The proposal offered "skips and warns". The relay says only
+  "skip".
+- The stamping arms themselves, the one-time stamping of existing nodes, and the dry run. Each
+  still needs its own build and review.
+- That any re-ingest or backfill may run. That needs the owner's word for the specific run, as it
+  always has.
+
+**Recorded in:** this entry.
+
+---
+
 ## Why this file exists at all
 
 Two lanes independently refused work today on the grounds that a cited ruling could not be
