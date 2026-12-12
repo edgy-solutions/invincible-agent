@@ -342,18 +342,19 @@ def test_ROUTING_IS_READ_FROM_THE_route_decision_EVENT():
     assert "cost_supplier_concentration" in verb_names(routing_of(r))
 
 
-def test_A_MISSING_ROUTING_PROJECTION_IS_AN_INSTRUMENT_FAILURE_not_an_empty_verb(rows):
+def test_A_MISSING_ROUTING_PROJECTION_NAMES_ITSELF_and_is_not_an_empty_verb(rows):
     """A BROKEN MATCHER RETURNS ZERO, AND ZERO READS AS A FINDING.
 
     This is the single most expensive habit in this tree, and it just cost a wrong reading of a
     healthy fleet. So the absent case is asserted to name ITSELF — the runner must say it could
-    not see, rather than report what it did not see as a miss.
+    not see, rather than report what it did not see as a miss. It names the absence and not a
+    culprit: a turn that ended before it was routed leaves the same stream as a misread one.
     """
     row = next(r for r in rows if r.expect_verb and r.runnable)
     state, why = judge(row, _result([]))
     assert state == FAIL
     joined = " ".join(why)
-    assert "INSTRUMENT" in joined, f"missing routing was not named as an instrument failure: {why}"
+    assert "NO route_decision EVENT ARRIVED" in joined, f"missing routing was not named: {why}"
     assert "lacks" not in joined, (
         f"reported a verb mismatch for an answer whose routing could not be read at all — that "
         f"is the false finding this seal exists to prevent: {why}"
