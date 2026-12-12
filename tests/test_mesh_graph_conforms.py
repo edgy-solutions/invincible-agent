@@ -41,7 +41,6 @@ from agent_fleet.ontology_service.mesh_graph import (  # noqa: E402
     PATH_HOP_BOUNDS,
     PATH_MAX_HOPS,
     VALID_COST_CLASSES,
-    UNREACHABLE,
     VERBS_FOR_CYPHER,
     VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER,
     Neo4jGraph,
@@ -306,7 +305,11 @@ def test_verbs_for_LEGS_2_AND_3_ARE_THE_ROUTES():
     """`verbs_for` sends LEG 1 and then LEGs 2 (parameterisation) and 3 (universal referent) as
     one statement. Comments and blank lines aside, the adapter's copy of the last two must equal
     the route's, so the switch on and the switch off send one text. Each leg returns the row LEG 1
-    returns."""
+    returns.
+
+    ONE DECLARED DIFFERENCE (ruled 2026-12-12): LEG 3's `hops`. The route writes its ranking
+    sentinel, `$UNREACHABLE$`; the adapter writes `null`, because the SDK's contract says a verb
+    admitted with no walk has no distance. The route maps it back where it takes the rows."""
     src = _MAIN.read_text(encoding="utf-8", errors="replace")
     route = _const(src, "_FIND_COMPAT_VERBS_CYPHER")
     assert route is not None, "_FIND_COMPAT_VERBS_CYPHER is gone from main.py; re-point this arm"
@@ -318,9 +321,16 @@ def test_verbs_for_LEGS_2_AND_3_ARE_THE_ROUTES():
         zip(mine, legs[1:], ("'referent'", "'universal'")), start=2
     ):
         assert f"{literal} AS compatibility" in _norm(here), f"LEG {n} is not the {literal} leg"
-        assert _norm(_strip_comments(here)) == _norm(_strip_comments(there)), (
+        there = _strip_comments(there)
+        if n == 3:
+            assert _norm(there).count("$UNREACHABLE$ AS hops") == 1, "the route's LEG 3 moved"
+            assert _norm(here).count("null AS hops") == 1 and "UNREACHABLE" not in here
+            there = _norm(there).replace("$UNREACHABLE$ AS hops", "null AS hops")
+        else:
+            assert "null" not in here, f"LEG {n} reports a null; only LEG 3's hops is absent"
+        assert _norm(_strip_comments(here)) == _norm(there), (
             f"verbs_for's LEG {n} has drifted from the route's.\n  main.py: "
-            f"{_norm(_strip_comments(there))[:200]}\n  here   : {_norm(here)[:200]}"
+            f"{_norm(there)[:200]}\n  here   : {_norm(here)[:200]}"
         )
         assert sorted(_returned_columns(here)) == sorted(_returned_columns(VERBS_FOR_CYPHER))
 
@@ -333,8 +343,15 @@ def test_verbs_for_SENDS_THE_THREE_LEGS_AS_ONE_STATEMENT_WITH_BOTH_PLACEHOLDERS_
     assert cypher.count("\nUNION ALL\n") == 2
     for literal in ("'subject'", "'referent'", "'universal'"):
         assert cypher.count(f"{literal} ") == 1 and literal in cypher, literal
+    # LEG ORDER IS THE ROUTE'S: the rows come back in statement order and the route's dedupe
+    # keeps the first row it sees for a verb.
+    at = [cypher.index(f"{literal} ") for literal in ("'subject'", "'referent'", "'universal'")]
+    assert at == sorted(at), f"the legs are not sent in the route's order: {at}"
     assert "$MAXHOPS$" not in cypher and "$UNREACHABLE$" not in cypher
-    assert "*0..3]" in cypher and f"{UNREACHABLE} " in cypher
+    assert "*0..3]" in cypher
+    # A LEG 3 row has no distance: `null`, never a number typed or substituted into the statement.
+    leg3 = _norm(cypher.split("\nUNION ALL\n")[2])
+    assert "null AS hops, 'universal' AS compatibility" in leg3 and "1000000" not in cypher
 
 
 def test_verbs_for_BOUNDS_THE_HOPS_BEFORE_IT_TEMPLATES_THEM():

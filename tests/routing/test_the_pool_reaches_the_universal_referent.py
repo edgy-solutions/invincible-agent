@@ -174,22 +174,26 @@ def test_NO_SQL_STYLE_COMMENT_REACHED_LEG_3():
 
 
 def test_THE_HOPS_SENTINEL_IS_SUBSTITUTED_not_a_re_typed_literal():
-    """`UNREACHABLE` has exactly one declaration (module level, `mesh_graph.py`, which `main.py`
-    imports: the adapter substitutes LEG 3 itself since `verbs_for` took all three legs) - LEG 3
-    must be substituted with it via `$UNREACHABLE$`, never a second `10**6` typed into the Cypher,
-    or the two can drift the day one of them changes."""
-    adapter_src = _ONTO.with_name("mesh_graph.py").read_text(encoding="utf-8")
-    for leg3 in (_leg3(), _adapter_legs_after_coverage()):
-        assert "$UNREACHABLE$" in leg3
-        assert "10**6" not in leg3
+    """`UNREACHABLE` has exactly one declaration (module level, `main.py`) - LEG 3 must be
+    substituted with it via `$UNREACHABLE$`, never a second `10**6` typed into the Cypher, or the
+    two can drift the day one of them changes."""
+    leg3 = _leg3()
+    assert "$UNREACHABLE$" in leg3
+    assert "10**6" not in leg3
     src = _ONTO.read_text(encoding="utf-8")
-    decls = [
-        (name, len(re.findall(r"^UNREACHABLE\s*=", text, re.MULTILINE)))
-        for name, text in (("main.py", src), ("mesh_graph.py", adapter_src))
-    ]
-    assert decls == [("main.py", 0), ("mesh_graph.py", 1)], (
-        f"UNREACHABLE must be declared exactly once, at module level in mesh_graph.py: {decls}"
-    )
+    decls = re.findall(r"^UNREACHABLE\s*=", src, re.MULTILINE)
+    assert len(decls) == 1, f"UNREACHABLE must be declared exactly once at module level, found {len(decls)}"
+
+
+def test_THE_ADAPTERS_LEG_3_REPORTS_NO_DISTANCE_AND_HOLDS_NO_SENTINEL():
+    """`MeshGraph.verbs_for` reports a LEG 3 row's `hops` as `None` (ruled 2026-12-12), and the
+    route maps it to `UNREACHABLE` where it takes the rows. So the adapter's copy carries
+    neither the placeholder nor a typed `10**6`, and `mesh_graph.py` declares no sentinel."""
+    adapter = _adapter_legs_after_coverage()
+    assert "$UNREACHABLE$" not in adapter and "10**6" not in adapter and "1000000" not in adapter
+    assert re.search(r"null\s+AS hops,\s+'universal'\s+AS compatibility", adapter)
+    src = _ONTO.with_name("mesh_graph.py").read_text(encoding="utf-8")
+    assert not re.findall(r"^UNREACHABLE\s*=", src, re.MULTILINE)
 
 
 def test_THE_COVERAGE_AND_PARAMETERISATION_LEGS_ARE_STILL_FIRST_AND_SECOND():

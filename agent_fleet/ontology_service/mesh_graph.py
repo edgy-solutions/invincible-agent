@@ -84,16 +84,13 @@ RETURN DISTINCT
     'subject'                     AS compatibility
 """
 
-#: THE SENTINEL FOR "NOT IN THE SUBJECT'S ANCESTOR CHAIN", and its ONE declaration. LEG 3 below
-#: admits a verb on the referent's flag, with no walk from the subject, and reports this as `hops`;
-#: `main.py` imports it for `_pick_best_per_verb`'s ranking and for the flag-off statement. It moved
-#: here from `main.py` when `verbs_for` took LEGs 2 and 3, because the adapter cannot import the
-#: route's module and a second `10**6` would be free to drift.
-UNREACHABLE = 10**6
-
 #: LEGs 2 (parameterisation) and 3 (universal referent) of `main.py`'s `_FIND_COMPAT_VERBS_CYPHER`,
 #: comments stripped. `verbs_for` runs LEG 1 and these as ONE statement, which is the statement
-#: the route runs with its switch off. The conformance test holds this equal to the route's text;
+#: the route runs with its switch off, BUT FOR ONE DECLARED LINE: LEG 3 admits a verb on the
+#: referent's flag, with no walk from the subject, so there is no distance to report and its
+#: `hops` is `null` here (ruled 2026-12-12). The route's own text writes its ranking sentinel on
+#: that line, and the route maps this method's `None` to that sentinel where it takes the rows.
+#: The conformance test holds the rest equal to the route's text and names the one difference;
 #: `main.py` keeps the commentary and the measurements behind each leg.
 VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER = """
 MATCH (start:OntologyClass {uri: $subject_uri})
@@ -142,7 +139,7 @@ RETURN DISTINCT
     r.arity                       AS arity,
     r.required_args               AS required_args,
     coalesce(r.slots, '[]')       AS slots,
-    $UNREACHABLE$                 AS hops,
+    null                          AS hops,
     'universal'                   AS compatibility
 """
 
@@ -316,7 +313,7 @@ class Neo4jGraph:
         with `UNION ALL` and sent once, as the route sends them with its switch off. The route
         used to read LEG 1 here and LEGs 2 and 3 on its own session; that second read is gone. A
         LEG 3 row was admitted by the referent's flag, with no walk, and reports `hops` as
-        `UNREACHABLE`. The caller dedupes across legs; this method returns the rows as the store
+        `None`: absence, never a number a caller could sort or compare. The caller dedupes across legs; this method returns the rows as the store
         gives them, in leg order.
 
         **AS THE STORE HOLDS IT.** `required_args` comes back as the relationship carries it, which
@@ -328,10 +325,8 @@ class Neo4jGraph:
         if not isinstance(max_hops, int) or isinstance(max_hops, bool) or not lo <= max_hops <= hi:
             return MeshResult.failed(f"verbs_for: max_hops must be an int in [{lo}, {hi}]")
         cypher = (
-            (VERBS_FOR_CYPHER.rstrip("\n") + "\nUNION ALL" + VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER)
-            .replace("$MAXHOPS$", str(max_hops))
-            .replace("$UNREACHABLE$", str(UNREACHABLE))
-        )
+            VERBS_FOR_CYPHER.rstrip("\n") + "\nUNION ALL" + VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER
+        ).replace("$MAXHOPS$", str(max_hops))
         return self._read("verbs_for", cypher, subject_uri=subject)
 
     def classes_with_a_verb(

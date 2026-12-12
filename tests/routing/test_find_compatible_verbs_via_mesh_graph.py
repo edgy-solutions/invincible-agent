@@ -178,6 +178,10 @@ _ROWS_BY_SUBJECT = {
 _HOPS = list(range(1, 9))  # the closed range `_VERBS_FOR_HOP_BOUNDS`, asserted equal below
 
 
+#: LEG 3 as `MeshGraph.verbs_for` sends it: no distance (the route's own text writes its sentinel).
+_UNIVERSAL_HOPS_IS_NULL = re.compile(r"null\s+AS hops,\s+'universal'\s+AS compatibility")
+
+
 def _legs_in(cypher: str) -> list[str]:
     flat = re.sub(r"\s+", " ", cypher)
     return [leg for leg in ("subject", "referent", "universal") if f"'{leg}' AS compatibility" in flat]
@@ -202,7 +206,12 @@ class _LegSession:
         for leg in legs:
             if leg == "universal" and not (self._d.flagged and FLAG_TEST in cypher):
                 continue
-            rows.extend(dict(r) for r in _ROWS_BY_SUBJECT[params["subject_uri"]][leg])
+            for r in _ROWS_BY_SUBJECT[params["subject_uri"]][leg]:
+                r = dict(r)
+                if leg == "universal" and _UNIVERSAL_HOPS_IS_NULL.search(cypher):
+                    # THE STORE ANSWERS WHAT THE STATEMENT ASKS: `null AS hops` comes back None.
+                    r["hops"] = None
+                rows.append(r)
         return rows
 
 
@@ -389,6 +398,22 @@ def test_FLAG_ON_READS_ALL_THREE_LEGS_THROUGH_verbs_for_AS_THE_PERSON_IN_ONE_STA
     assert "MeshGraph.verbs_for" in r.json()["cypher_executed"]
 
 
+def test_FLAG_ON_A_UNIVERSAL_ROWS_ABSENT_HOPS_IS_THE_ROUTES_SENTINEL_NOT_ZERO(engine_o, monkeypatch):
+    """`verbs_for` reports LEG 3's `hops` as `None` (ruled 2026-12-12) and the route maps it to
+    `UNREACHABLE` where it takes the rows. Unmapped, `int(hops or 0)` reads it as distance ZERO.
+    The answer is the switch-off answer, where the statement itself writes the sentinel."""
+    on_s = _Stage(engine_o, monkeypatch, flag=True)
+    on = {v["verb_iri"]: v for v in _verbs(on_s.ask(on_behalf_of=PERSON))}
+    ((stmt, _),) = on_s.driver.statements
+    assert _UNIVERSAL_HOPS_IS_NULL.search(stmt), "the adapter did not ask for a null distance"
+    off_s = _Stage(engine_o, monkeypatch, flag=False)
+    off = {v["verb_iri"]: v for v in _verbs(off_s.ask(on_behalf_of=PERSON))}
+    assert not _UNIVERSAL_HOPS_IS_NULL.search(off_s.driver.statements[0][0])  # CONTROL
+    assert on["mesh:explain"]["compatibility"] == "universal"
+    assert on["mesh:explain"]["hops"] == engine_o.UNREACHABLE == off["mesh:explain"]["hops"]
+    assert on == off
+
+
 def test_FLAG_ON_THE_EXPLAIN_LEG_IS_THE_NODE_FLAG_AND_READS_NO_JENA(engine_o, monkeypatch):
     s = _Stage(engine_o, monkeypatch, flag=True)
     verbs = _verbs(s.ask(on_behalf_of=PERSON))
@@ -422,7 +447,7 @@ def test_FLAG_ON_A_HOP_BOUND_verbs_for_DOES_NOT_WALK_IS_A_400(engine_o, monkeypa
     assert _Stage(engine_o, monkeypatch, flag=False).ask(max_hops=hops).status_code == 200
 
 
-@pytest.mark.parametrize("leg", ["subject", "referent"])
+@pytest.mark.parametrize("leg", ["subject", "referent", "universal"])
 def test_FLAG_ON_A_STORE_FAILURE_ON_ANY_LEG_IS_A_503(engine_o, monkeypatch, leg):
     """One statement carries every leg, so a store that fails on any of them fails the read."""
     s = _Stage(engine_o, monkeypatch, flag=True, raise_on=(leg,))

@@ -513,11 +513,9 @@ except ImportError:  # pragma: no cover - import path differs by runtime
 # when `COMPATIBLE_VERBS_VIA_MESH` is on. Same flatten-aware shape.
 try:
     from mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS  # type: ignore[no-redef]
-    from mesh_graph import UNREACHABLE  # type: ignore[no-redef]
     from mesh_graph import Neo4jGraph  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.ontology_service.mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS
-    from agent_fleet.ontology_service.mesh_graph import UNREACHABLE
     from agent_fleet.ontology_service.mesh_graph import Neo4jGraph
 
 
@@ -7194,15 +7192,15 @@ class FindCompatibleVerbsResponse(BaseModel):
     cypher_executed: str | None = None
 
 
-# THE SENTINEL FOR "NOT IN THE SUBJECT'S ANCESTOR CHAIN", `UNREACHABLE`. It has exactly ONE
-# declaration, in `mesh_graph.py` (imported at the top of this module; it moved there when
-# `MeshGraph.verbs_for` took LEGs 2 and 3, which the adapter substitutes itself): `_pick_best_per_verb` (below, inside `classify_predicate`) reads ancestor distance
+# THE SENTINEL FOR "NOT IN THE SUBJECT'S ANCESTOR CHAIN". Module-level so it has exactly ONE
+# declaration: `_pick_best_per_verb` (below, inside `classify_predicate`) reads ancestor distance
 # against it, and LEG 3 of `_FIND_COMPAT_VERBS_CYPHER` is substituted with it the same way
 # `$MAXHOPS$` is — a second `10**6` written into the Cypher would be a second declaration of one
 # sentinel, free to drift the day either changes. LEG 3 admits a verb with no real hop count (the
 # referent's FLAG admits it, not a walk from `start`), and this is the value that tells
 # `_pick_best_per_verb` "treat this exactly as unreachable", same as a LEG 1/2 candidate that
 # never returned.
+UNREACHABLE = 10**6
 
 # THE CANDIDATE UNIVERSAL REFERENTS, AS A TYPE FACT. LEG 3 no longer uses this set (it reads the
 # node property `universal_referent`, see the comment in `_FIND_COMPAT_VERBS_CYPHER`); it survives
@@ -7384,7 +7382,8 @@ RETURN DISTINCT
 # THE THREE LEGS, SPLIT WHERE THE STATEMENT JOINS THEM. With `COMPATIBLE_VERBS_VIA_MESH` on, all
 # three are read through `MeshGraph.verbs_for`, in one statement; the conformance test holds the
 # adapter's LEG 1 equal to `_COMPAT_LEGS[0]` and its LEGs 2 and 3 equal to the rest, comments
-# stripped. This module keeps the commentary and runs the text above only with the switch off.
+# stripped, but for LEG 3's `hops`: the adapter returns `None` there and `_compat_rows_via_mesh_sync`
+# maps it to `UNREACHABLE`, which is what the text above writes on that line. This module keeps the commentary and runs the text above only with the switch off.
 _COMPAT_LEGS = _FIND_COMPAT_VERBS_CYPHER.split("\nUNION ALL\n")
 
 #: `/find_compatible_verbs` through the mesh interfaces: all three legs via `MeshGraph.verbs_for`
@@ -7416,6 +7415,13 @@ def _compat_rows_via_mesh_sync(
        0..10. A `max_hops` outside the bound is a 400 naming it, not a quiet clamp.
     3. **The 503.** `failed` and `unreachable` from `verbs_for` is a 503, not the incumbent's
        500. Both are 5xx to every caller.
+
+    AND ONE PLACE IT IS MADE THE SAME. `verbs_for` reports a LEG 3 row's `hops` as `None`: the
+    verb was admitted by the referent's flag and never walked to (ruled 2026-12-12). The
+    incumbent statement writes `UNREACHABLE` on that row, and everything after this function
+    ranks against it, so the `None` is mapped to `UNREACHABLE` HERE, at the boundary, for
+    `'universal'` rows only. Left unmapped, the response model's `int(hops or 0)` would read it
+    as distance ZERO: the closest possible verb, the opposite of what it means.
     """
     person = (on_behalf_of or "").strip()
     if not person:
@@ -7437,14 +7443,18 @@ def _compat_rows_via_mesh_sync(
             ),
         )
     initiator = Initiator(subject=person, kind="person")
-    coverage = Neo4jGraph(driver=_NEO4J_DRIVER).verbs_for(initiator, subject_uri, max_hops=max_hops)
-    if coverage.outcome in ("failed", "unreachable"):
+    answer = Neo4jGraph(driver=_NEO4J_DRIVER).verbs_for(initiator, subject_uri, max_hops=max_hops)
+    if answer.outcome in ("failed", "unreachable"):
         raise HTTPException(
             status_code=503,
-            detail=f"MeshGraph.verbs_for did not answer ({coverage.outcome}): {coverage.detail}",
+            detail=f"MeshGraph.verbs_for did not answer ({answer.outcome}): {answer.detail}",
         )
     executed = "// LEGs 1, 2 and 3: MeshGraph.verbs_for, as the person, one statement"
-    return [dict(r) for r in (coverage.rows or [])], executed
+    rows = [dict(r) for r in (answer.rows or [])]
+    for row in rows:
+        if row.get("compatibility") == "universal" and row.get("hops") is None:
+            row["hops"] = UNREACHABLE
+    return rows, executed
 
 
 @app.post("/find_compatible_verbs", response_model=FindCompatibleVerbsResponse)
