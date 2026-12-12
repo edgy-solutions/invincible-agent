@@ -120,6 +120,15 @@ async def test_nothing_refused_adds_no_account_text(monkeypatch):
     assert "account_text" not in bundle["rendered_output"]
 
 
+@pytest.mark.asyncio
+async def test_this_turns_own_refusal_replaces_a_carried_one_of_the_same_name(monkeypatch):
+    carried = {**FELL, "spoken": "this spring"}
+    final, bundle, _ = await _drive(_with([FELL]), _CARD, monkeypatch, carried_refusals=[carried])
+    assert bundle["resolved_intent"]["refused_slots"] == [FELL]
+    assert final["account_text"] == SENTENCE
+    assert len(final["account"]["conditions"]) == 1
+
+
 def _keys(o):
     if isinstance(o, dict):
         for k, v in o.items():
