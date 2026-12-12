@@ -4914,28 +4914,45 @@ carries #758's old value and revision 251 carries #758's new value. No address a
 
 ## R-149 — AN ACTION CAN BE REGISTERED AND NOT OFFERED TO THE MODEL
 
-**RULED 2026-12-11.** Source: the architect, relayed by the owner: *"actions not offered to the
-model"*.
+**RULED 2026-12-11** by the owner, approving Lane 1's proposal of 2026-12-12 as written. Sources:
+the architect's relay through the owner, *"actions not offered to the model"*; and the owner's
+ruling, quoted verbatim by Lane 1:
 
-**The question it answers.** Lane 1's proposal of 2026-12-12 asked about six actions in F1's
-action-call list. Four were sandbox-only refusal-fixture probes, one was canvas seeding, and one
-was row drilling. None of the probes or the row drill can serve a typed first question. The
-proposal offered two routes. In one, these verbs stay registered (route, grant, docs page and
-capability file unchanged) but are dropped from the candidate list before the action call builds
-its options, and are recorded among the excluded. In the other, they are not registered at all.
-The proposal recommended the first, and kept canvas seeding in the list.
+> *"Actions offered to the model: your proposal is approved as written. A per-action setting
+> leaves an action out of the model's list while it stays registered, callable and authorized
+> exactly as before. The four probes first, then row drilling, as two separate staged changes.
+> Canvas seeding stays offered. You build the filter and its test; fin changes the action files.
+> gov reviews."*
 
-**The rule.** A verb can be registered on the mesh and still not be offered to the model.
-Registration and being offered are separate.
+**The question it answers.** The proposal looked at six actions in F1's action-call list:
+- four sandbox-only refusal-fixture probes;
+- canvas seeding;
+- row drilling.
+None of the probes and not the row drill can serve a typed first question. The refusal fixture's
+live leg calls the probes' routes directly, and never asks the model.
 
-**What it does NOT decide.** The relay is four words, and this entry supplies none of the following:
-- the field's name and where it is read;
-- which verbs carry it (the four probes, the row drill, or both);
-- who builds the filter and its seal;
-- the staging.
-The proposal's staging (each change alone: F1 x5, then the program-finance questions, then the
-whole set) is what the 2026-12-06 prompt-change protocol (R-129) already requires. This ruling neither
-relaxes nor replaces that rule. Nothing is built on this entry alone.
+**The rule.**
+- **The setting.** A measure-verb row may carry `offered: false`. The verb stays registered,
+  callable and authorized exactly as before: its route, grant, docs page and capability file are
+  unchanged.
+- **Where it is read.** ontology_service drops such a verb from the candidate list before the
+  action call builds its options. It records the verb among the excluded, as it already records
+  gate exclusions.
+- **Which verbs carry it.** The four `finProbe*` rows, then `finDrillRows`. Canvas seeding
+  (`seedCanvas`) stays offered.
+- **Staging.** Two separate staged changes, the probes first. Each runs under the 2026-12-06
+  prompt-change protocol recorded with R-129: F1 x5, then the program-finance questions that share
+  `fin#Program`, then the whole set. Each records the action call's picks and its prompt size,
+  before and after.
+- **Who builds.** Lane 1 builds the filter and its seal. The seal shows a verb with
+  `offered: false` absent from the options and present among the excluded, with an offered verb
+  as its control. fin changes the action files. gov reviews.
+
+**What it does NOT decide.**
+- Stage 3 of either change. That still waits on the owner's word (R-129).
+- A typed "show me the rows behind this". That would need a prior answer's `drill` value carried
+  into a chat turn. It is a separate feature, and nothing here proposes it.
+- Whether the probes should be unregistered instead. The ruling keeps them registered.
 
 **Recorded in:** this entry.
 
