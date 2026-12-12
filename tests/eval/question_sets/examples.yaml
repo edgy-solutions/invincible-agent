@@ -180,3 +180,93 @@
     - PROGRAM_FINANCE_ANALYST
     - PROGRAM_FINANCE
   source: examples:finance_agent
+- id: example-safety_agent-1
+  tier: 1
+  kind: route
+  snr_reason: null
+  phrasing: example
+  question: What hazards are unattended across the fleet?
+  user: bob
+  persona: SAFETY_ENGINEER
+  domains:
+  - SUSTAINMENT
+  expect:
+    subject_uri: null
+    verb_iri: mesh:findOrphanedHazards
+    slots: {}
+    cell:
+    - SAFETY_ENGINEER
+    - SUSTAINMENT
+  source: examples:safety_agent
+- id: example-safety_agent-2
+  tier: 1
+  kind: route
+  snr_reason: null
+  phrasing: example
+  question: What is the risk of deferring a work order on a safety-critical item?
+  user: bob
+  persona: SAFETY_ENGINEER
+  domains:
+  - SUSTAINMENT
+  expect:
+    subject_uri: null
+    verb_iri: mesh:assessDeferralRisk
+    slots: {}
+    cell:
+    - SAFETY_ENGINEER
+    - SUSTAINMENT
+  source: examples:safety_agent
+- id: example-safety_agent-3
+  tier: 1
+  kind: route
+  snr_reason: null
+  phrasing: example
+  question: 'Assess a hazard: what is the risk level and who has to accept it?'
+  user: bob
+  persona: SAFETY_ENGINEER
+  domains:
+  - SUSTAINMENT
+  expect:
+    subject_uri: null
+    verb_iri: mesh:draftRiskAssessment
+    slots: {}
+    cell:
+    - SAFETY_ENGINEER
+    - SUSTAINMENT
+  source: examples:safety_agent
+- id: example-safety_agent-4
+  tier: 1
+  kind: route
+  snr_reason: null
+  phrasing: example
+  question: What failed on a part across programs?
+  user: bob
+  persona: SAFETY_ENGINEER
+  domains:
+  - SUSTAINMENT
+  expect:
+    subject_uri: null
+    verb_iri: mesh:whatFailedOnThisPart
+    slots: {}
+    cell:
+    - SAFETY_ENGINEER
+    - SUSTAINMENT
+  source: examples:safety_agent
+- id: example-safety_agent-5
+  tier: 1
+  kind: route
+  snr_reason: null
+  phrasing: example
+  question: What is the monthly failure count for a platform?
+  user: bob
+  persona: SAFETY_ENGINEER
+  domains:
+  - SUSTAINMENT
+  expect:
+    subject_uri: null
+    verb_iri: mesh:failureTrendForThisPlatformByMonth
+    slots: {}
+    cell:
+    - SAFETY_ENGINEER
+    - SUSTAINMENT
+  source: examples:safety_agent

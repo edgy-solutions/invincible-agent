@@ -249,7 +249,7 @@ def _emitted(monkeypatch, **kw) -> dict:
     monkeypatch.setenv("MESH_REGISTRAR_URL", "http://stub-registrar")
     monkeypatch.setattr(mr, "register_with_mesh", _capture)
     mr.register_engine_to_mesh(
-        name=_MANIFEST["name"], description="d", verb=_MANIFEST["verb_iri"],
+        name=_MANIFEST["name"], description="d", verb=_MANIFEST["verb_iri"], capability="safety-risk",
         input_uri=_MANIFEST["input_uri"], output_uri=_MANIFEST["output_uri"],
         endpoint_url=_MANIFEST["endpoint_url"], owner_persona="SAFETY_ENGINEER",
         domains=["SUSTAINMENT"], **kw)
