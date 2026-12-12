@@ -1,0 +1,11 @@
+# One record is one site in one fiscal period that has any change load, from plan_site_load. A
+# site with nothing happening in a period has no record. Each site owns its threshold, and load is
+# a concurrent weight, so neither measure is a quantity to add up over a site or over time.
+output: http://invincible-agent/mesh#LoadThresholdGrid
+grain: [site_id, period]
+dimensions:
+  site_id: {label: Site, refers_to: {class: "http://invincible-agent/idp#Site"}}
+period: {label: "Fiscal period", refers_to: attribute, calendar: us_federal_fiscal_quarter}
+measures:
+  load: {label: Concurrent change load, additive_over: []}
+  threshold: {label: Saturation threshold, additive_over: []}

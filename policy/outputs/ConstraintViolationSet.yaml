@@ -1,0 +1,11 @@
+# One record is one dependency whose successor violates its constraint, from
+# plan_dependency_violations. An unresolvable dependency is also a record and carries no
+# shortfall_days (it has no evaluation); the measure below is numeric in every violated record.
+output: http://invincible-agent/mesh#ConstraintViolationSet
+grain: [dependency_id]
+dimensions:
+  dependency_id: {label: Dependency, refers_to: attribute}
+period: none
+max_n: 10
+measures:
+  shortfall_days: {label: Days short, unit: days, additive_over: []}

@@ -97,4 +97,5 @@ def test_the_bearer_is_still_the_service(posts, monkeypatch):
     monkeypatch.setenv("IA_SMOKE_ON_BEHALF_OF", _PERSONA)
     routers.trigger_restate_analyst()
     assert seen["secret_env"] == "SUPERVISOR_CLIENT_SECRET"
-    assert posts[0][1]["headers"] == {"Authorization": "Bearer t"}
+    assert posts[0][1]["headers"] == {"Authorization": "Bearer t",
+                                      "X-Run-Deadline-S": str(posts[0][1]["timeout"])}

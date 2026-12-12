@@ -924,6 +924,7 @@ metadata:
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 type: Opaque
 stringData:
+  admin-password: {{ .Values.keycloak.auth.adminPassword | quote }}
   {{- /* Every credential-bearing request body, as the file the script sends. Same logic as the inline
   bodies it replaced. A broker's upstream secret lives HERE (not in -secrets): pre-upgrade -secrets is
   still the old object and would lack a newly added key. */}}
@@ -974,7 +975,10 @@ spec:
             - name: KC_ADMIN
               value: {{ .Values.keycloak.auth.adminUser | quote }}
             - name: KC_ADMIN_PASSWORD
-              value: {{ .Values.keycloak.auth.adminPassword | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-realm-reconcile-bodies
+                  key: admin-password
             {{- /* Broker client secrets: ONLY via secretKeyRef, never a value or a ConfigMap. */}}
             {{- range $bn, $b := (.Values.keycloak.brokers | default dict) }}
             {{- if include "invincible-agent.brokerActive" $b }}

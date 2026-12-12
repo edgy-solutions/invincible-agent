@@ -38,6 +38,7 @@ _TESTS = _ROOT / "tests"
 LIVE_FORMS = [
     re.compile(r"routing_base_url\("),
     re.compile(r"ROUTING_TEST_BASE_URL"),
+    re.compile(r"ROUTING_TEST_ENGINE_\w+_URL"),
     re.compile(r"requires_engine_o"),
     re.compile(r"requires_cluster"),
     re.compile(r"\[\s*\"kubectl\""),
@@ -54,6 +55,7 @@ _MARKED = re.compile(r"^[^#\n]*pytest\.mark\.live\b", re.M)
 
 # Modules that hold a live-call FORM but do not call a cluster when they run.
 NOT_LIVE = {
+    "tests/test_no_test_module_reaches_out_at_import.py": "AST scan; the call forms are synthetic sources, and the modules it executes run with sockets and processes refused",
     "tests/test_live_tests_leave_the_default_run.py": "this seal: the forms appear in its detector and its synthetic sources",
     "tests/conftest.py": "names the marks; makes no call",
     "tests/routing/conftest.py": "the engine-o precondition probe runs only for tests already marked requires_engine_o",
@@ -136,6 +138,13 @@ _PROSE = '"""pytest.mark.live is mentioned here only."""\n# pytest.mark.live\n'
 
 def test_control_an_unmarked_kubectl_module_is_flagged():
     assert _unclassified("tests/x.py", _UNMARKED, {}) is not None
+
+
+def test_control_an_unmarked_engine_url_module_is_flagged():
+    """The two routing probes carried this form and no mark until 2026-11-29."""
+    src = 'import os\nBASE = os.getenv("ROUTING_TEST_ENGINE_F_URL", "http://engine:8087")\n'
+    assert _unclassified("tests/x.py", src, {}) is not None
+    assert _unclassified("tests/x.py", src + "pytestmark = pytest.mark.live\n", {}) is None
 
 
 def test_control_a_marked_module_passes():

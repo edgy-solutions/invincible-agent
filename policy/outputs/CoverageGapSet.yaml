@@ -1,0 +1,7 @@
+# One record is what nothing is working on, from plan_coverage_gap: a single flat dict (`uncovered_capabilities` and `unmodelled_processes` lists, and two counts), not a list of records. It carries lists and
+# scalar counts rather than quantities to add up, so it declares no measures.
+output: http://invincible-agent/mesh#CoverageGapSet
+grain: []
+dimensions: {}
+period: none
+measures: {}

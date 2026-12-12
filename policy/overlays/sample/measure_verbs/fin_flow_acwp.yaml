@@ -12,6 +12,7 @@ description: >-
 synonyms:
   - actual cost flow
 anti_synonyms:
+  - actual cost flow for a period
   - estimate at completion
 inputs:
   params: {program_id: {required: true}}

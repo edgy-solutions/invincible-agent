@@ -87,7 +87,19 @@ def _dataset(graph: str) -> rdflib.Dataset:
     return ds
 
 
+def a_verified_person_who_may_walk(eo, monkeypatch, who="erin@example.com"):
+    """The route answers only a verified caller who holds the verb's capability. Arms about what
+    the walk reads give it one; who may ask is
+    tests/routing/test_the_declared_query_route_checks_the_person_and_each_module.py."""
+    from iagent_mesh.transport_auth import CallerIdentity
+    monkeypatch.setattr(eo, "_current_caller", lambda: CallerIdentity(who, True, "verified"))
+    monkeypatch.setattr(eo, "_held_domains_of", lambda s: ())
+    monkeypatch.setattr(eo, "_directory_check",
+                        lambda kind, obj, rel, subject: (kind, rel, subject) == ("capability", "can_invoke", who))
+
+
 def _walk(eo, monkeypatch, ds):
+    a_verified_person_who_may_walk(eo, monkeypatch)
     jena = _Jena(ds)
     monkeypatch.setattr(eo, "_JENA_ENDPOINT", "http://jena/ds/query")
     monkeypatch.setattr(eo, "_jena_client", lambda: jena)

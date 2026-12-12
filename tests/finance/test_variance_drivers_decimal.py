@@ -13,6 +13,7 @@ The same equivalence instrument step 1 used — the pre-pass function loaded fro
     rows / ordering  : identical
     fields ADDED     : acwp_exact, bcwp_exact, bcws_exact, contribution_exact,
                        share_of_total_exact, withheld_contribution_exact
+                       (the last since removed: the tail is one `other` row, module 2.0.0)
 
 **So §7's own warning did not fire, and that is a result rather than a relief.** It predicted
 Decimal *"can reorder a tie that float resolved arbitrarily, which is a deliberate value
@@ -101,14 +102,16 @@ def test_every_money_field_carries_an_exact_string_that_AGREES_with_its_float(ca
     would silently get a different number from the one on the card."""
     rows = _rows(**case)
     assert rows, f"no rows for {case}; this seal would pass vacuously"
-    for row in rows:
+    # the remainder row's members are rows of money too: the same check, over each of them
+    checked_rows = [r for row in rows for r in (row, *row.get("members", ()))]
+    for row in checked_rows:
         for key in m._DRIVER_MONEY_FIELDS:
             if key not in row:
                 continue
             exact_key = f"{key}_exact"
             assert exact_key in row, f"{key} has no exact column"
             assert Decimal(row[exact_key]) == Decimal(str(row[key])), (
-                f"{row['entity_id']}.{key}: float {row[key]!r} disagrees with exact "
+                f"{row.get('entity_id')}.{key}: float {row[key]!r} disagrees with exact "
                 f"{row[exact_key]!r}"
             )
 
@@ -206,7 +209,7 @@ def test_the_floats_are_quantized_to_the_cent():
     could carry more precision than a cent; a row carrying more precision than the figure it
     is summarised against is the card disagreeing with its own caption."""
     for case in _CASES:
-        for row in _rows(**case):
+        for row in (r for top in _rows(**case) for r in (top, *top.get("members", ()))):
             for key in m._DRIVER_MONEY_FIELDS:
                 if key in row:
                     assert Decimal(str(row[key])) == Decimal(str(row[key])).quantize(

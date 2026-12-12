@@ -14,6 +14,8 @@ Arms
   d  `opened_task` answers the resolved value;
   e  control: with the instance's `workflow_call` to `task_opened` removed, arm a fails.
   f  an instance that loses the peek-then-resolve race answers the winner instead of failing.
+  g  `opened_task_now` answers `{"pending": True}` on an unresolved case and never awaits `.value()`;
+  h  it answers the resolved id after `task_opened`, and `{"task_id": None}` after the case closes.
 
 Run: uv run --frozen pytest tests/test_the_case_answers_the_task_it_opened.py -v
 """
@@ -121,3 +123,38 @@ async def test_an_instance_that_loses_the_race_answers_the_winner_and_does_not_f
     out = await _body(wr.task_opened)(_RacedCtx(p), {"task_id": "the-losers-id"})
     assert p.resolved == [{"task_id": "the-losers-id"}], "the race was not exercised"
     assert out == {"task_id": "the-winners-id"}
+
+
+# ── arms g, h: `opened_task_now` reads, it never waits ────────────────────────────────────────
+
+class _NoWaitPromise:
+    """An unresolved promise whose `.value()` would suspend: calling it is the defect."""
+    def __init__(self):
+        self.value_calls = 0
+
+    async def peek(self):
+        return None
+
+    async def value(self):
+        self.value_calls += 1
+        raise AssertionError("opened_task_now awaited .value(): a waiter would be suspended")
+
+
+@pytest.mark.asyncio
+async def test_opened_task_now_answers_pending_on_an_unresolved_case_and_never_awaits_value():
+    """Arm g."""
+    p = _NoWaitPromise()
+    out = await _body(wr.opened_task_now)(_RacedCtx(p), {})
+    assert out == {"pending": True}
+    assert p.value_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_opened_task_now_answers_the_id_after_task_opened_and_none_after_the_case_closes(policy, minted):
+    """Arm h."""
+    c = _Cluster({("E-1~1", "approval_decide"): _answer("ok")})
+    await c.start("E-1", "fault", _facts())
+    assert await _body(wr.opened_task_now)(c.ctx("E-1"), {}) == {"task_id": minted[0]}
+    c2 = _Cluster()
+    await _refused(c2.start("E-1", "closes_at_once", _facts()), 422)
+    assert await _body(wr.opened_task_now)(c2.ctx("E-1"), {}) == {"task_id": None}

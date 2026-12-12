@@ -48,9 +48,35 @@ BFF_ROW = "bff-orchestrator"
 # Only the engines and the orchestrator side are counted; scripts/ and setup/ are operator tools.
 ROOTS = (("agent_fleet",), ("src", "iagent"))
 
+# Ruled 2026-12-11 (architect, via Chris): the adoption-to-zero target excludes the SDK's own
+# provider adapters -- a file that implements MeshGraph/MeshVectors is required to construct the
+# vendor client directly; that is the adapter's job, not a bypass. Growing this list changes what
+# "zero" means, so it needs its own ruling each time -- test_the_exclusion_list_needs_a_ruling
+# pins it to a literal copy; update that copy together with any change here.
+# Keys are paths relative to the repo root (a key ending in "/" is a directory), never bare
+# file names: the same name in another engine is still counted.
+PROVIDER_ADAPTER_EXCLUSIONS: dict[str, str] = {
+    "agent_fleet/utils/mesh_writers/": (
+        "directory of SDK writer-protocol implementations (MeshGraphWriter, MeshVectorsWriter) "
+        "-- required to construct the vendor client by design"
+    ),
+    "agent_fleet/ontology_service/mesh_graph.py": (
+        "implements MeshGraph by wrapping the vendor graph driver directly"
+    ),
+    "agent_fleet/utils/mesh_vectors.py": (
+        "implements MeshVectors by wrapping the vendor vector client directly"
+    ),
+}
+
 
 def _excluded(parts: tuple[str, ...]) -> bool:
     return any(p in EXCLUDED_DIRS or p.startswith(".venv") for p in parts)
+
+
+def _is_provider_adapter(rel: Path) -> bool:
+    posix = rel.as_posix()
+    return any(posix == key or (key.endswith("/") and posix.startswith(key))
+               for key in PROVIDER_ADAPTER_EXCLUSIONS)
 
 
 def engine_of(rel: Path) -> str:
@@ -104,7 +130,7 @@ def findings(root: Path) -> list[tuple[str, str, str, str, int]]:
     paths = [p for r in ROOTS if root.joinpath(*r).is_dir() for p in root.joinpath(*r).rglob("*.py")]
     for p in sorted(paths):
         rel = p.relative_to(root)
-        if _excluded(rel.parts[:-1]):
+        if _excluded(rel.parts[:-1]) or _is_provider_adapter(rel):
             continue
         for surface, kind, line in scan_file(p):
             res.append((engine_of(rel), surface, kind, rel.as_posix(), line))

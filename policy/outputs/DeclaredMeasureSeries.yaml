@@ -1,0 +1,8 @@
+# What a declared measure's series declares: one record per fiscal period. The measures are the
+# series of the measure row that was run, so they are read from that row (`per_row`).
+# This is the default grain. A grouped run states its grain in the answer's envelope (slice 2).
+output: "http://invincible-agent/fin#DeclaredMeasureSeries"
+grain: [period]
+dimensions: {}
+period: {label: "Period", refers_to: {class: "http://invincible-agent/fin#FiscalPeriod"}, calendar: dataset}
+measures: per_row

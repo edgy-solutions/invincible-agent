@@ -84,17 +84,22 @@ def test_calendar_for_an_undeclared_id_names_it_and_the_declared(monkeypatch):
 def _raw(**over):
     raw = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
     raw.pop("period", None)
+    if "period" not in over:     # a period-less contract: the period column is then an extra grain key
+        raw["dimensions"] = {**raw["dimensions"], "period": {"label": "Period", "refers_to": "attribute"}}
     raw.update(over)
     return raw
 
 
+LR = {"label": "Period", "refers_to": {"class": "http://invincible-agent/fin#FiscalPeriod"}}
+
+
 def test_period_calendar_is_read():
-    assert dataset_contracts._parse(_raw(period={"calendar": B, "column": "period"})).calendar == B
+    assert dataset_contracts._parse(_raw(period={"calendar": B, "column": "period", **LR})).calendar == B
 
 
 def test_an_absent_period_or_a_period_without_a_calendar_is_none():
     assert dataset_contracts._parse(_raw()).calendar is None
-    assert dataset_contracts._parse(_raw(period={"column": "period"})).calendar is None
+    assert dataset_contracts._parse(_raw(period={"column": "period", **LR})).calendar is None
 
 
 @pytest.mark.parametrize("bad", [{"calendar": 3}, {"calendar": ""}, ["x"]])
@@ -216,11 +221,31 @@ def test_boot_with_a_dataset_and_no_calendar_is_not_ready(configured, monkeypatc
         asset_inputs.check_config()
 
 
-def test_boot_with_a_dataset_and_two_calendars_is_not_ready(configured, monkeypatch):
+def test_boot_with_a_dataset_and_two_calendars_reads_the_one_its_contract_names(configured, monkeypatch):
     _both(monkeypatch)
+    asset_inputs.check_config()
+
+
+def test_boot_with_the_contracts_calendar_undeclared_is_not_ready(configured, monkeypatch):
+    monkeypatch.setenv(ENV, str(PROGRAM_B))
     with pytest.raises(RuntimeError) as e:
         asset_inputs.check_config()
-    assert "2 fiscal calendars" in str(e.value) and FY26 in str(e.value) and B in str(e.value)
+    assert "'ev_fixture'" in str(e.value) and repr(FY26) in str(e.value) and B in str(e.value)
+
+
+def test_boot_with_a_contract_that_names_no_calendar_takes_the_only_one_and_refuses_two(
+        configured, tmp_path, monkeypatch):
+    text = (CONTRACT.parent / "ev_fixture.yaml").read_text(encoding="utf-8")
+    lines = [ln for ln in text.splitlines() if not ln.strip().startswith("calendar:")]
+    assert len(lines) == len(text.splitlines()) - 1
+    (tmp_path / "ev_fixture.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    monkeypatch.setenv("DATASET_CONTRACT_DIR", str(tmp_path))
+    assert asset_inputs.dataset_contract().calendar is None
+    monkeypatch.setenv(ENV, str(SAMPLE))
+    asset_inputs.check_config()
+    _both(monkeypatch)
+    with pytest.raises(RuntimeError, match="names none"):
+        asset_inputs.check_config()
 
 
 def test_boot_with_a_broken_calendar_is_not_ready(configured, tmp_path, monkeypatch):

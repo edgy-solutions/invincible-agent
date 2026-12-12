@@ -399,7 +399,7 @@ def _drive_live_tool(monkeypatch, client, request):
         async def run(self, _name, fn):
             return await fn()
 
-    async def _format(raw, domain):
+    async def _format(raw, domain, baml_options=None):
         return types.SimpleNamespace(model_dump=lambda: {"answer": raw})
 
     monkeypatch.setattr(s, "get_weaviate_client", lambda: client)
@@ -407,7 +407,7 @@ def _drive_live_tool(monkeypatch, client, request):
     monkeypatch.setattr(s, "get_smolagent_model", lambda: None)
     monkeypatch.setattr(s, "ToolCallingAgent", _Agent)
     monkeypatch.setattr(s, "b", types.SimpleNamespace(FormatKnowledgeResponse=_format))
-    asyncio.run(s.query_knowledge(_Ctx(), request))
+    asyncio.run(s.query_knowledge(_Ctx(), {**request, "run_deadline_epoch_s": 9e12}))  # the proxy stamps it
     (answer,) = answers
     return answer
 

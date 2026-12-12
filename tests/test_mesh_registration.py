@@ -88,6 +88,8 @@ def _call_kwargs(**overrides):
         name="engine_a_test",
         description="test engine",
         verb="mesh:analyzeWithCodeAgent",
+        capability="none",
+        capability_reason="the general fallback; it serves no named capability",
         input_uri="mesh:AgentTask",
         output_uri="mesh:AgentResponse",
         endpoint_url="http://engine-a:8081/analyze",

@@ -10,7 +10,7 @@ Arms
   a  before creation the drafted card has NO `task_id` key (absent, not None);
   b  after creation the card carries exactly the id the runner answered. The double answers a
      random token Engine S could not derive, so a copied format cannot pass. Lane 1 fills the card
-     (and the dispatch record) from the runner's `opened_task` answer;
+     (and the dispatch record) from the runner's `opened_task_now` answer;
   c  no format copy: no string literal in the engine builds a task id or case key, found by
      FORM (the `risk-acceptance-` head, a `~<n>` instance suffix, a `:<step>` tail), with a
      positive control against a planted copy.
@@ -66,7 +66,7 @@ class _Runner:
     async def __aexit__(self, *a):
         return False
 
-    async def post(self, url, json=None, headers=None):
+    async def post(self, url, json=None, headers=None, timeout=None):
         self.posts.append(url)
         return self
 

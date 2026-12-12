@@ -20,7 +20,7 @@ Run (with sandbox port-forwards in place):
     kubectl -n sandbox port-forward svc/iagent-neo4j 17687:7687 &
     kubectl -n sandbox port-forward svc/iagent-postgresql 15432:5432 &
     PROBE_NEO4J_PASSWORD=changeme-neo4j-sandbox \\
-    PROBE_PG_DSN=postgresql://iagent:changeme-iagent-sandbox@localhost:15432/iagent \\
+    PROBE_PG_DSN=<the DSN, from your own environment> \\
     uv run pytest tests/test_hop2_projector_apply.py -v
 
 The probe spawns the projector loop in-process against the
@@ -58,10 +58,8 @@ pytestmark = pytest.mark.live  # calls a live cluster service; see tests/test_li
 _NEO4J_URI = os.getenv("PROBE_NEO4J_URI", "bolt://localhost:17687")
 _NEO4J_USERNAME = os.getenv("PROBE_NEO4J_USERNAME", "neo4j")
 _NEO4J_PASSWORD = os.getenv("PROBE_NEO4J_PASSWORD", "changeme-neo4j-sandbox")
-_PG_DSN = os.getenv(
-    "PROBE_PG_DSN",
-    "postgresql://iagent:changeme-iagent-sandbox@localhost:15432/iagent",
-)
+# No default: a DSN carries the database password, and none is tracked. Unset skips the probe.
+_PG_DSN = os.getenv("PROBE_PG_DSN", "")
 
 
 def _neo4j_driver_or_skip():
@@ -81,6 +79,8 @@ def _neo4j_driver_or_skip():
 
 
 def _pg_or_skip():
+    if not _PG_DSN:
+        pytest.skip("PROBE_PG_DSN is unset: the probe needs the database DSN from the environment.")
     try:
         conn = psycopg2.connect(_PG_DSN, connect_timeout=2)
         conn.close()

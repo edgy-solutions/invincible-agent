@@ -1,0 +1,14 @@
+# One record is the one grouped review the call opens (mesh:proposeDisposition, start_review). The
+# parts sit inside that review, not in the answer, so the row has no part dimension. `counts` and
+# `admission` are nested records and are left out.
+output: http://invincible-agent/mesh#DispositionReview
+grain: []
+dimensions:
+  status: {label: "Status", refers_to: value}
+  workflow_id: {label: "Review", refers_to: value}
+  ruleset_ref: {label: "Ruleset", refers_to: value}
+period: none
+measures:
+  count: {label: "Parts in review", unit: "parts"}
+  resolved: {label: "Subjects resolved", unit: "parts"}
+  unresolved: {label: "Subjects unresolved", unit: "parts"}

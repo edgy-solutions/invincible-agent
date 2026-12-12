@@ -18,6 +18,7 @@ import shutil
 
 import pytest
 import yaml
+from tests._render_repr import shown
 
 from tests.test_oidc_broker_chart import (
     _CHART, _REPO, _SANDBOX, _docs, _job, _render, _render_fails, _script, _set,
@@ -47,17 +48,17 @@ def _override(tmp_path, secret: str = "keycloak-openddil-trust", name: str = "fl
 @pytest.fixture(scope="module")
 def flipped() -> str:
     """The committed sandbox values, nothing added: the flip as it rolls."""
-    return _render(*_SANDBOX)
+    return shown(_render(*_SANDBOX))
 
 
 @pytest.fixture(scope="module")
 def inline(tmp_path_factory) -> str:
-    return _render(*_SANDBOX, *_override(tmp_path_factory.mktemp("flip")))
+    return shown(_render(*_SANDBOX, *_override(tmp_path_factory.mktemp("flip"))))
 
 
 @pytest.fixture(scope="module")
 def off() -> str:
-    return _render(*_SANDBOX, *_OFF)
+    return shown(_render(*_SANDBOX, *_OFF))
 
 
 def _by_kind(rendered: str, kind: str) -> list[dict]:
@@ -84,7 +85,7 @@ def test_arm1_the_flip_renders_the_openddil_broker(flipped, off):
     assert env["BROKER_OPENDDIL_CLIENT_SECRET"]["valueFrom"]["secretKeyRef"] == _CLIENT_SECRET_REF
     # the negative half of the pair: the same values with the two switches off render none of it
     assert "== broker openddil ==" not in _script(off) and "identity-provider" not in _script(off)
-    assert "BROKER_OPENDDIL" not in json.dumps(_job(off)) and "openddil-first-login" not in off
+    assert "BROKER_OPENDDIL" not in shown(json.dumps(_job(off))) and "openddil-first-login" not in off
 
 
 # ---------------------------------------------------------------- arm 2: by reference only

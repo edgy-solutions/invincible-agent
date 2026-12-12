@@ -1,0 +1,57 @@
+# SAMPLE -- a total by dimension for ONE declared version of the figures. The versions are the ones
+# contracts/ev_versions.yaml declares (PMB, EAC-CTR, EAC-GOV); the person names one, and a question
+# that names none is asked. A value outside the list is refused, never searched for in the data.
+# A deployment replaces it with its own.
+# ASK: "Show the version amount flow for NP-BOREAL, version EAC-GOV"
+# A dataset row always reads its asset as the caller, so it answers only a caller who holds the
+# reader grant on the URN below (policy/asset_grants.yaml); everyone else gets 403 access_denied.
+measure_id: fin_flow_version_amount
+verb: finFlowVersionAmount
+name: Amount flow for one version
+description: >-
+  The amounts of one named version of a program's plan or estimate (the baseline PMB, the
+  contractor's EAC-CTR or the government's EAC-GOV), split down the work breakdown structure into a
+  flow map. NOT the difference between two versions (finFlowVersionDifference), and NOT actual cost
+  (finFlowActualCost).
+synonyms:
+  - version amount flow
+  - amount flow for one version
+  - show one version by work breakdown structure
+anti_synonyms:
+  - difference between two versions
+  - compare two versions
+  - actual cost flow
+  - compare the EAC methods
+inputs:
+  params: {program_id: {required: true}, version: {required: true}}
+  dataset:
+    urn: "urn:li:dataset:(urn:li:dataPlatform:s3,ev_versions,PROD)"
+    banner: "SYNTHETIC plan and estimate versions, not a real program."
+    contract: ev_versions
+    levels: [program_id, wbs_2, wbs_3, wbs_4, wbs_5, control_account]
+    value: amount
+  # 0 collapses nothing: the shares move with the version chosen.
+  other_threshold: "0"
+computation:
+  module: agent_fleet.finance_agent.measure_modules.variance_decomposition
+  function: flow_edges
+  version: "1.4.0"
+  derived_from:
+    authority: Test fixture, no external method
+    clause: A signed sum split down a hierarchy
+    citation: name-only
+    transcription: each edge is the signed sum beneath its child
+render:
+  shape: FLOW_DECOMPOSITION
+  value_label: Amount
+  unit: USD
+menu:
+  subject: "fin:DeclaredMeasureSeries"
+  archetype: "mesh:FlowDecomposition"
+  persona_fit: [PROGRAM_FINANCE_ANALYST]
+  domain_fit: [PROGRAM_FINANCE]
+policy:
+  status: sample
+  cells: [PROGRAM_FINANCE]
+  granted_by: seed
+  reason: a sample row showing a total for one version, on the synthetic versions fixture

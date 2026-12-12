@@ -38,6 +38,31 @@ IPMDAR_NAME: dict[str, str] = {
 }
 
 
+def shortfall_of(authorized: Any, obligated: Any) -> Any:
+    """The measure's own formula: what is authorized and not obligated, never below zero. The zero is `d - d`,
+    the zero of d's own type. A set's figure is this function over the summed components, never a sum of
+    per-row results."""
+    d = authorized - obligated
+    return max(d - d, d)
+
+
+def at_risk_of(authorized: Any, expended: Any) -> Any:
+    """The measure's own formula: what is authorized and not expended, never below zero."""
+    d = authorized - expended
+    return max(d - d, d)
+
+
+#: What the roll-up of a set applies to the summed components: (output, measure key, component local
+#: names in the order the function takes them, function, text for the working). Plain data: the engine
+#: imports nothing from utils, and the seal reads this against `policy/outputs`.
+ROLL_UP_FORMULAS = (
+    ("http://invincible-agent/fin#FundingStatusGrid", "shortfall", ("authorized", "obligated"),
+     shortfall_of, "max(0, authorized - obligated)"),
+    ("http://invincible-agent/fin#FundingStatusGrid", "at_risk", ("authorized", "expended"),
+     at_risk_of, "max(0, authorized - expended)"),
+)
+
+
 def build(
     cells: Iterable[tuple[str, str, str, Any, Any, Any]],
     *,
@@ -81,9 +106,9 @@ def build(
             "required": authorized,
             "committed": obligated,
             "secured": expended,
-            "shortfall": max(0, authorized - obligated),
+            "shortfall": shortfall_of(authorized, obligated),
             "gap": authorized - obligated,
-            "at_risk": max(0, authorized - expended),
+            "at_risk": at_risk_of(authorized, expended),
             "state": state,
             # the same cell in IPMDAR's words
             "line_id": line_id,

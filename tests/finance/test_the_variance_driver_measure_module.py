@@ -50,7 +50,7 @@ from agent_fleet.finance_agent.measure_modules import variance_driver_ranking as
 
 
 def _rows(*contributions):
-    return [{"entity_id": f"e{i}", "contribution": c} for i, c in enumerate(contributions)]
+    return [{"entity_id": f"e{i}", "entity_name": f"E{i}", "contribution": c} for i, c in enumerate(contributions)]
 
 
 def test_a_contributor_of_nothing_is_dropped_not_ranked_last():
@@ -71,25 +71,39 @@ def test_ordering_is_by_ABSOLUTE_contribution_with_the_sign_left_on_the_row():
     assert [r["rank"] for r in out] == [1, 2, 3]
 
 
-def test_the_withheld_tail_is_declared_on_EVERY_returned_row():
+def test_the_withheld_tail_is_ONE_other_row_served_last():
     """`top_n` hiding contributors without saying so is a partial list that looks complete.
 
-    ON EVERY ROW, not just the last: a consumer reading one row must be able to tell the
-    ranking is a window. The sum is of the withheld CONTRIBUTIONS, signed — not their
-    magnitudes — so it reconciles against the total the way the ranked rows do.
+    Since 2.0.0 the tail is ONE row, last, rather than a pair of fields on every row. Its
+    contribution is the SIGNED sum of the withheld CONTRIBUTIONS (not their magnitudes), so it
+    reconciles against the total the way the ranked rows do, and its members are the withheld
+    contributors in the ranking's own order.
     """
     out = M.rank_drivers(_rows(10.0, 8.0, -5.0, 2.0), top_n=2)
-    assert [r["contribution"] for r in out] == [10.0, 8.0]
+    assert [r["node_kind"] for r in out] == ["item", "item", "other"]
+    assert [r["contribution"] for r in out[:2]] == [10.0, 8.0]
+    other = out[-1]
+    assert other["contribution"] == pytest.approx(-3.0)
+    assert other["entity_name"] == M.OTHER_LABEL
+    assert [m["entity_id"] for m in other["members"]] == ["e2", "e3"]
+    assert [m["contribution"] for m in other["members"]] == [-5.0, 2.0]
+    assert "rank" not in other and "entity_id" not in other
     for row in out:
-        assert row["withheld_contributors"] == 2
-        assert row["withheld_contribution"] == pytest.approx(-3.0)
+        assert "withheld_contributors" not in row and "withheld_contribution" not in row
 
 
-def test_no_withheld_fields_when_nothing_was_withheld():
-    """Absence means nothing was hidden. A zero would be a third state a reader must decode,
-    and one consumer checking presence and another checking truthiness would disagree."""
+def test_no_other_row_when_nothing_was_withheld():
+    """Absence means nothing was hidden. Nothing else marks it: no zero, no empty list, no
+    flag a reader must decode."""
     out = M.rank_drivers(_rows(10.0, 8.0), top_n=5)
-    assert all("withheld_contributors" not in r for r in out)
+    assert [r["node_kind"] for r in out] == ["item", "item"]
+    assert all("withheld_contributors" not in r and "members" not in r for r in out)
+
+
+def test_the_other_label_is_the_variance_trees_sink_label():
+    """A module may not import its siblings, so the label is stated twice; this holds them equal."""
+    from agent_fleet.finance_agent.measure_modules import variance_decomposition
+    assert M.OTHER_LABEL == variance_decomposition.OTHER_LABEL == "All other"
 
 
 def test_share_of_total_is_NONE_on_a_zero_total_rather_than_zero():
@@ -113,8 +127,8 @@ def test_top_n_below_one_is_refused_by_the_module_in_ITS_OWN_exception_type():
 
 def test_the_module_declares_a_version_that_is_its_OWN():
     """§1: the version is the module's, not the engine's. Bumping it is a claim that the
-    figures may change — which is why 1.0.0 is correct for an extracted-unchanged unit."""
-    assert M.VERSION == "1.0.0"
+    figures may change. 2.0.0 is the tail served as one `other` row: a shape change, hence major."""
+    assert M.VERSION == "2.0.0"
 
 
 def test_the_module_performs_NO_IO_AND_IMPORTS_NOTHING_FROM_THE_ENGINE():

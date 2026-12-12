@@ -62,7 +62,7 @@ turns three of ADR-0045's six assignments into builds.
 |---|---|---|
 | `rows` | envelope `rows` | 6 rows, one per reported period |
 | `scope_label` | **per row** → lifted from `rows[0]` | `"Notional Program Meridian"` |
-| `value_unit` | envelope (from `measures.VALUE_UNIT`) | `"USD"` |
+| `value_unit` | envelope (from the measure row's `unit`) | `"USD"` |
 
 Row fields: `period`, `burn`, `planned`, `variance_to_plan`, `cum_burn`, `cum_planned`,
 `budget_remaining`, `trailing_rate`, `trailing_periods`, `runway_periods`, `scope_label`,
@@ -98,8 +98,8 @@ periods.**
 | `scope_label` | ✅ per row, lifted |
 | `value_unit` | ❌ **deliberately absent** |
 
-**CPI and SPI are dimensionless ratios.** `fin_performance_indices` is the one verb excluded
-from `measures.VALUE_UNIT`, because stamping `"USD"` on `0.85` is a lie the producer told. The
+**CPI and SPI are dimensionless ratios.** `fin_performance_indices` is the one of the six whose measure row
+declares no `unit`, because stamping `"USD"` on `0.85` is a lie the producer told. The
 amounts that sit beside the ratios in each row *do* have a unit, and it is carried — as
 **`amount_unit`**.
 
@@ -205,8 +205,9 @@ home in a filtered-instance table, and the table's framing fields have no source
 > because removing them now would presume the answer. **They are not evidence of a fit.**
 
 The honest target is a **ranked-contribution archetype**: signed magnitudes ordered by absolute
-size, each with its share, the favourable tail visible, and `withheld_contributors` /
-`withheld_contribution` when `top_n` truncates.
+size, each with its share, the favourable tail visible, and, when `top_n` truncates, ONE last
+`node_kind: "other"` row carrying the withheld contributors as `members` and their summed contribution
+(ranking module 2.0.0; this replaced the per-row `withheld_contributors` / `withheld_contribution`).
 
 ---
 

@@ -1,0 +1,44 @@
+# TEST FIXTURE -- synthetic program B (tests/fixtures/fin_program_b), never shipped. Modelled on
+# policy/overlays/sample/measure_verbs/fin_variance_candidates.yaml. Read under the program_b
+# contract, which has no budget or estimate column, so the completion variance is not carried.
+measure_id: fin_b_variance_candidates
+verb: finBVarianceCandidates
+name: Program B variance candidates
+description: >-
+  Program B's cost and schedule variances, ranked by size under the selection program B declares.
+  It lists candidates and chooses none.
+synonyms:
+  - program b variance candidates
+anti_synonyms:
+  - program b cost variance flow
+inputs:
+  params: {program_id: {required: true}, period: {required: true}}
+  dataset:
+    urn: "urn:li:dataset:(urn:li:dataPlatform:s3,program_b,PROD)"
+    banner: "SYNTHETIC program B fixture, not a real program."
+    contract: program_b
+    levels: [program_id, wbs_1, wbs_2, wbs_3, wbs_4, control_account]
+    value:
+      variances: {planned: bcws, earned: bcwp, actual: acwp}
+computation:
+  module: agent_fleet.finance_agent.measure_modules.variance_candidates
+  function: variance_candidates
+  version: "1.0.0"
+  derived_from:
+    authority: Test fixture, no external method
+    clause: Variances ranked by size, none chosen
+    citation: name-only
+    transcription: CV is earned less actual, SV earned less planned; each ranked by its absolute amount
+render:
+  shape: INSTANCES_BY_PROPERTY
+  value_label: Variance candidates
+menu:
+  subject: "fin:DeclaredMeasureSeries"
+  archetype: "mesh:InstancesByProperty"
+  persona_fit: [PROGRAM_FINANCE_ANALYST]
+  domain_fit: [PROGRAM_FINANCE]
+policy:
+  status: sample
+  cells: [PROGRAM_FINANCE]
+  granted_by: seed
+  reason: a test row over a synthetic fixture

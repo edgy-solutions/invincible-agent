@@ -1,0 +1,11 @@
+# One record is one project under one group, from plan_schedule. The pivot (`group_by`) fans a
+# project out under every group it belongs to, so a project can appear more than once; a record is
+# identified by the pair. `group_id` is an initiative, a capability or a site per call (or the
+# sentinel "(none)"). The intervals are dates, not measures.
+output: http://invincible-agent/mesh#IntervalSchedule
+grain: [group_id, project_id]
+dimensions:
+  group_id: {label: Group, refers_to: attribute}
+  project_id: {label: Project, refers_to: attribute}
+period: none
+measures: {}

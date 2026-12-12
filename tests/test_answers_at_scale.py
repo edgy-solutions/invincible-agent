@@ -298,7 +298,7 @@ async def test_6_body_is_entitled_and_artifacts_stays_bodyless(neo):
 
     neo(_row())
     body = await gw.get_answer_body("artifact-1", _User())
-    assert set(body) == {"id", "rendered_output", "routing", "resolved_intent"}
+    assert set(body) == {"id", "rendered_output", "routing", "resolved_intent", "rerun_of", "outcome"}
     assert body["rendered_output"] == {"components": [{"archetype": "ANSWER_TEXT"}]}
     assert body["routing"] == {"about": {"uri": "u"}} and body["resolved_intent"] == {"subject_uri": "u"}
     art = await gw.get_artifact("artifact-1", _User())

@@ -1,0 +1,8 @@
+# One reducer, one function, one row (the aggregation page, section 2). Adding a reducer is a code change
+# plus a reviewed row, never a prompt change.
+name: average
+function: average
+operands: one_measure_over_a_set
+applies_when: sum_applies
+result_unit: measure
+result_additive_over: []

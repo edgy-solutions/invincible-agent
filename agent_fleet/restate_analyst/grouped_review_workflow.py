@@ -69,6 +69,10 @@ except ImportError:  # pragma: no cover - import path differs by runtime
         BulkDecision, Override, PartItem, ReviewBatch, resolve_batch,
     )
 try:
+    from spo_step_executor import workflow_options  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.restate_analyst.spo_step_executor import workflow_options
+try:
     from policy_evaluator import ABSTENTION_REASON  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.restate_analyst.policy_evaluator import ABSTENTION_REASON
@@ -184,7 +188,7 @@ def evaluate_submission(batch: ReviewBatch, raw_decision: dict, *, notice_finger
 # ---------------------------------------------------------------------------
 # The durable workflow
 # ---------------------------------------------------------------------------
-grouped_review = Workflow("GroupedReview")
+grouped_review = Workflow("GroupedReview", **workflow_options())
 
 
 def _compartment_from_request(request: dict) -> str:

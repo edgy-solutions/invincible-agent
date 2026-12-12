@@ -1,0 +1,12 @@
+# SANDBOX ONLY -- an instance engine-fin's resolver can name, as in planted_refusal_programs.yaml:
+# the one program of dag-tools' versioned sample dataset (`ev_versions`), so a question can name it.
+# A declared instance is a name only: it is never added to the engine's state or to any figure.
+instances:
+  - class: Program
+    instance_id: NP-BOREAL
+    label: "Notional Program Boreal"
+    granted_by: seed
+    ratified_by: owner
+    reason: >-
+      Sandbox fixture for dag-tools' versioned sample dataset, so its sample rows can be asked by
+      name. Not a claim about any real program.

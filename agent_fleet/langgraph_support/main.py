@@ -60,10 +60,8 @@ from baml_client.types import AgentResponse, AgentStatus, AgentTask  # noqa: E40
 # PostgreSQL connection string for the checkpointer.
 # In production this comes from a Kubernetes Secret / env var.
 # ---------------------------------------------------------------------------
-POSTGRES_URI = os.environ.get(
-    "LANGGRAPH_POSTGRES_URI",
-    "postgresql://langgraph:langgraph@localhost:5432/langgraph",
-)
+# No default: the DSN carries the database password. The lifespan refuses to start without it.
+POSTGRES_URI = os.environ.get("LANGGRAPH_POSTGRES_URI", "")
 
 # ---------------------------------------------------------------------------
 # LangGraph State
@@ -156,6 +154,9 @@ _checkpointer = None
 async def lifespan(app: FastAPI):
     """Startup: connect the AsyncPostgresSaver and compile the graph."""
     global _compiled_graph, _checkpointer
+
+    if not POSTGRES_URI.strip():
+        raise RuntimeError("LANGGRAPH_POSTGRES_URI must be set: the checkpoint database's DSN has no default")
 
     async with AsyncPostgresSaver.from_conn_string(POSTGRES_URI) as saver:
         _checkpointer = saver

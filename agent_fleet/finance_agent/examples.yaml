@@ -1,0 +1,25 @@
+# The finance domain's example questions: typed text a person can try, each routed like any
+# question they type. Writer lane: fin. Reviewer: gov.
+#
+# Rules (sealed by tests/test_example_questions.py):
+#   - Each example declares the verb it must route to (`verb`, keyed on the verb, never on a
+#     registration name).
+#   - An example is shown only to a person whose cell holds one of `cells` (the engine's DOMAINS).
+#   - No program, account, customer or person is named, and no digit appears: the question binds
+#     nothing, and the engine asks for the program after routing.
+#   - Top-level keys are exactly `cells` and `examples`; an entry's keys are exactly `question`
+#     and `verb`. A question is one line, at most 200 characters, and unique within the file.
+#   - Whether each one routes to its verb is measured on the sandbox by the performance harness
+#     (tests/eval/question_sets/examples.yaml, generated), never locally.
+cells: [PROGRAM_FINANCE]
+examples:
+  - question: "Rank the accounts behind our cost variance, largest first."
+    verb: mesh:finVarianceDrivers
+  - question: "What is behind our cost overrun, and where in the work did it come from?"
+    verb: mesh:finVarianceAnalysis
+  - question: "At the pace we are spending, how many periods until the budget is gone?"
+    verb: mesh:finBurnRate
+  - question: "How much of the money we were given is still not committed to a contract?"
+    verb: mesh:finFundingStatus
+  - question: "Are we getting more work done per dollar than we were a quarter ago?"
+    verb: mesh:finPerformanceIndices

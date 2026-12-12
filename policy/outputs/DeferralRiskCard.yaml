@@ -1,0 +1,8 @@
+# One record is one work order's deferral, from assess_deferral_risk: a single flat card
+# (`grain: []`), not a list. It carries findings and citations rather than quantities, so it
+# declares no measures and nothing to add up.
+output: http://internal/sustainment/safety#DeferralRiskCard
+grain: []
+dimensions: {}
+period: none
+measures: {}

@@ -361,19 +361,42 @@ def test_8_every_overlay_variable_a_pod_carries_is_exported_by_both_jobs_with_th
 
 @needs_helm
 def test_8_with_a_git_overlay_the_jobs_dir_is_the_pods_dir_for_every_component_row():
-    docs = _render("--set", "policyOverlay.enabled=true", "--set-string",
-                   "policyOverlay.ref=0123456789abcdef0123456789abcdef01234567",
-                   "--set", "topazSeed.policySource.type=git",
-                   "--set", "topazSeed.policySource.git.repoUrl=https://git.example.com/org/policy.git",
-                   "--set", "engineFinance.enabled=true")
     values = yaml.safe_load((_CHART / "values.yaml").read_text(encoding="utf-8"))
     rows = [(comp, r) for comp, rs in values["policyOverlay"]["components"].items() for r in rs]
     assert rows
-    jobs = _job_texts(docs)
-    assert len(jobs) == 2
-    for comp, r in rows:
-        pod_dir = _pod_env(docs, comp.replace("engine-", "engine-", 1)).get(r["env"])
-        assert pod_dir and pod_dir.endswith("/" + r["dir"]), (comp, r, pod_dir)
-        for name, text in jobs.items():
-            assert (f'if [ -d "/overlay-src/repo/{r["dir"]}" ]; then '
-                    f'export {r["env"]}="/overlay-src/repo/{r["dir"]}"; fi') in text, (name, r)
+    # A row with `when: <flag>` renders only while `policyOverlay.<flag>` is true. Render with every
+    # such flag on, then off: a row that renders is the pod's dir in both jobs; one that does not
+    # sets neither the pod's variable to the dir it renders when on, nor (unless a rendered row
+    # shares its line) either job's export.
+    flags = sorted({r["when"] for _, r in rows if "when" in r})
+    # Read the raw values, before any `--set`: a `--set` of a misspelt flag would create the key, and the
+    # chart's own refusal of an unknown `when` would not fire.
+    assert set(flags) <= set(values["policyOverlay"]), set(flags) - set(values["policyOverlay"])
+    on_dirs = {}
+    for on in ((True, False) if flags else (True,)):
+        docs = _render("--set", "policyOverlay.enabled=true", "--set-string",
+                       "policyOverlay.ref=0123456789abcdef0123456789abcdef01234567",
+                       "--set", "topazSeed.policySource.type=git",
+                       "--set", "topazSeed.policySource.git.repoUrl=https://git.example.com/org/policy.git",
+                       "--set", "engineFinance.enabled=true",
+                       *(a for f in flags for a in ("--set", f"policyOverlay.{f}={str(on).lower()}")))
+        jobs = _job_texts(docs)
+        assert len(jobs) == 2
+        renders = [(comp, r) for comp, r in rows if on or "when" not in r]
+        lines = {f'if [ -d "/overlay-src/repo/{r["dir"]}" ]; then '
+                 f'export {r["env"]}="/overlay-src/repo/{r["dir"]}"; fi' for _, r in renders}
+        for comp, r in rows:
+            pod_dir = _pod_env(docs, comp.replace("engine-", "engine-", 1)).get(r["env"])
+            line = (f'if [ -d "/overlay-src/repo/{r["dir"]}" ]; then '
+                    f'export {r["env"]}="/overlay-src/repo/{r["dir"]}"; fi')
+            if (comp, r) in renders:
+                assert pod_dir and pod_dir.endswith("/" + r["dir"]), (on, comp, r, pod_dir)
+                if on:
+                    on_dirs[(comp, r["env"], r["dir"])] = pod_dir
+                for name, text in jobs.items():
+                    assert line in text, (on, name, r)
+            else:
+                assert pod_dir != on_dirs[(comp, r["env"], r["dir"])], (on, comp, r, pod_dir)
+                if line not in lines:
+                    for name, text in jobs.items():
+                        assert line not in text, (on, name, r)

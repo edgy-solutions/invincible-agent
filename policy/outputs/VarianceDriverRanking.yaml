@@ -1,0 +1,16 @@
+# What the variance driver ranking declares: one record per control account or work package, not
+# dated. The members are at one level and do not overlap, so their amounts add up over them.
+# A member's class depends on the level asked for. It becomes `refers_to: {class_from: ...}` once that term is ratified.
+output: "http://invincible-agent/fin#VarianceDriverRanking"
+grain: [entity_id]
+dimensions:
+  entity_id: {label: "Control account or work package", refers_to: attribute}
+period: none
+measures:
+  contribution: {label: "Contribution to the variance", unit: contract, additive_over: [entity_id]}
+  value: {label: "Variance", unit: contract, additive_over: [entity_id]}
+  bcws: {label: "Planned value (BCWS)", unit: contract, additive_over: [entity_id]}
+  bcwp: {label: "Earned value (BCWP)", unit: contract, additive_over: [entity_id]}
+  acwp: {label: "Actual cost (ACWP)", unit: contract, additive_over: [entity_id]}
+  variance_total: {label: "Total variance", unit: contract}
+  share_of_total: {label: "Share of the total variance"}

@@ -33,7 +33,12 @@ from __future__ import annotations
 import restate
 from restate import Workflow, WorkflowContext
 
-autonomous_review = Workflow("AutonomousReview")
+try:
+    from spo_step_executor import workflow_options  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.restate_analyst.spo_step_executor import workflow_options
+
+autonomous_review = Workflow("AutonomousReview", **workflow_options())
 
 
 @autonomous_review.main()

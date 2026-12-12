@@ -93,6 +93,10 @@ _PRE_SELECTION_RETURNS = {
         "a refusal that names its own legal values is projected deterministically, before any "
         "capability selection runs — there is no menu to record having chosen from"
     ),
+    "_no_model_refused": (
+        "a RE-RUN renders the ORIGINAL answer's archetype, so no selection ran to have provenance about; "
+        "the refusal body is exactly {components: [], refused} and is read by no selection reader"
+    ),
     "_render_abstain_menu": (
         "an abstain is projected deterministically for the same reason: the router declined to "
         "pick a verb, so no capability selection happened to have provenance about"

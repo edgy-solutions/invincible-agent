@@ -60,7 +60,7 @@ def assert_walk_holds(env, start_label, end_label):
     assert set(walk) == {"start", "end"}
     assert walk["start"]["label"] == start_label and walk["end"]["label"] == end_label
     for end in walk.values():
-        assert set(end) == {"label", "value", "value_exact"}
+        assert {"label", "value", "value_exact"} <= set(end) <= {"label", "value", "value_exact", "row_count", "drill"}
         assert isinstance(end["value_exact"], str) and not ({"E", "e"} & set(end["value_exact"])), end
         assert end["value"] == float(Decimal(end["value_exact"]).quantize(Decimal("0.01")))
     assert Decimal(walk["start"]["value_exact"]) + level1_signed(env) == Decimal(walk["end"]["value_exact"])
@@ -120,7 +120,8 @@ def test_a_compare_row_walks_from_version_b_to_version_a(cpost, compare_world):
     assert env["walk"]["end"]["value_exact"] == env["compare"]["total_a_exact"]
     assert_walk_holds(env, PMB, GOV)
     status, swapped = cpost(version_a=PMB, version_b=GOV)
-    assert swapped["walk"]["start"] == env["walk"]["end"] | {"label": GOV}
+    bare = lambda e: {k: v for k, v in e.items() if k not in ("drill", "row_count")}      # a count and a value name their own end
+    assert bare(swapped["walk"]["start"]) == bare(env["walk"]["end"]) | {"label": GOV}
     # a total below a millionth would be "3E-8" through str(): the walk serves a plain decimal
     path = ("1", "1.1", "1.1.1", "1.1.1.1", "CA-01")
     tiny = [{"program_id": PROG_VB, "wbs_2": path[0], "wbs_3": path[1], "wbs_4": path[2], "wbs_5": path[3],
@@ -130,8 +131,8 @@ def test_a_compare_row_walks_from_version_b_to_version_a(cpost, compare_world):
     assert str(Decimal(str(1e-8))) == "1E-8"            # the control: str() would have served this
     status, env = cpost(version_a=GOV, version_b=PMB)
     assert status == 200, env
-    assert env["walk"]["start"] == {"label": PMB, "value": 0.0, "value_exact": "0.00000001"}
-    assert env["walk"]["end"] == {"label": GOV, "value": 0.0, "value_exact": "0.00000003"}
+    assert bare(env["walk"]["start"]) == {"label": PMB, "value": 0.0, "value_exact": "0.00000001"}
+    assert bare(env["walk"]["end"]) == {"label": GOV, "value": 0.0, "value_exact": "0.00000003"}
 
 
 # -- 3 to 5. the sample rows over the EV fixture -------------------------------------------------

@@ -46,6 +46,13 @@ from typing import Mapping, Optional, Sequence
 #: THE `instance_match` VOCABULARY, enumerated here because consumers match on it.
 #:
 #:     exact | fuzzy | mixed | not_specific | empty | no_providers | timeout | ambiguous_in_class
+#:     | unique_word
+#:
+#: `unique_word` (ruled 2026-12-03): the identifier is one whole word of a phrase label and exactly
+#: one visible thing carries it. Resolved, but NOT `exact`: one word is weaker evidence.
+#: On a list a provider cut short, one carrier is not "exactly one visible thing": it is an
+#: `ambiguous_in_class` ask (one candidate) and every one-word ask carries
+#: `instance_list_truncated: True` (ruled 2026-12-03).
 #:
 #: ONE VALUE IS PRODUCED OUTSIDE THIS MODULE. `/fill_slots` adds `wrong_class` when a name
 #: resolves cleanly and the winner's class disagrees with the slot's declared `referent` —
@@ -259,7 +266,48 @@ def passes_segment_specificity(identifier: str, candidate_text: str) -> bool:
 #     (`test`, not the stopword `and` that symmetry alone produces).
 #
 # The third reading — whether "the last word is the name" suits English phrases at all —
-# is untouched and still open. It is a larger question and this change does not prejudge it.
+# is RULED (architect, 2026-11-21): "Defect 2, the name check: build the fix as a draft PR for
+# the release after 0.4.91. A name is the whole phrase the person gave, not its last word.
+# Include tests where the name ends in its own kind word. The merge step: record the rejected
+# match and why. Build that in the same PR."
+#
+# MEASURED: `Revenue by Region dashboard` has the last-word name `dashboard`; the one real
+# claimant is labelled `Revenue by Region` (terminal word `region`) with id
+# `...revenue_by_region`. Every comparison failed and the classifier's kind won the merge. The
+# rule was also too LOOSE: `Fleet Readiness` passed `Crew Readiness` (both end `readiness`).
+#
+# `passes_candidate_specificity` therefore reads, for each of the candidate's id, label and
+# matched_on:
+#   a. WHOLE: the normalised identifier equals the candidate's NAME -- the whole text when it
+#      is a phrase (whitespace-joined words), the terminal component when it is a catalog id.
+#   b. OWN KIND WORD DROPPED: a trailing word equal to the candidate's OWN kind word (the local
+#      name of its class_uri, camelCase split -- the provider's word, never a list here) may be
+#      dropped from the identifier, from the candidate text, or from both, leaving a non-empty
+#      rest that satisfies (a). `Revenue by Region dashboard` -> `Revenue by Region`.
+#      On the IDENTIFIER side only, the kind word (all of its words) may also be dropped when it
+#      LEADS: `production lot 9` -> `9`, which names the lot whose id is `9`. MEASURED
+#      2026-12-02: that question routed on 0.4.93 and fell back on 0.4.94, as did `control
+#      account 1.1` and `work package WP-1101`; English puts the kind word first.
+#   c. QUALIFIED (the rule above, unchanged): `passes_segment_specificity`, but ONLY against a
+#      single-segment candidate text, so `publog p_cage` still names `p_cage` and a multi-word
+#      label is never matched on its last word.
+# RULED (architect, 2026-11-26), the two questions this PR asked:
+#   1. "PN 9001 matches the label pn_9001: yes. Compare with case folded and spaces, underscores
+#      and hyphens treated as the same separator, on both sides." So a and b apply to the label,
+#      the id and matched_on, for ANY identifier, single token or phrase. Label `pn 9001` now
+#      names `PN_9001`; until this ruling it was refused. Collapsed, never dropped: `PN9001`
+#      is still not `pn_9001`.
+#   2. "Fleet Readiness does not match a candidate named Readiness. One word of a longer name is
+#      not the named thing. ... The lookup may return it as a lower-scored suggestion, never as
+#      the subject." So in c, a WORD of a phrase before the name (`Fleet` in `Fleet Readiness`,
+#      `publog` in `publog p_cage`) must be spelled by the candidate: every segment of it must
+#      be a segment of its label, id or matched_on, compared by the same separator rule, so
+#      `publog_lake p_cage` matches where `publog-lake p_cage` does. `publog p_cage` still
+#      names the table whose id is `.../publog/p_cage`; `Fleet Readiness` does not name
+#      `Readiness` (`urn:x:readiness`).
+#      A PATH qualifier (`lake.p_cage`, no whitespace) is unchanged: it says where the name is,
+#      and stays corroboration, never a requirement. The refused candidate is kept, with its
+#      score and why, in `instance_rejected_top` and the note, never as the subject.
 #
 # REGRESSION-GUARDED, not assumed: the three defects the gate was built for
 # (`cage`->`p_cage`, `publog`->a table inside it, `p_caeg`->`p_cage`) are still refused, and
@@ -279,6 +327,195 @@ def candidate_asset_name(candidate_text: str) -> str:
     return kinded[-1][0] if kinded else ""
 
 
+def candidate_name(text: str) -> str:
+    """A candidate's NAME: the WHOLE text when it is a phrase (a human label with
+    whitespace-joined words), else its terminal component (`candidate_asset_name`)."""
+    stripped = (text or "").strip()
+    if stripped and _WHITESPACE.search(stripped):
+        return stripped
+    return candidate_asset_name(stripped)
+
+
+def _own_kind_word(class_uri: str) -> str:
+    """The candidate's own kind word: the local name of its class, camelCase split and
+    normalised (`...#ControlAccount` -> `control-account`). The provider's word."""
+    local = re.split(r"[#/]", class_uri or "")[-1]
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", local)
+    return normalise_identifier(words)
+
+
+def _drop_trailing_kind(normalised: str, kind: str) -> str:
+    """`normalised` without a trailing whole-word `kind`, or "" when nothing would be left."""
+    if kind and normalised.endswith("-" + kind):
+        return normalised[: -(len(kind) + 1)]
+    return ""
+
+
+def _drop_leading_kind(normalised: str, kind: str) -> str:
+    """`normalised` without a leading whole-word `kind`, or "" when nothing would be left."""
+    if kind and normalised.startswith(kind + "-"):
+        return normalised[len(kind) + 1:]
+    return ""
+
+
+def _name_match(identifier: str, text: str, kind: str) -> str:
+    """"" when the identifier names the candidate text by rule a or b, else a short
+    machine-readable account of what was compared."""
+    ident = normalise_identifier(identifier)
+    name = normalise_identifier(candidate_name(text))
+    whole = normalise_identifier(text)
+    ident_forms = {ident, _drop_trailing_kind(ident, kind), _drop_leading_kind(ident, kind)}
+    cand_forms = {name, whole}
+    for base in (name, whole):
+        cand_forms.add(_drop_trailing_kind(base, kind))
+    cand_forms.discard("")
+    ident_forms.discard("")
+    if ident_forms & cand_forms:
+        return ""
+    return (f"name {ident.replace('-', ' ')!r} != candidate name "
+            f"{name.replace('-', ' ')!r}")
+
+
+#: Confidence of a `unique_word` match. Under an exact's 1.0 on purpose: the person gave less than
+#: the label, so the match is a reading of what they meant, not the thing's whole name.
+UNIQUE_WORD_CONFIDENCE = 0.8
+
+
+def _label_words(label: str) -> list[str]:
+    """The whole words of a PHRASE label (whitespace only splits); a one-word label has none,
+    because it is its own name and the specificity gate already decides on it."""
+    words = [w for w in (_word_form(w) for w in (label or "").split()) if w]
+    return words if len(words) > 1 else []
+
+
+def _trim_ends(s: str) -> str:
+    a, b = 0, len(s)
+    while a < b and not s[a].isalnum():
+        a += 1
+    while b > a and not s[b - 1].isalnum():
+        b -= 1
+    return s[a:b]
+
+
+def _word_form(raw: str) -> str:
+    """One word as the one-word step compares it: casefolded, punctuation trimmed from both
+    ends, a trailing possessive ('s or ’s) removed, then separators normalised. Inner
+    punctuation stays ("sales-pipeline", "q3.1"). Empty when nothing alphanumeric is left.
+    The catalog's `carries_whole_word` mirrors this; an agreement test seals the two."""
+    w = (raw or "").strip().casefold()
+    b = len(w)
+    while b > 0 and not w[b - 1].isalnum():
+        b -= 1
+    w = w[:b]
+    for suf in ("'s", "’s"):
+        if w.endswith(suf):
+            w = w[: -len(suf)]
+            break
+    return _IDENTIFIER_SEPARATORS.sub("-", _trim_ends(w))
+
+
+def _carries_word(identifier: str, c: InstanceCandidate) -> bool:
+    """True when the one-word `identifier` is a whole word of the phrase label of `c`. A
+    multi-word identifier never takes this path, and the candidate's own kind word is not a
+    name (`lot` says what kind of thing, not which one). The identifier is trimmed and
+    normalised like a label word first; one that trims to nothing never matches."""
+    ident = _word_form(identifier)
+    if not ident or _WHITESPACE.search((identifier or "").strip()):
+        return False
+    if ident in _own_kind_word(c.class_uri).split("-"):
+        return False
+    # A label can cite another thing's number ("Seal kit for PN-8802"), so a number names a thing
+    # only through the per-candidate gate (id, label, matched_on), never as one word of a label.
+    # Lane 1's reading, put to the architect 2026-12-03.
+    if any(ch.isdigit() for ch in ident):
+        return False
+    return ident in _label_words(c.label)
+
+
+def _one_word_decision(
+    identifier: str, candidates: list[InstanceCandidate], list_truncated: bool = False
+) -> Optional[InstanceResolutionDecision]:
+    """RULED 2026-12-03: a whole word of a label names that thing when it picks out exactly one
+    of the things the person can see; two or more, the person is asked which.
+
+    Uniqueness is a property of the SET, so this sees EVERY candidate the providers returned for
+    this person (not only those above the score floor: a thing that scored low is still a thing
+    they can see), deduped by (class, instance). Reached only when the per-candidate gate refused
+    every candidate, so a whole name still wins and no existing refusal flips. An abbreviation of
+    a kind word is not matched: a kind's declaration may list it as an alias; nothing ships
+    knowing one. A word with a digit in it is never matched here: a label can cite another
+    thing's number ("Seal kit for PN-8802"), so a number names a thing only through the
+    per-candidate gate (Lane 1's reading, put to the architect 2026-12-03). Returns None when
+    no candidate carries the word.
+
+    `list_truncated` (ruled 2026-12-03): a provider cut its list short, so the one carrier seen
+    may not be the only one. One hit then asks (`ambiguous_in_class`, the one candidate
+    offered) rather than binds, and every ask carries `instance_list_truncated: True`."""
+    best: dict[tuple[str, str], InstanceCandidate] = {}
+    for c in candidates:
+        if _carries_word(identifier, c):
+            k = (c.class_uri, c.instance_id)
+            if k not in best or c.score > best[k].score:
+                best[k] = c
+    hits = sorted(best.values(), key=lambda c: c.instance_id)
+    if not hits:
+        return None
+    if len(hits) == 1 and not list_truncated:
+        c = hits[0]
+        return InstanceResolutionDecision(
+            subject_uri=c.class_uri,
+            confidence=UNIQUE_WORD_CONFIDENCE,
+            provenance={
+                "instance_resolved": True,
+                "instance_match": "unique_word",
+                "instance_provider": c.provider,
+                "instance_n": 1,
+                "instance_id": c.instance_id,
+                "instance_label": c.label,
+                "instance_score": c.score,
+                **({"instance_matched_on": c.matched_on} if c.matched_on else {}),
+            },
+        )
+    offered = [
+        {
+            "instance_id": c.instance_id,
+            "class_uri": c.class_uri,
+            "label": c.label,
+            "score": c.score,
+            **_matched_on_of(c),
+        }
+        for c in hits
+    ]
+    classes = sorted({c.class_uri for c in hits})
+    _cut = {"instance_list_truncated": True} if list_truncated else {}
+    if len(classes) == 1:
+        return InstanceResolutionDecision(
+            subject_uri=classes[0],
+            confidence=0.0,
+            provenance={
+                "instance_resolved": False,
+                "instance_match": "ambiguous_in_class",
+                "instance_n": len(hits),
+                "instance_class_uri": classes[0],
+                "instance_score": max(c.score for c in hits),
+                "instance_top_candidates": offered,
+                **_cut,
+            },
+        )
+    return InstanceResolutionDecision(
+        subject_uri=None,
+        confidence=0.0,
+        provenance={
+            "instance_resolved": False,
+            "instance_match": "mixed",
+            "instance_n": len(hits),
+            "instance_distinct_classes": classes,
+            "instance_top_candidates": offered,
+            **_cut,
+        },
+    )
+
+
 def decide(
     candidates: list[InstanceCandidate],
     *,
@@ -286,8 +523,10 @@ def decide(
     min_score: float = DEFAULT_MIN_SCORE,
     identifier: str = "",
     class_chains: Optional[Mapping[str, Sequence[str]]] = None,
+    list_truncated: bool = False,
 ) -> InstanceResolutionDecision:
-    """Apply the decision table to a candidate list."""
+    """Apply the decision table to a candidate list. `list_truncated` (a provider cut its list
+    short) reaches only the one-word rule: whole-name matches bind exactly as before."""
     above_floor = [c for c in candidates if c.score >= min_score]
 
     # SPECIFICITY GATE. A candidate only survives if the extracted identifier names
@@ -320,6 +559,11 @@ def decide(
         # candidate the identifier named exactly.
         specific = [c for c in above_floor if passes_candidate_specificity(identifier, c)]
         if not specific:
+            # RULED 2026-12-03: one word of a phrase label names a lone visible thing. Reached
+            # only when the gate above refused every candidate, and over ALL candidates.
+            _word = _one_word_decision(identifier, candidates, list_truncated)
+            if _word is not None:
+                return _word
             return InstanceResolutionDecision(
                 subject_uri=None,
                 confidence=0.0,
@@ -332,6 +576,17 @@ def decide(
                     "instance_n": len(candidates),
                     "instance_rejected_n": len(above_floor),
                     "instance_identifier": identifier,
+                    # RULED 2026-11-21: the merge records WHICH match was refused and why.
+                    "instance_rejected_top": [
+                        {
+                            "instance_id": c.instance_id,
+                            "label": c.label,
+                            "class_uri": c.class_uri,
+                            "score": c.score,
+                            "why": specificity_refusal(identifier, c),
+                        }
+                        for c in sorted(above_floor, key=lambda c: c.score, reverse=True)[:3]
+                    ],
                 },
             )
         above_floor = specific
@@ -405,11 +660,66 @@ def passes_candidate_specificity(identifier: str, c: InstanceCandidate) -> bool:
     """The specificity gate for ONE candidate: the identifier names a whole segment of its id,
     its label, or the string its provider says it matched on -- or equals that string once both
     are normalised (`normalise_identifier`)."""
-    return (passes_segment_specificity(identifier, c.instance_id)
-            or passes_segment_specificity(identifier, c.label)
-            or bool(c.matched_on and (
-                passes_segment_specificity(identifier, c.matched_on)
-                or normalise_identifier(identifier) == normalise_identifier(c.matched_on))))
+    return not specificity_refusal(identifier, c)
+
+
+#: An English possessive on a phrase word (`publog's p_cage`): grammar, not part of the word.
+_POSSESSIVE = re.compile(r"['\u2019]s(?=\s)", re.IGNORECASE)
+
+
+def _unspelled_phrase_word(identifier: str, c: InstanceCandidate) -> str:
+    """The first WORD of the identifier's phrase, before its last word, that the candidate does
+    not spell (some segment of it is in none of the candidate's label, id or matched_on), or ""
+    when every such word is spelled or the identifier is not a phrase. Ruled 2026-11-26: one
+    word of a longer name is not the named thing."""
+    words = _POSSESSIVE.sub("", (identifier or "").strip()).split()
+    # The separator rule (ruling 1) on both sides here too: `publog_lake` is `publog-lake`.
+    spelled: set[str] = set()
+    for text in (c.label, c.instance_id, c.matched_on):
+        spelled.update(normalise_identifier(seg) for seg in _segments(text))
+    for word in words[:-1]:
+        if not {normalise_identifier(seg) for seg in _segments(word)} <= spelled:
+            return word
+    return ""
+
+
+def specificity_refusal(identifier: str, c: InstanceCandidate) -> str:
+    """"" when the gate passes the candidate (rules a, b, c above); otherwise why it did not."""
+    kind = _own_kind_word(c.class_uri)
+    unspelled = _unspelled_phrase_word(identifier, c)
+    why = ""
+    for text in (c.label, c.instance_id, c.matched_on):
+        if not text:
+            continue
+        # a and b: the normalised identifier against the normalised text, both sides (2026-11-26).
+        miss = _name_match(identifier, text, kind)
+        if not miss:
+            return ""
+        # c. QUALIFIED: only against a single-segment text, never a phrase's last word, and
+        # only when the candidate spells every word of the phrase before the name.
+        if not _WHITESPACE.search(text.strip()) and passes_segment_specificity(identifier, text):
+            if not unspelled:
+                return ""
+            miss = (f"{miss}; {unspelled.casefold()!r} of the phrase is not in the candidate, and "
+                    f"one word of a longer name is not the named thing")
+        why = why or miss
+    if c.matched_on and normalise_identifier(identifier) == normalise_identifier(c.matched_on):
+        return ""
+    return why or "no candidate text to compare"
+
+
+def rejected_match_note(provenance: Mapping) -> str:
+    """One sentence naming the top refused claimant and why; "" unless the lookup was
+    `not_specific` and recorded a rejected claimant."""
+    if (provenance or {}).get("instance_match") != "not_specific":
+        return ""
+    top = provenance.get("instance_rejected_top") or []
+    if not top:
+        return ""
+    t = top[0]
+    kind = re.split(r"[#/]", t.get("class_uri") or "")[-1]
+    return (f"The instance lookup found '{t.get('label') or t.get('instance_id')}' "
+            f"({kind}) and refused it: {t.get('why')}.")
 
 
 def narrow_to_most_specific(

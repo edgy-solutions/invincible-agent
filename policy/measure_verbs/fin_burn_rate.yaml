@@ -2,5 +2,6 @@
 # under FIN_DATASET_URN; cells and phrasings are the engine's own.
 measure_id: fin_burn_rate
 source: asset
+unit: contract
 name: Burn rate
 description: Money leaving per period beside what the plan phased for it, with the budget remaining and the runway at the trailing rate.

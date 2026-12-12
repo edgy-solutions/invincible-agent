@@ -1,0 +1,56 @@
+# SAMPLE -- a flow total for one fiscal period, or through it. The row lists `period` and `basis`, so
+# the person names both; a question that leaves one out is asked. The period labels are the ones the
+# dataset's contract's calendar declares, and `basis` is `period` or `cumulative`.
+# A deployment replaces it with its own.
+# ASK: "Show the actual cost flow for a period on NP-MERIDIAN: FY26-06, cumulative"
+# A dataset row always reads its asset as the caller, so it answers only a caller who holds the
+# reader grant on the URN below (policy/asset_grants.yaml); everyone else gets 403 access_denied.
+measure_id: fin_flow_acwp_for_period
+verb: finFlowActualCostForPeriod
+name: Actual cost flow for a period
+description: >-
+  Where the actual cost went in one fiscal period, or in every period through it, split down the
+  program's hierarchy into a flow map. The question names the period and says whether it is that
+  period alone or cumulative. NOT the flow over every period (finFlowActualCost), and NOT a trend
+  across periods.
+synonyms:
+  - actual cost flow for a period
+  - actual cost flow in one fiscal period
+  - actual cost flow through a period
+anti_synonyms:
+  - actual cost trend
+  - cost variance flow
+  - estimate at completion
+inputs:
+  params: {program_id: {required: true}, period: {required: true}, basis: {required: true}}
+  dataset:
+    urn: "urn:li:dataset:(urn:li:dataPlatform:s3,ev_fixture,PROD)"
+    banner: "SYNTHETIC earned-value fixture, not a real program."
+    contract: ev_fixture
+    levels: [program_id, control_account, work_package]
+    value: acwp
+  # 0 collapses nothing: the shares move with the period chosen, so no one threshold suits them all.
+  other_threshold: "0"
+computation:
+  module: agent_fleet.finance_agent.measure_modules.variance_decomposition
+  function: flow_edges
+  version: "1.4.0"
+  derived_from:
+    authority: Test fixture, no external method
+    clause: A signed sum split down a hierarchy
+    citation: name-only
+    transcription: each edge is the signed sum beneath its child
+render:
+  shape: FLOW_DECOMPOSITION
+  value_label: Actual cost
+  unit: USD
+menu:
+  subject: "fin:DeclaredMeasureSeries"
+  archetype: "mesh:FlowDecomposition"
+  persona_fit: [PROGRAM_FINANCE_ANALYST]
+  domain_fit: [PROGRAM_FINANCE]
+policy:
+  status: sample
+  cells: [PROGRAM_FINANCE]
+  granted_by: seed
+  reason: a sample row showing a total by fiscal period, on the synthetic EV fixture

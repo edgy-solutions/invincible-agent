@@ -107,6 +107,9 @@ def routing_record(
     acting_domains: Optional[List[str]],
     sub_query: str,
     predicate: Optional[Dict[str, Any]] = None,
+    subject_extracted_identifier: str = "",
+    subject_instance_match: str = "",
+    subject_instance_detail: str = "",
 ) -> Dict[str, Any]:
     """The `subtask_routing_decision` content, whichever route produced it.
 
@@ -132,6 +135,12 @@ def routing_record(
         "subject_confidence": float(subject_confidence or 0.0),
         "subject_instance_id": subject_instance_id or "",
         "subject_instance_label": subject_instance_label or "",
+        # WHAT THE RESOLVER READ AS A NAME, AND HOW THE MATCH ENDED. Display and measurement
+        # only. "" is absent (nothing was asked, as on a pre-resolved route) and is projected
+        # as null; it is never "empty", which is the resolver's "asked and found nothing".
+        "subject_extracted_identifier": subject_extracted_identifier or "",
+        "subject_instance_match": subject_instance_match or "",
+        "subject_instance_detail": subject_instance_detail or "",
         "verb_iri": verb_iri or "UNKNOWN",
         "verb_confidence": float(verb_confidence or 0.0),
         # READ, NOT RE-DERIVED. Only the router knows whether it called the classifier.

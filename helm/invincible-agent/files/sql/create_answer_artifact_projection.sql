@@ -195,3 +195,16 @@ CREATE INDEX IF NOT EXISTS idx_aap_user_created
 -- EXACTLY (answer_list.SEARCH_EXPR); a seal compares the two.
 CREATE INDEX IF NOT EXISTS idx_aap_search_tsv
     ON answer_artifact_projection USING GIN (to_tsvector('simple', coalesce(question_text,'') || ' ' || coalesce(summary,'')));
+
+-- ── Re-run lineage (step 2) ──
+--
+-- A re-run is a new answer that records the answer it re-ran. The record is
+-- the Neo4j AnswerArtifact node's; this is its projection. accepted_at is
+-- epoch ms at admission, like created_at. NULL on every answer that is not a
+-- re-run.
+ALTER TABLE answer_artifact_projection
+    ADD COLUMN IF NOT EXISTS accepted_at BIGINT;
+ALTER TABLE answer_artifact_projection
+    ADD COLUMN IF NOT EXISTS rerun_of TEXT;
+CREATE INDEX IF NOT EXISTS idx_aap_rerun_of
+    ON answer_artifact_projection (rerun_of) WHERE rerun_of IS NOT NULL;

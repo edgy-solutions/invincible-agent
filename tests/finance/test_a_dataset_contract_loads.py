@@ -31,7 +31,7 @@ def write(tmp_path, raw, name="ev_fixture"):
 
 def test_the_shipped_contract_loads_with_its_key_scope_and_dependencies():
     c = dataset_contracts.load_contract("ev_fixture", SHIPPED.parent)
-    assert c.key == tuple(RAW["grain"]) and c.scope == RAW["scope"]
+    assert c.key == tuple(RAW["grain"]) and c.scope == RAW["scope"]["column"]
     assert c.types == {col["name"]: col["type"] for col in RAW["columns"]}
     assert c.required == tuple(col["name"] for col in RAW["columns"] if col["required"])
     assert c.dependencies == tuple((d["by"], tuple(d["determines"])) for d in RAW["dependencies"])
@@ -70,7 +70,7 @@ REFUSED = {
     "unknown_type": (_edit(["columns", 0, "type"], "decimal"), "has type 'decimal'"),
     "column_twice": (lambda r: r["columns"].append(copy.deepcopy(r["columns"][0])), "declared twice"),
     "grain_undeclared": (_edit(["grain"], ["work_package", "pv"]), r"\['pv'\]"),
-    "scope_undeclared": (_edit(["scope"], "programme"), r"\['programme'\]"),
+    "scope_undeclared": (_edit(["scope", "column"], "programme"), r"\['programme'\]"),
     "dependency_undeclared": (lambda r: r["dependencies"].append({"by": "program_id", "determines": ["pv"]}),
                               r"\['pv'\]"),
     "dependency_empty": (lambda r: r["dependencies"].append({"by": "program_id", "determines": []}),

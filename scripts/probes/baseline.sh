@@ -15,7 +15,8 @@
 # object end does not pre-exist, so re-registering before the prime just re-earns the refusal.
 # Run this script after EACH step.
 set -uo pipefail
-CS="kubectl exec -n sandbox iagent-neo4j-0 -- cypher-shell -u neo4j -p changeme-neo4j-sandbox --format plain"
+: "${NEO4J_PASSWORD:?NEO4J_PASSWORD must be set: the graph password comes from configuration, with no default}"
+CS="kubectl exec -n sandbox iagent-neo4j-0 -- cypher-shell -u neo4j -p ${NEO4J_PASSWORD} --format plain"
 
 echo "=== mesh# OntologyClass nodes currently in Neo4j ==="
 $CS "MATCH (c:OntologyClass) WHERE c.uri STARTS WITH 'http://invincible-agent/mesh#' RETURN count(c) AS mesh_classes;" 2>/dev/null | tail -2

@@ -49,8 +49,10 @@ MEMBER = {"instance_id": "http://x/i1", "label": "Thing"}
 CLASS = "http://x/C"
 EXPIRED_403 = {"detail": "transport auth failed: invalid: ExpiredSignatureError"}
 AUDIENCE_403 = {"detail": "transport auth failed: invalid: InvalidAudienceError"}
-PERSON = CallerIdentity(ALICE, True, "verified", {"exp": time.time() + 600})
-BOB_ID = CallerIdentity(BOB, True, "verified", {"exp": time.time() + 600})
+# Built at import, so it must outlive the whole suite: a slow runner reached this file more than
+# 600 s after collecting, and the person had expired.
+PERSON = CallerIdentity(ALICE, True, "verified", {"exp": time.time() + 86400})
+BOB_ID = CallerIdentity(BOB, True, "verified", {"exp": time.time() + 86400})
 
 
 class _HttpxProxy:

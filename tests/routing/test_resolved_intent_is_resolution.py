@@ -245,12 +245,34 @@ def test_refused_slots_are_structured_records_not_formatted_prose():
     person, a PAYLOAD is read by a renderer, and the same string cannot serve both.
     """
     window = _value_src("refused_slots")
-    assert "[str(r) for r in" not in window, (
+    # THE VALUE NOW CALLS A BUILDER (2026-12-11, #766): engine O's extraction refusals and the
+    # not-extracted phrases join acceptance's own, so the records are built in
+    # `_refused_slot_records`. The claim follows the builder; it is not weakened. EVERY branch
+    # of it must build name/reason/spoken records, and none may stringify.
+    assert "str(r)" not in window and "[str(" not in window, (
+        "refused_slots is being stringified at the call -- a renderer would have to parse prose"
+    )
+    assert "_refused_slot_records(" in window, (
+        "refused_slots no longer comes from _refused_slot_records -- re-point this seal at "
+        "whatever builds it now, rather than letting it read a call and pass"
+    )
+    builder = next(
+        (n for n in ast.walk(_sup_tree())
+         if isinstance(n, ast.FunctionDef) and n.name == "_refused_slot_records"),
+        None,
+    )
+    assert builder is not None, "_refused_slot_records is not defined in the supervisor"
+    body = ast.unparse(builder)
+    assert "str(r)" not in body and "[str(" not in body, (
         "refused_slots is being stringified again — a renderer would have to parse prose"
     )
     # Unparsed form: `ast.unparse` renders dict keys with single quotes.
+    # The acceptance branch reads `Refusal` attributes ...
     for field in ("'name': r.name", "'reason': r.reason", "'spoken': r.spoken"):
-        assert field in window, f"the refusal record lost {field}"
+        assert field in body, f"the acceptance refusal record lost {field}"
+    # ... and the extraction / not-extracted branch reads the engine's dict records.
+    for field in ("'name': r['name']", "'reason': r['reason']", "'spoken': r['spoken']"):
+        assert field in body, f"the extraction refusal record lost {field}"
 
 
 def test_the_log_line_keeps_its_prose_form():

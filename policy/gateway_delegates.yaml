@@ -60,3 +60,13 @@ gateway_delegates:
       dropper at admission (architect, 11-19). Engine O binds that person's grants and none of
       engine A's. Without this row the lookup binds as engine A, which holds no grants, and a
       user drop's subjects stay unresolved.
+  - service: svc:case-runner
+    door: engine-o
+    routes: [declared_query]
+    granted_by: seed
+    ratified_by: owner
+    reason: >-
+      The case runner runs a declared query for the person a case is for, over its own credential
+      when it holds no token of theirs. Engine O checks that person's capability and documents and
+      none of the runner's. Without this row the query is checked as the runner, which holds no
+      grants, and is refused.

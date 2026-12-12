@@ -116,6 +116,7 @@ SLOT_SOURCE_PICKED = "picked"        # chosen from a menu this system offered
 SLOT_SOURCE_SPOKEN = "spoken"        # typed in answer to a RESPEAK ask (no menu existed)
 SLOT_SOURCE_SUPPLIED = "supplied"    # sent by an API caller with the request
 SLOT_SOURCE_FILLED = "filled"        # extracted from the question by the slot filler
+SLOT_SOURCE_DEFAULT = "default"      # nobody chose it: the declaration's default; disclosure only
 
 SLOT_SOURCES = (
     SLOT_SOURCE_PICKED, SLOT_SOURCE_SPOKEN, SLOT_SOURCE_SUPPLIED, SLOT_SOURCE_FILLED,
@@ -151,6 +152,87 @@ EMPTY_MANDATORY = "empty-mandatory"
 #: and read by `slot_disposition.mandatory_slots`, so the slot this module refuses as empty
 #: and the slot the disposition asks about are one set, never two predicates that drift.
 SPOKEN_MANDATORY = "spoken-mandatory"
+
+
+def defaults_used(
+    declared: Sequence[Mapping[str, Any]] | str | None,
+    params: Mapping[str, Any] | None,
+) -> dict[str, dict[str, Any]]:
+    """The spoken parameters nobody bound whose declaration carries a default, as
+    `{name: {"value", "source": "default"[, "label"]}}`.
+
+    For the DISCLOSURE record only. Never merge the result into `params`, `accepted_slots` or
+    `bound_slot_sources`: those are carried to the next hop and bound there, and a default that
+    rode along would be bound as if the person had chosen it.
+    """
+    params = params or {}
+    out: dict[str, dict[str, Any]] = {}
+    for decl in decode_declarations(declared):
+        name = decl.get("name")
+        if not str(decl.get("kind", "")).startswith("spoken"):
+            continue
+        if name in params or "default" not in decl:
+            continue
+        rec: dict[str, Any] = {"value": decl["default"], "source": SLOT_SOURCE_DEFAULT}
+        if decl.get("label"):
+            rec["label"] = decl["label"]
+        out[name] = rec
+    return out
+
+
+def settings_record(
+    declared: Sequence[Mapping[str, Any]] | str | None,
+    params: Mapping[str, Any] | None,
+    sources: Mapping[str, Any] | None,
+    resolution: Mapping[str, Any] | None,
+    defaults: Mapping[str, Mapping[str, Any]] | None,
+    *,
+    subject_instance_id: str = "",
+    subject_instance_label: str = "",
+) -> dict[str, dict[str, Any]]:
+    """What a run used: `{param: {value, source, kind[, label][, value_label][, referent]}}`,
+    one entry per ACCEPTED param, then each default from `defaults_used` that is not already
+    there. A refused slot has no entry (`refused_slots` is its record).
+
+    `kind` is the parameter's shape, `"one"` today. `label` and `referent` appear only when the
+    declaration has them. `value_label` appears only when the path already knows the instance's
+    label: the resolver's `instance_label` for that slot, or `subject_instance_label` for the
+    param whose value is the subject instance, or else the declaration's own `value_labels`
+    entry for exactly that value (a declared map looked up by key, never a match). It is never
+    made from the value.
+    """
+    decls = {str(d.get("name")): d for d in decode_declarations(declared)}
+    resolution = resolution or {}
+
+    def entry(name: str, value: Any, source: str) -> dict[str, Any]:
+        decl = decls.get(name) or {}
+        rec: dict[str, Any] = {"value": value, "source": source, "kind": "one"}
+        if decl.get("label"):
+            rec["label"] = decl["label"]
+        res = resolution.get(name)
+        vl = res.get("instance_label") if isinstance(res, Mapping) else None
+        if (not vl and subject_instance_label and subject_instance_id
+                and str(value) == subject_instance_id):
+            vl = subject_instance_label
+        if not vl and isinstance(decl.get("value_labels"), Mapping):
+            # the declaration's own label for exactly this value: a key lookup, never a match
+            declared_vl = decl["value_labels"].get(str(value))
+            vl = declared_vl if isinstance(declared_vl, str) else None
+        if vl:
+            rec["value_label"] = vl
+        if decl.get("referent"):
+            rec["referent"] = decl["referent"]
+        return rec
+
+    out: dict[str, dict[str, Any]] = {}
+    for name, value in (params or {}).items():
+        src = (sources or {}).get(name)
+        src = src.get("source") if isinstance(src, Mapping) else src
+        out[name] = entry(name, value, str(src or ""))
+    for name, d in (defaults or {}).items():
+        if name not in out:
+            out[name] = entry(name, d.get("value"), str(d.get("source") or SLOT_SOURCE_DEFAULT))
+    return out
 
 
 def is_spoken_mandatory(decl: Mapping[str, Any]) -> bool:

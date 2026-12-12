@@ -193,6 +193,12 @@ class AnswerArtifactBundle:
     # and it would make the persisted field start going absent whenever the SSE
     # path changes. Compute this from `valid_as_of`, never from the wire.
     duration_ms: Optional[int] = None
+    #: Step 2 re-run lineage. Each is written to the node ONLY when given (not None): no null,
+    #: no default, so an answer that is not a re-run carries none of the four properties.
+    rerun_of: Optional[str] = None
+    accepted_at: Optional[int] = None
+    outcome: Optional[str] = None
+    rerun_cause: Optional[str] = None
 
 
 # ── Result of a write attempt ──
@@ -563,6 +569,20 @@ class AnswerArtifactWriter:
                 id=bundle.id, case_id=bundle.case_id,
             )
 
+        # Step 2 re-run lineage: each property only when given, so a non-re-run has none of them.
+        if bundle.rerun_of is not None:
+            tx.run("MATCH (a:AnswerArtifact {id: $id}) SET a.rerun_of = $rerun_of",
+                   id=bundle.id, rerun_of=bundle.rerun_of)
+        if bundle.accepted_at is not None:
+            tx.run("MATCH (a:AnswerArtifact {id: $id}) SET a.accepted_at = $accepted_at",
+                   id=bundle.id, accepted_at=bundle.accepted_at)
+        if bundle.outcome is not None:
+            tx.run("MATCH (a:AnswerArtifact {id: $id}) SET a.outcome = $outcome",
+                   id=bundle.id, outcome=bundle.outcome)
+        if bundle.rerun_cause is not None:
+            tx.run("MATCH (a:AnswerArtifact {id: $id}) SET a.rerun_cause = $rerun_cause",
+                   id=bundle.id, rerun_cause=bundle.rerun_cause)
+
         if bundle.seeded_by:
             tx.run(
                 "MATCH (a:AnswerArtifact {id: $id}) SET a.seeded_by = $seeded_by",
@@ -755,7 +775,10 @@ def get_writer() -> Optional[AnswerArtifactWriter]:
 
             uri = os.getenv("NEO4J_URI", "bolt://neo4j:7687")
             user = os.getenv("NEO4J_USERNAME", "neo4j")
-            password = os.getenv("NEO4J_PASSWORD", "changeme")
+            # No default: a missing password lands in the `except` below, which names it.
+            password = os.getenv("NEO4J_PASSWORD", "").strip()
+            if not password:
+                raise RuntimeError("NEO4J_PASSWORD must be set: the graph store's password has no default")
             driver = GraphDatabase.driver(uri, auth=(user, password))
             max_retries = int(os.getenv("ARTIFACT_WRITER_MAX_RETRIES", "3"))
             backoff = float(

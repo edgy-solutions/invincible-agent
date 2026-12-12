@@ -1,8 +1,10 @@
 # PROVENANCE: six sample S1000D data modules (MRAD-ARR-0417, the array-module fault), produced by
-# doc-tools PR #63 (head 4a6df088, open/unmerged at copy time) over six sample MRAD XML data
-# modules. This is a SAMPLE corpus, not the full MRAD manual -- regenerate it from PR #63's parser
-# output when that PR's parsing rules change, rather than hand-editing the triples below.
+# doc-tools' parser at main ee377e0a (doc_tools/parsers/s1000d_rdf.py, last changed by 5027cc8f, #170)
+# over the six sample XML modules in doc-tools tests/fixtures/s1000d/mrad/. This is a SAMPLE corpus,
+# not the full MRAD manual -- regenerate it from the parser's output (README.md says how) when its
+# rules change, rather than hand-editing the triples below.
 @prefix mil: <http://edgy-solutions.com/ontology/mil#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
@@ -16,6 +18,8 @@ mil:dmc-ODMRAD-A-34-10-01-00A-320A-A a mil:DataModule ;
     rdfs:label "ODMRAD-A-34-10-01-00A-320A-A" ;
     mil:hasInfoCode "320" ;
     mil:hasPlanningInterval mil:interval-DMC-ODMRAD-A-34-10-01-00A-320A-A_001-00_EN-US.xml-Periodic_Array_Inspection ;
+    mil:hasPlanningSection mil:mpsection-DMC-ODMRAD-A-34-10-01-00A-320A-A_001-00_EN-US.xml-On-Condition_Replacement,
+        mil:mpsection-DMC-ODMRAD-A-34-10-01-00A-320A-A_001-00_EN-US.xml-Periodic_Array_Inspection ;
     mil:hasSNS "34" ;
     mil:refersToDataModule mil:dmc-ODMRAD-A-34-10-01-00A-520A-A,
         mil:dmc-ODMRAD-A-34-10-01-00A-720A-A .
@@ -25,6 +29,7 @@ mil:dmc-ODMRAD-A-34-10-01-00A-421A-A a mil:DataModule,
     rdfs:label "ODMRAD-A-34-10-01-00A-421A-A" ;
     mil:hasFaultCode mil:faultcode-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-MRAD-ARR-0417 ;
     mil:hasInfoCode "421" ;
+    mil:hasIsolationStep mil:isostep-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1 ;
     mil:hasSNS "34" ;
     mil:refersToDataModule mil:dmc-ODMRAD-A-34-10-01-00A-520A-A,
         mil:dmc-ODMRAD-A-34-10-01-00A-720A-A .
@@ -54,38 +59,154 @@ mil:fig-DMC-ODMRAD-A-34-10-01-00A-941A-A_001-00_EN-US.xml-ICN-ODMRAD-00001 a mil
         mil:item-DMC-ODMRAD-A-34-10-01-00A-941A-A_001-00_EN-US.xml-ICN-ODMRAD-00001-0003 ;
     mil:hasICN "ICN-ODMRAD-00001" .
 
-mil:interval-DMC-ODMRAD-A-34-10-01-00A-320A-A_001-00_EN-US.xml-Periodic_Array_Inspection a mil:PlanningInterval ;
-    rdfs:label "180 days" ;
-    mil:hasIntervalUnit "days" ;
-    mil:hasIntervalValue "180" .
+mil:isoanswer-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-no a mil:IsolationAnswer ;
+    rdfs:label "answer no at 1" ;
+    mil:hasActionText "No fault confirmed. Return the array module to service and monitor." ;
+    mil:hasAnswerType "no" .
+
+mil:isoanswer-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes a mil:IsolationAnswer ;
+    rdfs:label "answer yes at 1" ;
+    mil:hasAnswerType "yes" ;
+    mil:hasNextStep mil:isostep-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes-1 .
+
+mil:isoanswer-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes-1-no a mil:IsolationAnswer ;
+    rdfs:label "answer no at 1-yes-1" ;
+    mil:hasActionText "Reseat the array module connector, then re-run BIT." ;
+    mil:hasAnswerType "no" .
+
+mil:isoanswer-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes-1-yes a mil:IsolationAnswer ;
+    rdfs:label "answer yes at 1-yes-1" ;
+    mil:hasAnswerType "yes" ;
+    mil:hasNextStep mil:isostep-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes-1-yes-1 .
+
+mil:isoanswer-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes-1-yes-1-no a mil:IsolationAnswer ;
+    rdfs:label "answer no at 1-yes-1-yes-1" ;
+    mil:hasActionText "No fault confirmed. Return the array module to service and monitor." ;
+    mil:hasAnswerType "no" .
+
+mil:isoanswer-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes-1-yes-1-yes a mil:IsolationAnswer ;
+    rdfs:label "answer yes at 1-yes-1-yes-1" ;
+    mil:hasActionText "Replace array module." ;
+    mil:hasAnswerType "yes" ;
+    mil:refersToDataModule mil:dmc-ODMRAD-A-34-10-01-00A-520A-A,
+        mil:dmc-ODMRAD-A-34-10-01-00A-720A-A .
+
+mil:isostep-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1 a mil:IsolationStep ;
+    rdfs:label "Re-run BIT" ;
+    mil:hasAnswer mil:isoanswer-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-no,
+        mil:isoanswer-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes ;
+    mil:hasTestText "Re-run BIT. Does fault code MRAD-ARR-0417 report again?" .
+
+mil:isostep-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes-1 a mil:IsolationStep ;
+    rdfs:label "Check module power LED" ;
+    mil:hasAnswer mil:isoanswer-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes-1-no,
+        mil:isoanswer-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes-1-yes ;
+    mil:hasTestText "Check the array module power LED at the reported position. Is the LED illuminated?" .
+
+mil:isostep-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes-1-yes-1 a mil:IsolationStep ;
+    rdfs:label "Reseat connector" ;
+    mil:hasAnswer mil:isoanswer-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes-1-yes-1-no,
+        mil:isoanswer-DMC-ODMRAD-A-34-10-01-00A-421A-A_001-00_EN-US.xml-1-yes-1-yes-1-yes ;
+    mil:hasTestText "Reseat the array module connector and re-run BIT. Does MRAD-ARR-0417 report again?" .
+
+mil:mpsection-DMC-ODMRAD-A-34-10-01-00A-320A-A_001-00_EN-US.xml-On-Condition_Replacement a mil:PlanningSection ;
+    rdfs:label "On-Condition Replacement" ;
+    mil:hasPlanningText "Replace the array module on a confirmed BIT failure (fault code MRAD-ARR-0417). See the fault isolation data for the isolation steps and the remove and install procedures below for the replacement task." .
+
+mil:mpsection-DMC-ODMRAD-A-34-10-01-00A-320A-A_001-00_EN-US.xml-Periodic_Array_Inspection a mil:PlanningSection ;
+    rdfs:label "Periodic Array Inspection" ;
+    mil:hasPlanningInterval mil:interval-DMC-ODMRAD-A-34-10-01-00A-320A-A_001-00_EN-US.xml-Periodic_Array_Inspection ;
+    mil:hasPlanningText "Every 180 days, inspect the array face for physical damage and inspect each array module connector for corrosion or looseness." .
 
 mil:part-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-ODM-AM-0001 a mil:Part ;
     rdfs:label "ODM-AM-0001" ;
     mil:hasPartNumber "ODM-AM-0001" .
 
+mil:proclist-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-1 rdf:first mil:step-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-1 ;
+    rdf:rest mil:proclist-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-2 .
+
+mil:proclist-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-2 rdf:first mil:step-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-2 ;
+    rdf:rest mil:proclist-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-3 .
+
+mil:proclist-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-3 rdf:first mil:step-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-3 ;
+    rdf:rest mil:proclist-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-4 .
+
+mil:proclist-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-4 rdf:first mil:step-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-4 ;
+    rdf:rest () .
+
+mil:proclist-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-1 rdf:first mil:step-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-1 ;
+    rdf:rest mil:proclist-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-2 .
+
+mil:proclist-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-2 rdf:first mil:step-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-2 ;
+    rdf:rest mil:proclist-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-3 .
+
+mil:proclist-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-3 rdf:first mil:step-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-3 ;
+    rdf:rest mil:proclist-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-4 .
+
+mil:proclist-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-4 rdf:first mil:step-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-4 ;
+    rdf:rest mil:proclist-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-5 .
+
+mil:proclist-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-5 rdf:first mil:step-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-5 ;
+    rdf:rest () .
+
+mil:step-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-1 a mil:ProceduralStep ;
+    rdfs:label "step 1.1" ;
+    mil:hasStepText "Open the array access panel at the reported array module position." .
+
+mil:step-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-2 a mil:ProceduralStep ;
+    rdfs:label "step 1.2" ;
+    mil:hasStepText "Disconnect the array module connector." .
+
+mil:step-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-3 a mil:ProceduralStep ;
+    rdfs:label "step 1.3" ;
+    mil:hasStepText "Remove the two mounting screws using the array module extraction tool, ODM-SE-0001." .
+
+mil:step-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-4 a mil:ProceduralStep ;
+    rdfs:label "step 1.4" ;
+    mil:hasStepText "Withdraw the array module from its position." .
+
+mil:step-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-1 a mil:ProceduralStep ;
+    rdfs:label "step 1.1" ;
+    mil:hasStepText "Position the replacement array module, ODM-AM-0001, in the open array module position." .
+
+mil:step-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-2 a mil:ProceduralStep ;
+    rdfs:label "step 1.2" ;
+    mil:hasStepText "Install the two mounting screws using the array module extraction tool, ODM-SE-0001." .
+
+mil:step-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-3 a mil:ProceduralStep ;
+    rdfs:label "step 1.3" ;
+    mil:hasStepText "Connect the array module connector; confirm the connector gasket seats fully." .
+
+mil:step-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-4 a mil:ProceduralStep ;
+    rdfs:label "step 1.4" ;
+    mil:hasStepText "Restore power to the array." .
+
+mil:step-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-5 a mil:ProceduralStep ;
+    rdfs:label "step 1.5" ;
+    mil:hasStepText "Run BIT; confirm MRAD-ARR-0417 clears." .
+
 mil:tool-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-ODM-SE-0001 a mil:Tool ;
-    rdfs:label "ODM-SE-0001" ;
+    rdfs:label "array module extraction tool" ;
+    mil:hasName "array module extraction tool" ;
     mil:hasPartNumber "ODM-SE-0001" .
 
 mil:tool-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-ODM-SE-0001 a mil:Tool ;
-    rdfs:label "ODM-SE-0001" ;
+    rdfs:label "array module extraction tool" ;
+    mil:hasName "array module extraction tool" ;
     mil:hasPartNumber "ODM-SE-0001" .
 
-mil:dmc-ODMRAD-A-34-10-01-00A-520A-A a mil:DataModule,
-        mil:ProcedureDataModule ;
-    rdfs:label "ODMRAD-A-34-10-01-00A-520A-A" ;
-    mil:hasInfoCode "520" ;
-    mil:hasSNS "34" ;
-    mil:requiresTool mil:tool-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-ODM-SE-0001 .
+mil:warning-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1 a mil:Warning ;
+    rdfs:label "warning 1" ;
+    mil:hasWarningText "Disconnect power before removal." .
 
-mil:dmc-ODMRAD-A-34-10-01-00A-720A-A a mil:DataModule,
-        mil:ProcedureDataModule ;
-    rdfs:label "ODMRAD-A-34-10-01-00A-720A-A" ;
-    mil:hasInfoCode "720" ;
-    mil:hasPart mil:part-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-ODM-AM-0001 ;
-    mil:hasSNS "34" ;
-    mil:refersToDataModule mil:dmc-ODMRAD-A-34-10-01-00A-941A-A ;
-    mil:requiresTool mil:tool-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-ODM-SE-0001 .
+mil:warning-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1 a mil:Warning ;
+    rdfs:label "warning 1" ;
+    mil:hasWarningText "Disconnect power before removal." .
+
+mil:interval-DMC-ODMRAD-A-34-10-01-00A-320A-A_001-00_EN-US.xml-Periodic_Array_Inspection a mil:PlanningInterval ;
+    rdfs:label "180 days" ;
+    mil:hasIntervalUnit "days" ;
+    mil:hasIntervalValue "180" .
 
 mil:item-DMC-ODMRAD-A-34-10-01-00A-941A-A_001-00_EN-US.xml-ICN-ODMRAD-00001-0001 a mil:CatalogItem ;
     rdfs:label "array module" ;
@@ -122,3 +243,26 @@ mil:part-DMC-ODMRAD-A-34-10-01-00A-941A-A_001-00_EN-US.xml-ODM-GS-0002 a mil:Par
 mil:part-DMC-ODMRAD-A-34-10-01-00A-941A-A_001-00_EN-US.xml-ODM-SC-0003 a mil:Part ;
     rdfs:label "ODM-SC-0003" ;
     mil:hasPartNumber "ODM-SC-0003" .
+
+mil:dmc-ODMRAD-A-34-10-01-00A-520A-A a mil:DataModule,
+        mil:ProcedureDataModule ;
+    rdfs:label "ODMRAD-A-34-10-01-00A-520A-A" ;
+    mil:hasInfoCode "520" ;
+    mil:hasProcedureSteps mil:proclist-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1-1 ;
+    mil:hasSNS "34" ;
+    mil:hasWarning "Disconnect power before removal." ;
+    mil:hasWarningNode mil:warning-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-1 ;
+    mil:requiresTool mil:tool-DMC-ODMRAD-A-34-10-01-00A-520A-A_001-00_EN-US.xml-ODM-SE-0001 .
+
+mil:dmc-ODMRAD-A-34-10-01-00A-720A-A a mil:DataModule,
+        mil:ProcedureDataModule ;
+    rdfs:label "ODMRAD-A-34-10-01-00A-720A-A" ;
+    mil:hasInfoCode "720" ;
+    mil:hasPart mil:part-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-ODM-AM-0001 ;
+    mil:hasProcedureSteps mil:proclist-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1-1 ;
+    mil:hasSNS "34" ;
+    mil:hasWarning "Disconnect power before removal." ;
+    mil:hasWarningNode mil:warning-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-1 ;
+    mil:refersToDataModule mil:dmc-ODMRAD-A-34-10-01-00A-941A-A ;
+    mil:requiresTool mil:tool-DMC-ODMRAD-A-34-10-01-00A-720A-A_001-00_EN-US.xml-ODM-SE-0001 .
+

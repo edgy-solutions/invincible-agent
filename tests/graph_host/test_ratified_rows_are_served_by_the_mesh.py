@@ -81,11 +81,16 @@ def _host_answers() -> bool:
         return False
 
 
-needs_engine_lg = pytest.mark.skipif(
-    not _host_answers(),
-    reason=("engine-lg is not serving (set GRAPH_HOST_URL and roll it). Before it is deployed a "
-            "ratified verb is absent CORRECTLY — asserting that would be true and useless"),
-)
+@pytest.fixture(scope="module")
+def _engine_lg_answers():
+    """Asked when a live test runs, never at import: the live mark deselects after import."""
+    if not _host_answers():
+        pytest.skip(
+            "engine-lg is not serving (set GRAPH_HOST_URL and roll it). Before it is deployed a "
+            "ratified verb is absent CORRECTLY — asserting that would be true and useless")
+
+
+needs_engine_lg = pytest.mark.usefixtures("_engine_lg_answers")
 
 
 def ratified_population() -> list[tuple[str, str, str]]:

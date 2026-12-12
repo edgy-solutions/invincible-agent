@@ -4,6 +4,11 @@
 # that needs none) IS the release, ruled 2026-10-28: there is no acknowledgement step, and the
 # emit disposes `released`, which closes the case.
 #
+# THE RELEASER IS THE LAST APPROVER (ruled 2026-12-10): the last approval is the release. The
+# `released` act's id is therefore the last approver's: the supervisor's when a supervisor review ran,
+# else the maintainer who chose. A separate release step, if ever added, must carry its own id and
+# must not reuse an approver's.
+#
 # THE APPROVAL CHAIN IS THE EXECUTOR'S, NEVER THE TEMPLATE'S: `{case.approval_chain}` is what the
 # executor wrote from the identities `approve` verified. A template that spelled an approver would
 # be a forgery the case record could not tell apart.

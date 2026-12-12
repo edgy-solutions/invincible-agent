@@ -31,9 +31,16 @@ pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm not i
 _REGISTERED_RE = re.compile(r"\{\{-?\s*\$asOfRegistered := list([^}]*)\}\}")
 
 
-def _helm(chart: Path, *extra: str) -> subprocess.CompletedProcess:
+# The chart's default, put back over the sandbox file: values-sandbox.yaml sets `s3_parquet` (the
+# architect's order of 2026-12-11), and these seals are about what the CHART does with no readers.
+# Helm applies --set-json before --set, so a test's own `--set {_KEY}=...` still wins.
+_CHART_DEFAULT = ("--set-json", f"{_KEY}=[]")
+
+
+def _helm(chart: Path, *extra: str, sandbox_as_is: bool = False) -> subprocess.CompletedProcess:
+    reset = () if sandbox_as_is else _CHART_DEFAULT
     return subprocess.run(
-        ["helm", "template", "t", str(chart), "-f", str(chart / _SANDBOX), *extra],
+        ["helm", "template", "t", str(chart), "-f", str(chart / _SANDBOX), *reset, *extra],
         capture_output=True, text=True, timeout=300,
     )
 
@@ -97,7 +104,7 @@ def _strip_setting(chart: Path) -> None:
     v.write_text(s2, encoding="utf-8")
     t = chart / _TPL
     s = t.read_text(encoding="utf-8")
-    s2, n1 = re.subn(r"\{\{- /\* The source types the PINNED.*?\*/\}\}\n\{\{- \$asOfRegistered := list \}\}\n",
+    s2, n1 = re.subn(r"\{\{- /\* The source types the PINNED.*?\*/\}\}\n\{\{- \$asOfRegistered := list[^}]*\}\}\n",
                      "", s, flags=re.S)
     s3, n2 = re.subn(r"            \{\{- /\* One home, checked unconditionally.*?value: \{\{ join \",\" \$asOfReaders \| quote \}\}\n"
                      r"            \{\{- end \}\}\n", "", s2, flags=re.S)
@@ -114,6 +121,15 @@ def test_default_renders_no_env_and_the_pod_template_is_unchanged(tmp_path: Path
     assert "asOf" not in (old / "values.yaml").read_text(encoding="utf-8")
     assert "asOfReaders" not in (old / _TPL).read_text(encoding="utf-8")
     assert _template_hash(out) == _template_hash(_render(old)), "the default changed the pod template"
+
+
+def test_the_sandbox_file_carries_its_reader():
+    """values-sandbox.yaml sets `s3_parquet` (the architect's order of 2026-12-11): a setting kept
+    only in the release history is dropped by the next roll that does not retype it."""
+    r = _helm(_CHART, sandbox_as_is=True)
+    assert r.returncode == 0, f"helm template failed:\n{r.stderr[-700:]}"
+    assert _broker_env(r.stdout)[_ENVKEY] == "s3_parquet"
+    assert _ENVKEY not in _broker_env(_render(_CHART))  # control: the reset above removes it
 
 
 def test_unregistered_type_is_refused_at_render():
@@ -153,8 +169,23 @@ def test_the_env_alone_is_refused_too(tmp_path: Path, widened: bool):
     assert "dag_tools.domain_broker.main:app" in _render(ch)  # control: the same chart renders without it
 
 
-def test_the_registered_constant_is_empty_at_this_pin():
+def test_the_registered_constant_is_the_pinned_brokers_table():
+    """The chart's constant is the one table the PINNED dag-tools exports, read, never typed.
+
+    The installed package must be the pinned one first, or the comparison reads another version."""
+    import tomllib
+    from importlib.metadata import version
+
+    from dag_tools.domain_broker import ticket_identity
+
+    deps = tomllib.loads((_REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
+    pins = [d.split("==", 1)[1] for d in deps if d.startswith("edgy-dag-tools==")]
+    assert len(pins) == 1, f"expected one exact edgy-dag-tools pin, got {pins}"
+    assert version("edgy-dag-tools") == pins[0], "the venv's dag-tools is not the pinned one"
     s = (_CHART / _TPL).read_text(encoding="utf-8")
     m = _REGISTERED_RE.search(s)
     assert m, "$asOfRegistered not found"
-    assert m.group(1).strip() == "", f"registered set is not empty: {m.group(1)!r}"
+    chart = set(re.findall(r'"([^"]+)"', m.group(1)))
+    assert set(ticket_identity.AVAILABLE_AS_OF_READERS), "control: the pinned table is non-empty"
+    assert chart == set(ticket_identity.AVAILABLE_AS_OF_READERS), (
+        f"the chart registers {sorted(chart)}, the pinned broker {sorted(ticket_identity.AVAILABLE_AS_OF_READERS)}")

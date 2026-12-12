@@ -1,4 +1,4 @@
-"""Engine O records each of its model calls as a Langfuse generation.
+"""An engine records each of its BAML and LiteLLM model calls as a Langfuse generation.
 
 Architect ruling 2026-11-24: "Engine O records each of its model calls as a generation in
 Langfuse: model name and version, temperature, effort setting, token counts, and a hash of the
@@ -13,9 +13,13 @@ message text is never recorded, only the exception's type name.
 
 Install INSIDE the coalescer, so a call that joins a running call (and makes no model call)
 records nothing:  CoalescingClient(GenerationRecordingClient(b)).
+
+Architect, 2026-11-30: "Every engine records its model calls in Langfuse with token counts, as
+engine O and A do."
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -226,11 +230,14 @@ class GenerationRecordingClient:
         collector = None
         try:
             opts = kwargs.get("baml_options")
-            # A caller's own collector: leave the call untouched, record nothing.
-            if opts is None or (isinstance(opts, dict) and opts.get("collector") is None):
+            if opts is None or isinstance(opts, dict):
                 collector = self._new_collector()
+                # A caller's own collector is read by the caller: it stays, beside this one.
+                theirs = (opts or {}).get("collector")
+                theirs = theirs if isinstance(theirs, list) else [] if theirs is None else [theirs]
                 kwargs = dict(kwargs)
-                kwargs["baml_options"] = {**(opts or {}), "collector": collector}
+                kwargs["baml_options"] = {
+                    **(opts or {}), "collector": [*theirs, collector] if theirs else collector}
         except Exception:  # noqa: BLE001
             collector = None
         if collector is None:
@@ -250,3 +257,55 @@ class GenerationRecordingClient:
                 self._log.info("generation: %s sha8=%s", name, (rec.get("prompt_sha256") or "")[:8])
             except Exception:  # noqa: BLE001
                 pass
+
+
+def record_agent_model(model, name):
+    """A smolagents model whose calls are each recorded as a generation (`instrument_model_calls`:
+    the model and the token counts, never text). An engine without the telemetry leaf gets it back
+    untouched."""
+    try:
+        from telemetry import instrument_model_calls  # type: ignore[no-redef]
+    except ImportError:
+        try:
+            from baml_shared.telemetry import instrument_model_calls  # type: ignore[no-redef]
+        except ImportError:
+            return model
+    return instrument_model_calls(model, name=name)
+
+
+def record_completions(completion, name, *, emit=None):
+    """LiteLLM's `completion`, each call recorded as a generation: the model, the token counts and
+    the prompt's hash, never text."""
+    emit = emit or langfuse_emit
+
+    @functools.wraps(completion)
+    def recorded(*args, **kwargs):
+        t0, exc, response = time.monotonic(), None, None
+        try:
+            response = completion(*args, **kwargs)
+            return response
+        except BaseException as e:
+            exc = e
+            raise
+        finally:
+            try:
+                emit(_completion_record(
+                    name, kwargs, response, exc, int((time.monotonic() - t0) * 1000)))
+            except Exception:  # noqa: BLE001 -- telemetry never breaks the call
+                pass
+
+    return recorded
+
+
+def _completion_record(name, kwargs, response, exc, latency_ms) -> dict:
+    rec: dict = {"name": name, "level": "ERROR" if exc is not None else "DEFAULT",
+                 "latency_ms": latency_ms, "model": kwargs.get("model"),
+                 "prompt_sha256": _sha(json.dumps(kwargs.get("messages"), sort_keys=True, default=str))}
+    if exc is not None:
+        rec["status_message"] = type(exc).__name__
+        return rec
+    usage = getattr(response, "usage", None)
+    rec["usage"] = {ours: getattr(usage, theirs) for ours, theirs in (
+        ("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens"))
+        if getattr(usage, theirs, None) is not None}
+    return rec

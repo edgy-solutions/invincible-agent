@@ -448,6 +448,28 @@ def compensate_neo4j_predicate_edge(
 
 _PREDICATE_COLLECTION = "Predicate"
 
+#: Running count of Predicate rows whose vector was reused (embed skipped) in this process.
+#: Shown since process start as ``embeds_reused`` on the registrar's status surface (main.py).
+_EMBED_REUSED = {"n": 0}
+
+
+def _embed_key_property(wvc: Any) -> Any:
+    """`embed_key`: hash of (model, exact embedded text); not searchable, not filterable."""
+    return wvc.config.Property(
+        name="embed_key",
+        data_type=wvc.config.DataType.TEXT,
+        skip_vectorization=True,
+        index_searchable=False,
+        index_filterable=False,
+    )
+
+
+def _embed_key(text: str, model: str, prefix: str) -> str:
+    """sha256 over the exact payload embed_document sends plus the requested model."""
+    import hashlib
+
+    return hashlib.sha256(f"{model}\n{prefix}{text}".encode("utf-8")).hexdigest()
+
 
 def _ensure_predicate_collection(weaviate_client: Any) -> None:
     """Create the Weaviate ``Predicate`` collection WITH
@@ -481,6 +503,16 @@ def _ensure_predicate_collection(weaviate_client: Any) -> None:
         from agent_fleet.utils.weaviate_utils import named_vector_config
 
     if weaviate_client.collections.exists(_PREDICATE_COLLECTION):
+        # A collection created before `embed_key` existed lacks the property; add it so the
+        # first replace does not depend on auto-schema being enabled. Best effort: any failure
+        # (property present, auto-schema covers it) must not block a registration.
+        try:
+            coll = weaviate_client.collections.get(_PREDICATE_COLLECTION)
+            names = {p.name for p in coll.config.get().properties}
+            if "embed_key" not in names:
+                coll.config.add_property(_embed_key_property(wvc))
+        except Exception as e:
+            print(f"[mesh_registrar v2] embed_key property check skipped: {e}")
         return
     weaviate_client.collections.create(
         name=_PREDICATE_COLLECTION,
@@ -508,6 +540,7 @@ def _ensure_predicate_collection(weaviate_client: Any) -> None:
             wvc.config.Property(name="anti_synonyms", data_type=wvc.config.DataType.TEXT_ARRAY),
             wvc.config.Property(name="description", data_type=wvc.config.DataType.TEXT),
             wvc.config.Property(name="tool_urn", data_type=wvc.config.DataType.TEXT),
+            _embed_key_property(wvc),
             # ── SECOND SPECIES PAYLOAD (presentations) ────────────────────────
             # A verb row is fully described by (input)-[verb]->(output). A
             # PRESENTATION row is not: the selector also needs to know WHOSE menu
@@ -661,22 +694,49 @@ def upsert_weaviate_predicate_row(
     # healthy. BM25 queries still work; a backfill can populate vectors
     # once the gateway is restored.
     try:
-        from utils.embed import embed_document
+        from utils.embed import DOCUMENT_PREFIX, embed_document, embed_model_name
     except ImportError:
-        from agent_fleet.utils.embed import embed_document
-
+        from agent_fleet.utils.embed import (
+            DOCUMENT_PREFIX, embed_document, embed_model_name,
+        )
     try:
-        predicate_vector = embed_document(search_text)
-    except Exception as e:
-        print(f"[mesh_registrar v2] embed_document failed for Predicate row "
-              f"{verb_iri}|{input_uri}; writing without vector "
-              f"(BM25-only until backfill): {e}")
-        predicate_vector = None
-
-    try:
-        from utils.weaviate_utils import named_vector
+        from utils.weaviate_utils import VECTOR_SPACE, named_vector
     except ImportError:  # pragma: no cover — import path differs by runtime
-        from agent_fleet.utils.weaviate_utils import named_vector
+        from agent_fleet.utils.weaviate_utils import VECTOR_SPACE, named_vector
+
+    # SKIP THE EMBED WHEN NOTHING THAT FEEDS IT CHANGED (ruled 2026-12-07). The key is the
+    # hash of the exact payload + requested model; it is stored on the row. A row whose stored
+    # key matches AND which holds a vector in the named space reuses that vector. `replace`
+    # overwrites the whole object, so the reused vector is passed again below via named_vector.
+    embed_key = _embed_key(search_text, embed_model_name(), DOCUMENT_PREFIX)
+    row_exists = collection.data.exists(uuid=deterministic_uuid)
+    predicate_vector = None
+    if row_exists:
+        try:
+            old = collection.query.fetch_object_by_id(
+                deterministic_uuid, include_vector=True
+            )
+            old_props = getattr(old, "properties", None) or {}
+            old_vec = (getattr(old, "vector", None) or {}).get(VECTOR_SPACE) or []
+            if old_props.get("embed_key") == embed_key and len(old_vec) > 0:
+                predicate_vector = list(old_vec)
+                _EMBED_REUSED["n"] += 1
+        except Exception as e:
+            print(f"[mesh_registrar v2] could not read stored vector for "
+                  f"{verb_iri}|{input_uri}; re-embedding: {e}")
+            predicate_vector = None
+
+    if predicate_vector is None:
+        try:
+            predicate_vector = embed_document(search_text)
+            properties["embed_key"] = embed_key
+        except Exception as e:
+            print(f"[mesh_registrar v2] embed_document failed for Predicate row "
+                  f"{verb_iri}|{input_uri}; writing without vector "
+                  f"(BM25-only until backfill): {e}")
+            predicate_vector = None
+    else:
+        properties["embed_key"] = embed_key
 
     write_kwargs: dict = {
         "uuid": deterministic_uuid,
@@ -690,10 +750,11 @@ def upsert_weaviate_predicate_row(
         # BOTH BRANCHES BELOW NEED IT, and the replace branch is the one that would have been
         # missed: `insert` runs once on a cold store, `replace` runs on EVERY re-registration,
         # so a fix applied only to insert works until the first roll and then stops. Measured
-        # as its own arm rather than assumed to follow.
+        # as its own arm rather than assumed to follow. A REUSED vector goes through here too:
+        # `replace` overwrites the whole object, so a reused vector not re-sent is lost.
         write_kwargs["vector"] = named_vector(predicate_vector)
 
-    if collection.data.exists(uuid=deterministic_uuid):
+    if row_exists:
         collection.data.replace(**write_kwargs)
     else:
         collection.data.insert(**write_kwargs)

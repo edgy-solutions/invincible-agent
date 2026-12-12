@@ -1,0 +1,23 @@
+# The recorded statement row for PCN26-184's parts (question C, offline). It is the row
+# `notice_parts.read_notice_parts` reads from the graph: the notice, its part numbers, who dropped
+# and who promoted it, and the whole part count. SYNTHETIC: the ingest id is a stand-in, as in
+# tests/test_pcn26_184_the_parts_answer_holds.py, and the people are example.com placeholders.
+notice:
+  id: "PCN26-184"
+  type: "PCN"
+  needs_review: true
+  mfr: ""
+  pub_date: ""
+  revision: ""
+  provenance_obtained_via: "user-drop"
+  provenance_ingest_id: "sha256:1841841841841841841841841841841841841841841841841841841841841840"
+  provenance_ingest_run: "user-drop:sha256:1841841841841841841841841841841841841841841841841841841841841840"
+  provenance_standing: "supervised"
+  provenance_authoritative_source: "unconfirmed-at-intake"
+  provenance_as_of: "unknown"
+  provenance_ingested_at: "2026-10-08T21:41:51Z"
+  provenance_derived_from: ""
+mpns: ["5530-184", "5530-185"]
+dropped_by: "alice@example.com"
+promoted_by: "human:bob@example.com"
+total: 2

@@ -1,0 +1,3 @@
+# Follow-on actions: the most members one for-each runs, and the most a reduction over the set
+# may span (ADR-0011, revision 2026-12-07; R-125). Declared per deployment; the default is 20.
+cap: 20

@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests._render_repr import shown
 
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = _REPO / "helm" / "invincible-agent"
@@ -119,7 +120,7 @@ _CASES = {
 @pytest.fixture(scope="module", params=sorted(_CASES))
 def rendered(request) -> list[dict]:
     extra, upgrade = _CASES[request.param]
-    return _render(*extra, upgrade=upgrade)
+    return shown(_render(*extra, upgrade=upgrade))
 
 
 # ------------------------------------------------------------------ the seal
@@ -185,11 +186,11 @@ def test_boundary_the_object_limit_fires_too():
 # ------------------------------------------------------------------ control 2: the real render path
 
 def test_a_real_render_with_an_oversized_env_value_is_flagged(tmp_path):
-    # keycloak.auth.adminPassword lands in the realm-reconcile Job's container env as a literal value, so the
-    # checker is proven to see what a real helm render produces, not only a synthetic document.
-    probe = "KC_ADMIN_PASSWORD"  # keycloak.auth.adminPassword is a literal env value of the realm-reconcile Job
+    # electric.logLevel lands in the electric container's env as a plain value, so the checker is proven
+    # to see what a real helm render produces, not only a synthetic document.
+    probe = "ELECTRIC_LOG_LEVEL"  # electric.logLevel is a plain env value of the electric container
     probe_values = tmp_path / "probe-values.yaml"  # a file: 140 kB would overflow the Windows command line
-    probe_values.write_text(yaml.safe_dump({"keycloak": {"auth": {"adminPassword": "x" * 140000}}}), encoding="utf-8")
+    probe_values.write_text(yaml.safe_dump({"electric": {"logLevel": "x" * 140000}}), encoding="utf-8")
     docs = _render("-f", str(_SANDBOX), "-f", str(probe_values))
     hits = [m for m in oversized(docs) if f"env[{probe}]" in m]
     assert hits, "the render path does not reach the checker: an oversized env value went unflagged"

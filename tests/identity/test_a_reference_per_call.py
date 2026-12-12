@@ -148,7 +148,7 @@ def _drive_resolve(ctx, email):
 def _drive_classify(ctx, email):
     # The earlier stages are not the subject here; /classify_predicate is.
     ds._resolve_subject, _saved = (
-        lambda *a, **k: ("urn:x:Subject", 0.9, "r", "", [], None, "", []), ds._resolve_subject)
+        lambda *a, **k: ("urn:x:Subject", 0.9, "r", "", [], None, "", [], {"identifier": "", "match": "", "detail": ""}), ds._resolve_subject)
     try:
         orig_find = ds._find_compatible_verbs
         ds._find_compatible_verbs = lambda *a, **k: (

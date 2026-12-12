@@ -124,7 +124,7 @@ def test_the_bind_check_can_say_no():
     """
     sig = inspect.signature(register_engine_to_mesh)
 
-    good = ["name", "description", "verb", "input_uri", "output_uri", "endpoint_url"]
+    good = ["name", "description", "verb", "input_uri", "output_uri", "endpoint_url", "capability"]
     assert all(k in sig.parameters for k in good), (
         "the helper's own parameter names have changed; this control's reference point is stale "
         "and the positive direction proves nothing")
@@ -136,7 +136,7 @@ def test_the_bind_check_can_say_no():
             f"written for is no longer a defect, and its docstring is misleading")
 
     with pytest.raises(TypeError):
-        sig.bind(**{k: None for k in good[:-1]})  # endpoint_url missing — required
+        sig.bind(**{k: None for k in good if k != "endpoint_url"})  # endpoint_url missing — required
 
 
 def test_the_walk_reads_calls_the_grep_would_miss():

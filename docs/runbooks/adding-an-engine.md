@@ -377,7 +377,7 @@ not in the running Keycloak).
   secretRef: "financeAgentClientSecret"
 
 # 2. values.yaml -- the secret value itself (placeholder in the tracked file)
-financeAgentClientSecret: "sandbox-finance-agent-secret"
+financeAgentClientSecret: "<placeholder>"
 
 # 3. templates/secrets.yaml -- PROJECT IT TO AN ENV VAR   <-- MISSED TWICE BEFORE
 #    (hasKey-guarded, so a deployment can override without editing the chart)
@@ -1188,7 +1188,7 @@ engine's own directory are the ones that get forgotten.
 1. `setup/ontologies/finance_extension.ttl` — 14 classes, both Contract D ends
 2. `agent_fleet/finance_agent/entities.py` — model + refusal types
 3. `agent_fleet/finance_agent/seed.py` — notional data + `check_consistency`
-4. `agent_fleet/finance_agent/measures.py` — 6 verbs + `OUTPUT_URI` / `VALUE_UNIT` / `VALUE_LABEL`
+4. `agent_fleet/finance_agent/measures.py` — 6 verbs + `OUTPUT_URI` / `VALUE_LABEL` (the unit is declared in the measure rows: `policy/measure_verbs/*.yaml` say `unit: USD` on a seed row and `unit: contract` on an asset row; boot refuses a money row without one)
 5. `agent_fleet/finance_agent/slots.py` — declarations + the declaration-built refusal
 6. `agent_fleet/finance_agent/main.py` — app, catalogue, registration, 2 providers
 7. `agent_fleet/finance_agent/{Procfile,pyproject.toml,project.toml}` — port 8096 in all three
@@ -1231,6 +1231,9 @@ engine's own directory are the ones that get forgotten.
     **DEFAULT-OFF IS NOT PROTECTION.** `engineFinance.enabled` is `false` in `values.yaml`
     (only `values-sandbox.yaml` sets it true), so a work upgrade renders no pod and the gap
     stays invisible — right up until someone enables it. Mirror first, enable second.
+    Add the row as a BARE repo with no tag — `@{ src='ghcr.io/edgy-solutions/invincible-agent/<name>'; dst='edgy-solutions/invincible-agent/<name>' }` — the
+    mirror copies only by release digest (`-Release` is mandatory) and tags the copy with the chart
+    version; a `:latest` row is refused by `tests/test_mirror_never_copies_latest.py`.
     Also update the inventory comment's engine count, which states a number that drifts.
 18. **`helm/invincible-agent/Chart.yaml` — BUMP THE VERSION.** Missed on Engine F's first
     push and caught by the release workflow, which fails loudly on exactly this. **Any change

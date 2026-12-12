@@ -46,7 +46,7 @@ Fixed names, no column map. File-backed only: a table-backed asset runs `SELECT 
 | `program_id`, `program_name` | string | one name per program |
 | `program_bac` | numeric | one value per program, on every row |
 | `control_account`, `work_package` | string | one account per work package |
-| `period` (the key) | string | in `FISCAL_PERIODS`; one row per (`work_package`, `period`) |
+| `period` (the key) | string | in `FISCAL_PERIODS`; one row per (`work_package`, `period`); a `roles` contract may declare extra keys the amounts are additive over, which the built-ins sum over |
 | `bcws`, `bcwp`, `acwp` | numeric | period amounts, never cumulative |
 
 Integer or float both compute the same figures. A float budget only prints differently in the audit strings (`12000000.0`, `vac_exact` `-60000.0`), and the sandbox fixture keeps the seed's split so its envelope matches the seed's exactly.

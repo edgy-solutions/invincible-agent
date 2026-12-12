@@ -80,7 +80,7 @@ def _start(monkeypatch, capsys, registrar):
 
 def _call():
     v = m.VERBS[0]
-    return mr.register_engine_to_mesh(name="engine_docs_probe", verb=v["verb"],
+    return mr.register_engine_to_mesh(name="engine_docs_probe", verb=v["verb"], capability=v["capability"],
                                       input_uri=v["input_uri"], output_uri=v["output_uri"],
                                       endpoint_url="http://x/explain", description="d", domains=[])
 

@@ -183,6 +183,10 @@ class BoomModel(FakeModel):
     def generate(self, messages, **kw):
         raise ValueError("boom")
 
+    def generate_stream(self, messages, **kw):
+        raise ValueError("boom")
+        yield
+
 
 def test_model_call_is_a_generation_with_usage(mem):
     client, exp = mem
@@ -212,6 +216,20 @@ def test_model_exception_propagates_and_span_ended(mem):
             model.generate([])
     gens = named(spans_of(client, exp), "analyst.model")
     assert len(gens) == 1 and gens[0].end_time is not None
+
+
+@pytest.mark.parametrize("call", [lambda m: m.generate([]), lambda m: list(m.generate_stream([]))],
+                         ids=["generate", "stream"])
+def test_a_failed_call_records_the_errors_type_and_not_its_message(mem, call):
+    """An error from the model host can quote the prompt or the reply."""
+    client, exp = mem
+    model = ts.instrument_model_calls(BoomModel(), name="analyst.model")
+    with pytest.raises(ValueError, match="boom"):
+        call(model)
+    gen, = named(spans_of(client, exp), "analyst.model")
+    assert gen.attributes["langfuse.observation.level"] == "ERROR"
+    assert gen.attributes["langfuse.observation.status_message"] == "ValueError"
+    assert not gen.events and "boom" not in gen.to_json()
 
 
 def test_telemetry_failure_never_breaks_the_call(mem, monkeypatch):

@@ -1,0 +1,46 @@
+# TEST FIXTURE -- notional program C (tests/fixtures/fin_program_c), never shipped. Modelled on
+# tests/fixtures/fin_program_b/measure_verbs/fin_b_flow_cv.yaml. Read under the program_c contract, one
+# version at a time (`version` is listed, so the contract's versions are never summed together).
+measure_id: fin_c_flow_cv
+verb: finCFlowCostVariance
+name: Program C cost variance flow by org unit
+description: >-
+  Earned value less actual cost (ev_usd - ac_usd), split from the project down its org units to their cost
+  accounts into a flow map. NOT a forecast.
+synonyms:
+  - program c cost variance flow
+anti_synonyms:
+  - actual cost flow
+inputs:
+  params: {program_id: {required: true}, version: {required: true}}
+  dataset:
+    urn: "urn:li:dataset:(urn:li:dataPlatform:s3,program_c,PROD)"
+    banner: "NOTIONAL program C fixture, not a real program."
+    contract: program_c
+    levels: [project, org_unit, cost_account]
+    value: {minus: [ev_usd, ac_usd]}
+  other_threshold: "0"
+computation:
+  module: agent_fleet.finance_agent.measure_modules.variance_decomposition
+  function: flow_edges
+  version: "1.4.0"
+  derived_from:
+    authority: Test fixture, no external method
+    clause: A signed sum split down a hierarchy
+    citation: name-only
+    transcription: each edge is the signed sum beneath its child
+render:
+  shape: FLOW_DECOMPOSITION
+  value_label: Cost variance
+  unit: USD
+  walk_labels: {start: "Actual cost", end: "Earned value"}
+menu:
+  subject: "fin:DeclaredMeasureSeries"
+  archetype: "mesh:FlowDecomposition"
+  persona_fit: [PROGRAM_FINANCE_ANALYST]
+  domain_fit: [PROGRAM_FINANCE]
+policy:
+  status: sample
+  cells: [PROGRAM_FINANCE]
+  granted_by: seed
+  reason: a test row over a notional fixture

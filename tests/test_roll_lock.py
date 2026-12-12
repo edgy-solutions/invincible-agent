@@ -50,6 +50,22 @@ needs_bash = pytest.mark.skipif(BASH is None, reason="no bash that can run the s
 # script's read and its patch -- the race renew's compare-and-set exists for.
 STUB = r"""#!/usr/bin/env bash
 d="$STUB_DIR"; echo "$*" >> "$d/calls"
+if [ -n "${STUB_LITANY:-}" ]; then
+  case " $* " in
+    *" rollout "*) exit 0 ;;
+    *" get endpoints "*) printf pod-1; exit 0 ;;
+    *" get pod "*imageID*) printf "reg/img@sha256:0123456789abcdef0123"; exit 0 ;;
+    *" get pod "*) printf "reg/img:abc123"; exit 0 ;;
+    *" get deploy "*) printf 8000; exit 0 ;;
+    *" logs "*) [ -f "$d/logs" ] && cat "$d/logs"; exit 0 ;;
+    *" exec "*importlib*) echo 0.9.0; exit 0 ;;
+    *" exec "*urllib*)
+      # door probe: argv is <mode> <METHOD> <URL>; answer per mode. Keep the snippet text.
+      printf "%s\n" "$*" >> "$d/door_snippets"
+      m="${@: -3:1}"; if [ "$m" = anon ]; then echo "${STUB_DOOR_ANON:-401}"; else echo "${STUB_DOOR_FORGED:-401}"; fi
+      exit 0 ;;
+  esac
+fi
 [ -n "${STUB_FAIL_GET:-}" ] && [[ " $* " == *" get "* ]] && { echo "connection refused" >&2; exit 1; }
 f="$d/cm"
 case " $* " in
@@ -245,6 +261,48 @@ def test_the_lock_follows_helms_context(stub):
     assert first.startswith("--context some-ctx -n sandbox ")
 
 
+def _run_litany(stub, *args, lane="invincible-agent/lane/01", **env):
+    bindir, state = stub
+    e = dict(os.environ)
+    e["PATH"] = str(bindir) + os.pathsep + e.get("PATH", "")
+    e["STUB_DIR"] = state.as_posix() if sys.platform != "win32" else _posix(state)
+    e.pop("HELM_KUBECONTEXT", None)
+    if lane is not None:
+        e["ROLL_LANE"] = lane
+    e.update(env)
+    return subprocess.run([BASH, LITANY.as_posix(), *args], capture_output=True, text=True, env=e, timeout=60)
+
+
+@needs_bash
+def test_the_litany_follows_helms_context(stub):
+    # The stub exits 9 on the rollout calls, so the litany stops at LEG1; the calls are all we read.
+    _run_litany(stub, "iagent-engine-w", HELM_KUBECONTEXT="some-ctx")
+    calls = (stub[1] / "calls").read_text().splitlines()
+    assert any("rollout restart deploy/iagent-engine-w" in c for c in calls), calls
+    assert all(c.startswith("--context some-ctx ") for c in calls), calls
+
+
+@needs_bash
+def test_without_the_variable_the_litany_names_no_context(stub):
+    _run_litany(stub, "iagent-engine-w")
+    calls = (stub[1] / "calls").read_text().splitlines()
+    assert any("rollout restart deploy/iagent-engine-w" in c for c in calls), calls
+    assert not any("--context" in c for c in calls), calls
+
+
+def test_every_litany_kubectl_call_goes_through_the_context_array():
+    # The two runs above stop at LEG1, so they exercise only the rollout calls. This covers the
+    # other legs: outside comments, the only bare `kubectl` in the script is the array's own
+    # definition, and every call site invokes the array. A call written as plain `kubectl` on
+    # any leg would go to the machine's default context instead of the upgrade's cluster.
+    code = [ln for ln in LITANY.read_text(encoding="utf-8").splitlines()
+            if not ln.lstrip().startswith("#")]
+    bare = [ln for ln in code if re.search(r"(?<![\w\[\"])kubectl\b", ln)]
+    assert bare == ["KUBECTL=(kubectl)"], bare
+    sites = sum(ln.count('"${KUBECTL[@]}"') for ln in code)
+    assert sites == 19, sites
+
+
 @needs_bash
 def test_the_lane_is_derived_as_repo_slash_branch(stub):
     r = _run(stub, "acquire", lane=None)
@@ -287,7 +345,7 @@ def test_roll_litany_takes_the_lock_then_renews_it_before_its_first_rollout():
     assert re.search(r'^_lock="\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)/roll-lock\.sh"$', src, re.M)
     acq = src.index('bash "${_lock}" acquire --minutes 30')
     ren = src.index('bash "${_lock}" renew --minutes 30')
-    assert acq < ren < src.index("kubectl -n \"$NS\" rollout restart")
+    assert acq < ren < src.index("\"${KUBECTL[@]}\" -n \"$NS\" rollout restart")
     for at in (acq, ren):
         assert src[at:src.index("\n", at)].endswith("|| exit 3")
 
@@ -362,3 +420,162 @@ def test_an_unreadable_lock_is_not_renewed(stub):
 
 def test_the_stale_bound_is_the_ruled_90_minutes():
     assert re.search(r"^STALE_MIN=90$", LOCK.read_text(), re.M)
+
+
+# ── the litany checks a user-plane service on its own plane ──────────────────────────────
+
+def _litany_ok(stub, dep, logs="", **env):
+    (stub[1] / "logs").write_text(logs, newline="\n")
+    return _run_litany(stub, dep, STUB_LITANY="1", **env)
+
+
+@needs_bash
+def test_the_gateway_is_checked_on_its_own_plane(stub):
+    r = _litany_ok(stub, "iagent-cortex-bff", logs="transport auth: OBSERVE\nmesh registration: OK\n")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "LEG4 door      : ok" in r.stdout and "LEG5 door      : ok" in r.stdout
+    assert "transport auth" not in r.stdout
+    assert "acceptance is the e2e's" in r.stdout
+    snippet = (stub[1] / "door_snippets").read_text()
+    assert "generate_private_key" in snippet and "@" not in snippet
+
+
+@needs_bash
+def test_an_open_door_stops_the_litany(stub):
+    r = _litany_ok(stub, "iagent-cortex-bff", STUB_DOOR_ANON="200")
+    assert r.returncode != 0
+    assert "LEG4 door      : FAIL" in r.stdout
+
+
+@needs_bash
+def test_a_door_that_accepts_a_forgery_fails(stub):
+    r = _litany_ok(stub, "iagent-cortex-bff", STUB_DOOR_ANON="401", STUB_DOOR_FORGED="200")
+    assert "LEG4 door      : ok" in r.stdout
+    assert "LEG5 door      : FAIL" in r.stdout
+    assert r.returncode != 0
+
+
+@needs_bash
+def test_an_engine_still_needs_its_posture_line(stub):
+    r = _litany_ok(stub, "iagent-engine-w", logs="")
+    assert "STOPPING: no posture announcement" in r.stdout
+    assert "door" not in r.stdout
+    assert r.returncode != 0
+
+
+def test_the_user_plane_list_is_the_ruled_exclusion():
+    # Each excluded file must be given its deployment here; a new exclusion fails this test
+    # until the litany's user_plane_door() knows it.
+    deployments = {"src/iagent/gateway.py": "iagent-cortex-bff"}
+    src = (ROOT / "tests" / "test_transport_auth_applied_everywhere.py").read_text(encoding="utf-8")
+    block = re.search(r"^_EXCLUDED = \{(.*?)^\}", src, re.M | re.S).group(1)
+    excluded = set(re.findall(r'^\s{4}"([^"]+)":', block, re.M))
+    assert excluded, "could not parse _EXCLUDED"
+    assert excluded <= set(deployments), excluded - set(deployments)
+    script = LITANY.read_text(encoding="utf-8")
+    fn = re.search(r"^user_plane_door\(\) \{(.*?)^\}", script, re.M | re.S).group(1)
+    arms = set(re.findall(r'^\s+(iagent-[\w-]+)\)', fn, re.M))
+    assert arms == {deployments[p] for p in excluded}, arms
+
+
+@needs_bash
+def test_a_door_probe_that_cannot_build_the_bearer_fails(stub):
+    r = _litany_ok(stub, "iagent-cortex-bff", STUB_DOOR_ANON="401", STUB_DOOR_FORGED="NOKEY")
+    assert "LEG4 door      : ok" in r.stdout
+    # the dash is not asserted: text=True decodes the child's UTF-8 as the console codepage on Windows
+    assert re.search(r"LEG5 door      : FAIL \S+ cannot build the throwaway-signed bearer", r.stdout)
+    assert r.returncode != 0
+    # control: a forged probe that answers 401 still passes
+    ok = _litany_ok(stub, "iagent-cortex-bff", STUB_DOOR_ANON="401", STUB_DOOR_FORGED="401")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "LEG5 door      : ok" in ok.stdout
+
+
+# ── the real DOOR_PY, run against a local server ─────────────────────────────────────────
+
+_MUTANT_LINE = '    h["Authorization"] = "Bearer " + tok'
+
+
+def _door_py() -> str:
+    text = LITANY.read_text(encoding="utf-8")
+    m = re.search(r"^DOOR_PY='\n(.*?)\n'$", text, re.M | re.S)
+    assert m, "DOOR_PY block not found in roll-litany.sh"
+    body = m.group(1)
+    assert body and "urllib.request" in body
+    return body
+
+
+def _probe_door(door_py: str, mode: str):
+    import http.server
+    import threading
+
+    seen: list[dict] = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append({"method": self.command, "path": self.path, "headers": dict(self.headers)})
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        port = srv.server_address[1]
+        p = subprocess.run(
+            [sys.executable, "-c", door_py, mode, "GET", f"http://127.0.0.1:{port}/mesh/config"],
+            capture_output=True, text=True, timeout=60,
+        )
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert len(seen) == 1, (seen, p.stderr)
+    return p.stdout.strip(), seen[0]
+
+
+def _need(mod: str):
+    try:
+        return __import__(mod)
+    except ImportError as e:  # no skip: the assertion is worthless without it
+        pytest.fail(f"module {mod!r} is not importable in this venv: {e}")
+
+
+def _auth(headers: dict) -> str | None:
+    for k, v in headers.items():
+        if k.lower() == "authorization":
+            return v
+    return None
+
+
+def test_the_forged_probe_carries_a_throwaway_bearer_and_the_anonymous_one_none():
+    jwt = _need("jwt")
+    _need("cryptography")
+    door = _door_py()
+    out, req = _probe_door(door, "anon")
+    assert out == "401" and req["path"] == "/mesh/config"
+    assert _auth(req["headers"]) is None
+    out, req = _probe_door(door, "forged")
+    assert out == "401"
+    auth = _auth(req["headers"])
+    assert auth and auth.startswith("Bearer "), req["headers"]
+    tok = auth[len("Bearer "):]
+    assert jwt.get_unverified_header(tok)["alg"] == "RS256"
+    claims = jwt.decode(tok, options={"verify_signature": False})
+    assert claims["sub"] == "roll-litany-throwaway"
+    for c in ("sub", "iss", "aud"):
+        assert "@" not in str(claims[c])
+
+
+def test_control_a_probe_without_the_bearer_line_arrives_without_the_header():
+    _need("jwt")
+    _need("cryptography")
+    door = _door_py()
+    assert door.count(_MUTANT_LINE) == 1
+    mutant = door.replace(_MUTANT_LINE, "    pass")
+    out, req = _probe_door(mutant, "forged")
+    assert out == "401"
+    assert _auth(req["headers"]) is None

@@ -35,7 +35,7 @@ services:
       - /app/.venv
     environment:
       - DAGSTER_WEBSERVER_URL=http://dagster-webserver:3000
-      - DATABASE_URL=postgresql+asyncpg://iagent:iagent@postgres:5432/iagent
+      - DATABASE_URL=postgresql+asyncpg://iagent:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres:5432/iagent
       - PYTHONPATH=/app/baml_shared/baml_client
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - HF_TOKEN=${HF_TOKEN}
@@ -43,6 +43,8 @@ services:
       - SMOLAGENTS_PROVIDER=${SMOLAGENTS_PROVIDER}
       - SMOLAGENTS_MODEL=${SMOLAGENTS_MODEL}
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL}
+      - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY}
+      - MINIO_SECRET_KEY=${MINIO_SECRET_KEY}
       - BAML_LOG_LEVEL=info
       - KEYCLOAK_REALM_URL=http://keycloak:8080/realms/invincible-agent
 
@@ -67,7 +69,7 @@ services:
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL}
       - BAML_LOG_LEVEL=info
       - JENA_SPARQL_ENDPOINT=http://fuseki:3030/ds/query
-      - FUSEKI_PASSWORD=${FUSEKI_PASSWORD:-Admin123!}
+      - FUSEKI_PASSWORD=${FUSEKI_PASSWORD:?FUSEKI_PASSWORD must be set in .env}
 
   restate-analyst:
     build:
@@ -102,7 +104,7 @@ services:
       - /app/.venv
     environment:
       - PYTHONPATH=/app/baml_shared/baml_client
-      - LANGGRAPH_POSTGRES_URI=postgresql://iagent:iagent@postgres:5432/iagent
+      - LANGGRAPH_POSTGRES_URI=postgresql://iagent:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres:5432/iagent
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - HF_TOKEN=${HF_TOKEN}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
@@ -158,7 +160,7 @@ services:
       - BAML_LOG_LEVEL=info
       - NEO4J_URI=bolt://neo4j:7687
       - NEO4J_USERNAME=neo4j
-      - NEO4J_PASSWORD=changeme
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:?NEO4J_PASSWORD must be set in .env}
       - WEAVIATE_URL=http://weaviate:8080
       - WEAVIATE_HTTP_HOST=weaviate
       - WEAVIATE_GRPC_HOST=weaviate
@@ -259,7 +261,7 @@ services:
       - /app/.venv
     environment:
       - DAGSTER_POSTGRES_USER=iagent
-      - DAGSTER_POSTGRES_PASSWORD=iagent
+      - DAGSTER_POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
       - DAGSTER_POSTGRES_DB=iagent
       - DAGSTER_HOME=/opt/dagster
       - BPMN_POSTGRES_HOST=postgres
@@ -295,7 +297,7 @@ services:
       - /app/.venv
     environment:
       - DAGSTER_POSTGRES_USER=iagent
-      - DAGSTER_POSTGRES_PASSWORD=iagent
+      - DAGSTER_POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
       - DAGSTER_POSTGRES_DB=iagent
       - DAGSTER_HOME=/opt/dagster
       - BPMN_POSTGRES_HOST=postgres
@@ -371,7 +373,7 @@ services:
       - "3030:3030"
     environment:
       # Sets the admin password for the web UI
-      - ADMIN_PASSWORD=${FUSEKI_PASSWORD:-Admin123!}
+      - ADMIN_PASSWORD=${FUSEKI_PASSWORD:?FUSEKI_PASSWORD must be set in .env}
       - ENABLE_DATA_WRITE=true
       - ENABLE_UPDATE=true
     volumes:
@@ -381,7 +383,7 @@ services:
     image: postgres:15
     environment:
       POSTGRES_USER: iagent
-      POSTGRES_PASSWORD: iagent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
       POSTGRES_DB: iagent
     ports:
       - "5433:5432"
@@ -404,12 +406,12 @@ services:
       - "7474:7474" # HTTP
       - "7687:7687" # Bolt
     environment:
-      - NEO4J_AUTH=neo4j/changeme
+      - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD:?NEO4J_PASSWORD must be set in .env}
       - NEO4J_PLUGINS=["apoc", "n10s"]
     volumes:
       - neo4j_data:/data
     healthcheck:
-      test: ["CMD", "cypher-shell", "-u", "neo4j", "-p", "changeme", "RETURN 1"]
+      test: ["CMD", "cypher-shell", "-u", "neo4j", "-p", "${NEO4J_PASSWORD:?NEO4J_PASSWORD must be set in .env}", "RETURN 1"]
       interval: 10s
       timeout: 10s
       retries: 5
@@ -442,7 +444,7 @@ services:
     command: start-dev --import-realm
     environment:
       - KEYCLOAK_ADMIN=admin
-      - KEYCLOAK_ADMIN_PASSWORD=admin
+      - KEYCLOAK_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD must be set in .env}
     ports:
       - "8080:8080"
     volumes:

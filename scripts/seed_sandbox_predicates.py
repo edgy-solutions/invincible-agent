@@ -52,7 +52,8 @@ except ImportError:
 
 NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
-NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "changeme-neo4j-sandbox")
+# No default: read from configuration; the script exits non-zero without it (checked before it connects).
+NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "")
 
 WEAVIATE_HTTP_HOST = os.getenv("WEAVIATE_HTTP_HOST", "localhost")
 WEAVIATE_HTTP_PORT = int(os.getenv("WEAVIATE_HTTP_PORT", "8080"))
@@ -289,6 +290,8 @@ RETURN type(rel) AS rel_type
 
 def seed_neo4j():
     print(f"[neo4j] Connecting to {NEO4J_URI} ...")
+    if not NEO4J_PASSWORD.strip():
+        sys.exit("NEO4J_PASSWORD must be set: the graph store's password has no default")
     driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
     try:
         driver.verify_connectivity()

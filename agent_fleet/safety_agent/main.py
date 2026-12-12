@@ -146,6 +146,7 @@ VERBS: List[Dict[str, Any]] = [
     {
         "fn": "find_orphaned_hazards",
         "verb": "mesh:findOrphanedHazards",
+        "capability": "safety-risk",
         "input_uri": SAFETY + "Hazard",
         "output_uri": SAFETY + "OrphanedHazardSet",
         "desc": (
@@ -172,6 +173,7 @@ VERBS: List[Dict[str, Any]] = [
     {
         "fn": "assess_deferral_risk",
         "verb": "mesh:assessDeferralRisk",
+        "capability": "safety-risk",
         "input_uri": MRO + "MaintenanceWorkOrderRecord",
         "output_uri": SAFETY + "DeferralRiskCard",
         "desc": (
@@ -197,6 +199,7 @@ VERBS: List[Dict[str, Any]] = [
     {
         "fn": "draft_risk_assessment",
         "verb": "mesh:draftRiskAssessment",
+        "capability": "safety-risk",
         "input_uri": SAFETY + "Hazard",
         "output_uri": SAFETY + "RiskAssessmentDraft",
         "desc": (
@@ -223,6 +226,7 @@ VERBS: List[Dict[str, Any]] = [
     {
         "fn": "what_failed_on_this_part",
         "verb": "mesh:whatFailedOnThisPart",
+        "capability": "safety-risk",
         "input_uri": SAFETY + "SafetyCriticalItem",
         "output_uri": SAFETY + "FailureRecordSet",
         "desc": (
@@ -256,6 +260,7 @@ VERBS: List[Dict[str, Any]] = [
         "fn": "what_failed_on_this_part",
         "name": "engine_safety_what_failed_on_this_part_component",
         "verb": "mesh:whatFailedOnThisPart",
+        "capability": "safety-risk",
         "input_uri": PCN + "Component",
         "output_uri": SAFETY + "FailureRecordSet",
         "desc": (
@@ -276,6 +281,7 @@ VERBS: List[Dict[str, Any]] = [
     {
         "fn": "failure_trend_for_this_platform_by_month",
         "verb": "mesh:failureTrendForThisPlatformByMonth",
+        "capability": "safety-risk",
         "input_uri": SAFETY + "Platform",
         "output_uri": SAFETY + "FailureTrend",
         "desc": (
@@ -405,6 +411,7 @@ async def lifespan(app: FastAPI):
             register_engine_to_mesh(
                 name=name,
                 verb=v["verb"],
+                capability=v["capability"],
                 input_uri=v["input_uri"],
                 output_uri=v["output_uri"],
                 # THREE PARAMETER NAMES WERE WRONG, SO EVERY REGISTRATION RAISED TypeError.
@@ -467,6 +474,7 @@ async def lifespan(app: FastAPI):
             "id_namespaces": list(ID_NAMESPACES),
             "name": "engine_safety_sustainment_resolve_instance",
             "verb": "mesh:resolveInstance",
+            "capability": "entity-resolution",
             "input_uri": MESH + "InstanceIdentifier",
             "output_uri": MESH + "InstanceResolution",
             "endpoint_url": f"{base}/resolve_instance",
@@ -488,6 +496,7 @@ async def lifespan(app: FastAPI):
         {
             "name": "engine_safety_sustainment_enumerate_instances",
             "verb": "mesh:enumerateInstances",
+            "capability": "entity-resolution",
             "input_uri": MESH + "InstanceClass",
             "output_uri": MESH + "InstanceEnumeration",
             "endpoint_url": f"{base}/enumerate_instances",
@@ -510,6 +519,7 @@ async def lifespan(app: FastAPI):
             register_engine_to_mesh(
                 name=spec["name"],
                 verb=spec["verb"],
+                capability=spec["capability"],
                 input_uri=spec["input_uri"],
                 output_uri=spec["output_uri"],
                 endpoint_url=spec["endpoint_url"],

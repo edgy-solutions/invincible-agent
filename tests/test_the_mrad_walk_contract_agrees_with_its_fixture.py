@@ -7,7 +7,8 @@ not a procedure the mechanic performs, so `procedures[]` holds only procedural m
 stays in `citations`; option 4 cites the 320A interval. These arms keep the file honest against
 the graph it is a contract over:
 
-- its `citations` are what the REAL walk renders over `mrad.ttl` today, not a transcription;
+- its `citations`, `tools`, `ipd_items` and `warnings` are what the REAL walk renders over `mrad.ttl` today, not
+  a transcription;
 - every procedure is a procedural module the fault-isolation module refers to, never 421A itself,
   and a replace option's procedures are the remove/install citation's modules;
 - `procedures` is REQUIRED and may be empty (architect, 2026-10-17: min 0): an option with none
@@ -15,8 +16,8 @@ the graph it is a contract over:
 - a cited part value is the IPD citation's, cited to the IPD module; a cited interval is the
   planning citation's (which the first arm proves the walk renders from 320A's interval).
 
-Not asserted: procedure ORDER. `mrad.ttl` carries none, so 7f's output must (an rdf:List or an
-explicit mil:stepIndex); the order arm goes in once 7f says which.
+Not asserted: the order of the PROCEDURES (520A before 720A). `refersToDataModule` is a set. The
+steps WITHIN each procedure are an rdf:List in `mrad.ttl` since its regeneration on 2026-11-30.
 
 The options are rendered by the `render` step of the `maint_fault_propose` template, not by the
 walk, so no arm here can see them: this file reads the fixture graph, which can never flip. Whether
@@ -63,6 +64,18 @@ def _module(g: rdflib.Graph, dmc: str):
 def test_the_contracts_citations_are_what_the_real_walk_renders():
     r, c = _rendered(), _contract()
     assert (r["bit_code"], r["bit_text"], r["citations"]) == (c["bit_code"], c["bit_text"], c["citations"])
+
+
+def test_the_contracts_tools_items_and_warnings_are_what_the_real_walk_renders():
+    r, c = _rendered(), _contract()
+    for key in ("tools", "ipd_items", "warnings"):
+        assert c[key], f"an empty {key} would agree with a walk that finds nothing"
+        assert r[key] == c[key], key
+    # The part the procedure draws is one of the module's items, with the same quantity. An item's
+    # quantity is the manual's text; the drawn part's is checked to be a whole number.
+    ipd = c["citations"]["ipd"]
+    assert (ipd["dmc"], ipd["part_number"], str(ipd["quantity"])) in [
+        (i["dmc"], i["part_number"], i["quantity"]) for i in c["ipd_items"]]
 
 
 def test_procedures_are_the_procedural_modules_the_fault_isolation_module_refers_to():

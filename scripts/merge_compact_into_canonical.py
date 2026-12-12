@@ -79,7 +79,8 @@ except ImportError:
 
 NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
 NEO4J_USER = os.getenv("NEO4J_USERNAME", os.getenv("NEO4J_USER", "neo4j"))
-NEO4J_PASS = os.getenv("NEO4J_PASSWORD", "changeme-neo4j-sandbox")
+# No default: read from configuration; the script exits non-zero without it (checked before it connects).
+NEO4J_PASS = os.getenv("NEO4J_PASSWORD", "")
 
 
 # Compact → canonical full-IRI mapping for the 27 in-scope nodes.
@@ -227,6 +228,8 @@ def migrate_one(session, compact: str, canonical: str, dry_run: bool) -> dict:
 
 
 def run(dry_run: bool = True) -> list[dict]:
+    if not NEO4J_PASS.strip():
+        sys.exit("NEO4J_PASSWORD must be set: the graph store's password has no default")
     drv = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASS))
     drv.verify_connectivity()
     results = []

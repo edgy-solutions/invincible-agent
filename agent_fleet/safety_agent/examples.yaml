@@ -1,0 +1,26 @@
+# The safety domain's example questions: typed text a person can try, each routed like any
+# question they type. Writer lane: saf. Reviewer: gov.
+#
+# Rules (sealed by tests/test_example_questions.py):
+#   - Each example declares the verb it must route to (`verb`, keyed on the verb, never on a
+#     registration name).
+#   - An example is shown only to a person whose cell holds one of `cells` (the engine's DOMAINS).
+#   - No program, part, platform, customer or person is named, and no digit appears: the question
+#     binds nothing, and the engine asks for the subject (work order, hazard, part or platform)
+#     after routing.
+#   - Top-level keys are exactly `cells` and `examples`; an entry's keys are exactly `question`
+#     and `verb`. A question is one line, at most 200 characters, and unique within the file.
+#   - Whether each one routes to its verb is measured on the sandbox by the performance harness
+#     (tests/eval/question_sets/examples.yaml, generated), never locally.
+cells: [SUSTAINMENT]
+examples:
+  - question: "What hazards are unattended across the fleet?"
+    verb: mesh:findOrphanedHazards
+  - question: "What is the risk of deferring a work order on a safety-critical item?"
+    verb: mesh:assessDeferralRisk
+  - question: "Assess a hazard: what is the risk level and who has to accept it?"
+    verb: mesh:draftRiskAssessment
+  - question: "What failed on a part across programs?"
+    verb: mesh:whatFailedOnThisPart
+  - question: "What is the monthly failure count for a platform?"
+    verb: mesh:failureTrendForThisPlatformByMonth

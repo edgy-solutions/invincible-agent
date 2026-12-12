@@ -1,0 +1,11 @@
+# One record is one project contributing to one capability, from plan_capability_path's `rows`
+# (ordered by planned end). The verb also returns `milestones` (the plateaus of the processes the
+# capability enables); that second list is not declared here. Nothing in the verb says the weights
+# sum to anything, so `group_weight` declares no additive_over.
+output: http://invincible-agent/mesh#ContributionSequence
+grain: [project_id]
+dimensions:
+  project_id: {label: Project, refers_to: attribute}
+period: none
+measures:
+  group_weight: {label: Contribution weight, additive_over: []}

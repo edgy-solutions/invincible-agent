@@ -333,7 +333,7 @@ A "write is refused" result proves nothing if the *caller* cannot write either â
 observation for the opposite reason, which is the false-witness shape. So the caller
 credential was exercised on the same two operations:
 
-| operation | caller (`minio-sandbox`) | minted ticket credential |
+| operation | caller (`<the retired access key>`) | minted ticket credential |
 |---|---|---|
 | `PutObject` to `dag-lake/mesh_demo/` | **succeeds** | **AccessDenied** |
 | `ListObjects` on `publog-lake` | **succeeds** | **AccessDenied** |

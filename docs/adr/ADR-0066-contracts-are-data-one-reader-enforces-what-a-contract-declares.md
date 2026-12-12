@@ -117,7 +117,7 @@ carried key enforces nothing: a review that relies on one must say that nothing 
   | `null_value` | a column declared `nullable: false` carries a null (#426) |
   | `non_finite` | a column declared `numeric` or `float` carries a NaN or an infinity (#426) |
   | `duplicate_key` | more than one row for one grain tuple |
-  | `not_determined_by` | one value of a dependency's `by` carries two values of a column it determines |
+  | `not_determined_by` | one value of a dependency's `by` carries two values of a column it determines; within one version, when the contract declares versions (ruled 2026-12-03) |
 
   A message names columns, never values. `null_value` and `non_finite` were engine-fin's, raised
   only over the columns a read used; ruled 2026-11-16, the reader raises them over every declared

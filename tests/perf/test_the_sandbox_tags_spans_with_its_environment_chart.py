@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from tests.test_oidc_broker_chart import _BROKER_OFF, _CHART, _REPO, _SANDBOX, _docs, _render, _set
+from tests._render_repr import shown
 
 pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm not installed")
 
@@ -59,7 +60,7 @@ def _emitters(rendered: str) -> dict[str, dict]:
 
 @pytest.fixture(scope="module")
 def sandbox() -> str:
-    return _render(*_SANDBOX, *_BROKER_OFF)
+    return shown(_render(*_SANDBOX, *_BROKER_OFF))
 
 
 def test_the_sandbox_sets_the_key_equal_to_deploy_env(sandbox):

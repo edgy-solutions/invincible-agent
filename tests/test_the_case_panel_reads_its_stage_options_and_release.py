@@ -253,6 +253,19 @@ async def test_o4_registration_carries_the_resolved_options_only_when_declared(t
         assert "payload" not in t, t
 
 
+@pytest.mark.asyncio
+async def test_o4b_the_walks_warnings_reach_the_task_row_and_the_case_projection(tasks):
+    """The two roads to a screen: the decide task's payload, and `GET /cases/{id}` read from it."""
+    _, c = await _run(_event(), [(DECIDE, "replace_now")])
+    [t] = [t for _, t in tasks if t["id"].endswith(":decide")]
+    warnings = t["payload"]["options"][0]["warnings"]
+    assert warnings and all(w["text"] for w in warnings), warnings
+    out = case_projection.project_workflow_case(
+        _case("maint_fault_propose"), DEFS,
+        [_row("c-1~1", "decide", options=t["payload"]["options"])])
+    assert [o["data"]["warnings"] for o in out["options"]] == [warnings] * 4
+
+
 def _journal(c, key):
     ctx = c.ctx(key)
     return list(ctx.runs), sorted(ctx.state)

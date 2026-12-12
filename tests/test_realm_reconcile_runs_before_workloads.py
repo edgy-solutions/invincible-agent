@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests._render_repr import shown
 
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = _REPO / "helm" / "invincible-agent"
@@ -50,17 +51,17 @@ def _render(*extra: str, upgrade: bool) -> list[dict]:
 
 @pytest.fixture(scope="module")
 def upgrade() -> list[dict]:
-    return _render(upgrade=True)
+    return shown(_render(upgrade=True))
 
 
 @pytest.fixture(scope="module")
 def install() -> list[dict]:
-    return _render(upgrade=False)
+    return shown(_render(upgrade=False))
 
 
 @pytest.fixture(scope="module")
 def upgrade_inline_broker() -> list[dict]:
-    return _render(*_INLINE_BROKER, upgrade=True)
+    return shown(_render(*_INLINE_BROKER, upgrade=True))
 
 
 def _hooks(doc: dict) -> set[str]:

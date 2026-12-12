@@ -1,0 +1,9 @@
+# TEST FIXTURE -- notional program C's variance selection (a threshold declaration), never shipped.
+# Amount-only for the cost categories, percent-only for the cumulative schedule one.
+program_id: NC-ALDER
+form: threshold
+thresholds:
+  cv_current: {amount: "1000"}
+  cv_cumulative: {amount: "5000"}
+  sv_current: {percent: "5"}
+  sv_cumulative: {percent: "5"}

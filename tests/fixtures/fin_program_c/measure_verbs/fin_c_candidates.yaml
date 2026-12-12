@@ -1,0 +1,48 @@
+# TEST FIXTURE -- notional program C (tests/fixtures/fin_program_c), never shipped. The sample's variance-candidates
+# row (policy/overlays/sample/measure_verbs/fin_variance_candidates.yaml) over program C's versioned contract: it
+# reads ONE version, so it lists `version` and declares `default_version` (the first declared version).
+measure_id: fin_c_candidates
+verb: finCCandidates
+name: Program C variance candidates
+description: >-
+  Every cost and schedule variance of program C, ranked by size under the selection the program declares,
+  for one version of its figures. It lists candidates and chooses none; which ones to review is for the
+  people responsible for the program.
+synonyms:
+  - program c variance candidates
+anti_synonyms:
+  - actual cost flow
+  - estimate at completion
+inputs:
+  params: {program_id: {required: true}, period: {required: true}, version: {required: false}}
+  dataset:
+    urn: "urn:li:dataset:(urn:li:dataPlatform:s3,program_c,PROD)"
+    banner: "NOTIONAL program C fixture, not a real program."
+    contract: program_c
+    levels: [project, org_unit, cost_account]
+    value:
+      variances: {planned: pv_usd, earned: ev_usd, actual: ac_usd}
+default_version: BASELINE
+computation:
+  module: agent_fleet.finance_agent.measure_modules.variance_candidates
+  function: variance_candidates
+  version: "1.0.0"
+  derived_from:
+    authority: Test fixture, no external method
+    clause: Variances ranked by size, none chosen
+    citation: name-only
+    transcription: >-
+      CV is earned less actual, SV earned less planned; each ranked by its absolute amount
+render:
+  shape: INSTANCES_BY_PROPERTY
+  value_label: Variance candidates
+menu:
+  subject: "fin:DeclaredMeasureSeries"
+  archetype: "mesh:InstancesByProperty"
+  persona_fit: [PROGRAM_FINANCE_ANALYST]
+  domain_fit: [PROGRAM_FINANCE]
+policy:
+  status: sample
+  cells: [PROGRAM_FINANCE]
+  granted_by: seed
+  reason: a fixture row proving the variance candidates over program C's versioned contract

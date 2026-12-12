@@ -523,6 +523,19 @@ def get_base_url(url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
+def _required_env(*names: str) -> str:
+    """A credential, read from configuration with no default: the first of `names` that is set.
+
+    An unset or blank credential refuses the step (non-zero exit) and names the variable(s); it
+    never carries a value.
+    """
+    for name in names:
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            return value
+    raise SystemExit(f"{' / '.join(names)} must be set: this credential has no default")
+
+
 # ============================================================================
 # Step 1: Neo4j constraints + indexes
 # ============================================================================
@@ -532,7 +545,7 @@ def prime_neo4j() -> "list":
     print("--- Priming Neo4j (constraints + indexes) ---")
     uri = os.environ.get("NEO4J_URI", "bolt://localhost:7687")
     user = os.environ.get("NEO4J_USERNAME", "neo4j")
-    password = os.environ.get("NEO4J_PASSWORD", "changeme")
+    password = _required_env("NEO4J_PASSWORD")
 
     # Instance constraints — these are the labels the ingest pipeline writes
     # (per B0 §4: MERGE by DMC for documents, by id for parts/procedures).
@@ -588,7 +601,7 @@ def prime_jena() -> None:
     host = get_base_url(raw_host)
     ds_name = os.environ.get("JENA_DS", "ds")
     user = os.environ.get("JENA_USERNAME", "admin")
-    pw = os.environ.get("FUSEKI_PASSWORD") or os.environ.get("JENA_PASSWORD", "Admin123!")
+    pw = _required_env("FUSEKI_PASSWORD", "JENA_PASSWORD")
     auth = (user, pw)
 
     print(f"Checking for dataset /{ds_name} at {host}...")
@@ -769,8 +782,8 @@ def upload_doc_pages() -> None:
             "at answer time. Run `python scripts/generate_docs_corpus.py` and commit.")
 
     endpoint = os.environ.get("S3_ENDPOINT_URL") or os.environ.get("MINIO_URL", "http://localhost:9000")
-    access_key = os.environ.get("AWS_ACCESS_KEY_ID") or os.environ.get("MINIO_ACCESS_KEY", "minioadmin")
-    secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY") or os.environ.get("MINIO_SECRET_KEY", "minioadmin")
+    access_key = _required_env("AWS_ACCESS_KEY_ID", "MINIO_ACCESS_KEY")
+    secret_key = _required_env("AWS_SECRET_ACCESS_KEY", "MINIO_SECRET_KEY")
 
     # A SEPARATE BUCKET, AND THE ASSERTION BELOW IS THE POINT OF IT. RULED 2026-09-13.
     #
@@ -873,8 +886,8 @@ def upload_canonical_ttls() -> None:
         raise RuntimeError("boto3 not installed; pip install boto3")
 
     endpoint = os.environ.get("S3_ENDPOINT_URL") or os.environ.get("MINIO_URL", "http://localhost:9000")
-    access_key = os.environ.get("AWS_ACCESS_KEY_ID") or os.environ.get("MINIO_ACCESS_KEY", "minioadmin")
-    secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY") or os.environ.get("MINIO_SECRET_KEY", "minioadmin")
+    access_key = _required_env("AWS_ACCESS_KEY_ID", "MINIO_ACCESS_KEY")
+    secret_key = _required_env("AWS_SECRET_ACCESS_KEY", "MINIO_SECRET_KEY")
     bucket = os.environ.get("ONTOLOGY_BUCKET", "ontologies")
 
     s3 = boto3.client(
@@ -1014,7 +1027,7 @@ def _jena_endpoint() -> "tuple[str, str, tuple]":
     host = get_base_url(raw_host)
     ds_name = os.environ.get("JENA_DS", "ds")
     user = os.environ.get("JENA_USERNAME", "admin")
-    pw = os.environ.get("FUSEKI_PASSWORD") or os.environ.get("JENA_PASSWORD", "Admin123!")
+    pw = _required_env("FUSEKI_PASSWORD", "JENA_PASSWORD")
     return host, ds_name, (user, pw)
 
 
@@ -1137,8 +1150,8 @@ def _read_object_etags(entries) -> "dict[str, str | None]":
         return out
     try:
         endpoint = os.environ.get("S3_ENDPOINT_URL") or os.environ.get("MINIO_URL", "http://localhost:9000")
-        access_key = os.environ.get("AWS_ACCESS_KEY_ID") or os.environ.get("MINIO_ACCESS_KEY", "minioadmin")
-        secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY") or os.environ.get("MINIO_SECRET_KEY", "minioadmin")
+        access_key = _required_env("AWS_ACCESS_KEY_ID", "MINIO_ACCESS_KEY")
+        secret_key = _required_env("AWS_SECRET_ACCESS_KEY", "MINIO_SECRET_KEY")
         s3 = boto3.client(
             "s3",
             endpoint_url=endpoint,
@@ -1670,7 +1683,7 @@ def wipe_databases(*, namespace: str, nuclear: bool = False) -> None:
     # Neo4j
     uri = os.environ.get("NEO4J_URI", "bolt://localhost:7687")
     user = os.environ.get("NEO4J_USERNAME", "neo4j")
-    password = os.environ.get("NEO4J_PASSWORD", "changeme")
+    password = _required_env("NEO4J_PASSWORD")
     try:
         driver = GraphDatabase.driver(uri, auth=(user, password))
         with driver.session() as session:
@@ -1761,7 +1774,7 @@ def wipe_databases(*, namespace: str, nuclear: bool = False) -> None:
     host = get_base_url(raw_host)
     ds_name = os.environ.get("JENA_DS", "ds")
     user = os.environ.get("JENA_USERNAME", "admin")
-    pw = os.environ.get("FUSEKI_PASSWORD") or os.environ.get("JENA_PASSWORD", "Admin123!")
+    pw = _required_env("FUSEKI_PASSWORD", "JENA_PASSWORD")
     try:
         # timeout is load-bearing: a TDB2 left WEDGED by a prior disk-full
         # (msync failure corrupts the mmap/journal) blocks CLEAR ALL forever on
@@ -1806,8 +1819,8 @@ def wipe_databases(*, namespace: str, nuclear: bool = False) -> None:
     # Wiping here makes the bucket reproduce the manifest exactly. The
     # subsequent upload_canonical_ttls() repopulates it from scratch.
     endpoint = os.environ.get("S3_ENDPOINT_URL") or os.environ.get("MINIO_URL", "http://localhost:9000")
-    access_key = os.environ.get("AWS_ACCESS_KEY_ID") or os.environ.get("MINIO_ACCESS_KEY", "minioadmin")
-    secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY") or os.environ.get("MINIO_SECRET_KEY", "minioadmin")
+    access_key = _required_env("AWS_ACCESS_KEY_ID", "MINIO_ACCESS_KEY")
+    secret_key = _required_env("AWS_SECRET_ACCESS_KEY", "MINIO_SECRET_KEY")
     bucket = os.environ.get("ONTOLOGY_BUCKET", "ontologies")
     try:
         import boto3

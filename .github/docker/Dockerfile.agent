@@ -58,6 +58,10 @@ COPY policy/vendor_aliases.yaml /app/policy/vendor_aliases.yaml
 # uses at gateway.py). Without this line the file is absent from the fleet image, the loader
 # fails closed to {}, and every drop-derived notice source is withheld from everyone.
 COPY policy/domain_consumption.yaml /app/policy/domain_consumption.yaml
+# CAPABILITY IDS — the finance engine checks a declared overlay measure's `policy.capability`
+# against this list at load (the architect's 12-07 ruling on #711). Without this line a row
+# that declares one is refused in the image while every test passes on a checkout.
+COPY policy/capabilities.yaml /app/policy/capabilities.yaml
 # RATIFIED GRAPH ROWS (ADR-0046). engine-lg admits a graph ONLY from a row here, so
 # without this line the host ships with its graph MODULES and none of its contracts:
 # it boots, admits zero graphs, registers zero verbs and answers healthy. That is
@@ -163,6 +167,18 @@ COPY policy/exports/ /app/policy/exports/
 # walking up. Without it every dataset row is refused at load and the engine starts with none of
 # them. tests/finance/test_a_dataset_contract_loads.py asserts this line.
 COPY contracts/ /app/contracts/
+# THE NINTH: the output rows, `policy/outputs/<class>.yaml`, read by `agent_fleet/utils/output_rows.py`
+# (at /app/utils/ in the image) by walking up. engine-fin checks its built-ins against them at boot, so
+# without this line it does not start. tests/test_a_chaining_table_is_bound_to_its_definition.py asserts it.
+COPY policy/outputs/ /app/policy/outputs/
+# The follow-on cap, `policy/follow_ons.yaml`, read by `agent_fleet/utils/follow_ons.py` by walking up.
+# Without it the code falls back to the default of 20, so the deployment's declared cap is never read.
+# tests/routing/test_follow_on_offers.py asserts this line.
+COPY policy/follow_ons.yaml /app/policy/follow_ons.yaml
+# The reducers, `policy/reducers/<name>.yaml`, read by `agent_fleet/utils/reducers.py` (at /app/utils/ in
+# the image) by walking up, or from /app/policy/reducers. Without this line no reducer is declared in the
+# image, so no set is ever offered an average. tests/test_the_average_reducer_is_declared.py asserts it.
+COPY policy/reducers/ /app/policy/reducers/
 # ── THE COST PACKAGE BUILDER AND ITS PINNED RUNTIME ────────────────────────
 #
 # `cost_agent.measures.package_export` builds a self-contained artifact from the

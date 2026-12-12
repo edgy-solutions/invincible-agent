@@ -154,6 +154,7 @@ def derive_slots(
     not_a_slot: Iterable[str] = NOT_A_SLOT,
     decorate: Optional[Callable[..., List[str] | None]] = None,
     binds: Optional[Mapping[str, str]] = None,
+    labels: Optional[Mapping[str, str]] = None,
 ) -> List[dict]:
     """One verb's slot declarations, derived from its signature.
 
@@ -174,6 +175,11 @@ def derive_slots(
     A name that IS a parameter but not such a slot, or an unknown value, raises here, at derive
     time. A name that is no parameter of this verb is skipped, as `referents` does, so one engine
     map serves every verb.
+
+    `labels` maps a PARAMETER name to the words a person sees for it, set on every slot kind
+    before `decorate` runs so a decorator can read it. A label is DECLARED, never made from the
+    name: a parameter with no entry gets no `label` key, and a name that is no parameter of this
+    verb is skipped.
     """
     handles = frozenset(handles)
     not_a_slot = frozenset(not_a_slot)
@@ -196,6 +202,8 @@ def derive_slots(
         # perfectly answerable question, and the largest single failure class in the planning
         # corpus. Guessing from the `_id` suffix would re-derive a naming convention downstream,
         # which is the hand-maintained shape this module exists to remove.
+        if labels and name in labels:
+            rec["label"] = labels[name]
         if kind.startswith("spoken") and referents and name in referents:
             rec["referent"] = referents[name]
         if binds and name in binds:

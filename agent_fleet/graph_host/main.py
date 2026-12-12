@@ -432,11 +432,16 @@ def _register_all() -> None:
         # The SDK owns manifest -> payload; this adapter owns payload -> the fleet helper's
         # kwargs. Two mappings on purpose: route C should not inherit our retry policy, and we
         # should not maintain a second manifest reader to get it.
+        # The one exception is `capability`. SDK v0.9.29 makes it a required field of the
+        # manifest, but `registration_payload` does not copy it into the payload, so it is
+        # read from the validated manifest itself. Once the SDK's payload carries it, this
+        # reads `p["capability"]` like the rest.
         register_engine_to_mesh(
             mint=mint,
             name=p["name"],
             description=p["description"],
             verb=p["verb_iri"],
+            capability=m.capability,
             input_uri=p["input_uri"],
             output_uri=p["output_uri"],
             endpoint_url=p["endpoint_url"],

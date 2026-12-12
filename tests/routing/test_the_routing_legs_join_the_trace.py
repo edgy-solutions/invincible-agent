@@ -86,7 +86,7 @@ def _resolve(**kw):
 
 def _classify(**kw):
     saved, saved_find = ds._resolve_subject, ds._find_compatible_verbs
-    ds._resolve_subject = lambda *a, **k: ("urn:x:S", 0.9, "r", "", [], None, "", [])
+    ds._resolve_subject = lambda *a, **k: ("urn:x:S", 0.9, "r", "", [], None, "", [], {"identifier": "", "match": "", "detail": ""})
     ds._find_compatible_verbs = lambda *a, **k: (
         [{"verb_iri": "urn:v:one", "required_args": []}], None)
     try:

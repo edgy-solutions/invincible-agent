@@ -127,6 +127,15 @@ def _resolve_endpoint() -> tuple[str, str, str]:
     return base_url, api_key, model
 
 
+def embed_model_name() -> str:
+    """The model name a write would request right now (env first, then the default).
+
+    Same resolution as ``_resolve_endpoint`` but without its base-URL requirement, so a
+    caller can key a cache on the model without a gateway configured.
+    """
+    return os.getenv("LLM_EMBED_MODEL", DEFAULT_EMBED_MODEL)
+
+
 def _post_embedding(input_payload, timeout: float) -> list:
     """Raw POST against the OpenAI /embeddings endpoint.
 

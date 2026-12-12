@@ -32,6 +32,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests._render_repr import Render
+
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = "helm/invincible-agent"
 _BASE_SHA = "209077d1"  # master the OIDC change was branched from
@@ -61,14 +63,26 @@ def _helm(chart: str, *args: str) -> subprocess.CompletedProcess:
 
 def _render(*args: str) -> str:
     r = _helm(str(_REPO / _CHART), *args)
-    assert r.returncode == 0, f"helm template failed:\n{r.stderr[-1500:]}"
-    assert r.stdout.strip(), "helm rendered nothing and reported success"
-    return r.stdout
+    rc, stderr_tail, empty = r.returncode, r.stderr[-1500:], not r.stdout.strip()
+    assert rc == 0, f"helm template failed:\n{stderr_tail}"
+    assert not empty, "helm rendered nothing and reported success"
+    return Render(r.stdout)
+
+
+def _missing(hay: str, *needles: str) -> list:
+    """The needles absent from hay. An assert on the returned list prints needles, never the render."""
+    return [n for n in needles if n not in hay]
+
+
+def _obo(render: str, delegate: str):
+    """One delegate's subs from the rendered DELEGATE_ON_BEHALF_OF. Computed before an assert, so a failure prints subs, not the render."""
+    return json.loads(_config(render)["DELEGATE_ON_BEHALF_OF"])[delegate]
 
 
 def _render_fails(*args: str) -> str:
     r = _helm(str(_REPO / _CHART), *args)
-    assert r.returncode != 0, "expected the render to FAIL, but it succeeded"
+    rc = r.returncode
+    assert rc != 0, "expected the render to FAIL, but it succeeded"
     return r.stderr
 
 
@@ -109,7 +123,7 @@ def _script(rendered: str) -> str:
     """The reconcile script: the ConfigMap file the Job mounts at /scripts (it is no longer the container's args)."""
     for d in _docs(rendered):
         if d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-realm-reconcile-script"):
-            return d["data"]["reconcile.sh"]
+            return Render(d["data"]["reconcile.sh"])
     raise AssertionError("no realm-reconcile script ConfigMap")
 
 
@@ -147,12 +161,15 @@ def base_sha_base() -> str:
     with tempfile.TemporaryDirectory(prefix="ia-oidc-base-") as td:
         tar = subprocess.run(["git", "archive", _BASE_SHA, "--", _CHART], capture_output=True,
                              cwd=str(_REPO), timeout=60)
-        assert tar.returncode == 0, tar.stderr.decode(errors="replace")
+        rc, n_err = tar.returncode, len(tar.stderr)
+        assert rc == 0, f"git archive exited {rc}; stderr {n_err} bytes"
         ex = subprocess.run(["tar", "-x"], input=tar.stdout, capture_output=True, cwd=td, timeout=60)
-        assert ex.returncode == 0, ex.stderr.decode(errors="replace")
+        rc, n_err = ex.returncode, len(ex.stderr)
+        assert rc == 0, f"tar -x exited {rc}; stderr {n_err} bytes"
         r = _helm(str(Path(td) / _CHART))
-        assert r.returncode == 0, r.stderr[-1500:]
-        return r.stdout
+        rc, stderr_tail = r.returncode, r.stderr[-1500:]
+        assert rc == 0, stderr_tail
+        return Render(r.stdout)
 
 
 # ------------------------------------------------------------------ (a) base unchanged
@@ -169,7 +186,8 @@ def _oidc_templates() -> set[str]:
     """
     r = subprocess.run(["git", "diff", "--name-only", _BASE_SHA, _OIDC_HEAD, "--", f"{_CHART}/templates"],
                        capture_output=True, cwd=str(_REPO), timeout=60)
-    assert r.returncode == 0, r.stderr.decode(errors="replace")
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"git diff exited {rc}; stderr {n_err} bytes"
     names = {Path(l.strip()).name for l in r.stdout.decode().splitlines() if l.strip()}
     return names - {"_helpers.tpl"}
 
@@ -214,8 +232,9 @@ def test_base_render_differs_from_the_base_sha_only_by_the_explicit_env(base, ba
         job = [d for d in docs if re.search(r"^kind: Job$", d, re.M) and "-realm-reconcile" in d]
         script = [d for d in docs if re.search(r"^kind: ConfigMap$", d, re.M) and "-realm-reconcile-script" in d]
         bodies = [d for d in docs if re.search(r"^kind: Secret$", d, re.M) and "-realm-reconcile-bodies" in d]
-        assert len(job) == 1
-        assert len(script) <= 1 and len(bodies) <= 1
+        n_job, n_script, n_bodies = len(job), len(script), len(bodies)
+        assert n_job == 1, n_job
+        assert n_script <= 1 and n_bodies <= 1, (n_script, n_bodies)
         moved = job + script + bodies
         return ("---".join(d for d in docs if not any(d is m for m in moved)),
                 "---".join(job + script), "".join(bodies))
@@ -225,8 +244,10 @@ def test_base_render_differs_from_the_base_sha_only_by_the_explicit_env(base, ba
     new_rest, new_job, new_bodies = _split(new)
     # positive controls: a scoping bug must not empty the comparison
     for rest in (old_rest, new_rest):
-        assert re.search(r"^kind: ConfigMap$", rest, re.M) and re.search(r"^  name: \S+-config$", rest, re.M),             "the -config ConfigMap is missing from the filtered render"
-    assert "USER_ENTITLEMENT_CLAIM" in new_rest
+        has_config = bool(re.search(r"^kind: ConfigMap$", rest, re.M)) and bool(re.search(r"^  name: \S+-config$", rest, re.M))
+        assert has_config, "the -config ConfigMap is missing from the filtered render"
+    has_claim = "USER_ENTITLEMENT_CLAIM" in new_rest
+    assert has_claim
     # The realm import is compared as DATA, not text: a local human added to the import since the base sha
     # (erin, chris) is the one allowed growth, and only as whole users that are ALSO in localHumanUsers.
     # Every user the base sha imported must be byte-for-byte what it was; the rest of the realm is equal.
@@ -234,9 +255,11 @@ def test_base_render_differs_from_the_base_sha_only_by_the_explicit_env(base, ba
         return re.sub(r"(  realm-export\.json: \|\n)(?:    .*\n|\n)+", r"\1", rest)
 
     old_realm, new_realm = _realm(old_rest), _realm(new_rest)
-    assert old_realm["users"], "positive control: the base sha imported users"
+    n_old_users = len(old_realm["users"])
+    assert n_old_users, "positive control: the base sha imported users"
     by_name = {u["username"]: u for u in new_realm["users"]}
-    assert [by_name[u["username"]] for u in old_realm["users"]] == old_realm["users"]
+    drifted = sorted(u["username"] for u in old_realm["users"] if by_name[u["username"]] != u)
+    assert not drifted, drifted
     added = [u["username"] for u in new_realm["users"] if u["username"] not in {x["username"] for x in old_realm["users"]}]
     assert set(added) <= {u["username"] for u in _values_local_humans()}, added
     # 2026-10-24 (the architect): cortex-ui's wildcard redirect is gone. With no cortexUi ingress to
@@ -245,12 +268,16 @@ def test_base_render_differs_from_the_base_sha_only_by_the_explicit_env(base, ba
     def _cui(realm: dict) -> dict:
         (c,) = [c for c in realm["clients"] if c["clientId"] == "cortex-ui"]
         return c
-    assert (_cui(old_realm)["redirectUris"], _cui(old_realm)["webOrigins"]) == (["*"], ["*"])
-    assert (_cui(new_realm)["redirectUris"], _cui(new_realm)["webOrigins"]) == ([], [])
-    assert "attributes" not in _cui(new_realm) and "attributes" not in _cui(old_realm)
+    old_cui, new_cui = _cui(old_realm), _cui(new_realm)
+    old_pair, new_pair = (old_cui["redirectUris"], old_cui["webOrigins"]), (new_cui["redirectUris"], new_cui["webOrigins"])
+    assert old_pair == (["*"], ["*"]), old_pair
+    assert new_pair == ([], []), new_pair
+    no_attrs = "attributes" not in new_cui and "attributes" not in old_cui
+    assert no_attrs
     old_realm = copy.deepcopy(old_realm)
     _cui(old_realm).update(redirectUris=[], webOrigins=[])
-    assert {**old_realm, "users": []} == {**new_realm, "users": []}
+    differing = sorted(k for k in set(old_realm) | set(new_realm) if k != "users" and old_realm.get(k) != new_realm.get(k))
+    assert not differing, differing
     # #427 (GET /menu_blocks): the shared -config ConfigMap names the sample menu-block overlay by default,
     # because an unset MENU_BLOCK_OVERLAY_DIRS serves `composed: false`. It is a line in a template the OIDC change
     # touched, not an OIDC line, and is the one other allowed addition.
@@ -258,14 +285,33 @@ def test_base_render_differs_from_the_base_sha_only_by_the_explicit_env(base, ba
     # remote cost-map fetch, DataHub's usage upload and Hugging Face's telemetry for every engine. Also not OIDC lines; the comment is a template comment.
     # #542 (the prompt-capture setting): the same ConfigMap says model text stays out of traces unless
     # a deployment turns it on. Not an OIDC line.
-    assert _diff(_blank_realm(old_rest), _blank_realm(new_rest)) == [
+    # The two routing limits (the architect, 2026-11-28): the same ConfigMap writes cortex-bff's wait
+    # for /route_intent and engine O's shorter limit on the routing model call. Not OIDC lines;
+    # tests/perf/test_the_routing_limits_are_ordered_chart.py seals them.
+    # #685: the two Postgres connection keys moved to `templates/secrets.yaml`, so the -config diff also loses them. Only
+    # their key names are compared; a failure here names keys, never a line's value.
+    config_diff = _diff(_blank_realm(old_rest), _blank_realm(new_rest))
+    removed_keys = sorted(l[1:].strip().split(":", 1)[0] for l in config_diff if l.startswith("-"))
+    assert removed_keys == ["DATABASE_URL", "LANGGRAPH_POSTGRES_URI"], removed_keys
+    added_lines = [l for l in config_diff if not l.startswith("-")]
+    expected_added = [
         '+  MEM0_TELEMETRY: "False"',
         '+  LITELLM_LOCAL_MODEL_COST_MAP: "True"',
         '+  DATAHUB_TELEMETRY_ENABLED: "false"',
         '+  HF_HUB_DISABLE_TELEMETRY: "1"',
         '+  MENU_BLOCK_OVERLAY_DIRS: "/app/policy/overlays/sample/menu_blocks"',
         '+  IAGENT_TRACE_MODEL_TEXT: "off"',
+        '+  ROUTE_INTENT_TIMEOUT_S: "180"',
+        '+  ROUTE_INTENT_MODEL_TIMEOUT_S: "150"',
         '+  USER_ENTITLEMENT_CLAIM: "email"']
+
+    def _key(l: str) -> str:
+        return l[1:].strip().split(":", 1)[0]
+    unexpected = sorted({_key(l) for l in added_lines if l not in set(expected_added)})
+    absent = sorted({_key(l) for l in expected_added if l not in set(added_lines)})
+    assert not unexpected and not absent, (unexpected, absent)
+    in_order = added_lines == expected_added
+    assert in_order, "the added -config lines are the expected ones but not in the expected order"
     # 0.4.38: the reconcile Job's present-branch for an existing authz-id-svc mapper was rewritten
     # (chart-owned stale mapper migrated, not merely counted). The ONLY lines the base render may
     # lose from the Job are the old create-only check and its comment; nothing else is removed.
@@ -275,7 +321,8 @@ def test_base_render_differs_from_the_base_sha_only_by_the_explicit_env(base, ba
     # (b) a line that now lives, verbatim, in a body of that Secret. Anything else is a real removal.
     (bodies_doc,) = [d for d in yaml.safe_load_all(new_bodies) if d]
     moved_to_bodies = {ln.strip() for body in bodies_doc["stringData"].values() for ln in body.splitlines()}
-    assert moved_to_bodies, "positive control: the bodies Secret holds the moved request bodies"
+    n_moved = len(moved_to_bodies)
+    assert n_moved, "positive control: the bodies Secret holds the moved request bodies"
     removed = {
         r for r in removed
         if r not in moved_to_bodies
@@ -288,14 +335,38 @@ def test_base_render_differs_from_the_base_sha_only_by_the_explicit_env(base, ba
         "# After keycloak is up (restate-init is weight 0); before the syncs that assume identities.",
         "name: t-secrets",                                    # a broker's secretKeyRef moved to the bodies Secret
     }
-    assert removed <= {
+    # One env entry of the Job changed form: a literal value on the base sha (positive control), a
+    # reference now. Compared by NAME. The one removed line allowed for it is that entry's `value:` line,
+    # dropped here without being printed. Every env name of the Job is unchanged.
+    m = re.search(r"- name: KC_ADMIN_PASSWORD\n\s+(value: .+)\n", old_job)
+    assert m, "positive control: the base sha's KC_ADMIN_PASSWORD entry carried a literal value"
+    removed.discard(m.group(1).strip())
+
+    def _job_env(rendered: str) -> dict:
+        return {e["name"]: e for e in _job(rendered)["spec"]["template"]["spec"]["containers"][0]["env"]}
+
+    old_env, new_env = _job_env(old), _job_env(new)
+    old_names, new_names = list(old_env), list(new_env)
+    assert new_names == old_names, sorted(set(new_names) ^ set(old_names))
+    old_keys, new_keys = sorted(old_env["KC_ADMIN_PASSWORD"]), sorted(new_env["KC_ADMIN_PASSWORD"])
+    assert "value" in old_keys and "value" not in new_keys, (old_keys, new_keys)
+    ref = new_env["KC_ADMIN_PASSWORD"]["valueFrom"]["secretKeyRef"]
+    assert ref["key"] == "admin-password" and ref["name"].endswith("-realm-reconcile-bodies"), sorted(ref)
+    held = sorted(bodies_doc["stringData"])
+    assert "admin-password" in held, held
+    ref_names = [n for n, e in new_env.items() if "secretKeyRef" in e.get("valueFrom", {})]
+    assert ref_names == ["KC_ADMIN_PASSWORD"], ref_names
+    allowed = {
         "# Keycloak `sub` UUID. Does not overwrite an existing mapper: an operator who",
         "# deliberately changed one should not have it silently reverted by an upgrade.",
         'HAS=$(curl -sf -H "$AUTH" "$API/clients/$UUID/protocol-mappers/models" \\',
         "| grep -c 'authz-id-svc' || true)",
         'if [ "$HAS" = "0" ]; then',
         'echo "   present, mapper ok"',
-    }, removed
+    }
+    extra = removed - allowed
+    extra_keys = sorted(l.split(":", 1)[0].strip() for l in extra)
+    assert not extra_keys, extra_keys
 
 
 def test_the_scope_excludes_a_feature_the_oidc_change_never_touched(base, base_sha_base):
@@ -313,8 +384,10 @@ def test_the_scope_excludes_a_feature_the_oidc_change_never_touched(base, base_s
     out_old, out_new = _in_scope(old, outside), _in_scope(base, outside)
     if out_old == out_new:
         pytest.skip("no template outside the OIDC set differs between the base sha and now")
-    assert _line_diff(out_old, out_new), "outside-set documents differ but the line diff is empty"
-    assert _in_scope(old, tpls) != old and _in_scope(base, tpls) != base
+    n_outside = len(_line_diff(out_old, out_new))
+    assert n_outside, "outside-set documents differ but the line diff is empty"
+    scoped = _in_scope(old, tpls) != old and _in_scope(base, tpls) != base
+    assert scoped
     # the filtered renders carry none of the outside difference
     f_old, f_new = _in_scope(old, tpls), _in_scope(base, tpls)
     outside_lines = {l for l in _line_diff(out_old, out_new) if l[1:].strip()}
@@ -325,9 +398,11 @@ def test_the_scope_excludes_a_feature_the_oidc_change_never_touched(base, base_s
     rr = {"realm-reconcile-job.yaml"}
     # (the new ConfigMap and Secret repeat the generic metadata lines of the Job, so the Job's old lines do not subtract)
     rr_added = {f"+{l}" for l in _in_scope(base, rr).splitlines()}
-    assert any("volumeMounts:" in l for l in rr_added), "positive control: the realm-reconcile mount lines are derived"
+    has_mounts = any("volumeMounts:" in l for l in rr_added)
+    assert has_mounts, "positive control: the realm-reconcile mount lines are derived"
     leaked = (outside_lines & set(_line_diff(f_old, f_new))) - rr_added
-    assert not leaked, sorted(leaked)[:5]
+    leaked_keys = sorted({l[1:].split(":", 1)[0].strip() for l in leaked})[:5]
+    assert not leaked_keys, leaked_keys
 
 
 # ------------------------------------------------------------------ (b) one claim name
@@ -349,14 +424,16 @@ def test_the_claim_name_is_one_string_for_every_species(sandbox):
     assert um["config"]["claim.name"] == claim and um["config"]["user.attribute"] == claim
     assert um["config"]["access.token.claim"] == "true" and um["config"]["id.token.claim"] == "true"
 
-    assert realm["users"], "no import users"
-    for u in realm["users"]:
-        assert u["attributes"] == {claim: [u["email"]]}, u["username"]
+    n_users = len(realm["users"])
+    assert n_users, "no import users"
+    wrong = sorted(u["username"] for u in realm["users"] if u["attributes"] != {claim: [u["email"]]})
+    assert not wrong, wrong
 
 
 def test_the_brokered_users_attribute_is_the_same_claim(broker):
     script = _script(broker)
-    assert '"user.attribute": "authz_id"' in script and '"claim": "sub"' in script
+    missing = _missing(script, '"user.attribute": "authz_id"', '"claim": "sub"')
+    assert not missing, missing
 
 
 def test_the_bff_and_every_engine_load_the_config_that_carries_the_claim(sandbox):
@@ -386,23 +463,25 @@ def test_local_human_users_list_is_the_import_population(sandbox):
 def test_reconcile_gives_local_users_and_the_ui_client_the_attribute(sandbox):
     script = _script(sandbox)
     for who in ("alice", "bob", "carol", "agent-user"):
-        assert re.search(rf'ensure_attr "{re.escape(who)}" ', script), who
-    assert 'UN="platform-registrar"' in script and "ensure_attr $UN " in script
-    assert "authz-id-user" in script and '"unmanagedAttributePolicy":"ADMIN_EDIT"' in script
+        has_attr = bool(re.search(rf'ensure_attr "{re.escape(who)}" ', script))
+        assert has_attr, who
+    missing = _missing(script, 'UN="platform-registrar"', "ensure_attr $UN ", "authz-id-user",
+                       '"unmanagedAttributePolicy":"ADMIN_EDIT"')
+    assert not missing, missing
 
 
 def test_a_stale_service_mapper_claim_is_a_readback_failure(sandbox):
     s = _script(sandbox)
     # The chart's own pre-flip mapper is migrated; one the chart does not own still FAILS the readback.
-    assert "stale mapper from before the flip" in s
-    assert "operator-owned mapper, not migrated" in s
+    missing = _missing(s, "stale mapper from before the flip", "operator-owned mapper, not migrated")
+    assert not missing, missing
 
 
 # ------------------------------------------------------------------ (c) the IdP in the job
 
 def test_reconcile_renders_the_idp_the_mappers_and_the_first_login_flow(broker):
     s = _script(broker)
-    for frag in (
+    frags = (
         # BODY-specific: the readback loop repeats the short fragments, so they would pass vacuously.
         '"providerId":"oidc","enabled":true,"trustEmail":false,"storeToken":false',
         '"pkceEnabled":"true","pkceMethod":"S256","syncMode":"FORCE"',
@@ -412,18 +491,21 @@ def test_reconcile_renders_the_idp_the_mappers_and_the_first_login_flow(broker):
         '"identityProviderMapper": "oidc-username-idp-mapper"',
         '"template": "openddil.${CLAIM.preferred_username}"',
         "first%20broker%20login/copy",
-    ):
-        assert frag in s, frag
-    assert "https://openddil.cortex.edgy-solutions.com/idp/realms/openddil/.well-known" in s
+        "https://openddil.cortex.edgy-solutions.com/idp/realms/openddil/.well-known",
+    )
+    missing = _missing(s, *frags)
+    assert not missing, missing
 
 
 def test_the_client_secret_reaches_the_job_only_through_secretkeyref(broker):
     job = _job(broker)
     env = {e["name"]: e for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
     e = env["BROKER_OPENDDIL_CLIENT_SECRET"]
-    assert "value" not in e
+    has_value = "value" in e
+    assert not has_value
     assert e["valueFrom"]["secretKeyRef"] == {"name": "iagent-broker-openddil", "key": "client-secret"}
-    assert "iagent-broker-openddil" not in json.dumps(_config(broker))
+    leaked = "iagent-broker-openddil" in json.dumps(_config(broker))
+    assert not leaked
 
 
 # ------------------------------------------------------------------ (d) no auto-link survives
@@ -435,9 +517,8 @@ _LINK_PROVIDERS = ("idp-review-profile", "idp-auto-link", "idp-confirm-link",
 def test_rendered_guard_names_every_link_path_and_only_ever_writes_disabled(broker):
     s = _script(broker)
     guard = s[s.index("is_guarded() {"):s.index('echo "-- first-login flow')]
-    for p in _LINK_PROVIDERS:
-        assert f'"providerId":"{p}"' in guard, p
-    assert '"displayName":"Handle Existing Account"' in guard
+    missing = _missing(guard, *[f'"providerId":"{p}"' for p in _LINK_PROVIDERS], '"displayName":"Handle Existing Account"')
+    assert not missing, missing
     writes = re.findall(r"""sed 's/"requirement":"\[A-Z\]\*"/"requirement":"([A-Z]+)"/'""", s)
     assert writes and set(writes) == {"DISABLED"}, writes
 
@@ -487,8 +568,10 @@ curl() {{
 {body}
 """
     r = subprocess.run([_BASH, "-c", harness], capture_output=True, text=True, timeout=60)
-    assert r.returncode == 0, r.stderr
-    assert "disabled:" in r.stdout, (r.stdout, r.stderr)
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"the rendered guard exited {rc}; stderr {n_err} chars"
+    found = "disabled:" in r.stdout
+    assert found, f"the rendered guard printed no 'disabled:' line; stdout {len(r.stdout)} chars, stderr {n_err} chars"
     sent = [json.loads(l[4:]) for l in r.stderr.splitlines() if l.startswith("PUT ")]
     disabled = {x["id"] for x in sent}
     assert all(x["requirement"] == "DISABLED" for x in sent)
@@ -509,20 +592,31 @@ def test_enabled_broker_on_the_email_claim_fails_the_render():
 
 def _no_broker(out: str) -> None:
     job = json.dumps(_job(out))
-    assert "identity-provider" not in _script(out) and "BROKER_OPENDDIL" not in job
-    assert "openddil-first-login" not in out and "secretKeyRef" not in job
+    idp = "identity-provider" in _script(out)
+    broker_env = "BROKER_OPENDDIL" in job
+    assert not idp and not broker_env
+    # The one reference a broker-less Job carries is KC_ADMIN_PASSWORD's; any other would be a broker's.
+    # Compared by env NAME.
+    env = _job(out)["spec"]["template"]["spec"]["containers"][0]["env"]
+    refs = sorted(e["name"] for e in env if "secretKeyRef" in e.get("valueFrom", {}))
+    leaked = "openddil-first-login" in out
+    assert not leaked
+    assert refs == ["KC_ADMIN_PASSWORD"], refs
 
 
 def test_sandbox_renders_no_broker(sandbox, broker):
     _no_broker(sandbox)
-    assert "no existingSecret or clientSecret" not in _script(sandbox)  # disabled says nothing; enabled-without-secret says NOTE
-    assert "identity-provider" in _script(broker)  # the positive control: the same render, broker on
+    noted = "no existingSecret or clientSecret" in _script(sandbox)
+    assert not noted  # disabled says nothing; enabled-without-secret says NOTE
+    idp = "identity-provider" in _script(broker)
+    assert idp  # the positive control: the same render, broker on
 
 
 def test_enabled_broker_with_its_secret_renders_idp_mappers_flow_and_the_secretkeyref(broker):
     s = _script(broker)
-    assert "identity-provider" in s and 'BFLOW="openddil-first-login"' in s
-    assert '"identityProviderMapper": "oidc-user-attribute-idp-mapper"' in s
+    missing = _missing(s, "identity-provider", 'BFLOW="openddil-first-login"',
+                       '"identityProviderMapper": "oidc-user-attribute-idp-mapper"')
+    assert not missing, missing
     env = {e["name"]: e for e in _job(broker)["spec"]["template"]["spec"]["containers"][0]["env"]}
     assert env["BROKER_OPENDDIL_CLIENT_SECRET"]["valueFrom"]["secretKeyRef"] == {
         "name": _SECRET, "key": "client-secret"}
@@ -536,8 +630,10 @@ def test_enabled_broker_without_its_secret_renders_nothing_and_does_not_fail(san
                   *_set("keycloak.brokers.openddil.publicCA", True),
                   *_set("keycloak.brokers.openddil.existingSecret", ""))
     _no_broker(out)
-    assert "openddil enabled but no existingSecret or clientSecret: skipped" in _script(out)
-    assert "enabled but no existingSecret or clientSecret" not in _script(sandbox)  # sandbox (disabled) says nothing
+    skipped = "openddil enabled but no existingSecret or clientSecret: skipped" in _script(out)
+    assert skipped
+    noted = "enabled but no existingSecret or clientSecret" in _script(sandbox)
+    assert not noted  # sandbox (disabled) says nothing
 
 
 # ------------------------------------------------------------------ (g) onBehalfOf
@@ -545,8 +641,10 @@ def test_enabled_broker_without_its_secret_renders_nothing_and_does_not_fail(san
 def test_onbehalfof_names_a_declared_principal_whether_or_not_the_broker_renders(sandbox, broker):
     want = sorted(["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", _LIAISON_SUB,
                    "55555555-5555-4555-8555-555555555555"])
-    assert json.loads(_config(broker)["DELEGATE_ON_BEHALF_OF"])["svc:openddil"] == want
-    assert json.loads(_config(sandbox)["DELEGATE_ON_BEHALF_OF"])["svc:openddil"] == want  # broker off: still renders
+    got_broker = _obo(broker, "svc:openddil")
+    assert got_broker == want
+    got_sandbox = _obo(sandbox, "svc:openddil")
+    assert got_sandbox == want  # broker off: still renders
     # A name nobody declares is still refused.
     err = _render_fails(*_SANDBOX, *_set("keycloak.brokers.openddil.principals", []))
     assert "operator.atlantia" in err and "declared keycloak.brokers" in err
@@ -564,7 +662,8 @@ def test_the_openddil_delegate_may_act_for_every_declared_openddil_principal(san
     vs = yaml.safe_load((_REPO / _CHART / "values-sandbox.yaml").read_text(encoding="utf-8"))
     declared = {p["sub"] for p in vs["keycloak"]["brokers"]["openddil"]["principals"]}
     assert "55555555-5555-4555-8555-555555555555" in declared
-    assert set(json.loads(_config(sandbox)["DELEGATE_ON_BEHALF_OF"])["svc:openddil"]) == declared
+    got = set(_obo(sandbox, "svc:openddil"))
+    assert got == declared
 
 
 # ------------------------------------------------------------------ (h) grants bind to the sub
@@ -599,7 +698,9 @@ def test_regioneast_is_mapped_the_way_borduria_was_and_liaison_holds_the_approva
     by_id = {u["id"]: u for u in _users_yaml()}
     borduria = by_id["22222222-2222-4222-8222-222222222222"]
     regioneast = by_id["55555555-5555-4555-8555-555555555555"]
-    assert regioneast["groups"] == borduria["groups"] == ["openddil-maintainers"]
+    assert borduria["groups"] == ["openddil-maintainers"]
+    # 2026-12-11 architect directive: regioneast also joins the edge-02 choice group.
+    assert regioneast["groups"] == ["openddil-maintainers", "maint-approvers-edge-02"]
     assert regioneast["default"] == borduria["default"] == {"persona": "MECHANIC", "domains": ["MAINTENANCE"]}
     liaison = by_id[_LIAISON_SUB]
     # the dry run needs liaison to hold maint_fault_approval:edge-01; the supervisor group stays
@@ -621,11 +722,13 @@ def test_the_broker_is_disabled_in_the_base_and_on_by_reference_in_the_sandbox()
 
 def test_the_committed_sandbox_renders_the_broker_from_the_out_of_band_secret(committed):
     s = _script(committed)
-    assert "identity-provider" in s and 'BFLOW="openddil-first-login"' in s
+    missing = _missing(s, "identity-provider", 'BFLOW="openddil-first-login"')
+    assert not missing, missing
     env = {e["name"]: e for e in _job(committed)["spec"]["template"]["spec"]["containers"][0]["env"]}
     assert env["BROKER_OPENDDIL_CLIENT_SECRET"]["valueFrom"]["secretKeyRef"] == {
         "name": "openddil-broker-client", "key": "client-secret"}
-    assert "broker-openddil-client-secret" not in committed
+    leaked = "broker-openddil-client-secret" in committed
+    assert not leaked
 
 
 # ------------------------------------------------------------------ (i) authz_id defaults to email
@@ -650,13 +753,17 @@ def _local_users(rendered: str) -> dict[str, dict]:
 
 def test_every_local_user_gets_authz_id_equal_to_its_email_by_default(sandbox):
     users = _local_users(sandbox)
-    assert len(users) >= 5, users          # positive control: 4 imported + platform-registrar
+    n_users = len(users)
+    assert n_users >= 5, n_users           # positive control: 4 imported + platform-registrar
     assert {"alice", "bob", "carol", "agent-user", "platform-registrar"} <= set(users)
     for name, u in users.items():
-        assert u.get("email"), (name, u)
+        email = u.get("email")
+        assert email, (name, sorted(u))
         got = [v for k, v in u.items() if k in ("import", "job")]
-        assert got and all(v == u["email"] for v in got), (name, u)
-    assert users["alice"].keys() >= {"import", "job"} and "job" in users["platform-registrar"]
+        agree = bool(got) and all(v == u["email"] for v in got)
+        assert agree, (name, sorted(u))
+    alice_keys, registrar_keys = set(users["alice"]), set(users["platform-registrar"])
+    assert alice_keys >= {"import", "job"} and "job" in registrar_keys
 
 
 def test_an_explicit_authz_id_wins_over_the_email_default():
@@ -672,9 +779,10 @@ def test_an_explicit_authz_id_wins_over_the_email_default():
     assert users["alice"]["attributes"]["authz_id"] == ["E-1001"]
     assert users["bob"]["attributes"]["authz_id"] == ["bob@example.com"]
     s = _script(out)
-    assert 'ensure_attr "alice" "E-1001"' in s and 'ensure_attr $UN "E-9"' in s
-    assert 'ensure_attr "bob" "bob@example.com"' in s
-    assert json.loads(_config(out)["DELEGATE_ON_BEHALF_OF"])["svc:case-runner"] == ["E-9"]
+    missing = _missing(s, 'ensure_attr "alice" "E-1001"', 'ensure_attr $UN "E-9"', 'ensure_attr "bob" "bob@example.com"')
+    assert not missing, missing
+    got = _obo(out, "svc:case-runner")
+    assert got == ["E-9"]
 
 
 # ------------------------------------------------------------------ (c2) the stale-mapper migration, run
@@ -747,7 +855,8 @@ def _writes(r: subprocess.CompletedProcess) -> list[tuple[str, str, dict]]:
 @pytest.mark.parametrize("order", ["id-first", "id-last"])
 def test_a_pre_flip_chart_mapper_is_migrated_in_place(sandbox, order):
     r = _run_engine_d(sandbox, "[%s,%s,%s]" % (_OTHER_MAPPER, _mapper_json(order), _audience_mapper()))
-    assert r.returncode == 0, r.stderr
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"engine-D script exited {rc}; stderr {n_err} chars"
     w = _writes(r)
     assert [x[0] for x in w] == ["PUT"], w
     _, url, body = w[0]
@@ -761,23 +870,30 @@ def test_a_pre_flip_chart_mapper_is_migrated_in_place(sandbox, order):
 @pytest.mark.skipif(_BASH is None, reason="a POSIX bash is not available")
 def test_an_operator_mapper_is_never_touched(sandbox):
     r = _run_engine_d(sandbox, "[%s,%s]" % (_mapper_json("id-first", value="svc:somebody-else"), _audience_mapper()))
-    assert r.returncode == 0, r.stderr
-    assert _writes(r) == [], r.stderr
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"engine-D script exited {rc}; stderr {n_err} chars"
+    writes = _writes(r)
+    n_writes = len(writes)
+    assert n_writes == 0, n_writes
     assert "migrated" not in r.stdout
 
 
 @pytest.mark.skipif(_BASH is None, reason="a POSIX bash is not available")
 def test_a_mapper_already_on_the_claim_is_left_alone(sandbox):
     r = _run_engine_d(sandbox, "[%s,%s]" % (_mapper_json("id-first", name="authz_id"), _audience_mapper()))
-    assert r.returncode == 0, r.stderr
-    assert _writes(r) == [], r.stderr
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"engine-D script exited {rc}; stderr {n_err} chars"
+    writes = _writes(r)
+    n_writes = len(writes)
+    assert n_writes == 0, n_writes
     assert "present, mapper ok" in r.stdout
 
 
 @pytest.mark.skipif(_BASH is None, reason="a POSIX bash is not available")
 def test_a_missing_mapper_is_still_created(sandbox):
     r = _run_engine_d(sandbox, "[%s,%s]" % (_OTHER_MAPPER, _audience_mapper()))
-    assert r.returncode == 0, r.stderr
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"engine-D script exited {rc}; stderr {n_err} chars"
     w = _writes(r)
     assert [x[0] for x in w] == ["POST"], w
     assert w[0][1].endswith("/clients/uuid-1/protocol-mappers/models")
@@ -788,7 +904,8 @@ def test_a_missing_mapper_is_still_created(sandbox):
 def test_a_missing_bff_audience_mapper_is_added_with_the_served_audience(sandbox):
     """Without it on a service client the BFF refuses that client's tokens after the roll."""
     r = _run_engine_d(sandbox, "[%s,%s]" % (_mapper_json("id-first", name="authz_id"), _OTHER_MAPPER))
-    assert r.returncode == 0, r.stderr
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"engine-D script exited {rc}; stderr {n_err} chars"
     w = _writes(r)
     assert [x[0] for x in w] == ["POST"], w
     _, url, body = w[0]
@@ -804,8 +921,11 @@ def test_control_a_present_bff_audience_mapper_is_left_alone(sandbox):
     operator's name. No write: the repair keys on what is emitted, never on the name."""
     r = _run_engine_d(sandbox, "[%s,%s,%s]" % (_mapper_json("id-first", name="authz_id"), _OTHER_MAPPER,
                                               _audience_mapper()))
-    assert r.returncode == 0, r.stderr
-    assert _writes(r) == [], r.stderr
+    rc, n_err = r.returncode, len(r.stderr)
+    assert rc == 0, f"engine-D script exited {rc}; stderr {n_err} chars"
+    writes = _writes(r)
+    n_writes = len(writes)
+    assert n_writes == 0, n_writes
 
 
 # ------------------------------------------------------------------ (i) local humans: create, parity, join, groups
@@ -837,12 +957,14 @@ def email_claim() -> str:
 def test_reconcile_creates_a_missing_local_human_under_either_claim(sandbox, email_claim, who):
     for label, rendered in (("authz_id", sandbox), ("email", email_claim)):
         blocks = _create_lines(_script(rendered), who)
-        assert len(blocks) == 1, f"{who} has no create-if-absent in the reconcile job under claim {label}"
+        n_blocks = len(blocks)
+        assert n_blocks == 1, f"{who} has no create-if-absent in the reconcile job under claim {label}"
         # the create body carries the demo password, so it is a file in the bodies Secret; the script sends it
-        assert f'-d @"$BODIES/user-{who}.json"' in blocks[0]
+        sends = _missing(blocks[0], f'-d @"$BODIES/user-{who}.json"')
+        assert not sends, sends
         body = _bodies(rendered)[f"user-{who}.json"]
-        assert f'"username":"{who}"' in body and f'"email":"{who}@example.com"' in body
-        assert '"enabled":true' in body and '"temporary":false' in body
+        missing = _missing(body, f'"username":"{who}"', f'"email":"{who}@example.com"', '"enabled":true', '"temporary":false')
+        assert not missing, missing
 
 
 def test_every_local_human_is_in_the_import_and_in_a_reconcile_create(sandbox):
@@ -852,7 +974,8 @@ def test_every_local_human_is_in_the_import_and_in_a_reconcile_create(sandbox):
     script = _script(sandbox)
     for name in listed:
         assert name in imported, f"{name} is in localHumanUsers but not in the realm import"
-        assert _create_lines(script, name), f"{name} is in localHumanUsers but the reconcile never creates it"
+        n_creates = len(_create_lines(script, name))
+        assert n_creates, f"{name} is in localHumanUsers but the reconcile never creates it"
 
 
 def _users_yaml() -> list[dict]:
@@ -885,7 +1008,7 @@ def test_the_walkers_hold_alices_groups_and_default_and_nothing_else(who):
     cap_only = {g for r in rows.values() for g in (r.get("grant_to_groups") or []) if not cells.get(g)}
     assert cap_only & set(alice["groups"]), "positive control: alice holds a capability-only group"
     mirrored = [g for g in alice["groups"] if g not in cap_only]
-    assert len(mirrored) == 12, mirrored                                 # positive control: the set is non-trivial (11: + maint-tier-ack-edge-01, ruling 2026-10-11; + maint-tier-ack-edge-02, 2026-10-27; 12: + obsolescence-deciders, ruling 2026-11-10 "the walkers mirror alice")
+    assert len(mirrored) == 10, mirrored                                 # positive control: the set is non-trivial (10: the two maint-tier-ack groups, 11 and 12 before, were retired on 2026-12-10, unused since 2026-10-28; incl. obsolescence-deciders, ruling 2026-11-10 "the walkers mirror alice")
     held = [g for g in walker["groups"] if g not in cap_only]
     assert set(held) == set(mirrored) and len(held) == len(mirrored)
     assert walker["default"] == alice["default"]
@@ -941,7 +1064,8 @@ def test_truststore_a_existing_secret_mounts_a_secret_volume_and_renders_no_conf
     assert m["readOnly"] is True
     (v,) = [v for v in pod["spec"]["volumes"] if v["name"] == "truststore"]
     assert v.get("secret") == {"secretName": "leaf-trust"} and "configMap" not in v, v
-    assert [d for d in _docs(out) if "truststore" in d["metadata"]["name"]] == []
+    ts_docs = sorted(d["metadata"]["name"] for d in _docs(out) if "truststore" in d["metadata"]["name"])
+    assert not ts_docs, ts_docs
     assert "checksum/truststore" in pod["metadata"]["annotations"]
 
 
@@ -966,13 +1090,15 @@ def test_truststore_c2_the_configmap_alone_is_still_a_source():
 
 def test_truststore_d_setting_capem_fails_with_the_removal_message():
     err = _render_fails(*_SANDBOX, *_TRUST_ON, *_set("keycloak.truststore.caPem", "x"))
-    assert "caPem was removed" in err and "keycloak.truststore.existingSecret" in err
+    said = "caPem was removed" in err and "keycloak.truststore.existingSecret" in err
+    assert said
 
 
 def test_truststore_e_disabled_renders_no_truststore_volume_or_env(sandbox):
     out = sandbox
     pod = _kc_pod(out)
-    assert "KC_TRUSTSTORE_PATHS" not in out
+    hit = "KC_TRUSTSTORE_PATHS" in out
+    assert not hit
     assert all(v["name"] != "truststore" for v in pod["spec"]["volumes"])
     assert "annotations" not in pod["metadata"] or "checksum/truststore" not in pod["metadata"]["annotations"]
 

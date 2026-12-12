@@ -31,8 +31,8 @@ Usage (sandbox cluster up, port-forwards established):
   MINIO_ENDPOINT=http://localhost:19000 \
   WEAVIATE_URL=http://localhost:18080 \
   JENA_URL=http://localhost:13030 \
-  AWS_ACCESS_KEY_ID=minio-sandbox \
-  AWS_SECRET_ACCESS_KEY=minio-sandbox-secret \
+  AWS_ACCESS_KEY_ID=<the minioBucketInit access key> \
+  AWS_SECRET_ACCESS_KEY=<the minioBucketInit secret key> \
   pytest tests/routing/test_canonical_pipeline.py -v
 """
 from __future__ import annotations

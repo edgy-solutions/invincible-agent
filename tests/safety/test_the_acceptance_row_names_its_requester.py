@@ -108,9 +108,9 @@ class _Client:
         return {}
 
     def runner_posts(self):
-        # the `opened_task` question to the case is not a dispatch; only `run/send` opens one
+        # the `opened_task_now` question to the case is not a dispatch; only `run/send` opens one
         return [p for p in self.posts if "/WorkflowRunner/" in p["url"]
-                and not p["url"].endswith("/opened_task")]
+                and not p["url"].endswith("/opened_task_now")]
 
 
 @pytest.mark.asyncio
@@ -240,7 +240,7 @@ def test_both_consumers_read_the_turns_own_envelope():
     direct = [c for c in ast.walk(tree) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
               and c.func.id == "_stream_direct_outcome"]
     assert [{k.arg: ast.unparse(k.value) for k in c.keywords}.get("bundle") for c in direct] \
-        == ["_artifact_bundle"]
+        == ["_artifact_bundle", "_artifact_bundle"]  # the pick's site and the re-run's
     opener = _fn(tree, "_open_safety_acceptance")
     builds = [c for c in ast.walk(opener) if isinstance(c, ast.Call)
               and ast.unparse(c.func) == "acceptance_request.acceptance_trigger"]

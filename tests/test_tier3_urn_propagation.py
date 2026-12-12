@@ -181,13 +181,13 @@ def test_resolve_subject_extracts_instance_id_from_provenance(supervisor_mod):
     # 2026-09-05 (eligibility trace) added the 8th — the CLASS-level removals engine-o's
     # productive-option gate made, so "what survived" and "what was taken out" are both
     # carried. Updated here in the same commit that grew the tuple, per the note above.
-    assert len(result) == 8, (
+    assert len(result) == 9, (
         f"_resolve_subject returns (uri, conf, reasoning, instance_id, "
-        f"candidates, abstention_reason, instance_label, excluded) — length 8. "
+        f"candidates, abstention_reason, instance_label, excluded) — length 9, the 9th being instance_read. "
         f"Got tuple of length {len(result)}: {result!r}"
     )
     (subject_uri, confidence, reasoning, instance_id,
-     _candidates, _abstention, instance_label, _excluded) = result
+     _candidates, _abstention, instance_label, _excluded, _instance_read) = result
     assert isinstance(_excluded, list), (
         "the eligibility trace must always be a list — a None here becomes a silent "
         "'nothing was excluded', which is the exact ambiguity it exists to remove"
@@ -228,7 +228,7 @@ def test_resolve_subject_empty_instance_id_when_no_provenance(supervisor_mod):
             _FakeCtx(), "What procedure data module covers X", "MAINTENANCE"
         )
 
-    _, _, _, instance_id, _, _, _, _ = result
+    _, _, _, instance_id, _, _, _, _, _ = result
     assert instance_id == "", (
         f"When provenance is None, instance_id must be empty string "
         f"(not None). Got {instance_id!r}."
@@ -257,7 +257,7 @@ def test_resolve_subject_empty_instance_id_when_instance_resolved_false(supervis
             _FakeCtx(), "Fetch absent_table_xyz", "DATA_ENGINEERING"
         )
 
-    _, _, _, instance_id, _, _, _, _ = result
+    _, _, _, instance_id, _, _, _, _, _ = result
     assert instance_id == "", (
         f"When provenance.instance_resolved=False, instance_id must be "
         f"empty (not None). This is the structural negative-control "
@@ -277,9 +277,9 @@ def test_resolve_subject_empty_instance_id_on_resolve_failure(supervisor_mod):
             _FakeCtx(), "Anything", "MAINTENANCE"
         )
 
-    assert len(result) == 8, "the unreachable path must return the SAME arity as the happy path"
+    assert len(result) == 9, "the unreachable path must return the SAME arity as the happy path"
     (subject_uri, confidence, reasoning, instance_id,
-     _candidates, _abstention, instance_label, _excluded) = result
+     _candidates, _abstention, instance_label, _excluded, _instance_read) = result
     assert instance_label == "", "the failure path must fill instance_label too, not drop it"
 
     assert subject_uri == "UNKNOWN"

@@ -14,6 +14,7 @@ import shutil
 import pytest
 
 from tests.test_oidc_broker_chart import _BROKER_OFF, _CHART, _REPO, _SANDBOX, _docs, _render, _render_fails, _set
+from tests._render_repr import shown
 
 pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm not installed")
 
@@ -63,12 +64,12 @@ def _bff_env(rendered: str) -> dict:
 
 @pytest.fixture(scope="module")
 def sandbox() -> str:
-    return _render(*_SANDBOX, *_BROKER_OFF, *_ALL_ON)
+    return shown(_render(*_SANDBOX, *_BROKER_OFF, *_ALL_ON))
 
 
 @pytest.fixture(scope="module")
 def base() -> str:
-    return _render(*_BROKER_OFF, *_ALL_ON, *_BASE_OWNER)
+    return shown(_render(*_BROKER_OFF, *_ALL_ON, *_BASE_OWNER))
 
 
 def _served(rendered: str) -> dict[str, dict]:

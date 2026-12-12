@@ -232,8 +232,9 @@ def test_the_env_path_is_honoured_on_every_call(tmp_path, monkeypatch):
     assert cb.load_delegates() == {}
 
 
-def test_the_real_policy_file_gives_the_one_row():
-    assert cb.load_delegates(str(REPO / "policy" / "gateway_delegates.yaml")) == {SVC: frozenset({ROUTE})}
+def test_the_real_policy_file_gives_its_engine_o_rows():
+    assert cb.load_delegates(str(REPO / "policy" / "gateway_delegates.yaml")) == {
+        SVC: frozenset({ROUTE}), "svc:case-runner": frozenset({"declared_query"})}
 
 
 # -- the route ----------------------------------------------------------------------------------

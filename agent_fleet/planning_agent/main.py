@@ -51,46 +51,46 @@ STORE = PlanStore(build_seed())
 # ─────────────────────────────────────────────────────────────────────────────
 
 VERBS: list[dict[str, Any]] = [
-    {"fn": "plan_cost_curve", "verb": "mesh:planCostCurve", "input_uri": IDP + "Portfolio",
+    {"fn": "plan_cost_curve", "verb": "mesh:planCostCurve", "capability": "planning", "input_uri": IDP + "Portfolio",
      "desc": "Time-phased funding requirement per fiscal period, split capex/expense, against the governed cap line. Answers spend-versus-plan: are we spending more than planned. NOT whether commitments cover requirements - that is planFundingGap. NOT site change-load, which is disruption rather than money - that is planSiteLoad. OWNS the phrasings: over budget, overspent, exceeds the cap, capex versus expense, how the money is phased.",
      "synonyms": ["cost curve", "spend by quarter", "over budget", "underwater", "capital plan", "time-phased spend"]},
-    {"fn": "plan_funding_gap", "verb": "mesh:planFundingGap", "input_uri": IDP + "Portfolio",
+    {"fn": "plan_funding_gap", "verb": "mesh:planFundingGap", "capability": "planning", "input_uri": IDP + "Portfolio",
      "desc": "Required minus committed funding per organization or initiative per period. Answers commitments-versus-requirements: do commitments cover what is required, who owes what they have not committed. NOT spend against a plan or cap - that is planCostCurve. NOT what nothing is working on - that is planCoverageGap, which is never about money. OWNS the phrasings: underfunded, funding short, under-committed, has not put up their share.",
      "synonyms": ["funding gap", "unfunded", "shortfall", "who is paying", "commitment gap"]},
-    {"fn": "plan_site_load", "verb": "mesh:planSiteLoad", "input_uri": IDP + "Site",
+    {"fn": "plan_site_load", "verb": "mesh:planSiteLoad", "capability": "planning", "input_uri": IDP + "Site",
      "desc": "Concurrent change-load per site per period against that site's governance-defined saturation threshold. NOT a labour or headcount measure. Answers which sites are affected, when, and which exceed their threshold. OWNS the phrasings: which sites are affected, who is taking the hit, overloaded, over capacity, slammed, which sites are carrying the most change.",
      "synonyms": ["site load", "overloaded sites", "change saturation", "which sites are hammered"]},
-    {"fn": "plan_dependency_violations", "verb": "mesh:planDependencyViolations", "input_uri": IDP + "Portfolio",
+    {"fn": "plan_dependency_violations", "verb": "mesh:planDependencyViolations", "capability": "planning", "input_uri": IDP + "Portfolio",
      "desc": "Scheduling dependencies whose successor violates its FS/SS/FF/SF constraint plus lag, with the shortfall in days. CONSTRAINT EVALUATION over the whole portfolio, taking NO project parameter: it answers 'which sequencing rules are currently broken', and returns NOTHING when the schedule is clean. Does NOT answer what one named item depends on, waits on, or feeds into - that is a traversal and belongs to planDependencyNeighborhood, which reports every neighbour whether or not anything is violated. A question naming ONE item is almost never this verb. OWNS the phrasings: which dependencies are violated, what is out of sequence, which constraints are broken, how many days short.",
      "synonyms": ["broken dependency", "sequence violation", "constraint violation", "out of sequence", "schedule conflict"]},
-    {"fn": "plan_dependency_neighborhood", "verb": "mesh:planDependencyNeighborhood", "input_uri": IDP + "Portfolio",
+    {"fn": "plan_dependency_neighborhood", "verb": "mesh:planDependencyNeighborhood", "capability": "planning", "input_uri": IDP + "Portfolio",
      "desc": "Every dependency neighbour of one item on the named side (upstream = what it waits on, downstream = what waits on it), each carrying its own satisfied/violated/unresolvable state. TRAVERSAL, not constraint evaluation: it reports every edge with its answer, where planDependencyViolations reports only the subset currently failing. Answers 'what does this wait on' truthfully when nothing is violated.",
      "synonyms": ["what blocks this", "what does this depend on", "predecessors", "successors", "what waits on this", "dependency chain", "upstream", "downstream", "knock-on"]},
-    {"fn": "plan_commit_scenario", "verb": "mesh:planCommitScenario", "input_uri": IDP + "Portfolio",
+    {"fn": "plan_commit_scenario", "verb": "mesh:planCommitScenario", "capability": "planning", "input_uri": IDP + "Portfolio",
      "desc": "Commit a scenario to baseline with a REQUIRED rationale, producing a decision record: the ops as disposed items, the rationale as the override-reason, the alternatives as the considered-set. MUTATES — it is the one verb that writes, and it refuses without a reason.",
      "synonyms": ["commit this", "approve the scenario", "make it the plan", "adopt this", "sign off", "lock it in", "accept the change"]},
-    {"fn": "plan_maturity_grid", "verb": "mesh:planMaturityGrid", "input_uri": IDP + "Capability",
+    {"fn": "plan_maturity_grid", "verb": "mesh:planMaturityGrid", "capability": "planning", "input_uri": IDP + "Capability",
      "desc": "Capability by site maturity level versus target, from the latest append-only assessment at or before an as-of date. The word target here means a MATURITY LEVEL, never a funding target - a question about money versus target is planCostCurve or planFundingGap. OWNS the phrasings: maturity versus target, where are we against where we said we would be.",
      "synonyms": ["maturity", "capability level", "assessment grid", "how mature"]},
-    {"fn": "plan_capability_path", "verb": "mesh:planCapabilityPath", "input_uri": IDP + "Capability",
+    {"fn": "plan_capability_path", "verb": "mesh:planCapabilityPath", "capability": "planning", "input_uri": IDP + "Capability",
      "desc": "The projects maturing a capability ordered by completion, against the plateaus of every process it enables. Answers which projects advance a capability and by when. OWNS the phrasings: who is doing the work on it, what gets this to target, which projects mature this, what is the path for that capability.",
      "synonyms": ["capability path", "what matures this", "how do we get this capability"]},
-    {"fn": "plan_process_evolution", "verb": "mesh:planProcessEvolution", "input_uri": IDP + "BusinessProcess",
+    {"fn": "plan_process_evolution", "verb": "mesh:planProcessEvolution", "capability": "planning", "input_uri": IDP + "BusinessProcess",
      "desc": "A business process's plateaus on a timeline with the capabilities enabling it and their maturity trajectory. Answers how a process evolves over time and which capabilities enable it. OWNS the phrasings: where is it headed, how does this evolve, what feeds it, what has to be in place for it, show the plateaus.",
      "synonyms": ["process evolution", "plateaus", "how does this process change", "target state"]},
-    {"fn": "plan_tech_footprint", "verb": "mesh:planTechFootprint", "input_uri": IDP + "Technology",
+    {"fn": "plan_tech_footprint", "verb": "mesh:planTechFootprint", "capability": "planning", "input_uri": IDP + "Technology",
      "desc": "The capabilities a technology enables and the projects it participates in, with their windows.",
      "synonyms": ["technology footprint", "where is this used", "what depends on this tech"]},
-    {"fn": "plan_schedule", "verb": "mesh:planSchedule", "input_uri": IDP + "Portfolio",
+    {"fn": "plan_schedule", "verb": "mesh:planSchedule", "capability": "planning", "input_uri": IDP + "Portfolio",
      "desc": "Initiative to phase to project rows with planned and actual intervals. The timeline's data.",
      "synonyms": ["schedule", "timeline", "gantt", "what is happening when", "projects in window"]},
-    {"fn": "plan_coverage_gap", "verb": "mesh:planCoverageGap", "input_uri": IDP + "Portfolio",
+    {"fn": "plan_coverage_gap", "verb": "mesh:planCoverageGap", "capability": "planning", "input_uri": IDP + "Portfolio",
      "desc": "What nothing is working on. Capabilities no project contributes to, and the processes those gaps leave exposed, reported separately from processes with no capability modelled at all. An absence query about the plan's STRUCTURE. NEVER a money question despite the word gap - funding shortfalls are planFundingGap and spend is planCostCurve. OWNS the phrasings: nobody is working on, no project is advancing, processes with no capability behind them.",
      "synonyms": ["coverage gap", "what is not covered", "gaps", "nobody is working on", "uncovered capabilities", "blind spots"]},
-    {"fn": "plan_diff", "verb": "mesh:planDiff", "input_uri": IDP + "Portfolio",
+    {"fn": "plan_diff", "verb": "mesh:planDiff", "capability": "planning", "input_uri": IDP + "Portfolio",
      "desc": "The consequences of one plan state versus another — what improved, what degraded, each with a computed magnitude and the named things affected. Never a before-and-after of two states: a comparison, so the price of a change is visible beside its benefit.",
      "synonyms": ["diff", "what changed", "consequences", "trade-off", "compare scenarios", "what does this cost"]},
-    {"fn": "plan_session_changes", "verb": "mesh:planSessionChanges", "input_uri": IDP + "Portfolio",
+    {"fn": "plan_session_changes", "verb": "mesh:planSessionChanges", "capability": "planning", "input_uri": IDP + "Portfolio",
      "desc": "The ops accumulated in a scenario rendered as a change log. The meeting's memory.",
      "synonyms": ["what changed", "session changes", "what did we decide", "summarize session"]},
 ]
@@ -159,6 +159,7 @@ async def lifespan(app: FastAPI):
                     name="engine_p_planning",
                     description=v["desc"],
                     verb=v["verb"],
+                    capability=v["capability"],
                     input_uri=v["input_uri"],
                     output_uri=measures.OUTPUT_URI[v["fn"]],
                     verb_synonyms=v["synonyms"],
@@ -224,6 +225,7 @@ async def lifespan(app: FastAPI):
                     "answer reaches a verb."
                 ),
                 verb="mesh:resolveInstance",
+                capability="entity-resolution",
                 input_uri="http://invincible-agent/mesh#InstanceIdentifier",
                 output_uri="http://invincible-agent/mesh#InstanceResolution",
                 verb_synonyms=["which site", "which initiative", "which project",
@@ -267,6 +269,7 @@ async def lifespan(app: FastAPI):
                     "nobody attempted enumeration."
                 ),
                 verb="mesh:enumerateInstances",
+                capability="entity-resolution",
                 input_uri="http://invincible-agent/mesh#InstanceClass",
                 output_uri="http://invincible-agent/mesh#InstanceEnumeration",
                 verb_synonyms=["which sites", "list capabilities", "what projects",
@@ -640,7 +643,9 @@ def resolve_instance(req: ResolveInstanceRequest) -> dict[str, Any]:
                     "score": round(score, 4),
                 })
     out.sort(key=lambda c: c["score"], reverse=True)
-    return {"candidates": out[:10]}
+    # `truncated` (ruled 2026-12-03): true when more than ten matched, so the caller never reads
+    # one carrier of a word in a cut list as the only one. Absent means not cut.
+    return {"candidates": out[:10], "truncated": len(out) > 10}
 
 
 # ---------------------------------------------------------------------------

@@ -18,6 +18,7 @@ input_uri: http://invincible-agent/fin#Program
 output_uri: http://invincible-agent/mesh#StatefulSupportResponse
 owner_persona: PROGRAM_FINANCE_ANALYST
 domains: [PROGRAM_FINANCE]
+capability: program-finance   # the Topaz-decided capability that gates this verb; SDK v0.9.29 requires it
 cost_class: high          # three inner mesh calls plus a synthesis node
 requires_human_approval: false
 timeout_s: 120

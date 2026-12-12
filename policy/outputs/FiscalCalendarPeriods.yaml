@@ -1,0 +1,7 @@
+# What the list of fiscal periods declares: one record per period of the declared calendar, with
+# no amounts.
+output: "http://invincible-agent/fin#FiscalCalendarPeriods"
+grain: [period]
+dimensions: {}
+period: {label: "Period", refers_to: {class: "http://invincible-agent/fin#FiscalPeriod"}, calendar: dataset}
+measures: {}

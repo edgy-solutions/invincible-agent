@@ -343,7 +343,7 @@ def _literal_fallback_reasons(path: Path) -> tuple[set[str], set[str]]:
     consulted by membership test rather than ever assigned to the traced name itself.
     `instance_not_found` is exactly this shape in dynamic_supervisor.py -- it reaches
     `_fb_reason` only through the tuple-unpacked local `subject_abstention_reason`
-    (`_resolve_subject`'s 8-tuple return), never as a literal assigned to `_fb_reason`, so
+    (`_resolve_subject`'s tuple return), never as a literal assigned to `_fb_reason`, so
     the walk cannot find it. `test_every_fallback_reason_the_producers_can_emit_is_in_
     ROUTE_REASON_CODES` below asserts this gap by name rather than silently reporting a
     narrower census than it claims to.

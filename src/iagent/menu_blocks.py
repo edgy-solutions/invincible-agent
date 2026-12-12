@@ -38,11 +38,15 @@ Cached per the three env values (menu dirs, measure overlay dirs, measure seed d
 """
 from __future__ import annotations
 
+import logging
 import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 _OVERLAY_ENV = "MENU_BLOCK_OVERLAY_DIRS"
 _MEASURE_OVERLAY_ENV = "MEASURE_VERB_OVERLAY_DIRS"
@@ -54,6 +58,17 @@ _LIST_FIELDS = ("persona_fit", "domain_fit")
 _CACHE: dict = {}
 _ROWS_CACHE: dict = {}
 _BUILTINS_CACHE: dict = {}
+# key -> monotonic time of a build that left a unit unread (contract unavailable); such a build is
+# re-read at most once per interval, so the units appear once the contract is readable.
+_BUILTINS_UNREAD: dict = {}
+BUILTINS_REREAD_SECONDS = 60.0
+_monotonic = time.monotonic
+
+
+def _log_unreadable(source: str, exc: BaseException) -> None:
+    """The served reason is the exception's type only, because a person reads it. The log carries
+    its text and its cause: a type alone does not say which import or file failed."""
+    logger.error("%s could not be read: %s: %s", source, type(exc).__name__, exc, exc_info=exc)
 
 
 @dataclass(frozen=True)
@@ -112,6 +127,7 @@ def _read_dir(d: Path, prefixes) -> dict[str, dict]:
         try:
             raw = yaml.safe_load(p.read_text(encoding="utf-8"))
         except (yaml.YAMLError, OSError, UnicodeDecodeError) as exc:
+            _log_unreadable(f"menu block {p.name}", exc)
             out[p.stem] = {"reason": f"unreadable: {type(exc).__name__}"}
             continue
         why = _problem(raw, prefixes)
@@ -146,12 +162,22 @@ def _measure_rows() -> list:
 
 def _builtin_measures() -> list:
     """The built-in measures their engine lists: ONE `load_askable_builtins()` per
-    `_cache_key()`. Raises whatever the loader raises; a failed load is not cached."""
+    `_cache_key()`. Raises whatever the loader raises; a failed load is not cached. A build in
+    which a unit could not be read is held only `BUILTINS_REREAD_SECONDS`, then read again."""
     key = _cache_key()
-    if key not in _BUILTINS_CACHE:
-        from agent_fleet.finance_agent.measure_verbs import load_askable_builtins
-        _BUILTINS_CACHE[key] = list(load_askable_builtins())
-    return _BUILTINS_CACHE[key]
+    if key in _BUILTINS_CACHE:
+        at = _BUILTINS_UNREAD.get(key)
+        if at is None or _monotonic() - at < BUILTINS_REREAD_SECONDS:
+            return _BUILTINS_CACHE[key]
+    from agent_fleet.finance_agent.measure_verbs import load_askable_builtins
+    unread: list[str] = []
+    built = list(load_askable_builtins(unreadable=unread))
+    if unread:
+        _BUILTINS_UNREAD[key] = _monotonic()
+    elif _BUILTINS_UNREAD.pop(key, None) is not None:
+        logger.info("askable measures now show their units: the dataset contract can be read")
+    _BUILTINS_CACHE[key] = built
+    return built
 
 
 def _measure_blocks() -> dict[str, dict]:
@@ -193,7 +219,8 @@ def compose() -> MenuBlocks:
                     if not d.is_dir():
                         raise OSError(f"{d} is not a directory")
                     rows.update(_read_dir(d, prefixes))
-            except OSError:
+            except OSError as exc:
+                _log_unreadable("a menu block dir", exc)
                 unreadable = True
         if unreadable:
             result = MenuBlocks(False)
@@ -202,6 +229,7 @@ def compose() -> MenuBlocks:
                 if measures:
                     rows.update(_measure_blocks())
             except Exception as exc:  # the loader raises MeasureVerbError and others
+                _log_unreadable("measure_verbs", exc)
                 result = MenuBlocks(False, [], [
                     {"source": "measure_verbs", "reason": f"unreadable: {type(exc).__name__}"}])
                 rows = None
@@ -231,6 +259,7 @@ def clear_cache() -> None:
     _CACHE.clear()
     _ROWS_CACHE.clear()
     _BUILTINS_CACHE.clear()
+    _BUILTINS_UNREAD.clear()
 
 
 @dataclass(frozen=True)
@@ -272,6 +301,7 @@ def askable() -> AskableMeasures:
                         for r in rows]
             read = True
         except Exception as exc:
+            _log_unreadable("measure_verbs", exc)
             declared = []
             invalid.append({"source": "measure_verbs",
                             "reason": f"unreadable: {type(exc).__name__}"})
@@ -284,6 +314,7 @@ def askable() -> AskableMeasures:
                    for e in _builtin_measures()]
         read = True
     except Exception as exc:
+        _log_unreadable("measure_builtins", exc)
         builtin = []
         invalid.append({"source": "measure_builtins",
                         "reason": f"unreadable: {type(exc).__name__}"})

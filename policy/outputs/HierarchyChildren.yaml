@@ -1,0 +1,8 @@
+# What the list of children of a work breakdown element declares: one record per element, not
+# dated, with no amounts.
+output: "http://invincible-agent/fin#HierarchyChildren"
+grain: [element]
+dimensions:
+  element: {label: "WBS element", refers_to: {class: "http://invincible-agent/fin#WBSElement"}}
+period: none
+measures: {}

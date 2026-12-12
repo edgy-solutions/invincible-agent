@@ -150,19 +150,29 @@ HOPS: list[tuple[str, str, str, str, tuple[str, ...]]] = [
     # engine-fin's /measure/{fn}, which uses it only for the program-visibility check
     # (_require_visible) and reaches no mint -- a hop like 20-21, not a second chain. Shipped
     # without registration; fin found it red on master 2a042971.
-    ("23 · onto the wire to engine-fin /measure/{fn} (the finance measure relay)",
-     GATEWAY, "finance_measure", "<dict>", ("current_user.authz_id",)),
+    # #603 gave its post a second caller, the drill download, so the post moved into
+    # _finance_engine_post: 23 and 25 hand the edge's claim to it, and 26 is the wire. The
+    # helper's parameter is REQUIRED (see REQUIRED_IDENTITY).
+    ("23 · the finance measure relay, into the post to engine-fin",
+     GATEWAY, "finance_measure", "_finance_engine_post", ("current_user.authz_id",)),
     # Hop 24: the CDRL picker (#365). The BFF names the caller to engine-fin's /cdrl_profiles,
     # which asks the can_export rail per profile as that caller and lists only what it grants.
     # It reaches no mint: a hop like 20-21 and 23, not a second chain.
     ("24 · onto the wire to engine-fin /cdrl_profiles (the CDRL picker)",
      GATEWAY, "export_cdrl_profiles", "<dict>", ("current_user.authz_id",)),
+    ("25 · the drill download, into the post to engine-fin",
+     GATEWAY, "finance_drill_rows_download", "_finance_engine_post", ("current_user.authz_id",)),
+    ("26 · onto the wire to engine-fin /measure/{fn} and /drill_rows/download",
+     GATEWAY, "_finance_engine_post", "<dict>", (FIELD,)),
 ]
 
 #: Hops whose identity parameter has NO default, so omission is a TypeError at the call, which is
 #: strictly stronger than the chain's ``""`` convention. Keyed by hop label; the OMIT arm holds
 #: these to "no default" instead of "defaults to ''".
-REQUIRED_IDENTITY: set[str] = {"19 · onto the wire to /enumerate_instances from the BFF"}
+REQUIRED_IDENTITY: set[str] = {
+    "19 · onto the wire to /enumerate_instances from the BFF",
+    "26 · onto the wire to engine-fin /measure/{fn} and /drill_rows/download",
+}
 
 #: Sites that READ the identity without naming it under :data:`FIELD` -- ``getattr`` with a
 #: default. Sealed by name, because ``getattr(config, "user_email", "")`` is strictly worse than

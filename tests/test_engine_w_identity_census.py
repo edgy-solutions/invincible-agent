@@ -486,9 +486,9 @@ def test_THE_CENSUS_LABELS_A_HIT_BY_THE_SOURCE_THE_GATE_DECIDES_ON():
 
 
 def test_EVERY_TOOL_AN_AGENT_IS_HANDED_SEARCHES_THROUGH_THE_CENSUSED_FUNCTION():
-    """The census speaks for ``retrieve_gated_chunks``. service.py also holds an OUTER
-    ``search_knowledge_base`` with its own search and its own copy of the gate, which ignores
-    ``KNOWLEDGE_SEARCH_VIA_MESH``; it is dead today (no agent is handed it). Every function named
+    """The census speaks for ``retrieve_gated_chunks``. service.py once held an OUTER
+    ``search_knowledge_base`` with its own search and its own copy of the gate, which ignored
+    ``KNOWLEDGE_SEARCH_VIA_MESH``; it was dead and is deleted. Every function named
     in a ``tools=[...]`` must call ``retrieve_gated_chunks``, or the census measures a function the
     agent does not use."""
     tree = ast.parse(_SERVICE.read_text(encoding="utf-8"))

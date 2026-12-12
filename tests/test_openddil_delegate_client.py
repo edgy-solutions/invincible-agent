@@ -51,6 +51,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests._render_repr import shown
 
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = "helm/invincible-agent"
@@ -164,7 +165,7 @@ def _client_segments(script: str) -> dict[str, list[str]]:
 
 @pytest.fixture(scope="module")
 def sandbox_render() -> str:
-    return _render(*_SANDBOX_ARGS)
+    return shown(_render(*_SANDBOX_ARGS))
 
 
 @pytest.fixture(scope="module")
@@ -172,7 +173,7 @@ def base_render() -> str:
     """The base values.yaml ALONE, no overlay — this must render on its own (the STOP finding
     this amendment resolves: onBehalfOf's referential check used to require principals that only
     exist in the sandbox overlay's nonInteractiveUsers)."""
-    return _render()
+    return shown(_render())
 
 
 @pytest.fixture(scope="module")
@@ -198,7 +199,7 @@ def base_sha_render() -> str:
             capture_output=True, text=True, encoding="utf-8", timeout=300,
         )
         assert r.returncode == 0, f"base-sha render failed:\n{r.stderr[-1500:]}"
-        return r.stdout
+        return shown(r.stdout)
 
 
 def _sandbox_claim() -> str:

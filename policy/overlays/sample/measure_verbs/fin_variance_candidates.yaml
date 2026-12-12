@@ -1,0 +1,51 @@
+# SAMPLE -- invented in this repo to prove the variance-candidates row on the synthetic EV fixture
+# (docs/contracts/finance-overlays.md, the fin_variance_selection section). A deployment replaces it
+# with its own. It RANKS every variance by size under the selection the program declares and chooses
+# none. A dataset row always reads its asset as the caller, so it answers only a caller who holds the
+# reader grant on the URN below.
+measure_id: fin_variance_candidates
+verb: finVarianceCandidates
+name: Variance candidates
+description: >-
+  Every cost, schedule and completion variance of the program, ranked by size under the selection
+  the program declares. It lists candidates and chooses none; which ones to review is for the
+  people responsible for the program.
+synonyms:
+  - variance candidates
+  - biggest variances
+anti_synonyms:
+  - actual cost flow
+  - estimate at completion
+inputs:
+  params: {program_id: {required: true}, period: {required: true}}
+  dataset:
+    urn: "urn:li:dataset:(urn:li:dataPlatform:s3,ev_fixture,PROD)"
+    banner: "SYNTHETIC earned-value fixture, not a real program."
+    contract: ev_fixture
+    levels: [program_id, control_account, work_package]
+    value:
+      variances: {planned: bcws, earned: bcwp, actual: acwp, budget: bac, estimate: eac_reported}
+computation:
+  module: agent_fleet.finance_agent.measure_modules.variance_candidates
+  function: variance_candidates
+  version: "1.0.0"
+  derived_from:
+    authority: Test fixture, no external method
+    clause: Variances ranked by size, none chosen
+    citation: name-only
+    transcription: >-
+      CV is earned less actual, SV earned less planned, VAC budget less estimate; each ranked by its
+      absolute amount
+render:
+  shape: INSTANCES_BY_PROPERTY
+  value_label: Variance candidates
+menu:
+  subject: "fin:DeclaredMeasureSeries"
+  archetype: "mesh:InstancesByProperty"
+  persona_fit: [PROGRAM_FINANCE_ANALYST]
+  domain_fit: [PROGRAM_FINANCE]
+policy:
+  status: sample
+  cells: [PROGRAM_FINANCE]
+  granted_by: seed
+  reason: a sample row proving the variance candidates on the synthetic EV fixture

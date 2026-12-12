@@ -36,8 +36,10 @@ ROW_URN = "urn:li:dataset:(urn:li:dataPlatform:s3,ev_fixture,PROD)"
 PROGRAM = seed.PROGRAM_ID
 ALLOWED, DENIED = "alice@example.com", "mallory@example.com"
 THRESHOLD = Decimal("0.05")
-OTHERS = ["fin_eac_trend", "fin_ev_cumulative", "fin_flow_acwp", "fin_flow_eac_variance", "fin_tcpi",
-          "fin_vac_cpi"]
+OTHERS = ["fin_flow_acwp_for_period", "fin_flow_version_amount",
+          "fin_flow_version_difference", "fin_waterfall_cost_variance",
+          "fin_eac_trend", "fin_ev_cumulative", "fin_flow_acwp", "fin_flow_eac_variance", "fin_tcpi",
+          "fin_vac_cpi", "fin_variance_candidates"]
 
 
 class Gate:

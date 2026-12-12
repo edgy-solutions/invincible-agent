@@ -1,0 +1,7 @@
+# One record is one item's dependency neighbourhood, from plan_dependency_neighborhood: a single
+# flat dict (the item, the direction, and a `neighbors` list), not a list of records.
+output: http://invincible-agent/mesh#DependencyNeighborhoodSet
+grain: []
+dimensions: {}
+period: none
+measures: {}

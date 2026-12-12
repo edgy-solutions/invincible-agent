@@ -72,7 +72,15 @@ def _labels() -> tuple[str, ...]:
         from fiscal_calendar import default_calendar
     except ImportError:
         from agent_fleet.finance_agent.fiscal_calendar import default_calendar
-    return default_calendar().labels
+    labels = default_calendar().labels
+    if labels:
+        return labels
+    # None, or several. Several: the one the deployment's dataset contract names.
+    try:
+        from asset_inputs import dataset_calendar_labels
+    except ImportError:
+        from agent_fleet.finance_agent.asset_inputs import dataset_calendar_labels
+    return dataset_calendar_labels()
 
 
 def fiscal_periods() -> tuple[str, ...]:
@@ -160,7 +168,7 @@ class Program:
     name: str
     #: Budget at completion — the total budgeted cost of all authorized work.
     bac: float
-    value_unit: str = "USD"
+    value_unit: str
 
 
 @dataclass(frozen=True)

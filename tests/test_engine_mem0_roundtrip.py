@@ -136,26 +136,24 @@ def _weaviate_running_on_network(name: str, network: str) -> bool:
         return False
 
 
-_skip_reasons = []
-if not _docker_available():
-    _skip_reasons.append("Docker not available")
-if not _ollama_reachable():
-    _skip_reasons.append(f"Ollama not reachable at {_OLLAMA_BASE_URL}")
-if not _network_exists(_WEAVIATE_NETWORK):
-    _skip_reasons.append(f"Docker network '{_WEAVIATE_NETWORK}' not present")
-_weaviate_container = _WEAVIATE_HTTP_HOST.split(":")[0]
-if not _weaviate_running_on_network(_weaviate_container, _WEAVIATE_NETWORK):
-    _skip_reasons.append(
-        f"Weaviate container '{_weaviate_container}' not running on '{_WEAVIATE_NETWORK}'"
-    )
+pytestmark = pytest.mark.live
 
-pytestmark = [
-    pytest.mark.live,
-    pytest.mark.skipif(
-        bool(_skip_reasons),
-        reason="mem0 round-trip prerequisites missing: " + "; ".join(_skip_reasons),
-    ),
-]
+
+@pytest.fixture(scope="module", autouse=True)
+def _requires_mem0_prerequisites():
+    """Asked when a live test runs, never at import: the live mark deselects after import."""
+    missing = []
+    if not _docker_available():
+        missing.append("Docker not available")
+    if not _ollama_reachable():
+        missing.append(f"Ollama not reachable at {_OLLAMA_BASE_URL}")
+    if not _network_exists(_WEAVIATE_NETWORK):
+        missing.append(f"Docker network '{_WEAVIATE_NETWORK}' not present")
+    container = _WEAVIATE_HTTP_HOST.split(":")[0]
+    if not _weaviate_running_on_network(container, _WEAVIATE_NETWORK):
+        missing.append(f"Weaviate container '{container}' not running on '{_WEAVIATE_NETWORK}'")
+    if missing:
+        pytest.skip("mem0 round-trip prerequisites missing: " + "; ".join(missing))
 
 
 # ---------------------------------------------------------------------------

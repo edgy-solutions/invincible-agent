@@ -1,0 +1,59 @@
+# TEST FIXTURE -- notional program C (tests/fixtures/fin_program_c), never shipped, not wired into any chart.
+# Every name in it is invented. It is the worked example of a contract with its own column names (`roles`),
+# its own 13-period calendar (`program_c_13p`), two versions of its figures (`scenario`) and the budget in
+# work-package form (`task_budget`, determined by `task_code`: one value per task, summed). Two columns,
+# `vendor` and `note`, are carried and read by nothing. Period amounts, never cumulative.
+contract_id: program_c
+version: "1.0.0"
+status: sample
+ratified_by: owner
+
+grain: [task_code, acct_period, scenario]
+scope: project
+
+dependencies:
+  - {by: project, determines: [project_title]}
+  - {by: task_code, determines: [org_unit, cost_account, task_budget]}
+
+period:
+  column: acct_period
+  calendar: program_c_13p
+
+hierarchy: [org_unit, cost_account, task_code]
+
+version_dimension:
+  column: scenario
+  values: [BASELINE, FORECAST]
+
+roles:
+  budget: task_budget
+  planned: pv_usd
+  earned: ev_usd
+  actual: ac_usd
+  program_name: project_title
+
+columns:
+  - {name: project, type: string, required: true, nullable: false}
+  - {name: project_title, type: string, required: true, nullable: false}
+  - {name: org_unit, type: string, required: true, nullable: false}
+  - {name: cost_account, type: string, required: true, nullable: false}
+  - {name: task_code, type: string, required: true, nullable: false}
+  - {name: acct_period, type: string, required: true, nullable: false}
+  - {name: scenario, type: string, required: true, nullable: false}
+  - {name: pv_usd, type: numeric, unit: USD, required: true, nullable: false, additive_over: [task_code, acct_period]}
+  - {name: ev_usd, type: numeric, unit: USD, required: true, nullable: false, additive_over: [task_code, acct_period]}
+  - {name: ac_usd, type: numeric, unit: USD, required: true, nullable: false, additive_over: [task_code, acct_period]}
+  - {name: task_budget, type: numeric, unit: USD, required: true, nullable: false, additive_over: [task_code]}
+  - {name: vendor, type: string, required: false, nullable: true}
+  - {name: note, type: string, required: false, nullable: true}
+
+rules:
+  missing_column: "a required column, or a column a measure row names, is absent"
+  wrong_type: "a column is not of the type the contract declares"
+  null_value: "a null in a column that is read"
+  non_finite: "a NaN or infinity in a numeric column that is read"
+  period_outside_calendar: "a period outside the vocabulary"
+  varies_within_path: "under `per_path: once`, a path's rows carry different amounts"
+  version_outside_list: "a row whose version is not in the contract's declared `version_dimension` values"
+  duplicate_key: "more than one row for one grain tuple"
+  not_determined_by: "one value of a dependency's `by` column carries two values of a column it determines, within one version"

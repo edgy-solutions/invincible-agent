@@ -57,6 +57,11 @@ PRESENTATION_AGENT_SVC_URL = os.getenv("PRESENTATION_AGENT_SVC_URL", "http://iag
 ONTOLOGY_SERVICE_URL = os.getenv("ONTOLOGY_SERVICE_URL", "http://iagent-engine-o:8084")
 DATA_ANALYST_URL = os.getenv("DATA_ANALYST_URL", "http://iagent-data-analyst:8089")
 
+# How long a trigger waits for an engine run, also sent to the engine: a run handed to Restate ends
+# before its caller stops waiting (the architect, 2026-11-28).
+_ENGINE_TIMEOUT_S = 300
+_RUN_DEADLINE = {"X-Run-Deadline-S": str(_ENGINE_TIMEOUT_S)}
+
 # The test persona the Engine A smoke runs for. Same shape as the resolver corpus's
 # IA_CORPUS_ON_BEHALF_OF: a real persona, set by whoever materialises the asset; no default,
 # because a default here would be exactly the stand-in ruling (b) forbids.
@@ -119,11 +124,14 @@ def trigger_restate_analyst() -> dict:
             "dataset_id": "default",
             "user_email": _smoke_person(),
         },
-        timeout=300,
-        headers=outbound_auth_headers(
-            client_id=os.getenv("SUPERVISOR_CLIENT_ID", "iagent-supervisor"),
-            secret_env="SUPERVISOR_CLIENT_SECRET",
-        ),
+        timeout=_ENGINE_TIMEOUT_S,
+        headers={
+            **outbound_auth_headers(
+                client_id=os.getenv("SUPERVISOR_CLIENT_ID", "iagent-supervisor"),
+                secret_env="SUPERVISOR_CLIENT_SECRET",
+            ),
+            **_RUN_DEADLINE,
+        },
     )
     response.raise_for_status()
     return response.json()
@@ -222,7 +230,8 @@ def trigger_neo4j_expert(context) -> dict:
     response = requests.post(
         f"{NEO4J_EXPERT_SVC_URL}/query_graph",
         json={"user_query": "What are the common tools?", "persona": "MECHANIC"}, # Dummy payload for now as it wasn't specified
-        timeout=300,
+        headers=_RUN_DEADLINE,
+        timeout=_ENGINE_TIMEOUT_S,
     )
     response.raise_for_status()
     
@@ -280,11 +289,14 @@ def trigger_data_analyst(context) -> dict:
     response = requests.post(
         f"{DATA_ANALYST_URL}/analyze_data",
         json={"user_query": "Show me the top 5 tables by size", "persona": "DATA_STEWARD", "domain": "DATA_ENGINEERING", "user_id": "test_user"}, # Dummy payload
-        timeout=300,
-        headers=outbound_auth_headers(
-            client_id=os.getenv("SUPERVISOR_CLIENT_ID", "iagent-supervisor"),
-            secret_env="SUPERVISOR_CLIENT_SECRET",
-        ),
+        timeout=_ENGINE_TIMEOUT_S,
+        headers={
+            **outbound_auth_headers(
+                client_id=os.getenv("SUPERVISOR_CLIENT_ID", "iagent-supervisor"),
+                secret_env="SUPERVISOR_CLIENT_SECRET",
+            ),
+            **_RUN_DEADLINE,
+        },
     )
     response.raise_for_status()
     

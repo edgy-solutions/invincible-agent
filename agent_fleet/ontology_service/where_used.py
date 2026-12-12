@@ -57,6 +57,7 @@ except ImportError:  # repo layout
     from agent_fleet.utils.slot_declarations import derive_slots  # type: ignore[no-redef]
 
 VERB = "mesh:whereIsThisPartUsed"
+CAPABILITY = "knowledge-lookup"
 DOMAIN = "SUSTAINMENT"
 INPUT_URI = "http://internal/sustainment/product#Part"
 OUTPUT_URI = "http://invincible-agent/mesh#WhereUsedSet"

@@ -1,0 +1,12 @@
+# One record is one failure mode on the part asked about, from what_failed_on_this_part;
+# `entity_id` is the mode and the label says so. `contribution` is the count of failures in that
+# mode, and each failure record carries one mode, so the counts sum to the total and the shares
+# (`share_of_total`) mean something: additive over `entity_id`.
+output: http://internal/sustainment/safety#FailureRecordSet
+grain: [entity_id]
+dimensions:
+  entity_id: {label: Failure mode, refers_to: attribute}
+period: none
+max_n: 10
+measures:
+  contribution: {label: Failures, unit: failures, additive_over: [entity_id]}

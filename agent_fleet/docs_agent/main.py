@@ -104,6 +104,7 @@ VERBS: List[Dict[str, Any]] = [
         #
         # One wrong form, two wrong outcomes, no error anywhere.
         "verb": "mesh:explain",
+        "capability": "knowledge-lookup",
         "input_uri": f"{MESH}DocPage",
         "output_uri": f"{DOCS}DocExplanation",
         "desc": (
@@ -215,6 +216,7 @@ async def lifespan(app: FastAPI):
             result = register_engine_to_mesh(
                 name=f"engine_docs_{v['fn']}",
                 verb=v["verb"],
+                capability=v["capability"],
                 input_uri=v["input_uri"],
                 output_uri=v["output_uri"],
                 # DERIVED FROM THE LOOP VARIABLE, and the value is identical today because

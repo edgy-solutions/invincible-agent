@@ -4,6 +4,7 @@
 # replaces it whole.
 measure_id: fin_funding_status
 source: seed
+unit: USD
 reason: contract carries no funding lines yet
 ratified_by: owner
 name: Funding status

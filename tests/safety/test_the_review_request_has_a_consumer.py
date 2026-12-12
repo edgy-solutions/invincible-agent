@@ -329,7 +329,7 @@ def test_the_gateway_calls_the_service_the_runtime_registers():
     wf_src = (_REPO / "agent_fleet" / "restate_analyst"
               / "workflow_runner.py").read_text(encoding="utf-8")
     gw_src = (_REPO / "src" / "iagent" / "gateway.py").read_text(encoding="utf-8")
-    assert 'Workflow("WorkflowRunner")' in wf_src
+    assert 'workflow_runner = Workflow("WorkflowRunner", ' in wf_src
     assert "/WorkflowRunner/" in gw_src, (
         "the gateway no longer calls WorkflowRunner — the review_request consumer is "
         "unreachable and R-076 has recurred in the same place"

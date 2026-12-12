@@ -97,3 +97,15 @@ def test_a_bad_value_refuses(bad):
 def test_the_flag_in_an_env_map_refuses(key):
     err = _fails("--set", f"{key}.{_VAR}=durable", *_SUP)
     assert "cortexBff.answerPath" in err
+
+
+def test_the_sandbox_file_carries_durable():
+    # The sandbox file, rendered as-is, puts the BFF on the durable path: a setting kept only in
+    # the release history is dropped by the next roll that does not retype it (architect, 12-11).
+    sandbox = ("-f", str(_CHART / "values-sandbox.yaml"))
+    docs = _render(*sandbox)
+    assert list(_env(_bff(docs)).values()) == [["durable"]]
+    # Control: the same render with only that one key reset carries no answer path, so the value
+    # above comes from the sandbox file's `cortexBff.answerPath` and nowhere else.
+    reset = _render(*sandbox, "--set", "cortexBff.answerPath=null")
+    assert all(not _env(d) for d in _deployments(reset))

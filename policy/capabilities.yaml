@@ -1,0 +1,60 @@
+# OpenDDIL's capability file: the ids, SDK Protocol grouping and not-yet-released names.
+# HAND-WRITTEN. A verb's capability is NOT here: each action declares its own where it is
+# declared (`capability=` / a table row / a manifest), and scripts/generate_capability_file.py
+# refuses an action with none. Protocols are declared in the SDK repo, so their map stays here.
+# Output: policy/generated/capabilities.openddil.yaml. The finance engine reads the ids at load, to check an
+# overlay measure's declared `policy.capability` (so the agent image copies this file).
+
+capabilities:
+  - id: program-finance
+    title: Program finance measures
+  - id: cost-analysis
+    title: Cost analysis
+  - id: planning
+    title: Planning and capability roadmaps
+  - id: safety-risk
+    title: Hazards, failures and risk
+  - id: sustainment
+    title: Sustainment knowledge
+  - id: knowledge-lookup
+    title: Lookups across the knowledge graph
+  - id: entity-resolution
+    title: Find and list instances
+  - id: data-analysis
+    title: Analyse a dataset
+  - id: metadata-catalog
+    title: Dataset and lineage metadata
+  - id: canvas
+    title: Canvases and their seeding
+  - id: mesh-access
+    title: Governed access to graph, vectors, artifacts and data (SDK)
+  - id: identity-delegation
+    title: Acting for a person by declared delegation (SDK)
+
+# SDK Protocol -> capability id, or `none`
+protocols:
+  Embedder: mesh-access
+  MeshArtifacts: mesh-access
+  MeshData: mesh-access
+  MeshGraph: mesh-access
+  MeshGraphWriter: mesh-access
+  MeshOntology: mesh-access
+  MeshOntologyWriter: mesh-access
+  MeshVectors: mesh-access
+  MeshVectorsWriter: mesh-access
+  SystemOfRecordConnector: mesh-access
+  SystemOfRecordQuery: mesh-access
+
+# Named by the SDK source but absent from the pinned release. The file states what the pinned
+# release provides; the generator refuses a name here once the installed package has it
+# (move it to `protocols:`).
+not_yet_released:
+  - name: InboundTokenSource
+    capability: identity-delegation
+    source: "iagent-mesh-sdk mcp_server/bff_tools.py"
+  - name: JWKSKeySource
+    capability: identity-delegation
+    source: "iagent-mesh-sdk mcp_server/bff_tools.py"
+  - name: TokenExchanger
+    capability: identity-delegation
+    source: "iagent-mesh-sdk mcp_server/bff_tools.py"
