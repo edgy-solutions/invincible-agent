@@ -388,8 +388,8 @@ Each quote below was copied from the code; its place is in the comment beside it
 | `` is personal data; a dimension's values are `` <!-- agent_fleet/utils/dataset_contracts.py:612 --> | load | a `personal_data` column is listed as a dimension | take it out of `dimensions` |
 | `` is neither `{class: <URI>}` nor `attribute` `` <!-- agent_fleet/utils/dataset_contracts.py:353 --> | load | `refers_to` is some other word, or a CURIE | write a full URI or `attribute` |
 | `` is additive over `` ... `` which no column declares `` <!-- agent_fleet/utils/dataset_contracts.py:429 --> | load | `additive_over` names a column the contract has not declared | name a declared column |
-| `` row {mid!r}: group_by/filter: only a dataset series row or a state row `` <!-- agent_fleet/finance_agent/measure_verbs.py:702 --> | load | `group_by` or `filter` on a row that is neither a dataset series row nor a state row | remove the control, or draw the row as a series |
-| `` inputs.params.group_by.max is `` ... `` it is an integer from 1 to 3 `` <!-- agent_fleet/finance_agent/measure_verbs.py:718 --> | load | `max` is missing, zero, above 3 or not an integer | an integer from 1 to 3 |
+| `` row {mid!r}: group_by/filter: only a dataset series row or a state row `` <!-- agent_fleet/finance_agent/measure_verbs.py:739 --> | load | `group_by` or `filter` on a row that is neither a dataset series row nor a state row | remove the control, or draw the row as a series |
+| `` inputs.params.group_by.max is `` ... `` it is an integer from 1 to 3 `` <!-- agent_fleet/finance_agent/measure_verbs.py:755 --> | load | `max` is missing, zero, above 3 or not an integer | an integer from 1 to 3 |
 | `{"refused": "bad_control", ...}` <!-- agent_fleet/finance_agent/grouping.py:34 --> | request | a control has the wrong shape (a duplicate, a non-list, an empty `in`) | send the shape in adding-a-measure-by-declaration.md section 6 |
 | `{"refused": "dimension_not_offered", ...}` <!-- agent_fleet/finance_agent/grouping.py:100,102 --> | request | the dimension is not offered (unknown, personal, the scope, the period, or undeclared) | name a dimension the contract declares |
 | `{"refused": "value_not_offered", ...}` <!-- agent_fleet/finance_agent/grouping.py:117 --> | request | a filter value is not one the person can read | pick a value from the person's own |
@@ -509,10 +509,10 @@ Quoted from `agent_fleet/finance_agent/measure_verbs.py`, for the built rules of
 
 | the refusal | when | the cause | the fix |
 |---|---|---|---|
-| `` imports `` ... `` ; a measure module imports only `` <!-- agent_fleet/finance_agent/measure_verbs.py:1282 --> | start | the module imports something off the list | remove the import; compute with `Decimal` and the standard library only |
-| `` declares no VERSION, so it has no manifest `` <!-- agent_fleet/finance_agent/measure_verbs.py:1287 --> | start | no `VERSION` in the module | add `VERSION = "1.0.0"` |
-| `` row says version `` ... `` the two must agree `` <!-- agent_fleet/finance_agent/measure_verbs.py:1291 --> | start | the row's `computation.version` differs from `VERSION` | make them equal |
-| `` has no function `` <!-- agent_fleet/finance_agent/measure_verbs.py:1294 --> | start | the row names a function the module lacks | fix the name |
+| `` imports `` ... `` ; a measure module imports only `` <!-- agent_fleet/finance_agent/measure_verbs.py:1321 --> | start | the module imports something off the list | remove the import; compute with `Decimal` and the standard library only |
+| `` declares no VERSION, so it has no manifest `` <!-- agent_fleet/finance_agent/measure_verbs.py:1327 --> | start | no `VERSION` in the module | add `VERSION = "1.0.0"` |
+| `` row says version `` ... `` the two must agree `` <!-- agent_fleet/finance_agent/measure_verbs.py:1330 --> | start | the row's `computation.version` differs from `VERSION` | make them equal |
+| `` has no function `` <!-- agent_fleet/finance_agent/measure_verbs.py:1334 --> | start | the row names a function the module lacks | fix the name |
 
 There are no refusals to list for the proposed parts, because they are not in the code.
 
