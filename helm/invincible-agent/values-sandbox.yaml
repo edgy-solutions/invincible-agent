@@ -798,7 +798,11 @@ cortexUi:
     # a255a8e and saf's #356 export routes -- never ahead of the image that reads exportable_states.
     # 0.4.89 (cortex-ui/master's pin packet, 2026-11-14): `exportRange` goes on with cortex 312064b,
     # the first pinned image that reads it; the BFF's range form (saf's #364) is already on master.
-    VITE_FEATURES: "canvasExport,ingest,promotionRuns,reviewExport,exportRange"
+    # 2026-12-12 (architect via Chris): `answerControls` goes on in the same roll as
+    # cortexBff.rerun.enabled below. Cortex 0.4.9 (pinned since 0.4.99) draws a card's settings as
+    # live controls (cortex d90902b). The server half is the re-run, and its fix for a setting's
+    # label and display value (#742) is in 0.4.99.
+    VITE_FEATURES: "canvasExport,ingest,promotionRuns,reviewExport,exportRange,answerControls"
     # 2026-10-10, rev 186b: cortex #6 sends `frontend_version` on /interview/stream only when this
     # is "true" (docker-entrypoint.sh at 865c080 filters it to "true"/""). Its platform half, IA
     # #27, rolled in 186 and reads a request with or without it, so this is the switch, not a
@@ -839,6 +843,11 @@ cortexBff:
   # with --set, and a roll without it would have put the sandbox back on Dagster unannounced. Carried
   # here by the architect's order of 2026-12-11. It renders only with supervisorService.enabled (above).
   answerPath: durable
+  # Step 2 re-run of one card (2026-12-12, architect via Chris). This serves the controls block, the
+  # re-run field on /orchestrate and the values search. It is on with cortex's `answerControls`
+  # (frontend env above), and never ahead of it. The per-person limit stays at the base default, 2.
+  rerun:
+    enabled: true
   # CPU limit 2, not the base 500m. One GET /me/entitlements costs ~2.6 s of CPU: ~37 Topaz directory
   # calls, each building its own httpx.Client. At 500m the pod was throttled in 40% of periods, and the
   # UI's 15 s entitlements timeout expired on every attempt (2026-11-12 incident). At 2 it was 4%.
