@@ -5,13 +5,20 @@ for production lot 9" from engine cost to engine A's fallback, and nothing in th
 This file drives each of perf's 28 questions through the real deterministic layer (engine O's
 `resolve()` with the real `instance_resolution`, the supervisor's `_classify_route`, the real
 `execute_subtask` disposition, and the gateway's route projection) and asserts the route perf
-recorded on 0.4.93 (`fixtures/the_28_routes.yaml`).
+recorded (`fixtures/the_28_routes.yaml`).
+
+WHICH RUN: one run, chart 0.4.99, 2026-12-11, through the durable answer path. The route and the model's readings (the class and
+instance identifier ClassifyDomainIntent returned, the classes and verbs its prompts offered, the
+verb ClassifyPredicate resolved) were recorded together, so every one of the 28 rows is asserted.
+The instances a provider answered with, the served classes and the registered verbs were not
+recorded; they stay derived in the fixture, each with a derivation line.
 
 WHAT IT CANNOT SEE: a change in a prompt or in the model's reading (ExtractIntent,
 DecomposeQuery, ClassifyDomainIntent, ClassifyPredicate) or in the live graph is not seen,
-because those are INPUTS here (the fixture's `derived` block), not things the test runs.
-27 of the 28 rows offer one class, and every matched row offers one verb. So a change that makes
-the wrong class or verb win among several is not seen either.
+because those are INPUTS here (the fixture's `recorded_inputs`), not things the test runs.
+21 of the 28 rows offer more than one class and 20 offer more than one verb, but the classifier
+is stubbed to return the recorded choice. So a change that makes the wrong class or verb win
+among several is still not seen; what the test sees is a change in what happens after the choice.
 
 Each row also asserts `instance_match`, whether the name matched: the route alone hides a lost
 instance wherever the model's class is already the recorded subject.
@@ -25,6 +32,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import socket
 import sys
 from pathlib import Path
@@ -44,7 +52,6 @@ _SUP_PATH = _REPO / "src" / "iagent" / "defs" / "dynamic_supervisor.py"
 
 _DOC = yaml.safe_load(_FIXTURE.read_text(encoding="utf-8"))
 ROWS = _DOC["rows"]
-_MODEL_DEPENDENT = {"t2-findSchema-idp-Column-1", "t4-traceLineage-idp-Dataset-3"}
 _FALLBACK_ENGINE = "Engine A (generalist fallback)"
 
 
@@ -63,22 +70,46 @@ def test_the_fixture_has_set28s_ids_in_order_and_its_hash():
 
 def test_every_identifier_is_words_of_its_question():
     for r in ROWS:
-        ident = r["derived"]["instance_identifier"]["value"]
+        ident = r["recorded_inputs"]["instance_identifier"]
         if ident is not None:
-            assert ident.lower() in r["question"].lower(), (r["id"], ident)
+            # Part by part: the model wrote "effectivity_date in parts_master" as parts_master.effectivity_date.
+            parts = [p for p in re.split(r"[.\s]+", ident.lower()) if p]
+            assert parts and all(p in r["question"].lower() for p in parts), (r["id"], ident)
 
 
 def test_every_row_has_recorded_and_every_derived_value_a_derivation():
     for r in ROWS:
         assert r.get("recorded"), r["id"]
-        for k in ("subject_uri", "verb_iri", "engine", "route_status", "reason_code", "fallback"):
+        assert "recorded_inputs" in r, r["id"]
+        for k in ("subject_uri", "verb_iri", "engine", "route_status", "reason_code", "fallback", "instance_match"):
             assert k in r["recorded"], (r["id"], k)
         for name, v in r["derived"].items():
             assert (v.get("derivation") or "").strip(), (r["id"], name)
 
 
-def test_the_model_dependent_rows_are_exactly_these_two():
-    assert {r["id"] for r in ROWS if r.get("model_dependent")} == _MODEL_DEPENDENT
+def test_no_row_is_skipped():
+    params = _params()
+    assert len(params) == 28
+    assert all(not p.marks for p in params)
+    assert not any("model_dependent" in r for r in ROWS)
+
+
+def test_the_recorded_class_is_in_the_recorded_pool_and_the_verb_among_the_candidates():
+    for r in ROWS:
+        ri = r["recorded_inputs"]
+        if not ri["class_pool"]:
+            continue
+        # The class the model chose, not the route's subject: a matched instance replaces that class with its own.
+        assert ri["class_uri"] in ri["class_pool"], (r["id"], "class")
+        if ri["predicate"]["classify_called"]:
+            assert r["recorded"]["verb_iri"] in [v["verb_iri"] for v in ri["verb_candidates"]], (r["id"], "verb")
+
+
+def test_the_recorded_verb_is_the_one_the_recorded_classifier_resolved():
+    for r in ROWS:
+        ri = r["recorded_inputs"]
+        if ri["predicate"]["classify_called"] and r["recorded"]["route_status"] == "matched":
+            assert r["recorded"]["verb_iri"] == ri["predicate"]["resolved_verb_iri"], r["id"]
 
 
 # ── the harness ──────────────────────────────────────────────────────────────────────────
@@ -204,12 +235,24 @@ def _provider(row):
     return lambda term: [_mk(c) for c in derived]
 
 
+def _inputs(row):
+    """The model's readings for a row: recorded, except on the one row where no classifier call ran."""
+    d, ri = row["derived"], row["recorded_inputs"]
+    if "class_uri" in d:
+        return (d["class_uri"]["value"], d["instance_identifier"]["value"], d["class_pool"]["value"],
+                d["predicate"]["value"])
+    pr = ri["predicate"]
+    body = {"resolved_verb_iri": pr["resolved_verb_iri"], "confidence_score": pr["confidence_score"],
+            "classify_called": pr["classify_called"],
+            "candidate_verb_iris": [v["verb_iri"] for v in ri["verb_candidates"]],
+            "reasoning": "recorded"}
+    return ri["class_uri"], ri["instance_identifier"], ri["class_pool"], body
+
+
 def _drive(row, sup, main, monkeypatch):
     d = row["derived"]
-    pool_uris = d["class_pool"]["value"]
+    class_uri, ident, pool_uris, predicate_body = _inputs(row)
     served = frozenset(d["served_classes"]["value"])
-    class_uri = d["class_uri"]["value"]
-    ident = d["instance_identifier"]["value"]
     domains = list(row["domains"] or [])
     ispec = d["instances"]
     find = _provider(row) if ident is not None else None
@@ -267,7 +310,6 @@ def _drive(row, sup, main, monkeypatch):
     monkeypatch.setattr(main, "b", _Baml())
 
     verbs = d["verbs"]["value"]["verbs"]
-    predicate_body = d["predicate"]["value"]
     sent = {"urls": [], "resolved": []}
 
     def _post(url, *a, json=None, **k):
@@ -280,8 +322,9 @@ def _drive(row, sup, main, monkeypatch):
             sent["resolved"].append(resp)
             return _Resp(__import__("json").loads(resp.model_dump_json()))
         if suffix == "find_compatible_verbs":
+            # The list is what engine O offered for the recorded subject in the recorded run, referent verbs included.
             subj = (json or {}).get("subject_uri")
-            return _Resp({"verbs": [v for v in verbs if v["input_uri"] == subj]})
+            return _Resp({"verbs": verbs if subj == row["recorded"]["subject_uri"] else []})
         if suffix == "classify_predicate":
             return _Resp(predicate_body)
         if suffix == "analyze":
@@ -320,7 +363,7 @@ def _check_row(row, sup, monkeypatch):
     # Whether the name matched. The route alone cannot say: a lookup that loses the instance keeps the model's
     # class, which is the recorded subject in most rows.
     (resolved,) = sent["resolved"]
-    assert (resolved.provenance or {}).get("instance_match") == row["derived"]["instance_match"]["value"]
+    assert (resolved.provenance or {}).get("instance_match") == rec["instance_match"]
     assert proj["about"]["uri"] == rec["subject_uri"]
     assert proj["action"]["iri"] == rec["verb_iri"]
     assert proj["route_status"] == rec["route_status"]
@@ -335,15 +378,7 @@ def _check_row(row, sup, monkeypatch):
 
 
 def _params():
-    out = []
-    for r in ROWS:
-        marks = []
-        if r.get("model_dependent"):
-            marks.append(pytest.mark.skip(
-                reason="model dependent: the route came from the model's class reading, which "
-                       "differed between legs; recorded in the fixture, not asserted"))
-        out.append(pytest.param(r, id=r["id"], marks=marks))
-    return out
+    return [pytest.param(r, id=r["id"]) for r in ROWS]
 
 
 @pytest.mark.parametrize("row", _params())
