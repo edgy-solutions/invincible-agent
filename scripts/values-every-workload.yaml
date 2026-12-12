@@ -13,6 +13,8 @@ engineFinance:
   enabled: true
 graphHost:
   enabled: true
+  checkpointsDatabase:
+    enabled: true
 engineCost:
   enabled: true
 engineSafety:
@@ -45,6 +47,10 @@ topazManifestLoad:
   enabled: true
 litellm:
   enabled: true
+# The queue max is required when the service is on; any integer renders.
+supervisorService:
+  enabled: true
+  queueMax: 1
 networkPolicy:
   enabled: true
 # The same user values-sandbox.yaml declares, so layering this over it changes nothing there.
@@ -52,3 +58,14 @@ keycloak:
   nonInteractiveUsers:
     - username: platform-registrar
       email: platform-registrar@example.com
+# Electric's pg_hba on the Bitnami image sandbox runs (adds a ConfigMap and a mount, no pod; the Electric role needs the
+# database login on, and the Bitnami default lines are confirmed as read).
+electric:
+  db:
+    enabled: true
+postgresql:
+  electricHba:
+    enabled: true
+    bitnamiDefaultsConfirmed: true
+databaseSplit:
+  enabled: true

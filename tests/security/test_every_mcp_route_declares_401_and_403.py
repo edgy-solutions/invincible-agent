@@ -68,6 +68,8 @@ DEBT = "a policy refusal on the ratchet's PENDING list"
 STRUCTURAL = "no grant lifts it (the ratchet's NOT_POLICY); declared as StructuralRefusalDetail, never an envelope"
 CAUGHT = ("reached only inside a handler that catches every exception and reports it in the 200 body; "
           "the walk cannot see the catch, so the 403 is listed, never sent")
+REPORTED_AS_404 = ("re-run lookup of the caller's own answer; a 403 is reported as 404 so that a stranger "
+                   "cannot tell a missing answer from another person's")
 
 #: Measured 2026-11-07 on lane/gov-mcp-refusal-responses. Keys are the ratchet's.
 ENVELOPELESS_403: dict[str, str] = {
@@ -77,7 +79,7 @@ ENVELOPELESS_403: dict[str, str] = {
     f"{GW}::act_on_human_task::not_authorized_to_act": DEBT,
     f"{GW}::act_on_human_task::not_authorized_to_act | <_restate_refusal_message>": DEBT,  # the Restate relay
     f"{GW}::canvas_seed::cell_cannot_see_verbs | seeded 0 of {{}} panels; every ask": DEBT,
-    f"{GW}::orchestrate::cell_not_entitled | user {{}} is not entitled to perso": DEBT,
+    f"{GW}::_resolve_ask_cell::cell_not_entitled | user {{}} is not entitled to perso": DEBT,
     f"{GW}::export_package::not_a_recipient_you_may_export_to": DEBT,
     f"{GW}::_export_package_from_template::not_a_recipient_you_may_export_to": DEBT,
     f"{GW}::export_package_artifact::caller {{}} is not entitled to the package for {{}}.": DEBT,  # a string detail
@@ -87,6 +89,7 @@ ENVELOPELESS_403: dict[str, str] = {
     # The act reaches the review start through gateway._start_declared_review, which reports a
     # failed start as review.status "failed"; the promotion stands (2026-11-17).
     f"{GW}::_start_review_core::<out>": CAUGHT,
+    f"{GW}::_entitled_artifact_rec::no caller identity on this request": REPORTED_AS_404,  # via _rerun_prestream
 }
 
 

@@ -48,20 +48,29 @@ BPMN_POSTGRES_HOST = os.getenv("BPMN_POSTGRES_HOST", "localhost")
 BPMN_POSTGRES_PORT = os.getenv("BPMN_POSTGRES_PORT", "5432")
 BPMN_POSTGRES_DB = os.getenv("BPMN_POSTGRES_DB", "iagent")
 BPMN_POSTGRES_USER = os.getenv("BPMN_POSTGRES_USER", "iagent")
-BPMN_POSTGRES_PASSWORD = os.getenv("BPMN_POSTGRES_PASSWORD", "iagent")
+# BPMN_POSTGRES_PASSWORD has no default. It is read where the connection is built
+# (`_get_connection`): Dagster's code location imports this module, so an unset value must not
+# fail the import.
 
 # Default HTTP timeout for agent calls (seconds)
 AGENT_HTTP_TIMEOUT = int(os.getenv("AGENT_HTTP_TIMEOUT", "300"))
 
 
+class MissingCredential(RuntimeError):
+    """A credential this module needs is unset. The message names the variable, never a value."""
+
+
 def _get_connection() -> psycopg2.extensions.connection:
     """Create a Postgres connection using environment variables."""
+    password = os.getenv("BPMN_POSTGRES_PASSWORD", "").strip()
+    if not password:
+        raise MissingCredential("BPMN_POSTGRES_PASSWORD must be set: the workflow database's password has no default")
     return psycopg2.connect(
         host=BPMN_POSTGRES_HOST,
         port=BPMN_POSTGRES_PORT,
         dbname=BPMN_POSTGRES_DB,
         user=BPMN_POSTGRES_USER,
-        password=BPMN_POSTGRES_PASSWORD,
+        password=password,
     )
 
 
@@ -83,6 +92,12 @@ def fetch_active_bpmn_models() -> list[dict[str, Any]]:
 
     try:
         conn = _get_connection()
+    except MissingCredential as exc:
+        # Dagster's code location imports this module and builds its jobs at import, so a missing
+        # password cannot raise here: the location loads with no dynamic jobs, and says why. The
+        # message names the cause: a missing setting is not an unreachable database.
+        logger.warning(f"BPMN catalog: not configured — {exc}")
+        return []
     except psycopg2.Error as exc:
         logger.warning(f"BPMN catalog: Postgres unreachable — {exc}")
         return []

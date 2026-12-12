@@ -1,0 +1,7 @@
+# One record is one scenario's change log, from plan_session_changes: a single flat dict (`changes` list and `change_count`), not a list of records. It carries lists and
+# scalar counts rather than quantities to add up, so it declares no measures.
+output: http://invincible-agent/mesh#ChangeLog
+grain: []
+dimensions: {}
+period: none
+measures: {}

@@ -109,6 +109,7 @@ CATALOGUE: list[dict[str, Any]] = [
     {
         "fn": "cost_lot_breakdown",
         "verb": "mesh:costLotBreakdown",
+        "capability": "cost-analysis",
         "synonyms": ["what did lot 4 cost", "cost breakdown for a lot",
                      "where did the money go on a lot", "lot cost by category"],
         "anti_synonyms": ["how did the price build up", "what is the overhead rate",
@@ -117,6 +118,7 @@ CATALOGUE: list[dict[str, Any]] = [
     {
         "fn": "cost_unit_price_trend",
         "verb": "mesh:costUnitPriceTrend",
+        "capability": "cost-analysis",
         "synonyms": ["is cost per unit falling", "unit price across lots",
                      "are we getting cheaper", "unit cost trend"],
         "anti_synonyms": ["what did one lot cost", "how did the price build up",
@@ -125,6 +127,7 @@ CATALOGUE: list[dict[str, Any]] = [
     {
         "fn": "cost_rate_comparison",
         "verb": "mesh:costRateComparison",
+        "capability": "cost-analysis",
         "synonyms": ["applied versus estimated rates", "did the rates move",
                      "how do actual rates compare to the estimate"],
         "anti_synonyms": ["what is the rate table", "what did the lot cost",
@@ -133,6 +136,7 @@ CATALOGUE: list[dict[str, Any]] = [
     {
         "fn": "cost_labor_composition",
         "verb": "mesh:costLaborComposition",
+        "capability": "cost-analysis",
         "synonyms": ["labor split for a lot", "touch versus support hours",
                      "how much is program management", "what is the labor mix"],
         "anti_synonyms": ["what did the lot cost in total", "how did the price build up",
@@ -141,6 +145,7 @@ CATALOGUE: list[dict[str, Any]] = [
     {
         "fn": "cost_price_composition",
         "verb": "mesh:costPriceComposition",
+        "capability": "cost-analysis",
         "synonyms": ["how did the price build up", "show the burden stack",
                      "what is in the price", "base to price walk"],
         "anti_synonyms": ["what did the lot cost by category", "is unit price falling",
@@ -149,6 +154,7 @@ CATALOGUE: list[dict[str, Any]] = [
     {
         "fn": "cost_category_breakdown",
         "verb": "mesh:costCategoryBreakdown",
+        "capability": "cost-analysis",
         # ⚠ "how did the price build up" WAS HERE AND IT IS cost_price_composition's.
         # Measured on the live fleet 2026-09-12: with that phrase declared on both verbs,
         # `find_tool` returned costPriceComposition under subject ProductionLot and
@@ -174,6 +180,7 @@ CATALOGUE: list[dict[str, Any]] = [
     {
         "fn": "cost_supplier_concentration",
         "verb": "mesh:costSupplierConcentration",
+        "capability": "cost-analysis",
         "synonyms": ["how concentrated is purchasing", "which suppliers are above the threshold",
                      "are we dependent on one supplier", "supplier concentration"],
         "anti_synonyms": ["what did material cost", "where did the money go by category",
@@ -182,6 +189,7 @@ CATALOGUE: list[dict[str, Any]] = [
     {
         "fn": "cost_rate_assumptions",
         "verb": "mesh:costRateAssumptions",
+        "capability": "cost-analysis",
         "synonyms": ["what rates are we using", "the rate table",
                      "what escalation was applied", "which assumptions produced this"],
         "anti_synonyms": ["did the rates move against the estimate", "what did the lot cost"],
@@ -189,6 +197,7 @@ CATALOGUE: list[dict[str, Any]] = [
     {
         "fn": "package_export",
         "verb": "mesh:packageExport",
+        "capability": "cost-analysis",
         "synonyms": ["export a validation package for a customer",
                      "produce the customer package", "release the cost figures to a customer",
                      "package the lots this customer may see"],
@@ -272,6 +281,7 @@ async def lifespan(app: FastAPI):
                 name="engine_cost_production_cost",
                 description=_DESCRIPTIONS[fn_name],
                 verb=entry["verb"],
+                capability=entry["capability"],
                 input_uri=measures.INPUT_URI[fn_name],
                 output_uri=measures.OUTPUT_URI[fn_name],
                 verb_synonyms=entry["synonyms"],
@@ -304,6 +314,7 @@ async def lifespan(app: FastAPI):
         {
             "name": "engine_cost_production_cost_resolve_instance",
             "verb": "mesh:resolveInstance",
+            "capability": "entity-resolution",
             "input_uri": MESH + "InstanceIdentifier",
             "output_uri": MESH + "InstanceResolution",
             "endpoint": "resolve_instance",
@@ -324,6 +335,7 @@ async def lifespan(app: FastAPI):
         {
             "name": "engine_cost_production_cost_enumerate_instances",
             "verb": "mesh:enumerateInstances",
+            "capability": "entity-resolution",
             "input_uri": MESH + "InstanceClass",
             "output_uri": MESH + "InstanceEnumeration",
             "endpoint": "enumerate_instances",
@@ -352,6 +364,7 @@ async def lifespan(app: FastAPI):
                 name=spec["name"],
                 description=spec["description"],
                 verb=spec["verb"],
+                capability=spec["capability"],
                 input_uri=spec["input_uri"],
                 output_uri=spec["output_uri"],
                 verb_synonyms=spec["synonyms"],
@@ -569,6 +582,16 @@ async def measure(fn_name: str, req: MeasureRequest) -> dict[str, Any]:
     fn = measures.VERBS.get(fn_name)
     if fn is None:
         raise HTTPException(status_code=404, detail=f"{fn_name!r} is not a verb this engine serves")
+
+    # RULED 2026-11-23 (architect): a cost export's dates are stamped by THIS engine's clock. A
+    # caller's `as_of` is a request-shape fault -- a 422, not an ADR-0049 `outcome`, and never
+    # the silent drop below. Checked before the mandatory slots; scoped to this verb. The BFF
+    # sends none and refuses one too.
+    if fn_name == "package_export" and "as_of" in req.params:
+        raise HTTPException(status_code=422, detail={
+            "error": "as_of_not_accepted", "field": "as_of",
+            "reason": ("a cost export's dates are stamped by engine-cost's clock; "
+                       "the caller cannot supply one.")})
 
     missing = [s for s in slot_decls.mandatory_slots(fn_name) if s not in req.params]
     if missing:

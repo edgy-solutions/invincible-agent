@@ -24,7 +24,9 @@ The rules, the same for every kind:
 - **Replace, whole.** A row in your overlay replaces a seed row with the same key. Nothing is merged
   field by field; your row must carry its complete definition.
 - **Delete with a tombstone.** A file holding the key and `deleted: true` removes that row. A
-  tombstone for a key that no earlier layer ships is an error, not a no-op.
+  tombstone for a key that no earlier layer ships is an error, not a no-op. One exception: the measure
+  row of a built-in that answers in money cannot be tombstoned, because it declares the `unit`. Replace
+  it with a full row that declares `unit`.
 - **Unset means no overlay.** If the variable is not set, only seed rows load. A variable pointing at
   an existing empty directory also means "none". A path that does not exist is read as empty with
   no error, so a misspelt path silently adds nothing. Check the spelling.
@@ -40,6 +42,8 @@ The rules, the same for every kind:
 | method row | `policy/measures/` (three EAC rows) | `MEASURE_OVERLAY_DIRS` | `method_id` |
 | export profile | `policy/fin_export_profiles/` (ships none) | `FIN_EXPORT_PROFILE_OVERLAY_DIRS` | `name` |
 | declared instance | none (the seed holds one program) | `FIN_INSTANCE_OVERLAY_DIRS` | `class` and `instance_id` (section 7) |
+| fiscal calendar | none (the engine holds no calendar) | `FIN_CALENDAR_OVERLAY_DIRS` | `calendar_id` (section 8) |
+| variance selection | none (the engine holds no default) | `FIN_VARIANCE_SELECTION_OVERLAY_DIRS` | `program_id` (section 9) |
 
 **Two variables with "measure" in the name.** `MEASURE_VERB_OVERLAY_DIRS` carries measure rows: the
 measures people can ask for and see charted (section 2). `MEASURE_OVERLAY_DIRS` carries method rows:
@@ -52,6 +56,14 @@ only by the platform team's test suite. Do not plan on adding a method row and s
 A measure row declares a number computed per month from a program's earned-value data. After it
 loads, a user can ask for it in chat ("What is the to-complete performance index for NP-MERIDIAN?")
 and it can be a source for an export profile (section 3). The row declares; it never calculates.
+
+**Check the folder before a roll.** `scripts/check_measure_verbs.py <policy-repo>/measure_verbs` builds every row file in the
+folder with the engine's own loader and prints `REFUSED <path>: <message>` for each row the release would refuse at boot
+(a module version that does not match, a bad `depth`, a duplicate id), not only the first. Run it from the checkout of the
+release you are about to roll to, before the roll; it needs no cluster and no secret. It exits 0 when every row loads, 1 when
+any is refused, and 2 for a usage error (a directory that is not there). It checks rows, not data: a rule the engine applies to the
+frame it reads, such as a `minus` row's `varies_within_path` under `per_path: once`, refuses when the row is asked,
+and the check cannot see it.
 
 Top-level keys. Required unless marked optional. A key not in this table is refused at load (a
 `formula`, for example), so nothing you put there can look as if it took effect.
@@ -70,6 +82,9 @@ Top-level keys. Required unless marked optional. A key not in this table is refu
 | `render` | How the result is drawn: the shape, the one series (and its unit), the value label, and a target line. |
 | `policy` | Who may see it, who approved it, and why. |
 | `menu` | Optional. Where the card sits on the menu: what it places, the card it draws as, and who it fits. |
+| `example_ask` | Optional. A non-empty string: one question a person could ask that this measure answers. It must route to this measure's own verb; the check that it does is a sandbox eval still to come, so none is written yet. |
+| `group_label` | Optional. A non-empty string: the heading the measure is listed under. |
+| `default_version` | Optional, on a variance-candidates row only (section 9): the one of its contract's versions it reads when none is spoken. |
 | `source` | Optional. Where the measure reads when `FIN_DATASET_URN` is set (section 5a): `asset` (the default) or `seed`, the notional model. A dataset row reads its own asset and is refused if it carries one. |
 | `reason` | Required with `source: seed`, refused otherwise. Why the measure stays on the seed under the flag. |
 | `ratified_by` | Required with `source: seed`, refused otherwise. Who ratified that. |
@@ -89,40 +104,121 @@ ratified_by: owner
 A deployment whose asset carries funding lines replaces it with an overlay row of the same id
 saying `source: asset`.
 
+**A built-in's row may also declare `explanations`** (the architect's Q6 ruling: "The engine never names
+a cause and never chooses the selection. It may write a sentence restating its own computed ranking,
+filled from the numbers ... The narrative of why stays a person's."). Only a built-in's row carries it; a
+declared measure row naming it is refused as an unknown key. Form: `explanations: [{id, template}]`, `id`
+matching `^[a-z0-9_]+$`. The platform ships one, on `fin_variance_drivers`:
+`{kind} is {total}; {top_label} contributes {top_share}.`
+
+- **Vocabulary, closed, per built-in.** `fin_variance_drivers` offers `{kind}`, `{unit}`, `{total}`,
+  `{rank1_label}` to `{rank10_label}` (and `_contribution`, `_share`), and `{top_label}`,
+  `{top_contribution}`, `{top_share}` (aliases of `rank1_*`). Each reads a field the answer already
+  serves, from the ranked rows in SERVED order; the fill never sorts, filters, maxes or picks. A built-in
+  with no vocabulary refuses the key at load, naming the verbs that have one.
+- **Load checks** (the row is refused, naming the row and the explanation id): an unknown placeholder, an
+  unbalanced or nested brace, a format spec or conversion (`{total:.0f}`, `{x!r}`), an empty template, a
+  duplicate id, a list that is not exactly `{id, template}` mappings.
+- **Cause tripwire.** The literal text (outside placeholders, case-insensitive, whole words) is refused if
+  it holds `because`, `due to`, `caused`, `causes`, `driven by`, `owing to`, `as a result of`, `reason`,
+  `attributable to` or `on account of`. A tripwire, not a proof.
+- **Served** beside `rows`, absent when the row declares none: `explanations: [{id, text, filled_from}]`,
+  with `filled_from` the exact served string of each placeholder, and `explanations_withheld: [{id,
+  reason}]` for a sentence whose placeholder has no field (fewer ranked rows than named, no rows, no
+  share): never a partly filled sentence. Money reads `-1.2M`, `350K`, `2.5B` (U+2212 for a minus, one
+  decimal, half up); a share reads as a whole percent.
+- **An overlay row that replaces a measure's row replaces its `explanations` too.** Restate them in the overlay, or the
+  measure serves none.
+
 **A second kind of row: a dataset row.** A row whose `inputs` holds `dataset` instead of `state` is
 drawn one of two ways. Drawn as `FLOW_DECOMPOSITION`, it reads named columns of one asset and answers once,
 with an edge table (below); drawn as `MULTI_SERIES`, it answers with a row per period (the next part).
 Design: `docs/plans/fin-variance-decomposition.md`. It uses the same top-level keys, with these
 differences under `inputs` and `render`:
 
-- `inputs.params` is `program_id` only (`window` is refused: this kind has no period axis).
+- `inputs.params` is `program_id` (`window` is refused: this kind has no period axis), plus
+  `version`, or `version_a` and `version_b`, when the row's contract declares a version dimension (below),
+  plus, on a flow row, `period` and `basis` (below).
 - `inputs.dataset` holds `urn` (a `urn:li:dataset:...` URN, read as the caller; `FIN_DATASET_URN` is
   not consulted), `banner` (required, shown beside every answer), `contract` (required, below),
   `levels` (at least two distinct column names, root first; the root column is selected by
-  `program_id`), `value` and optionally `per_path`. `value` is a numeric column that is not one of the levels, or exactly
+  `program_id`), `value` and optionally `per_path` and `depth`. `value` is a numeric column that is not one of the levels, or exactly
   `{minus: [a, b]}`: two distinct numeric columns, neither a level, whose difference `a - b` is the
-  row's amount (computed per row in exact Decimal). `per_path` is `sum` (the default: every row of
+  row's amount (computed per row in exact Decimal), or exactly
+  `{compare: {column: <amount>, by: <version column>}}`: the amount summed (or taken once, per
+  `per_path`) per path in each of two versions, the paths joined on the full path, and the second
+  version subtracted from the first. A path in one version only counts as zero in the other, and the
+  verdict counts such paths. The served `compare` block also holds `difference_exact` (a less b, an exact
+  Decimal string) and `difference_percent_of_b` (that difference over `abs(b's total)`, a string holding a
+  FRACTION: 0.25 is 25%, as `percent_complete` is). The `abs` keeps the percent's sign equal to the
+  difference's when b's total is negative; it is null, never 0, where b's total is zero, and the verdict
+  then says it is undefined. Both are plain decimals, never in exponent form. `by` is the contract's version column and neither it nor `column` is a
+  level; the row lists `version_a` and `version_b` (never `version`) in `inputs.params`, and the
+  person chooses them as slots. `per_path` is `sum` (the default: every row of
   the asset adds) or `once` (rows are grouped by the full level tuple, the amount is taken once per
   group, and a group whose rows disagree is a 502 `asset_contract_violation` with rule
   `varies_within_path`, naming the column(s) and never a value). Anything else is refused at load.
-  The row cap counts rows read, before any reduction.
+  The row cap counts rows read, before any reduction. `depth` is optional: an integer from 1 to the
+  number of levels below the root (`len(levels) - 1`), never a bool, refused at load otherwise. The
+  paths are cut to their first `depth` levels after `per_path` has been applied, so totals are
+  unchanged, and the verdict says `over k of n levels`; absent, the flow is drawn at full depth.
+  The depth is the row's, not the caller's: `program_id` stays the dataset kind's only parameter.
+  A compare row (`value: {compare: …}`) may not declare `depth`, refused at load: its only-in-A and only-in-B counts are taken over the full paths, so a cut table would disagree with its own verdict.
+  A person choosing the level of detail when asking is a later step, part of parity with how
+  finance teams work, and it needs its own slot, census and refusal (ruled 2026-11-24).
+- **A flow row reads one period, or the program through it.** A flow row that lists neither reads every
+  period of the program. A row may list `period` and `basis` in `inputs.params`, both or neither
+  (a period with no basis would not say whether it is the one period or the program through it; a basis with
+  no period has nothing to read through), and the person chooses them as slots. `basis` is `period` (the
+  rows of that period alone) or `cumulative` (every period of the row's calendar up to and including it).
+  The row's contract must name its period column (`period.column`, a declared string column with
+  `nullable: false`), else the row is refused at load. Under `per_path: sum`, a cumulative read adds a column
+  across periods, so every value column must declare the period column in its `additive_over` (the axes
+  along which summing the column is meaningful); a row over a column that does not is refused at load, with
+  the message that a cumulative read would sum a column the contract does not declare additive over its
+  periods. `per_path: once` takes a path's amount once, and is exempt. The slot `period` lists the labels of
+  the ROW'S calendar, in calendar order; `basis` lists `period` and `cumulative`. The cut is by position in
+  that calendar, never by comparing labels as strings (`P10` sorts before `P2` as a string, and not in a 4-4-5
+  year). A period that is not in the row's calendar, or a basis that is neither value, is a 422 before the
+  asset is read; a row whose period is outside the calendar is a 502 `period_outside_calendar`; a period the
+  asset holds no rows for is a 422 naming the period. A comparison reads both versions over the same periods.
+  The answer names what it read: the envelope carries `period` and `basis`, and the verdict and the data
+  provenance say "period P7 alone" or "period P7, cumulative", so a period total is never read as the whole
+  program's. A series row refuses `period` and `basis` at load.
+- **A version is a declared dimension.** A contract may carry `version_dimension: {column: <string column>,
+  values: [<string>, ...]}`: the versions (baselines, estimates) its rows carry in `column`, in
+  declared order. The column must be in `grain` (each version's rows are one grain apart, so the key holds it). The values are strings; quote a number. A row whose version is not in the list is
+  a 502 `asset_contract_violation` with rule `version_outside_list`, naming the column and never a
+  value; a null version is `null_value`, so the version column is declared `nullable: false` (a
+  contract that leaves it nullable refuses every row over it at load). Over such a contract, a row whose value is a column or
+  `minus` lists `version` in `inputs.params` (else it would sum every version together, and the row
+  is refused at load), and a compare row lists `version_a` and `version_b`. A row over a contract
+  with no version lists none of them, and a `MULTI_SERIES` dataset row cannot read a versioned
+  contract (a series by version is a later step). The slot values are the declared list; a value
+  outside it, or `version_a` equal to `version_b`, is a 422.
 - `contract` names the dataset contract the asset is read under: `contracts/<contract>.yaml`
   (`contracts/ev_fixture.yaml` is the worked example; the engine reads that directory, or
   `DATASET_CONTRACT_DIR`). At load, every column the row names must be one the contract declares,
-  a level a string column and a value column a numeric one, and the root level must be the
-  contract's `scope`; anything else is refused naming the file. On every read the WHOLE contract is
-  enforced, not only the columns the row names, each as a 502 `asset_contract_violation` whose
-  message names the column(s) and never a value: a required column, or one the row names, absent is
-  `missing_column`; a column not of its declared type is `wrong_type`; two rows for one value of the
-  contract's `grain` is `duplicate_key`; and a `dependencies` entry (`by` determines each of
-  `determines`) broken by one `by` value carrying two values of such a column is
-  `not_determined_by`, naming both columns.
+  and declares `nullable: false`; a level must be a string column and a value column a numeric one;
+  and the root level must be the contract's `scope`. Anything else is refused naming the file. On
+  every read the WHOLE contract is enforced, not only the columns the row names, each as a 502
+  `asset_contract_violation` whose message names the column(s) and never a value:
+  - a required column, or one the row names, absent is `missing_column`;
+  - a column not of its declared type is `wrong_type`;
+  - a null in a column declared `nullable: false` is `null_value`;
+  - a NaN or infinity in a column declared `numeric` or `float` is `non_finite`;
+  - two rows for one value of the contract's `grain` is `duplicate_key`;
+  - a `dependencies` entry (`by` determines each of `determines`) broken by one `by` value
+    carrying two values of such a column, within one version when the contract declares versions, is
+    `not_determined_by`, naming both columns.
 - `inputs.other_threshold` is a Decimal string, 0 up to but not including 1: the share below which
   two or more siblings collapse into an "All other" sink. `0` collapses nothing.
 - `inputs.state` is refused, and the module's function takes exactly the keyword-only `root`,
   `paths` and `other_threshold`.
-- `render.shape` is `FLOW_DECOMPOSITION` (a state row is always `MULTI_SERIES`, and a state row drawn
-  as a flow is refused); `render.series` is not required.
+- `render.shape` is `FLOW_DECOMPOSITION` or `WATERFALL` (a state row is always `MULTI_SERIES`, and a state
+  row drawn as a flow is refused); `render.series` is not required. A `WATERFALL` row takes the same flow
+  form, and is refused at load unless `inputs.dataset.value` is `{minus: [a, b]}` or a `compare`, the two
+  forms that serve a `walk` (a waterfall is drawn between the walk's start and end).
 - Each edge carries `sign`, one of `"positive"`, `"negative"` or `"zero"` (the sign of the child's
   signed net), and `value`, its absolute value. A child that nets to exactly zero IS emitted
   (`value` 0, `sign` `"zero"`, `node_kind` `"item"`) and its subtree is walked, so every level
@@ -136,6 +232,28 @@ differences under `inputs` and `render`:
   `render.other_label` is served by the engine from the module's `OTHER_LABEL`; a row does not
   declare it (a row that does is refused at load). A consumer marks the sink by `node_kind`, never
   by matching the label.
+- The sink edge, and only the sink edge, also carries `members`: one `{target, value, value_exact,
+  sign}` per collapsed child, ordered by value descending then target. Their signed values sum to
+  the sink's signed value exactly. A member is terminal; an `item` edge has no `members` key.
+- A flow row whose value is `{minus: [a, b]}` or `{compare: ...}` also serves the envelope key `walk`:
+  `{start: {label, value, value_exact}, end: {label, value, value_exact}}`; a row of a single column
+  has no `walk` key. For `minus` the `start` is the program's total of column `b` and the `end` that
+  of column `a`, labelled by the two column names unless the row declares `render.walk_labels`. For `compare`
+  the `start` is version `b`'s total and the `end` version `a`'s, labelled by the two versions chosen;
+  `compare` does not change, and its totals equal `compare.total_b_exact` and `total_a_exact`.
+  `value_exact` is the exact total as a plain decimal string, never in exponent form and not
+  quantized; `value` is the cent-quantized float. Both are read in the same pass as the paths.
+  The invariant: `start` plus the signed sum of the level-1 edges equals `end`, exactly. Under
+  `per_path: once` a `minus` row's `(a, b)` PAIR must not vary within a path (rule
+  `varies_within_path`, naming both columns), since a constant `a - b` would otherwise leave the two
+  totals ambiguous. The card does not carry `walk` until the projector's declared tuple does.
+- `render.walk_labels` is optional: `{start: <label>, end: <label>}`, on a `{minus: [a, b]}` row only.
+  Both keys are required and no other key is allowed; each value is a non-empty string. When declared,
+  the `start` end is labelled with `start` and the `end` end with `end`, in place of the column names
+  (use it when a column name is not something a person reads). A row without it keeps the column
+  names. It is refused at load on a column row (which serves no walk) and on a `compare` row (whose
+  ends are the two versions the caller names, so a fixed label would be wrong for any other pair).
+  Nothing else in the envelope changes; `render` still travels whole to the card.
 - A level value named "All other" under a parent that gets a sink is a 502 `asset_contract_violation`
   with rule `refused_by_module`; the message names no row value.
 
@@ -148,7 +266,7 @@ worked examples. The differences from a flow row:
 - `inputs.dataset` holds `urn`, `banner`, `contract` (as for a flow row), `scope` (the column the
   read filters to `program_id`, and the contract's `scope`),
   `period` (the x axis), optionally `status` (the column naming the period the program is reported
-  through), `per_period` and `per_program`. `levels`, `value`, `per_path` and
+  through), `per_period` and `per_program`. `levels`, `value`, `per_path`, `depth` and
   `inputs.other_threshold` are refused.
 - `per_period` maps a function keyword to a numeric column, summed exactly over the program's rows
   at each period. It must have at least one entry. `per_program` maps a keyword to a numeric column
@@ -169,8 +287,10 @@ worked examples. The differences from a flow row:
   running sum is the module's: the reader sums only within a period.
 - `render.series` is required, and each entry is the SDK's `MeasureSeries` (`key`, `label`,
   optional `unit`, `cumulative`). The series share one unit. `cumulative: true` says the module
-  served a running total, so a renderer must not sum it again. `render.target` is the SDK's
-  `MeasureSeriesReference`: a constant `value`, or `series` naming a declared key (a state row's
+  served a running total, so a renderer must not sum it again. A key is refused at load when it is
+  a field the engine writes on the same row: `period`, `inputs`, `evidence` or another series'
+  `<key>_exact` (on a state row: `period`, `scope_label`, `inputs` or `undefined`). `render.target`
+  is the SDK's `MeasureSeriesReference`: a constant `value`, or `series` naming a declared key (a state row's
   target is always a value).
 - Each served row carries `period`, each series key (money as a cent float with `<key>_exact`
   beside it when the series has a unit, a ratio when it has none) and `inputs`. The envelope adds
@@ -268,11 +388,11 @@ and the board reads; no menu entry is written anywhere else. It holds exactly fo
 | key | what it holds |
 |---|---|
 | `subject` | `fin:DeclaredMeasureSeries`, the class the row produces. Any other value is refused. |
-| `archetype` | The mesh class of `render.shape`: `mesh:FlowDecomposition` for `FLOW_DECOMPOSITION`, `mesh:MultiSeries` for `MULTI_SERIES`. Any other value is refused. |
+| `archetype` | The mesh class of `render.shape`: `mesh:FlowDecomposition` for `FLOW_DECOMPOSITION`, `mesh:MultiSeries` for `MULTI_SERIES`, `mesh:Waterfall` for `WATERFALL`. Any other value is refused. |
 | `persona_fit` | A non-empty list of personas the card suits. It ranks; it grants nothing. |
 | `domain_fit` | A non-empty list of domains the card suits, each one of `policy.cells` (a domain outside them is refused: its callers cannot open the measure). |
 
-The two sample flow rows declare one, for `PROGRAM_FINANCE_ANALYST` in `PROGRAM_FINANCE`.
+The sample rows `fin_flow_acwp` and `fin_flow_eac_variance` declare one, for `PROGRAM_FINANCE_ANALYST` in `PROGRAM_FINANCE`.
 
 **Policy.** `status` is `sample`, `proposed` or `ratified`. `cells` is a non-empty list of access
 DOMAINS (the entitlement matrix is persona by domain; the sample uses `PROGRAM_FINANCE`), and it is
@@ -288,8 +408,7 @@ There is no visibility key: a measure is only ever shown for a program the user 
 and nothing in a row can widen that.
 
 A second example, a cost amount, shows what changes when the measure is money. This row is in
-the sample overlay too: the sample ships TCPI, VAC and two dataset rows (`fin_flow_acwp`,
-`fin_flow_eac_variance`). It is shown for its shape, and this doc's own
+the sample overlay too. It is shown for its shape, and this doc's own
 test loads it through the real loader. VAC (variance at completion) is the budget less the
 estimate at completion, with the estimate worked out by the CPI method.
 
@@ -341,6 +460,26 @@ policy:
   granted_by: <accountable approver>
   reason: shows the measure-row contract for an amount on synthetic NP-MERIDIAN data
 ```
+
+**A sample for every form.** `policy/overlays/sample/measure_verbs/` ships one row per form, so each form
+has a question that answers. The question is the row's own `# ASK:` line:
+
+| form | sample row | question |
+| --- | --- | --- |
+| a total by dimension | `fin_flow_acwp` | its own phrases |
+| one amount less another | `fin_flow_cost_variance`, `fin_flow_eac_variance` | their own phrases |
+| for a period, or through it | `fin_flow_acwp_for_period` | Show the actual cost flow for a period on NP-MERIDIAN: FY26-06, cumulative |
+| for one declared version | `fin_flow_version_amount` | Show the version amount flow for NP-BOREAL, version EAC-GOV |
+| the difference between two versions | `fin_flow_version_difference` | Show the version difference flow for NP-BOREAL, EAC-GOV against PMB |
+| drawn as a waterfall | `fin_waterfall_cost_variance` | Show the cost variance waterfall for NP-MERIDIAN |
+
+The two version rows read `ev_versions`, a notional program (`NP-BOREAL`) with three declared versions:
+`contracts/ev_versions.yaml` is its contract and `tests/fixtures/ev_versions/ev_versions.csv` its 162 rows. They
+answer where that dataset is materialized and the caller holds the reader grant on it. A caller without the grant
+gets 403 `access_denied`; where the dataset cannot be read at all, the answer is the engine's unavailable one.
+Grant a dataset only once it is in the directory: the grant sync refuses the whole file while one row names a
+dataset that is not there. The waterfall row answers wherever its siblings do; its card is on a menu only where the
+frontend offers `mesh:Waterfall`.
 
 What differs from TCPI:
 
@@ -440,9 +579,9 @@ scope: program                       # one file per program
 label: CDRL A001 - Notional EV summary (synthetic)
 audience: program_office
 cdrl: {item: A001, title: Notional Earned Value Summary, data_item: DI-NOTIONAL-0001, frequency: monthly}
-template: {file: cdrl_a001_ev_summary.xlsx, sha256: 041f60148f0a6fb3aedc9c382151482d0e77c7eb48a6e7506ef01a8653d52f4a}
+template: {file: cdrl_a001_ev_summary.xlsx, sha256: eb3708c4d72b03b3089cd412adb634ff95fbfa0f22f475f1018f176819d7e78c}
 sheet: EV Summary
-cells: {B2: program.name, B3: program.id, B4: as_of, B5: cdrl.item}
+cells: {B2: program.name, B3: program.id, B4: as_of, B5: generated_on, B6: cdrl.item}
 sources:
   - fn: fin_performance_indices
   - fn: fin_tcpi
@@ -526,6 +665,8 @@ finance-policy/
   fin_export_profiles/
     cdrl_a001_ev_summary.yaml           the profile
     cdrl_a001_ev_summary.xlsx           its template, beside it
+  contracts/                            only if `policyOverlay.deliversContracts`: the dataset contracts
+  fin_calendar/                         only if `deliversContracts`: the calendars those contracts name
 ```
 
 There is no `measures/` directory: method rows are not read by the running service (section 1).
@@ -575,6 +716,20 @@ policyOverlay:
 - Where `networkPolicy.enabled` is on, the git host must be listed in `networkPolicy.extraEgress`.
   The finance service has a default-deny egress, and without the entry the init container times
   out with no message about policy.
+- **Dataset contracts are an opt-in: `policyOverlay.deliversContracts` (default false).** Set it true
+  only when the repo at `ref` carries `contracts/` and the calendars those contracts name in
+  `fin_calendar/`. With it false, nothing about contracts renders: no pod gets `DATASET_CONTRACT_DIR`
+  and every pod reads the image's contracts, as before. With it true, the finance service and cortex-bff
+  get `contracts/` (and cortex-bff `fin_calendar/`) as REQUIRED directories, so the init step exits 1 if
+  the repo lacks one, and `DATASET_CONTRACT_DIR` names the copy. A delivered `contracts/` REPLACES the
+  image's for that pod; it does not sit beside them, so it must hold every contract the pod reads
+  (Lane 1, 2026-12-02: replace, no fallback). The only fallback to the image's contracts is
+  `DATASET_CONTRACT_DIR` unset. Set and naming a missing directory, or one with no `*.yaml`, refuses:
+  the reader raises, naming the variable and the path.
+- **A delivered contract's calendar must also be delivered.** A contract names its calendar
+  (`period.calendar`); ship that calendar in `fin_calendar/`, which cortex-bff receives too when
+  `deliversContracts` is true (`FIN_CALENDAR_OVERLAY_DIRS`). The calendar is not carried by the contract, and a pod without it
+  refuses the contract at load.
 - It is off by default.
 
 **Before you send it.**
@@ -619,13 +774,25 @@ Design: `docs/plans/fin-inputs-resolver.md`. Nothing here has run on a cluster.
 | --- | --- |
 | `FIN_DATASET_URN` | the asset, `urn:li:dataset:...`. Unset: the notional model answers, as before. |
 | `FIN_DATASET_BANNER` | required with the URN. It is shown beside every answer, so a synthetic asset cannot read as real. |
+| `FIN_DATASET_CONTRACT` | required with the URN: the id of the contract, in the contract directory, the read is held to. |
 | `CENTRAL_GATEWAY_URL` | required with the URN: the gateway that issues the read ticket. |
 | `FIN_ASSET_MAX_ROWS` | optional, default 100000. |
+| `FIN_DRILL_MAX_ROWS` | optional, default 10000 (the read cap when that is lower); a positive integer no larger than `FIN_ASSET_MAX_ROWS`. Binds the drill download only. |
 
 With the URN set, the engine refuses to start if the banner or gateway is missing, the URN is not
-of the `urn:li:dataset:` form, or the mesh client cannot be imported.
+of the `urn:li:dataset:` form, the mesh client cannot be imported, the contract is unset or cannot
+be loaded, or it does not declare engine-fin's roles (the nine columns below, each required and of
+its type and declared `nullable: false`, the scope, the grain and the dependencies).
 
-**Columns.** Fixed names, file-backed assets only, one row per work package and period:
+**Columns.** File-backed assets only. These are the roles the named contract must declare, as
+required columns of these types, each declared `nullable: false`. It must be scoped by
+`program_id`, hold one row per (`work_package`, `period`) at most (a contract with `roles` may declare extra keys finer
+than that, each `additive_over`-declared on planned, earned and actual, which the built-ins sum over: see the
+deployment checklist), and declare `program_name` and
+`program_bac` determined by `program_id` and `control_account` determined by `work_package`. The
+read selects every column the contract declares that the asset carries. It refuses with the shared
+reader's ids: a broken key or dependency as `duplicate_key` and `not_determined_by`, and a null or
+a NaN or infinity as `null_value` and `non_finite`:
 
 | column | type | rule |
 | --- | --- | --- |
@@ -713,3 +880,321 @@ the resolver scores an exact match 1.0 across every class and the router abstain
 
 A declared `Program` is visible only to the callers its `program_id` lists in
 `policy/program_members.yaml` (`grant_to`). A program with no row there is listed to no one.
+A declared row of any other class (a `ControlAccount`, say) may name the program it belongs to with
+the optional key `program` (a non-empty string; a `Program` row may not carry one, a program is its own
+program). It is then listed and resolved to the callers who may view that program, and to no one else.
+Without `program` there is no program to check: it is listed and resolved to no one, not even a caller
+who may view every program.
+
+### 7a. When resolve or a listing comes back empty
+
+The engine's empty answer looks the same for every cause, so each empty answer writes one line
+saying why, at INFO for the normal case and WARNING for a fault (the architect, 2026-11-25). `/resolve_instance` writes `fin.resolve_empty` when `candidates` is empty. `/enumerate_instances`
+writes `fin.enumerate_empty` when the outcome is `unsupported`, or `members` with none. A non-empty answer,
+`too_many` write nothing. A directory outage writes the line too (`directory_unreachable`), then answers its 503 as before.
+
+The engine makes these reason lines visible at INFO on stdout itself, and only when the deployment's logging would otherwise drop them; set `FIN_REASON_LOG_AUTOCONFIG=0` to turn that off.
+
+```
+fin.resolve_empty reason=<code> class=<name|-> matched=<n> withheld=<code:n,...|-> bearer=<none|user|svc> verified=<true|false|-> body_caller=<empty|matches_bearer|differs_from_bearer|no_bearer> dataset_urn_set=<true|false> declared_instances=<n>
+fin.enumerate_empty reason=<code> class=<name> members=<n> withheld=... bearer=... verified=... body_caller=... dataset_urn_set=... declared_instances=<n>
+```
+
+| reason | level | when |
+|---|---|---|
+| `empty_identifier` | INFO | resolve: the identifier is empty |
+| `bare_number_unscoped` | INFO | resolve: the identifier is all digits and no class was given |
+| `class_not_held` | INFO | a class was given that the engine does not resolve (a listing answers `unsupported`) |
+| `class_has_no_members` | INFO | a held class has no members |
+| `no_match` | INFO | resolve: nothing scored at or above the floor |
+| `no_identity` | WARNING | every match was withheld: the body `user_email` is empty |
+| `service_caller` | WARNING | every match was withheld: the caller is `svc:...` |
+| `directory_unconfigured` | WARNING | every match was withheld: `TOPAZ_DIRECTORY_URL` is unset |
+| `not_a_member` | INFO | every match was withheld: the directory says the caller may not view the program |
+| `program_undecidable` | INFO | every match was withheld: its program cannot be decided |
+| `withheld_mixed` | WARNING if any withheld code is a fault, else INFO | withheld for more than one reason; `withheld` says which |
+| `directory_unreachable` | WARNING | the directory could not be asked; the caller gets a 503, and the line is written |
+
+The fields: `class` is the class's local name (`-` when none was given), with any character outside letters, digits, `_`, `.` and `-` written as `?`, since the URI is the caller's text. `matched` (resolve) and `members`
+(listing) count before the visibility filter. `withheld` is the per-reason tally of members withheld, sorted
+by code. `bearer`, `verified` and `body_caller` report the verified bearer next to the body `user_email`
+the routes act on, so a verified person whose body arrives empty shows as `no_identity` with `bearer=user`
+and `body_caller=empty`. `dataset_urn_set` is whether `FIN_DATASET_URN` is set, and `declared_instances` is
+the count of declared instances of that class (all classes when none was given). The line never carries the
+identifier, an email or authz id, a program or instance id, or the dataset URN.
+
+**Who the caller is.** `/resolve_instance` and `/enumerate_instances` decide for the verified bearer's person
+(the architect, 2026-11-25: "the person is the verified token's subject"). A body `user_email` alone names nobody.
+The rule runs before any membership lookup:
+
+| inbound | result |
+|---|---|
+| no bearer | the caller is empty; the body is never used; everything is withheld as `no_identity` (WARNING) |
+| a bearer that is present but not verified | 401 `session_expired` (an expired token) or `bearer_not_verified` |
+| a verified `svc:` bearer | the service id, so the answer is empty with `service_caller`; the body is never used |
+| a verified person, body empty or the same person (compared after trim and case-fold) | the token's subject |
+| a verified person, body names someone else | 403 `caller_mismatch` |
+
+A 401 or 403 writes one WARNING line, `fin.listing_refused route=<resolve|enumerate> reason=<code>`, with no email,
+authz id or token text. The detail is `{"error": <code>, "message": ...}`. A directory outage is still a 503, decided
+after the caller. `/measure` and `/package_export` are unchanged: a service bearer still acts for the body's person.
+
+Resolve reads the seed and the declared instances, never the `FIN_DATASET_URN` asset, so
+`dataset_urn_set=true` with `declared_instances=0` means the deployment's own programs cannot resolve until
+they are declared.
+
+## 8. The fiscal calendar: declared by the deployment
+
+The finance service holds no fiscal calendar. A deployment declares its periods (their labels, their
+order, their start and end dates, and the fiscal year, quarter and half each belongs to) and the
+service reads that declaration. The variable is `FIN_CALENDAR_OVERLAY_DIRS`: directories separated
+by `:` in the service. The repo ships one SAMPLE under `policy/overlays/sample/fin_calendar/`, the
+US federal fiscal year 2026. It is the sample's choice, not a default.
+
+A file holds exactly two keys:
+
+```yaml
+calendar_id: example_fy
+periods:
+  - {label: P-01, start: 2025-10-01, end: 2025-10-31, fiscal_year: FY-A, quarter: Q-1, half: H-1}
+  - {label: P-02, start: 2025-11-01, end: 2025-11-30, fiscal_year: FY-A, quarter: Q-1, half: H-1}
+```
+
+- **`calendar_id`** is a non-empty string.
+- **`periods`** is a non-empty list, and **the list order is the calendar's order.**
+- **Each period has exactly six keys:** `label`, `start`, `end`, `fiscal_year`, `quarter`, `half`.
+  The label, fiscal year, quarter and half are non-empty strings. `start` and `end` are a YAML date
+  or an ISO `YYYY-MM-DD` string; anything else is refused.
+
+The service refuses to start, naming the file and the reason, when:
+- a key is missing or unknown, at the top or in a period;
+- a label appears twice;
+- a period starts after it ends;
+- the periods are not contiguous: each must start the day after the previous one ends, with no gap
+  and no overlap;
+- the periods of one quarter, one half or one fiscal year are not adjacent in the list;
+- a quarter's periods do not all share one half and one fiscal year, or a half's periods do not all
+  share one fiscal year.
+
+**Composition.** A file with the same `calendar_id` in a later directory replaces the earlier one
+whole; nothing is merged. Calendars are named: several `calendar_id`s may be declared, and a
+contract names the one it uses in `period.calendar`. One declared calendar is the default, so a
+contract may omit `period.calendar`; with several declared, every contract names one. The same
+`calendar_id` in two files of one directory is refused, naming both files. With several declared,
+the built-in measures read the calendar the dataset's contract names (`FIN_DATASET_CONTRACT`), and
+so do their period names. A configured dataset with no calendar declared, or whose contract names
+a calendar that is not declared (or names none when several are), fails at boot (not ready), not on
+each answer.
+
+**No calendar means every period is refused.** With the variable unset, or pointing at no file, the
+calendar is empty. A read of a dataset refuses with the rule id `period_outside_calendar`, and a
+question over a period window is refused as not in the model. An empty answer is never given. A
+period outside a declared calendar is refused with the same rule id.
+
+**The template names this kind.** `contracts/ev_fixture.yaml` gives `period.calendar`: the
+`calendar_id` of the declared `fin_calendar` the dataset's periods are drawn from.
+
+## 9. The variance selection: declared by the program, never chosen by the engine
+
+A variance-candidates measure row (`render.shape: INSTANCES_BY_PROPERTY`, `inputs.dataset.value: {variances: {...}}`)
+RANKS every variance of a program by size and chooses none: which candidates the program reviews is the
+program's own declaration, and the engine holds no default. The declaration is one file per program in a
+directory named by `FIN_VARIANCE_SELECTION_OVERLAY_DIRS` (separated by `:`). The repo ships one SAMPLE under
+`policy/overlays/sample/fin_variance_selection/`, the standard form for the synthetic EV program.
+
+The row reads ONE version. Over a contract that declares versions it says which: it lists `version` in `inputs.params` (spoken, required) or declares `default_version` (one of the contract's versions; optional, the answer says `version_source: default`), as a built-in does; a versioned contract with a row that names neither is refused at load. A row that declares `default_version` and `version: {required: true}` is refused at load too: a required version is spoken and a defaulted one is optional. `version_a` and `version_b` are refused: comparing versions is the compare row's and the walk's job.
+
+The row's contract may declare extra keys (a `roles` contract's key columns finer than the work package and the period): planned, earned and actual are then summed over them, and each must be declared `additive_over` each one, or the row is refused at load. A candidate opens to the finer rows. A row that also names `budget` and `estimate` is refused over such a contract: its completion figure takes each work package's latest rows, and a budget is one value per package.
+
+```yaml
+program_id: PROG-X
+form: threshold            # standard | count | named | threshold
+level: wbs_3               # optional (not with `standard`): a column of the row's `levels` at or above the control account
+thresholds:
+  cv_current: {amount: "50000"}
+  sv_cumulative: {amount: "100000", percent: "10", rule: either}
+```
+
+- **`standard`** carries no other key: the standard's own selection, 15 candidates in total, at the control
+  account. The number and the level are the standard's, in code once.
+- **`count`** takes `count` (an integer of at least 1; a boolean is refused) and an optional `level`.
+- **`named`** takes `elements`, a non-empty list of paths (from the first hierarchy column down to the level, no
+  duplicates) and an optional `level`.
+- **`threshold`** takes `thresholds`: a non-empty mapping from a category to a bound, and an optional `level`.
+  The categories are `cv_current`, `cv_cumulative`, `sv_current`, `sv_cumulative` and `vac`. A bound holds
+  `amount`, `percent` or both: each a decimal STRING above zero (a YAML number is refused, and so is a bound
+  of more than 30 digits on one side of the point). `rule` (`both` or
+  `either`) is required when both bounds are given and refused when only one is.
+- A key the form does not allow is refused naming the key and the form. A key given twice is refused.
+
+**What the answer holds.** One row per element at the level and category whose amount is not exactly zero, ranked
+together by absolute amount (equal amounts share a rank: 1, 2, 2, 4), with `amount` and `percent` (exact beside
+rounded; null, never 0, where the base is zero), `favourable`, and for `named` and `threshold` a `meets` flag
+(a threshold compares at or above, either sign; `either` and `both` combine three-valued, a null percent being
+unknown). Nothing is truncated, for any form and any count, and nothing is marked selected. The `selection` block
+restates the declaration, the title says how many candidates are listed (all of them) and then what is
+declared, and the verdict says that choosing among the candidates is left to the people
+responsible for the program.
+
+**Refusals** (HTTP 422, an `error` code): `selection_not_declared` (the program has no file), then, after the
+calendar period is checked, `selection_level_not_held` (the level is not one of the row's levels below the
+scope, or is below the control account) and `selection_elements_not_paths` (a named path of the wrong length).
+Program visibility and the cell are checked first, as for every measure.
+
+**Composition and boot.** As the fiscal calendar's: a later directory's row for a program replaces the earlier
+one whole; one `program_id` twice in a directory is refused naming both files; a bad file stops boot, naming it.
+A directory that does not exist is an empty one, and is logged: the overlay is optional.
+
+## The two built-in lookups, and the contract keys they read
+
+`fin_calendar_periods` lists the periods of the declared fiscal calendar in the calendar's own order
+(never sorted by label) and marks the period the data reports through. `fin_hierarchy_children` takes
+`element` and an optional `depth` (an integer of at least 1, default 1) and lists the element's
+children down that many levels, no further than the work package. Both answer an
+`INSTANCES_BY_PROPERTY` table with no amount, unit or verdict, are asset-only (with no dataset
+configured they refuse, and never answer from the seed), and read the asset as the caller.
+
+They read two optional keys of the dataset contract (ADR-0066):
+
+- `status_period`: one declared string column, `nullable: false`, determined by the contract's scope.
+  Its value in the program's rows names the status period. A value outside the declared calendar is
+  refused (`period_outside_calendar`). With no key, nothing is marked.
+- `hierarchy`: two or more distinct declared string columns, `nullable: false`, outermost first; the
+  last must determine the rest. The last two are the shipped levels (control account, work package);
+  any column above them is a WBS level, declared by the contract and never by the engine. With no key
+  the lookup refuses `hierarchy_not_declared`.
+
+With a `roles` key (checklist section 2) the engine reads the contract's own columns for the program,
+the period, the budget, the planned, earned and actual amounts, and the hierarchy; the lookups name
+a level by its column in the contract, whatever it is called.
+
+An element named at more than one level is refused (`element_ambiguous`), naming the levels; a depth
+that is not an integer of at least 1 is refused (`bad_depth`) before anything is read.
+
+## Dimensions: the values a contract declares, resolved for their program's members
+
+A dimension is a column whose distinct values are members of a class: a control account, a work
+package, an organisation unit. The service resolves and lists them without a seed row for each.
+Two things declare one, and both are the contract's (ADR-0066), never the engine's:
+
+- the `hierarchy` columns: the control account and work package levels are shipped terms
+  (`fin:ControlAccount`, `fin:WorkPackage`), and any level above them is a `fin:WBSElement`;
+- the optional top-level key `dimensions`, a mapping `{column: class}` (for example
+  `obs: fin:OBSElement`). Each column must be declared in `columns`, and each class must be one the
+  service resolves; a class it does not resolve is refused at load, naming the column and the class.
+  A `personal_data` column is refused as a dimension: its values would be offered as members.
+  A column named by both `hierarchy` and `dimensions` with two different classes is refused.
+
+A contract that declares `dimensions`, `hierarchy` or `version_dimension` must name a scope. Under
+`scope: none` the service refuses the contract (`dimension_without_scope`, naming the keys): a
+dimension's members belong to programs, and with no scope there is no program to place them in.
+
+Each listing request (`/resolve_instance`, `/enumerate_instances`) reads the asset ONCE, as the caller,
+selecting only the scope column and the dimension columns, distinct rows, capped by the same row limit
+as the other reads. A value becomes one member per (class, id, program), and the caller sees it only
+if they may view that program. A member carries its `program` and a `provenance`
+(`dataset`, `column`, `as_of` of the read's ticket). A hierarchy level's member is its PATH, the
+identity `fin_hierarchy_children` writes: its `instance_id` is the JSON array of the row's hierarchy
+values from the top level down to this level (`["B-1", "B-1.1", "B-1.1.1"]`, no program in it) and its
+`label` is the name. So a name that stands under two parents, or at two levels, is two members, and the
+resolver offers two candidates where the lookup refuses it as `element_ambiguous`; a row with a null or
+empty value at or above a level gives no member for that level. A measure that takes a control account
+(`fin_performance_indices`, `ca_id`) accepts that path and answers for the rows under it only; a path that
+names no control account of the read is refused. A bare name is accepted as before. Any other dimension
+column's member has
+its value for `instance_id` and `label`. The response carries one entry per (class, id): an asset or
+declared member comes back with `programs`, the sorted list of every program the caller may view it in,
+and no `program`; its `provenance` is the first member's, in program order. Null and empty values are
+skipped, and a seed or declared id wins over an asset member of the same id (a seed id is a bare id, so it
+no longer collides with an asset hierarchy member, whose id is a path). With no dataset configured nothing is read. When
+the read is refused or fails (no bearer, no grant on the asset, a contract violation, the broker down)
+the asset adds no members, the seed and the declared instances still answer, the response is 200, and
+one `asset_unread` line names the refusal's code and never a value.
+
+A **version** and a **fiscal period** are never searched in the data. `fin:Version` has one member per
+label of the version lists declared by the dataset rows' contracts (`version_dimension.values` of each
+declared row's contract), not the deployment contract, which is one row per work package and period and
+holds no version column; a label two of them declare names the first in `contract_id` order.
+`fin:FiscalPeriod` has one per label of the
+declared calendar (`period.calendar`, section 8). Each is offered once per program present in the
+asset, so a caller sees them exactly when they may view at least one of the dataset's programs. A
+version or period the data carries and no declaration lists resolves to nothing. They are filters a
+question names, so no verb takes either as its subject.
+
+## The drill: the rows an amount was computed from
+
+Every edge and every sink member of a dataset FLOW answer carries `row_count` (the dataset rows under
+it, counted from the one frame the amounts were reduced from; under `per_path: once` still rows, not
+groups) and, when the read's receipt has an as-of, an opaque `drill` value. The answer carries
+`limits.max_rows` (`FIN_DRILL_MAX_ROWS`), and `drill_unavailable: "as_of_unavailable"` with no `drill`
+anywhere when the receipt has no as-of.
+
+`fin_drill_rows` (`POST /measure/fin_drill_rows`, params `drill`, `offset`, `limit` 1 to 500) pages the
+rows under one edge, or under the members of a sink, in the contract's grain order, read as the caller.
+`POST /drill_rows/download` (params `drill`, `format: csv`) serves all of them as a file; more than
+`FIN_DRILL_MAX_ROWS` is 422 `download_too_large`. The value names no column, URN or caller: the engine
+rebuilds the predicate from its own row declaration. `drill` is a `handle` slot: the caller hands back the
+value the answer served, and the router never fills it from a question; a call without one is 422 with the
+engine's own question. A value it did not serve is 400 `drill_invalid`; one
+for a measure that has changed is 409 `drill_stale`. The read cannot be pinned to an as-of, so it is made
+now and refused, with no rows, as 409 `as_of_moved` when its as-of is not the one inside the value.
+State-kind answers serve no drill, and a series answer serves one only where a series declares
+`evidence`. Besides a flow's edges, these amounts open:
+
+**A walk's two totals.** `walk.start` and `walk.end` of a dataset flow answer each carry `row_count` and,
+with an as-of, a `drill`. On a `minus` row both ends carry the root's count and the root's value (path
+`[]`): each end was summed over every row. On a `compare` row the value adds the param `walk_end`
+(`"start"` or `"end"`); start is `version_b`, end is `version_a`, and the rows are those of that version
+(`contract.version_column`), so a third held version is in neither end. `walk_end` is taken only by a row
+that takes `version_a` and `version_b`, only as exactly `start` or `end`, and only with path `[]` and no
+members. A param set the row does not take is 409 `drill_stale`; a bad value or path is 400
+`drill_invalid`; both before any read. An end's rows, summed with the row's op, equal that end's
+`value_exact`.
+
+**A series point.** An entry of `render.series` on a dataset `MULTI_SERIES` row may declare `evidence`:
+`period` (the rows of the point's own period), `through` (every row up to and including it, in the
+declared calendar's order; the series must say `cumulative: true`) or `program` (every row of the
+program, for a constant such as BAC). A series that declares none opens nothing. A state row or a flow
+row refuses `evidence` at load, as does a word outside the three, `through` without `cumulative: true`,
+and `period` or `program` with it; each refusal names the file. Each served row then carries
+`evidence: {<series key>: {row_count, drill}}` (no `drill` with no as-of), the answer carries
+`limits.max_rows`, and `drill_unavailable` when there is no as-of; a row that declares none serves none
+of these, byte for byte as before. The served `series` entries carry `evidence` as declared. The value
+names `program_id`, `period`, `series` and `evidence`, path `[]`, no members; the series is checked to
+be declared with that word (else 409 `drill_stale`), the period to be one of the row's calendar, and the
+counts come from the one read the points were reduced from.
+
+**A variance candidate.** Every candidate of a variance-candidates answer (`value: {variances: ...}`) carries
+`row_count` and, with an as-of, a `drill`; the answer carries `limits.max_rows`, and `drill_unavailable:
+"as_of_unavailable"` when there is no as-of (the counts stay). The value names `program_id`, `period` and
+`category`, and the candidate's element as its path (no members). A category's rows are its RANGE's, in the
+declared calendar's order, never the label's spelling: `current` the period's own, `cumulative` every row at or
+before it, `completion` each work package's latest row at or before it (the rows `vac` is summed over);
+the count and the rows are read off the one frame the amount was reduced from. The drill is held to the
+selection the program declares WHEN IT COMES BACK: a category the selection no longer ranks, or an element
+read at another level, is 409 `drill_stale`, as is a changed module, a param set the row does not take, or a
+`completion` category on a row with no `budget`. An unknown category, members or an empty path are 400
+`drill_invalid`; a period outside the calendar is 422, a program the caller may not see 403, and a caller
+outside the row's cells is 403 `measure_not_in_cell`, as the measure itself refuses. Every one of these is
+refused before any read (the cell before the selection is consulted). One refusal follows the read: an element
+that holds no row in the category's range, as when the asset's rows changed under the same as-of, is 422
+`not_in_model`, and nothing is served.
+
+Over the dataset, every RANKED row of `fin_variance_drivers` carries `row_count` and `drill`, and the
+answer carries `limits.max_rows`: the rows are those whose `control_account` (or `work_package`, by
+`level`) is the row's `entity_id`, in the answer's window, counted from the one frame the amounts were
+reduced from. The value names the function, the level and the window, never a column; a changed
+`variance_driver_ranking` module makes it 409 `drill_stale`. The ranking's remainder is ONE row: when
+`top_n` truncates, the answer's rows are the ranked rows (each `node_kind: "item"`) and then exactly one
+`node_kind: "other"` row, last, named `All other` (the tree's own sink label), carrying `contribution`
+(the signed sum of the withheld contributors), `share_of_total`, `favourable`, `variance_kind`,
+`value_unit`, `scope_label` and `members`: `{entity_id, entity_name, contribution}` each (with the
+`_exact` strings), in the ranking's order, zero contributors not among them. It has no `rank`, no
+`entity_id`, and none of a ranked row's `bcws`/`bcwp`/`acwp`. Nothing marks an answer that was not
+truncated: it has no other row. No row carries `withheld_contributors` or `withheld_contribution`. The
+other row and each member carry `row_count` and `drill`: a member's is a ranked row's (path
+`[entity_id]`, no members); the other row's names path `[]` and `members` (one one-element path per
+member, in order), so it opens to the union of its members' rows and its `row_count` is the sum of
+theirs. A drill value is read in exactly those two forms; any other is 400 `drill_invalid` before a read.
+A value minted before the module's 2.0.0 is 409 `drill_stale`.
+On the seed (no dataset, or a `source: seed` row) the answer is as it was, with none of the three.

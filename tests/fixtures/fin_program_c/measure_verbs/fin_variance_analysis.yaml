@@ -1,0 +1,9 @@
+# TEST FIXTURE -- notional program C (tests/fixtures/fin_program_c), never shipped. The built-in's own row
+# with one more key: the baseline version answers when the caller names none. The other built-ins carry
+# no default, so they ask which version.
+measure_id: fin_variance_analysis
+source: asset
+unit: contract
+name: Variance analysis
+description: A cost or schedule variance broken into the parts that produced it, each explained down to a materiality floor.
+default_version: BASELINE

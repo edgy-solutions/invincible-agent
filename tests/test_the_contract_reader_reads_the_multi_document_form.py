@@ -46,22 +46,31 @@ def _load(tmp_path, doc, cid="demo"):
 
 
 def test_the_template_parses_whole():
-    """A verbatim copy for the parser's seal (dag-tools v0.17.0, commit a85c5f99, unchanged since
+    """A verbatim copy for the parser's seal (dag-tools v0.19.0, commit 02e3db2e, unchanged since
     v0.16.1); Lane 1's CI check pins the live template."""
     got = dc.load_contracts(TEMPLATE)
     assert list(got) == [f"mfg_trace.{i}" for i in IDS]
     assert {k for c in got.values() for k in c.types.values()} <= dc.TYPES
 
 
-def test_TRIPWIRE_THE_TEMPLATE_NAMES_RULES_NO_READER_RAISES():
-    """dag-tools renamed `key_not_unique` to `duplicate_key` (ruled 2026-11-14), so that name is gone.
-    The template now names `null_value` and `non_finite` (ruled 2026-11-16), which this reader does
-    not raise yet. When the reader learns them (#426), this goes red, and this set becomes empty.
-    The control: the renamed rule is one the reader raises."""
+def test_every_rule_the_template_names_is_the_readers_or_the_producers():
+    """dag-tools renamed `key_not_unique` to `duplicate_key` (ruled 2026-11-14) and v0.16 names
+    `null_value`, `wrong_type` and `non_finite`, which this reader raises (ruled 2026-11-16). So no
+    rule the template names is unknown. The control: the template does name the new three."""
     got = dc.load_contracts(TEMPLATE)
-    assert {r for c in got.values() for r in dc.unknown_rules(c)} == {"null_value", "non_finite"}
+    assert {r for c in got.values() for r in dc.unknown_rules(c)} == set()
     named = {r for c in got.values() for r in c.rules}
-    assert "duplicate_key" in named & set(dc.RULES) and "key_not_unique" not in named
+    assert {"null_value", "wrong_type", "non_finite"} <= named <= set(dc.RULES) | dc.PRODUCER_CHECKED
+
+
+def test_the_template_declares_non_nullable_columns_the_reader_holds():
+    """The template's `nullable: false` reaches the reader: every document that names `null_value`
+    declares at least one non-nullable column, and each is a column it declares."""
+    got = dc.load_contracts(TEMPLATE)
+    naming = [c for c in got.values() if "null_value" in c.rules]
+    assert naming
+    for c in naming:
+        assert c.non_nullable and set(c.non_nullable) <= set(c.types), c.contract_id
 
 
 def test_the_template_names_the_producer_checked_rules_and_a_block_may():
@@ -223,6 +232,46 @@ def test_absence_of_a_rule_disables_nothing(rules, tmp_path):
     with pytest.raises(dc.ContractViolation) as e:
         dc.check_contract_rows(pl.DataFrame({"s": ["a", "a"], "v": ["x", "y"]}), c2)
     assert e.value.rule == "not_determined_by"
+
+
+def _versioned(tmp_path, dependencies):
+    cols = [{"name": n, "type": "string", "required": True, "nullable": False} for n in ("wp", "ver", "acct")]
+    return _load(tmp_path, _doc("demo", scope="none", grain=["wp", "ver", "acct"], columns=cols,
+                                version_dimension={"column": "ver", "values": ["A", "B"]},
+                                dependencies=dependencies))
+
+
+def _refused(df, contract, **kw):
+    try:
+        dc.check_contract_rows(df, contract, **kw)
+    except dc.ContractViolation as e:
+        return e.rule
+    return None
+
+
+def test_a_dependency_is_held_within_each_version(tmp_path):
+    """Ruled 2026-12-03. Two versions may differ; one version may not, whichever version it is."""
+    pl = pytest.importorskip("polars")
+    c = _versioned(tmp_path, [{"by": "wp", "determines": ["acct"]}])
+    moved = pl.DataFrame({"wp": ["1", "1"], "ver": ["A", "B"], "acct": ["x", "y"]})
+    assert _refused(moved, c) is None
+    for ver in ("A", "B"):
+        split = pl.DataFrame({"wp": ["1", "1"], "ver": [ver, ver], "acct": ["x", "y"]})
+        assert _refused(split, c) == "not_determined_by", ver
+    # a projected read without the version column cannot tell two versions apart, so it refuses
+    assert _refused(moved.drop("ver"), c, projected=True) == "not_determined_by"
+    assert _refused(moved, c, projected=True) is None
+
+
+def test_a_dependency_on_or_by_the_version_column_is_held_over_the_whole_frame(tmp_path):
+    """Grouped by the version as well, `wp determines ver` could never fail; `by: ver` needs no second key."""
+    pl = pytest.importorskip("polars")
+    c = _versioned(tmp_path, [{"by": "wp", "determines": ["ver"]}])
+    assert _refused(pl.DataFrame({"wp": ["1", "1"], "ver": ["A", "B"], "acct": ["x", "x"]}), c) == "not_determined_by"
+    assert _refused(pl.DataFrame({"wp": ["1", "2"], "ver": ["A", "B"], "acct": ["x", "x"]}), c) is None
+    c = _versioned(tmp_path, [{"by": "ver", "determines": ["acct"]}])
+    assert _refused(pl.DataFrame({"wp": ["1", "2"], "ver": ["A", "A"], "acct": ["x", "y"]}), c) == "not_determined_by"
+    assert _refused(pl.DataFrame({"wp": ["1", "2"], "ver": ["A", "B"], "acct": ["x", "y"]}), c) is None
 
 
 @pytest.mark.parametrize("rules", [{"duplicate_key": 7}, ["a"], {"duplicate_key": ""}, [], ""])

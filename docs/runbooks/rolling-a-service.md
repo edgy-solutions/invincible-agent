@@ -19,9 +19,8 @@ iri: docs:runbook-rolling-a-service
 # missing key (author forgot) and from an empty list (author was unsure). This is a decision.
 explains: none
 doc_kind: how-to
-# From policy/personas.yaml, IN ITS OWN CASING -- the canonical enum (PORTFOLIO_LEAD,
-# DATA_STEWARD, DATA_ENGINEER, ARCHITECT, MECHANIC, ANALYST, PROGRAM_FINANCE_ANALYST,
-# COST_ANALYST), read out of the file rather than recalled. RULED 2026-09-11 (R-017): the
+# From policy/personas.yaml, IN ITS OWN CASING -- the canonical enum. The file is the list;
+# read it there, not here. RULED 2026-09-11 (R-017): the
 # corpus normalises TO the policy file, never the reverse -- a ratified config outranks prose.
 # The validator matches case-insensitively and lints to canonical case.
 # Rolling a service is a platform act, so: ARCHITECT.
@@ -44,6 +43,14 @@ And after every roll, in this order:
 3. **Grep a symbol that commit introduced, inside that pod.**
 
 `scripts/roll-litany.sh` does all three. Raw `kubectl rollout restart` does none of them.
+
+**A user-plane service is checked at its front door.** For a user-plane service (today, only
+cortex-bff), legs 4 and 5 do not look for a `transport auth:` line, which that service never
+writes by ruling. They probe the front door from inside the pod: no bearer gives 401, and a
+forged bearer (signed with a throwaway key made for that run) gives 401. The list is
+`user_plane_door()` in the script, and it mirrors the ruled exclusion `_EXCLUDED` in
+`tests/test_transport_auth_applied_everywhere.py`; a test keeps the two equal. The litany holds
+no person's token, so it proves refusal only; acceptance is the e2e's.
 
 ## THE RELEASE RECORD IS THE TRUTH THE CENSUS TRUSTS — so every roll updates it
 
@@ -99,6 +106,32 @@ one will not.
 *Worked example: `/app/policy/overlays/sample/task_kinds/pcn_disposition.yaml` in the image, then
 `TASK_KIND_OVERLAY_DIRS` in the pod, then the gate's own answer read from INSIDE the serving pod
 rather than from the local tree — which had been wrong about the cluster twice that day.*
+
+## Answers in flight
+
+**Open (the architect, 2026-11-24):** a rule for rolling while answers are in flight is owed
+before the durable answer path becomes the default (ADR-0072 §5). Until it is written, this
+section records what a roll does to an answer in flight. The rule, when it comes, must cover
+each item below.
+
+- **cortex-bff: the identity vault does not survive a restart** (the architect, 2026-11-24:
+  "the vault's records don't survive a BFF restart. That goes into the rule for rolling with
+  answers in flight").
+  - The vault is in-process memory, never persisted, by design (`src/iagent/identity_vault.py`,
+    `IdentityVault`).
+  - A restart drops every held token. A Dagster-path answer in flight then fails at its next
+    engine call: the redemption gets `not_found`, which fails the step
+    (`src/iagent/defs/dynamic_supervisor.py`, `_redeem_caller_token`).
+  - The person has to ask again. The vault's own note says this applies to phrase-path runs;
+    button-path runs are unaffected.
+- **The code location: a rolled worker leaves its runs started.** Each such run keeps one of
+  Dagster's two run slots until someone ends it. List the started runs before the roll.
+- **The supervisor service (durable path): a new journaled step ahead of an await breaks every
+  suspended answer on wake** (ruled 2026-11-19). The chart sets no answer path by default, so no
+  durable answer is in flight during a roll today.
+
+**Until the rule is written,** check that no Dagster run is in the started state before rolling
+cortex-bff or the code location. Chris set that precondition for the perf rolls of 2026-11-24.
 
 ## Why, three failures deep
 
@@ -313,6 +346,11 @@ cp helm/invincible-agent/values-sandbox.secret.yaml <path>/helm/invincible-agent
 There is no escape hatch and no ref argument. `--dry-run` still renders from any tree and says
 when that tree could not roll, so the values diff can be taken anywhere. `scripts/roll-litany.sh`
 rolls a service under a chart already released and is not covered by this guard.
+
+The litany, the roll lock and helm all take the cluster from `HELM_KUBECONTEXT` when it is set,
+and from kubectl's current context otherwise. Set it on the command line of the roll and of the
+litany (`HELM_KUBECONTEXT=<context> scripts/roll-litany.sh ...`), never by changing the machine's
+kube config.
 
 `helm upgrade --timeout 10m` marked release 100 **failed** while the prime hook ran on
 healthily underneath — the third instance across two lanes. The guard now resolves what helm

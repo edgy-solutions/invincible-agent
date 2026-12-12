@@ -151,6 +151,8 @@ def test_the_routing_query_is_the_phrase_or_the_users_query_and_nothing_else():
 _VERBATIM_QUESTION_SOURCES = {
     "user_query",                                 # the graph path
     'getattr(request, "message", "") or ""',      # the outer boundary, which has no user_query
+    'ctx["question_text"]',                        # re-run: the same verbatim copy, read back from the context
+    'rec.get("question_text") or ""',            # re-run: the stored answer's question_text, copied verbatim; nothing composes it (gateway `_rerun_prestream`)
 }
 
 

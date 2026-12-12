@@ -23,6 +23,9 @@ steps:
     summary: >-
       The maintainer chose an option that leaves the asset NMC or takes a mission-essential asset
       offline. Approve releases it; reject returns the case for a new proposal.
+    # `role` is a LABEL recorded into the approval-chain entry; it is NOT an authorization check.
+    # Who may act is decided by membership of this step's `audience` (the task grant for
+    # `maint_supervisor_approval:<tier>`), checked by the runner and Topaz. Do not read `role` as a gate.
     role: supervisor
     approves: [approved]
     # SANDBOX: 72 hours (ruled 2026-10-28). An unanswered approval still escalates; silence never approves.

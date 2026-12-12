@@ -17,6 +17,7 @@ Run: uvicorn agent_fleet.ontology_service.main:app --host 0.0.0.0 --port 8084
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import re
@@ -50,7 +51,8 @@ except IndexError:
     pass  # Running in CNB container — baml_client is already in /workspace/
 
 from baml_client import b  # noqa: E402  — BAML async client
-from baml_py.errors import BamlValidationError  # noqa: E402
+from baml_py import AbortController  # noqa: E402
+from baml_py.errors import BamlAbortError, BamlValidationError  # noqa: E402
 from baml_client.types import SemanticResolution as BamlSemanticResolution  # noqa: E402
 from baml_client.type_builder import TypeBuilder
 
@@ -98,7 +100,50 @@ try:
     from inflight import CoalescingClient  # type: ignore[no-redef]
 except ImportError:
     from agent_fleet.ontology_service.inflight import CoalescingClient
+# A CONFIDENCE WRITTEN AS WORDS IS READ (Chris, 2026-12-03). Innermost, so the recorder records the
+# one model call as it was made, and every caller gets the reply as read.
+try:
+    from readable_confidence import (  # type: ignore[no-redef]
+        MARK as _CONFIDENCE_UNREAD, ReadableConfidenceClient, confidence_unread as _confidence_unread)
+except ImportError:
+    from agent_fleet.ontology_service.readable_confidence import (
+        MARK as _CONFIDENCE_UNREAD, ReadableConfidenceClient, confidence_unread as _confidence_unread)
+b = ReadableConfidenceClient(b)
+
+
+def _with_unread_mark(provenance: dict | None, result) -> dict | None:
+    """/resolve's provenance with the subject reply's mark beside `recall_override`, when the model's
+    confidence could not be read. Unchanged otherwise: a confidence that was read carries no mark."""
+    if not _confidence_unread(result):
+        return provenance
+    return {**(provenance or {}), _CONFIDENCE_UNREAD: True}
+
+
+# EACH MODEL CALL IS RECORDED AS A LANGFUSE GENERATION (architect ruling 2026-11-24): model and
+# version, parameters, tokens, a hash of the rendered prompt and of the reply; the TEXT only where
+# a deployment setting turns it on (model_generations.TEXT_SETTING). INSIDE the coalescer, so a
+# call that joins a running call makes no model call and records nothing.
+try:  # pragma: no cover - import path differs by runtime
+    from utils.prompt_ceiling import CeilingClient, ceiling_from_env
+    from utils.model_generations import GenerationRecordingClient
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.prompt_ceiling import CeilingClient, ceiling_from_env
+    from agent_fleet.utils.model_generations import GenerationRecordingClient
+
+#: Read once, so a bad value stops the engine here rather than a call later.
+PROMPT_CEILING_CHARS = ceiling_from_env("O")
+b = CeilingClient(GenerationRecordingClient(b), PROMPT_CEILING_CHARS, "O")
 b = CoalescingClient(b, log=logging.getLogger(__name__))
+# WHAT ONE QUESTION KEEPS FOR A FEW SECONDS (Chris's order, via the architect, 2026-12-03): a
+# provider's reply, and the one thing the question names. Both are off unless set; short_reuse.py
+# holds the key and the settings.
+try:
+    import short_reuse as _short_reuse  # type: ignore[no-redef]
+except ImportError:
+    from agent_fleet.ontology_service import short_reuse as _short_reuse
+_LOOKUP_REPLIES = _short_reuse.ShortStore()
+_NAMED_THINGS = _short_reuse.ShortStore()
+_EARLY_SUBJECTS = _short_reuse.ShortStore(maxsize=64)
 
 # Shared embedding helper (agent_fleet/utils/embed.py). Container flat-layout
 # and source-layout both supported. embed_query is for READ paths — it
@@ -121,6 +166,24 @@ except ImportError:
         embed_query,
         observe_query_embedding,
     )
+
+# Follow-on offers (ADR-0011, revision 2026-12-07): off unless FOLLOW_ON_OFFERS is set.
+try:
+    from utils.follow_ons import (  # container flat layout
+        accept as follow_on_accept,
+        offer_follow_ons,
+        offers_enabled,
+        row_class as follow_on_row_class,
+    )
+    from utils.output_rows import load_output_rows
+except ImportError:  # pragma: no cover - source layout
+    from agent_fleet.utils.follow_ons import (
+        accept as follow_on_accept,
+        offer_follow_ons,
+        offers_enabled,
+        row_class as follow_on_row_class,
+    )
+    from agent_fleet.utils.output_rows import load_output_rows
 
 # ---------------------------------------------------------------------------
 # Fleet-standard utilities
@@ -160,6 +223,20 @@ if not _routing_audit_logger.handlers:
     _routing_audit_logger.propagate = False
 
 
+def _routing_candidates_raw(hits: list[dict]) -> list[dict]:
+    """The audit row's ``candidates_raw`` items, one per candidate; shared by both handlers."""
+    return [
+        {
+            "verb_iri": h.get("verb_iri"),
+            "endpoint": h.get("endpoint"),
+            "score": h.get("score"),
+            "domains": h.get("domains"),
+            "cost_class": h.get("cost_class"),
+        }
+        for h in hits
+    ]
+
+
 def _emit_routing_decision(
     *,
     source: str,
@@ -175,8 +252,17 @@ def _emit_routing_decision(
     fallback_reason: str | None,
     search_ms: int,
     total_ms: int,
+    endpoint: str | None = None,
+    classifier_confidence: float | None = None,
+    classifier_reasoning: str | None = None,
 ) -> None:
     """Emit one routing-decision row as a single-line JSON log.
+
+    Written by BOTH verb-picking handlers, ``/search_predicates`` and
+    ``/classify_predicate`` (the supervisor's live path). ``endpoint``,
+    ``classifier_confidence`` and ``classifier_reasoning`` are keys ADDED to the
+    ADR-0015 §3 shape: always present, null when the writer has none (every
+    ``/search_predicates`` row carries nulls for the classifier pair).
 
     The schema mirrors the ADR-0015 §3 SQL DDL exactly so the eventual
     Phase 2 INSERT is a column-for-column copy. ``candidates_filt`` is
@@ -201,6 +287,9 @@ def _emit_routing_decision(
             "fallback_reason": fallback_reason,
             "search_ms": search_ms,
             "total_ms": total_ms,
+            "endpoint": endpoint,
+            "classifier_confidence": classifier_confidence,
+            "classifier_reasoning": classifier_reasoning,
         }
         _routing_audit_logger.info(json.dumps(record, default=str))
     except Exception:  # noqa: BLE001 — never let audit emit kill a request
@@ -337,17 +426,25 @@ def _can_invoke_capability(caller_authz_id: str, capability: str) -> bool:
     """
     if not ENABLE_AGENTIC_AUTH:
         return True
-    if not caller_authz_id or not capability or not TOPAZ_DIRECTORY_URL:
+    return _directory_check("capability", capability, "can_invoke", caller_authz_id)
+
+
+def _directory_check(object_type: str, object_id: str, relation: str, subject_id: str) -> bool:
+    """One `/api/v3/directory/check` on a `user` subject, with NO flag: whether the question is
+    asked at all is the caller's decision. Fail-CLOSED (deny) on an empty subject or object, an
+    unset directory URL, a 404, or a defect here. A Topaz that cannot be reached, answers another
+    non-2xx or answers malformed is a 503 (the outage class), never a "no"."""
+    if not subject_id or not object_id or not TOPAZ_DIRECTORY_URL:
         return False
     try:
         r = httpx.post(
             f"{TOPAZ_DIRECTORY_URL}/api/v3/directory/check",
             json={
-                "object_type": "capability",
-                "object_id": capability,
-                "relation": "can_invoke",
+                "object_type": object_type,
+                "object_id": object_id,
+                "relation": relation,
                 "subject_type": "user",
-                "subject_id": caller_authz_id,
+                "subject_id": subject_id,
             },
             timeout=5.0,
         )
@@ -356,14 +453,14 @@ def _can_invoke_capability(caller_authz_id: str, capability: str) -> bool:
         r.raise_for_status()
         return check_answer(r)
     except httpx.HTTPError as e:  # unreachable, a non-2xx or a malformed answer: the outage class, never a "no"
-        logging.warning("can_invoke unavailable capability=%s: %r", capability, e)
+        logging.warning("%s unavailable %s=%s: %r", relation, object_type, object_id, e)
         raise HTTPException(status_code=503, detail={
             "error": "authorization_unavailable",
             "message": "the authorizer could not be asked, or its answer could not be read",
         }) from e
     except Exception as e:  # noqa: BLE001 — fail-closed on any error
-        logging.warning("can_invoke check failed capability=%s caller=%s (fail-closed deny): %s",
-                        capability, caller_authz_id, e)
+        logging.warning("%s check failed %s=%s caller=%s (fail-closed deny): %s",
+                        relation, object_type, object_id, subject_id, e)
         return False
 
 
@@ -923,6 +1020,7 @@ async def lifespan(app: FastAPI):
                     "pcn/pdn are identifier fragments, never stripped; MPNs are matched verbatim."
                 ),
                 verb="mesh:resolveInstance",
+                capability="entity-resolution",
                 input_uri="http://invincible-agent/mesh#InstanceIdentifier",
                 output_uri="http://invincible-agent/mesh#InstanceResolution",
                 verb_synonyms=["resolve part", "look up MPN", "which component", "identify notice", "resolve PCN"],
@@ -970,6 +1068,7 @@ async def lifespan(app: FastAPI):
                     "subject to this notice."
                 ),
                 verb=_notice_parts.VERB,
+                capability=_notice_parts.CAPABILITY,
                 input_uri=_notice_parts.INPUT_URI,
                 output_uri=_notice_parts.OUTPUT_URI,
                 verb_synonyms=[
@@ -1031,6 +1130,7 @@ async def lifespan(app: FastAPI):
                         "they are absent on every row, never 0. READ-ONLY."
                     ),
                     verb=_where_used.VERB,
+                    capability=_where_used.CAPABILITY,
                     input_uri=input_uri,
                     output_uri=_where_used.OUTPUT_URI,
                     verb_synonyms=[
@@ -1158,6 +1258,18 @@ def _relay_authorization() -> tuple[str, dict]:
             and _caller_binding._is_person(str(getattr(caller, "authz_id", "") or ""))):
         return "relay", {"Authorization": f"Bearer {token}"}
     return "none", {}
+
+
+def _asker_key(user_email: str, domains, query: str):
+    """Who is asking, with which token, in which domains, in which words: the key of everything
+    `short_reuse` keeps. None (keep nothing, read nothing) unless a VERIFIED PERSON's own bearer is
+    on this request, the one case in which a provider call carries the person."""
+    mode, headers = _relay_authorization()
+    if mode != "relay" or not user_email:
+        return None
+    # The person twice: who the token verified, and who the body (bound from the token) names.
+    person = (str(_current_caller().authz_id), user_email)
+    return _short_reuse.asker_key(person, headers.get("Authorization", ""), domains, query)
 
 
 def _session_expired_response() -> JSONResponse:
@@ -1315,6 +1427,9 @@ class RouteIntentResponse(BaseModel):
     mode: str  # "ONE_SHOT" | "CONVERSATIONAL"
     entity_refs: list[str]
     confidence: float
+    #: True when the model's confidence could not be read and stands at 0.5 (readable_confidence.py).
+    #: A reply that carries it never seeds a workflow step.
+    confidence_unread: bool = False
     reasoning: str
     user_persona: str | None = None
     entitled_domains: list[str] = []
@@ -1339,7 +1454,7 @@ class RouteIntentResponse(BaseModel):
 class PlanRequest(BaseModel):
     """Incoming request to the /plan endpoint."""
     query: str
-    domain: str = "MAINTENANCE"
+    domain: str | None = None
 
 
 class ResolveRequest(BaseModel):
@@ -1360,7 +1475,7 @@ class ResolveRequest(BaseModel):
     # that hit this with a SINGLE domain, and it was picking
     # `entitled_domains[0]` — the routing_domain lock bug confirmed
     # 2026-06-28. New callers should populate `domains` instead.
-    domain: str = "MAINTENANCE"
+    domain: str | None = None
     # NEW (2026-06-28): list of entitled domains to scope the
     # candidate pool. When provided (non-empty), supersedes `domain`.
     # The Weaviate hybrid search filters candidates by
@@ -1453,6 +1568,9 @@ class LegacyTableDossier(BaseModel):
 class TableClassificationResponse(BaseModel):
     resolved_uri: str | None
     confidence_score: float
+    #: True when the model's confidence could not be read and stands at 0.5 (readable_confidence.py).
+    #: A reply that carries it never seeds a workflow step.
+    confidence_unread: bool = False
     reasoning: str
 
 
@@ -1523,7 +1641,7 @@ class SearchPredicatesRequest(BaseModel):
     # distinguish synthetic traffic from real (default user_request).
     # All three are optional so existing callers don't have to migrate.
     request_id: str | None = Field(default=None, description="Trace correlation ID")
-    user_id: str | None = Field(default=None, description="Caller user_id for slicing the audit log; null for canary")
+    user_id: str | None = Field(default=None, description="Optional caller label; not written to the routing row, which records the verified caller")
     audit_source: str | None = Field(
         default=None,
         description="ADR-0015 audit source label: 'user_request' | 'canary' | 'registration_validation'. Defaults to user_request when unset.",
@@ -2428,6 +2546,7 @@ try:
         DEFAULT_MIN_SCORE as _IR_DEFAULT_MIN,
         declared_id_namespaces as _ir_declared_namespaces,
         refuse_cross_namespace as _ir_refuse_cross_namespace,
+        rejected_match_note as _ir_rejected_match_note,
     )
 except ImportError:
     from instance_resolution import (  # noqa: E402
@@ -2443,6 +2562,7 @@ except ImportError:
         DEFAULT_MIN_SCORE as _IR_DEFAULT_MIN,
         declared_id_namespaces as _ir_declared_namespaces,
         refuse_cross_namespace as _ir_refuse_cross_namespace,
+        rejected_match_note as _ir_rejected_match_note,
     )
 
 # Canonical full-IRI form for the InstanceIdentifier subject. Session 2's
@@ -2543,14 +2663,22 @@ _INSTANCE_RESOLVE_MIN_SCORE = float(
 # "provider exceeded its budget" (timeout) at the provenance layer —
 # the fold that hid Engine D's 2s strangle bug last night.
 class _ResolverOutcome:
-    __slots__ = ("status", "candidates", "provider", "endpoint_url", "elapsed_s")
+    __slots__ = ("status", "candidates", "provider", "endpoint_url", "elapsed_s", "truncated")
     def __init__(self, *, status: str, candidates: list, provider: str,
-                 endpoint_url: str, elapsed_s: float) -> None:
+                 endpoint_url: str, elapsed_s: float, truncated: bool = False) -> None:
+        #: the provider said its list was, or may have been, cut short (strictly `is True`)
+        self.truncated = truncated
         self.status = status              # "ok" | "timeout" | "error" | "session_expired"
         self.candidates = candidates
         self.provider = provider
         self.endpoint_url = endpoint_url
         self.elapsed_s = elapsed_s
+
+
+def _outcome_truncated(o) -> bool:
+    """True only when the outcome says its list was cut, strictly `is True`. A double that
+    carries no `truncated` is read as not cut."""
+    return getattr(o, "truncated", False) is True
 
 
 def _discover_enumerate_providers(refresh: bool = False) -> MeshResult:
@@ -2724,10 +2852,12 @@ async def _call_resolver(
     budget_s = resolver.get("timeout_s") or _INSTANCE_RESOLVER_FANOUT_TIMEOUT_S
     started = time.monotonic()
 
-    def _outcome(status: str, candidates: list | None = None) -> _ResolverOutcome:
+    def _outcome(status: str, candidates: list | None = None,
+                 truncated: bool = False) -> _ResolverOutcome:
         return _ResolverOutcome(
             status=status, candidates=candidates or [], provider=provider,
             endpoint_url=endpoint_url, elapsed_s=time.monotonic() - started,
+            truncated=truncated,
         )
 
     # THE PERSON TRAVELS AS THEMSELVES (ruled 2026-11-19, Q2). An expired token makes NO call:
@@ -2761,7 +2891,8 @@ async def _call_resolver(
         if isinstance(result, JSONResponse):  # the handler's own refusal (expired session)
             return _outcome("session_expired" if result.status_code == 401 else "error")
         return _outcome("ok", _parse_resolver_candidates(
-            (result or {}).get("candidates"), provider))
+            (result or {}).get("candidates"), provider),
+            truncated=(result or {}).get("truncated") is True)
 
     try:
         async with httpx.AsyncClient(timeout=budget_s) as client:
@@ -2796,7 +2927,33 @@ async def _call_resolver(
             f"ERRORED on identifier={identifier!r}: {detail}"
         )
         return _outcome("error")
-    return _outcome("ok", _parse_resolver_candidates(data.get("candidates"), provider))
+    return _outcome("ok", _parse_resolver_candidates(data.get("candidates"), provider),
+                    truncated=data.get("truncated") is True)
+
+
+async def _call_or_reuse_resolver(
+    resolver: dict, identifier: str, query: str, *,
+    user_email: str = "", entitled_domains: list | tuple = (),
+) -> _ResolverOutcome:
+    """`_call_resolver`, or its reply to the same asker's same question and name from a few seconds
+    ago when `IAGENT_ROUTING_LOOKUP_REUSE_S` is set (off when unset).
+
+    ONLY AN ANSWER IS KEPT: an `ok` outcome, empty or not. A timeout, an error and a refused token
+    are asked again. The whole outcome is copied in and out, so nothing a caller edits reaches the
+    next one. Each caller still scopes, narrows and decides for itself."""
+    keep_s = _short_reuse.seconds("IAGENT_ROUTING_LOOKUP_REUSE_S", _short_reuse.LOOKUP_REUSE_MAX_S)
+    asker = _asker_key(user_email, entitled_domains, query) if keep_s else None
+    key = (resolver.get("provider") or "", resolver.get("endpoint_url", ""), identifier, asker)
+    if asker is not None and (kept := _LOOKUP_REPLIES.get(key)) is not None:
+        print(f"mesh:resolveInstance provider {key[0]!r}: reply reused for {identifier!r}")
+        reused = copy.deepcopy(kept)
+        reused.elapsed_s = 0.0
+        return reused
+    outcome = await _call_resolver(resolver, identifier, query,
+                                   user_email=user_email, entitled_domains=entitled_domains)
+    if asker is not None and outcome.status == "ok":
+        _LOOKUP_REPLIES.put(key, copy.deepcopy(outcome), keep_s)
+    return outcome
 
 
 def _parse_resolver_candidates(raw, provider: str) -> list:
@@ -2946,8 +3103,8 @@ async def _resolve_instance(
             _lookup_terms.append(_name)
 
     _entitled = list(entitled_domains or [])
-    tasks = [_call_resolver(r, term, query,
-                            user_email=user_email, entitled_domains=_entitled)
+    tasks = [_call_or_reuse_resolver(r, term, query,
+                                     user_email=user_email, entitled_domains=_entitled)
              for r in resolvers for term in _lookup_terms]
     outcomes: list[_ResolverOutcome] = await asyncio.gather(
         *tasks, return_exceptions=False
@@ -2990,6 +3147,11 @@ async def _resolve_instance(
     #: the demoted providers' own claims, kept ONLY to tell "nobody knows this name" from
     #: "it is known outside the asked domains". Never resolves the question.
     demoted_candidates: list[_IRCandidate] = []
+    #: RULED 2026-12-03: a provider that cut its list short makes a one-word match not unique.
+    #: Kept apart by standing: an in-domain cut bears on the decision, a demoted one only on the
+    #: shadow decision, so a demoted provider's cut never weakens an in-domain unique word.
+    _list_cut = False
+    _shadow_list_cut = False
     for o in outcomes:
         owns = _provider_domains.get(o.provider) or set()
         # Empty `_asked` = the caller named no domain, so there is nothing to scope
@@ -3000,8 +3162,10 @@ async def _resolve_instance(
             demoted.append({"provider": o.provider, "provider_domains": sorted(owns),
                             "n_candidates": len(o.candidates)})
             demoted_candidates.extend(o.candidates)
+            _shadow_list_cut = _shadow_list_cut or _outcome_truncated(o)
             continue
         candidates.extend(o.candidates)
+        _list_cut = _list_cut or _outcome_truncated(o)
 
     # SAY WHICH NAMES MATCHED, not just how many. RULED 2026-10-12 after HAZ-1004: this line
     # said `candidates=3` and nothing else, so "which component did engine-o match?" could only
@@ -3113,7 +3277,8 @@ async def _resolve_instance(
             ],
             "instance_provider_outcomes": [
                 {"provider": o.provider, "status": o.status,
-                 "n_candidates": len(o.candidates), "elapsed_s": round(o.elapsed_s, 3)}
+                 "n_candidates": len(o.candidates), "elapsed_s": round(o.elapsed_s, 3),
+                 **({"truncated": True} if _outcome_truncated(o) else {})}
                 for o in outcomes
             ],
         }
@@ -3128,6 +3293,7 @@ async def _resolve_instance(
         # specificity gate in instance_resolution.py.
         identifier=identifier,
         class_chains=_chains,
+        list_truncated=_list_cut,
     )
     provenance = dict(decision.provenance)
     if _axis is not None:
@@ -3149,6 +3315,7 @@ async def _resolve_instance(
                 min_score=_INSTANCE_RESOLVE_MIN_SCORE,
                 identifier=identifier,
                 class_chains=None,
+                list_truncated=_shadow_list_cut,
             )
             if _shadow.subject_uri is not None:
                 _winner = _shadow.provenance.get("instance_provider")
@@ -3189,6 +3356,7 @@ async def _resolve_instance(
             "status": o.status,
             "n_candidates": len(o.candidates),
             "elapsed_s": round(o.elapsed_s, 3),
+            **({"truncated": True} if _outcome_truncated(o) else {}),
         }
         for o in outcomes
     ]
@@ -3658,7 +3826,15 @@ async def enumerate_instances(request: EnumerateInstancesRequest):
     A provider that fails or times out CANNOT make the answer `empty`. `empty` is a claim that
     nothing of that kind exists, and an unreachable provider has not made a claim. That is why
     the two are counted apart below.
+
+    THE PERSON TRAVELS AS THEMSELVES: each provider post carries the person's own verified bearer,
+    as `/resolve`'s fan-out does (ruling 2026-11-19 Q2); a provider's 401/403 on it ends the call.
     """
+    if _caller_session_expired():
+        # REFUSED BEFORE THE BIND, as `/resolve_instance` is (ruled 2026-11-19, Q2): the SDK leaves an
+        # expired token unverified, so `_bound` would bind no person, and the `no_person` check
+        # below would answer 422. An expired session is reported as one, never as an absent caller.
+        return _session_expired_response()
     request, _ = await _bound(request, route="enumerate_instances")
     # THIS VERB ANSWERS FOR A PERSON. Two rulings: Chris, 2026-10-10 (b) -- "scripts and
     # restate_analyst send a real test persona or get refused -- a domains list is never an
@@ -3675,6 +3851,12 @@ async def enumerate_instances(request: EnumerateInstancesRequest):
             "error": "no_person",
             "message": "this verb answers for a person; the caller carries none",
             "fn": "enumerate_instances"})
+    # THE PERSON TRAVELS AS THEMSELVES on this fan-out too, exactly as in `/resolve`
+    # (`_call_resolver`, ruling 2026-11-19 Q2): their own verified bearer, only to a registered
+    # provider endpoint, for this request. An expired session makes no registry read and no call.
+    relay_mode, relay_headers = _relay_authorization()
+    if relay_mode == "expired":
+        return _session_expired_response()
     discovery = _discover_enumerate_providers()
     if discovery.outcome in ("failed", "unreachable"):
         # **AN OUTAGE IS NOT AN EMPTY REGISTRY**, and this function already knows the difference —
@@ -3722,7 +3904,16 @@ async def enumerate_instances(request: EnumerateInstancesRequest):
                           "bound_slots": dict(request.bound_slots or {}),
                           "user_email": request.user_email or "",
                           "entitled_domains": list(request.entitled_domains or [])},
+                    headers=relay_headers,
                 )
+                # A PROVIDER REFUSING THE PERSON'S OWN TOKEN (ruling 2026-11-19 Q2): the whole
+                # call is refused as 401, as `/fill_slots` does. It is never folded into
+                # `declined`/`empty`/`no_provider` and never answered from the other providers.
+                # The body is read for the reason only and is neither logged nor kept.
+                if relay_mode == "relay" and resp.status_code in (401, 403):
+                    reason = _relayed_refusal_reason(resp.status_code, resp.text)
+                    return JSONResponse(status_code=401, content={
+                        "reason": reason, "message": _PERSON_TOKEN_REFUSAL_DETAIL[reason]})
                 body = resp.json() if resp.status_code == 200 else {}
         except (httpx.HTTPError, asyncio.TimeoutError, ValueError) as exc:
             # NARROWED ON PURPOSE. `except Exception` here swallows NameError,
@@ -3970,6 +4161,108 @@ async def _resolve_docs_subject(request: ResolveRequest) -> SemanticResolutionRe
     )
 
 
+# ── INTENT AND SUBJECT SENT TOGETHER (Chris, 2026-12-03) ────────────────────────────
+#
+# OFF unless IAGENT_ROUTING_SUBJECT_WITH_INTENT is on. It is for a deployment whose model host
+# answers requests concurrently; on a host that takes one call at a time it gains nothing.
+#
+# /route_intent starts the subject step beside the intent call. That step is `resolve` itself, run
+# up to its model call, so the list of classes is the one /resolve would build for this person.
+# /resolve then builds its OWN list as it does today, and uses the early reply only when its own
+# request to the model is the same, byte for byte. Anything else calls the model as today.
+_STOP_AT_SUBJECT_CALL: ContextVar[bool] = ContextVar("engine_o_stop_at_subject_call", default=False)
+_EARLY_TASKS: set = set()  # a running task needs a strong reference
+
+
+class _SubjectCallReady(Exception):
+    """Raised by `resolve` in the early step only, in place of its model call."""
+
+    def __init__(self, call: dict, top_uri: str) -> None:
+        super().__init__("the subject call is ready")
+        self.call, self.top_uri = call, top_uri
+
+
+class _EarlySubject:
+    """One early subject call: the hash of the request sent, and the running call. Both are None
+    until the class list is ready."""
+
+    def __init__(self) -> None:
+        self.loop = asyncio.get_running_loop()
+        self.key: str | None = None
+        self.call: asyncio.Future | None = None
+
+
+def _early_subject_log(outcome: str) -> None:
+    print(f"[Engine O] early subject call: {outcome}", flush=True)
+
+
+async def _ask_subject_early(request: ResolveRequest, early: _EarlySubject, held_as: str) -> None:
+    _STOP_AT_SUBJECT_CALL.set(True)
+    try:
+        await resolve(request)
+        return  # answered without the model: there is no call to make early
+    except _SubjectCallReady as ready:
+        call, top_uri = ready.call, ready.top_uri
+    except Exception as exc:  # noqa: BLE001 -- /resolve meets and reports the same failure itself
+        _early_subject_log(f"not started ({type(exc).__name__})")
+        return
+    if await _preempted_subject_is_unanswerable(top_uri, list(request.domains)):
+        return  # /resolve asks the providers about intent's names first, and may need no model call
+    key = await b._key("ClassifyDomainIntent", (), call)
+    if key is None:
+        return
+    # The awaits above take time. /resolve may have taken the entry in it, or a conversational
+    # question dropped it: then nobody reads a reply, so no call starts. No await from here on.
+    if _EARLY_SUBJECTS.get(held_as) is not early:
+        return
+    early.call = asyncio.ensure_future(b.ClassifyDomainIntent(**call))
+    # Retrieve it: an early call nobody takes must not warn about its exception.
+    early.call.add_done_callback(lambda t: t.cancelled() or t.exception())
+    early.key = key
+    _early_subject_log("started")
+
+
+def _start_subject_early(query: str, user_email: str, domain: str | None, domains: list[str]):
+    """Start the subject step for this question, and return its key; None when nothing started.
+    ``domain`` is the caller's own first domain, as the supervisor sends it to /resolve."""
+    if not _short_reuse.flag_on("IAGENT_ROUTING_SUBJECT_WITH_INTENT"):
+        return None
+    key = _asker_key(user_email, domains, query)
+    if key is None:
+        return None
+    early = _EarlySubject()
+    _EARLY_SUBJECTS.put(key, early, _short_reuse.EARLY_SUBJECT_TTL_S)
+    task = asyncio.create_task(_ask_subject_early(
+        ResolveRequest(query=query, user_email=user_email, domain=domain, domains=domains), early, key))
+    _EARLY_TASKS.add(task)
+    task.add_done_callback(_EARLY_TASKS.discard)
+    return key
+
+
+async def _early_subject_reply(request: ResolveRequest, call: dict):
+    """The early reply to exactly this request, waited for if it is still running; None: ask the
+    model. One use: a second /resolve for the same question asks."""
+    if not _short_reuse.flag_on("IAGENT_ROUTING_SUBJECT_WITH_INTENT"):
+        return None
+    key = _asker_key(request.user_email, request.domains, request.query)
+    early = _EARLY_SUBJECTS.take(key) if key is not None else None
+    if early is None:
+        return None
+    if early.call is None or early.loop is not asyncio.get_running_loop():
+        _early_subject_log("not used (it had not started)")
+        return None
+    if early.key != await b._key("ClassifyDomainIntent", (), call):
+        _early_subject_log("not used (the request is different)")
+        return None
+    try:
+        result = await early.call
+    except Exception as exc:  # noqa: BLE001 -- the model is asked again, as today
+        _early_subject_log(f"failed ({type(exc).__name__}), asking again")
+        return None
+    _early_subject_log("used")
+    return result
+
+
 @app.post("/resolve", response_model=SemanticResolutionResponse)
 async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
     """Resolve a natural-language query to a canonical ontology URI using Late Binding.
@@ -3980,6 +4273,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
     3. Call BAML ClassifyDomainIntent to strictly select the best match.
     """
     request, _ = await _bound(request, route="resolve", grant_field="domains")
+    _forget_named_thing(request)
     # Step 0: a DOCS caller's subject is a page. None means "not a DOCS question, or no page
     # won", and the class contest below runs exactly as before.
     _docs_bound = await _resolve_docs_subject(request)
@@ -4294,6 +4588,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                         provenance=instance_provenance,
                         mode=retrieval_mode,
                     )
+                _remember_named_thing(request, entity_ref, instance_subject)
                 return SemanticResolutionResponse(
                     resolved_uri=instance_subject,
                     confidence_score=0.9,
@@ -4338,12 +4633,14 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         )
 
     # Step 3: Call BAML function with strictly constrained enum
+    _call = {"query": request.query, "domain": request.domain,
+             "baml_options": {"tb": tb, **routing_call_options("SUBJECT")}}
+    if _STOP_AT_SUBJECT_CALL.get():
+        raise _SubjectCallReady(_call, str(candidates[0].get("uri") or ""))
     try:
-        result = await b.ClassifyDomainIntent(
-            query=request.query,
-            domain=request.domain,
-            baml_options={"tb": tb, **routing_call_options("SUBJECT")},
-        )
+        result = await _early_subject_reply(request, _call)
+        if result is None:
+            result = await b.ClassifyDomainIntent(**_call)
     except Exception as exc:
         raise HTTPException(
             status_code=502,
@@ -4360,7 +4657,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
             identifier=identifier,
             query=request.query,
             asked_domains=request.domains or ([request.domain] if request.domain else []),
-            # The grant is `domains` ONLY. The legacy single `domain` defaults to MAINTENANCE
+            # The grant is `domains` ONLY. The legacy single `domain` defaults to None
             # and ranks; forwarding it as an entitlement would grant what nobody granted.
             user_email=request.user_email, entitled_domains=list(request.domains or []),
         )
@@ -4392,11 +4689,12 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                     resolved_uri="UNKNOWN",
                     confidence_score=0.0,
                     reasoning=_unserved_subject_msg(identifier, instance_subject),
-                    provenance=instance_provenance,
+                    provenance=_with_unread_mark(instance_provenance, result),
                     candidates=candidates,
                     excluded=_gate_excluded,
                     mode=retrieval_mode,
                 )
+            _remember_named_thing(request, identifier, instance_subject)
             return SemanticResolutionResponse(
                 resolved_uri=instance_subject,
                 confidence_score=max(result.confidence_score, 0.9),
@@ -4406,7 +4704,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                     f"provider={instance_provenance.get('instance_provider')}). "
                     f"LLM guess: {result.resolved_uri}."
                 ),
-                provenance=instance_provenance,
+                provenance=_with_unread_mark(instance_provenance, result),
                 # The class contest DID run before instance preemption
                 # overrode it — carry the pool so the decision path can
                 # show "LLM guessed X from these candidates; instance
@@ -4445,7 +4743,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                         instance_provenance.get("instance_out_of_domain_domains"))
                     if _abstain == _IR_OUT_OF_DOMAIN
                     else _ir_not_found_msg(identifier)),
-                provenance=instance_provenance,
+                provenance=_with_unread_mark(instance_provenance, result),
                 candidates=candidates,
                 excluded=_gate_excluded,
                 mode=retrieval_mode,
@@ -4462,11 +4760,16 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
             str(result.resolved_uri), result.confidence_score,
             candidates, result.reasoning, instance_provenance,
         )
+        # RULED 2026-11-21: a refused claimant is recorded with why, so the weak path says
+        # which match the gate turned away. Which subject is returned does not change.
+        _rejected_note = _ir_rejected_match_note(instance_provenance)
+        if _rejected_note:
+            _reason = f"{_reason} {_rejected_note}".strip()
         return SemanticResolutionResponse(
             resolved_uri=str(result.resolved_uri),
             confidence_score=_conf,
             reasoning=_reason,
-            provenance=_prov,
+            provenance=_with_unread_mark(_prov, result),
             candidates=candidates,
             excluded=_gate_excluded,
             mode=retrieval_mode,
@@ -4493,7 +4796,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         resolved_uri=str(result.resolved_uri),
         confidence_score=_conf,
         reasoning=_reason,
-        provenance=_prov,
+        provenance=_with_unread_mark(_prov, result),
         candidates=candidates,
         excluded=_gate_excluded,
         mode=retrieval_mode,
@@ -4709,7 +5012,7 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
         _emit_routing_decision(
             source=(request.audit_source or "user_request"),
             request_id=_request_id,
-            user_id=request.user_id,
+            user_id=request.user_email,
             sub_query=request.query,
             entitled_domains=entitled,
             candidates_raw=[],
@@ -4720,6 +5023,7 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
             fallback_reason="no_predicate_matched",
             search_ms=_search_ms,
             total_ms=int((time.perf_counter() - _total_t0) * 1000),
+            endpoint="/search_predicates",
         )
         return SearchPredicatesResponse(
             found=False,
@@ -4762,19 +5066,10 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
     _emit_routing_decision(
         source=(request.audit_source or "user_request"),
         request_id=_request_id,
-        user_id=request.user_id,
+        user_id=request.user_email,
         sub_query=request.query,
         entitled_domains=entitled,
-        candidates_raw=[
-            {
-                "verb_iri": h["verb_iri"],
-                "endpoint": h["endpoint"],
-                "score": h.get("score"),
-                "domains": h.get("domains"),
-                "cost_class": h.get("cost_class"),
-            }
-            for h in hits
-        ],
+        candidates_raw=_routing_candidates_raw(hits),
         picked_engine=_top.get("endpoint"),
         picked_verb=_top.get("verb_iri"),
         pick_score=_pick_score,
@@ -4782,6 +5077,7 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
         fallback_reason=None,
         search_ms=_search_ms,
         total_ms=int((time.perf_counter() - _total_t0) * 1000),
+        endpoint="/search_predicates",
     )
 
     return SearchPredicatesResponse(found=True, candidates=candidates)
@@ -4925,6 +5221,7 @@ async def classify_legacy_table(request: LegacyTableDossier) -> TableClassificat
     return TableClassificationResponse(
         resolved_uri=str(result.resolved_uri) if result.resolved_uri else None,
         confidence_score=result.confidence_score,
+        confidence_unread=_confidence_unread(result),
         reasoning=result.reasoning
     )
 
@@ -5182,11 +5479,17 @@ class FillSlotsResponse(BaseModel):
     #: Parameter name -> value. `{}` is the common and honest case.
     slots: dict = {}
     confidence: float = 0.0
+    #: True when the model's confidence could not be read and stands at 0.5 (readable_confidence.py).
+    #: A reply that carries it never seeds a workflow step.
+    confidence_unread: bool = False
     reasoning: str = ""
     #: Names the model offered that were NOT accepted, with the reason. Surfaced rather
     #: than swallowed: a dropped slot is a question the system did not answer as asked,
     #: and the whole finding this endpoint closes was about that happening in silence.
     refused: list[str] = []
+    #: The same refusals, STRUCTURED: `{"name", "reason", "spoken"}`. Additive; `refused` stays as the prose.
+    #: A `not_on_list` record never carries the declared values (vocabulary the person may not see).
+    refusals: list[dict] = []
     #: PER-SLOT RESOLUTION OUTCOME for slots that name a referent, keyed by slot name:
     #: `{"outcome": exact|fuzzy|mixed|not_specific|empty|not-attempted,
     #:   "spoken": "Aurora", "instance_id": "S1", "candidates": [...]}`.
@@ -5376,6 +5679,62 @@ def _parse_slots_reply(text: Any) -> Any:
     return out
 
 
+class _KnownSlot(BaseModel):
+    """What the slots model call would have returned, when there was no need to make it."""
+    slots_json: str
+    confidence: float = 0.9
+    reasoning: str = ""
+
+
+def _forget_named_thing(request: ResolveRequest) -> None:
+    """Drop what an earlier ask of the same words kept. `/resolve` calls this before it decides
+    anything, so no path out of it leaves an older answer for `/fill_slots`."""
+    if _short_reuse.flag_on("IAGENT_ROUTING_SKIP_KNOWN_SLOT"):
+        key = _asker_key(request.user_email, request.domains, request.query)
+        if key is not None:
+            _NAMED_THINGS.take(key)
+
+
+def _remember_named_thing(request: ResolveRequest, name: str, class_uri: str) -> None:
+    """Keep the ONE thing this question names for `/fill_slots`. Nothing is kept when intent or
+    the subject call heard any other name: which of two names a slot takes is the model's to say."""
+    if not _short_reuse.flag_on("IAGENT_ROUTING_SKIP_KNOWN_SLOT"):
+        return
+    key = _asker_key(request.user_email, request.domains, request.query)
+    heard = {str(n).strip().casefold() for n in (name, *request.entity_refs) if str(n).strip()}
+    if key is not None and len(heard) == 1:
+        _NAMED_THINGS.put(key, (name, class_uri), _short_reuse.NAMED_THING_TTL_S)
+
+
+async def _known_slot(request: FillSlotsRequest, by_name: dict[str, dict]) -> _KnownSlot | None:
+    """The slots reply without a model call, or None: ask the model.
+
+    Not None only when `IAGENT_ROUTING_SKIP_KNOWN_SLOT` is on, the verb declares exactly ONE
+    spoken slot, that slot takes one thing of a declared kind, and `/resolve` found, for this same
+    asker and question, one named thing of that kind. It gives the NAME, as the model does: the
+    acceptance and the resolving below run unchanged and put the value in the slot's own form."""
+    if not _short_reuse.flag_on("IAGENT_ROUTING_SKIP_KNOWN_SLOT") or len(by_name) != 1:
+        return None
+    (slot, decl), = by_name.items()
+    referent = decl.get("referent")
+    if (not referent or decl.get("values") or decl.get("narrowed_by")
+            or str(decl.get("type") or "").startswith(("list[", "set[", "tuple["))
+            or _docs_pool_applies(request.acting_domains, request.subject_uri)):
+        return None
+    key = _asker_key(request.user_email, request.acting_domains, request.query)
+    found = _NAMED_THINGS.get(key) if key is not None else None
+    if found is None:
+        return None
+    name, class_uri = found
+    if class_uri != referent:
+        chained = await _attach_class_chains([{"instance_id": name, "class_uri": class_uri}])
+        if not any(referent in (c.get("class_chain") or []) for c in chained):
+            return None
+    return _KnownSlot(slots_json=json.dumps({slot: name}),
+                      reasoning=f"{name!r} is the one thing the question names and {slot} is the "
+                                "verb's one spoken parameter; no model call was made")
+
+
 @app.post("/fill_slots", response_model=FillSlotsResponse)
 async def fill_slots(request: FillSlotsRequest):
     """Extract the parameters the speaker named, for an already-routed verb.
@@ -5409,6 +5768,9 @@ async def fill_slots(request: FillSlotsRequest):
         # was never projected. Do not spend a model call to be told nothing.
         return FillSlotsResponse(reasoning="verb declares no spoken parameters")
 
+    filled = await _known_slot(request, by_name)
+    if filled is not None:
+        print(f"[Engine O] fill_slots: model call skipped for {request.verb_iri}, its one slot is known")
     try:
         # THE ANCHOR. Empty when nothing declares a calendar, and the prompt treats empty as
         # "resolve no relative period" — so a verb with no period slot is unaffected and a
@@ -5417,13 +5779,14 @@ async def fill_slots(request: FillSlotsRequest):
         _slots_kw = {}
         if _slots_opts := routing_call_options("SLOTS"):
             _slots_kw["baml_options"] = _slots_opts
-        filled = await b.FillVerbSlots(
-            question=request.query,
-            verb=request.verb_iri,
-            slot_spec=spec,
-            today=anchor or "unknown",
-            **_slots_kw,
-        )
+        if filled is None:
+            filled = await b.FillVerbSlots(
+                question=request.query,
+                verb=request.verb_iri,
+                slot_spec=spec,
+                today=anchor or "unknown",
+                **_slots_kw,
+            )
     except Exception as exc:  # noqa: BLE001 — degrade to defaults, never 500 the route
         _slots_logger.warning("fill_slots: model call failed for %s: %s", request.verb_iri, exc)
         return FillSlotsResponse(reasoning=f"slot extraction unavailable: {exc}")
@@ -5435,10 +5798,10 @@ async def fill_slots(request: FillSlotsRequest):
             "fill_slots: %s returned unparseable slots_json %r",
             request.verb_iri, (filled.slots_json or "")[:200],
         )
-        return FillSlotsResponse(confidence=filled.confidence,
+        return FillSlotsResponse(confidence=filled.confidence, confidence_unread=_confidence_unread(filled),
                                  reasoning="model returned unparseable slots")
     if not isinstance(raw, dict):
-        return FillSlotsResponse(confidence=filled.confidence,
+        return FillSlotsResponse(confidence=filled.confidence, confidence_unread=_confidence_unread(filled),
                                  reasoning="model returned a non-object")
 
     # ACCEPTANCE, here as well as at the supervisor. Not redundant: this is the layer
@@ -5446,10 +5809,12 @@ async def fill_slots(request: FillSlotsRequest):
     # finding this endpoint closes was a parameter vanishing without a word anywhere.
     accepted: dict[str, Any] = {}
     refused: list[str] = []
+    refusals: list[dict] = []
     for name, value in raw.items():
         decl = by_name.get(name)
         if decl is None:
             refused.append(f"{name} (not declared by {request.verb_iri})")
+            refusals.append({"name": name, "reason": "undeclared", "spoken": value})
             continue
         if decl.get("kind") == "spoken-mandatory" and _is_empty_slot_value(value):
             # A REQUIRED SLOT NEVER TAKES THE SAFE-EMPTY VALUE. Accepted, `""` is PRESENT, and
@@ -5457,18 +5822,21 @@ async def fill_slots(request: FillSlotsRequest):
             # it would go on to `resolveInstance("")`, whose `empty` is an ABSTAIN, not an ask.
             # Left absent with no resolution, the disposition asks for it (`slot-unfilled`).
             refused.append(f"{name}={value!r} (required; empty is never its answer, so it is asked)")
+            refusals.append({"name": name, "reason": "required_empty", "spoken": value})
             continue
         values = decl.get("values")
         if values:
             offered = value if isinstance(value, list) else [value]
             if any(v not in values for v in offered):
                 refused.append(f"{name}={value!r} (not one of {values})")
+                refusals.append({"name": name, "reason": "not_on_list", "spoken": value})
                 continue
         declared_type = str(decl.get("type") or "")
         if declared_type.startswith(("list[", "set[", "tuple[")) and isinstance(value, str):
             # Refused, not coerced: wrapping as [value] is a guess, and the guess is
             # wrong the moment a speaker names two periods.
             refused.append(f"{name}={value!r} (needs {declared_type}, got a bare string)")
+            refusals.append({"name": name, "reason": "bare_string_for_list", "spoken": value})
             continue
         accepted[name] = value
 
@@ -5627,7 +5995,11 @@ async def fill_slots(request: FillSlotsRequest):
             or any(c.get("instance_id") == resolved_id and referent in (c.get("class_chain") or [])
                    for c in cands if isinstance(c, dict))
         )
-        if referent and cands:
+        # RULED 2026-12-03: on a list a provider cut short, the referent's one candidate may not
+        # be the only one of that kind, so the referent pass binds nothing. The slot stays
+        # unbound, `cands` stays the menu, `outcome` stays what the decision said.
+        _list_truncated = prov.get("instance_list_truncated") is True
+        if referent and cands and not _list_truncated:
             _same_class = [
                 c for c in cands
                 if _in_referent(c) and c.get("instance_id")
@@ -5699,13 +6071,16 @@ async def fill_slots(request: FillSlotsRequest):
                                 "instance_id": resolved_id,
                                 "instance_label": prov.get("instance_label", ""),
                                 "referent_disambiguated": _referent_bound,
-                                "candidates": cands}
+                                "candidates": cands,
+                                **({"list_truncated": True} if _list_truncated else {})}
         else:
             # REMOVED, not left as the raw string. See FillSlotsResponse.resolution.
             accepted.pop(name, None)
             resolution[name] = {"outcome": outcome, "spoken": spoken_value,
-                                "instance_id": None, "candidates": cands}
+                                "instance_id": None, "candidates": cands,
+                                **({"list_truncated": True} if _list_truncated else {})}
             refused.append(f"{name}={spoken_value!r} (unresolved: {outcome})")
+            refusals.append({"name": name, "reason": f"unresolved:{outcome}", "spoken": spoken_value})
             _slots_logger.warning(
                 "fill_slots: %s.%s could not resolve %r (%s), %d candidate(s)",
                 request.verb_iri, name, spoken_value, outcome, len(cands),
@@ -5714,10 +6089,34 @@ async def fill_slots(request: FillSlotsRequest):
     return FillSlotsResponse(
         slots=accepted,
         confidence=filled.confidence,
+        confidence_unread=_confidence_unread(filled),
         reasoning=filled.reasoning,
         refused=refused,
+        refusals=refusals,
         resolution=resolution,
     )
+
+
+def _route_intent_model_timeout_s(env=os.environ) -> float:
+    """How long /route_intent's model call (ExtractIntent) may run before BAML aborts it:
+    ROUTE_INTENT_MODEL_TIMEOUT_S, 150 s by default.
+
+    THE INNER OF TWO LIMITS. The BFF waits ROUTE_INTENT_TIMEOUT_S (180 s by default) for this
+    route, so this must be SHORTER: the model call then ends, and this route answers, while its
+    caller is still waiting. Unset, the call ran to BAML's own limit (300 s, as measured) and
+    could finish after the BFF had gone (2026-11-28: 204 s against 180 s). The chart refuses to
+    render the pair in the wrong order. Read at import: a value that is not a positive number
+    stops engine O at start."""
+    raw = env.get("ROUTE_INTENT_MODEL_TIMEOUT_S") or "150"
+    value = float(raw)
+    if not value > 0:
+        raise ValueError(
+            f"ROUTE_INTENT_MODEL_TIMEOUT_S must be a positive number of seconds, not {raw!r}"
+        )
+    return value
+
+
+_ROUTE_INTENT_MODEL_TIMEOUT_S = _route_intent_model_timeout_s()
 
 
 # ---------------------------------------------------------------------------
@@ -5735,13 +6134,27 @@ async def route_intent(request: RouteIntentRequest) -> RouteIntentResponse:
     Behavior is deliberately stateless and side-effect-free — the gateway
     can call this on every request without worrying about ordering.
     """
-    request, _ = await _bound(request, route="route_intent", email_field=None)
+    _first_domain = next(iter(request.entitled_domains), None)  # as sent, before `_bound` replaces them
+    request, _binding = await _bound(request, route="route_intent", email_field=None)
+    _early_key = _start_subject_early(
+        request.query, getattr(_binding, "subject", ""), _first_domain, list(request.entitled_domains))
     try:
-        intent = await b.ExtractIntent(user_query=request.query)
+        # A controller per call: BAML aborts the model request itself at the limit (the
+        # in-flight coalescer shields its task, so cancelling our await would not stop it).
+        intent = await b.ExtractIntent(
+            user_query=request.query,
+            baml_options={"abort_controller": AbortController(
+                timeout_ms=int(_ROUTE_INTENT_MODEL_TIMEOUT_S * 1000)),
+                **routing_call_options("INTENT")},
+        )
     except Exception as exc:
+        reason = (
+            f"the model did not answer within ROUTE_INTENT_MODEL_TIMEOUT_S="
+            f"{_ROUTE_INTENT_MODEL_TIMEOUT_S:g} s" if isinstance(exc, BamlAbortError) else exc
+        )
         raise HTTPException(
             status_code=502,
-            detail=f"BAML ExtractIntent failed: {exc}",
+            detail=f"BAML ExtractIntent failed: {reason}",
         ) from exc
 
     # Silent-degrade detection (paired with /plan above). All-empty
@@ -5768,10 +6181,16 @@ async def route_intent(request: RouteIntentRequest) -> RouteIntentResponse:
             ),
         )
 
+    if _early_key is not None and extracted_mode == "CONVERSATIONAL":
+        # No /resolve follows, so nothing will ask for it.
+        if _EARLY_SUBJECTS.take(_early_key) is not None:
+            _early_subject_log("not used (the question is conversational)")
+
     return RouteIntentResponse(
         mode=extracted_mode,
         entity_refs=extracted_refs,
         confidence=float(intent.confidence),
+        confidence_unread=_confidence_unread(intent),
         reasoning=intent.reasoning,
         user_persona=request.user_persona,
         entitled_domains=request.entitled_domains,
@@ -5816,6 +6235,8 @@ async def route_and_plan(request: RouteAndPlanRequest) -> dict:
             baml_options={"tb": tb}
         )
         res = decision.model_dump()
+        if _confidence_unread(decision):
+            res[_CONFIDENCE_UNREAD] = True
 
         # 🛡️ Guardhouse intercept: short-circuit out-of-scope queries
         if res.get("intent") == "SYSTEM_META_AND_REJECTION":
@@ -6570,17 +6991,48 @@ async def policy_rules(request: PolicyRulesRequest) -> dict:
 # ---------------------------------------------------------------------------
 try:  # pragma: no cover - import path differs by runtime
     from utils.declared_query import (  # type: ignore[no-redef]
-        DeclaredQueryError, build_selects, load_query_verbs, policy_root, shape_selects, verb_dirs,
+        DeclaredQueryError, build_selects, documents_read, load_query_verbs, policy_root,
+        shape_selects, to_projection, verb_dirs,
     )
 except ImportError:  # pragma: no cover - flattened runtime has no `agent_fleet` package
     from agent_fleet.utils.declared_query import (
-        DeclaredQueryError, build_selects, load_query_verbs, policy_root, shape_selects, verb_dirs,
+        DeclaredQueryError, build_selects, documents_read, load_query_verbs, policy_root,
+        shape_selects, to_projection, verb_dirs,
     )
 
 
 class DeclaredQueryRequest(BaseModel):
     verb: str
     params: dict[str, str] = Field(default_factory=dict)
+    # Whom a service caller acts for. Honoured only for a verified service with a `door: engine-o`
+    # row naming `declared_query` (policy/gateway_delegates.yaml); see caller_binding.
+    on_behalf_of: str = ""
+
+
+def _declared_query_refused(capability: str) -> HTTPException:
+    return HTTPException(status_code=403, detail={
+        "error": "not_entitled",
+        "message": f"You may not run this declared query ({capability}). You can request access.",
+        "refusal": {
+            "policy_id": f"capability_grants:{capability}",
+            "missing_binding": f"can_invoke {capability}",
+            "candidates": [],
+        },
+    })
+
+
+def _declared_query_document_refused() -> HTTPException:
+    # The document is NOT named: the refusal says what to request, never what the person may not
+    # read or whether it exists.
+    return HTTPException(status_code=403, detail={
+        "error": "not_entitled",
+        "message": "This answer is drawn from a document you may not read. You can request access.",
+        "refusal": {
+            "policy_id": "asset_grants",
+            "missing_binding": "reader(document)",
+            "candidates": [],
+        },
+    })
 
 
 @app.post("/declared_query")
@@ -6590,7 +7042,26 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
     422 (the caller's request); a registry that fails to load -> 500 (engine-o's own tree, not the
     caller's). Each select runs through the SAME `execute_sparql` scope wrap every other route
     uses, so a substrate outage surfaces exactly as it does at `/instances_by_property` — a raise
-    that reaches the caller as a 5xx, never a quiet `[]`."""
+    that reaches the caller as a 5xx, never a quiet `[]`.
+
+    WHO MAY ASK, before any select runs. The caller is the VERIFIED caller (`_bound`); a service
+    that states `on_behalf_of` is bound as that person only with a declared delegate row. No
+    verified caller -> 401. The bound subject must hold `can_invoke` on the verb's declared
+    capability, asked of the directory EVERY time, not behind ENABLE_AGENTIC_AUTH: the case runner
+    asks the same question for the same person, unconditionally, before it calls. No -> 403.
+
+    WHAT THE ANSWER READS, while ENABLE_AGENTIC_AUTH is on (the flag E and W's document gates
+    follow). Each select's declared `documents` are projected too, each distinct id is asked
+    `can_read` once, and the rows are cut back to the declared projection. One unreadable
+    document, or a row naming none, refuses the WHOLE answer (403): a walk with a row taken out
+    reads as a walk with nothing there. A directory outage at either check -> 503."""
+    _, binding = await _bound(request, route="declared_query", email_field=None,
+                              grant_field=None, delegate_field="on_behalf_of")
+    if binding.kind == _caller_binding.ANONYMOUS or not binding.subject:
+        raise HTTPException(status_code=401, detail={
+            "error": "unauthenticated",
+            "message": "a declared query is answered only to a verified caller",
+        })
     try:
         verbs = load_query_verbs(verb_dirs(policy_root()))
     except DeclaredQueryError as exc:
@@ -6599,13 +7070,36 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
     if decl is None:
         raise HTTPException(
             status_code=404, detail=f"no declared-query verb named {request.verb!r}")
+    if not await asyncio.to_thread(_directory_check, "capability", decl.capability, "can_invoke",
+                                   binding.subject):
+        logging.warning("declared query REFUSED: verb=%s capability=%s subject=%s via=%s",
+                        decl.verb, decl.capability, binding.subject, binding.via or "-")
+        raise _declared_query_refused(decl.capability)
+    check_documents = ENABLE_AGENTIC_AUTH
     try:
-        built = build_selects(decl, request.params)
+        built = build_selects(decl, request.params, documents=check_documents)
     except DeclaredQueryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     rows_by_select: dict[str, list[dict]] = {}
     for name, q in built.items():
         rows_by_select[name] = await execute_sparql(q, domain=decl.domain)
+    if check_documents:
+        ids: set[str] = set()
+        for name, s in decl.selects.items():
+            got, unbound = documents_read(s, rows_by_select[name])
+            if unbound:
+                logging.warning("declared query REFUSED: verb=%s select=%s has %d row(s) naming "
+                                "no document", decl.verb, name, unbound)
+                raise _declared_query_document_refused()
+            ids |= got
+        for doc_id in sorted(ids):
+            if not await asyncio.to_thread(_directory_check, "document", doc_id, "can_read",
+                                           binding.subject):
+                logging.warning("declared query REFUSED: verb=%s subject=%s may not read %s",
+                                decl.verb, binding.subject, doc_id)
+                raise _declared_query_document_refused()
+        rows_by_select = {name: to_projection(s, rows_by_select[name])
+                          for name, s in decl.selects.items()}
     try:
         selects = shape_selects(decl, rows_by_select)
     except DeclaredQueryError as exc:
@@ -6659,6 +7153,11 @@ class CompatibleVerb(BaseModel):
     #: operate on ProductionLot provide supplier-concentration information". It was
     #: right about the framing and the framing was wrong.
     compatibility: str = "subject"
+    #: `compatibility` may also be `follow_on` (FOLLOW_ON_OFFERS on): the verb acts on the rows of
+    #: `follows`, whose row class is `follow_on_class`, keyed by `follow_on_key`.
+    follows: str | None = None
+    follow_on_class: str | None = None
+    follow_on_key: str | None = None
     # WHAT THE VERB TAKES — the same family as `arity` and `required_args` below: a
     # DECLARED fact asserted at registration and never inferred. Carried as the JSON
     # STRING the graph holds, because a Neo4j property cannot hold a list of maps;
@@ -6990,95 +7489,116 @@ async def find_compatible_verbs(
         raise HTTPException(status_code=503, detail="Neo4j driver not initialized.")
 
     max_hops = max(0, min(10, int(request.max_hops or 5)))
-    if COMPATIBLE_VERBS_VIA_MESH:
-        rows, cypher = await asyncio.to_thread(
-            _compat_rows_via_mesh_sync, request.subject_uri, max_hops, request.on_behalf_of
-        )
-    else:
-        cypher = (
-            _FIND_COMPAT_VERBS_CYPHER
-            .replace("$MAXHOPS$", str(max_hops))
-            .replace("$UNREACHABLE$", str(UNREACHABLE))
-        )
-        def _run() -> list[dict]:
-            with _NEO4J_DRIVER.session() as session:
-                return [
-                    dict(r)
-                    for r in session.run(cypher, subject_uri=request.subject_uri)
-                ]
-
-        try:
-            rows = await asyncio.to_thread(_run)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Neo4j compatibility query failed: {exc}",
-            ) from exc
-
-    # ── DEDUPE THE TWO LEGS, SUBJECT WINNING ────────────────────────────────────────────
-    #
-    # A verb that declares a required slot whose referent IS its own subject class is admitted
-    # by BOTH legs — `costLotBreakdown` operates on ProductionLot and takes a `lot`. Measured
-    # 2026-09-15 on the live graph: twelve rows for cost#ProductionLot, SEVEN DISTINCT VERBS,
-    # five of them returned twice.
-    #
-    # It is not a correctness bug — the classifier picks one verb and a duplicate candidate
-    # cannot produce a wrong answer — but it is a WRONG COUNT everywhere a count is shown, and
-    # padding in the enum the LLM reads. `candidate_count: 12` on a card is a statement about
-    # seven things.
-    #
-    # SUBJECT WINS, and the direction matters rather than being arbitrary: a verb reachable
-    # BOTH ways is one that operates on the subject, and that is the stronger claim. Reporting
-    # it as `referent` would say the answer is about some other class when it is about this one,
-    # which is the binding that decides whether an instance is bound or goes in a slot.
-    _seen: dict = {}
-    _deduped: list[dict] = []
-    for _r in rows:
-        _key = (_r.get("verb_iri"), _r.get("endpoint_url"))
-        _prev = _seen.get(_key)
-        if _prev is None:
-            _seen[_key] = len(_deduped)
-            _deduped.append(_r)
-        elif _r.get("compatibility") == "subject" and _deduped[_prev].get("compatibility") != "subject":
-            _deduped[_prev] = _r
-    rows = _deduped
-
-    entitled = {d.upper() for d in (request.entitled_domains or [])}
-    verbs: list[CompatibleVerb] = []
-    for row in rows:
-        verb_domains = [d.upper() for d in (row.get("domains") or [])]
-        # required_args: robust to native list (Neo4j array) OR comma-joined
-        # string (some registrars serialize lists as CSV for parity).
-        _raw_req = row.get("required_args")
-        if isinstance(_raw_req, str):
-            verb_required_args = [a.strip() for a in _raw_req.split(",") if a.strip()]
+    async def _walk(subject_uri: str) -> tuple[list[CompatibleVerb], str]:
+        """Today's rows, dedupe and entitled-domain filter, for one subject class."""
+        if COMPATIBLE_VERBS_VIA_MESH:
+            rows, cypher = await asyncio.to_thread(
+                _compat_rows_via_mesh_sync, subject_uri, max_hops, request.on_behalf_of
+            )
         else:
-            verb_required_args = [str(a).strip() for a in (_raw_req or []) if str(a).strip()]
-        # Scope filter: same semantics as /search_predicates. Empty entitled
-        # = pass through; empty verb domains = domain-agnostic (always
-        # keep); intersection > 0 = compatible.
-        if entitled and verb_domains:
-            if not entitled.intersection(verb_domains):
-                continue
-        verbs.append(CompatibleVerb(
-            verb_iri=str(row["verb_iri"]),
-            verb_local=str(row["verb_local"]),
-            input_uri=str(row["input_uri"]),
-            output_uri=str(row["output_uri"]),
-            endpoint_url=row.get("endpoint_url"),
-            owner_persona=row.get("owner_persona"),
-            domains=verb_domains,
-            cost_class=row.get("cost_class"),
-            requires_human_approval=bool(row.get("requires_human_approval", False)),
-            arity=row.get("arity"),
-            required_args=verb_required_args,
-            # THE SEVENTH AND LAST ENUMERATION on this key's journey. The Cypher must
-            # RETURN it, the model must declare it, and this constructor must pass it —
-            # miss any one and the verb reports declaring nothing, with no error anywhere.
-            slots=str(row.get("slots") or "[]"),
-            hops=int(row.get("hops") or 0),
-            compatibility=str(row.get("compatibility") or "subject"),
-        ))
+            cypher = (
+                _FIND_COMPAT_VERBS_CYPHER
+                .replace("$MAXHOPS$", str(max_hops))
+                .replace("$UNREACHABLE$", str(UNREACHABLE))
+            )
+            def _run() -> list[dict]:
+                with _NEO4J_DRIVER.session() as session:
+                    return [
+                        dict(r)
+                        for r in session.run(cypher, subject_uri=subject_uri)
+                    ]
+
+            try:
+                rows = await asyncio.to_thread(_run)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Neo4j compatibility query failed: {exc}",
+                ) from exc
+
+        # ── DEDUPE THE TWO LEGS, SUBJECT WINNING ────────────────────────────────────────────
+        #
+        # A verb that declares a required slot whose referent IS its own subject class is admitted
+        # by BOTH legs — `costLotBreakdown` operates on ProductionLot and takes a `lot`. Measured
+        # 2026-09-15 on the live graph: twelve rows for cost#ProductionLot, SEVEN DISTINCT VERBS,
+        # five of them returned twice.
+        #
+        # It is not a correctness bug — the classifier picks one verb and a duplicate candidate
+        # cannot produce a wrong answer — but it is a WRONG COUNT everywhere a count is shown, and
+        # padding in the enum the LLM reads. `candidate_count: 12` on a card is a statement about
+        # seven things.
+        #
+        # SUBJECT WINS, and the direction matters rather than being arbitrary: a verb reachable
+        # BOTH ways is one that operates on the subject, and that is the stronger claim. Reporting
+        # it as `referent` would say the answer is about some other class when it is about this one,
+        # which is the binding that decides whether an instance is bound or goes in a slot.
+        _seen: dict = {}
+        _deduped: list[dict] = []
+        for _r in rows:
+            _key = (_r.get("verb_iri"), _r.get("endpoint_url"))
+            _prev = _seen.get(_key)
+            if _prev is None:
+                _seen[_key] = len(_deduped)
+                _deduped.append(_r)
+            elif _r.get("compatibility") == "subject" and _deduped[_prev].get("compatibility") != "subject":
+                _deduped[_prev] = _r
+        rows = _deduped
+
+        entitled = {d.upper() for d in (request.entitled_domains or [])}
+        verbs: list[CompatibleVerb] = []
+        for row in rows:
+            verb_domains = [d.upper() for d in (row.get("domains") or [])]
+            # required_args: robust to native list (Neo4j array) OR comma-joined
+            # string (some registrars serialize lists as CSV for parity).
+            _raw_req = row.get("required_args")
+            if isinstance(_raw_req, str):
+                verb_required_args = [a.strip() for a in _raw_req.split(",") if a.strip()]
+            else:
+                verb_required_args = [str(a).strip() for a in (_raw_req or []) if str(a).strip()]
+            # Scope filter: same semantics as /search_predicates. Empty entitled
+            # = pass through; empty verb domains = domain-agnostic (always
+            # keep); intersection > 0 = compatible.
+            if entitled and verb_domains:
+                if not entitled.intersection(verb_domains):
+                    continue
+            verbs.append(CompatibleVerb(
+                verb_iri=str(row["verb_iri"]),
+                verb_local=str(row["verb_local"]),
+                input_uri=str(row["input_uri"]),
+                output_uri=str(row["output_uri"]),
+                endpoint_url=row.get("endpoint_url"),
+                owner_persona=row.get("owner_persona"),
+                domains=verb_domains,
+                cost_class=row.get("cost_class"),
+                requires_human_approval=bool(row.get("requires_human_approval", False)),
+                arity=row.get("arity"),
+                required_args=verb_required_args,
+                # THE SEVENTH AND LAST ENUMERATION on this key's journey. The Cypher must
+                # RETURN it, the model must declare it, and this constructor must pass it —
+                # miss any one and the verb reports declaring nothing, with no error anywhere.
+                slots=str(row.get("slots") or "[]"),
+                hops=int(row.get("hops") or 0),
+                compatibility=str(row.get("compatibility") or "subject"),
+            ))
+        return verbs, cypher
+
+    verbs, cypher = await _walk(request.subject_uri)
+    if offers_enabled():
+        try:
+            _rows = load_output_rows()
+            _s = [v.model_dump() for v in verbs]
+            _walks: dict[str, list[dict]] = {}
+            for _v in _s:
+                _o = _rows.get(_v["output_uri"])
+                _k = follow_on_row_class(_o) if _o is not None else None
+                if _k is not None and _k[1] not in _walks:
+                    _walks[_k[1]] = [w.model_dump() for w in (await _walk(_k[1]))[0]]
+            _offered = offer_follow_ons(_s, _rows, lambda k: _walks[k])
+            _more = [CompatibleVerb(**o) for o in _offered]
+        except Exception as exc:  # never a 500 and never a partial follow-on list
+            logging.getLogger(__name__).warning("follow-on offers skipped: %s", exc)
+        else:
+            verbs = verbs + _more
 
     return FindCompatibleVerbsResponse(
         subject_uri=request.subject_uri,
@@ -7118,10 +7638,16 @@ class ClassifyPredicateRequest(BaseModel):
     user_email: str = ""
     # Primary domain used as the BAML domain field. Match what /resolve
     # was called with for consistency.
-    domain: str = "MAINTENANCE"
+    domain: str | None = None
     # How many Weaviate candidates to put in front of the LLM. Higher =
     # better recall, more tokens. 10 mirrors /resolve's default.
     candidate_limit: int = 10
+    # Audit context, the same two fields `SearchPredicatesRequest` carries. The audit row's
+    # user_id is `user_email` above; there is deliberately no second identity field.
+    # request_id is trace correlation (the supervisor sends its run id); audit_source labels
+    # synthetic traffic ('user_request' | 'canary' | ...), defaulting to user_request when unset.
+    request_id: str | None = None
+    audit_source: str | None = None
     # ADR-0018 addendum (proper SPO): when populated, the LLM is
     # constrained to picking among ONLY these verb_iris — sourced from
     # the supervisor's prior call to /find_compatible_verbs (Cypher walk
@@ -7135,6 +7661,8 @@ class ClassifyPredicateRequest(BaseModel):
     #: Absent or unknown reads as "subject", which is the pre-widening behaviour, so a
     #: supervisor that has not learned the field gets exactly the old enum text.
     verb_compatibility: dict[str, str] = Field(default_factory=dict)
+    #: follow-on verb_iri -> the verb_iri whose rows it runs on (FOLLOW_ON_OFFERS). Empty = today.
+    follow_on_of: dict[str, str] = Field(default_factory=dict)
 
 
 class ClassifyPredicateResponse(BaseModel):
@@ -7146,6 +7674,9 @@ class ClassifyPredicateResponse(BaseModel):
     """
     resolved_verb_iri: str
     confidence_score: float
+    #: True when the model's confidence could not be read and stands at 0.5 (readable_confidence.py).
+    #: A reply that carries it never seeds a workflow step.
+    confidence_unread: bool = False
     reasoning: str | None = None
     # The full predicate record the supervisor needs to dispatch the
     # subtask: endpoint URL, owner_persona, domains, cost_class, etc.
@@ -7244,6 +7775,45 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
     entitled = [d.upper() for d in (request.entitled_domains or [])]
     compatible = set(request.compatible_verb_iris or [])
 
+    # Routing-decision audit row: exactly one per request, on every exit below. Never raises
+    # (`_emit_routing_decision` swallows), so it cannot change a response or a status.
+    _total_t0 = time.perf_counter()
+    _request_id = request.request_id or str(uuid.uuid4())
+    _search_ms = 0
+
+    def _audit(*, cands: list[dict], picked: dict | None, fallback_reason: str | None,
+               confidence: float | None, reasoning: str | None) -> None:
+        _pick_score = picked.get("score") if picked else None
+        _others = [
+            c.get("score") for c in cands
+            if c is not picked and c.get("score") is not None
+        ]
+        # May be NEGATIVE: the classifier chose a verb that the hybrid search ranked below
+        # another candidate. That is the point of recording it.
+        _pick_margin = (
+            _pick_score - max(_others)
+            if _pick_score is not None and _others
+            else None
+        )
+        _emit_routing_decision(
+            source=(request.audit_source or "user_request"),
+            request_id=_request_id,
+            user_id=request.user_email,
+            sub_query=request.query,
+            entitled_domains=entitled,
+            candidates_raw=_routing_candidates_raw(cands),
+            picked_engine=picked.get("endpoint") if picked else None,
+            picked_verb=picked.get("verb_iri") if picked else None,
+            pick_score=_pick_score,
+            pick_margin=_pick_margin,
+            fallback_reason=fallback_reason,
+            search_ms=_search_ms,
+            total_ms=int((time.perf_counter() - _total_t0) * 1000),
+            endpoint="/classify_predicate",
+            classifier_confidence=confidence,
+            classifier_reasoning=reasoning,
+        )
+
     # ADR-0019 Contract B — subject valid + zero compatible verbs →
     # hard NO_MATCH → generalist, WITHOUT burning an LLM call. The
     # caller resolved a real subject (not "UNKNOWN") and queried
@@ -7269,30 +7839,42 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         and request.compatible_verb_iris is not None
         and len(request.compatible_verb_iris) == 0
     ):
+        _cb_reasoning = (
+            f"Contract B short-circuit: subject {request.subject_uri!r} "
+            f"resolved but Neo4j's compat-walk returned zero verbs "
+            f"typed against it (or any ancestor via subClassOf). "
+            f"Routing to generalist fallback without invoking the "
+            f"LLM — the predicate graph already authoritatively "
+            f"said no registered verb operates on this kind."
+        )
+        _audit(cands=[], picked=None, fallback_reason="contract_b_no_compatible_verb",
+               confidence=0.0, reasoning=_cb_reasoning)
         return ClassifyPredicateResponse(
             resolved_verb_iri="UNKNOWN",
             confidence_score=0.0,
-            reasoning=(
-                f"Contract B short-circuit: subject {request.subject_uri!r} "
-                f"resolved but Neo4j's compat-walk returned zero verbs "
-                f"typed against it (or any ancestor via subClassOf). "
-                f"Routing to generalist fallback without invoking the "
-                f"LLM — the predicate graph already authoritatively "
-                f"said no registered verb operates on this kind."
-            ),
+            reasoning=_cb_reasoning,
             candidate_verb_iris=[],
             classify_called=False,
         )
 
-    candidates = await predicate_hybrid_search(
-        query=request.query,
-        entitled_domains=entitled,
-        limit=max(request.candidate_limit, 25),  # widen so the filter survives
-        user_email=request.user_email,
-        # The compat set goes INTO the query, so the limit cannot crowd a compatible verb out
-        # (see `_predicate_hybrid_search_sync`). Sorted for a stable filter.
-        verb_iris=sorted(compatible) or None,
-    )
+    _search_t0 = time.perf_counter()
+    try:
+        candidates = await predicate_hybrid_search(
+            query=request.query,
+            entitled_domains=entitled,
+            limit=max(request.candidate_limit, 25),  # widen so the filter survives
+            user_email=request.user_email,
+            # The compat set goes INTO the query, so the limit cannot crowd a compatible verb out
+            # (see `_predicate_hybrid_search_sync`). Sorted for a stable filter.
+            verb_iris=sorted(compatible) or None,
+        )
+    except Exception as exc:
+        # A search error is an exit too: one row, then the same exception as before.
+        _search_ms = int((time.perf_counter() - _search_t0) * 1000)
+        _audit(cands=[], picked=None, fallback_reason="search_error",
+               confidence=None, reasoning=type(exc).__name__)  # the type only: an exception message can carry a URL
+        raise
+    _search_ms = int((time.perf_counter() - _search_t0) * 1000)
 
     # ADR-0018 addendum + ADR-0006 §Addendum conjunctive-read invariant
     # (2026-06-13): when the caller has resolved the subject and asked
@@ -7368,6 +7950,11 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
                 f"absence, not ranking). Routes to generalist until the "
                 f"substrate is reconciled."
             )
+        _audit(
+            cands=[], picked=None,
+            fallback_reason=("conjunctive_read_invariant" if compatible else "no_predicate_matched"),
+            confidence=0.0, reasoning=reason,
+        )
         return ClassifyPredicateResponse(
             resolved_verb_iri="UNKNOWN",
             confidence_score=0.0,
@@ -7494,7 +8081,13 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # This is the same refusal the `_pick_best_per_verb` comment above already records,
         # reached by a new road.
         _compat = (request.verb_compatibility or {}).get(verb_iri) or "subject"
-        if _compat == "referent" and input_uri:
+        _follows = (request.follow_on_of or {}).get(verb_iri)
+        if _compat == "follow_on" and _follows:
+            desc_bits.append(
+                f"FOR EACH ROW OF {_follows}: runs once per member that {_follows} returns, "
+                f"with that member as its subject. Choose it only when the question also asks {_follows}."
+            )
+        elif _compat == "referent" and input_uri:
             # The verb answers about ITS OWN class and takes the resolved subject as a
             # PARAMETER. Said in the terms the answer path already uses, because the binding
             # is the same fact: the instance goes in the slot, not in the subject.
@@ -7558,12 +8151,26 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             baml_options={"tb": tb, **routing_call_options("VERB")},
         )
     except Exception as exc:
+        _audit(cands=candidates, picked=None, fallback_reason="classifier_error",
+               confidence=None, reasoning=type(exc).__name__)  # the type only: an exception message can carry a URL
         raise HTTPException(
             status_code=502,
             detail=f"BAML ClassifyPredicate failed: {exc}",
         ) from exc
 
     resolved_verb_iri = str(result.resolved_verb_iri)
+    if resolved_verb_iri in (request.follow_on_of or {}):
+        # One verb is returned today, so a follow-on is always chosen without its subject verb.
+        _refusal = follow_on_accept([resolved_verb_iri], request.follow_on_of).refused
+        _why = _refusal[0][1] if _refusal else "follow-on chosen without its subject verb"
+        _audit(cands=candidates, picked=None, fallback_reason="follow_on_without_subject",
+               confidence=result.confidence_score, reasoning=_why)
+        return ClassifyPredicateResponse(
+            resolved_verb_iri="UNKNOWN",
+            confidence_score=0.0,
+            reasoning=_why,
+            candidate_verb_iris=candidate_iris,
+        )
     # Find the full predicate record for the chosen verb so the supervisor
     # can dispatch without a second Weaviate hit. UNKNOWN → None.
     matched_predicate: dict | None = None
@@ -7573,9 +8180,15 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
                 matched_predicate = cand
                 break
 
+    _audit(
+        cands=candidates, picked=matched_predicate,
+        fallback_reason=(None if matched_predicate else "classifier_unknown"),
+        confidence=result.confidence_score, reasoning=result.reasoning,
+    )
     return ClassifyPredicateResponse(
         resolved_verb_iri=resolved_verb_iri,
         confidence_score=result.confidence_score,
+        confidence_unread=_confidence_unread(result),
         reasoning=result.reasoning,
         predicate=matched_predicate,
         candidate_verb_iris=candidate_iris,

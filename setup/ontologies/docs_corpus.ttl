@@ -64,9 +64,9 @@ docs:runbook-adding-an-engine a mesh:DocPage ;
   rdfs:label "Runbook — adding an engine" ;
   mesh:doc_kind "how-to" ;
   mesh:audience_hint "ARCHITECT" ;
-  mesh:source "docs/pages/38abdfc3cc0ddf65655f3029128e6ad80f5ed4cd6c86e62e282c75964de22f17/adding-an-engine.md" ;
-  mesh:source_committed_at "2026-11-02T22:40:01-06:00" ;
-  mesh:body_sha "38abdfc3cc0ddf65655f3029128e6ad80f5ed4cd6c86e62e282c75964de22f17" ;
+  mesh:source "docs/pages/a15b2c4e79f533bff09925cd96b6b857e4159981b8c4e778f0ed3c979c1ccd72/adding-an-engine.md" ;
+  mesh:source_committed_at "2026-12-08T02:16:55-06:00" ;
+  mesh:body_sha "a15b2c4e79f533bff09925cd96b6b857e4159981b8c4e778f0ed3c979c1ccd72" ;
   mesh:explains mesh:resolveInstance ,
     mesh:enumerateInstances ,
     mesh:InstanceResolution ,
@@ -81,6 +81,15 @@ docs:runbook-backfilling-the-vector-space a mesh:DocPage ;
   mesh:body_sha "4c483230769cf707b3725e9b770f5c986f7020aa8ada9169525571e88c932f82" .
 # backfilling-the-vector-space.md: explains none — an honest row, not an omission.
 
+docs:runbook-losing-the-network-gear a mesh:DocPage ;
+  rdfs:label "Runbook: the network gear is lost while the cluster stays powered" ;
+  mesh:doc_kind "how-to" ;
+  mesh:audience_hint "ARCHITECT" ;
+  mesh:source "docs/pages/8d027382b147ae366a15a0f6e8a7dec308efc733a5792022fcdbb00b608da5b6/losing-the-network-gear.md" ;
+  mesh:source_committed_at "2026-12-08T01:45:00-06:00" ;
+  mesh:body_sha "8d027382b147ae366a15a0f6e8a7dec308efc733a5792022fcdbb00b608da5b6" .
+# losing-the-network-gear.md: explains none — an honest row, not an omission.
+
 docs:runbook-pinning-the-fleet-sdk a mesh:DocPage ;
   rdfs:label "Runbook — pinning the fleet to an SDK release" ;
   mesh:doc_kind "how-to" ;
@@ -94,9 +103,9 @@ docs:runbook-rolling-a-service a mesh:DocPage ;
   rdfs:label "Rolling a service" ;
   mesh:doc_kind "how-to" ;
   mesh:audience_hint "ARCHITECT" ;
-  mesh:source "docs/pages/9b1a5ecb9a4851608e7ae311af8a52b6fab96c4a912655a3c3649f0a902769b2/rolling-a-service.md" ;
-  mesh:source_committed_at "2026-11-03T22:44:50-06:00" ;
-  mesh:body_sha "9b1a5ecb9a4851608e7ae311af8a52b6fab96c4a912655a3c3649f0a902769b2" .
+  mesh:source "docs/pages/9b6d2ca5700639c7aa41b6d5e3b6cb49dc197ced76959aa830a3d3aeeb2522f1/rolling-a-service.md" ;
+  mesh:source_committed_at "2026-12-09T20:40:52-06:00" ;
+  mesh:body_sha "9b6d2ca5700639c7aa41b6d5e3b6cb49dc197ced76959aa830a3d3aeeb2522f1" .
 # rolling-a-service.md: explains none — an honest row, not an omission.
 
 docs:runbook-writing-a-walk-sheet a mesh:DocPage ;

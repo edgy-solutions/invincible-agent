@@ -16,6 +16,7 @@ Two coupled behaviors fix the descriptor case:
 from __future__ import annotations
 
 import difflib
+import re
 
 # Entity-type + BI-platform nouns (and articles) users append when naming an
 # asset in prose. This is a CLOSED grammatical class — the words English
@@ -58,6 +59,60 @@ def _contiguous_sublist(sub: list[str], full: list[str]) -> bool:
     if not n or n > len(full):
         return False
     return any(full[i:i + n] == sub for i in range(len(full) - n + 1))
+
+
+_SEPARATORS = re.compile(r"[\s_\-]+")  # mirrors instance_resolution._IDENTIFIER_SEPARATORS
+
+
+def _trim_ends(s: str) -> str:
+    a, b = 0, len(s)
+    while a < b and not s[a].isalnum():
+        a += 1
+    while b > a and not s[b - 1].isalnum():
+        b -= 1
+    return s[a:b]
+
+
+def _word_form(raw: str) -> str:
+    """Mirrors instance_resolution._word_form: casefold, trim non-alphanumeric ends, drop a
+    trailing possessive ('s or the curly form), trim again, normalise separators."""
+    w = (raw or "").strip().casefold()
+    b = len(w)
+    while b > 0 and not w[b - 1].isalnum():
+        b -= 1
+    w = w[:b]
+    for suf in ("'s", "’s"):
+        if w.endswith(suf):
+            w = w[: -len(suf)]
+            break
+    return _SEPARATORS.sub("-", _trim_ends(w))
+
+
+def carries_whole_word(identifier: str, name: str) -> bool:
+    """True when the one-word ``identifier`` is a whole word of the label ``name``.
+
+    Why it exists: ``name_score`` gives 0.9 only to a suffix or a multi-word run, so a label
+    with the word FIRST or in the MIDDLE ("Revenue Forecast" for "revenue") scores under the
+    floor and is dropped. The caller uses this to tell a floor drop of a carrier of the word
+    from a drop of an unrelated hit, and reports the list cut only for the former.
+
+    Whitespace only splits a label, so a hyphenated word ("sales-pipeline") is ONE word. A
+    multi-word or empty identifier is False, and a one-word label has no words.
+
+    This MIRRORS ontology_service.instance_resolution `_label_words` / `normalise_identifier`
+    (the catalog container is flattened and cannot import it), so the regex and logic are
+    copied; an agreement test seals the two. The rule's kind-word and digit exclusions are
+    deliberately NOT copied: flagging more only makes the rule ask more, flagging less would
+    let a carrier go unseen.
+    """
+    raw = (identifier or "").strip()
+    if not raw or any(ch.isspace() for ch in raw):
+        return False
+    ident = _word_form(raw)
+    if not ident:
+        return False
+    words = [w for w in (_word_form(w) for w in (name or "").split()) if w]
+    return len(words) > 1 and ident in words
 
 
 def name_score(identifier: str, candidate_name: str) -> float:

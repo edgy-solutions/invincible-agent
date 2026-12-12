@@ -52,6 +52,10 @@ except Exception:  # noqa: BLE001 -- leaf absent: no trace context can be valida
     def parse_tracestate(_v):  # type: ignore[misc]
         return None
 from restate import ObjectContext, VirtualObject, Workflow, WorkflowContext, WorkflowSharedContext
+try:
+    from spo_step_executor import workflow_options  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.restate_analyst.spo_step_executor import workflow_options
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +80,7 @@ def _case_workflow_retention() -> timedelta:
 CASE_WORKFLOW_RETENTION = _case_workflow_retention()
 
 #: FROZEN CONTRACT SURFACE — task rows name it, and ``/act`` and acks post to it.
-workflow_runner = Workflow("WorkflowRunner")
+workflow_runner = Workflow("WorkflowRunner", **workflow_options())
 
 #: One open case per episode. Keyed by ``case_routing.episode_key``.
 case_episode = VirtualObject("CaseEpisode")
@@ -643,6 +647,21 @@ async def opened_task(ctx: WorkflowSharedContext, request: Any = None) -> dict:
     when the case ended without opening one. Waits for either -- the door asks the case, it never
     derives the id."""
     return await ctx.promise(OPENED_TASK, type_hint=dict).value()
+
+
+@workflow_runner.handler()
+async def opened_task_now(ctx: WorkflowSharedContext, request: Any = None) -> dict:
+    """What the case holds for its opened task right now, and never a wait.
+
+    ``{"task_id": "<id>"}`` once an instance registered one, ``{"task_id": None}`` once the case
+    ended without one, ``{"pending": True}`` while the promise is unresolved. It exists because an
+    HTTP timeout does not cancel a Restate invocation: a caller of ``opened_task`` that gives up
+    leaves its ``.value()`` waiter suspended for ever on a case that never resolves. This reads
+    with ``.peek()`` and returns at once. ``opened_task`` stays for callers built before it."""
+    held = await ctx.promise(OPENED_TASK, type_hint=dict).peek()
+    if held is not None:
+        return held
+    return {"pending": True}
 
 
 @workflow_runner.handler()

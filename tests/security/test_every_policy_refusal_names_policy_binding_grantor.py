@@ -252,6 +252,9 @@ SERVICE_NOT_PERSON = "the MCP surface answers a person; a service account is nev
 CONFLICT = "a 409 on the target's state: it asks the caller to choose nothing and request nothing"
 NAMED = "a 409 whose body names its one resolution (the value or call to send); nothing to choose"
 NOT_BUILT = "a 409 for a verb not built yet (awaiting a ruling); no grant makes it exist"
+#: Slice 3, the re-run body and lineage refusals. The answer-not-yours case returns 404 by design, so that
+#: a stranger cannot tell a missing answer from someone else's.
+RERUN = "re-run body or lineage refusal; not an authorization decision"
 #: engine-r's pre-receive checks (ADR-0062 §2). A RepoRefusal's status is WRITTEN in the library,
 #: which PR B's route forwards, so it is counted here.
 REPO_CHECK = "an ADR-0062 §2 pre-receive check on the proposal's content: the diff must change; no grant lifts it"
@@ -262,6 +265,7 @@ ER = "agent_fleet/repository_agent/repo_core.py"
 NOT_POLICY: dict[str, str] = {
     f"{GW}::_start_review_core::reissue_nothing_to_supersede": CONFLICT,  # a re-issue of a review that has no task rows
     f"{GW}::_start_review_core::reissue_of_a_resolved_review": CONFLICT,  # a re-issue of a review already decided
+    f"{GW}::_rerun_prestream::rerun_not_newest": RERUN,  # only the newest answer is re-run; the body names the newest
     "src/iagent/gateway.py::reauth_run::service_token_refused": AUTHN,  # a service token has no person to re-authenticate
     "src/iagent/gateway.py::my_paused_runs::service_token_refused": AUTHN,  # a service token has no person whose paused runs to list
     "src/iagent/auth.py::get_current_user::Authentication failed: {}": AUTHN,
@@ -270,6 +274,10 @@ NOT_POLICY: dict[str, str] = {
     # lane/74 (Q2 ruled 2026-11-19): the person's own token expired; signing in again lifts it, no grant does.
     "agent_fleet/ontology_service/main.py::_session_expired_response::session_expired | the person's session has expired": AUTHN,
     "agent_fleet/ontology_service/main.py::fill_slots::<dict> | <?>": AUTHN,
+    # lane/74 (Q2, enumerate relay): a provider refused the person's relayed token; signing in again lifts it.
+    "agent_fleet/ontology_service/main.py::enumerate_instances::<dict> | <?>": AUTHN,
+    # lane/74 (declared-query check, 12-01): no verified caller; signing in lifts it, no grant does.
+    "agent_fleet/ontology_service/main.py::declared_query_route::unauthenticated | a declared query is answered onl": AUTHN,
     # lane/74 (Q2 condition 3, gov hold 2026-11-20): the person's own token was refused; signing in again lifts it.
     "agent_fleet/restate_analyst/main.py::_person_token_refusal::session_expired: the person's session has expire": AUTHN,
     "agent_fleet/restate_analyst/main.py::_person_token_refusal::caller_refused: Engine O refused the person's to": AUTHN,
@@ -278,6 +286,11 @@ NOT_POLICY: dict[str, str] = {
     f"{GW}::_entitled_artifact_rec::no caller identity on this request": AUTHN,
     f"{GW}::answer_case_signal::no_actor | a case signal needs an authentic": AUTHN,
     f"{FIN}::mesh_ticketed_read::a governed finance read requires the caller's id": AUTHN,
+    # lane fin (ruled 2026-11-25): a finance listing is the verified bearer's person. An unverified or
+    # expired bearer, or a body naming another person, is refused; signing in again lifts it, no grant does.
+    f"{FIN}::_listing_caller::session_expired | <_LISTING_NOT_VERIFIED>": AUTHN,
+    f"{FIN}::_listing_caller::bearer_not_verified | <_LISTING_NOT_VERIFIED>": AUTHN,
+    f"{FIN}::_listing_caller::caller_mismatch | the request body names a differe": AUTHN,
     "agent_fleet/graph_host/main.py::run_graph::{} runs as the INITIATOR and this request carrie": AUTHN,
     f"{GRW}::submit_decision::submit_decision requires `acted_by` (the caller'": AUTHN,
     f"{RA}::_authorize_resolution::approve requires `acted_by` (the caller's authz_": AUTHN,
@@ -308,6 +321,8 @@ NOT_POLICY: dict[str, str] = {
     f"{FIN}::package_export::panel {{}} ({{}}) is scoped to program {{}}, not {{}} —":
         "a recipient discloses only its own program; no grant widens it",
     # -- 409s and the status= / wrapper forms (2026-10-25) --
+    f"{FIN}::_drill_stale::drill_stale | The measure changed after this a": CONFLICT,  # the engine's measure or params moved since the answer: re-ask
+    f"{FIN}::_require_as_of::as_of_moved | The data was reloaded after this": CONFLICT,  # the dataset was reloaded since the answer: re-ask
     'agent_fleet/docs_agent/main.py::explain_endpoint::<str>': CONFLICT,
     'agent_fleet/ontology_service/main.py::write_decision_record::decision_record_immutable | a DIFFERENT record already exist': CONFLICT,
     'agent_fleet/planning_agent/main.py::fork::<str>': CONFLICT,
@@ -400,7 +415,7 @@ PENDING: dict[str, str] = {
     f"{RA}::_authorize_resolution::caller {{}} is not authorized (can_act) for audien": "task_grants",
     f"{GW}::_require_plan_write::not_entitled_to_change_the_plan | Changing plan state requires the": "groups",
     f"{GW}::canvas_seed::cell_cannot_see_verbs | seeded 0 of {{}} panels; every ask": "groups",
-    f"{GW}::orchestrate::cell_not_entitled | user {{}} is not entitled to perso": "groups",
+    f"{GW}::_resolve_ask_cell::cell_not_entitled | user {{}} is not entitled to perso": "groups",
     f"{GW}::federated_image::not entitled for this domain": "groups",
     "agent_fleet/ontology_service/main.py::notice_parts_route::not_entitled": "groups",
     "agent_fleet/ontology_service/main.py::where_used_route::not_entitled": "groups",

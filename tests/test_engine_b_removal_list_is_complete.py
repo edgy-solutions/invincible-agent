@@ -72,7 +72,9 @@ _DOCUMENTED: dict[str, str] = {
     "tests/test_endpoint_gating_manifest.py": "drop the langgraph_support SERVICE_FILES row",
     "tests/test_every_built_engine_has_a_pyproject_and_lock.py": "drop the engine-b mint exclusion; it waives a RETIRED engine from the client-secret seal, and the waiver goes stale the moment the engineB row leaves engines.yaml, since that seal derives its population from the chart",
     "tests/test_networkpolicy_flows_survive.py": "drop the LANGGRAPH_SUPPORT_SVC_URL exclusion and the (iagent-engine-b, 8082) row in _COMMON WITH the configmap entry; both are that key's value, recorded from the render",
+    "tests/test_no_password_in_a_rendered_env_value_chart.py": "drop the engine-b row of _TOUCHED, the engineB.enabled flag and the engine-b assertions WITH the engineB row in engines.yaml",
     "tests/test_reregister_covers_every_registering_engine.py": "drop engineB from _KEY_TO_AGENT_DIR and the _NOT_A_REGISTERING_AGENT waiver",
+    "tests/security/test_a_credential_missing_from_configuration_refuses.py": "drop test_the_langgraph_support_start_refuses_without_its_dsn WITH the service; the other services' arms stay",
     "tests/test_service_urls_are_real.py": "drop the langgraph-support row",
     "tests/test_user_id_plumbing.py": "imports SupportRequest from the retired service; rewrite or drop",
 }

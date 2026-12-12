@@ -377,7 +377,7 @@ not in the running Keycloak).
   secretRef: "financeAgentClientSecret"
 
 # 2. values.yaml -- the secret value itself (placeholder in the tracked file)
-financeAgentClientSecret: "sandbox-finance-agent-secret"
+financeAgentClientSecret: "<placeholder>"
 
 # 3. templates/secrets.yaml -- PROJECT IT TO AN ENV VAR   <-- MISSED TWICE BEFORE
 #    (hasKey-guarded, so a deployment can override without editing the chart)
@@ -494,6 +494,7 @@ way.)*
 | `DATAHUB_GMS_URL` / `DATAHUB_TOKEN` | ConfigMap / Secret | only on the legacy path | unset → registration logs a warning and returns |
 | `REQUIRE_TRANSPORT_AUTH` | ConfigMap | no | unset → **OBSERVE**: inbound callers logged, none refused. This is the intended posture today |
 | `CENTRAL_GATEWAY_URL` | ConfigMap | only when `FIN_DATASET_URN` is set | the gateway the mesh client asks for a ticket. Unset with the flag set, engine-fin refuses to boot. It is **not** consulted on the notional path |
+| `FIN_DATASET_CONTRACT` | ConfigMap | only when `FIN_DATASET_URN` is set | the id of the contract the read is held to. Unset with the flag set, engine-fin refuses to boot |
 | `NEO4J_*` | ConfigMap / Secret | **not read by this engine** | listed so the next reader does not add a driver it does not need |
 
 ### The degraded-default law
@@ -1187,7 +1188,7 @@ engine's own directory are the ones that get forgotten.
 1. `setup/ontologies/finance_extension.ttl` — 14 classes, both Contract D ends
 2. `agent_fleet/finance_agent/entities.py` — model + refusal types
 3. `agent_fleet/finance_agent/seed.py` — notional data + `check_consistency`
-4. `agent_fleet/finance_agent/measures.py` — 6 verbs + `OUTPUT_URI` / `VALUE_UNIT` / `VALUE_LABEL`
+4. `agent_fleet/finance_agent/measures.py` — 6 verbs + `OUTPUT_URI` / `VALUE_LABEL` (the unit is declared in the measure rows: `policy/measure_verbs/*.yaml` say `unit: USD` on a seed row and `unit: contract` on an asset row; boot refuses a money row without one)
 5. `agent_fleet/finance_agent/slots.py` — declarations + the declaration-built refusal
 6. `agent_fleet/finance_agent/main.py` — app, catalogue, registration, 2 providers
 7. `agent_fleet/finance_agent/{Procfile,pyproject.toml,project.toml}` — port 8096 in all three

@@ -36,8 +36,10 @@ ROW_URN = "urn:li:dataset:(urn:li:dataPlatform:s3,ev_fixture,PROD)"
 PROGRAM = seed.PROGRAM_ID
 ALLOWED, DENIED = "alice@example.com", "mallory@example.com"
 THRESHOLD = Decimal("0.05")
-OTHERS = ["fin_eac_trend", "fin_ev_cumulative", "fin_flow_acwp", "fin_flow_eac_variance", "fin_tcpi",
-          "fin_vac_cpi"]
+OTHERS = ["fin_flow_acwp_for_period", "fin_flow_version_amount",
+          "fin_flow_version_difference", "fin_waterfall_cost_variance",
+          "fin_eac_trend", "fin_ev_cumulative", "fin_flow_acwp", "fin_flow_eac_variance", "fin_tcpi",
+          "fin_vac_cpi", "fin_variance_candidates"]
 
 
 class Gate:
@@ -169,7 +171,7 @@ def test_it_loads_from_the_shipped_sample_directory_beside_every_other_sample_ro
     assert row.verb == VERB
     assert row.kind == "dataset" and row.archetype == "FLOW_DECOMPOSITION"
     assert row.module == "agent_fleet.finance_agent.measure_modules.variance_decomposition"
-    assert (row.function, row.version) == ("flow_edges", "1.3.0")
+    assert (row.function, row.version) == ("flow_edges", "1.4.0")
     assert row.dataset_urn == ROW_URN
     assert (row.levels, row.value_op, row.value_columns) == (
         ("program_id", "control_account", "work_package"), "minus", ("bcwp", "acwp"))

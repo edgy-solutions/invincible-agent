@@ -5,9 +5,11 @@
 - **Brief:** architect, overnight item 6. Ten questions a maintainer would ask about MRAD-ARR-0417, each answer citing a data module and a paragraph. Misses are recorded as defects; the retrieval ones get a fix, and the extraction ones go to `doc-tools/lane/7f`.
 - **Seal:** `tests/test_ask_the_manual_mrad_arr_0417.py` (19 arms: 10 pass, 9 strict xfail).
 
+> **2026-11-30: every defect below is closed, and the nine markers are off.** R1 to R3: the walk has the two selects drafted here, `tools` and `ipd_items`, under its own keys beside `citations`. `ipd_items` orders by every projected variable, where the draft ordered by two. E1, E3, E5, E6 and F1: `mrad.ttl` was regenerated from doc-tools main (`ee377e0a`, parser `5027cc8f`, #170). E7 stays as it was. `ipd_items` gives the quantity as the manual's own text, where the draft required a whole number. **Q8 (SAFETY) is returned too:** the walk's `warnings` select, ordered by the architect the same day. **The walk still returns none of the other E or F text, and no card draws the warning yet.** The rest of this note is the 2026-10-25 measurement, unchanged.
+
 ## What was asked, and of what
 
-- **The retrieval.** The only retrieval over this manual is the declared walk `s1000d_fault_walk` (`policy/overlays/openddil-lab/verbs/`). The seal runs the real declaration over the committed triples `tests/fixtures/s1000d_mrad/mrad.ttl`, with `fault_code=MRAD-ARR-0417`. It asks the walk, not a model.
+- **The retrieval.** The only retrieval over this manual is the declared walk `s1000d_fault_walk` (`verbs/` in the deployment's overlay folder). The seal runs the real declaration over the committed triples `tests/fixtures/s1000d_mrad/mrad.ttl`, with `fault_code=MRAD-ARR-0417`. It asks the walk, not a model.
 - **The source of truth.** The six XML data modules in doc-tools `tests/fixtures/s1000d/mrad/`. Every expected answer string in the seal was grepped there, and all nine are present verbatim. So an extraction xfail is a real absence, never a typo.
 - **A paragraph can only be cited by position.** The source XML carries no `id=` attribute. The seal's `ANCHOR` table records each answer's position (for example, 520A `preliminaryRqmts/reqSafety/warning[1]`). No arm checks those positions, because the XML is not in this repo.
 

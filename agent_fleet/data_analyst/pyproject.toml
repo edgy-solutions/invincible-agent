@@ -6,7 +6,7 @@ dependencies = [
     # Mesh membership package — transport auth (the app dependency) + the ONE general
     # mint. PINNED TO A TAG: this package governs fleet auth, so a floating ref would let
     # one SDK commit change every engine's security behaviour at rebuild.
-    "iagent-mesh @ git+https://github.com/edgy-solutions/iagent-mesh-sdk.git@v0.9.26",
+    "iagent-mesh @ git+https://github.com/edgy-solutions/iagent-mesh-sdk.git@v0.9.29",
     "fastapi",
     "hypercorn",
     "pydantic",
@@ -17,7 +17,7 @@ dependencies = [
     "polars",
     "httpx",
     "python-dotenv",
-    "edgy-dag-tools @ git+https://github.com/edgy-solutions/dag-tools.git@v0.17.0",
+    "edgy-dag-tools @ git+https://github.com/edgy-solutions/dag-tools.git@v0.20.0",
     "pyjwt[crypto]",
     "acryl-datahub",
     "langfuse>=3.0.0,<5",   # ADR-0038 v4 telemetry (also pulled transitively by the leaf)

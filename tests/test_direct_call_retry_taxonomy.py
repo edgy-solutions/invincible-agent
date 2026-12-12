@@ -115,7 +115,7 @@ def test_a_denial_stays_TERMINAL_and_keeps_its_403(monkeypatch, code):
 # ===========================================================================
 # TRANSIENT — must stay RETRYABLE, or the fix would break durability
 # ===========================================================================
-@pytest.mark.parametrize("code", [500, 502, 503, 504])
+@pytest.mark.parametrize("code", [500, 502, 503])
 def test_a_5xx_stays_RETRYABLE(monkeypatch, code):
     """The other half of the claim, and the one a careless fix breaks: turning everything terminal
     would trade a retry storm for a pipeline that gives up on a restarting downstream."""

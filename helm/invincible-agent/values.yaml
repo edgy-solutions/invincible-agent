@@ -46,10 +46,10 @@ global:
   # rendered image that still carries only a tag. The map is keyed by repository, so a component
   # `image.tag` override on a row below is ignored; change the row instead.
   imageDigests:
-    # 0.17.0 (read 2026-11-19 by Docker-Content-Digest; index incl. linux/arm64; = :sha-a85c5f9)
-    "ghcr.io/edgy-solutions/dag-tools/central-gateway": "sha256:1dcf1229fcdd227773a22bd4edd3c57e9b295b68f991def0f30ccd015da71e83"
-    # 0.17.0 (read 2026-11-19 by Docker-Content-Digest; index incl. linux/arm64; = :sha-a85c5f9)
-    "ghcr.io/edgy-solutions/dag-tools/user-deployment": "sha256:a5bc71a89083556c8ad9daf32f1e5d7d18918eb8d4f52c07e7484ac9f074c989"
+    # 0.20.0 (read 2026-11-27 from the v0.20.0 release's image.json; = :sha-3c245d4)
+    "ghcr.io/edgy-solutions/dag-tools/central-gateway": "sha256:31072ff2f531ae154109f81fd0cbe1687f3495b4673972cfc4e7caacf4d7f7d2"
+    # 0.20.0 (read 2026-11-27 from the v0.20.0 release's image.json; = :sha-3c245d4)
+    "ghcr.io/edgy-solutions/dag-tools/user-deployment": "sha256:9200f8abaae83915fceda870ed816dee1a97b3d3a982672162fb8bdcf73949d6"
     # Kept over 1555b341 (source e5612fa: the CP1252 repair AND the V_CHARACTERISTICS fold, not reviewed),
     # architect 11-05; board 01M6P5ZAJ382FBHEQDA23941EA carries both forward on a reviewed build.
     # reviewed 09-23 (`master` build of 1aa2cbe) (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
@@ -215,7 +215,102 @@ global:
     # altered both answer 404; the same read for be1d177 returns d02e6481 (the control).
     # be1d177..1660b84 changes src/ only: no Dockerfile, package.json, entrypoint or workflow change,
     # and no import.meta.env read added.
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:cf64568d8b59cce54861967072ac3db54072068b9bd37817599e007e578d0766"
+    # RE-PINNED FOR 0.4.93 (architect via Chris, 2026-11-26: "0.4.93's cortex pin moves to cortex-ui
+    # 0.4.2, not 0.4.1"): 1660b84 -> cortex-ui-0.4.2 at e65409b08e79f8bd5db2fa8dbc801dcaf2d722be, index
+    # digest 9e1d6573. 1660b84 is its ancestor, so every 1660b84 line above still holds. It adds:
+    # - a truncated ranking draws the tail the producer declares (29661a0), the move 0.4.93 owed;
+    # - the askable list follows the active persona, and a pick sends `askable_pick` (lane 74's
+    #   #545 terms, in 0.4.92);
+    # - the menu blocks (`GET /menu_blocks`) are merged over the hand menu;
+    # - five finance cards draw the served source sentence (#528);
+    # - the Waterfall card, chosen only for a served `render.shape: WATERFALL`; no engine serves
+    #   that shape yet, so no card changes.
+    # Measured before pinning: cortex's build run at e65409b pushed this digest and its retag run
+    # used it; the release record names the same index (amd64 000a39a7, arm64 fbfdf8be). Cortex
+    # read `0.4.2` and the full sha to this digest and the 0.4.1 control to 84dead33.
+    # 1660b84..e65409b changes no Dockerfile or package.json and adds no import.meta.env read. Its
+    # only workflow changes are cortex's own build, retag and chart-release jobs.
+    # RE-PINNED FOR 0.4.94 (architect via Chris, 2026-11-27): cortex-ui-0.4.2 -> cortex-ui-0.4.3 at
+    # 0ff8a4de3c0f4346a85be3f47da3c7949c5f0874, index digest 6310307d. e65409b (0.4.2) is its
+    # ancestor, one commit (e65409b..0ff8a4d), so every e65409b line above still holds. It adds:
+    # - the sign-in sentence on every card on a 401 ("Your sign-in expired — signing you in
+    #   again."); a 403 is unchanged.
+    # No contract change from 0.4.93 (snapshots still at 0.4.92 f7c3f5e6).
+    # Measured before pinning: cortex read `0.4.3` and the full sha to this digest; its build run
+    # 45942432901 and retag run 46023760922 were green.
+    # RE-PINNED FOR 0.4.94 (architect via Chris, 2026-11-27): cortex-ui-0.4.3 -> cortex-ui-0.4.4 at
+    # 08ac484ead159c4cc867cc01a215f80c510897d2, index digest cb3d8509. 0ff8a4d (0.4.3) is its
+    # ancestor, so every 0ff8a4d line above still holds. It adds:
+    # - the `waiting` stage of #595, labelled "Waiting to start" and drawn where it was reported;
+    # - the elapsed time on the answers-panel strip, and the "longer than usual" and "may be stuck"
+    #   lines read from #595's `answer_timing`, drawn only for the values the server serves.
+    # Measured before pinning (2026-11-30, anonymous): `0.4.4` and the full sha both resolve to this
+    # digest; the unused `0.4.9` and the short sha answer 404; `0.4.3` is 6310307d (the control).
+    # 0ff8a4d..08ac484 changes no Dockerfile, package.json, entrypoint or workflow, and adds no
+    # import.meta.env read.
+    # RE-PINNED FOR 0.4.94 (2026-11-30): cortex-ui-0.4.4 -> cortex-ui-0.4.5 at
+    # 15666695c2ed3fd459b71e7bb58f72fe615fb0e4, index digest fb41d2c2. 08ac484 (0.4.4) is its
+    # ancestor, so every 08ac484 line above still holds. It adds:
+    # - a red block above a case's options that draws every warning the options serve, whole;
+    # - `drill`, the finance engine's opaque token, drawn nowhere, and `row_count` labelled;
+    # - a drill panel with no caller yet.
+    # Measured before pinning (2026-11-30, anonymous): `0.4.5` and the full sha both resolve to this
+    # digest; the unused `0.4.9` and the short sha answer 404; `0.4.4` is cb3d8509 (the control).
+    # 08ac484..15666695 changes no Dockerfile, package.json, entrypoint or workflow, and adds no
+    # import.meta.env read.
+    # RE-PINNED FOR 0.4.95 (architect via Chris, 2026-12-03): cortex-ui-0.4.5 -> cortex-ui-0.4.6 at
+    # f506977043f9329ddbdbc0ae1546923e224f2496, index digest f5412de8. 15666695 (0.4.5) is its
+    # ancestor, so every 15666695 line above still holds. It adds:
+    # - the drill panel mounted on the cards, and the ranking's "other" row;
+    # - WATERFALL drawn from the served menu block, and the suggested sentence;
+    # - a list that could not be read says so, and no longer that none is configured;
+    # - a failure card that says what failed in words;
+    # - a decided task that offers no options and names the decision made (cortex #66).
+    # Measured before pinning (2026-12-03, anonymous): `0.4.6`, the full sha and the digest resolve
+    # to this digest; the unused `0.4.99` and the short sha answer 404; `0.4.5` is fb41d2c2 (the
+    # control). 15666695..f5069770 changes no Dockerfile, package.json, entrypoint or workflow, and
+    # changes no import.meta.env read.
+    # RE-PINNED FOR 0.4.96 (architect via Chris, 2026-12-03): cortex-ui-0.4.6 -> cortex-ui-0.4.7 at
+    # 0ce6b50ea6a999c576510c9276773ff37124052e, index digest bd480331. f5069770 (0.4.6) is its
+    # ancestor, so every f5069770 line above still holds. It adds:
+    # - a failure card that says the recorded cause, and no longer "the engine did not answer" for a
+    #   cause that names no endpoint (cortex #68; the causes #649 records need it);
+    # - a warning that names its data module beside its label (cortex #69);
+    # - a waiting line that says the served stall bound (cortex #70; `stall_ms`, from #650).
+    # Measured before pinning (2026-12-03, anonymous): `0.4.7`, the full sha and the digest resolve
+    # to this digest; an unused tag answers 404; `0.4.6` is f5412de8 (the control).
+    # f5069770..0ce6b50e changes no Dockerfile, package.json, entrypoint or workflow, and changes no
+    # import.meta.env read.
+    # RE-PINNED FOR 0.4.97: cortex-ui-0.4.7 -> cortex-ui-0.4.8 at
+    # b67a51302fe83813c753d99fd4ef5bdd4be8b483, index digest d2510f00 (linux/amd64 and linux/arm64).
+    # 0ce6b50e (0.4.7) is its ancestor, so every 0ce6b50e line above still holds. It adds:
+    # - a failure card that says its step and trace id on every kind of cause, not only a cause the
+    #   server recorded about its own run (cortex b67a5130; #659's early cards need it).
+    # Measured before pinning (2026-12-05, anonymous): `0.4.8`, the full sha and the digest resolve
+    # to this digest; an unused tag answers 404; `0.4.7` is bd480331 (the control).
+    # 0ce6b50e..b67a5130 changes no Dockerfile, package.json, entrypoint or workflow, and changes no
+    # import.meta.env read.
+    # RE-PINNED FOR 0.4.99: cortex-ui-0.4.8 -> cortex-ui-0.4.9 at
+    # 2490ea589a5c695d79c54610a93387f0676e377a, index digest 056d7583 (the architect's decisions of
+    # 2026-12-11: pin the cortex release named in cortex's packet before the cut).
+    # b67a5130 (0.4.8) is its ancestor (18 commits), so every b67a5130 line above still holds. With no
+    # flag it shows the "How this was read" panel and the "Example questions" section (which reads
+    # GET /example_questions); answerControls, canvasSettings, livePhases and caseFailures stay
+    # hidden until VITE_FEATURES names them, and no values file here names them.
+    # Measured before pinning (2026-12-11, anonymous): `0.4.9` and the full sha resolve to this
+    # digest; `0.4.10` answers 404; `0.4.8` is d2510f00 (the control).
+    # b67a5130..2490ea58 changes no Dockerfile, package.json, entrypoint or workflow, and changes no
+    # import.meta.env read.
+    # RE-PINNED: cortex-ui-0.4.9 -> cortex-ui-0.4.10 at 367fbb4e865412d36ccba3aa18313e3d3c18c70e,
+    # index digest 465f25dd (the architect's order of 2026-12-12: the cortex release rides with the
+    # re-run switch-on). It adds the decided-card checks at 2, 5 and 10 s after the viewer's own act.
+    # 2490ea58 (0.4.9) is its ancestor (4 commits), so every 2490ea58 line above still holds; the
+    # image switches no flag on by itself.
+    # Measured before pinning (2026-12-12, anonymous): `0.4.10` and the full sha resolve to this
+    # digest; `0.4.9` is 056d7583 (the control).
+    # 2490ea58..367fbb4e changes no Dockerfile, package.json, entrypoint or workflow, and changes no
+    # import.meta.env read.
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:465f25dd6760310b6b0d144bc3fe966b2d8783e583d3cbd92aefbc3c32ec2f34"
     # v2.45.2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
     "docker.io/alpine/git": "sha256:16ad8e788e1d3b0c30f18da8dde5c0ace3b187445a62d8af893b003ca1e70592"
     # 17.5.0-debian-12-r2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
@@ -363,9 +458,9 @@ postgresql:
     repository: "bitnamilegacy/postgresql"
     tag: "17.5.0-debian-12-r2"
   auth:
-    postgresPassword: "changeme-postgres"
+    postgresPassword: ""
     username: "iagent"
-    password: "changeme-iagent"
+    password: ""
     database: "iagent"
     persistence:
       enabled: true
@@ -373,6 +468,21 @@ postgresql:
       size: 10Gi
     initdb:
       scriptsConfigMap: "{{ .Release.Name }}-initdb"
+  # Electric's role confined to the projections database in pg_hba (off by default). Renders a ConfigMap; ONE POSTGRES
+  # RESTART at the roll (pg_hba is read at start). Normal AND `replication` lines: Electric's role matches only the
+  # projections database (a logical replication connection names its database, so that line admits the slot Electric
+  # opens there); every other database, physical replication and the local socket are rejected for it. The image's other
+  # lines are ASSUMED defaults (not readable from the chart; see templates/_helpers.tpl). Library image: `-c hba_file=`.
+  # Bitnami: the ConfigMap is mounted in /bitnami/postgresql/conf, which its scripts copy (inferred); it REFUSES without
+  # bitnamiDefaultsConfirmed. Always refuses unless postgresql.enabled, electric.enabled and electric.db.enabled (a rule
+  # keyed on Electric's role does nothing while Electric logs in as the main user).
+  electricHba:
+    enabled: false
+    authMethod: scram-sha-256
+    # bitnami only: set true AFTER reading pg_hba_file_rules on the live server (the default lines for that image are inferred).
+    bitnamiDefaultsConfirmed: false
+    # Optional: the default rows as read from the live server, replacing the assumed ones. Empty = the assumed defaults.
+    defaultLines: ""
 
 # Use this when postgresql.enabled=false (bring your own Postgres)
 externalPostgresql:
@@ -380,7 +490,7 @@ externalPostgresql:
   port: 5432
   database: "iagent"
   username: "iagent"
-  password: "changeme-iagent"
+  password: ""
 
 # ==========================================================================
 # Restate Server
@@ -589,14 +699,31 @@ agentFleet:
     BAML_LOG_LEVEL: "info"
     # Reasoning effort on the engine-o routing calls (OFF: none of these is set).
     # Each is read per call from the environment: low | medium | high (anything
-    # else is a warning and OFF). SUBJECT = ClassifyDomainIntent, VERB =
-    # ClassifyPredicate, SLOTS = FillVerbSlots. Unset = off; requests are
+    # else is a warning and OFF). INTENT = ExtractIntent, SUBJECT =
+    # ClassifyDomainIntent, VERB = ClassifyPredicate, SLOTS = FillVerbSlots.
+    # Unset = off; requests are
     # byte-identical to today's. Switching one on is a values change Chris
     # approves, with the routing baseline's before-and-after per combination in
     # hand.
+    # IAGENT_ROUTING_EFFORT_INTENT: "low"
     # IAGENT_ROUTING_EFFORT_SUBJECT: "low"
     # IAGENT_ROUTING_EFFORT_VERB: "low"
     # IAGENT_ROUTING_EFFORT_SLOTS: "low"
+    # Seconds a name-lookup provider's reply is kept, so the slots step reuses
+    # the subject step's lookup of the same name (OFF: unset; at most 60). Kept
+    # only for the same person, token, domains, question and name.
+    # IAGENT_ROUTING_LOOKUP_REUSE_S: "60"
+    # Skip the slots model call when the verb has one spoken slot and the
+    # subject step found the one thing the question names (OFF: unset).
+    # IAGENT_ROUTING_SKIP_KNOWN_SLOT: "1"
+    # Start the subject's model call beside the intent call (OFF: unset). Only
+    # for a model host that answers requests concurrently: on one that takes a
+    # call at a time it saves nothing.
+    # IAGENT_ROUTING_SUBJECT_WITH_INTENT: "1"
+    # Planning off: the supervisor makes no planning model call, and the plan is
+    # one task, the person's whole question unreworded (OFF: unset = today's
+    # planning). While on, the HUD shows no concepts or persona for the plan step.
+    # IAGENT_ROUTING_SKIP_PLAN: "1"
 
     # --- Embedding gateway (agent_fleet/utils/embed.py) ---
     # All Weaviate vector writes + reads in iagent code go through this
@@ -611,7 +738,7 @@ agentFleet:
     # model name through LiteLLM than the default.
     #
     # Default model "nomic-embed-text" matches the chart's litellm.config
-    # model_list entry (`ollama/nomic-embed-text` → ai2 at 192.168.1.169:11434).
+    # model_list entry (`ollama/nomic-embed-text` → ai2 at 192.168.1.213:11434).
     # Changing this model requires REBUILDING any Weaviate collections
     # populated under the old name — vectors are NOT compatible across
     # embedding models even when dimensions match.
@@ -722,8 +849,8 @@ engineB:
   image: { name: "langgraph-support", tag: "" }
   port: 8082
   resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { cpu: "1", memory: 1Gi } }
-  env:
-    LANGGRAPH_POSTGRES_URI: "postgresql://iagent:iagent@postgresql:5432/iagent"
+  # The checkpoint DSN is served from the chart Secret (envFrom), not set here.
+  env: {}
 
 engineC:
   enabled: true
@@ -843,6 +970,15 @@ graphHost:
     name: graph-host
     tag: ""
   port: 8098
+  # engine-lg's checkpoints in their OWN database (DRAFT, off by default). When on, the Job in
+  # templates/checkpoints-database-job.yaml creates it (CONNECT revoked from PUBLIC) and GRAPH_HOST_POSTGRES_DSN below
+  # names it instead of the shared projections database. REFUSES to render unless electric.enabled and
+  # electric.db.enabled: the revoke excludes a role only when Electric logs in as its OWN role. The database starts
+  # EMPTY: in-flight checkpoints are Chris's decision (start empty, or copy the tables inside the window); the
+  # old tables stay until one graph has resumed on the new database.
+  checkpointsDatabase:
+    enabled: false
+    name: iagent_checkpoints
   env:
     # ── DURABLE CHECKPOINTING (R-012 shape) ───────────────────────────────────────────
     #
@@ -864,6 +1000,10 @@ graphHost:
     # THE SAME DATABASE THE GATEWAY HUMAN TASKS USE — ruled, rather than a new one: a graph
     # that interrupts for a human and the task representing that interrupt belong in one
     # store, and two would make "did this resume" answerable only by joining across them.
+    #
+    # SUPERSEDED where graphHost.checkpointsDatabase.enabled is on (above): the census of 2026-11-26 found no
+    # transaction, connection, join, trigger or foreign key shared between the checkpoint tables and the
+    # human-task tables, so no code uses the one-store property. Off, this stays the one shared database.
     GRAPH_HOST_POSTGRES_DSN: "postgresql://$(BPMN_POSTGRES_USER):$(BPMN_POSTGRES_PASSWORD)@$(BPMN_POSTGRES_HOST):$(BPMN_POSTGRES_PORT)/$(BPMN_POSTGRES_DB)"
   resources:
     requests:
@@ -1099,7 +1239,7 @@ domainBroker:
   # the same inbound transport-auth dependency as the fleet, and a version skew here
   # means it authenticates by different rules than the services around it. Asserted
   # equal by tests/test_lock_coherence.py.
-  meshSdkVersion: "v0.9.26"
+  meshSdkVersion: "v0.9.29"
   # CLOSED NETWORK (no route to github.com / pypi.org): point the install at a mirror.
   # The SDK is fetched from <meshSdkBaseUrl>/<meshSdkVersion>.tar.gz, so the mirror holds the
   # GitHub tag tarball under that same file name (e.g. an Artifactory generic repo holding
@@ -1145,8 +1285,8 @@ domainBroker:
   # pgHost:            "iagent-postgresql"
   # chHost:            "iagent-clickhouse"
   # s3EndpointUrl:     "http://iagent-minio:9000"
-  # s3AccessKey:       "minio-sandbox"
-  # s3SecretKey:       "minio-sandbox-secret"
+  # s3AccessKey:       (defaults to minioBucketInit.accessKey)
+  # s3SecretKey:       (defaults to minioBucketInit.secretKey)
   pgPasswordSecretKey: "BPMN_POSTGRES_PASSWORD"
 
 # ==========================================================================
@@ -1172,8 +1312,8 @@ minioBucketInit:
   # bottom of this file. Chart 0.3.0 retired the legacy
   # `global.images.mc` key + `minioBucketInit.image` string.
   endpoint: "http://iagent-minio:9000"
-  accessKey: "minio-sandbox"
-  secretKey: "minio-sandbox-secret"
+  accessKey: ""
+  secretKey: ""
   # Buckets to ensure exist. Order doesn't matter (each is mc-mb'd
   # idempotently). Add new entries when a new user-deployment needs
   # a bucket.
@@ -1231,8 +1371,8 @@ userDeployments:
       # relocated to the dag-tools user-deployment (2026-06-26); only
       # publog-relevant config stays here.
       env:
-        AWS_ACCESS_KEY_ID: "minio-sandbox"
-        AWS_SECRET_ACCESS_KEY: "minio-sandbox-secret"
+        AWS_ACCESS_KEY_ID: ""
+        AWS_SECRET_ACCESS_KEY: ""
         AWS_ENDPOINT_URL: "http://iagent-minio:9000"
         AWS_DEFAULT_REGION: "us-east-1"
         # Every name here must be one pub-tools' code reads; the chart
@@ -1278,8 +1418,8 @@ userDeployments:
       # Defaults to http://<release>-central-gateway:8090 when unset.
       # centralGatewayUrl: ""
       env:
-        AWS_ACCESS_KEY_ID: "minio-sandbox"
-        AWS_SECRET_ACCESS_KEY: "minio-sandbox-secret"
+        AWS_ACCESS_KEY_ID: ""
+        AWS_SECRET_ACCESS_KEY: ""
         AWS_ENDPOINT_URL: "http://iagent-minio:9000"
         AWS_DEFAULT_REGION: "us-east-1"
         # The broker loads the same Definitions, so it reads the same name.
@@ -1321,8 +1461,8 @@ userDeployments:
         # here matches the sandbox-friendly defaults pattern in this
         # file; production values files MUST override to "false".
         DAG_TOOLS_DEMO_MODE: "true"
-        AWS_ACCESS_KEY_ID: "minio-sandbox"
-        AWS_SECRET_ACCESS_KEY: "minio-sandbox-secret"
+        AWS_ACCESS_KEY_ID: ""
+        AWS_SECRET_ACCESS_KEY: ""
         AWS_ENDPOINT_URL: "http://iagent-minio:9000"
         AWS_DEFAULT_REGION: "us-east-1"
         # New bucket for dag-tools-owned demo content. Replaces
@@ -1369,12 +1509,22 @@ userDeployments:
         # Broker reads the same demo flag so its physical_coordinates
         # advertisements match the code-location's writes.
         DAG_TOOLS_DEMO_MODE: "true"
-        AWS_ACCESS_KEY_ID: "minio-sandbox"
-        AWS_SECRET_ACCESS_KEY: "minio-sandbox-secret"
+        AWS_ACCESS_KEY_ID: ""
+        AWS_SECRET_ACCESS_KEY: ""
         AWS_ENDPOINT_URL: "http://iagent-minio:9000"
         AWS_DEFAULT_REGION: "us-east-1"
         DAG_TOOLS_DEMO_S3_BUCKET: "dag-lake"
         MESH_DEMO_PREFIX: "mesh_demo"
+      # THE AS-OF SETTING (the architect, 11-23: Lane 1's proposal with fin, accepted). The source
+      # types this broker reads a data as-of for, at authorize time. Default none: every read says
+      # "as-of unavailable", as today. A type is allowed only if the pinned broker image registers
+      # an as-of reader for it. The chart refuses any other type at render (user-deployments.yaml).
+      # At this pin (dag-tools v0.20.0) the broker registers postgres and s3_parquet; any other
+      # type is refused at render. dag-tools ships the readers, then the image pin and the chart's
+      # registered set move together, and only then can a deployment set a type here.
+      # No measure row chooses its own as-of source: the type comes from the asset.
+      asOf:
+        readers: []
 
 # ==========================================================================
 # mesh-registrar — Contract D registration gateway.
@@ -1901,6 +2051,40 @@ cortexUi:
             pathType: ImplementationSpecific
     tls: []
 
+# The durable answer service (invincible-agent ADR-0072 §3): `src/iagent/supervisor_service.py`,
+# the `SupervisorAnswer` Restate workflow, served by uvicorn on the cortex-bff image. It runs
+# with dagster user-code's env (the same ConfigMap, Secret, Postgres env and instance file),
+# and the restate-init hook registers `<release>-supervisor:<port>/restate` with the Restate
+# admin. The BFF reaches it only through Restate ingress, and only when
+# `IAGENT_ANSWER_PATH=durable`. Off by default; enabling it changes no answer path by itself.
+#
+# ONE REPLICA, and not as a sizing default. The admission limit (§5) is a semaphore held in
+# the process, so it counts once per replica: two replicas admit twice the limit. The
+# template hard-codes `replicas: 1`; there is no value to raise.
+supervisorService:
+  enabled: false
+  # No image key: the template renders `cortexBff.image`, so the service always runs the
+  # image the BFF runs. That image is built from the repo root, so it carries src/iagent and
+  # the root dependencies (dagster, restate-sdk).
+  port: 8091
+  # IAGENT_ANSWER_LIMIT: K, the answers the service runs at once (§5's FIFO semaphore).
+  # §5 rules that K starts at 2, the `iagent` row of Dagster's run limits. An overlay sets
+  # its own K from a measurement of its model server.
+  answerLimit: 2
+  # IAGENT_ANSWER_QUEUE_MAX: a COUNT, the answers that may wait for a slot. A request that
+  # arrives at a full queue is refused "busy" at once; there is no wait ceiling (§5 as
+  # amended). No default is ruled, so the render FAILS when the service is enabled
+  # without one. Each overlay sets it from its model-server measurement.
+  queueMax: null
+  # The same as dagster user-code's: the service runs the answer's ops in its own process.
+  resources:
+    requests:
+      cpu: "1"
+      memory: 1Gi
+    limits:
+      cpu: "4"
+      memory: 2Gi
+
 cortexBff:
   enabled: true
   # SINGLE REPLICA IS LOAD-BEARING, not a sizing default.
@@ -1925,6 +2109,15 @@ cortexBff:
     name: cortex-bff
     tag: ""
   port: 8090
+  # The answer path (ADR-0072 §4): unset (the default) answers on Dagster. "dagster" or "durable" only;
+  # the chart refuses any other value, and refuses "durable" unless supervisorService.enabled.
+  # Unset here, in the base file. values-sandbox.yaml sets durable (the architect's order of 2026-12-11:
+  # a setting kept only in the release history is dropped by the next roll that does not retype it).
+  answerPath: null
+  # Step 2 re-run of one card: the controls block, the re-run field on /orchestrate and the values search.
+  # Off: none of the three is served.
+  rerun:
+    enabled: false
   resources:
     requests:
       cpu: 100m
@@ -1932,7 +2125,7 @@ cortexBff:
     limits:
       cpu: 500m
       memory: 512Mi
-  # Extra env for the pod; maps MERGE with an overlay's own `env:` (values-sandbox adds MinIO).
+  # Extra env for the pod; maps MERGE with an overlay's own `env:`.
   #   INGEST_RECEIVED_TIMEOUT_SECONDS: a document row that sits at `received` this long is failed
   #     `timeout` by the watchdog. The 600 s bound is the architect's 2026-10-12 ruling. It is
   #     deliberately longer than doc-tools' 30 s sensor tick, because a run queued behind
@@ -1942,7 +2135,12 @@ cortexBff:
   #   INGEST_DOOR_READS_PROCESSABLE_KINDS: POST /ingest refuses a kind absent from the list doc-tools
   #     publishes to PUT /ingest/processable-kinds. OFF in 0.4.49 (registry behaviour unchanged); flipped
   #     ON after doc-tools publishes. ON is deny-by-default: 503 before the first publish, then 400.
+  #   MINIO_ACCESS_KEY, MINIO_SECRET_KEY: cortex-bff refuses to start without both. Empty here means
+  #     the value agentFleet.secrets or agentFleet.env sets for that name, and minioBucketInit.accessKey
+  #     / .secretKey if neither does. Set either here for a key of cortex-bff's own.
   env:
+    MINIO_ACCESS_KEY: ""
+    MINIO_SECRET_KEY: ""
     INGEST_RECEIVED_TIMEOUT_SECONDS: "600"
     INGEST_WATCHDOG_INTERVAL_SECONDS: "30"
     INGEST_DOOR_READS_PROCESSABLE_KINDS: "false"
@@ -2047,6 +2245,19 @@ projector:
 # with the projector poll loop and watermark column when the
 # Restate+topic successor lands.
 # ==========================================================================
+
+# DATABASE SPLIT (step 4 of the sync-service exposure plan; DRAFT, OFF). A role with REPLICATION can decode every table
+# in its database whatever its SELECT grants say, so Electric's database must hold only the tables Electric may stream.
+# On (and only with electric.enabled): Dagster's tables and the LangGraph checkpoint tables get their own databases;
+# the projections stay in postgresql.auth.database. ON IS A DATA MOVE: the new databases start EMPTY, so Dagster's run
+# history restarts and in-flight graphs lose their checkpoints. Do not turn it on before Chris rules on Dagster history
+# (dump and restore, or restart) and the checkpoints are drained, with no Dagster run STARTED.
+databaseSplit:
+  enabled: false
+  databases:
+    dagster: iagent_dagster
+    checkpoints: iagent_checkpoints
+
 electric:
   enabled: true
   replicas: 1
@@ -2065,7 +2276,66 @@ electric:
     repository: "electricsql/electric"
     tag: "1.0.13"
   port: 3000
-  insecure: true
+  # Ingress to Electric admits only the cortex-bff (templates/networkpolicy-electric.yaml). Its OWN switch,
+  # not the fleet gate `networkPolicy.enabled`. A policy the CNI ignores cannot fire: verify at the roll.
+  networkPolicy:
+    enabled: false
+  # false: Electric requires `secret=` on every request (ELECTRIC_SECRET). Never default true.
+  # `true` CRASHLOOPS Electric by design (upstream config.ex:407: insecure plus a secret refuses to boot) and
+  # the chart always renders the secret. Do NOT make ELECTRIC_SECRET conditional on insecure to "fix" it:
+  # that re-opens Electric.
+  insecure: false
+  # Electric 1.0.13 takes the secret ONLY as the `secret=` query parameter, and at `info` it logs the whole
+  # query string (serve_shape_plug.ex:27), i.e. the secret, on every shape request. Keep this at warning or
+  # above; the chart sets ELECTRIC_LOG_LEVEL from it (sealed: not info, not debug). Related, not rendered
+  # today: upstream copies every query param, `secret` included, into span attributes (utils.ex:87,93) and
+  # the process label (label_process_plug.ex:47-48); spans leave the pod only if ELECTRIC_OTLP_ENDPOINT is
+  # set, and the chart sets none. Do not set it without scrubbing `secret`.
+  logLevel: warning
+  # Electric API secret lives in a Secret, never in values. Empty name = the chart generates
+  # `<release>-electric-api` on first install and keeps it on upgrade; name a pre-made Secret to use it.
+  # KEPT-ON-UPGRADE NEEDS THE CLUSTER: it works through `lookup`, which needs `get` on Secrets in the release
+  # namespace for the identity running `helm install`/`upgrade` (without it `lookup` is empty and the value
+  # regenerates). A deploy that renders WITHOUT cluster access (GitOps, ArgoCD, `helm template | kubectl apply`)
+  # has no `lookup` at all: it MUST set `name` to a pre-made Secret, or the secret rotates on every sync and
+  # Electric and the BFF can roll onto different values.
+  # The generated Secret carries `helm.sh/resource-policy: keep` so a later move to a create-if-absent hook
+  # cannot delete it (a silent rotation). Trade-off: `helm uninstall` leaves it behind; delete it by hand.
+  apiSecret:
+    name: ""
+    key: secret
+  # Electric's OWN database role (step 3 of the sync-service exposure plan). OFF by default: turning it on is a
+  # database write (a hook Job as `postgres`), moves Electric's slot and publication (shape handles reset, clients
+  # refetch once), and waits on the step-0 reads (does 1.0.13 have manual publishing; what else holds REPLICATION).
+  # When on: the Electric pod carries no envFrom (none of the main user's credentials), connects as `role`, and the
+  # Job grants that role SELECT on exactly the tables policy/electric_shapes.yaml names, and REVOKES every table
+  # privilege it holds on any other table (all in one transaction), so the grant set follows the list DOWN as well as up.
+  # THE REACH IS WIDER THAN THE SELECT GRANTS: the role holds REPLICATION, PostgreSQL has no privileges on publications,
+  # so it can stream ANY publication in the database, and a physical stream of the cluster wherever pg_hba has a
+  # matching `replication` line. The Job therefore FAILS if any publication other than `publication` exists (step-0 item
+  # 3 a); the pg_hba lines (item 3 b) are a roll blocker. The Job needs psql 15+ (utilImages.postgresClient.tag; the
+  # render fails below that) so the password is read from the environment, never argv, and its session sets
+  # log_statement=none and log_min_error_statement=panic. Its pod carries component `electric-role`: with
+  # networkPolicy.enabled the roll needs a networkPolicy.directCallers row `electric-role: [{store: postgresql, via: ...}]`
+  # (no default row; db-init has the same gap, untouched here). The table list is read from
+  # the chart's copy of that file (files/policy/electric_shapes.yaml, kept byte-equal by a seal), never typed here.
+  db:
+    enabled: false
+    role: electric_reader
+    # The role's password lives in a Secret, generated on first install and kept on upgrade (same `lookup` caveats
+    # and same `electric.apiSecret.name`-style escape as the API secret above: name a pre-made Secret for GitOps).
+    # The generated Secret carries `helm.sh/resource-policy: keep`. The password is alphanumeric when generated; a
+    # pre-made one must be URL-safe because it is placed in Electric's DATABASE_URL.
+    secret:
+      name: ""
+      key: password
+    # `CREATE PUBLICATION` over the allowed tables and `REPLICA IDENTITY FULL`, done by the Job. Electric 1.0.13 may
+    # still create/alter its own publication: whether it has a manual-publishing mode is step-0 item 2, UNANSWERED,
+    # so nothing here sets Electric's manual-publishing switch.
+    publication: electric_publication_default
+    schema: public
+    # Revoke REPLICATION from the main user. OFF: step-0 item 3 (what else relies on it) is unanswered.
+    revokeReplicationFromMainUser: false
   resources:
     requests:
       cpu: 100m
@@ -2101,7 +2371,7 @@ neo4j:
     tag: "5.26.0"
   auth:
     username: "neo4j"
-    password: "changeme"
+    password: ""
   persistence:
     enabled: true
     storageClass: ""
@@ -2110,7 +2380,7 @@ neo4j:
 externalNeo4j:
   uri: ""     # e.g. "bolt://my-neo4j.infra.svc:7687"
   username: "neo4j"
-  password: "changeme"
+  password: ""   # required when neo4j.enabled is false: the chart ships no default for it
 
 weaviate:
   enabled: true
@@ -2152,7 +2422,7 @@ fuseki:
     repository: "secoresearch/fuseki"
     tag: "5.5.0"   # pin to sandbox-tested + mirrored version (was "latest" — no :latest exists in the airgapped mirror)
   auth:
-    adminPassword: "changeme-fuseki"
+    adminPassword: ""
   persistence:
     enabled: true
     storageClass: ""
@@ -2197,7 +2467,7 @@ keycloak:
     tag: "26.6.4"   # pin to the version the LIVE sandbox runs (its :latest resolves to 26.6.4); mirror must push 26.6.4 too
   auth:
     adminUser: "admin"
-    adminPassword: "changeme-keycloak"
+    adminPassword: ""
   realm: "invincible-agent"
   # Client secret for the iagent-review-starter service account (the extraction->review sensor's
   # client-credentials identity). This ONE value feeds BOTH the client `secret` in the realm import
@@ -2505,51 +2775,54 @@ keycloak:
   extraServiceClients: []
 
   # Registration identity for engine-lg, the graph host (see serviceClients above).
-  graphHostClientSecret: "sandbox-graph-host-secret"
+  # EVERY *ClientSecret BELOW IS UNSET ON PURPOSE: the chart ships no default for a client secret, and the render FAILS
+  # naming the key when one is unset (templates/secrets.yaml, keycloak-configmap.yaml). Set all 16 in a values file kept
+  # out of git (values-<env>.secret.yaml). A comment below that says "placeholder" or "dev value" predates this.
+  graphHostClientSecret: ""
 
   # Registration identity for engine-d (see serviceClients above).
-  engineDClientSecret: "sandbox-engine-d-secret"
+  engineDClientSecret: ""
   # Registration identity for engine-e (see serviceClients above).
-  engineEClientSecret: "sandbox-engine-e-secret"
+  engineEClientSecret: ""
   # Registration identity for engine-o (see serviceClients above).
-  engineOClientSecret: "sandbox-engine-o-secret"
+  engineOClientSecret: ""
   # Registration identity for engine-w (see serviceClients above).
-  engineWClientSecret: "sandbox-engine-w-secret"
-  reviewStarterClientSecret: "sandbox-review-starter-secret"
+  engineWClientSecret: ""
+  reviewStarterClientSecret: ""
   # Engine P's service-account client secret (iagent-planning-agent). Same contract as the
   # engines above: a PLACEHOLDER in the tracked file, overridden by values-sandbox.secret.yaml.
-  planningAgentClientSecret: "sandbox-planning-agent-secret"
+  planningAgentClientSecret: ""
   # Engine F's service-account client secret (iagent-finance-agent). Same contract as the
   # engines above: a PLACEHOLDER in the tracked file, overridden per deployment. This ONE
   # value feeds BOTH the realm import's `secret` and ENGINE_FIN_CLIENT_SECRET in the Secret,
   # so the two cannot drift.
-  financeAgentClientSecret: "sandbox-finance-agent-secret"
+  financeAgentClientSecret: ""
   # engine-safety's service-account client secret (iagent-safety-agent). PLACEHOLDER in the
   # tracked file, overridden per deployment. This ONE value feeds BOTH the realm import's
   # `secret` and ENGINE_SAFETY_CLIENT_SECRET in the Secret, so the two cannot drift — which is
   # the failure that costs a silent 401 on registration while every probe stays green.
-  safetyAgentClientSecret: "sandbox-safety-agent-secret"
+  safetyAgentClientSecret: ""
 
   # engine-docs' service-account client secret (iagent-docs-agent). PLACEHOLDER in the chart and
   # overridden per deployment — a secret with a real value in a values file is a secret in git.
-  docsAgentClientSecret: "sandbox-docs-agent-secret"
+  docsAgentClientSecret: ""
   # engine-cost's service-account client secret (iagent-cost-agent). PLACEHOLDER in the
   # tracked file, overridden per deployment. This ONE value feeds BOTH the realm import's
   # `secret` and ENGINE_COST_CLIENT_SECRET in the Secret, so the two cannot drift.
-  costAgentClientSecret: "sandbox-cost-agent-secret"
+  costAgentClientSecret: ""
   # Engine DA's service-account client secret (iagent-data-analyst). Same contract as the
   # review starter's above — this value AND the realm import's `secret` come from here, so
   # they cannot drift. Override per deployment (a real secret at work); the sandbox default
   # is a dev value, not sensitive. Reaches DA as CORTEX_CLIENT_SECRET.
-  dataAnalystClientSecret: "sandbox-data-analyst-secret"
+  dataAnalystClientSecret: ""
   # Supervisor dispatch identity — reaches the supervisor as SUPERVISOR_CLIENT_SECRET.
-  supervisorClientSecret: "sandbox-supervisor-secret"
+  supervisorClientSecret: ""
   # Engine A process credential — reaches engine-a as ENGINE_A_CLIENT_SECRET.
-  engineAClientSecret: "sandbox-engine-a-secret"
+  engineAClientSecret: ""
   # doc-tools transport identity. Consumed by the SEPARATE doc-tools release as
   # DOC_TOOLS_CLIENT_SECRET — set the same value in doc-tools' chart, or its semantic_linker
   # mints nothing (silently, under OBSERVE) and 401s the moment REQUIRE lands.
-  docToolsClientSecret: "sandbox-doc-tools-secret"
+  docToolsClientSecret: ""
   service:
     type: ClusterIP
     port: 8080
@@ -2680,6 +2953,12 @@ topazSeed:
 #   * A clone failure stops the new pod starting; a rollout then holds on the old pod. EVERY pod
 #     start clones, so while the git host is down a restarted pod stays down, cortex-bff included.
 #     No boards to deliver? `components.cortex-bff: null` and cortex-bff never clones.
+#   * `contracts` holds the deployment's dataset contracts, and is rendered ONLY when
+#     `deliversContracts` is true (a row with `when: <key>` is skipped unless policyOverlay.<key>
+#     is true; an unknown key fails the render). A delivered `contracts/` REPLACES the image's for
+#     that pod, and the rows are then REQUIRED: the init step exits 1 if the repo lacks the
+#     directory. Deliver the calendars the contracts name in `fin_calendar/` too. Left false, no
+#     pod gets `DATASET_CONTRACT_DIR` and every pod reads the image's contracts.
 #   * Only the listed dirs reach a pod: the repo also holds users and grants, which an engine
 #     must not see. A row without `optional: true` whose dir is missing from the repo is fatal.
 policyOverlay:
@@ -2687,16 +2966,26 @@ policyOverlay:
   ref: ""                 # REQUIRED when enabled: a full commit sha or a tag. No default.
   path: ""                # repo subdirectory holding the dirs below; "" is the repo root
   mountPath: /policy-overlay
+  # true only when the policy repo at `ref` carries `contracts/` (and the calendars those contracts
+  # name, in `fin_calendar/`). Renders the rows marked `when: deliversContracts`.
+  deliversContracts: false
   # component -> the dirs that component is given, and the env its loader reads.
   components:
     engine-fin:
       - {dir: measure_verbs, env: MEASURE_VERB_OVERLAY_DIRS}
       - {dir: fin_export_profiles, env: FIN_EXPORT_PROFILE_OVERLAY_DIRS, optional: true}
       - {dir: fin_instances, env: FIN_INSTANCE_OVERLAY_DIRS, optional: true}
+      - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS, optional: true}
+      - {dir: fin_variance_selection, env: FIN_VARIANCE_SELECTION_OVERLAY_DIRS, optional: true}
+      - {dir: contracts, env: DATASET_CONTRACT_DIR, when: deliversContracts}
     cortex-bff:
       - {dir: canvases, env: CANVAS_OVERLAY_DIRS, optional: true}
       - {dir: exports, env: INGEST_EXPORT_PROFILE_OVERLAY_DIRS, optional: true}
       - {dir: menu_blocks, env: MENU_BLOCK_OVERLAY_DIRS, optional: true}
+      # the same measure rows engine-fin reads: their in-row `menu:` blocks are served by /menu_blocks
+      - {dir: measure_verbs, env: MEASURE_VERB_OVERLAY_DIRS, optional: true}
+      - {dir: contracts, env: DATASET_CONTRACT_DIR, when: deliversContracts}
+      - {dir: fin_calendar, env: FIN_CALENDAR_OVERLAY_DIRS, when: deliversContracts}
 
 # STARTUP sync for task_grant_sync ONLY (task_audience `actor` relations —
 # policy/sync/task_grant_sync.py), as a post-install/post-upgrade helm hook Job. Narrower than
@@ -2863,15 +3152,15 @@ litellm:
           model: ollama_chat/gpt-oss-128k:120b
           api_base: http://192.168.1.126:11434
           api_key: "any"
-      # ai2 (Strix Halo + R97000 PRO, 192.168.1.169) — secondary inference
+      # ai2 (Strix Halo + R97000 PRO, 192.168.1.213) — secondary inference
       # host added 2026-06-21. Hosts embeddings and lighter models so the
       # 120b's KV cache stays on ai1 without thrash. Note: .188 and .179
       # are RESERVED for goat-yard-archive production and MUST NOT be
-      # referenced by this project. Use only ai1 (.126) and ai2 (.169).
+      # referenced by this project. Use only ai1 (.126) and ai2 (.213).
       - model_name: nomic-embed-text
         litellm_params:
           model: ollama/nomic-embed-text
-          api_base: http://192.168.1.169:11434
+          api_base: http://192.168.1.213:11434
           api_key: "any"
     litellm_settings:
       drop_params: true
@@ -2979,3 +3268,20 @@ secrets:
   # (the signing key changed) — re-mint. Pin datahub-auth-secrets in the datahub
   # release to stop upgrades from rotating them.
   datahubToken: ""
+
+# ==========================================================================
+# restate-init (the post-install,post-upgrade hook that registers the engines with Restate)
+# ==========================================================================
+restateInit:
+  # Wait for each engine's Deployment to COMPLETE its rollout before registering it. Helm does not
+  # wait for rollouts before a post-upgrade hook, so mid-roll the OLD pod answered /health and
+  # Restate's discovery: on the 0.4.94 roll (revision 246) engines A and E were registered from old
+  # pods that were killed seconds later, and the new service definitions were not in effect.
+  # This needs a ServiceAccount, a Role (get on deployments, this namespace only) and a RoleBinding.
+  # A deployment that may not create RBAC sets it false: the Job then renders as before.
+  waitForRollout: true
+  # With this on, and with engine-reregister rendering (primeSubstrate.reregisterEngines.enabled), the
+  # Job is rendered a second time as `<release>-restate-init-final`, at a hook weight above
+  # engine-reregister's: that hook restarts the engine pods after the first registration, so the engines
+  # are registered again once they have rolled. Without the wait the second Job would race the restart,
+  # so it is not rendered.

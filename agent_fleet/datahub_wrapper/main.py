@@ -522,6 +522,14 @@ class InstanceCandidate(BaseModel):
 
 class ResolveInstanceResponse(BaseModel):
     candidates: List[InstanceCandidate]
+    #: True when a search may have been cut short (it returned a full page). Absent = False.
+    truncated: bool = False
+
+
+#: How many results each /resolve_instance search asks for. A search that returns this many may
+#: have more, so the list is reported `truncated` (ruled 2026-12-03). ONE constant for the ask
+#: and the test.
+_RESOLVE_INSTANCE_SEARCH_COUNT = 10
 
 
 # DataHub entity_type → canonical idp:* class. The mapping is intentionally
@@ -677,6 +685,7 @@ async def lifespan(app: FastAPI):
                 "type does."
             ),
             verb="mesh:resolveInstance",
+            capability="entity-resolution",
             input_uri="http://invincible-agent/mesh#InstanceIdentifier",
             output_uri="http://invincible-agent/mesh#InstanceResolution",
             verb_synonyms=[
@@ -1082,11 +1091,13 @@ async def get_tables() -> dict:
 # the /resolve_instance scoring below are unchanged.
 try:
     from instance_match import (  # type: ignore[no-redef]
+        carries_whole_word as _carries_whole_word,
         name_score as _name_score,
         strip_descriptor_tokens as _strip_descriptor_tokens,
     )
 except ImportError:
     from agent_fleet.datahub_wrapper.instance_match import (
+        carries_whole_word as _carries_whole_word,
         name_score as _name_score,
         strip_descriptor_tokens as _strip_descriptor_tokens,
     )
@@ -1179,12 +1190,14 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
         search_queries.append(reduced)
 
     all_results: List[Dict[str, Any]] = []
+    truncated = False
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             for q in search_queries:
                 payload = {
                     "query": _GENERIC_SEARCH_QUERY,
-                    "variables": {"input": {"query": q, "start": 0, "count": 10}},
+                    "variables": {"input": {"query": q, "start": 0,
+                                            "count": _RESOLVE_INSTANCE_SEARCH_COUNT}},
                 }
                 resp = await client.post(DATAHUB_GMS_URL, json=payload, headers=headers)
                 resp.raise_for_status()
@@ -1208,7 +1221,10 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
                 # search (legacy) — in case the GraphQL schema is rolled
                 # back during ops, the endpoint still returns candidates.
                 hit = data_dict.get("searchAcrossEntities") or data_dict.get("search") or {}
-                all_results.extend(hit.get("searchResults") or [])
+                _page = hit.get("searchResults") or []
+                if len(_page) >= _RESOLVE_INSTANCE_SEARCH_COUNT:
+                    truncated = True
+                all_results.extend(_page)
     except Exception as exc:  # noqa: BLE001 — empty answer is a first-class result
         logger.warning(
             "resolve_instance: DataHub search failed for %r: %s",
@@ -1251,6 +1267,12 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
 
         score = _name_score(request.identifier, name)
         if score < RESOLVE_INSTANCE_MIN_SCORE:
+            # Ruled 2026-12-03: where a list was cut short, a one-word match is not unique.
+            # A label the floor dropped that carries the word is a carrier the person can see
+            # but the list does not hold, so the list is reported cut and the rule asks.
+            # Scores are unchanged.
+            if _carries_whole_word(request.identifier, name):
+                truncated = True
             continue
         if urn in seen_ids:
             continue
@@ -1284,7 +1306,7 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
                 request.identifier, top.label, top.instance_id, top.score, reduced,
             )
 
-    return ResolveInstanceResponse(candidates=candidates)
+    return ResolveInstanceResponse(candidates=candidates, truncated=truncated)
 
 
 @app.get("/find_tools")

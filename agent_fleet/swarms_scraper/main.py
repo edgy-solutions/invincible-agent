@@ -48,6 +48,36 @@ except ImportError:
 from baml_client.types import AgentResponse, AgentStatus, AgentTask  # noqa: E402
 
 # ---------------------------------------------------------------------------
+# Every model call Swarms makes goes through this one `completion`: its prompt is measured first, and
+# the call is recorded in Langfuse.
+# ---------------------------------------------------------------------------
+import swarms.utils.litellm_wrapper as _litellm_wrapper  # noqa: E402
+
+try:  # pragma: no cover - import path differs by runtime
+    from utils.prompt_ceiling import PromptCeiling, PromptOverCeiling, ceiling_from_env
+    from utils.model_generations import record_completions
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.prompt_ceiling import PromptCeiling, PromptOverCeiling, ceiling_from_env
+    from agent_fleet.utils.model_generations import record_completions
+
+#: Read once, so a bad value stops the engine here rather than a run later.
+PROMPT_CEILING_CHARS = ceiling_from_env("C")
+#: One run's ceiling. `scrape` holds the event loop for its whole run, so one run has it at a time.
+_run_ceiling = PromptCeiling(PROMPT_CEILING_CHARS, "C")
+
+
+def _measured_first(completion):
+    def measured(*args, **kwargs):
+        _run_ceiling.check(kwargs.get("messages"), None)
+        return completion(*args, **kwargs)
+
+    return measured
+
+
+_litellm_wrapper.completion = _measured_first(
+    record_completions(_litellm_wrapper.completion, "swarms_scraper.model"))
+
+# ---------------------------------------------------------------------------
 # Swarms Agent configuration
 # ---------------------------------------------------------------------------
 SCRAPER_MODEL = os.environ.get("SWARMS_MODEL", "gpt-4o-mini")
@@ -121,7 +151,14 @@ class ScrapeRequest(BaseModel):
 
 @safe_observe(name="swarms_extraction_execution")
 def execute_swarms_workflow(prompt: str):
-    return scrape_workflow.run(prompt)
+    global _run_ceiling
+    _run_ceiling = PromptCeiling(PROMPT_CEILING_CHARS, "C")
+    try:
+        return scrape_workflow.run(prompt)
+    finally:
+        # Swarms retries a refused call and answers without it, so the refusal is read here.
+        if _run_ceiling.refusal:
+            raise PromptOverCeiling(_run_ceiling.refusal)
 
 # ---------------------------------------------------------------------------
 # POST /scrape
