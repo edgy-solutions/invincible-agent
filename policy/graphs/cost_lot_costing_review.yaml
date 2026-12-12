@@ -34,6 +34,7 @@ input_uri: http://invincible-agent/cost#ProductionLot
 output_uri: http://invincible-agent/cost#LotCostingReview
 owner_persona: COST_ANALYST
 domains: [PRODUCTION_COST]
+capability: cost-analysis   # the Topaz-decided capability that gates this verb; SDK v0.9.29 requires it
 cost_class: high
 requires_human_approval: false
 timeout_s: 120

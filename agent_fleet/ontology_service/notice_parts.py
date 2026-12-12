@@ -49,6 +49,7 @@ except ImportError:  # repo layout
     )
 
 VERB = "mesh:whichPartsDoesThisNoticeAffect"
+CAPABILITY = "knowledge-lookup"
 DOMAIN = "SUSTAINMENT"
 INPUT_URI = "http://internal/sustainment/pcn#SustainmentNotice"
 OUTPUT_URI = "http://invincible-agent/mesh#NoticePartSet"

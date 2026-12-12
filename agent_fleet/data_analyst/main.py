@@ -167,6 +167,7 @@ async def lifespan(app: FastAPI):
             "analysis engine instead. See ADR-0014."
         ),
         verb="mesh:analyzeDataset",
+        capability="data-analysis",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#DatasetAnalysisReport",
         verb_synonyms=[
