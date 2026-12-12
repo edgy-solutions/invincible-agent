@@ -17,11 +17,12 @@ def supplied_instance(semantic_ctx: dict, threaded_label: str = "") -> tuple[str
     the legacy path carries the raw resolver JSON, where it sits under
     ``provenance.instance_id`` / ``provenance.instance_label``. The top level
     wins; a threaded label wins over the provenance label. A missing or
-    non-dict ``provenance`` is tolerated.
+    non-dict ``provenance`` is tolerated. A provenance match the resolver marked
+    unsettled (``instance_resolved`` false) is not read: a guess is never walked.
     """
     ctx = semantic_ctx if isinstance(semantic_ctx, dict) else {}
     prov = ctx.get("provenance")
-    if not isinstance(prov, dict):
+    if not isinstance(prov, dict) or prov.get("instance_resolved") is False:
         prov = {}
     instance_id = (
         str(ctx.get("instance_id") or "").strip()
