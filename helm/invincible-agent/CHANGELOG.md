@@ -1,14 +1,62 @@
 # invincible-agent helm chart — changelog
 
-## 0.4.100 — not yet cut
+## 0.4.100 — 2026-12-12
 
-Opened after the 0.4.99 cut (#762, `6433a875`); nothing has merged since. Every open `helm/**` PR puts its bullet here. By the architect's decision of 2026-12-11, the question A fix and the empty-answer change ship in this small release.
+**0.4.100 is 0.4.99 (`6433a875`) plus the 21 merges below, `6433a875..ede599cf`, in the order they landed, and the cortex pin in this cut's first commit.** By Chris's decision of 2026-12-12 it is cut from master with everything on it. It was opened as a small release and is no longer one: it turns two settings on in the sandbox (re-runs and no planning call), changes what an answer says about itself, and moves the fleet's SDK. None of it is rolled.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+| 1 | #763 | `35a7a10c` | Lane 1 | CHANGELOG: open 0.4.100 as not yet cut |
+| 2 | #764 | `12ab62c3` | Lane 1 | Add one brokered OpenDDIL operator to the edge-02 choice group |
+| 3 | #766 | `4026f109` | 74 | A stated condition is never silently dropped: carry it into refused_slots |
+| 4 | #765 | `c920d00d` | Lane 1 | Re-runs on in the sandbox: cortexBff.rerun.enabled and answerControls |
+| 5 | #768 | `0467a821` | Lane 1 | Pin cortex-ui 0.4.10 to ride with the re-run switch-on |
+| 6 | #770 | `5ec2e31b` | Lane 1 | Register lane/sdk; the store-client census excludes the SDK's provider adapters |
+| 7 | #771 | `43b5d26f` | saf | Add the safety domain's example questions |
+| 8 | #711 | `749fdc81` | Lane 1 | Generate OpenDDIL's capability file from the registry of declared actions |
+| 9 | #772 | `c20812ff` | Lane 1 | One test lock for every project on this machine |
+| 10 | #775 | `26aefd95` | Lane 1 | Wire test: exempt cortex-proposed archetypes and two unbound fin lookups |
+| 11 | #761 | `893fa095` | gov | Rulings R-147 and R-148: R-132 withdrawn; the memory address fix rolled at revision 251 |
+| 12 | #776 | `1f4f930a` | 74 | The answer states what it did not answer: one account, one renderer |
+| 13 | #777 | `fb6c9f26` | Lane 1 | No empty answers: a slot abstain and an empty engine reply each say what was not answered |
+| 14 | #774 | `3abc76b0` | sdk | weaviate_expert: delete the dead search tool and two unused driver imports (direct vector imports 3 to 1) |
+| 15 | #781 | `4c2cfd75` | Lane 1 | Planning off in the sandbox for 0.4.100 |
+| 16 | #524 | `ae52b1ad` | Lane 1 | Proposal: dataset grants by group |
+| 17 | #503 | `eec3dd40` | Lane 1 | The Artifactory mirror never copies :latest (#500) |
+| 18 | #678 | `3f97e024` | fin | Board: access-check time against group count (later) |
+| 19 | #778 | `d941160e` | gov | Rulings: R-151's three conditions, and R-153 on the task-audience check |
+| 20 | #779 | `a0b73100` | perf | Walk census: say what was seen when no routing arrived, not whose fault it was |
+| 21 | #639 | `ede599cf` | fin | Perf's 28 questions' routes are a recorded expectation |
+
+**Cortex:** `cortex-ui-0.4.11` at `233b4e06`, index `c5ce635e`. The running release has `cortex-ui-0.4.9`; 0.4.10 was pinned on master and never rolled.
+
+**Not in 0.4.100:** a fix for question A (three wordings were tested and none passed; below), the repair for a garbled confidence in a list reply (#784; no call returns a list yet), the card fields (#767), the overlay check and first measure kit for engine F (#741), the relative-period changes (#769, #773), the account on picks, canvas panels and re-runs (#783), and the dataset-grant feature that #524 only proposes.
+
+**Before the roll:** Lane 1 shows Chris the rendered diff against the live release, with planning off, re-runs on, answer controls on and the cortex pin each listed, and rolls only on his yes. Lane 1 tells OpenDDIL lane 02 when the roll starts and ends.
+
+**After the roll:**
+- The six-leg check.
+- The six asks. A failure is reported as a failure, not asked again until it passes.
+- Lane 1 tells cortex the release is live, so it can check the decided card, the account sentence and the re-run controls.
+
+**Known issues:**
+- **Question A fails about two times in five.** "Which data module covers removing the array module?" reached the knowledge graph in 22 of 38 identical asks with the prompt this release ships (5 of 6, 6 of 6, 3 of 6 and 8 of 20 in four runs, perf, 2026-12-12); the others went to the explain action. A reworded line for the knowledge-graph action got 20 of 20, but it failed the rule fixed before the run: "what is a task card" fell from 5 of 6 to 3 of 6, and one "which document" question got 5 of 6 where 6 was required. It is not in this release.
+- **A picked choice, a canvas panel and a re-run do not yet say what they did not answer.** Only an answer the supervisor renders carries the account. A re-run also loses the original answer's record of the settings that were refused. #783 repairs both and is not in this release.
+- **A question with several parts is routed to one action.** The prompt that could return several was tested and returned one action in 5 of 5 replies (perf, 2026-12-12). It does not ship, so the other parts go unanswered.
 
 - **Planning off in the sandbox** (`values-sandbox.yaml`; Chris, 2026-12-12). `agentFleet.env.IAGENT_ROUTING_SKIP_PLAN: "1"`: the supervisor makes no planning model call, and the plan is one task, the person's whole question unreworded. While it is on, the HUD shows no concepts or persona for the plan step. The chart default stays unset. The rendered difference is one line of the shared config map; the supervisor picks it up when the release restarts it.
 - **Re-runs on in the sandbox** (`values-sandbox.yaml`; architect via Chris, 2026-12-12). `cortexBff.rerun.enabled: true` and cortex's `answerControls` go on together. The per-person limit stays at 2. The rendered difference is two pod templates: cortex-bff (`IAGENT_RERUN_ENABLED` `false` -> `true`) and cortex-ui (`VITE_FEATURES` gains `answerControls`). The re-run's label and display value fix (#742) has been in since 0.4.99.
 - **cortex-ui pinned to cortex-ui-0.4.11** (`values.yaml`; Chris, 2026-12-12). `233b4e06`, index digest `c5ce635e`. It shows the answer's account of what was not answered (#776) under any kind of card. It also carries 0.4.10's decided-card checks, at 2, 5 and 10 s after the viewer's own act, which ride with the re-run switch-on above. 0.4.9 and 0.4.10 are its ancestors; 0.4.10 was pinned on master and never rolled.
 - **The fleet pins iagent-mesh SDK v0.9.29** (Lane 1; the architect via Chris, 2026-12-12). The root and all 16 engine `pyproject.toml` files move from v0.9.26 to v0.9.29, and each lock is regenerated with `uv lock --upgrade-package iagent-mesh`. `domainBroker.meshSdkVersion` moves with the fleet, as `tests/test_lock_coherence.py` requires. v0.9.29 adds `GraphManifest.capability`, the field the two graph manifests declare.
 - **OpenDDIL's capability file is generated from the registry of declared actions** (Lane 1; the architect's ruling of 2026-12-06: "OpenDDIL's capability file is generated from the registry of declared actions, the same source the route census reads. Never a hand-kept list."). `scripts/generate_capability_file.py` writes `policy/generated/capabilities.openddil.yaml`: one row per registered verb, read from `registered_verbs`, and one row per SDK Protocol, found in the installed `iagent_mesh` package, each naming its capability or `none`. Only the grouping is hand-written, in `policy/capabilities.yaml`. The generator refuses when the grouping and the registry disagree, and `--check` fails when the committed file is out of date. Nothing in iagent's runtime reads the file. No chart change.
+- **A stated condition is never silently dropped** (74, #766; the architect's order after F1). `/fill_slots` returns its refusals as structured rows next to the prose, and the supervisor carries them into `refused_slots`. A phrase from a slot's fixed list that the person said and the filler did not place is recorded too, by plain code with no model call. A refusal never carries the vocabulary.
+- **The answer states what it did not answer** (74, #776). Each answer carries one account: which parts of the question were answered, which stated conditions were not applied, and how much of a ranked list was shown. One function writes the sentences. A refused period no longer reads as an outage.
+- **No empty answers** (Lane 1, #777). When a spoken name matches nothing, or an engine returns nothing to show, the answer says which part was not answered. A name that matched nothing and a name the person may not see read exactly the same. This closes 0.4.99's known issue about an abstain reading as an empty answer.
+- **One more operator holds the edge-02 maintenance choice** (Lane 1, #764). A membership change in `policy/`, which the topaz sync applies; no roll is needed for it.
+- **Five example questions for the safety domain** (saf, #771). They are shown to a person in the sustainment domain only.
+- **`weaviate_expert` drops a dead search tool and two unused imports** (sdk, #774). Nothing reachable changes.
+- **The Artifactory mirror never copies `:latest`** (Lane 1, #503; issue #500). **Operator change:** `scripts/mirror-to-artifactory.ps1` now requires `-Release`, and copies every image of ours by that release's digest, tagged with the chart version. A run that also mirrored doc-tools needs `-SkipUnpinned`, because doc-tools has no digest in a release; the destination then keeps whatever doc-tools copy it already has. `-PlanOnly` prints the plan and copies nothing.
+- **Docs, tests and session tooling only** (#763, #770, #772, #775, #761, #524, #678, #778, #779, #639). The CHANGELOG's opening (#763); the sdk lane's registration, and the store-client census leaving out the SDK's own adapters (#770); one test lock for every lane on the machine (#772); recorded exemptions in the wire test (#775); rulings R-147 and R-148 (#761); a board item on access-check time against group count (#678); the rulings of 2026-12-12 (#778); the walk census naming what it saw (#779); the expected routes of perf's 28 questions (#639); and the proposal for dataset grants by group (#524).
 
 ## 0.4.99 — 2026-12-11
 
