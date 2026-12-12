@@ -521,10 +521,9 @@ def _tracked() -> dict[str, str]:
             if p.endswith(".py") and "baml_client" not in p}
 
 
-# The tool's raise cannot leave the agent loop, so these three swallow by design and latch; the
+# The tool's raise cannot leave the agent loop, so these two swallow by design and latch; the
 # handler fails after the loop. Each is asserted below to append to the latch.
 LATCHED = {
-    "agent_fleet/weaviate_expert/service.py::query_knowledge.search_knowledge_base",
     "agent_fleet/weaviate_expert/service.py::query_knowledge.run_smolagent.search_knowledge_base_local",
     "agent_fleet/neo4j_expert/service.py::query_graph._may_read",
 }
