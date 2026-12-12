@@ -1,0 +1,36 @@
+# EXAMPLE -- invented names only. Shaped like policy/overlays/sample/measure_verbs/fin_tcpi.yaml.
+measure_id: fin_example_spend_pace
+verb: finExampleSpendPace
+name: Spend pace (example)
+description: >-
+  The share of the budget at completion already spent, as a cumulative fraction by period.
+  Undefined when the budget is 0. A dimensionless ratio, never an amount. An invented example.
+synonyms:
+  - spend pace
+  - share of budget spent
+anti_synonyms:
+  - cost performance index
+inputs:
+  params: {program_id: {required: true}, window: {required: false}}
+  state: {bac: program.bac, acwp: cumulative.acwp}
+computation:
+  module: example_measures.spend_pace
+  function: spend_pace
+  version: "1.0.0"
+  interface: 1
+  derived_from:
+    authority: Invented for this example
+    clause: spend pace
+    citation: name-only
+    transcription: spend pace = ACWP / BAC
+outputs:
+  undefined: {reason: no_budget, when: BAC is 0 (there is no budget to take a fraction of)}
+render:
+  shape: MULTI_SERIES
+  value_label: Spend pace
+  series: [{key: spend_pace, label: Spend pace}]
+policy:
+  status: sample
+  cells: [PROGRAM_FINANCE]
+  granted_by: example
+  reason: shows the shape of a code row; not a real measure
