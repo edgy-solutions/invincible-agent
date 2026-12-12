@@ -8134,6 +8134,9 @@ from iagent_pure.slot_acceptance import accept_slots  # noqa: E402
 # the request and never chooses the definition — the choice lives behind the workflow boundary,
 # in `agent_fleet/restate_analyst/acceptance_selection.py`, where a caller cannot reach it.
 from iagent_pure import acceptance_request  # noqa: E402
+from iagent_pure.answer_account import (  # noqa: E402
+    account_entry, account_from_results, attach_account, render_account,
+)
 
 # THE DIRECT PATH (2026-09-08). A pre-resolved pick executes here rather than in a Dagster
 # run — see `direct_dispatch` for what it keeps from the run and why none of it is optional.
@@ -13043,6 +13046,16 @@ async def _open_acceptances_from_run(run_id: str, bundle: dict, get_events=None)
     return errors
 
 
+def _with_carried_refusals(own: Any, carried: Any) -> list:
+    """This turn's own refusals, then each carried record whose name is not among them.
+    Junk (a non-list, a non-dict record) is skipped, never raised on."""
+    own_l = list(own) if isinstance(own, list) else []
+    if not isinstance(carried, list):
+        return own_l
+    names = {r.get("name") for r in own_l if isinstance(r, dict)}
+    return own_l + [c for c in carried if isinstance(c, dict) and c.get("name") not in names]
+
+
 async def _stream_direct_outcome(
     *,
     outcome,
@@ -13052,6 +13065,7 @@ async def _stream_direct_outcome(
     user_persona: str,
     frontend_version: str = "",
     fixed_presentation: dict | None = None,
+    carried_refusals: list | None = None,
 ) -> AsyncGenerator[str, None]:
     """Emit the SSE for a turn the direct path answered, and fill the artifact bundle.
 
@@ -13097,6 +13111,7 @@ async def _stream_direct_outcome(
             bundle["graph_trace"] = trace_nodes
             bundle["graph_trace_alternates"] = alternates
 
+    _refused_slots: list = []
     if outcome.slots_mat is not None:
         _slots_md = _metadata_dict(outcome.slots_mat)
         bundle["resolved_intent"] = dict(bundle.get("resolved_intent") or {})
@@ -13115,9 +13130,9 @@ async def _stream_direct_outcome(
             _bss = {}
         if isinstance(_bss, dict) and _bss:
             bundle["resolved_intent"]["bound_slot_sources"] = _bss
-        bundle["resolved_intent"]["refused_slots"] = json.loads(
-            _slots_md.get("refused_slots") or "[]"
-        )
+        _own_refusals = json.loads(_slots_md.get("refused_slots") or "[]")
+        _refused_slots = _with_carried_refusals(_own_refusals, carried_refusals)
+        bundle["resolved_intent"]["refused_slots"] = _refused_slots
         # ── THE VERB AND THE DISPOSITION TRAVEL WITH THE SLOTS ────────────────────────────
         #
         # This wrote ONLY the two slot keys onto whatever `resolved_intent` already held — and
@@ -13310,6 +13325,18 @@ async def _stream_direct_outcome(
     _uris = _expert.get("referenced_uris") if isinstance(_expert, dict) else None
     if _uris:
         yield _sse("context_update", json.dumps({"type": "bindings", "data": _uris}))
+
+    # THE ANSWER STATES WHAT IT DID NOT ANSWER, on this path as on the supervisor's. Built after
+    # the render, so nothing here reaches `/render_ui`; and the account never breaks an answer.
+    try:
+        _acct = account_from_results(
+            [{"account": account_entry(_results[0], _refused_slots)}])
+        attach_account(_payload, _acct, render_account(_acct))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "direct path could not state the account for run %s (%s: %s)",
+            session_id, type(exc).__name__, exc,
+        )
 
     yield _stage(direct_dispatch.STAGE_RENDERING, "completed")
     yield _sse("final_payload", json.dumps(_payload))
@@ -14134,6 +14161,7 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
         "of": of, "bindings": dict(bindings), "verb": ri["verb_iri"],
         "subject": ri["subject_uri"], "instance_id": ri.get("subject_instance_id") or "",
         "settings": settings, "composed": composed, "cell": cell,
+        "refused_slots": ri["refused_slots"] if isinstance(ri.get("refused_slots"), list) else [],
         "stored_method": _method_of(ri, ro), "question_text": rec.get("question_text") or "",
         # The caller's authorization identity, the value `orchestrate` hands the normal stream as
         # `user_email`. It travels in the context so the stream generator's own hop table is unchanged.
@@ -14347,6 +14375,11 @@ async def _rerun_stream(
         frontend_version=(request.frontend_version or ""),
         user_persona=persona or "",
         fixed_presentation={"archetype": ctx["archetype"], "no_model": True},
+        # A setting the person changed in this re-run supersedes its refusal; the rest stand.
+        carried_refusals=[
+            r for r in (ctx.get("refused_slots") or [])
+            if isinstance(r, dict) and r.get("name") not in ctx["bindings"]
+        ],
     ):
         yield ev
     if _artifact_bundle.pop("_presentation_refused", None):
