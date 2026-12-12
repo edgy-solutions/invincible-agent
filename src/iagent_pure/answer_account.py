@@ -140,6 +140,37 @@ def _is_period_slot(slot) -> bool:
     return s in _PERIOD_SLOTS or "period" in s
 
 
+def reply_is_empty(expert_response) -> bool:
+    """True exactly when presentation's deterministic document path would write
+    "No content available." for this reply (`_render_document_deterministic`).
+
+    Mirrors that reading without importing it. There, a reply's summary/summary_text, its
+    structured_data (zero rows is NOT empty) and, failing both, any other top-level key (flat
+    content) are each rendered; a non-empty dict always has one of them, so the placeholder is
+    written only for a non-dict or `{}`, and that is all this checks. One deliberate departure:
+    a docs reply that carries its own structure beside the markdown (non-empty `pages`, or
+    `abstained` literally True: `_docs_explanation_passthrough`) is an answer, and its keys are
+    flat content here, so it is not empty even though its markdown is the placeholder.
+
+    Reads only whether the reply has content at all, so it cannot tell the person more than the
+    reply's own rendered content does.
+    """
+    if not isinstance(expert_response, dict):
+        return True
+    return not expert_response
+
+
+def abstain_entry(sub_query, slot, spoken, refused_slots: Optional[list] = None,
+                  task: Optional[int] = None) -> dict:
+    """A slot abstain's entry. Depends ONLY on (sub_query, slot, spoken) and the refused-slot
+    conditions: never on found, options, counts, scope or reason, which could tell a name that
+    matched nothing from one that was withheld."""
+    return {"asks": [make_ask(sub_query, NOT_ANSWERED, NO_MATCH, task=task,
+                              slot=slot or None, spoken=spoken or None)],
+            "conditions": conditions_from_refused_slots(refused_slots or []),
+            "shown": None}
+
+
 def account_entry(result: dict, refused_slots: Optional[list] = None,
                   task: Optional[int] = None) -> dict:
     result = result if isinstance(result, dict) else {}
@@ -177,6 +208,8 @@ def account_entry(result: dict, refused_slots: Optional[list] = None,
             ask = make_ask(sub_query, NOT_ANSWERED, UNREACHABLE, task=task)
         elif er.get("refused") is True:
             ask = make_ask(sub_query, NOT_ANSWERED, REFUSED, task=task)
+        elif reply_is_empty(er):
+            ask = make_ask(sub_query, NOT_ANSWERED, ENGINE_EMPTY, task=task)
         else:
             ask = make_ask(sub_query, ANSWERED, task=task)
     return {"asks": [ask], "conditions": conditions, "shown": shown_from(er)}
@@ -235,10 +268,19 @@ def render_account(account: dict) -> str:
             continue
         reason = a.get("reason")
         ask = str(a.get("ask") or "").rstrip("?.! \t\r\n")
-        if reason == NO_MATCH and a.get("slot") and a.get("spoken"):
+        slot = str(a.get("slot") or "").removesuffix("_id").replace("_", " ")
+        if reason == NO_MATCH and slot and a.get("spoken"):
             lines.append(
-                f"Not answered: {ask}. No {a['slot']} matched '{a['spoken']}'; nothing was "
+                f"Not answered: {ask}. No {slot} matched '{a['spoken']}'; nothing was "
                 "searched, so this says nothing about what the documents contain.")
+        elif reason == NO_MATCH and slot:
+            lines.append(
+                f"Not answered: {ask}. No {slot} was named that could be matched; nothing was "
+                "searched, so this says nothing about what the documents contain.")
+        elif reason == ENGINE_EMPTY:
+            lines.append(
+                f"Not answered: {ask}. The search ran but returned nothing to show; this does "
+                "not mean there is nothing to find.")
         elif reason == UNREACHABLE:
             continue
         elif reason == REFUSED and not a.get("detail"):

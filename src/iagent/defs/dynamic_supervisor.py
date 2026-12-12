@@ -2332,6 +2332,7 @@ from iagent_pure.engine_abstain import route_status_for
 from iagent_pure.unplaced_phrases import unplaced_phrases
 from iagent_pure.answer_account import (
     UNREACHABLE as _ACCT_UNREACHABLE,
+    abstain_entry,
     account_entry,
     account_from_results,
     render_account,
@@ -2833,6 +2834,15 @@ def _account_of(sub_query, expert_response, refused: list) -> Optional[Dict[str,
             dict(sub_query=sub_query, expert_response=expert_response), refused)
     except Exception:  # noqa: BLE001 -- the account must never break a dispatch
         logger.warning("execute_subtask: could not build the answer's account", exc_info=True)
+        return None
+
+
+def _abstain_account_of(sub_query, disposition, refused: list) -> Optional[Dict[str, Any]]:
+    """A slot abstain's account: not answered, no match. Reads only (slot, spoken). Never raises."""
+    try:
+        return abstain_entry(sub_query, disposition.slot, disposition.spoken, refused)
+    except Exception:  # noqa: BLE001 -- the account must never break a dispatch
+        logger.warning("execute_subtask: could not build the abstain account", exc_info=True)
         return None
 
 
@@ -3739,7 +3749,11 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
                 sub_query=sub_query,
                 accepted=accepted.params,
             )),
-            "account": _account_of(sub_query, _ask_er, _refused_records),
+            "account": (
+                _abstain_account_of(sub_query, disposition, _refused_records)
+                if disposition.action == ABSTAIN
+                else _account_of(sub_query, _ask_er, _refused_records)
+            ),
         }
 
     payload = {
