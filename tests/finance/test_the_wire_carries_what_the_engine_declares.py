@@ -947,8 +947,6 @@ _SUMMARY_MEMBERS: dict[str, frozenset[str]] = {
             "spread_exact",
             "spread",
             "spread_percent_of_bac",
-            "lowest_eac",
-            "highest_eac",
             "lowest_exact",
             "highest_exact",
             "lowest_value",
@@ -1402,7 +1400,7 @@ def test_every_envelope_field_a_verb_declares_survives_its_archetype_passthrough
         spec = passthrough.get(archetype)
         assert spec, f"{archetype} is not in the projector table -- {fn} cannot render at all"
         carried = set(spec[1])
-        for f in sorted(fields - carried):
+        for f in sorted(fields - carried - measures.NOT_FOR_THE_CARD.get(fn, frozenset())):
             missing.append(f"{fn} declares {f!r} -> {archetype} passthrough {spec[1]} drops it")
     assert not missing, (
         "envelope fields DISCARDED by the projector, silently:\n  " + "\n  ".join(missing)
@@ -2609,3 +2607,32 @@ def test_every_archetype_that_can_emit_the_drill_or_the_sentence_carries_it():
                 if k not in spec[1]:
                     missing.append(f"{who} can emit {k!r} -> {archetype} passthrough drops it")
     assert not missing, "envelope keys DISCARDED by the projector, silently:\n  " + "\n  ".join(missing)
+
+
+def test_the_domain_named_eac_pair_is_retired_from_the_passthrough():
+    """Ruling 2026-12-11: `lowest_eac` / `highest_eac` are gone from the COMPETING_MEASURES
+    passthrough as well as from the engine's summary; the structural pair is what remains.
+    `verdict` is stopped for this card by the same ruling; the engine still emits it elsewhere."""
+    fields = set(_projector_passthrough()["COMPETING_MEASURES"][1])
+    assert {"lowest_value", "highest_value"} <= fields   # control: the tuple was really parsed
+    assert "lowest_eac" not in fields and "highest_eac" not in fields
+    assert "verdict" not in fields
+
+
+def test_a_field_withheld_from_a_card_is_emitted_and_really_withheld():
+    """`measures.NOT_FOR_THE_CARD` excuses a field from the passthrough seal above. Each entry must
+    name a field the verb really emits (it is in that verb's declaration table) and that its
+    archetype's passthrough really drops; otherwise the entry is stale and excuses nothing."""
+    passthrough = _projector_passthrough()
+    bindings = _fin_bindings()
+    tables = {"series": measures.SERIES, "reference": measures.REFERENCE, "verdict": measures.VERDICT}
+    assert measures.NOT_FOR_THE_CARD, "control: the ruling's one entry is declared"
+    stale = []
+    for fn, fields in measures.NOT_FOR_THE_CARD.items():
+        carried = set(passthrough[bindings[fn]][1])
+        for f in fields:
+            if fn not in tables.get(f, {}):
+                stale.append(f"{fn} withholds {f!r} but does not emit it")
+            if f in carried:
+                stale.append(f"{fn} withholds {f!r} but {bindings[fn]} still carries it")
+    assert not stale, "\n  ".join(stale)

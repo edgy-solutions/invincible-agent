@@ -137,13 +137,10 @@ def _eac_comparison_summary(rows: list[dict[str, Any]]) -> Optional[dict[str, An
         "spread_exact": str(_money(high - low)),
         "spread": float(high - low),
         "spread_percent_of_bac": float((high - low) / d_bac) if d_bac else None,
-        "lowest_eac": float(low),
-        "highest_eac": float(high),
         "lowest_exact": str(_money(low)),
         "highest_exact": str(_money(high)),
-        # STRUCTURAL NAMES FOR THE SUMMARY TOO. `lowest_eac` is a DERIVED SUMMARY NAME I coined,
-        # not domain vocabulary an analyst would recognise — so unlike `eac` it has no claim to
-        # stay, and the structural name is the one that should be preferred.
+        # STRUCTURAL NAMES FOR THE SUMMARY. The domain-named pair (`lowest_eac` / `highest_eac`)
+        # was removed by the architect's ruling of 2026-12-11; this structural pair remains.
         "lowest_value": float(low),
         "highest_value": float(high),
         # THE THING THE PERCENTAGE IS A PERCENTAGE OF. `spread_percent_of_bac` travelled for
@@ -377,6 +374,17 @@ VERDICT: dict[str, Any] = {
     # its FIRST CONSUMER, and nothing had ever joined the two. The archetype was not missing.
     # The capability row was.
     "fin_eac_comparison":      _verdict_eac_spread,
+}
+
+#: Envelope fields a verb emits for ANOTHER reader that its card is ruled NOT to receive. The
+#: architect's ruling of 2026-12-11 stopped `verdict` reaching the COMPETING_MEASURES card (its
+#: contract never read it; its only draw was the generic disclosure of undeclared keys). The ENVELOPE
+#: keeps it: every verb leads with a figure (`test_every_verb_says_what_it_found`), and
+#: `iagent_mesh.verdict_of` reads it from any payload. The passthrough seal
+#: subtracts these, and a second seal holds each entry to being emitted AND withheld, so a stale
+#: entry fails rather than excusing a field nobody sends.
+NOT_FOR_THE_CARD: dict[str, frozenset[str]] = {
+    "fin_eac_comparison": frozenset({"verdict"}),
 }
 
 VALUE_LABEL: dict[str, str] = {

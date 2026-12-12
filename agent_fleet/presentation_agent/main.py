@@ -948,16 +948,18 @@ _PROJECTED_ARCHETYPES: Dict[str, tuple] = {
     # `reference_value` is the same shape one step worse: declared by the contract and, until
     # today, emitted by nobody at all.
     #
-    # THE DOMAIN-NAMED PAIR IS KEPT rather than swapped out. Nothing is known to read it, but
-    # "nothing reads it" is exactly the claim this whole class of defect is made of, and
-    # retiring a field the engine still emits is a separate decision from fixing a join.
+    # THE DOMAIN-NAMED PAIR (`lowest_eac` / `highest_eac`) WAS RETIRED by the architect's ruling
+    # of 2026-12-11: the engine no longer emits it and this tuple no longer carries it. Only the
+    # structural pair above remains.
+    # `verdict` STOPPED for this card by the same ruling, after its readers were checked: the card's
+    # contract never reads it; its only draw was the generic disclosure of undeclared keys, the
+    # surface the ruling cleans up. The engine still emits it for its other readers.
     # `data_provenance` ADDED 2026-11-23 (cortex, under the architect's 11-23 order 'show the source and
     # as-of on a finance answer'): an envelope field, carried only when the producer sends it.
     "COMPETING_MEASURES": ("rows", ("spread", "spread_percent_of_bac",
                                     "lowest_value", "highest_value", "reference_value",
-                                    "lowest_eac", "highest_eac",
                                     "methods_compared", "methods_answered",
-                                    "all_methods_answered", "verdict", "value_unit",
+                                    "all_methods_answered", "value_unit",
                                     "value_label", "scope_label", "data_provenance")),
     "STEP_LADDER": ("steps", ("price", "unit_price", "value_unit", "sums", "quantity", "rate_vintage", "scope_label")),
     "THRESHOLD_GRID": ("rows", ("value_label", "scope_label")),
