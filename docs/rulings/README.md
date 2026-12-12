@@ -4526,7 +4526,7 @@ leaves draft, unless the architect says otherwise.
 
 ---
 
-## R-132 — THE EMBEDDING PIN MOVES IN LOCKSTEP IF THE ENDPOINT REPORTS THE TAG
+## R-132 — ~~THE EMBEDDING PIN MOVES IN LOCKSTEP IF THE ENDPOINT REPORTS THE TAG~~ — WITHDRAWN BY R-147
 
 **RULED 2026-12-08.** Source: the architect, relayed by the owner. This is separate from R-130 and
 R-131. The ruling, verbatim:
@@ -4862,6 +4862,167 @@ on the four rows would declare it and with what value. Nothing is built.
 word.
 
 **Recorded in:** this entry. The building PR cites it.
+
+---
+
+## R-147 — R-132 (THE EMBEDDING PIN MOVES IN LOCKSTEP) IS WITHDRAWN
+
+**RULED 2026-12-10**, withdrawing an earlier ruling of the architect's own. Source: the architect,
+relayed by the owner. The withdrawal, verbatim:
+
+> *"my 8 December embedding-pin ruling withdrawn"*
+
+The 8 December embedding-pin ruling is R-132. The relay gives no reason, and this entry does not
+supply one.
+
+**The rule.** R-132 no longer governs. Nothing done for #717 may cite it as authority: not the
+lockstep pin in doc-tools, not the marker re-stamp in the same roll, and not the acceptance of a
+one-time re-embed.
+
+**What it does NOT decide.**
+- What replaces R-132. Nothing does yet. Whether the endpoint reports the tagged or the bare name,
+  and what follows in either case, is an open question again.
+- #717 itself. It stays a draft, and its description still cites R-132; that citation is now stale.
+- Anything R-130 or R-131 decided. R-132 was recorded as separate from them.
+
+**Recorded in:** this entry, and the struck heading of R-132.
+
+---
+
+## R-148 — MEMORY'S EMBEDDER ADDRESS FIX WENT OUT IN SANDBOX REVISION 251
+
+**RECORDED 2026-12-10.** Source: the architect, relayed by the owner: *"memory host address fix
+(revision 251)"*.
+
+**What it records.** #758 corrected the address at which memory's embedder calls the second model
+host, which had moved. It cites the architect's order of 2026-12-10. Before the fix, engines that
+set up memory at start could not do so after the 0.4.98 roll. The fix went out in sandbox release
+revision 251, on 2026-12-10. That was a values-only roll on chart 0.4.98.
+
+**How it was checked.** The release values of revisions 250 and 251 were compared with secret-bearing
+keys filtered out. Exactly one line differs: memory's embedder address. Compared by hash, revision 250
+carries #758's old value and revision 251 carries #758's new value. No address appears here.
+
+**What it does NOT decide.**
+- That every consumer of the old address is fixed. #758 also corrected two model-gateway entries,
+  and this check did not compare those against the live release.
+- Anything about the chart cut that carries #758's CHANGELOG bullet.
+
+**Recorded in:** this entry.
+
+---
+
+## R-149 — AN ACTION CAN BE REGISTERED AND NOT OFFERED TO THE MODEL
+
+**RULED 2026-12-11** by the owner, approving Lane 1's proposal of 2026-12-12 as written. Sources:
+the architect's relay through the owner, *"actions not offered to the model"*; and the owner's
+ruling, quoted verbatim by Lane 1:
+
+> *"Actions offered to the model: your proposal is approved as written. A per-action setting
+> leaves an action out of the model's list while it stays registered, callable and authorized
+> exactly as before. The four probes first, then row drilling, as two separate staged changes.
+> Canvas seeding stays offered. You build the filter and its test; fin changes the action files.
+> gov reviews."*
+
+**The question it answers.** The proposal looked at six actions in F1's action-call list:
+- four sandbox-only refusal-fixture probes;
+- canvas seeding;
+- row drilling.
+None of the probes and not the row drill can serve a typed first question. The refusal fixture's
+live leg calls the probes' routes directly, and never asks the model.
+
+**The rule.**
+- **The setting.** A measure-verb row may carry `offered: false`. The verb stays registered,
+  callable and authorized exactly as before: its route, grant, docs page and capability file are
+  unchanged.
+- **Where it is read.** ontology_service drops such a verb from the candidate list before the
+  action call builds its options. It records the verb among the excluded, as it already records
+  gate exclusions.
+- **Which verbs carry it.** The four `finProbe*` rows, then `finDrillRows`. Canvas seeding
+  (`seedCanvas`) stays offered.
+- **Staging.** Two separate staged changes, the probes first. Each runs under the 2026-12-06
+  prompt-change protocol recorded with R-129: F1 x5, then the program-finance questions that share
+  `fin#Program`, then the whole set. Each records the action call's picks and its prompt size,
+  before and after.
+- **Who builds.** Lane 1 builds the filter and its seal. The seal shows a verb with
+  `offered: false` absent from the options and present among the excluded, with an offered verb
+  as its control. fin changes the action files. gov reviews.
+
+**What it does NOT decide.**
+- Stage 3 of either change. That still waits on the owner's word (R-129).
+- A typed "show me the rows behind this". That would need a prior answer's `drill` value carried
+  into a chat turn. It is a separate feature, and nothing here proposes it.
+- Whether the probes should be unregistered instead. The ruling keeps them registered.
+
+**Recorded in:** this entry.
+
+---
+
+## R-150 — EVERY TEST RUN TAKES THE SHARED LOCK
+
+**RULED 2026-12-11.** Source: the architect, relayed by the owner: *"every test run takes the
+lock"*. Lane 1 relayed the fuller form to all lanes the same night.
+
+**The rule.**
+- Every pytest run takes the shared test lock, however small. That includes subset runs and
+  single files.
+- No subset runs alongside a full suite. A short run holds the lock only briefly, and that is the
+  point.
+- A watcher compares in one command, never in one process per file. It never overlaps itself, and
+  it looks only at recent files.
+
+**Why.** Runs started alongside a full suite stretched that suite to several times its length on
+the night of the ruling. On this box, concurrent suites also exhaust memory and fail without a
+message.
+
+**What it does NOT decide.** The rest of the lock ruling comes as a Lane 1 PR and is recorded
+when it lands:
+- the holder is taken in one atomic step;
+- the holder's process and start time are recorded;
+- a holder is stale only when that process is dead;
+- each creation and removal is logged.
+
+**Recorded in:** this entry.
+
+---
+
+## R-151 — A SWITCHED-OFF ARM MAY BE DELETED, ON THREE CONDITIONS
+
+**RULED 2026-12-11.** Source: the architect, relayed by the owner: *"switched-off arms may be
+deleted on three conditions"*.
+
+**The rule.** Code kept behind a setting that is off may be deleted rather than kept, when three
+conditions hold.
+
+**What it does NOT decide.** The relay does not state the three conditions, and this entry does not
+supply them. Until they are recorded here, no arm is deleted on this ruling's authority. A PR that
+deletes one cites the conditions once this entry carries them.
+
+**Recorded in:** this entry. It is amended when the conditions are relayed.
+
+---
+
+## R-152 — THE OWNERSHIP-STAMP WIPE SKIPS UNSTAMPED NODES
+
+**RULED 2026-12-11.** Source: the architect, relayed by the owner: *"ownership stamps skip
+unstamped nodes"*.
+
+**The question it answers.** doc-tools' ownership-stamp proposal of 2026-12-10 stamps the graph
+nodes doc-tools writes, so that a re-ingest wipes only its own. It asked what the wipe does with a
+node that no stamping arm covers.
+
+**The rule.** The wipe skips an unstamped node. Such a node is not assumed to be doc-tools' own,
+and it is not deleted.
+
+**What it does NOT decide.**
+- Whether the wipe also warns. The proposal offered "skips and warns". The relay says only
+  "skip".
+- The stamping arms themselves, the one-time stamping of existing nodes, and the dry run. Each
+  still needs its own build and review.
+- That any re-ingest or backfill may run. That needs the owner's word for the specific run, as it
+  always has.
+
+**Recorded in:** this entry.
 
 ---
 

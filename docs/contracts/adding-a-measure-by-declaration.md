@@ -242,6 +242,7 @@ your deployment's private policy repo, not in this one. Then change these keys:
 | `other_threshold` | the share below which small siblings are grouped as "All other" | `"0.05"` |
 | `render.value_label` | the label of the figure | `Cost variance (EV - AC)` |
 | `policy.cells`, `policy.granted_by`, `policy.reason` | who may see it, who approved it, and why | `[PROGRAM_FINANCE]`, `seed`, … |
+| `policy.capability` (optional) | the capability the measure registers under; absent means the engine's own, `program-finance`; present, an id listed in `policy/capabilities.yaml` (or `none` with `policy.capability_reason`) | `program-finance` |
 
 Leave `computation` as it is: it names the reviewed function the row reuses. Keep the asset's
 `urn`, `banner` and `contract` unless your measure reads a different asset.

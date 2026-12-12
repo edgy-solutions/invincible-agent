@@ -71,6 +71,7 @@ async def lifespan(app: FastAPI):
             "Restate-durable execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
+        capability="knowledge-lookup",
         input_uri="https://spec.industrialontologies.org/ontology/maintenance/MaintenanceReferenceOntology/WorkInstruction",
         output_uri="http://invincible-agent/mesh#GraphExpertResponse",
         # Synonyms drive Engine O's BM25 ranking of this verb against the
@@ -144,6 +145,7 @@ async def lifespan(app: FastAPI):
             "Restate-durable execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
+        capability="knowledge-lookup",
         # 2026-06-15: canonicalized from compact mro:ProcedureStep to full-IRI.
         # Source-resident regression caught by widened class guard during the
         # mesh:Thing investigation's writer-hunt. Same form sync_jena_ontologies_to_neo4j
@@ -206,6 +208,7 @@ async def lifespan(app: FastAPI):
             "Restate-durable execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
+        capability="knowledge-lookup",
         input_uri="http://edgy-solutions.com/ontology/mil#ProcedureDataModule",
         output_uri="http://invincible-agent/mesh#GraphExpertResponse",
         verb_synonyms=[
@@ -258,6 +261,7 @@ async def lifespan(app: FastAPI):
             "contract, the LLM's class guess stands on miss."
         ),
         verb="mesh:resolveInstance",
+        capability="entity-resolution",
         input_uri="http://invincible-agent/mesh#InstanceIdentifier",
         output_uri="http://invincible-agent/mesh#InstanceResolution",
         verb_synonyms=[
@@ -315,6 +319,7 @@ async def lifespan(app: FastAPI):
             "is the contract. Same engine, second capability."
         ),
         verb="mesh:resolveInstance",
+        capability="entity-resolution",
         input_uri="http://invincible-agent/mesh#InstanceIdentifier",
         output_uri="http://invincible-agent/mesh#InstanceResolution",
         verb_synonyms=[
