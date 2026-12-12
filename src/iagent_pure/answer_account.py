@@ -10,7 +10,6 @@ Pure: stdlib and typing only, no I/O.
 from __future__ import annotations
 
 import copy
-import json
 from typing import Any, Literal, Optional, get_args
 
 AskStatus = Literal["answered", "not_answered"]
@@ -145,9 +144,10 @@ def reply_is_empty(expert_response) -> bool:
     """True exactly when presentation's deterministic document path would write
     "No content available." for this reply (`_render_document_deterministic`).
 
-    Mirrors that reading without importing it: no summary/summary_text, no structured_data (a
-    JSON string is parsed first, as there; zero rows is NOT empty), and no flat top-level
-    content (any other key of a non-empty reply is the flat content). One deliberate departure:
+    Mirrors that reading without importing it. There, a reply's summary/summary_text, its
+    structured_data (zero rows is NOT empty) and, failing both, any other top-level key (flat
+    content) are each rendered; a non-empty dict always has one of them, so the placeholder is
+    written only for a non-dict or `{}`, and that is all this checks. One deliberate departure:
     a docs reply that carries its own structure beside the markdown (non-empty `pages`, or
     `abstained` literally True: `_docs_explanation_passthrough`) is an answer, and its keys are
     flat content here, so it is not empty even though its markdown is the placeholder.
@@ -157,16 +157,6 @@ def reply_is_empty(expert_response) -> bool:
     """
     if not isinstance(expert_response, dict):
         return True
-    if expert_response.get("summary") or expert_response.get("summary_text"):
-        return False
-    structured = expert_response.get("structured_data")
-    if isinstance(structured, str):
-        try:
-            structured = json.loads(structured)
-        except (ValueError, TypeError):
-            pass
-    if structured is not None:
-        return False
     return not expert_response
 
 

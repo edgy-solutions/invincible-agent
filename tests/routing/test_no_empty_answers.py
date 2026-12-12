@@ -110,6 +110,24 @@ def test_A4_nothing_but_slot_and_spoken_reaches_the_entry_or_its_words():
     assert plain.found != loaded.found
 
 
+# One record per mapping of conditions_from_refused_slots (not extracted, not on the list, any
+# other refusal), so an entry that drops, empties or re-derives its conditions cannot match.
+_REFUSED_RECORDS = [
+    {"name": "window", "reason": "not_extracted", "spoken": "last quarter", "stage": "not_extracted"},
+    {"name": "program_id", "reason": "not_on_list", "spoken": "Apollo", "stage": "resolve"},
+    {"name": "plant_site_id", "reason": "ambiguous", "spoken": "North", "stage": "resolve"},
+]
+
+
+def test_A4b_an_abstain_carries_the_conditions_of_its_refused_slots():
+    want = aa.conditions_from_refused_slots(_REFUSED_RECORDS)
+    assert len(want) == len(_REFUSED_RECORDS)
+    assert abstain_entry("q?", "project_id", "Apollo", _REFUSED_RECORDS)["conditions"] == want
+    for spoken in ("Apollo", None):
+        e = ds._abstain_account_of("q?", _d(ABSTAIN, spoken=spoken), _REFUSED_RECORDS)
+        assert e["conditions"] == want
+
+
 def test_A5_the_supervisors_abstain_return_carries_the_no_match_account():
     """Source-window seal (a real execute_subtask drive needs the whole routing stack): the
     ask-card return's account is the abstain entry exactly when the action is ABSTAIN, else
