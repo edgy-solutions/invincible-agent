@@ -3401,8 +3401,31 @@ except ImportError:
 _INPUT_DECLARED_MIN_SCORE = float(os.getenv("INPUT_DECLARED_MIN_SCORE", str(_INPUT_DECLARED_DEFAULT)))
 
 
+def _with_dropped(trace: dict, n_dropped: int) -> dict:
+    # A count only, never a name; no key at all when nothing was dropped.
+    if n_dropped:
+        trace["not_offered_dropped"] = n_dropped
+    return trace
+
+
 def _local_name(uri: str) -> str:
     return uri.rsplit("#", 1)[-1].rsplit("/", 1)[-1]
+
+
+async def _read_unoffered(where: str, effect: str) -> frozenset:
+    """The set of not-offered action IRIs. A failed or missing read is empty (and warned once).
+
+    The setting only tidies the model's list, it is not a permission, so a failure offers everything.
+    """
+    unoffered = (
+        await asyncio.to_thread(_not_offered.read_not_offered, _NEO4J_DRIVER)
+        if _NEO4J_DRIVER else None
+    )
+    if unoffered is None:
+        logging.getLogger(__name__).warning(
+            "%s: the not-offered setting could not be read; %s", where, effect)
+        return frozenset()
+    return frozenset(unoffered)
 
 
 async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
@@ -3423,6 +3446,19 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
         print(f"[Engine O] input-declared verb recall failed ({type(exc).__name__}) - "
               "keeping the recalled pool")
         return [], {"reason": "verb_recall_failed", "error": type(exc).__name__}
+    # An action that is not offered must not pick the subject either. Dropped BEFORE ranking, with
+    # the search limit unchanged: its scores are relative to the rows it returns.
+    n_dropped = 0
+    try:
+        unoffered = await _read_unoffered("_input_declared_pool", "using every action")
+        if unoffered and rows:
+            kept = [r for r in rows if r.get("verb_iri") not in unoffered]
+            n_dropped = len(rows) - len(kept)
+            if not kept:
+                return [], {"reason": "only_not_offered_actions"}
+            rows = kept
+    except Exception as exc:
+        print(f"[Engine O] input-declared not-offered read failed ({type(exc).__name__})")
     # include_referents=False IS THIS QUESTION'S FORM, passed explicitly: "can this class be
     # ANSWERED", the post-preemption check's question, not the gate's "may it be offered".
     try:
@@ -3431,7 +3467,7 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
         print(f"[Engine O] input-declared served lookup failed ({type(exc).__name__})")
         return [], {"reason": "served_lookup_failed", "error": type(exc).__name__}
     if not served:
-        return [], {"reason": "served_lookup_empty"}
+        return [], _with_dropped({"reason": "served_lookup_empty"}, n_dropped)
     if ENABLE_AGENTIC_AUTH:
         def visible(uri):
             return _can_view_class(request.user_email, uri)
@@ -3440,6 +3476,7 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
             return True
     classes, trace = _input_declared_classes(
         rows, served=served, visible=visible, floor=_INPUT_DECLARED_MIN_SCORE)
+    trace = _with_dropped(trace, n_dropped)
     if not classes:
         return [], trace
     labels: dict = {}
@@ -7868,15 +7905,15 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
 
     # The "not offered" setting only tidies the model's list, it is not a permission. A failed or
     # missing read therefore offers everything, as before, and must never stop routing.
-    _unoffered_all = (
-        await asyncio.to_thread(_not_offered.read_not_offered, _NEO4J_DRIVER)
-        if _NEO4J_DRIVER else None
-    )
-    if _unoffered_all is None:
-        logging.getLogger(__name__).warning(
-            "classify_predicate: the not-offered setting could not be read; offering every action")
-        _unoffered_all = frozenset()
+    _unoffered_all = await _read_unoffered("classify_predicate", "offering every action")
     _unoffered = set(_unoffered_all)
+    # A follow-on's text names its parent ("FOR EACH ROW OF <parent>"), so a hidden parent hides it
+    # too. A verb that is compatible in its own right does not name the parent and stays offered.
+    _unoffered |= {
+        v for v, parent in (request.follow_on_of or {}).items()
+        if parent in _unoffered_all
+        and (request.verb_compatibility or {}).get(v) == "follow_on"
+    }
     _dropped = sorted(compatible & _unoffered)
     # `verb_iris=[]`/None means "no filter" in the search, so an empty set must not be passed on.
     searchable = compatible - _unoffered
@@ -8239,6 +8276,7 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             confidence_score=0.0,
             reasoning=_why,
             candidate_verb_iris=candidate_iris,
+            not_offered_verb_iris=_dropped,
         )
     # Find the full predicate record for the chosen verb so the supervisor
     # can dispatch without a second Weaviate hit. UNKNOWN → None.
