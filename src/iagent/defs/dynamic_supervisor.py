@@ -2329,6 +2329,7 @@ from iagent_pure.predicate_routing import (
 # supervisor and the unit tests can each import it without standing up the others.
 from iagent_pure.primary_selection import pick_primary
 from iagent_pure.engine_abstain import route_status_for
+from iagent_pure.unplaced_phrases import unplaced_phrases
 # The R-076 reader, shared with the gateway so both paths agree on what a request is.
 from iagent_pure import acceptance_request
 from iagent_pure.slot_acceptance import (
@@ -2523,6 +2524,9 @@ class _FillResult(NamedTuple):
     # outcome (filled, defaulted, unavailable); `FILL_SLOTS_REFUSED` is engine-o's 422
     # `no_person`. Defaulted so the honest-empty `_FillResult({}, {})` keeps its shape.
     fill_slots: str = ""
+    # Engine O's STRUCTURED refusals (`{name, reason, spoken}`): a stated slot value the filler
+    # offered and the engine did not accept. Carried so the answer records them, not only a log.
+    refusals: tuple = ()
 
 
 # RULED 2026-10-16 (Chris): keep "never raise" -- routing must not break on a slot extractor;
@@ -2659,7 +2663,30 @@ def _fill_slots_from_query(
                 verb_iri, name, rec.get("outcome"), rec.get("spoken", ""),
                 len(rec.get("candidates") or []),
             )
-    return _FillResult(slots, resolution)
+    refusals = tuple(
+        {"name": r["name"], "reason": r.get("reason", ""), "spoken": r.get("spoken")}
+        for r in (body.get("refusals") or [])
+        if isinstance(r, dict) and isinstance(r.get("name"), str) and r["name"]
+    ) if isinstance(body.get("refusals") or [], list) else ()
+    return _FillResult(slots, resolution, "", refusals)
+
+
+def _refused_slot_records(acceptance, extraction, not_extracted) -> list:
+    """The `refused_slots` metadata: acceptance, then extraction, then not-extracted records,
+    each tagged with its `stage`, one row per slot name (the earliest stage wins)."""
+    out: list = []
+    seen: set = set()
+    for r in acceptance:
+        out.append({"name": r.name, "reason": r.reason, "spoken": r.spoken, "stage": "acceptance"})
+        seen.add(r.name)
+    for stage, recs in (("extraction", extraction), ("not_extracted", not_extracted)):
+        for r in recs:
+            if r["name"] in seen:
+                continue
+            seen.add(r["name"])
+            out.append({"name": r["name"], "reason": r["reason"], "spoken": r["spoken"],
+                        "stage": stage})
+    return out
 
 
 def _log_subtask_sources_asset(
@@ -3424,6 +3451,8 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
             resolution = {**resolution, **bound_resolution}
 
     _fill_slots_outcome = ""
+    _extraction_refusals: tuple = ()
+    _filler_ran = False
     if getattr(config, "message_is_label", False):
         # THE QUERY IS A LABEL (a measure picked from the askable list): never slot-filled.
         # An unbound mandatory parameter becomes the ask at the disposition point below.
@@ -3445,6 +3474,8 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
         )
         spoken, resolution = filled.slots, filled.resolution
         _fill_slots_outcome = filled.fill_slots
+        _extraction_refusals = tuple(getattr(filled, "refusals", ()) or ())
+        _filler_ran = True
         # Extracted from the question by the slot filler, which resolves against the graph.
         _slot_sources.update({k: SLOT_SOURCE_FILLED for k in (spoken or {})})
 
@@ -3460,6 +3491,21 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
         context.log.warning(
             "slot_refused verb_iri=%s %s", predicate.get("verb_iri"), refusal
         )
+
+    # A phrase from a slot's fixed list that was spoken but placed nowhere: recorded, not dropped.
+    _not_extracted: list = []
+    if _filler_ran:
+        _not_extracted = unplaced_phrases(
+            sub_query,
+            declared,
+            accepted.params,
+            [r.name for r in accepted.refusals] + [r["name"] for r in _extraction_refusals],
+        )
+        for _u in _not_extracted:
+            context.log.warning(
+                "slot_not_extracted verb_iri=%s %s=%r",
+                predicate.get("verb_iri"), _u["name"], _u["spoken"],
+            )
 
     # -----------------------------------------------------------------------------------
     # THE DISPOSITION POINT - ADR-0033's `route | ask | abstain`, decided here because this
@@ -3564,11 +3610,9 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
                     # thing a renderer reads.
                     "refused_slots": MetadataValue.text(
                         json.dumps(
-                            [
-                                {"name": r.name, "reason": r.reason,
-                                 "spoken": r.spoken}
-                                for r in accepted.refusals
-                            ],
+                            _refused_slot_records(
+                                accepted.refusals, _extraction_refusals, _not_extracted
+                            ),
                             default=str,
                         )
                     ),
