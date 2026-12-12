@@ -78,3 +78,57 @@ def test_d_no_shipped_overlay_row_declares_a_capability():
                  if isinstance((yaml.safe_load(r.read_text(encoding="utf-8")) or {}).get("policy"), dict)
                  and {"capability", "capability_reason"} & set(yaml.safe_load(r.read_text(encoding="utf-8"))["policy"])]
     assert declaring == []
+
+
+# ── e: a `none` row's reason survives BOTH steps that carry it to the registrar ────────────────
+
+_REASON = "this measure is a plain read with no capability to grant"
+
+
+def test_e_a_none_row_reaches_the_registration_call_with_its_reason(tmp_path, monkeypatch):
+    """`capability: none` + its reason must arrive at `register_engine_to_mesh` intact. Two hops
+    carry the reason -- `_registration_calls` (`capability_reason=r.capability_reason`) and the
+    lifespan's call (`capability_reason=_call.get("capability_reason")`) -- and dropping it at
+    either leaves a `none` with no reason, which the registrar refuses, while every other test
+    here (which reads only `capability`) stays green. So both hops are asserted."""
+    import asyncio
+    import types
+
+    monkeypatch.setenv("MEASURE_VERB_OVERLAY_DIRS",
+                       str(_overlay(tmp_path, capability="none", capability_reason=_REASON)))
+    monkeypatch.setattr(engine, "DECLARED", engine._load_declared())
+
+    # hop 1: the engine's own list of calls
+    mine = [c for c in engine._registration_calls() if c["verb"] == "mesh:" + VERB]
+    assert len(mine) == 1
+    assert mine[0]["capability"] == "none" and mine[0]["capability_reason"] == _REASON
+
+    # hop 2: what the lifespan actually hands the registration function
+    seen: list[dict] = []
+    fake = types.ModuleType("utils.mesh_registration")
+    fake.engine_mint = lambda **kw: (lambda: "stub-token")
+    fake.register_engine_to_mesh = lambda **kw: seen.append(kw)
+    pkg = types.ModuleType("utils")
+    pkg.__path__ = []
+    pkg.mesh_registration = fake
+    monkeypatch.setitem(sys.modules, "utils", pkg)
+    monkeypatch.setitem(sys.modules, "utils.mesh_registration", fake)
+
+    async def go():
+        async with engine.lifespan(engine.app):
+            pass
+
+    asyncio.run(go())
+    got = [k for k in seen if k.get("verb") == "mesh:" + VERB]
+    assert len(got) == 1, "the overlay verb was not registered by the lifespan"
+    assert got[0]["capability"] == "none"
+    assert got[0].get("capability_reason") == _REASON
+
+
+def test_f_the_image_ships_the_capability_file():
+    """`measure_verbs._listed_capabilities()` reads `policy/capabilities.yaml` at load, walking up
+    from the module: in the image that is `/app/policy/capabilities.yaml`, and it exists there only
+    if `Dockerfile.agent` COPYs it. Without the COPY a row declaring `policy.capability` is
+    refused in the image while every test passes on a checkout."""
+    src = (REPO / ".github" / "docker" / "Dockerfile.agent").read_text(encoding="utf-8")
+    assert "COPY policy/capabilities.yaml /app/policy/capabilities.yaml" in src

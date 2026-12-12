@@ -221,6 +221,21 @@ def test_an_unknown_capability_id_on_a_declaration_is_refused_naming_it(gen):
         gen.build(_REPO, registry=reg)
 
 
+def test_an_undeclared_capability_id_in_the_protocols_map_is_refused_naming_it(gen, tmp_path):
+    victim = next(iter(yaml.safe_load(_MAP.read_text(encoding="utf-8"))["protocols"]))
+    p = _tmp_map(tmp_path, lambda m: m["protocols"].update({victim: "no-such-protocol-capability"}))
+    with pytest.raises(gen.GenerationError, match="no-such-protocol-capability"):
+        gen.build(_REPO, p, registry=_ok_registry())
+
+
+def test_an_undeclared_capability_id_on_a_not_yet_released_row_is_refused_naming_it(gen, tmp_path):
+    def edit(m):
+        m["not_yet_released"][0]["capability"] = "no-such-nyr-capability"
+    p = _tmp_map(tmp_path, edit)
+    with pytest.raises(gen.GenerationError, match="no-such-nyr-capability"):
+        gen.build(_REPO, p, registry=_ok_registry())
+
+
 # ── (e) not yet released, but installed ────────────────────────────────────────────────────────
 
 def test_a_not_yet_released_name_found_in_the_package_is_refused(gen):
