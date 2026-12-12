@@ -8,7 +8,7 @@ Topaz was measured following `group#member` on 2026-11-29 (§3.1). The build is 
 team that reads a dataset needs one row per member, and a new member reads nothing until someone
 adds their row.
 
-## 1. Where things stand (master `c105ed21`)
+## 1. Where things stand (first read at `c105ed21`, corrected at `3abc76b0`)
 
 - **The manifest.** `dataset` admits only users: `owner: user`, `reader: user`,
   `can_read: reader | owner` (`helm/invincible-agent/templates/topaz-configmap.yaml:159-165`).
@@ -30,6 +30,10 @@ adds their row.
   have members.
 - **A second writer.** `src/iagent/human_tasks.py:1312,1321` writes dataset reader relations to
   users only. This proposal leaves it user-only.
+- **The grant key.** A grant is identified by `(subject, asset, kind)` in three places:
+  `policy/sync/grant_sync.py` `_grant_key`, `src/iagent/human_tasks.py` `_grant_key`, and
+  `agent_fleet/repository_agent/grant_flow.py` `_row_key`. `union_grants` builds a dictionary on
+  that key before `load_grants` sees the rows.
 
 ## 2. The proposal
 
@@ -38,6 +42,11 @@ adds their row.
 2. **The grant row:** a row names exactly one of `subject` (a user, as today) or `subject_group` (a
    group). Both, or neither, is MALFORMED and refuses the whole file, as a missing field does today.
    `granted_by` stays required.
+
+   **The grant key gains the group**, in all three functions named in §1. A `subject_group` row has
+   no `subject`, so with today's key two groups granted one dataset share `(None, asset,
+   "dataset")`: the later row replaces the earlier one with no error, and the seed then prunes the
+   first group's read. The key must also keep a user and a group of the same name apart.
 3. **The sync:** a `subject_group` row writes `<kind>:<asset>#reader@group:<G>#member`. It does not
    create the group object (the precedent above). Readback checks the relation itself, then
    `can_read` for one current member as a control.
@@ -46,9 +55,9 @@ adds their row.
    - any member is a service identity (`svc:`). A service is not a disclosure recipient, so a
      group that contains one would grant the service by a side door. This is the group form of
      `service_identity_recipients`;
-   - the group is not of a kind §6 Q2 admits. Today every group in `policy/groups.yaml` (13 of
-     them) exists to hold persona-and-domain cells, and no group exists only to hold data
-     access.
+   - the group does not carry the marker §6 Q2 describes. The validator requires the marker
+     itself. "Holds no cells" does not identify the new kind: `policy/groups.yaml` has 24 groups
+     and 11 of them hold no cells (task audiences and capability groups, for example).
 5. **Scope:** `dataset` only in the first PR. `document` would follow the same shape (§6 Q1).
 
 ## 3. Enforcement: dag-tools needs no change (confirmed)
@@ -100,7 +109,14 @@ to `asset_grants.yaml`. That is the point of the change, and it is also the drif
 comment asks to have ruled. Proposed:
 
 - **Revocation follows membership.** Removing a person from the group removes their read at the
-  next `topaz_sync`. Removing the row removes the read for every member at the next grant sync.
+  next `topaz_sync`. Removing the row removes the read for every member at the next run of the
+  seed, and only then: the seed is the one caller of `grant_sync.run()` that prunes. The others
+  (the BFF at startup and engine-r after a merge) only add (ruled 2026-11-16).
+- **Revoking one person does not remove what a group gives them.** `POST /access_grants/revoke`
+  records the act and deletes the person's own `reader` relation. If a granted group still contains
+  them, they can still read, and today the route would answer `revoked: true, removed: true`. At
+  the least, the answer must say that the person still reads through a group, and name the group.
+  Whether a revocation should also override the group is open (§6 Q5).
 - **A minted credential outlives the membership by up to 15 minutes.** The broker's credential
   stays valid for its own lifetime (`BROKER_CREDENTIAL_TTL_SEC`, 900 s by default), so a person who
   leaves a group can read until it expires. The delay is the same for a per-user grant today. The
@@ -110,7 +126,9 @@ comment asks to have ruled. Proposed:
   between syncs is the drift signal.
 - **The accountable human stays named.** `granted_by` names who granted the group. Membership
   changes only by a reviewed change to a person's groups in `policy/users.yaml` followed by a
-  hand-run `topaz_sync`, so every widening has a reviewed commit behind it.
+  `topaz_sync`, so every widening has a reviewed commit behind it. The sync is run by hand, or on a
+  schedule (hourly by default) where the chart's `topazSeed.enabled` is set. There, a merged
+  change takes effect with no further step by a person.
 
 ## 5. Tests this changes
 
@@ -125,12 +143,16 @@ comment asks to have ruled. Proposed:
   assert that.
 - **New seals:** a member of a granted group can read; a non-member cannot (the control); a removed
   member cannot after `topaz_sync`.
+- **The key:** two groups granted one dataset both keep their read, through `union_grants` and a
+  pruning run. A user and a group of the same name stay two grants.
+- **The marker:** an existing group with no cells and no marker is refused.
+- **Revoking one person** whose group is also granted: the answer names the group.
 
 No test pins `dataset` as user-only today.
 
-## 6. Questions for the architect (all four recommendations accepted, 2026-11-26)
+## 6. Questions for the architect (Q1 to Q4 accepted, 2026-11-26; Q5 open)
 
-So: dataset first; (b), a new kind of group that holds no cells; `svc:` members refused; and the
+So, for Q1 to Q4: dataset first; (b), a new kind of group that holds no cells; `svc:` members refused; and the
 logged count and hash.
 
 1. **Dataset only, or document too?** Lane 1 recommends dataset first and document in a follow-on
@@ -146,6 +168,11 @@ logged count and hash.
 4. **The drift audit:** is a logged member count and hash at each sync enough, or must a widening
    wait for approval? Lane 1 recommends the log. Membership changes are already reviewed where
    `policy/users.yaml` changes (§4).
+5. **Revoking one person who also reads through a group (open, raised by gov 2026-12-12).** Should
+   the revocation override the group, or only say that the group still gives the read? Lane 1
+   recommends the second for the first PR. The directory has no "everyone in the group except this
+   person" without a new relation, and removing the person from the group is already a reviewed
+   act that does what is wanted. The build PR waits for the answer.
 
 ## 7. Delivery
 
@@ -153,5 +180,5 @@ logged count and hash.
 - **Code:** `grant_sync.py`, `validate_policy.py`, and the tests in §5.
 - **Order:** the manifest must be live before any `subject_group` row is synced. Otherwise the
   directory refuses the relation, and the sync fails loudly. That is safe, but it is noise.
-- Implemented as a separate PR once the finance chain clears (the architect, 2026-11-26). This
-  proposal stays a draft until then, and it is the spec that PR builds from.
+- Implemented as a separate PR once the finance chain clears (the architect, 2026-11-26) and §6 Q5
+  is answered. This document merges first, and it is the spec that PR builds from.
