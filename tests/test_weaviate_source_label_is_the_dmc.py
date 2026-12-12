@@ -87,7 +87,9 @@ def test_every_collector_labels_through_source_label():
         else:
             rogue.append(node.lineno)
     assert not rogue, f"service.py builds a source label without source_label at lines {rogue}"
-    assert sites >= 2, f"{sites} collectors call source_label; 2 were measured on 2026-10-04"
+    # One collector is left. The second measured on 2026-10-04 was the dead outer tool's
+    # collector, which is deleted.
+    assert sites >= 1, f"{sites} collectors call source_label; the one live collector must"
 
 
 def test_both_import_branches_bind_the_shared_canonicalizer():
