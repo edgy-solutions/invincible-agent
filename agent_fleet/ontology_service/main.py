@@ -7657,7 +7657,8 @@ class ClassifyPredicateRequest(BaseModel):
     # endpoint falls back to the prior behavior of using Weaviate hybrid
     # as the recall step (subject is reasoning context only).
     compatible_verb_iris: list[str] = Field(default_factory=list)
-    #: verb_iri -> "subject" | "referent": WHICH RULE ADMITTED EACH CANDIDATE.
+    #: verb_iri -> "subject" | "referent" | "universal" | "follow_on": WHICH RULE ADMITTED EACH
+    #: CANDIDATE. "universal" is left out of the model's list when the subject resolved.
     #: Absent or unknown reads as "subject", which is the pre-widening behaviour, so a
     #: supervisor that has not learned the field gets exactly the old enum text.
     verb_compatibility: dict[str, str] = Field(default_factory=dict)
@@ -7924,6 +7925,25 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # ``is_default: true`` flag on the registered predicate (ADR-
         # 0019 open item — not authored today, so no skip applies).
 
+    # A VERB ADMITTED ONLY BY A UNIVERSAL REFERENT IS NOT OFFERED ONCE THE SUBJECT RESOLVED.
+    # LEG 3 of `_FIND_COMPAT_VERBS_CYPHER` admits such a verb (`mesh:explain` today) on EVERY class
+    # subject. Measured 2026-12-10: "Which data module covers removing the array module?" resolved
+    # to a procedure data module, and the same input picked explain on one ask and the knowledge
+    # graph on the next. The verb's own class does not reach this line: a documentation-page
+    # subject admits explain as `subject` (LEG 1 wins the de-duplication), and an unresolved
+    # subject sends no compatibility at all. Only the model's list narrows; the verb stays
+    # registered, callable, and in `/find_compatible_verbs`.
+    _not_offered: list[str] = []
+    if request.subject_uri and request.subject_uri != "UNKNOWN":
+        _not_offered = sorted({
+            c["verb_iri"] for c in candidates
+            if (request.verb_compatibility or {}).get(c.get("verb_iri")) == "universal"
+        })
+        candidates = [c for c in candidates if c.get("verb_iri") not in _not_offered]
+        if _not_offered:
+            print(f"[Engine O] classify_predicate: not offered for {request.subject_uri!r}, "
+                  f"admitted by a universal referent only: {_not_offered}")
+
     if not candidates:
         # No registered predicate this caller is entitled to. Caller
         # routes to the generalist fallback (ADR-0008 no_match path).
@@ -7933,7 +7953,12 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             f"No registered predicate matched query={request.query!r} "
             f"under entitled_domains={entitled}."
         )
-        if compatible:
+        if _not_offered:
+            reason = (
+                f"The only predicates matched, {_not_offered}, apply to every subject and are "
+                f"offered only when the subject is their own class or nothing resolved."
+            )
+        elif compatible:
             # ADR-0006 §Addendum conjunctive-read invariant: a verb in
             # the Cypher compat list that's missing from Weaviate is
             # treated as unregistered until both stores agree. Pre-v0.2
@@ -7952,7 +7977,8 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             )
         _audit(
             cands=[], picked=None,
-            fallback_reason=("conjunctive_read_invariant" if compatible else "no_predicate_matched"),
+            fallback_reason=("conjunctive_read_invariant" if compatible and not _not_offered
+                             else "no_predicate_matched"),
             confidence=0.0, reasoning=reason,
         )
         return ClassifyPredicateResponse(
