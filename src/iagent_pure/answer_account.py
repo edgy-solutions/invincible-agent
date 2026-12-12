@@ -1,0 +1,257 @@
+"""The answer's account of what it did and did not answer: one record, one renderer.
+
+Producers fill fields and never write words; `render_account` is the only place a sentence is made
+from the record (item 2, ruled 12-12; Lane 1's amendments 1-3). The record is
+`{"asks": [...], "conditions": [...], "shown": {"count", "of"} | None}`, built only with
+`make_ask` and `make_condition`, which refuse a status or reason outside the vocabulary below, so
+a misspelt status is impossible and two records that mean the same thing serialise identically.
+Pure: stdlib and typing only, no I/O.
+"""
+from __future__ import annotations
+
+import copy
+from typing import Any, Literal, Optional, get_args
+
+AskStatus = Literal["answered", "not_answered"]
+AskReason = Literal["not_planned", "no_match", "engine_empty", "refused", "unreachable"]
+ConditionStatus = Literal["applied", "not_applied"]
+ConditionReason = Literal["not_extracted", "refused", "not_on_list", "after_cut_off"]
+
+ANSWERED, NOT_ANSWERED = "answered", "not_answered"
+NOT_PLANNED, NO_MATCH, ENGINE_EMPTY, REFUSED, UNREACHABLE = (
+    "not_planned", "no_match", "engine_empty", "refused", "unreachable")
+APPLIED, NOT_APPLIED = "applied", "not_applied"
+NOT_EXTRACTED, NOT_ON_LIST, AFTER_CUT_OFF = "not_extracted", "not_on_list", "after_cut_off"
+
+ASK_REASONS: frozenset = frozenset(get_args(AskReason))
+CONDITION_REASONS: frozenset = frozenset(get_args(ConditionReason))
+
+_PERIOD_SLOTS = {"window", "period", "periods", "as_of_period", "fiscal_period"}
+
+
+def make_ask(ask, status, reason=None, detail=None, task=None, slot=None, spoken=None) -> dict:
+    if status not in get_args(AskStatus):
+        raise ValueError(f"ask status {status!r} is not in the vocabulary")
+    if status == ANSWERED:
+        if reason is not None:
+            raise ValueError("an answered ask carries no reason")
+    elif reason not in ASK_REASONS:
+        raise ValueError(f"ask reason {reason!r} is not in the vocabulary")
+    return {"ask": ask, "status": status, "reason": reason, "detail": detail,
+            "task": task, "slot": slot, "spoken": spoken}
+
+
+def make_condition(slot, spoken, status, reason=None, periods=None, detail=None, code=None) -> dict:
+    if status not in get_args(ConditionStatus):
+        raise ValueError(f"condition status {status!r} is not in the vocabulary")
+    if status == APPLIED:
+        if reason is not None:
+            raise ValueError("an applied condition carries no reason")
+    elif reason not in CONDITION_REASONS:
+        raise ValueError(f"condition reason {reason!r} is not in the vocabulary")
+    return {"slot": slot, "spoken": spoken, "status": status, "reason": reason,
+            "periods": list(periods) if periods is not None else None,
+            "detail": detail, "code": code}
+
+
+def _spoken_text(spoken) -> Optional[str]:
+    if isinstance(spoken, (list, tuple)):
+        s = ", ".join(str(x) for x in spoken)
+    elif isinstance(spoken, (str, int, float)) and not isinstance(spoken, bool):
+        s = str(spoken)
+    else:
+        return None
+    return s if s.strip() else None
+
+
+def conditions_from_refused_slots(records: list) -> list:
+    out = []
+    for r in records or []:
+        if not isinstance(r, dict):
+            continue
+        spoken = _spoken_text(r.get("spoken"))
+        if spoken is None:
+            continue
+        reason = r.get("reason")
+        if r.get("stage") == "not_extracted":
+            mapped = NOT_EXTRACTED
+        elif reason in ("not_on_list", "bare_string_for_list"):
+            mapped = NOT_ON_LIST
+        else:
+            mapped = REFUSED
+        out.append(make_condition(r.get("name"), spoken, NOT_APPLIED, mapped,
+                                  code=None if reason is None else str(reason)))
+    return out
+
+
+def _norm_periods(w) -> Optional[list]:
+    if isinstance(w, list):
+        return [str(x) for x in w]
+    if isinstance(w, dict):
+        p = w.get("periods")
+        if isinstance(p, list):
+            return [str(x) for x in p]
+        for a, b in (("from", "to"), ("start", "end"), ("first", "last")):
+            if a in w or b in w:
+                return [str(w[k]) for k in (a, b) if w.get(k) is not None]
+        return None
+    if isinstance(w, str):
+        return [w]
+    return None
+
+
+def window_from_envelope(data) -> Optional[dict]:
+    if not isinstance(data, dict) or not data.get("window_source"):
+        return None
+    return {"source": data.get("window_source"),
+            "periods": _norm_periods(data.get("window")),
+            "asked": data.get("window_asked"),
+            "note": data.get("window_note")}
+
+
+def window_refusal(data) -> Optional[dict]:
+    if not isinstance(data, dict):
+        return None
+    code = data.get("window_refused")
+    if not isinstance(code, str) or not code:
+        return None
+    asked = data.get("asked") or []
+    if isinstance(asked, str):
+        asked = [asked]
+    return {"code": code, "asked": [str(a) for a in asked],
+            "message": data.get("message") or data.get("reason")}
+
+
+def shown_from(data) -> Optional[dict]:
+    rows = data.get("rows") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return None
+    rows = [r for r in rows if isinstance(r, dict)]
+    others = [r for r in rows if r.get("node_kind") == "other"]
+    if not others:
+        return None
+    ranked = [r for r in rows if r.get("node_kind") != "other"]
+    of = len(ranked) + sum(len(o.get("members") or []) for o in others)
+    return {"count": len(ranked), "of": of}
+
+
+def _is_period_slot(slot) -> bool:
+    s = str(slot or "")
+    return s in _PERIOD_SLOTS or "period" in s
+
+
+def account_entry(result: dict, refused_slots: Optional[list] = None,
+                  task: Optional[int] = None) -> dict:
+    result = result if isinstance(result, dict) else {}
+    conditions = conditions_from_refused_slots(refused_slots or [])
+    er = result.get("expert_response") or {}
+    if not isinstance(er, dict):
+        er = {}
+    sub_query = result.get("sub_query")
+    ask = None
+    wr = window_refusal(er)
+    if wr is not None:
+        asked_text = ", ".join(wr["asked"]) or None
+        existing = next((c for c in conditions if c["slot"] == "window"), None)
+        if existing is not None:
+            existing["detail"], existing["code"] = wr["message"], wr["code"]
+        else:
+            conditions.append(make_condition("window", asked_text, NOT_APPLIED, REFUSED,
+                                             detail=wr["message"], code=wr["code"]))
+        ask = make_ask(sub_query, NOT_ANSWERED, REFUSED, task=task)
+    else:
+        w = window_from_envelope(er)
+        if w is not None:
+            if w["source"] == "default":
+                if w["periods"]:
+                    for c in conditions:
+                        if c["status"] == NOT_APPLIED and _is_period_slot(c["slot"]):
+                            c["periods"] = list(w["periods"])
+            elif w["source"] == "asked":
+                asked = w["asked"]
+                if isinstance(asked, (list, tuple)):
+                    asked = ", ".join(str(a) for a in asked)
+                conditions.append(make_condition("window", asked, APPLIED, periods=w["periods"]))
+    if ask is None:
+        if er.get("status") == "engine_unreachable":
+            ask = make_ask(sub_query, NOT_ANSWERED, UNREACHABLE, task=task)
+        elif er.get("refused") is True:
+            ask = make_ask(sub_query, NOT_ANSWERED, REFUSED, task=task)
+        else:
+            ask = make_ask(sub_query, ANSWERED, task=task)
+    return {"asks": [ask], "conditions": conditions, "shown": shown_from(er)}
+
+
+def account_from_results(results: list) -> dict:
+    asks: list = []
+    conditions: list = []
+    shows: list = []
+    for i, r in enumerate(results or []):
+        acc = r.get("account") if isinstance(r, dict) else None
+        if isinstance(acc, dict) and all(k in acc for k in ("asks", "conditions", "shown")):
+            entry = copy.deepcopy(acc)
+        else:
+            entry = account_entry(r, [], task=i)
+        for a in entry["asks"]:
+            a["task"] = i
+        asks.extend(entry["asks"])
+        conditions.extend(entry["conditions"])
+        if entry["shown"]:
+            shows.append(entry["shown"])
+    if not shows:
+        shown = None
+    elif len(shows) == 1:
+        shown = shows[0]
+    else:
+        shown = {"count": sum(s["count"] for s in shows), "of": sum(s["of"] for s in shows)}
+    return {"asks": asks, "conditions": conditions, "shown": shown}
+
+
+def _stop(s: str) -> str:
+    s = str(s).rstrip()
+    return s if s.endswith((".", "!", "?")) else s + "."
+
+
+def render_account(account: dict) -> str:
+    lines: list = []
+    for c in account.get("conditions") or []:
+        if c.get("status") != NOT_APPLIED:
+            continue
+        spoken = c.get("spoken")
+        periods = c.get("periods")
+        subject = f'"{spoken}"' if spoken else f"The {c.get('slot')}"
+        if periods:
+            span = periods[0] if len(periods) == 1 else f"{periods[0]} to {periods[-1]}"
+            lines.append(f"This covers {span}; {subject[0].lower() + subject[1:] if not spoken else subject} was not applied.")
+        elif c.get("detail"):
+            lines.append(f'{subject} was not applied: {_stop(c["detail"])}')
+        else:
+            lines.append(f"{subject} was not applied.")
+    sh = account.get("shown")
+    if sh:
+        lines.append(f"Showing {sh['count']} of {sh['of']}.")
+    for a in account.get("asks") or []:
+        if a.get("status") != NOT_ANSWERED:
+            continue
+        reason = a.get("reason")
+        ask = str(a.get("ask") or "").rstrip("?.! \t\r\n")
+        if reason == NO_MATCH and a.get("slot") and a.get("spoken"):
+            lines.append(
+                f"Not answered: {ask}. No {a['slot']} matched '{a['spoken']}'; nothing was "
+                "searched, so this says nothing about what the documents contain.")
+        elif reason == UNREACHABLE:
+            continue
+        elif reason == REFUSED and not a.get("detail"):
+            continue
+        else:
+            line = f"Not answered: {ask}."
+            if a.get("detail"):
+                line += " " + _stop(a["detail"])
+            lines.append(line)
+    seen: set = set()
+    out = []
+    for ln in lines:
+        if ln not in seen:
+            seen.add(ln)
+            out.append(ln)
+    return "\n".join(out)
