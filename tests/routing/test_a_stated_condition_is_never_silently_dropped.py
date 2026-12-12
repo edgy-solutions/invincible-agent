@@ -55,6 +55,54 @@ def test_engine_o_not_on_list_is_structured_and_never_reveals_the_values(monkeyp
     assert "initiative" not in blob and "org" not in blob and "values" not in blob
 
 
+def _eo_fill(monkeypatch, raw, decl, resolve=None):
+    pytest.importorskip("rdflib")
+    from agent_fleet.ontology_service import main as eo
+    from tests._helpers.verified_caller import install as _install_caller
+    _install_caller(monkeypatch, eo, "tester@example.com", ["SUSTAINMENT"])
+
+    class _Filled:
+        slots_json = json.dumps(raw)
+        confidence = 0.9
+        reasoning = "stub"
+
+    async def _fake(**kw):
+        return _Filled()
+
+    monkeypatch.setattr(eo.b, "FillVerbSlots", _fake)
+    if resolve is not None:
+        monkeypatch.setattr(eo, "_resolve_instance", resolve)
+    req = eo.FillSlotsRequest(query="q", verb_iri="mesh:v", declarations=json.dumps(decl),
+                              user_email="tester@example.com")
+    return asyncio.run(eo.fill_slots(req))
+
+
+def test_engine_o_undeclared_is_structured(monkeypatch):
+    r = _eo_fill(monkeypatch, {"sort": "desc"}, [{"name": "a", "kind": "spoken-optional", "type": "str"}])
+    assert r.refusals == [{"name": "sort", "reason": "undeclared", "spoken": "desc"}]
+
+
+def test_engine_o_required_empty_is_structured(monkeypatch):
+    r = _eo_fill(monkeypatch, {"must": ""}, [{"name": "must", "kind": "spoken-mandatory", "type": "str"}])
+    assert r.refusals == [{"name": "must", "reason": "required_empty", "spoken": ""}]
+
+
+def test_engine_o_bare_string_for_list_is_structured(monkeypatch):
+    r = _eo_fill(monkeypatch, {"window": "last quarter"},
+                 [{"name": "window", "kind": "spoken-optional", "type": "list[str]"}])
+    assert r.refusals == [{"name": "window", "reason": "bare_string_for_list", "spoken": "last quarter"}]
+
+
+def test_engine_o_unresolved_referent_is_structured(monkeypatch):
+    async def _none(*a, **k):
+        return "", {"instance_match": "empty"}
+
+    r = _eo_fill(monkeypatch, {"site": "Aurora"},
+                 [{"name": "site", "kind": "spoken-optional", "type": "str", "referent": "mesh:Site"}],
+                 resolve=_none)
+    assert r.refusals == [{"name": "site", "reason": "unresolved:empty", "spoken": "Aurora"}]
+
+
 # -- 2. supervisor carries them ---------------------------------------------------------
 
 class _Log:
@@ -108,8 +156,12 @@ def test_an_already_refused_slot_is_not_named_twice():
     assert unplaced_phrases(_Q, _DECL, {}, ["window"]) == []
 
 
-def test_no_match_inside_a_word():
-    assert unplaced_phrases("top accounts lastquarterly", _DECL, {}, []) == []
+def test_no_match_inside_a_word_before():
+    assert unplaced_phrases("top accounts xlast quarter", _DECL, {}, []) == []
+
+
+def test_no_match_inside_a_word_after():
+    assert unplaced_phrases("top accounts last quarterly", _DECL, {}, []) == []
 
 
 def test_the_longest_match_wins_and_is_spelled_as_in_the_query():
@@ -209,3 +261,30 @@ def test_extraction_stage_appears_when_acceptance_did_not_refuse(monkeypatch):
 def test_a_label_records_no_not_extracted(monkeypatch):
     filled = SimpleNamespace(slots={}, resolution={}, fill_slots="", refusals=())
     assert _drive(monkeypatch, filled, label=True) == []
+
+
+def test_the_stages_are_ordered_acceptance_extraction_not_extracted():
+    acc = [SimpleNamespace(name="a", reason="undeclared", spoken="x")]
+    ext = [{"name": "b", "reason": "not_on_list", "spoken": "y"}]
+    unp = [{"name": "c", "reason": "not_extracted", "spoken": "z"}]
+    recs = ds._refused_slot_records(acc, ext, unp)
+    assert [r["stage"] for r in recs] == ["acceptance", "extraction", "not_extracted"]
+    assert [r["name"] for r in recs] == ["a", "b", "c"]
+
+
+def test_an_extraction_refused_slot_is_not_also_logged_as_not_extracted(monkeypatch):
+    logged = []
+
+    class _RecLog:
+        def __getattr__(self, name):
+            return lambda *a, **k: logged.append((name, a))
+
+    filled = SimpleNamespace(
+        slots={}, resolution={}, fill_slots="",
+        refusals=({"name": "window", "reason": "not_on_list", "spoken": "last quarter"},))
+    monkeypatch.setattr(_Ctx, "log", _RecLog())
+    recs = _drive(monkeypatch, filled)
+    assert [r for r in recs if r["name"] == "window"] == [
+        {"name": "window", "reason": "not_on_list", "spoken": "last quarter", "stage": "extraction"}]
+    assert not any(a and a[0].startswith("slot_not_extracted") and "window" in str(a)
+                   for n, a in logged)
