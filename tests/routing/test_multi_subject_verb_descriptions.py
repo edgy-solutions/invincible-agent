@@ -17,6 +17,7 @@ which is the most expensive shape a bug can have.
 """
 from __future__ import annotations
 
+import ast
 import pathlib
 import re
 from collections import defaultdict
@@ -36,6 +37,17 @@ _NAME = re.compile(r'name="([^"]+)"')
 _VERB = re.compile(r'verb="([^"]+)"')
 _INPUT = re.compile(r'input_uri="([^"]+)"')
 _STR = re.compile(r'"([^"]*)"')
+#: `description=SOME_CONSTANT,`: one module-level string shared by several registrations.
+_CONST = re.compile(r"description=([A-Z][A-Z0-9_]*),$")
+
+
+def _constant(path: pathlib.Path, name: str) -> str:
+    """The module-level string `name` holds in `path`, read without importing the engine."""
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"{path.name} registers description={name}, which it never assigns")
 
 
 def _registrations():
@@ -63,6 +75,9 @@ def _registrations():
             desc_parts, in_desc = [], False
             for ln in body:
                 st = ln.strip()
+                if mo := _CONST.match(st):
+                    desc_parts = [_constant(p, mo.group(1))]
+                    continue
                 if st.startswith("description=("):
                     in_desc = True
                     continue
@@ -125,6 +140,37 @@ def test_a_verb_registered_twice_carries_one_description():
         "last-added wins and the classifier REFUSES the subjects whose description was "
         "dropped — breaking a subject that previously worked:\n  " + "\n  ".join(problems)
     )
+
+
+def test_every_registration_of_a_shared_verb_has_a_description_this_file_can_read():
+    """The pin above compares the words it found. Two registrations it could not read would both
+    compare as empty and agree, so an unreadable one fails here by name."""
+    unread = sorted(r["name"] for r in _registrations() if not r["desc"])
+    assert not unread, f"no description could be read for {unread}"
+
+
+def test_the_graph_action_says_what_it_answers_and_the_seed_row_says_the_same():
+    """`mesh:queryKnowledgeGraph` was described by its agent library, its tools and its memory, and
+    "which data module covers removing the array module?" went to `mesh:explain` on half of the
+    identical asks (2026-12-12). The line names what it answers; the sandbox seed carries a copy."""
+    rows = [r for r in _registrations() if r["verb"] == "mesh:queryKnowledgeGraph"]
+    assert len(rows) == 3, [r["name"] for r in rows]
+    line = rows[0]["desc"]
+    assert "which document covers" in line
+    built = [w for w in ("smolagents", "CodeAgent", "Neo4j", "Restate", "mem0", "execute_cypher")
+             if w.lower() in line.lower()]
+    assert not built, f"the line says how the action is built: {built}"
+
+    tree = ast.parse((ROOT / "scripts/seed_sandbox_predicates.py").read_text(encoding="utf-8"))
+    seeded = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Dict):
+            continue
+        row = {k.value: v for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant)}
+        verb = row.get("verb_iri")
+        if isinstance(verb, ast.Constant) and verb.value == "mesh:queryKnowledgeGraph":
+            seeded.append(ast.literal_eval(row["description"]))
+    assert seeded == [line]
 
 
 def test_the_column_registrations_exist_and_target_column():

@@ -159,9 +159,13 @@ ENGINES = [
         "domains": ["MAINTENANCE", "MANUFACTURING"],
         "synonyms": ["query graph", "graph lookup", "cypher query",
                      "find in graph", "knowledge graph search"],
-        "description": "Knowledge graph expert. Runs a smolagents CodeAgent "
-                       "over Neo4j with execute_cypher / get_graph_schema / "
-                       "search_manual_text tools.",
+        # The same text as QUERY_GRAPH_DESCRIPTION in agent_fleet/neo4j_expert/main.py; sealed by
+        # tests/routing/test_multi_subject_verb_descriptions.py.
+        "description": "Find which data module, manual, work instruction or task card covers a "
+                       "subject, and read what it records: the steps, tools, parts, hazards and "
+                       "diagrams. Answers questions of the form 'which document covers …' and "
+                       "'show the procedure or diagram for …', from the maintenance and "
+                       "manufacturing manuals. NOT for what a term means.",
         "cost_class": "slow",
         "requires_human_approval": False,
     },

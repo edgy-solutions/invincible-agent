@@ -56,6 +56,21 @@ except ImportError:
         # Fallback for parent-dir execution
         from agent_fleet.neo4j_expert.service import RUN_SETTINGS, service as expert_service
 
+
+#: The line the router's model reads beside `mesh:queryKnowledgeGraph` when it picks an action. It
+#: says what the action ANSWERS, never how it is built: the earlier line named the agent library,
+#: its tools and its memory, and "which data module covers removing the array module?" went to
+#: `mesh:explain` on 3 of 6 identical asks (measured 2026-12-12). One constant for the three
+#: registrations below, because the model sees one line per verb and the last one written wins.
+#: A reworded line is tested alone against the model before it ships.
+QUERY_GRAPH_DESCRIPTION = (
+    "Find which data module, manual, work instruction or task card covers a subject, and read what "
+    "it records: the steps, tools, parts, hazards and diagrams. Answers questions of the form "
+    "'which document covers …' and 'show the procedure or diagram for …', from the "
+    "maintenance and manufacturing manuals. NOT for what a term means."
+)
+
+
 # Engine E's lifespan registers it as a predicate in the mesh routing graph.
 # Engine E queries a Neo4j military-technical-manual graph using Cypher +
 # smolagents CodeAgent with semantic-search tools; takes a structured graph
@@ -65,11 +80,7 @@ async def lifespan(app: FastAPI):
     register_engine_to_mesh(
         mint=engine_mint(client_id="iagent-engine-e", secret_env="ENGINE_E_CLIENT_SECRET"),
         name="engine_e_neo4j_expert",
-        description=(
-            "Knowledge graph expert. Runs a smolagents CodeAgent over Neo4j "
-            "(execute_cypher, get_graph_schema, search_manual_text) with "
-            "Restate-durable execution and mem0 long-term memory."
-        ),
+        description=QUERY_GRAPH_DESCRIPTION,
         verb="mesh:queryKnowledgeGraph",
         capability="knowledge-lookup",
         input_uri="https://spec.industrialontologies.org/ontology/maintenance/MaintenanceReferenceOntology/WorkInstruction",
@@ -139,11 +150,7 @@ async def lifespan(app: FastAPI):
         # is about WHAT the verb does, not which subject path reached
         # it.
         name="engine_e_neo4j_expert_procedure_step",
-        description=(
-            "Knowledge graph expert. Runs a smolagents CodeAgent over Neo4j "
-            "(execute_cypher, get_graph_schema, search_manual_text) with "
-            "Restate-durable execution and mem0 long-term memory."
-        ),
+        description=QUERY_GRAPH_DESCRIPTION,
         verb="mesh:queryKnowledgeGraph",
         capability="knowledge-lookup",
         # 2026-06-15: canonicalized from compact mro:ProcedureStep to full-IRI.
@@ -202,11 +209,7 @@ async def lifespan(app: FastAPI):
         # against different subjects; the description is about WHAT the
         # verb does, not which subject path reached it.
         name="engine_e_neo4j_expert_procedure_data_module",
-        description=(
-            "Knowledge graph expert. Runs a smolagents CodeAgent over Neo4j "
-            "(execute_cypher, get_graph_schema, search_manual_text) with "
-            "Restate-durable execution and mem0 long-term memory."
-        ),
+        description=QUERY_GRAPH_DESCRIPTION,
         verb="mesh:queryKnowledgeGraph",
         capability="knowledge-lookup",
         input_uri="http://edgy-solutions.com/ontology/mil#ProcedureDataModule",
