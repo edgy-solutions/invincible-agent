@@ -84,7 +84,12 @@ lines to it by hand, and never remove `pytest.lock` yourself.
 3. Until every lane has moved, an older waiter reads both release forms: lane first, and lane 01's
    verb first. A `release` line of `lock.py` matches `<lane> release`.
 
-The `mkdir pytest.lock` underneath is the same, so an old holder and this tool exclude each other.
+Exclusion holds only between users of the SAME base directory. An old holder on its own base and this
+tool do not exclude each other. So the cutover is one step: `install.py --retire <old lock.py>`. It
+reads the old base (`IA_LOCK_DIR`, else `DEFAULT_DIR` in that file), holds the old `pytest.lock` as a
+guard, refuses while the old lock is held or anyone live is in line there or at the new base,
+installs, swaps the old file for `forwarder.py` (the old file is kept as `.pre-forwarder`), and
+removes the guard. There is no window in which an old run can start on the old base.
 
 ## Limits
 

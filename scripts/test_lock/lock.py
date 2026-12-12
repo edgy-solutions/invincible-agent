@@ -27,8 +27,10 @@ HOW IT WAITS. Nobody reads the log to wake. A run leaves a ticket file and waits
 of the tickets ahead of it, on the holder's process, and on change notifications for the two
 directories. A lane that dies in line, or is stopped, is out of the line at once.
 
-HOW IT EXCLUDES. `mkdir pytest.lock`, as every older form did, so an older holder and this tool
-exclude each other. The tickets only decide the order. The holder also keeps `pytest.lock/held`
+HOW IT EXCLUDES. `mkdir pytest.lock` in the base directory. Exclusion holds only between users of
+the SAME base directory: an older holder on its own base does not exclude this tool, which is why
+`install.py --retire` guards the old base and swaps the old file for the forwarder in one step.
+The tickets only decide the order. The holder also keeps `pytest.lock/held`
 open, without delete sharing, for the whole hold: while it runs, `rmdir` and `rm -rf` of the
 directory fail ("not empty"). A hand-made `mkdir; run; rmdir` can no longer remove a live holder's
 directory. When the holder's process dies, Windows closes the handle and the directory is

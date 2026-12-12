@@ -4,6 +4,7 @@
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SRC = (HERE / "lock.py").read_text(encoding="utf-8")
+ISRC = (HERE / "install.py").read_text(encoding="utf-8")
 M = [
     ("a later ticket may pass", "            if name >= ticket:\n", "            if True:\n", "Line.test_first_come_first_served"),
     ("a dead waiter stays in line", "            if h is None:\n                try:\n", "            if False:\n                try:\n", "Line.test_a_waiter_that_dies_is_out_of_the_line_at_once"),
@@ -34,22 +36,36 @@ M = [
     ("the default base is repo-relative", "Path.home() / \".test-lock\" / \"state\"", "Path(__file__).resolve().parent / \"state\"", "Fix.test_the_default_base_is_machine_wide"),
     ("max-wait is 12 s too long", "start + a.max_wait)", "start + a.max_wait + 12)", "Line.test_max_wait_withdraws"),
 ]
+# Mutants of install.py: (name, old, new, test).
+I = [
+    ("the old base is not guarded", "os.mkdir(guard)", "guard.mkdir(exist_ok=True)", "Retire.test_retire_refuses_while_the_old_lock_is_held"),
+    ("the old queue is not checked", "why = old_queue_live(base / \"pytest.lock.queue\")", "why = \"\"", "Retire.test_retire_refuses_while_the_old_queue_has_a_live_ticket"),
+    ("the guard is not removed", "        if made:\n            os.rmdir(guard)", "        if False:\n            os.rmdir(guard)", "Retire.test_the_guard_is_removed_when_the_install_raises"),
+    ("IA_LOCK_DIR is ignored", "env = os.environ.get(\"IA_LOCK_DIR\")", "env = None", "Retire.test_retire_honours_ia_lock_dir_over_default_dir"),
+    ("the guard is released before the swap", "        install(target, FORWARDER", "        if made:\n            os.rmdir(guard)\n            made = False\n        install(target, FORWARDER", "Retire.test_the_guard_is_held_at_the_moment_of_the_swap"),
+    ("the new base's line is not checked", "why = busy(target / \"state\")", "why = \"\"", "Retire.test_install_refuses_while_someone_is_in_line_at_the_new_base"),
+]
 
 
 def main() -> int:
     bad = 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-        tool = Path(d) / "lock.py"
-        for name, a, b, test in [("control: unchanged", "", "", "")] + M:
-            if a and (SRC.count(a) != 1 or a == b):  # a mutant that did not apply is a failure
+        tool, itool = Path(d) / "lock.py", Path(d) / "install.py"
+        for f in ("forwarder.py", "README.md"):
+            shutil.copyfile(HERE / f, Path(d) / f)
+        runs = [("control: unchanged", "", "", "", SRC)] + [(*m, SRC) for m in M] + [(*m, ISRC) for m in I]
+        for name, a, b, test, src in runs:
+            if a and (src.count(a) != 1 or a == b):  # a mutant that did not apply is a failure
                 bad += 1
-                print(f"BAD failed to apply (found {SRC.count(a)}x, changes text: {a != b}) {name}", flush=True)
+                print(f"BAD failed to apply (found {src.count(a)}x, changes text: {a != b}) {name}", flush=True)
                 continue
-            tool.write_text(SRC.replace(a, b) if a else SRC, encoding="utf-8")
-            compile(tool.read_text(encoding="utf-8"), "lock.py", "exec")
-            names = [test] if test else sorted({m[3] for m in M})
+            mutated = src.replace(a, b) if a else src
+            tool.write_text(mutated if src is SRC else SRC, encoding="utf-8")
+            itool.write_text(mutated if src is ISRC else ISRC, encoding="utf-8")
+            compile(mutated, "mutant.py", "exec")
+            names = [test] if test else sorted({m[3] for m in M + I})
             p = subprocess.run([sys.executable, "-I", str(HERE / "test_lock.py"), *names], capture_output=True,
-                               text=True, env={**os.environ, "TEST_LOCK_TOOL": str(tool)}, timeout=300)
+                               text=True, env={**os.environ, "TEST_LOCK_TOOL": str(tool), "TEST_INSTALL_TOOL": str(itool)}, timeout=300)
             ran = re.search(r"Ran (\d+) test", p.stderr)
             red = bool(re.search(r"^FAILED \(", p.stderr, re.M))
             ok = bool(ran) and int(ran[1]) > 0 and red == bool(test)

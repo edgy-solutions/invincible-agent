@@ -4,6 +4,7 @@
 Run it under the real lock like any other suite (about 2 minutes). Nothing here kills a process
 from outside: a holder or waiter that must die ends itself.
 """
+import importlib.util
 import os
 import re
 import runpy
@@ -406,6 +407,161 @@ class Fix(Case):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertFalse((busy / ".test-lock" / "lock.py").exists())
         self.assertFalse((busy / ".test-lock" / "README.md").exists())
+
+
+INSTALL = Path(os.environ.get("TEST_INSTALL_TOOL", HERE / "install.py"))
+
+
+class Retire(Case):
+    def setUp(self):
+        super().setUp()
+        self.home = self.d / "home"
+        self.oldbase = self.d / "oldbase"
+        self.oldbase.mkdir()
+        self.old = self.d / "old_lock.py"
+        self.old.write_text(f'import os\nDEFAULT_DIR = (r"{self.oldbase}")\n', encoding="utf-8")
+        self.before = self.old.read_bytes()
+
+    def install(self, *args, env=None):
+        e = {k: v for k, v in os.environ.items() if k != "IA_LOCK_DIR"}
+        e.update(env or {})
+        return subprocess.run([PY, "-I", str(INSTALL), "--home", str(self.home), *args],
+                              capture_output=True, text=True, env=e)
+
+    def live_ticket(self, queue):
+        me = runpy.run_path(str(TOOL))["me"]()
+        queue.mkdir(parents=True, exist_ok=True)
+        (queue / "00000000000000000001-1.json").write_text(
+            '{"lane": "x/lane/y", "pid": %d, "born": %d}' % (me["pid"], me["born"]), encoding="utf-8")
+
+    def assertUntouched(self):
+        self.assertEqual(self.old.read_bytes(), self.before)
+        self.assertFalse((self.home / ".test-lock" / "lock.py").exists())
+        self.assertFalse(Path(str(self.old) + ".pre-forwarder").exists())
+
+    def test_install_refuses_while_someone_is_in_line_at_the_new_base(self):  # I2
+        self.live_ticket(self.home / ".test-lock" / "state" / "pytest.lock.queue")
+        p = self.install()
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("in line", p.stderr)
+        self.assertFalse((self.home / ".test-lock" / "lock.py").exists())
+
+    def test_retire_swaps_the_old_file_for_the_forwarder(self):
+        p = self.install("--retire", str(self.old))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("retired", p.stdout)
+        self.assertEqual(self.old.read_bytes(), (HERE / "forwarder.py").read_bytes())
+        self.assertEqual(Path(str(self.old) + ".pre-forwarder").read_bytes(), self.before)
+        self.assertFalse((self.oldbase / "pytest.lock").exists())
+        self.assertTrue((self.home / ".test-lock" / "lock.py").is_file())
+        self.assertTrue((self.home / ".test-lock" / "state").is_dir())
+        self.assertFalse(Path(str(self.old) + ".new").exists())
+
+    def test_retire_keeps_an_existing_pre_forwarder_copy(self):
+        keep = Path(str(self.old) + ".pre-forwarder")
+        keep.write_text("earlier", encoding="utf-8")
+        p = self.install("--retire", str(self.old))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(keep.read_text(encoding="utf-8"), "earlier")
+        self.assertEqual(Path(str(self.old) + ".pre-forwarder.1").read_bytes(), self.before)
+
+    def test_retire_refuses_while_the_old_lock_is_held(self):
+        (self.oldbase / "pytest.lock").mkdir()
+        p = self.install("--retire", str(self.old))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("held", p.stderr)
+        self.assertTrue((self.oldbase / "pytest.lock").is_dir())  # not ours to remove
+        self.assertUntouched()
+
+    def test_retire_refuses_while_the_old_queue_has_a_live_ticket(self):
+        self.live_ticket(self.oldbase / "pytest.lock.queue")
+        p = self.install("--retire", str(self.old))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("old queue", p.stderr)
+        self.assertFalse((self.oldbase / "pytest.lock").exists())  # the guard is gone again
+        self.assertUntouched()
+
+    def test_retire_refuses_an_unreadable_old_ticket(self):
+        q = self.oldbase / "pytest.lock.queue"
+        q.mkdir()
+        (q / "1-1.json").write_text("{not json", encoding="utf-8")
+        p = self.install("--retire", str(self.old))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertFalse((self.oldbase / "pytest.lock").exists())
+        self.assertUntouched()
+
+    def test_retire_honours_ia_lock_dir_over_default_dir(self):
+        other = self.d / "other"
+        (other / "pytest.lock").mkdir(parents=True)
+        p = self.install("--retire", str(self.old), env={"IA_LOCK_DIR": str(other)})
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertTrue((other / "pytest.lock").is_dir())
+        self.assertUntouched()
+
+    def test_retire_without_a_known_base_changes_nothing(self):
+        self.old.write_text("import os\n", encoding="utf-8")
+        self.before = self.old.read_bytes()
+        p = self.install("--retire", str(self.old))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("DEFAULT_DIR", p.stderr)
+        self.assertUntouched()
+
+    def test_the_guard_is_removed_when_the_install_raises(self):
+        spec = importlib.util.spec_from_file_location("install_under_test", INSTALL)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        m.FORWARDER = self.d / "no-such-forwarder.py"
+        old_env = os.environ.pop("IA_LOCK_DIR", None)
+        try:
+            with self.assertRaises(FileNotFoundError):
+                m.main(["--home", str(self.home), "--retire", str(self.old)])
+        finally:
+            if old_env is not None:
+                os.environ["IA_LOCK_DIR"] = old_env
+        self.assertFalse((self.oldbase / "pytest.lock").exists())
+        self.assertEqual(self.old.read_bytes(), self.before)
+
+    def test_the_guard_is_held_at_the_moment_of_the_swap(self):
+        spec = importlib.util.spec_from_file_location("install_under_test2", INSTALL)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        seen = []
+        real = m.os.replace
+
+        def spy(a, b):
+            seen.append((self.oldbase / "pytest.lock").is_dir())
+            return real(a, b)
+
+        old_env = os.environ.pop("IA_LOCK_DIR", None)
+        m.os.replace = spy
+        try:
+            self.assertEqual(m.main(["--home", str(self.home), "--retire", str(self.old)]), 0)
+        finally:
+            m.os.replace = real
+            if old_env is not None:
+                os.environ["IA_LOCK_DIR"] = old_env
+        self.assertEqual(seen, [True])
+        self.assertFalse((self.oldbase / "pytest.lock").exists())
+
+
+class Forwarder(Case):
+    def run_fwd(self, *args):
+        e = {**os.environ, "USERPROFILE": str(self.d), "HOME": str(self.d)}
+        return subprocess.run([PY, "-I", str(HERE / "forwarder.py"), *args], capture_output=True, text=True, env=e)
+
+    def test_not_installed_exits_75_and_runs_nothing(self):
+        p = self.run_fwd("run", "--", "x")
+        self.assertEqual(p.returncode, 75, p.stdout + p.stderr)
+        self.assertIn("not installed", p.stderr)
+        self.assertEqual(p.stdout, "")
+
+    def test_installed_passes_arguments_and_exit_code_through(self):
+        t = self.d / ".test-lock"
+        t.mkdir()
+        (t / "lock.py").write_text("import sys\nprint(sys.argv[1:])\nsys.exit(7)\n", encoding="utf-8")
+        p = self.run_fwd("a", "--b", "c d")
+        self.assertEqual(p.returncode, 7, p.stdout + p.stderr)
+        self.assertIn("['a', '--b', 'c d']", p.stdout)
 
 
 if __name__ == "__main__":
