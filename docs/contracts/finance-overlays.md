@@ -24,7 +24,9 @@ The rules, the same for every kind:
 - **Replace, whole.** A row in your overlay replaces a seed row with the same key. Nothing is merged
   field by field; your row must carry its complete definition.
 - **Delete with a tombstone.** A file holding the key and `deleted: true` removes that row. A
-  tombstone for a key that no earlier layer ships is an error, not a no-op.
+  tombstone for a key that no earlier layer ships is an error, not a no-op. One exception: the measure
+  row of a built-in that answers in money cannot be tombstoned, because it declares the `unit`. Replace
+  it with a full row that declares `unit`.
 - **Unset means no overlay.** If the variable is not set, only seed rows load. A variable pointing at
   an existing empty directory also means "none". A path that does not exist is read as empty with
   no error, so a misspelt path silently adds nothing. Check the spelling.

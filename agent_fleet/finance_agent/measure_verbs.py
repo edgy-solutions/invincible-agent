@@ -68,6 +68,7 @@ import hashlib
 import importlib
 import importlib.util
 import inspect
+import logging
 import os
 import re
 from dataclasses import dataclass, field
@@ -93,15 +94,20 @@ try:  # the declared fiscal calendars, with the same two-way import
 except ImportError:
     from agent_fleet.finance_agent import fiscal_calendar as _fiscal_calendar
 try:  # engine-fin's own rule ids, with the same two-way import
+    import asset_inputs as _asset_inputs
     from asset_inputs import (EVIDENCE_THROUGH, EVIDENCE_WORDS, RULES as _FIN_RULES,
                               period_phrase as _period_phrase, hierarchy_levels as _hierarchy_levels,
                               extra_keys as _extra_keys,
                               ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
 except ImportError:
+    from agent_fleet.finance_agent import asset_inputs as _asset_inputs
     from agent_fleet.finance_agent.asset_inputs import (
         EVIDENCE_THROUGH, EVIDENCE_WORDS, RULES as _FIN_RULES, period_phrase as _period_phrase,
         hierarchy_levels as _hierarchy_levels, extra_keys as _extra_keys,
         ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
+
+_log = logging.getLogger(__name__)
+
 
 def _default_seed_dir() -> Path:
     """`<repo>/policy/measure_verbs`, found by walking up rather than counting levels: in the
@@ -168,7 +174,7 @@ _SOURCES = frozenset({SOURCE_ASSET, SOURCE_SEED})
 _SOURCE_KEYS = frozenset({"measure_id", "source", "reason", "ratified_by"})
 #: A built-in's row may also list it (`name` and `description`, together): the askable list.
 _BUILTIN_ROW_KEYS = _SOURCE_KEYS | {"name", "description", "example_ask", "group_label",
-                                  "explanations", "default_version", "inputs"}
+                                  "explanations", "default_version", "inputs", "unit"}
 #: The built-ins whose row may opt in to `group_by` / `filter` (design note section 3.2): each reads
 #: one Decimal per keyword from a state, so a grouping runs the same function once per group.
 GROUPABLE_BUILTINS = frozenset({"fin_performance_indices"})
@@ -272,6 +278,10 @@ class SourceRow:
     #: True when it declares `filter`. Only a groupable built-in's row may (`GROUPABLE_BUILTINS`).
     group_by_max: int = 0
     filterable: bool = False
+    #: The unit the verb's answer is in, declared by the row: the seed's literal code on a `source: seed`
+    #: row, `contract` on a `source: asset` row (the dataset contract's currency). "" = the verb answers no
+    #: unit (a ratio, a lookup).
+    unit: str = ""
 
     @property
     def controls(self) -> tuple[str, ...]:
@@ -495,6 +505,24 @@ def _source(raw: dict) -> tuple[str, str, str]:
         raise ValueError(f"row carries {stray} with source {source!r}; they say why a measure "
                          f"reads the seed, and only a `source: seed` row does")
     return source, "", ""
+
+
+def _unit(raw: dict, source: str) -> str:
+    """A built-in's `unit`, "" when the row declares none. A `source: seed` row says exactly the seed's
+    currency (its figures are in dollars); a `source: asset` row says exactly `contract` (the currency is the
+    one its dataset contract declares, never written in a row)."""
+    if "unit" not in raw:
+        return ""
+    unit, mid = raw["unit"], raw["measure_id"]
+    if not isinstance(unit, str):
+        raise ValueError(f"measure_id {mid!r}: `unit` must be a string, not {unit!r}")
+    allowed = _measures.SEED_CURRENCY if source == SOURCE_SEED else _measures.CONTRACT
+    if unit != allowed:
+        why = ("the seed's figures are in dollars" if source == SOURCE_SEED else
+               "the currency is the one its dataset contract declares, never written in a row")
+        raise ValueError(f"measure_id {mid!r} (source: {source}): `unit` is {unit!r}; a `source: {source}` "
+                         f"row says exactly {allowed!r}: {why}")
+    return unit
 
 
 def _default_version(raw: dict) -> str:
@@ -1080,7 +1108,8 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
             raise ValueError(f"a built-in's row carries {', '.join('`'+k+'`' for k in sorted(extras))} only with `name` and "
                              f"`description`: they describe a listing, and this row lists nothing")
         group_by_max, filterable = _builtin_controls(raw["measure_id"], raw) if "inputs" in raw else (0, False)
-        return SourceRow(raw["measure_id"], *_source(raw),
+        source_fields = _source(raw)
+        return SourceRow(raw["measure_id"], *source_fields, unit=_unit(raw, source_fields[0]),
                          name=raw.get("name", "").strip(), description=raw.get("description", "").strip(),
                          explanations=explanations, default_version=default_version,
                          group_by_max=group_by_max, filterable=filterable, **extras)
@@ -1396,6 +1425,48 @@ def load_measure_sources(
     return [r for r in _compose(policy_dir, overlay_dirs, builtins) if isinstance(r, SourceRow)]
 
 
+def answer_source(row: "SourceRow | MeasureVerbRow | None") -> Optional[str]:
+    """What a verb whose row is `row` answers from in this deployment: None when `FIN_DATASET_URN` is
+    unset (the seed, and the answer names no source), `SOURCE_SEED` when the row says `source: seed`,
+    else `SOURCE_ASSET`. The same rule `main._measure_source` applies; a pure function of the
+    deployment's settings and the row, so a process that is not the engine reads the same answer."""
+    if _asset_inputs.dataset_urn() is None:
+        return None
+    if row is not None and row.source == SOURCE_SEED:
+        return SOURCE_SEED
+    return SOURCE_ASSET
+
+
+def row_unit(row: "SourceRow | MeasureVerbRow | None") -> str:
+    """The unit a verb's row declares: `SourceRow.unit`; "" for no row or a declared (non-built-in) row."""
+    return row.unit if isinstance(row, SourceRow) else ""
+
+
+def unit_of_source(row: "SourceRow | MeasureVerbRow | None", kind: Optional[str]) -> Optional[str]:
+    """The unit an answer of the verb whose row is `row`, from a source of `kind`, is in when no row of the
+    answer says one. None for a verb whose row declares no unit (a ratio). A literal code is returned as is.
+    `contract` over the asset is the dataset contract's currency (`contract_currency`: USD for one release
+    when the contract declares none); `contract` over the seed, or no source, is the seed's.
+
+    Raises `asset_inputs.AssetUnavailable` when the named contract cannot be read: never a guess."""
+    declared = row_unit(row)
+    if not declared:
+        return None
+    if declared != _measures.CONTRACT:
+        return declared
+    if kind == SOURCE_ASSET:
+        return _asset_inputs.contract_currency(_asset_inputs.dataset_contract())
+    return _measures.SEED_CURRENCY
+
+
+def declared_unit(fn: str, row: "SourceRow | MeasureVerbRow | None") -> Optional[str]:
+    """The unit `fn` answers in under this deployment, before any answer: the menu's unit, and the one
+    the engine states for an answer with no rows (`main._answer_unit`). `row` is the verb's row from
+    `load_measure_sources` (None: no row names it). Raises `asset_inputs.AssetUnavailable` when the
+    named contract cannot be read; a caller that lists units shows none and logs why."""
+    return unit_of_source(row, answer_source(row))
+
+
 def _engine_main():
     try:
         from agent_fleet.finance_agent import main as _main
@@ -1415,11 +1486,13 @@ def load_askable_builtins(
     overlay_dirs: list[Path] | None = None,
     *,
     builtins: tuple[Iterable[str], Iterable[str]] | None = None,
+    unreadable: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """The built-ins a row lists (a row with a `name`), in the shape of the askable list.
 
     `phrasings` are the verb's routing synonyms and `cells` the engine's own `DOMAINS`, both read
     from `main`: a built-in is not cell-gated, and a phrasing offered here routes to its own verb.
+    A verb whose unit could not be read (contract unavailable) is appended to `unreadable`, if given.
     """
     _main = _engine_main()
     by_fn = {v["fn"]: v for v in _main.VERBS}
@@ -1433,10 +1506,18 @@ def load_askable_builtins(
                  # pick directly; the served `/askable_measures` entry does not carry it.
                  "subject": by_fn[r.measure_id]["input_uri"]}
         # Optional keys, present only with a value. A built-in declares no shape, so none is served;
-        # a unit is the engine's own (`VALUE_UNIT` says which verbs have one), declared and never inferred.
-        # Until the menu reads the dataset contract's currency, a money verb's unit is the undeclared one.
-        for k, v in (("example_ask", r.example_ask), ("group_label", r.group_label),
-                     ("unit", _measures.UNDECLARED_CURRENCY if r.measure_id in _measures.VALUE_UNIT else "")):
+        # a unit is the ROW's own (`unit:` says which verbs have one), declared and never inferred.
+        # The unit is `declared_unit`'s: one rule for the menu and the engine. A contract that cannot
+        # be read leaves the entry with no unit (and a warning); a currency is never guessed.
+        try:
+            unit = declared_unit(r.measure_id, r)
+        except _asset_inputs.AssetUnavailable:
+            unit = None
+            if unreadable is not None:
+                unreadable.append(r.measure_id)
+            _log.warning("askable measure %s shows no unit: the dataset contract cannot be read",
+                         r.measure_id)
+        for k, v in (("example_ask", r.example_ask), ("group_label", r.group_label), ("unit", unit)):
             if v:
                 entry[k] = v
         out.append(entry)

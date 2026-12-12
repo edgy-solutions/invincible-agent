@@ -372,6 +372,9 @@ exactly; no unit means dimensionless). Today an output has none of these keys; a
 entries declare a `unit` for drawing only. Do not write `refers_to` or `calendar: dataset` in a measure
 row: the loader's keys for a row do not include them.
 
+An output row's money measure may say `unit: contract` instead of a literal: the dataset contract's
+declared currency (ruled 2026-12-06; dollars, with a warning, for one release where none is declared).
+
 ### When it refuses
 
 Each quote below was copied from the code; its place is in the comment beside it.

@@ -1,7 +1,7 @@
 # One record is one live hazard with no owned, field-verified mitigation, from find_orphaned_hazards; `entity_id` is
-# the hazard's id (`hazard_id`). `contribution` is the days the hazard has gone unattended. Days
-# open is a real quantity: it sums across hazards and each hazard's share of the total means
-# something, so it is additive over `entity_id`.
+# the hazard's id (`hazard_id`). `contribution` is the days the hazard has gone unattended. Per R-135
+# (the architect's ruling of 2026-12-08, flag 12 of the reducer test list) it is not offered as a sum
+# across hazards, so `additive_over` is empty: sum and average are refused, and rank stays.
 output: http://internal/sustainment/safety#OrphanedHazardSet
 grain: [entity_id]
 dimensions:
@@ -9,5 +9,6 @@ dimensions:
     label: Hazard
     refers_to: {class: http://internal/sustainment/safety#Hazard}
 period: none
+max_n: 10
 measures:
-  contribution: {label: Days unattended, unit: days, additive_over: [entity_id]}
+  contribution: {label: Days unattended, unit: days, additive_over: []}

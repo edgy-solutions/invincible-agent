@@ -35,6 +35,7 @@ import os
 import sys
 from contextlib import asynccontextmanager, contextmanager
 import threading
+import time
 from datetime import datetime, timezone
 from decimal import Context, Decimal
 from typing import Any, Callable, Iterable, NamedTuple, Optional
@@ -186,19 +187,19 @@ STATE = build_seed()
 
 
 def _answer_unit(fn: str, rows: list[dict[str, Any]], source: Optional[dict[str, Any]]) -> Optional[str]:
-    """The unit a money verb's answer is in: the one its rows carry. No rows: the dataset contract's
-    currency when the answer's `data_source` is an asset, else the seed's. None for a verb that
-    declares no unit (a ratio). Rows of two units cannot come from one state: raise, never pick."""
-    if fn not in measures.VALUE_UNIT:
+    """The unit a money verb's answer is in: the one its rows carry. No rows: the unit of the answer's
+    `data_source` (`measure_verbs.unit_of_source`, the rule the menu reads through `declared_unit`).
+    None for a verb whose measure row declares no `unit` (a ratio). Rows of two units cannot come from one
+    state: raise, never pick."""
+    row = SOURCES.get(fn)
+    if not measure_verbs.row_unit(row):
         return None
     units = {u for r in rows if (u := r.get("value_unit")) is not None}
     if len(units) > 1:
         raise RuntimeError(f"{fn} answered in more than one unit: {sorted(units)}")
     if units:
         return next(iter(units))
-    if source is not None and source["kind"] == "asset":
-        return asset_inputs.contract_currency(asset_inputs.dataset_contract())
-    return measures.SEED_CURRENCY
+    return measure_verbs.unit_of_source(row, None if source is None else source["kind"])
 
 
 def _series_in(series: list[dict[str, Any]], unit: Optional[str]) -> list[dict[str, Any]]:
@@ -739,9 +740,10 @@ def _check_default_versions(sources: Optional[dict[str, Any]] = None,
 
 
 def _check_output_rows() -> None:
-    """Boot: the built-ins' `VALUE_UNIT` and `SERIES` agree with the output rows (`output_rows_check`).
-    A missing row, a row that does not load, or any disagreement raises, naming it. Never at request time."""
-    problems = output_rows_check.check_builtin_rows(_output_rows.load_output_rows())
+    """Boot: the built-ins' measure rows (`SOURCES`: which verbs declare a `unit`) and `SERIES` agree with the
+    output rows (`output_rows_check`). A missing row, a row that does not load, or any disagreement raises,
+    naming it. Never at request time."""
+    problems = output_rows_check.check_builtin_rows(_output_rows.load_output_rows(), SOURCES)
     if problems:
         raise RuntimeError("the output rows disagree with the built-in verbs: " + "; ".join(problems))
 
@@ -790,12 +792,13 @@ def _measure_source(fn: str, params: dict[str, Any], receipts: list[dict[str, An
     opted-in declared state row: the asset read then returns `[(group, state)]` instead of one state.
     A `source: seed` row never carries them (refused at load), and an unset flag never reaches them
     (the dimensions are refused before the read)."""
-    urn = asset_inputs.dataset_urn()
-    if urn is None:
+    kind = measure_verbs.answer_source(DECLARED.get(fn) or SOURCES.get(fn))  # the rule the menu reads
+    if kind is None:
         return STATE, None
-    seed = _seed_row(fn)
-    if seed is not None:
+    if kind == measure_verbs.SOURCE_SEED:
+        seed = _seed_row(fn)
         return STATE, {"kind": "seed", "reason": seed.source_reason, "ratified_by": seed.ratified_by}
+    urn = asset_inputs.dataset_urn()
     return _asset_state(urn, params, receipts, version, **(controls or {})), {"kind": "asset", "urn": urn}
 
 
@@ -1442,11 +1445,11 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         # THE KEY THE BRIEF CITES (`fin_program_brief.py` reads `artifact_id`). Absent, every
         # finding carried `artifact: null`. Content-addressed — see `_artifact_id`.
         "artifact_id": _artifact_id(fn, asked, rows),
-        # DECLARED, NEVER INFERRED. A verb absent from VALUE_UNIT emits no such key and the
-        # renderer keeps showing a bare number rather than guessing a currency this payload
-        # never sent — which is why `fin_performance_indices` has none: CPI is a ratio, and
-        # a dollar sign on 0.85 is a lie the producer told.
-        **({"value_unit": unit} if fn in measures.VALUE_UNIT else {}),
+        # DECLARED, NEVER INFERRED. The verb's measure ROW declares the unit; a verb whose row declares
+        # none emits no such key and the renderer keeps showing a bare number rather than guessing a
+        # currency this payload never sent — which is why `fin_performance_indices`'s row declares none:
+        # CPI is a ratio, and a dollar sign on 0.85 is a lie the producer told.
+        **({"value_unit": unit} if measure_verbs.row_unit(SOURCES.get(fn)) else {}),
         **({"value_label": measures.VALUE_LABEL[fn]} if fn in measures.VALUE_LABEL else {}),
         # MULTI_SERIES only. Same absent-means-silent rule: a verb that declares no series
         # sends no `series` key, and the archetype refuses rather than guessing which of its
@@ -3597,14 +3600,52 @@ def _require_visible(program_id: Any, caller: str) -> None:
         )
 
 
+class _GrantCache:
+    """A small TTL cache of a caller's held domains, keyed by the stripped caller string.
+
+    Every filled pick walks the caller's grants in the directory (one call for the groups plus one
+    per group); a withdrawn grant takes effect here within `ttl_s`, the bound engine O keeps too
+    (`ENGINE_O_GRANT_TTL_S`). A lookup that raises is NOT cached; an empty holding is. A ttl of
+    zero or less turns the cache off.
+    """
+
+    def __init__(self, ttl_s: float | None = None, clock=time.monotonic):
+        if ttl_s is None:
+            try:
+                ttl_s = float(os.getenv("ENGINE_F_GRANT_TTL_S", "30"))
+            except ValueError:
+                ttl_s = 30.0
+        self.ttl_s = ttl_s
+        self._clock = clock
+        self._rows: dict[str, tuple[float, frozenset[str]]] = {}
+
+    def get(self, caller: str, walk) -> frozenset[str]:
+        """The caller's domains; raises whatever `walk` raises and stores nothing."""
+        now = self._clock()
+        if self.ttl_s > 0:
+            hit = self._rows.get(caller)
+            if hit is not None and now - hit[0] < self.ttl_s:
+                return hit[1]
+        held = frozenset(str(d).upper() for d in walk(caller))
+        if self.ttl_s > 0:
+            self._rows[caller] = (now, held)
+        return held
+
+    def clear(self) -> None:
+        self._rows.clear()
+
+
+_GRANT_CACHE = _GrantCache()
+
+
 def _held_domains(caller: str) -> frozenset[str]:
-    """The domains `caller` holds, from the directory. A service holds none (it is never a
-    program member either) and an empty caller holds none, both without a lookup.
-    `httpx.HTTPError` propagates."""
+    """The domains `caller` holds, from the directory (cached for `ENGINE_F_GRANT_TTL_S`, 30 s). A
+    service holds none (it is never a program member either) and an empty caller holds none, both
+    without a lookup. `httpx.HTTPError` propagates and is not cached."""
     caller = (caller or "").strip()
     if not caller or caller.startswith("svc:"):
         return frozenset()
-    return frozenset(str(d).upper() for d in entitled_domains(caller))
+    return _GRANT_CACHE.get(caller, lambda c: entitled_domains(c))
 
 
 def _require_cell(fn: str, caller: str) -> None:

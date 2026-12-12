@@ -2210,6 +2210,91 @@
         "title": "EvidenceRef",
         "type": "object"
       },
+      "ExampleQuestion": {
+        "properties": {
+          "cells": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "verb": {
+            "title": "Verb",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "verb",
+          "engine",
+          "cells"
+        ],
+        "title": "ExampleQuestion",
+        "type": "object"
+      },
+      "ExampleQuestionsResponse": {
+        "properties": {
+          "cell_source": {
+            "title": "Cell Source",
+            "type": "string"
+          },
+          "composed": {
+            "title": "Composed",
+            "type": "boolean"
+          },
+          "domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "examples": {
+            "items": {
+              "$ref": "#/components/schemas/ExampleQuestion"
+            },
+            "title": "Examples",
+            "type": "array"
+          },
+          "invalid": {
+            "items": {
+              "$ref": "#/components/schemas/MenuBlockInvalid"
+            },
+            "title": "Invalid",
+            "type": "array"
+          },
+          "persona": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona"
+          }
+        },
+        "required": [
+          "composed",
+          "examples",
+          "invalid",
+          "persona",
+          "domains",
+          "cell_source"
+        ],
+        "title": "ExampleQuestionsResponse",
+        "type": "object"
+      },
       "ExportAnswer": {
         "properties": {
           "artifact_id": {
@@ -7598,6 +7683,77 @@
           }
         ],
         "summary": "Electric Shape Proxy"
+      }
+    },
+    "/example_questions": {
+      "get": {
+        "description": "The example questions this caller can try, for discovery: typed text, each declared by an\nengine in `agent_fleet/<engine>/examples.yaml` together with the verb it should route to. An\nexample is listed only when the caller holds a domain in its engine's cells, the cell gate\nthe engine refuses on, so the list never offers a question the caller would be refused. The\nengine still refuses on its own gate; this filter is for discovery, not authority.\n\nBuilt from files baked into the image, with no engine call and no model call. Separate from\n`/askable_measures`: an example is typed text that goes through routing, while an askable\nmeasure is picked and asked without routing. An example names no program, account, customer\nor person; the engine asks for the program after routing.\n\nThe cell is resolved by the ask's own rule (`_resolve_ask_cell`), as `/askable_measures`\ndoes: with neither param, the caller's default cell; with params, every domain must be held\nunder the persona, else 400 / 403, never narrowed silently.\n\nThe examples are read from the image, so until engine registration carries them (after #711)\nthe list can name an engine that is not running. `composed: false` means nothing was read; it\nnever means \"none\". A file that breaks the form is left out, named in `invalid` and logged at\nERROR.",
+        "operationId": "get_example_questions_example_questions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "active_persona",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Active Persona"
+            }
+          },
+          {
+            "in": "query",
+            "name": "active_domains",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Active Domains"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExampleQuestionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Example Questions"
       }
     },
     "/export/cdrl": {

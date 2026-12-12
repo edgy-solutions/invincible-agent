@@ -10,6 +10,17 @@ dimensions:
   configuration: {label: "Configuration", refers_to: attribute}
   as_of: {label: "As of", refers_to: value}
 period: none
+# A part that is known and used in no end item contributes zero end items (architect, 2026-12-09,
+# option B). unknown_part is never listed: it is also the answer for a part whose end items are all
+# withheld, so counting it as zero would treat hidden as none.
+empty_when: [no_usage]
+# The wording is the architect's ruling of 2026-12-10: the person must not be able to tell "this part
+# doesn't exist" from "this part exists but you can't see it" (unknown and hidden read the same), and
+# a zero must not claim more than the person is allowed to know. "among those you can read" is
+# essential in both sentences.
+empty_text: "No end items use part {part} among those you can read. It is counted as 0."
+not_found_when: [unknown_part]
+not_found_text: "The count was not made: part {part} was not found among the parts you can read."
 measures:
   qty_per: {label: "Qty per", unit: "each", additive_over: []}
   population: {label: "Population", unit: "each", additive_over: []}

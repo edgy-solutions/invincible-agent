@@ -4359,6 +4359,512 @@ question set `questions-r2-b.yaml`). A PR:
 
 ---
 
+## R-125 — THE FOR-EACH CAP: 20 BY DEFAULT, DECLARED IN THE DEPLOYMENT'S POLICY; A REDUCTION OVER A LARGER SET IS REFUSED
+
+**RULED 2026-12-07.** Source: the architect, relayed by the owner. The ruling, verbatim:
+
+> *"Cap of 20: on record here. The default is 20, declared in the deployment's policy, and a
+> reduction over a larger set is refused."*
+
+**The rule.**
+- The cap on a "for each" follow-on (ADR-0011, revision 2026-12-07) is a policy value. It is
+  declared in the deployment's policy, and its default is 20. It is not a constant in code.
+- A reduction over the set, meaning a sum, a count or a ranking across the rows, is refused when
+  the set is larger than the cap. It is never computed over part of the set.
+
+**What it does NOT decide.**
+- **A plain "for each" that reaches the cap.** ADR-0011 proposes that it shows the first 20 and
+  says how many were not run. That is the ADR's text, and the ADR stays Proposed.
+- **ADR-0011's design as a whole.** This entry records one value and one refusal inside it.
+
+**Recorded in:** `docs/adr/ADR-0011-multi-spo-routing.md`, section "The cap" of the 2026-12-07
+revision (#714).
+
+---
+
+## R-126 — A ROW WHOSE ONLY CLASS-VALUED KEY IS ITS FISCAL PERIOD OFFERS NO FOLLOW-ON
+
+**RULED 2026-12-07.** Source: the architect, relayed by the owner. The ruling, verbatim:
+
+> *"A row whose only class-valued key is its fiscal period offers no follow-on. A set of periods
+> combines along the time axis and is handled by the period setting, not 'for each'."*
+
+This answers the open question that ADR-0011's revision of 2026-12-07 left as "Proposed here, not
+yet ruled" (#714).
+
+**The rule.**
+- An output row offers a follow-on only through a class-valued key other than its `period`. A row
+  whose only class-valued key is the `period` offers none.
+- Combining several periods is the period setting's job, along the time axis. It is never a "for
+  each" over periods.
+
+At `aad5d481` this covers 4 of the 36 rows in `policy/outputs/`. That count belongs to that commit;
+recount it before citing it at a later one.
+
+**What it does NOT decide.** Rows that carry another class-valued key besides the period. Their
+follow-ons fall under ADR-0011's general rule, which stays Proposed.
+
+**Recorded in:** ADR-0011, merged in #715 at `0814291a`.
+
+---
+
+## R-127 — A FIXTURE THAT REPORTS A MISLEADING SKIP IS FIXED IN THE TEST, NOT IN CI
+
+**RULED 2026-12-07.** Source: the architect, relayed by the owner. The ruling, verbatim except
+that the lanes are named by role:
+
+> *"[The finance lane's] skip follow-up: yes, do it, and it replaces the CI fix I ruled. [The
+> finance lane's] measurement is right and [the reviewer's] note was wrong: CI already guards the
+> euro path. The small test-only PR that stops the fixture reporting misleading skips can be
+> written and merged now, since it touches no running system."*
+
+**SUPERSEDES** the CI fix relayed earlier on 2026-12-07, which was to follow the 2026-12-09 window.
+That fix rested on a reviewer's note that CI skipped the euro-path cases. The note was wrong, and
+corrections are posted on #709 and #712.
+
+**The facts behind it.** The `world` fixture is parametrized over two contracts
+(`tests/finance/test_a_declared_dimension_resolves_for_its_programs_members.py`). The `ew` fixture
+skips only when the contract is not `ev_fixture` (`tests/finance/test_a_contract_declares_its_currency.py`).
+So the skips CI reports are the other contract's half, and the euro-path cases run on CI.
+
+**The rule.**
+- A fixture whose skips read as missing coverage is fixed in the test, so that it stops reporting
+  those skips. CI is not changed for it.
+- A test-only PR that touches no running system may merge during a hold on rolls and model calls.
+
+---
+
+## R-128 — THE REVIEW PANE TAKES THE PINNED-ROW GAP FIX; THE FIVE-LINE DEFAULT CARD HEIGHT STAYS
+
+**RULED 2026-12-07.** Source: the architect, relayed by the owner. The ruling, verbatim except
+that the repo is named by role:
+
+> *"[The frontend's] review pane: fix it too. It has the same gap under the pinned row and gets the
+> same fix. The five-line default card height stays."*
+
+**The rule.**
+- The frontend's review pane gets the same fix as the gap under the pinned row.
+- The fix leaves the default card height at five lines.
+
+**Built by:** the frontend repo (`cortex-ui`). No PR was open at the time of writing.
+
+---
+
+## R-129 — STAGE 3 OF A PROMPT-CHANGE TEST RUNS THE 563 COMMITTED QUESTIONS, ON THE OWNER'S WORD
+
+**RULED 2026-12-07,** on top of the prompt-change protocol of 2026-12-06. Source: the architect,
+relayed by the owner. The 2026-12-06 protocol was relayed without verbatim wording. The 2026-12-07
+rulings, verbatim:
+
+> *"Stage 3 uses the 563 committed questions, so anyone can rerun it from the repository."*
+>
+> *"Stage 3 (563 calls) still waits on your word after the 9th."* ("Your word" is the owner's.)
+
+**The protocol (2026-12-06), as relayed.** A prompt change is tested alone, one fix per run,
+through the real generated BAML client at every stage:
+1. **Stage 1:** the question that shows the problem, the changed call only, 5 repeats. What counts
+   as fixed is written down beforehand. Up to 60 calls; stop if it is not fixed.
+2. **Stage 2:** about 10 neighbouring questions. Up to 200 calls.
+3. **Stage 3:** only on the owner's word, over the 563 committed questions in
+   `tests/eval/question_sets/baseline-563.yaml`.
+
+**What it does NOT decide.** When stage 3 runs. That waits on the owner after 2026-12-09.
+
+---
+
+## R-130 — A GRAPH MANIFEST DECLARES ITS CAPABILITY IN THE SDK'S MANIFEST MODEL
+
+**RULED 2026-12-08.** Source: the architect, relayed by the owner. The ruling, verbatim:
+
+> *"Graph manifests: choice (a). The SDK adds capability to the manifest model; #711 leaves draft
+> once that SDK release is pinned."*
+
+**The choices it settles** (Lane 1's #711 packet of 2026-12-07). Two verbs, `finProgramBrief` and
+`costLotCostingReview`, are declared by manifests in `policy/graphs/`. The manifest model belongs
+to the SDK (`iagent_mesh.graph_manifest`) and refuses unknown keys, so a manifest can't carry a
+`capability` line today. The three options were:
+- (a) the SDK adds the field;
+- (b) graph_host keeps a separate table from graph id to capability;
+- (c) a key carried outside the model and removed before the model reads the manifest.
+
+**The rule.**
+- The SDK adds `capability` to the graph manifest model. iagent bumps its SDK pin and
+  regenerates the manifest JSON schema in the same PR.
+- #711 stays a draft until that SDK release is pinned. Until then, the capability-file generator
+  refuses on exactly these two verbs.
+- No separate map from graph id to capability, and no key outside the model.
+
+**What it does NOT decide.** When the SDK release ships. That is the SDK lane's.
+
+---
+
+## R-131 — AN OVERLAY MEASURE TAKES ITS ENGINE'S CAPABILITY BY DEFAULT
+
+**RULED 2026-12-08.** Source: the architect, relayed by the owner. The ruling, verbatim:
+
+> *"Overlay measures: each takes its engine's capability by default, as commit a5bcf094 already
+> does. This is the engine's own capability, not a hard-coded "program-finance" literal. A row may
+> declare its own later if a real case appears; no change to fin's row model now."*
+
+**The rule.**
+- A measure declared as a deployment overlay row is registered with the capability of the engine
+  that registers it. The value comes from the engine's own declaration, never from a literal
+  typed at the call site.
+- fin's overlay row model does not change now. A per-row capability is added only when a real
+  case needs one.
+
+**What it does NOT decide.** The shape of a per-row capability, if one is ever needed.
+
+**Recorded in:** #711. **One difference from the ruling's description of that commit:**
+`a5bcf094` gives an overlay row the engine's capability (`measure_verbs.ENGINE_CAPABILITY`) when
+the row declares none, as ruled. It *also* accepts an optional `policy.capability` and
+`policy.capability_reason` on the row, checked against `policy/capabilities.yaml`. It built that
+under the architect's 2026-12-07 wording, as quoted in #711: *"A deployment's own measure may
+declare a different one, but none shipped does."* **This ruling narrows that:** the per-row
+declaration waits for a real case. Under it, the per-row field comes out of #711 before #711
+leaves draft, unless the architect says otherwise.
+
+---
+
+## R-132 — THE EMBEDDING PIN MOVES IN LOCKSTEP IF THE ENDPOINT REPORTS THE TAG
+
+**RULED 2026-12-08.** Source: the architect, relayed by the owner. This is separate from R-130 and
+R-131. The ruling, verbatim:
+
+> *"Embedding pin (#717), separate from #711: if the endpoint reports the tagged name, pin in
+> lockstep. doc-tools pins the same named version and re-stamps its markers in the same roll; the
+> marker check stays an exact match; the one-time re-embed is accepted. If the endpoint still
+> reports the bare name, nothing more is needed. The host read that settles it waits for Chris's
+> word after the roll."*
+
+**The question it settles** (#717, decision A). A collection's marker names the embedding model,
+and iagent's reader refuses the collection when that name differs from the one the embed
+endpoint reports. The check is an exact string match. #717 pins the model to a named version
+(`nomic-embed-text:v1.5`). Nobody has measured what the endpoint reports for a tagged request.
+
+**The rule.**
+- **If the endpoint reports the tagged name:** doc-tools pins the same named version and re-stamps
+  its collection markers in the same roll as #717. The marker check stays an exact match; no
+  equivalence between the bare and tagged names is declared. The one-time re-embed this causes is
+  accepted.
+- **If the endpoint still reports the bare name:** nothing more is needed.
+- The model-host read that tells which case holds waits for the owner's word after the roll.
+
+**Related, from the same day's order:** whether the roll carrying #717 also sets the ontology
+refresh switch depends on whether the named version can be shown to be the same model as the
+host's `latest`. #717's description records what has and hasn't been shown.
+
+**What it does NOT decide.** When the host read is taken. That waits on the owner.
+
+---
+
+## R-133 — A ROW MAY SUM OVER THE SUBJECTS AN ANSWER WAS ASKED ABOUT
+
+**RULED 2026-12-08.** Source: the architect, relayed by the owner, on the reducer test list (flag 1). The words are recorded as given in the reducer-tests lane's test-list packet of 2026-12-07, section "Rulings of 8 December". The ruling, verbatim:
+
+> *"Flag 1: sum over a set of subjects when the subject is not in the grain. A row may list the
+> reserved name subject in additive_over. It means the subject the answer was asked about, and it
+> is matched by class like any other entry. The example "sum of Burn over the programs" stands,
+> for rows that declare it."*
+
+**The rule.**
+- `subject` is a reserved name in an output row's `additive_over`. It names the subject the answer was asked about, and it is matched by class like any other entry.
+- A row that lists it may be summed across a set of subjects even though the subject is not in its grain. A row that doesn't list it is refused as "not additive over subject".
+
+**What it does NOT decide.** Which shipped rows declare `subject`. None does yet.
+
+**Recorded in:** #736.
+
+---
+
+## R-134 — A SET'S CLAMPED SHORTFALL IS A ROLL-UP, NOT A REDUCER OR A GRAMMAR MAX
+
+**RULED 2026-12-08.** Source as R-133 (flag 9). The ruling, verbatim:
+
+> *"Flag 9: clamped shortfall of a set. No new reducer, and no max in the roll-up grammar. A
+> roll-up means: sum the declared components, then apply the measure's own formula in engine code.
+> For shortfall that gives max(0, Σrequired − Σcommitted). It is the same rule that makes a set's
+> CPI equal Σbcwp ÷ Σacwp. fin builds this; your tests pin it."*
+
+**The rule.**
+- No new reducer for a set's shortfall.
+- The roll-up grammar has no `max`. A roll-up sums the declared components, then applies the measure's own formula in engine code. The clamp is part of that formula and is applied after the sums.
+- The finance lane builds it; the reducer tests pin it.
+
+**What it does NOT decide.** The roll-up's other operators.
+
+**Recorded in:** #734 (being reworked to this ruling).
+
+---
+
+## R-135 — DAYS UNATTENDED ACROSS HAZARDS IS NOT OFFERED AS A SUM
+
+**RULED 2026-12-08.** Source as R-133 (flag 12). The ruling, verbatim:
+
+> *"Flag 12: days unattended across hazards. Not offered as a sum. additive_over becomes empty,
+> so sum and average are refused and rank stays. saf may reverse this if it shows a real use for
+> the total."*
+
+**The rule.**
+- The orphaned-hazard set's `contribution` row gets `additive_over: []`. `sum` and `average` are refused on it; `rank` stays.
+- The safety lane may reverse this by showing a real use for the total.
+
+**What it does NOT decide.** Any other safety row.
+
+**Recorded in:** #736 (the row change joined it at `168d1c15`, with the safety lane's go).
+
+---
+
+## R-136 — `max_n` IS AN OUTPUT-ROW KEY, AND `top_n` NEEDS IT
+
+**RULED 2026-12-08.** Source as R-133 (the same order). The ruling, verbatim:
+
+> *"Also from the same order: max_n becomes an allowed key in output rows, and top_n stays
+> refused on any row that doesn't declare it."*
+
+**The rule.**
+- `max_n` is an allowed key on an output row.
+- `top_n` is offered up to a row's own `max_n`, and refused on any row that doesn't declare it.
+
+**What it does NOT decide.** Which rows declare `max_n`, or its value. None does yet.
+
+**Recorded in:** #736.
+
+---
+
+## R-137 — A PART USED NOWHERE COUNTS AS ZERO; UNKNOWN OR HIDDEN BLOCKS THE COUNT, IN ONE WORDING
+
+**RULED 2026-12-09.** The ruling, verbatim:
+
+> *"Ruling: option B. Zero use counts as zero and is stated. Unknown or hidden blocks the count, with
+> one refusal wording for both so a hidden part is never revealed. Build it behind the existing
+> setting, with a test that the two refusals are identical."*
+
+**The rule.**
+- A part known and used in no end item counts as zero, and the zero is stated.
+- A part that is unknown or hidden blocks the count, with one refusal wording for both, so a hidden
+  part is never revealed.
+- Built behind the existing setting (`FOLLOW_ON_REDUCTIONS`, off by default), with a test that the
+  two refusals are identical.
+
+**Recorded in:** #746.
+
+---
+
+## R-138 — THE WORDING OF A ZERO AND OF A NOT-FOUND PART
+
+**RULED 2026-12-10.** The architect, via Chris. The two sentences, verbatim:
+
+> *"No end items use part {part} among those you can read. It is counted as 0."*
+>
+> *"The count was not made: part {part} was not found among the parts you can read."*
+
+The principle: the person must not be able to tell "this part doesn't exist" from "this part exists
+but you can't see it", and a zero must not claim more than the person is allowed to know. "The phrase
+'among those you can read' is essential in both."
+
+**The rule.**
+- The output row declares both texts (`empty_text`, and `not_found_when` with `not_found_text`); the
+  generic reduction names no engine reason code and never relays an engine's message.
+- `{part}` is the member's identifier: the last path segment of the member IRI, taken from the
+  row of the answer the follow-on ran from, so it is the same for an unknown part and a hidden part.
+
+**What it does NOT decide.** Q2: whether the row or the reduction code lists the empty refusals is
+still with the architect. If it is ruled the other way, the texts move with the declaration.
+
+**Recorded in:** #749.
+
+---
+
+## R-139 — THE RELEASER IS THE LAST APPROVER
+
+**RULED 2026-12-10.** The architect, via Chris, recording today's rulings. The ruling, verbatim:
+
+> *"releaser is the last approver"*
+
+It rests on the architect's ruling of 2026-10-28, which was never recorded here until now:
+
+> *"the supervisor's approval is the release."*
+
+**The rule.**
+- A maintenance case has no separate release act. `maint_release` is an `emit` with no human
+  step. The last approval releases the case, so the releaser recorded for a case is the person
+  whose approval was last.
+- A maintenance action record that names the last approver as its releaser is correct.
+
+**What it does NOT decide.** Who may give that approval. That is the task's audience and the
+existing same-person rule, both unchanged. Nor does it decide whether the person who filed the
+fault may give it (R-140).
+
+**Recorded in:** #157 (the 2026-10-28 ruling: `maint_release` drops its acknowledgement step);
+#751 (the policy comments and a test that pin it).
+
+---
+
+## R-140 — THE PERSON WHO FILED A FAULT CANNOT RELEASE IT, BY DEFAULT
+
+**RULED 2026-12-10.** Chris's decision, relayed by the architect. The ruling, verbatim:
+
+> *"filer cannot release by default (Chris's decision)"*
+
+**The rule.**
+- By default, the person recorded as a fault's filer cannot release its disposition.
+
+**What it does NOT decide.** How this is built, or what the exception looks like. A proposal goes
+to the architect and Chris, and it is not ruled. Until it is ruled and built, no policy rule about
+filers is added. Today's policy still lets a filer release, as designed, and this entry does not
+change that.
+
+**Recorded in:** this entry. The implementing PR cites it.
+
+---
+
+## R-141 — CITATIONS SURVIVE A RE-INGEST
+
+**RULED 2026-12-10.** The architect, via Chris. The ruling, verbatim:
+
+> *"citations survive re-ingest"*
+
+The defect it answers: re-ingesting a document lost four inbound citations. The re-ingest wipe
+matches nodes on uri alone. A document's root uri is carried both by the imported resource node and
+by a source node that the answer store wrote, so the wipe deleted the answer store's node and its
+citations with it.
+
+**The rule.**
+- Re-ingesting a document never deletes a citation that another writer made into it.
+
+**What it does NOT decide.** The mechanism. doc-tools has proposed scoping the wipe to the labels
+the document import itself writes. It notes that carrying "any inbound edge" across a re-ingest would
+bring back dropped subjects. The fix lands in doc-tools and cites this entry.
+
+**Recorded in:** this entry.
+
+---
+
+## R-142 — CHRIS APPROVED THE JOINT NOTE IN #666
+
+**RULED 2026-12-10.** Chris's decision, relayed by the architect. The relay, verbatim:
+
+> *"Record that Chris approved #666 on 10 December."*
+
+#666 is the joint note `docs/proposals/a-deployment-brings-its-own-algorithms-and-an-answer-is-interactive.md`
+(a deployment brings its own algorithms, and an answer is interactive). Its directive (the
+architect, 2026-12-04) was that nothing is built until Chris has read it. On 10 December the PR's
+head was `b88015d3`.
+
+**The rule.**
+- Chris approved the joint note in #666 on 10 December.
+
+**What it does NOT decide.**
+- It does not merge #666. On 10 December the PR was a draft. It merges on the standard gate after
+  gov's review.
+- It does not answer the questions the note still asks (its sections 14.2 and 15, and each "asked
+  of the architect" section). Those stay open until they are ruled.
+- It does not ratify an ADR or change any earlier ruling the note cites.
+
+**Recorded in:** this entry.
+
+---
+
+## R-143 — FOUR ROWS DECLARE `max_n: 10`; WHEREUSEDSET STAYS UNDECLARED
+
+**RULED 2026-12-10.** The architect, via Chris, on lane 74 and fin's `max_n` proposal of
+2026-12-09. It answers what R-136 left open. The rulings, verbatim:
+
+> *"`max_n: 10` on four rows: yes. EstimateAtCompletion, FailureRecordSet, OrphanedHazardSet and
+> ConstraintViolationSet. Each owner confirms its own row first; fin already has."*
+>
+> *"WhereUsedSet: leave it undeclared for now. The proposal itself calls it the weakest case. Add it
+> when a real question needs it, since a declared limit nobody uses is one more thing to maintain."*
+>
+> *"One value, 10: yes. It stays under the follow-on cap of 20, and it lives on the row, so a
+> deployment that needs a different number changes one reviewed line."*
+>
+> *"Drop VarianceDecomposition and VarianceDriverRanking: yes. The first is a tree whose top is
+> always the root. The second is already a top-N inside its own action."*
+>
+> *"Defer the two funding grids: yes, until top-N can rank within one pinned period. Then both get
+> 10 together."*
+
+**The rule.**
+- EstimateAtCompletion, FailureRecordSet, OrphanedHazardSet and ConstraintViolationSet each declare
+  `max_n: 10` on their output row. The value lives on the row.
+- Each row's owner confirms it before the change. fin has confirmed EstimateAtCompletion. The
+  safety lane confirms FailureRecordSet and OrphanedHazardSet. For ConstraintViolationSet, Lane 1
+  names the owner of the planning engine's output rows, and that owner confirms. If no lane owns
+  them, Lane 1 confirms.
+- WhereUsedSet, VarianceDecomposition and VarianceDriverRanking declare no `max_n`.
+- The two funding grids declare none until top-N can rank within one pinned period. Then both get
+  10 together.
+- Lane 74 opens one PR with the four one-line policy changes and the golden file moved by exactly
+  those rows' top-N lines. gov reviews it.
+
+**What it does NOT decide.** Whether the days-unattended ruling (R-135) changes. The architect notes
+that ranking is unaffected by it.
+
+**Recorded in:** this entry. Lane 74's PR cites it.
+
+---
+
+## R-144 — A TOP-N REQUEST NAMES ITS DIRECTION
+
+**RULED 2026-12-10.** Source as R-143. The ruling, verbatim:
+
+> *"Rule 1, a top-N request must name its direction: yes. No default. "Worst" means the lowest CPI
+> but the most negative variance, and a default would silently return the best five when someone
+> asked for the worst."*
+
+**The rule.**
+- The top-N reducer receives an explicit direction on every request. There is no default.
+
+**What it does NOT decide.** How a person's "worst" or "best" becomes a direction. That is asked as
+a proposal, not ruled: each rankable measure would declare on its row which end is unfavourable,
+so "worst" and "best" resolve from the declaration and never from a guess, and the reducer still
+receives an explicit direction. A measure that declares no unfavourable end could be ranked only
+when the person states the direction outright. Lane 74 and fin propose it, naming which measures
+on the four rows would declare it and with what value. Nothing is built.
+
+**Recorded in:** this entry.
+
+---
+
+## R-145 — A REMAINDER OR SUMMARY ROW IS NEVER RANKED
+
+**RULED 2026-12-10.** Source as R-143. The ruling, verbatim:
+
+> *"Rule 2, a remainder or summary row is never ranked: yes, with the refusal named
+> `no_member_identity`, the same name the count reducer uses."*
+
+**The rule.**
+- Top-N never ranks a remainder or summary row. It refuses it as `no_member_identity`, the count
+  reducer's name for the same refusal.
+
+**What it does NOT decide.** Any reducer other than top-N.
+
+**Recorded in:** this entry.
+
+---
+
+## R-146 — TOP-N IS BUILT BEHIND A SETTING THAT IS OFF
+
+**RULED 2026-12-10.** Source as R-143. The ruling, verbatim:
+
+> *"When top-N is built, it goes behind a setting that is off, like the other reducers, with tests
+> for: no direction given is refused; a `no_member_identity` row is refused, not dropped; N above
+> `max_n` is refused."*
+
+**The rule.**
+- Top-N ships behind a setting that is off by default, as the other reducers do.
+- It ships with three tests: a request with no direction is refused (R-144); a `no_member_identity`
+  row is refused, not dropped (R-145); and an N above the row's `max_n` is refused (R-136).
+
+**What it does NOT decide.** When the setting is turned on. That is a roll, and it needs Chris's
+word.
+
+**Recorded in:** this entry. The building PR cites it.
+
+---
+
 ## Why this file exists at all
 
 Two lanes independently refused work today on the grounds that a cited ruling could not be

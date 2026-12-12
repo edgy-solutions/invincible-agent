@@ -44,6 +44,14 @@ And after every roll, in this order:
 
 `scripts/roll-litany.sh` does all three. Raw `kubectl rollout restart` does none of them.
 
+**A user-plane service is checked at its front door.** For a user-plane service (today, only
+cortex-bff), legs 4 and 5 do not look for a `transport auth:` line, which that service never
+writes by ruling. They probe the front door from inside the pod: no bearer gives 401, and a
+forged bearer (signed with a throwaway key made for that run) gives 401. The list is
+`user_plane_door()` in the script, and it mirrors the ruled exclusion `_EXCLUDED` in
+`tests/test_transport_auth_applied_everywhere.py`; a test keeps the two equal. The litany holds
+no person's token, so it proves refusal only; acceptance is the e2e's.
+
 ## THE RELEASE RECORD IS THE TRUTH THE CENSUS TRUSTS — so every roll updates it
 
 **RULED 2026-09-11, after a roll that worked and a census that lied about it.**
@@ -338,6 +346,11 @@ cp helm/invincible-agent/values-sandbox.secret.yaml <path>/helm/invincible-agent
 There is no escape hatch and no ref argument. `--dry-run` still renders from any tree and says
 when that tree could not roll, so the values diff can be taken anywhere. `scripts/roll-litany.sh`
 rolls a service under a chart already released and is not covered by this guard.
+
+The litany, the roll lock and helm all take the cluster from `HELM_KUBECONTEXT` when it is set,
+and from kubectl's current context otherwise. Set it on the command line of the roll and of the
+litany (`HELM_KUBECONTEXT=<context> scripts/roll-litany.sh ...`), never by changing the machine's
+kube config.
 
 `helm upgrade --timeout 10m` marked release 100 **failed** while the prime hook ran on
 healthily underneath — the third instance across two lanes. The guard now resolves what helm

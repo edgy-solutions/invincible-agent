@@ -29,7 +29,7 @@ from agent_fleet.finance_agent import asset_inputs, drill, grouping, lookups, me
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from agent_fleet.finance_agent.slots import slots_for  # noqa: E402
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import (  # noqa: E402,F401
-    ALICE, ONE, ROW_URN, token, world,
+    ALICE, ONE, ROW_URN, token, world_ev,
 )
 from tests.finance.test_a_ranked_driver_opens_to_its_rows import _with_variance  # noqa: E402
 from tests.finance.test_the_built_ins_read_the_roles import (  # noqa: E402
@@ -113,14 +113,12 @@ def overlay_with_defaults(mp, tmp_path, defaults):
 
 
 @pytest.fixture(params=["legacy", "roles"])
-def vw(request, world, monkeypatch, tmp_path):
+def vw(request, world_ev, monkeypatch, tmp_path):
     """The two-program EV world, with variance in its rows, and the variant to serve it under."""
-    if world.contract.contract_id != "ev_fixture":
-        pytest.skip("the EV fixture's contract is what these tests extend")
-    world.variant = request.param
-    world.base = _with_variance(world.frame)
-    world.mp, world.tmp = monkeypatch, tmp_path
-    return world
+    world_ev.variant = request.param
+    world_ev.base = _with_variance(world_ev.frame)
+    world_ev.mp, world_ev.tmp = monkeypatch, tmp_path
+    return world_ev
 
 
 def serve(w, *, versions=True, only=None, **kw):

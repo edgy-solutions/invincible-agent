@@ -22,6 +22,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests._render_repr import shown
 
 yaml = pytest.importorskip("yaml")
 
@@ -49,7 +50,7 @@ def docs() -> list[dict]:
     assert r.returncode == 0, f"helm template failed:\n{r.stderr[-700:]}"
     out = [d for d in yaml.safe_load_all(r.stdout) if isinstance(d, dict)]
     assert out, "helm rendered nothing and reported success"
-    return out
+    return shown(out)
 
 
 def _find(docs: list[dict], kind: str, name: str) -> dict:
@@ -63,7 +64,7 @@ def instance_config(docs) -> dict:
     cm = _find(docs, "ConfigMap", f"{_RELEASE}-dagster-home")
     cfg = yaml.safe_load(cm["data"]["dagster.yaml"])
     assert isinstance(cfg, dict)
-    return cfg
+    return shown(cfg)
 
 
 def test_THE_RENDERED_INSTANCE_BOUNDS_A_STARTED_RUN(instance_config):

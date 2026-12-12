@@ -1,8 +1,8 @@
 # ADR-0011 — Multi-SPO routing in NL (design exploration)
 
-**Status:** Proposed. A revision dated 2026-12-05 is appended at the end ([the revisit](#revision-2026-12-05-the-revisit)). It was drafted by lane/74 at the architect's order. The Status stays Proposed until Chris approves the revision.
-**On hold:** the 2026-12-05 revision is on hold until the rerun of its prompts (v2, due by 15:00Z on 2026-12-06) is read and Chris approves. Until then it is a proposal, not a decision.
-**Date:** 2026-05-30 (revised 2026-12-05)
+**Status:** Proposed. Two revisions are appended at the end: [the revisit](#revision-2026-12-05-the-revisit) of 2026-12-05, and [dependent parts](#revision-2026-12-07-dependent-parts-are-follow-on-actions-offered-by-the-graph) of 2026-12-07. Both were drafted by lane/74 at the architect's order. The Status stays Proposed until Chris approves.
+**On hold:** the 2026-12-05 revision's two prompts were rerun (v2) and read on 2026-12-06. The rerun bundled five fixes, so it could not say which one did what. The architect ruled that the next attempt is the smallest change to today's two routing functions, tested one change at a time. The 2026-12-07 revision records where that stands.
+**Date:** 2026-05-30 (revised 2026-12-05 and 2026-12-07)
 **Deciders:** Platform team
 **Related:**
   - [ADR-0004](ADR-0004-predicate-graph-routing.md) — the predicate
@@ -377,3 +377,69 @@ The prompts stay behind a setting that is off by default. They are switched on o
 4. The row-key declaration, and for each through `/find_path`. First, the gating manifest's `/find_path` row is settled (Open question 7).
 5. The period declaration, and one time axis.
 6. Longer chains, after Open questions 3, 4, 6 and 7 are settled.
+
+## Revision 2026-12-07: dependent parts are follow-on actions offered by the graph
+
+*Proposed. It was ruled by the architect on 2026-12-07 as this ADR's section on dependent parts. Where it differs from the 2026-12-05 revision, this section wins, once approved.*
+
+### What this revision retires from the 2026-12-05 revision
+
+- **"Decision: dependent parts go through `/find_path`"**, for a one-step dependent part. That is the only kind this revision runs. `/find_path` is not called on this path.
+- **The "for each" row of the combinations table:** it is valid when the walk below offered the follow-on, not when `/find_path` found a chain.
+- **"The cap. It comes from the action, with a default of 10."** It is replaced by the cap below.
+- **Open question 8, in part.** Output rows now declare `grain`, `dimensions` with `refers_to`, `period` and measures (`policy/outputs/*.yaml`, loaded by `agent_fleet/utils/output_rows.py`). Of the 36 rows, 13 name a class in a `refers_to`: 9 in a dimension and 4 only in the period.
+- **Order of work, step 4.** It no longer waits on the gating manifest's `/find_path` row, because one-step for-each does not call `/find_path`. Longer chains still do (step 6).
+
+### Why
+
+"Which parts does PCN26-184 affect, and where is each of those parts used?" names one subject, the notice. The second half's subjects are the rows the first half's action returns. No sentence names them, so they are the graph's to supply, not a model's.
+
+- On 2026-12-06 the subject function was changed to return a list (`ClassifyDomainIntentMany`).
+- It returned the notice alone in 5 of 5 repeats on this question.
+- The architect closed that change for this question: the subject step is right to return only the subjects the sentence names.
+
+### Decision: the walk offers follow-ons, read from the output rows
+
+1. **A verb's rows have a class, read from its output row.** For an action V whose output row R has a grain dimension whose `refers_to` names a class, that class is K. For example, `whichPartsDoesThisNoticeAffect` outputs `mesh:NoticePartSet`, whose grain `instance` refers to `pcn#Component`.
+   - K is read from R. It is never declared a second time.
+   - A seal holds R's class equal to the class the answer itself names (`target.class`). For the notice's parts this is `tests/sustainment/test_lane74_output_rows_match_the_verbs.py::test_notice_part_rows_carry_every_grain_and_dimension`. Any row that yields a K gets the same seal before its follow-ons are offered.
+   - K is never a personal-data column. This is the rule grouping already follows (`agent_fleet/finance_agent/grouping.py`).
+   - **Ruled by the architect on 2026-12-07, recorded as R-126:** a grain dimension that the row also declares as its `period` yields no K, so a row whose only class-valued key is its fiscal period offers no follow-on. A set of periods combines along the time axis and is handled by the period setting, not by for each. Four rows are of this kind. Grouping already never groups by the period (`grouping.py`).
+2. **The compatible-verbs walk adds follow-ons.**
+   - `find_compatible_verbs` (`agent_fleet/ontology_service/main.py`) keeps today's set S: the actions registered on the subject's class or its ancestors.
+   - For each V in S that has a K, it also collects each action W whose `input_uri` covers K, by the same `subClassOf*` rule.
+   - W is a **follow-on of V**. It is one hop only, never a follow-on of a follow-on.
+   - The graph decides which pairs exist. No model call does.
+3. **The action prompt offers W as acting on V's rows.** W enters the `Predicate` enum with its own description and one added clause: for each row of V.
+   - Until the bare-keys change has been tested, a follow-on is offered only when W is not already in S. A W that is also offered directly would need two keys in one enum.
+4. **The model says only which actions the question asks** (`ClassifyPredicateMany`, which returns a list).
+   - Code accepts a follow-on only together with its V.
+   - A follow-on returned without its V is not answered. It is never run on a guessed subject.
+5. **For each runs in the answer path's code**, as ruled on 2026-12-06. It never runs in an engine and is never decided by a model.
+   - V runs. Then W runs once per distinct K among V's rows, with that row's identity as W's subject.
+   - No model call is made.
+   - Each W call is gated as the person, with the person's own grants. A row the person may not see is refused on that row, and the others still answer.
+   - Each answer nests under its row.
+6. **The cap.**
+   - It is declared in the deployment's policy, default 20 (the architect's ruling of 2026-12-07, recorded as R-125 in `docs/rulings/README.md`).
+   - A plain for each that reaches the cap shows the first 20 and says how many were not run.
+   - A reduction over the set (a sum, a count or a ranking across the rows) is refused when the set exceeds the cap. It is never computed over part of the set.
+
+### Where the evidence stands (2026-12-06)
+
+Each change was tested alone, through the generated BAML client, against recorded inputs. Both functions are defined on the branch `lane/74-return-many` (`baml_shared/baml_src/routing_many.baml`). Neither is on master, and nothing in the fleet calls them yet.
+
+| change | stage 1 | stage 2 | next |
+| --- | --- | --- | --- |
+| The action function returns a list (`ClassifyPredicateMany`) | question B: both actions in 5 of 5 (control as recorded) | ten one-action neighbours: none regressed | stage 3: only the changed call, over the 563 committed questions (`tests/eval/question_sets/baseline-563.yaml`), on Chris's word |
+| The subject function returns a list (`ClassifyDomainIntentMany`) | question C: not fixed, 0 of 5 | not run | closed for C; this revision replaces it |
+
+This revision's own prompt change is step 3: the follow-on offered, with its clause.
+- **Stage 1:** question C, run after stage 3 of the action-function change, with up to 60 calls, as the prompt-change protocol of 2026-12-06 caps stage 1. This change has its own budget of 300 calls for stages 1 and 2 together (Chris, 2026-12-06).
+- **Fixed means:** in 5 of 5 repeats, exactly `whichPartsDoesThisNoticeAffect` and the follow-on `whereIsThisPartUsed`.
+- **Steps 1, 2, 4, 5 and 6** are code. They are sealed by tests that make no model call.
+
+### Open questions
+
+1. A follow-on that is also offered directly. This waits until the bare-keys change has been tested.
+2. Longer chains are unchanged from the 2026-12-05 revision's open questions 3, 4, 6 and 7. They still go through `/find_path`, and that is still not built.

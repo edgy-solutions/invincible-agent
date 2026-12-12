@@ -2226,6 +2226,63 @@ async def get_askable_measures(
             "persona": persona, "domains": domains, "cell_source": cell_source}
 
 
+class ExampleQuestion(_BaseModel):
+    question: str
+    verb: str
+    engine: str
+    cells: list[str]
+
+
+class ExampleQuestionsResponse(_BaseModel):
+    composed: bool
+    examples: list[ExampleQuestion]
+    invalid: list[MenuBlockInvalid]
+    persona: str | None
+    domains: list[str]
+    cell_source: str
+
+
+@app.get("/example_questions", response_model=ExampleQuestionsResponse)
+async def get_example_questions(
+    current_user: User = Depends(get_current_user),
+    active_persona: str | None = _Query(None),
+    active_domains: list[str] | None = _Query(None),
+):
+    """The example questions this caller can try, for discovery: typed text, each declared by an
+    engine in `agent_fleet/<engine>/examples.yaml` together with the verb it should route to. An
+    example is listed only when the caller holds a domain in its engine's cells, the cell gate
+    the engine refuses on, so the list never offers a question the caller would be refused. The
+    engine still refuses on its own gate; this filter is for discovery, not authority.
+
+    Built from files baked into the image, with no engine call and no model call. Separate from
+    `/askable_measures`: an example is typed text that goes through routing, while an askable
+    measure is picked and asked without routing. An example names no program, account, customer
+    or person; the engine asks for the program after routing.
+
+    The cell is resolved by the ask's own rule (`_resolve_ask_cell`), as `/askable_measures`
+    does: with neither param, the caller's default cell; with params, every domain must be held
+    under the persona, else 400 / 403, never narrowed silently.
+
+    The examples are read from the image, so until engine registration carries them (after #711)
+    the list can name an engine that is not running. `composed: false` means nothing was read; it
+    never means "none". A file that breaks the form is left out, named in `invalid` and logged at
+    ERROR.
+    """
+    from starlette.concurrency import run_in_threadpool
+    from . import example_questions, menu_blocks
+
+    persona, domains, cell_source = _resolve_ask_cell(
+        active_persona, active_domains, current_user, session_id=None,
+    )
+    result = await run_in_threadpool(example_questions.load)
+    for bad in result.invalid:
+        logger.error("example questions are unreadable (%s): %s", bad["source"], bad["reason"])
+    return {"composed": result.composed,
+            "examples": menu_blocks.visible_to(result.examples, domains),
+            "invalid": result.invalid,
+            "persona": persona, "domains": domains, "cell_source": cell_source}
+
+
 @app.get("/task_kinds")
 async def get_task_kinds(current_user: User = Depends(get_current_user)):
     """Every declared species and its contract — the menu, readable without attempting it.
@@ -14106,20 +14163,31 @@ def _rerun_method_changed(stored: dict | None, new: dict | None) -> bool:
 
 
 def _rerun_settings(stored: dict, bindings: dict, declared: list) -> dict:
-    """`resolved_intent.settings` in the shape slice 2's reader reads: a value equal to the
-    stored one keeps its stored source, a changed one is `picked`, a value left out keeps its
-    stored value and source, and a declared param the stored answer never had takes its
-    default, recorded `default`."""
+    """`resolved_intent.settings` in the shape slice 2's reader reads. Four cases:
+    - a value equal to the stored one keeps its stored entry as it was (`dict(s)`);
+    - a changed value is `picked`, built by `settings_record` (the pick path's own writer), so
+      it carries `kind` and, where declared, `label`, `referent` and the declared `value_label`;
+    - a stored value that is not a dict, left alone, is built the same way with source `""`
+      (nobody recorded its origin, so none is claimed);
+    - a declared param the stored answer never had takes its default, recorded `default`,
+      built the same way."""
+    from iagent_pure.slot_acceptance import settings_record
+
     out: dict = {}
     for name, s in stored.items():
         if name in bindings and (not isinstance(s, dict) or s.get("value") != bindings[name]):
-            out[name] = {"value": bindings[name], "source": "picked"}
+            out[name] = settings_record(
+                declared, {name: bindings[name]}, {name: "picked"}, None, None)[name]
+        elif isinstance(s, dict):
+            out[name] = dict(s)
         else:
-            out[name] = dict(s) if isinstance(s, dict) else {"value": s, "source": "default"}
+            out[name] = settings_record(declared, {name: s}, {name: ""}, None, None)[name]
     for d in declared or []:
         n = d.get("name")
         if n and n not in out and d.get("default") not in (None, ""):
-            out[n] = {"value": d["default"], "source": "default"}
+            out[n] = settings_record(
+                declared, None, None, None,
+                {n: {"value": d["default"], "source": "default"}})[n]
     return out
 
 
@@ -20232,7 +20300,12 @@ def _read_action_records(case_id: str) -> list[dict]:
 
 def _action_chain(record: dict, transitions: list) -> list[dict]:
     """The acts of one action record, in order chose -> approved* -> released. An act is present
-    only if it was recorded; no who/at is ever defaulted."""
+    only if it was recorded; no who/at is ever defaulted.
+
+    The releaser is the last approver (ruled 2026-12-10): the last approval is the release, so the
+    `released` act's id is the last approver's (the supervisor's when a supervisor review ran, else
+    the maintainer who chose). A separate release step, if ever added, must carry its own id and
+    must not reuse an approver's."""
     transitions = [t for t in (transitions or []) if isinstance(t, dict)]
     work_order = record.get("work_order") if isinstance(record.get("work_order"), dict) else {}
     chain: list[dict] = []

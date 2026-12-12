@@ -2,10 +2,12 @@
 # organisation or an initiative depending on `group_by`, so `subject_id` names a different kind
 # of thing per call and carries no class. `gap` is required - committed: linear in components that
 # are additive over [subject_id, period], so it is additive over both and declares no rolls_up.
-# `shortfall` and `at_risk` are declared but not additive over either dimension, because the floor is
-# taken per record (a surplus never offsets). The figure for a set is the floor of the summed
-# components, max(0, sum(required) - sum(committed)), and sum(secured) for `at_risk`, never a sum of
-# floors. The row declares no rolls_up: the loader has none and no `max`.
+# `shortfall` and `at_risk` are not additive over either dimension, because the floor is taken per
+# record (a surplus never offsets). The row declares the roll-up for both: the set's figure is
+# max(0, sum(required) - sum(committed)) for `shortfall` and max(0, sum(required) - sum(secured)) for
+# `at_risk`. The clamp is applied by the measure's own formula in engine code, after the components
+# are summed, and is never a sum of per-record clamps. The roll-up grammar has no `max` (ruling of
+# 8 December), so the row says `engine_formula: true` and the engine registers the formula.
 output: http://invincible-agent/mesh#FundingGapSet
 grain: [subject_id, period]
 dimensions:
@@ -16,5 +18,5 @@ measures:
   committed: {label: Committed, unit: USD, additive_over: [subject_id, period]}
   secured: {label: Secured, unit: USD, additive_over: [subject_id, period]}
   gap: {label: Funding gap, unit: USD, additive_over: [subject_id, period]}
-  shortfall: {label: Shortfall, unit: USD, additive_over: []}
-  at_risk: {label: At risk, unit: USD, additive_over: []}
+  shortfall: {label: Shortfall, unit: USD, rolls_up: {components: {required: required, committed: committed}, engine_formula: true}}
+  at_risk: {label: At risk, unit: USD, rolls_up: {components: {required: required, secured: secured}, engine_formula: true}}

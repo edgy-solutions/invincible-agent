@@ -172,3 +172,28 @@ def test_a3_a_suspended_old_instance_that_receives_tier_ack_released_still_close
                   {"outcome": "released", "outcome_repeated": False}):
         got = R.chain("maint_release", facts)
         assert (got["then"], got["terminal"]) == ("closed", True), got
+
+
+@pytest.mark.asyncio
+async def test_a_supervisor_review_case_names_two_distinct_people(registered, posts):
+    """Driven with `evacuate_for_depot` (always goes to supervisor review): the maintainer m@x on
+    DECIDE and the supervisor s@x on REVIEW. The record's two ids land in the right acts."""
+    pytest.importorskip("fastapi")
+    from src.iagent.gateway import _action_chain
+
+    out, _ = await _drive([(DECIDE, "evacuate_for_depot", "m@x"), (REVIEW, "approved", "s@x")],
+                          seeded_by=DELEGATE)
+    [rec] = _records(posts)
+    chain = rec["record"]["approval_chain"]
+    assert [(e["approver_sub"], e["role"]) for e in chain if e["decision"] == "approved"] == [
+        ("m@x", "maintainer"), ("s@x", "supervisor")], chain
+    [hop] = [t for t in out["transitions"] if t["from"] == "maint_fault_propose"]
+    assert hop["by"] == "m@x", hop
+    released = out["transitions"][-1]
+    assert (released["outcome"], released["by"]) == ("released", "s@x"), released
+    assert "m@x" != "s@x" and {hop["by"], released["by"]}.isdisjoint({"system"})
+
+    acts = [(a["act"], a["who"], a.get("role"))
+            for a in _action_chain(rec["record"], out["transitions"])]
+    assert acts == [("chose", "m@x", None), ("approved", "m@x", "maintainer"),
+                    ("approved", "s@x", "supervisor"), ("released", "s@x", None)], acts
