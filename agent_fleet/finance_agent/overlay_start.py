@@ -34,12 +34,14 @@ THE CHECKS, in the order of 8.2's table. Each raises `OverlayRefused(step, file,
 `sys.path`, last, once); 4 `overlay_module_outside_package` (for a code row: one whose module the
 image does not hold, or whose top-level name is the pinned package; a row naming an image module is
 not one); 5 `overlay_interface_unsupported`;
-6 `overlay_row_invalid`. `start()` catches the refusal, writes ONE `overlay_refused` line and exits
+6 `overlay_row_invalid`. Whatever else a check raises on the overlay's input (a row that is not YAML, a file
+it cannot read, a module that calls `exit`) is that check's refusal too (`_refuses_as`). `start()` catches the refusal, writes ONE `overlay_refused` line and exits
 with `OVERLAY_REFUSED_EXIT`. The line holds names and hashes: never a file's contents, a row's
 values, or an exception's message.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -51,7 +53,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 try:  # same three-shape idiom as main.py: a sibling module in the flattened image
     import measure_verbs
@@ -90,6 +92,24 @@ class OverlayRefused(Exception):
         super().__init__(step)
         self.step, self.file, self.check = step, file, check
         self.commit, self.digest = "-", digest
+
+
+def _refuses_as(step: str, file: str = "-") -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """A check that raises anything but `OverlayRefused` refuses as `step`, naming the exception's type
+    and never its message. Without this, input no check foresaw would leave the start as a crash with no
+    refusal line. `SystemExit` is included: a module that calls `exit(0)` would otherwise stop the engine
+    as a success. `KeyboardInterrupt` is not: a person stopping the process is not a refused overlay."""
+    def wrap(check: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(check)
+        def run(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return check(*args, **kwargs)
+            except OverlayRefused:
+                raise
+            except (Exception, SystemExit) as exc:  # noqa: BLE001
+                raise OverlayRefused(step, file, type(exc).__name__) from None
+        return run
+    return wrap
 
 
 @dataclass(frozen=True)
@@ -150,6 +170,7 @@ def overlay_digest(copy_dir: Path | str) -> str:
 
 # ── step 1: delivered ────────────────────────────────────────────────────────────────────────
 
+@_refuses_as("overlay_not_delivered", MARKER)
 def check_delivery(cfg: OverlayConfig) -> str:
     """Step 1. Returns the recomputed digest."""
     if not cfg.package or not cfg.commit:
@@ -210,6 +231,7 @@ def _hash_map_diff(kind: str, report: Any, delivered: dict[str, str]) -> str | N
 REQUIRED_STEPS = ("load", "module_checks", "cases")
 
 
+@_refuses_as("overlay_kit_report_mismatch", REPORT)
 def check_report(cfg: OverlayConfig) -> None:
     """Step 2: the kit report is present, names the pin, has the three REQUIRED_STEPS as pass or warn,
     holds no other step but pass, warn or not_run, and its hash maps match the delivered files.
@@ -294,6 +316,7 @@ def _under(path: Path, root: Path) -> bool:
         return False
 
 
+@_refuses_as("overlay_package_shadows")
 def check_package(cfg: OverlayConfig) -> None:
     """Step 3, then the copy is appended to `sys.path`, last, once."""
     def refuse(file: str, check: str):
@@ -348,6 +371,22 @@ def _origin_without_import(module: str, copy_dir: Path) -> Path | None:
     return Path(origin) if origin else None
 
 
+def check_row_files(rows_dirs: Iterable[Path]) -> None:
+    """Each row file holds a mapping with a `measure_id`. `read_rows` reads a whole directory, and what it
+    raises on a file it cannot parse does not say which: here the refusal names the file an operator must fix."""
+    import yaml
+
+    for d in rows_dirs:
+        for f in sorted(Path(d).glob("*.yaml")):
+            try:
+                raw = yaml.safe_load(f.read_text(encoding="utf-8"))
+            except Exception as exc:  # noqa: BLE001 -- the type only: a parser's message quotes the file
+                raise OverlayRefused("overlay_row_invalid", f.name, type(exc).__name__) from None
+            mid = raw.get("measure_id") if isinstance(raw, dict) else None
+            if not isinstance(mid, str) or not mid:
+                raise OverlayRefused("overlay_row_invalid", f.name, "row is not a mapping with a measure_id")
+
+
 def overlay_rows(rows_dirs: Iterable[Path]) -> dict[str, tuple[Path, dict]]:
     """The raw overlay rows (what the composer reads), by measure id, deleted ones left out."""
     out: dict[str, tuple[Path, dict]] = {}
@@ -361,6 +400,7 @@ def overlay_rows(rows_dirs: Iterable[Path]) -> dict[str, tuple[Path, dict]]:
     return out
 
 
+@_refuses_as("overlay_row_invalid")
 def check_rows(cfg: OverlayConfig, rows_dirs: Iterable[Path]) -> list[CodeRow]:
     """Steps 4 and 5 (the row half), on the RAW rows, before `load_measure_verbs` imports anything.
 
@@ -368,10 +408,8 @@ def check_rows(cfg: OverlayConfig, rows_dirs: Iterable[Path]) -> list[CodeRow]:
     pinned package. An overlay row that names an image module (e.g. agent_fleet.finance_agent.measure_modules.vac)
     brings no new code: it is not a code row, step 4 does not apply, and step 6 checks it as today (an import
     failure there is overlay_row_invalid). #666 §7.2 item 5: built-in rows are unchanged."""
-    try:
-        raw_rows = overlay_rows(rows_dirs)
-    except ValueError as exc:
-        raise OverlayRefused("overlay_row_invalid", "-", type(exc).__name__) from None
+    check_row_files(rows_dirs)
+    raw_rows = overlay_rows(rows_dirs)
     code: list[CodeRow] = []
     for mid, (f, raw) in sorted(raw_rows.items()):
         comp = raw.get("computation")
@@ -396,6 +434,14 @@ def check_rows(cfg: OverlayConfig, rows_dirs: Iterable[Path]) -> list[CodeRow]:
     return code
 
 
+def module_agrees(module: Any, row_interface: Any) -> bool:
+    """Whether `module` declares the INTERFACE its row does. One that declares none, or declares `True` or `1.0`
+    (both equal 1 in Python), does not."""
+    declared = getattr(module, "INTERFACE", None)
+    return type(declared) is int and declared == row_interface
+
+
+@_refuses_as("overlay_interface_unsupported")
 def check_loaded(code: list[CodeRow], loaded_rows: Iterable[Any]) -> None:
     """Step 5, the module half: each code row's module declares the INTERFACE its row does."""
     by_id = {r.measure_id: r for r in loaded_rows}
@@ -403,17 +449,17 @@ def check_loaded(code: list[CodeRow], loaded_rows: Iterable[Any]) -> None:
         row = by_id.get(c.measure_id)
         if row is None:
             continue
-        if row.module_attr("INTERFACE") != c.interface:
+        if not module_agrees(measure_verbs._LOADED[row.resolved_module], c.interface):
             raise OverlayRefused("overlay_interface_unsupported", c.file,
                                  "module INTERFACE is missing or differs from the row's")
 
 
 def load_rows(code: list[CodeRow], rows_dirs: Iterable[Path], *, builtins=None) -> list[Any]:
-    """Step 6: today's loader. ANY exception is a refusal that names its type and the row's file,
+    """Step 6: today's loader. ANY exception, or a module's `SystemExit`, is a refusal that names its type and the row's file,
     never its message: a module's own import error can hold anything."""
     try:
         rows = measure_verbs.load_measure_verbs(overlay_dirs=list(rows_dirs), builtins=builtins)
-    except Exception as exc:  # noqa: BLE001
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
         # The message is never logged or returned; it is only searched for a code row's file name.
         text = str(exc)
         names = [c.file for c in code]

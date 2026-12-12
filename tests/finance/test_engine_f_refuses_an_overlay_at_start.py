@@ -111,6 +111,150 @@ def test_each_start_check_fires(step, tmp_path, caplog):
     _control(tmp_path, caplog)
 
 
+#: What a module may declare that is not its row's `interface: 1`; the empty one declares nothing at all.
+BAD_INTERFACES = ["INTERFACE = 2\n", "", "INTERFACE = True\n", 'INTERFACE = "1"\n']
+
+
+@pytest.mark.parametrize("declared", BAD_INTERFACES)
+def test_a_module_that_does_not_declare_its_rows_interface_is_refused(declared, tmp_path, caplog):
+    """The row is right, so step 5's row half passes; only the loaded module can be refused here."""
+    cfg, rows = build(tmp_path / "bad", mutate_code=lambda copy: edit(
+        copy / PACKAGE / "spend_pace.py", "INTERFACE = 1\n", declared))
+    line = _refusal(cfg, rows, caplog)
+    assert (f"overlay_refused step=overlay_interface_unsupported file={ROW_FILE} "
+            'check="module INTERFACE is missing or differs from the row\'s"') in line, line
+    _control(tmp_path, caplog)
+
+
+@pytest.mark.parametrize("declared", ["interface: true", "interface: 1.0", 'interface: "1"', "# it declares none"])
+def test_a_row_whose_interface_is_not_the_integer_1_is_refused_before_its_module_loads(declared, tmp_path, caplog):
+    cfg, rows = build(tmp_path / "bad", mutate_row=lambda rows: edit(rows / ROW_FILE, "interface: 1", declared))
+    line = _refusal(cfg, rows, caplog)
+    assert 'step=overlay_interface_unsupported ' in line and 'check="computation.interface missing or' in line, line
+    assert f"{PACKAGE}.spend_pace" not in sys.modules
+    _control(tmp_path, caplog)
+
+
+def test_a_row_and_module_that_agree_on_an_interface_the_engine_lacks_are_refused(tmp_path, caplog):
+    """Nothing disagrees, so only the set of interfaces this engine supports can refuse it."""
+    cfg, rows = build(tmp_path / "bad",
+                      mutate_row=lambda rows: edit(rows / ROW_FILE, "interface: 1", "interface: 2"),
+                      mutate_code=lambda copy: edit(copy / PACKAGE / "spend_pace.py", "INTERFACE = 1\n", "INTERFACE = 2\n"))
+    line = _refusal(cfg, rows, caplog)
+    assert 'step=overlay_interface_unsupported ' in line and 'outside the supported set [1]' in line, line
+    assert f"{PACKAGE}.spend_pace" not in sys.modules
+    _control(tmp_path, caplog)
+
+
+@pytest.mark.parametrize("module,check", [
+    (PACKAGE, f"module {PACKAGE} is outside package {PACKAGE}"),                      # the package itself
+    (f"{PACKAGE}.absent", f"module {PACKAGE}.absent does not resolve to a file inside the copy"),
+])
+def test_a_module_that_is_not_a_file_inside_the_package_is_refused_by_step_4(module, check, tmp_path, caplog):
+    cfg, rows = build(tmp_path / "bad", mutate_row=lambda rows: edit(
+        rows / ROW_FILE, f"module: {PACKAGE}.spend_pace", f"module: {module}"))
+    line = _refusal(cfg, rows, caplog)
+    assert f'step=overlay_module_outside_package file={ROW_FILE} check="{check}"' in line, line
+    _control(tmp_path, caplog)
+
+
+def test_a_stale_report_is_named_before_a_shadowing_file(tmp_path, caplog):
+    """Both defects at once: step 2 is the one named, and the copy never reaches `sys.path`."""
+    defects = _defects()
+    cfg, rows = build(tmp_path / "bad", **defects["overlay_kit_report_mismatch"], **defects["overlay_package_shadows"])
+    assert "step=overlay_kit_report_mismatch " in _refusal(cfg, rows, caplog)
+    assert str(cfg.copy_dir) not in sys.path
+    _control(tmp_path, caplog)
+
+
+def _module_ends(text):
+    def mutate(copy):
+        with (copy / PACKAGE / "spend_pace.py").open("a", encoding="utf-8") as f:
+            f.write(text)
+    return dict(mutate_code=mutate)
+
+
+def _interface_is(body):
+    return dict(mutate_code=lambda copy: edit(
+        copy / PACKAGE / "spend_pace.py", "INTERFACE = 1\n", f"def __getattr__(name):\n    {body}\n"))
+
+
+NOT_A_ROW = "row is not a mapping with a measure_id"
+
+
+@pytest.mark.parametrize("text,checks", [
+    ("a: [1\nb: }", {"ParserError"}),
+    (b"measure_id: \xff\n", {"UnicodeDecodeError"}),
+    (None, {"PermissionError", "IsADirectoryError"}),  # a directory: Windows says the first, Linux the second
+    ("", {NOT_A_ROW}),
+    ("- a\n", {NOT_A_ROW}),
+    ("only-a-string\n", {NOT_A_ROW}),
+    ("measure_id: [a]\n", {NOT_A_ROW}),
+    ("measure_id: 5\n", {NOT_A_ROW}),
+    ("verb: x\n", {NOT_A_ROW}),
+], ids=["not-yaml", "not-utf-8", "a-directory", "empty", "a-list", "a-string", "id-a-list", "id-a-number", "no-id"])
+def test_a_row_file_that_cannot_be_read_as_a_row_is_named_in_the_refusal(text, checks, tmp_path, caplog):
+    def add(rows):
+        path = rows / "z.yaml"
+        if text is None:
+            path.mkdir()
+        else:
+            path.write_bytes(text if isinstance(text, bytes) else text.encode())
+
+    cfg, rows = build(tmp_path / "bad", mutate_row=add)
+    line = _refusal(cfg, rows, caplog)
+    assert "overlay_refused step=overlay_row_invalid file=z.yaml " in line, line
+    assert line.split('check="')[1].split('"')[0] in checks, line
+    _control(tmp_path, caplog)
+
+
+#: Input no check tests for by name: each raises something else inside a check. `(step, exception, defect)`.
+UNFORESEEN = {
+    "two files with one id": ("overlay_row_invalid", "MeasureVerbError", dict(
+        mutate_row=lambda rows: shutil.copy(rows / ROW_FILE, rows / "z.yaml"))),
+    "a module that exits as a success": ("overlay_row_invalid", "SystemExit", _module_ends("\nraise SystemExit(0)\n")),
+    "an INTERFACE that raises": ("overlay_interface_unsupported", "KeyError", _interface_is("raise KeyError(name)")),
+    "an INTERFACE that exits": ("overlay_interface_unsupported", "SystemExit", _interface_is("raise SystemExit(0)")),
+    "a report nested too deep": ("overlay_kit_report_mismatch", "RecursionError", dict(
+        after_report=lambda copy: (copy / overlay_start.REPORT).write_text("[" * 200_000, encoding="utf-8"))),
+}
+
+
+@pytest.mark.parametrize("name", sorted(UNFORESEEN))
+def test_input_no_check_foresaw_is_a_refusal_and_not_a_crash(name, tmp_path, caplog):
+    step, exception, defect = UNFORESEEN[name]
+    cfg, rows = build(tmp_path / "bad", **defect)
+    line = _refusal(cfg, rows, caplog)
+    assert f"overlay_refused step={step} " in line and f'check="{exception}"' in line, line
+    _control(tmp_path, caplog)
+
+
+@pytest.mark.parametrize("defect", [_module_ends("\nraise KeyboardInterrupt\n"), _interface_is("raise KeyboardInterrupt")],
+                         ids=["in-the-loader", "in-a-check"])
+def test_a_person_stopping_the_start_is_not_a_refused_overlay(defect, tmp_path, caplog):
+    cfg, rows = build(tmp_path / "bad", **defect)
+    with pytest.raises(KeyboardInterrupt):
+        _start(cfg, rows, caplog)
+    assert "overlay_refused" not in caplog.text
+
+
+@pytest.mark.parametrize("called,step", [("overlay_digest", "overlay_not_delivered"),
+                                         ("_image_finds", "overlay_package_shadows")])
+def test_a_file_the_start_cannot_read_is_a_refusal_and_its_message_is_not_logged(
+        called, step, tmp_path, caplog, monkeypatch):
+    """Steps 1 and 3 read only the copy's files, so what they can meet is a read that fails."""
+    def unreadable(*_a):
+        raise PermissionError("a-path-that-stays-out")
+
+    cfg, rows = build(tmp_path / "bad")
+    with monkeypatch.context() as m:
+        m.setattr(overlay_start, called, unreadable)
+        line = _refusal(cfg, rows, caplog)
+    assert f"overlay_refused step={step} " in line and 'check="PermissionError"' in line, line
+    assert "a-path-that-stays-out" not in caplog.text
+    _control(tmp_path, caplog)
+
+
 def test_an_incomplete_configuration_is_not_delivered(tmp_path, caplog):
     cfg, rows = build(tmp_path / "bad")
     for broken in (type(cfg)(cfg.copy_dir, "", PIN), type(cfg)(cfg.copy_dir, PACKAGE, "")):

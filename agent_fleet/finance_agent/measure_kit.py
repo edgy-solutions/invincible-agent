@@ -108,7 +108,7 @@ def _read_cases(code: Path, measure_id: str) -> list[dict[str, Any]]:
             if not (isinstance(c["name"], str) and isinstance(c["inputs"], dict)
                     and isinstance(c["expected"], dict) and len(c["expected"]) == 1):
                 raise ValueError
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         raise _Fail("cases file is not the form {measure_id, cases: [{name, inputs, expected}]}") from None
     if not cases:
         raise _Fail("no cases")
@@ -126,8 +126,8 @@ def _module_checks(rows: list[Any], code: list[Any]) -> tuple[str, str]:
             return "fail", f"{c.measure_id}: module imports outside the allowed list"
         if str(getattr(mod, "VERSION", None)) != row.version:
             return "fail", f"{c.measure_id}: VERSION differs from the row"
-        if row.module_attr("INTERFACE") != c.interface:
-            return "fail", f"{c.measure_id}: INTERFACE differs from the row"
+        if not overlay_start.module_agrees(mod, c.interface):
+            return "fail", f"{c.measure_id}: INTERFACE is missing or differs from the row"
         if not callable(getattr(mod, row.function, None)):
             return "fail", f"{c.measure_id}: function {row.function} is missing"
         done.append(c.measure_id)
@@ -141,11 +141,20 @@ def _run_cases(row: Any, cases: list[dict[str, Any]]) -> tuple[str, str]:
             return "fail", f"case {c['name']} expects an output the row does not declare"
         try:
             got = fn(**_number(c["inputs"]))
-        except Exception as exc:  # noqa: BLE001 -- the kit names the case and the type
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 -- the kit names the case and the type
             return "fail", f"case {c['name']} raised {type(exc).__name__}"
         if not _equal(got, c["expected"][key]):
             return "fail", f"case {c['name']} output differs from the expected value"
     return "pass", f"{len(cases)} cases"
+
+
+def _property(check: Callable[..., tuple[str, str]], fn: Callable[..., Any],
+              cases: list[dict[str, Any]]) -> tuple[str, str]:
+    """A property check runs the function again, so a case it raises on fails the property too."""
+    try:
+        return check(fn, cases)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        return "fail", f"the function raised {type(exc).__name__}"
 
 
 def run_check(rows_dir: Path, code_dir: Path, package: str, commit: str) -> dict[str, Any]:
@@ -184,8 +193,8 @@ def run_check(rows_dir: Path, code_dir: Path, package: str, commit: str) -> dict
             res = _run_cases(row, cases)
             case_results.append((res[0], f"{c.measure_id}: {res[1]}"))
             fn = row.resolve()
-            det.append(check_deterministic(fn, cases))
-            keep.append(check_keeps_nothing(fn, cases))
+            det.append(_property(check_deterministic, fn, cases))
+            keep.append(_property(check_keeps_nothing, fn, cases))
         steps["cases"] = _roll(case_results)
         steps["properties.deterministic"] = _roll(det)
         steps["properties.keeps_nothing"] = _roll(keep)
@@ -201,13 +210,13 @@ def run_check(rows_dir: Path, code_dir: Path, package: str, commit: str) -> dict
 
 
 def _roll(results: list[tuple[str, str]]) -> dict[str, str]:
-    """One step from several results: fail beats warn beats pass; no results is not_run."""
+    """One step from several results: fail beats warn beats pass; no results, or none that ran, is not_run."""
     for want in ("fail", "warn"):
         hit = [d for r, d in results if r == want]
         if hit:
             return _step(want, "; ".join(hit))
-    if not results:
-        return _step("not_run", "no code rows")
+    if all(r == "not_run" for r, _d in results):
+        return _step("not_run", "; ".join(d for _r, d in results) or "no code rows")
     return _step("pass", "; ".join(d for _r, d in results))
 
 

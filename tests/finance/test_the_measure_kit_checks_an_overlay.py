@@ -31,13 +31,15 @@ pytestmark = pytest.mark.usefixtures("isolated_imports")
 CASES = "fin_example_spend_pace.cases.json"
 
 
-def _kit(tmp_path, *, mutate_cases=None, drop_cases=False):
+def _kit(tmp_path, *, mutate_cases=None, drop_cases=False, mutate_code=None):
     reset_imports()  # one kit run per process, as on the command line
     copy, rows = tmp_path / "code", tmp_path / "rows"
     shutil.copytree(EXAMPLE / "code", copy, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(EXAMPLE / "rows", rows)
     if drop_cases:
         (copy / CASES).unlink()
+    if mutate_code:
+        mutate_code(copy)
     if mutate_cases:
         doc = json.loads((copy / CASES).read_text(encoding="utf-8"))
         mutate_cases(doc)
@@ -91,6 +93,88 @@ def test_a_row_with_no_cases_file_or_no_cases_fails(tmp_path):
     assert rc == 1 and "no cases" in report["steps"]["cases"]["detail"]
     rc, _r, _ = _kit(tmp_path / "c")  # the control: the unmutated example passes
     assert rc == 0
+
+
+@pytest.mark.parametrize("declared", ["INTERFACE = 2\n", "", "INTERFACE = True\n"])
+def test_a_module_that_does_not_declare_its_rows_interface_fails_the_kit(declared, tmp_path):
+    """In the run the engine's own check (`check_loaded`) refuses first, at `load`, so the kit's own comparison is
+    never reached there. That is why `_module_checks` is called directly, over rows loaded without that check."""
+    def mutate(copy):
+        edit(copy / PACKAGE / "spend_pace.py", "INTERFACE = 1\n", declared)
+
+    def module_checks(root):
+        reset_imports()
+        cfg, rows = build(root, mutate_code=None if root.name == "ok" else mutate)
+        overlay_start.check_package(cfg)
+        code = overlay_start.check_rows(cfg, [rows])
+        return measure_kit._module_checks(overlay_start.load_rows(code, [rows]), code)
+
+    rc, report, _ = _kit(tmp_path / "run", mutate_code=mutate)
+    assert rc == 1 and report["steps"]["load"]["result"] == "fail"
+    assert "overlay_interface_unsupported" in report["steps"]["load"]["detail"]
+    assert module_checks(tmp_path / "bad") == (
+        "fail", "fin_example_spend_pace: INTERFACE is missing or differs from the row")
+    assert module_checks(tmp_path / "ok")[0] == "pass"  # the control
+
+
+@pytest.mark.parametrize("defect,detail", [
+    (lambda rows, copy: (rows / "z.yaml").write_text("a: [1\nb: }", encoding="utf-8"), "file=z.yaml check=ParserError"),
+    (lambda rows, copy: edit(copy / PACKAGE / "spend_pace.py", "INTERFACE = 1\n", "INTERFACE = 1\nraise SystemExit(0)\n"),
+     "check=SystemExit"),
+])
+def test_input_the_engine_would_refuse_still_leaves_a_report(defect, detail, tmp_path):
+    """The kit calls the engine's checks itself, so what they refuse is a failed `load` and not a traceback."""
+    copy, rows, out = tmp_path / "code", tmp_path / "rows", tmp_path / "r.json"
+    shutil.copytree(EXAMPLE / "code", copy, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(EXAMPLE / "rows", rows)
+    defect(rows, copy)
+    rc = measure_kit.main(["check", "--rows", str(rows), "--code", str(copy), "--package", PACKAGE,
+                           "--commit", PIN, "--out", str(out)])
+    load = json.loads(out.read_text(encoding="utf-8"))["steps"]["load"]
+    assert rc == 1 and load["result"] == "fail" and detail in load["detail"], load
+
+
+def test_a_function_that_raises_on_a_case_fails_the_run_and_leaves_a_report(tmp_path):
+    rc, report, _ = _kit(tmp_path / "input", mutate_cases=lambda d: d["cases"][0]["inputs"].update(not_an_input="1"))
+    steps = report["steps"]
+    assert rc == 1 and steps["cases"] == {
+        "result": "fail", "detail": "fin_example_spend_pace: case a quarter spent raised TypeError"}
+    for name in ("properties.deterministic", "properties.keeps_nothing", "properties"):
+        assert steps[name]["result"] == "fail" and "the function raised TypeError" in steps[name]["detail"], name
+
+    def exits(copy):  # in the function, so the module loads
+        path = copy / PACKAGE / "spend_pace.py"
+        path.write_text(path.read_text(encoding="utf-8") + "\n\ndef spend_pace(*, bac, acwp):\n    raise SystemExit(0)\n",
+                        encoding="utf-8")
+
+    rc, report, _ = _kit(tmp_path / "exit", mutate_code=exits)
+    assert rc == 1 and "raised SystemExit" in report["steps"]["cases"]["detail"]
+    assert report["steps"]["properties"]["result"] == "fail"
+
+
+def test_a_person_stopping_the_kit_is_not_a_failed_case(tmp_path):
+    def stopped(**_):
+        raise KeyboardInterrupt
+
+    row = type("Row", (), {"series_key": "x", "resolve": lambda self: stopped})()
+    cases = [{"name": "one", "inputs": {}, "expected": {"x": "1"}}]
+    with pytest.raises(KeyboardInterrupt):
+        measure_kit._run_cases(row, cases)
+    with pytest.raises(KeyboardInterrupt):
+        measure_kit._property(measure_kit.check_deterministic, stopped, cases)
+
+
+def test_properties_that_never_ran_are_not_reported_as_passed(tmp_path):
+    rc, report, _ = _kit(tmp_path / "bad", drop_cases=True)
+    assert rc == 1 and report["steps"]["properties"]["result"] == "not_run"
+    rc, report, _ = _kit(tmp_path / "ok")  # the control
+    assert rc == 0 and report["steps"]["properties"]["result"] == "pass"
+
+
+def test_a_cases_file_nested_too_deep_is_a_failed_case(tmp_path):
+    (tmp_path / CASES).write_text("[" * 200_000, encoding="utf-8")
+    with pytest.raises(measure_kit._Fail, match="cases file is not the form"):
+        measure_kit._read_cases(tmp_path, "fin_example_spend_pace")
 
 
 def test_a_load_failure_fails_the_run_through_the_engines_own_check(tmp_path):
