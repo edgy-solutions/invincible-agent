@@ -59,6 +59,12 @@ def test_control_the_same_request_labelled_subject_offers_both(ontology_main, mo
     assert _offered(rows) == {GRAPH, EXPLAIN}
 
 
+@pytest.mark.parametrize("label", ["referent", "follow_on", "a label this engine has not learned"])
+def test_only_the_universal_label_is_dropped(ontology_main, monkeypatch, rows, label):  # noqa: F811
+    _ask(ontology_main, monkeypatch, subject=PROCEDURE, compat={GRAPH: "subject", EXPLAIN: label})
+    assert _offered(rows) == {GRAPH, EXPLAIN}
+
+
 def test_explain_is_offered_on_a_documentation_page(ontology_main, monkeypatch, rows):  # noqa: F811
     resp = _ask(ontology_main, monkeypatch, subject=DOCPAGE, compat={EXPLAIN: "subject"}, pick=EXPLAIN)
     assert _offered(rows) == {EXPLAIN}
