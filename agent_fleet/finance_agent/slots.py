@@ -48,14 +48,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 try:  # flat in the image (/app), packaged in the repo — see §5 of the engine runbook
     import measures
+    import period_phrases
     from entities import fiscal_periods
     from utils.slot_declarations import NOT_A_SLOT, SLOT_KINDS, derive_slots
 except ImportError:
     from agent_fleet.finance_agent import measures
+    from agent_fleet.finance_agent import period_phrases
     from agent_fleet.finance_agent.entities import fiscal_periods
     from agent_fleet.utils.slot_declarations import NOT_A_SLOT, SLOT_KINDS, derive_slots
 
@@ -236,8 +238,32 @@ _PERIOD_SLOTS = {"window"}
 # than a licence.
 
 
+def _window_values(periods: List[str], calendar: Any) -> tuple[List[str], dict[str, str]]:
+    """The values the `window` slot offers, in this order and without repeats: the calendar's period labels, then
+    its quarter, half and fiscal-year labels, then the listed phrases. Each maps to itself; a phrase carries a
+    short gloss. With no calendar object, the period labels alone and the phrases."""
+    values = list(periods)
+    try:
+        phrases = period_phrases.settings()   # lazily read; a malformed file is refused where it is USED
+    except period_phrases.PhrasesError:
+        phrases = None
+    if phrases is None or not phrases.declared:   # nothing declared: the period labels alone
+        return values, {v: v for v in values}
+    if calendar is not None:
+        for attr in ("quarter", "half", "fiscal_year"):
+            values += [getattr(r, attr) for r in calendar.periods if getattr(r, attr)]
+    values += list(phrases.phrases)
+    values = list(dict.fromkeys(values))
+    glosses = {"most_recent_complete": "most recent complete", "before_current": "before the current"}
+    labels = {v: v for v in values}
+    for key, ph in phrases.phrases.items():
+        if ph.which == "last" and ph.n == 1 and ph.unit != "all":
+            labels[key] = f"{key} ({glosses[phrases.last_means]} {period_phrases._SINGULAR[ph.unit]})"
+    return values, labels
+
+
 def with_live_vocabularies(
-    records: List[dict], *, periods: List[str] | None = None
+    records: List[dict], *, periods: List[str] | None = None, calendar: Any = None, phrases: bool = True
 ) -> List[dict]:
     """Attach data-dependent vocabularies to declarations that cannot carry their own.
 
@@ -249,14 +275,20 @@ def with_live_vocabularies(
 
     MEASURED CONSEQUENCE OF NOT DOING THIS, on the planning side: the filler answered "what
     does spend look like this quarter" with `window: ["this quarter"]` — not an invented
-    period, the raw words — which reaches the measure and raises `unknown fiscal period(s)`.
-    With the vocabulary attached, the router refuses it using the enum check it already has.
+    period, the raw words — which reached the measure and raised `unknown fiscal period(s)`.
+    THE WINDOW SLOT NOW OFFERS THE PHRASES: that same filler sends "this quarter" and it is on the list
+    (`policy/fin_period_phrases.yaml`), so the engine reads it (`period_phrases.resolve`) instead of refusing
+    it. The slot offers the calendar's period labels, its quarter, half and fiscal-year labels, then the
+    phrases; anything else the router still refuses with the enum check it already has.
     """
     values = list(periods) if periods else list(fiscal_periods())
+    window_labels = {v: v for v in values}
+    if phrases:  # the built-ins resolve phrases and calendar labels; a declared measure reads periods only
+        values, window_labels = _window_values(values, calendar)
     out = []
     for r in records:
         if r["name"] in _PERIOD_SLOTS and not r.get("values"):
-            r = {**r, "values": values, "value_labels": {v: v for v in values}}  # the calendar's label IS the value
+            r = {**r, "values": values, "value_labels": dict(window_labels)}  # a label IS its value; a phrase has a gloss
         out.append(r)
     return out
 

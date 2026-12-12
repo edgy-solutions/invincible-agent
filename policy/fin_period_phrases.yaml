@@ -1,0 +1,35 @@
+# The fixed list of period phrases the model may pick for a finance question's `window`, and how
+# "last" is read. The model only PICKS a phrase from this list; turning it into periods is code
+# (agent_fleet/finance_agent/period_phrases.py), from the declared fiscal calendar and the reporting
+# cut-off. A phrase not on this list, and any date phrase, is refused, never guessed.
+# A deployment changes this file (or points FIN_PERIOD_PHRASES at its own), not code.
+# A value outside the ones named here, or an entry with an unknown unit or which, stops the engine
+# at load.
+
+# How "last <unit>" is read.
+#   most_recent_complete: the latest <unit> all of whose periods are reported.
+#   before_current:       the <unit> before the one that holds the reporting cut-off.
+last_means: most_recent_complete
+
+# What "last N <units>" does when it reaches before the first reported period.
+#   partial: answer with what exists, and say so plainly.
+#   refuse:  refuse. (If none of the asked periods exist, it refuses either way.)
+before_first_reported: partial
+
+# phrase -> {unit: month|quarter|half|year|all, which: this|last, n: <count, for last>}
+phrases:
+  "this month":        {unit: month,   which: this}
+  "last month":        {unit: month,   which: last, n: 1}
+  "last 3 months":     {unit: month,   which: last, n: 3}
+  "last 6 months":     {unit: month,   which: last, n: 6}
+  "last 12 months":    {unit: month,   which: last, n: 12}
+  "this quarter":      {unit: quarter, which: this}
+  "last quarter":      {unit: quarter, which: last, n: 1}
+  "last 2 quarters":   {unit: quarter, which: last, n: 2}
+  "last 4 quarters":   {unit: quarter, which: last, n: 4}
+  "this half":         {unit: half,    which: this}
+  "last half":         {unit: half,    which: last, n: 1}
+  "this fiscal year":  {unit: year,    which: this}
+  "last fiscal year":  {unit: year,    which: last, n: 1}
+  "year to date":      {unit: year,    which: this}
+  "to date":           {unit: all,     which: this}

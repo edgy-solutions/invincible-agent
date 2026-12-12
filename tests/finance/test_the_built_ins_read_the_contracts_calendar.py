@@ -121,7 +121,7 @@ def test_the_period_names_are_the_contracts_calendars(both):
     assert entities.periods_in(None) == list(both.own)
     for fn in ("fin_performance_indices", "fin_variance_drivers"):
         (slot,) = [s for s in engine.with_live_vocabularies(engine.slots_for(fn)) if s["name"] == "window"]
-        assert slot["values"] == list(both.own), fn
+        assert slot["values"][:len(both.own)] == list(both.own), fn
 
 
 def test_rows_in_another_declared_calendar_are_outside(both):

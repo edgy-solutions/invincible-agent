@@ -234,7 +234,15 @@ def test_4_registers_beside_the_builtins(declared, monkeypatch):
     assert row.synonyms, "the sample row carries no synonyms"
     twin = by_verb["mesh:finPerformanceIndices"]
     keep = {"program_id", "window"}
-    assert [s for s in c["slots"]] == [s for s in twin["slots"] if s["name"] in keep]
+    # A declared measure reads period labels only: the built-in twin's window slot also offers the quarter,
+    # half and year labels and the listed phrases, which only a built-in resolves.
+    wanted = [s for s in twin["slots"] if s["name"] in keep]
+    assert [s["name"] for s in c["slots"]] == [s["name"] for s in wanted]
+    for got, was in zip(c["slots"], wanted):
+        if got["name"] == "window":
+            assert was["values"][:len(got["values"])] == got["values"]
+        else:
+            assert got == was
     assert {s["name"] for s in c["slots"]} == keep
 
 
@@ -323,7 +331,8 @@ def test_5_the_envelope_is_the_builtins_plus_method(double, client):
     # The performance indices' row opts in to group_by/filter (#702), so even its plain request says
     # `controls` (and `grain` when the asset is the source): a card knows the controls are offered.
     # fin_tcpi opts in to neither, so it carries neither.
-    opted_in = {"controls", "grain"}
+    # The built-in states its window (`window`, `window_source`, `window_note`); a declared measure takes none.
+    opted_in = {"controls", "grain", "window", "window_source", "window_note"}
     assert "controls" in builtin.json()
     assert declared_keys == (set(builtin.json()) - opted_in) | {"method", "render"}
 
