@@ -60,7 +60,8 @@ COPY policy/vendor_aliases.yaml /app/policy/vendor_aliases.yaml
 COPY policy/domain_consumption.yaml /app/policy/domain_consumption.yaml
 # PERIOD PHRASES — the finance engine reads which relative phrases a window may say ("last quarter") and what
 # "last" means from this file (default /app/policy/fin_period_phrases.yaml, found the way measure_verbs finds
-# its policy dir). It loads on first use, never at boot: absent, relative phrases refuse and exact periods read.
+# its policy dir). Missing or broken, the engine still starts: it logs an error, reads exact periods only, and says
+# in the answer that a phrase was not applied.
 COPY policy/fin_period_phrases.yaml /app/policy/fin_period_phrases.yaml
 # CAPABILITY IDS — the finance engine checks a declared overlay measure's `policy.capability`
 # against this list at load (the architect's 12-07 ruling on #711). Without this line a row

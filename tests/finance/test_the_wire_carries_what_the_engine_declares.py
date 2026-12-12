@@ -829,9 +829,11 @@ def _composer_dicts(name: str) -> list[ast.Dict]:
 # `test_value_unit_is_on_the_wire_iff_the_verbs_ROW_declares_a_unit`.
 # `window`, `window_source`, `window_asked`, `window_note` (a built-in with a `window` parameter says which periods it
 # used and whether they were asked or defaulted): the same conditional spreads, reading no table; the values on the
-# wire are asserted in tests/finance/test_period_phrases.py.
+# wire are asserted in tests/finance/test_period_phrases.py. `window_phrases_unread` is the same (only while the
+# phrase file is missing or broken), asserted there too.
 _SCALAR_SPREAD = frozenset({"version", "version_source", "grain", "controls", "value_unit",
-                            "window", "window_source", "window_asked", "window_note"})
+                            "window", "window_source", "window_asked", "window_note",
+                            "window_phrases_unread"})
 
 
 def _scalar_spread_keys(builder: ast.Dict) -> set[str]:

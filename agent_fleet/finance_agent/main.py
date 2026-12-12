@@ -966,6 +966,10 @@ async def lifespan(app: FastAPI):
     _check_output_rows()  # the built-ins' units and series agree with policy/outputs
     _check_state_row_versions()  # a declared state row lists `version` exactly when the contract declares versions
     variance_selection.declared_selections()  # a bad declared selection stops boot, naming its file
+    if not (_phrases := period_phrases.settings()).declared:
+        # NOT A BOOT FAILURE, AND NEVER SILENT: exact periods still answer, and each answer says a phrase was not read.
+        log.error("fin.period_phrases_unread: no period phrase can be applied until this is fixed and the engine "
+                  "restarted: %s", _phrases.problem)
     problems = check_consistency(STATE)
     if problems:
         # FAIL LOUD AT BOOT. A seed with dangling references or a broken funding ladder
@@ -1394,10 +1398,6 @@ def _resolve_window(window: Any, states: list[Any], source: Optional[dict[str, s
             except NotInModel as old:
                 detail = {"not_in_model": str(old), **detail}
         raise HTTPException(status_code=422, detail=detail) from exc
-    except period_phrases.PhrasesError as exc:
-        raise HTTPException(status_code=500, detail={
-            "window_refused": "period_phrases_invalid",
-            "message": f"the period phrase file cannot be read: {exc}"}) from exc
 
 
 def _precheck_window(asked: Any) -> None:
@@ -1421,10 +1421,6 @@ def _precheck_window(asked: Any) -> None:
         except NotInModel as old:
             detail = {"not_in_model": str(old), **detail}
         raise HTTPException(status_code=422, detail=detail) from exc
-    except period_phrases.PhrasesError as exc:
-        raise HTTPException(status_code=500, detail={
-            "window_refused": "period_phrases_invalid",
-            "message": f"the period phrase file cannot be read: {exc}"}) from exc
 
 
 def _window_statement(asked: Any, exact_window: Optional[list[str]], states: list[Any],
@@ -1653,6 +1649,9 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         **({"window_source": resolution.source} if resolution is not None else {}),
         **({"window_asked": resolution.asked} if resolution is not None and resolution.source == "asked" else {}),
         **({"window_note": resolution.note} if resolution is not None else {}),
+        # Only when the phrase file is missing or broken and no window arrived: a phrase may have been said and lost.
+        **({"window_phrases_unread": resolution.phrases_unread}
+           if resolution is not None and resolution.phrases_unread else {}),
         # COMPUTED FROM THE ROWS, so it is emitted here rather than declared in a table — and
         # ABSENT WHEN THERE IS NOTHING TO SAY. A verdict key holding None would make the card
         # render an empty caption slot; omission is the honest-absence rule this envelope

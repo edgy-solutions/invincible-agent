@@ -3,8 +3,9 @@
 # (agent_fleet/finance_agent/period_phrases.py), from the declared fiscal calendar and the reporting
 # cut-off. A phrase not on this list, and any date phrase, is refused, never guessed.
 # A deployment changes this file (or points FIN_PERIOD_PHRASES at its own), not code.
-# A value outside the ones named here, or an entry with an unknown unit or which, stops the engine
-# at load.
+# If this file is missing, or holds a value outside the ones named here or an entry with an unknown
+# unit or which, no phrase is read: the engine logs an error at start, and answers say that a period
+# phrase was not applied.
 
 # How "last <unit>" is read.
 #   most_recent_complete: the latest <unit> all of whose periods are reported.

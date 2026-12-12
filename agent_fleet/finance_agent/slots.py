@@ -243,11 +243,8 @@ def _window_values(periods: List[str], calendar: Any) -> tuple[List[str], dict[s
     its quarter, half and fiscal-year labels, then the listed phrases. Each maps to itself; a phrase carries a
     short gloss. With no calendar object, the period labels alone and the phrases."""
     values = list(periods)
-    try:
-        phrases = period_phrases.settings()   # lazily read; a malformed file is refused where it is USED
-    except period_phrases.PhrasesError:
-        phrases = None
-    if phrases is None or not phrases.declared:   # nothing declared: the period labels alone
+    phrases = period_phrases.settings()
+    if not phrases.declared:   # the file is missing or broken: the period labels alone (the answer says so)
         return values, {v: v for v in values}
     if calendar is not None:
         for attr in ("quarter", "half", "fiscal_year"):

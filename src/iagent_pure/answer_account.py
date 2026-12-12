@@ -198,6 +198,15 @@ def account_entry(result: dict, refused_slots: Optional[list] = None,
                     for c in conditions:
                         if c["status"] == NOT_APPLIED and _is_period_slot(c["slot"]):
                             c["periods"] = list(w["periods"])
+                unread = er.get("window_phrases_unread")
+                if isinstance(unread, str) and unread and not any(
+                        c["status"] == NOT_APPLIED and _is_period_slot(c["slot"]) for c in conditions):
+                    # The engine could read no period phrase, so one may have been said and lost unseen.
+                    # Recorded even when the question named no period (the engine cannot tell), so by this
+                    # `code` it is NOT a count of dropped phrases; render_account words it by the same code.
+                    conditions.append(make_condition("window", None, NOT_APPLIED, REFUSED,
+                                                     periods=w["periods"], detail=unread,
+                                                     code="window_phrases_unread"))
             elif w["source"] == "asked":
                 asked = w["asked"]
                 if isinstance(asked, (list, tuple)):
@@ -253,7 +262,10 @@ def render_account(account: dict) -> str:
         spoken = c.get("spoken")
         periods = c.get("periods")
         subject = f'"{spoken}"' if spoken else f"The {c.get('slot')}"
-        if periods:
+        if periods and c.get("code") == "window_phrases_unread":
+            span = periods[0] if len(periods) == 1 else f"{periods[0]} to {periods[-1]}"
+            lines.append(f'This covers {span}. {_stop(c["detail"])}')
+        elif periods:
             span = periods[0] if len(periods) == 1 else f"{periods[0]} to {periods[-1]}"
             lines.append(f"This covers {span}; {subject[0].lower() + subject[1:] if not spoken else subject} was not applied.")
         elif c.get("detail"):

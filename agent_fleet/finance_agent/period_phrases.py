@@ -12,7 +12,9 @@ TWO SETTINGS ARE DECLARED, NOT CODED (both in the same file):
   * `before_first_reported`: "last 4 quarters" that reaches before the first reported period answers
     with what exists and says so (`partial`), or refuses (`refuse`). When none of the asked periods
     exist it refuses either way.
-An unknown setting value, or a phrase entry with an unknown unit or which, raises at load.
+A file that is missing, or holds an unknown setting value or a phrase entry with an unknown unit or which,
+does not stop the engine: no phrase is read, the fault is an ERROR in the log at start, and an answer says
+that a phrase was not applied (RULED 2026-12-12: never a silent fallback). See `settings`.
 
 PURE: `resolve` reads no store. The caller supplies the calendar, the reported periods (first
 reported through the cut-off, in calendar order) and the settings.
@@ -67,7 +69,8 @@ class Settings:
     before_first_reported: str
     phrases: dict[str, Phrase]       # keyed by the normalised phrase (lower case, single spaces)
     source: str = ""
-    declared: bool = True            # False: this deployment ships no phrase file (see `settings`)
+    declared: bool = True            # False: the phrase file is missing or broken (see `settings`)
+    problem: str = ""                # why, for the log: it names the file, so it is never put in an answer
 
     def labels(self) -> list[str]:
         """The phrases as the file wrote them are not kept; the normalised keys are the offered words."""
@@ -80,6 +83,7 @@ class Resolution:
     source: str                      # "asked" | "default"
     asked: Optional[list[str]]
     note: str
+    phrases_unread: str = ""         # set on a default made while no phrase can be read: what the answer must say
 
 
 def normalise(text: str) -> str:
@@ -104,13 +108,13 @@ def load_settings(path: str | Path | None = None) -> Settings:
     p = Path(path) if path is not None else Path(os.environ.get(ENV) or _default_path())
     try:
         raw = yaml.safe_load(p.read_text(encoding="utf-8"))
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise PhrasesError(f"{p}: cannot be read ({type(exc).__name__})") from exc
     except yaml.YAMLError as exc:
         raise PhrasesError(f"{p}: is not valid YAML") from exc
     if not isinstance(raw, dict):
         raise PhrasesError(f"{p}: must be a mapping")
-    extra = sorted(set(raw) - _TOP_KEYS)
+    extra = sorted(set(raw) - _TOP_KEYS, key=str)
     if extra:
         raise PhrasesError(f"{p}: unknown key(s) {extra}; expected {sorted(_TOP_KEYS)}")
     for key, allowed in (("last_means", LAST_MEANS), ("before_first_reported", BEFORE_FIRST)):
@@ -128,7 +132,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
             raise PhrasesError(f"{p}: phrase {name!r} is listed twice")
         if not isinstance(spec, dict):
             raise PhrasesError(f"{p}: phrase {name!r} must be a mapping of unit, which and n")
-        unknown = sorted(set(spec) - {"unit", "which", "n"})
+        unknown = sorted(set(spec) - {"unit", "which", "n"}, key=str)
         if unknown:
             raise PhrasesError(f"{p}: phrase {name!r} has unknown key(s) {unknown}")
         unit, which, n = spec.get("unit"), spec.get("which"), spec.get("n")
@@ -150,22 +154,28 @@ def load_settings(path: str | Path | None = None) -> Settings:
 _cache: dict[str, Settings] = {}
 
 
-NOT_DECLARED = "no period phrases are declared in this deployment"
+#: What a person is told when a phrase they asked for cannot be read, and when none was seen but one may have
+#: been said. Neither names the file: that is the log's.
+PHRASES_UNREAD = ("this deployment's list of period phrases is missing or broken, so only exact period labels "
+                  "are read")
+PHRASES_UNREAD_DEFAULT = ('Period phrases such as "last quarter" cannot be read in this deployment, so if the '
+                          "question named one, it was not applied")
 
 
 def settings() -> Settings:
-    """The settings the environment declares, loaded LAZILY on first use and once per path: never at
-    import, so the file is not a boot dependency. A malformed file raises `PhrasesError` here, at first
-    use. An ABSENT default file (the deployment ships none) is not an error: it yields settings with
-    `declared=False`, under which only exact period labels and the default window are read. A file the
-    environment names explicitly must exist."""
-    explicit = os.environ.get(ENV)
-    key = explicit or str(_default_path())
+    """The settings the environment declares, loaded on first use and once per path: never at import, so the
+    file is not a boot dependency.
+
+    NEVER RAISES, AND NEVER HIDES WHY. A missing or broken file yields `declared=False` with `problem` naming
+    the file and the fault: exact period labels and the default window are still read, a phrase is refused
+    with `PHRASES_UNREAD`, and a default says `PHRASES_UNREAD_DEFAULT`. `main`'s lifespan logs `problem` as an
+    error at start."""
+    key = os.environ.get(ENV) or str(_default_path())
     if key not in _cache:
-        if not explicit and not Path(key).is_file():
-            _cache[key] = Settings(LAST_MEANS[0], BEFORE_FIRST[0], {}, key, declared=False)
-        else:
+        try:
             _cache[key] = load_settings(key)
+        except PhrasesError as exc:
+            _cache[key] = Settings(LAST_MEANS[0], BEFORE_FIRST[0], {}, key, declared=False, problem=str(exc))
     return _cache[key]
 
 
@@ -218,7 +228,7 @@ def check_named(window: "list[str] | str", *, calendar: Any, settings: Settings)
         if text.lower() in known:
             continue
         if not settings.declared:
-            raise WindowRefused("window_phrase_unknown", NOT_DECLARED)
+            raise WindowRefused("window_phrase_unknown", PHRASES_UNREAD)
         if _DATE_RE.search(text):
             raise WindowRefused("window_date_phrase",
                                 f"{text!r} is a date phrase: dates are not read; name a period, quarter, "
@@ -240,6 +250,10 @@ def resolve(window: list[str] | str | None, *, calendar: Any, reported: list[str
         raise WindowRefused("window_before_first_reported", "no period is reported for this program")
     first, cutoff = rep[0], rep[-1]
     if window is None:
+        if not settings.declared:   # "no period was asked" is not known here: a phrase could not have been offered
+            return Resolution(list(rep), "default", None,
+                              f"every reported period, {_span(rep, order)}. {PHRASES_UNREAD_DEFAULT}",
+                              phrases_unread=PHRASES_UNREAD_DEFAULT)
         return Resolution(list(rep), "default", None,
                           f"no period was asked: every reported period, {_span(rep, order)}")
     asked = [window] if isinstance(window, str) else list(window)
@@ -294,7 +308,7 @@ def resolve(window: list[str] | str | None, *, calendar: Any, reported: list[str
         ph = settings.phrases.get(key)
         if ph is None:
             if not settings.declared:
-                raise WindowRefused("window_phrase_unknown", NOT_DECLARED)
+                raise WindowRefused("window_phrase_unknown", PHRASES_UNREAD)
             if _DATE_RE.search(text):
                 raise WindowRefused("window_date_phrase",
                                     f"{text!r} is a date phrase: dates are not read; name a period, quarter, "

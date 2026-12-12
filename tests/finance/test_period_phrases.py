@@ -188,35 +188,127 @@ def test_c_last_unit_with_no_complete_unit_yet_is_window_not_yet_complete():
     assert ei.value.message == "no quarter is complete yet: reported FY26-01 to FY26-02"
 
 
-def test_e_with_no_phrase_file_only_exact_labels_and_the_default_read(tmp_path, monkeypatch):
-    monkeypatch.delenv(pp.ENV, raising=False)
-    monkeypatch.setattr(pp, "_default_path", lambda: tmp_path / "absent" / pp.FILE_NAME)
+# The phrase file is missing or broken (RULED 2026-12-12): an error at start, and the answer says a phrase was not
+# applied. Never a silent fallback, never a 500, never a boot failure.
+
+_BROKEN = "last_means: nonsense\nbefore_first_reported: partial\nphrases: {x: {unit: all, which: this}}\n"
+
+
+@pytest.fixture(params=["missing_default", "missing_named", "broken_value", "broken_yaml", "broken_bytes", "empty"])
+def unread(request, tmp_path, monkeypatch):
+    """The engine's phrase file, missing or broken in each way; yields the path it looks at."""
+    f = tmp_path / "policy" / pp.FILE_NAME
+    f.parent.mkdir()
+    body = {"broken_value": _BROKEN.encode(), "broken_yaml": b"phrases: [", "broken_bytes": b"\xff\xfe\x00bad",
+            "empty": b""}.get(request.param)
+    if body is not None:
+        f.write_bytes(body)
+    if request.param == "missing_default":
+        monkeypatch.delenv(pp.ENV, raising=False)
+        monkeypatch.setattr(pp, "_default_path", lambda: f)
+    else:
+        monkeypatch.setenv(pp.ENV, str(f))
     monkeypatch.setattr(pp, "_cache", {})
-    undeclared = pp.settings()
-    assert undeclared.declared is False
-    for asked in (["last quarter"], ["FY26-Q1"]):
+    return f
+
+
+def _account_text(response, refused_slots=()):
+    """The sentence the supervisor puts on the answer for this engine reply, through the code it runs."""
+    from iagent_pure.answer_account import account_entry, account_from_results, render_account
+    body = response.json()
+    res = {"sub_query": "q", "expert_response": body["detail"] if response.status_code == 422 else body}
+    return render_account(account_from_results([{**res, "account": account_entry(res, list(refused_slots))}]))
+
+
+def test_e_without_a_readable_phrase_file_only_exact_labels_and_the_default_read(unread):
+    got = pp.settings()
+    assert got.declared is False and str(unread) in got.problem
+    for asked in (["last quarter"], ["FY26-Q1"], ["since March"]):
         with pytest.raises(pp.WindowRefused) as ei:
-            _res(asked, settings=undeclared)
-        assert (ei.value.code, ei.value.message) == ("window_phrase_unknown",
-                                                     "no period phrases are declared in this deployment")
-    assert _res(["FY26-02"], settings=undeclared).periods == ["FY26-02"]
-    assert _res(None, settings=undeclared).source == "default"
+            _res(asked, settings=got)
+        assert (ei.value.code, ei.value.message) == ("window_phrase_unknown", pp.PHRASES_UNREAD)
+    assert _res(["FY26-02"], settings=got).periods == ["FY26-02"]
     from agent_fleet.finance_agent.slots import with_live_vocabularies
     slot = [r for r in with_live_vocabularies([{"name": "window", "kind": "spoken-optional"}],
                                               periods=list(CAL.labels), calendar=CAL)][0]
     assert slot["values"] == list(CAL.labels)
 
 
-def test_e_a_malformed_phrase_file_raises_on_first_use_never_at_import(tmp_path):
+def test_e_an_unreadable_phrase_file_is_an_error_at_start_and_the_engine_still_starts(unread, caplog):
+    from fastapi.testclient import TestClient
+    from agent_fleet.finance_agent import main as fmain
+    with caplog.at_level("INFO"), TestClient(fmain.app) as client:
+        assert client.get("/health").status_code == 200
+    said = [r for r in caplog.records if "fin.period_phrases_unread" in r.getMessage()]
+    assert [r.levelname for r in said] == ["ERROR"] and str(unread) in said[0].getMessage()
+
+
+def test_e_a_readable_phrase_file_logs_no_error_at_start(caplog, monkeypatch):
+    from fastapi.testclient import TestClient
+    from agent_fleet.finance_agent import main as fmain
+    monkeypatch.setattr(pp, "_cache", {})
+    with caplog.at_level("INFO"), TestClient(fmain.app):
+        pass
+    assert not [r for r in caplog.records if "fin.period_phrases_unread" in r.getMessage()]
+
+
+def test_e_a_phrase_that_reaches_the_engine_unread_is_said_not_applied(unread, post):
+    r = post({"window": ["last quarter"]})
+    assert r.status_code == 422, r.text[:300]
+    assert r.json()["detail"]["message"] == pp.PHRASES_UNREAD
+    assert _account_text(r) == f'"last quarter" was not applied: {pp.PHRASES_UNREAD}.'
+    assert str(unread) not in r.text, "the file's path is the log's, never the answer's"
+
+
+def test_e_a_phrase_lost_before_the_engine_is_still_said_not_applied(unread, post):
+    """The slot offers no phrase now, so the model may drop "last quarter" and the dropped-phrase check, which reads
+    the slot's own list, cannot see it. The engine gets no window: the answer must not read as if none was asked."""
+    r = post({})
+    assert r.status_code == 200, r.text[:300]
+    body = r.json()
+    assert (body["window"], body["window_source"]) == (REPORTED, "default")
+    assert body["window_phrases_unread"] == pp.PHRASES_UNREAD_DEFAULT
+    assert "no period was asked" not in body["window_note"] and pp.PHRASES_UNREAD_DEFAULT in body["window_note"]
+    assert _account_text(r) == f"This covers FY26-01 to FY26-06. {pp.PHRASES_UNREAD_DEFAULT}."
+    assert str(unread) not in r.text
+    # the phrase WAS caught upstream: it is named once, and the general sentence is not added to it
+    fell = {"name": "window", "reason": "not_on_list", "spoken": "last quarter", "stage": "extraction"}
+    assert _account_text(r, [fell]) == 'This covers FY26-01 to FY26-06; "last quarter" was not applied.'
+
+
+def test_e_only_the_unread_phrases_code_gets_the_new_sentence():
+    """Another window condition with no spoken words, span and detail included, still reads as it did."""
+    from iagent_pure.answer_account import make_condition, render_account
+    other = make_condition("window", None, "not_applied", "refused", periods=["FY26-01", "FY26-02"],
+                           detail="Words.", code="window_after_cutoff")
+    assert render_account({"asks": [], "shown": None, "conditions": [other]}) == (
+        "This covers FY26-01 to FY26-02; the window was not applied.")
+
+
+def test_e_an_exact_period_answers_as_before_while_phrases_are_unread(unread, post):
+    r = post({"window": ["FY26-02"]})
+    assert r.status_code == 200, r.text[:300]
+    assert (r.json()["window"], r.json()["window_source"]) == (["FY26-02"], "asked")
+    assert "window_phrases_unread" not in r.json() and _account_text(r) == ""
+
+
+def test_e_with_a_readable_file_the_default_says_nothing_of_unread_phrases(post):
+    r = post({})
+    assert "window_phrases_unread" not in r.json() and _account_text(r) == ""
+
+
+def test_e_the_start_error_is_printed_with_no_logging_configured(tmp_path):
+    """engine-fin configures no logging, so this runs a bare process: a line only caplog sees is no log."""
     import os, subprocess, sys
     bad = tmp_path / "bad.yaml"
-    bad.write_text("last_means: nonsense\nbefore_first_reported: partial\nphrases: {x: {unit: all, which: this}}\n")
-    env = {**os.environ, pp.ENV: str(bad)}
-    done = subprocess.run([sys.executable, "-c", "import agent_fleet.finance_agent.main"], cwd=REPO, env=env,
+    bad.write_text(_BROKEN)
+    env = {k: v for k, v in os.environ.items() if k != "MESH_REGISTER_ON_STARTUP"}
+    code = ("from fastapi.testclient import TestClient\nfrom agent_fleet.finance_agent.main import app\n"
+            "with TestClient(app):\n    pass\n")
+    done = subprocess.run([sys.executable, "-c", code], cwd=REPO, env={**env, pp.ENV: str(bad)},
                           capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, done.stderr[-400:]
-    with pytest.raises(pp.PhrasesError):
-        pp.load_settings(bad)
+    assert "fin.period_phrases_unread" in done.stderr and "last_means is 'nonsense'" in done.stderr
 
 
 def test_e_the_image_carries_the_phrase_file_where_the_loader_looks():
