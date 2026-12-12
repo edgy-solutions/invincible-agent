@@ -238,6 +238,21 @@ def check_named(window: "list[str] | str", *, calendar: Any, settings: Settings)
                             "and the fiscal calendar's period, quarter, half and year labels are accepted")
 
 
+def default(periods: list[str], *, calendar: Any, settings: Settings,
+            reporting: Optional[str] = None) -> Resolution:
+    """No window was asked: `periods` are the ones the answer sums, said so. `reporting` is the period the data
+    reports through, when it names one: where `periods` run past it, the note says the later ones are included."""
+    order = calendar.order
+    note = f"every reported period, {_span(periods, order)}"
+    if reporting in order and order[reporting] < order[periods[-1]]:
+        note = (f"every period in the data, {_span(periods, order)}, including those after its reporting period, "
+                f"{reporting}")
+    if not settings.declared:   # "no period was asked" is not known here: a phrase could not have been offered
+        return Resolution(list(periods), "default", None, f"{note}. {PHRASES_UNREAD_DEFAULT}",
+                          phrases_unread=PHRASES_UNREAD_DEFAULT)
+    return Resolution(list(periods), "default", None, f"no period was asked: {note}")
+
+
 def resolve(window: list[str] | str | None, *, calendar: Any, reported: list[str],
             settings: Settings) -> Resolution:
     """The periods a `window` means, from the declared calendar and the reporting cut-off.
@@ -250,12 +265,7 @@ def resolve(window: list[str] | str | None, *, calendar: Any, reported: list[str
         raise WindowRefused("window_before_first_reported", "no period is reported for this program")
     first, cutoff = rep[0], rep[-1]
     if window is None:
-        if not settings.declared:   # "no period was asked" is not known here: a phrase could not have been offered
-            return Resolution(list(rep), "default", None,
-                              f"every reported period, {_span(rep, order)}. {PHRASES_UNREAD_DEFAULT}",
-                              phrases_unread=PHRASES_UNREAD_DEFAULT)
-        return Resolution(list(rep), "default", None,
-                          f"no period was asked: every reported period, {_span(rep, order)}")
+        return default(rep, calendar=calendar, settings=settings)
     asked = [window] if isinstance(window, str) else list(window)
     if not asked:
         raise WindowRefused("window_phrase_unknown", "an empty window was asked; name a period, a quarter, "
@@ -345,6 +355,11 @@ def resolve(window: list[str] | str | None, *, calendar: Any, reported: list[str
         have = [(lab, ps) for lab, ps in have if ps]
         if not have:
             if anchor < 0:
+                if settings.last_means == "before_current":  # the first one may be complete: it is the current one
+                    raise WindowRefused(
+                        "window_not_yet_complete",
+                        f"no {_SINGULAR[ph.unit]} before {us[holds][0]} is in the fiscal calendar: "
+                        f"reported {_span(rep, order)}")
                 raise WindowRefused(
                     "window_not_yet_complete",
                     f"no {_SINGULAR[ph.unit]} is complete yet: reported {_span(rep, order)}")

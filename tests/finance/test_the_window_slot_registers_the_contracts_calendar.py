@@ -32,7 +32,7 @@ def test_every_built_in_window_slot_is_the_dataset_contracts_calendar(world, mon
     assert {"fin_performance_indices", "fin_variance_drivers"} <= set(seen)
     for fn, slots in seen.items():
         for slot in slots:
-            assert slot["values"][:len(labels)] == labels  # then the quarter, half, year labels and phrases, fn
+            assert slot["values"][:len(labels)] == labels, fn  # then the quarter, half, year labels and phrases
 
 
 @pytest.mark.parametrize("world", ["ev_fixture"], indirect=True)

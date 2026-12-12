@@ -188,6 +188,14 @@ def test_c_last_unit_with_no_complete_unit_yet_is_window_not_yet_complete():
     assert ei.value.message == "no quarter is complete yet: reported FY26-01 to FY26-02"
 
 
+def test_c_a_complete_first_quarter_is_not_called_incomplete_when_last_means_the_one_before(tmp_path):
+    """`before_current` in the calendar's first quarter: there is no earlier quarter, whether or not this one is
+    complete, and the refusal says that."""
+    said = _refused(["last quarter"], "window_not_yet_complete", reported=list(CAL.labels[:3]),
+                    settings=_settings(tmp_path, last_means="before_current"))
+    assert said == "no quarter before FY26-Q1 is in the fiscal calendar: reported FY26-01 to FY26-03"
+
+
 # The phrase file is missing or broken (RULED 2026-12-12): an error at start, and the answer says a phrase was not
 # applied. Never a silent fallback, never a 500, never a boot failure.
 

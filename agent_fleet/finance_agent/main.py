@@ -1334,17 +1334,15 @@ def _window_calendar(source: Optional[dict[str, str]]) -> Any:
     return cal if cal.periods else period_phrases.labels_only_calendar(fiscal_periods())
 
 
-def _reported_periods(states: list[Any], source: Optional[dict[str, str]], program_id: Any,
-                      calendar: Any) -> list[str]:
-    """The program's reported periods, first reported through the cut-off, in calendar order.
+def _periods_read(states: list[Any], source: Optional[dict[str, str]], program_id: Any,
+                  calendar: Any) -> tuple[list[str], set[str]]:
+    """`(periods, reporting periods)` of the read the verb computes over, never a second one.
 
-    THE CUT-OFF COMES FROM THE SAME READ THE VERB COMPUTES OVER, never a second one. Over an asset whose
-    contract declares a status column and whose frame carries it: that column's value; a frame holding more than
-    one is refused (`window_cutoff_ambiguous`), never picked. Otherwise (the seed, or no status column) the latest
-    period in which the program has any fact with a BCWP or an ACWP. The first reported period is the earliest
-    with any fact. Grouped, every group's state is read together."""
+    `periods`: the calendar's, from the first in which the program has a fact with a BCWP or an ACWP through the
+    last. These are the periods a verb called with no window sums. The second is what the data names as its own
+    reporting period: over an asset whose contract declares a status column and whose frame carries it, that
+    column's values; otherwise empty. Grouped, every group's state is read together."""
     order = calendar.order
-    first = cutoff = None
     facts_in: set[str] = set()
     status_values: set[str] = set()
     for state in states:
@@ -1358,20 +1356,26 @@ def _reported_periods(states: list[Any], source: Optional[dict[str, str]], progr
             if column and column in frame.columns:
                 status_values |= set(frame[column].drop_nulls().to_list())
     if not facts_in:
-        return []
-    first = min(facts_in, key=order.__getitem__)
-    cutoff = max(facts_in, key=order.__getitem__)
+        return [], status_values
+    first, last = min(facts_in, key=order.__getitem__), max(facts_in, key=order.__getitem__)
+    return [p for p in calendar.labels if order[first] <= order[p] <= order[last]], status_values
+
+
+def _through_cutoff(periods: list[str], status_values: set[str], calendar: Any) -> list[str]:
+    """The reported periods a PHRASE is read against: the first reported period through the cut-off, which is
+    the reporting period the data names, else the last of `periods`. More than one named, or one the calendar
+    does not hold, is refused (`window_cutoff_ambiguous`), never picked."""
+    order = calendar.order
     if len(status_values) > 1:
         raise period_phrases.WindowRefused(
             "window_cutoff_ambiguous",
             f"the data names more than one reporting period ({', '.join(sorted(status_values))}); "
             "none is picked for you")
-    if status_values:
-        (cutoff,) = status_values
-        if cutoff not in order:
-            raise period_phrases.WindowRefused(
-                "window_cutoff_ambiguous", f"the data's reporting period {cutoff!r} is not in the fiscal calendar")
-    return [p for p in calendar.labels if order[first] <= order[p] <= order[cutoff]]
+    cutoff = next(iter(status_values), periods[-1])
+    if cutoff not in order:
+        raise period_phrases.WindowRefused(
+            "window_cutoff_ambiguous", f"the data's reporting period {cutoff!r} is not in the fiscal calendar")
+    return [p for p in calendar.labels if order[periods[0]] <= order[p] <= order[cutoff]]
 
 
 def _resolve_window(window: Any, states: list[Any], source: Optional[dict[str, str]],
@@ -1382,11 +1386,17 @@ def _resolve_window(window: Any, states: list[Any], source: Optional[dict[str, s
         with (_asset_read_errors(source["urn"]) if source is not None and source["kind"] == "asset"
               else nullcontext()):
             calendar = _window_calendar(source)
-            reported = _reported_periods(states, source, program_id, calendar)
-        if not reported:
+            periods, named = _periods_read(states, source, program_id, calendar)
+        if not periods:
             return None
-        return period_phrases.resolve(window, calendar=calendar, reported=reported,
-                                      settings=period_phrases.settings())
+        if window is None:
+            # THE DEFAULT STATES WHAT WAS SUMMED: the verb is called with no window, so a period after the data's
+            # reporting period is in the figure, and the answer says so. A status column decides no figure here,
+            # so one that cannot be read refuses nothing.
+            return period_phrases.default(periods, calendar=calendar, settings=period_phrases.settings(),
+                                          reporting=next(iter(named)) if len(named) == 1 else None)
+        return period_phrases.resolve(window, calendar=calendar, settings=period_phrases.settings(),
+                                      reported=_through_cutoff(periods, named, calendar))
     except period_phrases.WindowRefused as exc:
         asked = None if window is None else ([window] if isinstance(window, str) else list(window))
         detail: dict[str, Any] = {"window_refused": exc.code, "asked": asked, "message": exc.message}
@@ -1425,8 +1435,8 @@ def _precheck_window(asked: Any) -> None:
 
 def _window_statement(asked: Any, exact_window: Optional[list[str]], states: list[Any],
                       source: Optional[dict[str, str]], program_id: Any) -> Optional[period_phrases.Resolution]:
-    """What the answer says about its window. Exact period labels: those periods, as asked. No window: the
-    reported periods, said so. A phrase: the periods it resolves to (or a refusal). A phrase over a program
+    """What the answer says about its window. Exact period labels: those periods, as asked. No window: every
+    period summed, said so. A phrase: the periods it resolves to (or a refusal). A phrase over a program
     with no reported period is the period check's own refusal, as before this existed."""
     if exact_window is not None:
         return period_phrases.exact(exact_window, asked)
@@ -1434,6 +1444,21 @@ def _window_statement(asked: Any, exact_window: Optional[list[str]], states: lis
     if resolution is None and asked is not None:
         periods_in(asked)  # raises NotInModel: a phrase was never a period
     return resolution
+
+
+def _in_the_resolved_periods(states: list[tuple[Any, Any]], source: Optional[dict[str, str]],
+                             periods: list[str], program_id: Any) -> list[tuple[Any, Any]]:
+    """`[(group, state)]` read over every period, as the read of those period labels would have given them: a
+    phrase's rows, groups, row counts and drills are the labels' own. A group with no row in them is dropped,
+    and none left is the labels' refusal. The seed is not read by period, so it passes."""
+    if not source or source["kind"] != "asset":
+        return states
+    contract = asset_inputs.dataset_contract()
+    held = [(group, asset_inputs.state_in_periods(one, contract, periods)) for group, one in states]
+    held = [(group, one) for group, one in held if one is not None]
+    if not held:
+        raise NotInModel(f"the asset holds no rows for program {program_id!r} in this window")
+    return held
 
 
 def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bool = False) -> dict[str, Any]:
@@ -1536,7 +1561,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
     # THE READ IS MASTER'S READ, except where the window is a phrase (which master refused): no window asked
     # reads every period; exact period labels read as `periods_in` always did, and the verb and the drill
     # take them as before. The DEFAULT computation is unchanged (the verb is called with no window); it is
-    # only STATED, as the reported periods.
+    # only STATED, as the periods it sums.
     takes_window = fn in WINDOW_VERBS
     asked_window = params.get("window") or None
     exact_window: Optional[list[str]] = None
@@ -1563,6 +1588,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
                                                params.get("program_id"))
                 if phrased:
                     fparams = {**fparams, "window": resolution.periods}
+                    states = _in_the_resolved_periods(states, source, resolution.periods, params.get("program_id"))
             parts = []
             for group, one in states:
                 part = func(one, **_state_params(fparams, source))
@@ -1579,6 +1605,8 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
                                                params.get("program_id"))
                 if phrased:
                     fparams = {**fparams, "window": resolution.periods}
+                    [(_, state)] = _in_the_resolved_periods(
+                        [({}, state)], source, resolution.periods, params.get("program_id"))
             rows = func(state, **_state_params(fparams, source))
             parts = [rows]
     except MethodRequired as exc:
