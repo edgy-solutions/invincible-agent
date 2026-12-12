@@ -6670,13 +6670,22 @@ async def policy_rules(request: PolicyRulesRequest) -> dict:
 try:  # pragma: no cover - import path differs by runtime
     from utils.declared_query import (  # type: ignore[no-redef]
         DeclaredQueryError, build_selects, documents_read, load_query_verbs, policy_root,
-        shape_selects, to_projection, verb_dirs,
+        shape_rows, shape_selects, to_projection, verb_dirs,
+    )
+    from utils.manual_questions import (  # type: ignore[no-redef]
+        WARNINGS_SELECT, ManualQuestionsError, load_manual_questions,
     )
 except ImportError:  # pragma: no cover - flattened runtime has no `agent_fleet` package
     from agent_fleet.utils.declared_query import (
         DeclaredQueryError, build_selects, documents_read, load_query_verbs, policy_root,
-        shape_selects, to_projection, verb_dirs,
+        shape_rows, shape_selects, to_projection, verb_dirs,
     )
+    from agent_fleet.utils.manual_questions import (
+        WARNINGS_SELECT, ManualQuestionsError, load_manual_questions,
+    )
+
+# POST /ask_the_manual is OFF unless this is set true (read as ENABLE_AGENTIC_AUTH is read).
+ENABLE_EDGE_MANUAL = os.getenv("ENABLE_EDGE_MANUAL", "false").lower() in ("true", "1", "yes")
 
 
 class DeclaredQueryRequest(BaseModel):
@@ -6713,14 +6722,13 @@ def _declared_query_document_refused() -> HTTPException:
     })
 
 
-@app.post("/declared_query")
-async def declared_query_route(request: DeclaredQueryRequest) -> dict:
-    """Load the named verb from the registry, bind its params, run its selects and shape the
-    rows. Unknown verb -> 404 (nothing to serve); bad params or an unshapeable answer ->
-    422 (the caller's request); a registry that fails to load -> 500 (engine-o's own tree, not the
-    caller's). Each select runs through the SAME `execute_sparql` scope wrap every other route
-    uses, so a substrate outage surfaces exactly as it does at `/instances_by_property` — a raise
-    that reaches the caller as a 5xx, never a quiet `[]`.
+async def _run_declared_query(request, *, route: str, resolve, params: dict):
+    """The checks and the run both declared-query routes share, in ONE place. Returns
+    ``(verb, shaped)``: the declaration and the shaped rows of the selects ``resolve`` named.
+
+    ``resolve(verbs)`` is the route's own lookup: it returns ``(decl, names)`` (the verb and the
+    selects to run) or raises the route's 404. It runs AFTER the caller is verified, so an
+    unverified caller learns nothing about what exists.
 
     WHO MAY ASK, before any select runs. The caller is the VERIFIED caller (`_bound`); a service
     that states `on_behalf_of` is bound as that person only with a declared delegate row. No
@@ -6729,11 +6737,11 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
     asks the same question for the same person, unconditionally, before it calls. No -> 403.
 
     WHAT THE ANSWER READS, while ENABLE_AGENTIC_AUTH is on (the flag E and W's document gates
-    follow). Each select's declared `documents` are projected too, each distinct id is asked
+    follow). Each run select's declared `documents` are projected too, each distinct id is asked
     `can_read` once, and the rows are cut back to the declared projection. One unreadable
     document, or a row naming none, refuses the WHOLE answer (403): a walk with a row taken out
     reads as a walk with nothing there. A directory outage at either check -> 503."""
-    _, binding = await _bound(request, route="declared_query", email_field=None,
+    _, binding = await _bound(request, route=route, email_field=None,
                               grant_field=None, delegate_field="on_behalf_of")
     if binding.kind == _caller_binding.ANONYMOUS or not binding.subject:
         raise HTTPException(status_code=401, detail={
@@ -6744,10 +6752,7 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
         verbs = load_query_verbs(verb_dirs(policy_root()))
     except DeclaredQueryError as exc:
         raise HTTPException(status_code=500, detail=f"declared-query registry: {exc}") from exc
-    decl = verbs.get(request.verb)
-    if decl is None:
-        raise HTTPException(
-            status_code=404, detail=f"no declared-query verb named {request.verb!r}")
+    decl, names = resolve(verbs)
     if not await asyncio.to_thread(_directory_check, "capability", decl.capability, "can_invoke",
                                    binding.subject):
         logging.warning("declared query REFUSED: verb=%s capability=%s subject=%s via=%s",
@@ -6755,16 +6760,16 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
         raise _declared_query_refused(decl.capability)
     check_documents = ENABLE_AGENTIC_AUTH
     try:
-        built = build_selects(decl, request.params, documents=check_documents)
+        built = build_selects(decl, params, documents=check_documents)
     except DeclaredQueryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     rows_by_select: dict[str, list[dict]] = {}
-    for name, q in built.items():
-        rows_by_select[name] = await execute_sparql(q, domain=decl.domain)
+    for name in names:
+        rows_by_select[name] = await execute_sparql(built[name], domain=decl.domain)
     if check_documents:
         ids: set[str] = set()
-        for name, s in decl.selects.items():
-            got, unbound = documents_read(s, rows_by_select[name])
+        for name in names:
+            got, unbound = documents_read(decl.selects[name], rows_by_select[name])
             if unbound:
                 logging.warning("declared query REFUSED: verb=%s select=%s has %d row(s) naming "
                                 "no document", decl.verb, name, unbound)
@@ -6776,13 +6781,90 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
                 logging.warning("declared query REFUSED: verb=%s subject=%s may not read %s",
                                 decl.verb, binding.subject, doc_id)
                 raise _declared_query_document_refused()
-        rows_by_select = {name: to_projection(s, rows_by_select[name])
-                          for name, s in decl.selects.items()}
+        rows_by_select = {name: to_projection(decl.selects[name], rows_by_select[name])
+                          for name in names}
     try:
-        selects = shape_selects(decl, rows_by_select)
+        shaped = {name: shape_rows(name, decl.selects[name], rows_by_select[name])
+                  for name in names}
     except DeclaredQueryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return decl, shaped
+
+
+@app.post("/declared_query")
+async def declared_query_route(request: DeclaredQueryRequest) -> dict:
+    """Load the named verb from the registry, bind its params, run its selects and shape the
+    rows. Unknown verb -> 404 (nothing to serve); bad params or an unshapeable answer ->
+    422 (the caller's request); a registry that fails to load -> 500 (engine-o's own tree, not the
+    caller's). Each select runs through the SAME `execute_sparql` scope wrap every other route
+    uses, so a substrate outage surfaces exactly as it does at `/instances_by_property` — a raise
+    that reaches the caller as a 5xx, never a quiet `[]`. WHO MAY ASK and WHAT THE ANSWER READS
+    are `_run_declared_query`'s, shared with `/ask_the_manual`."""
+    def resolve(verbs):
+        decl = verbs.get(request.verb)
+        if decl is None:
+            raise HTTPException(
+                status_code=404, detail=f"no declared-query verb named {request.verb!r}")
+        return decl, list(decl.selects)
+
+    decl, selects = await _run_declared_query(
+        request, route="declared_query", resolve=resolve, params=request.params)
     return {"verb": decl.verb, "domain": decl.domain, "selects": selects}
+
+
+class AskTheManualRequest(BaseModel):
+    question: str
+    params: dict[str, str] = Field(default_factory=dict)
+    # Never honoured in version 1: `ask_the_manual` is not one of caller_binding.DELEGATE_ROUTES, so
+    # a service that states a person is checked as itself. Version 1 expects the person's own token.
+    on_behalf_of: str = ""
+
+
+@app.post("/ask_the_manual")
+async def ask_the_manual_route(request: AskTheManualRequest) -> dict:
+    """Answer a question the deployment declared (`manual_questions.yaml`), from declared-query
+    verbs only: NO MODEL, no client for one, and every string returned is the graph's own literal.
+    OFF unless ENABLE_EDGE_MANUAL is set true: 404 before anything is read, asked or run.
+
+    The checks are `_run_declared_query`'s, not copied. The card, keys in this order:
+      * `warnings` (and, when it is empty, `warnings_note`): for a `procedure` question ALWAYS,
+        first, the verb's warnings select, run even when the question's own selects do not name
+        it. An empty list says what it means (the deployment's own sentence), never "no warnings".
+        A `reference` question has neither key.
+      * `question`: its id and the words it was asked in.
+      * `answer`: each of the question's selects, its rows as the projection gave them.
+      * `copy`: the copy's revision, digest and age, null (the graph does not state them), and a
+        note that says so. They are never left out."""
+    if not ENABLE_EDGE_MANUAL:
+        raise HTTPException(status_code=404, detail="Not Found")
+    picked: list = []
+
+    def resolve(verbs):
+        try:
+            asked = load_manual_questions(policy_root(), verbs)
+        except ManualQuestionsError as exc:
+            raise HTTPException(status_code=500, detail=f"manual questions: {exc}") from exc
+        q = asked.questions.get(request.question)
+        if q is None:
+            raise HTTPException(
+                status_code=404, detail=f"no manual question named {request.question!r}")
+        picked.extend((q, asked))
+        lead = [WARNINGS_SELECT] if q.kind == "procedure" else []
+        return verbs[q.verb], list(dict.fromkeys([*lead, *q.selects]))
+
+    _, got = await _run_declared_query(
+        request, route="ask_the_manual", resolve=resolve, params=request.params)
+    q, asked = picked
+    card: dict = {}
+    if q.kind == "procedure":
+        card["warnings"] = got[WARNINGS_SELECT]
+        if not card["warnings"]:
+            card["warnings_note"] = asked.empty_warnings_text
+    card["question"] = {"id": q.id, "ask": q.ask}
+    card["answer"] = {name: got[name] for name in q.selects}
+    card["copy"] = {"revision": None, "digest": None, "age": None,
+                    "note": asked.unstated_copy_text}
+    return card
 
 
 class FindCompatibleVerbsRequest(BaseModel):

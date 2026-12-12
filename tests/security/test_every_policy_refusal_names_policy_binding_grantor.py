@@ -273,7 +273,8 @@ NOT_POLICY: dict[str, str] = {
     # lane/74 (Q2, enumerate relay): a provider refused the person's relayed token; signing in again lifts it.
     "agent_fleet/ontology_service/main.py::enumerate_instances::<dict> | <?>": AUTHN,
     # lane/74 (declared-query check, 12-01): no verified caller; signing in lifts it, no grant does.
-    "agent_fleet/ontology_service/main.py::declared_query_route::unauthenticated | a declared query is answered onl": AUTHN,
+    # lane/74 (edge manual v1, 12-02): the 401 moved into the helper both declared-query routes share.
+    "agent_fleet/ontology_service/main.py::_run_declared_query::unauthenticated | a declared query is answered onl": AUTHN,
     # lane/74 (Q2 condition 3, gov hold 2026-11-20): the person's own token was refused; signing in again lifts it.
     "agent_fleet/restate_analyst/main.py::_person_token_refusal::session_expired: the person's session has expire": AUTHN,
     "agent_fleet/restate_analyst/main.py::_person_token_refusal::caller_refused: Engine O refused the person's to": AUTHN,
