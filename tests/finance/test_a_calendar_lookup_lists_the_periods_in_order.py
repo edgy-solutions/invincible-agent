@@ -143,6 +143,47 @@ def test_the_status_comes_from_the_data_mutate_the_frame_and_the_mark_moves(ev):
     assert marked == [["FY26-02"], ["FY26-11"]]
 
 
+def _versioned_ev(tmp_path):
+    """The EV fixture's contract with a version column, `scenario`, in its key."""
+    raw = yaml.safe_load((REPO / "contracts" / "ev_fixture.yaml").read_text(encoding="utf-8"))
+    raw["columns"].append({"name": "scenario", "type": "string", "required": True, "nullable": False})
+    raw["grain"] = [*raw["grain"], "scenario"]
+    # In the contract's own (new) form: the label and referent are ev_versions' declared version dimension.
+    declared = yaml.safe_load((REPO / "contracts" / "ev_versions.yaml").read_text(encoding="utf-8"))
+    raw["version_dimension"] = {**declared["version_dimension"], "column": "scenario", "values": ["BASE", "FORECAST"]}
+    (tmp_path / "ev_fixture.yaml").write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    return dataset_contracts.load_contract("ev_fixture", tmp_path)
+
+
+def test_the_dimension_read_checks_by_version_and_returns_no_version_column(ev, tmp_path):
+    """The version column is read for the check alone: the rows returned are those of the unversioned read,
+    each once, though two versions hold them."""
+    one = ev_frame()
+    two = pl.concat([one.with_columns(pl.lit(v).alias("scenario")) for v in ("BASE", "FORECAST")])
+    want = asset_inputs.read_dimension_rows(lambda urn: one.lazy(), "urn", contract=ev)
+    got = asset_inputs.read_dimension_rows(lambda urn: two.lazy(), "urn", contract=_versioned_ev(tmp_path))
+    assert got.columns == want.columns and "scenario" not in got.columns
+    assert want.height and sorted(got.iter_rows()) == sorted(want.iter_rows())
+
+
+def test_a_status_that_differs_by_version_is_refused_never_picked(ev, tmp_path):
+    """The answer has one status and no version. A dependency is held within each version, so the status read
+    leaves the version column out: two versions with two statuses refuse. Control: one status in both answers."""
+    contract = _versioned_ev(tmp_path)
+
+    def read(second):
+        both = pl.concat([ev_frame(s).with_columns(pl.lit(v).alias("scenario"))
+                          for s, v in ((STATUS, "BASE"), (second, "FORECAST"))])
+        recorder = Recorder(both.lazy())
+        return asset_inputs.read_calendar_status(recorder, "urn", program_id=PROGRAM, contract=contract), recorder
+
+    got, recorder = read(STATUS)
+    assert got.status == STATUS and recorder.selected == [[ev.scope, "status_period"]]
+    with pytest.raises(asset_inputs.ContractViolation) as exc:
+        read("FY26-05")
+    assert exc.value.rule == "not_determined_by" and "status_period" in exc.value.message
+
+
 def test_a_status_value_outside_the_calendar_refuses_period_outside_calendar(ev):
     with pytest.raises(asset_inputs.ContractViolation) as exc:
         asset_inputs.read_calendar_status(Recorder(ev_frame("FY27-01").lazy()), "urn",

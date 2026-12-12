@@ -89,8 +89,10 @@ def _pl_alpha():
 
 
 def test_the_kind_word_is_not_dropped_from_the_candidate():
-    # PENDING THE ARCHITECT'S RULING on a label's last word (the "Meridian" shape): if it admits
-    # "alpha" here, this case changes with that ruling, and only then.
+    # RULED 2026-12-03 (a whole word of a label names a lone visible thing): the per-candidate
+    # gate still refuses "alpha", as it must (it sees one candidate and cannot know the thing
+    # is alone). The unique-word step in `decide` is what admits it; see
+    # test_one_word_of_a_label_names_a_lone_thing.py.
     assert not passes_candidate_specificity("alpha", _pl_alpha())
 
 

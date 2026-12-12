@@ -613,6 +613,8 @@ async def lifespan(application: FastAPI):
     _answer_path()
     # MINIO_ACCESS_KEY and MINIO_SECRET_KEY: no default, so a BFF with none refuses the start.
     _require_minio_keys()
+    # NEO4J_PASSWORD: no default either; the BFF reads and writes the graph on most routes.
+    _require_neo4j_password()
     await init_db()
     # A content kind's `on_promotion` row must name a workflow that declares a start this BFF can
     # build; a misdeclared row refuses the start (rows without it are skipped).
@@ -769,6 +771,7 @@ async def lifespan(application: FastAPI):
                 "only when the ask is for the whole board rather than a number on it."
             ),
             verb="mesh:seedPortfolioCanvas",
+            capability="canvas",
             input_uri="http://invincible-agent/idp#Portfolio",
             output_uri="http://invincible-agent/mesh#CanvasSeedResult",
             endpoint_url=f"{_bff_base}/canvas/seed",
@@ -827,6 +830,7 @@ async def lifespan(application: FastAPI):
             name="cortex_bff_orchestration",
             description=_seed_canvas_description,
             verb="mesh:seedCanvas",
+            capability="canvas",
             input_uri="http://invincible-agent/idp#Portfolio",
             output_uri="http://invincible-agent/mesh#CanvasSeedResult",
             endpoint_url=f"{_bff_base}/canvas/seed",
@@ -873,6 +877,7 @@ async def lifespan(application: FastAPI):
             name="cortex_bff_orchestration_program_finance",
             description=_seed_canvas_description,
             verb="mesh:seedCanvas",
+            capability="canvas",
             input_uri=_fin_program,
             output_uri="http://invincible-agent/mesh#CanvasSeedResult",
             endpoint_url=f"{_bff_base}/canvas/seed",
@@ -1153,6 +1158,8 @@ _RESTATE_INGRESS_URL = os.getenv("RESTATE_INGRESS_URL", "http://restate:8080")
 #: How long the turn waits for the id of the TASK a just-opened acceptance case registered
 #: (Chris, 2026-11-07, saf: `task_id` is the runner's, not ours). Never a wait for the human.
 _ACCEPTANCE_TASK_WAIT_S = float(os.getenv("ACCEPTANCE_TASK_WAIT_S", "15.0"))
+#: The pause between two reads of the case's non-waiting `opened_task_now` inside that bound.
+_ACCEPTANCE_TASK_POLL_S = float(os.getenv("ACCEPTANCE_TASK_POLL_S", "0.5"))
 
 
 def _route_intent_timeout_s(env=os.environ) -> float:
@@ -1481,6 +1488,63 @@ def _promotion_row_edits_enabled() -> bool:
     """IAGENT_PROMOTION_ROW_EDITS: ON only for the exact string "true" (after strip, lowercased).
     Default OFF (architect ruling 2026-10-18: server-flagged off until one live correction is proved)."""
     return os.environ.get("IAGENT_PROMOTION_ROW_EDITS", "").strip().lower() == "true"
+
+
+def _rerun_enabled() -> bool:
+    """IAGENT_RERUN_ENABLED: True only for 1, true, yes or on (stripped, any case), read at call
+    time. The step 2 re-run route (`_rerun_prestream`) gates on it. Default off."""
+    return os.environ.get("IAGENT_RERUN_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+_RERUN_PER_PERSON_DEFAULT = 2
+
+
+def _rerun_per_person_limit() -> int:
+    """IAGENT_RERUN_PER_PERSON_LIMIT, read at call time like `_rerun_enabled`: the most re-runs one
+    person may have in flight. Invalid or non-positive falls back to 2."""
+    try:
+        n = int(os.environ.get("IAGENT_RERUN_PER_PERSON_LIMIT", "").strip())
+    except ValueError:
+        return _RERUN_PER_PERSON_DEFAULT
+    return n if n > 0 else _RERUN_PER_PERSON_DEFAULT
+
+
+# Concurrent re-runs per person, keyed by `authz_id`. HELD IN-PROCESS, so the limit is PER REPLICA,
+# not fleet-wide. A re-run asks no model, so it takes no answer slot and queues behind no question;
+# this small limit is its own.
+_RERUN_ACTIVE: dict[str, int] = {}
+
+
+class _RerunSlot:
+    """One person's hold on the per-person count. `release` is idempotent; `__del__` is the backstop
+    for a stream that was built and never iterated (a client gone before the first byte), whose
+    `finally` therefore never runs."""
+
+    def __init__(self, who: str):
+        self.who, self.held = who, True
+        _RERUN_ACTIVE[who] = _RERUN_ACTIVE.get(who, 0) + 1
+
+    def release(self) -> None:
+        if not self.held:
+            return
+        self.held = False
+        n = _RERUN_ACTIVE.get(self.who, 0) - 1
+        if n > 0:
+            _RERUN_ACTIVE[self.who] = n
+        else:
+            _RERUN_ACTIVE.pop(self.who, None)
+
+    def __del__(self):
+        try:
+            self.release()
+        except Exception:  # noqa: BLE001 - interpreter shutdown
+            pass
+
+
+def _rerun_release(ctx: dict) -> None:
+    slot = ctx.get("slot")
+    if slot is not None:
+        slot.release()
 
 
 class HumanTaskActRequest(_BaseModel):
@@ -2158,6 +2222,63 @@ async def get_askable_measures(
         logger.error("askable measures are unreadable (%s): %s", bad["source"], bad["reason"])
     return {"composed": result.composed,
             "measures": menu_blocks.visible_to(result.measures, domains),
+            "invalid": result.invalid,
+            "persona": persona, "domains": domains, "cell_source": cell_source}
+
+
+class ExampleQuestion(_BaseModel):
+    question: str
+    verb: str
+    engine: str
+    cells: list[str]
+
+
+class ExampleQuestionsResponse(_BaseModel):
+    composed: bool
+    examples: list[ExampleQuestion]
+    invalid: list[MenuBlockInvalid]
+    persona: str | None
+    domains: list[str]
+    cell_source: str
+
+
+@app.get("/example_questions", response_model=ExampleQuestionsResponse)
+async def get_example_questions(
+    current_user: User = Depends(get_current_user),
+    active_persona: str | None = _Query(None),
+    active_domains: list[str] | None = _Query(None),
+):
+    """The example questions this caller can try, for discovery: typed text, each declared by an
+    engine in `agent_fleet/<engine>/examples.yaml` together with the verb it should route to. An
+    example is listed only when the caller holds a domain in its engine's cells, the cell gate
+    the engine refuses on, so the list never offers a question the caller would be refused. The
+    engine still refuses on its own gate; this filter is for discovery, not authority.
+
+    Built from files baked into the image, with no engine call and no model call. Separate from
+    `/askable_measures`: an example is typed text that goes through routing, while an askable
+    measure is picked and asked without routing. An example names no program, account, customer
+    or person; the engine asks for the program after routing.
+
+    The cell is resolved by the ask's own rule (`_resolve_ask_cell`), as `/askable_measures`
+    does: with neither param, the caller's default cell; with params, every domain must be held
+    under the persona, else 400 / 403, never narrowed silently.
+
+    The examples are read from the image, so until engine registration carries them (after #711)
+    the list can name an engine that is not running. `composed: false` means nothing was read; it
+    never means "none". A file that breaks the form is left out, named in `invalid` and logged at
+    ERROR.
+    """
+    from starlette.concurrency import run_in_threadpool
+    from . import example_questions, menu_blocks
+
+    persona, domains, cell_source = _resolve_ask_cell(
+        active_persona, active_domains, current_user, session_id=None,
+    )
+    result = await run_in_threadpool(example_questions.load)
+    for bad in result.invalid:
+        logger.error("example questions are unreadable (%s): %s", bad["source"], bad["reason"])
+    return {"composed": result.composed,
+            "examples": menu_blocks.visible_to(result.examples, domains),
             "invalid": result.invalid,
             "persona": persona, "domains": domains, "cell_source": cell_source}
 
@@ -7604,9 +7725,19 @@ async def act_on_human_task(
 # Neo4j Driver Setup
 _NEO4J_URI = os.getenv("NEO4J_URI", "bolt://neo4j:7687")
 _NEO4J_USERNAME = os.getenv("NEO4J_USERNAME", "neo4j")
-_NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "changeme")
+# From configuration only: the lifespan refuses to start without it (`_require_neo4j_password`).
+# The driver is lazy, so building it with a blank password at import connects to nothing.
+_NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "")
 
 neo4j_driver = GraphDatabase.driver(_NEO4J_URI, auth=(_NEO4J_USERNAME, _NEO4J_PASSWORD))
+
+
+def _require_neo4j_password(environ=None) -> None:
+    """Refuse the BFF's start without the graph store's password (it has no default)."""
+    env = os.environ if environ is None else environ
+    if not (env.get("NEO4J_PASSWORD") or "").strip():
+        raise RuntimeError("NEO4J_PASSWORD must be set: the graph store's password has no default")
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -7750,6 +7881,10 @@ class InterviewRequest(BaseModel):
     # dispatches it the way a board ask is dispatched (`dispatch_pre_resolved`), skipping the
     # routing calls. The mesh still confirms the verb on every dispatch.
     askable_pick: dict | None = None
+    # STEP 2's RE-RUN: `{"of": <answer id>, "bindings": {name: value}, "filters": []}`. The
+    # measure is the stored answer's, never the body's. Refused before the stream opens when it
+    # comes with any other turn field (see `_rerun_prestream`). Off unless `_rerun_enabled()`.
+    rerun: dict | None = None
 
 
 class BPMNTask(BaseModel):
@@ -7926,7 +8061,7 @@ def _sse(event: str, data: str) -> str:
 #                     NEW event name on purpose: cortex's switch ignores unknown events, so an
 #                     old cortex stays intact. cortex renders it (a separate packet).
 #   answer_admitted → {run_id, waited_ms}: the queued answer started; once, after answer_queued.
-#   answer_timing   → {run_id, elapsed_ms, expected_ms, deadline_ms}: how long the answer has taken,
+#   answer_timing   → {run_id, elapsed_ms, expected_ms, deadline_ms, stall_ms}: how long the answer has taken,
 #                     how long answers of this caller usually take, and when the server stops
 #                     waiting. All three are milliseconds from the answer's birth (the instant its
 #                     `valid_as_of` is stamped), so the client's remaining time is deadline_ms -
@@ -7934,7 +8069,9 @@ def _sse(event: str, data: str) -> str:
 #                     answers, null when too few are recorded. `deadline_ms` is when the stream stops
 #                     waiting on a run that keeps moving (900 s of counted wall time: queued and
 #                     paused time do not count), null when the backend has no ceiling; the stall
-#                     bound may end the stream sooner and is not in it. Sent once after the launch,
+#                     bound may end the stream sooner. `stall_ms` is that bound: the milliseconds
+#                     without movement after which the run is ended, null when none applies (the
+#                     Dagster path). Always present. Sent once after the launch,
 #                     and again each time counting resumes after queued or paused time, because the
 #                     deadline moved then. Not sent on the direct path. A NEW event name on
 #                     purpose: an old cortex ignores it.
@@ -8202,6 +8339,28 @@ def _compose_answer_summary(routing: dict | None) -> str:
     return subject or verb
 
 
+#: What a person sees when the resolver registry could not be read. Engine O's own detail there can
+#: be a store's error text, which the routing record keeps and a card must not show.
+_REGISTRY_UNAVAILABLE_DETAIL = "The list of name resolvers could not be read."
+
+
+def _instance_read_about(md: dict) -> dict:
+    """What the resolver read as a name and how the match ended, for `about`.
+
+    `instance_identifier` stays the RESOLVED id; `extracted_identifier` is the text the model
+    took as a name. A value the materialization does not carry is None, never "" and never
+    "empty" (which means asked and found nothing). Display and measurement only.
+    """
+    match = md.get("subject_instance_match") or None
+    detail = md.get("subject_instance_detail") or None
+    return {
+        "extracted_identifier": md.get("subject_extracted_identifier") or None,
+        "instance_match": match,
+        "instance_detail": (_REGISTRY_UNAVAILABLE_DETAIL
+                            if match == "registry_unavailable" else detail),
+    }
+
+
 def _project_route_decision(mat: dict) -> dict | None:
     """Project a subtask_routing_decision materialization into the
     RouteDecision payload shape the cortex-ui typed event consumes.
@@ -8339,6 +8498,7 @@ def _project_route_decision(mat: dict) -> dict | None:
                 # set/type-level queries. Threaded from the resolver's
                 # provenance (previously discarded at the supervisor tuple).
                 "instance_label": md.get("subject_instance_label") or "",
+                **_instance_read_about(md),
             },
             "action": {
                 "label": _label_from_uri(verb_iri),
@@ -8395,6 +8555,7 @@ def _project_route_decision(mat: dict) -> dict | None:
             "instance_resolved": bool(md.get("subject_instance_id")),
             "instance_identifier": md.get("subject_instance_id") or "",
             "instance_label": md.get("subject_instance_label") or "",
+            **_instance_read_about(md),
         },
         "action": {
             "label": _label_from_uri(verb_iri) if verb_iri != "UNKNOWN" else "General search",
@@ -9573,22 +9734,103 @@ async def list_answers(
         raise HTTPException(status_code=503, detail="answer store unavailable")
 
 
+_NEWEST_IN_FOLD_CYPHER = """
+OPTIONAL MATCH (r:AnswerArtifact {rerun_of: $id})
+WHERE r.canvas_id IS NULL
+RETURN count(r) = 0 AS newest
+"""
+
+
+def _answer_is_newest(answer_id: str) -> bool:
+    """True when no AnswerArtifact re-runs this id without a canvas_id. Sync Neo4j read."""
+    with neo4j_driver.session() as session:
+        row = session.run(_NEWEST_IN_FOLD_CYPHER, id=answer_id).single()
+    return bool(row and row["newest"])
+
+
+async def _answer_controls(answer_id: str, rec: dict, resolved_intent: dict,
+                           current_user: User, request) -> Optional[dict]:
+    """The `controls` block, or None. Checked in order, each before any read made for controls:
+    the setting, the owner, the newest in its fold. The declaration read is the caller's own."""
+    from starlette.concurrency import run_in_threadpool
+    from iagent_pure.answer_controls import build_controls
+    from iagent_pure.slot_acceptance import decode_declarations
+    from .verb_lookup import find_compatible_verbs
+
+    if not _rerun_enabled() or not rec.get("is_owner"):
+        return None
+    try:
+        if not isinstance(resolved_intent, dict):
+            return None
+        verb_iri, subject_uri = resolved_intent.get("verb_iri"), resolved_intent.get("subject_uri")
+        if not verb_iri or not subject_uri:
+            return None
+        token = _user_bearer(request)
+        if not token:
+            return None
+        try:
+            if not await run_in_threadpool(_answer_is_newest, answer_id):
+                return None
+        except Exception:  # noqa: BLE001
+            logger.warning("answer controls: the newest check failed for %s; controls omitted", answer_id)
+            return None
+        # Every domain the caller holds now, not the default cell's: an answer asked under
+        # another cell can carry a measure the default cell does not offer.
+        entitled_domains = list(dict.fromkeys(
+            c.domain for c in current_user.entitlements.cells if c.domain
+        ))
+        if not entitled_domains:
+            return None
+        verbs, err = await asyncio.to_thread(
+            functools.partial(
+                find_compatible_verbs,
+                subject_uri,
+                entitled_domains,
+                ontology_url=_DAGSONTOLOGY_SVC_URL,
+                timeout=5.0,
+                on_behalf_of=current_user.authz_id or "",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        )
+        if err is not None:
+            # The error is never logged: it can carry the ontology URL.
+            logger.warning("answer controls: the declaration read failed for %s; controls omitted", answer_id)
+            return None
+        entry = next((v for v in verbs or [] if v.get("verb_iri") == verb_iri), None)
+        return build_controls(
+            answer_id, resolved_intent,
+            decode_declarations(entry.get("slots")) if entry else [], entry is not None,
+        )
+    except Exception:  # noqa: BLE001
+        # Controls never break the body; the exception is never logged.
+        logger.warning("answer controls: could not be built for %s; controls omitted", answer_id)
+        return None
+
+
 @app.get("/answers/{answer_id}/body", tags=["answers"])
 async def get_answer_body(
     answer_id: str,
     current_user: User = Depends(get_current_user),
+    request: Request = None,
 ):
     """ONE body, by id, under the SAME entitlement `/artifacts/{id}` applies. Archived answers
     stay readable: archive hides, it never revokes."""
     from .projector.apply_loop import _parse_json
 
     rec = await _entitled_artifact_rec(answer_id, current_user)
-    return {
+    body = {
         "id": str(rec["id"]),
         "rendered_output": _parse_json(rec.get("rendered_output")),
         "routing": _parse_json(rec.get("routing_inline")),
         "resolved_intent": _parse_json(rec.get("resolved_intent")) or {},
+        # Null on every answer that is not a re-run, whatever the setting.
+        "rerun_of": rec.get("rerun_of"),
+        "outcome": rec.get("outcome"),
     }
+    controls = await _answer_controls(answer_id, rec, body["resolved_intent"], current_user, request)
+    if controls is not None:
+        body["controls"] = controls
+    return body
 
 
 class ArchiveRequest(_BaseModel):
@@ -9824,12 +10066,15 @@ async def _launch_supervisor_job(
         }
         ... on RunConfigValidationInvalid {
           errors {
-            message
+            reason
           }
         }
         ... on PythonError {
           message
           stack
+        }
+        ... on Error {
+          message
         }
       }
     }
@@ -9867,8 +10112,15 @@ async def _launch_supervisor_job(
                 },
             )
             resp.raise_for_status()
+            if getattr(resp, "content", None) in (b"", ""):
+                # Restate sends a None result as an empty 200: the tracker saw Dagster refuse.
+                logger.error(
+                    "Dagster refused the launch: the run tracker returned no run id "
+                    "(see the restate_analyst log for the reason)"
+                )
+                return None
             return resp.json()
-            
+
     except Exception as exc:
         logger.error("Failed to call Dagster GraphQL via Restate: %s", exc)
         return None
@@ -10253,6 +10505,7 @@ async def generate_dagster_stream(
     entitled_domains: list[str] | None = None,
     entitlement_source: str = "fallback",
     caller_token: str = "",
+    rerun_ctx: dict | None = None,
 ) -> AsyncGenerator[str, None]:
     """THE OUTER BOUNDARY. Every turn that reaches here produces an artifact.
 
@@ -10286,6 +10539,20 @@ async def generate_dagster_stream(
     The artifact it writes is deliberately thin: id, question, who asked, `failed`, and the cause.
     A richer one would need the body's state, and needing the body's state is what made the gap.
     """
+    if rerun_ctx is not None:
+        # A re-run (slice 3): the pick's own direct path under the STORED answer's measure. It
+        # takes the caller's identity exactly as the normal stream does, and never routes.
+        try:
+            async for _ev in _rerun_stream(
+                request, ctx=rerun_ctx, trace_id=trace_id, user_id=user_id,
+                user_persona=user_persona,
+                entitled_domains=entitled_domains, entitlement_source=entitlement_source,
+                caller_token=caller_token,
+            ):
+                yield _ev
+        finally:
+            _rerun_release(rerun_ctx)   # complete, failed, or the client went away
+        return
     _wrote = False
     # ONE holder per stream, ONE `finally` below: whatever the body reserved and did not launch
     # is given back however the stream ends (an early return, an exception, a closed stream).
@@ -10576,6 +10843,7 @@ def _answer_backend():
             queue=client.get_queue,
             withdraw=client.withdraw,
             progress=client.get_progress,
+            last_read_failed=client.last_read_failed,
             stall_s=_durable_stall_s(),
         )
 
@@ -10607,6 +10875,7 @@ def _answer_backend():
         unreadable_s=waiter_idle_from_env(),
         max_ticks=900,
         progress=None,
+        last_read_failed=lambda rid: False,
         stall_s=None,
         stop=lambda rid: _terminate_run(rid),
     )
@@ -10670,11 +10939,15 @@ _LOST_MESSAGE = ("Your question was waiting for its turn when the answer service
                  "so it was not started. Please ask it again.")
 
 
+_LOST_CAUSE = "answer_admission_lost"
+_BUSY_CAUSE = "answer_busy_queue_full"
+
+
 def _lost_error() -> str:
     """The refusal for an answer that lost its place in a restart (ruled 2026-11-24): never an
     admission, and the queue is not rebuilt."""
     return _perror(_LOST_MESSAGE, kind="waiting", retryable=True,
-                   cause="answer_admission_lost")
+                   cause=_LOST_CAUSE)
 
 
 _UNREADABLE_MESSAGE = ("Your question was waiting for its turn, and its place in the queue could "
@@ -10703,8 +10976,19 @@ def _busy_error(queue_max, kind: str = "understanding") -> str:
         _busy_message(queue_max),
         kind=kind,
         retryable=True,
-        cause="answer_busy_queue_full",
+        cause=_BUSY_CAUSE,
     )
+
+
+# The frame's wording and the card's cause are one string each: the stream sends them and
+# `_record_failure_cause` writes them onto the artifact, so the two cannot differ.
+_RUN_FAILED_MESSAGE = "Pipeline failed."
+_ROUTE_INTENT_FAILED_MESSAGE = "The question could not be read, so no answer was started. Ask it again."
+_LAUNCH_FAILED_MESSAGE = "The answer could not be started. Ask it again."
+_SEED_PANEL_UNROUTABLE_MESSAGE = "this template's panel declares no subject, so it cannot be dispatched directly"
+_ASKABLE_PICK_UNROUTABLE_MESSAGE = "this askable measure is no longer on the list, so it cannot be dispatched directly"
+_RUN_STALLED_MESSAGE = "The answer stopped making progress."
+_PAYLOAD_TIMEOUT_MESSAGE = "Timeout or failed to fetch UI payload."
 
 
 async def _generate_dagster_stream_inner(
@@ -10938,22 +11222,38 @@ async def _generate_dagster_stream_inner(
     if _is_seed_panel_turn and not _pre_resolved:
         yield _stage("understanding", "started")
         yield _perror(
-            "this template's panel declares no subject, so it cannot be dispatched directly",
+            _SEED_PANEL_UNROUTABLE_MESSAGE,
             kind="understanding",
             retryable=False,
             cause="seed_panel_unroutable",
         )
+        # A card, so a reload shows something, as at the route_intent site.
+        _up_cause = {"exception": "seed_panel_unroutable",
+                     "message": _SEED_PANEL_UNROUTABLE_MESSAGE, "where": "seed_panel"}
+        if trace_id:
+            _up_cause["trace_id"] = trace_id
+        yield _sse("final_payload", json.dumps(_failure_card("understanding", trace_id or None)))
+        await _dispatch_answer_artifact(_boundary_failure_bundle(
+            request, user_id, user_persona, entitled_domains, entitlement_source, _up_cause))
         yield _sse("stream_end", "{}")
         return
     if _is_askable_pick_turn and not _pre_resolved:
         yield _stage("understanding", "started")
         # Like seed_panel: the message is only a label, so there is nothing to route instead.
         yield _perror(
-            "this askable measure is no longer on the list, so it cannot be dispatched directly",
+            _ASKABLE_PICK_UNROUTABLE_MESSAGE,
             kind="understanding",
             retryable=False,
             cause="askable_pick_unroutable",
         )
+        # A card, so a reload shows something, as at the route_intent site.
+        _up_cause = {"exception": "askable_pick_unroutable",
+                     "message": _ASKABLE_PICK_UNROUTABLE_MESSAGE, "where": "askable_pick"}
+        if trace_id:
+            _up_cause["trace_id"] = trace_id
+        yield _sse("final_payload", json.dumps(_failure_card("understanding", trace_id or None)))
+        await _dispatch_answer_artifact(_boundary_failure_bundle(
+            request, user_id, user_persona, entitled_domains, entitlement_source, _up_cause))
         yield _sse("stream_end", "{}")
         return
     if _pre_resolved:
@@ -11166,11 +11466,22 @@ async def _generate_dagster_stream_inner(
         except Exception as exc:
             logger.error("Failed to extract intent: %s", exc)
             yield _perror(
-                "Failed to determine execution intent.",
+                _ROUTE_INTENT_FAILED_MESSAGE,
                 kind="understanding",
                 retryable=True,
                 cause="route_intent_failed",
             )
+            # A card, so a reload shows something. The cause never holds str(exc) (it can carry an
+            # internal URL), a host, or a status code; `endpoint` only when no response came at all.
+            _ri_cause = {"exception": "route_intent_failed",
+                         "message": _ROUTE_INTENT_FAILED_MESSAGE, "where": "route_intent"}
+            if trace_id:
+                _ri_cause["trace_id"] = trace_id
+            if isinstance(exc, httpx.TransportError):
+                _ri_cause["endpoint"] = "/route_intent"
+            yield _sse("final_payload", json.dumps(_failure_card("understanding", trace_id or None)))
+            await _dispatch_answer_artifact(_boundary_failure_bundle(
+                request, user_id, user_persona, entitled_domains, entitlement_source, _ri_cause))
             yield _sse("stream_end", "{}")
             return
 
@@ -11699,11 +12010,17 @@ async def _generate_dagster_stream_inner(
         # The run never started: the wait for it fails, and nothing was ever being located.
         yield _stage("waiting", "failed")
         yield _perror(
-            "Failed to trigger Dagster job.",
+            _LAUNCH_FAILED_MESSAGE,
             kind="waiting",
             retryable=True,
             cause="dagster_launch_failed",
         )
+        _record_failure_cause(_artifact_bundle, cause="dagster_launch_failed",
+                              message=_LAUNCH_FAILED_MESSAGE, where="launch",
+                              trace_id=trace_id or None)
+        _artifact_bundle["status"] = "failed"
+        yield _sse("final_payload", json.dumps(_failure_card("waiting", trace_id or None)))
+        await _dispatch_answer_artifact(_artifact_bundle)
         yield _sse("stream_end", "{}")
         return
 
@@ -11789,6 +12106,7 @@ async def _generate_dagster_stream_inner(
             "elapsed_ms": _elapsed,
             "expected_ms": _expected,
             "deadline_ms": (_elapsed + int((_ceiling_s - _used_s) * 1000)) if _ceiling_s > 0 else None,
+            "stall_ms": int(_stall_s * 1000) if _stall_s else None,
         }))
 
     yield _answer_timing()
@@ -11846,9 +12164,14 @@ async def _generate_dagster_stream_inner(
                     yield _stage("waiting", "failed")
                 if _busy.get("reason") == "restarted":
                     yield _lost_error()
+                    _record_failure_cause(_artifact_bundle, cause=_LOST_CAUSE,
+                                          message=_LOST_MESSAGE, where="answer_stream_busy")
                 else:
                     yield _busy_error(_busy.get("queue_max"),
                                       kind="waiting" if _in_wait else "understanding")
+                    _record_failure_cause(_artifact_bundle, cause=_BUSY_CAUSE,
+                                          message=_busy_message(_busy.get("queue_max")),
+                                          where="answer_stream_busy")
                 _artifact_bundle["status"] = "failed"
                 break
             if _last_status == "QUEUED":
@@ -11902,14 +12225,19 @@ async def _generate_dagster_stream_inner(
                 if _waiting_open:
                     _waiting_open = False
                     yield _stage("waiting", "failed")
+                _fail_cause = "session_expired" if _session_expired else _ab.failed_cause
                 yield _perror(
-                    "Pipeline failed.",
+                    _RUN_FAILED_MESSAGE,
                     kind="waiting" if _in_wait else "retrieving",
                     retryable=False,
-                    cause="session_expired" if _session_expired else _ab.failed_cause,
+                    cause=_fail_cause,
                     failed_step=_run_failure["failed_step"],
                     trace_id=_run_failure["trace_id"],
                 )
+                _record_failure_cause(_artifact_bundle, cause=_fail_cause,
+                                      message=_RUN_FAILED_MESSAGE, where="answer_stream_failed",
+                                      step=_run_failure["failed_step"],
+                                      trace_id=_run_failure["trace_id"])
                 # Architect-ruled failure-mode-1 fix per
                 # [[optimistic-defaults-are-dishonest]]: the gateway sees
                 # the pipeline-failure signal; flip the bundle's status
@@ -11946,13 +12274,19 @@ async def _generate_dagster_stream_inner(
                         _waiting_open = False
                         yield _stage("waiting", "failed")
                     yield _perror(
-                        "The answer stopped making progress.",
+                        _RUN_STALLED_MESSAGE,
                         kind="waiting" if _in_wait else "retrieving",
                         retryable=False,
                         cause="answer_run_stalled",
                         failed_step=_run_failure["failed_step"],
                         trace_id=_run_failure["trace_id"],
                     )
+                    _record_failure_cause(_artifact_bundle, cause="answer_run_stalled",
+                                          message=_RUN_STALLED_MESSAGE,
+                                          where="answer_stream_stalled",
+                                          step=_run_failure["failed_step"],
+                                          trace_id=_run_failure["trace_id"],
+                                          stalled_s=_run_failure["stalled_s"])
                     _artifact_bundle["status"] = "failed"
                     break
                 
@@ -12046,6 +12380,9 @@ async def _generate_dagster_stream_inner(
                         "bound_slot_sources": _j("bound_slot_sources", {}),
                         "refused_slots": _j("refused_slots", []),
                         "slot_resolution": _j("slot_resolution", {}),
+                        # What the run used, and where each value came from. See
+                        # `slot_acceptance.settings_record`.
+                        "settings": _j("settings", {}),
                         # The subject the verb was chosen for — see the producer. Without it
                         # `resolved_intent` names an action and not the thing acted on, and a
                         # re-route cannot be dispatched from the artifact alone.
@@ -12335,6 +12672,8 @@ async def _generate_dagster_stream_inner(
                 retryable=False,
                 cause="ui_payload_fetch_error",
             )
+            _record_failure_cause(_artifact_bundle, cause="ui_payload_fetch_error",
+                                  message=result["error"], where="answer_stream_payload_fetch")
             # Failure-mode-1 fix: gateway sees ui_payload_fetch_error;
             # bundle status flips to 'failed'.
             _artifact_bundle["status"] = "failed"
@@ -12354,7 +12693,11 @@ async def _generate_dagster_stream_inner(
         # A FAILED RUN ENDS WITH A CARD (ADR-0072 8.1). The run's own card when it made one (the final
         # check fails AFTER generate_ui_payload: see assert_every_engine_answered), else the failure
         # card. The bundle stays `failed` with no rendered output: a failure is not an answer.
-        result = await _ab.payload(run_id)
+        if _run_failure.get("stalled_s") is not None and _ab.last_read_failed(run_id):
+            # A stall whose last read failed: the payload read can only wait out its timeout.
+            result = {"error": "the last read of the run failed"}
+        else:
+            result = await _ab.payload(run_id)
         if "error" not in result and result.get("payload") is not None:
             if result.get("referenced_uris"):
                 yield _sse("context_update", json.dumps({
@@ -12374,11 +12717,13 @@ async def _generate_dagster_stream_inner(
             _waiting_open = False
             yield _stage("waiting", "failed")
         yield _perror(
-            "Timeout or failed to fetch UI payload.",
+            _PAYLOAD_TIMEOUT_MESSAGE,
             kind="waiting" if _in_wait else "composing",
             retryable=True,
             cause="ui_payload_timeout",
         )
+        _record_failure_cause(_artifact_bundle, cause="ui_payload_timeout",
+                              message=_PAYLOAD_TIMEOUT_MESSAGE, where="answer_stream_timeout")
         # Failure-mode-1 fix: ui_payload_timeout is the canonical
         # case the architect inspection cited (`_perror` "Timeout or
         # failed to fetch UI payload" branch). Bundle status flips
@@ -12392,6 +12737,24 @@ async def _generate_dagster_stream_inner(
     # ONE WRITER, TWO CALLERS — the direct path calls the same function. See
     # `_dispatch_answer_artifact`.
     await _dispatch_answer_artifact(_artifact_bundle)
+
+
+def _record_failure_cause(bundle: dict, *, cause: str, message: str, where: str,
+                          step: str | None = None, trace_id: str | None = None,
+                          stalled_s: int | None = None) -> None:
+    """Write the cause the stream just sent onto the artifact, so the card a person reloads says
+    what the frame said instead of the writer's `NoCauseRecorded` fallback. A more exact cause
+    written earlier is kept. Never `status_code`: cortex reads its presence as "the engine answered"."""
+    _ri = dict(bundle.get("resolved_intent") or {})
+    _fc = {"exception": cause, "message": message, "where": where}
+    if step:
+        _fc["step"] = step
+    if trace_id:
+        _fc["trace_id"] = trace_id
+    if stalled_s is not None:
+        _fc["stalled_s"] = stalled_s
+    _ri.setdefault("failure_cause", _fc)
+    bundle["resolved_intent"] = _ri
 
 
 def _failure_card(failed_step: str | None, trace_id: str | None,
@@ -12522,26 +12885,60 @@ async def _open_safety_acceptance(
             )
         _ar.raise_for_status()
         # THE TASK'S ID IS THE RUNNER'S: the instance mints it where it registers the task, and
-        # the case answers `opened_task`. Absent (never None) when unanswered; the case opened.
+        # the case answers `opened_task_now`. Absent (never None) when unanswered; the case opened.
+        #
+        # NEVER THE WAITING `opened_task`: an HTTP timeout does not cancel a Restate invocation,
+        # so a `.value()` waiter on a case that never resolves stays suspended for ever, one more
+        # per ask. `opened_task_now` answers at once; the door polls it within the bound.
         _tid = None
+        _source = ""
         _why = ""
-        try:
-            async with httpx.AsyncClient(timeout=_ACCEPTANCE_TASK_WAIT_S) as _tclient:
-                _tr = await _tclient.post(
-                    f"{_RESTATE_INGRESS_URL}/WorkflowRunner/"
-                    f"{_restate_key(_wf_key)}/opened_task",
-                    json={},
-                )
-            _tr.raise_for_status()
-            _got = (_tr.json() or {}).get("task_id")
-            if isinstance(_got, str) and _got:
-                _tid = _got
-            else:
-                _why = "the case answered no task id"
-        except Exception as _texc:  # noqa: BLE001 — the case opened; the card just lacks the id
-            _why = f"{type(_texc).__name__}: {_texc}"
+        _ended = False
+        _deadline = time.monotonic() + _ACCEPTANCE_TASK_WAIT_S
+        _now_url = (f"{_RESTATE_INGRESS_URL}/WorkflowRunner/"
+                    f"{_restate_key(_wf_key)}/opened_task_now")
+        async with httpx.AsyncClient() as _tclient:
+            while True:
+                _left = _deadline - time.monotonic()
+                if _left <= 0:
+                    break
+                try:
+                    _tr = await _tclient.post(_now_url, json={}, timeout=min(5.0, _left))
+                    _tr.raise_for_status()
+                    _ans = _tr.json() or {}
+                    _got = _ans.get("task_id")
+                    if isinstance(_got, str) and _got:
+                        _tid, _source = _got, "case"
+                        break
+                    if "task_id" in _ans:
+                        _ended = True
+                        _why = "the case answered no task id"
+                        break
+                except Exception as _texc:  # noqa: BLE001 — the case opened; poll again
+                    _why = f"{type(_texc).__name__}: {_texc}"
+                if _deadline - time.monotonic() <= 0:
+                    break
+                await asyncio.sleep(_ACCEPTANCE_TASK_POLL_S)
+        if not _tid and not _ended:
+            # THE REGISTER'S OWN ROW for this case: a read of the id the runner minted and
+            # registered, derived from no key format. Exactly one open task, or none is named.
+            try:
+                from starlette.concurrency import run_in_threadpool
+                from . import human_tasks as _ht
+                _open = await run_in_threadpool(_ht.open_task_ids_for_case, _wf_key)
+                if len(_open) == 1:
+                    _tid, _source = _open[0], "register"
+                elif not _open:
+                    _why = (f"the case has opened no task within {_ACCEPTANCE_TASK_WAIT_S:g}s "
+                            "and the register holds none for it")
+                else:
+                    _why = (f"the case has opened no task within {_ACCEPTANCE_TASK_WAIT_S:g}s "
+                            f"and the register holds {len(_open)} open tasks for it")
+            except Exception as _rexc:  # noqa: BLE001 — the card just lacks the id
+                _why = f"{type(_rexc).__name__}: {_rexc}"
         if _tid:
             rr["task_id"] = _tid
+            logger.info("safety acceptance task id: workflow=%s source=%s", _wf_key, _source)
         else:
             logger.warning(
                 "safety acceptance task id not answered: workflow=%s reason=%s", _wf_key, _why)
@@ -12654,8 +13051,13 @@ async def _stream_direct_outcome(
     frontend_id: str,
     user_persona: str,
     frontend_version: str = "",
+    fixed_presentation: dict | None = None,
 ) -> AsyncGenerator[str, None]:
     """Emit the SSE for a turn the direct path answered, and fill the artifact bundle.
+
+    `fixed_presentation` is a RE-RUN's alone (the pick path never passes it): its keys join the
+    render body (`archetype`, `no_model`), and a `no-model-refused` answer ends the turn as a
+    non-retryable failure, recorded on the bundle as `_presentation_refused` for the caller.
 
     THE SAME PROJECTORS, deliberately. `_project_route_decision`, `_project_graph_trace` and
     `_project_graph_trace_alternates` are the ones the Dagster path uses; the direct path
@@ -12736,8 +13138,24 @@ async def _stream_direct_outcome(
         # (the classify path fills it in above) this must not overwrite it with the direct
         # path's view. Only the absent keys are supplied.
         for _k in ("verb_iri", "disposition", "subject_uri", "owner_persona",
-                   "subject_instance_id", "subject_instance_label", "slot_resolution"):
+                   "subject_instance_id", "subject_instance_label", "slot_resolution",
+                   "settings"):
             _v = _slots_md.get(_k)
+            if _k in ("slot_resolution", "settings") and isinstance(_v, str) and _v:
+                # A real object, as the classify path writes it (`_j` above): the record is
+                # read as a dict, and a raw JSON string there reads as no resolution at all.
+                # Malformed text is `{}`; the warning names the key and the length, never the text.
+                try:
+                    _parsed = json.loads(_v)
+                except (ValueError, TypeError):
+                    _parsed = None
+                if not isinstance(_parsed, dict):
+                    logger.warning(
+                        "resolved_intent %s is not a JSON object (len=%d); recorded as {}",
+                        _k, len(_v),
+                    )
+                    _parsed = {}
+                _v = _parsed
             if _v not in (None, ""):
                 bundle["resolved_intent"].setdefault(_k, _v)
 
@@ -12854,6 +13272,7 @@ async def _stream_direct_outcome(
                     "output_uri": _output_uri,
                     "frontend_id": frontend_id or None,
                     "frontend_version": frontend_version or None,
+                    **(fixed_presentation or {}),
                 },
             )
             _resp.raise_for_status()
@@ -12872,6 +13291,16 @@ async def _stream_direct_outcome(
             cause="render_ui_failed",
         )
         bundle["status"] = "failed"
+        return
+
+    if fixed_presentation and _presentation_path == "no-model-refused":
+        # The original's presentation would need a model, and a re-run asks none. Not the generic
+        # `render_ui_failed` branch above: that one is retryable, and retrying cannot help.
+        yield _stage(direct_dispatch.STAGE_RENDERING, "failed")
+        bundle["status"] = "failed"
+        bundle["_presentation_refused"] = (
+            _payload.get("refused") if isinstance(_payload, dict) else None
+        ) or "presentation_needs_model"
         return
 
     logger.info(
@@ -13057,6 +13486,11 @@ async def _dispatch_answer_artifact(bundle: dict) -> None:
                 derived_from_artifact_id=bundle[
                     "derived_from_artifact_id"
                 ],
+                # Step 2 re-run lineage: absent on a first answer, so none is written.
+                rerun_of=bundle.get("rerun_of"),
+                accepted_at=bundle.get("accepted_at"),
+                outcome=bundle.get("outcome"),
+                rerun_cause=bundle.get("rerun_cause"),
             )
             # Fire-and-await on a separate task so the SSE generator
             # exits immediately; the writer drives the retry loop on
@@ -13570,6 +14004,366 @@ def _resolve_ask_cell(active_persona, active_domains, current_user, *, session_i
             return current_user.persona, current_user.entitled_domains, "none"  # None, []
 
 
+# ── STEP 2, SLICE 3: THE RE-RUN ON /orchestrate ─────────────────────────────────────────────
+#
+# A re-run is a pick whose measure is the STORED answer's. It goes through the pick's own
+# direct path (`dispatch_pre_resolved`, `_stream_direct_outcome`, `/render_ui`) unchanged, and
+# takes exactly a pick's admission: no reservation and no slot (`_res` and `reserve` belong to
+# the routed branch, which a re-run never enters). It never calls `/route_intent` or the
+# supervisor, and never falls back to them: every case where a pick would continue elsewhere
+# ends the re-run as `failed`. `/find_compatible_verbs` is called once on the success path (the
+# dispatch's own verify). Slice 3 covers kind `one` params and built-in measures only.
+
+_RERUN_FIELDS = ("of", "bindings", "filters")
+_RERUN_NOT_OFFERED = "this measure is not offered to you now"
+_RERUN_NO_SUCH_ANSWER = "no artifact {id!r} for you"   # `_set_archive`'s text, byte for byte
+_RERUN_NEWEST_CYPHER = """
+MATCH (r:AnswerArtifact {rerun_of: $id})
+WHERE r.canvas_id IS NULL
+RETURN r.id AS id ORDER BY r.accepted_at DESC LIMIT 1
+"""
+
+
+class _RerunValueRefused(Exception):
+    """Raised inside the injected `accept_slots` so the dispatch cannot run on a value that is
+    not in this person's options (the list is never narrowed to what passes)."""
+
+
+def _rerun_refusal(status_code: int, cause: str, message: str, **extra) -> HTTPException:
+    return HTTPException(status_code=status_code,
+                         detail={"cause": cause, "message": message, **extra})
+
+
+def _rerun_newest_id(answer_id: str) -> str:
+    """The newest answer id in the fold of `answer_id` (no canvas): walk the rerun_of chain."""
+    cur = answer_id
+    with neo4j_driver.session() as session:
+        for _ in range(200):
+            row = session.run(_RERUN_NEWEST_CYPHER, id=cur).single()
+            if not row or not row["id"]:
+                break
+            cur = row["id"]
+    return cur
+
+
+def _rerun_cell(verb: str, current_user) -> tuple[bool, tuple[str, list[str]] | None]:
+    """`(composed, (persona, [domain]))`: the FIRST held cell, in the entitlement order, whose
+    domain offers `verb` on the askable list. The controls read offers a measure under the
+    union of the held domains, so the re-run must run under the cell that offers it, never the
+    request's default cell."""
+    composed = True
+    for c in current_user.entitlements.cells:
+        if not c.domain:
+            continue
+        composed, entry = _askable_pick_entry(verb, [c.domain])
+        if not composed:
+            return False, None
+        if entry is not None:
+            return True, (c.persona, [c.domain])
+    return composed, None
+
+
+async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> dict:
+    """Every refusal that happens BEFORE the stream (9.5 rows 1 to 4, and the flag). They run
+    before admission: no slot is taken and no answer is stored. Returns the re-run's context."""
+    from starlette.concurrency import run_in_threadpool
+    from .projector.apply_loop import _parse_json
+
+    if not _rerun_enabled():
+        raise _rerun_refusal(422, "rerun_off", "re-running an answer is not enabled")
+    rr = request.rerun
+    forbidden = [
+        n for n, v in (
+            ("message", (request.message or "").strip()), ("askable_pick", request.askable_pick),
+            ("answering_artifact_id", request.answering_artifact_id),
+            ("seed_panel", request.seed_panel), ("spoken_slot", request.spoken_slot),
+            ("spoken_answer", request.spoken_answer),
+        ) if v
+    ]
+    if forbidden:
+        raise _rerun_refusal(422, "rerun_body_refused",
+                             f"a re-run carries no {', '.join(forbidden)}")
+    if not isinstance(rr, dict) or set(rr) - set(_RERUN_FIELDS):
+        raise _rerun_refusal(422, "rerun_body_refused", "unknown key in rerun")
+    of = rr.get("of")
+    bindings = rr.get("bindings") or {}
+    if not isinstance(of, str) or not of or not isinstance(bindings, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in bindings.items()
+    ):
+        raise _rerun_refusal(422, "rerun_body_refused",
+                             "rerun needs `of` and string `bindings`")
+    if rr.get("filters"):
+        # No `kind: filter` param exists yet, so every filters entry names a non-filter.
+        raise _rerun_refusal(422, "rerun_body_refused", "filters are not supported")
+    try:
+        rec = await _entitled_artifact_rec(of, current_user)
+    except HTTPException as exc:
+        if exc.status_code in (403, 404):
+            raise HTTPException(status_code=404, detail=_RERUN_NO_SUCH_ANSWER.format(id=of))
+        raise
+    if not rec.get("is_owner"):
+        raise HTTPException(status_code=404, detail=_RERUN_NO_SUCH_ANSWER.format(id=of))
+    if not await run_in_threadpool(_answer_is_newest, of):
+        newest = await run_in_threadpool(_rerun_newest_id, of)
+        raise _rerun_refusal(409, "rerun_not_newest", "only the newest answer is re-run",
+                             newest=newest)
+    ri = _parse_json(rec.get("resolved_intent")) or {}
+    if not isinstance(ri, dict) or not ri.get("verb_iri") or not ri.get("subject_uri"):
+        raise _rerun_refusal(422, "rerun_body_refused", "this answer has no measure to re-run")
+    settings = ri.get("settings") if isinstance(ri.get("settings"), dict) else {}
+    unknown = sorted(set(bindings) - set(settings))
+    if unknown:
+        raise _rerun_refusal(422, "rerun_body_refused",
+                             f"binding(s) {unknown} are not parameters of this answer")
+    composed, cell = await run_in_threadpool(_rerun_cell, ri["verb_iri"], current_user)
+    ro = _parse_json(rec.get("rendered_output"))
+    # THE ORIGINAL'S PRESENTATION: the one archetype its components carry. None or several is not
+    # reusable, and a re-run does not guess which.
+    _comps = ro.get("components") if isinstance(ro, dict) else None
+    _archetypes = {c.get("archetype") for c in (_comps if isinstance(_comps, list) else [])
+                   if isinstance(c, dict) and isinstance(c.get("archetype"), str) and c.get("archetype")}
+    if len(_archetypes) != 1:
+        raise _rerun_refusal(
+            422, "presentation_not_reusable",
+            "the original answer recorded no presentation" if not _archetypes
+            else "the original answer used more than one presentation")
+    _who = current_user.authz_id or ""
+    if _RERUN_ACTIVE.get(_who, 0) >= _rerun_per_person_limit():
+        raise _rerun_refusal(429, "rerun_busy", "too many re-runs in flight; try again shortly")
+    return {
+        "of": of, "bindings": dict(bindings), "verb": ri["verb_iri"],
+        "subject": ri["subject_uri"], "instance_id": ri.get("subject_instance_id") or "",
+        "settings": settings, "composed": composed, "cell": cell,
+        "stored_method": _method_of(ri, ro), "question_text": rec.get("question_text") or "",
+        # The caller's authorization identity, the value `orchestrate` hands the normal stream as
+        # `user_email`. It travels in the context so the stream generator's own hop table is unchanged.
+        "caller": current_user.authz_id,
+        "archetype": next(iter(_archetypes)),
+        "slot": _RerunSlot(_who),     # released by the stream's `finally` (see `_rerun_release`)
+    }
+
+
+def _method_of(resolved_intent, rendered_output) -> dict | None:
+    """The `method` an answer carries (`version`, `module_sha256`), or None when it has none."""
+    for src in (resolved_intent, rendered_output):
+        m = src.get("method") if isinstance(src, dict) else None
+        if isinstance(m, dict) and m:
+            return m
+    return None
+
+
+def _rerun_method_changed(stored: dict | None, new: dict | None) -> bool:
+    """A stored answer with no `method` has nothing to compare, so it re-runs unchecked. With
+    one, a missing or different `version` / `module_sha256` on the new run is a change."""
+    if not stored:
+        return False
+    if not isinstance(new, dict):
+        return True
+    return any(stored.get(k) != new.get(k) for k in ("version", "module_sha256"))
+
+
+def _rerun_settings(stored: dict, bindings: dict, declared: list) -> dict:
+    """`resolved_intent.settings` in the shape slice 2's reader reads. Four cases:
+    - a value equal to the stored one keeps its stored entry as it was (`dict(s)`);
+    - a changed value is `picked`, built by `settings_record` (the pick path's own writer), so
+      it carries `kind` and, where declared, `label`, `referent` and the declared `value_label`;
+    - a stored value that is not a dict, left alone, is built the same way with source `""`
+      (nobody recorded its origin, so none is claimed);
+    - a declared param the stored answer never had takes its default, recorded `default`,
+      built the same way."""
+    from iagent_pure.slot_acceptance import settings_record
+
+    out: dict = {}
+    for name, s in stored.items():
+        if name in bindings and (not isinstance(s, dict) or s.get("value") != bindings[name]):
+            out[name] = settings_record(
+                declared, {name: bindings[name]}, {name: "picked"}, None, None)[name]
+        elif isinstance(s, dict):
+            out[name] = dict(s)
+        else:
+            out[name] = settings_record(declared, {name: s}, {name: ""}, None, None)[name]
+    for d in declared or []:
+        n = d.get("name")
+        if n and n not in out and d.get("default") not in (None, ""):
+            out[n] = settings_record(
+                declared, None, None, None,
+                {n: {"value": d["default"], "source": "default"}})[n]
+    return out
+
+
+async def _rerun_stream(
+    request: "InterviewRequest", *, ctx: dict, trace_id: str = "", user_id: str = "",
+    entitlement_source: str = "fallback", caller_token: str = "",
+    user_persona=None, entitled_domains=None,   # the request's DEFAULT cell: never dispatched under
+) -> AsyncGenerator[str, None]:
+    from iagent_pure.answer_controls import value_allowed
+    from iagent_pure.slot_acceptance import decode_declarations
+
+    # STAMPED AT ADMISSION: server epoch ms, before dispatch, never the client's.
+    accepted_at = int(time.time() * 1000)
+    user_email = ctx["caller"]
+    session_id = request.session_id
+    persona, domains = ctx["cell"] if ctx.get("cell") else (None, [])
+    _artifact_bundle: dict = {
+        "id": request.artifact_id or f"urn:li:answerArtifact:{session_id}-{uuid.uuid4().hex[:8]}",
+        "question_text": ctx["question_text"],
+        "message_id": session_id,
+        "valid_as_of": accepted_at,
+        "status": "pending",
+        "produced_by": {"actor_type": "agent", "actor_id": "pending"},
+        "produced_for": {
+            "user_id": user_id, "authz_id": user_email or "", "is_authenticated": True,
+            "user_persona": persona, "entitled_domains": domains,
+            "entitlement_source": entitlement_source,
+        },
+        "resolved_intent": {
+            "verb_iri": ctx["verb"], "subject_uri": ctx["subject"],
+            "subject_instance_id": ctx["instance_id"], "settings": dict(ctx["settings"]),
+        },
+        "routing": None, "sources": [], "graph_trace": [], "rendered_output": None,
+        "derived_from_artifact_id": None,
+        "rerun_of": ctx["of"], "accepted_at": accepted_at, "rerun_cause": "control",
+        "outcome": None,
+    }
+
+    async def _end(outcome: str, cause: str | None = None, message: str = "",
+                   kind: str = "verifying_route"):
+        _artifact_bundle["outcome"] = outcome
+        if outcome != "applied":
+            _artifact_bundle["status"] = "failed"
+            _artifact_bundle["rendered_output"] = None
+            ri = dict(_artifact_bundle["resolved_intent"])
+            ri.setdefault("failure_cause", {"exception": cause or outcome,
+                                            "message": message, "where": "rerun"})
+            _artifact_bundle["resolved_intent"] = ri
+        events = []
+        if outcome != "applied":
+            events.append(_perror(message, kind=kind, retryable=False, cause=cause or outcome))
+        events.append(_sse("stream_end", json.dumps(
+            {"id": _artifact_bundle["id"], "rerun_of": ctx["of"], "outcome": outcome})))
+        await _dispatch_answer_artifact(_artifact_bundle)
+        return events
+
+    if not ctx.get("composed", True):
+        for ev in await _end("failed", "rerun_cannot_check",
+                             "the askable measures list could not be read"):
+            yield ev
+        return
+    if not ctx.get("cell"):
+        for ev in await _end("value_refused", "not_offered", _RERUN_NOT_OFFERED):
+            yield ev
+        return
+
+    stored_values = {
+        n: s["value"] for n, s in ctx["settings"].items()
+        if isinstance(s, dict) and s.get("value") not in (None, "")
+    }
+    merged = {**stored_values, **ctx["bindings"]}
+    state: dict = {"declared": [], "bad": []}
+
+    def _checking_accept(spoken, declared, sources=None):
+        decl = decode_declarations(declared)
+        state["declared"] = decl
+        by = {d["name"]: d for d in decl}
+        bad = [n for n, v in (spoken or {}).items() if n in by and not value_allowed(by[n], v)]
+        bad += [d["name"] for d in decl
+                if d.get("kind") == "spoken-mandatory" and d["name"] not in (spoken or {})
+                and d.get("default") in (None, "")]
+        if bad:
+            state["bad"] = bad
+            raise _RerunValueRefused(bad)
+        return accept_slots(spoken, declared, sources)
+
+    _direct_stages: list = []
+    run_id = "run-" + uuid.uuid4().hex
+    pre = {
+        "subject_uri": ctx["subject"], "subject_instance_id": ctx["instance_id"],
+        "subject_instance_label": "", "verb_iri": ctx["verb"], "owner_persona": "",
+        "accumulated_slots": {k: {"value": v, "source": SLOT_SOURCE_PICKED}
+                              for k, v in merged.items()},
+    }
+    direct = None
+    try:
+        direct = await asyncio.to_thread(functools.partial(
+            dispatch_pre_resolved,
+            pre_resolved=pre, bound_slots=merged, chain_slots=None, spoken_answer="",
+            user_query=ctx["question_text"], run_id=run_id,
+            entitled_domains=domains, acting_persona=persona,
+            ontology_url=_DAGSONTOLOGY_SVC_URL, accept_slots=_checking_accept,
+            on_behalf_of=user_email or "",
+            headers={"Authorization": f"Bearer {caller_token}"} if caller_token else None,
+            on_stage=lambda kind, status: _direct_stages.append((kind, status, time.time())),
+        ))
+    except Exception as exc:  # noqa: BLE001
+        # NO FALL-THROUGH: a pick continues to the routed run here; a re-run ends.
+        if state["bad"]:
+            direct = None
+        else:
+            logger.warning("rerun dispatch raised (%s)", type(exc).__name__)
+            for ev in await _end("failed", "rerun_dispatch_raised",
+                                 f"the re-run's dispatch failed ({type(exc).__name__})"):
+                yield ev
+            return
+    if state["bad"]:
+        _artifact_bundle["resolved_intent"]["settings"] = _rerun_settings(
+            ctx["settings"], ctx["bindings"], state["declared"])
+        for ev in await _end("value_refused", "value_refused",
+                             f"value not in your options for {sorted(state['bad'])}"):
+            yield ev
+        return
+    t0 = _direct_stages[0][2] if _direct_stages else time.time()
+    stage_events = [_stage(k, s, elapsed_ms=max(0, int((at - t0) * 1000)))
+                    for k, s, at in _direct_stages]
+    for ev in stage_events:
+        yield ev
+    _artifact_bundle["resolved_intent"]["settings"] = _rerun_settings(
+        ctx["settings"], ctx["bindings"], state["declared"])
+    if direct.kind == direct_dispatch.FALL_BACK:
+        gone = (direct_dispatch.VERB_NO_LONGER_COMPATIBLE in direct.reason
+                or direct_dispatch.VERB_NOT_IN_CELL in direct.reason)
+        if gone:
+            for ev in await _end("value_refused", "not_offered", _RERUN_NOT_OFFERED):
+                yield ev
+        else:
+            for ev in await _end("failed", "rerun_fell_back",
+                                 "the re-run could not be checked"):
+                yield ev
+        return
+    if direct.kind == direct_dispatch.ASK:
+        for ev in await _end("failed", "rerun_asked", "the re-run needs a value it was not given"):
+            yield ev
+        return
+    new_method = (direct.engine_response or {}).get("method") if direct.kind == direct_dispatch.ROUTED else None
+    if direct.kind == direct_dispatch.ROUTED and _rerun_method_changed(ctx["stored_method"], new_method):
+        # HELD: the engine's result is dropped before any render, so no figure reaches the
+        # stream or the store.
+        for ev in await _end("measure_refused", "measure_changed",
+                             "the measure changed since this answer, so it was not re-run"):
+            yield ev
+        return
+    async for ev in _stream_direct_outcome(
+        outcome=direct, bundle=_artifact_bundle, session_id=session_id,
+        frontend_id=(request.frontend_id or ""),
+        frontend_version=(request.frontend_version or ""),
+        user_persona=persona or "",
+        fixed_presentation={"archetype": ctx["archetype"], "no_model": True},
+    ):
+        yield ev
+    if _artifact_bundle.pop("_presentation_refused", None):
+        for ev in await _end("failed", "presentation_needs_model",
+                             "the original presentation needs a model, and a re-run asks none",
+                             kind=direct_dispatch.STAGE_RENDERING):
+            yield ev
+        return
+    if isinstance(new_method, dict) and new_method:
+        _artifact_bundle["resolved_intent"]["method"] = new_method
+    outcome = "applied" if _artifact_bundle["status"] == "complete" else "failed"
+    _artifact_bundle["outcome"] = outcome
+    yield _sse("stream_end", json.dumps(
+        {"id": _artifact_bundle["id"], "rerun_of": ctx["of"], "outcome": outcome}))
+    await _dispatch_answer_artifact(_artifact_bundle)
+
+
 @app.post("/orchestrate", tags=[MCP_TAG], dependencies=_mcp_door(), responses=MCP_REFUSAL_RESPONSES)
 @app.post("/interview/stream")
 @_audit_orchestrate_refusals
@@ -13623,6 +14417,9 @@ async def orchestrate(request: InterviewRequest, http_request: Request,
         effective_source,
         current_user.entitlement_source,
     )
+
+    # STEP 2's RE-RUN: its refusals run first, before admission and before the stream.
+    _rerun_ctx = await _rerun_prestream(request, current_user) if request.rerun is not None else None
 
     # ── ADR-0050 §3's SEED_PANEL — VALIDATED BEFORE THE STREAM OPENS, NEVER MID-STREAM ────
     #
@@ -13812,6 +14609,7 @@ async def orchestrate(request: InterviewRequest, http_request: Request,
                     # origin flag from auth.User down to the produced_for
                     # dict construction inside generate_dagster_stream.
                     entitlement_source=current_user.entitlement_source,
+                    rerun_ctx=_rerun_ctx,
                 ),
                 who=current_user.authz_id,
                 via=getattr(current_user, "azp", None) or "",
@@ -19502,7 +20300,12 @@ def _read_action_records(case_id: str) -> list[dict]:
 
 def _action_chain(record: dict, transitions: list) -> list[dict]:
     """The acts of one action record, in order chose -> approved* -> released. An act is present
-    only if it was recorded; no who/at is ever defaulted."""
+    only if it was recorded; no who/at is ever defaulted.
+
+    The releaser is the last approver (ruled 2026-12-10): the last approval is the release, so the
+    `released` act's id is the last approver's (the supervisor's when a supervisor review ran, else
+    the maintainer who chose). A separate release step, if ever added, must carry its own id and
+    must not reuse an approver's."""
     transitions = [t for t in (transitions or []) if isinstance(t, dict)]
     work_order = record.get("work_order") if isinstance(record.get("work_order"), dict) else {}
     chain: list[dict] = []

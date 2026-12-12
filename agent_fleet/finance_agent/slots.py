@@ -46,7 +46,9 @@ empty rather than left out, so that a reader can tell it was considered.
 """
 from __future__ import annotations
 
-from typing import Dict, List
+import json
+from pathlib import Path
+from typing import Dict, List, Optional
 
 try:  # flat in the image (/app), packaged in the repo — see §5 of the engine runbook
     import measures
@@ -108,6 +110,114 @@ _REFERENT_KIND = {
 #: The `_REFERENT_KIND` keys that intentionally have no slot yet (see the note above).
 UNATTACHED_REFERENTS = {"wp_id", "wbs_id", "obs_id"}
 
+def _load_class_labels() -> Dict[str, str]:
+    path = Path(__file__).with_name("class_labels.json")
+    hint = "regenerate it with `python scripts/generate_fin_class_labels.py`"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"{path} is missing or not valid JSON ({exc}); {hint}") from exc
+    if (not isinstance(data, dict) or not data
+            or not all(isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in data.items())):
+        raise RuntimeError(f"{path} is not a non-empty mapping of class URI to label; {hint}")
+    return data
+
+
+#: `{class URI: rdfs:label}`, GENERATED from `setup/ontologies/finance_extension.ttl` by
+#: `scripts/generate_fin_class_labels.py` (its `--check` is the seal). Loaded once, beside this
+#: module, so it resolves in the repo and in the flat image alike.
+CLASS_LABELS: Dict[str, str] = _load_class_labels()
+
+#: The engine's declared words for each parameter it fills, `program_id` and `ca_id` excepted
+#: (those take their class's label). A label is DECLARED, never made from the name.
+PARAM_LABELS: Dict[str, str] = {
+    "window": "Periods",
+    "period": "Period",
+    "basis": "Basis",
+    "version": "Version",
+    "version_a": "Version",
+    "version_b": "Compared with",   # `version_b` is subtracted from `version_a` (measure_verbs.py)
+    "method": "EAC method",
+    "level": "Level",
+    "variance_kind": "Variance",
+    "element": "Hierarchy element",
+    "depth": "Depth",
+    "max_depth": "Maximum depth",
+    "materiality": "Materiality threshold",
+    "top_n": "Number of drivers",
+    "limit": "Rows per page",
+    "offset": "Starting row",
+    "drill": "Drilled amount",
+}
+
+#: The words for each value of a CODE enum (a `Literal`), `{parameter: {value: label}}`. A value
+#: with no entry is refused at load by `check_labelled`.
+VALUE_LABELS: Dict[str, Dict[str, str]] = {
+    "method": {
+        "CPI": "Cost efficiency (CPI)",
+        "CPI_SPI": "Cost and schedule efficiency (CPI and SPI)",
+        "REMAINING_AT_BUDGET": "Remaining work at budget",
+    },
+    "level": {"control_account": "Control account", "work_package": "Work package"},
+    "variance_kind": {"cost": "Cost", "schedule": "Schedule"},
+    "basis": {"period": "This period only", "cumulative": "Cumulative to date"},
+}
+
+
+def resolve_label(name: str, referent: Optional[str] = None,
+                  declared: Optional[str] = None) -> Optional[str]:
+    """THE ONE RESOLUTION RULE for a parameter's label, in order: the label the overlay row
+    declares for it; `PARAM_LABELS[name]`; the `rdfs:label` of the slot's referent class; none.
+    NEVER derived from the name: title-casing `program_id` would hide a missing declaration."""
+    if declared:
+        return declared
+    if name in PARAM_LABELS:
+        return PARAM_LABELS[name]
+    if referent and referent in CLASS_LABELS:
+        return CLASS_LABELS[referent]
+    return None
+
+
+def apply_label(slot: dict, declared: Optional[str] = None) -> dict:
+    """`slot` with its `label` resolved by `resolve_label`, and no `label` key when none resolves
+    (a copied record never keeps the label of the record it was copied from)."""
+    out = {k: v for k, v in slot.items() if k != "label"}
+    label = resolve_label(slot["name"], slot.get("referent"), declared)
+    if label is not None:
+        out["label"] = label
+    return out
+
+
+def copy_slot(template: dict, name: str, values: List[str], value_labels: Optional[Dict[str, str]],
+              declared: Optional[str] = None) -> dict:
+    """`template`'s shape under another name: its own `values`, its own `value_labels` and its own
+    label, never the template's (`method`'s "EAC method" and its three value labels)."""
+    rec = apply_label({**template, "name": name, "values": list(values)}, declared)
+    rec.pop("value_labels", None)
+    if value_labels is not None:
+        rec["value_labels"] = dict(value_labels)
+    return rec
+
+
+def check_labelled(verb: str, slots: List[dict]) -> None:
+    """Refuse, at load, the first slot (any kind) with no non-empty `label`, or with `values` that
+    `value_labels` does not cover with non-empty strings."""
+    for s in slots:
+        label = s.get("label")
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError(
+                f"{verb}: parameter {s['name']!r} has no label; declare `label` on the row's param, "
+                f"or add it to PARAM_LABELS, or give it a referent whose class has an rdfs:label")
+        if s.get("values"):
+            vl = s.get("value_labels") or {}
+            missing = [v for v in s["values"]
+                       if not isinstance(vl.get(v), str) or not vl[v].strip()]
+            if missing:
+                raise ValueError(
+                    f"{verb}: parameter {s['name']!r} has values with no label: {missing}; "
+                    f"`value_labels` must cover every value with a non-empty string")
+
+
 #: Slots whose value is a fiscal period. Their vocabulary is DATA, not a `Literal`, so it
 #: cannot come from the signature — `window: Optional[list[str]]` states the shape and
 #: nothing about which strings are periods. Attached by `with_live_vocabularies` below.
@@ -146,7 +256,7 @@ def with_live_vocabularies(
     out = []
     for r in records:
         if r["name"] in _PERIOD_SLOTS and not r.get("values"):
-            r = {**r, "values": values}
+            r = {**r, "values": values, "value_labels": {v: v for v in values}}  # the calendar's label IS the value
         out.append(r)
     return out
 
@@ -164,13 +274,26 @@ def slots_for(fn_name: str) -> List[dict]:
     fn = getattr(measures, fn_name, None)
     if fn is None:
         return []
-    return derive_slots(
+    labels = {n: lab for n in {*_REFERENT_KIND, *PARAM_LABELS}
+              if (lab := resolve_label(n, _REFERENT_KIND.get(n))) is not None}
+    recs = derive_slots(
         fn,
         handles=HANDLE_SLOTS.get(fn_name, set()),
         ceremony=fn_name in CEREMONY_VERBS,
         referents=_REFERENT_KIND,
         not_a_slot=_NOT_A_SLOT,
+        labels=labels,
     )
+    # A code enum's value labels: the ones declared, for the values the `Literal` has. A value with
+    # none is left uncovered, and `check_labelled` refuses the registration.
+    # `labels` covers the names this engine knows; `apply_label` runs the one rule over EVERY slot,
+    # so a parameter nobody declared a label for is left with none and refused at registration.
+    return [
+        {**apply_label(r), "value_labels": {v: VALUE_LABELS.get(r["name"], {})[v]
+                                            for v in r["values"] if v in VALUE_LABELS.get(r["name"], {})}}
+        if r.get("values") else apply_label(r)
+        for r in recs
+    ]
 
 
 def missing_mandatory(fn_name: str, params: dict) -> List[dict]:

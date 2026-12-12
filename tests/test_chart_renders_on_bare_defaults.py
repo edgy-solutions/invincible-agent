@@ -43,6 +43,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests._render_repr import shown
 
 _REPO = Path(__file__).resolve().parents[1]
 _CHART = "helm/invincible-agent"
@@ -72,7 +73,7 @@ def _render(*extra: str) -> str:
 
 @pytest.fixture(scope="module")
 def bare() -> str:
-    return _render()
+    return shown(_render())
 
 
 # ── it renders at all, and the render is non-empty ──────────────────────────

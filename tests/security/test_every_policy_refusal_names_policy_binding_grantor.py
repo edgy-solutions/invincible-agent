@@ -252,6 +252,9 @@ SERVICE_NOT_PERSON = "the MCP surface answers a person; a service account is nev
 CONFLICT = "a 409 on the target's state: it asks the caller to choose nothing and request nothing"
 NAMED = "a 409 whose body names its one resolution (the value or call to send); nothing to choose"
 NOT_BUILT = "a 409 for a verb not built yet (awaiting a ruling); no grant makes it exist"
+#: Slice 3, the re-run body and lineage refusals. The answer-not-yours case returns 404 by design, so that
+#: a stranger cannot tell a missing answer from someone else's.
+RERUN = "re-run body or lineage refusal; not an authorization decision"
 #: engine-r's pre-receive checks (ADR-0062 §2). A RepoRefusal's status is WRITTEN in the library,
 #: which PR B's route forwards, so it is counted here.
 REPO_CHECK = "an ADR-0062 §2 pre-receive check on the proposal's content: the diff must change; no grant lifts it"
@@ -262,6 +265,7 @@ ER = "agent_fleet/repository_agent/repo_core.py"
 NOT_POLICY: dict[str, str] = {
     f"{GW}::_start_review_core::reissue_nothing_to_supersede": CONFLICT,  # a re-issue of a review that has no task rows
     f"{GW}::_start_review_core::reissue_of_a_resolved_review": CONFLICT,  # a re-issue of a review already decided
+    f"{GW}::_rerun_prestream::rerun_not_newest": RERUN,  # only the newest answer is re-run; the body names the newest
     "src/iagent/gateway.py::reauth_run::service_token_refused": AUTHN,  # a service token has no person to re-authenticate
     "src/iagent/gateway.py::my_paused_runs::service_token_refused": AUTHN,  # a service token has no person whose paused runs to list
     "src/iagent/auth.py::get_current_user::Authentication failed: {}": AUTHN,

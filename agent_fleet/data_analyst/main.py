@@ -167,6 +167,7 @@ async def lifespan(app: FastAPI):
             "analysis engine instead. See ADR-0014."
         ),
         verb="mesh:analyzeDataset",
+        capability="data-analysis",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#DatasetAnalysisReport",
         verb_synonyms=[
@@ -224,6 +225,15 @@ except ImportError:  # pragma: no cover
     from agent_fleet.utils.restate_run_limit import (
         RunGivenUp, RunSettings, add_cancel_handler, begin_run, run_engine)
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.prompt_ceiling import OUTCOME as PROMPT_OVER_CEILING, PromptCeiling, PromptOverCeiling, ceiling_from_env, refusal_body
+    from utils.model_generations import record_agent_model
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.prompt_ceiling import OUTCOME as PROMPT_OVER_CEILING, PromptCeiling, PromptOverCeiling, ceiling_from_env, refusal_body
+    from agent_fleet.utils.model_generations import record_agent_model
+
+#: Read once, so a bad value stops the engine here rather than a run later.
+PROMPT_CEILING_CHARS = ceiling_from_env("DA")
 # The supervisor waits 1800 s for a specialist.
 RUN_SETTINGS = RunSettings.from_env(default_limit_s=1800)
 data_analyst_service = Service("DataAnalystService", **RUN_SETTINGS.service_options())
@@ -691,7 +701,7 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
             )
         return payload
 
-    model = get_smolagent_model()
+    model = record_agent_model(get_smolagent_model(), "data_analyst.model")
     # A/B TOGGLE (DA_STRUCTURED_OUTPUTS, default OFF, DA-only, reversible):
     # smolagents 1.24 native structured generation. Moves the agent's action
     # CODE into a JSON field so gpt-oss isn't juggling markdown-envelope +
@@ -759,6 +769,7 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
     # is a correctness regression introduced BY the durability fix, so the step RETURNS its outputs
     # rather than mutating them through the closure.
     async def run_agent() -> dict:
+        ceiling = PromptCeiling(PROMPT_CEILING_CHARS, "DA")
         try:
             # agent.run() is synchronous and blocks for the LLM round-trips
             # (often 30s+ on slow Ollama backends). Hypercorn is single-event-loop,
@@ -776,9 +787,11 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
             # LiteLLM's call in flight is cut off; another client's ends when it
             # returns, or at the run's own deadline (utils/restate_run_limit.py).
             result = await asyncio.wait_for(
-                ctx.agent_run(agent, augmented_prompt),
+                ctx.agent_run(agent, augmented_prompt, before_call=ceiling.check),
                 timeout=_AGENT_TIMEOUT_S,
             )
+            if ceiling.refusal:  # at its last step smolagents turns the refusal into an answer
+                raise PromptOverCeiling(ceiling.refusal)
             # STEP 4 — the metric follows the SAME distinction as the envelope. It previously
             # logged `outcome=ok` for a run that grounded nothing, identically to one that
             # returned rows, so the metric inherited the envelope's blindness and could not be
@@ -813,6 +826,12 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
                     "query_successes": list(query_successes),
                     "outcome": OUTCOME_ERROR, "reason": "agent_timeout"}
         except Exception as e:  # noqa: BLE001
+            if ceiling.refusal:
+                _emit_fumble_metric(PROMPT_OVER_CEILING)
+                return {"ok": False, "error": ceiling.refusal,
+                        "sources": list(sources_collected), "denials": list(access_denials),
+                        "query_successes": list(query_successes),
+                        "outcome": OUTCOME_ERROR, "reason": PROMPT_OVER_CEILING}
             # Count the fumble even on a TOTAL failure (agent.run raised) — the
             # memory still holds the errored steps; a run that never recovered is
             # the worst fumble and must not be invisible to the A/B.
@@ -860,6 +879,8 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
         # offers request-access, not a generic "something went wrong".
         if access_denials:
             return _access_denied_response(access_denials, originator_email, sources_collected)
+        if _work.get("reason") == PROMPT_OVER_CEILING:
+            return {**refusal_body(_work.get("error", "")), "sources": sources_collected}
         # Even on error, return any sources we did manage to capture —
         # the agent may have queried successfully before something else
         # blew up downstream (e.g. SQL syntax issue on a follow-up call).

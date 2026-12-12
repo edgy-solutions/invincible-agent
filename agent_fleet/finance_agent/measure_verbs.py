@@ -68,6 +68,7 @@ import hashlib
 import importlib
 import importlib.util
 import inspect
+import logging
 import os
 import re
 from dataclasses import dataclass, field
@@ -93,15 +94,20 @@ try:  # the declared fiscal calendars, with the same two-way import
 except ImportError:
     from agent_fleet.finance_agent import fiscal_calendar as _fiscal_calendar
 try:  # engine-fin's own rule ids, with the same two-way import
+    import asset_inputs as _asset_inputs
     from asset_inputs import (EVIDENCE_THROUGH, EVIDENCE_WORDS, RULES as _FIN_RULES,
                               period_phrase as _period_phrase, hierarchy_levels as _hierarchy_levels,
                               extra_keys as _extra_keys,
                               ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
 except ImportError:
+    from agent_fleet.finance_agent import asset_inputs as _asset_inputs
     from agent_fleet.finance_agent.asset_inputs import (
         EVIDENCE_THROUGH, EVIDENCE_WORDS, RULES as _FIN_RULES, period_phrase as _period_phrase,
         hierarchy_levels as _hierarchy_levels, extra_keys as _extra_keys,
         ROLE_CONTROL_ACCOUNT as _ROLE_CA, ROLE_WORK_PACKAGE as _ROLE_WP)
+
+_log = logging.getLogger(__name__)
+
 
 def _default_seed_dir() -> Path:
     """`<repo>/policy/measure_verbs`, found by walking up rather than counting levels: in the
@@ -148,6 +154,11 @@ _STATUSES = frozenset({"sample", "proposed", "ratified"})
 # declare the version it reads when none is spoken; every other declared row keeps the rule above.
 _PARAMS = frozenset({"program_id", "window", "version"})
 _ID_RE = re.compile(r"^fin_[a-z0-9_]+$")
+#: The capability this engine serves, and the default for an overlay measure (ruled 2026-12-07:
+#: finance's overlay measures take program-finance from the engine by default; a deployment's own
+#: measure may declare a different one under `policy.capability`, none shipped does).
+ENGINE_CAPABILITY = "program-finance"
+
 # Every top-level key `_build` reads, and so every key a row may carry. `deleted` is not here: a
 # tombstone never reaches `_build` (`compose_rows` pops it), and `deleted: false` is not a key an
 # author writes. Docs: `docs/contracts/finance-overlays.md` section 2; the seal compares the two.
@@ -163,7 +174,10 @@ _SOURCES = frozenset({SOURCE_ASSET, SOURCE_SEED})
 _SOURCE_KEYS = frozenset({"measure_id", "source", "reason", "ratified_by"})
 #: A built-in's row may also list it (`name` and `description`, together): the askable list.
 _BUILTIN_ROW_KEYS = _SOURCE_KEYS | {"name", "description", "example_ask", "group_label",
-                                  "explanations", "default_version"}
+                                  "explanations", "default_version", "inputs", "unit"}
+#: The built-ins whose row may opt in to `group_by` / `filter` (design note section 3.2): each reads
+#: one Decimal per keyword from a state, so a grouping runs the same function once per group.
+GROUPABLE_BUILTINS = frozenset({"fin_performance_indices"})
 #: Optional listing fields, on a declared row and on a built-in's listing row: a non-empty string.
 _LISTING_KEYS = ("example_ask", "group_label")
 #: The render shapes this engine's runner fills: one declared series per period. A MECHANISM list,
@@ -260,6 +274,19 @@ class SourceRow:
     #: The version a built-in reads when the caller names none, over a deployment dataset that declares
     #: versions. "" = undeclared: then the version must be spoken.
     default_version: str = ""
+    #: As on `MeasureVerbRow`: `group_by_max` is 0 when the row declares no `group_by`; `filterable` is
+    #: True when it declares `filter`. Only a groupable built-in's row may (`GROUPABLE_BUILTINS`).
+    group_by_max: int = 0
+    filterable: bool = False
+    #: The unit the verb's answer is in, declared by the row: the seed's literal code on a `source: seed`
+    #: row, `contract` on a `source: asset` row (the dataset contract's currency). "" = the verb answers no
+    #: unit (a ratio, a lookup).
+    unit: str = ""
+
+    @property
+    def controls(self) -> tuple[str, ...]:
+        """The control params this row declares, in the order `group_by`, `filter`."""
+        return (*(("group_by",) if self.group_by_max else ()), *(("filter",) if self.filterable else ()))
 
 
 @dataclass(frozen=True)
@@ -322,9 +349,25 @@ class MeasureVerbRow:
     # The params whose declaration in `inputs.params` says `required: true`. `params` keeps only
     # the names; what the row SAYS about each is here, so no engine decides it by a name.
     required_params: tuple[str, ...] = ()
+    #: `(param, label)` for each param whose declaration says `label`: the words a person sees for it.
+    param_labels: tuple[tuple[str, str], ...] = ()
     #: A variance-candidates row's declared version: what it reads when none is spoken, over a contract
     #: that declares versions. "" = undeclared (the version is then spoken). No other declared row has one.
     default_version: str = ""
+    #: A dataset series row's opt-in to `group_by` / `filter` on declared dimensions (`grouping.py`):
+    #: `group_by_max` is 0 when it declares no `group_by`; `filterable` is True when it declares `filter`.
+    #: Neither is in `params`: a row that declares neither is exactly what it was.
+    group_by_max: int = 0
+    filterable: bool = False
+    #: The capability this measure registers under (`policy.capability`): the engine's own,
+    #: `ENGINE_CAPABILITY`, when the row declares none. `capability_reason` is only for "none".
+    capability: str = ENGINE_CAPABILITY
+    capability_reason: Optional[str] = None
+
+    @property
+    def controls(self) -> tuple[str, ...]:
+        """The request params this row accepts beyond `params`: `group_by` and/or `filter`."""
+        return (*(("group_by",) if self.group_by_max else ()), *(("filter",) if self.filterable else ()))
 
     @property
     def series_key(self) -> str:
@@ -464,6 +507,24 @@ def _source(raw: dict) -> tuple[str, str, str]:
     return source, "", ""
 
 
+def _unit(raw: dict, source: str) -> str:
+    """A built-in's `unit`, "" when the row declares none. A `source: seed` row says exactly the seed's
+    currency (its figures are in dollars); a `source: asset` row says exactly `contract` (the currency is the
+    one its dataset contract declares, never written in a row)."""
+    if "unit" not in raw:
+        return ""
+    unit, mid = raw["unit"], raw["measure_id"]
+    if not isinstance(unit, str):
+        raise ValueError(f"measure_id {mid!r}: `unit` must be a string, not {unit!r}")
+    allowed = _measures.SEED_CURRENCY if source == SOURCE_SEED else _measures.CONTRACT
+    if unit != allowed:
+        why = ("the seed's figures are in dollars" if source == SOURCE_SEED else
+               "the currency is the one its dataset contract declares, never written in a row")
+        raise ValueError(f"measure_id {mid!r} (source: {source}): `unit` is {unit!r}; a `source: {source}` "
+                         f"row says exactly {allowed!r}: {why}")
+    return unit
+
+
 def _default_version(raw: dict) -> str:
     """A built-in's `default_version`: the version it reads when none is spoken, a non-empty string
     (stripped). Refused on a `source: seed` row, which reads the seed, and the seed has no versions."""
@@ -540,11 +601,13 @@ def _check_variances_form(inputs: dict) -> dict:
             "variances": {k: v[k] for k in _VARIANCE_ROLES if k in v}}
 
 
-def _check_variances(ds: dict, params: tuple[str, ...] = (), default_version: str = "") -> None:
+def _check_variances(ds: dict, params: tuple[str, ...] = (), default_version: str = "",
+                     required_params: tuple[str, ...] = ()) -> None:
     """A variance-candidates row held to its contract, after the join. ValueError.
 
     The row reads ONE version. Over a contract that declares versions it names which: it lists `version`
-    (spoken, required) or declares `default_version` (optional, defaulted), as a built-in does. A
+    (spoken, required) or declares `default_version` (optional, defaulted), as a built-in does. One that
+    declares the default AND `version: {required: true}` says both, so it is refused. A
     comparison of versions is not this row's job (`version_a`/`version_b` are refused)."""
     contract = ds["contract"]
     cid = contract.contract_id
@@ -555,6 +618,10 @@ def _check_variances(ds: dict, params: tuple[str, ...] = (), default_version: st
                              f"a variance-candidates row reads one version, so it must say which: list `version` in "
                              f"inputs.params (the version is then spoken and required), or declare `default_version` "
                              f"(one of {list(contract.versions)}; the version is then optional and defaulted)")
+        if default_version and "version" in required_params:
+            raise ValueError("inputs.params declares `version: {required: true}` and the row declares "
+                             f"`default_version: {default_version}`; a required version is spoken and a defaulted "
+                             "one is optional, so remove one: the default, or `required: true`")
         _version_column_not_nullable(contract)
     elif "version" in params or default_version:
         raise ValueError(f"inputs.params lists `version` or the row declares `default_version`; contract {cid!r} "
@@ -608,6 +675,63 @@ def _check_variances(ds: dict, params: tuple[str, ...] = (), default_version: st
         raise ValueError(f"{short} are summed over work packages; contract {cid!r} does not declare them "
                          f"additive over {wp!r}")
     ds["work_package_column"], ds["control_account_column"], ds["period_column"] = wp, ca, period
+
+
+_CONTROL_PARAMS = ("group_by", "filter")
+
+
+def _seed_controls_refusal(mid: str) -> str:
+    """The one refusal of a `source: seed` row that opts in: the seed has no dimensions."""
+    return f"row {mid!r}: group_by/filter on a source: seed row; the seed has no dimensions"
+
+
+def _builtin_controls(mid: str, raw: dict) -> tuple[int, bool]:
+    """`(group_by max, filterable)` of a built-in's `inputs`: a mapping with the one key `params`, whose keys are
+    only the control params, checked as a declared row's are. Only `GROUPABLE_BUILTINS`, and never over the seed."""
+    if mid not in GROUPABLE_BUILTINS:
+        raise ValueError(f"measure_id {mid!r}: group_by/filter on a built-in: only {sorted(GROUPABLE_BUILTINS)}")
+    if raw["source"] == SOURCE_SEED:
+        raise ValueError(_seed_controls_refusal(mid))
+    inputs = raw["inputs"]
+    if not isinstance(inputs, dict) or set(inputs) != {"params"} or not isinstance(inputs["params"], dict):
+        raise ValueError(f"row {mid!r}: inputs on a built-in is {{params: {{group_by, filter}}}} and nothing else; "
+                         f"it carries {sorted(inputs) if isinstance(inputs, dict) else inputs!r}")
+    other = sorted(set(inputs["params"]) - set(_CONTROL_PARAMS))
+    if other:
+        raise ValueError(f"row {mid!r}: inputs.params carries {other}; a built-in's row declares only "
+                         f"{list(_CONTROL_PARAMS)}")
+    return _check_controls(mid, inputs["params"], False, True)
+
+
+def _check_controls(mid: str, params: dict, series_dataset: bool,
+                    state_row: bool = False) -> tuple[int, bool]:
+    """`(group_by max, filterable)` of a row's `inputs.params`: `group_by: {dimensions: declared,
+    max: 1..3}` and `filter: {dimensions: declared}`, each optional and never `required`. Only a
+    dataset row drawn as MULTI_SERIES, or a state row, may declare either, in this slice. ValueError names the row
+    and the key."""
+    present = [k for k in _CONTROL_PARAMS if k in params]
+    if not present:
+        return 0, False
+    if not (series_dataset or state_row):
+        raise ValueError(f"row {mid!r}: group_by/filter: only a dataset series row or a state row")
+    group_by_max, filterable = 0, False
+    for key in present:
+        decl = params[key]
+        allowed = {"dimensions", "max"} if key == "group_by" else {"dimensions"}
+        if not isinstance(decl, dict) or set(decl) - allowed or "dimensions" not in decl:
+            raise ValueError(f"row {mid!r}: inputs.params.{key} is {decl!r}; it is "
+                             f"{{dimensions: declared{', max: 1..3' if key == 'group_by' else ''}}} and nothing else")
+        if decl["dimensions"] != "declared":
+            raise ValueError(f"row {mid!r}: inputs.params.{key}.dimensions is {decl['dimensions']!r}; "
+                             f"it is the string `declared`")
+        if key == "filter":
+            filterable = True
+            continue
+        mx = decl.get("max")
+        if isinstance(mx, bool) or not isinstance(mx, int) or not 1 <= mx <= 3:
+            raise ValueError(f"row {mid!r}: inputs.params.group_by.max is {mx!r}; it is an integer from 1 to 3")
+        group_by_max = mx
+    return group_by_max, filterable
 
 
 def _check_dataset_series(inputs: dict) -> dict:
@@ -825,7 +949,28 @@ def _check_evidence(raw: Any, *, refused_on: str = "") -> None:
                              f"not {word!r}")
 
 
-def _check_series(rnd: dict, *, single: bool) -> tuple[tuple[dict[str, Any], ...], Optional[dict[str, Any]]]:
+def _check_additive_over(raw: Any, mid: str) -> None:
+    """The `additive_over` a series of `render.series` may declare: the dimensions of the output's grain
+    its amounts may be summed over. A measure row's grain is `[period]`, so `period` is the only entry.
+    A running total is a stock and a series with no unit is a ratio; neither sums over periods.
+    Absent means `[]`. ValueError names the row and the series."""
+    if not isinstance(raw, list):
+        return
+    for s in raw:
+        if not isinstance(s, dict) or "additive_over" not in s:
+            continue
+        key, over = s.get("key"), s["additive_over"]
+        where = f"measure {mid!r} render.series {key!r} additive_over"
+        if not isinstance(over, list) or any(e != "period" for e in over):
+            raise ValueError(f"{where} {over!r} is not a list of `period` only; a measure row's grain is [period]")
+        if over and s.get("cumulative") is True:
+            raise ValueError(f"{where} is {over!r} on a cumulative series; a running total is a stock "
+                             f"and does not sum over periods")
+        if over and not s.get("unit"):
+            raise ValueError(f"{where} is {over!r} on a series with no unit; a ratio does not sum over periods")
+
+
+def _check_series(rnd: dict, *, single: bool, mid: str = "") -> tuple[tuple[dict[str, Any], ...], Optional[dict[str, Any]]]:
     """`render.series` and `render.target` of a MULTI_SERIES row, validated on the SDK's shared
     models (Fork A1, ruled 2026-11-05): each series a `MeasureSeries`, the target a
     `MeasureSeriesReference`. Served as written; the models only refuse. ValueError.
@@ -837,14 +982,16 @@ def _check_series(rnd: dict, *, single: bool) -> tuple[tuple[dict[str, Any], ...
     `<key>_exact`) is refused: one field cannot hold both.
 
     A series' `evidence` is the engine's own key, not the SDK model's (which forbids extras): it is
-    held by `_check_evidence`, and the model is given the series without it."""
+    held by `_check_evidence`, and the model is given the series without it. A series' `additive_over`
+    is the engine's own key too: held by `_check_additive_over` and kept on the parsed series."""
     raw = rnd["series"]
     if not isinstance(raw, list) or not raw:
         raise ValueError("render.series must be a non-empty list")
     _check_evidence(raw, refused_on="a state row" if single else "")
+    _check_additive_over(raw, mid)
     try:
         for s in raw:
-            MeasureSeries.model_validate({k: v for k, v in s.items() if k != "evidence"}
+            MeasureSeries.model_validate({k: v for k, v in s.items() if k not in ("evidence", "additive_over")}
                                          if isinstance(s, dict) else s)
     except ValueError as exc:  # pydantic's ValidationError is one
         raise ValueError(f"render.series is not the SDK's MeasureSeries shape: {exc}") from None
@@ -960,9 +1107,12 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         if extras and not listed:
             raise ValueError(f"a built-in's row carries {', '.join('`'+k+'`' for k in sorted(extras))} only with `name` and "
                              f"`description`: they describe a listing, and this row lists nothing")
-        return SourceRow(raw["measure_id"], *_source(raw),
+        group_by_max, filterable = _builtin_controls(raw["measure_id"], raw) if "inputs" in raw else (0, False)
+        source_fields = _source(raw)
+        return SourceRow(raw["measure_id"], *source_fields, unit=_unit(raw, source_fields[0]),
                          name=raw.get("name", "").strip(), description=raw.get("description", "").strip(),
-                         explanations=explanations, default_version=default_version, **extras)
+                         explanations=explanations, default_version=default_version,
+                         group_by_max=group_by_max, filterable=filterable, **extras)
     moved = sorted(k for k in _MOVED_OUTPUT_KEYS if isinstance(raw.get("outputs"), dict)
                    and k in raw["outputs"])
     if moved:
@@ -1021,26 +1171,35 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         raise ValueError(
             f"inputs carries {extra}; a row names quantities from the vocabulary and holds no "
             f"formula, expression or query (ADR-0053 section 3)")
-    params = tuple(inputs["params"])
+    declared_params = {n: d for n, d in inputs["params"].items() if n not in _CONTROL_PARAMS}
+    if (kind == KIND_STATE and raw.get("source", SOURCE_ASSET) == SOURCE_SEED
+            and any(k in inputs["params"] for k in _CONTROL_PARAMS)):
+        raise ValueError(_seed_controls_refusal(mid))
+    group_by_max, filterable = _check_controls(mid, inputs["params"], series_kind, kind == KIND_STATE)
+    params = tuple(declared_params)
     allowed_params = _DATASET_PARAMS if kind == KIND_DATASET else _PARAMS
     unknown_params = sorted(set(params) - allowed_params)
     if unknown_params:
         raise ValueError(f"inputs.params names {unknown_params}; this engine fills only {sorted(allowed_params)}"
                          + (" for a dataset row (a read is the whole program)" if kind == KIND_DATASET else ""))
-    for n, decl in inputs["params"].items():
-        # A declaration is read for `required` alone; anything else would make the param optional
+    for n, decl in declared_params.items():
+        # A declaration is read for `required` and `label`; anything else would make the param optional
         # without saying so, so the loader refuses it (the file is named by `compose_rows`).
         if not isinstance(decl, dict) or not decl:
             raise ValueError(f"inputs.params.{n} is {decl!r}; a param is declared as a mapping, "
                              f"e.g. `{n}: {{required: true}}`")
-        other_keys = sorted(set(decl) - {"required"}, key=str)
+        other_keys = sorted(set(decl) - {"required", "label"}, key=str)
         if other_keys:
             raise ValueError(f"inputs.params.{n} declares {other_keys}; a param declares `required` "
-                             f"and nothing else")
+                             f"and `label` and nothing else")
+        if "label" in decl and (not isinstance(decl["label"], str) or not decl["label"].strip()):
+            raise ValueError(f"inputs.params.{n}.label is {decl['label']!r}; it is the words a person "
+                             f"sees for the param, a non-empty string")
         if "required" in decl and not isinstance(decl["required"], bool):
             raise ValueError(f"inputs.params.{n}.required is {decl['required']!r}; it is true or "
                              f"false, unquoted")
-    required_params = tuple(n for n, decl in inputs["params"].items() if decl.get("required") is True)
+    required_params = tuple(n for n, decl in declared_params.items() if decl.get("required") is True)
+    param_labels = tuple((n, decl["label"].strip()) for n, decl in declared_params.items() if "label" in decl)
     default_version = ""
     if "default_version" in raw:
         if not variance_kind:
@@ -1065,7 +1224,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
                    else _check_variances_form(inputs) if variance_kind else _check_dataset(inputs))
         dataset["contract"] = _join_contract(dataset, series_kind)
         if variance_kind:
-            _check_variances(dataset, params, default_version)
+            _check_variances(dataset, params, default_version, required_params)
         else:
             _check_versions(dataset, params, series_kind)
         if not series_kind and not variance_kind:
@@ -1107,7 +1266,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
             f"version_a and version_b)")
     if rnd["shape"] == "MULTI_SERIES":
         _need(raw, "render.series")
-        series, reference = _check_series(rnd, single=kind == KIND_STATE)
+        series, reference = _check_series(rnd, single=kind == KIND_STATE, mid=mid)
     else:
         _check_evidence(rnd.get("series"), refused_on="a flow row" if kind == KIND_DATASET else "a state row")
         series, reference = (), dict(rnd["target"]) if rnd.get("target") else None
@@ -1120,6 +1279,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
     cells = tuple(pol["cells"])
     if not cells:
         raise ValueError("policy.cells is empty")
+    capability, capability_reason = _capability(pol)
     menu = _menu(raw["menu"], str(rnd["shape"]), cells) if "menu" in raw else None
     undefined = out.get("undefined")
     if undefined is not None and not (isinstance(undefined, dict) and undefined.get("reason")):
@@ -1230,7 +1390,10 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         source=source, source_reason=source_reason, ratified_by=ratified_by,
         compare_by=dataset.get("compare_by", ""),
         required_params=required_params,
+        param_labels=param_labels,
         default_version=default_version,
+        group_by_max=group_by_max, filterable=filterable,
+        capability=capability, capability_reason=capability_reason,
         **_listing_fields(raw),
     )
 
@@ -1262,6 +1425,48 @@ def load_measure_sources(
     return [r for r in _compose(policy_dir, overlay_dirs, builtins) if isinstance(r, SourceRow)]
 
 
+def answer_source(row: "SourceRow | MeasureVerbRow | None") -> Optional[str]:
+    """What a verb whose row is `row` answers from in this deployment: None when `FIN_DATASET_URN` is
+    unset (the seed, and the answer names no source), `SOURCE_SEED` when the row says `source: seed`,
+    else `SOURCE_ASSET`. The same rule `main._measure_source` applies; a pure function of the
+    deployment's settings and the row, so a process that is not the engine reads the same answer."""
+    if _asset_inputs.dataset_urn() is None:
+        return None
+    if row is not None and row.source == SOURCE_SEED:
+        return SOURCE_SEED
+    return SOURCE_ASSET
+
+
+def row_unit(row: "SourceRow | MeasureVerbRow | None") -> str:
+    """The unit a verb's row declares: `SourceRow.unit`; "" for no row or a declared (non-built-in) row."""
+    return row.unit if isinstance(row, SourceRow) else ""
+
+
+def unit_of_source(row: "SourceRow | MeasureVerbRow | None", kind: Optional[str]) -> Optional[str]:
+    """The unit an answer of the verb whose row is `row`, from a source of `kind`, is in when no row of the
+    answer says one. None for a verb whose row declares no unit (a ratio). A literal code is returned as is.
+    `contract` over the asset is the dataset contract's currency (`contract_currency`: USD for one release
+    when the contract declares none); `contract` over the seed, or no source, is the seed's.
+
+    Raises `asset_inputs.AssetUnavailable` when the named contract cannot be read: never a guess."""
+    declared = row_unit(row)
+    if not declared:
+        return None
+    if declared != _measures.CONTRACT:
+        return declared
+    if kind == SOURCE_ASSET:
+        return _asset_inputs.contract_currency(_asset_inputs.dataset_contract())
+    return _measures.SEED_CURRENCY
+
+
+def declared_unit(fn: str, row: "SourceRow | MeasureVerbRow | None") -> Optional[str]:
+    """The unit `fn` answers in under this deployment, before any answer: the menu's unit, and the one
+    the engine states for an answer with no rows (`main._answer_unit`). `row` is the verb's row from
+    `load_measure_sources` (None: no row names it). Raises `asset_inputs.AssetUnavailable` when the
+    named contract cannot be read; a caller that lists units shows none and logs why."""
+    return unit_of_source(row, answer_source(row))
+
+
 def _engine_main():
     try:
         from agent_fleet.finance_agent import main as _main
@@ -1281,11 +1486,13 @@ def load_askable_builtins(
     overlay_dirs: list[Path] | None = None,
     *,
     builtins: tuple[Iterable[str], Iterable[str]] | None = None,
+    unreadable: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """The built-ins a row lists (a row with a `name`), in the shape of the askable list.
 
     `phrasings` are the verb's routing synonyms and `cells` the engine's own `DOMAINS`, both read
     from `main`: a built-in is not cell-gated, and a phrasing offered here routes to its own verb.
+    A verb whose unit could not be read (contract unavailable) is appended to `unreadable`, if given.
     """
     _main = _engine_main()
     by_fn = {v["fn"]: v for v in _main.VERBS}
@@ -1299,9 +1506,18 @@ def load_askable_builtins(
                  # pick directly; the served `/askable_measures` entry does not carry it.
                  "subject": by_fn[r.measure_id]["input_uri"]}
         # Optional keys, present only with a value. A built-in declares no shape, so none is served;
-        # a unit is the engine's own (`VALUE_UNIT`), declared and never inferred.
-        for k, v in (("example_ask", r.example_ask), ("group_label", r.group_label),
-                     ("unit", _measures.VALUE_UNIT.get(r.measure_id, ""))):
+        # a unit is the ROW's own (`unit:` says which verbs have one), declared and never inferred.
+        # The unit is `declared_unit`'s: one rule for the menu and the engine. A contract that cannot
+        # be read leaves the entry with no unit (and a warning); a currency is never guessed.
+        try:
+            unit = declared_unit(r.measure_id, r)
+        except _asset_inputs.AssetUnavailable:
+            unit = None
+            if unreadable is not None:
+                unreadable.append(r.measure_id)
+            _log.warning("askable measure %s shows no unit: the dataset contract cannot be read",
+                         r.measure_id)
+        for k, v in (("example_ask", r.example_ask), ("group_label", r.group_label), ("unit", unit)):
             if v:
                 entry[k] = v
         out.append(entry)
@@ -1512,3 +1728,39 @@ def dataset_series_verdict(row: MeasureVerbRow, rows: list[dict[str, Any]],
     last = rows[-1]
     figures = ", ".join(f"{s['label']} {last[s['key']]:.2f}" for s in row.series)
     return f"{figures} at {last['period']}" + (f"; reported through {status}" if status else "")
+
+
+def _listed_capabilities() -> "set[str]":
+    """The ids in `policy/capabilities.yaml`, found by walking up like `_default_seed_dir`.
+    A missing file raises: an id cannot be checked against a list that is not there."""
+    import yaml
+
+    for ancestor in Path(__file__).resolve().parents:
+        f = ancestor / "policy" / "capabilities.yaml"
+        if f.is_file():
+            doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+            return {c["id"] for c in doc.get("capabilities") or []}
+    raise ValueError("policy.capability is declared but policy/capabilities.yaml is not found "
+                     "beside this engine, so the id cannot be checked against the listed ids")
+
+
+def _capability(pol: dict) -> "tuple[str, Optional[str]]":
+    """`(capability, reason)` of a row's `policy` block: the engine's own when it declares none."""
+    if "capability" not in pol:
+        if "capability_reason" in pol:
+            raise ValueError("policy.capability_reason is only for policy.capability: none")
+        return ENGINE_CAPABILITY, None
+    cap, reason = pol["capability"], pol.get("capability_reason")
+    if not isinstance(cap, str) or not cap.strip():
+        raise ValueError("policy.capability must be a non-empty string naming a listed capability id")
+    if cap == "none":
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError('policy.capability "none" needs a non-empty policy.capability_reason')
+        return cap, reason
+    if reason is not None:
+        raise ValueError('policy.capability_reason is only for capability "none"')
+    listed = _listed_capabilities()
+    if cap not in listed:
+        raise ValueError(f"policy.capability {cap!r} is not listed in policy/capabilities.yaml "
+                         f"({sorted(listed)})")
+    return cap, None

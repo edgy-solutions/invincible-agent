@@ -29,7 +29,7 @@ from agent_fleet.finance_agent import main as engine  # noqa: E402
 from tests.finance.test_a_built_in_reads_one_version import (  # noqa: E402,F401
     FN_E, FN_V, VERSIONS, put, said, serve, vw, plain)
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import (  # noqa: E402,F401
-    ALICE, ONE, ROW_URN, token, world)
+    ALICE, ONE, ROW_URN, token, world_ev)
 from tests.finance.test_the_built_ins_read_the_roles import ask  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]

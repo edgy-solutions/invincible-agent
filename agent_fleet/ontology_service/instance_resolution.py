@@ -46,6 +46,13 @@ from typing import Mapping, Optional, Sequence
 #: THE `instance_match` VOCABULARY, enumerated here because consumers match on it.
 #:
 #:     exact | fuzzy | mixed | not_specific | empty | no_providers | timeout | ambiguous_in_class
+#:     | unique_word
+#:
+#: `unique_word` (ruled 2026-12-03): the identifier is one whole word of a phrase label and exactly
+#: one visible thing carries it. Resolved, but NOT `exact`: one word is weaker evidence.
+#: On a list a provider cut short, one carrier is not "exactly one visible thing": it is an
+#: `ambiguous_in_class` ask (one candidate) and every one-word ask carries
+#: `instance_list_truncated: True` (ruled 2026-12-03).
 #:
 #: ONE VALUE IS PRODUCED OUTSIDE THIS MODULE. `/fill_slots` adds `wrong_class` when a name
 #: resolves cleanly and the winner's class disagrees with the slot's declared `referent` —
@@ -369,6 +376,146 @@ def _name_match(identifier: str, text: str, kind: str) -> str:
             f"{name.replace('-', ' ')!r}")
 
 
+#: Confidence of a `unique_word` match. Under an exact's 1.0 on purpose: the person gave less than
+#: the label, so the match is a reading of what they meant, not the thing's whole name.
+UNIQUE_WORD_CONFIDENCE = 0.8
+
+
+def _label_words(label: str) -> list[str]:
+    """The whole words of a PHRASE label (whitespace only splits); a one-word label has none,
+    because it is its own name and the specificity gate already decides on it."""
+    words = [w for w in (_word_form(w) for w in (label or "").split()) if w]
+    return words if len(words) > 1 else []
+
+
+def _trim_ends(s: str) -> str:
+    a, b = 0, len(s)
+    while a < b and not s[a].isalnum():
+        a += 1
+    while b > a and not s[b - 1].isalnum():
+        b -= 1
+    return s[a:b]
+
+
+def _word_form(raw: str) -> str:
+    """One word as the one-word step compares it: casefolded, punctuation trimmed from both
+    ends, a trailing possessive ('s or ’s) removed, then separators normalised. Inner
+    punctuation stays ("sales-pipeline", "q3.1"). Empty when nothing alphanumeric is left.
+    The catalog's `carries_whole_word` mirrors this; an agreement test seals the two."""
+    w = (raw or "").strip().casefold()
+    b = len(w)
+    while b > 0 and not w[b - 1].isalnum():
+        b -= 1
+    w = w[:b]
+    for suf in ("'s", "’s"):
+        if w.endswith(suf):
+            w = w[: -len(suf)]
+            break
+    return _IDENTIFIER_SEPARATORS.sub("-", _trim_ends(w))
+
+
+def _carries_word(identifier: str, c: InstanceCandidate) -> bool:
+    """True when the one-word `identifier` is a whole word of the phrase label of `c`. A
+    multi-word identifier never takes this path, and the candidate's own kind word is not a
+    name (`lot` says what kind of thing, not which one). The identifier is trimmed and
+    normalised like a label word first; one that trims to nothing never matches."""
+    ident = _word_form(identifier)
+    if not ident or _WHITESPACE.search((identifier or "").strip()):
+        return False
+    if ident in _own_kind_word(c.class_uri).split("-"):
+        return False
+    # A label can cite another thing's number ("Seal kit for PN-8802"), so a number names a thing
+    # only through the per-candidate gate (id, label, matched_on), never as one word of a label.
+    # Lane 1's reading, put to the architect 2026-12-03.
+    if any(ch.isdigit() for ch in ident):
+        return False
+    return ident in _label_words(c.label)
+
+
+def _one_word_decision(
+    identifier: str, candidates: list[InstanceCandidate], list_truncated: bool = False
+) -> Optional[InstanceResolutionDecision]:
+    """RULED 2026-12-03: a whole word of a label names that thing when it picks out exactly one
+    of the things the person can see; two or more, the person is asked which.
+
+    Uniqueness is a property of the SET, so this sees EVERY candidate the providers returned for
+    this person (not only those above the score floor: a thing that scored low is still a thing
+    they can see), deduped by (class, instance). Reached only when the per-candidate gate refused
+    every candidate, so a whole name still wins and no existing refusal flips. An abbreviation of
+    a kind word is not matched: a kind's declaration may list it as an alias; nothing ships
+    knowing one. A word with a digit in it is never matched here: a label can cite another
+    thing's number ("Seal kit for PN-8802"), so a number names a thing only through the
+    per-candidate gate (Lane 1's reading, put to the architect 2026-12-03). Returns None when
+    no candidate carries the word.
+
+    `list_truncated` (ruled 2026-12-03): a provider cut its list short, so the one carrier seen
+    may not be the only one. One hit then asks (`ambiguous_in_class`, the one candidate
+    offered) rather than binds, and every ask carries `instance_list_truncated: True`."""
+    best: dict[tuple[str, str], InstanceCandidate] = {}
+    for c in candidates:
+        if _carries_word(identifier, c):
+            k = (c.class_uri, c.instance_id)
+            if k not in best or c.score > best[k].score:
+                best[k] = c
+    hits = sorted(best.values(), key=lambda c: c.instance_id)
+    if not hits:
+        return None
+    if len(hits) == 1 and not list_truncated:
+        c = hits[0]
+        return InstanceResolutionDecision(
+            subject_uri=c.class_uri,
+            confidence=UNIQUE_WORD_CONFIDENCE,
+            provenance={
+                "instance_resolved": True,
+                "instance_match": "unique_word",
+                "instance_provider": c.provider,
+                "instance_n": 1,
+                "instance_id": c.instance_id,
+                "instance_label": c.label,
+                "instance_score": c.score,
+                **({"instance_matched_on": c.matched_on} if c.matched_on else {}),
+            },
+        )
+    offered = [
+        {
+            "instance_id": c.instance_id,
+            "class_uri": c.class_uri,
+            "label": c.label,
+            "score": c.score,
+            **_matched_on_of(c),
+        }
+        for c in hits
+    ]
+    classes = sorted({c.class_uri for c in hits})
+    _cut = {"instance_list_truncated": True} if list_truncated else {}
+    if len(classes) == 1:
+        return InstanceResolutionDecision(
+            subject_uri=classes[0],
+            confidence=0.0,
+            provenance={
+                "instance_resolved": False,
+                "instance_match": "ambiguous_in_class",
+                "instance_n": len(hits),
+                "instance_class_uri": classes[0],
+                "instance_score": max(c.score for c in hits),
+                "instance_top_candidates": offered,
+                **_cut,
+            },
+        )
+    return InstanceResolutionDecision(
+        subject_uri=None,
+        confidence=0.0,
+        provenance={
+            "instance_resolved": False,
+            "instance_match": "mixed",
+            "instance_n": len(hits),
+            "instance_distinct_classes": classes,
+            "instance_top_candidates": offered,
+            **_cut,
+        },
+    )
+
+
 def decide(
     candidates: list[InstanceCandidate],
     *,
@@ -376,8 +523,10 @@ def decide(
     min_score: float = DEFAULT_MIN_SCORE,
     identifier: str = "",
     class_chains: Optional[Mapping[str, Sequence[str]]] = None,
+    list_truncated: bool = False,
 ) -> InstanceResolutionDecision:
-    """Apply the decision table to a candidate list."""
+    """Apply the decision table to a candidate list. `list_truncated` (a provider cut its list
+    short) reaches only the one-word rule: whole-name matches bind exactly as before."""
     above_floor = [c for c in candidates if c.score >= min_score]
 
     # SPECIFICITY GATE. A candidate only survives if the extracted identifier names
@@ -410,6 +559,11 @@ def decide(
         # candidate the identifier named exactly.
         specific = [c for c in above_floor if passes_candidate_specificity(identifier, c)]
         if not specific:
+            # RULED 2026-12-03: one word of a phrase label names a lone visible thing. Reached
+            # only when the gate above refused every candidate, and over ALL candidates.
+            _word = _one_word_decision(identifier, candidates, list_truncated)
+            if _word is not None:
+                return _word
             return InstanceResolutionDecision(
                 subject_uri=None,
                 confidence=0.0,

@@ -22,8 +22,30 @@ or `scope: none`, which declares there is none. Under `scope: none` no value fil
 the read is decided on the asset grant alone. An engine whose reads need a scope refuses such a
 contract at its join, as engine-fin does.
 
+FORMS (proposal section 18.3; the architect's ruling of 2026-12-05). A contract states what each of
+its dimensions refers to in ONE form, the new one: `scope: {column, refers_to}` (or `scope: none`),
+`dimensions: {<column>: {label, refers_to[, label_column]}}`, `period: {column, label, refers_to
+[, calendar]}` and `version_dimension: {column, label, refers_to, values}`. `refers_to` is
+`{class: <absolute http(s) URI>}` or the word `attribute`; a CURIE, any other word and an absent
+`refers_to` are refused (it never defaults to `attribute`). Every hierarchy level and every extra
+grain key (a grain column that is not the scope, the period or the version) has a `dimensions`
+entry. A contract is new when any of those pieces is written in the new form, and then every piece
+is: one in the old form is refused as a mix of the two. The OLD form (a column-name scope, a CURIE or
+`{class, label_column}` dimension, a period or version block with no label or `refers_to`) is accepted
+for ONE release and parses exactly as it did: `form` is `"old"`, and `load_contracts` and
+`load_contract` log one warning per old-form contract, naming it and citing proposal section 18.3.
+A contract with `scope: none` and no dimensions, period or version_dimension is the same in both
+forms and reads as new.
+
 PERIOD CALENDAR. `period.calendar` (optional) names the declared period calendar the dataset's
-period values are drawn from. The reader resolves it, not this module.
+period values are drawn from. The reader resolves it, not this module. In the new form `period` also
+carries its `label` and `refers_to` (`period_label`, `period_refers_to`).
+
+CURRENCY. `currency` (optional, top level) names the currency the dataset's amounts are in: a string
+of exactly three capital ASCII letters (an ISO 4217 code, e.g. `EUR`). The built-ins label their
+amounts with it. Scaled units (`kUSD`), lowercase, words (`hours`), numbers, `null` and `""` are
+refused; absence is how a contract declares none. This module holds the shape only: what an engine
+does without one is the engine's.
 
 STATUS PERIOD. `status_period` (optional, top level) names the column that carries the period the
 scope's data is reported through. It must be a declared string column, `nullable: false`, and
@@ -37,22 +59,32 @@ personal data, and the LAST declared to determine every other. Nothing more is e
 level's name may repeat under different parents (a work package still has one path). The reader
 holds the shape only. What each level IS (the roles) is the engine's.
 
-DIMENSIONS. `dimensions` (optional) maps a declared column to the CLASS its values are members of
-(a CURIE string such as `fin:OBSElement`), in declared order. The reader holds the shape only: a
-column must be declared, a class is a non-empty string, and which classes exist is the reading
-engine's.
+DIMENSIONS. `dimensions` (optional) maps a declared column to what its values refer to, in declared
+order. New form: `{label, refers_to}` and optionally `label_column`, the column whose value is the
+label of the dimension's value, which must be declared, not personal, and determined by the
+dimension column in `dependencies`, or two rows could give one value two labels. `dimension_decls`
+holds `(column, label, refers_to)` for every entry, and `dimensions` the CLASS entries only as
+`(column, URI)`: an `attribute` is not a class member. The reader holds the shape only: a column must
+be declared and never personal, and which classes exist is the reading engine's. Old form: a CURIE
+string such as `fin:OBSElement` (a non-empty string), or `{class, label_column}`; `dimensions` holds
+the CURIE strings and `dimension_decls` stays `()`.
+NOTHING READS `dimension_labels` YET. The reader that does takes a value's label from the same
+authorised read as the value: a value with no row in this person's read has a null label, never
+one taken from a row outside their scope. That reader's PR carries the test and its control.
 
 ROLES. `roles` (optional) maps a role word to the declared column that plays it, in declared order:
 a non-empty mapping of non-empty strings, each value a declared column, never personal data, and no
 column named by two roles. The reader holds the shape only: which role words exist, which are
 required, and what each column must be are the reading engine's.
 
-VERSION DIMENSION. `version_dimension` (optional) declares `{column, values}`: the versions
+VERSION DIMENSION. `version_dimension` (optional) declares `{column, values}` (new form: also `label`
+and `refers_to`, `version_label` and `version_refers_to`): the versions
 (baselines, estimates) the dataset's rows carry in `column`, in declared order; the column must be in grain. It is NOT the
 top-level `version`, which is the contract's own revision and is not read here. The values are
 strings, ever: an identifier of this kind is never read as a number. A reader refuses a row whose
 version is not in the list (`version_outside_list`), and a row compares or filters on versions
-only as this list names them.
+only as this list names them. A value may be a string (its own label) or `{value, label}`; a label
+is text to show and is never matched, so two values may share one.
 
 PERSONAL DATA. A column marked `personal_data: true` records a FACT about the column; the
 classification level and who may see it are the deployment's, applied through its dimensions
@@ -82,13 +114,16 @@ and `_default_dir`'s walk-up reaches `/app/contracts`.
 from __future__ import annotations
 
 import datetime
+import logging
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+log = logging.getLogger(__name__)
 
 #: The column types a contract may declare, as the reader checks them on a polars dtype.
 #: `array<string>` is ONE token: there is no general `array<T>`.
@@ -105,7 +140,7 @@ RULES = {
     "personal_data": "a reading row names a personal_data column the reading engine did not release",
     "duplicate_key": "more than one row for one grain tuple",
     "not_determined_by": "one value of a dependency's `by` column carries two values of a column "
-                         "it determines",
+                         "it determines (within one version, when the contract declares versions)",
     "null_value": "a column the contract declares nullable: false carries a null",
     "non_finite": "a column the contract declares numeric or float carries a NaN or an infinity",
 }
@@ -124,8 +159,24 @@ def _default_dir() -> Path:
 
 
 def contract_dir() -> Path:
-    """Read from the environment at CALL time, as `measure_verbs` reads its directories."""
-    return Path(os.getenv(_DIR_ENV) or str(_default_dir()))
+    """Read from the environment at CALL time, as `measure_verbs` reads its directories.
+
+    A delivered directory REPLACES the image's; it does not sit beside it (Lane 1's answer of
+    2026-12-02: replace, no fallback). The ONLY fallback to the image's contracts is
+    `DATASET_CONTRACT_DIR` unset. Set and naming a missing directory, or one holding no `*.yaml`,
+    raises: a deployment that declared its contracts must never be served the sample's, unseen.
+    ValueError is what `load_contract` raises, and what its callers turn into a boot refusal (engine-fin's
+    row load, `asset_inputs` readiness) or into "unreadable" (the asset read)."""
+    raw = os.getenv(_DIR_ENV)
+    if not raw:
+        return _default_dir()
+    delivered = Path(raw)
+    if not delivered.is_dir() or not any(delivered.glob("*.yaml")):
+        why = "is not a directory" if not delivered.is_dir() else "holds no *.yaml"
+        raise ValueError(
+            f"{_DIR_ENV}={delivered} {why}: a delivered contracts directory replaces the image's; "
+            f"there is no fallback")
+    return delivered
 
 
 @dataclass(frozen=True)
@@ -142,12 +193,22 @@ class DatasetContract:
     calendar: str | None = None                              # `period.calendar`, else None
     version_column: str | None = None                        # `version_dimension.column`, else None
     versions: tuple[str, ...] = ()                           # `version_dimension.values`, in order
+    version_labels: tuple[str, ...] = ()                     # parallel to `versions`: each value's label
     period_column: str | None = None                         # `period.column`, else None
     additive_over: dict[str, tuple[str, ...]] = field(default_factory=dict)  # column -> its `additive_over`
     status_column: str | None = None                         # top-level `status_period`, else None
+    currency: str | None = None                              # top-level `currency` (ISO 4217), else None
     hierarchy: tuple[str, ...] = ()                          # top-level `hierarchy`, top first, else ()
     dimensions: tuple[tuple[str, str], ...] = ()             # top-level `dimensions`: (column, class), declared order
     roles: tuple[tuple[str, str], ...] | None = None         # top-level `roles`: (role word, column), declared order; None: absent
+    dimension_labels: tuple[tuple[str, str], ...] = ()       # (dimension column, label_column), declared order
+    form: str = "new"                                        # "new" (proposal 18.3) or "old" (accepted for one release)
+    scope_refers_to: tuple[str, str] | None = None           # ("class", URI) or ("attribute", ""); new form only
+    period_label: str | None = None                          # `period.label`; new form only
+    period_refers_to: tuple[str, str] | None = None          # `period.refers_to`; new form only
+    version_label: str | None = None                         # `version_dimension.label`; new form only
+    version_refers_to: tuple[str, str] | None = None         # `version_dimension.refers_to`; new form only
+    dimension_decls: tuple[tuple[str, str, tuple[str, str]], ...] = ()  # (column, label, refers_to) per `dimensions` entry; new form only
 
     @property
     def scoped(self) -> bool:
@@ -171,9 +232,25 @@ def withheld(contract: DatasetContract, released=frozenset()) -> list[str]:
     return sorted(contract.personal - set(released))
 
 
+def _warn_old_form(contract: DatasetContract) -> None:
+    """ONE warning for a contract in the old form: it is accepted for one release (proposal section 18.3)."""
+    if contract.form == "old":
+        log.warning("contract %r is in the old form, which is accepted for one release; move it to the "
+                    "new form (proposal section 18.3): scope, dimensions, period and version_dimension "
+                    "each declare a label and what they refer to", contract.contract_id)
+
+
 def load_contracts(path: Path) -> dict[str, DatasetContract]:
     """Every contract in the file `path`, in document order, each validated. THE parser: a file is
-    one set, so one bad document refuses the whole file. ValueError names what is wrong, and the file."""
+    one set, so one bad document refuses the whole file. ValueError names what is wrong, and the file.
+    Logs one warning per contract in the old form."""
+    out = _load_file(path)
+    for contract in out.values():
+        _warn_old_form(contract)
+    return out
+
+
+def _load_file(path: Path) -> dict[str, DatasetContract]:
     stem = path.stem
     docs = [d for d in yaml.safe_load_all(path.read_text(encoding="utf-8")) if d is not None]
     if not docs:
@@ -208,16 +285,118 @@ def load_contract(contract_id: str, directory: Path | None = None) -> DatasetCon
     path = (directory or contract_dir()) / f"{contract_id.split('.')[0]}.yaml"
     if not path.is_file():
         raise ValueError(f"contract {contract_id!r} has no file {path.name} in {path.parent}")
-    contracts = load_contracts(path)
+    contracts = _load_file(path)
     if contract_id not in contracts:
         if len(contracts) == 1:
             (only,) = contracts
             raise ValueError(f"{path.name}: declares contract_id {only!r}, not {contract_id!r}")
         raise ValueError(f"{path.name} holds no contract {contract_id!r}; it holds {sorted(contracts)}")
+    _warn_old_form(contracts[contract_id])
     return contracts[contract_id]
 
 
+_URI = re.compile(r"https?://\S+")
+
+
+def _form_of(raw: dict) -> str:
+    """`"new"` or `"old"`: which form the contract's declarations of what its dimensions refer to
+    are written in. New when ANY of: `scope` is a mapping; a `dimensions` value is a mapping with
+    `refers_to` or `label`; `period` or `version_dimension` has `label` or `refers_to`. Everything
+    else is old, `scope: none` with none of those included: under `scope: none` every grain key is an
+    extra grain key, and the new form declares each in `dimensions`, so a contract that declares none
+    is in the old form and is accepted, with its warning, for one release."""
+    scope, dims = raw.get("scope"), raw.get("dimensions")
+    if isinstance(scope, dict):
+        return "new"
+    if isinstance(dims, dict) and any(isinstance(v, dict) and {"refers_to", "label"} & set(v)
+                                      for v in dims.values()):
+        return "new"
+    for block in (raw.get("period"), raw.get("version_dimension")):
+        if isinstance(block, dict) and {"label", "refers_to"} & set(block):
+            return "new"
+    return "old"
+
+
+def _is_strict_new(raw: dict) -> bool:
+    """The new form, with every rule of it applied. No contract is exempt: one that reads as new is held
+    to all of it."""
+    return _form_of(raw) == "new"
+
+
+def _refuse_mixed(raw: dict) -> None:
+    """A contract in the new form carries no piece in the old form: ValueError names the piece."""
+    def mixed(piece: str, why: str) -> ValueError:
+        return ValueError(f"the contract mixes the old and the new form: {piece} {why}; a contract is in one "
+                          f"form, so write it in the new form (proposal section 18.3)")
+    scope = raw.get("scope")
+    if scope is not None and scope != "none" and not isinstance(scope, dict):
+        raise mixed(f"scope {scope!r}", "is a column name; the new form writes {column, refers_to}")
+    dims = raw.get("dimensions")
+    if isinstance(dims, dict):
+        for col, entry in dims.items():
+            if not isinstance(entry, dict) or not {"label", "refers_to"} & set(entry):
+                raise mixed(f"dimensions column {col!r}", "is the old form (a class, or {class, label_column}); "
+                            "the new form writes {label, refers_to}")
+    for key in ("period", "version_dimension"):
+        block = raw.get(key)
+        if isinstance(block, dict) and not {"label", "refers_to"} & set(block):
+            raise mixed(f"{key} column {block.get('column')!r}", "carries no label and no refers_to")
+
+
+def parse_refers_to(value: Any, where: str) -> tuple[str, str]:
+    """`("class", URI)` or `("attribute", "")`. `refers_to` is `{class: <absolute http(s) URI>}` or the
+    word `attribute`; anything else is refused, a CURIE included. ValueError names `where`."""
+    if value == "attribute":
+        return ("attribute", "")
+    if isinstance(value, dict):
+        if set(value) != {"class"}:
+            raise ValueError(f"{where} refers_to is a mapping that holds exactly `class`; it carries "
+                             f"{sorted(str(k) for k in value)}")
+        uri = value["class"]
+        if not isinstance(uri, str) or _URI.fullmatch(uri) is None:
+            raise ValueError(f"{where} refers_to class {uri!r} is not an absolute http:// or https:// URI "
+                             f"with no whitespace; a CURIE is not accepted in the new form")
+        return ("class", uri)
+    raise ValueError(f"{where} refers_to {value!r} is neither `{{class: <URI>}}` nor `attribute`")
+
+
+def _label(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{where} label {value!r} is not a non-empty string")
+    return value.strip()
+
+
+def _labelled(block: dict, key: str, column: Any) -> tuple[str, tuple[str, str]]:
+    """`(label, refers_to)` of a new-form `period` or `version_dimension` block. ValueError names the key and column."""
+    where = f"{key} column {column!r}"
+    if "refers_to" not in block:
+        raise ValueError(f"{where} declares no refers_to; the new form declares what it refers to, "
+                         f"never by default")
+    if "label" not in block:
+        raise ValueError(f"{where} declares no label")
+    return _label(block["label"], where), parse_refers_to(block["refers_to"], where)
+
+
+def _parse_scope(scope: dict) -> tuple[Any, tuple[str, str]]:
+    """The new form's `scope` mapping: exactly `column` and `refers_to`. `(column, refers_to)`."""
+    if set(scope) != {"column", "refers_to"}:
+        raise ValueError(f"scope column {scope.get('column')!r}: scope is a mapping that holds exactly `column` "
+                         f"and `refers_to`; it carries {sorted(str(k) for k in scope)}")
+    column = scope["column"]
+    if not isinstance(column, str) or not column.strip():
+        raise ValueError(f"scope column {column!r} is not a non-empty string")
+    return column, parse_refers_to(scope["refers_to"], f"scope column {column!r}")
+
+
 def _parse(raw: dict) -> DatasetContract:
+    strict = _is_strict_new(raw)
+    if strict:
+        _refuse_mixed(raw)
+    contract = _parse_fields(raw, strict)
+    return replace(contract, form=_form_of(raw))
+
+
+def _parse_fields(raw: dict, strict: bool) -> DatasetContract:
     contract_id = raw["contract_id"]
     types: dict[str, str] = {}
     required = []
@@ -256,6 +435,9 @@ def _parse(raw: dict) -> DatasetContract:
         if undeclared_axes:
             raise ValueError(f"column {name!r} is additive over {undeclared_axes}, which no column declares")
     key, scope = tuple(raw["grain"]), raw.get("scope")
+    scope_refers_to = None
+    if strict and isinstance(scope, dict):
+        scope, scope_refers_to = _parse_scope(scope)
     if scope is None:
         raise ValueError("declares no scope: a contract names its scope column, "
                          "or `none` when it has none")
@@ -293,6 +475,7 @@ def _parse(raw: dict) -> DatasetContract:
     period = raw.get("period")
     calendar = None
     period_column = None
+    period_label = period_refers_to = None
     if period is not None:
         if not isinstance(period, dict):
             raise ValueError(f"period is a mapping; {period!r} is not")
@@ -310,22 +493,53 @@ def _parse(raw: dict) -> DatasetContract:
             if period_column not in non_nullable:
                 raise ValueError(f"period.column {period_column!r} is nullable; a period column is declared "
                                  f"nullable: false")
-    version_column, versions = _parse_version(raw.get("version_dimension"), types, key)
+        if strict:
+            period_label, period_refers_to = _labelled(period, "period", period_column)
+    version_column, versions, version_labels = _parse_version(raw.get("version_dimension"), types, key, strict)
+    version_label = version_refers_to = None
+    if strict and version_column is not None:
+        version_label, version_refers_to = _labelled(raw["version_dimension"], "version_dimension", version_column)
     status_column = _parse_status_period(raw.get("status_period"), types, non_nullable, scope, dependencies)
+    currency = _parse_currency(raw["currency"]) if "currency" in raw else None
     hierarchy = _parse_hierarchy(raw.get("hierarchy"), types, non_nullable, scope, set(personal), dependencies)
-    dimensions = _parse_dimensions(raw.get("dimensions"), types, set(personal))
+    decls: tuple[tuple[str, str, tuple[str, str]], ...] = ()
+    if strict:
+        dimensions, dimension_labels, decls = _parse_dimensions_new(
+            raw.get("dimensions"), types, set(personal), dependencies)
+        declared = {c for c, _, _ in decls}
+        missing = [c for c in dict.fromkeys([*hierarchy, *(k for k in key if k not in (scope, period_column, version_column))])
+                   if c not in declared]
+        if missing:
+            raise ValueError(f"dimensions has no entry for column(s) {missing}; every hierarchy level and every "
+                             f"extra grain key (a grain column that is not the scope, the period or the version) "
+                             f"declares a label and what it refers to")
+    else:
+        dimensions, dimension_labels = _parse_dimensions(raw.get("dimensions"), types, set(personal), dependencies)
     roles = _parse_roles(raw.get("roles"), types, set(personal))
     return DatasetContract(contract_id=contract_id, types=types, required=tuple(required),
                            key=key, scope=scope, dependencies=dependencies, rules=dict(rules),
                            non_nullable=tuple(non_nullable), personal=frozenset(personal),
                            calendar=calendar, version_column=version_column, versions=versions,
                            period_column=period_column, additive_over=additive,
-                           status_column=status_column, hierarchy=hierarchy, dimensions=dimensions,
-                           roles=roles)
+                           status_column=status_column, currency=currency, hierarchy=hierarchy, dimensions=dimensions,
+                           roles=roles, version_labels=version_labels,
+                           dimension_labels=dimension_labels, scope_refers_to=scope_refers_to,
+                           period_label=period_label, period_refers_to=period_refers_to,
+                           version_label=version_label, version_refers_to=version_refers_to,
+                           dimension_decls=decls)
 
 
 def _determined_by(dependencies: tuple[tuple[str, tuple[str, ...]], ...], column: str) -> frozenset[str]:
     return frozenset(by for by, cols in dependencies if column in cols)
+
+
+def _parse_currency(value: Any) -> str:
+    """The optional top-level `currency`: three capital ASCII letters, else ValueError."""
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Z]{3}", value):
+        raise ValueError(f"currency {value!r} is not a three-letter currency code (ISO 4217), e.g. EUR; "
+                         f"a scaled unit such as kUSD and a word such as hours are not currencies, "
+                         f"and a contract that declares none leaves `currency` out")
+    return value
 
 
 def _parse_status_period(value: Any, types: dict[str, str], non_nullable: list[str], scope: str | None,
@@ -349,24 +563,98 @@ def _parse_status_period(value: Any, types: dict[str, str], non_nullable: list[s
     return value
 
 
-def _parse_dimensions(value: Any, types: dict[str, str], personal: set[str]) -> tuple[tuple[str, str], ...]:
+def _parse_dimensions(value: Any, types: dict[str, str], personal: set[str],
+                      dependencies: tuple[tuple[str, tuple[str, ...]], ...] = ()
+                      ) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]]:
     """The optional top-level `dimensions`: a mapping of a declared column to the class its values
     are members of, in declared order; else `()`. The class is a string here (this reader knows no
-    engine's classes). A personal column is refused: its values would become the labels every
-    viewer of a program is offered. ValueError names the key and the column."""
+    engine's classes), or `{class, label_column}`. A personal column is refused: its values would
+    become the labels every viewer of a program is offered. Returns `((column, class), ...)` and
+    `((column, label_column), ...)`. ValueError names the key and the column."""
     if value is None:
-        return ()
+        return (), ()
     if not isinstance(value, dict) or not value:
         raise ValueError(f"dimensions is a mapping of column to class; {value!r} is not")
+    classes: list[tuple[str, str]] = []
+    labels: list[tuple[str, str]] = []
     for col, cls in value.items():
         if not isinstance(col, str) or col not in types:
             raise ValueError(f"dimensions column {col!r} is not a declared column")
         if col in personal:
             raise ValueError(f"dimensions column {col!r} is personal data; a dimension's values are "
                              "offered as members, so a dimension column is never personal")
+        label_col = None
+        if isinstance(cls, dict):
+            unknown = sorted(str(k) for k in set(cls) - {"class", "label_column"})
+            if unknown or set(cls) != {"class", "label_column"}:
+                raise ValueError(f"dimensions column {col!r} is a mapping that holds exactly `class` and "
+                                 f"`label_column`; it carries {sorted(str(k) for k in cls)}")
+            label_col, cls = cls["label_column"], cls["class"]
+            if not isinstance(label_col, str) or label_col not in types:
+                raise ValueError(f"dimensions column {col!r} names label_column {label_col!r}, which is not "
+                                 f"a declared column")
+            if label_col in personal:
+                raise ValueError(f"dimensions column {col!r} names label_column {label_col!r}, which is "
+                                 "personal data; a label is shown to everyone who sees the value")
+            if col not in _determined_by(dependencies, label_col):
+                raise ValueError(f"dimensions column {col} names label_column {label_col}, which no dependency "
+                                 f"says {col} determines; two rows could give one value two labels")
         if not isinstance(cls, str) or not cls.strip():
             raise ValueError(f"dimensions column {col!r} names a class that is not a non-empty string")
-    return tuple((col, cls) for col, cls in value.items())
+        classes.append((col, cls))
+        if label_col is not None:
+            labels.append((col, label_col))
+    return tuple(classes), tuple(labels)
+
+
+def _parse_dimensions_new(value: Any, types: dict[str, str], personal: set[str],
+                          dependencies: tuple[tuple[str, tuple[str, ...]], ...] = ()
+                          ) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...],
+                                     tuple[tuple[str, str, tuple[str, str]], ...]]:
+    """The new form's top-level `dimensions`: a mapping of a declared column to `{label, refers_to}`
+    and optionally `label_column`, in declared order. Returns `((column, class URI), ...)` of the
+    CLASS entries only (an `attribute` is not a class member), `((column, label_column), ...)` and
+    `((column, label, refers_to), ...)` of every entry. ValueError names the key and the column."""
+    if value is None:
+        return (), (), ()
+    if not isinstance(value, dict) or not value:
+        raise ValueError(f"dimensions is a mapping of column to {{label, refers_to}}; {value!r} is not")
+    classes: list[tuple[str, str]] = []
+    labels: list[tuple[str, str]] = []
+    decls: list[tuple[str, str, tuple[str, str]]] = []
+    for col, entry in value.items():
+        if not isinstance(col, str) or col not in types:
+            raise ValueError(f"dimensions column {col!r} is not a declared column")
+        if col in personal:
+            raise ValueError(f"dimensions column {col!r} is personal data; a dimension's values are "
+                             "offered as members, so a dimension column is never personal")
+        where = f"dimensions column {col!r}"
+        if not isinstance(entry, dict):
+            raise ValueError(f"{where} is a mapping of label, refers_to and optionally label_column; {entry!r} is not")
+        unknown = sorted(str(k) for k in set(entry) - {"label", "refers_to", "label_column"})
+        if unknown:
+            raise ValueError(f"{where} carries {unknown}; it holds label, refers_to and optionally label_column only")
+        if "refers_to" not in entry:
+            raise ValueError(f"{where} declares no refers_to; it never defaults to `attribute`")
+        if "label" not in entry:
+            raise ValueError(f"{where} declares no label")
+        label = _label(entry["label"], where)
+        refers_to = parse_refers_to(entry["refers_to"], where)
+        if "label_column" in entry:
+            label_col = entry["label_column"]
+            if not isinstance(label_col, str) or label_col not in types:
+                raise ValueError(f"{where} names label_column {label_col!r}, which is not a declared column")
+            if label_col in personal:
+                raise ValueError(f"{where} names label_column {label_col!r}, which is personal data; "
+                                 "a label is shown to everyone who sees the value")
+            if col not in _determined_by(dependencies, label_col):
+                raise ValueError(f"{where} names label_column {label_col}, which no dependency "
+                                 f"says {col} determines; two rows could give one value two labels")
+            labels.append((col, label_col))
+        if refers_to[0] == "class":
+            classes.append((col, refers_to[1]))
+        decls.append((col, label, refers_to))
+    return tuple(classes), tuple(labels), tuple(decls)
 
 
 def _parse_roles(value: Any, types: dict[str, str], personal: set[str]) -> tuple[tuple[str, str], ...] | None:
@@ -425,15 +713,19 @@ def _parse_hierarchy(value: Any, types: dict[str, str], non_nullable: list[str],
     return tuple(value)
 
 
-def _parse_version(version: Any, types: dict[str, str], key: Any) -> tuple[str | None, tuple[str, ...]]:
-    """`(column, values)` of the optional `version_dimension` block, else `(None, ())`. ValueError."""
+def _parse_version(version: Any, types: dict[str, str], key: Any, strict: bool = False
+                   ) -> tuple[str | None, tuple[str, ...], tuple[str, ...]]:
+    """`(column, values, labels)` of the optional `version_dimension` block, else `(None, (), ())`.
+    An item of `values` is a string (its own label) or `{value, label}`. ValueError."""
     if version is None:
-        return None, ()
+        return None, (), ()
     if not isinstance(version, dict):
         raise ValueError(f"version_dimension is a mapping of column and values; {version!r} is not")
-    unknown = sorted(str(k) for k in set(version) - {"column", "values"})
+    known = {"column", "values", "label", "refers_to"} if strict else {"column", "values"}
+    unknown = sorted(str(k) for k in set(version) - known)
     if unknown:
-        raise ValueError(f"version_dimension carries {unknown}; it holds column and values only")
+        raise ValueError(f"version_dimension carries {unknown}; it holds "
+                         + ("column, label, refers_to and values only" if strict else "column and values only"))
     column, values = version.get("column"), version.get("values")
     if not isinstance(column, str) or column not in types:
         raise ValueError(f"version_dimension.column {column!r} is not a declared column")
@@ -444,7 +736,19 @@ def _parse_version(version: Any, types: dict[str, str], key: Any) -> tuple[str |
                          f"apart, so the key holds the version column")
     if not isinstance(values, list) or not values:
         raise ValueError("version_dimension.values is a non-empty list of strings")
-    for v in values:
+    labels: list[str] = []
+    values_out: list[str] = []
+    for item in values:
+        v = item
+        if isinstance(item, dict):
+            if set(item) != {"value", "label"}:
+                raise ValueError(f"version_dimension.values holds the mapping {item!r}; a mapping carries "
+                                 f"exactly `value` and `label`")
+            v, label = item["value"], item["label"]
+            if not isinstance(label, str) or not label.strip():
+                raise ValueError(f"version_dimension.values label for {v!r} is not a non-empty string")
+        else:
+            label = None
         if isinstance(v, bool):
             raise ValueError(f"version_dimension.values holds the boolean {v!r}; a version is a string, so quote it")
         if isinstance(v, int):
@@ -455,9 +759,11 @@ def _parse_version(version: Any, types: dict[str, str], key: Any) -> tuple[str |
             raise ValueError(f"version_dimension.values holds the date {v.isoformat()}; a version is a string, so quote it")
         if not isinstance(v, str) or not v.strip():
             raise ValueError("version_dimension.values holds only non-empty strings")
-    if len(set(values)) != len(values):
+        labels.append(v if label is None else label)
+        values_out.append(v)
+    if len(set(values_out)) != len(values_out):
         raise ValueError("version_dimension.values repeats a value")
-    return column, tuple(values)
+    return column, tuple(values_out), tuple(labels)
 
 
 class ContractViolation(Exception):
@@ -539,6 +845,13 @@ def check_contract_rows(df: Any, contract: Any, *, projected: bool = False) -> N
     of one read: one scope value's rows, or the whole asset under `scope: none`. A message names the
     columns, never a value.
 
+    A dependency is held WITHIN EACH VERSION when the contract declares versions and the frame carries the
+    version column (ruled 2026-12-03): a re-baselined budget, or a work package moved to another account in
+    a later version, is not a broken row. The version column is in the key, so every whole-row read carries
+    it. A dependency that determines the version column itself is held over the whole frame, because within
+    one version it could never fail. A projected frame without the version column is held over the whole
+    frame too: it cannot tell two versions apart, so it refuses.
+
     `projected=True` is for a read that selected only the columns it names (engine-fin's lookups).
     Such a frame may lack the whole key, or a dependency's `by`; those checks then hold over the
     columns it carries. The default is the whole-row read: a missing key column is an error there,
@@ -553,9 +866,10 @@ def check_contract_rows(df: Any, contract: Any, *, projected: bool = False) -> N
         present = [c for c in determined if c in df.columns]
         if not present or (projected and by not in df.columns):
             continue
-        counts = df.group_by(by).agg(pl.col(c).n_unique() for c in present)
+        version = contract.version_column
         for c in present:
-            if (counts[c] > 1).any():
+            within = [by, version] if version in df.columns and version not in (by, c) else [by]
+            if (df.group_by(within).agg(pl.col(c).n_unique())[c] > 1).any():
                 raise ContractViolation("not_determined_by",
                                         f"{c} is not determined by {by}: one {by} carries more than one {c}")
 

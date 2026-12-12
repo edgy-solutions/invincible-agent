@@ -1,0 +1,27 @@
+# One record is one end item that uses the part asked about, from where_used. `end_item` in the
+# emitted row is the instance's display label, not a dimension; `instance` is the end item itself.
+# `population` and `stock` have no source today, so they are absent (None, with an absent_reason),
+# never zero. Nothing is additive until it is read whether those figures repeat across rows.
+output: http://invincible-agent/mesh#WhereUsedSet
+grain: [instance]
+dimensions:
+  instance: {label: "End item", refers_to: {class: "http://internal/sustainment/product#EndItem"}}
+  program: {label: "Program", refers_to: {class: "http://invincible-agent/fin#Program"}}
+  configuration: {label: "Configuration", refers_to: attribute}
+  as_of: {label: "As of", refers_to: value}
+period: none
+# A part that is known and used in no end item contributes zero end items (architect, 2026-12-09,
+# option B). unknown_part is never listed: it is also the answer for a part whose end items are all
+# withheld, so counting it as zero would treat hidden as none.
+empty_when: [no_usage]
+# The wording is the architect's ruling of 2026-12-10: the person must not be able to tell "this part
+# doesn't exist" from "this part exists but you can't see it" (unknown and hidden read the same), and
+# a zero must not claim more than the person is allowed to know. "among those you can read" is
+# essential in both sentences.
+empty_text: "No end items use part {part} among those you can read. It is counted as 0."
+not_found_when: [unknown_part]
+not_found_text: "The count was not made: part {part} was not found among the parts you can read."
+measures:
+  qty_per: {label: "Qty per", unit: "each", additive_over: []}
+  population: {label: "Population", unit: "each", additive_over: []}
+  stock: {label: "Stock", unit: "each", additive_over: []}

@@ -29,6 +29,8 @@ The base `values.yaml` sets none of the `FIN_` keys.
 
 ## 2. The contract
 
+To bring a dataset whose columns have your own names (`roles`), with its own calendar, versions and extra keys, follow [bringing-a-real-finance-dataset.md](bringing-a-real-finance-dataset.md); the table below is the fixed-name form.
+
 | item | needed |
 |---|---|
 | `DATASET_CONTRACT_DIR` | no. Default: `/app/contracts` in the image, `<repo>/contracts` in a checkout |
@@ -38,6 +40,7 @@ The base `values.yaml` sets none of the `FIN_` keys.
 | `scope` | `program_id` |
 | grain (key) | non-empty, and a subset of {`work_package`, `period`} |
 | `dependencies` | `program_name` and `program_bac` determined by `program_id`; `control_account` determined by `work_package` |
+| `currency` | optional: three capital letters (ISO 4217), e.g. `EUR`. Without it amounts are labelled USD for one release, with one boot warning |
 
 **Or name your own columns: `roles`.** A contract that declares a `roles` key maps the built-ins'
 standard roles to its own columns, and then the nine names above are not required. The key is a

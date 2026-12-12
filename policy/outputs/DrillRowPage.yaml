@@ -1,0 +1,7 @@
+# What a page of drilled rows declares: the dataset's own rows, no grain of its own. Its numbers
+# are the dataset's columns, read as evidence, not measures of an answer.
+output: "http://invincible-agent/fin#DrillRowPage"
+grain: dataset
+dimensions: {}
+period: none
+measures: {}

@@ -48,6 +48,11 @@ os.environ.setdefault(
 for _name in ("MINIO_ACCESS_KEY", "MINIO_SECRET_KEY"):
     os.environ.setdefault(_name, "unit-test")
 
+# The graph store's, workflow database's and triple store's passwords have no default: the BFF lifespan, the
+# projector and the neo4j tools refuse without them. A test that wants one unset monkeypatches it.
+for _name in ("NEO4J_PASSWORD", "BPMN_POSTGRES_PASSWORD", "FUSEKI_PASSWORD"):
+    os.environ.setdefault(_name, "unit-test")
+
 # Loggers configured by ensure_stdout_logger that tests assert against. Adding a
 # name here is cheaper than rediscovering why caplog is empty.
 _NON_PROPAGATING = ("mesh_registration",)
@@ -604,3 +609,11 @@ def _popen_init_with_overlay(self, args, *a, **kw):  # noqa: D103
 
 
 _subprocess.Popen.__init__ = _popen_init_with_overlay  # type: ignore[method-assign]
+
+
+# A failed `in` / `==` on a render prints the render in pytest's own explanation; see _render_repr.
+from tests._render_repr import explain as _explain_render  # noqa: E402
+
+
+def pytest_assertrepr_compare(config, op, left, right):  # noqa: D103
+    return _explain_render(op, left, right)

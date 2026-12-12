@@ -291,3 +291,51 @@ async def test_the_engines_referenced_uris_reach_the_bindings_HUD(monkeypatch):
     events, _ = await _drain(_outcome(), bundle, monkeypatch=monkeypatch)
     ctx = [p for n, p in _parsed(events) if n == "context_update"]
     assert ctx and ctx[0]["data"] == ["urn:li:dataset:x"]
+
+
+# ── `slot_resolution` and `settings` reach resolved_intent as OBJECTS ───────────────────────
+
+def _outcome_with(**md):
+    out = _outcome()
+    base = {"verb_iri": _VERB, "disposition": "route", "accepted_slots": "{}",
+            "refused_slots": "[]", "subject_uri": _SUBJ, "owner_persona": "COST_ANALYST"}
+    return dd.DirectOutcome(
+        out.kind, reason=out.reason, routing_mat=out.routing_mat,
+        graph_trace_mat=out.graph_trace_mat,
+        slots_mat=dd.materialization(**{**base, **md}),
+        engine_response=out.engine_response, predicate=out.predicate,
+        accepted_params=out.accepted_params,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_slot_resolution_string_lands_as_a_dict(monkeypatch):
+    raw = '{"x": {"value": "1", "source": "picked"}}'
+    bundle = _bundle()
+    await _drain(_outcome_with(slot_resolution=raw, settings=raw), bundle, monkeypatch=monkeypatch)
+    ri = bundle["resolved_intent"]
+    assert ri["slot_resolution"] == {"x": {"value": "1", "source": "picked"}}
+    assert ri["settings"] == {"x": {"value": "1", "source": "picked"}}
+
+
+@pytest.mark.asyncio
+async def test_malformed_text_lands_as_an_empty_dict_with_one_warning_that_omits_it(
+        monkeypatch, caplog):
+    import logging
+    secret = "not-json-SENTINEL-TEXT"
+    bundle = _bundle()
+    with caplog.at_level(logging.WARNING, logger="iagent.gateway"):
+        await _drain(_outcome_with(slot_resolution=secret), bundle, monkeypatch=monkeypatch)
+    assert bundle["resolved_intent"]["slot_resolution"] == {}
+    warns = [r for r in caplog.records if "slot_resolution" in r.getMessage()
+             and "not a JSON object" in r.getMessage()]
+    assert len(warns) == 1
+    assert "SENTINEL" not in warns[0].getMessage()
+    assert f"len={len(secret)}" in warns[0].getMessage()
+
+
+@pytest.mark.asyncio
+async def test_a_non_object_parse_lands_as_an_empty_dict(monkeypatch):
+    bundle = _bundle()
+    await _drain(_outcome_with(slot_resolution="[1, 2]"), bundle, monkeypatch=monkeypatch)
+    assert bundle["resolved_intent"]["slot_resolution"] == {}

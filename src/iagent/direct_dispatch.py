@@ -51,6 +51,8 @@ from iagent.verb_lookup import find_compatible_verbs
 from iagent_pure.slot_acceptance import (
     SLOT_SOURCE_PICKED,
     SLOT_SOURCE_SPOKEN,
+    defaults_used,
+    settings_record,
 )
 from iagent_pure.slot_disposition import (
     ABSTAIN as _ABSTAIN_ACTION,
@@ -651,7 +653,17 @@ def dispatch_pre_resolved(
         # both inert while their seals stay green (R-057).
         bound_slot_sources=_json(getattr(acceptance, "bound_slot_sources", {}) or {}),
         refused_slots=_json(refusals),
-        slot_resolution=_json(getattr(acceptance, "resolution", {}) or {}),
+        # The resolver's record, as an object. This path validates no pick against a menu, so it
+        # has no `bound_resolution` of its own: `{}`, honestly, and the gateway parses it.
+        slot_resolution=_json({}),
+        # WHAT THE RUN USED, one entry per accepted param plus each declared default nobody
+        # bound. Display only: `bound_slot_sources` above never holds a default.
+        settings=_json(settings_record(
+            _declared, params, getattr(acceptance, "bound_slot_sources", {}) or {}, {},
+            defaults_used(_declared, params),
+            subject_instance_id=instance_id,
+            subject_instance_label=str(pre_resolved.get("subject_instance_label") or ""),
+        )),
         subject_uri=subject,
         subject_instance_id=instance_id or None,
         subject_instance_label=pre_resolved.get("subject_instance_label") or None,

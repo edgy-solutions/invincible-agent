@@ -21,7 +21,7 @@ pl = pytest.importorskip("polars")
 from agent_fleet.finance_agent import asset_inputs, measure_verbs  # noqa: E402
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import (  # noqa: E402,F401
-    ALICE, ONE, _clean_env, token, world,
+    ALICE, ONE, _clean_env, token, world, world_b,
 )
 from tests.finance.test_a_flow_row_draws_to_its_declared_depth import b_frame  # noqa: E402
 
@@ -81,10 +81,8 @@ def renamed(names, to):
 
 
 @pytest.fixture
-def b_world(world):
-    if world.contract.contract_id != "program_b":
-        pytest.skip("the EV fixture's control account has no parent")
-    return world
+def b_world(world_b):
+    return world_b
 
 
 def test_ca_id_is_the_only_slot_of_a_hierarchy_class():

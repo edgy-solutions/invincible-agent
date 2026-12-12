@@ -1,0 +1,21 @@
+# What the side-by-side of the estimate methods declares: one record per program and method, not
+# dated. The amounts add up across programs but never across methods, because each method is a
+# different estimate of the same cost.
+# `value` on the wire is the card's alias of `eac` and is not a second measure.
+output: "http://invincible-agent/fin#EstimateAtCompletionComparison"
+grain: [program_id, method_label]
+dimensions:
+  program_id: {label: "Program", refers_to: {class: "http://invincible-agent/fin#Program"}}
+  method_label: {label: "EAC method", refers_to: attribute}
+period: none
+measures:
+  eac: {label: "Estimate at completion", unit: contract, additive_over: [program_id]}
+  vac: {label: "Variance at completion", unit: contract, additive_over: [program_id]}
+  etc: {label: "Estimate to complete", unit: contract, additive_over: [program_id]}
+  bac: {label: "Budget at completion", unit: contract, additive_over: [program_id]}
+  bcws: {label: "Planned value (BCWS)", unit: contract, additive_over: [program_id]}
+  bcwp: {label: "Earned value (BCWP)", unit: contract, additive_over: [program_id]}
+  acwp: {label: "Actual cost (ACWP)", unit: contract, additive_over: [program_id]}
+  cpi: {label: "Cost performance index", rolls_up: {components: {bcwp: bcwp, acwp: acwp}, formula: "bcwp / acwp", undefined_when: "acwp == 0"}}
+  spi: {label: "Schedule performance index", rolls_up: {components: {bcwp: bcwp, bcws: bcws}, formula: "bcwp / bcws", undefined_when: "bcws == 0"}}
+  percent_complete: {label: "Percent complete", rolls_up: {components: {bcwp: bcwp, bac: bac}, formula: "bcwp / bac", undefined_when: "bac == 0"}}

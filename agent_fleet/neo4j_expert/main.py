@@ -71,6 +71,7 @@ async def lifespan(app: FastAPI):
             "Restate-durable execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
+        capability="knowledge-lookup",
         input_uri="https://spec.industrialontologies.org/ontology/maintenance/MaintenanceReferenceOntology/WorkInstruction",
         output_uri="http://invincible-agent/mesh#GraphExpertResponse",
         # Synonyms drive Engine O's BM25 ranking of this verb against the
@@ -144,6 +145,7 @@ async def lifespan(app: FastAPI):
             "Restate-durable execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
+        capability="knowledge-lookup",
         # 2026-06-15: canonicalized from compact mro:ProcedureStep to full-IRI.
         # Source-resident regression caught by widened class guard during the
         # mesh:Thing investigation's writer-hunt. Same form sync_jena_ontologies_to_neo4j
@@ -206,6 +208,7 @@ async def lifespan(app: FastAPI):
             "Restate-durable execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
+        capability="knowledge-lookup",
         input_uri="http://edgy-solutions.com/ontology/mil#ProcedureDataModule",
         output_uri="http://invincible-agent/mesh#GraphExpertResponse",
         verb_synonyms=[
@@ -258,6 +261,7 @@ async def lifespan(app: FastAPI):
             "contract, the LLM's class guess stands on miss."
         ),
         verb="mesh:resolveInstance",
+        capability="entity-resolution",
         input_uri="http://invincible-agent/mesh#InstanceIdentifier",
         output_uri="http://invincible-agent/mesh#InstanceResolution",
         verb_synonyms=[
@@ -315,6 +319,7 @@ async def lifespan(app: FastAPI):
             "is the contract. Same engine, second capability."
         ),
         verb="mesh:resolveInstance",
+        capability="entity-resolution",
         input_uri="http://invincible-agent/mesh#InstanceIdentifier",
         output_uri="http://invincible-agent/mesh#InstanceResolution",
         verb_synonyms=[
@@ -455,6 +460,8 @@ class InstanceCandidate(BaseModel):
 
 class ResolveInstanceResponse(BaseModel):
     candidates: List[InstanceCandidate]
+    #: True when the list was, or may have been, cut short (more fuzzy hits than the limit).
+    truncated: bool = False
 
 
 # Map Neo4j node labels → canonical ontology class URIs the router knows.
@@ -594,7 +601,9 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
                 accepted_labels=list(_LABEL_TO_CLASS_URI.keys()),
                 exact_fields=_IDENTIFIER_FIELDS_EXACT,
                 fuzzy_fields=_IDENTIFIER_FIELDS_FUZZY,
-                limit=_RESOLVE_INSTANCE_LIMIT,
+                # ONE MORE THAN THE LIMIT: the LIMIT binds only the fuzzy branch of the UNION, and
+                # the extra row is how a cut list is told from one that ended at the limit.
+                limit=_RESOLVE_INSTANCE_LIMIT + 1,
             ))
     except Exception as exc:  # noqa: BLE001 — empty answer is first-class, but we LOG it
         print(
@@ -605,7 +614,15 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
 
     candidates: list[InstanceCandidate] = []
     seen_ids: set[str] = set()
+    truncated = False
+    n_fuzzy = 0
     for rec in records:
+        if rec.get("match_kind") == "fuzzy":
+            n_fuzzy += 1
+            if n_fuzzy > _RESOLVE_INSTANCE_LIMIT:
+                # The extra fuzzy row asked for above: it proves a cut and is not returned.
+                truncated = True
+                continue
         labels = rec.get("labels") or []
         props = dict(rec.get("props") or {})
         score = float(rec.get("score") or 0.0)
@@ -634,7 +651,7 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
         ))
 
     candidates.sort(key=lambda c: c.score, reverse=True)
-    return ResolveInstanceResponse(candidates=candidates)
+    return ResolveInstanceResponse(candidates=candidates, truncated=truncated)
 
 
 # ---------------------------------------------------------------------------

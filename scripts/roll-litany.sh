@@ -2,6 +2,7 @@
 # Roll litany — one service at a time, six legs, stop at the first failure.
 #
 #   usage: scripts/roll-litany.sh iagent-engine-w [iagent-engine-o ...]
+#   the cluster is HELM_KUBECONTEXT when set, else kubectl's current context, as for the upgrade.
 #
 # WHY STOP-AT-FIRST-FAILURE. A defect found at population size one costs nothing: Kubernetes'
 # rolling update keeps the old ready pod serving while the new ReplicaSet crashloops, so the
@@ -15,6 +16,13 @@
 # under test. The instrument's own view of "which pod" is part of the measurement.
 set -uo pipefail
 NS="${NS:-sandbox}"
+
+# THE CLUSTER is the one helm will talk to: HELM_KUBECONTEXT when set, else kubectl's current
+# context. kubectl does not read HELM_KUBECONTEXT, so without this the litany's legs could land on
+# a different cluster than the upgrade and the lock they gate; a machine-wide default context must
+# never decide it.
+KUBECTL=(kubectl)
+[ -n "${HELM_KUBECONTEXT:-}" ] && KUBECTL+=(--context "${HELM_KUBECONTEXT}")
 
 # LEG 5 PROBES A NON-EXEMPT PATH, and this map is why the leg exists at all.
 #
@@ -82,6 +90,52 @@ probe_path() {
   esac
 }
 
+# A user-plane service: its front door is a person's verified bearer, not service transport.
+# Maps a deployment to "METHOD PATH" on a route guarded by get_current_user; empty for every
+# other deployment.
+#
+# This is the mirror of `_EXCLUDED` in tests/test_transport_auth_applied_everywhere.py, and a
+# test (test_the_user_plane_list_is_the_ruled_exclusion) keeps the two equal.
+#
+# Such a service has no service-transport posture line, by ruling. Its posture is that its
+# front door refuses a request that is not a verified person's. Grepping it for
+# `transport auth:` is a check that can never pass, and a check that never passes hides a
+# real failure (it failed every cortex-bff roll from 2026-10-26 on and told us nothing).
+user_plane_door() {
+  case "$1" in
+    iagent-cortex-bff) echo "GET /mesh/config" ;;
+    *)                 echo "" ;;
+  esac
+}
+
+# Door probe, run INSIDE the pod. Prints only the HTTP status (ERR on a non-HTTP failure).
+# argv: mode ("anon" = no Authorization header; "forged" = an RS256 JWT signed with a key
+# generated per run and discarded: never written, never printed, and the claims name no
+# person), METHOD, URL. Prints NOKEY if jwt/cryptography cannot be imported in the pod.
+DOOR_PY='
+import sys, time, urllib.request, urllib.error
+mode, method, url = sys.argv[1], sys.argv[2], sys.argv[3]
+h = {}
+if mode == "forged":
+    try:
+        import jwt
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        tok = jwt.encode({"sub": "roll-litany-throwaway", "iss": "roll-litany", "aud": "roll-litany",
+                          "exp": int(time.time()) + 300}, k, algorithm="RS256",
+                         headers={"kid": "roll-litany-throwaway"})
+    except Exception:
+        print("NOKEY"); sys.exit(0)
+    h["Authorization"] = "Bearer " + tok
+r = urllib.request.Request(url, headers=h, method=method)
+try:
+    print(urllib.request.urlopen(r, timeout=25).status)
+except urllib.error.HTTPError as e:
+    print(e.code)
+except Exception:
+    print("ERR")
+'
+
 # THE ROLL LOCK (ruled 2026-10-24). A rollout restart is a roll: it must not start while another
 # lane holds sandbox/roll-lock, and another lane's roll must not start under it -- so it takes
 # the lock itself. Held already by this lane (an upgrade's gates running the litany), acquire is
@@ -95,8 +149,8 @@ fail=0
 for DEP in "$@"; do
   echo "=================== $DEP ==================="
 
-  kubectl -n "$NS" rollout restart "deploy/$DEP" >/dev/null 2>&1
-  if ! kubectl -n "$NS" rollout status "deploy/$DEP" --timeout=300s >/tmp/rs.$$ 2>&1; then
+  "${KUBECTL[@]}" -n "$NS" rollout restart "deploy/$DEP" >/dev/null 2>&1
+  if ! "${KUBECTL[@]}" -n "$NS" rollout status "deploy/$DEP" --timeout=300s >/tmp/rs.$$ 2>&1; then
     echo "  LEG1 rollout   : FAIL — $(tail -1 /tmp/rs.$$)"; rm -f /tmp/rs.$$
     echo "  STOPPING at $DEP (fleet stays unrolled behind a defect at population size one)"
     exit 1
@@ -108,11 +162,11 @@ for DEP in "$@"; do
   # deployment gives a TRUE answer from a pod nobody is routed to — every leg below then
   # reports on an image no user reaches. Endpoints are the authority; newest-Running is the
   # fallback, and it SAYS so rather than pretending.
-  POD=$(kubectl -n "$NS" get endpoints "$DEP" -o jsonpath='{.subsets[0].addresses[0].targetRef.name}' 2>/dev/null)
+  POD=$("${KUBECTL[@]}" -n "$NS" get endpoints "$DEP" -o jsonpath='{.subsets[0].addresses[0].targetRef.name}' 2>/dev/null)
   if [ -n "$POD" ]; then
     POD_SRC="serving"
   else
-    POD=$(kubectl -n "$NS" get pods --field-selector=status.phase=Running -o jsonpath="{range .items[*]}{.metadata.name}{' '}{.metadata.creationTimestamp}{'\n'}{end}" | grep "^${DEP}-" | sort -k2 | tail -1 | cut -d' ' -f1)
+    POD=$("${KUBECTL[@]}" -n "$NS" get pods --field-selector=status.phase=Running -o jsonpath="{range .items[*]}{.metadata.name}{' '}{.metadata.creationTimestamp}{'\n'}{end}" | grep "^${DEP}-" | sort -k2 | tail -1 | cut -d' ' -f1)
     POD_SRC="newest-running (NO SERVICE ENDPOINT - may serve nobody)"
   fi
   [ -z "$POD" ] && { echo "  no running pod"; exit 1; }
@@ -126,8 +180,8 @@ for DEP in "$@"; do
   # neither notices, because both pulled "the newest image" at different moments.
   #
   # A digest change is not a landed commit. A `:latest` pull is not even a CHOSEN commit.
-  IMG=$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.status.containerStatuses[0].image}')
-  DIG=$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.status.containerStatuses[0].imageID}' | sed 's/.*@sha256://' | cut -c1-16)
+  IMG=$("${KUBECTL[@]}" -n "$NS" get pod "$POD" -o jsonpath='{.status.containerStatuses[0].image}')
+  DIG=$("${KUBECTL[@]}" -n "$NS" get pod "$POD" -o jsonpath='{.status.containerStatuses[0].imageID}' | sed 's/.*@sha256://' | cut -c1-16)
   echo "  LEG2 image     : ${IMG##*/}  digest ${DIG}"
   case "${IMG}" in
     *:latest)
@@ -158,11 +212,42 @@ for DEP in "$@"; do
       ;;
   esac
 
-  V=$(kubectl -n "$NS" exec "$POD" -- python -c "import importlib.metadata as m;print(m.version('iagent-mesh'))" 2>/dev/null | tr -d '\r')
+  V=$("${KUBECTL[@]}" -n "$NS" exec "$POD" -- python -c "import importlib.metadata as m;print(m.version('iagent-mesh'))" 2>/dev/null | tr -d '\r')
   echo "  LEG3 sdk in img: ${V:-ABSENT}"
   [ -z "$V" ] && { echo "  STOPPING: image does not carry the SDK"; exit 1; }
 
-  ANN=$(kubectl -n "$NS" logs "$POD" 2>/dev/null | grep -m1 "transport auth:")
+  UPD=$(user_plane_door "$DEP")
+  if [ -n "$UPD" ]; then
+  # USER-PLANE SERVICE: legs 4 and 5 check the front door instead (see user_plane_door()).
+  UV=${UPD%% *}; UP=${UPD#* }
+  UPORT=$("${KUBECTL[@]}" -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].ports[0].containerPort}' 2>/dev/null | tr -d '\r')
+  UURL="http://127.0.0.1:${UPORT}${UP}"
+
+  C4=$("${KUBECTL[@]}" -n "$NS" exec "$POD" -- python -c "$DOOR_PY" anon "$UV" "$UURL" 2>/dev/null | tr -d '\r')
+  if [ "$C4" = "401" ]; then
+    echo "  LEG4 door      : ok — ${UV} ${UP} without a bearer: 401"
+  else
+    echo "  LEG4 door      : FAIL — ${UV} ${UP} without a bearer: ${C4:-ERR}"
+    echo "                   A front door that does not refuse an anonymous caller is open."
+    exit 1
+  fi
+
+  C5=$("${KUBECTL[@]}" -n "$NS" exec "$POD" -- python -c "$DOOR_PY" forged "$UV" "$UURL" 2>/dev/null | tr -d '\r')
+  # The forged login is signed with an RSA key generated per run inside the pod and discarded.
+  if [ "$C5" = "401" ]; then
+    echo "  LEG5 door      : ok — a forged bearer: 401"
+  elif [ "$C5" = "NOKEY" ]; then
+    echo "  LEG5 door      : FAIL — cannot build the throwaway-signed bearer in this image"
+    fail=1
+  else
+    echo "  LEG5 door      : FAIL — a forged bearer: ${C5:-ERR}"
+    echo "                   A 503 means the realm's keys could not be fetched; a 2xx means the"
+    echo "                   door accepted a forgery."
+    fail=1
+  fi
+  echo "                   (the litany holds no person's token, so it proves refusal only; acceptance is the e2e's)"
+  else
+  ANN=$("${KUBECTL[@]}" -n "$NS" logs "$POD" 2>/dev/null | grep -m1 "transport auth:")
   echo "  LEG4 announce  : ${ANN:-MISSING}"
   [ -z "$ANN" ] && { echo "  STOPPING: no posture announcement"; exit 1; }
 
@@ -173,20 +258,20 @@ for DEP in "$@"; do
     echo "                   unmapped service is an UNCHECKED one. Add it to probe_path()."
     fail=1
   else
-    BEFORE=$(kubectl -n "$NS" logs "$POD" 2>/dev/null | grep -c "caller:")
-    PORT=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].ports[0].containerPort}' 2>/dev/null)
-    kubectl -n "$NS" exec "$POD" -- python -c "
+    BEFORE=$("${KUBECTL[@]}" -n "$NS" logs "$POD" 2>/dev/null | grep -c "caller:")
+    PORT=$("${KUBECTL[@]}" -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].ports[0].containerPort}' 2>/dev/null)
+    "${KUBECTL[@]}" -n "$NS" exec "$POD" -- python -c "
 import urllib.request
 r=urllib.request.Request('http://127.0.0.1:${PORT}${PP}', data=(b'{}' if '${PV}'=='POST' else None), headers={'Content-Type':'application/json'}, method='${PV}')
 try: urllib.request.urlopen(r, timeout=25)
 except Exception: pass
 " >/dev/null 2>&1
     sleep 3
-    AFTER=$(kubectl -n "$NS" logs "$POD" 2>/dev/null | grep -c "caller:")
+    AFTER=$("${KUBECTL[@]}" -n "$NS" logs "$POD" 2>/dev/null | grep -c "caller:")
     DELTA=$((AFTER - BEFORE))
     if [ "$DELTA" -ge 1 ]; then
       echo "  LEG5 gauge     : ok — probe on ${PV} ${PP} produced ${DELTA} new line(s)"
-      kubectl -n "$NS" logs "$POD" 2>/dev/null | grep "caller:" | tail -1 | sed 's/^/                   /'
+      "${KUBECTL[@]}" -n "$NS" logs "$POD" 2>/dev/null | grep "caller:" | tail -1 | sed 's/^/                   /'
     else
       # THE HAS-SUBJECTS ASSERTION. Zero new lines means the probe path is exempt, the
       # dependency is not applied, or the gauge is dark — all three are failures, and all
@@ -196,6 +281,8 @@ except Exception: pass
       echo "                   or the gauge is dark. A zero here is not 'clean'."
       fail=1
     fi
+  fi
+
   fi
 
   # LEG 6 — DID THE ENGINE ACTUALLY JOIN THE MESH, or only start serving?
@@ -220,16 +307,16 @@ except Exception: pass
   # The alarm names its own postcondition test
   # (tests/routing/test_resolve_instance_probes.py), and that test was never part of a
   # roll. This leg is the roll half of it.
-  UNREG=$(kubectl -n "$NS" logs "$POD" 2>/dev/null | grep -c "mesh registration: UNREGISTERED")
+  UNREG=$("${KUBECTL[@]}" -n "$NS" logs "$POD" 2>/dev/null | grep -c "mesh registration: UNREGISTERED")
   if [ "${UNREG:-0}" -ge 1 ]; then
     echo "  LEG6 registered: FAIL — ${UNREG} UNREGISTERED alarm(s) in this pod log."
     echo "                   The engine is SERVING but its verbs will not route. Any edge"
     echo "                   still in the graph is STALE, left by an earlier registration —"
     echo "                   which is why this fails loudly rather than reading as clean."
-    kubectl -n "$NS" logs "$POD" 2>/dev/null | grep -m1 "mesh registration: UNREGISTERED" | cut -c1-150 | sed "s/^/                   /"
+    "${KUBECTL[@]}" -n "$NS" logs "$POD" 2>/dev/null | grep -m1 "mesh registration: UNREGISTERED" | cut -c1-150 | sed "s/^/                   /"
     fail=1
   else
-    OKN=$(kubectl -n "$NS" logs "$POD" 2>/dev/null | grep -c "mesh registration: OK")
+    OKN=$("${KUBECTL[@]}" -n "$NS" logs "$POD" 2>/dev/null | grep -c "mesh registration: OK")
     echo "  LEG6 registered: ok — 0 alarms, ${OKN} registration(s) confirmed"
   fi
 done
