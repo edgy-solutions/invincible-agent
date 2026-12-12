@@ -947,8 +947,6 @@ _SUMMARY_MEMBERS: dict[str, frozenset[str]] = {
             "spread_exact",
             "spread",
             "spread_percent_of_bac",
-            "lowest_eac",
-            "highest_eac",
             "lowest_exact",
             "highest_exact",
             "lowest_value",
@@ -1402,7 +1400,7 @@ def test_every_envelope_field_a_verb_declares_survives_its_archetype_passthrough
         spec = passthrough.get(archetype)
         assert spec, f"{archetype} is not in the projector table -- {fn} cannot render at all"
         carried = set(spec[1])
-        for f in sorted(fields - carried):
+        for f in sorted(fields - carried - measures.NOT_FOR_THE_CARD.get(fn, frozenset())):
             missing.append(f"{fn} declares {f!r} -> {archetype} passthrough {spec[1]} drops it")
     assert not missing, (
         "envelope fields DISCARDED by the projector, silently:\n  " + "\n  ".join(missing)
@@ -2690,3 +2688,69 @@ def test_every_archetype_that_can_emit_the_drill_or_the_sentence_carries_it():
                 if k not in spec[1]:
                     missing.append(f"{who} can emit {k!r} -> {archetype} passthrough drops it")
     assert not missing, "envelope keys DISCARDED by the projector, silently:\n  " + "\n  ".join(missing)
+
+
+def test_the_domain_named_eac_pair_is_retired_from_the_passthrough():
+    """Ruling 2026-12-11: `lowest_eac` / `highest_eac` are gone from the COMPETING_MEASURES
+    passthrough as well as from the engine's summary; the structural pair is what remains.
+    `verdict` is stopped for this card by the same ruling; the engine still emits it elsewhere."""
+    fields = set(_projector_passthrough()["COMPETING_MEASURES"][1])
+    assert {"lowest_value", "highest_value"} <= fields   # control: the tuple was really parsed
+    assert "lowest_eac" not in fields and "highest_eac" not in fields
+    assert "verdict" not in fields
+
+
+def test_a_field_withheld_from_a_card_is_emitted_and_really_withheld():
+    """`measures.NOT_FOR_THE_CARD` excuses a field from the passthrough seal above. Each entry must
+    name a field the verb really emits (it is in that verb's declaration table) and that its
+    archetype's passthrough really drops; otherwise the entry is stale and excuses nothing."""
+    passthrough = _projector_passthrough()
+    bindings = _fin_bindings()
+    tables = {"series": measures.SERIES, "reference": measures.REFERENCE, "verdict": measures.VERDICT}
+    assert measures.NOT_FOR_THE_CARD, "control: the ruling's one entry is declared"
+    stale = []
+    for fn, fields in measures.NOT_FOR_THE_CARD.items():
+        carried = set(passthrough[bindings[fn]][1])
+        for f in fields:
+            if fn not in tables.get(f, {}):
+                stale.append(f"{fn} withholds {f!r} but does not emit it")
+            if f in carried:
+                stale.append(f"{fn} withholds {f!r} but {bindings[fn]} still carries it")
+    assert not stale, "\n  ".join(stale)
+
+
+# -- #767 (gov, 2026-12-12) -- a card declares the provenance its projection sends ---------------
+
+# The two fin lookups have sent `data_provenance` since 2026-11-25 (main.py's INSTANCES_BY_PROPERTY
+# note) without declaring it. That predates #767 and is outside the 12-11 ruling's cards, so it is
+# listed here, by name, instead of being hidden; the test below fails if the list goes stale.
+_LOOKUPS_NOT_YET_DECLARING_PROVENANCE = frozenset({"fin:FiscalCalendarPeriods", "fin:HierarchyChildren"})
+
+
+def test_a_finance_card_declares_data_provenance_wherever_its_projection_emits_it():
+    """The 12-11 ruling: each finance card declares the `data_provenance` the engine sends.
+
+    In-repo on purpose: the cross-repo mirror seal needs a cortex-ui checkout and is red on
+    master, so it cannot catch this declaration being removed (gov's mutants D1 and D4 on
+    capabilities.py both survived it)."""
+    from agent_fleet.presentation_agent.capabilities import PRESENTATION_CAPABILITIES
+
+    passthrough = _projector_passthrough()
+    checked, missing = [], set()
+    for cap in PRESENTATION_CAPABILITIES:
+        subj = cap["subject_uri"]
+        if not subj.startswith("fin:"):
+            continue
+        assert cap["archetype"] in passthrough, f"{subj}: {cap['archetype']} is not a projected archetype"
+        if "data_provenance" not in passthrough[cap["archetype"]][1]:
+            continue
+        checked.append(subj)
+        if "data_provenance" not in cap["expected_fields"]:
+            missing.add(subj)
+    # The floor keeps the test from passing over nothing: the eight cards #767 declares.
+    assert len(checked) - len(_LOOKUPS_NOT_YET_DECLARING_PROVENANCE) >= 8, checked
+    assert missing == _LOOKUPS_NOT_YET_DECLARING_PROVENANCE, (
+        f"cards whose projection sends data_provenance but whose expected_fields omit it: "
+        f"{sorted(missing - _LOOKUPS_NOT_YET_DECLARING_PROVENANCE)}; listed lookups that now "
+        f"declare it (drop them from the list): {sorted(_LOOKUPS_NOT_YET_DECLARING_PROVENANCE - missing)}"
+    )

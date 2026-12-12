@@ -78,13 +78,13 @@ def test_THE_SPREAD_IS_CARRIED_not_left_to_the_reader(state, program_id):
     rows = measures.fin_eac_comparison(state, program_id=program_id)
     answered = [r["eac"] for r in rows if r["eac"] is not None]
     s = SUMMARY["fin_eac_comparison"](rows)
-    assert s["lowest_eac"] == min(answered) and s["highest_eac"] == max(answered)
+    assert s["lowest_value"] == min(answered) and s["highest_value"] == max(answered)
     assert abs(s["spread"] - (max(answered) - min(answered))) < 1e-6
     assert s["all_methods_answered"] is True
     # THE ENVELOPE FACT LIVES IN ONE PLACE. A per-row copy is a fact that can disagree with
     # itself, and the card would have to choose a row to believe.
     for row in rows:
-        for key in ("spread", "lowest_eac", "highest_eac", "all_methods_answered"):
+        for key in ("spread", "lowest_value", "highest_value", "all_methods_answered"):
             assert key not in row, f"{key} leaked back onto a row"
 
 
@@ -258,7 +258,10 @@ def test_STRUCTURAL_NAMES_RIDE_BESIDE_THE_DOMAIN_ONES(state, program_id):
     for r in rows:
         assert r["value"] == r["eac"], f"{r['method_label']}: the two names disagree"
     s = SUMMARY["fin_eac_comparison"](rows)
-    assert s["lowest_value"] == s["lowest_eac"] and s["highest_value"] == s["highest_eac"]
+    # Ruling 2026-12-11: the domain-named pair is retired. The removal is sealed here.
+    assert "lowest_eac" not in s and "highest_eac" not in s
+    answered = [r["eac"] for r in rows if r["eac"] is not None]
+    assert s["lowest_value"] == min(answered) and s["highest_value"] == max(answered)
 
 
 def test_AN_UNDEFINED_METHOD_IS_NULL_UNDER_BOTH_NAMES(state, program_id, monkeypatch):
