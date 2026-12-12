@@ -660,6 +660,24 @@ def _state_of_frame(df: Any, program_id: str, contract: Any, account: Optional[t
     return state
 
 
+def state_in_periods(state: FinanceState, contract: Any, periods: list[str]) -> Optional[FinanceState]:
+    """`state`, read over every period, as `_state_of_frame` builds it over `periods`: the same budget, and
+    the frame, facts, accounts and work packages of the rows in them. None when no row is. For a window
+    known only after the read (a phrase), so a phrase and the labels it resolves to are one answer."""
+    frame = window_rows(state.frame, contract, periods)
+    if frame.height == 0:
+        return None
+    out = AssetState()
+    out.frame = frame
+    out.programs.extend(state.programs)
+    out.facts.extend(f for f in state.facts if f.period in periods)
+    packages = {w.wp_id: w for w in state.work_packages}
+    out.work_packages.extend(packages[wp] for wp in dict.fromkeys(f.wp_id for f in out.facts))
+    accounts = {c.ca_id: c for c in state.control_accounts}
+    out.control_accounts.extend(accounts[ca] for ca in dict.fromkeys(w.ca_id for w in out.work_packages))
+    return out
+
+
 def _varies_within_package(df: Any, contract: Any, dimensions: list[str]) -> Optional[str]:
     """The first of `dimensions` that takes more than one value among the rows of some work package."""
     wp = column_map(contract).work_package
