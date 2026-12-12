@@ -4,6 +4,9 @@
 
 Opened after the 0.4.99 cut (#762, `6433a875`); nothing has merged since. Every open `helm/**` PR puts its bullet here. By the architect's decision of 2026-12-11, the question A fix and the empty-answer change ship in this small release.
 
+- **Re-runs on in the sandbox** (`values-sandbox.yaml`; architect via Chris, 2026-12-12). `cortexBff.rerun.enabled: true` and cortex's `answerControls` go on together. The per-person limit stays at 2. The rendered difference is two pod templates: cortex-bff (`IAGENT_RERUN_ENABLED` `false` -> `true`) and cortex-ui (`VITE_FEATURES` gains `answerControls`). The re-run's label and display value fix (#742) has been in since 0.4.99.
+- **cortex-ui pinned to cortex-ui-0.4.10** (`values.yaml`; architect via Chris, 2026-12-12). `367fbb4e`, index digest `465f25dd`: the decided-card checks at 2, 5 and 10 s after the viewer's own act. It rides with the re-run switch-on above, so that both reach the sandbox in one change. 0.4.9 is its ancestor; no build file or `import.meta.env` read changes between them.
+
 ## 0.4.99 — 2026-12-11
 
 **0.4.99 is 0.4.98 (`77a6b421`) plus the 36 merges below, `77a6b421..5f895d1a`, in the order they landed, and the cortex pin in this cut's first commit.** The architect's decisions of 2026-12-11: cut 0.4.99 now, without the question A fix; pin the cortex release named in cortex's packet before the cut. None of it is rolled. Each merge landed at a head that carried gov's approval.
