@@ -31,6 +31,7 @@ Run: uv run --frozen --extra agent-fleet pytest tests/routing/test_the_pool_reac
 """
 from __future__ import annotations
 
+import ast
 import re
 import sys
 from pathlib import Path
@@ -139,14 +140,27 @@ def test_LEG_3_IS_SCOPED_TO_ONTOLOGY_CLASSES_ON_EVERY_END():
 
 
 def test_LEG_3_ADMITS_ON_THE_NODE_FLAG_ABSENT_READING_AS_FALSE_not_on_a_parameter(engine_o_module):
-    """STATEMENT TEXT, both statements (the second is derived from the first at import): the flag is read off `ref`, with `coalesce(.., false)` so a
+    """STATEMENT TEXT, both statements (the route's, and the copy `MeshGraph.verbs_for` sends,
+    which the conformance test holds equal to it): the flag is read off `ref`, with `coalesce(.., false)` so a
     class whose property was removed (`SET c.prop = null` removes it) reads as not universal, and
     no `$universal_referents` parameter survives anywhere in either statement."""
     for name, text in (("_FIND_COMPAT_VERBS_CYPHER", _leg3()),
-                       ("_COMPAT_LEGS_AFTER_COVERAGE", engine_o_module._COMPAT_LEGS_AFTER_COVERAGE)):
+                       ("VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER", _adapter_legs_after_coverage())):
         assert FLAG_TEST in text, f"{name}: LEG 3 does not read the node flag"
         assert "$universal_referents" not in text, f"{name}: still takes $universal_referents"
         assert "universalReferent" not in text, f"{name}: reads the camelCase key, which does not exist"
+
+
+def _adapter_legs_after_coverage() -> str:
+    """LEGs 2 and 3 as `MeshGraph.verbs_for` sends them, read from the adapter's source."""
+    tree = ast.parse(_ONTO.with_name("mesh_graph.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER"
+            for t in node.targets
+        ):
+            return node.value.value
+    raise AssertionError("VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER is gone from mesh_graph.py")
 
 
 def test_NO_SQL_STYLE_COMMENT_REACHED_LEG_3():
@@ -160,15 +174,22 @@ def test_NO_SQL_STYLE_COMMENT_REACHED_LEG_3():
 
 
 def test_THE_HOPS_SENTINEL_IS_SUBSTITUTED_not_a_re_typed_literal():
-    """`UNREACHABLE` has exactly one declaration (module level, `main.py`) - LEG 3 must be
-    substituted with it via `$UNREACHABLE$`, never a second `10**6` typed into the Cypher, or the
-    two can drift the day one of them changes."""
-    leg3 = _leg3()
-    assert "$UNREACHABLE$" in leg3
-    assert "10**6" not in leg3
+    """`UNREACHABLE` has exactly one declaration (module level, `mesh_graph.py`, which `main.py`
+    imports: the adapter substitutes LEG 3 itself since `verbs_for` took all three legs) - LEG 3
+    must be substituted with it via `$UNREACHABLE$`, never a second `10**6` typed into the Cypher,
+    or the two can drift the day one of them changes."""
+    adapter_src = _ONTO.with_name("mesh_graph.py").read_text(encoding="utf-8")
+    for leg3 in (_leg3(), _adapter_legs_after_coverage()):
+        assert "$UNREACHABLE$" in leg3
+        assert "10**6" not in leg3
     src = _ONTO.read_text(encoding="utf-8")
-    decls = re.findall(r"^UNREACHABLE\s*=", src, re.MULTILINE)
-    assert len(decls) == 1, f"UNREACHABLE must be declared exactly once at module level, found {len(decls)}"
+    decls = [
+        (name, len(re.findall(r"^UNREACHABLE\s*=", text, re.MULTILINE)))
+        for name, text in (("main.py", src), ("mesh_graph.py", adapter_src))
+    ]
+    assert decls == [("main.py", 0), ("mesh_graph.py", 1)], (
+        f"UNREACHABLE must be declared exactly once, at module level in mesh_graph.py: {decls}"
+    )
 
 
 def test_THE_COVERAGE_AND_PARAMETERISATION_LEGS_ARE_STILL_FIRST_AND_SECOND():
@@ -338,21 +359,10 @@ def test_THE_FLAG_OFF_STATEMENT_CARRIES_THE_NODE_FLAG_AND_NO_PARAMETER_AND_JENA_
 def test_THE_FLAG_ON_ROUTE_SENDS_THE_SAME_TEXT_AND_NO_PARAMETER_AND_JENA_IS_NOT_CALLED(
     engine_o_module, client, monkeypatch
 ):
-    """The flag-on (via MeshGraph) path builds LEG 3 from `_COMPAT_LEGS_AFTER_COVERAGE`; the same
-    statement-text and no-Jena claims hold there."""
-    class _Coverage:
-        outcome, detail, rows = "ok", "", []
-
-    class _Graph:
-        def __init__(self, **kw):
-            pass
-
-        def verbs_for(self, *a, **kw):
-            return _Coverage()
-
+    """The flag-on path reads all three legs through the REAL `Neo4jGraph.verbs_for`, which sends
+    LEG 3 in its one statement; the same statement-text and no-Jena claims hold there."""
     _as_verified(engine_o_module, monkeypatch, "lane-seal@example.com", {"COST"})
     monkeypatch.setattr(engine_o_module, "COMPATIBLE_VERBS_VIA_MESH", True)
-    monkeypatch.setattr(engine_o_module, "Neo4jGraph", _Graph)
     jena = _JenaMustNotBeCalled()
     monkeypatch.setattr(engine_o_module, "_JENA_ONTOLOGY", jena)
     monkeypatch.setattr(engine_o_module, "_NEO4J_DRIVER", _FakeCompatDriver(rows=[]))

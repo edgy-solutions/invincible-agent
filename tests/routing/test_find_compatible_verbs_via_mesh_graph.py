@@ -1,8 +1,8 @@
 """`/find_compatible_verbs` THROUGH `MeshGraph.verbs_for`, AS THE PERSON: THE FLAG ON/OFF SEAL.
 
-`COMPATIBLE_VERBS_VIA_MESH` moves LEG 1 (coverage) onto `Neo4jGraph.verbs_for`, whose statement
-`tests/test_mesh_graph_conforms.py::test_verbs_for_IS_THE_ROUTES_LEG_1` holds equal to the route's
-own. LEG 3 reads the Neo4j node property `universal_referent` on BOTH paths (architect ruling
+`COMPATIBLE_VERBS_VIA_MESH` moves all three legs onto `Neo4jGraph.verbs_for`, one statement, whose
+text `tests/test_mesh_graph_conforms.py` holds equal to the route's own (LEG 1 in
+`test_verbs_for_IS_THE_ROUTES_LEG_1`, LEGs 2 and 3 in the arm after it). LEG 3 reads the Neo4j node property `universal_referent` on BOTH paths (architect ruling
 2026-10-17) and no Jena read is made; `test_the_pool_reaches_the_universal_referent.py` seals the
 statement text.
 
@@ -14,7 +14,7 @@ WHAT THE FLAG MAY CHANGE, AND NOTHING ELSE:
 
 Every other verb, with the same rows in the store, is the same verb in the same order. The arm
 that says so runs both paths against one leg-aware double that answers each leg by what the
-statement it was handed contains, so a split that dropped or duplicated a leg answers differently.
+statement it was handed contains, so a copy that dropped or duplicated a leg answers differently.
 
 `on_behalf_of` HERE IS THE GATEWAY'S WORD, NOT THE SDK'S. It names the person (the caller's
 authz_id), and the route mints `Initiator(subject=person, kind="person")`. The SDK's
@@ -371,18 +371,21 @@ def test_FLAG_ON_WHEN_NO_REFERENT_IS_FLAGGED_IS_THE_FLAG_OFF_ANSWER_EXACTLY(
     assert _hops_walked(on_s) == _hops_walked(off_s) and set(_hops_walked(on_s)) == {hops}
 
 
-def test_FLAG_ON_READS_LEG_1_THROUGH_verbs_for_AS_THE_PERSON(engine_o, monkeypatch):
+def test_FLAG_ON_READS_ALL_THREE_LEGS_THROUGH_verbs_for_AS_THE_PERSON_IN_ONE_STATEMENT(
+    engine_o, monkeypatch
+):
     s = _Stage(engine_o, monkeypatch, flag=True)
     r = s.ask(on_behalf_of=f"  {PERSON} ", max_hops=4)
     assert r.status_code == 200, r.text
     assert [(i.subject, i.kind) for i in s.graph_initiators] == [(PERSON, "person")]
-    (leg1, p1), (rest, p2) = s.driver.statements
-    assert _legs_in(leg1) == ["subject"] and p1 == {"subject_uri": SUBJECT}
-    assert "*0..4]" in leg1
-    assert _legs_in(rest) == ["referent", "universal"]
-    assert p2 == {"subject_uri": SUBJECT}, "LEG 3 takes no parameter beyond the subject"
-    assert FLAG_TEST in rest and "$universal_referents" not in rest
-    assert "$MAXHOPS$" not in rest and "$UNREACHABLE$" not in rest
+    # ONE statement: the route opens no session of its own with the flag on.
+    ((stmt, params),) = s.driver.statements
+    assert _legs_in(stmt) == ["subject", "referent", "universal"]
+    assert params == {"subject_uri": SUBJECT}, "LEG 3 takes no parameter beyond the subject"
+    assert stmt.count("\nUNION ALL\n") == 2
+    assert "*0..4]" in stmt
+    assert FLAG_TEST in stmt and "$universal_referents" not in stmt
+    assert "$MAXHOPS$" not in stmt and "$UNREACHABLE$" not in stmt
     assert "MeshGraph.verbs_for" in r.json()["cypher_executed"]
 
 
@@ -420,10 +423,12 @@ def test_FLAG_ON_A_HOP_BOUND_verbs_for_DOES_NOT_WALK_IS_A_400(engine_o, monkeypa
 
 
 @pytest.mark.parametrize("leg", ["subject", "referent"])
-def test_FLAG_ON_A_STORE_FAILURE_ON_EITHER_STATEMENT_IS_A_503(engine_o, monkeypatch, leg):
+def test_FLAG_ON_A_STORE_FAILURE_ON_ANY_LEG_IS_A_503(engine_o, monkeypatch, leg):
+    """One statement carries every leg, so a store that fails on any of them fails the read."""
     s = _Stage(engine_o, monkeypatch, flag=True, raise_on=(leg,))
     r = s.ask(on_behalf_of=PERSON)
     assert r.status_code == 503 and "store down" in r.json()["detail"], r.text
+    assert "MeshGraph.verbs_for did not answer (failed)" in r.json()["detail"], r.text
 
 
 # ── the caller sends the person only when it has one ─────────────────────────────────────────
