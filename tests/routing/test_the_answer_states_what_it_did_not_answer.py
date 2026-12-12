@@ -136,7 +136,7 @@ def test_a_clean_answer_renders_nothing():
 
 
 def test_the_account_derives_missing_entries_in_plan_order_without_mutating_input():
-    results = [{"sub_query": "a", "expert_response": {}},
+    results = [{"sub_query": "a", "expert_response": {"summary": "answered"}},
                {"sub_query": "b", "expert_response": {"status": "engine_unreachable"}}]
     before = copy.deepcopy(results)
     acct = account_from_results(results)
