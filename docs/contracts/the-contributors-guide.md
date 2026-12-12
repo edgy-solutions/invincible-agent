@@ -460,8 +460,8 @@ returns under `detail.error`, with status 422; the engine keeps running.
 | `` holds both bounds and needs `rule` `` <!-- agent_fleet/finance_agent/variance_selection.py:228 --> | start | `amount` and `percent` with no `rule` | add `rule: both` or `rule: either` |
 | `` holds one bound, and `rule` combines two `` <!-- agent_fleet/finance_agent/variance_selection.py:230 --> | start | a `rule` with one bound | remove the `rule` |
 | `` declare the same program_id `` <!-- agent_fleet/finance_agent/variance_selection.py:255 --> | start | two files in one directory for one program | keep one file per program per directory |
-| `selection_not_declared` <!-- agent_fleet/finance_agent/main.py:1864 --> | ask | no file for the program | add the program's file |
-| `selection_level_not_held` <!-- agent_fleet/finance_agent/main.py:1878 --> | ask | `level` is not a level of the row, or is below the control account | name a level at or above the control account |
+| `selection_not_declared` <!-- agent_fleet/finance_agent/main.py:1909 --> | ask | no file for the program | add the program's file |
+| `selection_level_not_held` <!-- agent_fleet/finance_agent/main.py:1923 --> | ask | `level` is not a level of the row, or is below the control account | name a level at or above the control account |
 
 ---
 
