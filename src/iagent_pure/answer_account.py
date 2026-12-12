@@ -269,24 +269,25 @@ def render_account(account: dict) -> str:
         reason = a.get("reason")
         ask = str(a.get("ask") or "").rstrip("?.! \t\r\n")
         slot = str(a.get("slot") or "").removesuffix("_id").replace("_", " ")
+        na = f"Not answered: {ask}." if ask else "Not answered."
         if reason == NO_MATCH and slot and a.get("spoken"):
             lines.append(
-                f"Not answered: {ask}. No {slot} matched '{a['spoken']}'; nothing was "
+                f"{na} No {slot} matched '{a['spoken']}'; nothing was "
                 "searched, so this says nothing about what the documents contain.")
         elif reason == NO_MATCH and slot:
             lines.append(
-                f"Not answered: {ask}. No {slot} was named that could be matched; nothing was "
+                f"{na} No {slot} was named that could be matched; nothing was "
                 "searched, so this says nothing about what the documents contain.")
         elif reason == ENGINE_EMPTY:
             lines.append(
-                f"Not answered: {ask}. The search ran but returned nothing to show; this does "
+                f"{na} The search ran but returned nothing to show; this does "
                 "not mean there is nothing to find.")
         elif reason == UNREACHABLE:
             continue
         elif reason == REFUSED and not a.get("detail"):
             continue
         else:
-            line = f"Not answered: {ask}."
+            line = na
             if a.get("detail"):
                 line += " " + _stop(a["detail"])
             lines.append(line)
@@ -297,3 +298,22 @@ def render_account(account: dict) -> str:
             seen.add(ln)
             out.append(ln)
     return "\n".join(out)
+
+
+def attach_account(payload: Any, account: dict, text: str) -> None:
+    """Put the account on the payload: the record always, the words only when there are some.
+
+    Never adds a component or a key to one (the re-run path refuses more than one archetype):
+    the text joins the first component that already carries `markdown_content`, and is also
+    carried top-level as `account_text` for payloads whose components have none.
+    """
+    if not isinstance(payload, dict):
+        return
+    payload["account"] = account
+    if not text:
+        return
+    payload["account_text"] = text
+    for comp in payload.get("components") or []:
+        if isinstance(comp, dict) and isinstance(comp.get("markdown_content"), str):
+            comp["markdown_content"] = comp["markdown_content"] + "\n\n" + text
+            break
