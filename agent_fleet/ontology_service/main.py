@@ -5484,6 +5484,9 @@ class FillSlotsResponse(BaseModel):
     #: than swallowed: a dropped slot is a question the system did not answer as asked,
     #: and the whole finding this endpoint closes was about that happening in silence.
     refused: list[str] = []
+    #: The same refusals, STRUCTURED: `{"name", "reason", "spoken"}`. Additive; `refused` stays as the prose.
+    #: A `not_on_list` record never carries the declared values (vocabulary the person may not see).
+    refusals: list[dict] = []
     #: PER-SLOT RESOLUTION OUTCOME for slots that name a referent, keyed by slot name:
     #: `{"outcome": exact|fuzzy|mixed|not_specific|empty|not-attempted,
     #:   "spoken": "Aurora", "instance_id": "S1", "candidates": [...]}`.
@@ -5803,10 +5806,12 @@ async def fill_slots(request: FillSlotsRequest):
     # finding this endpoint closes was a parameter vanishing without a word anywhere.
     accepted: dict[str, Any] = {}
     refused: list[str] = []
+    refusals: list[dict] = []
     for name, value in raw.items():
         decl = by_name.get(name)
         if decl is None:
             refused.append(f"{name} (not declared by {request.verb_iri})")
+            refusals.append({"name": name, "reason": "undeclared", "spoken": value})
             continue
         if decl.get("kind") == "spoken-mandatory" and _is_empty_slot_value(value):
             # A REQUIRED SLOT NEVER TAKES THE SAFE-EMPTY VALUE. Accepted, `""` is PRESENT, and
@@ -5814,18 +5819,21 @@ async def fill_slots(request: FillSlotsRequest):
             # it would go on to `resolveInstance("")`, whose `empty` is an ABSTAIN, not an ask.
             # Left absent with no resolution, the disposition asks for it (`slot-unfilled`).
             refused.append(f"{name}={value!r} (required; empty is never its answer, so it is asked)")
+            refusals.append({"name": name, "reason": "required_empty", "spoken": value})
             continue
         values = decl.get("values")
         if values:
             offered = value if isinstance(value, list) else [value]
             if any(v not in values for v in offered):
                 refused.append(f"{name}={value!r} (not one of {values})")
+                refusals.append({"name": name, "reason": "not_on_list", "spoken": value})
                 continue
         declared_type = str(decl.get("type") or "")
         if declared_type.startswith(("list[", "set[", "tuple[")) and isinstance(value, str):
             # Refused, not coerced: wrapping as [value] is a guess, and the guess is
             # wrong the moment a speaker names two periods.
             refused.append(f"{name}={value!r} (needs {declared_type}, got a bare string)")
+            refusals.append({"name": name, "reason": "bare_string_for_list", "spoken": value})
             continue
         accepted[name] = value
 
@@ -6069,6 +6077,7 @@ async def fill_slots(request: FillSlotsRequest):
                                 "instance_id": None, "candidates": cands,
                                 **({"list_truncated": True} if _list_truncated else {})}
             refused.append(f"{name}={spoken_value!r} (unresolved: {outcome})")
+            refusals.append({"name": name, "reason": f"unresolved:{outcome}", "spoken": spoken_value})
             _slots_logger.warning(
                 "fill_slots: %s.%s could not resolve %r (%s), %d candidate(s)",
                 request.verb_iri, name, spoken_value, outcome, len(cands),
@@ -6080,6 +6089,7 @@ async def fill_slots(request: FillSlotsRequest):
         confidence_unread=_confidence_unread(filled),
         reasoning=filled.reasoning,
         refused=refused,
+        refusals=refusals,
         resolution=resolution,
     )
 

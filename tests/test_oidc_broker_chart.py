@@ -698,7 +698,9 @@ def test_regioneast_is_mapped_the_way_borduria_was_and_liaison_holds_the_approva
     by_id = {u["id"]: u for u in _users_yaml()}
     borduria = by_id["22222222-2222-4222-8222-222222222222"]
     regioneast = by_id["55555555-5555-4555-8555-555555555555"]
-    assert regioneast["groups"] == borduria["groups"] == ["openddil-maintainers"]
+    assert borduria["groups"] == ["openddil-maintainers"]
+    # 2026-12-11 architect directive: regioneast also joins the edge-02 choice group.
+    assert regioneast["groups"] == ["openddil-maintainers", "maint-approvers-edge-02"]
     assert regioneast["default"] == borduria["default"] == {"persona": "MECHANIC", "domains": ["MAINTENANCE"]}
     liaison = by_id[_LIAISON_SUB]
     # the dry run needs liaison to hold maint_fault_approval:edge-01; the supervisor group stays
