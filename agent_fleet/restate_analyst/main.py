@@ -3759,6 +3759,7 @@ async def lifespan(fastapi_app: FastAPI):
             "schema — use mesh:traceLineage or mesh:findSchema for those."
         ),
         verb="mesh:lookupOwnership",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#OwnershipFact",
         verb_synonyms=[
@@ -3783,6 +3784,7 @@ async def lifespan(fastapi_app: FastAPI):
             "is the source of truth for X' questions."
         ),
         verb="mesh:traceLineage",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#LineageTopology",
         verb_synonyms=[
@@ -3821,6 +3823,7 @@ async def lifespan(fastapi_app: FastAPI):
             "changed schema or broke."
         ),
         verb="mesh:assessImpact",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#ImpactSet",
         verb_synonyms=[
@@ -3845,6 +3848,7 @@ async def lifespan(fastapi_app: FastAPI):
             "questions. Does NOT return row data — that's Engine DA's job."
         ),
         verb="mesh:findSchema",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#SchemaDescription",
         verb_synonyms=[
@@ -3868,6 +3872,7 @@ async def lifespan(fastapi_app: FastAPI):
             "stale', or freshness-SLA questions."
         ),
         verb="mesh:checkFreshness",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#FreshnessReport",
         verb_synonyms=[
@@ -3894,6 +3899,7 @@ async def lifespan(fastapi_app: FastAPI):
             "feature predicate: tag-match AND optional-condition-check."
         ),
         verb="mesh:filterByTag",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#TagFilterResult",
         verb_synonyms=[
@@ -3923,6 +3929,7 @@ async def lifespan(fastapi_app: FastAPI):
             "only), the more specific verbs rank higher."
         ),
         verb="mesh:describeAsset",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#AssetProfile",
         verb_synonyms=[
@@ -3989,6 +3996,7 @@ async def lifespan(fastapi_app: FastAPI):
             "questions. Does NOT return row data — that's Engine DA's job."
         ),
         verb="mesh:findSchema",
+        capability="metadata-catalog",
         # SECOND SUBJECT: a specific column's TYPE.
         # Authorised by idp_extension.ttl's own Column definition — "Queries about a
         # specific column's type, lineage, quality, or downstream consumers target
@@ -4027,6 +4035,7 @@ async def lifespan(fastapi_app: FastAPI):
             "is the source of truth for X' questions."
         ),
         verb="mesh:traceLineage",
+        capability="metadata-catalog",
         # SECOND SUBJECT: a specific column's LINEAGE ('what feeds the revenue column').
         # Authorised by idp_extension.ttl's own Column definition — "Queries about a
         # specific column's type, lineage, quality, or downstream consumers target
@@ -4066,6 +4075,7 @@ async def lifespan(fastapi_app: FastAPI):
             "changed schema or broke."
         ),
         verb="mesh:assessImpact",
+        capability="metadata-catalog",
         # SECOND SUBJECT: a column's DOWNSTREAM CONSUMERS ('which dashboards use the orders.amount column').
         # Authorised by idp_extension.ttl's own Column definition — "Queries about a
         # specific column's type, lineage, quality, or downstream consumers target
@@ -4107,6 +4117,7 @@ async def lifespan(fastapi_app: FastAPI):
             "only), the more specific verbs rank higher."
         ),
         verb="mesh:describeAsset",
+        capability="metadata-catalog",
         # SECOND SUBJECT: the generic 'tell me about this column'.
         # Authorised by idp_extension.ttl's own Column definition — "Queries about a
         # specific column's type, lineage, quality, or downstream consumers target
@@ -4145,6 +4156,7 @@ async def lifespan(fastapi_app: FastAPI):
             "lineage topology graph."
         ),
         verb="mesh:enumerateCatalog",
+        capability="metadata-catalog",
         input_uri="http://invincible-agent/idp#Dataset",
         output_uri="http://invincible-agent/mesh#CatalogListing",
         verb_synonyms=[
@@ -4186,6 +4198,8 @@ async def lifespan(fastapi_app: FastAPI):
             "underlying rows of any dataset — that's a separate engine."
         ),
         verb="mesh:analyzeWithCodeAgent",
+        capability="none",
+        capability_reason="the general fallback; it serves no named capability",
         input_uri="http://invincible-agent/mesh#AgentTask",
         output_uri="http://invincible-agent/mesh#AgentResponse",
         verb_synonyms=[
@@ -4241,6 +4255,7 @@ async def lifespan(fastapi_app: FastAPI):
             "a notice; it does not merely describe one."
         ),
         verb="mesh:proposeDisposition",
+        capability="sustainment",
         input_uri="http://internal/sustainment/pcn#SustainmentNotice",
         output_uri="http://invincible-agent/mesh#DispositionReview",
         verb_synonyms=[
