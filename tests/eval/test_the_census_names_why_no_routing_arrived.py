@@ -60,6 +60,7 @@ def test_a_read_answer_with_no_cause_and_an_unread_one_are_told_apart():
     never = _judge()
     assert "records no failure_cause" in no_cause and "not read" not in no_cause
     assert "not read: HTTP 404" in unread and "records no failure_cause" not in unread
+    assert "neither it nor an error" not in unread
     assert "not read" in never and "records no failure_cause" not in never
 
 
