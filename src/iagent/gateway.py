@@ -771,6 +771,7 @@ async def lifespan(application: FastAPI):
                 "only when the ask is for the whole board rather than a number on it."
             ),
             verb="mesh:seedPortfolioCanvas",
+            capability="canvas",
             input_uri="http://invincible-agent/idp#Portfolio",
             output_uri="http://invincible-agent/mesh#CanvasSeedResult",
             endpoint_url=f"{_bff_base}/canvas/seed",
@@ -829,6 +830,7 @@ async def lifespan(application: FastAPI):
             name="cortex_bff_orchestration",
             description=_seed_canvas_description,
             verb="mesh:seedCanvas",
+            capability="canvas",
             input_uri="http://invincible-agent/idp#Portfolio",
             output_uri="http://invincible-agent/mesh#CanvasSeedResult",
             endpoint_url=f"{_bff_base}/canvas/seed",
@@ -875,6 +877,7 @@ async def lifespan(application: FastAPI):
             name="cortex_bff_orchestration_program_finance",
             description=_seed_canvas_description,
             verb="mesh:seedCanvas",
+            capability="canvas",
             input_uri=_fin_program,
             output_uri="http://invincible-agent/mesh#CanvasSeedResult",
             endpoint_url=f"{_bff_base}/canvas/seed",
