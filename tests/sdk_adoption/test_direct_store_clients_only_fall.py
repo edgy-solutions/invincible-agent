@@ -59,24 +59,55 @@ def test_the_exclusion_list_needs_a_ruling():
     copy too, which means it was deliberate and reviewed, not a quiet side effect of some other
     PR."""
     assert PROVIDER_ADAPTER_EXCLUSIONS == {
-        "mesh_writers/": (
+        "agent_fleet/utils/mesh_writers/": (
             "directory of SDK writer-protocol implementations (MeshGraphWriter, "
             "MeshVectorsWriter) -- required to construct the vendor client by design"
         ),
-        "mesh_graph.py": "implements MeshGraph by wrapping the vendor graph driver directly",
-        "mesh_vectors.py": "implements MeshVectors by wrapping the vendor vector client directly",
+        "agent_fleet/ontology_service/mesh_graph.py": (
+            "implements MeshGraph by wrapping the vendor graph driver directly"
+        ),
+        "agent_fleet/utils/mesh_vectors.py": (
+            "implements MeshVectors by wrapping the vendor vector client directly"
+        ),
     }
 
 
+def test_each_exclusion_matches_a_file_on_this_tree():
+    """A stale entry (its file moved or gone) would exclude nothing today and something
+    unintended tomorrow; it fails here instead."""
+    stale = []
+    for key in PROVIDER_ADAPTER_EXCLUSIONS:
+        p = ROOT / key
+        hit = any(p.rglob("*.py")) if key.endswith("/") else p.is_file()
+        if not hit:
+            stale.append(key)
+    assert not stale, f"exclusions that match no file: {stale}"
+
+
 def test_provider_adapters_are_excluded_from_the_census(tmp_path):
+    fleet = tmp_path / "agent_fleet"
+    writers = fleet / "utils" / "mesh_writers"
+    writers.mkdir(parents=True)
+    (writers / "neo4j_graph.py").write_text("import neo4j\n", "utf-8")
+    (fleet / "utils" / "mesh_vectors.py").write_text("import weaviate\n", "utf-8")
+    (fleet / "ontology_service").mkdir()
+    (fleet / "ontology_service" / "mesh_graph.py").write_text("import neo4j\n", "utf-8")
+    (fleet / "ontology_service" / "main.py").write_text("import neo4j\n", "utf-8")
+    assert census(tmp_path) == {
+        "ontology_service": {"graph": {"imports": 1, "constructions": 0}}}
+
+
+def test_an_adapters_file_name_in_another_engine_is_still_counted(tmp_path):
+    """The exclusions name paths, not file names: a mesh_graph.py, mesh_vectors.py or
+    mesh_writers/ in any other engine is an ordinary direct client and is counted."""
     eng = tmp_path / "agent_fleet" / "eng"
     writers = eng / "mesh_writers"
     writers.mkdir(parents=True)
     (writers / "neo4j_graph.py").write_text("import neo4j\n", "utf-8")
     (eng / "mesh_graph.py").write_text("import neo4j\n", "utf-8")
     (eng / "mesh_vectors.py").write_text("import weaviate\n", "utf-8")
-    (eng / "main.py").write_text("import neo4j\n", "utf-8")
-    assert census(tmp_path) == {"eng": {"graph": {"imports": 1, "constructions": 0}}}
+    assert census(tmp_path) == {"eng": {"graph": {"imports": 2, "constructions": 0},
+                                        "vector": {"imports": 1, "constructions": 0}}}
 
 
 def test_the_detector_counts_each_pattern_and_ignores_prose(tmp_path):

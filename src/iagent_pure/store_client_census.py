@@ -53,13 +53,19 @@ ROOTS = (("agent_fleet",), ("src", "iagent"))
 # vendor client directly; that is the adapter's job, not a bypass. Growing this list changes what
 # "zero" means, so it needs its own ruling each time -- test_the_exclusion_list_needs_a_ruling
 # pins it to a literal copy; update that copy together with any change here.
+# Keys are paths relative to the repo root (a key ending in "/" is a directory), never bare
+# file names: the same name in another engine is still counted.
 PROVIDER_ADAPTER_EXCLUSIONS: dict[str, str] = {
-    "mesh_writers/": (
+    "agent_fleet/utils/mesh_writers/": (
         "directory of SDK writer-protocol implementations (MeshGraphWriter, MeshVectorsWriter) "
         "-- required to construct the vendor client by design"
     ),
-    "mesh_graph.py": "implements MeshGraph by wrapping the vendor graph driver directly",
-    "mesh_vectors.py": "implements MeshVectors by wrapping the vendor vector client directly",
+    "agent_fleet/ontology_service/mesh_graph.py": (
+        "implements MeshGraph by wrapping the vendor graph driver directly"
+    ),
+    "agent_fleet/utils/mesh_vectors.py": (
+        "implements MeshVectors by wrapping the vendor vector client directly"
+    ),
 }
 
 
@@ -68,9 +74,9 @@ def _excluded(parts: tuple[str, ...]) -> bool:
 
 
 def _is_provider_adapter(rel: Path) -> bool:
-    if rel.name in PROVIDER_ADAPTER_EXCLUSIONS:
-        return True
-    return any(part + "/" in PROVIDER_ADAPTER_EXCLUSIONS for part in rel.parts[:-1])
+    posix = rel.as_posix()
+    return any(posix == key or (key.endswith("/") and posix.startswith(key))
+               for key in PROVIDER_ADAPTER_EXCLUSIONS)
 
 
 def engine_of(rel: Path) -> str:
