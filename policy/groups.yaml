@@ -181,7 +181,8 @@ groups:
   # TASK-AUDIENCE ACTOR GROUPS ONLY (2026-10-27, architect directive item 1). Grant NO
   # persona.domain cell. The sandbox tier edge-02 mirror of the two edge-01 groups above, same
   # members: OpenDDIL filed 1010 at edge-02, and with no edge-02 audience its `decide` task
-  # registered to nobody and the case failed on arrival (da479c74, 2026-10-25).
+  # registered to nobody and the case failed on arrival (da479c74, 2026-10-25). From 2026-12-11
+  # maint-approvers-edge-02 also holds operator.regioneast, so the two tiers' members now differ.
   maint-approvers-edge-02: {}
   maint-supervisors-edge-02: {}
 
