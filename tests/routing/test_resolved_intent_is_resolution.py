@@ -249,6 +249,9 @@ def test_refused_slots_are_structured_records_not_formatted_prose():
     # not-extracted phrases join acceptance's own, so the records are built in
     # `_refused_slot_records`. The claim follows the builder; it is not weakened. EVERY branch
     # of it must build name/reason/spoken records, and none may stringify.
+    assert "str(r)" not in window and "[str(" not in window, (
+        "refused_slots is being stringified at the call -- a renderer would have to parse prose"
+    )
     assert "_refused_slot_records(" in window, (
         "refused_slots no longer comes from _refused_slot_records -- re-point this seal at "
         "whatever builds it now, rather than letting it read a call and pass"
