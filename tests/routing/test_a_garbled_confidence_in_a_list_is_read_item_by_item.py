@@ -168,6 +168,12 @@ def test_an_item_broken_in_another_way_is_still_dropped_and_shifts_nothing(ask):
     assert ask(reply) == [(A, 0.9, False), (B, rc.UNREADABLE, True)]
 
 
+def test_a_dropped_item_after_a_repaired_one_changes_nothing(ask):
+    """An unmatched confidence must not land on an item that was already repaired."""
+    broken = '{"confidence_score": high, "reasoning": "no choice"}'
+    assert ask("[" + _item(A, "0. nine") + ", " + broken + "]") == [(A, 0.9, False)]
+
+
 @pytest.mark.parametrize("written", ["0.9", "0.0", "0", ".4", "0.9.", "9/10", '"0.7"', "90%"])
 def test_what_the_parser_reads_itself_is_never_touched(ask, caplog, written):
     for reply in (_reply((A, written), (B, "0.7")), _reply((A, written), (B, "0.7"), (C, "0. nine"))):
