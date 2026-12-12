@@ -11,7 +11,8 @@ byte-equal. Unset is off, which is today's behaviour.
      `sub_query` is the question verbatim; the HUD's roster and concepts are empty.
   c  a plan the gateway already built wins over the switch, as it does today.
   d  a value that is not on or off warns and is off: `/plan` is called.
-  e  the chart declares the switch commented out only: off on every deployment until set.
+  e  the chart default is off: values.yaml declares the switch commented out, and no template sets
+     it. values-sandbox.yaml is the one values file that turns it on (Chris, 2026-12-12).
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 from dagster import AssetMaterialization, DynamicOutput
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -155,7 +157,7 @@ def test_d_an_unknown_value_warns_and_is_off(run, monkeypatch, caplog):
 
 # -- e: the chart -------------------------------------------------------------------------------
 
-def test_e_the_chart_declares_the_switch_commented_out_only():
+def test_e_only_the_sandbox_values_turn_the_switch_on():
     chart = _ROOT / "helm" / "invincible-agent"
     declared = re.compile(rf"^\s*#\s*{FLAG}:", re.M)
     set_ = re.compile(rf"^\s*{FLAG}\s*:", re.M)
@@ -163,7 +165,10 @@ def test_e_the_chart_declares_the_switch_commented_out_only():
     files = sorted(chart.glob("values*.yaml")) + sorted((chart / "templates").glob("*"))
     assert files, chart
     setting = [p.name for p in files if set_.search(p.read_text(encoding="utf-8"))]
-    assert setting == [], setting
+    assert setting == ["values-sandbox.yaml"], setting
+    sandbox = yaml.safe_load((chart / "values-sandbox.yaml").read_text(encoding="utf-8"))
+    # The string "1", under the block the supervisor's shared config map is rendered from.
+    assert sandbox["agentFleet"]["env"].get(FLAG) == "1"
 
 
 def test_e_control_the_pattern_finds_a_set_switch():
