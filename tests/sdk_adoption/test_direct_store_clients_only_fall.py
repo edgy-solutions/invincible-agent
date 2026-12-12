@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from iagent_pure.store_client_census import census, findings
+from iagent_pure.store_client_census import PROVIDER_ADAPTER_EXCLUSIONS, census, findings
 
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = json.loads((Path(__file__).parent / "direct_store_baseline.json").read_text("utf-8"))
@@ -51,6 +51,32 @@ def test_a_fall_lowers_the_baseline():
             for (e, s, k), n in sorted(base.items()) if now.get((e, s, k), 0) < n]
     assert not fell, ("lower the baseline: run scripts/store_client_census.py --write\n"
                       + "\n".join(fell))
+
+
+def test_the_exclusion_list_needs_a_ruling():
+    """Ruled 2026-12-11: these three patterns -- and only these -- are provider adapters, not
+    bypasses. Growing this dict changes what "zero" means, so a new entry must change this literal
+    copy too, which means it was deliberate and reviewed, not a quiet side effect of some other
+    PR."""
+    assert PROVIDER_ADAPTER_EXCLUSIONS == {
+        "mesh_writers/": (
+            "directory of SDK writer-protocol implementations (MeshGraphWriter, "
+            "MeshVectorsWriter) -- required to construct the vendor client by design"
+        ),
+        "mesh_graph.py": "implements MeshGraph by wrapping the vendor graph driver directly",
+        "mesh_vectors.py": "implements MeshVectors by wrapping the vendor vector client directly",
+    }
+
+
+def test_provider_adapters_are_excluded_from_the_census(tmp_path):
+    eng = tmp_path / "agent_fleet" / "eng"
+    writers = eng / "mesh_writers"
+    writers.mkdir(parents=True)
+    (writers / "neo4j_graph.py").write_text("import neo4j\n", "utf-8")
+    (eng / "mesh_graph.py").write_text("import neo4j\n", "utf-8")
+    (eng / "mesh_vectors.py").write_text("import weaviate\n", "utf-8")
+    (eng / "main.py").write_text("import neo4j\n", "utf-8")
+    assert census(tmp_path) == {"eng": {"graph": {"imports": 1, "constructions": 0}}}
 
 
 def test_the_detector_counts_each_pattern_and_ignores_prose(tmp_path):
