@@ -1593,14 +1593,20 @@ def _cortex_proposed_archetypes() -> set:
     return out
 
 
+def _proposed_but_projected() -> list:
+    """The cards cortex marks `proposed: true` that the backend projects today: the ratchet's one
+    check, shared with its can-fail control so the control exercises the same line."""
+    projected = set(_projector_passthrough()) | set(_flat_archetypes())
+    return sorted(_cortex_proposed_archetypes() & projected)
+
+
 def test_a_proposed_archetype_has_no_projector_path_yet():
     """THE RATCHET on the exemption. The day a projector serves a card cortex marked proposed, the
     mark is false and must come off in cortex; until then the projector-path check never sees the
     card at all."""
     if not _cortex_declared_archetypes():
         pytest.skip("cortex-ui not checked out beside this repo")
-    projected = set(_projector_passthrough()) | set(_flat_archetypes())
-    served = sorted(_cortex_proposed_archetypes() & projected)
+    served = _proposed_but_projected()
     assert not served, (
         f"cortex marks these `proposed: true` and the backend now projects them: {served}. "
         f"Tell cortex to remove the mark from their contracts."
@@ -1619,6 +1625,21 @@ def test_the_proposed_mark_is_read_from_a_contract(tmp_path, monkeypatch):
         '  fields: { x: { required: true } },\n};\n', encoding="utf-8")
     monkeypatch.setattr(sys.modules[__name__], "_CORTEX_DIR", tmp_path)
     assert _cortex_proposed_archetypes() == {"MARKED_CARD"}
+
+
+def test_the_ratchet_reports_a_marked_card_the_backend_projects(tmp_path, monkeypatch):
+    """THE RATCHET'S CAN-FAIL CONTROL. A tmp contract marks a card the backend projects TODAY,
+    read from the projector rather than typed, and the ratchet's own check must report it. Without
+    this, a check that never reports anything passes the ratchet for ever."""
+    projected = sorted(_projector_passthrough())
+    assert projected, "the projector passes nothing through; the control has no card to mark"
+    card = projected[0]
+    pkg = tmp_path / "src" / "archetypes" / "marked"
+    pkg.mkdir(parents=True)
+    (pkg / "contract.ts").write_text(
+        f'export const c = {{\n  archetype: "{card}",\n  proposed: true,\n}};\n', encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "_CORTEX_DIR", tmp_path)
+    assert _proposed_but_projected() == [card]
 
 
 # ═══════════════════════════════════════════════════════════════════════════
