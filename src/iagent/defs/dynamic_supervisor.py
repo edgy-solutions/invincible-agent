@@ -1342,6 +1342,13 @@ def _classify_route(
     verb_reason = str(data.get("reasoning") or "")
     predicate = data.get("predicate")
     candidates = list(data.get("candidate_verb_iris") or [])
+    # Actions engine O left out of the model's list for this request (the registered
+    # `offered: false` setting). They stay eligible; the trace says they were not offered.
+    # An absent key is normal, not a warning: an older engine O is in service during a roll.
+    _eligibility_trace.extend(
+        _eligibility_record(str(v), "offered", "not_offered")
+        for v in (data.get("not_offered_verb_iris") or [])
+    )
     # ENGINE-O'S OWN ANSWER, READ RATHER THAN RE-DERIVED. `ClassifyPredicateResponse.
     # classify_called` (agent_fleet/ontology_service/main.py) is the ONLY layer that knows
     # whether it ran — this call got an HTTP 200, which the old code treated as proof the
