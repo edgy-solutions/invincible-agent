@@ -20,6 +20,13 @@ or read outside [0, 1] (it reads a quoted `"0,9"` as 9.0):
 Only the confidence's own text is changed, and the reply is parsed again by the same parser, so a
 reply that is broken in any other way still fails exactly as it does today. A confidence that is a
 number is never touched, 0.0 included. No model call is made.
+
+A REPLY THAT IS A LIST (a call that may return several actions) is read item by item under the same
+rule. It needs its own path because the parser never raises for one bad item: `0. nine` reads as 0.0
+as above, but `high`, `0. 9`, `null` or nothing at all drops that item from the list without a word
+(checked on baml-py 0.219.0, 2026-12-12). So the reply's own text says whether a confidence is
+garbled, not the parsed items, a dropped item comes back, and only the item whose confidence could
+not be read carries the mark.
 """
 from __future__ import annotations
 
@@ -55,6 +62,18 @@ def read(said: str) -> float | None:
     return value if math.isfinite(value) and 0.0 <= value <= 1.0 else None
 
 
+def _said(field: re.Match) -> str:
+    """What the model wrote as the confidence, without its quotes."""
+    return field.group(2).strip().strip('"').strip()
+
+
+def _is_number(said: str) -> bool:
+    try:
+        return math.isfinite(float(said.rstrip("%.")))
+    except ValueError:
+        return False
+
+
 def rewrite(reply: str) -> tuple[str, bool] | None:
     """``(reply with its confidence written as a number, whether it could not be read)``, or None
     when there is nothing to change: the confidence already is a number, or the reply has no
@@ -64,12 +83,9 @@ def rewrite(reply: str) -> tuple[str, bool] | None:
         pass
     if found is None:
         return None
-    said = found.group(2).strip().strip('"').strip()
-    try:
-        if math.isfinite(float(said.rstrip("%."))):
-            return None
-    except ValueError:
-        pass
+    said = _said(found)
+    if _is_number(said):
+        return None
     value = read(said)
     unread = value is None
     value = UNREADABLE if unread else value
@@ -85,6 +101,15 @@ def readable(reply: str) -> str | None:
 def confidence_unread(result) -> bool:
     """Whether `result`, a parsed model reply, carries the mark."""
     return getattr(result, MARK, False) is True
+
+
+def _confidence(result):
+    """The confidence of a parsed reply, or of one item of a list reply; None when it has none."""
+    return getattr(result, "confidence_score", getattr(result, "confidence", None))
+
+
+def _set_confidence(item, value: float) -> None:
+    setattr(item, "confidence_score" if hasattr(item, "confidence_score") else "confidence", value)
 
 
 def _beyond(said) -> bool:
@@ -130,11 +155,17 @@ class ReadableConfidenceClient:
         try:
             result = await fn(*args, **{**kwargs, "baml_options": opts})
         except Exception as exc:
-            again = self._again(name, getattr(exc, "raw_output", None), opts)
+            raw = getattr(exc, "raw_output", None)
+            again = self._each(name, raw, opts)
+            if again is None:
+                again = self._again(name, raw, opts)
             if again is None:
                 raise
             return again
-        said = getattr(result, "confidence_score", getattr(result, "confidence", None))
+        if isinstance(result, list):
+            again = self._each(name, self._reply(opts["collector"]), opts)
+            return result if again is None else again
+        said = _confidence(result)
         if said != 0 and not _beyond(said):
             return result
         again = self._again(name, self._reply(opts["collector"]), opts)
@@ -147,6 +178,58 @@ class ReadableConfidenceClient:
         except Exception:  # noqa: BLE001 -- no text to read means nothing to change
             return None
 
+    def _parse(self, name, text, opts):
+        return getattr(self._inner.parse, name)(
+            text, baml_options={"tb": opts["tb"]} if opts.get("tb") is not None else {})
+
+    def _each(self, name, reply, opts):
+        """A list reply with each garbled confidence made readable, or None: the reply is no list, or
+        today's outcome stands.
+
+        Each garbled confidence is first written as its own placeholder number, so an item in the
+        parsed list is matched to the field it came from by value, never by counting: a model may
+        think aloud before the list, and an item may be dropped for another reason."""
+        fields = [f for f in _FIELD.finditer(reply) if not _is_number(_said(f))] \
+            if isinstance(reply, str) else []
+        if not fields:
+            return None
+        holders = [UNREADABLE + (n + 1) / 2**40 for n in range(len(fields))]
+
+        def parsed(as_written=None):
+            text, at = [], 0
+            for n, field in enumerate(fields):
+                if n != as_written:
+                    text += [reply[at:field.start(2)], repr(holders[n])]
+                    at = field.end(2)
+            try:
+                return self._parse(name, "".join(text) + reply[at:], opts)
+            except Exception:  # noqa: BLE001 -- it is broken in another way too
+                return None
+
+        items = parsed()
+        if not isinstance(items, list):
+            return None
+        changed = False
+        for n, field in enumerate(fields):
+            at = next((i for i, item in enumerate(items) if _confidence(item) == holders[n]), None)
+            if at is None:
+                continue  # not one of the reply's items: thought aloud, or dropped for another reason
+            own = parsed(as_written=n)  # what the parser itself reads there, `9/10` for one
+            own = _confidence(own[at]) if isinstance(own, list) and len(own) == len(items) else None
+            if own and not _beyond(own):
+                _set_confidence(items[at], own)
+                continue
+            changed, value = True, read(_said(field))
+            _set_confidence(items[at], UNREADABLE if value is None else value)
+            if value is None:
+                _mark(items[at])
+                _log.warning("%s: the confidence of item %d could not be read; it stands at %s, and "
+                             "the item is marked %s and never seeds a step", name, at + 1, UNREADABLE, MARK)
+            else:
+                _log.warning("%s: the confidence of item %d was not a number; read as %s",
+                             name, at + 1, value)
+        return items if changed else None
+
     def _again(self, name, reply, opts):
         """The reply parsed with its confidence made readable, or None: today's outcome stands."""
         out = rewrite(reply) if isinstance(reply, str) else None
@@ -154,8 +237,7 @@ class ReadableConfidenceClient:
             return None
         text, unread = out
         try:
-            parsed = getattr(self._inner.parse, name)(
-                text, baml_options={"tb": opts["tb"]} if opts.get("tb") is not None else {})
+            parsed = self._parse(name, text, opts)
         except Exception as exc:  # noqa: BLE001 -- it is broken in another way too
             _log.warning("%s: the reply does not parse with its confidence made readable (%s)",
                          name, type(exc).__name__)
@@ -165,5 +247,5 @@ class ReadableConfidenceClient:
                          "reply is marked %s and never seeds a step", name, UNREADABLE, MARK)
             return _mark(parsed)
         _log.warning("%s: the model's confidence was not a number; read as %s", name,
-                     getattr(parsed, "confidence_score", getattr(parsed, "confidence", None)))
+                     _confidence(parsed))
         return parsed
