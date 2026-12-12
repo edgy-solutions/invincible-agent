@@ -41,7 +41,9 @@ from agent_fleet.ontology_service.mesh_graph import (  # noqa: E402
     PATH_HOP_BOUNDS,
     PATH_MAX_HOPS,
     VALID_COST_CLASSES,
+    UNREACHABLE,
     VERBS_FOR_CYPHER,
+    VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER,
     Neo4jGraph,
     build_path_cypher,
 )
@@ -298,6 +300,41 @@ def test_verbs_for_IS_THE_ROUTES_LEG_1():
         f"verbs_for has drifted from the route's LEG 1.\n  main.py: "
         f"{_norm(_strip_comments(legs[0]))[:200]}\n  here   : {_norm(VERBS_FOR_CYPHER)[:200]}"
     )
+
+
+def test_verbs_for_LEGS_2_AND_3_ARE_THE_ROUTES():
+    """`verbs_for` sends LEG 1 and then LEGs 2 (parameterisation) and 3 (universal referent) as
+    one statement. Comments and blank lines aside, the adapter's copy of the last two must equal
+    the route's, so the switch on and the switch off send one text. Each leg returns the row LEG 1
+    returns."""
+    src = _MAIN.read_text(encoding="utf-8", errors="replace")
+    route = _const(src, "_FIND_COMPAT_VERBS_CYPHER")
+    assert route is not None, "_FIND_COMPAT_VERBS_CYPHER is gone from main.py; re-point this arm"
+    legs = route.split("\nUNION ALL\n")
+    assert len(legs) == 3, f"the route's statement has {len(legs)} legs; this arm expects three"
+    mine = VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER.split("\nUNION ALL\n")
+    assert len(mine) == 2, f"the adapter holds {len(mine)} legs after coverage; expected two"
+    for n, (here, there, literal) in enumerate(
+        zip(mine, legs[1:], ("'referent'", "'universal'")), start=2
+    ):
+        assert f"{literal} AS compatibility" in _norm(here), f"LEG {n} is not the {literal} leg"
+        assert _norm(_strip_comments(here)) == _norm(_strip_comments(there)), (
+            f"verbs_for's LEG {n} has drifted from the route's.\n  main.py: "
+            f"{_norm(_strip_comments(there))[:200]}\n  here   : {_norm(here)[:200]}"
+        )
+        assert sorted(_returned_columns(here)) == sorted(_returned_columns(VERBS_FOR_CYPHER))
+
+
+def test_verbs_for_SENDS_THE_THREE_LEGS_AS_ONE_STATEMENT_WITH_BOTH_PLACEHOLDERS_FILLED():
+    g = _graph(rows=[{"verb_iri": "x"}])
+    assert g.verbs_for(PERSON, "idp:Table", max_hops=3).outcome == "answered"
+    ((cypher, params),) = g._driver.session_obj.seen
+    assert params == {"subject_uri": "idp:Table"}
+    assert cypher.count("\nUNION ALL\n") == 2
+    for literal in ("'subject'", "'referent'", "'universal'"):
+        assert cypher.count(f"{literal} ") == 1 and literal in cypher, literal
+    assert "$MAXHOPS$" not in cypher and "$UNREACHABLE$" not in cypher
+    assert "*0..3]" in cypher and f"{UNREACHABLE} " in cypher
 
 
 def test_verbs_for_BOUNDS_THE_HOPS_BEFORE_IT_TEMPLATES_THEM():

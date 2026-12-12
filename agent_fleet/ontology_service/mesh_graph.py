@@ -54,7 +54,7 @@ ORDER BY hops ASC
 RETURN scope.uri AS uri, scope.label AS label, hops
 """
 
-#: `verbs_for`'s one statement: LEG 1 (coverage) of `main.py`'s `_FIND_COMPAT_VERBS_CYPHER`, the
+#: `verbs_for`'s first leg: LEG 1 (coverage) of `main.py`'s `_FIND_COMPAT_VERBS_CYPHER`, the
 #: route's own rule, so the route can move onto this method without changing an answer. The
 #: conformance test holds the two equal with comments stripped; `main.py` keeps the commentary.
 #: Returns the row SDK 0.9.8 declares for `verbs_for`, all fourteen fields, `verb_local` not
@@ -82,6 +82,68 @@ RETURN DISTINCT
     coalesce(r.slots, '[]')       AS slots,
     length(shortestPath((start)-[:subClassOf*0..$MAXHOPS$]->(scope))) AS hops,
     'subject'                     AS compatibility
+"""
+
+#: THE SENTINEL FOR "NOT IN THE SUBJECT'S ANCESTOR CHAIN", and its ONE declaration. LEG 3 below
+#: admits a verb on the referent's flag, with no walk from the subject, and reports this as `hops`;
+#: `main.py` imports it for `_pick_best_per_verb`'s ranking and for the flag-off statement. It moved
+#: here from `main.py` when `verbs_for` took LEGs 2 and 3, because the adapter cannot import the
+#: route's module and a second `10**6` would be free to drift.
+UNREACHABLE = 10**6
+
+#: LEGs 2 (parameterisation) and 3 (universal referent) of `main.py`'s `_FIND_COMPAT_VERBS_CYPHER`,
+#: comments stripped. `verbs_for` runs LEG 1 and these as ONE statement, which is the statement
+#: the route runs with its switch off. The conformance test holds this equal to the route's text;
+#: `main.py` keeps the commentary and the measurements behind each leg.
+VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER = """
+MATCH (start:OntologyClass {uri: $subject_uri})
+MATCH (start)-[:subClassOf*0..$MAXHOPS$]->(ref:OntologyClass)
+MATCH (vsubj:OntologyClass)-[p:PARAMETERISED_BY]->(ref)
+WHERE coalesce(p.required, false) = true
+  AND p.verb_iri IS NOT NULL AND p._tool_urn IS NOT NULL
+MATCH (vsubj)-[r]->(o:OntologyClass)
+WHERE r.iri = p.verb_iri AND r._tool_urn = p._tool_urn
+  AND coalesce(r.endpoint_url, '') <> ''
+RETURN DISTINCT
+    r.iri                         AS verb_iri,
+    type(r)                       AS verb_local,
+    vsubj.uri                     AS input_uri,
+    o.uri                         AS output_uri,
+    r.endpoint_url                AS endpoint_url,
+    r.owner_persona               AS owner_persona,
+    coalesce(r.domains, [])       AS domains,
+    r.cost_class                  AS cost_class,
+    coalesce(r.requires_human_approval, false) AS requires_human_approval,
+    r.arity                       AS arity,
+    r.required_args               AS required_args,
+    coalesce(r.slots, '[]')       AS slots,
+    length(shortestPath((start)-[:subClassOf*0..$MAXHOPS$]->(ref))) AS hops,
+    'referent'                    AS compatibility
+UNION ALL
+MATCH (start:OntologyClass {uri: $subject_uri})
+MATCH (ref:OntologyClass)
+WHERE coalesce(ref.universal_referent, false) = true
+MATCH (vsubj:OntologyClass)-[p:PARAMETERISED_BY]->(ref)
+WHERE coalesce(p.required, false) = true
+  AND p.verb_iri IS NOT NULL AND p._tool_urn IS NOT NULL
+MATCH (vsubj)-[r]->(o:OntologyClass)
+WHERE r.iri = p.verb_iri AND r._tool_urn = p._tool_urn
+  AND coalesce(r.endpoint_url, '') <> ''
+RETURN DISTINCT
+    r.iri                         AS verb_iri,
+    type(r)                       AS verb_local,
+    vsubj.uri                     AS input_uri,
+    o.uri                         AS output_uri,
+    r.endpoint_url                AS endpoint_url,
+    r.owner_persona               AS owner_persona,
+    coalesce(r.domains, [])       AS domains,
+    r.cost_class                  AS cost_class,
+    coalesce(r.requires_human_approval, false) AS requires_human_approval,
+    r.arity                       AS arity,
+    r.required_args               AS required_args,
+    coalesce(r.slots, '[]')       AS slots,
+    $UNREACHABLE$                 AS hops,
+    'universal'                   AS compatibility
 """
 
 OPERABLE_SUBJECTS_CYPHER = """
@@ -249,6 +311,14 @@ class Neo4jGraph:
         and the edge read failing are one `failed`, never an empty list: the silent narrowing the
         `ancestors` docstring refuses is still refused.
 
+        **ALL THREE LEGS, ONE STATEMENT.** LEG 1 (coverage, `compatibility` `'subject'`), LEG 2
+        (parameterisation, `'referent'`) and LEG 3 (universal referent, `'universal'`) are joined
+        with `UNION ALL` and sent once, as the route sends them with its switch off. The route
+        used to read LEG 1 here and LEGs 2 and 3 on its own session; that second read is gone. A
+        LEG 3 row was admitted by the referent's flag, with no walk, and reports `hops` as
+        `UNREACHABLE`. The caller dedupes across legs; this method returns the rows as the store
+        gives them, in leg order.
+
         **AS THE STORE HOLDS IT.** `required_args` comes back as the relationship carries it, which
         for some registrars is a comma-joined string; the route folds that into a list, as it
         always has. `domains` and `slots` are coalesced in the statement.
@@ -257,7 +327,11 @@ class Neo4jGraph:
         lo, hi = PATH_HOP_BOUNDS
         if not isinstance(max_hops, int) or isinstance(max_hops, bool) or not lo <= max_hops <= hi:
             return MeshResult.failed(f"verbs_for: max_hops must be an int in [{lo}, {hi}]")
-        cypher = VERBS_FOR_CYPHER.replace("$MAXHOPS$", str(max_hops))
+        cypher = (
+            (VERBS_FOR_CYPHER.rstrip("\n") + "\nUNION ALL" + VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER)
+            .replace("$MAXHOPS$", str(max_hops))
+            .replace("$UNREACHABLE$", str(UNREACHABLE))
+        )
         return self._read("verbs_for", cypher, subject_uri=subject)
 
     def classes_with_a_verb(
