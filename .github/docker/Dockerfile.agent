@@ -58,6 +58,11 @@ COPY policy/vendor_aliases.yaml /app/policy/vendor_aliases.yaml
 # uses at gateway.py). Without this line the file is absent from the fleet image, the loader
 # fails closed to {}, and every drop-derived notice source is withheld from everyone.
 COPY policy/domain_consumption.yaml /app/policy/domain_consumption.yaml
+# PERIOD PHRASES — the finance engine reads which relative phrases a window may say ("last quarter") and what
+# "last" means from this file (default /app/policy/fin_period_phrases.yaml, found the way measure_verbs finds
+# its policy dir). Missing or broken, the engine still starts: it logs an error, reads exact periods only, and says
+# in the answer that a phrase was not applied.
+COPY policy/fin_period_phrases.yaml /app/policy/fin_period_phrases.yaml
 # CAPABILITY IDS — the finance engine checks a declared overlay measure's `policy.capability`
 # against this list at load (the architect's 12-07 ruling on #711). Without this line a row
 # that declares one is refused in the image while every test passes on a checkout.

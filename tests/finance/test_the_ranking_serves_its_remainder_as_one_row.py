@@ -126,7 +126,8 @@ def test_1_the_ranked_rows_are_the_goldens_rows_minus_the_withheld_pair(served, 
         assert {k: v for k, v in _strip(got).items() if k != "node_kind"} == _strip(was)
         assert got["row_count"] == was["row_count"] and isinstance(got["drill"], str)
     # `sources` and `data_provenance` carry the read's ticket number, which counts reads in the run
-    skip = ("rows", "artifact_id", "sources", "data_provenance")
+    skip = ("rows", "artifact_id", "sources", "data_provenance",
+            "window", "window_source", "window_asked", "window_note")  # the answer now states its window; master did not
     assert {k: v for k, v in env.items() if k not in skip} == {k: v for k, v in golden.items() if k not in skip}
     assert env["artifact_id"] != golden["artifact_id"], "the control: the rows as served changed, so does their hash"
 

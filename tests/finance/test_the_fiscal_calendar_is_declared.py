@@ -316,7 +316,7 @@ def test_registration_attaches_the_declared_periods_when_given_none(cal_dir, mon
     labels = _declared(cal_dir, monkeypatch)
     records = [{"name": name, "values": []} for name in sorted(slots._PERIOD_SLOTS)]
     out = slots.with_live_vocabularies(records)
-    assert out and all(r["values"] == labels and r["values"] for r in out)
+    assert out and all(r["values"][:len(labels)] == labels and r["values"] for r in out)
 
 
 @BOTH
@@ -428,4 +428,4 @@ def test_under_program_b_registration_offers_the_declared_periods_the_state_carr
     _declared(PROGRAM_B, monkeypatch)
     window_values = [s["values"] for c in engine._registration_calls() for s in c["slots"]
                      if s["name"] in slots._PERIOD_SLOTS]
-    assert window_values and all(v == _LATE_B for v in window_values), window_values[:2]
+    assert window_values and all(v[:len(_LATE_B)] == _LATE_B for v in window_values), window_values[:2]
