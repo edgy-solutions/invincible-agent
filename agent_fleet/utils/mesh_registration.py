@@ -302,6 +302,14 @@ def _no_answer(stores: dict) -> list:
     return silent
 
 
+def _offered_flag(offered: object) -> bool:
+    """``offered`` as a bool. Anything else is a caller error, refused loudly: the string
+    "false" is truthy, so it would silently leave the action on the model's list."""
+    if not isinstance(offered, bool):
+        raise TypeError(f"offered must be a bool, not {offered!r}")
+    return offered
+
+
 def _namespace_list(id_namespaces: Optional[Iterable[str]]) -> list[str]:
     """``id_namespaces`` as a list of prefixes. A bare string is a caller error, refused loudly:
     iterating ``"HAZ-"`` registers ``H``, ``A``, ``Z`` and ``-``, which would claim every
@@ -336,6 +344,7 @@ def _emit_to_registrar(
     arity: Optional[str] = None,
     required_args: Optional[Iterable[str]] = None,
     id_namespaces: Optional[Iterable[str]] = None,
+    offered: bool = True,
 ) -> "RegistrationResult":
     """POST a structured manifest to the mesh-registrar gateway.
 
@@ -411,6 +420,9 @@ def _emit_to_registrar(
         # such as "HAZ-". Engine-o's resolveInstance fan-out refuses another provider's FUZZY
         # match on an identifier in a declared namespace. Empty = claims none, today's behaviour.
         "id_namespaces": _namespace_list(id_namespaces),
+        # False leaves the action out of the model's list of actions; it stays registered,
+        # callable and authorized. Only a real bool is accepted.
+        "offered": _offered_flag(offered),
     }
 
     # v0.2 SDK retry semantics per ADR-0006 §Addendum §SDK side:
@@ -551,6 +563,7 @@ def register_engine_to_mesh(
     arity: Optional[str] = None,
     required_args: Optional[Iterable[str]] = None,
     id_namespaces: Optional[Iterable[str]] = None,
+    offered: bool = True,
     capability: str,
     capability_reason: Optional[str] = None,
 ) -> "RegistrationResult":
@@ -623,6 +636,7 @@ def register_engine_to_mesh(
             arity=arity,
             required_args=required_args,
             id_namespaces=id_namespaces,
+            offered=offered,
         )
 
     gms_url = os.getenv("DATAHUB_GMS_URL")
@@ -720,6 +734,7 @@ def register_engine_to_mesh(
         "mesh_slots":                   json.dumps(slots or []),
         # Mirrors the gateway manifest's `id_namespaces`; the audit record, not the live write.
         "mesh_id_namespaces":           json.dumps(_namespace_list(id_namespaces)),
+        "mesh_offered":                 "true" if _offered_flag(offered) else "false",
         # Versioning; sdk_version=0.0.0 distinguishes engine-helper emits
         # from SDK MeshTool emits at the consume side if anyone wants to
         # branch on it later.

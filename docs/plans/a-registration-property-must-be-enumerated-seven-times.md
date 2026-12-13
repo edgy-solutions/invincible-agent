@@ -25,6 +25,8 @@ named at every one of these. Miss one and the value stops there, silently.
 | 6 | the compat-walk `RETURN` | `agent_fleet/ontology_service/main.py` → `_FIND_COMPAT_VERBS_CYPHER` | `coalesce(r.x, default)` |
 | 7 | the response model **and its constructor** | same file → `CompatibleVerb` and the `CompatibleVerb(...)` call | defaulted field + explicit kwarg |
 
+Note: `offered` is read by `/classify_predicate` directly (its own Cypher in `not_offered.py`), so it stops at site 5 and deliberately skips 6 and 7: workflow steps and the interview must keep seeing an unoffered action as eligible.
+
 Plus, if manual-re-sync parity matters: doc-tools'
 `aitool_linker._build_relationship_properties` — **retired** (ADR-0006 §Addendum,
 2026-06-13), reaching no live edge, and kept only for launchpad re-syncs.
