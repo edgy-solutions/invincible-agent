@@ -185,6 +185,16 @@ def test_a_ratio_is_neither_summed_nor_averaged(monkeypatch):
         refused(run("EstimateAtCompletion", r, EAC_ROWS, measure="cpi", dimension="program_id"), "not_offered")
 
 
+@pytest.mark.parametrize("reducer", BUILT)
+def test_a_measure_the_row_does_not_declare_is_refused(monkeypatch, reducer):
+    on(monkeypatch, reducer)
+    # the rows carry the key with a figure, so only the row's declaration can refuse it
+    rows = [{**r, "margin": 5} for r in EAC_ROWS]
+    got = refused(run("EstimateAtCompletion", reducer, rows, measure="margin", dimension="program_id",
+                      direction="descending", n=1), "not_offered")
+    assert "declares no measure 'margin'" in got.detail
+
+
 def test_a_dimension_that_is_not_in_the_grain_is_refused(monkeypatch):
     on(monkeypatch, "sum")
     refused(run("EstimateAtCompletion", "sum", EAC_ROWS, measure="eac", dimension="region"), "no_member_dimension")
