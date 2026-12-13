@@ -40,7 +40,8 @@ def refused(got, rule):
     return got
 
 
-EAC_ROWS = [{"program_id": "prog-1", "eac": 100.5, "cpi": 1.1}, {"program_id": "prog-2", "eac": 200, "cpi": 0.9}]
+EAC_ROWS = [{"program_id": "prog-1", "eac": 100.5, "cpi": 1.1, "value_unit": "USD"},
+            {"program_id": "prog-2", "eac": 200, "cpi": 0.9, "value_unit": "USD"}]
 
 
 # ---- the settings -----------------------------------------------------------------------------------
@@ -86,9 +87,96 @@ def test_eac_sums_over_two_programs_and_averages(monkeypatch):
     assert isinstance(mean, Averaged) and mean.value == Decimal("150.25")
 
 
-def test_a_contract_with_no_resolved_currency_is_refused(monkeypatch):
+# ---- the currency is each row's own -----------------------------------------------------------------
+
+def _eac(*units, key="value_unit"):
+    return [{"program_id": f"prog-{i}", "eac": 100 - i, **({} if u is None else {key: u})}
+            for i, u in enumerate(units, 1)]
+
+
+def _money(reducer, rows, **kw):
+    return run("EstimateAtCompletion", reducer, rows, measure="eac", dimension="program_id",
+               direction="descending", n=1, **kw)
+
+
+@pytest.mark.parametrize("contract_unit", [None, "USD"])
+@pytest.mark.parametrize("reducer", BUILT)
+def test_two_currencies_are_never_added_or_compared(monkeypatch, reducer, contract_unit):
+    on(monkeypatch, reducer)
+    got = refused(_money(reducer, _eac("USD", "EUR"), contract_unit=contract_unit), "unit")
+    assert "EUR" in got.detail
+
+
+@pytest.mark.parametrize("reducer", BUILT)
+def test_the_rows_currency_is_the_answers_with_or_without_the_callers(monkeypatch, reducer):
+    on(monkeypatch, reducer)
+    for kw in ({}, {"contract_unit": "EUR"}):
+        got = _money(reducer, _eac("EUR", "EUR"), **kw)
+        assert not isinstance(got, Refused), got
+        assert (got.unit if reducer in ("sum", "average") else got.entries[0].unit) == "EUR"
+
+
+@pytest.mark.parametrize("contract_unit", [None, "USD"])
+@pytest.mark.parametrize("units", [("USD", None), (None, None), ("USD", ""), ("USD", 5)])
+@pytest.mark.parametrize("reducer", BUILT)
+def test_a_row_that_states_no_currency_is_refused_and_never_given_one(monkeypatch, reducer, units, contract_unit):
+    on(monkeypatch, reducer)
+    refused(_money(reducer, _eac(*units), contract_unit=contract_unit), "unit_declared")
+
+
+@pytest.mark.parametrize("reducer", BUILT)
+def test_the_callers_currency_only_checks_the_rows(monkeypatch, reducer):
+    on(monkeypatch, reducer)
+    got = refused(_money(reducer, _eac("EUR", "EUR"), contract_unit="USD"), "unit")
+    assert got.detail == "prog-1: the row is in EUR, not the expected USD"
+
+
+def test_the_word_contract_is_not_a_currency(monkeypatch):
     on(monkeypatch, "sum")
-    refused(run("EstimateAtCompletion", "sum", EAC_ROWS, measure="eac", dimension="program_id"), "unit_declared")
+    refused(_money("sum", _eac("contract", "contract")), "unit")
+
+
+def test_a_series_whose_primary_measure_is_a_ratio_states_its_currency_as_amount_unit(monkeypatch):
+    on(monkeypatch, "sum")
+    rows = [{"period": f"2026-0{i}", "bcws": 10, "amount_unit": "USD"} for i in (1, 2)]
+    got = run("PerformanceIndexSeries", "sum", rows, measure="bcws", dimension="period")
+    assert isinstance(got, Summed) and (got.value, got.unit) == (Decimal("20"), "USD")
+    rows[1]["amount_unit"] = "EUR"
+    refused(run("PerformanceIndexSeries", "sum", rows, measure="bcws", dimension="period"), "unit")
+    rows[1].update(amount_unit="USD", value_unit="EUR")
+    got = refused(run("PerformanceIndexSeries", "sum", rows, measure="bcws", dimension="period"), "unit")
+    assert got.detail == "2026-02: the row states two currencies ['EUR', 'USD']"
+
+
+def test_a_measure_with_a_literal_unit_does_not_read_the_rows_currency(monkeypatch):
+    """A cost row carries its money's currency beside its hours, so it is not every measure's unit."""
+    on(monkeypatch, "rank")
+    rows = [{"program_id": "p1", "cpi": 1.1, "value_unit": "USD"}, {"program_id": "p2", "cpi": 0.9}]
+    got = run("EstimateAtCompletion", "rank", rows, measure="cpi", dimension="program_id", direction="ascending")
+    assert isinstance(got, Ranked) and [(e.iri, e.unit) for e in got.entries] == [("p2", None), ("p1", None)]
+
+
+def test_the_finance_engines_own_rows_state_the_currency(monkeypatch):
+    """Every finance verb that answers in the contract's currency, run on its sample state."""
+    from agent_fleet.finance_agent import measures
+    from agent_fleet.finance_agent.seed import build_seed
+    on(monkeypatch, "rank")
+    state = build_seed()
+    program = state.programs[0].program_id if isinstance(state.programs, (list, tuple)) else next(iter(state.programs))
+    asked = {"fin_variance_analysis": ("VarianceDecomposition", "variance", "entity_id", {"variance_kind": "cost"}),
+             "fin_eac_calculation": ("EstimateAtCompletion", "eac", "program_id", {"method": "CPI"}),
+             "fin_eac_comparison": ("EstimateAtCompletionComparison", "eac", "method_label", {}),
+             "fin_performance_indices": ("PerformanceIndexSeries", "bcws", "period", {}),
+             "fin_burn_rate": ("BurnRateSeries", "burn", "period", {}),
+             "fin_variance_drivers": ("VarianceDriverRanking", "contribution", "entity_id", {"variance_kind": "cost"})}
+    money = {name for name, row in ROWS.items() if isinstance(row.measures, dict)
+             and any(m.unit == "contract" for m in row.measures.values())}
+    assert {name for name, *_ in asked.values()} == money
+    for fn, (local, measure, dimension, slots) in asked.items():
+        rows = getattr(measures, fn)(state, program_id=program, **slots)
+        got = run(local, "rank", rows, measure=measure, dimension=dimension, direction="descending")
+        assert isinstance(got, Ranked), (fn, got)
+        assert {e.unit for e in got.entries} == {"USD"}, fn
 
 
 def test_a_ratio_is_neither_summed_nor_averaged(monkeypatch):
@@ -106,7 +194,7 @@ def test_a_dimension_that_is_not_in_the_grain_is_refused(monkeypatch):
 # ---- EstimateAtCompletionComparison -----------------------------------------------------------------
 
 def _comparison(*methods):
-    return [{"program_id": p, "method_label": m, "eac": v} for m in methods
+    return [{"program_id": p, "method_label": m, "eac": v, "value_unit": "USD"} for m in methods
             for p, v in (("prog-1", 10), ("prog-2", 20))]
 
 
@@ -119,11 +207,26 @@ def test_a_total_over_two_methods_is_not_pinned_and_over_one_it_answers(monkeypa
     assert isinstance(one, Summed) and one.value == Decimal("30")
 
 
+@pytest.mark.parametrize("lost", ["all", "one", "empty"])
+def test_a_column_the_rows_have_lost_is_not_one_value(monkeypatch, lost):
+    """Nothing then shows that the rows share a method."""
+    on(monkeypatch, "sum")
+    rows = _comparison("CPI")
+    for r in (rows if lost != "one" else rows[:1]):
+        r.pop("method_label")
+        if lost == "empty":
+            r["method_label"] = ""
+    got = refused(run("EstimateAtCompletionComparison", "sum", rows, measure="eac", dimension="program_id"),
+                  "not_pinned")
+    assert got.detail == "a row has no method_label; nothing shows the rows share one"
+
+
 # ---- BurnRateSeries ---------------------------------------------------------------------------------
 
 def test_burn_sums_over_the_periods_but_the_running_total_does_not(monkeypatch):
     on(monkeypatch, "sum")
-    rows = [{"period": "2026-01", "burn": 5, "cum_burn": 5}, {"period": "2026-02", "burn": 7, "cum_burn": 12}]
+    rows = [{"period": "2026-01", "burn": 5, "cum_burn": 5, "value_unit": "USD"},
+            {"period": "2026-02", "burn": 7, "cum_burn": 12, "value_unit": "USD"}]
     got = run("BurnRateSeries", "sum", rows, measure="burn", dimension="period", contract_unit="USD")
     assert isinstance(got, Summed) and got.value == Decimal("12")
     refused(run("BurnRateSeries", "sum", rows, measure="cum_burn", dimension="period", contract_unit="USD"),
@@ -175,19 +278,55 @@ def test_a_top_n_with_no_direction_is_refused(monkeypatch):
 
 # ---- ConstraintViolationSet -------------------------------------------------------------------------
 
-def test_a_dependency_with_no_shortfall_is_listed_apart_not_ranked(monkeypatch):
+def _violations():
+    """The planning engine's own rows: two dependencies that are short, and one it cannot evaluate."""
+    from agent_fleet.planning_agent.entities import Dependency
+    from agent_fleet.planning_agent.measures import plan_dependency_violations
+    from agent_fleet.planning_agent.state import PlanStore
+    from agent_fleet.planning_agent.seed import build_seed
+    plan = PlanStore(build_seed()).resolve("baseline")
+    return plan_dependency_violations(replace(plan, dependencies=[
+        Dependency("D-short", "project", "P1", "project", "P2", "SS", 4000),
+        Dependency("D-shorter", "project", "P1", "project", "P2", "SS", 5000),
+        Dependency("D-open", "project", "P1", "project", "NOPE", "FS", 0)]))
+
+
+@pytest.mark.parametrize("reducer", ["rank", "top_n"])
+def test_a_dependency_the_engine_cannot_evaluate_is_listed_apart_with_its_reason(monkeypatch, reducer):
+    on(monkeypatch, reducer)
+    rows = _violations()
+    assert [r["dependency_id"] for r in rows if "shortfall_days" not in r] == ["D-open"]
+    got = run("ConstraintViolationSet", reducer, rows, measure="shortfall_days", dimension="dependency_id",
+              direction="descending", n=1)
+    assert isinstance(got, Ranked if reducer == "rank" else TopN), got
+    assert [e.iri for e in got.entries] == ["D-shorter", "D-short"][:2 if reducer == "rank" else 1]
+    assert got.without_figure == (("D-open", "P1 or NOPE has no planned interval"),)
+    assert got.label.endswith("1 of 3 has no figure and is not ranked")
+
+
+def test_a_missing_figure_is_listed_apart_only_when_the_engine_says_why(monkeypatch):
     on(monkeypatch, "rank")
-    rows = [{"dependency_id": "d1", "shortfall_days": 3}, {"dependency_id": "d2", "shortfall_days": None,
-                                                             "undefined": "no baseline date"},
-            {"dependency_id": "d3", "shortfall_days": 8}]
-    got = run("ConstraintViolationSet", "rank", rows, measure="shortfall_days", dimension="dependency_id",
-              direction="descending")
-    assert [e.iri for e in got.entries] == ["d3", "d1"]
-    assert got.without_figure == (("d2", "no baseline date"),)
-    mapped = [dict(rows[1], undefined={"reason": "date unknown"}), rows[0]]
-    again = run("ConstraintViolationSet", "rank", mapped, measure="shortfall_days", dimension="dependency_id",
-                direction="ascending")
-    assert again.without_figure == (("d2", "date unknown"),)
+    kw = dict(measure="shortfall_days", dimension="dependency_id", direction="descending")
+    for change in ({"unresolvable": False}, {"reason": ""}, {"reason": None}):
+        refused(run("ConstraintViolationSet", "rank", [dict(r, **change) if "shortfall_days" not in r else r
+                                                       for r in _violations()], **kw), "measure_missing")
+
+
+@pytest.mark.parametrize("reducer", ["sum", "average"])
+def test_a_sum_or_average_still_refuses_a_row_the_engine_cannot_evaluate(monkeypatch, reducer):
+    on(monkeypatch, reducer)
+    rows = EAC_ROWS + [{"program_id": "prog-3", "unresolvable": True, "reason": "no baseline"}]
+    refused(run("EstimateAtCompletion", reducer, rows, measure="eac", dimension="program_id"), "measure_missing")
+
+
+def test_an_undefined_figure_is_listed_apart_with_its_text(monkeypatch):
+    on(monkeypatch, "rank")
+    for undefined in ("no work performed", {"reason": "no work performed"}):
+        rows = EAC_ROWS + [{"program_id": "prog-3", "eac": None, "undefined": undefined}]
+        got = run("EstimateAtCompletion", "rank", rows, measure="eac", dimension="program_id",
+                  direction="ascending")
+        assert [e.iri for e in got.entries] == ["prog-1", "prog-2"]
+        assert got.without_figure == (("prog-3", "no work performed"),)
 
 
 # ---- FundingStatusGrid ------------------------------------------------------------------------------
@@ -218,7 +357,7 @@ def test_the_wrong_output_a_missing_measure_and_missing_rows_are_refused(monkeyp
     refused(run("EstimateAtCompletion", "sum", [{"program_id": "p1"}, {"program_id": "p2", "eac": 1}],
                 measure="eac", dimension="program_id", contract_unit="USD"), "measure_missing")
     # a key present with None is a member with no figure, which a sum refuses
-    refused(run("EstimateAtCompletion", "sum", [{"program_id": "p1", "eac": None}, {"program_id": "p2", "eac": 1}],
+    refused(run("EstimateAtCompletion", "sum", [{"program_id": "p1", "eac": None}, EAC_ROWS[0]],
                 measure="eac", dimension="program_id", contract_unit="USD"), "member_failed")
 
 
@@ -244,7 +383,8 @@ def test_a_measure_additive_over_the_subject_is_not_summed_over_an_attribute(mon
 
 def test_two_values_that_compare_equal_are_still_two(monkeypatch):
     on(monkeypatch, "sum")
-    rows = [{"program_id": "p1", "method_label": 1, "eac": 1}, {"program_id": "p2", "method_label": True, "eac": 2}]
+    rows = [{"program_id": "p1", "method_label": 1, "eac": 1, "value_unit": "USD"},
+            {"program_id": "p2", "method_label": True, "eac": 2, "value_unit": "USD"}]
     refused(run("EstimateAtCompletionComparison", "sum", rows, measure="eac", dimension="program_id",
                 contract_unit="USD"), "not_pinned")
 
