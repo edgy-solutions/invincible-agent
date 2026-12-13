@@ -38,7 +38,7 @@ from typing import Any, List, Literal, Optional
 import httpx
 from fastapi import FastAPI, HTTPException, Response
 from neo4j import GraphDatabase
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -323,6 +323,11 @@ class RegistrationManifest(BaseModel):
             "fuzzy match on an identifier with one of these prefixes is refused at the fan-out."
         ),
     )
+
+    # False leaves the action out of the model's list of actions; it stays registered, callable and
+    # authorized. Strict so the string "false" is a 422, not a truthy value. An older engine that
+    # omits it registers as offered.
+    offered: StrictBool = True
 
     @field_validator("id_namespaces")
     @classmethod
@@ -854,6 +859,7 @@ def _build_custom_properties(manifest: "RegistrationManifest") -> dict:
         # these are records, and ",".join would flatten them into nonsense.
         "mesh_slots":                   json.dumps([dict(s) for s in (manifest.slots or [])]),
         "mesh_id_namespaces":           ",".join(manifest.id_namespaces),
+        "mesh_offered":                 "true" if manifest.offered else "false",
     }
     # THE DISCRIMINATOR RIDES IN THE DATA. `mesh_tool_kind` is written for BOTH
     # species so a consumer never has to infer the shape from which fields
@@ -1201,6 +1207,8 @@ def _build_rel_props_for_saga(
         # the `domains` idiom rather than the `timeout_s` one -- so a provider that withdraws a
         # declaration clears it on re-registration instead of leaving the old claim on the edge.
         "id_namespaces": [str(p) for p in (manifest.id_namespaces or [])],
+        # ALWAYS written, so withdrawing the setting clears it at re-registration.
+        "offered": bool(manifest.offered),
         **({"arity": str(manifest.arity)} if manifest.arity else {}),
         # timeout_s is optional — only set when the engine declared it.
         **(
