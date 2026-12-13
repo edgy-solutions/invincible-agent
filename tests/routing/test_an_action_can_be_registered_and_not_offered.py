@@ -395,14 +395,19 @@ def test_find_compatible_verbs_never_mentions_the_setting(ontology_main):
     assert not _SETTING.search(inspect.getsource(eo.find_compatible_verbs))
 
 
-def _only_classify_reads_it(eo):
-    users = [n for n, f in vars(eo).items()
-             if inspect.iscoroutinefunction(f) and "_not_offered" in inspect.getsource(f)]
-    assert users == ["classify_predicate"], users
+def _only_these_read_it(eo):
+    """One function reads the setting; exactly two routes call it. A third reader is a new gap."""
+    readers = [n for n, f in vars(eo).items()
+               if inspect.iscoroutinefunction(f) and "_not_offered." in inspect.getsource(f)]
+    assert readers == ["_read_unoffered"], readers
+    callers = sorted(n for n, f in vars(eo).items()
+                     if inspect.iscoroutinefunction(f) and n != "_read_unoffered"
+                     and "_read_unoffered(" in inspect.getsource(f))
+    assert callers == ["_input_declared_pool", "classify_predicate"], callers
 
 
-def test_only_classify_predicate_reads_it(ontology_main):
-    _only_classify_reads_it(ontology_main)
+def test_only_the_helper_reads_it_and_only_two_routes_call_it(ontology_main):
+    _only_these_read_it(ontology_main)
 
 
 # ── 6. the supervisor ─────────────────────────────────────────────────────────────────────────
@@ -479,3 +484,157 @@ def test_the_pick_path_still_runs_an_unoffered_action(monkeypatch):
     assert posted, f"the engine was never called: {out.reason}"
     assert posted["url"] == _ENDPOINT
     assert not _SETTING.search(inspect.getsource(dd.dispatch_pre_resolved))
+
+
+# ── 7. the subject pick and follow-ons ────────────────────────────────────────────────────────
+
+def _row(iri, score, input_uri):
+    return {**_cand(iri, score), "input_uri": input_uri}
+
+
+TOP_HIDDEN = _row("mesh:verbTopHidden", 0.95, "mro:HiddenIn")
+LOWER_OFFERED = _row("mesh:verbLowerOffered", 0.90, "mro:OfferedIn")
+POOL_ROWS = [TOP_HIDDEN, LOWER_OFFERED]
+
+
+class _Pool:
+    def __init__(self, eo, monkeypatch, *, driver, rows=POOL_ROWS,
+                 served=("mro:HiddenIn", "mro:OfferedIn")):
+        self.eo, self.served_calls = eo, 0
+        monkeypatch.setattr(eo, "_NEO4J_DRIVER", driver)
+        monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", False)
+
+        async def _search(*a, **k):
+            return [dict(r) for r in rows]
+
+        async def _served(domains, include_referents=False):
+            self.served_calls += 1
+            return set(served)
+        monkeypatch.setattr(eo, "predicate_hybrid_search", _search)
+        monkeypatch.setattr(eo, "_served_class_uris", _served)
+
+    def run(self):
+        req = self.eo.ResolveRequest(query="q", user_email="a@example.invalid", domains=["D"])
+        return asyncio.run(self.eo._input_declared_pool(req, ["D"]))
+
+
+def _pool(eo, monkeypatch, unoffered=(), **kw):
+    return _Pool(eo, monkeypatch, driver=_Driver(eo, unoffered), **kw)
+
+
+def test_a_hidden_top_action_does_not_pick_the_subject(ontology_main, monkeypatch):
+    p = _pool(ontology_main, monkeypatch, unoffered={TOP_HIDDEN["verb_iri"]})
+    classes, trace = p.run()
+    assert [c["uri"] for c in classes] == ["mro:OfferedIn"]
+    assert classes[0]["via_verb"] == LOWER_OFFERED["verb_iri"]
+    assert trace["not_offered_dropped"] == 1 and trace["verb_iri"] == LOWER_OFFERED["verb_iri"]
+
+
+def test_with_nothing_hidden_the_top_action_picks_and_the_trace_is_unchanged(ontology_main, monkeypatch):
+    classes, trace = _pool(ontology_main, monkeypatch).run()
+    assert [c["uri"] for c in classes] == ["mro:HiddenIn"]
+    assert classes[0]["via_verb"] == TOP_HIDDEN["verb_iri"]
+    assert "not_offered_dropped" not in trace
+
+
+def test_every_row_hidden_is_its_own_outcome_and_no_served_lookup(ontology_main, monkeypatch):
+    p = _pool(ontology_main, monkeypatch, unoffered={r["verb_iri"] for r in POOL_ROWS})
+    assert p.run() == ([], {"reason": "only_not_offered_actions"})
+    assert p.served_calls == 0
+
+
+def test_an_empty_served_set_still_counts_the_hidden_action(ontology_main, monkeypatch):
+    p = _pool(ontology_main, monkeypatch, unoffered={TOP_HIDDEN["verb_iri"]}, served=())
+    assert p.run() == ([], {"reason": "served_lookup_empty", "not_offered_dropped": 1})
+    assert p.served_calls == 1
+
+
+@pytest.mark.parametrize("driver_kind", ["failed", "none"])
+def test_an_unreadable_setting_keeps_every_row_and_warns_once(ontology_main, monkeypatch, caplog, driver_kind):
+    eo = ontology_main
+    driver = _Driver(eo, [TOP_HIDDEN["verb_iri"]], fail=True) if driver_kind == "failed" else None
+    p = _Pool(eo, monkeypatch, driver=driver)
+    with caplog.at_level(logging.WARNING):
+        classes, trace = p.run()
+    assert classes[0]["via_verb"] == TOP_HIDDEN["verb_iri"] and "not_offered_dropped" not in trace
+    assert len([x for x in caplog.records if "not-offered" in x.getMessage()]) == 1
+
+
+def test_a_dropped_action_is_never_named_in_the_result(ontology_main, monkeypatch):
+    p = _pool(ontology_main, monkeypatch, unoffered={TOP_HIDDEN["verb_iri"]})
+    classes, trace = p.run()
+    text = repr(classes) + repr(trace)
+    assert TOP_HIDDEN["verb_iri"] not in text and "HiddenIn" not in text
+
+
+PARENT = _cand("mesh:verbParent", 0.9)
+KID = _cand("mesh:verbKid", 0.8)
+PAIR = [PARENT, KID]
+_PAIR_IRIS = [c["verb_iri"] for c in PAIR]
+
+
+def _kid_run(eo, monkeypatch, unoffered, compat="follow_on", **kw):
+    w = _world(eo, monkeypatch, unoffered=unoffered, cands=PAIR, pick=KID["verb_iri"], **kw)
+    r = w.run(compatible_verb_iris=_PAIR_IRIS,
+              follow_on_of={KID["verb_iri"]: PARENT["verb_iri"]},
+              verb_compatibility={KID["verb_iri"]: compat})
+    return w, r
+
+
+def test_a_pair_hidden_through_the_parent_asks_neither_the_search_nor_the_model(ontology_main, monkeypatch):
+    w, r = _kid_run(ontology_main, monkeypatch, {PARENT["verb_iri"]})
+    assert sorted(r.not_offered_verb_iris) == sorted(_PAIR_IRIS)
+    assert w.searches == [] and w.baml.calls == [] and r.classify_called is False
+
+
+def test_a_follow_on_of_an_offered_parent_keeps_its_for_each_row_text(ontology_main, monkeypatch):
+    w, _ = _kid_run(ontology_main, monkeypatch, ())
+    assert KID["verb_iri"] in w.enum and "FOR EACH ROW OF" in w.enum[KID["verb_iri"]]
+
+
+def test_a_follow_on_of_a_hidden_parent_is_left_out_and_the_parent_never_named(ontology_main, monkeypatch):
+    # A third offered action keeps the model asked, so the enum text can be read.
+    eo = ontology_main
+    w = _world(eo, monkeypatch, unoffered={PARENT["verb_iri"]}, cands=[*PAIR, CONTROL],
+               pick=CONTROL["verb_iri"])
+    r = w.run(compatible_verb_iris=[*_PAIR_IRIS, CONTROL["verb_iri"]],
+              follow_on_of={KID["verb_iri"]: PARENT["verb_iri"]},
+              verb_compatibility={KID["verb_iri"]: "follow_on"})
+    assert set(w.enum) == {CONTROL["verb_iri"]}
+    assert PARENT["verb_iri"] not in repr(w.full_enum)
+    assert sorted(r.not_offered_verb_iris) == sorted(_PAIR_IRIS)
+    assert w.searches[0]["verb_iris"] == [CONTROL["verb_iri"]]
+
+
+def test_a_follow_on_compatible_in_its_own_right_stays_offered(ontology_main, monkeypatch):
+    eo = ontology_main
+    # Pick the third action: choosing a follow-on is refused later and that path names nothing.
+    w = _world(eo, monkeypatch, unoffered={PARENT["verb_iri"]}, cands=[*PAIR, CONTROL],
+               pick=CONTROL["verb_iri"])
+    r = w.run(compatible_verb_iris=[*_PAIR_IRIS, CONTROL["verb_iri"]],
+              follow_on_of={KID["verb_iri"]: PARENT["verb_iri"]},
+              verb_compatibility={KID["verb_iri"]: "subject"})
+    assert set(w.enum) == {KID["verb_iri"], CONTROL["verb_iri"]}
+    assert PARENT["verb_iri"] not in repr(w.full_enum)
+    assert r.not_offered_verb_iris == [PARENT["verb_iri"]]
+
+
+def test_a_refused_follow_on_pick_still_names_what_was_withheld(ontology_main, monkeypatch):
+    eo = ontology_main
+    w = _world(eo, monkeypatch, unoffered={HIDDEN["verb_iri"]}, cands=[*PAIR, HIDDEN],
+               pick=KID["verb_iri"])
+    r = w.run(compatible_verb_iris=[*_PAIR_IRIS, HIDDEN["verb_iri"]],
+              follow_on_of={KID["verb_iri"]: PARENT["verb_iri"]},
+              verb_compatibility={KID["verb_iri"]: "follow_on"})
+    assert r.resolved_verb_iri == "UNKNOWN" and w.baml.calls, "the pick was not refused after a model call"
+    assert r.not_offered_verb_iris == [HIDDEN["verb_iri"]]
+
+
+def test_a_failed_read_offers_the_follow_on_too(ontology_main, monkeypatch):
+    eo = ontology_main
+    w = _World(eo, monkeypatch, driver=_Driver(eo, [PARENT["verb_iri"]], fail=True), cands=PAIR,
+               pick=KID["verb_iri"])
+    r = w.run(compatible_verb_iris=_PAIR_IRIS,
+              follow_on_of={KID["verb_iri"]: PARENT["verb_iri"]},
+              verb_compatibility={KID["verb_iri"]: "follow_on"})
+    assert set(w.enum) == set(_PAIR_IRIS) and r.not_offered_verb_iris == []
