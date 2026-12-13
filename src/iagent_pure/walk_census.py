@@ -374,7 +374,7 @@ def routing_of(result: dict) -> dict:
     routing. The fleet was routing correctly the entire time, at 0.92 to the right engine.
 
     **A broken matcher returns zero, and zero reads as a finding.** That is why `judge` reports
-    an absent projection as an instrument failure rather than as a verb that was empty.
+    an absent projection as an absent projection rather than as a verb that was empty.
     """
     for ev in reversed(result.get("events") or []):
         if ev.get("event") == "route_decision" and isinstance(ev.get("data"), dict):
@@ -465,12 +465,48 @@ def components_of(result: dict) -> list[dict]:
     return [c for c in (final.get("components") or []) if isinstance(c, dict)]
 
 
+def _no_routing_reasons(result: dict) -> list[str]:
+    """What was observed when no routing projection arrived. Observations only, no verdict on
+    which side is at fault: a turn that ended before it was routed and a runner that misread the
+    stream look the same from here.
+
+    The saved answer's `failure_cause` is what tells them apart (the gateway writes `exception`,
+    `where` and `step`), so it is printed, or its absence is. Its free-text `message` is not:
+    census output is committed, and that text is whatever the failing side put in it.
+    """
+    names: dict[str, int] = {}
+    for ev in result.get("events") or []:
+        name = str(ev.get("event"))
+        names[name] = names.get(name, 0) + 1
+    seen = ", ".join(n if c == 1 else f"{n} x{c}" for n, c in names.items()) or "none"
+    out = [
+        "NO route_decision EVENT ARRIVED — nothing else about this answer was judged. "
+        "This says what was seen, not which side is at fault.",
+        f"events seen: {seen}",
+    ]
+    if result.get("resolved_intent_error"):
+        out.append(f"saved answer not read: {result['resolved_intent_error']}")
+        return out
+    ri = result.get("resolved_intent")
+    if not isinstance(ri, dict):
+        out.append("saved answer not read: the runner recorded neither it nor an error")
+        return out
+    cause = ri.get("failure_cause")
+    if isinstance(cause, dict) and cause:
+        out.append("saved answer's failure_cause: " + ", ".join(
+            f"{k}={cause.get(k)!r}" for k in ("exception", "where", "step")))
+    else:
+        out.append("saved answer records no failure_cause")
+    return out
+
+
 def judge(row: CensusRow, result: dict) -> tuple[str, list[str]]:
     """Compare one answer against one row. Returns (PASS|FAIL, reasons).
 
-    THE INSTRUMENT SPEAKS FIRST. If there is no routing projection, this says so and says it is
-    an instrument failure — because "the runner could not see where the question went" and "the
-    question went nowhere" are different facts, and only one of them is about the fleet.
+    ROUTING IS READ FIRST. If there is no routing projection, the row fails and the reasons say
+    what arrived instead and nothing more — because "the runner could not see where the question
+    went" and "the question went nowhere" are different facts, and this runner cannot tell them
+    apart from the stream alone.
     """
     why: list[str] = []
     routing = routing_of(result)
@@ -479,15 +515,12 @@ def judge(row: CensusRow, result: dict) -> tuple[str, list[str]]:
     verbs = verb_names(routing)
 
     if not routing:
-        # AND NOTHING ELSE IS SAID. Continuing would add "archetype [] lacks X" and
+        # AND NOTHING ELSE IS JUDGED. Continuing would add "archetype [] lacks X" and
         # "disposition 'none'" — findings about the fleet, derived from an answer this runner
         # could not read. An instrument that cannot see reports that it cannot see; it does not
         # also report what it failed to observe. (This seal's own fixture caught the first
         # version doing exactly that.)
-        return FAIL, [
-            "NO route_decision EVENT — the runner could not read where this question went. "
-            "This is an INSTRUMENT failure, not a routing failure; do not read it as a miss."
-        ]
+        return FAIL, _no_routing_reasons(result)
 
     # WHAT ACTUALLY HAPPENED, decided before it is judged. A runner that only checks whether the
     # expected thing happened cannot report what did, and "not drawn" is a far poorer finding
