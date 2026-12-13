@@ -17,6 +17,8 @@
 | 7 | #773 | `61930a6e` | fin | A finance question's relative period is picked from that list by the model; planning keeps its anchor |
 | 8 | #767 | `cdbe7a0e` | fin | Finance cards declare where a figure came from; the two EAC-named summary fields and the stray verdict are gone |
 
+**Settings that existed only on the cluster are now in `values-sandbox.yaml`.** Twelve environment entries, on five Deployments and three StatefulSets, had been set by hand. No live value changes: each rendered value equals the one running today. They are `KEYCLOAK_TOKEN_URL` (data analyst), `ENABLE_DISPOSITION_AUTHZ` (engine A), `CENTRAL_GATEWAY_URL` (dag-tools code location), `DAGSTER_GRPC_TIMEOUT_SECONDS` (Dagster webserver and daemon), `ENABLE_MODULES` (Weaviate), `ENABLE_DATA_WRITE` and `ENABLE_UPDATE` (Fuseki), and four `KC_HOSTNAME*` entries (Keycloak). `weaviate.env`, `fuseki.env`, `keycloak.env` and `dagster.grpcTimeoutSeconds` are new keys for them; unset, they render nothing, so another site's render does not change.
+
 ## 0.4.100 — 2026-12-12
 
 **0.4.100 is 0.4.99 (`6433a875`) plus the 21 merges below, `6433a875..ede599cf`, in the order they landed, and the cortex pin in this cut's first commit.** By Chris's decision of 2026-12-12 it is cut from master with everything on it. It was opened as a small release and is no longer one: it turns two settings on in the sandbox (re-runs and no planning call), changes what an answer says about itself, and moves the fleet's SDK. None of it is rolled.

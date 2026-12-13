@@ -572,6 +572,9 @@ dagster:
     # supervisor_query_job max 1396s; ingest_ontology_job max 341s. 3600 is ~1.9x the longest
     # legitimate run. 0 disables the bound (the pre-chart hand-made config had none).
     maxRuntimeSeconds: 3600
+  # DAGSTER_GRPC_TIMEOUT_SECONDS on the webserver and the daemon: how long each waits for a code
+  # location to answer. Unset leaves Dagster's own default.
+  grpcTimeoutSeconds: null
   webserver:
     enabled: true
     replicas: 1
@@ -2412,6 +2415,8 @@ weaviate:
     size: 5Gi
   grpcEnabled: true
   grpcServicePort: 50051
+  # Extra environment for the Weaviate container, name: value.
+  env: {}
 
 # Point the fleet at a Weaviate outside this release (e.g. a shared instance in
 # an infra namespace). Set `weaviate.enabled: false` and fill these in.
@@ -2432,6 +2437,8 @@ fuseki:
     tag: "5.5.0"   # pin to sandbox-tested + mirrored version (was "latest" — no :latest exists in the airgapped mirror)
   auth:
     adminPassword: ""
+  # Extra environment for the Fuseki container, name: value.
+  env: {}
   persistence:
     enabled: true
     storageClass: ""
@@ -2477,6 +2484,8 @@ keycloak:
   auth:
     adminUser: "admin"
     adminPassword: ""
+  # Extra environment for the Keycloak container, name: value.
+  env: {}
   realm: "invincible-agent"
   # Client secret for the iagent-review-starter service account (the extraction->review sensor's
   # client-credentials identity). This ONE value feeds BOTH the client `secret` in the realm import
