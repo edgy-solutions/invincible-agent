@@ -251,6 +251,9 @@ def account_from_results(results: list) -> dict:
             entry = account_entry(r, [], task=i)
         for a in entry["asks"]:
             a["task"] = i
+        for c in entry["conditions"]:
+            if c["status"] == APPLIED:
+                c["task"] = i   # which ask the periods belong to, for the renderer
         asks.extend(entry["asks"])
         conditions.extend(entry["conditions"])
         if entry["shown"]:
@@ -269,16 +272,37 @@ def _stop(s: str) -> str:
     return s if s.endswith((".", "!", "?")) else s + "."
 
 
+def _applied_text(c: dict) -> Optional[str]:
+    """The words of an applied condition: only where the engine said which periods it used."""
+    if c.get("code") == TO_DATE_FROM and c.get("periods"):
+        return f"Figures to date count from {c['periods'][0]}."
+    said = str(c.get("detail") or "").strip()
+    return _stop(said[0].upper() + said[1:]) if said else None
+
+
+def _applied_lines(account: dict) -> list:
+    """Each applied condition's words once. In an answer to several asks, a line that is not true of every
+    answered ask names the ones it belongs to."""
+    tasks_of: dict = {}
+    for c in account.get("conditions") or []:
+        text = _applied_text(c) if c.get("status") == APPLIED else None
+        if text:
+            tasks_of.setdefault(text, set()).add(c.get("task"))
+    answered = {a.get("task"): str(a.get("ask") or "").rstrip("?.! \t\r\n")
+                for a in account.get("asks") or [] if a.get("status") == ANSWERED}
+    lines = []
+    for text, tasks in tasks_of.items():
+        names = [answered[t] for t in answered if t in tasks and answered[t]]
+        if len(answered) > 1 and names and not tasks >= set(answered):
+            text = text.rstrip(".") + " (for " + " and ".join(f'"{n}"' for n in names) + ")."
+        lines.append(text)
+    return lines
+
+
 def render_account(account: dict) -> str:
     lines: list = []
     for c in account.get("conditions") or []:
         if c.get("status") != NOT_APPLIED:
-            # An applied condition is worded only where the engine said which periods it used.
-            if c.get("code") == TO_DATE_FROM and c.get("periods"):
-                lines.append(f"Figures to date count from {c['periods'][0]}.")
-            elif c.get("detail"):
-                said = str(c["detail"]).strip()
-                lines.append(_stop(said[0].upper() + said[1:]))
             continue
         spoken = c.get("spoken")
         periods = c.get("periods")
@@ -293,6 +317,7 @@ def render_account(account: dict) -> str:
             lines.append(f'{subject} was not applied: {_stop(c["detail"])}')
         else:
             lines.append(f"{subject} was not applied.")
+    lines.extend(_applied_lines(account))
     sh = account.get("shown")
     if sh:
         lines.append(f"Showing {sh['count']} of {sh['of']}.")

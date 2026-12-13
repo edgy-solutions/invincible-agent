@@ -30,7 +30,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from agent_fleet.finance_agent import measures, seed  # noqa: E402
-from iagent_pure.answer_account import account_entry, render_account  # noqa: E402
+from iagent_pure.answer_account import account_entry, account_from_results, render_account  # noqa: E402
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import (  # noqa: E402,F401
     ALICE, ONE, ROW_URN, _two_programs, _world, world,
 )
@@ -57,6 +57,7 @@ K = Decimal(1000)
 WINDOWS = [ALL[4:], ALL[3:], [ALL[5]], [ALL[1], ALL[4]], ALL[:3], None]
 windows = pytest.mark.parametrize("window", WINDOWS, ids=lambda w: "none" if w is None else "+".join(x[-2:] for x in w))
 LATE = ALL[4:]
+EARLY = ALL[:3]
 
 TO_DATE = ("fin_burn_rate", "fin_performance_indices", "fin_eac_calculation", "fin_eac_comparison",
            "fin_tcpi", "fin_vac_cpi")
@@ -256,6 +257,33 @@ def test_8_a_phrase_that_was_lost_is_not_also_called_unasked(ask):
     lost = [{"name": "window", "reason": "not_extracted", "spoken": "last quarter", "stage": "not_extracted"}]
     said = render_account(account_entry({"sub_query": "q", "expert_response": env}, lost))
     assert said == f'This covers FY26-01 to FY26-06; "last quarter" was not applied.\n{START}'
+
+
+def _parts(ask, *parts):
+    """What the person reads for an answer to several asks: (question, measure, window) each."""
+    return render_account(account_from_results(
+        [{"sub_query": q, "expert_response": ask(fn, window)[1]} for q, fn, window in parts]))
+
+
+def test_8_two_parts_over_the_same_periods_say_so_once(ask):
+    assert _parts(ask, ("What is the burn rate?", "fin_burn_rate", LATE),
+                  ("What is the cost index?", "fin_performance_indices", LATE)) == \
+        f"Periods asked: FY26-05, FY26-06.\n{START}"
+
+
+def test_8_two_parts_over_different_periods_say_which_is_which(ask):
+    assert _parts(ask, ("What is the burn rate?", "fin_burn_rate", LATE),
+                  ("What is the cost index?", "fin_performance_indices", EARLY)) == (
+        'Periods asked: FY26-05, FY26-06 (for "What is the burn rate").\n'
+        f"{START}\n"
+        'Periods asked: FY26-01, FY26-02, FY26-03 (for "What is the cost index").')
+
+
+def test_8_a_start_that_is_one_parts_only_names_that_part(ask):
+    assert _parts(ask, ("What is the burn rate?", "fin_burn_rate", LATE),
+                  ("What drove the variance?", "fin_variance_analysis", LATE)) == (
+        "Periods asked: FY26-05, FY26-06.\n"
+        'Figures to date count from FY26-01 (for "What is the burn rate").')
 
 
 # -- over the dataset ------------------------------------------------------------------------------------
