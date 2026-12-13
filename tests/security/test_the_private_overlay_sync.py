@@ -482,10 +482,10 @@ def test_a_stream_that_cannot_encode_a_character_neither_hangs_nor_leaks(tmp_pat
 # ------------------------------------------------------------------ D: the note in topaz_sync.py
 
 
-def _topaz_sync():
+def _topaz_sync(monkeypatch):
     spec = importlib.util.spec_from_file_location("topaz_sync_under_test", _SYNC / "topaz_sync.py")
     mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
+    monkeypatch.setitem(sys.modules, spec.name, mod)
     spec.loader.exec_module(mod)
     return mod
 
@@ -496,7 +496,7 @@ class _Stop(Exception):
 
 def _run_topaz_sync_to_the_connection(monkeypatch, capsys, policy_dir: Path):
     """Run topaz_sync.main as far as the connection, which is replaced by a stop: none is opened."""
-    ts = _topaz_sync()
+    ts = _topaz_sync(monkeypatch)
 
     class NoConnection:
         def __init__(self, *a, **k):
@@ -517,8 +517,8 @@ def test_a_declaring_policy_prints_the_note_and_a_composed_one_does_not(tmp_path
     assert "private overlay" not in cap.err
 
 
-def test_the_note_counts_what_the_policy_declares(tmp_path):
-    ts = _topaz_sync()
+def test_the_note_counts_what_the_policy_declares(tmp_path, monkeypatch):
+    ts = _topaz_sync(monkeypatch)
     assert ts.private_overlay_rows(POLICY) == 1
     assert ts.private_overlay_rows(_policy_copy(tmp_path, drop_block=True)) == 0
     assert ts.private_overlay_rows(tmp_path / "nowhere") == 0

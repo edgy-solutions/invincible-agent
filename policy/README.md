@@ -92,6 +92,11 @@ python policy/sync/topaz_sync.py \
     --policy-dir policy/
 ```
 
+**This policy declares a private overlay, so do not use the second command for it.** Run
+`sync/overlay_sync.py` instead (see "A private overlay of one `users` row" below): the plain sync
+removes the overlay person's memberships. On a fresh cluster, run the first command and then
+`overlay_sync.py`.
+
 Idempotent — same input twice is a no-op. `--load-manifest` on a
 cluster with an existing (identical) manifest is safe.
 
@@ -197,6 +202,10 @@ python policy/sync/overlay_sync.py --overlay FILE --check-only   # compose, vali
 python policy/sync/overlay_sync.py --overlay FILE --topaz-url URL # dry run: the plan, nothing written
 python policy/sync/overlay_sync.py --overlay FILE --topaz-url URL --apply
 ```
+
+The chart's seed CronJob (`topazSeed`, off by default) runs the plain `topaz_sync.py`, hourly unless
+its schedule is changed. Keep it off wherever this policy is used: its first run would remove that
+person's memberships.
 
 It refuses an overlay that carries anything but `users` rows, a row whose groups or default differ
 from the declaration, an id already in this tree, or a file inside a git checkout. It never prints

@@ -240,6 +240,10 @@ Confirm after login with `GET /me/entitlements`.
   Or `topazSeed.enabled=true` with `policySource.type=image` — the CronJob runs the same
   sync on a schedule. `topazSeed.loadManifest:true` loads the ReBAC manifest every run,
   **retiring the old manual `--load-manifest` extract-and-port-forward step**.
+
+  **If `policy/users.yaml` declares a `private_overlay` (this repo's does), use neither.** Run
+  `policy/sync/overlay_sync.py` instead: the plain sync and the CronJob both remove the overlay
+  person's memberships. See "A private overlay of one `users` row" in `policy/README.md`.
 - **Work / private (git overlay, reconciled):** set
   ```yaml
   topazSeed:
