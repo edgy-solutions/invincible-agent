@@ -190,8 +190,9 @@ def test_5_a_variance_of_two_months_is_still_those_two_months(ask):
     """Not to date, and not changed: a variance over a window is that window's own."""
     root = rows_of(ask("fin_variance_analysis", LATE))[0]
     assert root["acwp"] == 2810000 and root["bcwp"] == 2200000
+    # The ranking leaves out an account with no variance, so its rows add up to the variance and not to the spend.
     rows = rows_of(ask("fin_variance_drivers", LATE, top_n=1000))
-    assert sum(r["acwp"] for r in rows) == 2810000
+    assert sum(Decimal(str(r["value"])) for r in rows) == 2200000 - 2810000
 
 
 # -- the verdict -----------------------------------------------------------------------------------------
@@ -222,9 +223,17 @@ def test_7_every_to_date_answer_states_its_periods_and_where_to_date_starts(ask,
     assert env["to_date_from"] == FIRST
 
 
-@pytest.mark.parametrize("fn", PERIOD_ONLY)
+@pytest.mark.parametrize("fn", [f for f in PERIOD_ONLY if f != "fin_funding_status"])
 def test_7_an_answer_with_no_to_date_figure_names_no_start(ask, fn):
     status, env = ask(fn, LATE)
+    assert status == 200, env
+    assert env["window"] == LATE and "to_date_from" not in env
+
+
+def test_7_the_funding_status_names_no_start(monkeypatch):
+    """Over the seed only: the funding status does not read a catalogued dataset."""
+    monkeypatch.setattr(engine, "can_view_program", lambda *a, **k: True)
+    status, env = over_the_seed("fin_funding_status", LATE)
     assert status == 200, env
     assert env["window"] == LATE and "to_date_from" not in env
 
