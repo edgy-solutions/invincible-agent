@@ -3,15 +3,17 @@
 Owner: invincible-agent/lane/01. The source is `scripts/test_lock/` in invincible-agent; the
 installed copy, which every project on this machine runs, is `~/.test-lock/lock.py` (put there by
 `scripts/test_lock/install.py`). Its state lives under `~/.test-lock/state` unless TEST_LOCK_DIR
-names another base. Standard library only; Windows. Every lane of every project uses it for every
-test run: pytest, vitest and dag-tools suites, single files included.
+names another base. Standard library only; Windows and Linux, one file, the same commands. Every
+lane of every project uses it for every test run: pytest, vitest and dag-tools suites, single
+files included.
 
     <any python 3.10+> -I lock.py run --lane invincible-agent/lane/01 --what "text" --expect 4m -- CMD [ARGS...]
     <any python 3.10+> -I lock.py status
     <any python 3.10+> -I lock.py withdraw TICKET
 
-`run` exits with CMD's own code. Its own codes: 2 bad usage, 70 the lock could not be let go,
-75 not run (withdrawn, or --max-wait passed), 124 stopped at 3x the estimate.
+`run` exits with CMD's own code. Its own codes: 2 bad usage (also: a system that is neither
+Windows nor Linux), 70 the lock could not be let go, 75 not run (withdrawn, or --max-wait passed),
+124 stopped at 3x the estimate, 127 the command could not start.
 
 THE LOG has one line format, lane first, and `what` is always last:
     <UTC> <lane> waits     <ticket> expect=240s stop=720s ahead=2 what="..."
@@ -20,29 +22,29 @@ THE LOG has one line format, lane first, and `what` is always last:
     <UTC> <lane> release   <ticket> rc=gone pid=P exe=python.exe ppid=Q holder_pid=D why="..."
     <UTC> <lane> withdraws <ticket> why="..."
     <UTC> <lane> vanished  <ticket> holder_pid=D seen_by=P what="..."
-pid/exe/ppid name the process that took or removed the lock. `vanished` is the alarm: the lock
-directory went while its holder still ran, and nothing here removed it.
+pid/exe/ppid name the process that took or removed the lock. `vanished` is the alarm: the lock's
+mark (Windows: the directory `pytest.lock`; Linux: the lock file) went while its holder still
+ran, and nothing here removed it.
 
 HOW IT WAITS. Nobody reads the log to wake. A run leaves a ticket file and waits on the PROCESSES
 of the tickets ahead of it, on the holder's process, and on change notifications for the two
-directories. A lane that dies in line, or is stopped, is out of the line at once.
+directories (Windows) or a half-second poll (Linux). A lane that dies in line, or is stopped, is
+out of the line at once.
 
-HOW IT EXCLUDES. `mkdir pytest.lock` in the base directory. Exclusion holds only between users of
-the SAME base directory: an older holder on its own base does not exclude this tool, which is why
-`install.py --retire` guards the old base and swaps the old file for the forwarder in one step.
-The tickets only decide the order. The holder also keeps `pytest.lock/held`
-open, without delete sharing, for the whole hold: while it runs, `rmdir` and `rm -rf` of the
-directory fail ("not empty"). A hand-made `mkdir; run; rmdir` can no longer remove a live holder's
-directory. When the holder's process dies, Windows closes the handle and the directory is
-removable again.
+HOW IT EXCLUDES. A KERNEL LOCK held for the life of the run: Windows a byte-range lock on
+`pytest.lock.kernel`, Linux `flock` on `linux.lock`. The system frees it when the holder's process
+dies, and nothing can take it from a live holder. The tickets only decide the order. Exclusion
+holds only between users of the SAME base directory: an older holder on its own base does not
+exclude this tool, which is why `install.py --retire` guards the old base and swaps the old file
+for the forwarder in one step.
+  Windows also keeps the directory `pytest.lock` with `held` in it, open without delete sharing,
+for the whole hold: an older lock.py already running, and a hand-made `mkdir`, are still excluded,
+and `rmdir` / `rm -rf` of a live holder's directory fail. A directory this tool did not make is
+never removed.
+  Linux has no directory: the mark is the lock file itself, and its inode is in the owner record.
 
-A DEAD HOLDER. The lock directory of a holder whose process is gone is taken over, and logged,
-but only if this tool made that very directory (its NTFS file id is in pytest.lock.owner). A
-directory made by an older form is never removed.
-
-Not covered: an older-form waiter has no ticket, so this tool does not see its place in line. And
-a process that dies between its mkdir and its owner record, a few milliseconds, leaves a directory
-that reads as an older form's: tell lane 01, who clears it by hand after looking.
+A DEAD HOLDER is cleared only by a process that holds the kernel lock, so a record cannot go
+stale. It is cleared and logged only if it describes the mark that is there now.
 """
 from __future__ import annotations
 
@@ -58,9 +60,9 @@ import shutil
 import subprocess
 import sys
 import time
-from ctypes import wintypes as W
 from pathlib import Path
 
+WINDOWS = os.name == "nt"
 
 
 def default_base() -> Path:
@@ -74,69 +76,344 @@ LANE = re.compile(r"^[a-z0-9][\w.-]*(/[A-Za-z0-9][\w.-]*)+$")
 EVENT = re.compile(r"(?i)\b(lane\S*|fin|saf|gov|perf|cortex)['\"]?\s+(waits|take|release|withdraws)\b"
                    r"|\b(release|take|waits|withdraws)\s+lane")
 
-k = C.WinDLL("kernel32", use_last_error=True)
+# -- the platform layer: both blocks define the same names ---------------------------------------
+# open_process(pid, born): truthy while that very process runs; None when gone; -1 when it can't
+#   be told. close_process(h) closes a Windows handle (nothing on Linux); takes None and -1.
+# me(), parent_pid(pid), kernel_path(base), kernel_try(path) -> fd | None, append(path, data),
+#   Short(base) (a context manager: the short mutex), Wake(dirs): arm / wait / close.
+#   kernel_free(fd) and who() are below, the same on both.
+if WINDOWS:
+    import msvcrt
+    from ctypes import wintypes as W
 
+    k = C.WinDLL("kernel32", use_last_error=True)
 
-def _sig(name, res, *args):
-    f = getattr(k, name)
-    f.restype, f.argtypes = res, list(args)
-    return f
+    def _sig(name, res, *args):
+        f = getattr(k, name)
+        f.restype, f.argtypes = res, list(args)
+        return f
 
+    _OpenProcess = _sig("OpenProcess", W.HANDLE, W.DWORD, W.BOOL, W.DWORD)
+    _CloseHandle = _sig("CloseHandle", W.BOOL, W.HANDLE)
+    _GetProcessTimes = _sig("GetProcessTimes", W.BOOL, W.HANDLE, *([C.POINTER(W.FILETIME)] * 4))
+    _WaitOne = _sig("WaitForSingleObject", W.DWORD, W.HANDLE, W.DWORD)
+    _WaitMany = _sig("WaitForMultipleObjects", W.DWORD, W.DWORD, C.POINTER(W.HANDLE), W.BOOL, W.DWORD)
+    _FirstChange = _sig("FindFirstChangeNotificationW", W.HANDLE, W.LPCWSTR, W.BOOL, W.DWORD)
+    _NextChange = _sig("FindNextChangeNotification", W.BOOL, W.HANDLE)
+    _CloseChange = _sig("FindCloseChangeNotification", W.BOOL, W.HANDLE)
+    _CreateFile = _sig("CreateFileW", W.HANDLE, W.LPCWSTR, W.DWORD, W.DWORD, C.c_void_p, W.DWORD,
+                       W.DWORD, W.HANDLE)
+    _WriteFile = _sig("WriteFile", W.BOOL, W.HANDLE, C.c_char_p, W.DWORD, C.POINTER(W.DWORD),
+                      C.c_void_p)
+    _CreateMutex = _sig("CreateMutexW", W.HANDLE, C.c_void_p, W.BOOL, W.LPCWSTR)
+    _ReleaseMutex = _sig("ReleaseMutex", W.BOOL, W.HANDLE)
+    _CreateJob = _sig("CreateJobObjectW", W.HANDLE, C.c_void_p, W.LPCWSTR)
+    _SetJob = _sig("SetInformationJobObject", W.BOOL, W.HANDLE, C.c_int, C.c_void_p, W.DWORD)
+    _AssignJob = _sig("AssignProcessToJobObject", W.BOOL, W.HANDLE, W.HANDLE)
+    _EndJob = _sig("TerminateJobObject", W.BOOL, W.HANDLE, W.UINT)
+    _Snapshot = _sig("CreateToolhelp32Snapshot", W.HANDLE, W.DWORD, W.DWORD)
 
-_OpenProcess = _sig("OpenProcess", W.HANDLE, W.DWORD, W.BOOL, W.DWORD)
-_CloseHandle = _sig("CloseHandle", W.BOOL, W.HANDLE)
-_GetProcessTimes = _sig("GetProcessTimes", W.BOOL, W.HANDLE, *([C.POINTER(W.FILETIME)] * 4))
-_WaitOne = _sig("WaitForSingleObject", W.DWORD, W.HANDLE, W.DWORD)
-_WaitMany = _sig("WaitForMultipleObjects", W.DWORD, W.DWORD, C.POINTER(W.HANDLE), W.BOOL, W.DWORD)
-_FirstChange = _sig("FindFirstChangeNotificationW", W.HANDLE, W.LPCWSTR, W.BOOL, W.DWORD)
-_CloseChange = _sig("FindCloseChangeNotification", W.BOOL, W.HANDLE)
-_CreateFile = _sig("CreateFileW", W.HANDLE, W.LPCWSTR, W.DWORD, W.DWORD, C.c_void_p, W.DWORD,
-                   W.DWORD, W.HANDLE)
-_WriteFile = _sig("WriteFile", W.BOOL, W.HANDLE, C.c_char_p, W.DWORD, C.POINTER(W.DWORD),
-                  C.c_void_p)
-_CreateMutex = _sig("CreateMutexW", W.HANDLE, C.c_void_p, W.BOOL, W.LPCWSTR)
-_ReleaseMutex = _sig("ReleaseMutex", W.BOOL, W.HANDLE)
-_CreateJob = _sig("CreateJobObjectW", W.HANDLE, C.c_void_p, W.LPCWSTR)
-_SetJob = _sig("SetInformationJobObject", W.BOOL, W.HANDLE, C.c_int, C.c_void_p, W.DWORD)
-_AssignJob = _sig("AssignProcessToJobObject", W.BOOL, W.HANDLE, W.HANDLE)
-_EndJob = _sig("TerminateJobObject", W.BOOL, W.HANDLE, W.UINT)
-_Snapshot = _sig("CreateToolhelp32Snapshot", W.HANDLE, W.DWORD, W.DWORD)
+    INVALID = C.c_void_p(-1).value
+    NAMES = 0x1 | 0x2  # file names | directory names
+    SYNC_QUERY = 0x00100000 | 0x1000
 
-INVALID = C.c_void_p(-1).value
-NAMES = 0x1 | 0x2  # file names | directory names
-SYNC_QUERY = 0x00100000 | 0x1000
+    class _ProcEntry(C.Structure):
+        _fields_ = [("dwSize", W.DWORD), ("cntUsage", W.DWORD), ("th32ProcessID", W.DWORD),
+                    ("th32DefaultHeapID", C.c_size_t), ("th32ModuleID", W.DWORD),
+                    ("cntThreads", W.DWORD), ("th32ParentProcessID", W.DWORD),
+                    ("pcPriClassBase", C.c_long), ("dwFlags", W.DWORD), ("szExeFile", W.WCHAR * 260)]
 
+    class _Basic(C.Structure):
+        _fields_ = [("a", C.c_int64), ("b", C.c_int64), ("LimitFlags", W.DWORD), ("c", C.c_size_t),
+                    ("d", C.c_size_t), ("e", W.DWORD), ("f", C.c_size_t), ("g", W.DWORD),
+                    ("h", W.DWORD)]
 
-class _ProcEntry(C.Structure):
-    _fields_ = [("dwSize", W.DWORD), ("cntUsage", W.DWORD), ("th32ProcessID", W.DWORD),
-                ("th32DefaultHeapID", C.c_size_t), ("th32ModuleID", W.DWORD),
-                ("cntThreads", W.DWORD), ("th32ParentProcessID", W.DWORD),
-                ("pcPriClassBase", C.c_long), ("dwFlags", W.DWORD), ("szExeFile", W.WCHAR * 260)]
+    class _Extended(C.Structure):
+        _fields_ = [("Basic", _Basic), ("io", C.c_uint64 * 6), ("m", C.c_size_t * 4)]
 
-
-def parent_pid(pid: int) -> str:
-    """The parent's pid by Toolhelp32 snapshot; '?' when it can't be read."""
-    try:
-        snap = _Snapshot(0x2, 0)
-        if snap in (None, INVALID):
-            return "?"
+    def parent_pid(pid: int) -> str:
+        """The parent's pid by Toolhelp32 snapshot; '?' when it can't be read."""
         try:
-            e = _ProcEntry()
-            e.dwSize = C.sizeof(e)
-            first = k.Process32FirstW
-            first.restype, first.argtypes = W.BOOL, [W.HANDLE, C.POINTER(_ProcEntry)]
-            nxt = k.Process32NextW
-            nxt.restype, nxt.argtypes = W.BOOL, [W.HANDLE, C.POINTER(_ProcEntry)]
-            ok = first(snap, C.byref(e))
-            while ok:
-                if e.th32ProcessID == pid:
-                    return str(e.th32ParentProcessID)
-                ok = nxt(snap, C.byref(e))
+            snap = _Snapshot(0x2, 0)
+            if snap in (None, INVALID):
+                return "?"
+            try:
+                e = _ProcEntry()
+                e.dwSize = C.sizeof(e)
+                first = k.Process32FirstW
+                first.restype, first.argtypes = W.BOOL, [W.HANDLE, C.POINTER(_ProcEntry)]
+                nxt = k.Process32NextW
+                nxt.restype, nxt.argtypes = W.BOOL, [W.HANDLE, C.POINTER(_ProcEntry)]
+                ok = first(snap, C.byref(e))
+                while ok:
+                    if e.th32ProcessID == pid:
+                        return str(e.th32ParentProcessID)
+                    ok = nxt(snap, C.byref(e))
+            finally:
+                _CloseHandle(snap)
+        except Exception:
+            pass
+        return "?"
+
+    def _born(handle) -> int:
+        t = [W.FILETIME() for _ in range(4)]
+        if not _GetProcessTimes(handle, *[C.byref(x) for x in t]):
+            raise C.WinError(C.get_last_error())
+        return (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
+
+    def open_process(pid: int, born: int):
+        h = _OpenProcess(SYNC_QUERY, False, pid)
+        if not h:
+            return None if C.get_last_error() == 87 else -1
+        if _born(h) != born or _WaitOne(h, 0) == 0:
+            _CloseHandle(h)
+            return None
+        return h
+
+    def close_process(h) -> None:
+        if h not in (None, -1):
+            _CloseHandle(h)
+
+    def me() -> dict:
+        h = _OpenProcess(SYNC_QUERY, False, os.getpid())
+        try:
+            return {"pid": os.getpid(), "born": _born(h)}
         finally:
-            _CloseHandle(snap)
-    except Exception:
+            _CloseHandle(h)
+
+    def kernel_path(base: Path) -> Path:
+        return base / "pytest.lock.kernel"
+
+    def kernel_try(path) -> int | None:
+        """An fd holding the lock, or None at once. The CRT opens without delete sharing, so the
+        file cannot be deleted while it is held."""
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_BINARY | os.O_NOINHERIT)
+        except PermissionError:
+            return None
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError:
+            os.close(fd)
+            return None
+        return fd
+
+    def append(path, data: bytes) -> None:
+        h = _CreateFile(str(path), 0x4, 0x7, None, 4, 0x80, None)  # append, share all, open-always
+        if h == INVALID:
+            raise C.WinError(C.get_last_error())
+        n = W.DWORD()
+        ok = _WriteFile(h, data, len(data), C.byref(n), None)
+        _CloseHandle(h)
+        if not ok or n.value != len(data):
+            raise OSError("the lock log could not be written")
+
+    class Short:
+        """The short mutex: held for a few file operations only. Windows gives it on when a
+        process dies inside."""
+
+        def __init__(self, base: Path):
+            name = hashlib.sha256(str(base.resolve()).lower().encode()).hexdigest()[:16]
+            self.h = _CreateMutex(None, False, f"Local\\test-lock-{name}")
+            if not self.h:
+                raise C.WinError(C.get_last_error())
+
+        def __enter__(self):
+            if _WaitOne(self.h, 30000) not in (0, 0x80):
+                raise OSError("the lock tool's short mutex was not free within 30 s")
+
+        def __exit__(self, *exc):
+            _ReleaseMutex(self.h)
+
+    class Wake:
+        """Waits for a change in one of `dirs`, or the end of one of the processes."""
+
+        def __init__(self, dirs):
+            self.notes = []
+            try:
+                for d in dirs:
+                    n = _FirstChange(str(d), False, NAMES)
+                    if n == INVALID:
+                        raise C.WinError(C.get_last_error())
+                    self.notes.append(n)
+            except BaseException:
+                self.close()
+                raise
+
+        def arm(self) -> None:
+            """Re-arm BEFORE looking, so a change during the look still wakes us."""
+            for n in self.notes:
+                while _WaitOne(n, 0) == 0:
+                    _NextChange(n)
+
+        def wait(self, processes, seconds: float) -> None:
+            allh = (self.notes + list(processes))[:64]
+            arr = (W.HANDLE * len(allh))(*allh)
+            if _WaitMany(len(allh), arr, False, int(min(seconds * 1000, 2**31))) == 0xFFFFFFFF:
+                raise C.WinError(C.get_last_error())
+
+        def close(self) -> None:
+            for n in self.notes:
+                _CloseChange(n)
+            self.notes = []
+
+else:
+    import fcntl
+    import signal
+
+    PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER = 1, 36
+
+    def parent_pid(pid: int) -> str:
+        return str(os.getppid())
+
+    def _stat(pid: int):
+        """(state, starttime) from /proc/<pid>/stat, parsed after the LAST ')'; None if unreadable."""
+        try:
+            s = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return None
+        f = s[s.rindex(")") + 2:].split()
+        return f[0], f[19]  # fields 3 and 22
+
+    def _boot() -> str:
+        return Path("/proc/sys/kernel/random/boot_id").read_text()[:8]
+
+    def open_process(pid: int, born: str):
+        st = _stat(pid)
+        if st is None:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return None
+            except OSError:
+                pass
+            return -1
+        return None if st[0] in "ZX" or f"{_boot()}:{st[1]}" != born else True
+
+    def close_process(h) -> None:
         pass
-    return "?"
+
+    def me() -> dict:
+        return {"pid": os.getpid(), "born": f"{_boot()}:{_stat(os.getpid())[1]}"}
+
+    def kernel_path(base: Path) -> Path:
+        # Lanes now run everything under `flock -w 14400 -E 75 ~/.test-lock/linux.lock <cmd>`.
+        # Locking that same file makes the two forms exclude each other, so lanes can move to
+        # this tool one at a time.
+        if base.name == "state" and base.parent.name == ".test-lock":
+            return base.parent / "linux.lock"
+        return base / "linux.lock"
+
+    def kernel_try(path) -> int | None:
+        """An fd holding the lock, or None at once."""
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return None
+        try:
+            a, b = os.fstat(fd), os.stat(path)
+        except FileNotFoundError:  # removed between open and lock
+            os.close(fd)
+            return None
+        if (a.st_ino, a.st_dev) != (b.st_ino, b.st_dev):  # replaced between open and lock
+            os.close(fd)
+            return None
+        return fd
+
+    def append(path, data: bytes) -> None:
+        fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o644)
+        try:
+            n = os.write(fd, data)
+        finally:
+            os.close(fd)
+        if n != len(data):
+            raise OSError("the lock log could not be written")
+
+    class Short:
+        """The short mutex: flock on pytest.lock.short, tried every 0.02 s for up to 30 s."""
+
+        def __init__(self, base: Path):
+            self.fd = os.open(base / "pytest.lock.short", os.O_RDWR | os.O_CREAT, 0o600)
+
+        def __enter__(self):
+            end = time.monotonic() + 30
+            while True:
+                try:
+                    fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return
+                except BlockingIOError:
+                    if time.monotonic() >= end:
+                        raise OSError("the lock tool's short mutex was not free within 30 s")
+                    time.sleep(0.02)
+
+        def __exit__(self, *exc):
+            fcntl.flock(self.fd, fcntl.LOCK_UN)
+
+    class Wake:
+        def __init__(self, dirs):
+            pass
+
+        def arm(self) -> None:
+            pass
+
+        def wait(self, processes, seconds: float) -> None:
+            time.sleep(min(seconds, 0.5))
+
+        def close(self) -> None:
+            pass
+
+    def prctl(option: int, arg: int) -> None:
+        if C.CDLL(None, use_errno=True).prctl(option, arg, 0, 0, 0) != 0:
+            raise OSError(C.get_errno(), "prctl failed")
+
+    def descendants(pid: int) -> list[int]:
+        """Live (not zombie) descendants of pid, by one scan of /proc/*/stat."""
+        kids: dict[int, list[int]] = {}
+        for name in os.listdir("/proc"):
+            if name.isdigit():
+                try:
+                    s = Path(f"/proc/{name}/stat").read_text()
+                    st = s[s.rindex(")") + 2:].split()
+                except (OSError, ValueError):
+                    continue
+                if st[0] not in "ZX":
+                    kids.setdefault(int(st[1]), []).append(int(name))
+        out, todo = [], [pid]
+        while todo:
+            for c in kids.get(todo.pop(), []):
+                out.append(c)
+                todo.append(c)
+        return out
+
+    def end_tree(pid: int) -> None:
+        """SIGKILL every descendant of pid and reap what is ours, until two scans in a row find
+        none (or 30 s)."""
+        quiet, end = 0, time.monotonic() + 30
+        while quiet < 2 and time.monotonic() < end:
+            found = descendants(pid)
+            for d in found:
+                try:
+                    os.kill(d, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            while True:
+                try:
+                    if os.waitpid(-1, os.WNOHANG)[0] == 0:
+                        break
+                except ChildProcessError:
+                    break
+            quiet = 0 if found else quiet + 1
+            time.sleep(0.01)
+
+    def _gate_stop(signum, frame) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        end_tree(os.getpid())
+        os._exit(124)
+
+def kernel_free(fd: int) -> None:
+    os.close(fd)
 
 
 def who() -> str:
@@ -149,40 +426,12 @@ def utc() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-class _Basic(C.Structure):
-    _fields_ = [("a", C.c_int64), ("b", C.c_int64), ("LimitFlags", W.DWORD), ("c", C.c_size_t),
-                ("d", C.c_size_t), ("e", W.DWORD), ("f", C.c_size_t), ("g", W.DWORD),
-                ("h", W.DWORD)]
-
-
-class _Extended(C.Structure):
-    _fields_ = [("Basic", _Basic), ("io", C.c_uint64 * 6), ("m", C.c_size_t * 4)]
-
-
-def born(handle) -> int:
-    t = [W.FILETIME() for _ in range(4)]
-    if not _GetProcessTimes(handle, *[C.byref(x) for x in t]):
-        raise C.WinError(C.get_last_error())
-    return (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
-
-
-def open_process(pid: int, created: int):
-    """A handle while that very process runs; None when it is gone; -1 when it can't be read."""
-    h = _OpenProcess(SYNC_QUERY, False, pid)
-    if not h:
-        return None if C.get_last_error() == 87 else -1
-    if born(h) != created or _WaitOne(h, 0) == 0:
-        _CloseHandle(h)
-        return None
-    return h
-
-
-def me() -> dict:
-    h = _OpenProcess(SYNC_QUERY, False, os.getpid())
+def alive(o: dict):
+    """open_process for an owner record; None when it names no process."""
     try:
-        return {"pid": os.getpid(), "born": born(h)}
-    finally:
-        _CloseHandle(h)
+        return open_process(o["pid"], o["born"])
+    except (KeyError, TypeError):
+        return None
 
 
 def steady(fn):
@@ -196,33 +445,33 @@ def steady(fn):
     return fn()
 
 
+class _No(Exception):
+    """A take that is refused: someone else holds the lock, or the record says so."""
+
+
 class Lock:
+    """Two things must each fail before two holders are possible: the kernel lock, and the owner
+    record naming a live process. A taker holds the kernel lock before it reads the record, and
+    refuses while the record names a process that runs."""
+
     def __init__(self, base: Path):
         self.base = base
         self.dir = base / "pytest.lock"
+        self.kernel = kernel_path(base)
+        self.mark = self.dir if WINDOWS else self.kernel  # what says "this record is the lock now"
         self.log = base / "pytest.lock.log"
         self.owner = base / "pytest.lock.owner"
         self.queue = base / "pytest.lock.queue"
         self.queue.mkdir(parents=True, exist_ok=True)
-        self.held = None  # the handle on pytest.lock\held, open for the whole hold
+        self.held = None  # Windows: the handle on pytest.lock\held, open for the whole hold
+        self.fd = None  # the kernel lock, open for the whole hold
         self.said_vanished: set[str] = set()
-        name = hashlib.sha256(str(base.resolve()).lower().encode()).hexdigest()[:16]
-        self.mutex = _CreateMutex(None, False, f"Local\\test-lock-{name}")
-        if not self.mutex:
-            raise C.WinError(C.get_last_error())
+        self._short = Short(base)
 
     def say(self, lane: str, verb: str, rest: str) -> None:
         """One line, appended in one atomic write."""
         line = f"{utc()} {lane} {verb} {rest}\n"
-        data = line.encode("utf-8")
-        h = _CreateFile(str(self.log), 0x4, 0x7, None, 4, 0x80, None)  # append, share all, open-always
-        if h == INVALID:
-            raise C.WinError(C.get_last_error())
-        n = W.DWORD()
-        ok = _WriteFile(h, data, len(data), C.byref(n), None)
-        _CloseHandle(h)
-        if not ok or n.value != len(data):
-            raise OSError("the lock log could not be written")
+        append(self.log, line.encode("utf-8"))
         print(line, end="", flush=True)
 
     # -- the line ------------------------------------------------------------------------------
@@ -264,54 +513,108 @@ class Lock:
         return out
 
     # -- the lock ------------------------------------------------------------------------------
-    @contextlib.contextmanager
     def short(self):
-        """Held for a few file operations only, so reading the owner and acting on it is one step.
-        Windows gives it on when a process dies inside."""
-        if _WaitOne(self.mutex, 30000) not in (0, 0x80):
-            raise OSError("the lock tool's short mutex was not free within 30 s")
+        """Held for a few file operations only, so reading the owner and acting on it is one step."""
+        return self._short
+
+    def mark_id(self) -> int | None:
         try:
-            yield
-        finally:
-            _ReleaseMutex(self.mutex)
+            return steady(lambda: os.stat(self.mark)).st_ino
+        except FileNotFoundError:
+            return None
 
     def holder(self) -> dict | None:
-        """The owner record, only if it describes the directory that is there now."""
+        """The owner record, only if it describes the mark that is there now."""
         try:
             o = json.loads(steady(lambda: self.owner.read_text(encoding="utf-8")))
             if o.get("released"):
                 return None
-            return o if steady(lambda: os.stat(self.dir)).st_ino == o["dir_id"] else None
+            return o if self.mark_id() == o["dir_id"] else None
         except (FileNotFoundError, ValueError, KeyError):
             return None
+
+    def raw_owner(self) -> dict | None:
+        try:
+            return json.loads(steady(lambda: self.owner.read_text(encoding="utf-8")))
+        except (FileNotFoundError, ValueError):
+            return None
+
+    def in_use(self) -> bool:
+        with self.short():
+            if WINDOWS and self.dir.exists():
+                return True
+            fd = kernel_try(self.kernel)
+            if fd is None:
+                return True
+            kernel_free(fd)
+            return False
 
     def try_take(self, lane: str, ticket: str) -> bool:
         with self.short():
             return self._try_take(lane, ticket)
 
     def _try_take(self, lane: str, ticket: str) -> bool:
-        try:
-            os.mkdir(self.dir)
-        except (FileExistsError, PermissionError):  # PermissionError: the old one is being deleted
+        fd = kernel_try(self.kernel)
+        if fd is None:
             return False
+        made = tmp = None
         try:
-            rec = {**me(), "lane": lane, "ticket": ticket, "dir_id": os.stat(self.dir).st_ino,
-                   "taken": utc()}
-            tmp = self.base / f"pytest.lock.owner.{ticket}.tmp"
-            tmp.write_text(json.dumps(rec), encoding="utf-8")
-            steady(lambda: os.replace(tmp, self.owner))
-            self._hold()
-        except BaseException:
-            # this call made it: never leave a directory nobody owns
-            self._drop_held()
-            os.rmdir(self.dir)
+            o = self.raw_owner()
+            if o and not o.get("released") and o.get("ticket") != ticket:
+                h = alive(o)
+                close_process(h)
+                if h not in (None, -1):  # an older lock.py still running, or the mark was removed
+                    raise _No
+                if self.holder():  # its holder is dead
+                    if not self._let_go(o["ticket"]):
+                        raise _No
+                    self.say(o["lane"], "release",
+                             f'{o["ticket"]} rc=gone {who()} holder_pid={o["pid"]} '
+                             'why="its process is gone"')
+            if WINDOWS:
+                if self.dir.exists():
+                    # With `held`: this tool's, and no live run has it (we hold the kernel lock).
+                    # Without: an older form's or hand-made, never removed.
+                    if not (self.dir / "held").exists():
+                        raise _No
+                    try:
+                        steady((self.dir / "held").unlink)
+                        steady(lambda: os.rmdir(self.dir))
+                    except OSError:
+                        raise _No
+                # Made whole and renamed in, so a death leaves no directory that reads as an older form's.
+                tmp = self.base / f"pytest.lock.{ticket}.tmp"
+                os.mkdir(tmp)
+                (tmp / "held").write_bytes(b"")
+                try:
+                    os.rename(tmp, self.dir)
+                except (FileExistsError, PermissionError):
+                    raise _No
+                made = True
+                self._hold()
+            rec = {**me(), "lane": lane, "ticket": ticket, "taken": utc(),
+                   "dir_id": os.stat(self.dir).st_ino if WINDOWS else os.fstat(fd).st_ino}
+            tmp2 = self.base / f"pytest.lock.owner.{ticket}.tmp"
+            tmp2.write_text(json.dumps(rec), encoding="utf-8")
+            steady(lambda: os.replace(tmp2, self.owner))
+        except BaseException as e:
+            with contextlib.suppress(OSError):
+                if made:
+                    self._drop_held()
+                    os.rmdir(self.dir)
+                if tmp:
+                    shutil.rmtree(tmp, ignore_errors=True)
+            kernel_free(fd)
+            if isinstance(e, _No):
+                return False
             raise
+        self.fd = fd
         return True
 
     def _hold(self) -> None:
         """Keep pytest.lock/held open, read/write sharing but NOT delete sharing, until we let go
         or die: nobody can delete `held`, so nobody can remove the directory."""
-        h = _CreateFile(str(self.dir / "held"), 0xC0000000, 0x3, None, 2, 0x80, None)
+        h = _CreateFile(str(self.dir / "held"), 0xC0000000, 0x3, None, 3, 0x80, None)
         if h == INVALID or h is None:
             raise C.WinError(C.get_last_error())
         self.held = h
@@ -324,7 +627,9 @@ class Lock:
         steady(lambda: (self.dir / "held").unlink(missing_ok=True))
 
     def let_go(self, ticket: str) -> bool:
-        """The directory goes first, so a waiter that wakes on the log line finds it gone."""
+        """The mark goes first, then the record is marked released, then the kernel lock is
+        freed, all inside the short mutex: a waiter that wakes on the directory change gets the
+        mutex only after the kernel lock is free."""
         with self.short():
             return self._let_go(ticket)
 
@@ -332,29 +637,27 @@ class Lock:
         o = self.holder()
         if not o or o["ticket"] != ticket:
             return False
-        try:
-            self._drop_held()
-            steady(lambda: os.rmdir(self.dir))
-        except OSError:
-            return False
-        # The owner record stays, marked released: it names a directory id that no longer
-        # exists, so it says nothing. Removing it here could remove the next taker's.
+        if WINDOWS:
+            try:
+                self._drop_held()
+                steady(lambda: os.rmdir(self.dir))
+            except OSError:
+                return False
+        # The owner record stays, marked released: it names a mark id that no longer exists, so
+        # it says nothing. Removing it here could remove the next taker's.
         try:
             tmp = self.base / f"pytest.lock.owner.{ticket}.rel.tmp"
             tmp.write_text(json.dumps({**o, "released": True}), encoding="utf-8")
             steady(lambda: os.replace(tmp, self.owner))
         except OSError:
             pass
+        if self.fd is not None:
+            kernel_free(self.fd)
+            self.fd = None
         return True
 
-    def raw_owner(self) -> dict | None:
-        try:
-            return json.loads(steady(lambda: self.owner.read_text(encoding="utf-8")))
-        except (FileNotFoundError, ValueError):
-            return None
-
     def vanished(self, o: dict) -> None:
-        """The alarm: the directory of a live holder is gone and this tool did not remove it.
+        """The alarm: the mark of a live holder is gone and this tool did not remove it.
         Once per ticket."""
         t = o["ticket"]
         if t in self.said_vanished:
@@ -366,86 +669,54 @@ class Lock:
             tail = []
         if any(f" vanished {t} " in line for line in tail):
             return
-        self.say(o["lane"], "vanished",
-                 f'{t} holder_pid={o["pid"]} seen_by={os.getpid()} '
-                 'what="the lock directory is gone while its holder runs"')
+        what = ("the lock directory is gone while its holder runs" if WINDOWS else
+                "the lock file was removed or replaced while its holder runs")
+        self.say(o["lane"], "vanished", f'{t} holder_pid={o["pid"]} seen_by={os.getpid()} what="{what}"')
 
     def check_vanished(self) -> None:
-        """Called in wait_and_take: the owner record names a live holder, and pytest.lock is gone."""
+        """Called in wait_and_take: the owner record names a live holder, and the mark is gone."""
         with self.short():
-            if self.dir.exists():
+            o = self.raw_owner()
+            if not o or o.get("released"):
                 return
-            try:
-                o = json.loads(steady(lambda: self.owner.read_text(encoding="utf-8")))
-                if o.get("released"):
-                    return
-                h = open_process(o["pid"], o["born"])
-            except (FileNotFoundError, ValueError, KeyError):
+            h = alive(o)
+            close_process(h)
+            if h is None or self.mark_id() == o.get("dir_id"):
                 return
-            if h is None:
-                return
-            if h != -1:
-                _CloseHandle(h)
         self.vanished(o)
-
-    def clear_dead_holder(self) -> None:
-        o = self.holder()
-        if not o:
-            return
-        h = open_process(o["pid"], o["born"])
-        if h is not None:
-            if h != -1:
-                _CloseHandle(h)
-            return
-        if self.let_go(o["ticket"]):
-            self.say(o["lane"], "release",
-                     f'{o["ticket"]} rc=gone {who()} holder_pid={o["pid"]} why="its process is gone"')
 
     def wait_and_take(self, lane: str, ticket: str, deadline: float) -> str:
         """'' when taken, else why not."""
-        notes = []
-        for d in (self.base, self.queue):
-            n = _FirstChange(str(d), False, NAMES)
-            if n == INVALID:
-                raise C.WinError(C.get_last_error())
-            notes.append(n)
-        nxt = _sig("FindNextChangeNotification", W.BOOL, W.HANDLE)
+        wake = Wake([self.base, self.queue])
         try:
             while True:
-                # Re-arm BEFORE looking, so a change during the look still wakes us.
-                for n in notes:
-                    while _WaitOne(n, 0) == 0:
-                        nxt(n)
+                wake.arm()
                 if not (self.queue / f"{ticket}.json").exists():
                     return "withdrawn by request"
-                self.clear_dead_holder()
                 self.check_vanished()
                 ahead = self.ahead(ticket)
-                handles = [h for _, _, h in ahead if h != -1]
+                procs = [h for _, _, h in ahead if h != -1]
                 try:
                     if not ahead and self.try_take(lane, ticket):
                         return ""
                     o = self.holder()
-                    if o:
-                        h = open_process(o["pid"], o["born"])
-                        if h not in (None, -1):
-                            handles.append(h)
+                    h = alive(o) if o else None
+                    live = h not in (None, -1)
+                    if live:
+                        procs.append(h)
                     left = deadline - time.monotonic()
                     if left <= 0:
                         return "--max-wait passed"
-                    if o and h is None:  # it ended during the look; look again shortly
+                    if not live and not ahead:
+                        # Nothing to wait on: the system may free a dead process's lock a moment
+                        # after it ends, and a bare flock holder gives no signal.
                         left = min(left, 1)
-                    allh = (notes + handles)[:64]
-                    arr = (W.HANDLE * len(allh))(*allh)
-                    r = _WaitMany(len(allh), arr, False, int(min(left * 1000, 2**31)))
-                    if r == 0xFFFFFFFF:
-                        raise C.WinError(C.get_last_error())
+                    wake.wait(procs, left)
                 finally:
-                    for h in handles:
-                        _CloseHandle(h)
+                    for h in procs:
+                        close_process(h)
         finally:
-            for n in notes:
-                _CloseChange(n)
+            wake.close()
 
 
 def seconds(text: str) -> int:
@@ -456,28 +727,58 @@ def seconds(text: str) -> int:
 
 
 def _gate() -> int:
-    """The child: waits until it is inside the job, then runs the command."""
+    """The child: waits until it is inside the job (Linux: until its signal, its subreaper and its
+    death signal are set), then runs the command."""
+    if not WINDOWS:
+        signal.signal(signal.SIGTERM, _gate_stop)
+        prctl(PR_SET_CHILD_SUBREAPER, 1)
+        prctl(PR_SET_PDEATHSIG, int(signal.SIGTERM))
     if sys.stdin.read(1) != "g":
         return 75
     try:
         # which: so that npx and vitest, which are .cmd files, can be named plainly
         cmd = [shutil.which(sys.argv[2]) or sys.argv[2], *sys.argv[3:]]
-        return subprocess.call(cmd, stdin=subprocess.DEVNULL)
+        if WINDOWS:
+            return subprocess.call(cmd, stdin=subprocess.DEVNULL)
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
     except OSError as e:
         print(f"the command could not start: {e}", flush=True)
         return 127
+    rc = p.wait()
+    end_tree(os.getpid())
+    return rc if rc >= 0 else 128 - rc
 
 
-def execute(cmd: list[str], stop: int) -> tuple[int, bool]:
-    """(rc, stopped). The whole process tree is in one job: it ends with us, or at `stop`."""
+def execute(cmd: list[str], stop: int, fd: int | None = None) -> tuple[int, bool]:
+    """(rc, stopped). The whole process tree ends with us, or at `stop`. `fd`, Linux: the kernel
+    lock, which the gate keeps until it has ended the tree, even if we die."""
+    exe = getattr(sys, "_base_executable", None) or sys.executable  # never the venv launcher
+    gate = [exe, "-I", os.path.abspath(__file__), "_gate", *cmd]
+    if not WINDOWS:
+        prctl(PR_SET_CHILD_SUBREAPER, 1)
+        p = subprocess.Popen(gate, stdin=subprocess.PIPE, text=True, start_new_session=True,
+                             pass_fds=(fd,))
+        stopped = False
+        try:
+            p.stdin.write("g")
+            p.stdin.close()
+            try:
+                rc = p.wait(stop)
+            except subprocess.TimeoutExpired:
+                stopped, rc = True, 124
+                p.terminate()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    p.wait(40)
+        finally:
+            end_tree(os.getpid())
+            p.wait()
+        return rc, stopped
     job = _CreateJob(None, None)
     info = _Extended()
     info.Basic.LimitFlags = 0x2000  # KILL_ON_JOB_CLOSE
     if not job or not _SetJob(job, 9, C.byref(info), C.sizeof(info)):
         raise C.WinError(C.get_last_error())
-    exe = getattr(sys, "_base_executable", None) or sys.executable  # never the venv launcher
-    p = subprocess.Popen([exe, "-I", os.path.abspath(__file__), "_gate", *cmd],
-                         stdin=subprocess.PIPE, text=True)
+    p = subprocess.Popen(gate, stdin=subprocess.PIPE, text=True)
     if not _AssignJob(job, int(p._handle)):
         err = C.get_last_error()
         p.stdin.close()
@@ -515,7 +816,7 @@ def run(lock: Lock, a) -> int:
     taken = False
     rc, why = 75, "interrupted"
     try:
-        n = len([1 for name, _ in lock.tickets() if name < ticket]) + (1 if lock.dir.exists() else 0)
+        n = len([1 for name, _ in lock.tickets() if name < ticket]) + (1 if lock.in_use() else 0)
         lock.say(a.lane, "waits", f'{ticket} {bounds} ahead={n} what="{what}"')
         why = "an error in the tool"
         why = lock.wait_and_take(a.lane, ticket, start + a.max_wait)
@@ -533,7 +834,7 @@ def run(lock: Lock, a) -> int:
         lock.say(a.lane, "take",
                  f'{ticket} {bounds} waited={int(time.monotonic() - start)}s {who()} what="{what}"')
         began = time.monotonic()
-        rc, stopped = execute(a.cmd, stop)
+        rc, stopped = execute(a.cmd, stop, lock.fd)
         took = int(time.monotonic() - began)
         note = " STOPPED-AT-3X" if stopped else (" OVER-ESTIMATE" if took > a.expect else "")
         ended = f'rc={rc} ran={took}s{note}'
@@ -546,7 +847,7 @@ def run(lock: Lock, a) -> int:
         raise
     finally:
         lock.leave(ticket)
-        # Ctrl-C between the mkdir and the line above must not keep the lock.
+        # Ctrl-C between the take and the line above must not keep the lock.
         o = lock.holder()
         mine = bool(o and o["ticket"] == ticket)
         if taken or mine:
@@ -554,10 +855,11 @@ def run(lock: Lock, a) -> int:
                 lock.say(a.lane, "release", f'{ticket} {ended} {who()} what="{what}"')
             else:
                 raw = lock.raw_owner()
-                if not lock.dir.exists() and raw and raw["ticket"] == ticket:
+                if raw and raw["ticket"] == ticket and lock.mark_id() != raw.get("dir_id"):
                     lock.vanished(raw)
-                print(f"LOCK NOT LET GO: {lock.dir} is not the directory this run took, or is "
-                      "not empty. Report this to the lock's owner, invincible-agent/lane/01; do not delete it.", file=sys.stderr)
+                print(f"LOCK NOT LET GO: {lock.mark} is not the lock this run took, or is not "
+                      "empty. Report this to the lock's owner, invincible-agent/lane/01; do not delete it.",
+                      file=sys.stderr)
                 lock.say(a.lane, "release", f'{ticket} {ended} NOT-LET-GO {who()} what="{what}"')
                 os._exit(70)
         else:
@@ -567,21 +869,27 @@ def run(lock: Lock, a) -> int:
 def status(lock: Lock) -> int:
     o = lock.holder()
     if o:
-        h = open_process(o["pid"], o["born"])
+        h = alive(o)
+        close_process(h)
         print("HELD by", o["lane"], o["ticket"], "" if h else "(its process is gone)")
-    elif lock.dir.exists():
-        print("HELD by an older form (no owner record)")
+    elif lock.in_use():
+        print("HELD by an older form (no owner record)" if WINDOWS else
+              "HELD without an owner record (a bare flock on linux.lock?)")
     else:
         print("FREE")
     for name, t in lock.tickets():
         if o and name == o["ticket"]:
             continue
         h = open_process(t["pid"], t["born"])
+        close_process(h)
         print("  in line:", name, t["lane"], t["what"], "" if h else "(its process is gone)")
     return 0
 
 
 def main() -> int:
+    if not (WINDOWS or sys.platform.startswith("linux")):
+        print("lock.py runs on Windows and Linux only", file=sys.stderr)
+        return 2
     if len(sys.argv) > 1 and sys.argv[1] == "_gate":
         return _gate()
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

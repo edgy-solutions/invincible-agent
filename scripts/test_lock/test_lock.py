@@ -2,9 +2,11 @@
 
     <any python 3.10+> -I test_lock.py
 Run it under the real lock like any other suite (about 2 minutes). Nothing here kills a process
-from outside: a holder or waiter that must die ends itself.
+from outside: a holder or waiter that must die ends itself. Windows and Linux; the Linux side
+runs only in CI (the `test lock` workflow), and only "Windows only" tests may skip there.
 """
 import importlib.util
+import json
 import os
 import re
 import runpy
@@ -16,6 +18,12 @@ import threading
 import time
 import unittest
 from pathlib import Path
+
+WINDOWS = os.name == "nt"
+if not WINDOWS:
+    import fcntl
+windows_only = unittest.skipUnless(WINDOWS, "Windows only")
+linux_only = unittest.skipIf(WINDOWS, "Linux only")
 
 HERE = Path(__file__).resolve().parent
 TOOL = Path(os.environ.get("TEST_LOCK_TOOL", HERE / "lock.py"))
@@ -34,15 +42,55 @@ DIE = ("import os,runpy,sys,threading\n"
        "t=threading.Timer(secs, lambda: os._exit(9)); t.daemon=True; t.start()\n"
        "runpy.run_path(sys.argv[0], run_name='__main__')\n")
 
+# Runs lock.py in this process and, once the lock is taken, lets go of the `held` handle (Windows):
+# the command can then remove the directory under its own holder, as happened on 12-08 to 12-11.
+DROP = ("import runpy,sys\n"
+        "ns=runpy.run_path(sys.argv[1])\n"
+        "L=ns['Lock']; old=L._try_take\n"
+        "def t(self,lane,ticket):\n"
+        "    r=old(self,lane,ticket)\n"
+        "    if r:\n"
+        "        ns['close_process'](self.held); self.held=None\n"
+        "    return r\n"
+        "L._try_take=t; sys.argv=sys.argv[1:]; ns['main']()\n")
+
 
 class Case(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.d = Path(self._tmp.name)
         self.lock, self.log = self.d / "pytest.lock", self.d / "pytest.lock.log"
+        self.kernel = self.d / ("pytest.lock.kernel" if WINDOWS else "linux.lock")
         self.procs = []
+        self._out = None
+
+    def hold_outside(self):
+        """Somebody outside this tool holds it: Windows an older form's directory, Linux a bare flock."""
+        if WINDOWS:
+            os.mkdir(self.lock)
+        else:
+            self._out = os.open(self.d / "linux.lock", os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(self._out, fcntl.LOCK_EX)
+
+    def release_outside(self):
+        if WINDOWS:
+            os.rmdir(self.lock)
+        elif self._out is not None:
+            os.close(self._out)
+            self._out = None
+
+    def status(self):
+        return subprocess.run([PY, "-I", str(TOOL), "--dir", str(self.d), "status"],
+                              capture_output=True, text=True).stdout
+
+    def assertFree(self):
+        self.assertTrue(self.status().startswith("FREE"), self.status())
+        if WINDOWS:
+            self.assertFalse(self.lock.exists())
 
     def tearDown(self):
+        if self._out is not None:
+            os.close(self._out)
         for t in (self.d / "pytest.lock.queue").glob("*.json"):
             t.unlink(missing_ok=True)  # a waiter left behind by a failed test withdraws
         for p in self.procs:
@@ -53,8 +101,8 @@ class Case(unittest.TestCase):
         return [str(TOOL), "--dir", str(self.d), "run", "--lane", f"repo/lane/{lane}", "--what", what,
                 "--expect", expect, *extra, "--", PY, "-I", "-c", code]
 
-    def start(self, lane, code, *, die=None, **kw):
-        head = [PY, "-I", "-c", DIE, str(die)] if die else [PY, "-I"]
+    def start(self, lane, code, *, die=None, drop=False, **kw):
+        head = [PY, "-I", "-c", DIE, str(die)] if die else [PY, "-I", "-c", DROP] if drop else [PY, "-I"]
         p = subprocess.Popen(head + self.argv(lane, code, **kw), stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True)
         self.procs.append(p)
@@ -94,19 +142,23 @@ class Plain(Case):
         self.assertEqual(self.seq("waits", "take", "release", "withdraws"),
                          [("a", "waits"), ("a", "take"), ("a", "release")])
         self.assertIn("rc=7 ", self.events()[-1][2])
-        self.assertFalse(self.lock.exists())
+        self.assertFree()
         self.assertEqual(list((self.d / "pytest.lock.queue").iterdir()), [])
 
     def test_the_lock_is_held_while_the_command_runs(self):
-        rc, _ = self.end(self.start("a", f"import os; raise SystemExit(0 if os.path.isdir({str(self.lock)!r}) else 3)"))
-        self.assertEqual(rc, 0)
+        code = (f"import subprocess,sys\n"
+                f"p=subprocess.run([sys.executable,'-I',{str(TOOL)!r},'--dir',{str(self.d)!r},'status'],"
+                "capture_output=True,text=True)\n"
+                "sys.exit(0 if p.stdout.startswith('HELD by repo/lane/a') else 3)")
+        rc, out = self.end(self.start("a", code))
+        self.assertEqual(rc, 0, out)
 
     def test_the_release_line_comes_after_the_directory_is_gone(self):
         code = ("import runpy,sys\n"
                 "ns=runpy.run_path(sys.argv[1])\n"
                 "L=ns['Lock']; old=L.say; seen=[]\n"
                 "def say(self,lane,verb,rest):\n"
-                "    seen.append((verb,self.dir.exists())); old(self,lane,verb,rest)\n"
+                "    seen.append((verb,self.dir.exists() if ns['WINDOWS'] else bool(self.holder()))); old(self,lane,verb,rest)\n"
                 "L.say=say; sys.argv=sys.argv[1:]; ns['main']()\n"
                 "print('SEEN',seen)\n")
         out = subprocess.run([PY, "-I", "-c", code, *self.argv("a", "pass")], capture_output=True, text=True).stdout
@@ -116,14 +168,24 @@ class Plain(Case):
         p = subprocess.run([PY, "-I", str(TOOL), "--dir", str(self.d), "run", "--lane", "r/l", "--what", "x",
                             "--expect", "5s", "--", "no-such-program-here"], capture_output=True, text=True)
         self.assertEqual(p.returncode, 127)
-        self.assertFalse(self.lock.exists())
+        self.assertFree()
 
-    def test_a_cmd_file_can_be_named_plainly(self):
-        (self.d / "tool.cmd").write_text("@exit /b 6\n")
+    def named_plainly(self):
         p = subprocess.run([PY, "-I", str(TOOL), "--dir", str(self.d), "run", "--lane", "r/l", "--what", "x",
                             "--expect", "5s", "--", "tool"], capture_output=True,
-                           env={**os.environ, "PATH": f"{self.d};{os.environ['PATH']}"})
+                           env={**os.environ, "PATH": f"{self.d}{os.pathsep}{os.environ['PATH']}"})
         self.assertEqual(p.returncode, 6)
+
+    @windows_only
+    def test_a_cmd_file_can_be_named_plainly(self):
+        (self.d / "tool.cmd").write_text("@exit /b 6\n")
+        self.named_plainly()
+
+    @linux_only
+    def test_a_script_can_be_named_plainly(self):
+        (self.d / "tool").write_text("#!/bin/sh\nexit 6\n")
+        os.chmod(self.d / "tool", 0o755)
+        self.named_plainly()
 
     def test_refusals_leave_nothing(self):
         for a in (["--lane", "lane01"], ["--what", ""], ["--what", "behind invincible-agent/lane/saf release"],
@@ -154,14 +216,14 @@ class Line(Case):
         first = self.start("a", "import time; time.sleep(4)")
         self.until(self.saw("a", "take"))
         rest = []
-        for lane in "bcd":
+        for lane in "bcdefgh":
             rest.append(self.start(lane, "pass"))
             self.until(self.saw(lane, "waits"))
         for p in [first, *rest]:
             self.assertEqual(self.end(p)[0], 0)
-        self.assertEqual([a for a, _ in self.seq("take")], list("abcd"))
+        self.assertEqual([a for a, _ in self.seq("take")], list("abcdefgh"))
         self.assertEqual([x for x in self.seq("take", "release")],
-                         [(a, v) for a in "abcd" for v in ("take", "release")])
+                         [(a, v) for a in "abcdefgh" for v in ("take", "release")])
 
     def test_eight_at_once_never_overlap(self):
         guard = str(self.d / "guard")
@@ -203,13 +265,13 @@ class Line(Case):
         self.assertEqual(bad.returncode, 2)
 
     def test_max_wait_withdraws(self):
-        os.mkdir(self.lock)
+        self.hold_outside()
         t = time.monotonic()
         rc, _ = self.end(self.start("b", "pass", extra=("--max-wait", "2s")))
         self.assertEqual(rc, 75)
         self.assertLess(time.monotonic() - t, 8)
         self.assertEqual(self.seq("take", "withdraws"), [("b", "withdraws")])
-        self.assertTrue(self.lock.exists())
+        self.assertTrue(self.status().startswith("HELD"))
 
 
 class Dead(Case):
@@ -231,32 +293,35 @@ class Dead(Case):
 
     def test_a_dead_holder_with_nobody_waiting_is_taken_over_by_the_next(self):
         self.end(self.start("a", "import time; time.sleep(8)", die=3))
-        self.assertTrue(self.lock.exists())  # control: the directory really was left
+        self.assertTrue(self.status().startswith("HELD"))  # control: the lock really was left
         self.assertEqual(self.end(self.start("b", "pass"))[0], 0)
-        self.assertFalse(self.lock.exists())
+        self.assertFree()
 
 
 class Older(Case):
     def test_an_older_forms_directory_is_waited_on_and_never_removed(self):
-        os.mkdir(self.lock)
+        self.hold_outside()
         b = self.start("b", "pass")
         self.until(self.saw("b", "waits"))
         time.sleep(2)
-        self.assertTrue(self.lock.exists())
+        self.assertTrue(self.status().startswith("HELD"))
         self.assertEqual(self.seq("take"), [])
-        os.rmdir(self.lock)
+        self.release_outside()
         t = time.monotonic()
         self.assertEqual(self.end(b)[0], 0)
         self.assertLess(time.monotonic() - t, 5)
 
     def test_a_stale_owner_record_does_not_license_removing_an_older_forms_directory(self):
         self.end(self.start("a", "import time; time.sleep(8)", die=3))
-        shutil.rmtree(self.lock)   # someone clears the dead holder by hand (its `held` is in there)
-        os.mkdir(self.lock)   # and an older form takes it
+        if WINDOWS:
+            shutil.rmtree(self.lock)   # someone clears the dead holder by hand (its `held` is in there)
+        else:
+            (self.d / "linux.lock").unlink()   # someone removes the lock file
+        self.hold_outside()   # and an older form (a bare flock) takes it
         b = self.start("b", "pass", extra=("--max-wait", "3s"))
         self.assertEqual(self.end(b)[0], 75)
-        self.assertTrue(self.lock.exists())
-        os.rmdir(self.lock)
+        self.assertTrue(self.status().startswith("HELD"))
+        self.release_outside()
 
 
 class Busy(Case):
@@ -271,16 +336,16 @@ class Busy(Case):
         self.hold_open(self.d / "pytest.lock.owner", 1.5)
         self.assertEqual(self.end(self.start("b", "pass"))[0], 0)
         self.assertEqual([x for x, _ in self.seq("take")], ["a", "b"])
-        self.assertFalse(self.lock.exists())
+        self.assertFree()
 
     def test_a_ticket_someone_is_reading_does_not_keep_the_lock(self):
-        os.mkdir(self.lock)
+        self.hold_outside()
         b = self.start("b", "pass")
         self.until(self.saw("b", "waits"))
         self.hold_open(next((self.d / "pytest.lock.queue").glob("*.json")), 1.5)
-        os.rmdir(self.lock)
+        self.release_outside()
         self.assertEqual(self.end(b)[0], 0)
-        self.assertFalse(self.lock.exists())
+        self.assertFree()
         self.assertEqual(list((self.d / "pytest.lock.queue").iterdir()), [])
 
 
@@ -295,7 +360,7 @@ class Stop(Case):
         self.assertEqual(rc, 124)
         self.assertTrue(3 <= took < 8, took)
         self.assertIn("STOPPED-AT-3X", self.events()[-1][2])
-        self.assertFalse(self.lock.exists())
+        self.assertFree()
         time.sleep(8)
         self.assertFalse(marker.exists())
 
@@ -316,6 +381,7 @@ class Stop(Case):
 class Fix(Case):
     """The live holder's directory cannot be removed; every take and release names its process."""
 
+    @windows_only
     def test_a_live_holders_directory_cannot_be_removed(self):  # a
         a = self.start("a", "import time; time.sleep(4)")
         self.until(self.saw("a", "take"))
@@ -329,7 +395,7 @@ class Fix(Case):
         self.assertEqual(rc, 0)
         self.assertNotIn("NOT-LET-GO", out)
         self.assertNotIn("vanished", out)
-        self.assertFalse(self.lock.exists())
+        self.assertFree()
 
     def test_a_dead_holders_takeover_logs_who_removed_it(self):  # b
         a = self.start("a", "import time; time.sleep(8)", die=3)
@@ -353,19 +419,11 @@ class Fix(Case):
             self.assertRegex(line, r"(?<![\w])pid=\d+ exe=\S+ ppid=\d+ what=\"[^\"]+\"$")
             self.assertEqual(line.count("what="), 1)
 
+    @windows_only
     def test_a_vanished_directory_is_logged_once(self):  # d
         gone = (f"import os; d={str(self.lock)!r}; os.unlink(os.path.join(d,'held')); os.rmdir(d)")
-        harness = ("import runpy,sys\n"
-                   "ns=runpy.run_path(sys.argv[1])\n"
-                   "L=ns['Lock']; old=L._try_take\n"
-                   "def t(self,lane,ticket):\n"
-                   "    r=old(self,lane,ticket)\n"
-                   "    if r:\n"
-                   "        ns['_CloseHandle'](self.held); self.held=None\n"
-                   "    return r\n"
-                   "L._try_take=t; sys.argv=sys.argv[1:]; ns['main']()\n")
-        p = subprocess.run([PY, "-I", "-c", harness, *self.argv("a", gone)], capture_output=True, text=True)
-        self.assertEqual(p.returncode, 70, p.stdout + p.stderr)
+        rc, out = self.end(self.start("a", gone, drop=True))
+        self.assertEqual(rc, 70, out)
         v = [line for _, verb, line in self.events() if verb == "vanished"]
         self.assertEqual(len(v), 1, v)
         self.assertRegex(v[0], r"/lane/a vanished \d{20}-\d+ holder_pid=\d+ seen_by=\d+ what=")
@@ -402,11 +460,207 @@ class Fix(Case):
         t = home / ".test-lock"
         self.assertTrue((t / "lock.py").is_file() and (t / "README.md").is_file() and (t / "state").is_dir())
         busy = self.d / "busy"
-        (busy / ".test-lock" / "state" / "pytest.lock").mkdir(parents=True)
+        state = busy / ".test-lock" / "state"
+        if WINDOWS:
+            (state / "pytest.lock").mkdir(parents=True)
+        else:  # a live holder, by its owner record
+            state.mkdir(parents=True)
+            kern = busy / ".test-lock" / "linux.lock"
+            kern.write_text("")
+            me = runpy.run_path(str(TOOL))["me"]()
+            (state / "pytest.lock.owner").write_text(json.dumps(
+                {**me, "lane": "x/lane/y", "ticket": "00000000000000000001-1", "dir_id": kern.stat().st_ino,
+                 "taken": "x"}), encoding="utf-8")
         p = subprocess.run([PY, "-I", str(install), "--home", str(busy)], capture_output=True, text=True)
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertFalse((busy / ".test-lock" / "lock.py").exists())
         self.assertFalse((busy / ".test-lock" / "README.md").exists())
+
+    @linux_only
+    def test_install_is_not_refused_by_a_bare_flock(self):
+        home = self.d / "home"
+        (home / ".test-lock").mkdir(parents=True)
+        fd = os.open(home / ".test-lock" / "linux.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            p = subprocess.run([PY, "-I", str(HERE / "install.py"), "--home", str(home)], capture_output=True, text=True)
+        finally:
+            os.close(fd)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse((home / ".test-lock" / "lock.py.new").exists())
+
+OTHER = ("import runpy,sys,os\n"  # holds the kernel lock on argv[2] until told
+         "ns=runpy.run_path(sys.argv[1]); fd=ns['kernel_try'](sys.argv[2])\n"
+         "print('none' if fd is None else 'got', flush=True)\n"
+         "sys.stdin.readline()\n"
+         "if sys.argv[3]=='die': os._exit(3)\n"
+         "if fd is not None: ns['kernel_free'](fd)\n"
+         "print('freed', flush=True)\n"
+         "sys.stdin.readline()\n")
+ORPHAN = ("import os,time\n"  # a grandchild that double-forks and calls setsid; its pid goes to PIDF
+          "if os.fork()==0:\n"
+          "    os.setsid()\n"
+          "    if os.fork()==0:\n"
+          "        n=os.open(os.devnull,os.O_RDWR); [os.dup2(n,i) for i in (0,1,2)]\n"
+          "        open(PIDF,'w').write(str(os.getpid())); time.sleep(40); os._exit(0)\n"
+          "    os._exit(0)\n"
+          "while not (os.path.exists(PIDF) and open(PIDF).read()): time.sleep(0.02)\n")
+
+
+class Kernel(Case):
+    """The kernel lock: nothing outside the tool, and nothing the tool does, frees it under a live holder."""
+
+    def try_kernel(self, path=None):
+        ns = runpy.run_path(str(TOOL))
+        fd = ns["kernel_try"](path or self.kernel)
+        if fd is not None:
+            ns["kernel_free"](fd)
+        return fd is not None
+
+    def test_K1_a_mark_removed_under_a_live_holder_does_not_let_the_next_in(self):
+        guard = str(self.d / "guard")
+        gone = (f"os.unlink(os.path.join({str(self.lock)!r},'held')); os.rmdir({str(self.lock)!r})"
+                if WINDOWS else f"os.unlink({str(self.kernel)!r})")
+        a = self.start("a", f"import os,time\nfd=os.open({guard!r},os.O_CREAT|os.O_EXCL)\n{gone}\ntime.sleep(3)\n"
+                            f"os.close(fd)\nos.unlink({guard!r})", drop=True)
+        self.until(self.saw("a", "take"))
+        b = self.start("b", f"import os\nfd=os.open({guard!r},os.O_CREAT|os.O_EXCL)\nos.close(fd)\nos.unlink({guard!r})")
+        self.until(self.saw("b", "waits"))
+        rc, out = self.end(a)
+        self.assertEqual(rc, 70, out)
+        self.assertEqual(self.end(b)[0], 0)  # b's guard open would fail if a still held it
+        self.assertEqual([x for x, _ in self.seq("take")], ["a", "b"])
+        v = [line for _, verb, line in self.events() if verb == "vanished"]
+        self.assertEqual(len(v), 1, v)
+        self.assertFalse([line for _, _, line in self.events() if "rc=gone" in line])
+        self.assertFree()
+
+    def test_K2_an_owner_record_naming_a_live_process_excludes_without_the_kernel_lock(self):
+        live = subprocess.Popen([PY, "-I", "-c", "import runpy,json,sys,time\n"
+                                 "print(json.dumps(runpy.run_path(sys.argv[1])['me']()),flush=True)\ntime.sleep(8)",
+                                 str(TOOL)], stdout=subprocess.PIPE, text=True)
+        self.procs.append(live)
+        rec = {**json.loads(live.stdout.readline()), "lane": "repo/lane/x", "ticket": "00000000000000000001-1",
+               "dir_id": 1, "taken": "x"}
+        (self.d / "pytest.lock.owner").write_text(json.dumps(rec), encoding="utf-8")
+        rc, _ = self.end(self.start("b", "pass", extra=("--max-wait", "2s")))
+        self.assertEqual(rc, 75)
+        self.assertEqual(self.seq("take"), [])
+        self.assertEqual(json.loads((self.d / "pytest.lock.owner").read_text())["ticket"], rec["ticket"])
+
+    @windows_only
+    def test_K3_a_directory_with_held_is_taken_over_and_an_empty_one_is_not(self):
+        os.mkdir(self.lock)
+        (self.lock / "held").write_bytes(b"")
+        self.assertEqual(self.end(self.start("a", "pass"))[0], 0)
+        self.assertEqual(self.seq("take"), [("a", "take")])
+        self.assertFree()
+        os.mkdir(self.lock)
+        self.assertEqual(self.end(self.start("b", "pass", extra=("--max-wait", "2s")))[0], 75)
+        self.assertTrue(self.lock.is_dir())
+        os.rmdir(self.lock)
+
+    def test_K4_the_kernel_lock_is_free_after_every_end(self):
+        for code, want, expect in (("pass", 0, "20s"), ("raise SystemExit(7)", 7, "20s"),
+                                   ("import time; time.sleep(30)", 124, "1s")):
+            self.assertEqual(self.end(self.start("a", code, expect=expect))[0], want)
+            self.assertTrue(self.try_kernel(), want)
+        p = subprocess.run([PY, "-I", str(TOOL), "--dir", str(self.d), "run", "--lane", "r/l", "--what", "x",
+                            "--expect", "5s", "--", "no-such-program-here"], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 127)
+        self.assertTrue(self.try_kernel(), 127)
+
+    def test_K8_a_second_process_at_kernel_try_gets_none_until_the_first_frees_or_dies(self):
+        for mode in ("free", "die"):
+            path = self.d / f"k8-{mode}"
+            p = subprocess.Popen([PY, "-I", "-c", OTHER, str(TOOL), str(path), mode], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, text=True)
+            self.procs.append(p)
+            self.assertEqual(p.stdout.readline().strip(), "got")
+            self.assertFalse(self.try_kernel(path), mode)
+            p.stdin.write("go\n")
+            p.stdin.flush()
+            if mode == "free":
+                self.assertEqual(p.stdout.readline().strip(), "freed")
+                self.assertTrue(self.try_kernel(path))
+                p.stdin.close()
+            else:
+                p.wait(timeout=30)
+                self.until(lambda: self.try_kernel(path), 10)
+
+    @linux_only
+    def test_K9_a_lock_file_replaced_between_open_and_lock_is_not_a_lock(self):
+        kernel_try = runpy.run_path(str(TOOL))["kernel_try"]
+        path, real = self.d / "k9", os.open
+
+        def swap(p, *a, **kw):
+            fd = real(p, *a, **kw)
+            os.unlink(p)
+            open(p, "w").close()
+            return fd
+
+        os.open = swap
+        try:
+            self.assertIsNone(kernel_try(path))
+        finally:
+            os.open = real
+        self.assertTrue(self.try_kernel(path))  # control
+
+    @linux_only
+    def test_K5_the_interim_flock_form_and_this_tool_exclude_each_other(self):
+        flock = shutil.which("flock")
+        self.assertIsNotNone(flock, "flock(1) is missing: this test needs it")
+        kern, guard = str(self.d / "linux.lock"), str(self.d / "guard")
+        hold = f"import os,time\nfd=os.open({guard!r},os.O_CREAT|os.O_EXCL)\ntime.sleep(3)\nos.close(fd)\nos.unlink({guard!r})"
+        quick = f"import os\nfd=os.open({guard!r},os.O_CREAT|os.O_EXCL)\nos.close(fd)\nos.unlink({guard!r})"
+        f = subprocess.Popen([flock, "-w", "20", "-E", "75", kern, PY, "-I", "-c", hold])
+        self.procs.append(f)
+        self.until(lambda: os.path.exists(guard))
+        self.assertEqual(self.end(self.start("a", quick))[0], 0)  # waited for the flock form
+        self.assertEqual(f.wait(timeout=30), 0)
+        a = self.start("b", hold)
+        self.until(self.saw("b", "take"))
+        f = subprocess.Popen([flock, "-w", "20", "-E", "75", kern, PY, "-I", "-c", quick])
+        self.procs.append(f)
+        self.assertEqual(f.wait(timeout=30), 0)  # waited for this tool
+        self.assertEqual(self.end(a)[0], 0)
+
+    @linux_only
+    def test_K6_a_double_forked_grandchild_does_not_outlive_the_run(self):
+        def gone(pidf):
+            return not os.path.exists(f"/proc/{int(pidf.read_text())}")
+
+        def orphan(pidf, tail):
+            return ORPHAN.replace("PIDF", repr(str(pidf))) + tail
+
+        p1 = self.d / "gc1"
+        self.assertEqual(self.end(self.start("a", orphan(p1, "")))[0], 0)
+        self.assertTrue(gone(p1), "after a normal run")
+        p2 = self.d / "gc2"
+        self.assertEqual(self.end(self.start("a", orphan(p2, "time.sleep(30)"), expect="1s"))[0], 124)
+        self.assertTrue(gone(p2), "after a stop at 3x")
+        p3 = self.d / "gc3"
+        a = self.start("c", orphan(p3, "time.sleep(20)"), die=6)
+        self.until(lambda: p3.exists() and p3.read_text(), 30)
+        b = self.start("d", f"import os,sys\nsys.exit(3 if os.path.exists('/proc/{p3.read_text()}') else 0)")
+        self.assertEqual(self.end(a)[0], 9)
+        t = time.monotonic()
+        self.assertEqual(self.end(b)[0], 0)  # its command found the grandchild gone
+        self.assertLess(time.monotonic() - t, 8)
+
+    @linux_only
+    def test_K7_the_command_does_not_hold_the_lock_fd_but_its_gate_does(self):
+        code = ("import os,sys\n"
+                "def hits(d):\n"
+                "    n = 0\n"
+                "    for f in os.listdir(d):\n"
+                "        try: n += os.readlink(d + '/' + f).endswith('linux.lock')\n"
+                "        except OSError: pass\n"
+                "    return n\n"
+                "if hits('/proc/self/fd'): sys.exit(3)\n"
+                "if not hits('/proc/%d/fd' % os.getppid()): sys.exit(4)\n")
+        rc, out = self.end(self.start("a", code))
+        self.assertEqual(rc, 0, out)
 
 
 INSTALL = Path(os.environ.get("TEST_INSTALL_TOOL", HERE / "install.py"))
@@ -432,7 +686,7 @@ class Retire(Case):
         me = runpy.run_path(str(TOOL))["me"]()
         queue.mkdir(parents=True, exist_ok=True)
         (queue / "00000000000000000001-1.json").write_text(
-            '{"lane": "x/lane/y", "pid": %d, "born": %d}' % (me["pid"], me["born"]), encoding="utf-8")
+            json.dumps({"lane": "x/lane/y", "pid": me["pid"], "born": me["born"]}), encoding="utf-8")
 
     def assertUntouched(self):
         self.assertEqual(self.old.read_bytes(), self.before)
@@ -561,7 +815,8 @@ class Retire(Case):
         real = m.os.replace
 
         def spy(a, b):
-            seen.append((self.oldbase / "pytest.lock").is_dir())
+            if os.path.abspath(str(b)) == os.path.abspath(str(self.old)):  # the swap of the old file
+                seen.append((self.oldbase / "pytest.lock").is_dir())
             return real(a, b)
 
         old_env = os.environ.pop("IA_LOCK_DIR", None)
