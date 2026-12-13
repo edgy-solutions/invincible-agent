@@ -380,7 +380,7 @@ PRESENTATION_CAPABILITIES: list[Dict[str, Any]] = [
         "subject_uri": "fin:BurnRateSeries",
         "object_uri": "mesh:MultiSeries",
         "archetype": "MULTI_SERIES",
-        "expected_fields": ["rows", "series", "value_label", "scope_label"],
+        "expected_fields": ["rows", "series", "value_label", "scope_label", "data_provenance"],
         "description": "Renders fin:BurnRateSeries as a MULTI_SERIES — spend and the phased plan as two declared USD series over periods, with no cap",
     },
     # The declared dataset measures (#255). Every declared measure registers as ONE output class
@@ -399,14 +399,14 @@ PRESENTATION_CAPABILITIES: list[Dict[str, Any]] = [
         "object_uri": "mesh:ShortfallGrid",
         "archetype": "SHORTFALL_GRID",
         "expected_fields": ["subject_id", "subject_name", "period", "required",
-                            "committed", "secured", "shortfall", "state"],
+                            "committed", "secured", "shortfall", "state", "data_provenance"],
         "description": "Renders fin:FundingStatusGrid as a SHORTFALL_GRID — authorized/obligated/expended per line per period",
     },
     {
         "subject_uri": "fin:PerformanceIndexSeries",
         "object_uri": "mesh:MultiSeries",
         "archetype": "MULTI_SERIES",
-        "expected_fields": ["rows", "series", "value_label", "scope_label"],
+        "expected_fields": ["rows", "series", "value_label", "scope_label", "data_provenance"],
         "description": "Renders fin:PerformanceIndexSeries as a MULTI_SERIES — CPI and SPI as two DIMENSIONLESS declared series; neither declares a unit, which is the assertion, not an omission",
     },
     {
@@ -414,7 +414,7 @@ PRESENTATION_CAPABILITIES: list[Dict[str, Any]] = [
         "object_uri": "mesh:VarianceTree",
         "archetype": "VARIANCE_TREE",
         "expected_fields": ["level", "entity_id", "entity_name", "variance",
-                            "share_of_root", "stop_reason", "contributors"],
+                            "share_of_root", "stop_reason", "contributors", "data_provenance"],
         "description": "Renders fin:VarianceDecomposition as a VARIANCE_TREE — the only RECURSIVE payload here; `contributors` nests and `stop_reason` says why each branch ended",
     },
     {
@@ -422,7 +422,7 @@ PRESENTATION_CAPABILITIES: list[Dict[str, Any]] = [
         "object_uri": "mesh:ContributionRanking",
         "archetype": "CONTRIBUTION_RANKING",
         "expected_fields": ["rank", "entity_id", "entity_name", "contribution",
-                            "share_of_total", "favourable", "value_unit"],
+                            "share_of_total", "favourable", "value_unit", "data_provenance"],
         "description": "Renders fin:VarianceDriverRanking as a CONTRIBUTION_RANKING — ordered contributors whose signed magnitudes sum to the variance they explain",
     },
     # ── THE ROW THAT WAS MISSING FOR FOUR DAYS ───────────────────────────────────────────
@@ -446,7 +446,7 @@ PRESENTATION_CAPABILITIES: list[Dict[str, Any]] = [
         "expected_fields": ["method_label", "formula", "value", "unavailable_reason",
                             "spread", "spread_percent_of_bac", "lowest_value", "highest_value",
                             "reference_value", "methods_compared", "methods_answered",
-                            "all_methods_answered", "value_unit"],
+                            "all_methods_answered", "value_unit", "data_provenance"],
         "description": "Renders fin:EstimateAtCompletionComparison as COMPETING_MEASURES — all three EAC formulas side by side with the SPREAD as the finding; R-001 rules that pinning one estimate hides the divergence, and an undefined method KEEPS ITS ROW with its reason so three rows are never mistaken for three answers",
     },
     {
@@ -457,7 +457,7 @@ PRESENTATION_CAPABILITIES: list[Dict[str, Any]] = [
         # description below still says "the figure WITH its method", and that is still what the
         # card must show; only the key's spelling moved.
         "expected_fields": ["eac", "method_label", "formula", "vac", "etc", "bac",
-                            "cpi", "spi", "value_unit"],
+                            "cpi", "spi", "value_unit", "data_provenance"],
         "description": "Renders fin:EstimateAtCompletion as a FORECAST_MEASURE — the figure WITH its method and formula; a forecast drawn without its method re-creates the ambiguity the mandatory-method refusal just made the asker resolve",
     },
     # ── engine-cost (ADR-0045 pattern) ────────────────────────────────────────────────────
