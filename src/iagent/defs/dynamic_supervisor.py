@@ -2335,6 +2335,7 @@ from iagent_pure.answer_account import (
     abstain_entry,
     account_entry,
     account_from_results,
+    attach_account,
     render_account,
 )
 # The R-076 reader, shared with the gateway so both paths agree on what a request is.
@@ -4248,25 +4249,6 @@ def synthesize_stateful(context, config: SupervisorQueryConfig, results: List[Di
         return {"status": "skipped", "reason": "engine_b_error"}
 
 
-def _attach_account(payload: Any, account: dict, text: str) -> None:
-    """Put the account on the payload: the record always, the words only when there are some.
-
-    Never adds a component or a key to one (the re-run path refuses more than one archetype):
-    the text joins the first component that already carries `markdown_content`, and is also
-    carried top-level as `account_text` for payloads whose components have none.
-    """
-    if not isinstance(payload, dict):
-        return
-    payload["account"] = account
-    if not text:
-        return
-    payload["account_text"] = text
-    for comp in payload.get("components") or []:
-        if isinstance(comp, dict) and isinstance(comp.get("markdown_content"), str):
-            comp["markdown_content"] = comp["markdown_content"] + "\n\n" + text
-            break
-
-
 @op(ins={"results": In(List[Dict[str, Any]])}, out=Out(Any))
 @step_spanned("supervisor.generate_ui_payload")
 def generate_ui_payload(context, results, config: SupervisorQueryConfig) -> Any:
@@ -4308,7 +4290,7 @@ def generate_ui_payload(context, results, config: SupervisorQueryConfig) -> Any:
                 "markdown_content": "# ⚠️ SYSTEM ALERT\nNo relevant records or hazards found in the Graph Database for this query. Do not proceed without manual verification."
             }]
         }
-        _attach_account(ui_payload_dict, _account, _account_text)
+        attach_account(ui_payload_dict, _account, _account_text)
         yield Output(
             value=ui_payload_dict,
             metadata={
@@ -4402,7 +4384,7 @@ def generate_ui_payload(context, results, config: SupervisorQueryConfig) -> Any:
         f"Generated UI Payload for user_persona {config.user_persona} "
         f"via presentation_path={presentation_path}"
     )
-    _attach_account(ui_payload_dict, _account, _account_text)
+    attach_account(ui_payload_dict, _account, _account_text)
     yield Output(
         value=ui_payload_dict,
         metadata={

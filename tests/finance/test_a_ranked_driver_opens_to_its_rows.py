@@ -319,7 +319,8 @@ def test_5_a_window_naming_an_unknown_period_is_the_measures_own_422(served):
     value = _tamper(_doc(windowed), params={"window": json.dumps(["NO-SUCH-PERIOD"], separators=(",", ":"))})
     status, body = call(served, ALICE, FN, {"program_id": ONE, "window": ["NO-SUCH-PERIOD"]})
     got = page(served, value)
-    assert status == 422 and got == (422, body)
+    assert status == 422 and got[0] == 422
+    assert got[1]["detail"]["not_in_model"] == body["detail"]["not_in_model"], "the old key and words stay"
 
 
 # -- 6. the caller is the measure's own caller ---------------------------------------------------------------

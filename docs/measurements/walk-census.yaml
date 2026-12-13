@@ -235,10 +235,8 @@ rows:
     dispositions: [slot_required]
     # ADR-0056 Phase 1. THE REFUSAL IS THE PASS, asking for `part_number` — same shape as
     # safety-deferral-risk-refusal above, same reason: the question names no identifier. The
-    # POPULATED path (a part with recorded failures) is deliberately NOT a row here: it returns
-    # a flat JSON object, not a card, and no `rendersAs` binding or ROW_KEY archetype exists yet
-    # for `safety:FailureRecordSet` — see the sheet's Q4 for the full reasoning. Add that row
-    # when a presentation increment wires one, not before.
+    # POPULATED path (a part with recorded failures) is its own row below:
+    # safety-what-failed-on-this-part-populated.
 
   - id: safety-failure-trend-for-this-platform
     sheet: docs/measurements/safety-walk-sheet.md
