@@ -465,7 +465,7 @@ Engine O's `/find_path` is retired, together with `/find_tool` and `/get_physica
 ### What this changes in the text above
 
 - **Every rule that sends a longer chain through `/find_path`** now means the SDK method. This covers the pre-committed framing in the Decision section, step 6 of the order of work, and open question 2 of the 2026-12-07 revision. The graph still finds the chain, not a model.
-- **Open question 7 of the 2026-12-05 revision is settled as (b):** the search takes the person and filters as it goes. Option (a), a check on each step after the search, is dropped.
+- **Open question 7 of the 2026-12-05 revision is settled as (b):** the search takes the person and filters as it goes. Option (a), searching without the person and checking each step afterwards, is dropped as a way to search. Rule 4 of that revision stands: every step is still gated as the person when it runs, and (b) adds to that check.
 - **The gating manifest's `/find_path` row** is no longer something to settle first. It goes when the endpoint goes.
 
 ### Still open
