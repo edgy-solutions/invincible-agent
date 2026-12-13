@@ -329,7 +329,8 @@ dataAnalyst:
     # Preferred over a BAML integration (bigger hammer, same effect); BAML was
     # the fallback only if this proved inert. Reversible: set to "0".
     DA_STRUCTURED_OUTPUTS: "1"
-    # Until 0.4.101 this was set only on the cluster.
+    # Until 0.4.101 this was set only on the cluster. The dag-tools data client reads it when it
+    # has no user token and signs in as the service; its own default is another host and realm.
     KEYCLOAK_TOKEN_URL: "http://iagent-keycloak:8080/realms/invincible-agent/protocol/openid-connect/token"
 
 engineA:
@@ -652,7 +653,6 @@ keycloak:
   env:
     KC_HOSTNAME: "https://keycloak.edgy-solutions.com"
     KC_HOSTNAME_STRICT: "false"
-    KC_HOSTNAME_STRICT_BACKCHANNEL: "false"
     KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
   ingress:
     # Keycloak ingress added 2026-06-04. Template (templates/keycloak.yaml)
@@ -1303,10 +1303,6 @@ networkPolicy:
 # only `readers` changes; the chart refuses a type the pinned broker image does not register.
 userDeployments:
   dag-tools:
-    codeLocation:
-      env:
-        # Until 0.4.101 this was set only on the cluster.
-        CENTRAL_GATEWAY_URL: "http://iagent-central-gateway:8090"
     broker:
       asOf:
         readers: [s3_parquet]
