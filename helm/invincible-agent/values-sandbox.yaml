@@ -271,6 +271,12 @@ agentFleet:
     PREDICATE_FALLBACK_SCORE_THRESHOLD: "0.40"
     PREDICATE_FALLBACK_SCORE_THRESHOLD_HIGH: "0.85"
     PREDICATE_ANTI_SYNONYM_ALPHA: "0.50"
+    # Planning off (Chris, 2026-12-12: "planning off in this release, as a values
+    # change"). The supervisor makes no planning model call, and the plan is one task:
+    # the person's whole question, unreworded. The chart default stays unset (values.yaml).
+    # The supervisor reads this from the shared config, so it needs a restart to see it;
+    # a release restarts it.
+    IAGENT_ROUTING_SKIP_PLAN: "1"
 
   secrets:
     # NEO4J_PASSWORD override RETIRED (chart 0.3.16): derived from

@@ -6,8 +6,6 @@ from typing import Dict, Any, List, Optional, Tuple
 
 from restate import Context, Service, TerminalError
 from smolagents import CodeAgent, ToolCallingAgent, tool
-import weaviate
-from weaviate.connect import ConnectionParams
 import weaviate.classes as wvc
 
 try:
@@ -474,176 +472,6 @@ async def query_knowledge(ctx: Context, request: Dict[str, Any]) -> Dict[str, An
     # relevance score).
     sources_collected: List[Dict[str, Any]] = []
 
-    def _collect_weaviate_source_DEAD(obj, search_query: str) -> None:
-        """DEAD: replaced by `_collect_local` inside run_smolagent. Kept
-        as a stub to avoid disturbing the rest of the file's structure;
-        retire in a follow-up cleanup. Original docstring: Project a
-        Weaviate object into the Source shape the UI expects."""
-        try:
-            doc_id = obj.properties.get("doc_id") or "Unknown Document"
-            text = obj.properties.get("text") or ""
-            page_number = obj.properties.get("page_number")
-            object_uri = obj.properties.get("source_url") or obj.properties.get("uri") or f"weaviate://{doc_collection_name}/{obj.uuid}"
-            if object_uri in sources_seen_uris:
-                return
-            sources_seen_uris.add(object_uri)
-            # relevance: weaviate-client v4 surfaces `score` (hybrid) or
-            # `certainty` (near_*). Either is a 0..1 signal that maps
-            # directly to the cortex-ui ConfidenceBar.
-            #
-            # WATCH: for a `near_vector` query, Weaviate v4 returns
-            # `metadata.score = 0.0` (NOT None) — score only carries
-            # signal in hybrid/BM25 queries. The naive `is not None`
-            # check picked up the 0.0 and locked the UI's MATCH bar to
-            # 0% even when the chunk was a strong vector hit. The fix
-            # below prefers a POSITIVE score, then certainty, then
-            # 1.0 - distance (for near_*) so the projection always
-            # carries the strongest available signal.
-            # Banked at 2026-06-28 when the cortex-ui SourcesTrail
-            # showed real helmet chunks at MATCH=0% on a clean query.
-            relevance: float | None = None
-            md = getattr(obj, "metadata", None)
-            if md is not None:
-                score = getattr(md, "score", None)
-                certainty = getattr(md, "certainty", None)
-                distance = getattr(md, "distance", None)
-                if score is not None and float(score) > 0:
-                    relevance = float(score)
-                elif certainty is not None:
-                    relevance = float(certainty)
-                elif distance is not None:
-                    # Cosine distance: 0 = perfect, 2 = opposite. Map to
-                    # [0, 1] confidence as max(0, 1 - distance) — only
-                    # used when neither score nor certainty is set,
-                    # which is rare but possible for some query shapes.
-                    relevance = max(0.0, 1.0 - float(distance))
-            label = source_label(doc_id, page_number)
-            sources_collected.append({
-                "type": "document",
-                "label": label,
-                "uri": str(object_uri),
-                # First ~240 chars of matched-chunk text (snippet, not
-                # summary — see discipline note above).
-                "snippet": (text[:240].strip() + ("…" if len(text) > 240 else "")) if text else None,
-                "relevance": relevance,
-                "open_url": str(object_uri) if str(object_uri).startswith(("http://", "https://", "s3://")) else None,
-                # search_query is the actual semantic_query the agent
-                # passed in — useful as audit trail (which query call
-                # produced this match).
-                "matched_for": search_query,
-            })
-        except Exception as collect_err:
-            # Source-collection failure must NEVER kill the search;
-            # log and continue. [[trailing-steps-nonfatal]] applied
-            # to the citation accumulator.
-            print(f"Source-collection failed in Engine W (non-fatal): {collect_err}")
-
-    # --------------------------------------------------------------------------
-    # The Semantic Tool
-    # --------------------------------------------------------------------------
-    @tool
-    def search_knowledge_base(semantic_query: str, metadata_filters: dict = None) -> str:
-        """
-        Searches the text of the technical manuals for policies, definitions, summaries, and general knowledge.
-
-        Args:
-            semantic_query: The natural language search phrase.
-            metadata_filters: Optional dictionary of metadata fields and exact values to filter by (e.g., {"doc_id": "TM-123"}).
-        """
-        try:
-            collection = weaviate_client.collections.get(doc_collection_name)
-
-            # Base filter: strict domain segregation
-            base_filter = wvc.query.Filter.by_property("domain").equal(domain_label)
-
-            if metadata_filters and isinstance(metadata_filters, dict):
-                filter_list = [base_filter]
-                for key, value in metadata_filters.items():
-                    filter_list.append(wvc.query.Filter.by_property(key).equal(value))
-                final_filter = wvc.query.Filter.all_of(filter_list)
-            else:
-                final_filter = base_filter
-
-            # STRICT DOMAIN SEGREGATION FILTER + explicit vector.
-            # We compute the query vector via embed_query() (LiteLLM
-            # /embeddings, search_query: prefix) instead of letting
-            # Weaviate vectorize the query via a text2vec module — code
-            # owns the contract, NOT infra. See agent_fleet/utils/embed.py.
-            # return_metadata=ALL surfaces score/certainty so the
-            # source-attribution accumulator can populate `relevance`.
-            metadata_query = wvc.query.MetadataQuery(score=True, certainty=True, distance=True)
-            try:
-                query_vector = embed_query(semantic_query)
-                response = collection.query.near_vector(
-                    near_vector=query_vector,
-                    limit=5,
-                    filters=final_filter,
-                    return_metadata=metadata_query,
-                )
-            except Exception as embed_err:
-                # If the embedding gateway is down, fall back to BM25 so
-                # the engine still returns something instead of error.
-                # Logs the failure so observability surfaces the gap.
-                print(f"embed_query failed in Engine W; BM25 fallback: {embed_err}")
-                response = collection.query.bm25(
-                    query=semantic_query,
-                    limit=5,
-                    filters=final_filter,
-                    return_metadata=metadata_query,
-                )
-
-            if not response.objects:
-                return f"No relevant information found for '{semantic_query}' in the {domain} domain."
-
-            results = []
-            dropped = 0
-            for idx, obj in enumerate(response.objects):
-                text = obj.properties.get("text", "")
-                doc_id = obj.properties.get("doc_id", "Unknown Document")
-                # RESULT-FILTER — runs BEFORE synthesis (this string is the
-                # LLM's tool result). Gate each chunk on can_read of its SOURCE
-                # DOCUMENT; drop ungated chunks so the smolagent NEVER sees
-                # them — a chunk in `results` is a chunk the LLM can synthesize
-                # into the answer, so filtering here (not after) is what makes
-                # this a real gate and not a fig leaf. The source identity is
-                # stamped at ingest (source_url/uri/doc_id); an UNRESOLVABLE
-                # source fails CLOSED (dropped), because an unidentifiable
-                # chunk can't be gated and letting it through is the leak.
-                # NB the "strict domain segregation" filter above is RELEVANCE
-                # scope, NOT enforcement — this can_read gate is the enforcement,
-                # and it runs regardless of what segregation already did.
-                source_id = (
-                    obj.properties.get("source_url")
-                    or obj.properties.get("uri")
-                    or obj.properties.get("doc_id")
-                )
-                if source_id == "Unknown Document":
-                    source_id = None
-                if ENABLE_AGENTIC_AUTH and not _can_read_document(caller_email, source_id):
-                    dropped += 1
-                    continue
-                results.append(f"--- Excerpt {idx + 1} (Source: {doc_id}) ---\n{text}")
-                # Accumulate the source record for the engine's response.
-                _collect_weaviate_source(obj, semantic_query)
-
-            if dropped:
-                print(
-                    f"[Engine W] result-filter DROPPED {dropped} ungated/unresolvable "
-                    f"chunk(s) BEFORE synthesis (caller={caller_email!r})"
-                )
-            if not results:
-                return (
-                    f"No accessible information found for '{semantic_query}' in the "
-                    f"{domain} domain. Matching documents exist but you are not granted "
-                    f"read access to them — request access to the specific document."
-                )
-            return "\n\n".join(results)
-        except _AuthorizerUnavailable as e:
-            pdp_unavailable.append(str(e))
-            return PDP_UNAVAILABLE_REFUSAL
-        except Exception as e:
-            return f"Error executing semantic search: {str(e)}"
-
     # --------------------------------------------------------------------------
     # The Agent Execution Loop
     # --------------------------------------------------------------------------
@@ -708,8 +536,7 @@ async def query_knowledge(ctx: Context, request: Dict[str, Any]) -> Dict[str, An
                     f"{collect_err}"
                 )
 
-        # Inner search tool — same body as the outer `search_knowledge_base`
-        # but collects into `local_sources` instead of the closure
+        # The search tool. It collects into `local_sources`, never a closure
         # variable. Wrapped as a tool so smolagent can call it.
         @tool
         def search_knowledge_base_local(
@@ -725,8 +552,8 @@ async def query_knowledge(ctx: Context, request: Dict[str, Any]) -> Dict[str, An
                     and exact values to filter by (e.g., {"doc_id": "TM-123"}).
             """
             try:
-                # RESULT-FILTER (before synthesis) — THIS is the LIVE tool (the agent below is
-                # given `search_knowledge_base_local`, NOT the outer `search_knowledge_base`).
+                # RESULT-FILTER (before synthesis) — this is the ONLY search tool; the agent
+                # below is given `search_knowledge_base_local`.
                 # `retrieve_gated_chunks` searches by KNOWLEDGE_SEARCH_VIA_MESH's path and gates
                 # every hit with ONE function on either path; a chunk not in `kept` never reaches
                 # the smolagent. Unresolvable source fails CLOSED.
