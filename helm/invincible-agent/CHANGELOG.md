@@ -15,6 +15,7 @@
 | 5 | #787 | `4cb1a35f` | Lane 1 | An action can be registered and not offered to the model; no action sets it yet |
 | 6 | #789 | `52069167` | Lane 1 | A hidden action cannot pick the subject, and is not named through a follow-on |
 | 7 | #773 | `61930a6e` | fin | A finance question's relative period is picked from that list by the model; planning keeps its anchor |
+| 8 | #767 | `cdbe7a0e` | fin | Finance cards declare where a figure came from; the two EAC-named summary fields and the stray verdict are gone |
 
 ## 0.4.100 — 2026-12-12
 
