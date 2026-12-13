@@ -1215,6 +1215,14 @@ function FillVerbSlots(
 ) -> FilledSlots {
   // Same client rationale as ClassifyPredicate: MainAgent falls back to Ollama, so
   // this works on sandbox without an OpenRouter/OpenAI key.
+  //
+  // RULE 5 HAS TWO BRANCHES (ruled 2026-12-11, (A) with C1). An operation whose period
+  // list carries the relative phrases (finance's fixed list, which always holds
+  // `last quarter`) has its periods computed in code from the reporting cut-off, so the
+  // model picks the phrase, and an off-list period phrase is passed on to be refused on
+  // the record. Every other operation (planning) keeps the anchor wording, byte for
+  // byte. tests/planning/test_relative_periods_d05_d10.py seals that branch and
+  // planning's ruled cases D05 to D10.
   client MainAgent
   prompt #"
     You extract PARAMETERS from a question. The routing layer has already decided
@@ -1259,6 +1267,27 @@ function FillVerbSlots(
        chose IS permitted.
     4. Respect the stated type. A parameter typed `list[str]` takes a JSON ARRAY
        even when the speaker named only one thing: ["FY26-Q4"], never "FY26-Q4".
+    {% if "last quarter" in slot_spec %}
+    5. A PERIOD THE SPEAKER NAMES RELATIVE TO NOW IS PICKED, NEVER WORKED OUT.
+       You cannot see the calendar or the date the figures run to, so you cannot
+       turn "last quarter" into a period, and you must not try. This operation's
+       permitted period values include relative phrases, and rule 3 applies to
+       them as to any value: "last quarter's variance" and "the previous
+       quarter" name `last quarter`; "the past two quarters" names
+       `last 2 quarters`; "so far this year" names `year to date`. Emit the
+       phrase exactly as listed: ["last quarter"], never ["FY26-Q2"]. The
+       operation computes the periods from its own calendar.
+
+       A PERIOD PHRASE THAT IS NOT ON THE LIST IS PASSED ON IN THE SPEAKER'S
+       OWN WORDS: ["since March"], ["the last five quarters"], ["recently"].
+       The operation refuses it and the answer says so. This is the one
+       exception to leaving a parameter out, because a period left out is
+       answered over a default span and the speaker's words vanish without a
+       trace. Never swap those words for the nearest listed phrase or a period
+       label: "recently" is not `last quarter`, and "since March" is not
+       `year to date`.
+
+    {% else %}
     5. WHEN THE SPEAKER NAMES A PERIOD RELATIVE TO NOW, resolve it against the
        anchor. TODAY IS: {{ today }}
 
@@ -1276,6 +1305,7 @@ function FillVerbSlots(
        If the anchor line above is empty or says unknown, treat every relative
        period as unresolvable and leave it out.
 
+    {% endif %}
     6. Say what the speaker meant, not what you would ask. "broken out by
        initiative" and "per initiative" both mean group_by=initiative; "which sites
        are overloaded" names no parameter at all.

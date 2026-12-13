@@ -1,5 +1,22 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.101 — not yet cut
+
+**Opened after the 0.4.100 cut (#786, `39f34c04`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.100 section. `Chart.yaml` stays at 0.4.100 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
+
+**Landed since 0.4.100, in the order they landed.** Each merged at a head that carried gov's approval.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+| 1 | #784 | `c0294673` | Lane 1 | Engine O reads a garbled confidence in a list reply, item by item; no call returns a list yet |
+| 2 | #783 | `4e4efb23` | 74 | Picks, canvas panels and re-runs state what they did not answer |
+| 3 | #785 | `38c64916` | 74 | Five multi-part finance questions with their expected actions (test data only) |
+| 4 | #769 | `f0bc0f3f` | fin | A relative period is picked from a fixed list, and every built-in states the periods it used |
+| 5 | #787 | `4cb1a35f` | Lane 1 | An action can be registered and not offered to the model; no action sets it yet |
+| 6 | #789 | `52069167` | Lane 1 | A hidden action cannot pick the subject, and is not named through a follow-on |
+| 7 | #773 | `61930a6e` | fin | A finance question's relative period is picked from that list by the model; planning keeps its anchor |
+| 8 | #767 | `cdbe7a0e` | fin | Finance cards declare where a figure came from; the two EAC-named summary fields and the stray verdict are gone |
+
 ## 0.4.100 — 2026-12-12
 
 **0.4.100 is 0.4.99 (`6433a875`) plus the 21 merges below, `6433a875..ede599cf`, in the order they landed, and the cortex pin in this cut's first commit.** By Chris's decision of 2026-12-12 it is cut from master with everything on it. It was opened as a small release and is no longer one: it turns two settings on in the sandbox (re-runs and no planning call), changes what an answer says about itself, and moves the fleet's SDK. None of it is rolled.
