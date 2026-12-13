@@ -166,6 +166,7 @@ _TOP_KEYS = frozenset({
     "measure_id", "verb", "name", "description", "synonyms", "anti_synonyms",
     "inputs", "computation", "outputs", "render", "policy", "menu",
     "source", "reason", "ratified_by", "example_ask", "group_label", "default_version",
+    "offered",
 })
 #: `source` values. Under `FIN_DATASET_URN`, `asset` is the default and `seed` the declared exception.
 SOURCE_ASSET, SOURCE_SEED = "asset", "seed"
@@ -363,6 +364,8 @@ class MeasureVerbRow:
     #: `ENGINE_CAPABILITY`, when the row declares none. `capability_reason` is only for "none".
     capability: str = ENGINE_CAPABILITY
     capability_reason: Optional[str] = None
+    #: False leaves the action out of the model's list; it stays registered, callable and authorized.
+    offered: bool = True
 
     @property
     def controls(self) -> tuple[str, ...]:
@@ -1082,6 +1085,15 @@ def _check_walk_labels(wl: Any, kind: str, op: str) -> None:
             raise ValueError(f"render.walk_labels.{k} must be a non-empty string")
 
 
+def _offered(raw: dict) -> bool:
+    """`offered`, True when absent. Only a YAML boolean: the string "false" is truthy, and the registration helper's
+    own refusal is caught and printed at startup, so a bad value has to stop the load here."""
+    value = raw.get("offered", True)
+    if not isinstance(value, bool):
+        raise ValueError(f"`offered` must be true or false, unquoted; this one is {value!r}")
+    return value
+
+
 def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureVerbRow | SourceRow:
     # Raises ValueError: `compose_rows` re-raises it as MeasureVerbError WITH THE FILE NAMED.
     fns, verbs = _names(builtins)
@@ -1392,6 +1404,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         required_params=required_params,
         param_labels=param_labels,
         default_version=default_version,
+        offered=_offered(raw),
         group_by_max=group_by_max, filterable=filterable,
         capability=capability, capability_reason=capability_reason,
         **_listing_fields(raw),

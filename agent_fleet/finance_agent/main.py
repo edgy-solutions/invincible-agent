@@ -925,6 +925,7 @@ def _registration_calls() -> list[dict[str, Any]]:
             fn=v["fn"],
             slots=built_in_slots(v["fn"]),
             domains=DOMAINS,
+            offered=True,
         )
         for v, subject_uri, reg_name in plan
     ]
@@ -944,6 +945,7 @@ def _registration_calls() -> list[dict[str, Any]]:
             # built-in keeps DOMAINS; a declared verb registers under exactly what its row says
             # (a cell outside this engine's own is not refused: the field exists to exclude).
             domains=list(r.cells),
+            offered=r.offered,
             slots=with_live_vocabularies(_declared_slots(r), periods=periods, phrases=False),
         ))
     # Every slot of every call carries its words, or the lifespan refuses to boot.
@@ -1073,6 +1075,7 @@ async def lifespan(app: FastAPI):
                 endpoint_url=f"{base}/measure/{_call['fn']}",
                 slots=_call["slots"],
                 domains=_call["domains"],
+                offered=_call["offered"],
             )
         except Exception as exc:  # pragma: no cover
             # Best-effort, matching the fleet's posture: a failed registration means this
