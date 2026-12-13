@@ -167,6 +167,9 @@
         subject_uri: http://invincible-agent/cost#CostCategory
         slots: {lot: each lot the first ask kept}
         why: the trend holds one price for each lot and no categories
+      # The two figures have different bases: the trend's price per unit has the rates applied, and a
+      # category's share is of recorded cost. In one sample lot the price rose and recorded cost fell.
+      code: say that the share is of recorded cost, before rates, and is not a share of the price
 
 - id: mp-C2
   kind: multi_part
@@ -186,11 +189,15 @@
     asks:
     - ask: how the two lots' labor costs compare
       from: mesh:costLaborComposition
+      # The output holds no quantity. These two lots are the same size; lots of different sizes would
+      # need a cost per unit.
       code: subtract lot 4's total from lot 5's
     - ask: why it changed
       from: mesh:costLaborComposition
-      # Fewer hours at higher rates is arithmetic, not a cause. The cause stays a person's to give.
-      code: split the change in each labor class into hours and rate, and say that the figures name no cause
+      # A split into hours and rate is arithmetic, not a cause. The cause stays a person's to give.
+      code: >-
+        for each labor class, give the change in hours at lot 4's rate and the change in rate at lot 5's
+        hours, which add up to the whole change, and say that the figures name no cause
 
 - id: mp-P1
   kind: multi_part
@@ -272,7 +279,9 @@
   kind: multi_part
   shape: across_periods
   question: How many failures have been recorded on platforms PLT-ALPHA and PLT-BRAVO in total, and in which month was the latest one?
-  user: bob
+  # alice, not bob: these reads leave out a program the asker isn't a member of, and don't say so.
+  # She is a member of both programs in the sample data. He is a member of one.
+  user: alice
   persona: SAFETY_ENGINEER
   domains: [SUSTAINMENT]
   runnable: true
@@ -285,19 +294,22 @@
       slots: {platform_id: PLT-BRAVO}
     asks:
     # failure_count is additive over period and over nothing else, so adding the two platforms together
-    # needs a declaration too. A failure belongs to one platform, so the count is never double.
+    # needs a declaration too. A failure record belongs to one platform, so no record counts twice.
+    # One failure filed in two systems of record is two records; the sample data has none.
     - ask: how many failures were recorded on the two platforms in total
       from: mesh:failureTrendForThisPlatformByMonth
-      code: add each platform's months, then add the two platforms, and count any undated failure
+      code: add the two answers' own failure_count, which already counts any undated failure
     - ask: in which month the latest one was
       from: mesh:failureTrendForThisPlatformByMonth
-      code: take the last month with a failure on either platform
+      code: take the last month with a failure on either platform, and say so if any failure is undated
 
 - id: mp-S2
   kind: multi_part
   shape: why
   question: What has failed on part PN-8801, and why does it keep failing?
-  user: bob
+  # alice, not bob: these reads leave out a program the asker isn't a member of, and don't say so.
+  # She is a member of both programs in the sample data. He is a member of one.
+  user: alice
   persona: SAFETY_ENGINEER
   domains: [SUSTAINMENT]
   runnable: true
@@ -305,6 +317,7 @@
     subject_uri: http://internal/sustainment/safety#SafetyCriticalItem
     actions:
     # One read answers both. draftRiskAssessment opens a task, so calling it here is a miss.
+    # Both records describe wiring chafe. The answer may say so, and must not call it the root cause.
     - verb_iri: mesh:whatFailedOnThisPart
       slots: {part_number: PN-8801}
     asks:
@@ -312,7 +325,7 @@
       from: mesh:whatFailedOnThisPart
     - ask: why it keeps failing
       from: mesh:whatFailedOnThisPart
-      code: give the recorded failure modes with their citations, and say that the records name no cause
+      code: give both recorded failure modes with their citations, and say that the records don't explain why it recurs
 
 - id: mp-N1
   kind: multi_part
@@ -344,7 +357,9 @@
   kind: multi_part
   shape: two_asks
   question: Where is component 5530-182 used, and what failures are recorded for it?
-  user: bob
+  # alice, not bob: these reads leave out a program the asker isn't a member of, and don't say so.
+  # She is a member of both programs in the sample data. He is a member of one.
+  user: alice
   persona: SAFETY_ENGINEER
   domains: [SUSTAINMENT]
   runnable: true
@@ -354,13 +369,14 @@
     - verb_iri: mesh:whereIsThisPartUsed
       subject: component 5530-182
       slots: {}
+    # The part number may arrive as the component's IRI, which ends in it. The engine takes both.
     - verb_iri: mesh:whatFailedOnThisPart
       slots: {part_number: 5530-182}
     asks:
     - ask: where the component is used
       from: mesh:whereIsThisPartUsed
-    # The sample data holds no failure for this part. The right second answer says so, beside a first
-    # answer that is complete.
+    # The sample data holds no failure for this part, so the read answers no_failures_recorded. The
+    # right second answer is "none recorded", never "nothing wrong with it", beside a full first answer.
     - ask: what failures are recorded for it
       from: mesh:whatFailedOnThisPart
 
