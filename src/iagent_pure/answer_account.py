@@ -26,6 +26,10 @@ NOT_EXTRACTED, NOT_ON_LIST, AFTER_CUT_OFF = "not_extracted", "not_on_list", "aft
 ASK_REASONS: frozenset = frozenset(get_args(AskReason))
 CONDITION_REASONS: frozenset = frozenset(get_args(ConditionReason))
 
+#: Codes of two APPLIED conditions: the engine chose the periods because none was asked, and the period a
+#: figure to date starts counting from.
+WINDOW_DEFAULT, TO_DATE_FROM = "window_default", "to_date_from"
+
 _PERIOD_SLOTS = {"window", "period", "periods", "as_of_period", "fiscal_period"}
 
 
@@ -106,7 +110,8 @@ def window_from_envelope(data) -> Optional[dict]:
     return {"source": data.get("window_source"),
             "periods": _norm_periods(data.get("window")),
             "asked": data.get("window_asked"),
-            "note": data.get("window_note")}
+            "note": data.get("window_note"),
+            "to_date_from": data.get("to_date_from")}
 
 
 def window_refusal(data) -> Optional[dict]:
@@ -193,6 +198,8 @@ def account_entry(result: dict, refused_slots: Optional[list] = None,
     else:
         w = window_from_envelope(er)
         if w is not None:
+            # The engine's own sentence on the periods it used, kept for the person to read.
+            note = w["note"] if isinstance(w["note"], str) and w["note"].strip() else None
             if w["source"] == "default":
                 if w["periods"]:
                     for c in conditions:
@@ -207,11 +214,19 @@ def account_entry(result: dict, refused_slots: Optional[list] = None,
                     conditions.append(make_condition("window", None, NOT_APPLIED, REFUSED,
                                                      periods=w["periods"], detail=unread,
                                                      code="window_phrases_unread"))
+                if note and not any(
+                        c["status"] == NOT_APPLIED and _is_period_slot(c["slot"]) for c in conditions):
+                    conditions.append(make_condition("window", None, APPLIED, periods=w["periods"],
+                                                     detail=note, code=WINDOW_DEFAULT))
             elif w["source"] == "asked":
                 asked = w["asked"]
                 if isinstance(asked, (list, tuple)):
                     asked = ", ".join(str(a) for a in asked)
-                conditions.append(make_condition("window", asked, APPLIED, periods=w["periods"]))
+                conditions.append(make_condition("window", asked, APPLIED, periods=w["periods"], detail=note))
+            start = w["to_date_from"]
+            if isinstance(start, str) and start:
+                # The window says which periods are shown, not where a figure to date starts counting.
+                conditions.append(make_condition("window", None, APPLIED, periods=[start], code=TO_DATE_FROM))
     if ask is None:
         if er.get("status") == "engine_unreachable":
             ask = make_ask(sub_query, NOT_ANSWERED, UNREACHABLE, task=task)
@@ -258,6 +273,12 @@ def render_account(account: dict) -> str:
     lines: list = []
     for c in account.get("conditions") or []:
         if c.get("status") != NOT_APPLIED:
+            # An applied condition is worded only where the engine said which periods it used.
+            if c.get("code") == TO_DATE_FROM and c.get("periods"):
+                lines.append(f"Figures to date count from {c['periods'][0]}.")
+            elif c.get("detail"):
+                said = str(c["detail"]).strip()
+                lines.append(_stop(said[0].upper() + said[1:]))
             continue
         spoken = c.get("spoken")
         periods = c.get("periods")

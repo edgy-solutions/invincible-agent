@@ -297,12 +297,13 @@ def test_e_an_exact_period_answers_as_before_while_phrases_are_unread(unread, po
     r = post({"window": ["FY26-02"]})
     assert r.status_code == 200, r.text[:300]
     assert (r.json()["window"], r.json()["window_source"]) == (["FY26-02"], "asked")
-    assert "window_phrases_unread" not in r.json() and _account_text(r) == ""
+    assert "window_phrases_unread" not in r.json() and _account_text(r) == "Periods asked: FY26-02."
 
 
 def test_e_with_a_readable_file_the_default_says_nothing_of_unread_phrases(post):
     r = post({})
-    assert "window_phrases_unread" not in r.json() and _account_text(r) == ""
+    assert "window_phrases_unread" not in r.json()
+    assert _account_text(r) == "No period was asked: every reported period, FY26-01 to FY26-06."
 
 
 def test_e_the_start_error_is_printed_with_no_logging_configured(tmp_path):
