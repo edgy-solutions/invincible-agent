@@ -17,6 +17,8 @@
 | 7 | #773 | `61930a6e` | fin | A finance question's relative period is picked from that list by the model; planning keeps its anchor |
 | 8 | #767 | `cdbe7a0e` | fin | Finance cards declare where a figure came from; the two EAC-named summary fields and the stray verdict are gone |
 
+- **Before the roll: sync the directory, with `policy/sync/overlay_sync.py`.** This release adds the group `openddil-supervisors` and grants it the fault walk. The roll's capability sync stops when a group it names is missing from the directory, so a roll without the sync fails. Use `overlay_sync.py`, dry run first, for this and every later sync of this policy: a plain `topaz_sync.py` run removes the person kept in the private overlay.
+
 ## 0.4.100 — 2026-12-12
 
 **0.4.100 is 0.4.99 (`6433a875`) plus the 21 merges below, `6433a875..ede599cf`, in the order they landed, and the cortex pin in this cut's first commit.** By Chris's decision of 2026-12-12 it is cut from master with everything on it. It was opened as a small release and is no longer one: it turns two settings on in the sandbox (re-runs and no planning call), changes what an answer says about itself, and moves the fleet's SDK. None of it is rolled.

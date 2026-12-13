@@ -1,10 +1,12 @@
-"""Every declared-query verb an overlay ships is granted, to exactly the users its domain admits.
+"""Every declared-query verb an overlay ships is granted, to exactly the groups its domain admits.
 
 An overlay verb (policy/overlays/*/verbs/*.yaml) declares a `capability` and a `domain` and no
 persona, so its invokers are the members of every group granting a cell in that domain. With no
 grant, `can_invoke` is not-found and every caller is denied. The grantees are derived, never
-chosen: verb -> domain -> the groups granting any cell in it (groups.yaml) -> their members
-(users.yaml). The verbs are globbed, so a new overlay verb reds here before it can go ungranted.
+chosen: verb -> domain -> the groups granting any cell in it (groups.yaml). Since 2026-12-13 the
+grant names THOSE GROUPS (`grant_to_groups`) and no person, so a membership change needs no edit
+here; `grant_to` holds only the ruled service invokers. The verbs are globbed, so a new overlay
+verb reds here before it can go ungranted.
 
 ONE ENUMERATED EXCEPTION, ruled 2026-10-11 (Chris): a step that runs on_behalf_of an OpenDDIL
 event's dropped_by runs as the delegate `svc:openddil`, which holds the fault-walk grant. A service
@@ -34,11 +36,15 @@ def _overlay_verbs() -> list[Path]:
     return sorted(_REPO.glob("policy/overlays/*/verbs/*.yaml"))
 
 
-def _members_of_domain(domain: str) -> set[str]:
+def _groups_granting(domain: str) -> set[str]:
     groups = _load("policy/groups.yaml")["groups"]
+    return {n for n, d in groups.items()
+            if any(x.get("domain") == domain for x in (d or {}).get("grants", []))}
+
+
+def _members_of_domain(domain: str) -> set[str]:
     users = _load("policy/users.yaml")["users"]
-    granting = {n for n, d in groups.items()
-                if any(x.get("domain") == domain for x in (d or {}).get("grants", []))}
+    granting = _groups_granting(domain)
     return {u["id"] for u in users if set(u.get("groups") or []) & granting}
 
 
@@ -48,16 +54,22 @@ def test_the_glob_finds_the_overlay_verbs():
 
 
 @pytest.mark.parametrize("path", _overlay_verbs(), ids=lambda p: p.stem)
-def test_each_overlay_verb_is_granted_to_exactly_its_domains_members(path):
+def test_each_overlay_verb_is_granted_to_exactly_its_domains_groups(path):
     doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert "persona" not in doc and "owner_persona" not in doc, (
         f"{path.name} names a persona; derive its invokers from the cell, not the domain alone")
-    derived = _members_of_domain(doc["domain"])
-    assert derived, f"no user holds a {doc['domain']} cell, so {doc['capability']} grants nobody"
+    derived = _groups_granting(doc["domain"])
+    assert derived, f"no group grants a {doc['domain']} cell, so {doc['capability']} grants nobody"
+    assert _members_of_domain(doc["domain"]), f"no user holds a {doc['domain']} cell"
     grant = _load("policy/capability_grants.yaml")["capabilities"].get(doc["capability"])
     assert grant is not None, f"{doc['capability']} ({path.name}) has no capability grant"
-    expected = derived | _RULED_SERVICE_INVOKERS.get(doc["capability"], set())
-    assert set(grant["grant_to"]) == expected, (doc["capability"], sorted(grant["grant_to"]), sorted(expected))
+    # 1. the groups are exactly the groups that grant the domain
+    assert set(grant.get("grant_to_groups") or []) == derived, (
+        doc["capability"], sorted(grant.get("grant_to_groups") or []), sorted(derived))
+    # 2. grant_to holds only the ruled service invokers: a person named there goes red
+    ruled = _RULED_SERVICE_INVOKERS.get(doc["capability"], set())
+    assert set(grant.get("grant_to") or []) == ruled, (
+        doc["capability"], sorted(grant.get("grant_to") or []), sorted(ruled))
 
 
 @pytest.mark.parametrize("capability", sorted(_RULED_SERVICE_INVOKERS))

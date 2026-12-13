@@ -703,11 +703,11 @@ def test_regioneast_is_mapped_the_way_borduria_was_and_liaison_holds_the_approva
     assert regioneast["groups"] == ["openddil-maintainers", "maint-approvers-edge-02"]
     assert regioneast["default"] == borduria["default"] == {"persona": "MECHANIC", "domains": ["MAINTENANCE"]}
     liaison = by_id[_LIAISON_SUB]
-    # the dry run needs liaison to hold maint_fault_approval:edge-01; the supervisor group stays
-    # 2026-10-27: and their edge-02 mirrors (architect directive item 1)
-    assert set(liaison["groups"]) == {"maint-approvers-edge-01", "maint-supervisors-edge-01",
-                                      "maint-approvers-edge-02", "maint-supervisors-edge-02"}
-    assert "default" not in liaison  # still actor-only: no persona cell
+    # 2026-12-13: liaison is the supervisor: the openddil-supervisors cell, both supervisor groups,
+    # and neither approver group (the approvals are the chooser's).
+    assert set(liaison["groups"]) == {"openddil-supervisors", "maint-supervisors-edge-01",
+                                      "maint-supervisors-edge-02"}
+    assert liaison["default"] == {"persona": "MAINTENANCE_SUPERVISOR", "domains": ["MAINTENANCE"]}
 
 
 def test_the_broker_is_disabled_in_the_base_and_on_by_reference_in_the_sandbox():
@@ -996,6 +996,13 @@ def test_users_yaml_humans_and_the_realm_import_are_the_same_population(sandbox)
         f"users.yaml only: {sorted(humans - imported)}; realm import only: {sorted(imported - humans)}")
 
 
+#: The one group a walker holds that alice does not. Chris approved erin joining maintenance-tier-org
+#: (decision 4, 2026-12-12) so the ORG-tier maintenance audiences have a member whose cell is a MAINTENANCE
+#: one (the task-audience cell check); chris holds no extra. Not a subset check: an unlisted extra, or erin
+#: losing this one, reds below.
+_WALKER_EXTRA = {"erin": {"maintenance-tier-org"}}
+
+
 @pytest.mark.parametrize("who", ["erin", "chris"])
 def test_the_walkers_hold_alices_groups_and_default_and_nothing_else(who):
     by_id = {u["id"]: u for u in _users_yaml()}
@@ -1010,7 +1017,11 @@ def test_the_walkers_hold_alices_groups_and_default_and_nothing_else(who):
     mirrored = [g for g in alice["groups"] if g not in cap_only]
     assert len(mirrored) == 10, mirrored                                 # positive control: the set is non-trivial (10: the two maint-tier-ack groups, 11 and 12 before, were retired on 2026-12-10, unused since 2026-10-28; incl. obsolescence-deciders, ruling 2026-11-10 "the walkers mirror alice")
     held = [g for g in walker["groups"] if g not in cap_only]
-    assert set(held) == set(mirrored) and len(held) == len(mirrored)
+    extras = _WALKER_EXTRA.get(who, set())
+    assert len(held) == len(set(held)), held
+    assert set(held) == set(mirrored) | extras and len(held) == len(mirrored) + len(extras), (held, mirrored, extras)
+    # each ruled extra is a group that grants no cell, so it widens nobody's reach
+    assert all(not cells.get(g) for g in extras), extras
     assert walker["default"] == alice["default"]
     # NO DIRECT GRANT. The only rows naming a walker are the capability rows whose grant_to is DERIVED from
     # group membership (the two derived-invoker seals pin each such row to the derived set exactly, both

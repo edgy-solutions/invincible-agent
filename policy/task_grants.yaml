@@ -447,7 +447,8 @@ audiences:
     reason: >-
       The OpenDDIL-lab `maint_fault_propose` `decide` await (audience
       `maint_fault_approval:{trigger.owning_tier}`), sandbox tier ORG. Granted through the
-      maintenance-tier-org group per the 2026-10-10 ruling, for the #15 walks. Sandbox member = bob.
+      maintenance-tier-org group per the 2026-10-10 ruling, for the #15 walks. Sandbox member = erin
+      (from 2026-12-13; it was bob, who left the group because his cell is not a MAINTENANCE one).
     grant_to_groups:
       - maintenance-tier-org
 
@@ -457,7 +458,8 @@ audiences:
     reason: >-
       The OpenDDIL-lab `maint_fault_propose` `decide` step (audience `maint_fault_approval:{trigger.owning_tier}`), sandbox tier edge-01.
       Ruling 2026-10-11, via the maint-approvers-edge-01 group. Sandbox members = operator.atlantia
-      (2026-10-17, the OpenDDIL dry run's chooser) and bob (the fallback).
+      (2026-10-17, the OpenDDIL dry run's chooser) and, from 2026-12-13, one member kept in the
+      private overlay (policy/README.md).
     grant_to_groups:
       - maint-approvers-edge-01
 
@@ -466,8 +468,8 @@ audiences:
     reason: >-
       The audience of the maint_supervisor_review workflow (overlays/openddil-lab/workflows/
       maint_supervisor_review.yaml), sandbox tier edge-01. Ruling 2026-10-11, via the
-      maint-supervisors-edge-01 group. Sandbox members = liaison.coalition (2026-10-17, the
-      OpenDDIL dry run's approver) and bob (the fallback).
+      maint-supervisors-edge-01 group. Sandbox member = liaison.coalition (2026-10-17, the
+      OpenDDIL dry run's approver); from 2026-12-13 bob is no longer a member.
     grant_to_groups:
       - maint-supervisors-edge-01
 
@@ -479,7 +481,7 @@ audiences:
     reason: >-
       The OpenDDIL-lab `maint_fault_escalate` `escalation` await, sandbox tier ORG. Ruling
       2026-10-12: escalation goes to the approvers, so the same maintenance-tier-org group as
-      maint_fault_approval:ORG. Sandbox member = bob.
+      maint_fault_approval:ORG. Sandbox member = erin (from 2026-12-13).
     grant_to_groups:
       - maintenance-tier-org
 
@@ -488,7 +490,8 @@ audiences:
     reason: >-
       The OpenDDIL-lab `maint_fault_escalate` `escalation` await, sandbox tier edge-01. Ruling
       2026-10-12: escalation goes to the approvers, so the same maint-approvers-edge-01 group as
-      maint_fault_approval:edge-01. Sandbox members = operator.atlantia and bob.
+      maint_fault_approval:edge-01. Sandbox members = operator.atlantia and, from 2026-12-13, one member
+      kept in the private overlay (policy/README.md).
     grant_to_groups:
       - maint-approvers-edge-01
 
@@ -501,7 +504,8 @@ audiences:
     reason: >-
       The OpenDDIL-lab `maint_fault_propose` `decide` step (audience `maint_fault_approval:{trigger.owning_tier}`), sandbox tier edge-02.
       Mirror of maint_fault_approval:edge-01 (2026-10-27), via the maint-approvers-edge-02 group.
-      Sandbox members = operator.atlantia, liaison.coalition and bob, and (2026-12-11) operator.regioneast.
+      Sandbox members = operator.atlantia and operator.regioneast (2026-12-11) and, from 2026-12-13, one
+      member kept in the private overlay (policy/README.md). liaison.coalition and bob left it.
     grant_to_groups:
       - maint-approvers-edge-02
 
@@ -510,7 +514,7 @@ audiences:
     reason: >-
       The audience of the maint_supervisor_review workflow, sandbox tier edge-02. Mirror of
       maint_supervisor_approval:edge-01 (2026-10-27), via the maint-supervisors-edge-02 group.
-      Sandbox members = liaison.coalition and bob.
+      Sandbox member = liaison.coalition; from 2026-12-13 bob is no longer a member.
     grant_to_groups:
       - maint-supervisors-edge-02
 

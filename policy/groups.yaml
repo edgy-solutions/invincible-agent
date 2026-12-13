@@ -126,7 +126,7 @@ groups:
 
   # TASK-AUDIENCE ACTOR GROUP ONLY (2026-10-10 ruling). Grants NO persona.domain cell, so it
   # cannot change anyone's routing; it exists so task_grants.yaml can name it in
-  # `grant_to_groups` (maint_fault_approval:ORG).
+  # `grant_to_groups` (maint_fault_approval:ORG). Member = erin (2026-12-13).
   maintenance-tier-org: {}
 
   # TASK-AUDIENCE ACTOR GROUP ONLY (2026-10-11 ruling). Grants NO persona.domain cell; named in
@@ -179,10 +179,12 @@ groups:
   maint-supervisors-edge-01: {}
 
   # TASK-AUDIENCE ACTOR GROUPS ONLY (2026-10-27, architect directive item 1). Grant NO
-  # persona.domain cell. The sandbox tier edge-02 mirror of the two edge-01 groups above, same
-  # members: OpenDDIL filed 1010 at edge-02, and with no edge-02 audience its `decide` task
-  # registered to nobody and the case failed on arrival (da479c74, 2026-10-25). From 2026-12-11
-  # maint-approvers-edge-02 also holds operator.regioneast, so the two tiers' members now differ.
+  # persona.domain cell. The sandbox tier edge-02 mirror of the two edge-01 groups above: OpenDDIL
+  # filed 1010 at edge-02, and with no edge-02 audience its `decide` task registered to nobody and
+  # the case failed on arrival (da479c74, 2026-10-25). Members differ by tier:
+  # maint-approvers-edge-02 holds operator.atlantia and operator.regioneast (2026-12-11) and the one
+  # member kept in the private overlay (policy/README.md); liaison.coalition holds both supervisor
+  # groups and neither approver group (2026-12-13); bob holds none of the four.
   maint-approvers-edge-02: {}
   maint-supervisors-edge-02: {}
 
@@ -193,10 +195,18 @@ groups:
 
   # OpenDDIL's brokered maintainers (architect ruling 2026-10-16, item 5: "Seed operator.atlantia
   # a cell via a group (openddil-maintainers → MAINTENANCE)"). Grants the EXISTING
-  # MECHANIC·MAINTENANCE cell, the only persona with a MAINTENANCE cell, so no new cell object
-  # is minted; the picker reaches it only through the group path. Members = operator.atlantia and
+  # MECHANIC·MAINTENANCE cell, then the only persona with a MAINTENANCE cell, so no new cell object
+  # was minted; the picker reaches it only through the group path. Members = operator.atlantia and
   # (2026-10-17) operator.borduria and (2026-10-20) operator.regioneast, whose sub is taken from
   # OpenDDIL's realm template and is unconfirmed until its login lands on the cell.
   openddil-maintainers:
     grants:
       - {persona: MECHANIC, domain: MAINTENANCE}
+
+  # OpenDDIL's brokered supervisor (2026-12-13). The 2026-10-17 ruling stands: the SUPERVISOR grant,
+  # not a mechanic one. Grants the MAINTENANCE_SUPERVISOR persona in the MAINTENANCE domain, so a
+  # supervisor holds the cell the maintenance task audiences' cases are labelled for. Member =
+  # liaison.coalition.
+  openddil-supervisors:
+    grants:
+      - {persona: MAINTENANCE_SUPERVISOR, domain: MAINTENANCE}

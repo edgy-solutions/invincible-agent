@@ -182,6 +182,28 @@ docker run --rm -v "$PWD/policy:/overlay:ro" \
 alternative: the policy repo's CI applies the five files as a
 ConfigMap and triggers the one-off Job itself.
 
+## A private overlay of one `users` row
+
+One person's row is kept outside this repository, because it carries an id that is not
+published. `users.yaml` declares what that row may grant (`private_overlay`: the groups, the default
+cell, the row count); only the id is private. A plain `topaz_sync.py` does not know the row, so a
+sync without the overlay REMOVES that person's memberships (it prints a note when the policy
+declares an overlay). Every sync of a policy that declares one must therefore go through
+`sync/overlay_sync.py`, which composes the overlay into a temporary copy of this tree, validates
+it, prints the task-audience cell report, and runs `topaz_sync.py` unchanged on the copy:
+
+```bash
+python policy/sync/overlay_sync.py --overlay FILE --check-only   # compose, validate, report; no connection
+python policy/sync/overlay_sync.py --overlay FILE --topaz-url URL # dry run: the plan, nothing written
+python policy/sync/overlay_sync.py --overlay FILE --topaz-url URL --apply
+```
+
+It refuses an overlay that carries anything but `users` rows, a row whose groups or default differ
+from the declaration, an id already in this tree, or a file inside a git checkout. It never prints
+the id: it shows `<overlay user 1>`. It works in a temporary folder beside the overlay file, so
+the id never leaves that folder; if a run is killed, delete any `overlay-sync-*` folder left beside
+the overlay file.
+
 ## History note — the retired `topaz.seed` values path
 
 Chart 0.3.9 shipped an in-cluster `topaz-seed-job.yaml` that read
