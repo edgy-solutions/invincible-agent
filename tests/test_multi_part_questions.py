@@ -19,6 +19,7 @@ from agent_fleet.finance_agent import main as finance
 from agent_fleet.finance_agent import measures as finance_measures
 from agent_fleet.planning_agent import main as planning
 from agent_fleet.planning_agent import measures as planning_measures
+from agent_fleet.planning_agent.seed import build_seed
 from agent_fleet.safety_agent import main as safety
 from agent_fleet.safety_agent import measures as safety_measures
 
@@ -54,6 +55,9 @@ BASELINE: dict[str, set[str]] = {}
 for _row in yaml.safe_load((SETS / "baseline-563.yaml").read_text(encoding="utf-8")):
     BASELINE.setdefault(_row["expect"].get("verb_iri"), set()).add(_row["expect"].get("subject_uri"))
 
+#: The slots whose value is an id the question gives by name, and the id the sample data has for each name.
+ID_OF_NAME = {"capability_id": {c.name: c.capability_id for c in build_seed().capabilities}}
+
 each_row = pytest.mark.parametrize("row", ROWS, ids=lambda r: r["id"])
 
 
@@ -70,6 +74,12 @@ def _controls(verb: str) -> set[str]:
 
 def _takes(verb: str) -> set[str]:
     return set(inspect.signature(FNS[verb]).parameters) - {"state"} if verb in FNS else set()
+
+
+def _needs(verb: str) -> set[str]:
+    """The parameters the action can't run without."""
+    params = inspect.signature(FNS[verb]).parameters.values() if verb in FNS else ()
+    return {p.name for p in params if p.default is p.empty} - {"state"}
 
 
 def _seconds(row) -> list[dict]:
@@ -118,6 +128,7 @@ def test_every_expected_slot_is_one_the_action_takes(row):
     for call in _calls(row):
         takes = _takes(call["verb_iri"])
         assert set(call["slots"]) <= takes | _controls(call["verb_iri"])
+        assert _needs(call["verb_iri"]) <= set(call["slots"]), "a required parameter is not given"
         assert "window" not in call["slots"], "a period stays in the question's own words"
         if "window" in call:
             assert "window" in takes
@@ -135,9 +146,11 @@ def test_every_expected_slot_value_is_one_the_engine_offers_or_the_question_says
                 continue
             elif _from_the_first_ask(value):
                 assert call in _seconds(row)
+            elif slot in ID_OF_NAME:
+                # The question says the name, and the call's subject is that name.
+                assert (call.get("subject"), value) in ID_OF_NAME[slot].items()
             else:
-                # A value that isn't in the question's words (a capability's id) needs the words it stands for.
-                assert str(value) in row["question"] or "subject" in call
+                assert str(value) in row["question"]
 
 
 @each_row
