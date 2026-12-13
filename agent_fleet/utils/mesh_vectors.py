@@ -52,6 +52,7 @@ from iagent_mesh.interfaces import (  # noqa: F401 — CollectionMarker is part 
     CorruptCollectionMarker,
     Initiator,
     MESH_COLLECTION_META,
+    VectorField,
     marker_predates_collection,
     read_collection_marker,
 )
@@ -112,6 +113,7 @@ class WeaviateVectors:
         self._report = report or (lambda _m: None)
         self._opened: dict[str, None] = {}
         self._embedding_model: Optional[str] = None
+        self._closed = False
 
     # ── identity ────────────────────────────────────────────────────────────────────────────
 
@@ -204,13 +206,83 @@ class WeaviateVectors:
         self._require_person(initiator, "collection_present")
         try:
             present = bool(self._client.collections.exists(collection))
-        except Exception as exc:  # the substrate could not be asked
-            return MeshResult.unreachable(f"collection_present({collection}): {exc}")
+        except Exception as exc:
+            # ASKED AND RAISED is `failed`; COULD NOT BE ASKED is `unreachable` (SDK 0.9.31).
+            outcome = MeshResult.unreachable if _could_not_be_asked(exc) else MeshResult.failed
+            return outcome(f"collection_present({collection}): {exc}")
         return (
             MeshResult.answered([{"collection": collection, "present": True}])
             if present
             else MeshResult.empty()
         )
+
+    def fields(self, initiator: Initiator, *, collection: str) -> MeshResult:
+        """The properties the collection declares, as `VectorField(name, data_type)` rows.
+
+        `data_type` is Weaviate's own name for the type (`TEXT`, `TEXT_ARRAY`, ...): the enum
+        member's name, which is what the direct `config.get()` walk this replaces printed.
+
+        FOUR OUTCOMES, the SDK's 0.9.31 table. `answered` with the rows. `empty` for a collection
+        that exists and declares none. `failed` when there is no such collection, with a detail
+        that names it: the caller asked about the wrong thing, and one that must branch on absence
+        asks `collection_present`. `failed` too when the store was asked and raised.
+        `unreachable` with no client, or when the store could not be asked at all.
+        """
+        self._require_person(initiator, "fields")
+        if self._client is None:
+            return MeshResult.unreachable(f"fields({collection}): no Weaviate client is configured")
+        try:
+            present = bool(self._client.collections.exists(collection))
+        except Exception as exc:  # noqa: BLE001 — sorted below into the two outcomes
+            outcome = MeshResult.unreachable if _could_not_be_asked(exc) else MeshResult.failed
+            return outcome(f"fields({collection}): {type(exc).__name__}: {exc}")
+        if not present:
+            return MeshResult.failed(f"fields({collection}): no such collection")
+        try:
+            config = self._client.collections.get(collection).config.get()
+            rows = [
+                VectorField(name=str(p.name), data_type=_data_type_name(p.data_type))
+                for p in (config.properties or ())
+            ]
+        except Exception as exc:  # noqa: BLE001 — sorted below into the two outcomes
+            outcome = MeshResult.unreachable if _could_not_be_asked(exc) else MeshResult.failed
+            return outcome(f"fields({collection}): {type(exc).__name__}: {exc}")
+        return MeshResult.answered(rows) if rows else MeshResult.empty()
+
+    # ── the store itself: no initiator, never raises (SDK 0.9.30) ───────────────────────────
+
+    def store_answers(self) -> MeshResult:
+        """Does Weaviate answer right now? `answered` or `unreachable`, `rows` always `()`.
+
+        The client's own `is_ready()`. A false reading and a raise are both `unreachable`: the
+        Protocol has no `failed` for a probe, and this never raises.
+        """
+        if self._client is None:
+            return MeshResult.unreachable("store_answers: no Weaviate client is configured")
+        if self._closed:
+            return MeshResult.unreachable("store_answers: this instance closed its Weaviate client")
+        try:
+            ready = bool(self._client.is_ready())
+        except Exception as exc:  # noqa: BLE001 — whatever the client raises, the store did not answer
+            return MeshResult.unreachable(f"store_answers: {type(exc).__name__}: {exc}")
+        if not ready:
+            return MeshResult.unreachable("store_answers: Weaviate reports it is not ready")
+        return MeshResult.answered([{"answers": True}])
+
+    def close(self) -> None:
+        """Close the client this instance was handed. Never raises; a second call does nothing.
+
+        THE CLIENT IS THE INJECTED ONE, so closing here closes it for whoever else holds it:
+        call this where the process owns the client's lifetime (app shutdown), not per request.
+        A close that raises is reported through `report` and swallowed, as the Protocol requires.
+        """
+        if self._client is None or self._closed:
+            return
+        self._closed = True
+        try:
+            self._client.close()
+        except Exception as exc:  # noqa: BLE001 — shutdown must not become a second failure
+            self._report(f"close: the Weaviate client raised on close: {type(exc).__name__}: {exc}")
 
     def nominate(
         self,
@@ -408,6 +480,31 @@ class WeaviateVectors:
                 row["score"] = float(retrieved) if retrieved is not None else None
             rows.append(row)
         return rows
+
+
+#: The vector client's exceptions that mean the request never reached a store that could answer
+#: it. Named, not imported: this module takes its client by injection and imports no driver.
+#: Any other exception means the store was asked and the call raised.
+_NOT_ASKED = frozenset({
+    "WeaviateConnectionError",
+    "WeaviateClosedClientError",
+    "WeaviateStartUpError",
+    "WeaviateGRPCUnavailableError",
+    "WeaviateTimeoutError",
+})
+
+
+def _could_not_be_asked(exc: BaseException) -> bool:
+    """`unreachable` (true) or `failed` (false) for an exception the client raised."""
+    if isinstance(exc, (ConnectionError, TimeoutError)):
+        return True
+    return any(c.__name__ in _NOT_ASKED for c in type(exc).__mro__)
+
+
+def _data_type_name(data_type: Any) -> str:
+    """The store's own name for a property's type: the enum member's name, else its text."""
+    name = getattr(data_type, "name", None)
+    return name if isinstance(name, str) and name else str(data_type)
 
 
 def _similarity(md: Any) -> Optional[float]:

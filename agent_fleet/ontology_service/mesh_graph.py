@@ -184,6 +184,7 @@ class Neo4jGraph:
         # can drive `registry` without the flatten-aware import dance.
         self._persona_cypher = persona_registry_cypher
         self._domain_cypher = domain_registry_cypher
+        self._closed = False
 
     # ── identity ────────────────────────────────────────────────────────────────────────────
 
@@ -219,6 +220,40 @@ class Neo4jGraph:
         except Exception as exc:  # noqa: BLE001 — the substrate's failure, whatever shape it takes
             return MeshResult.failed(f"{what}: {type(exc).__name__}: {exc}")
         return MeshResult.answered(rows) if rows else MeshResult.empty()
+
+    # ── the store itself: no initiator, never raises (SDK 0.9.30) ───────────────────────────
+
+    def store_answers(self) -> MeshResult:
+        """Does Neo4j answer right now? `answered` or `unreachable`, `rows` always `()`.
+
+        The driver's own `verify_connectivity()`, with its exception caught HERE: the Protocol
+        says this never raises, and a probe that cannot be asked is `unreachable`, never `failed`.
+        No driver, or a driver this instance has closed, is `unreachable` without asking.
+        """
+        if self._driver is None:
+            return MeshResult.unreachable("store_answers: no Neo4j driver is configured")
+        if self._closed:
+            return MeshResult.unreachable("store_answers: this instance closed its Neo4j driver")
+        try:
+            self._driver.verify_connectivity()
+        except Exception as exc:  # noqa: BLE001 — whatever the driver raises, the store did not answer
+            return MeshResult.unreachable(f"store_answers: {type(exc).__name__}: {exc}")
+        return MeshResult.answered([{"answers": True}])
+
+    def close(self) -> None:
+        """Close the driver this instance was handed. Never raises; a second call does nothing.
+
+        THE DRIVER IS THE INJECTED ONE, so closing here closes it for whoever else holds it:
+        call this where the process owns the driver's lifetime (app shutdown), not per request.
+        A close that raises is reported through `report` and swallowed, as the Protocol requires.
+        """
+        if self._driver is None or self._closed:
+            return
+        self._closed = True
+        try:
+            self._driver.close()
+        except Exception as exc:  # noqa: BLE001 — shutdown must not become a second failure
+            self._report(f"close: the Neo4j driver raised on close: {type(exc).__name__}: {exc}")
 
     # ── operations, in the order the read inventory shows them called ───────────────────────
 
