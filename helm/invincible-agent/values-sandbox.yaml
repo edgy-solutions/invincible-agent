@@ -329,6 +329,9 @@ dataAnalyst:
     # Preferred over a BAML integration (bigger hammer, same effect); BAML was
     # the fallback only if this proved inert. Reversible: set to "0".
     DA_STRUCTURED_OUTPUTS: "1"
+    # Until 0.4.101 this was set only on the cluster. The dag-tools data client reads it when it
+    # has no user token and signs in as the service; its own default is another host and realm.
+    KEYCLOAK_TOKEN_URL: "http://iagent-keycloak:8080/realms/invincible-agent/protocol/openid-connect/token"
 
 engineA:
   enabled: true
@@ -360,6 +363,8 @@ engineA:
   env:
     ENGINE_A_PUBLIC_URL: "http://iagent-engine-a:8081/analyze"
     DATAHUB_WRAPPER_URL: "http://iagent-engine-d:8085"
+    # Until 0.4.101 this was set only on the cluster. The code's default is also on.
+    ENABLE_DISPOSITION_AUTHZ: "true"
 
 engineO:
   enabled: true
@@ -463,12 +468,19 @@ weaviate:
   enabled: true
   persistence:
     size: 3Gi  # sandbox
+  # Until 0.4.101 this was set only on the cluster.
+  env:
+    ENABLE_MODULES: "text2vec-ollama"
 
 fuseki:
   enabled: true
   # auth.adminPassword: in values-sandbox.secret.yaml (fuseki.auth.adminPassword); the chart ships no default.
   persistence:
     size: 2Gi
+  # Until 0.4.101 these were set only on the cluster.
+  env:
+    ENABLE_DATA_WRITE: "true"
+    ENABLE_UPDATE: "true"
 
 # Substrate priming — bootstrap-state-debt fix (docs/principles/bootstrap-state-debt.md).
 # ENABLED for sandbox so a fresh install / upgrade reproduces the ontology in Fuseki with
@@ -637,6 +649,11 @@ keycloak:
   #
   # Left with NO value on purpose: two declarations of one secret is how last-wins reasserted
   # the wrong one, and a stale duplicate here would do it again. Exactly one home.
+  # Until 0.4.101 these were set only on the cluster.
+  env:
+    KC_HOSTNAME: "https://keycloak.edgy-solutions.com"
+    KC_HOSTNAME_STRICT: "false"
+    KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
   ingress:
     # Keycloak ingress added 2026-06-04. Template (templates/keycloak.yaml)
     # adds KC_PROXY_HEADERS=xforwarded + KC_HTTP_ENABLED=true when
@@ -680,6 +697,8 @@ taskGrantSync:
 # User-code stays on the iagent dagster-control-plane image because
 # that one has `iagent.definitions` baked in.
 dagster:
+  # Until 0.4.101 this was set only on the cluster.
+  grpcTimeoutSeconds: 180
   webserver:
     enabled: true
     image:
