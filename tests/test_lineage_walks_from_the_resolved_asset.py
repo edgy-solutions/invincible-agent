@@ -27,7 +27,6 @@ _START = _REPO / "agent_fleet" / "restate_analyst" / "lineage_start.py"
 def _load(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
