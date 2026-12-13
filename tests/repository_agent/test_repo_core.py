@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import sys
 from pathlib import Path
 
@@ -443,3 +444,104 @@ def test_validate_policy_check_runs_only_when_the_diff_touches_policy(world, mon
     out = merge(world, propose(world, {"policy/x.yaml": b"a: 2\n"}))
     assert calls == [["x.yaml"]], "positive control: it must run when policy/ is touched"
     assert out["note"]["checks"]["validate_policy_check"] == "pass"
+
+
+# 19 ------------------------------------------------------------------------------------------
+# the report-only task-audience check beside the validator: it reports in the note, never refuses
+
+
+def _stub_validator(monkeypatch, report_fn):
+    monkeypatch.setattr(repo_core, "_load_validate_policy", lambda path: (lambda policy_dir, enums_dir: []))
+    monkeypatch.setattr(repo_core, "_load_audience_label_report", lambda path: report_fn)
+
+
+class _Report:
+    did_not_run = ""
+    failures = [("a:ORG", "m@example.com", "L")]
+    new = [("a:ORG", "m@example.com", "L")]
+    stale: list = []
+    no_holder = ["a:ORG"]
+
+
+def test_a_policy_edit_that_adds_a_new_failure_merges_and_the_note_names_the_audience(world, monkeypatch, tmp_path, caplog):
+    seen = {}
+
+    def report(policy_dir, enums_dir, *a, **kw):
+        seen["kw"] = kw
+        return _Report()
+
+    _stub_validator(monkeypatch, report)
+    world.policy.extra_checks.append(repo_core.validate_policy_check(tmp_path))
+    with caplog.at_level("WARNING"):
+        out = merge(world, propose(world, {"policy/x.yaml": b"a: 2\n"}))
+    assert seen["kw"] == {"compare_baseline": True}
+    assert out["note"]["checks"]["validate_policy_check"] == "pass"
+    rep = out["note"]["reports"]["task_audience_cells"]
+    assert rep["new_audiences"] == ["a:ORG"] and rep["new_triples"] == 1
+    assert "m@example.com" not in json.dumps(out["note"]["reports"]), "a member id reached the audit note"
+    assert any("a:ORG" in r.getMessage() and "m@example.com" not in r.getMessage() for r in caplog.records)
+
+
+def test_a_report_that_raises_still_merges_and_the_note_says_it_could_not_run(world, monkeypatch, tmp_path):
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    _stub_validator(monkeypatch, boom)
+    world.policy.extra_checks.append(repo_core.validate_policy_check(tmp_path))
+    out = merge(world, propose(world, {"policy/x.yaml": b"a: 2\n"}))
+    assert out["note"]["checks"]["validate_policy_check"] == "pass"
+    rep = out["note"]["reports"]["task_audience_cells"]
+    assert rep["ran"] is False
+    assert rep["reason"] == "the task-audience check could not run: RuntimeError"
+    assert "boom" not in json.dumps(out["note"])
+
+
+def test_a_validator_directory_without_the_new_module_says_it_could_not_run(world, tmp_path):
+    vdir = tmp_path / "v"
+    vdir.mkdir()
+    (vdir / "validate_policy.py").write_text("def validate(policy_dir, enums_dir, overlay=None):\n    return []\n", encoding="utf-8")
+    world.policy.extra_checks.append(repo_core.validate_policy_check(tmp_path, vdir / "validate_policy.py"))
+    out = merge(world, propose(world, {"policy/x.yaml": b"a: 2\n"}))
+    rep = out["note"]["reports"]["task_audience_cells"]
+    assert rep["ran"] is False and "could not run" in rep["reason"]
+
+
+def test_a_merge_that_touches_no_policy_has_no_reports_key(world, monkeypatch, tmp_path):
+    _stub_validator(monkeypatch, lambda *a, **k: _Report())
+    world.policy.extra_checks.append(repo_core.validate_policy_check(tmp_path))
+    out = merge(world, propose(world, {"sessions/a.md": b"packet a, edited\n"}))
+    assert "reports" not in out["note"]
+
+
+def test_the_real_check_on_a_real_policy_tree_names_a_new_cell_less_member_and_merges(world, tmp_path):
+    import yaml
+
+    policy = Path(__file__).resolve().parents[2] / "policy"
+    changes = {}
+    for f in sorted(policy.rglob("*")):
+        rel = f.relative_to(policy)
+        # the two enum files stay out of the tree: the validator reads them from enums_dir
+        if (f.is_file() and rel.parts[0] not in ("sync", "__pycache__") and "__pycache__" not in rel.parts
+                and rel.as_posix() not in ("personas.yaml", "domains.yaml")):
+            changes[f"policy/{rel.as_posix()}"] = f.read_bytes()
+    users = yaml.safe_load(changes["policy/users.yaml"].decode("utf-8"))
+    users["users"].append({"id": "newcomer-5521@example.com", "display_name": "Newcomer",
+                           "groups": ["maint-approvers-edge-01"]})
+    changes["policy/users.yaml"] = yaml.safe_dump(users, sort_keys=False).encode("utf-8")
+    world.policy.extra_checks.append(repo_core.validate_policy_check(policy))  # the REAL validator and report
+    out = merge(world, propose(world, changes))
+    assert out["note"]["checks"]["validate_policy_check"] == "pass"
+    rep = out["note"]["reports"]["task_audience_cells"]
+    assert rep["ran"] is True, rep
+    assert "maint_fault_approval:edge-01" in rep["new_audiences"]
+    assert rep["new_triples"] >= 1
+    assert "newcomer-5521" not in json.dumps(out["note"]), "a member id reached the audit note"
+
+
+def test_a_tree_with_no_workflows_says_so_without_the_temporary_path(world, monkeypatch, tmp_path):
+    monkeypatch.setattr(repo_core, "_load_validate_policy", lambda path: (lambda policy_dir, enums_dir: []))
+    world.policy.extra_checks.append(repo_core.validate_policy_check(tmp_path))  # the REAL report
+    out = merge(world, propose(world, {"policy/x.yaml": b"a: 2\n"}))
+    rep = out["note"]["reports"]["task_audience_cells"]
+    assert rep == {"ran": False,
+                   "reason": "the task-audience check did not run: no workflow definitions in the policy tree"}

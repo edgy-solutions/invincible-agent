@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import json
+import logging
 import re
 import sys
 import tempfile
@@ -470,7 +471,7 @@ class Repo:
         checks["check4"] = "pass"
 
         # pluggable extra checks
-        ctx = {"proposal": meta, "paths": paths, "approvals": approvals, "diff": diff}
+        ctx = {"proposal": meta, "paths": paths, "approvals": approvals, "diff": diff, "reports": {}}
         for fn in p.extra_checks:
             fn(self, ctx)
             checks[getattr(fn, "__name__", "extra_check")] = "pass"
@@ -511,6 +512,8 @@ class Repo:
             "checks": checks,
             "at": _now(),
         }
+        if ctx["reports"]:  # report-only findings of a check; present only when a check added one
+            note["reports"] = ctx["reports"]
         notes_before = self._read_tip(AUDIT_REF)
         self._write_note(merge_sha, note)
 
@@ -672,21 +675,56 @@ class Repo:
 # --------------------------------------------------------------------------- extra checks
 
 
-def _load_validate_policy(path: Path):
-    """``policy/sync/validate_policy.validate``, imported by file path. Leaves sys.path/sys.modules as found."""
+def _load_policy_module(path: Path, name: str, attr: str):
+    """``attr`` of the module at ``path``, imported by file path. Leaves sys.path/sys.modules as found."""
     saved_path = list(sys.path)
     saved_mods = set(sys.modules)
     sys.path.insert(0, str(path.parent))
     try:
-        spec = importlib.util.spec_from_file_location("_engine_r_validate_policy", path)
+        spec = importlib.util.spec_from_file_location(name, path)
         mod = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = mod
         spec.loader.exec_module(mod)
-        return mod.validate
+        return getattr(mod, attr)
     finally:
         sys.path[:] = saved_path
         for k in set(sys.modules) - saved_mods:
             del sys.modules[k]
+
+
+def _load_validate_policy(path: Path):
+    """``policy/sync/validate_policy.validate``, imported by file path. Leaves sys.path/sys.modules as found."""
+    return _load_policy_module(path, "_engine_r_validate_policy", "validate")
+
+
+def _load_audience_label_report(path: Path):
+    """``audience_label_check.audience_label_report``, imported by file path from the validator's directory."""
+    return _load_policy_module(path, "_engine_r_audience_label_check", "audience_label_report")
+
+
+def _task_audience_report(vp: Path, pdir: Path, enums_dir: Path) -> dict:
+    """The report-only task-audience cell check on a materialized tree, as a JSON-able dict that
+    names audiences and counts and never a member id. It never raises: if it cannot run, it says so."""
+    try:
+        run = _load_audience_label_report(vp.parent / "audience_label_check.py")
+        rep = run(pdir, enums_dir, compare_baseline=True)
+        if rep.did_not_run:
+            return {"ran": False, "reason": f"the task-audience check did not run: {rep.did_not_run} in the policy tree"}
+        return {
+            "ran": True,
+            "failing_triples": len(rep.failures),
+            "new_triples": len(rep.new),
+            "stale_triples": len(rep.stale),
+            "new_audiences": sorted({a for a, _m, _l in rep.new}),
+            "stale_audiences": sorted({a for a, _m, _l in rep.stale}),
+            "no_holder_audiences": sorted(rep.no_holder),
+        }
+    except Exception as exc:  # report-only: nothing here may refuse a merge
+        # the type only: a pydantic error carries the input value, and this goes into the audit note.
+        # The one message that may be added is the baseline's own, which names no member.
+        name = type(exc).__name__
+        detail = f": {exc}" if name == "BaselineError" else ""
+        return {"ran": False, "reason": f"the task-audience check could not run: {name}{detail}"}
 
 
 def _materialize(repo: pygit2.Repository, tree: pygit2.Tree, dest: Path) -> None:
@@ -700,7 +738,17 @@ def _materialize(repo: pygit2.Repository, tree: pygit2.Tree, dest: Path) -> None
 
 
 def validate_policy_check(enums_dir: Path, validate_path: Path | None = None) -> Callable[["Repo", dict], None]:
-    """An extra check: when the diff touches ``policy/``, run the fleet's own policy validator on the head tree."""
+    """An extra check: when the diff touches ``policy/``, run the fleet's own policy validator on the head tree.
+
+    After the validator passes it also runs the report-only task-audience cell check
+    (``policy/sync/audience_label_check.py``, loaded from the validator's own directory) on the same
+    tree. Its findings go into the merge audit note under ``reports`` and a warning is logged when a
+    policy edit adds a new failing (audience, member, label); it never refuses, and
+    ``checks["validate_policy_check"]`` stays ``pass``. If it cannot run, the note says so by name.
+
+    Reach: ``grant_policy`` (grant_flow.py) has no caller yet, and the agent image does not copy
+    ``policy/sync``, so engine R runs this check in tests only until it is a service.
+    """
     vp = validate_path or Path(__file__).resolve().parents[2] / "policy" / "sync" / "validate_policy.py"
 
     def validate_policy_check(repo: "Repo", ctx: dict) -> None:
@@ -717,10 +765,16 @@ def validate_policy_check(enums_dir: Path, validate_path: Path | None = None) ->
             if sub is not None:
                 _materialize(repo._r, sub, pdir)
             errors = _load_validate_policy(vp)(pdir, Path(enums_dir))
+            report = None if errors else _task_audience_report(vp, pdir, Path(enums_dir))
         if errors:
             raise RepoRefusal(
                 409, "policy_invalid", missing_binding="a policy/ tree that validates",
                 message="; ".join(str(e) for e in errors[:3]), check="validate_policy",
             )
+        ctx.setdefault("reports", {})["task_audience_cells"] = report
+        if report.get("new_triples"):
+            logging.getLogger(__name__).warning(
+                "task-audience check: %d new failing triple(s) in audience(s) %s",
+                report["new_triples"], ", ".join(report["new_audiences"]))
 
     return validate_policy_check
