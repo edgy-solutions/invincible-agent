@@ -498,7 +498,8 @@ POOL_ROWS = [TOP_HIDDEN, LOWER_OFFERED]
 
 
 class _Pool:
-    def __init__(self, eo, monkeypatch, *, driver, rows=POOL_ROWS):
+    def __init__(self, eo, monkeypatch, *, driver, rows=POOL_ROWS,
+                 served=("mro:HiddenIn", "mro:OfferedIn")):
         self.eo, self.served_calls = eo, 0
         monkeypatch.setattr(eo, "_NEO4J_DRIVER", driver)
         monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", False)
@@ -508,7 +509,7 @@ class _Pool:
 
         async def _served(domains, include_referents=False):
             self.served_calls += 1
-            return {"mro:HiddenIn", "mro:OfferedIn"}
+            return set(served)
         monkeypatch.setattr(eo, "predicate_hybrid_search", _search)
         monkeypatch.setattr(eo, "_served_class_uris", _served)
 
@@ -540,6 +541,12 @@ def test_every_row_hidden_is_its_own_outcome_and_no_served_lookup(ontology_main,
     p = _pool(ontology_main, monkeypatch, unoffered={r["verb_iri"] for r in POOL_ROWS})
     assert p.run() == ([], {"reason": "only_not_offered_actions"})
     assert p.served_calls == 0
+
+
+def test_an_empty_served_set_still_counts_the_hidden_action(ontology_main, monkeypatch):
+    p = _pool(ontology_main, monkeypatch, unoffered={TOP_HIDDEN["verb_iri"]}, served=())
+    assert p.run() == ([], {"reason": "served_lookup_empty", "not_offered_dropped": 1})
+    assert p.served_calls == 1
 
 
 @pytest.mark.parametrize("driver_kind", ["failed", "none"])
