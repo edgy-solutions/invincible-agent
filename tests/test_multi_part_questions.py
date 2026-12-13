@@ -1,0 +1,99 @@
+"""The multi-part question set: each row's expected actions, checked against what the engine and the
+output rows declare. No model is called.
+
+Run: uv run pytest tests/test_multi_part_questions.py -q
+"""
+from __future__ import annotations
+
+import inspect
+from pathlib import Path
+
+import pytest
+import yaml
+
+from agent_fleet.finance_agent import main as engine
+from agent_fleet.finance_agent import measures
+
+ROOT = Path(__file__).resolve().parents[1]
+ROWS = yaml.safe_load((ROOT / "tests/eval/question_sets/multi_part.yaml").read_text(encoding="utf-8"))
+VERBS = {v["verb"]: v for v in engine.VERBS}
+OFFERS = set((ROOT / "tests/policy/goldens/reducer_offers.txt").read_text(encoding="utf-8").splitlines())
+
+each_row = pytest.mark.parametrize("row", ROWS, ids=lambda r: r["id"])
+
+
+def _controls(fn: str) -> set[str]:
+    """The `group_by` / `filter` controls a built-in's shipped row opts in to."""
+    path = ROOT / "policy" / "measure_verbs" / f"{fn}.yaml"
+    if not path.exists():
+        return set()
+    row = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return set(row.get("inputs", {}).get("params", {}))
+
+
+def test_the_set_is_f1_to_f5():
+    assert [r["id"] for r in ROWS] == [f"mp-F{n}" for n in range(1, 6)]
+
+
+@each_row
+def test_every_expected_action_is_one_the_engine_has_for_the_subject(row):
+    subject = row["expect"]["subject_uri"]
+    assert row["expect"]["actions"]
+    for action in row["expect"]["actions"]:
+        verb = VERBS[action["verb_iri"]]
+        assert subject in (verb["input_uri"], *verb.get("also_askable_of", ()))
+
+
+def _calls(row) -> list[dict]:
+    """The expected actions, and the second calls code makes after them."""
+    expect = row["expect"]
+    return expect["actions"] + [a["then_reads"] for a in expect["asks"] if "then_reads" in a]
+
+
+@each_row
+def test_every_expected_slot_is_one_the_action_takes(row):
+    for call in _calls(row):
+        fn = VERBS[call["verb_iri"]]["fn"]
+        takes = set(inspect.signature(getattr(measures, fn)).parameters) - {"state"}
+        assert set(call["slots"]) <= takes | _controls(fn)
+        assert "window" not in call["slots"], "a period stays in the question's own words"
+        if "window" in call:
+            assert "window" in takes
+            assert call["window"].removeprefix("the ") in row["question"]
+
+
+@each_row
+def test_every_ask_is_answered_from_an_expected_action(row):
+    expect = row["expect"]
+    assert len(expect["asks"]) > 1
+    assert {a["verb_iri"] for a in expect["actions"]} == {a["from"] for a in expect["asks"]}
+
+
+@each_row
+def test_a_second_read_differs_from_the_first_and_says_why(row):
+    for ask in row["expect"]["asks"]:
+        if second := ask.get("then_reads"):
+            call = {k: v for k, v in second.items() if k != "why"}
+            assert second["why"] and call not in row["expect"]["actions"]
+
+
+@each_row
+def test_every_named_combination_is_one_the_output_row_allows(row):
+    for ask in row["expect"]["asks"]:
+        if r := ask.get("reduces"):
+            assert f"{r['output']} | {r['measure']} | {r['by']} | offered" in OFFERS
+        if r := ask.get("rolls_up"):
+            out = yaml.safe_load((ROOT / "policy/outputs" / f"{r['output']}.yaml").read_text(encoding="utf-8"))
+            components = out["measures"][r["measure"]]["rolls_up"]["components"].values()
+            assert all(r["over"] in out["measures"][c]["additive_over"] for c in components)
+
+
+@each_row
+def test_a_row_that_groups_or_filters_says_it_needs_a_dataset(row):
+    controls = any({"group_by", "filter"} & set(call["slots"]) for call in _calls(row))
+    assert bool(row.get("needs_dataset")) is controls
+
+
+@each_row
+def test_a_row_that_cannot_run_says_why(row):
+    assert row["runnable"] is not bool(row.get("not_runnable_because"))
