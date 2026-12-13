@@ -383,3 +383,72 @@ def test_two_content_kinds_that_seed_one_trigger_both_label_it(tmp_path):
     assert rep.labels["maint_fault_approval:edge-01"] == ["MAINTENANCE", "SECOND_DOMAIN"]
     # control: with one kind only, one label
     assert _run(_pinned(tmp_path / "again")).labels["maint_fault_approval:edge-01"] == ["MAINTENANCE"]
+
+
+# ------------------------------------------------------------------ four rules of the walk, each on a pinned tree
+
+
+def _classify(pd: Path, workflow: str, label: str) -> None:
+    _edit(next((pd / "overlays").rglob(f"workflows/{workflow}.yaml")), lambda d: d.__setitem__("classification", label))
+
+
+def test_a_member_named_directly_in_grant_to_is_checked(tmp_path):
+    pd = _pinned(tmp_path)
+    who, key = "direct@example.com", "maint_fault_approval:edge-01"
+    _edit(pd / "users.yaml", lambda d: _user(d, who))  # in no group: only the grant below reaches this person
+    base = _original_baseline(tmp_path)
+    assert not _run(pd, baseline=base).new, "control: without the grant nothing is new"
+    _edit(pd / "task_grants.yaml", lambda d: d["audiences"][key].setdefault("grant_to", []).append(who))
+    rep = _run(pd, baseline=base)
+    assert who in rep.members[key]
+    assert rep.new == [(key, who, "MAINTENANCE")]
+
+
+def test_a_workflows_own_classification_is_added_to_the_kinds_label(tmp_path):
+    pd = _pinned(tmp_path)
+    _classify(pd, "maint_fault_propose", "EXTRA")
+    rep = _run(pd)
+    key = "maint_fault_approval:edge-01"
+    assert rep.labels[key] == ["EXTRA", "MAINTENANCE"]
+    assert rep.failed_labels(key, ATLANTIA) == ["EXTRA"], "atlantia holds the kind's label and not the workflow's"
+    assert rep.failed_labels(key, BOB) == ["EXTRA", "MAINTENANCE"]
+    # a later step of the same case carries it too
+    assert rep.labels["maint_supervisor_approval:edge-01"] == ["EXTRA", "MAINTENANCE"]
+
+
+def test_a_later_workflows_classification_does_not_reach_an_earlier_step(tmp_path):
+    pd = _pinned(tmp_path)
+    _classify(pd, "maint_release", "LATER")
+    earlier = [f"{k}:edge-01" for k in ("maint_fault_approval", "maint_supervisor_approval", "maint_escalation")]
+    rep = _run(pd)
+    assert {a: rep.labels[a] for a in earlier} == {a: ["MAINTENANCE"] for a in earlier}
+
+    # control: the walk does read maint_release. Once something returns from it, its label arrives.
+    _edit(next((pd / "overlays").rglob("decisions/maint_release_chaining.yaml")),
+          lambda d: d["rows"].append({**d["rows"][0], "then": "maint_fault_propose"}))
+    rep = _run(pd)
+    assert {a: rep.labels[a] for a in earlier} == {a: ["LATER", "MAINTENANCE"] for a in earlier}
+
+
+def test_an_audience_where_no_member_holds_the_cell_is_listed(tmp_path):
+    """Nobody can see these tasks. Bob, who lacks the cell, is made the only member of three groups
+    HERE, so the result does not depend on who the repo puts in them."""
+    pd = _pinned(tmp_path)
+    alone = ["maintenance-tier-org", "maint-supervisors-edge-01", "maint-supervisors-edge-02"]
+
+    def only_bob(d):
+        for u in d["users"]:
+            u["groups"] = [g for g in (u.get("groups") or []) if g not in alone]
+        _user(d, BOB)["groups"].extend(alone)
+
+    _edit(pd / "users.yaml", only_bob)
+    want = ["maint_escalation:ORG", "maint_fault_approval:ORG",
+            "maint_supervisor_approval:edge-01", "maint_supervisor_approval:edge-02"]
+    rep = _run(pd)
+    assert sorted(rep.no_holder) == want
+    assert "REPORT no member holds the cell: " + ", ".join(want) in rep.lines()
+    assert any("4 audience(s) with no member holding the cell" in line for line in rep.lines())
+
+    # control: one member who holds the cell takes that audience, and no other, off the list
+    _edit(pd / "users.yaml", lambda d: _user(d, ATLANTIA)["groups"].append("maint-supervisors-edge-01"))
+    assert sorted(_run(pd).no_holder) == [a for a in want if a != "maint_supervisor_approval:edge-01"]
