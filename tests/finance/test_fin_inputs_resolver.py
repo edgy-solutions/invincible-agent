@@ -267,7 +267,10 @@ def test_flag_off_the_seam_is_never_called_and_the_envelope_is_the_old_shape(off
         assert env["data_provenance"] == seed.notional_banner()
         assert [k for k in env] == [k for k in (
             "measure", "output_uri", "artifact_id", "value_label", "series", "render",
-            "reference", "data_provenance", "method", "verdict", "rows") if k in env]
+            "reference", "data_provenance", "window", "window_source", "window_note", "to_date_from",
+            "method", "verdict", "rows") if k in env]
+        # no window was asked, and these rows' figures are to date: the answer says both
+        assert env["window_source"] == "default" and env["to_date_from"] == env["window"][0]
         assert env["rows"], "the control must have figures to compare"
     # no bearer at all is fine when the flag is off: nothing reads as anyone
     assert measure(off_client, tok=None).status_code == 200
