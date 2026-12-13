@@ -21,7 +21,7 @@ pytest.importorskip("rdflib", reason="the agent-fleet extra carries rdflib")
 
 _REPO = Path(__file__).resolve().parents[2]
 _OS = _REPO / "agent_fleet" / "ontology_service"
-_SIBLINGS = ("notice_parts", "where_used")
+_SIBLINGS = ("notice_parts", "where_used", "not_offered")
 
 _PROBE = r"""
 import importlib, json, sys

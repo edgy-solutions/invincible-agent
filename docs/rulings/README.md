@@ -4991,14 +4991,32 @@ when it lands:
 **RULED 2026-12-11.** Source: the architect, relayed by the owner: *"switched-off arms may be
 deleted on three conditions"*.
 
-**The rule.** Code kept behind a setting that is off may be deleted rather than kept, when three
-conditions hold.
+**AMENDED 2026-12-12 (the architect's rulings, relayed by the owner): the three conditions.** *"(a)
+the switch has defaulted on for a sustained period; (b) [the owner] confirms no deployment sets it off;
+(c) for one release, the engine refuses to start if the removed switch is set off."*
 
-**What it does NOT decide.** The relay does not state the three conditions, and this entry does not
-supply them. Until they are recorded here, no arm is deleted on this ruling's authority. A PR that
-deletes one cites the conditions once this entry carries them.
+**The rule.** When a setting chooses between a new arm and an old one, and the new arm is the
+default, the old arm may be deleted rather than kept. The old arm is the code that runs only when
+the switch is set off. All three conditions must hold:
+- **(a) The default has been on for a sustained period.** The PR names the release that turned it
+  on, and the date.
+- **(b) The owner has confirmed that no deployment sets the switch off.** The PR cites that
+  confirmation. A search of this repository does not stand in for it, because a deployment's own
+  values may not be here.
+- **(c) For one release, the engine refuses to start if the removed switch is set off.** The PR that
+  deletes the arm adds the refusal, with a test that shows it fire. A deployment that still sets
+  the switch off then fails at start, instead of silently getting the new arm.
 
-**Recorded in:** this entry. It is amended when the conditions are relayed.
+**What it does NOT decide.**
+- How long "a sustained period" is. The relay gives no length. The PR states the period it relies
+  on, and the review judges it.
+- An arm whose switch defaults off. That is a feature not yet turned on, and this ruling gives no
+  authority to delete it.
+- When the refusal in (c) is itself removed. The ruling asks for one release, so it may go in the
+  release after that.
+
+**Recorded in:** this entry. The conditions were missing when it was first written, and were added
+on 2026-12-12.
 
 ---
 
@@ -5021,6 +5039,40 @@ and it is not deleted.
   still needs its own build and review.
 - That any re-ingest or backfill may run. That needs the owner's word for the specific run, as it
   always has.
+
+**Recorded in:** this entry.
+
+---
+
+## R-153 — THE TASK-AUDIENCE CHECK LANDS REPORT-ONLY, AGAINST A BASELINE THAT ONLY SHRINKS
+
+**RULED 2026-12-12.** Source: the architect's rulings, relayed by the owner: *"The policy check lands
+report-only, with today's 14 failures as a baseline that may only shrink. For each of the 14,
+propose the fix as a membership change, never a loosening of the label rule. [The owner] decides each
+one. Safety case labels: propose, don't build."*
+
+**The question it answers.** ADR-0068 section 6 withholds a task from a viewer who lacks a cell for
+any label of the task's case, even when that viewer is in the task's audience. So policy can route
+a task to someone who can never see it. A proposed policy check finds every such pair of audience
+and member. It finds 14 on today's policy, so it could not land as a refusal. The proposal asked
+which fix came first.
+
+**The rule.**
+- **Report-only.** The check reports its failures. It refuses no policy edit and blocks no merge.
+- **The baseline.** Today's 14 failures are listed as exact entries. A failure that is not listed is
+  reported as new. An entry that no longer fails is removed, and none is added.
+- **The fix for each entry is a membership change**, proposed one by one. The owner decides each
+  one.
+- **The label rule does not move.** Audience membership does not admit a viewer past it, and no
+  entry is fixed by relaxing it.
+- **Safety case labels.** A safety case carries no label today, so the label rule never withholds
+  its tasks. Whether it should carry one, and which, is to be proposed. Nothing is built.
+
+**What it does NOT decide.**
+- Any of the 14 fixes. Each waits for the owner's decision.
+- When the check starts to refuse. An empty baseline does not turn it on; that takes its own
+  ruling.
+- What label a safety case would carry.
 
 **Recorded in:** this entry.
 
