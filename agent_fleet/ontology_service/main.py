@@ -1193,6 +1193,11 @@ except ImportError:  # pragma: no cover - flattened runtime has no `agent_fleet`
     import notice_parts as _notice_parts  # type: ignore[no-redef]
 
 try:
+    from agent_fleet.ontology_service import not_offered as _not_offered
+except ImportError:  # pragma: no cover - flattened runtime has no `agent_fleet` package
+    import not_offered as _not_offered  # type: ignore[no-redef]
+
+try:
     from agent_fleet.ontology_service import where_used as _where_used
 except ImportError:  # pragma: no cover - flattened runtime has no `agent_fleet` package
     import where_used as _where_used  # type: ignore[no-redef]
@@ -3396,8 +3401,31 @@ except ImportError:
 _INPUT_DECLARED_MIN_SCORE = float(os.getenv("INPUT_DECLARED_MIN_SCORE", str(_INPUT_DECLARED_DEFAULT)))
 
 
+def _with_dropped(trace: dict, n_dropped: int) -> dict:
+    # A count only, never a name; no key at all when nothing was dropped.
+    if n_dropped:
+        trace["not_offered_dropped"] = n_dropped
+    return trace
+
+
 def _local_name(uri: str) -> str:
     return uri.rsplit("#", 1)[-1].rsplit("/", 1)[-1]
+
+
+async def _read_unoffered(where: str, effect: str) -> frozenset:
+    """The set of not-offered action IRIs. A failed or missing read is empty (and warned once).
+
+    The setting only tidies the model's list, it is not a permission, so a failure offers everything.
+    """
+    unoffered = (
+        await asyncio.to_thread(_not_offered.read_not_offered, _NEO4J_DRIVER)
+        if _NEO4J_DRIVER else None
+    )
+    if unoffered is None:
+        logging.getLogger(__name__).warning(
+            "%s: the not-offered setting could not be read; %s", where, effect)
+        return frozenset()
+    return frozenset(unoffered)
 
 
 async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
@@ -3418,6 +3446,19 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
         print(f"[Engine O] input-declared verb recall failed ({type(exc).__name__}) - "
               "keeping the recalled pool")
         return [], {"reason": "verb_recall_failed", "error": type(exc).__name__}
+    # An action that is not offered must not pick the subject either. Dropped BEFORE ranking, with
+    # the search limit unchanged: its scores are relative to the rows it returns.
+    n_dropped = 0
+    try:
+        unoffered = await _read_unoffered("_input_declared_pool", "using every action")
+        if unoffered and rows:
+            kept = [r for r in rows if r.get("verb_iri") not in unoffered]
+            n_dropped = len(rows) - len(kept)
+            if not kept:
+                return [], {"reason": "only_not_offered_actions"}
+            rows = kept
+    except Exception as exc:
+        print(f"[Engine O] input-declared not-offered read failed ({type(exc).__name__})")
     # include_referents=False IS THIS QUESTION'S FORM, passed explicitly: "can this class be
     # ANSWERED", the post-preemption check's question, not the gate's "may it be offered".
     try:
@@ -3426,7 +3467,7 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
         print(f"[Engine O] input-declared served lookup failed ({type(exc).__name__})")
         return [], {"reason": "served_lookup_failed", "error": type(exc).__name__}
     if not served:
-        return [], {"reason": "served_lookup_empty"}
+        return [], _with_dropped({"reason": "served_lookup_empty"}, n_dropped)
     if ENABLE_AGENTIC_AUTH:
         def visible(uri):
             return _can_view_class(request.user_email, uri)
@@ -3435,6 +3476,7 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
             return True
     classes, trace = _input_declared_classes(
         rows, served=served, visible=visible, floor=_INPUT_DECLARED_MIN_SCORE)
+    trace = _with_dropped(trace, n_dropped)
     if not classes:
         return [], trace
     labels: dict = {}
@@ -7698,6 +7740,10 @@ class ClassifyPredicateResponse(BaseModel):
     # invoked anyway turns red immediately, before the cost or
     # confidently-wrong dispatch leaks downstream.
     classify_called: bool = True
+    # Actions left out of the model's list for THIS request, sorted. Only the ones this request
+    # would have reached (compatible ones, or the search's own candidates), never the whole
+    # graph's list: a caller must not learn the name of an action outside its domains.
+    not_offered_verb_iris: list[str] = Field(default_factory=list)
 
 
 _SUBJECT_ANCESTOR_CHAIN_CYPHER = """
@@ -7857,6 +7903,39 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             classify_called=False,
         )
 
+    # The "not offered" setting only tidies the model's list, it is not a permission. A failed or
+    # missing read therefore offers everything, as before, and must never stop routing.
+    _unoffered_all = await _read_unoffered("classify_predicate", "offering every action")
+    _unoffered = set(_unoffered_all)
+    # A follow-on's text names its parent ("FOR EACH ROW OF <parent>"), so a hidden parent hides it
+    # too. A verb that is compatible in its own right does not name the parent and stays offered.
+    _unoffered |= {
+        v for v, parent in (request.follow_on_of or {}).items()
+        if parent in _unoffered_all
+        and (request.verb_compatibility or {}).get(v) == "follow_on"
+    }
+    _dropped = sorted(compatible & _unoffered)
+    # `verb_iris=[]`/None means "no filter" in the search, so an empty set must not be passed on.
+    searchable = compatible - _unoffered
+
+    if compatible and not searchable:
+        _no_reason = (
+            "The only actions that match are not offered to the model "
+            f"({_dropped}); they stay registered and callable but are left out of its list."
+        )
+        logging.getLogger(__name__).info(
+            "classify_predicate: %d action(s) not offered, dropped: %s", len(_dropped), _dropped)
+        _audit(cands=[], picked=None, fallback_reason="only_not_offered_actions",
+               confidence=0.0, reasoning=_no_reason)
+        return ClassifyPredicateResponse(
+            resolved_verb_iri="UNKNOWN",
+            confidence_score=0.0,
+            reasoning=_no_reason,
+            candidate_verb_iris=[],
+            classify_called=False,
+            not_offered_verb_iris=_dropped,
+        )
+
     _search_t0 = time.perf_counter()
     try:
         candidates = await predicate_hybrid_search(
@@ -7866,7 +7945,7 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             user_email=request.user_email,
             # The compat set goes INTO the query, so the limit cannot crowd a compatible verb out
             # (see `_predicate_hybrid_search_sync`). Sorted for a stable filter.
-            verb_iris=sorted(compatible) or None,
+            verb_iris=sorted(searchable) or None,
         )
     except Exception as exc:
         # A search error is an exit too: one row, then the same exception as before.
@@ -7905,7 +7984,7 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
     if compatible:
         # EXACT, and kept although the query is already filtered: the Weaviate filter is a
         # token match on a WORD-tokenized property and may over-admit.
-        candidates = [c for c in candidates if c.get("verb_iri") in compatible]
+        candidates = [c for c in candidates if c.get("verb_iri") in searchable]
 
         # ADR-0019 Contract A — cardinality is not fit. The previous
         # "N=1 Neo4j-decisive shortcut" returned the lone candidate at
@@ -7923,6 +8002,32 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # The only sound way to skip the LLM at N=1 is an explicit
         # ``is_default: true`` flag on the registered predicate (ADR-
         # 0019 open item — not authored today, so no skip applies).
+
+    # Drop what is not offered. On the compatible path the filter above already did; this covers
+    # the UNKNOWN-subject path, which has no compatible list.
+    if not compatible:
+        _dropped = sorted({c.get("verb_iri") for c in candidates
+                           if c.get("verb_iri") in _unoffered})
+        candidates = [c for c in candidates if c.get("verb_iri") not in _unoffered]
+    if _dropped:
+        logging.getLogger(__name__).info(
+            "classify_predicate: %d action(s) not offered, dropped: %s", len(_dropped), _dropped)
+
+    if not candidates and _dropped and not compatible:
+        _no_reason = (
+            "The only actions that match are not offered to the model "
+            f"({_dropped}); they stay registered and callable but are left out of its list."
+        )
+        _audit(cands=[], picked=None, fallback_reason="only_not_offered_actions",
+               confidence=0.0, reasoning=_no_reason)
+        return ClassifyPredicateResponse(
+            resolved_verb_iri="UNKNOWN",
+            confidence_score=0.0,
+            reasoning=_no_reason,
+            candidate_verb_iris=[],
+            classify_called=False,
+            not_offered_verb_iris=_dropped,
+        )
 
     if not candidates:
         # No registered predicate this caller is entitled to. Caller
@@ -7942,7 +8047,7 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             # those bug classes by writing both stores atomically.
             reason = (
                 f"Conjunctive-read invariant: Neo4j marks "
-                f"{list(compatible)} as compatible with the resolved "
+                f"{sorted(searchable)} as compatible with the resolved "
                 f"subject, but none of those verbs survived the "
                 f"Weaviate intersection (registered in Cypher but with "
                 f"no predicate search row this caller's domains admit; "
@@ -7961,6 +8066,7 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             reasoning=reason,
             candidate_verb_iris=[],
             classify_called=False,
+            not_offered_verb_iris=_dropped,
         )
 
     # Walk the subject's subClassOf chain from Neo4j so the LLM can see
@@ -8170,6 +8276,7 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             confidence_score=0.0,
             reasoning=_why,
             candidate_verb_iris=candidate_iris,
+            not_offered_verb_iris=_dropped,
         )
     # Find the full predicate record for the chosen verb so the supervisor
     # can dispatch without a second Weaviate hit. UNKNOWN → None.
@@ -8192,6 +8299,7 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         reasoning=result.reasoning,
         predicate=matched_predicate,
         candidate_verb_iris=candidate_iris,
+        not_offered_verb_iris=_dropped,
         # Per-candidate semantic scores (Weaviate hybrid), for the map's
         # alternate fan. One entry per candidate verb, in ranked order.
         candidate_scores=[
