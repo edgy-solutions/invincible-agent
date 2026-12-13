@@ -1,8 +1,8 @@
 # ADR-0011 — Multi-SPO routing in NL (design exploration)
 
-**Status:** Proposed. Two revisions are appended at the end: [the revisit](#revision-2026-12-05-the-revisit) of 2026-12-05, and [dependent parts](#revision-2026-12-07-dependent-parts-are-follow-on-actions-offered-by-the-graph) of 2026-12-07. Both were drafted by lane/74 at the architect's order. The Status stays Proposed until Chris approves.
+**Status:** Proposed. Three revisions are appended at the end: [the revisit](#revision-2026-12-05-the-revisit) of 2026-12-05, [dependent parts](#revision-2026-12-07-dependent-parts-are-follow-on-actions-offered-by-the-graph) of 2026-12-07, and [path-finding](#revision-2026-12-13-path-finding-returns-as-an-sdk-method-bound-to-a-person) of 2026-12-13. All were drafted by lane/74 at the architect's order. The Status stays Proposed until Chris approves.
 **On hold:** the 2026-12-05 revision's two prompts were rerun (v2) and read on 2026-12-06. The rerun bundled five fixes, so it could not say which one did what. The architect ruled that the next attempt is the smallest change to today's two routing functions, tested one change at a time. The 2026-12-07 revision records where that stands.
-**Date:** 2026-05-30 (revised 2026-12-05 and 2026-12-07)
+**Date:** 2026-05-30 (revised 2026-12-05, 2026-12-07 and 2026-12-13)
 **Deciders:** Platform team
 **Related:**
   - [ADR-0004](ADR-0004-predicate-graph-routing.md) — the predicate
@@ -443,3 +443,31 @@ This revision's own prompt change is step 3: the follow-on offered, with its cla
 
 1. A follow-on that is also offered directly. This waits until the bare-keys change has been tested.
 2. Longer chains are unchanged from the 2026-12-05 revision's open questions 3, 4, 6 and 7. They still go through `/find_path`, and that is still not built.
+
+## Revision 2026-12-13: path-finding returns as an SDK method bound to a person
+
+*Ordered by Chris on 2026-12-12 and by the architect on 2026-12-13. Where it differs from the text above, this section wins, once approved.*
+
+### What is retired
+
+Engine O's `/find_path` is retired, together with `/find_tool` and `/get_physical_assets`. Lane/sdk removes the three endpoints and their tests in its own pull request.
+
+- **Nothing was using them.** Lane 1 read engine O's complete log from 16:09Z on 2026-12-12 to 01:58Z on 2026-12-13 and found no call to any of the three. Traffic in that window was light (110 calls other than health checks), but the code search agrees: nothing in this repo, cortex-ui, doc-tools or the SDK calls them.
+- **`/find_path` did not know who was asking.** It took no identity and had no gate, so it could return a step the person may not take.
+
+### Decision
+
+**When path-finding is needed again, it returns as an SDK method bound to a person, not as an endpoint.** The person is part of the call, and the search follows only the steps that person may take.
+
+- **Nothing is built now.** No question that is answered today needs a chain of more than one step.
+- **One-step dependent parts don't change.** They are follow-ons offered by the graph (the 2026-12-07 revision), and they never called `/find_path`.
+
+### What this changes in the text above
+
+- **Every rule that sends a longer chain through `/find_path`** now means the SDK method. This covers the pre-committed framing in the Decision section, step 6 of the order of work, and open question 2 of the 2026-12-07 revision. The graph still finds the chain, not a model.
+- **Open question 7 of the 2026-12-05 revision is settled as (b):** the search takes the person and filters as it goes. Option (a), a check on each step after the search, is dropped.
+- **The gating manifest's `/find_path` row** is no longer something to settle first. It goes when the endpoint goes.
+
+### Still open
+
+For chains of more than one step, open questions 3, 4 and 6 of the 2026-12-05 revision stand: the words each step is asked with, what happens when a later step fails, and the longest chain that may run.
