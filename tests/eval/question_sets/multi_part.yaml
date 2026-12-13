@@ -1,8 +1,10 @@
-# Five finance questions that each ask more than one thing. The expected actions were written
-# before any of them was run as a set; change one only with the reason in the commit.
+# Fifteen questions that each ask more than one thing: five finance, ten across the other engines.
+# The expected actions were written before any of them was run as a set; change one only with
+# the reason in the commit.
 # The fields are described in README.md, and tests/test_multi_part_questions.py checks them.
 - id: mp-F1
   kind: multi_part
+  shape: why
   question: On the NP-MERIDIAN program, which three control accounts explain most of last quarter's cost variance, what share does each carry, and why is the largest one over?
   user: alice
   persona: PROGRAM_FINANCE_ANALYST
@@ -29,6 +31,7 @@
 
 - id: mp-F2
   kind: multi_part
+  shape: condition
   question: Across the NP-MERIDIAN program's funding lines at the current status period, how much authorized money is still not under obligation, and which lines have more than ten percent of their authorization unobligated?
   user: alice
   persona: PROGRAM_FINANCE_ANALYST
@@ -51,6 +54,7 @@
 
 - id: mp-F3
   kind: multi_part
+  shape: two_asks
   question: If the NP-MERIDIAN and Kestrel Point programs both finish at their current cost efficiency, what will the two cost together at completion, how far over budget is that, and what is their combined cost performance index?
   user: alice
   persona: PROGRAM_FINANCE_ANALYST
@@ -79,6 +83,7 @@
 
 - id: mp-F4
   kind: multi_part
+  shape: across_periods
   question: Over the last six periods on the NP-MERIDIAN program, what was the average spend per period, which period peaked, and at that average how many periods of budget remain?
   user: alice
   persona: PROGRAM_FINANCE_ANALYST
@@ -109,6 +114,7 @@
 
 - id: mp-F5
   kind: multi_part
+  shape: condition
   question: Which control accounts on the NP-MERIDIAN program had a cost performance index below 0.9 in each of the last three periods, and what is their combined cost performance index over those periods?
   user: alice
   persona: PROGRAM_FINANCE_ANALYST
@@ -135,3 +141,248 @@
         window: the last three periods
         why: no group_by, so each period's bcwp and acwp are the kept accounts' together
       rolls_up: {output: PerformanceIndexSeries, measure: cpi, over: period}
+
+- id: mp-C1
+  kind: multi_part
+  shape: condition
+  question: Across the lots of Notional Production Program Vermilion, in which lots did the cost per unit rise from the lot before, and what share of the total was material in each of those lots?
+  user: alice
+  persona: COST_ANALYST
+  domains: [PRODUCTION_COST]
+  runnable: true
+  expect:
+    subject_uri: http://invincible-agent/cost#ProductionProgram
+    actions:
+    - verb_iri: mesh:costUnitPriceTrend
+      subject: Notional Production Program Vermilion
+      slots: {}
+    asks:
+    - ask: in which lots the cost per unit rose from the lot before
+      from: mesh:costUnitPriceTrend
+      code: subtract each lot's unit price from the next one's and keep the lots where it rose
+    - ask: what share of the total was material in each of those lots
+      from: mesh:costUnitPriceTrend
+      then_reads:
+        verb_iri: mesh:costCategoryBreakdown
+        subject_uri: http://invincible-agent/cost#CostCategory
+        slots: {lot: each lot the first ask kept}
+        why: the trend holds one price for each lot and no categories
+
+- id: mp-C2
+  kind: multi_part
+  shape: why
+  question: How does the labor cost of lot 5 compare with the labor cost of lot 4, and why did it change?
+  user: alice
+  persona: COST_ANALYST
+  domains: [PRODUCTION_COST]
+  runnable: true
+  expect:
+    subject_uri: http://invincible-agent/cost#ProductionLot
+    actions:
+    - verb_iri: mesh:costLaborComposition
+      slots: {lot: 4}
+    - verb_iri: mesh:costLaborComposition
+      slots: {lot: 5}
+    asks:
+    - ask: how the two lots' labor costs compare
+      from: mesh:costLaborComposition
+      code: subtract lot 4's total from lot 5's
+    - ask: why it changed
+      from: mesh:costLaborComposition
+      # Fewer hours at higher rates is arithmetic, not a cause. The cause stays a person's to give.
+      code: split the change in each labor class into hours and rate, and say that the figures name no cause
+
+- id: mp-P1
+  kind: multi_part
+  shape: condition
+  question: In which quarters is the portfolio's planned spend above its cap, and which organizations have not committed the funding they owe in those quarters?
+  user: alice
+  persona: PORTFOLIO_LEAD
+  domains: [PORTFOLIO_PLANNING]
+  runnable: true
+  expect:
+    subject_uri: http://invincible-agent/idp#Portfolio
+    actions:
+    - verb_iri: mesh:planCostCurve
+      slots: {}
+    - verb_iri: mesh:planFundingGap
+      slots: {group_by: org}
+    asks:
+    - ask: in which quarters planned spend is above the cap
+      from: mesh:planCostCurve
+      code: keep the periods where over_cap is true
+    - ask: which organizations have uncommitted funding in those quarters
+      from: mesh:planFundingGap
+      # In the sample data the one quarter over its cap isn't the one with a gap. The right answer is
+      # "none in that quarter", not the gap from another quarter with nothing said.
+      code: keep the gaps whose period the first ask kept, and say so when there are none
+
+- id: mp-P2
+  kind: multi_part
+  shape: across_periods
+  question: What is the portfolio's total planned spend over fiscal year 2026, how much of it is capital, and which quarter is the highest?
+  user: alice
+  persona: PORTFOLIO_LEAD
+  domains: [PORTFOLIO_PLANNING]
+  runnable: true
+  expect:
+    subject_uri: http://invincible-agent/idp#Portfolio
+    actions:
+    - verb_iri: mesh:planCostCurve
+      slots: {}
+      window: fiscal year 2026
+    asks:
+    # Both measures are declared additive over period. The reducers still refuse the sum, because this
+    # row's period refers to an attribute and they match a class only.
+    - ask: the total planned spend over the year
+      from: mesh:planCostCurve
+      code: add the total of the year's four quarters
+    - ask: how much of it is capital
+      from: mesh:planCostCurve
+      code: add the capex of the same four quarters
+    - ask: which quarter is the highest
+      from: mesh:planCostCurve
+      reduces: {output: PeriodCostSeries, measure: total, by: rank}
+
+- id: mp-P3
+  kind: multi_part
+  shape: two_asks
+  question: How far is Production Scheduling from its target maturity, and which projects are meant to get it there?
+  user: alice
+  persona: PORTFOLIO_LEAD
+  domains: [PORTFOLIO_PLANNING]
+  runnable: true
+  expect:
+    subject_uri: http://invincible-agent/idp#Capability
+    actions:
+    - verb_iri: mesh:planMaturityGrid
+      subject: Production Scheduling
+      slots: {}
+    - verb_iri: mesh:planCapabilityPath
+      subject: Production Scheduling
+      slots: {capability_id: C4}
+    asks:
+    - ask: how far it is from its target maturity
+      from: mesh:planMaturityGrid
+      code: keep the Production Scheduling cells and subtract the level from the target at each site
+    - ask: which projects are meant to get it there
+      from: mesh:planCapabilityPath
+
+- id: mp-S1
+  kind: multi_part
+  shape: across_periods
+  question: How many failures have been recorded on platforms PLT-ALPHA and PLT-BRAVO in total, and in which month was the latest one?
+  user: bob
+  persona: SAFETY_ENGINEER
+  domains: [SUSTAINMENT]
+  runnable: true
+  expect:
+    subject_uri: http://internal/sustainment/safety#Platform
+    actions:
+    - verb_iri: mesh:failureTrendForThisPlatformByMonth
+      slots: {platform_id: PLT-ALPHA}
+    - verb_iri: mesh:failureTrendForThisPlatformByMonth
+      slots: {platform_id: PLT-BRAVO}
+    asks:
+    # failure_count is additive over period and over nothing else, so adding the two platforms together
+    # needs a declaration too. A failure belongs to one platform, so the count is never double.
+    - ask: how many failures were recorded on the two platforms in total
+      from: mesh:failureTrendForThisPlatformByMonth
+      code: add each platform's months, then add the two platforms, and count any undated failure
+    - ask: in which month the latest one was
+      from: mesh:failureTrendForThisPlatformByMonth
+      code: take the last month with a failure on either platform
+
+- id: mp-S2
+  kind: multi_part
+  shape: why
+  question: What has failed on part PN-8801, and why does it keep failing?
+  user: bob
+  persona: SAFETY_ENGINEER
+  domains: [SUSTAINMENT]
+  runnable: true
+  expect:
+    subject_uri: http://internal/sustainment/safety#SafetyCriticalItem
+    actions:
+    # One read answers both. draftRiskAssessment opens a task, so calling it here is a miss.
+    - verb_iri: mesh:whatFailedOnThisPart
+      slots: {part_number: PN-8801}
+    asks:
+    - ask: what has failed on the part
+      from: mesh:whatFailedOnThisPart
+    - ask: why it keeps failing
+      from: mesh:whatFailedOnThisPart
+      code: give the recorded failure modes with their citations, and say that the records name no cause
+
+- id: mp-N1
+  kind: multi_part
+  shape: condition
+  question: Which parts does notice PCN26-182 affect, and which programs use each of those parts?
+  user: alice
+  persona: SUSTAINMENT_ENGINEER
+  domains: [SUSTAINMENT]
+  runnable: true
+  expect:
+    subject_uri: http://internal/sustainment/pcn#SustainmentNotice
+    actions:
+    - verb_iri: mesh:whichPartsDoesThisNoticeAffect
+      subject: notice PCN26-182
+      slots: {}
+    asks:
+    - ask: which parts the notice affects
+      from: mesh:whichPartsDoesThisNoticeAffect
+    - ask: which programs use each of those parts
+      from: mesh:whichPartsDoesThisNoticeAffect
+      then_reads:
+        verb_iri: mesh:whereIsThisPartUsed
+        subject_uri: http://internal/sustainment/pcn#Component
+        subject: each part the first ask found
+        slots: {}
+        why: the question doesn't name the parts, so there is nothing to read until the notice has answered
+
+- id: mp-N2
+  kind: multi_part
+  shape: two_asks
+  question: Where is component 5530-182 used, and what failures are recorded for it?
+  user: bob
+  persona: SAFETY_ENGINEER
+  domains: [SUSTAINMENT]
+  runnable: true
+  expect:
+    subject_uri: http://internal/sustainment/pcn#Component
+    actions:
+    - verb_iri: mesh:whereIsThisPartUsed
+      subject: component 5530-182
+      slots: {}
+    - verb_iri: mesh:whatFailedOnThisPart
+      slots: {part_number: 5530-182}
+    asks:
+    - ask: where the component is used
+      from: mesh:whereIsThisPartUsed
+    # The sample data holds no failure for this part. The right second answer says so, beside a first
+    # answer that is complete.
+    - ask: what failures are recorded for it
+      from: mesh:whatFailedOnThisPart
+
+- id: mp-D1
+  kind: multi_part
+  shape: two_asks
+  question: Who owns silver.sales.orders_fact, and when was it last refreshed?
+  user: alice
+  persona: DATA_STEWARD
+  domains: [DATA_ENGINEERING]
+  runnable: true
+  expect:
+    subject_uri: http://invincible-agent/idp#Dataset
+    actions:
+    - verb_iri: mesh:lookupOwnership
+      subject: silver.sales.orders_fact
+      slots: {}
+    - verb_iri: mesh:checkFreshness
+      subject: silver.sales.orders_fact
+      slots: {}
+    asks:
+    - ask: who owns the dataset
+      from: mesh:lookupOwnership
+    - ask: when it was last refreshed
+      from: mesh:checkFreshness
