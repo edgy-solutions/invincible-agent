@@ -50,7 +50,8 @@ FIN = "http://invincible-agent/fin#"
 #: THE BUILT-INS WITH A FIGURE TO DATE (the `cum_*` columns and what is computed from them). Each counts
 #: every period from the data's first through the one it stands on (`periods_through`), whatever window was
 #: asked; the route reads those earlier periods too, and says in the answer where the count starts.
-TO_DATE_VERBS: frozenset[str] = frozenset({"fin_performance_indices", "fin_burn_rate"})
+TO_DATE_VERBS: frozenset[str] = frozenset({
+    "fin_performance_indices", "fin_burn_rate", "fin_eac_calculation", "fin_eac_comparison"})
 
 #: ONE VERB, ONE FIXED OUTPUT TYPE (ADR-0030). Read twice — by the route, to stamp the
 #: response, and by the registration, to fill Contract D's output end — so the two cannot
@@ -973,6 +974,15 @@ EAC_FORMULA: dict[str, str] = {
 }
 
 
+def _periods_to_project(state: FinanceState, wp_ids: set[str],
+                        window: Optional[list[FiscalPeriod]]) -> list[FiscalPeriod]:
+    """What a forecast is projected from: everything through the window's last period. A forecast adds the
+    work still to do to the money ALREADY SPENT, so leaving out the spending before the window understates
+    both. A window with nothing reported in it is still summed alone, so it is refused as it always was."""
+    asked = periods_in(window)
+    return periods_through(window) if any(_totals_exact(state, wp_ids, asked)) else asked
+
+
 def fin_eac_calculation(
     state: FinanceState,
     *,
@@ -1004,7 +1014,8 @@ def fin_eac_calculation(
     # it by its own test. `_ratio` divides Decimals and returns one, so cpi, spi and
     # percent_complete come back exact too, and the module is type-agnostic so it needed
     # no change at all.
-    bcws, bcwp, acwp = _totals_exact(state, wp_ids, periods)
+    summed = _periods_to_project(state, wp_ids, window)
+    bcws, bcwp, acwp = _totals_exact(state, wp_ids, summed)
     bac = Decimal(str(program.bac))
 
     cpi = _ratio(bcwp, acwp)
@@ -1050,7 +1061,7 @@ def fin_eac_calculation(
         "bac": bac, "bcws": bcws, "bcwp": bcwp, "acwp": acwp,
         "cpi": cpi, "spi": spi,
         "as_of_period": periods[-1] if periods else None,
-        "reported_periods": len({f.period for f in state.facts_for(wp_ids, periods)}),
+        "reported_periods": len({f.period for f in state.facts_for(wp_ids, summed)}),
         "value_unit": program.value_unit,
         "scope_label": program.name,
     }],
@@ -1104,7 +1115,8 @@ def fin_eac_comparison(
     periods = periods_in(window)
     wp_ids = {w.wp_id for w in state.work_packages
               if w.ca_id in {c.ca_id for c in state.accounts_of(program_id)}}
-    bcws, bcwp, acwp = _totals(state, wp_ids, periods)
+    summed = _periods_to_project(state, wp_ids, window)
+    bcws, bcwp, acwp = _totals(state, wp_ids, summed)
     bac = program.bac
     cpi = _ratio(bcwp, acwp)
     spi = _ratio(bcwp, bcws)
@@ -1187,7 +1199,7 @@ def fin_eac_comparison(
             "cpi": cpi, "spi": spi,
             "percent_complete": _ratio(bcwp, bac),
             "as_of_period": periods[-1] if periods else None,
-            "reported_periods": len({f.period for f in state.facts_for(wp_ids, periods)}),
+            "reported_periods": len({f.period for f in state.facts_for(wp_ids, summed)}),
             "value_unit": program.value_unit,
             "scope_label": program.name,
         })
