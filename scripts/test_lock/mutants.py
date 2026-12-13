@@ -14,7 +14,8 @@ HERE = Path(__file__).resolve().parent
 SRC = (HERE / "lock.py").read_text(encoding="utf-8")
 ISRC = (HERE / "install.py").read_text(encoding="utf-8")
 # (platform, name, old, new, test). platform: "both", "windows" or "linux"; only this system's run.
-# Left out, because no test can see it: the kernel lock freed before the record is marked.
+# Left out, because no test can see it: the kernel lock freed before the record is marked; and, on
+# Linux, shutil.which removed (starting a command searches PATH there anyway).
 M = [
     ("both", "a later ticket may pass", "            if name >= ticket:\n", "            if True:\n", "Line.test_first_come_first_served"),
     ("both", "a dead waiter stays in line", "            if h is None:\n                try:\n", "            if False:\n                try:\n", "Line.test_a_waiter_that_dies_is_out_of_the_line_at_once"),
@@ -35,14 +36,25 @@ M = [
     ("linux", "the gate has no death signal", "        prctl(PR_SET_PDEATHSIG, int(signal.SIGTERM))\n", "        pass\n", "Dead.test_a_dead_holders_run_ends_with_it_and_its_lock_is_taken_over"),
     ("linux", "the gate is no subreaper", "        prctl(PR_SET_CHILD_SUBREAPER, 1)\n        prctl(PR_SET_PDEATHSIG", "        pass\n        prctl(PR_SET_PDEATHSIG", "Kernel.test_K6_a_double_forked_grandchild_does_not_outlive_the_run"),
     ("linux", "the gate gets no lock fd", "pass_fds=(fd,))", "pass_fds=())", "Kernel.test_K7_the_command_does_not_hold_the_lock_fd_but_its_gate_does"),
+    ("linux", "a name that is not UTF-8 hides a process", "                    st = stat_fields(name)\n", "                    Path(f\"/proc/{name}/stat\").read_text(encoding=\"utf-8\")\n                    st = stat_fields(name)\n", "Kernel.test_K10_a_process_whose_name_is_not_utf8_does_not_outlive_the_run"),
+    ("linux", "a name that is not UTF-8 raises", "            f = stat_fields(pid)\n", "            f = stat_fields(pid)\n            Path(f\"/proc/{pid}/stat\").read_text(encoding=\"utf-8\")\n", "Kernel.test_K11_a_ticket_whose_pid_now_has_a_name_that_is_not_utf8_stops_nobody"),
+    ("both", "in_use does not ask the kernel lock", "            if fd is None:\n                return True\n            kernel_free(fd)\n            return False", "            if fd is not None:\n                kernel_free(fd)\n            return False", "Kernel.test_K12_a_kernel_lock_with_no_record_and_no_mark_is_refused_and_shown"),
+    ("both", "a take goes on without the kernel lock", "        if fd is None:\n            return False\n        made = tmp = None", "        if fd is None:\n            fd = os.open(os.devnull, os.O_RDWR)\n        made = tmp = None", "Kernel.test_K12_a_kernel_lock_with_no_record_and_no_mark_is_refused_and_shown"),
+    ("both", "an unreadable process refuses for ever", "                if h not in (None, -1):  # an older", "                if h is not None:  # an older", "Kernel.test_K13_a_record_whose_process_cannot_be_read_does_not_refuse_for_ever"),
+    ("linux", "a released record still names a holder", "            if o.get(\"released\"):\n                return None\n            return o if", "            return o if", "Plain.test_it_runs_passes_the_code_through_and_lets_go"),
+    ("windows", "a failed take leaves its directory", "                if made:\n                    self._drop_held()\n", "                if False:\n                    self._drop_held()\n", "Kernel.test_K14_a_take_that_fails_part_way_leaves_nothing_held"),
+    ("both", "a failed take keeps the kernel lock", "            kernel_free(fd)\n            if isinstance(e, _No):\n", "            if isinstance(e, _No):\n", "Kernel.test_K14_a_take_that_fails_part_way_leaves_nothing_held"),
+    ("both", "the kernel lock is freed at the take", "        self.fd = fd\n        return True", "        kernel_free(fd)\n        return True", "Kernel.test_K15_the_kernel_lock_is_held_for_the_whole_run"),
+    ("both", "a take skips the short mutex", "        with self.short():\n            return self._try_take(lane, ticket)", "        return self._try_take(lane, ticket)", "Kernel.test_K16_a_take_waits_for_the_short_mutex"),
     ("both", "the stop is 10x", "STOP_FACTOR = 3", "STOP_FACTOR = 10", "Stop.test_the_whole_tree_is_stopped_at_three_times_the_estimate"),
     ("both", "the code is lost", "        rc, stopped = execute(a.cmd, stop, lock.fd)\n", "        rc, stopped = execute(a.cmd, stop, lock.fd)\n        rc = 0\n", "Plain.test_it_runs_passes_the_code_through_and_lets_go"),
     ("both", "withdraw is not seen", "                    return \"withdrawn by request\"", "                    pass", "Line.test_a_withdrawn_ticket_never_runs"),
     ("both", "an event in --what is let in", "if not what or EVENT.search(what):", "if not what:", "Plain.test_refusals_leave_nothing"),
-    ("both", "the line before the mark", "            if lock.let_go(ticket):\n                lock.say(a.lane, \"release\", f'{ticket} {ended} {who()} what=\"{what}\"')", "            lock.say(a.lane, \"release\", f'{ticket} {ended} {who()} what=\"{what}\"')\n            if lock.let_go(ticket):\n                pass", "Plain.test_the_release_line_comes_after_the_directory_is_gone"),
+    ("both", "the line before the mark", "            if not self._let_go(ticket):\n                return False\n            try:\n                line = self.note(lane, \"release\", f\"{ticket} {rest}\")\n            except OSError as e:\n                lost = e\n", "            try:\n                line = self.note(lane, \"release\", f\"{ticket} {rest}\")\n            except OSError as e:\n                lost = e\n            if not self._let_go(ticket):\n                return False\n", "Plain.test_the_release_line_comes_after_the_directory_is_gone"),
+    ("both", "the release line outside the mutex", "            try:\n                line = self.note(lane, \"release\", f\"{ticket} {rest}\")\n            except OSError as e:\n                lost = e\n", "        try:\n            line = self.note(lane, \"release\", f\"{ticket} {rest}\")\n        except OSError as e:\n            lost = e\n", "Line.test_the_next_take_line_never_comes_before_the_release_line"),
+    ("both", "a lost release line raises", "            except OSError as e:\n                lost = e\n", "            except KeyError as e:\n                lost = e\n", "Line.test_a_release_that_cannot_be_logged_still_lets_go_and_keeps_the_exit_code"),
     ("windows", "no retry on a busy file", "    for _ in range(100):\n", "    for _ in range(0):\n", "Busy"),
     ("windows", "a .cmd is not found", "shutil.which(sys.argv[2]) or ", "", "Plain.test_a_cmd_file_can_be_named_plainly"),
-    ("linux", "a script is not found", "shutil.which(sys.argv[2]) or ", "", "Plain.test_a_script_can_be_named_plainly"),
     ("windows", "held is opened with delete sharing", "0xC0000000, 0x3,", "0xC0000000, 0x7,", "Fix.test_a_live_holders_directory_cannot_be_removed"),
     ("both", "take and release drop pid=", "return f\"pid={os.getpid()} exe=", "return f\"exe=", "Fix.test_take_and_release_carry_pid_exe_ppid_and_what_stays_last"),
     ("both", "the vanished line is skipped", "        t = o[\"ticket\"]\n        if t in self.said_vanished:\n            return\n", "        t = o[\"ticket\"]\n        return\n", "Kernel.test_K1_a_mark_removed_under_a_live_holder_does_not_let_the_next_in"),

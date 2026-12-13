@@ -266,13 +266,18 @@ else:
     def parent_pid(pid: int) -> str:
         return str(os.getppid())
 
+    def stat_fields(pid) -> list[str]:
+        """The fields of /proc/<pid>/stat after the name, from field 3. The name is raw bytes, any
+        bytes: a strict read raises on one that is not UTF-8. Parsed after the LAST ')'."""
+        s = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        return s[s.rindex(")") + 2:].split()
+
     def _stat(pid: int):
-        """(state, starttime) from /proc/<pid>/stat, parsed after the LAST ')'; None if unreadable."""
+        """(state, starttime); None if unreadable."""
         try:
-            s = Path(f"/proc/{pid}/stat").read_text()
+            f = stat_fields(pid)
         except OSError:
             return None
-        f = s[s.rindex(")") + 2:].split()
         return f[0], f[19]  # fields 3 and 22
 
     def _boot() -> str:
@@ -374,8 +379,7 @@ else:
         for name in os.listdir("/proc"):
             if name.isdigit():
                 try:
-                    s = Path(f"/proc/{name}/stat").read_text()
-                    st = s[s.rindex(")") + 2:].split()
+                    st = stat_fields(name)
                 except (OSError, ValueError):
                     continue
                 if st[0] not in "ZX":
@@ -468,11 +472,14 @@ class Lock:
         self.said_vanished: set[str] = set()
         self._short = Short(base)
 
-    def say(self, lane: str, verb: str, rest: str) -> None:
-        """One line, appended in one atomic write."""
+    def note(self, lane: str, verb: str, rest: str) -> str:
+        """One line, appended to the log in one atomic write."""
         line = f"{utc()} {lane} {verb} {rest}\n"
         append(self.log, line.encode("utf-8"))
-        print(line, end="", flush=True)
+        return line
+
+    def say(self, lane: str, verb: str, rest: str) -> None:
+        print(self.note(lane, verb, rest), end="", flush=True)
 
     # -- the line ------------------------------------------------------------------------------
     def enter(self, lane: str, what: str) -> str:
@@ -626,12 +633,26 @@ class Lock:
             self.held = None
         steady(lambda: (self.dir / "held").unlink(missing_ok=True))
 
-    def let_go(self, ticket: str) -> bool:
+    def let_go(self, ticket: str, lane: str, rest: str) -> bool:
         """The mark goes first, then the record is marked released, then the kernel lock is
-        freed, all inside the short mutex: a waiter that wakes on the directory change gets the
-        mutex only after the kernel lock is free."""
+        freed, then the release line is logged, all inside the short mutex: a waiter that wakes on
+        the directory change gets the mutex only after the kernel lock is free, and its `take`
+        line never comes before our `release`, which would read as two holders. A line that cannot
+        be written keeps neither lock and does not change the run's exit code."""
+        line = lost = None
         with self.short():
-            return self._let_go(ticket)
+            if not self._let_go(ticket):
+                return False
+            try:
+                line = self.note(lane, "release", f"{ticket} {rest}")
+            except OSError as e:
+                lost = e
+        # Printed outside: a reader that has stopped reading blocks only us.
+        if lost:
+            print(f"lock.py: {ticket} let go, but its release could not be logged: {lost}", file=sys.stderr, flush=True)
+        else:
+            print(line, end="", flush=True)
+        return True
 
     def _let_go(self, ticket: str) -> bool:
         o = self.holder()
@@ -851,9 +872,7 @@ def run(lock: Lock, a) -> int:
         o = lock.holder()
         mine = bool(o and o["ticket"] == ticket)
         if taken or mine:
-            if lock.let_go(ticket):
-                lock.say(a.lane, "release", f'{ticket} {ended} {who()} what="{what}"')
-            else:
+            if not lock.let_go(ticket, a.lane, f'{ended} {who()} what="{what}"'):
                 raw = lock.raw_owner()
                 if raw and raw["ticket"] == ticket and lock.mark_id() != raw.get("dir_id"):
                     lock.vanished(raw)

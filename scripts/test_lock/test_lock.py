@@ -55,6 +55,25 @@ DROP = ("import runpy,sys\n"
         "L._try_take=t; sys.argv=sys.argv[1:]; ns['main']()\n")
 
 
+# Runs lock.py in this process and cannot log its release, as with a full disk.
+FULL = ("import runpy,sys\n"
+        "ns=runpy.run_path(sys.argv[1])\n"
+        "L=ns['Lock']; old=L.note\n"
+        "def note(self,lane,verb,rest):\n"
+        "    if verb=='release': raise OSError('no space')\n"
+        "    return old(self,lane,verb,rest)\n"
+        "L.note=note; sys.argv=sys.argv[1:]; sys.exit(ns['main']())\n")
+
+# Runs lock.py in this process and takes 2 s to log its release, as on a busy machine.
+SLOW = ("import runpy,sys,time\n"
+        "ns=runpy.run_path(sys.argv[1])\n"
+        "L=ns['Lock']; old=L.note\n"
+        "def note(self,lane,verb,rest):\n"
+        "    if verb=='release': time.sleep(2)\n"
+        "    return old(self,lane,verb,rest)\n"
+        "L.note=note; sys.argv=sys.argv[1:]; sys.exit(ns['main']())\n")
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -101,8 +120,9 @@ class Case(unittest.TestCase):
         return [str(TOOL), "--dir", str(self.d), "run", "--lane", f"repo/lane/{lane}", "--what", what,
                 "--expect", expect, *extra, "--", PY, "-I", "-c", code]
 
-    def start(self, lane, code, *, die=None, drop=False, **kw):
-        head = [PY, "-I", "-c", DIE, str(die)] if die else [PY, "-I", "-c", DROP] if drop else [PY, "-I"]
+    def start(self, lane, code, *, die=None, drop=False, slow=False, full=False, **kw):
+        head = ([PY, "-I", "-c", DIE, str(die)] if die else [PY, "-I", "-c", DROP] if drop else
+                [PY, "-I", "-c", SLOW] if slow else [PY, "-I", "-c", FULL] if full else [PY, "-I"])
         p = subprocess.Popen(head + self.argv(lane, code, **kw), stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True)
         self.procs.append(p)
@@ -156,10 +176,10 @@ class Plain(Case):
     def test_the_release_line_comes_after_the_directory_is_gone(self):
         code = ("import runpy,sys\n"
                 "ns=runpy.run_path(sys.argv[1])\n"
-                "L=ns['Lock']; old=L.say; seen=[]\n"
-                "def say(self,lane,verb,rest):\n"
-                "    seen.append((verb,self.dir.exists() if ns['WINDOWS'] else bool(self.holder()))); old(self,lane,verb,rest)\n"
-                "L.say=say; sys.argv=sys.argv[1:]; ns['main']()\n"
+                "L=ns['Lock']; old=L.note; seen=[]\n"
+                "def note(self,lane,verb,rest):\n"
+                "    seen.append((verb,self.dir.exists() if ns['WINDOWS'] else bool(self.holder()))); return old(self,lane,verb,rest)\n"
+                "L.note=note; sys.argv=sys.argv[1:]; ns['main']()\n"
                 "print('SEEN',seen)\n")
         out = subprocess.run([PY, "-I", "-c", code, *self.argv("a", "pass")], capture_output=True, text=True).stdout
         self.assertIn("SEEN [('waits', False), ('take', True), ('release', False)]", out)
@@ -224,6 +244,24 @@ class Line(Case):
         self.assertEqual([a for a, _ in self.seq("take")], list("abcdefgh"))
         self.assertEqual([x for x in self.seq("take", "release")],
                          [(a, v) for a in "abcdefgh" for v in ("take", "release")])
+
+    def test_the_next_take_line_never_comes_before_the_release_line(self):
+        a = self.start("a", "import time; time.sleep(3)", slow=True)
+        self.until(self.saw("a", "take"))
+        b = self.start("b", "pass")
+        self.assertEqual([self.end(a)[0], self.end(b)[0]], [0, 0])
+        self.assertEqual(self.seq("take", "release"), [(x, v) for x in "ab" for v in ("take", "release")])
+
+    def test_a_release_that_cannot_be_logged_still_lets_go_and_keeps_the_exit_code(self):
+        a = self.start("a", "import sys,time; time.sleep(3); sys.exit(5)", full=True)
+        self.until(self.saw("a", "take"))
+        b = self.start("b", "pass")
+        rc, out = self.end(a)
+        self.assertEqual(rc, 5, out)
+        self.assertIn("could not be logged: no space", out)
+        self.assertEqual(self.end(b)[0], 0)
+        self.assertEqual(self.seq("take", "release"), [("a", "take"), ("b", "take"), ("b", "release")])
+        self.assertFree()
 
     def test_eight_at_once_never_overlap(self):
         guard = str(self.d / "guard")
@@ -365,7 +403,7 @@ class Stop(Case):
         self.assertFalse(marker.exists())
 
     def test_a_run_past_its_estimate_but_under_the_stop_finishes_and_says_so(self):
-        rc, _ = self.end(self.start("a", "import time; time.sleep(2.3)", expect="1s"))
+        rc, _ = self.end(self.start("a", "import time; time.sleep(3.2)", expect="2s"))
         self.assertEqual(rc, 0)
         self.assertIn("OVER-ESTIMATE", self.events()[-1][2])
 
@@ -452,7 +490,7 @@ class Fix(Case):
         self.assertEqual(named, self.d)
 
     def test_install_copies_and_refuses_while_held(self):  # g
-        install = HERE / "install.py"
+        install = INSTALL
         home = self.d / "home"
         p = subprocess.run([PY, "-I", str(install), "--home", str(home)], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -483,7 +521,7 @@ class Fix(Case):
         fd = os.open(home / ".test-lock" / "linux.lock", os.O_RDWR | os.O_CREAT, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
-            p = subprocess.run([PY, "-I", str(HERE / "install.py"), "--home", str(home)], capture_output=True, text=True)
+            p = subprocess.run([PY, "-I", str(INSTALL), "--home", str(home)], capture_output=True, text=True)
         finally:
             os.close(fd)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -505,6 +543,11 @@ ORPHAN = ("import os,time\n"  # a grandchild that double-forks and calls setsid;
           "        open(PIDF,'w').write(str(os.getpid())); time.sleep(40); os._exit(0)\n"
           "    os._exit(0)\n"
           "while not (os.path.exists(PIDF) and open(PIDF).read()): time.sleep(0.02)\n")
+# A process whose name is not UTF-8 (PR_SET_NAME is 15); its pid goes to PIDF once the name is set.
+BADNAME = ("import ctypes,os,time\n"
+           "ctypes.CDLL(None).prctl(15, bytes([0x61, 0xc3, 0x28]), 0, 0, 0)\n"
+           "open(PIDF + '.new','w').write(str(os.getpid())); os.rename(PIDF + '.new', PIDF)\n"
+           "time.sleep(SECS)\n")
 
 
 class Kernel(Case):
@@ -569,6 +612,77 @@ class Kernel(Case):
                             "--expect", "5s", "--", "no-such-program-here"], capture_output=True, text=True)
         self.assertEqual(p.returncode, 127)
         self.assertTrue(self.try_kernel(), 127)
+
+    def test_K12_a_kernel_lock_with_no_record_and_no_mark_is_refused_and_shown(self):
+        p = subprocess.Popen([PY, "-I", "-c", OTHER, str(TOOL), str(self.kernel), "free"], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, text=True)
+        self.procs.append(p)
+        lock, ticket = runpy.run_path(str(TOOL))["Lock"](self.d), "00000000000000000001-1"
+        try:
+            self.assertEqual(p.stdout.readline().strip(), "got")
+            self.assertFalse(lock.try_take("repo/lane/x", ticket))
+            self.assertTrue(self.status().startswith("HELD"), self.status())
+            p.stdin.write("go\n")
+            p.stdin.flush()
+            self.assertEqual(p.stdout.readline().strip(), "freed")
+            self.assertFree()
+            self.assertTrue(lock.try_take("repo/lane/x", ticket))
+            self.assertTrue(lock.let_go(ticket, "repo/lane/x", 'rc=0 what="x"'))
+        finally:
+            p.stdin.close()
+
+    def test_K13_a_record_whose_process_cannot_be_read_does_not_refuse_for_ever(self):
+        Lock, ticket = runpy.run_path(str(TOOL))["Lock"], "00000000000000000002-1"
+        Lock._try_take.__globals__["alive"] = lambda o: -1
+        (self.d / "pytest.lock.owner").write_text(json.dumps(
+            {"pid": 1, "born": "x", "lane": "repo/lane/old", "ticket": "00000000000000000001-1", "dir_id": 1,
+             "taken": "x"}), encoding="utf-8")
+        lock = Lock(self.d)
+        self.assertTrue(lock.try_take("repo/lane/x", ticket))
+        self.assertTrue(lock.let_go(ticket, "repo/lane/x", 'rc=0 what="x"'))
+
+    def test_K14_a_take_that_fails_part_way_leaves_nothing_held(self):
+        lock, ticket = runpy.run_path(str(TOOL))["Lock"](self.d), "00000000000000000001-1"
+        real = os.replace
+
+        def full(*a, **kw):
+            raise OSError("no space")
+
+        os.replace = full
+        try:
+            with self.assertRaisesRegex(OSError, "no space"):
+                lock.try_take("repo/lane/x", ticket)
+        finally:
+            os.replace = real
+        self.assertFree()  # Windows: the directory is gone too
+        self.assertTrue(lock.try_take("repo/lane/x", ticket))  # control
+        self.assertTrue(lock.let_go(ticket, "repo/lane/x", 'rc=0 what="x"'))
+
+    def test_K15_the_kernel_lock_is_held_for_the_whole_run(self):
+        go = self.d / "go"
+        a = self.start("a", f"import os,time\nwhile not os.path.exists({str(go)!r}): time.sleep(0.05)")
+        try:
+            self.until(self.saw("a", "take"))
+            self.assertFalse(self.try_kernel())
+            time.sleep(1)
+            self.assertFalse(self.try_kernel())
+        finally:
+            go.write_text("")
+        self.assertEqual(self.end(a)[0], 0)
+        self.assertTrue(self.try_kernel())
+
+    def test_K16_a_take_waits_for_the_short_mutex(self):
+        Lock, ticket = runpy.run_path(str(TOOL))["Lock"], "00000000000000000001-1"
+        other, lock, got = Lock(self.d), Lock(self.d), []
+        taker = threading.Thread(target=lambda: got.append(lock.try_take("repo/lane/x", ticket)), daemon=True)
+        with other.short():  # as a release holds it, from its mark until its line is logged
+            taker.start()
+            taker.join(1.5)
+            self.assertEqual(got, [])
+        taker.join(20)
+        self.assertEqual(got, [True])  # control: nothing else was in its way
+        self.assertTrue(lock.let_go(ticket, "repo/lane/x", 'rc=0 what="x"'))
+        self.assertFree()
 
     def test_K8_a_second_process_at_kernel_try_gets_none_until_the_first_frees_or_dies(self):
         for mode in ("free", "die"):
@@ -647,6 +761,44 @@ class Kernel(Case):
         t = time.monotonic()
         self.assertEqual(self.end(b)[0], 0)  # its command found the grandchild gone
         self.assertLess(time.monotonic() - t, 8)
+
+    def bad_name(self, pidf, secs):
+        return BADNAME.replace("PIDF", repr(str(pidf))).replace("SECS", str(secs))
+
+    def assertBadName(self, raw):
+        with self.assertRaises(UnicodeDecodeError):  # control: the kernel hands the name over raw
+            raw.decode("utf-8")
+
+    @linux_only
+    def test_K10_a_process_whose_name_is_not_utf8_does_not_outlive_the_run(self):
+        pidf, seen = self.d / "bad", self.d / "seen"
+        code = ("import os,subprocess,sys,time\n"
+                f"subprocess.Popen([sys.executable,'-I','-c',{self.bad_name(pidf, 40)!r}],\n"
+                "    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                f"while not os.path.exists({str(pidf)!r}): time.sleep(0.02)\n"
+                f"pid=open({str(pidf)!r}).read()\n"
+                f"open({str(seen)!r},'wb').write(open('/proc/'+pid+'/stat','rb').read())\n")
+        rc, out = self.end(self.start("a", code))
+        self.assertEqual(rc, 0, out)
+        self.assertBadName(seen.read_bytes())
+        self.assertFalse(os.path.exists(f"/proc/{pidf.read_text()}"))
+
+    @linux_only
+    def test_K11_a_ticket_whose_pid_now_has_a_name_that_is_not_utf8_stops_nobody(self):
+        pidf, queue = self.d / "bad", self.d / "pytest.lock.queue"
+        p = subprocess.Popen([PY, "-I", "-c", self.bad_name(pidf, 15)])
+        self.procs.append(p)
+        self.until(pidf.exists)
+        self.assertBadName(Path(f"/proc/{p.pid}/stat").read_bytes())
+        queue.mkdir(exist_ok=True)
+        name = f"{1:020d}-{p.pid}"  # first in line, left by an earlier process with this pid
+        (queue / f"{name}.json").write_text(json.dumps(
+            {"pid": p.pid, "born": "gone:1", "lane": "repo/lane/old", "what": "old", "ticket": name}))
+        r = subprocess.run([PY, "-I", str(TOOL), "--dir", str(self.d), "status"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        rc, out = self.end(self.start("a", "pass", extra=("--max-wait", "8s")))
+        self.assertEqual(rc, 0, out)
+        self.assertIsNone(p.poll())  # it held that pid throughout
 
     @linux_only
     def test_K7_the_command_does_not_hold_the_lock_fd_but_its_gate_does(self):
