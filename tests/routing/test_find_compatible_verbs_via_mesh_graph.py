@@ -414,6 +414,27 @@ def test_FLAG_ON_A_UNIVERSAL_ROWS_ABSENT_HOPS_IS_THE_ROUTES_SENTINEL_NOT_ZERO(en
     assert on == off
 
 
+def test_FLAG_ON_ONLY_A_UNIVERSAL_ROWS_ABSENT_HOPS_BECOMES_THE_SENTINEL(engine_o, monkeypatch):
+    """The mapping is for LEG 3 alone. A LEG 1 or LEG 2 row's distance passes through as the
+    store gave it, and a `None` on such a row -- which no leg of the statement can produce -- is
+    NOT made the sentinel: it reads as it did before the mapping existed (`int(hops or 0)`). A
+    route that maps `None` on every leg turns that row into the farthest verb and fails here."""
+    monkeypatch.setitem(_ROWS_BY_SUBJECT, SUBJECT, {
+        "subject": [_row("costVariance", "subject", hops=2), _row("costNoDistance", "subject")],
+        "referent": [_row("lotYield", "referent", hops=3)],
+        "universal": [_explain_row()],
+    })
+    _ROWS_BY_SUBJECT[SUBJECT]["subject"][1]["hops"] = None
+    stage = _Stage(engine_o, monkeypatch, flag=True)
+    on = {v["verb_local"]: v for v in _verbs(stage.ask(on_behalf_of=PERSON, max_hops=3))}
+    assert on["explains"]["compatibility"] == "universal"
+    assert on["explains"]["hops"] == engine_o.UNREACHABLE == 10**6
+    assert (on["costVariance"]["compatibility"], on["costVariance"]["hops"]) == ("subject", 2)
+    assert (on["lotYield"]["compatibility"], on["lotYield"]["hops"]) == ("referent", 3)
+    assert on["costNoDistance"]["compatibility"] == "subject"
+    assert on["costNoDistance"]["hops"] == 0 != engine_o.UNREACHABLE
+
+
 def test_FLAG_ON_THE_EXPLAIN_LEG_IS_THE_NODE_FLAG_AND_READS_NO_JENA(engine_o, monkeypatch):
     s = _Stage(engine_o, monkeypatch, flag=True)
     verbs = _verbs(s.ask(on_behalf_of=PERSON))
