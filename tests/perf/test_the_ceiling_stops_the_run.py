@@ -254,11 +254,10 @@ def test_the_stop_listens_for_longer_than_dagster_waits_for_the_runs_process():
 def _sets_dagsters_wait(values) -> bool:
     """Is Dagster's wait set by its environment name, anywhere in these values?"""
     if isinstance(values, dict):
-        return any(str(k).startswith("DAGSTER_GRPC_TIMEOUT") or _sets_dagsters_wait(v)
-                   for k, v in values.items())
+        return any(_sets_dagsters_wait(x) for pair in values.items() for x in pair)
     if isinstance(values, list):
-        return any(str(v).startswith("DAGSTER_GRPC_TIMEOUT") or _sets_dagsters_wait(v) for v in values)
-    return False
+        return any(map(_sets_dagsters_wait, values))
+    return str(values).startswith("DAGSTER_GRPC_TIMEOUT")
 
 
 def test_the_CONTROL_a_wait_set_by_its_environment_name_is_seen():
