@@ -56,6 +56,10 @@ spec:
                 secretKeyRef:
                   name: {{ .Release.Name }}-secrets
                   key: BPMN_POSTGRES_PASSWORD
+            {{- with .Values.dagster.grpcTimeoutSeconds }}
+            - name: DAGSTER_GRPC_TIMEOUT_SECONDS
+              value: {{ . | quote }}
+            {{- end }}
           volumeMounts:
             - name: dagster-workspace
               mountPath: /dagster-workspace
@@ -165,6 +169,10 @@ spec:
                 secretKeyRef:
                   name: {{ .Release.Name }}-secrets
                   key: BPMN_POSTGRES_PASSWORD
+            {{- with .Values.dagster.grpcTimeoutSeconds }}
+            - name: DAGSTER_GRPC_TIMEOUT_SECONDS
+              value: {{ . | quote }}
+            {{- end }}
           volumeMounts:
             - name: dagster-workspace
               mountPath: /dagster-workspace
