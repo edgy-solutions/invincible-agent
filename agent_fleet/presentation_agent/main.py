@@ -396,17 +396,28 @@ def _draft_reply_markdown(agent_response: Any) -> Optional[str]:
     that branch ONLY: envelope keys and the docs passthrough still win, and a reply with no
     usable draft keeps the fenced JSON (never silence).
 
+    WHERE THE DRAFT SITS: engine E returns `FormatGraphResponse(...).model_dump()`, a
+    `GraphExpertResponse` (`baml_src/contracts.baml`): `{confidence_score, referenced_uris,
+    data: <AuthoringResponse | ...>, execution_trace}`, plus `sources`. Nothing between engine E
+    and this function lifts `data`, so on the wire the draft is at `["data"]["draft_content"]`.
+    That nested shape is read first; a top-level draft is also accepted. Reading only the top
+    level passed every test and fixed nothing live (gov's question on #809).
+
     Returns None unless `draft_content` is a str with non-whitespace text. Otherwise the draft
     (stripped, text passed through unchanged) plus, when flags survive, a `### Missing
     information` heading and one bullet per flag. Introduces no code fence.
     """
     if not isinstance(agent_response, dict):
         return None
-    draft = agent_response.get("draft_content")
+    holder = agent_response
+    nested = agent_response.get("data")
+    if isinstance(nested, dict) and "draft_content" in nested:
+        holder = nested
+    draft = holder.get("draft_content")
     if not isinstance(draft, str) or not draft.strip():
         return None
     out = draft.strip()
-    flags = agent_response.get("missing_info_flags")
+    flags = holder.get("missing_info_flags")
     if isinstance(flags, str):
         flags = [flags]
     if isinstance(flags, list):

@@ -66,3 +66,38 @@ def test_control_envelope_wins_over_a_draft():
 def test_control_flat_measure_is_still_fenced_json():
     er = {"risk": "high", "score": 3}
     assert _md(er) == "```json\n" + json.dumps(er, indent=2, default=str) + "\n```"
+
+
+def _wire_reply(draft, flags):
+    """Engine E's reply as it reaches presentation, BUILT FROM THE GENERATED TYPES.
+
+    `neo4j_expert/service.py` returns `FormatGraphResponse(...).model_dump()` (a
+    `GraphExpertResponse`) and then adds `sources`; nothing on the way lifts `data`. Building it
+    from `baml_client.types` keeps this test on the contract's real nesting: if the contract
+    moves `draft_content`, this shape moves with it.
+    """
+    types = pytest.importorskip("baml_client.types")
+    reply = types.GraphExpertResponse(
+        confidence_score=0.4,
+        referenced_uris=[],
+        data=types.AuthoringResponse(draft_content=draft, missing_info_flags=flags),
+        execution_trace="step 1: search_nodes ...",
+    ).model_dump()
+    reply["sources"] = []
+    return reply
+
+
+def test_the_wire_shape_nests_the_draft_under_data():
+    reply = _wire_reply(DRAFT, ["removal procedure"])
+    assert "draft_content" not in reply
+    assert reply["data"]["draft_content"] == DRAFT
+
+
+def test_engine_e_wire_reply_reads_as_prose_with_flags_listed():
+    md = _md(_wire_reply(DRAFT, ["removal procedure", "torque values"]))
+    assert DRAFT in md
+    assert "```" not in md
+    assert "### Missing information" in md
+    assert "- removal procedure" in md and "- torque values" in md
+    assert "execution_trace" not in md and "confidence_score" not in md
+    assert "step 1: search_nodes" not in md
