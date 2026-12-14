@@ -8202,6 +8202,19 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
                 f"argument to this verb rather than the thing it operates on, so a question "
                 f"naming the subject is served by this verb when it asks about {input_uri}"
             )
+        elif _compat == "universal" and input_uri:
+            # ADMITTED BY THE UNIVERSAL-REFERENT LEG (LEG 3): the verb takes ANY class as its
+            # topic, so "operates on <its input class>" is false of the subject in hand, the
+            # same trap as the referent branch above. `mesh:explain` is the one verb this
+            # reaches today, and its input class is mesh:DocPage: told it "operates on DocPage",
+            # the model routed "what is a procedure step" to the knowledge graph instead.
+            # Measured 2026-12-14 on host A, together with the knowledge-graph line change in
+            # neo4j_expert/main.py, both arms in one run: "what is" questions 0/4 -> 4/4 on two
+            # questions, nothing lower. Architect ruling 2026-12-14 approved this exact text for
+            # 0.4.101; it is tested ONLY together with that line, never alone.
+            desc_bits.append(
+                f"takes a subject of any class as its topic, and answers from {input_uri}"
+            )
         elif input_uri:
             inh = _inheritance_phrase(input_uri)
             if inh:
