@@ -5108,7 +5108,7 @@ or only say that the group still gives the read.
   answers when more than one group gives access. Those are choices of the build PR, reviewed there.
   They are not part of this ruling.
 
-**Recorded in:** this entry, and in question 5 of the proposal when the build PR lands.
+**Recorded in:** this entry, and in §6 Q5 of `docs/proposals/dataset-grants-by-group.md` when #804 lands.
 
 ---
 
