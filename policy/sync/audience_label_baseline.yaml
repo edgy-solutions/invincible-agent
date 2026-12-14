@@ -1,0 +1,25 @@
+# The task-audience cell check's BASELINE (policy/sync/audience_label_check.py).
+#
+# REPORT-ONLY. These are the (audience, member, label) triples that failed when the check landed:
+# a member of a task audience who does not hold the cell of the case's label, so the task is
+# never shown to them. The list MAY ONLY SHRINK. A row goes when its pair passes (the check then
+# prints it as STALE). It is NOT an exemption: the fix is a membership change, never a looser
+# label rule. A failure that is not here prints as NEW.
+#
+# Read from beside the check, never from the policy directory being checked, so a change under
+# review cannot grow its own baseline. `member` is the id exactly as in users.yaml.
+failures:
+  - {audience: maint_escalation:ORG, member: bob@example.com, label: MAINTENANCE}
+  - {audience: maint_escalation:edge-01, member: 33333333-3333-4333-8333-333333333333, label: MAINTENANCE}
+  - {audience: maint_escalation:edge-01, member: bob@example.com, label: MAINTENANCE}
+  - {audience: maint_escalation:edge-02, member: 33333333-3333-4333-8333-333333333333, label: MAINTENANCE}
+  - {audience: maint_escalation:edge-02, member: bob@example.com, label: MAINTENANCE}
+  - {audience: maint_fault_approval:ORG, member: bob@example.com, label: MAINTENANCE}
+  - {audience: maint_fault_approval:edge-01, member: 33333333-3333-4333-8333-333333333333, label: MAINTENANCE}
+  - {audience: maint_fault_approval:edge-01, member: bob@example.com, label: MAINTENANCE}
+  - {audience: maint_fault_approval:edge-02, member: 33333333-3333-4333-8333-333333333333, label: MAINTENANCE}
+  - {audience: maint_fault_approval:edge-02, member: bob@example.com, label: MAINTENANCE}
+  - {audience: maint_supervisor_approval:edge-01, member: 33333333-3333-4333-8333-333333333333, label: MAINTENANCE}
+  - {audience: maint_supervisor_approval:edge-01, member: bob@example.com, label: MAINTENANCE}
+  - {audience: maint_supervisor_approval:edge-02, member: 33333333-3333-4333-8333-333333333333, label: MAINTENANCE}
+  - {audience: maint_supervisor_approval:edge-02, member: bob@example.com, label: MAINTENANCE}
