@@ -662,6 +662,11 @@ async def health() -> dict:
     }
 
 
+# `/ready` stays for compatibility; `/readyz` is the one the kubelet probes, because the SDK's
+# transport auth exempts it by default (DEFAULT_EXEMPT_PATHS) and would 401 `/ready` under REQUIRE.
+# Decorators, not `add_api_route`: the endpoint-gating scanner reads routes from decorators.
+@app.get("/ready")
+@app.get("/readyz")
 async def _readiness() -> dict:
     """READINESS, NOT LIVENESS. A failing readiness probe removes the pod from Service
     endpoints; it does not restart it. Past MESH_REGISTER_DEADLINE_S the watchdog exits the
@@ -679,10 +684,6 @@ async def _readiness() -> dict:
     return {"status": "ready", **st, "checkpointing": ck.get("checkpointing")}
 
 
-# `/ready` stays for compatibility; `/readyz` is the one the kubelet probes, because the SDK's
-# transport auth exempts it by default (DEFAULT_EXEMPT_PATHS) and would 401 `/ready` under REQUIRE.
-app.add_api_route("/ready", _readiness, methods=["GET"])
-app.add_api_route("/readyz", _readiness, methods=["GET"])
 start_registration_watchdog_if_configured()
 
 

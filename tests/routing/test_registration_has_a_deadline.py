@@ -222,7 +222,7 @@ def test_every_registering_engine_mounts_readiness():
     for p in _registering_mains():
         t = p.read_text(encoding="utf-8")
         needle = "registration_readiness(" if p.parent.name == "graph_host" else "mount_readiness"
-        if needle not in t or (p.parent.name != "graph_host" and not re.search(r"_mount_readiness\(app\)|mount_readiness\(app\)", t)):
+        if needle not in t or (p.parent.name != "graph_host" and not re.search(r"\b_?mount_readiness\(\s*(?:app=)?app\s*\)", t)):
             missing.append(p.parent.name)
         if p.parent.name == "graph_host" and "start_registration_watchdog_if_configured()" not in t:
             missing.append("graph_host:watchdog")
@@ -230,7 +230,7 @@ def test_every_registering_engine_mounts_readiness():
 
 
 # ── chart ───────────────────────────────────────────────────────────────────────────────────
-_NOT_REGISTERING = {"engine-b", "engine-c", "central-gateway"}
+_NOT_REGISTERING = {"engine-c", "central-gateway"}  # engine B is retired: not named here (removal list)
 
 
 def _helm_seconds(text: str) -> float:
@@ -244,7 +244,8 @@ def _helm_seconds(text: str) -> float:
 def test_chart_probes_deadline_and_helm_timeout():
     from tests.test_oidc_broker_chart import _BROKER_OFF, _SANDBOX, _docs, _render
     docs = _docs(_render(*_SANDBOX, *_BROKER_OFF,
-                         "--set-json", "engineB.enabled=true", "--set-json", "graphHost.enabled=true"))
+                         "--set-json", "graphHost.enabled=true",
+                         "--set-json", "engineC.enabled=true"))  # a /health engine; off in sandbox
     script = (_REPO / "scripts" / "upgrade-sandbox.sh").read_text(encoding="utf-8")
     m = re.search(r'^HELM_TIMEOUT="\$\{HELM_TIMEOUT:-([0-9hms]+)\}"', script, re.M)
     assert m, "HELM_TIMEOUT default not found in the upgrade script"
@@ -268,7 +269,7 @@ def test_chart_probes_deadline_and_helm_timeout():
         assert float(env["MESH_REGISTER_DEADLINE_S"]) < helm_s, (comp, env["MESH_REGISTER_DEADLINE_S"], helm_s)
     assert len(seen) >= 12, seen
     assert "engine-lg" in seen  # graph_host takes /readyz, not /health
-    assert "engine-fin" in seen and "engine-b" in seen
+    assert "engine-fin" in seen and "engine-c" in seen  # a registering engine and one on /health
 
 
 def test_the_watchdog_starts_only_where_the_deployment_sets_the_deadline(monkeypatch):
@@ -284,3 +285,44 @@ def test_the_watchdog_starts_only_where_the_deployment_sets_the_deadline(monkeyp
     mr.mount_readiness(FastAPI())
     assert started == [{}]
     assert mr.start_registration_watchdog_if_configured() is True
+
+
+# ── the /readyz rows of the gating manifest ─────────────────────────────────────────────────
+# The services that serve /readyz, NAMED HERE and not derived from the route scanner. A scanner
+# gone blind to one mount shrinks its own expectation with it, and a row-per-found-service check
+# then passes on a shrunken set. So the set is anchored three ways: this literal, a plain-text
+# census of the sources, and the scanner, and all three must agree with the manifest.
+_READYZ_SERVICES = frozenset({
+    "ontology_service", "datahub_wrapper", "neo4j_expert", "weaviate_expert",
+    "restate_analyst", "data_analyst", "planning_agent", "cost_agent", "finance_agent",
+    "docs_agent", "safety_agent", "presentation_agent", "graph_host",
+})
+_READYZ_ROW = ("GET", "none", "none", "releasable_by_design", ["kubelet"])
+
+
+def test_readyz_is_served_and_declared_alike_by_the_same_thirteen():
+    from tests.test_endpoint_gating_manifest import SERVICE_FILES, _extract_routes, _load_manifest
+    # 1. the source text, read without the scanner
+    census = set()
+    for p in sorted((_REPO / "agent_fleet").glob("*/main.py")):
+        t = p.read_text(encoding="utf-8")
+        if re.search(r"\b_?mount_readiness\(", t) or '@app.get("/readyz")' in t:
+            census.add(p.parent.name)
+    assert census == _READYZ_SERVICES, ("source census", sorted(census ^ _READYZ_SERVICES))
+    # 2. the scanner the manifest check relies on
+    scanned = {s for s, rel in SERVICE_FILES.items()
+               if ("GET", "/readyz") in _extract_routes(_REPO / rel)}
+    assert scanned == _READYZ_SERVICES, ("scanner", sorted(scanned ^ _READYZ_SERVICES))
+    # 3. the manifest: one row per service, every one the same unauthenticated kubelet probe
+    services = _load_manifest().get("services") or {}
+    rows = {s: [r for r in ((v or {}).get("routes") or []) if r.get("path") == "/readyz"]
+            for s, v in services.items()}
+    declared = {s for s, rs in rows.items() if rs}
+    assert declared == _READYZ_SERVICES, ("manifest", sorted(declared ^ _READYZ_SERVICES))
+    for s in sorted(declared):
+        assert len(rows[s]) == 1, (s, len(rows[s]))
+        r = rows[s][0]
+        got = (str(r.get("method", "")).upper(), r.get("identity"), r.get("gate"),
+               r.get("class"), r.get("consumers"))
+        assert got == _READYZ_ROW, (s, got)
+        assert str(r.get("justification") or "").strip(), s
