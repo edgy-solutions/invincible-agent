@@ -83,9 +83,13 @@ def test_at_exactly_the_deadline_it_fails_loudly_once(tmp_path, caplog):
     ex = _Exit()
     log = tmp_path / "termination-log"
     mr._record("engine-x", mr._REG_RETRYING, "mint refused")
+    assert mr.registration_status()["status"] != "failed"  # control: not failed before the deadline
     with caplog.at_level(logging.ERROR, logger="mesh_registration"):
         assert mr.check_registration_deadline(_at(_DL), exit_fn=ex, termination_log=str(log)) is True
     assert ex.calls == [1]
+    # The shared status itself reads failed, not only the readiness view laid over it
+    # (registration_readiness reports "failed" past the deadline whatever the status says).
+    assert mr.registration_status()["status"] == "failed"
     errs = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert any("engine-x" in m and "mint refused" in m for m in errs), errs
     text = log.read_text(encoding="utf-8")
@@ -158,6 +162,29 @@ def test_the_watchdog_thread_fires_on_its_own(tmp_path, monkeypatch):
     mr.start_registration_watchdog(poll_s=0.01, exit_fn=fake, clock=lambda: _at(_DL + 1))  # idempotent
     assert fired.wait(1.0), "the watchdog never fired"
     time.sleep(0.05)
+    assert calls == [1]
+
+
+def test_a_watchdog_started_before_registration_begins_still_fires(tmp_path, monkeypatch):
+    """Engines start the watchdog at startup, before their first register call records anything.
+    Empty components read as ready, so a watchdog that stopped on "ready" alone would quit at once
+    and never enforce the deadline on a registration that starts and then hangs."""
+    monkeypatch.setenv("MESH_REGISTER_TERMINATION_LOG", str(tmp_path / "t"))
+    now = [_at(1.0)]
+    fired = threading.Event()
+    calls = []
+
+    def fake(code):
+        calls.append(code)
+        fired.set()
+
+    assert mr.registration_is_ready() is True  # the state the watchdog starts in: nothing recorded
+    mr.start_registration_watchdog(poll_s=0.01, exit_fn=fake, clock=lambda: now[0])
+    time.sleep(0.1)  # several polls with nothing recorded, before the deadline
+    assert calls == []
+    mr._record("engine-x", mr._REG_RETRYING, "mint refused")
+    now[0] = _at(_DL + 1)
+    assert fired.wait(1.0), "the watchdog quit before registration began and never fired"
     assert calls == [1]
 
 
