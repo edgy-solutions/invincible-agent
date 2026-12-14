@@ -15,6 +15,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 
 from tests.perf.test_a_failed_run_ends_with_a_card import (  # noqa: F401  (fixtures by name)
     ALICE, ANSWER, RUN, TOKEN, TRACE, _dagster, _drive, _of, _parse, _RealAsyncClient, _req, base,
@@ -240,8 +241,29 @@ def test_the_stop_listens_for_longer_than_dagster_waits_for_the_runs_process():
     from dagster._grpc.client import DEFAULT_GRPC_TIMEOUT
 
     assert gw._STOP_READ_S > DEFAULT_GRPC_TIMEOUT == 60
-    values = (ROOT / "helm/invincible-agent/values.yaml").read_text(encoding="utf-8")
-    assert "DAGSTER_GRPC_TIMEOUT" not in values
+    waits = {}
+    for name in ("values.yaml", "values-sandbox.yaml"):
+        values = yaml.safe_load((ROOT / "helm/invincible-agent" / name).read_text(encoding="utf-8"))
+        waits[name] = values["dagster"].get("grpcTimeoutSeconds")
+        assert not _sets_dagsters_wait(values), f"{name} sets the wait where this test does not read it"
+    assert waits["values-sandbox.yaml"], "the sandbox sets no wait, so this compares nothing"
+    for name, wait in waits.items():
+        assert gw._STOP_READ_S > (wait or DEFAULT_GRPC_TIMEOUT), (name, wait)
+
+
+def _sets_dagsters_wait(values) -> bool:
+    """Is Dagster's wait set by its environment name, anywhere in these values?"""
+    if isinstance(values, dict):
+        return any(_sets_dagsters_wait(x) for pair in values.items() for x in pair)
+    if isinstance(values, list):
+        return any(map(_sets_dagsters_wait, values))
+    return str(values).startswith("DAGSTER_GRPC_TIMEOUT")
+
+
+def test_the_CONTROL_a_wait_set_by_its_environment_name_is_seen():
+    assert _sets_dagsters_wait({"a": {"env": {"DAGSTER_GRPC_TIMEOUT_SECONDS": "300"}}})
+    assert _sets_dagsters_wait({"a": [{"name": "DAGSTER_GRPC_TIMEOUT_SECONDS", "value": "300"}]})
+    assert not _sets_dagsters_wait({"dagster": {"grpcTimeoutSeconds": 180}})
 
 
 def test_the_mutation_is_one_dagster_accepts_and_lets_the_run_stop_itself():
@@ -277,7 +299,6 @@ def test_the_statuses_the_stop_reads_are_dagsters():
 
 
 def test_the_wait_for_a_start_outlasts_dagsters_own():
-    import yaml
 
     values = yaml.safe_load((ROOT / "helm/invincible-agent/values.yaml").read_text(encoding="utf-8"))
     monitoring = values["dagster"]["runMonitoring"]
