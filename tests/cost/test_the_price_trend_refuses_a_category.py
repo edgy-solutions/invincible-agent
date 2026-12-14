@@ -6,6 +6,7 @@ category that was asked for. These tests hold both ways that could come back: th
 the value again, and the slot leaving the signature, after which the route drops the value."""
 from __future__ import annotations
 
+import inspect
 import typing
 
 import pytest
@@ -65,3 +66,13 @@ def test_with_no_category_stated_every_lot_is_still_priced(client, params):
     assert body["category"] == "all"
     assert [p["lot"] for p in body["points"]] == list(cost_main.STATE.lot_numbers)
     assert len(body["rows"]) == len(body["points"]) > 0
+
+
+def test_the_refusal_points_to_a_verb_that_answers_one_lot_by_category(client):
+    """The refusal sends the person to the category breakdown. That pointer is only honest
+    while such a verb exists and takes one lot, so both are checked, not just the words."""
+    body = _ask(client, {"category": "material"})
+    assert "category breakdown" in body["reason"], body
+    assert "one lot" in body["reason"], body
+    target = measures.VERBS["cost_category_breakdown"]
+    assert list(inspect.signature(target).parameters) == ["state", "lot"]

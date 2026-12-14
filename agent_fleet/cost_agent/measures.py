@@ -498,7 +498,9 @@ def cost_unit_price_trend(state: CostState, *, category: Optional[str] = None) -
     if category:
         raise NotInModel(
             "there is no unit price per cost category, only for the whole unit, so a trend for "
-            "one category cannot be given. Ask without a category for the whole unit price.",
+            "one category cannot be given. Ask without a category for the whole unit price, or, "
+            "for one lot, ask for its category breakdown: it shows each category's share and "
+            "how that moved from the lot before.",
             slot="category")
     points: list[dict[str, Any]] = []
     for n in state.lot_numbers:
