@@ -30,6 +30,7 @@ from iagent_mesh.interfaces import (  # noqa: E402
 )
 
 from agent_fleet.ontology_service.mesh_graph import Neo4jGraph  # noqa: E402
+from agent_fleet.utils.mesh_vectors import _NOT_ASKED as _NOT_ASKED_NAMES  # noqa: E402
 from agent_fleet.utils.mesh_vectors import WeaviateVectors  # noqa: E402
 
 PERSON = Initiator(subject="alice@example.com", kind="person")
@@ -87,7 +88,8 @@ class _Collections:
             def get(self):
                 client.config_read.append(name)
                 if client.config_raises:
-                    raise _Boom("schema read refused")
+                    kind = _Boom if client.config_raises is True else client.config_raises
+                    raise kind("schema read refused")
                 return type("C", (), {"properties": client.props})
 
         return type("H", (), {"config": _Config()})
@@ -259,11 +261,24 @@ def test_fields_AN_ABSENT_COLLECTION_IS_failed_NAMES_IT_AND_NEVER_READS_ITS_CONF
     assert c.config_read == []
 
 
-class WeaviateConnectionError(Exception):
+def _named(name: str) -> type:
     """Stands for the vector client's own class, which the adapter knows by NAME."""
+    return type(name, (Exception,), {})
 
 
-@pytest.mark.parametrize("raised", [WeaviateConnectionError, ConnectionRefusedError, TimeoutError])
+#: The names the adapter sorts by, WRITTEN HERE and not read from the adapter: a name dropped
+#: there leaves its case here coming back `failed`. The two built-ins are matched by type.
+_NAMES = ("WeaviateClosedClientError", "WeaviateConnectionError", "WeaviateGRPCUnavailableError",
+          "WeaviateStartUpError", "WeaviateTimeoutError")
+_COULD_NOT_BE_ASKED = [*(_named(n) for n in _NAMES), ConnectionRefusedError, TimeoutError]
+
+
+def test_EVERY_NAME_THE_ADAPTER_SORTS_BY_HAS_A_CASE_HERE():
+    """A name added to the adapter's set, or taken from it, must change the cases above too."""
+    assert set(_NOT_ASKED_NAMES) == set(_NAMES)
+
+
+@pytest.mark.parametrize("raised", _COULD_NOT_BE_ASKED, ids=lambda c: c.__name__)
 @pytest.mark.parametrize("method", ["fields", "collection_present"])
 def test_A_STORE_THAT_COULD_NOT_BE_ASKED_IS_unreachable(method, raised):
     r = getattr(_vectors(_Client(exists_raises=raised)), method)(PERSON, collection="DocumentChunks")
@@ -295,6 +310,14 @@ def test_fields_A_CONFIGURATION_READ_THAT_RAISES_IS_failed():
     r = _vectors(c).fields(PERSON, collection="DocumentChunks")
     assert c.config_read == ["DocumentChunks"]  # CONTROL: the read was made and raised
     assert r.outcome == "failed" and "_Boom" in r.detail
+
+
+@pytest.mark.parametrize("raised", _COULD_NOT_BE_ASKED, ids=lambda c: c.__name__)
+def test_fields_A_STORE_LOST_BETWEEN_exists_AND_THE_CONFIGURATION_READ_IS_unreachable(raised):
+    c = _Client(config_raises=raised, props=[_Prop("site", _Type.TEXT)])
+    r = _vectors(c).fields(PERSON, collection="DocumentChunks")
+    assert c.exists_asked == ["DocumentChunks"] and c.config_read == ["DocumentChunks"]  # CONTROL
+    assert r.outcome == "unreachable" and "schema read refused" in r.detail
 
 
 def test_fields_REFUSES_A_SERVICE_IDENTITY_BEFORE_ASKING_THE_STORE():

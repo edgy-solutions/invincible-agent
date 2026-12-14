@@ -252,7 +252,9 @@ class WeaviateVectors:
     # ── the store itself: no initiator, never raises (SDK 0.9.30) ───────────────────────────
 
     def store_answers(self) -> MeshResult:
-        """Does Weaviate answer right now? `answered` or `unreachable`, `rows` always `()`.
+        """Does Weaviate answer right now? `answered` or `unreachable`.
+
+        `answered` carries the one acknowledgement row the SDK's text names, `{"answers": True}`.
 
         The client's own `is_ready()`. A false reading and a raise are both `unreachable`: the
         Protocol has no `failed` for a probe, and this never raises.

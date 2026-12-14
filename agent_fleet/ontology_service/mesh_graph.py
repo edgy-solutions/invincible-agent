@@ -224,7 +224,9 @@ class Neo4jGraph:
     # ── the store itself: no initiator, never raises (SDK 0.9.30) ───────────────────────────
 
     def store_answers(self) -> MeshResult:
-        """Does Neo4j answer right now? `answered` or `unreachable`, `rows` always `()`.
+        """Does Neo4j answer right now? `answered` or `unreachable`.
+
+        `answered` carries the one acknowledgement row the SDK's text names, `{"answers": True}`.
 
         The driver's own `verify_connectivity()`, with its exception caught HERE: the Protocol
         says this never raises, and a probe that cannot be asked is `unreachable`, never `failed`.
