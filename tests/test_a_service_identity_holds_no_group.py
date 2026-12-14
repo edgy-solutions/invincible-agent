@@ -55,7 +55,8 @@ def test_SURROUNDING_WHITESPACE_IN_THE_ID_DOES_NOT_HIDE_A_SERVICE():
 
 
 def test_NON_DICT_ENTRIES_ARE_SKIPPED():
-    assert service_identity_groups([None, "svc:x", 3, ["svc:y"], {"id": "svc:z"}]) == []
+    out = service_identity_groups([None, "svc:x", 3, ["svc:y"], {"id": "svc:z", "groups": ["g"]}])
+    assert len(out) == 1 and "'svc:z'" in out[0]
 
 
 def test_THE_SHIPPED_ROSTER_HAS_SERVICES_AND_NONE_HOLDS_A_GROUP():
