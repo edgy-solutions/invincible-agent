@@ -336,6 +336,34 @@ def test_9_a_window_the_dataset_holds_nothing_in_is_still_refused(over_the_asset
     assert status == 422 and "in this window" in body["detail"]["not_in_model"], body
 
 
+def test_9_a_grouped_answer_over_a_window_holding_nothing_is_refused(over_the_asset):
+    """Every group has earlier rows, which the figures to date read: they don't make the window answerable."""
+    w = over_the_asset.world
+    serve(w, _two_programs(frame_of(), w.contract).filter(pl.col("period").is_in(EARLY)))
+    grouped = {"group_by": ["control_account"]}
+    assert rows_of(over_the_asset("fin_performance_indices", EARLY, **grouped))   # the grouping itself is answerable
+    status, body = over_the_asset("fin_performance_indices", [ALL[4]], **grouped)
+    assert status == 422 and "in this window" in body["detail"]["not_in_model"], body
+
+
+def test_9_a_phrase_drops_a_group_that_closed_before_its_periods(over_the_asset):
+    """5.1 has rows in the first three months only, 3.1 in the last three only. The rows alone can't show a
+    closed group that was kept, since it adds none: where "to date" starts does."""
+    w = over_the_asset.world
+    account, period = pl.col("control_account"), pl.col("period")
+    serve(w, _two_programs(frame_of(), w.contract).filter(
+        (account.str.starts_with("5.1") & period.is_in(EARLY)) | (account.str.starts_with("3.1") & period.is_in(ALL[3:]))))
+
+    def asked(window):
+        status, env = over_the_asset("fin_performance_indices", window, group_by=["control_account"])
+        assert status == 200, env
+        return {r["group"]["control_account"] for r in env["rows"]}, env["window"], env["to_date_from"]
+
+    assert asked(["last 2 quarters"]) == ({"3.1", "5.1"}, ALL, FIRST)   # both are in the data
+    assert asked(["this quarter"]) == ({"3.1"}, ALL[3:], ALL[3])
+    assert asked(ALL[3:]) == ({"3.1"}, ALL[3:], ALL[3])
+
+
 @pytest.mark.parametrize("world", ["ev_fixture", "program_b"], indirect=True)
 def test_9_both_shipped_contracts_count_the_served_rows_from_the_first(served):
     """The oracle is the served frame, over amounts that differ by row."""

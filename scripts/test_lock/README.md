@@ -5,8 +5,8 @@ installed copy, the one everybody runs, is `~/.test-lock/lock.py`; its state is 
 (or the directory in the environment variable `TEST_LOCK_DIR`). Nothing about it depends on a
 repo checkout.
 
-Install or update it with `python -I scripts/test_lock/install.py` (it refuses while the lock is
-held or anyone is in line, and prints a 12-hex hash of the installed `lock.py`).
+Install or update it with `python -I scripts/test_lock/install.py` (on Linux, `python3 -I ...`). It refuses while the lock
+is held or anyone is in line, and prints a 12-hex hash of the installed `lock.py`.
 
 Every lane of every project uses `lock.py` for every test run: pytest, vitest and dag-tools suites, single files
 included. It waits in line, takes the lock, runs your command, stops it at 3 times your estimate,
@@ -14,7 +14,7 @@ and releases.
 
 ## Run
 
-Any Python 3.10 or newer. Run it from your own worktree, and start it in the background: it can wait.
+Any Python 3.10 or newer, on Windows or Linux with the same commands, flags, exit codes and log. Run it from your own worktree, and start it in the background: it can wait.
 
 ```bash
 K=~/.test-lock/lock.py
@@ -70,7 +70,19 @@ by itself. A holder that is gone has its run ended and its lock taken over, and 
 `pid exe ppid` name the process that took or removed the lock. A `vanished` line is the alarm: the
 lock directory went while its holder still ran, and nothing in this tool removed it. Report it.
 
-While a holder runs, `pytest.lock\held` is open without delete sharing, so `rmdir` and `rm -rf` of
+## How it excludes
+
+The exclusion is a kernel lock held for the life of the run: `msvcrt.locking` on `pytest.lock.kernel` on
+Windows, `flock` on `~/.test-lock/linux.lock` on Linux. It goes when the process goes, however it
+ends. A second thing must also fail before anyone else runs: the owner record must not name a live
+process. The `pytest.lock` mark alone was removed under live holders four times, so it excludes nothing by
+itself now; its removal under a live holder is logged as `vanished`, once.
+
+On Linux the state file `~/.test-lock/linux.lock` is shared with the bare `flock -w 14400 -E 75`
+rule, so the two exclude each other. A bare `flock` is not in the line and may be served out of turn.
+Nobody may delete that file.
+
+While a holder runs on Windows, `pytest.lock\held` is open without delete sharing, so `rmdir` and `rm -rf` of
 `pytest.lock` fail. Never use `mkdir pytest.lock; ...; rmdir pytest.lock` by hand: use `lock.py`.
 
 Nothing has to read the log to wake: the tool waits on processes and on the directory. Do not add
@@ -97,12 +109,11 @@ it took. Running `--retire` again on a file that is already the forwarder instal
 ## Limits
 
 - It is first come, first served. It has no priorities.
-- A process that dies in the few milliseconds between making the directory and recording its owner
-  leaves a directory that reads as an older form's. Tell lane 01, who clears it after looking.
 - Anything your command starts ends with the run. Don't start a service from it that must stay up.
 
 ## Changing it
 
 Only lane 01 changes these files (in `scripts/test_lock/`, then `install.py`). Run `test_lock.py` and
-`mutants.py` under the real lock first. `forwarder.py` is what an old `sessions/lock/lock.py` becomes:
+`mutants.py` under the real lock first. The Windows side is tested on the laptop; the Linux side only in CI
+(the `test lock` workflow, `.github/workflows/test-lock.yml`), so a change to it is not known good until that is green. `forwarder.py` is what an old `sessions/lock/lock.py` becomes:
 it passes its arguments and exit code to the installed copy.
