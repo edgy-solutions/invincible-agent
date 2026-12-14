@@ -1,0 +1,36 @@
+# Why this exists: scripts/test_lock/lock.py runs on Windows and Linux, but the
+# Linux side cannot be run on the Windows box it is written on. This is the only
+# place it runs. Windows-only tests skip here; nothing else may.
+name: test lock
+on:
+  pull_request:
+    paths:
+      - "scripts/test_lock/**"
+      - ".github/workflows/test-lock.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: tests
+        run: |
+          set -o pipefail
+          python -I scripts/test_lock/test_lock.py 2>&1 | tee out.txt
+      - name: only Windows-only tests may skip, and none may be missing
+        run: |
+          if grep -E "skipped '" out.txt | grep -v "skipped 'Windows only'"; then
+            echo "a test skipped for a reason other than Windows only"; exit 1
+          fi
+          ran=$(grep -oE '^Ran [0-9]+' out.txt | grep -oE '[0-9]+')
+          want=$(grep -cE '^\s+def test_' scripts/test_lock/test_lock.py)
+          echo "ran $ran, defined $want"
+          [ "$ran" -ge "$want" ]
+      - name: mutants
+        run: python -I scripts/test_lock/mutants.py

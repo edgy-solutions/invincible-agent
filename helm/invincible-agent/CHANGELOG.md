@@ -17,6 +17,8 @@
 | 7 | #773 | `61930a6e` | fin | A finance question's relative period is picked from that list by the model; planning keeps its anchor |
 | 8 | #767 | `cdbe7a0e` | fin | Finance cards declare where a figure came from; the two EAC-named summary fields and the stray verdict are gone |
 
+**Settings that existed only on the cluster are now in `values-sandbox.yaml`.** Ten environment entries, on four Deployments and three StatefulSets, had been set by hand. No live value changes: each rendered value equals the one running today. They are `KEYCLOAK_TOKEN_URL` (data analyst), `ENABLE_DISPOSITION_AUTHZ` (engine A), `DAGSTER_GRPC_TIMEOUT_SECONDS` (Dagster webserver and daemon), `ENABLE_MODULES` (Weaviate), `ENABLE_DATA_WRITE` and `ENABLE_UPDATE` (Fuseki), and `KC_HOSTNAME`, `KC_HOSTNAME_STRICT` and `KC_HOSTNAME_BACKCHANNEL_DYNAMIC` (Keycloak). `weaviate.env`, `fuseki.env`, `keycloak.env` and `dagster.grpcTimeoutSeconds` are new keys for them; unset, they render nothing, so another site's render does not change. The gateway now waits 195 s, not 75, for Dagster to stop a run: Dagster's own wait in the sandbox is 180 s, and giving up before it reported a run that had not stopped as stopped.
+
 - **Before the roll: sync the directory, with `policy/sync/overlay_sync.py`.** This release adds the group `openddil-supervisors` and grants it the fault walk. The roll's capability sync stops when a group it names is missing from the directory, so a roll without the sync fails. Use `overlay_sync.py`, dry run first, for this and every later sync of this policy: a plain `topaz_sync.py` run removes the person kept in the private overlay.
 
 ## 0.4.100 — 2026-12-12

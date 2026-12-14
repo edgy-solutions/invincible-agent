@@ -10154,9 +10154,10 @@ async def _get_run_status(run_id: str) -> dict:
         return {}
 
 _STOP_RUN_TRIES = 3
-# Dagster's web server waits 60 s for the run's code location. Listening for less would lose the
-# answer that says the run's process was never told.
-_STOP_READ_S = 75.0
+# Dagster's web server waits for the run's code location: 60 s by default, 180 s where the chart's
+# `dagster.grpcTimeoutSeconds` says so. Listening for less would lose the answer that says the run's
+# process was never told.
+_STOP_READ_S = 195.0
 # Dagster's run monitoring fails a run that has not started in `startTimeoutSeconds` (the chart: 600),
 # so one that is still starting after this long is over soon whatever we do.
 _STOP_STARTING_POLL_S = 5
