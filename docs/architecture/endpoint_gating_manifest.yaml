@@ -3186,8 +3186,8 @@ services:
           status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
           process with the reason in its log and termination message. The kubelet probes it
           without a credential, so it is a path the SDK's transport auth exempts by default.
-          It discloses registration and checkpointer state and no data. Declared by the same
-          handler as GET /ready, which stays for compatibility.
+          It discloses registration and checkpointer state and no data. Its handler shares one
+          body with GET /ready, which stays for compatibility.
       - method: GET
         path: /version
         identity: none

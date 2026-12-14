@@ -326,3 +326,44 @@ def test_readyz_is_served_and_declared_alike_by_the_same_thirteen():
                r.get("class"), r.get("consumers"))
         assert got == _READYZ_ROW, (s, got)
         assert str(r.get("justification") or "").strip(), s
+
+
+# ── graph_host's own readiness handler ──────────────────────────────────────────────────────
+# The twelve engines take /readyz from mount_readiness (covered above). graph_host declares its
+# own handler, which also checks the checkpointer, so ITS registration branch needs its own test:
+# a handler that answered 200 while retrying would put an unregistered host in the Service.
+def test_graph_host_ready_and_readyz_503_until_registered_and_failed_past_the_deadline(monkeypatch):
+    import sys
+
+    pytest.importorskip("langgraph")
+    from agent_fleet.graph_host import main as h
+
+    # Each path binds to the handler named for it; both are driven over HTTP below, so a fault in
+    # either handler (or the body they share) is caught.
+    eps = {getattr(r, "path", ""): getattr(r, "endpoint", None) for r in h.app.routes}
+    assert eps.get("/ready") is h.ready and eps.get("/readyz") is h.readyz, eps
+    # Drive the module object graph_host actually imported (flat or packaged layout).
+    m = sys.modules[h.registration_readiness.__module__]
+    for mod in {id(m): m, id(mr): mr}.values():
+        monkeypatch.setattr(mod, "_REG_STATE", {"status": mod._REG_PENDING, "components": {}, "last_error": None})
+        monkeypatch.setattr(mod, "_STARTED_AT", 1000.0)
+        monkeypatch.setattr(mod, "_DEADLINE_S", _DL)
+    clock = {"t": _at(1)}
+    real = m._deadline_passed
+    monkeypatch.setattr(m, "_deadline_passed", lambda now: real(clock["t"] if now is None else now))
+    monkeypatch.setattr(h, "checkpointer_readiness", lambda: (True, {"checkpointing": "memory"}))
+    c = TestClient(h.app)  # no `with`: the host's lifespan (graph loading, registration) stays off
+
+    m._record("engine-lg", m._REG_RETRYING, "mint refused")
+    for path in ("/ready", "/readyz"):
+        r = c.get(path)
+        assert r.status_code == 503 and r.json()["detail"]["components"]["engine-lg"] == "retrying", (path, r.status_code, r.text)
+    clock["t"] = _at(_DL + 1)
+    for path in ("/ready", "/readyz"):
+        r = c.get(path)
+        d = r.json().get("detail") or {}
+        assert r.status_code == 503 and d.get("status") == "failed" and "mint refused" in d.get("reason", ""), (path, r.status_code, r.text)
+    m._record("engine-lg", m._REG_OK)
+    for path in ("/ready", "/readyz"):
+        r = c.get(path)
+        assert r.status_code == 200 and r.json()["components"]["engine-lg"] == m._REG_OK, (path, r.status_code, r.text)
