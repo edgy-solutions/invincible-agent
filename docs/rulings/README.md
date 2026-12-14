@@ -5078,6 +5078,40 @@ which fix came first.
 
 ---
 
+## R-154 — A REVOKE NEVER REPORTS SUCCESS WHILE ACCESS REMAINS
+
+**RULED 2026-12-14.** Source: the architect's answer to question 5 of
+`docs/proposals/dataset-grants-by-group.md`, relayed to the lanes: *"#524: version 1 need not
+override a granted group, but a revoke must never report success while access remains. It answers
+"still has access through group X" and names the group."* A second relay of the same ruling ends
+after "still has access through group X". This entry records the fuller form.
+
+**The question it answers.** Under the proposal, a person can read a dataset through their own
+grant and also through a granted group. `POST /access_grants/revoke` deletes only the person's own
+`reader` relation. If a granted group still contains them, they can still read, yet the route would
+answer `revoked: true, removed: true`. Question 5 asked whether a revoke should override the group
+or only say that the group still gives the read.
+
+**The rule.**
+- **Version 1 does not override a granted group.** A revoke removes the person's own grant and
+  leaves what a group gives them. Taking the person out of the group remains the way to end that
+  read, and it is already a reviewed change.
+- **A revoke never reports success while access remains.** If the person can still read the asset
+  after the revoke, the answer is not a success.
+- **The answer names the group.** It says that the person still has access through group X, and it
+  names X.
+
+**What it does NOT decide.**
+- Whether a later version overrides a group, or how. The directory has no "everyone in the group
+  except this person" without a new relation.
+- How the route finds out that access remains, what it answers when it cannot find out, and how it
+  answers when more than one group gives access. Those are choices of the build PR, reviewed there.
+  They are not part of this ruling.
+
+**Recorded in:** this entry, and in §6 Q5 of `docs/proposals/dataset-grants-by-group.md` when #804 lands.
+
+---
+
 ## Why this file exists at all
 
 Two lanes independently refused work today on the grounds that a cited ruling could not be
