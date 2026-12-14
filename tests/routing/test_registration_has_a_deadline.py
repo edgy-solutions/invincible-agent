@@ -367,3 +367,10 @@ def test_graph_host_ready_and_readyz_503_until_registered_and_failed_past_the_de
     for path in ("/ready", "/readyz"):
         r = c.get(path)
         assert r.status_code == 200 and r.json()["components"]["engine-lg"] == m._REG_OK, (path, r.status_code, r.text)
+    # Registered but the checkpointer is not ready: still 503, and the reason says which half.
+    monkeypatch.setattr(h, "checkpointer_readiness", lambda: (False, {"reason": "GRAPH_CHECKPOINT_DSN unset"}))
+    for path in ("/ready", "/readyz"):
+        r = c.get(path)
+        d = r.json().get("detail") or {}
+        assert r.status_code == 503 and d.get("status") == "checkpointer-not-ready", (path, r.status_code, r.text)
+        assert d.get("reason") == "GRAPH_CHECKPOINT_DSN unset", (path, d)
