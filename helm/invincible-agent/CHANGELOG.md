@@ -2,7 +2,7 @@
 
 ## 0.4.101 — 2026-12-14
 
-**0.4.101 is 0.4.100 (`39f34c04`) plus the 15 merges below, `39f34c04..12199627`, in the order they landed.** Each merged at a head that carried gov's approval; #790 changes only this file and needed none. The architect accepted the list as it stands on 2026-12-14. The cortex pin does not move. 0.4.100 was published and has not been rolled, so a roll of 0.4.101 from 0.4.99 carries both releases.
+**0.4.101 is 0.4.100 (`39f34c04`) plus the 16 merges below, `39f34c04..5f243a12`, in the order they landed.** Each merged at a head that carried gov's approval; #790 changes only this file and needed none. The architect accepted the list as it stands on 2026-12-14, and ruled the same day that #807's two-line wording goes into this cut. The cortex pin does not move. 0.4.100 is the live release.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
@@ -21,21 +21,23 @@
 | 13 | #791 | `d73c21bc` | saf | Report-only check: each member of a task audience holds the cell the case's label names |
 | 14 | #795 | `86f1b132` | Lane 1 | The settings that existed only on the cluster are in the chart; the gateway waits for a stop longer than Dagster does |
 | 15 | #792 | `12199627` | Lane 1 | The shared test lock runs on Windows and Linux |
+| 16 | #807 | `5f243a12` | perf | Two lines of wording: what explain takes as its topic, and what the knowledge-graph query answers |
 
 **Cortex:** `cortex-ui-0.4.11` at `233b4e06`, index `c5ce635e`, as in 0.4.100.
 
-**Not in 0.4.101:** a fix for question A (a combined wording is written and not yet tested); finance figures "to date" counted from the first period (#799); the four finance probes left off the model's list (#796); the retired engine O routes (#794); the sum, rank and top-N reducers (#798); the maintenance audiences (#801); and the dataset-grant feature that #524 proposes.
+**Not in 0.4.101:** finance figures "to date" counted from the first period (#799); the four finance probes left off the model's list (#796); the retired engine O routes (#794); the sum, rank and top-N reducers (#798); the maintenance audiences (#801); and the dataset-grant feature that #524 proposes.
 
 **Before the roll:** Lane 1 shows Chris the rendered diff against the live release and rolls only on his yes, which covers the prime. Lane 1 tells OpenDDIL lane 02 when the roll starts and ends.
 
 **After the roll:** the six-leg check; the six asks, once each, reported whatever they say; and word to cortex that the release is live, so it can check the decided card, the account sentence and the re-run controls.
 
 **Known issues:**
-- **Question A still fails about two times in five**, as in 0.4.100: 22 of 38 identical asks reached the knowledge graph. Nothing in this release changes it.
+- **The two-line wording has not been run on the full question set.** It was tested on the problem question and its neighbours (stages one and two), not on the whole suite (stage three). The explain line appears wherever explain is offered, so most of the 563 questions see it. Only the pair was tested, and neither line ships alone. The gain on question A itself is small on the night it was measured, because the unchanged prompt also scored 19 of 20 that night; the stronger evidence is three questions that failed every run without the wording and passed every run with it. Where an offered line sits in a maintenance prompt follows search rank, so the knowledge-graph line's position can move once engine E re-registers on the roll.
 - **A question with several parts is routed to one action**, as in 0.4.100.
 - **A finance figure "to date" counts only the window that was asked for.** On the sample program, the cost index to date for the last three periods reads 0.780 where all spending gives 0.848. None of the 563 baseline questions is affected. #799 repairs it and is not in this release.
 - **The wording of a finance period has not been run on the full question set.** #773 changes the slot prompt for finance questions that take a period. It was tested with 140 model calls and no regression; planning's prompt is byte-identical.
 
+- **Two lines of wording for routing** (perf, #807). The explain action's line says it takes a subject of any class as its topic, and the knowledge-graph query's description says what it answers. Nothing else in either prompt moves. In perf's combined test (192 calls, 0 errors), question A reached the knowledge graph 20 of 20 times with the wording against 19 of 20 without it on the same night, three questions moved from failing every run to passing every run, and none moved down. The new text reaches the model only after the roll: engine O builds the explain line when it starts, and engine E's description is read when engine E registers again.
 - **Finance: a relative period is picked from a fixed list, and the answer states it** (fin, #769 and #773). "Last quarter", "year to date" and similar are worked out by code from the program's own reporting periods. A period that is not on the list ("since March", "recently") is refused and the answer says so; before, it was dropped silently. Every built-in finance answer states the periods it used, and periods that all fall after the reporting cut-off are refused.
 - **Finance cards declare where a figure came from** (fin, #767). The comparison card loses a stray verdict and two duplicate summary fields.
 - **A picked choice, a canvas panel and a re-run say what they did not answer** (74, #783). A re-run keeps the original answer's record of the conditions that were refused. This closes 0.4.100's known issue.
