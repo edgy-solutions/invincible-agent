@@ -117,10 +117,11 @@ comment asks to have ruled. Proposed:
   records the act and deletes the person's own `reader` relation. If a granted group still contains
   them, they can still read, and today the route would answer `revoked: true, removed: true`.
   **Ruled 2026-12-14 (§6 Q5): a revoke never reports success while access remains.** It answers
-  "still has access through group X" and names the group, or every group if there are several. The
+  "still has access through group X" and names the group. The
   first version does not override the group.
-  *Lane 1's addition, not part of the ruling:* to keep the rule, the route asks the directory, after
-  the delete, whether the person can still read. If that read fails, the answer is not a success.
+  *Lane 1's additions, not part of the ruling:* if several groups still give access, the answer names
+  every one. To keep the rule, the route asks the directory, after the delete, whether the person can
+  still read. If that read fails, the answer is not a success.
 - **A minted credential outlives the membership by up to 15 minutes.** The broker's credential
   stays valid for its own lifetime (`BROKER_CREDENTIAL_TTL_SEC`, 900 s by default), so a person who
   leaves a group can read until it expires. The delay is the same for a per-user grant today. The
