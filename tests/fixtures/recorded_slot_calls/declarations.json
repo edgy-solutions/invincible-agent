@@ -1,0 +1,719 @@
+{
+ "mesh:assessDeferralRisk": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "work_order_id",
+   "referent": "https://spec.industrialontologies.org/ontology/construct/MaintenanceWorkOrderRecord",
+   "required": true,
+   "type": "str"
+  }
+ ],
+ "mesh:costCategoryBreakdown": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "lot",
+   "referent": "http://invincible-agent/cost#ProductionLot",
+   "required": true,
+   "type": "integer"
+  }
+ ],
+ "mesh:costLaborComposition": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "lot",
+   "referent": "http://invincible-agent/cost#ProductionLot",
+   "required": true,
+   "type": "integer"
+  }
+ ],
+ "mesh:costLotBreakdown": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "lot",
+   "referent": "http://invincible-agent/cost#ProductionLot",
+   "required": true,
+   "type": "integer"
+  },
+  {
+   "kind": "spoken-mandatory",
+   "name": "rate_vintage",
+   "narrowed_by": [
+    "lot"
+   ],
+   "referent": "http://invincible-agent/cost#RateTable",
+   "required": true,
+   "type": "string"
+  }
+ ],
+ "mesh:costPriceComposition": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "lot",
+   "referent": "http://invincible-agent/cost#ProductionLot",
+   "required": true,
+   "type": "integer"
+  },
+  {
+   "kind": "spoken-mandatory",
+   "name": "rate_vintage",
+   "narrowed_by": [
+    "lot"
+   ],
+   "referent": "http://invincible-agent/cost#RateTable",
+   "required": true,
+   "type": "string"
+  }
+ ],
+ "mesh:costRateAssumptions": [
+  {
+   "kind": "spoken-optional",
+   "name": "fiscal_year",
+   "required": false,
+   "type": "integer"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "rate_vintage",
+   "narrowed_by": [
+    "lot"
+   ],
+   "referent": "http://invincible-agent/cost#RateTable",
+   "required": false,
+   "type": "string"
+  }
+ ],
+ "mesh:costRateComparison": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "lot",
+   "referent": "http://invincible-agent/cost#ProductionLot",
+   "required": true,
+   "type": "integer"
+  },
+  {
+   "kind": "spoken-mandatory",
+   "name": "rate_vintage",
+   "narrowed_by": [
+    "lot"
+   ],
+   "referent": "http://invincible-agent/cost#RateTable",
+   "required": true,
+   "type": "string"
+  }
+ ],
+ "mesh:costSupplierConcentration": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "lot",
+   "referent": "http://invincible-agent/cost#ProductionLot",
+   "required": true,
+   "type": "integer"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "threshold",
+   "required": false,
+   "type": "number"
+  }
+ ],
+ "mesh:costUnitPriceTrend": [
+  {
+   "kind": "spoken-optional",
+   "name": "category",
+   "required": false,
+   "type": "string",
+   "values": [
+    "labor",
+    "material",
+    "other_direct",
+    "warranty",
+    "contracts"
+   ]
+  }
+ ],
+ "mesh:draftRiskAssessment": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "hazard_id",
+   "referent": "http://internal/sustainment/safety#Hazard",
+   "required": true,
+   "type": "str"
+  }
+ ],
+ "mesh:explain": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "subject",
+   "referent": "http://invincible-agent/mesh#Thing",
+   "required": true,
+   "type": "str"
+  }
+ ],
+ "mesh:failureTrendForThisPlatformByMonth": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "platform_id",
+   "referent": "http://internal/sustainment/safety#Platform",
+   "required": true,
+   "type": "str"
+  }
+ ],
+ "mesh:finBurnRate": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "program_id",
+   "referent": "http://invincible-agent/fin#Program",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "window",
+   "required": false,
+   "type": "list[str]"
+  }
+ ],
+ "mesh:finCalendarPeriods": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "program_id",
+   "referent": "http://invincible-agent/fin#Program",
+   "required": true,
+   "type": "str"
+  }
+ ],
+ "mesh:finDrillRows": [
+  {
+   "kind": "handle",
+   "name": "drill",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "offset",
+   "required": false,
+   "type": "int"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "limit",
+   "required": false,
+   "type": "int"
+  }
+ ],
+ "mesh:finEacCalculation": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "program_id",
+   "referent": "http://invincible-agent/fin#Program",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-mandatory",
+   "name": "method",
+   "required": true,
+   "type": "enum",
+   "value_labels": {
+    "CPI": "Cost efficiency (CPI)",
+    "CPI_SPI": "Cost and schedule efficiency (CPI and SPI)",
+    "REMAINING_AT_BUDGET": "Remaining work at budget"
+   },
+   "values": [
+    "CPI",
+    "CPI_SPI",
+    "REMAINING_AT_BUDGET"
+   ]
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "window",
+   "required": false,
+   "type": "list[str]"
+  }
+ ],
+ "mesh:finEacComparison": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "program_id",
+   "referent": "http://invincible-agent/fin#Program",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "window",
+   "required": false,
+   "type": "list[str]"
+  }
+ ],
+ "mesh:finFundingStatus": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "program_id",
+   "referent": "http://invincible-agent/fin#Program",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "window",
+   "required": false,
+   "type": "list[str]"
+  }
+ ],
+ "mesh:finHierarchyChildren": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "program_id",
+   "referent": "http://invincible-agent/fin#Program",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-mandatory",
+   "name": "element",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "depth",
+   "required": false,
+   "type": "int"
+  }
+ ],
+ "mesh:finPerformanceIndices": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "program_id",
+   "referent": "http://invincible-agent/fin#Program",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "ca_id",
+   "referent": "http://invincible-agent/fin#ControlAccount",
+   "required": false,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "window",
+   "required": false,
+   "type": "list[str]"
+  }
+ ],
+ "mesh:finVarianceAnalysis": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "program_id",
+   "referent": "http://invincible-agent/fin#Program",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "variance_kind",
+   "required": false,
+   "type": "enum",
+   "value_labels": {
+    "cost": "Cost",
+    "schedule": "Schedule"
+   },
+   "values": [
+    "cost",
+    "schedule"
+   ]
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "window",
+   "required": false,
+   "type": "list[str]"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "materiality",
+   "required": false,
+   "type": "float"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "max_depth",
+   "required": false,
+   "type": "int"
+  }
+ ],
+ "mesh:finVarianceDrivers": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "program_id",
+   "referent": "http://invincible-agent/fin#Program",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "variance_kind",
+   "required": false,
+   "type": "enum",
+   "value_labels": {
+    "cost": "Cost",
+    "schedule": "Schedule"
+   },
+   "values": [
+    "cost",
+    "schedule"
+   ]
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "level",
+   "required": false,
+   "type": "enum",
+   "value_labels": {
+    "control_account": "Control account",
+    "work_package": "Work package"
+   },
+   "values": [
+    "control_account",
+    "work_package"
+   ]
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "window",
+   "required": false,
+   "type": "list[str]"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "top_n",
+   "required": false,
+   "type": "int"
+  }
+ ],
+ "mesh:findOrphanedHazards": [
+  {
+   "kind": "spoken-optional",
+   "name": "scope",
+   "required": false,
+   "type": "enum",
+   "values": [
+    "fleet",
+    "platform",
+    "tail"
+   ]
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "scope_value",
+   "required": false,
+   "type": "str"
+  }
+ ],
+ "mesh:packageExport": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "recipient_scope",
+   "required": true,
+   "type": "string"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "include_dataset",
+   "required": false,
+   "type": "boolean"
+  },
+  {
+   "kind": "handle",
+   "name": "canvas",
+   "required": false,
+   "type": "object"
+  }
+ ],
+ "mesh:planCapabilityPath": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "capability_id",
+   "referent": "http://invincible-agent/idp#Capability",
+   "required": true,
+   "type": "str"
+  }
+ ],
+ "mesh:planCommitScenario": [
+  {
+   "kind": "ceremony",
+   "name": "scenario_id",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "ceremony",
+   "name": "scenario_name",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "ceremony",
+   "name": "rationale",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "ceremony",
+   "name": "actor",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "ceremony",
+   "name": "ops",
+   "required": true,
+   "type": "list[Any]"
+  },
+  {
+   "kind": "ceremony",
+   "name": "baseline_version",
+   "required": true,
+   "type": "int"
+  },
+  {
+   "kind": "ceremony",
+   "name": "audience",
+   "required": false,
+   "type": "str"
+  },
+  {
+   "kind": "ceremony",
+   "name": "alternatives",
+   "required": false,
+   "type": "list[dict[str]]"
+  },
+  {
+   "kind": "ceremony",
+   "name": "question_trail",
+   "required": false,
+   "type": "list[dict[str]]"
+  }
+ ],
+ "mesh:planCostCurve": [
+  {
+   "kind": "spoken-optional",
+   "name": "window",
+   "required": false,
+   "type": "list[str]",
+   "values": [
+    "FY26-Q1",
+    "FY26-Q2",
+    "FY26-Q3",
+    "FY26-Q4",
+    "FY27-Q1",
+    "FY27-Q2",
+    "FY27-Q3",
+    "FY27-Q4"
+   ]
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "scope_initiative_id",
+   "referent": "http://invincible-agent/idp#Initiative",
+   "required": false,
+   "type": "str"
+  },
+  {
+   "kind": "handle",
+   "name": "baseline_state",
+   "required": false,
+   "type": "PlanState"
+  }
+ ],
+ "mesh:planCoverageGap": [],
+ "mesh:planDependencyNeighborhood": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "project_id",
+   "referent": "http://invincible-agent/idp#Project",
+   "required": true,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "direction",
+   "required": false,
+   "type": "enum",
+   "values": [
+    "upstream",
+    "downstream"
+   ]
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "kind",
+   "required": false,
+   "type": "enum",
+   "values": [
+    "project",
+    "phase"
+   ]
+  }
+ ],
+ "mesh:planDependencyViolations": [],
+ "mesh:planDiff": [
+  {
+   "kind": "handle",
+   "name": "baseline_state",
+   "required": true,
+   "type": "PlanState"
+  }
+ ],
+ "mesh:planFundingGap": [
+  {
+   "kind": "spoken-optional",
+   "name": "group_by",
+   "required": false,
+   "type": "enum",
+   "values": [
+    "org",
+    "initiative"
+   ]
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "window",
+   "required": false,
+   "type": "list[str]",
+   "values": [
+    "FY26-Q1",
+    "FY26-Q2",
+    "FY26-Q3",
+    "FY26-Q4",
+    "FY27-Q1",
+    "FY27-Q2",
+    "FY27-Q3",
+    "FY27-Q4"
+   ]
+  }
+ ],
+ "mesh:planMaturityGrid": [
+  {
+   "kind": "spoken-optional",
+   "name": "as_of",
+   "required": false,
+   "type": "str"
+  }
+ ],
+ "mesh:planProcessEvolution": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "process_id",
+   "referent": "http://invincible-agent/idp#BusinessProcess",
+   "required": true,
+   "type": "str"
+  }
+ ],
+ "mesh:planSchedule": [
+  {
+   "kind": "spoken-optional",
+   "name": "scope_initiative_id",
+   "referent": "http://invincible-agent/idp#Initiative",
+   "required": false,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "site_id",
+   "referent": "http://invincible-agent/idp#Site",
+   "required": false,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "group_by",
+   "required": false,
+   "type": "enum",
+   "values": [
+    "initiative",
+    "capability",
+    "target"
+   ]
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "color_by",
+   "required": false,
+   "type": "enum",
+   "values": [
+    "funding_risk",
+    "status",
+    "confidence"
+   ]
+  },
+  {
+   "kind": "handle",
+   "name": "touched_project_ids",
+   "required": false,
+   "type": "set[str]"
+  }
+ ],
+ "mesh:planSessionChanges": [
+  {
+   "kind": "handle",
+   "name": "ops",
+   "required": true,
+   "type": "list[Any]"
+  },
+  {
+   "kind": "handle",
+   "name": "scenario_name",
+   "required": false,
+   "type": "str"
+  }
+ ],
+ "mesh:planSiteLoad": [
+  {
+   "kind": "spoken-optional",
+   "name": "site_id",
+   "referent": "http://invincible-agent/idp#Site",
+   "required": false,
+   "type": "str"
+  },
+  {
+   "kind": "spoken-optional",
+   "name": "window",
+   "required": false,
+   "type": "list[str]",
+   "values": [
+    "FY26-Q1",
+    "FY26-Q2",
+    "FY26-Q3",
+    "FY26-Q4",
+    "FY27-Q1",
+    "FY27-Q2",
+    "FY27-Q3",
+    "FY27-Q4"
+   ]
+  }
+ ],
+ "mesh:planTechFootprint": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "tech_id",
+   "referent": "http://invincible-agent/idp#Technology",
+   "required": true,
+   "type": "str"
+  }
+ ],
+ "mesh:whatFailedOnThisPart": [
+  {
+   "kind": "spoken-mandatory",
+   "name": "part_number",
+   "referent": "http://internal/sustainment/pcn#Component",
+   "required": true,
+   "type": "str"
+  }
+ ]
+}
