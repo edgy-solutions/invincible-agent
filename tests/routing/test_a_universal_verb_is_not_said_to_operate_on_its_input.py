@@ -82,7 +82,9 @@ async def _ask(mod, compat):
 async def test_a_universal_verb_takes_any_subject_as_its_topic(ontology_main, enums):
     await _ask(ontology_main, {EXPLAIN: "universal", KG: "subject"})
     desc = enums[-1][EXPLAIN]
-    assert UNIVERSAL_TEXT in desc
+    # A whole "; "-separated element, not a substring: text appended to the fragment
+    # (", and from any page") is a different line from the one measured.
+    assert UNIVERSAL_TEXT in desc.split("; ")
     assert "operates on" not in desc
     assert desc.startswith(f"{EXPLAIN} on {DOC_PAGE}"), "the verb's own description stays first"
 
@@ -99,3 +101,37 @@ async def test_a_subject_admitted_neighbour_is_untouched(ontology_main, enums):
     await _ask(ontology_main, {EXPLAIN: "universal", KG: "subject"})
     desc = enums[-1][KG]
     assert f"operates on {STEP}" in desc and "any class" not in desc
+
+
+#: The knowledge-graph description measured together with the line above, letter for letter.
+KG_TEXT = (
+    "Find which data module, manual, work instruction or task card covers "
+    "a subject, and read what it records: the steps, tools, parts, hazards "
+    "and diagrams. Answers questions of the form 'which document covers …' "
+    "and 'show the procedure or diagram for …', from the maintenance and "
+    "manufacturing manuals. NOT for what a term means."
+)
+
+
+def _kg_descriptions() -> list[str]:
+    """Every `description=` of a `register_engine_to_mesh(verb="mesh:queryKnowledgeGraph")` call
+    in engine E's module, read from its AST (no import: the module wants a live mesh)."""
+    import ast
+    tree = ast.parse((_REPO / "agent_fleet" / "neo4j_expert" / "main.py").read_text(encoding="utf-8"))
+    out = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "register_engine_to_mesh"):
+            continue
+        kw = {k.arg: k.value for k in node.keywords}
+        if "verb" in kw and ast.literal_eval(kw["verb"]) == KG:
+            out.append(ast.literal_eval(kw["description"]))
+    return out
+
+
+def test_the_explain_line_never_ships_without_the_knowledge_graph_line():
+    """The ruling's limit 3: the two lines were measured only as a pair. Every registration of
+    the knowledge-graph verb carries the tested description (BAML keeps the LAST one added, so
+    one stale registration would put the old text back in the prompt)."""
+    descs = _kg_descriptions()
+    assert len(descs) == 3, descs
+    assert descs == [KG_TEXT] * 3
