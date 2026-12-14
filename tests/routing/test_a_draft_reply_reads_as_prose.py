@@ -53,6 +53,21 @@ def test_no_flags_means_no_heading():
     assert "Missing information" not in md and "```" not in md
 
 
+def test_the_draft_comes_back_stripped():
+    # Four leading spaces would make markdown render the first line as a code block.
+    md = _md({"draft_content": "    " + DRAFT + "  \n\n", "missing_info_flags": []})
+    assert md == DRAFT
+    assert not md.startswith(" ") and not md.endswith(" ") and not md.endswith("\n")
+
+
+def test_a_blank_flag_gets_no_bullet_and_the_others_still_do():
+    md = _md({"draft_content": DRAFT, "missing_info_flags": ["", "  ", "torque values"]})
+    bullets = [ln for ln in md.splitlines() if ln.startswith("-")]
+    assert bullets == ["- torque values"], bullets
+    md = _md({"draft_content": DRAFT, "missing_info_flags": ["", "  "]})
+    assert md == DRAFT  # only blank flags: no heading, no empty bullets
+
+
 def test_empty_draft_falls_back_to_the_fenced_json():
     er = {"draft_content": "   ", "missing_info_flags": ["x"]}
     md = _md(er)
