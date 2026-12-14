@@ -66,6 +66,10 @@ spec:
             - name: KC_TRUSTSTORE_PATHS
               value: {{ printf "%s/%s" .Values.keycloak.truststore.mountPath .Values.keycloak.truststore.key | quote }}
             {{- end }}
+            {{- range $k, $v := .Values.keycloak.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
           volumeMounts:
             {{- if .Values.keycloak.truststore.enabled }}
             - name: truststore
