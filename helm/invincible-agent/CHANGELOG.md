@@ -1,10 +1,14 @@
 # invincible-agent helm chart — changelog
 
-## 0.4.101 — not yet cut
+## 0.4.102 — not yet cut
 
-**Opened after the 0.4.100 cut (#786, `39f34c04`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.100 section. `Chart.yaml` stays at 0.4.100 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
+**Opened after the 0.4.101 cut (#803, `24ed5d2c`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.101 section. `Chart.yaml` stays at 0.4.101 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
 
-**Landed since 0.4.100, in the order they landed.** Each merged at a head that carried gov's approval.
+- **Before the roll: sync the directory, with `policy/sync/overlay_sync.py`.** This release adds the group `openddil-supervisors` and grants it the fault walk. The roll's capability sync stops when a group it names is missing from the directory, so a roll without the sync fails. Use `overlay_sync.py`, dry run first, for this and every later sync of this policy: a plain `topaz_sync.py` run removes the person kept in the private overlay.
+
+## 0.4.101 — 2026-12-14
+
+**0.4.101 is 0.4.100 (`39f34c04`) plus the 16 merges below, `39f34c04..5f243a12`, in the order they landed.** Each merged at a head that carried gov's approval; #790 changes only this file and needed none. The architect accepted the list as it stands on 2026-12-14, and ruled the same day that #807's two-line wording goes into this cut. The cortex pin does not move. 0.4.100 is the live release.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
@@ -16,10 +20,39 @@
 | 6 | #789 | `52069167` | Lane 1 | A hidden action cannot pick the subject, and is not named through a follow-on |
 | 7 | #773 | `61930a6e` | fin | A finance question's relative period is picked from that list by the model; planning keeps its anchor |
 | 8 | #767 | `cdbe7a0e` | fin | Finance cards declare where a figure came from; the two EAC-named summary fields and the stray verdict are gone |
+| 9 | #790 | `f005ec00` | Lane 1 | CHANGELOG: open 0.4.101 as not yet cut |
+| 10 | #741 | `218a65bf` | fin | Engine F checks an overlay's code at start, only where a setting names one; a first measure kit |
+| 11 | #514 | `69a3cbcc` | 74 | On the older resolution path, a lineage question walks from the asset that was resolved |
+| 12 | #788 | `83c986d9` | 74 | The multi-part question tests check slot values, not only their names |
+| 13 | #791 | `d73c21bc` | saf | Report-only check: each member of a task audience holds the cell the case's label names |
+| 14 | #795 | `86f1b132` | Lane 1 | The settings that existed only on the cluster are in the chart; the gateway waits for a stop longer than Dagster does |
+| 15 | #792 | `12199627` | Lane 1 | The shared test lock runs on Windows and Linux |
+| 16 | #807 | `5f243a12` | perf | Two lines of wording: what explain takes as its topic, and what the knowledge-graph query answers |
 
-**Settings that existed only on the cluster are now in `values-sandbox.yaml`.** Ten environment entries, on four Deployments and three StatefulSets, had been set by hand. No live value changes: each rendered value equals the one running today. They are `KEYCLOAK_TOKEN_URL` (data analyst), `ENABLE_DISPOSITION_AUTHZ` (engine A), `DAGSTER_GRPC_TIMEOUT_SECONDS` (Dagster webserver and daemon), `ENABLE_MODULES` (Weaviate), `ENABLE_DATA_WRITE` and `ENABLE_UPDATE` (Fuseki), and `KC_HOSTNAME`, `KC_HOSTNAME_STRICT` and `KC_HOSTNAME_BACKCHANNEL_DYNAMIC` (Keycloak). `weaviate.env`, `fuseki.env`, `keycloak.env` and `dagster.grpcTimeoutSeconds` are new keys for them; unset, they render nothing, so another site's render does not change. The gateway now waits 195 s, not 75, for Dagster to stop a run: Dagster's own wait in the sandbox is 180 s, and giving up before it reported a run that had not stopped as stopped.
+**Cortex:** `cortex-ui-0.4.11` at `233b4e06`, index `c5ce635e`, as in 0.4.100.
 
-- **Before the roll: sync the directory, with `policy/sync/overlay_sync.py`.** This release adds the group `openddil-supervisors` and grants it the fault walk. The roll's capability sync stops when a group it names is missing from the directory, so a roll without the sync fails. Use `overlay_sync.py`, dry run first, for this and every later sync of this policy: a plain `topaz_sync.py` run removes the person kept in the private overlay.
+**Not in 0.4.101:** finance figures "to date" counted from the first period (#799); the four finance probes left off the model's list (#796); the retired engine O routes (#794); the sum, rank and top-N reducers (#798); the maintenance audiences (#801); and the dataset-grant feature that #524 proposes.
+
+**Before the roll:** Lane 1 shows Chris the rendered diff against the live release and rolls only on his yes, which covers the prime. Lane 1 tells OpenDDIL lane 02 when the roll starts and ends.
+
+**After the roll:** the six-leg check; the six asks, once each, reported whatever they say; and word to cortex that the release is live, so it can check the decided card, the account sentence and the re-run controls.
+
+**Known issues:**
+- **The two-line wording has not been run on the full question set.** It was tested on the problem question and its neighbours (stages one and two), not on the whole suite (stage three). The explain line appears wherever explain is offered, so most of the 563 questions see it. Only the pair was tested, and neither line ships alone. The gain on question A itself is small on the night it was measured, because the unchanged prompt also scored 19 of 20 that night; the stronger evidence is three questions that failed every run without the wording and passed every run with it. Where an offered line sits in a maintenance prompt follows search rank, so the knowledge-graph line's position can move once engine E re-registers on the roll.
+- **A question with several parts is routed to one action**, as in 0.4.100.
+- **A finance figure "to date" counts only the window that was asked for.** On the sample program, the cost index to date for the last three periods reads 0.780 where all spending gives 0.848. None of the 563 baseline questions is affected. #799 repairs it and is not in this release.
+- **The wording of a finance period has not been run on the full question set.** #773 changes the slot prompt for finance questions that take a period. It was tested with 140 model calls and no regression; planning's prompt is byte-identical.
+
+- **Two lines of wording for routing** (perf, #807). The explain action's line says it takes a subject of any class as its topic, and the knowledge-graph query's description says what it answers. Nothing else in either prompt moves. In perf's combined test (192 calls, 0 errors), question A reached the knowledge graph 20 of 20 times with the wording against 19 of 20 without it on the same night, three questions moved from failing every run to passing every run, and none moved down. The new text reaches the model only after the roll: engine O builds the explain line when it starts, and engine E's description is read when engine E registers again.
+- **Finance: a relative period is picked from a fixed list, and the answer states it** (fin, #769 and #773). "Last quarter", "year to date" and similar are worked out by code from the program's own reporting periods. A period that is not on the list ("since March", "recently") is refused and the answer says so; before, it was dropped silently. Every built-in finance answer states the periods it used, and periods that all fall after the reporting cut-off are refused.
+- **Finance cards declare where a figure came from** (fin, #767). The comparison card loses a stray verdict and two duplicate summary fields.
+- **A picked choice, a canvas panel and a re-run say what they did not answer** (74, #783). A re-run keeps the original answer's record of the conditions that were refused. This closes 0.4.100's known issue.
+- **A lineage question on the older resolution path walks from the asset it found** (74, #514). Before, that path always ended with no instance. It has tests and no live run.
+- **An action can be registered and not offered to the model** (Lane 1, #787 and #789). No action sets this yet, so the choice is the same as before. It adds one or two small graph reads to a question; if a read fails, every action is offered.
+- **A garbled confidence in a list reply is repaired item by item** (Lane 1, #784). No call returns a list yet.
+- **Engine F can check an overlay's code at start** (fin, #741). Nothing changes unless `FIN_OVERLAY_CODE_DIR` is set, and the chart does not set it.
+- **Settings that existed only on the cluster are now in `values-sandbox.yaml`.** Ten environment entries, on four Deployments and three StatefulSets, had been set by hand. No live value changes: each rendered value equals the one running today. They are `KEYCLOAK_TOKEN_URL` (data analyst), `ENABLE_DISPOSITION_AUTHZ` (engine A), `DAGSTER_GRPC_TIMEOUT_SECONDS` (Dagster webserver and daemon), `ENABLE_MODULES` (Weaviate), `ENABLE_DATA_WRITE` and `ENABLE_UPDATE` (Fuseki), and `KC_HOSTNAME`, `KC_HOSTNAME_STRICT` and `KC_HOSTNAME_BACKCHANNEL_DYNAMIC` (Keycloak). `weaviate.env`, `fuseki.env`, `keycloak.env` and `dagster.grpcTimeoutSeconds` are new keys for them; unset, they render nothing, so another site's render does not change. The gateway now waits 195 s, not 75, for Dagster to stop a run: Dagster's own wait in the sandbox is 180 s, and giving up before it reported a run that had not stopped as stopped.
+- **Policy check, tests and tooling only** (#791, #785, #788, #790, #792). #791 reports and refuses nothing.
 
 ## 0.4.100 — 2026-12-12
 
