@@ -34,5 +34,6 @@ type: application
 # 0.4.98 = f41a260c..ed1b30bf (44 merges, #667 to #728; the list, the bullets and the known issues are in CHANGELOG.md), cut 2026-12-08.
 # 0.4.99 = 77a6b421..5f895d1a (36 merges, #666 to #760, and the cortex pin; the list, the bullets and the known issues are in CHANGELOG.md), cut 2026-12-11.
 # 0.4.100 = 6433a875..ede599cf (21 merges, #503 to #781, and the cortex pin; the list, the bullets and the known issues are in CHANGELOG.md), cut 2026-12-12.
-version: 0.4.100
+# 0.4.101 = 39f34c04..12199627 (15 merges, #514 to #795; the list, the bullets and the known issues are in CHANGELOG.md), cut 2026-12-14.
+version: 0.4.101
 appVersion: "2026.07.02"
