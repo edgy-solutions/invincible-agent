@@ -196,7 +196,9 @@ _NAME_PATHS = {
 # Not a secret, by full path: the OpenAI-compatible client refuses to start without SOME api key, and
 # the model host ignores it, so the sandbox sends the public placeholder string.
 _PUBLIC_PLACEHOLDER = {"agentFleet.env.LLM_API_KEY"}
-_ALLOW = _NAME_PATHS | _PUBLIC_PLACEHOLDER
+# Not a secret, by full path: the address a service asks for a token, not a token.
+_TOKEN_ADDRESS = {"dataAnalyst.env.KEYCLOAK_TOKEN_URL"}
+_ALLOW = _NAME_PATHS | _PUBLIC_PLACEHOLDER | _TOKEN_ADDRESS
 _TRACKED_VALUES = ("values.yaml", "values-sandbox.yaml")
 
 
