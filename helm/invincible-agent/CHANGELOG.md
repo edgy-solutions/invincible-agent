@@ -1,5 +1,9 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.102 — not yet cut
+
+- **The fleet pins iagent-mesh SDK v0.9.31** (lane/sdk; the architect via Chris, 2026-12-13). The root and all 16 engine `pyproject.toml` files move from v0.9.29 to v0.9.31, and each lock is regenerated with `uv lock --upgrade-package iagent-mesh`. `domainBroker.meshSdkVersion` moves with the fleet, v0.9.29 -> v0.9.31, and so does the generated capability file's header. 0.9.30 is skipped: its text promised outcomes its result type refuses. The fleet's graph and vector adapters gain the store operations 0.9.30 added (`store_answers`, `close`, and `fields` on vectors), built to the 0.9.31 outcomes. No engine calls them yet.
+
 ## 0.4.101 — 2026-12-14
 
 **0.4.101 is 0.4.100 (`39f34c04`) plus the 16 merges below, `39f34c04..5f243a12`, in the order they landed.** Each merged at a head that carried gov's approval; #790 changes only this file and needed none. The architect accepted the list as it stands on 2026-12-14, and ruled the same day that #807's two-line wording goes into this cut. The cortex pin does not move. 0.4.100 is the live release.
