@@ -53,7 +53,8 @@ try:
     from utils.mesh_registration import (
         engine_mint,
         register_engine_to_mesh,
-        registration_is_ready,
+        registration_readiness,
+        start_registration_watchdog_if_configured,
         registration_status,
         when_stores_answer,
     )
@@ -61,7 +62,8 @@ except ImportError:  # pragma: no cover - exercised by the flat-layout seal
     from agent_fleet.utils.mesh_registration import (  # type: ignore[no-redef]
         engine_mint,
         register_engine_to_mesh,
-        registration_is_ready,
+        registration_readiness,
+        start_registration_watchdog_if_configured,
         registration_status,
         when_stores_answer,
     )
@@ -660,14 +662,13 @@ async def health() -> dict:
     }
 
 
-@app.get("/ready")
-async def ready() -> dict:
+async def _readiness() -> dict:
     """READINESS, NOT LIVENESS. A failing readiness probe removes the pod from Service
-    endpoints; it does not restart it. So reporting not-ready while still retrying is correct
-    and costs exactly what it should. Wiring this to a liveness probe would turn a slow
-    dependency into a crash-loop, which is worse than the outage it fixes."""
-    st = registration_status()
-    if not registration_is_ready():
+    endpoints; it does not restart it. Past MESH_REGISTER_DEADLINE_S the watchdog exits the
+    process instead (see utils.mesh_registration), so a dead login service fails loudly.
+    Wiring this to a liveness probe would turn a slow dependency into a crash-loop."""
+    ok, st = registration_readiness()
+    if not ok:
         raise HTTPException(status_code=503, detail=st)
     # R-012: A MISSING DECLARATION FAILS READINESS, NAMING THE VARIABLE. Checked after
     # registration so the two reasons never merge into one unreadable 503 — a reader must be
@@ -676,6 +677,13 @@ async def ready() -> dict:
     if not ck_ok:
         raise HTTPException(status_code=503, detail={"status": "checkpointer-not-ready", **ck})
     return {"status": "ready", **st, "checkpointing": ck.get("checkpointing")}
+
+
+# `/ready` stays for compatibility; `/readyz` is the one the kubelet probes, because the SDK's
+# transport auth exempts it by default (DEFAULT_EXEMPT_PATHS) and would 401 `/ready` under REQUIRE.
+app.add_api_route("/ready", _readiness, methods=["GET"])
+app.add_api_route("/readyz", _readiness, methods=["GET"])
+start_registration_watchdog_if_configured()
 
 
 if __name__ == "__main__":
