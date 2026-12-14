@@ -333,8 +333,6 @@ def test_readyz_is_served_and_declared_alike_by_the_same_thirteen():
 # own handler, which also checks the checkpointer, so ITS registration branch needs its own test:
 # a handler that answered 200 while retrying would put an unregistered host in the Service.
 def test_graph_host_ready_and_readyz_503_until_registered_and_failed_past_the_deadline(monkeypatch):
-    import sys
-
     pytest.importorskip("langgraph")
     from agent_fleet.graph_host import main as h
 
@@ -342,19 +340,20 @@ def test_graph_host_ready_and_readyz_503_until_registered_and_failed_past_the_de
     # either handler (or the body they share) is caught.
     eps = {getattr(r, "path", ""): getattr(r, "endpoint", None) for r in h.app.routes}
     assert eps.get("/ready") is h.ready and eps.get("/readyz") is h.readyz, eps
-    # Drive the module object graph_host actually imported (flat or packaged layout).
-    m = sys.modules[h.registration_readiness.__module__]
-    for mod in {id(m): m, id(mr): mr}.values():
-        monkeypatch.setattr(mod, "_REG_STATE", {"status": mod._REG_PENDING, "components": {}, "last_error": None})
-        monkeypatch.setattr(mod, "_STARTED_AT", 1000.0)
-        monkeypatch.setattr(mod, "_DEADLINE_S", _DL)
+    # Drive the namespace graph_host's functions actually close over (flat or packaged layout).
+    # NOT sys.modules by name: other routing tests evict `utils.*` from sys.modules, and the
+    # module graph_host imported stays alive (and in use) under no name at all.
+    g = h.registration_readiness.__globals__
+    monkeypatch.setitem(g, "_REG_STATE", {"status": g["_REG_PENDING"], "components": {}, "last_error": None})
+    monkeypatch.setitem(g, "_STARTED_AT", 1000.0)
+    monkeypatch.setitem(g, "_DEADLINE_S", _DL)
     clock = {"t": _at(1)}
-    real = m._deadline_passed
-    monkeypatch.setattr(m, "_deadline_passed", lambda now: real(clock["t"] if now is None else now))
+    real = g["_deadline_passed"]
+    monkeypatch.setitem(g, "_deadline_passed", lambda now: real(clock["t"] if now is None else now))
     monkeypatch.setattr(h, "checkpointer_readiness", lambda: (True, {"checkpointing": "memory"}))
     c = TestClient(h.app)  # no `with`: the host's lifespan (graph loading, registration) stays off
 
-    m._record("engine-lg", m._REG_RETRYING, "mint refused")
+    g["_record"]("engine-lg", g["_REG_RETRYING"], "mint refused")
     for path in ("/ready", "/readyz"):
         r = c.get(path)
         assert r.status_code == 503 and r.json()["detail"]["components"]["engine-lg"] == "retrying", (path, r.status_code, r.text)
@@ -363,10 +362,10 @@ def test_graph_host_ready_and_readyz_503_until_registered_and_failed_past_the_de
         r = c.get(path)
         d = r.json().get("detail") or {}
         assert r.status_code == 503 and d.get("status") == "failed" and "mint refused" in d.get("reason", ""), (path, r.status_code, r.text)
-    m._record("engine-lg", m._REG_OK)
+    g["_record"]("engine-lg", g["_REG_OK"])
     for path in ("/ready", "/readyz"):
         r = c.get(path)
-        assert r.status_code == 200 and r.json()["components"]["engine-lg"] == m._REG_OK, (path, r.status_code, r.text)
+        assert r.status_code == 200 and r.json()["components"]["engine-lg"] == g["_REG_OK"], (path, r.status_code, r.text)
     # Registered but the checkpointer is not ready: still 503, and the reason says which half.
     monkeypatch.setattr(h, "checkpointer_readiness", lambda: (False, {"reason": "GRAPH_CHECKPOINT_DSN unset"}))
     for path in ("/ready", "/readyz"):
