@@ -4,7 +4,8 @@ These checks read files only. Nothing is routed and no model is called: whether
 each question routes as expected is the harness's job, on a budgeted run. What
 is checked here is that every expectation names something that exists:
 - the action each route row expects is one an engine actually registers for
-  that subject;
+  that subject, in the row's domain (the ontology service keeps a registration
+  only if its domains include one of the caller's, or it names none);
 - the asking person holds the row's cell;
 - every row has the baseline's shape and vocabulary, so the harness can score it.
 """
@@ -24,17 +25,34 @@ ENGINES = ("agent_fleet/weaviate_expert/main.py", "agent_fleet/neo4j_expert/main
 DOMAINS = {"MAINTENANCE", "MANUFACTURING"}
 
 
-def _registered() -> set[tuple[str, str]]:
-    """(verb, subject class) for every registration call in engines W and E."""
-    pairs = set()
+def _call_text(rest: str) -> str:
+    """The argument text of one call, up to its closing bracket."""
+    depth = 1
+    for i, ch in enumerate(rest):
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        if depth == 0:
+            return rest[:i]
+    raise AssertionError("an unclosed register_engine_to_mesh( call")
+
+
+def _registered() -> set[tuple[str, str, frozenset[str]]]:
+    """(verb, subject class, domains) for every registration call in engines W and E.
+
+    An empty domains set means the registration names none, which every caller's
+    domains match.
+    """
+    found = set()
     for engine in ENGINES:
         text = (ROOT / engine).read_text(encoding="utf-8")
-        for call in text.split("register_engine_to_mesh(")[1:]:
+        for rest in text.split("register_engine_to_mesh(")[1:]:
+            call = _call_text(rest)
             verb = re.search(r'\bverb="([^"]+)"', call)
             subject = re.search(r'\binput_uri="([^"]+)"', call)
+            listed = re.search(r"\bdomains=\[([^\]]*)\]", call)
+            domains = frozenset(re.findall(r'"([^"]+)"', listed.group(1))) if listed else frozenset()
             if verb and subject:
-                pairs.add((verb.group(1), subject.group(1)))
-    return pairs
+                found.add((verb.group(1), subject.group(1), domains))
+    return found
 
 
 def _cells_of(persona: str) -> set[str]:
@@ -55,9 +73,13 @@ def test_the_set_is_mm_01_to_mm_20():
 def test_the_registrations_were_read():
     # Without this a broken reader would make every route row fail the same way,
     # or, worse, an empty set would pass a test written the other way round.
-    verbs = {v for v, _ in REGISTERED}
+    verbs = {v for v, _, _ in REGISTERED}
     assert verbs >= {"mesh:retrieveKnowledge", "mesh:queryKnowledgeGraph"}
     assert len(REGISTERED) >= 8
+    # The domain check below is only worth something if the domains were read:
+    # both domains appear, and at least one registration is narrower than both.
+    assert set().union(*(d for _, _, d in REGISTERED)) >= DOMAINS
+    assert any(d and not d >= DOMAINS for _, _, d in REGISTERED)
 
 
 def test_some_rows_should_not_route_for_each_reason():
@@ -82,10 +104,13 @@ def test_every_row_asks_one_domain_the_person_holds(row):
 
 
 @pytest.mark.parametrize("row", ROUTE, ids=lambda r: r["id"])
-def test_every_expected_action_is_registered_for_its_subject(row):
+def test_every_expected_action_is_registered_for_its_subject_in_its_domain(row):
     e = row["expect"]
+    (domain,) = row["domains"]
     assert row["snr_reason"] is None
-    assert (e["verb_iri"], e["subject_uri"]) in REGISTERED
+    takers = [d for v, s, d in REGISTERED if (v, s) == (e["verb_iri"], e["subject_uri"])]
+    assert takers, "no engine registers this action for this subject"
+    assert any(not d or domain in d for d in takers), f"registered only for {takers}"
     assert e["slots"] == {}  # neither verb declares a slot
 
 
