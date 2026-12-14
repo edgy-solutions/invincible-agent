@@ -1468,7 +1468,10 @@ def _window_statement(asked: Any, exact_window: Optional[list[str]], states: lis
             calendar = _window_calendar(source)
             reported, _ = _periods_read(states, source, program_id, calendar)
         order = calendar.order
-        missing = [p for p in exact_window if p in order and order[p] < order[reported[0]]] if reported else []
+        # A period before the first or after the last one anything is reported in holds no data: it is named
+        # as such, and is not among the periods used.
+        missing = [p for p in exact_window if p in order
+                   and not order[reported[0]] <= order[p] <= order[reported[-1]]] if reported else []
         return period_phrases.exact(exact_window, asked, missing=missing)
     resolution = _resolve_window(asked, states, source, program_id)
     if resolution is None and asked is not None:

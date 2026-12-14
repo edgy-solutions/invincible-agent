@@ -983,6 +983,14 @@ def _periods_to_project(state: FinanceState, wp_ids: set[str],
     return periods_through(window) if any(_totals_exact(state, wp_ids, asked)) else asked
 
 
+def _as_of(state: FinanceState, wp_ids: set[str], summed: list[FiscalPeriod]) -> tuple[Optional[FiscalPeriod], int]:
+    """`(the last period read, how many were read)`: what an estimate is "as of". Never a period asked and not
+    read: asked through FY26-08 with facts through FY26-06 (or asked nothing, over a calendar running to
+    FY26-12), the estimate was projected from FY26-06, so that is the period it names."""
+    read = {f.period for f in state.facts_for(wp_ids, summed)}
+    return next((p for p in reversed(summed) if p in read), None), len(read)
+
+
 def fin_eac_calculation(
     state: FinanceState,
     *,
@@ -1006,7 +1014,6 @@ def fin_eac_calculation(
         raise MethodRequired(EAC_METHODS)
 
     program = _require_program(state, program_id)
-    periods = periods_in(window)
     wp_ids = {w.wp_id for w in state.work_packages
               if w.ca_id in {c.ca_id for c in state.accounts_of(program_id)}}
     # DECIMAL FROM HERE DOWN (ADR-0053 section 7 step 2). This verb PRODUCES `vac`
@@ -1015,6 +1022,7 @@ def fin_eac_calculation(
     # percent_complete come back exact too, and the module is type-agnostic so it needed
     # no change at all.
     summed = _periods_to_project(state, wp_ids, window)
+    as_of, read = _as_of(state, wp_ids, summed)
     bcws, bcwp, acwp = _totals_exact(state, wp_ids, summed)
     bac = Decimal(str(program.bac))
 
@@ -1060,8 +1068,8 @@ def fin_eac_calculation(
         **eac_formulas.derived(eac, bac=bac, acwp=acwp, bcwp=bcwp, ratio=_ratio),
         "bac": bac, "bcws": bcws, "bcwp": bcwp, "acwp": acwp,
         "cpi": cpi, "spi": spi,
-        "as_of_period": periods[-1] if periods else None,
-        "reported_periods": len({f.period for f in state.facts_for(wp_ids, summed)}),
+        "as_of_period": as_of,
+        "reported_periods": read,
         "value_unit": program.value_unit,
         "scope_label": program.name,
     }],
@@ -1112,10 +1120,10 @@ def fin_eac_comparison(
     `eac: null` and the reason it could not be computed.
     """
     program = _require_program(state, program_id)
-    periods = periods_in(window)
     wp_ids = {w.wp_id for w in state.work_packages
               if w.ca_id in {c.ca_id for c in state.accounts_of(program_id)}}
     summed = _periods_to_project(state, wp_ids, window)
+    as_of, read = _as_of(state, wp_ids, summed)
     bcws, bcwp, acwp = _totals(state, wp_ids, summed)
     bac = program.bac
     cpi = _ratio(bcwp, acwp)
@@ -1198,8 +1206,8 @@ def fin_eac_comparison(
             "bac": bac, "bcws": bcws, "bcwp": bcwp, "acwp": acwp,
             "cpi": cpi, "spi": spi,
             "percent_complete": _ratio(bcwp, bac),
-            "as_of_period": periods[-1] if periods else None,
-            "reported_periods": len({f.period for f in state.facts_for(wp_ids, summed)}),
+            "as_of_period": as_of,
+            "reported_periods": read,
             "value_unit": program.value_unit,
             "scope_label": program.name,
         })
