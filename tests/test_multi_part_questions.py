@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import inspect
 from pathlib import Path
+from typing import Literal, get_args, get_origin, get_type_hints
 
 import pytest
 import yaml
@@ -60,6 +61,16 @@ def test_every_expected_slot_is_one_the_action_takes(row):
         if "window" in call:
             assert "window" in takes
             assert call["window"].removeprefix("the ") in row["question"]
+
+
+@each_row
+def test_every_expected_slot_value_is_one_the_engine_offers(row):
+    for call in _calls(row):
+        hints = get_type_hints(getattr(measures, VERBS[call["verb_iri"]]["fn"]))
+        for slot, value in call["slots"].items():
+            if get_origin(hints.get(slot)) is Literal:
+                assert value in get_args(hints[slot])
+        assert call["slots"]["program_id"] in row["question"]
 
 
 @each_row

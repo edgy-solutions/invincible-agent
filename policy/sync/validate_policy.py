@@ -1981,6 +1981,25 @@ def validate(
     return errors
 
 
+def _print_audience_label_report(policy_dir: Path, enums_dir: Path, overlay_enums: list[str],
+                                 members: bool) -> None:
+    """Print the report-only task-audience cell check. It never changes the exit code and never
+    adds to `errors`: if it cannot run, it says so and `main()` carries on."""
+    try:
+        import audience_label_check as alc
+
+        report = alc.audience_label_report(
+            policy_dir, enums_dir, overlay_enums,
+            compare_baseline=alc.is_repo_own(policy_dir))
+        for line in report.lines(members=members):
+            print(line)
+    except Exception as exc:  # report-only: nothing here may refuse
+        # the type only: a pydantic error carries the input value, and this reaches a job's log.
+        # The one message that may be added is the baseline's own, which names no member.
+        detail = f": {exc}" if type(exc).__name__ == "BaselineError" else ""
+        print(f"REPORT the task-audience check could not run: {type(exc).__name__}{detail}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Validate all eight policy data files (no network).",
@@ -2013,6 +2032,16 @@ def main() -> int:
             "walks the directory, no hardcoded list)."
         ),
     )
+    parser.add_argument(
+        "--audience-members",
+        action="store_true",
+        help=(
+            "Print the member ids in the report-only task-audience cell check "
+            "(policy/sync/audience_label_check.py). Off by default: the default output names "
+            "audiences and counts, because this command also runs in a cluster job. The check "
+            "never changes the exit code."
+        ),
+    )
     args = parser.parse_args()
 
     policy_dir = Path(args.policy_dir).resolve()
@@ -2022,6 +2051,10 @@ def main() -> int:
           f"{'; overlay-asserted: ' + ', '.join(args.overlay_enums) if args.overlay_enums else ''}) =====")
 
     errors = validate(policy_dir, enums_dir, args.overlay_enums)
+    if errors:
+        print("REPORT the task-audience check did not run: the policy did not validate")
+    else:
+        _print_audience_label_report(policy_dir, enums_dir, args.overlay_enums, args.audience_members)
     if errors:
         print(f"REFUSED — {len(errors)} error(s); nothing should be applied:",
               file=sys.stderr)
