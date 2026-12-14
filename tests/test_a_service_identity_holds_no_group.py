@@ -38,6 +38,8 @@ def test_A_SERVICE_USER_HOLDING_A_GROUP_IS_REFUSED():
 def test_THE_CONTROL_humans_and_empty_service_rows_are_NOT_refused():
     assert service_identity_groups([
         {"id": "alice@example.com", "groups": ["some-group"]},
+        # A human id may begin with "svc" without the colon; only the `svc:` prefix marks a service.
+        {"id": "svcdesk@example.com", "groups": ["some-group"]},
         {"id": "svc:a", "groups": []},
         {"id": "svc:b"},
         {"id": "svc:c", "groups": None},
