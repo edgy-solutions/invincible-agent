@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 _SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "suite_advisory.py"
 
 
@@ -188,10 +190,39 @@ def test_an_expired_entry_with_no_red_is_listed_as_expired_not_stale(tmp_path):
     assert "title=known red not seen" not in p.stderr
 
 
-def test_a_malformed_expiry_exits_2(tmp_path):
-    p = _run(tmp_path, [], "tests/x.py::test_a  # A: x; expires 2026-13-40 (o)\n", today="2026-12-23")
+@pytest.mark.parametrize("spelling", [
+    "expires 2026-13-40",      # ISO-shaped, not a real date
+    "expires 2026/12/22",      # slash date
+    "expires 2026-1-5",        # unpadded
+    "expires on 2026-12-22",   # a word between
+    "Expires soon",            # capitalised, no date
+    "expires 2026-12-22; expires 2026-12-29",  # two expiries
+])
+def test_a_malformed_expiry_exits_2(tmp_path, spelling):
+    p = _run(tmp_path, [], f"tests/x.py::test_a  # A: x; {spelling} (o)\n", today="2026-12-23")
     assert p.returncode == 2
     assert "line 1" in p.stderr
+
+
+def test_a_capitalised_expires_is_read_as_an_expiry(tmp_path):
+    p = _run(tmp_path, [_RED_A], "tests/x.py::test_a  # A: x; Expires 2026-12-22 (o)\n", today="2026-12-23")
+    assert p.returncode == 0
+    assert "`tests/x.py::test_a`" in _section(p.stdout, "### New reds")
+    assert "`tests/x.py::test_a` - expired 2026-12-22" in p.stdout.split(_EXPIRY_HEAD, 1)[1]
+
+
+def test_without_today_the_expiry_is_read_against_the_real_date(tmp_path):
+    # CI never passes --today, so the default must be the real UTC date, not a fixed one.
+    red_b = "FAILED tests/x.py::test_b - boom"
+    known = ("tests/x.py::test_a  # A: x; expires 2000-01-01 (o)\n"
+             "tests/x.py::test_b  # A: x; expires 2999-01-01 (o)\n")
+    p = _run(tmp_path, [_RED_A, red_b], known)
+    assert p.returncode == 0
+    assert "`tests/x.py::test_a`" in _section(p.stdout, "### New reds")
+    assert "`tests/x.py::test_b`" in _section(p.stdout, "### Known reds")
+    expired = _section(p.stdout, _EXPIRY_HEAD)
+    assert "`tests/x.py::test_a` - expired 2000-01-01" in expired
+    assert "test_b" not in expired
 
 
 def test_control_an_entry_without_expiry_never_expires(tmp_path):

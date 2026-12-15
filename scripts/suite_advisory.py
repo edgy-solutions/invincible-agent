@@ -46,18 +46,25 @@ def parse_known(text: str) -> dict[str, str]:
     return known
 
 
-_EXPIRES = re.compile(r"\bexpires (\d{4}-\d{2}-\d{2})\b")
-_EXPIRES_WORD = re.compile(r"\bexpires (\S+)")
+_EXPIRES_WORD = re.compile(r"\bexpires\b", re.IGNORECASE)
+_EXPIRES = re.compile(r"\bexpires (\d{4}-\d{2}-\d{2})(?![\w-])", re.IGNORECASE)
 
 
 def expiry_of(comment: str, line_no: int | None = None) -> date | None:
-    """The date after "expires " in a comment; ValueError if it is not a real YYYY-MM-DD date."""
-    m = _EXPIRES.search(comment)
-    if m is None:
-        w = _EXPIRES_WORD.search(comment)
-        if w is not None and re.match(r"\d", w.group(1)):
-            raise ValueError(f"line {line_no}: malformed expiry {w.group(1)!r}")
+    """The date after "expires " in a comment, or None if the word is absent.
+
+    The word is matched in any case, and once it is present it must be followed by one real
+    YYYY-MM-DD date: "expires on <date>", a slash date, an unpadded date or a second "expires"
+    raises ValueError (exit 2), so no spelling of an expiry is silently read as none.
+    """
+    words = _EXPIRES_WORD.findall(comment)
+    if not words:
         return None
+    m = _EXPIRES.search(comment)
+    if m is None or len(words) > 1:
+        w = _EXPIRES_WORD.search(comment)
+        raise ValueError(f"line {line_no}: malformed expiry {comment[w.start():w.start() + 24]!r};"
+                         " write 'expires YYYY-MM-DD' once")
     try:
         return date.fromisoformat(m.group(1))
     except ValueError:
