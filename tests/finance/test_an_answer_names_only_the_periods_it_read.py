@@ -18,6 +18,7 @@ import pytest
 
 pl = pytest.importorskip("polars")
 
+from agent_fleet.finance_agent import seed  # noqa: E402
 from iagent_pure.answer_account import account_entry, render_account  # noqa: E402
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import _two_programs, world  # noqa: E402,F401
 from tests.finance.test_a_ranked_driver_opens_to_its_rows import serve, served  # noqa: E402,F401
@@ -124,10 +125,12 @@ def test_2_a_window_before_the_data_lists_only_what_was_read_too(over_the_asset,
     assert _said(env) == "Periods asked: FY26-02, FY26-03, FY26-04; nothing is reported for FY26-02."
 
 
-def test_2_a_window_wholly_past_the_data_lists_no_period_as_used(seed_only):
-    env = _ok(seed_only("fin_burn_rate", ["FY26-07", "FY26-08"]))
-    assert env["window"] == [] and env["rows"] == []
-    assert _said(env) == "Periods asked: FY26-07, FY26-08; nothing is reported for FY26-07, FY26-08."
+def test_2_a_window_wholly_past_the_data_is_refused_over_the_seed_too(seed_only):
+    """Was 200 with `window: []`: an answer that read no period. The seed now refuses as the asset does
+    (test_a_window_with_nothing_read_is_refused.py, the architect's order on #820, 2026-12-15)."""
+    status, env = seed_only("fin_burn_rate", ["FY26-07", "FY26-08"])
+    assert status == 422 and env["detail"]["not_in_model"] == (
+        f"the seed holds no rows for program {seed.PROGRAM_ID!r} in this window"), env
 
 
 def test_2_over_the_asset_a_window_wholly_past_the_data_is_refused(over_the_asset):
