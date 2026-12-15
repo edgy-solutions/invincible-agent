@@ -216,7 +216,7 @@ VERBS: List[Dict[str, Any]] = [
         ),
         "synonyms": [
             "assess this hazard", "what is the risk level", "draft a risk assessment",
-            "who has to accept this risk", "what authority accepts this",
+            "who has to accept this", "what authority accepts this",
         ],
         "anti_synonyms": [
             "accept this risk", "sign off on this hazard", "close this hazard",
