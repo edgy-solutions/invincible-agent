@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
@@ -86,6 +86,7 @@ class Resolution:
     asked: Optional[list[str]]
     note: str
     phrases_unread: str = ""         # set on a default made while no phrase can be read: what the answer must say
+    empty: tuple[str, ...] = ()      # periods in `periods` in which the program has no data: computed over, never stated as read
 
 
 def normalise(text: str) -> str:
@@ -183,12 +184,28 @@ def settings() -> Settings:
 
 def exact(periods: list[str], asked: "list[str] | str", *, missing: "list[str] | tuple" = ()) -> Resolution:
     """The resolution of a window that named period labels and nothing else: those periods, as asked. `missing`
-    are the ones before the first or after the last period anything is reported in: they hold no data, so the
-    note names them and they are not among the periods used. Nothing is refused."""
+    are the periods asked that hold no data, before, after or between the reported periods: the note names them
+    and they are not among the periods used. Nothing is refused."""
     given = [asked] if isinstance(asked, str) else list(asked)
     tail = f"; nothing is reported for {', '.join(missing)}" if missing else ""
     return Resolution([p for p in periods if p not in missing], "asked", given,
                       "periods asked: " + ", ".join(given) + tail)
+
+
+def name_empty(res: Resolution, held: "set[str] | frozenset[str]", order: dict[str, int]) -> Resolution:
+    """`res` with the periods of it that hold no data (not in `held`) named as such in the note and listed in
+    `empty`, so the answer does not state them as read. `periods` stays whole: the figure is computed over it.
+    `res` itself when none is empty."""
+    empty = tuple(p for p in res.periods if p in order and p not in held)
+    if not empty:
+        return res
+    clause = f"; nothing is reported for {_span(list(empty), order)}"
+    tail = f". {res.phrases_unread}" if res.phrases_unread else ""
+    if tail and res.note.endswith(tail):
+        note = res.note[:-len(tail)] + clause + tail   # the trailing sentence stays last
+    else:
+        note = res.note + clause
+    return replace(res, note=note, empty=empty)
 
 
 def labels_only_calendar(labels: Any) -> Any:

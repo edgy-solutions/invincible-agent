@@ -1347,6 +1347,17 @@ def _window_calendar(source: Optional[dict[str, str]]) -> Any:
     return cal if cal.periods else period_phrases.labels_only_calendar(fiscal_periods())
 
 
+def _periods_holding_data(states: list[Any], program_id: Any, order: dict[str, int]) -> set[str]:
+    """The calendar periods in which the program has a fact with a BCWP or an ACWP, over every state given."""
+    held: set[str] = set()
+    for state in states:
+        accounts = {c.ca_id for c in state.accounts_of(program_id)}
+        wp_ids = {w.wp_id for w in state.work_packages if w.ca_id in accounts}
+        held |= {f.period for f in state.facts_for(wp_ids)
+                 if f.period in order and (f.bcwp is not None or f.acwp is not None)}
+    return held
+
+
 def _periods_read(states: list[Any], source: Optional[dict[str, str]], program_id: Any,
                   calendar: Any) -> tuple[list[str], set[str]]:
     """`(periods, reporting periods)` of the read the verb computes over, never a second one.
@@ -1356,13 +1367,9 @@ def _periods_read(states: list[Any], source: Optional[dict[str, str]], program_i
     reporting period: over an asset whose contract declares a status column and whose frame carries it, that
     column's values; otherwise empty. Grouped, every group's state is read together."""
     order = calendar.order
-    facts_in: set[str] = set()
+    facts_in = _periods_holding_data(states, program_id, order)
     status_values: set[str] = set()
     for state in states:
-        accounts = {c.ca_id for c in state.accounts_of(program_id)}
-        wp_ids = {w.wp_id for w in state.work_packages if w.ca_id in accounts}
-        facts_in |= {f.period for f in state.facts_for(wp_ids)
-                     if f.period in order and (f.bcwp is not None or f.acwp is not None)}
         frame = getattr(state, "frame", None)
         if source is not None and source["kind"] == "asset" and frame is not None:
             column = asset_inputs.dataset_contract().status_column
@@ -1400,16 +1407,22 @@ def _resolve_window(window: Any, states: list[Any], source: Optional[dict[str, s
               else nullcontext()):
             calendar = _window_calendar(source)
             periods, named = _periods_read(states, source, program_id, calendar)
+            held = _periods_holding_data(states, program_id, calendar.order)
         if not periods:
             return None
         if window is None:
             # THE DEFAULT STATES WHAT WAS SUMMED: the verb is called with no window, so a period after the data's
             # reporting period is in the figure, and the answer says so. A status column decides no figure here,
             # so one that cannot be read refuses nothing.
-            return period_phrases.default(periods, calendar=calendar, settings=period_phrases.settings(),
-                                          reporting=next(iter(named)) if len(named) == 1 else None)
-        return period_phrases.resolve(window, calendar=calendar, settings=period_phrases.settings(),
-                                      reported=_through_cutoff(periods, named, calendar))
+            # A MONTH INSIDE THE SPAN WITH NO FACT is summed (as nothing) but not stated as read: named empty.
+            return period_phrases.name_empty(
+                period_phrases.default(periods, calendar=calendar, settings=period_phrases.settings(),
+                                       reporting=next(iter(named)) if len(named) == 1 else None),
+                held, calendar.order)
+        return period_phrases.name_empty(
+            period_phrases.resolve(window, calendar=calendar, settings=period_phrases.settings(),
+                                   reported=_through_cutoff(periods, named, calendar)),
+            held, calendar.order)
     except period_phrases.WindowRefused as exc:
         asked = None if window is None else ([window] if isinstance(window, str) else list(window))
         detail: dict[str, Any] = {"window_refused": exc.code, "asked": asked, "message": exc.message}
@@ -1467,11 +1480,11 @@ def _window_statement(asked: Any, exact_window: Optional[list[str]], states: lis
               else nullcontext()):
             calendar = _window_calendar(source)
             reported, _ = _periods_read(states, source, program_id, calendar)
+            held = _periods_holding_data(states, program_id, calendar.order)
         order = calendar.order
-        # A period before the first or after the last one anything is reported in holds no data: it is named
-        # as such, and is not among the periods used.
-        missing = [p for p in exact_window if p in order
-                   and not order[reported[0]] <= order[p] <= order[reported[-1]]] if reported else []
+        # A period in which the program has no fact (before the first, after the last, or between) holds no
+        # data: it is named as such, and is not among the periods used.
+        missing = [p for p in exact_window if p in order and p not in held] if reported else []
         return period_phrases.exact(exact_window, asked, missing=missing)
     resolution = _resolve_window(asked, states, source, program_id)
     if resolution is None and asked is not None:
@@ -1724,7 +1737,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         # WHICH PERIODS THIS ANSWER USED, and whether they were asked or defaulted: a verb with a `window`
         # parameter states it, so a silent default is not an answer. Four literal keys, each its own
         # conditional spread, for the wire census (as `version` above). Absent for a verb with no window.
-        **({"window": resolution.periods} if resolution is not None else {}),
+        **({"window": [p for p in resolution.periods if p not in resolution.empty]} if resolution is not None else {}),
         **({"window_source": resolution.source} if resolution is not None else {}),
         **({"window_asked": resolution.asked} if resolution is not None and resolution.source == "asked" else {}),
         **({"window_note": resolution.note} if resolution is not None else {}),
@@ -1927,7 +1940,7 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         **({"version": version} if version is not None else {}),
         **({"version_source": how} if version is not None else {}),
         # WHICH PERIODS, and where "to date" starts: as a built-in's answer says it, key by key.
-        **({"window": resolution.periods} if resolution is not None else {}),
+        **({"window": [p for p in resolution.periods if p not in resolution.empty]} if resolution is not None else {}),
         **({"window_source": resolution.source} if resolution is not None else {}),
         **({"window_asked": resolution.asked} if resolution is not None and resolution.source == "asked" else {}),
         **({"window_note": resolution.note} if resolution is not None else {}),
