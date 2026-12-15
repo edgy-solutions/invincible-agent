@@ -17,6 +17,8 @@ Deployments (direct env + every ConfigMap / Secret they pull in), plus kube-dns.
   e  the exclusion list is fresh: every excluded key still exists, and still means what its
      reason says; every string-compared key (COMPARED) still exists on its workload, and every
      in-cluster Service it names is also reached by a checked key, so it cannot hide a flow
+  f  every networkPolicy.directCallers entry is a configured flow that needs it: the caller carries
+     `via`, `via` names a Service backed by `store`, and the flow is cut without the entry
 
 The off-cluster model endpoint, MinIO and DataHub GMS are not chart components, so no podSelector
 can name them; the overlay tests/fixtures/netpol/values-flows.yaml carries them as ipBlock rules
@@ -159,7 +161,10 @@ def test_CONTROL_A_TARGET_OUTSIDE_ENGINE_O_DIRECT_CALLERS_IS_DENIED_BY_EGRESS(on
 
 def test_CONTROL_A_CALLER_OUTSIDE_POSTGRESQL_INGRESS_IS_DENIED_BY_INGRESS(on):
     # cortex-ui has no egress policy, so egress cannot be what denies it; it has no postgresql entry.
-    assert not any(e["store"] == "postgresql" for e in _direct_callers()["cortex-ui"])
+    # The precondition is asserted, not assumed: cortex-ui has carried no entries at all since its
+    # keycloak entry was retired on 2026-12-15. Any entry would give it an egress policy, so this
+    # control reds the moment one is added instead of passing quietly on an absent key.
+    assert "cortex-ui" not in _direct_callers()
     assert not on._selecting(on.pod("iagent-cortex-ui"), "Egress")
     v = on.evaluate(ne.Flow("iagent-cortex-ui", "iagent-postgresql", 5432))
     assert not v.allowed and "ingress of iagent-postgresql" in v.reason, v
@@ -239,3 +244,102 @@ def test_EVERY_EXTERNAL_HOST_IS_REALLY_NOT_A_SERVICE_AND_IS_REFERENCED(on):
     for host in EXTERNAL_HOSTS:
         assert on.service_for_host(host) is None, f"{host} became a Service: name it by podSelector instead"
         assert host in {_short(f.host) for f in ne.derive_flows(on, ENGINE_O)}, f"{host} no longer referenced"
+
+
+# ---------------------------------------------------------------------------------------------
+# f. every directCallers entry is a configured flow that needs it (renewal review, 2026-12-15)
+# ---------------------------------------------------------------------------------------------
+# The other arms ask whether every configured flow SURVIVES. This one asks the converse, per
+# entry: does the caller's render carry `via`, does `via` name a Service backed by `store`, and
+# does the gate-on render cut that flow when no entry exists? Nothing read `via` before; three
+# entries had drifted (one key the pod never carries, two the wrong key). This is a
+# CONFIGURATION fact: it does not show that the caller's code reads the key.
+
+
+@pytest.fixture(scope="module")
+def bare() -> ne.Cluster:
+    """The gate-on render with no directCallers at all: what each entry is measured against."""
+    return ne.Cluster(_render("--set", "networkPolicy.enabled=true", "--set-json", "networkPolicy.directCallers={}"),
+                      namespace=_NAMESPACE, external_hosts=EXTERNAL_HOSTS)
+
+
+def _component(pod: ne.Pod) -> str | None:
+    return pod.labels.get("app.kubernetes.io/component")
+
+
+def _entry_faults(on: ne.Cluster, bare: ne.Cluster, direct: dict) -> list[str]:
+    """One line per entry that is not a configured, entry-dependent flow to its store."""
+    faults = []
+    for caller, entries in direct.items():
+        pods = [p for p in on.pods if _component(p) == caller]
+        for e in entries:
+            where = f"{caller} -> {e['store']} via {e['via']}"
+            if not pods:
+                faults.append(f"{where}: no workload in the render has component {caller}")
+                continue
+            for pod in pods:
+                env = on.env_of(pod.name)
+                if e["via"] not in env:
+                    faults.append(f"{where}: {pod.name}'s env does not carry the key")
+                    continue
+                try:
+                    dest = ne.parse_destination(env[e["via"]])
+                except ValueError:
+                    dest = None
+                port = env.get(e["via"][:-5] + "_PORT", "") if e["via"].endswith("_HOST") else ""
+                if dest is None and port.isdigit():
+                    dest = (env[e["via"]], int(port))
+                if dest is None:
+                    faults.append(f"{where}: the key's value is not a destination")
+                    continue
+                svc = on.service_for_host(dest[0])
+                if svc is None:
+                    faults.append(f"{where}: the key names no Service of this release")
+                    continue
+                backed = sorted(str(_component(b)) for b in on.backends(svc))
+                if e["store"] not in backed:
+                    faults.append(f"{where}: the key names a Service backed by {backed}, not {e['store']}")
+                    continue
+                flow = ne.Flow(pod.name, dest[0], dest[1], key=e["via"])
+                if not on.evaluate(flow).allowed:
+                    faults.append(f"{where}: the flow is cut even with the entry")
+                elif bare.evaluate(flow).allowed:
+                    faults.append(f"{where}: the flow is admitted without any entry; delete it")
+    return faults
+
+
+def test_EVERY_DIRECT_CALLER_ENTRY_IS_A_CONFIGURED_FLOW_THAT_NEEDS_IT(on, bare):
+    direct = _direct_callers()
+    assert sum(len(v) for v in direct.values()) >= 200, "the entry population shrank past recognition"
+    faults = _entry_faults(on, bare, direct)
+    assert not faults, "directCallers entries that are not configured flows needing them:\n" + "\n".join(faults)
+
+
+def test_CONTROL_AN_ENTRY_WHOSE_KEY_THE_POD_NEVER_CARRIES_IS_FOUND(on, bare):
+    """The retired cortex-ui entry: its Keycloak setting is browser config, not pod env."""
+    faults = _entry_faults(on, bare, {"cortex-ui": [{"store": "keycloak", "via": "KEYCLOAK_REALM_URL"}]})
+    assert len(faults) == 1 and "does not carry the key" in faults[0], faults
+
+
+def test_CONTROL_AN_ENTRY_WHOSE_KEY_NAMES_ANOTHER_STORE_IS_FOUND(on, bare):
+    """The key IS in the caller's render but reaches a different store's Service."""
+    faults = _entry_faults(on, bare, {"dag-tools": [{"store": "neo4j", "via": "DAGSTER_POSTGRES_HOST"}]})
+    assert len(faults) == 1 and "not neo4j" in faults[0], faults
+
+
+def test_CONTROL_A_REAL_ENTRY_PASSES(on, bare):
+    """The corrected dag-tools entry, alone: the check is not red for everything."""
+    assert _entry_faults(on, bare, {"dag-tools": [{"store": "postgresql", "via": "DAGSTER_POSTGRES_HOST"}]}) == []
+
+
+def test_CONTROL_AN_ENTRY_WHOSE_FLOW_IS_ADMITTED_WITHOUT_IT_IS_FOUND(on, bare):
+    """cortex-bff reaches engine-d with no entry (the engine admits it), so an entry would be dead."""
+    faults = _entry_faults(on, bare, {"cortex-bff": [{"store": "engine-d", "via": "DATAHUB_WRAPPER_URL"}]})
+    assert len(faults) == 1 and "admitted without any entry" in faults[0], faults
+
+
+def test_CONTROL_AN_ENTRY_THE_RENDER_DOES_NOT_CARRY_IS_FOUND(on, bare):
+    """central-gateway is configured for neo4j and has no such entry, so the gate-on render cuts it:
+    an entry written here but not in the values is a flow cut even with it."""
+    faults = _entry_faults(on, bare, {"central-gateway": [{"store": "neo4j", "via": "NEO4J_URI"}]})
+    assert len(faults) == 1 and "cut even with the entry" in faults[0], faults
