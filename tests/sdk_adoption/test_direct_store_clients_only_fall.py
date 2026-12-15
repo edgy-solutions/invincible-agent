@@ -11,11 +11,20 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from iagent_pure.store_client_census import PROVIDER_ADAPTER_EXCLUSIONS, census, findings
+import iagent_mesh.interfaces as sdk_interfaces
+import pytest
+
+from iagent_pure.store_client_census import (
+    KINDS,
+    PROVIDER_ADAPTER_EXCLUSIONS,
+    STORE_VENDORS,
+    census,
+    findings,
+    methods_by_class,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = json.loads((Path(__file__).parent / "direct_store_baseline.json").read_text("utf-8"))
-KINDS = ("imports", "constructions")
 
 
 def _where(engine: str, surface: str) -> str:
@@ -54,34 +63,81 @@ def test_a_fall_lowers_the_baseline():
 
 
 def test_the_exclusion_list_needs_a_ruling():
-    """Ruled 2026-12-11: these three patterns -- and only these -- are provider adapters, not
-    bypasses. Growing this dict changes what "zero" means, so a new entry must change this literal
-    copy too, which means it was deliberate and reviewed, not a quiet side effect of some other
-    PR."""
+    """Ruled 2026-12-11 and 2026-12-14: these files -- and only these -- are provider adapters,
+    not bypasses, each for the SDK interface named beside it. Growing this dict changes what
+    "zero" means, so a new entry must change this literal copy too, which means it was deliberate
+    and reviewed, not a quiet side effect of some other PR."""
     assert PROVIDER_ADAPTER_EXCLUSIONS == {
-        "agent_fleet/utils/mesh_writers/": (
-            "directory of SDK writer-protocol implementations (MeshGraphWriter, "
-            "MeshVectorsWriter) -- required to construct the vendor client by design"
-        ),
-        "agent_fleet/ontology_service/mesh_graph.py": (
-            "implements MeshGraph by wrapping the vendor graph driver directly"
-        ),
-        "agent_fleet/utils/mesh_vectors.py": (
-            "implements MeshVectors by wrapping the vendor vector client directly"
-        ),
+        "agent_fleet/utils/mesh_writers/neo4j_graph.py": {
+            "implements": "MeshGraphWriter", "owed": ("delete_node", "has_node")},
+        "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
+            "implements": "MeshVectorsWriter", "owed": ("has",)},
+        "agent_fleet/ontology_service/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
+        "agent_fleet/utils/mesh_vectors.py": {"implements": "MeshVectors", "owed": ()},
+        "agent_fleet/ontology_service/mesh_ontology.py": {
+            "implements": "MeshOntology", "owed": ()},
     }
 
 
 def test_each_exclusion_matches_a_file_on_this_tree():
     """A stale entry (its file moved or gone) would exclude nothing today and something
     unintended tomorrow; it fails here instead."""
-    stale = []
-    for key in PROVIDER_ADAPTER_EXCLUSIONS:
-        p = ROOT / key
-        hit = any(p.rglob("*.py")) if key.endswith("/") else p.is_file()
-        if not hit:
-            stale.append(key)
+    stale = [key for key in PROVIDER_ADAPTER_EXCLUSIONS if not (ROOT / key).is_file()]
     assert not stale, f"exclusions that match no file: {stale}"
+
+
+def _interface_methods(name: str) -> set[str]:
+    """The methods and properties the SDK interface ``name`` declares, read from the SDK."""
+    proto = getattr(sdk_interfaces, name)
+    assert getattr(proto, "_is_protocol", False), f"{name} is not an SDK interface"
+    return {n for n in proto.__protocol_attrs__
+            if callable(getattr(proto, n, None)) or isinstance(getattr(proto, n, None), property)}
+
+
+def _missing(source: str, interface: str) -> set[str]:
+    """What the class in ``source`` nearest to ``interface`` still lacks; everything if no class.
+    One class has to carry the methods: two classes holding half each implement nothing."""
+    want = _interface_methods(interface)
+    return min((want - have for have in methods_by_class(source).values()),
+               key=len, default=want)
+
+
+def test_every_excluded_file_implements_the_interface_it_names():
+    """Ruled 2026-12-14: the list cannot be used to hide a direct client. Each excluded file
+    defines one class with every method of the interface it names, less exactly the methods it
+    declares as owed. An owed method that is now defined fails too, until it leaves the list."""
+    wrong = {}
+    for key, entry in PROVIDER_ADAPTER_EXCLUSIONS.items():
+        missing = _missing((ROOT / key).read_text("utf-8"), entry["implements"])
+        if missing != set(entry["owed"]):
+            wrong[key] = {"missing": sorted(missing), "owed": sorted(entry["owed"])}
+    assert not wrong, f"excluded files that do not implement what they name: {wrong}"
+
+
+def test_every_named_interface_declares_something_to_implement():
+    """Control for the check above: an interface with no methods would pass any file."""
+    for entry in PROVIDER_ADAPTER_EXCLUSIONS.values():
+        assert _interface_methods(entry["implements"]), entry["implements"]
+    assert _interface_methods("MeshOntology") == {"ask", "construct"}
+
+
+def test_a_file_with_a_client_and_no_implementing_class_does_not_pass():
+    assert _missing("import requests\nrequests.post(_JENA_ENDPOINT)\n",
+                    "MeshOntology") == {"ask", "construct"}
+    assert _missing("def ask(): ...\ndef construct(): ...\n", "MeshOntology") == {
+        "ask", "construct"}
+    assert _missing("class A:\n    def ask(self): ...\n", "MeshOntology") == {"construct"}
+    assert _missing("class A:\n    def ask(self): ...\nclass B:\n    def construct(self): ...\n",
+                    "MeshOntology") != set()
+    assert _missing("class A:\n    def ask(self): ...\n    def construct(self): ...\n",
+                    "MeshOntology") == set()
+
+
+def test_a_name_that_is_not_an_sdk_interface_is_refused():
+    with pytest.raises(AttributeError):
+        _missing("class A: ...\n", "MeshNothing")
+    with pytest.raises(AssertionError):
+        _missing("class A: ...\n", "MeshResult")
 
 
 def test_provider_adapters_are_excluded_from_the_census(tmp_path):
@@ -92,9 +148,13 @@ def test_provider_adapters_are_excluded_from_the_census(tmp_path):
     (fleet / "utils" / "mesh_vectors.py").write_text("import weaviate\n", "utf-8")
     (fleet / "ontology_service").mkdir()
     (fleet / "ontology_service" / "mesh_graph.py").write_text("import neo4j\n", "utf-8")
+    (fleet / "ontology_service" / "mesh_ontology.py").write_text(
+        "requests.post(_JENA_ENDPOINT)\n", "utf-8")
+    (writers / "other.py").write_text("import neo4j\n", "utf-8")
     (fleet / "ontology_service" / "main.py").write_text("import neo4j\n", "utf-8")
     assert census(tmp_path) == {
-        "ontology_service": {"graph": {"imports": 1, "constructions": 0}}}
+        "ontology_service": {"graph": {"imports": 1, "constructions": 0, "calls": 0}},
+        "utils": {"graph": {"imports": 1, "constructions": 0, "calls": 0}}}
 
 
 def test_an_adapters_file_name_in_another_engine_is_still_counted(tmp_path):
@@ -106,8 +166,8 @@ def test_an_adapters_file_name_in_another_engine_is_still_counted(tmp_path):
     (writers / "neo4j_graph.py").write_text("import neo4j\n", "utf-8")
     (eng / "mesh_graph.py").write_text("import neo4j\n", "utf-8")
     (eng / "mesh_vectors.py").write_text("import weaviate\n", "utf-8")
-    assert census(tmp_path) == {"eng": {"graph": {"imports": 2, "constructions": 0},
-                                        "vector": {"imports": 1, "constructions": 0}}}
+    assert census(tmp_path) == {"eng": {"graph": {"imports": 2, "constructions": 0, "calls": 0},
+                                        "vector": {"imports": 1, "constructions": 0, "calls": 0}}}
 
 
 def test_the_detector_counts_each_pattern_and_ignores_prose(tmp_path):
@@ -130,10 +190,85 @@ def test_the_detector_counts_each_pattern_and_ignores_prose(tmp_path):
     skipped.mkdir()
     (skipped / "t.py").write_text("import neo4j\n", "utf-8")
     assert census(tmp_path) == {
-        "bff-orchestrator": {"graph": {"imports": 1, "constructions": 0}},
+        "bff-orchestrator": {"graph": {"imports": 1, "constructions": 0, "calls": 0}},
         "eng": {
             # c.py: g.GraphDatabase.driver is not a constructor name; AsyncGraphDatabase is.
-            "graph": {"imports": 1, "constructions": 1},
-            "vector": {"imports": 2, "constructions": 1},
+            "graph": {"imports": 1, "constructions": 1, "calls": 0},
+            "vector": {"imports": 2, "constructions": 1, "calls": 0},
         },
     }
+
+
+# --- calls (ruled 2026-12-14: the count is of calls, not only of imports and constructions) ---
+
+def _calls(tmp_path, source: str) -> dict:
+    eng = tmp_path / "agent_fleet" / "eng"
+    eng.mkdir(parents=True, exist_ok=True)
+    (eng / "m.py").write_text(source, "utf-8")
+    return {s: c["calls"] for s, c in census(tmp_path).get("eng", {}).items()}
+
+
+def test_a_function_handed_a_client_is_counted_though_it_imports_nothing(tmp_path):
+    """The hole the widening closes: no import, no construction, and a store write."""
+    src = ("def f(client, key):\n"
+           "    c = client.collections.get('Rows')\n"
+           "    c.data.delete_by_id(uuid=key)\n")
+    assert census(tmp_path / "x") == {}
+    assert _calls(tmp_path, src) == {"vector": 2}
+
+
+def test_every_call_suffix_in_the_table_is_counted_once(tmp_path):
+    """One planted line per suffix, generated FROM the table: a suffix added to the table and
+    never matched by the detector fails here, and so does one the detector matches twice."""
+    for surface, vendor in STORE_VENDORS.items():
+        suffixes = vendor.get("call_suffixes", [])
+        lines = ["rx." + ".".join("anything" if part == "*" else part for part in suffix) + "()"
+                 for suffix in suffixes]
+        # a suffix that names its own receiver (`emitter.emit`) is planted without `rx.`
+        lines = [ln[3:] if ln.split(".")[1] in ("emitter",) else ln for ln in lines]
+        got = _calls(tmp_path, "\n".join(lines) + "\n")
+        assert got == ({surface: len(suffixes)} if suffixes else {}), (surface, got)
+
+
+def test_an_http_verb_naming_the_stores_endpoint_is_a_call(tmp_path):
+    src = ("async def f(client):\n"
+           "    await client.post(_JENA_UPDATE_ENDPOINT, data={})\n"
+           "    await client.get(url=cfg.SPARQL_URL)\n"
+           "    _jena_ontology_post(_JENA_ENDPOINT, data={})\n"
+           "    await client.post(\n        DATAHUB_GMS_URL,\n        json={})\n"
+           "    httpx.post(gms_url)\n")
+    assert _calls(tmp_path, src) == {"sparql": 3, "catalogue": 2}
+
+
+def test_the_names_a_call_shares_with_something_else_are_not_counted(tmp_path):
+    """Each line is a control for one way the detector could over-count."""
+    src = ("import collections, subprocess\n"
+           "w = collections.Counter()\n"            # the standard library, not a client
+           "ctx.run('step', fn)\n"                  # a workflow step
+           "session.run('MATCH (n) RETURN n')\n"    # the session's opening is the counted call
+           "subprocess.run(['x'])\n"
+           "blob.data.decode()\n"                   # `.data.` with a method no store has
+           "app.config.get('k')\n"
+           "logger.emit(record)\n"                  # not an emitter
+           "client.post(DATAHUB_WRAPPER_URL)\n"     # another engine, not the store
+           "client.post(url, data={'query': q})\n"  # an endpoint whose name says nothing
+           "check(_JENA_ENDPOINT)\n"                # the endpoint named, no HTTP verb
+           "s = 'client.collections.get(x); driver.session()'\n")
+    assert _calls(tmp_path, src) == {}
+
+
+def test_a_construction_is_not_also_a_call(tmp_path):
+    src = "from datahub.emitter.rest_emitter import DatahubRestEmitter\ne = DatahubRestEmitter(gms_server=DATAHUB_GMS_URL)\n"
+    eng = tmp_path / "agent_fleet" / "eng"
+    eng.mkdir(parents=True)
+    (eng / "m.py").write_text(src, "utf-8")
+    assert census(tmp_path) == {
+        "eng": {"catalogue": {"imports": 1, "constructions": 1, "calls": 0}}}
+
+
+def test_the_baseline_carries_every_kind():
+    """A baseline written before a kind existed would read that kind as zero and call every
+    existing call a rise -- or, worse, be read with a default and hide them."""
+    for engine, surfaces in BASELINE["counts"].items():
+        for surface, cell in surfaces.items():
+            assert set(cell) == set(KINDS), (engine, surface, cell)

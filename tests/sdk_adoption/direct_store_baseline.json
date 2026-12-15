@@ -1,53 +1,84 @@
 {
   "rule": "direct store-client count per engine and surface may only fall; lower it with --write",
-  "generated_from": "5ec2e31b8acec61526bc43464bf14c90ac105c22",
+  "generated_from": "104811244e60063045ce0aa56de8bf5fc81b1a3d",
   "counts": {
     "bff-orchestrator": {
       "graph": {
         "imports": 3,
-        "constructions": 3
+        "constructions": 3,
+        "calls": 28
+      }
+    },
+    "datahub_wrapper": {
+      "catalogue": {
+        "imports": 0,
+        "constructions": 0,
+        "calls": 7
       }
     },
     "mesh_registrar": {
+      "catalogue": {
+        "imports": 3,
+        "constructions": 1,
+        "calls": 1
+      },
       "graph": {
         "imports": 1,
-        "constructions": 1
+        "constructions": 1,
+        "calls": 4
       },
       "vector": {
         "imports": 3,
-        "constructions": 0
+        "constructions": 0,
+        "calls": 25
       }
     },
     "neo4j_expert": {
       "graph": {
         "imports": 1,
-        "constructions": 1
+        "constructions": 1,
+        "calls": 5
       },
       "vector": {
         "imports": 1,
-        "constructions": 0
+        "constructions": 0,
+        "calls": 4
       }
     },
     "ontology_service": {
       "graph": {
         "imports": 2,
-        "constructions": 1
+        "constructions": 1,
+        "calls": 19
+      },
+      "sparql": {
+        "imports": 0,
+        "constructions": 0,
+        "calls": 5
       },
       "vector": {
         "imports": 2,
-        "constructions": 0
+        "constructions": 0,
+        "calls": 9
       }
     },
     "utils": {
+      "catalogue": {
+        "imports": 6,
+        "constructions": 2,
+        "calls": 2
+      },
       "vector": {
         "imports": 4,
-        "constructions": 1
+        "constructions": 1,
+        "calls": 0
       }
     },
     "weaviate_expert": {
       "vector": {
         "imports": 1,
-        "constructions": 0
+        "constructions": 0,
+        "calls": 4
       }
     }
   }
