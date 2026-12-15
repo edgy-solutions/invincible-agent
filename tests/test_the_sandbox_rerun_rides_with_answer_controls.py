@@ -1,21 +1,27 @@
-"""The sandbox turns re-runs on together with cortex's `answerControls`, and never turns re-runs on without it.
+"""The sandbox turns re-runs on and off together with cortex's `answerControls`, and never turns re-runs on without it.
 
-#765 sets two values in `values-sandbox.yaml`: `cortexBff.rerun.enabled: true`, and
-`answerControls` in `cortexUi.env.VITE_FEATURES`. They go on together, in one roll. The re-run is
+#765 set two values in `values-sandbox.yaml`: `cortexBff.rerun.enabled: true`, and
+`answerControls` in `cortexUi.env.VITE_FEATURES`. They went on together, in one roll. The re-run is
 the server half of the controls that cortex 0.4.9 draws, and the values file says it is "never
 ahead of" `answerControls`.
+
+2026-12-14 (Chris, with the architect): for 0.4.102 `answerControls` is off again, because cortex
+found the controls are not connected. By the rule above the re-run goes off with it. Both come back
+on together with cortex-ui 0.4.12; that change edits test 1 here.
 
 This file renders `templates/frontend.yaml` with the chart's committed values files and reads
 the two env values the pods actually receive. It does not read the values literals. It asserts:
 
-1. In the sandbox render, cortex-bff gets `IAGENT_RERUN_ENABLED` = "true".
-2. In the sandbox render, cortex-ui gets `answerControls` among its `VITE_FEATURES`.
-3. In every committed values profile, re-runs are never on without `answerControls`.
+1. In the sandbox render, cortex-bff's `IAGENT_RERUN_ENABLED` is not "true", and cortex-ui's
+   `VITE_FEATURES` lacks `answerControls`: the state ordered for 0.4.102.
+2. In every committed values profile, re-runs are never on without `answerControls`.
    Showing the controls with re-runs off is allowed; it is the safe direction.
+3. A control: the sandbox rendered with only `cortexBff.rerun.enabled=true` added is exactly the
+   combination test 2 refuses, so test 2 is not passing because it never sees re-runs on.
 
-Mutants (gov's review of #765), each of which this file fails:
-- M1: the sandbox's `rerun.enabled` true → false fails test 1.
-- M2: `answerControls` dropped from the sandbox's `VITE_FEATURES` fails tests 2 and 3.
+Mutants, each of which this file fails:
+- M1: the sandbox's `rerun.enabled` false -> true fails tests 1 and 2.
+- M2: `answerControls` put back in the sandbox's `VITE_FEATURES` alone fails tests 1 and 3.
 """
 from __future__ import annotations
 
@@ -67,16 +73,14 @@ def _rerun_on(envs: dict) -> bool:
     return envs.get("cortex-bff", {}).get("IAGENT_RERUN_ENABLED") == "true"
 
 
-def test_the_sandbox_renders_re_runs_on():
+def test_the_sandbox_renders_re_runs_and_answer_controls_off():
     envs = _envs((SANDBOX,))
     assert "cortex-bff" in envs, "the sandbox render has no cortex-bff container"
-    assert envs["cortex-bff"].get("IAGENT_RERUN_ENABLED") == "true"
-
-
-def test_the_sandbox_renders_answer_controls():
-    envs = _envs((SANDBOX,))
     assert "cortex-ui" in envs, "the sandbox render has no cortex-ui container"
-    assert "answerControls" in _features(envs)
+    assert "IAGENT_RERUN_ENABLED" in envs["cortex-bff"], "the switch is not rendered at all"
+    assert not _rerun_on(envs), "re-runs are on in the sandbox render; 0.4.102 has them off"
+    assert "answerControls" not in _features(envs), (
+        "answerControls is in the sandbox's VITE_FEATURES; 0.4.102 has it off")
 
 
 @pytest.mark.parametrize("profile", sorted(PROFILES))
@@ -87,12 +91,10 @@ def test_re_runs_are_never_on_without_answer_controls(profile):
             f"{profile}: re-runs are on but cortex-ui has no answerControls")
 
 
-def test_control_the_rule_fails_when_answer_controls_is_dropped():
-    """Without this control, test 3 could pass because it never sees re-runs on. Render the
-    sandbox with `answerControls` dropped: re-runs must still read as on, and the features must
-    lack it, which is exactly the combination test 3 refuses."""
-    envs = _envs((SANDBOX,))
-    kept = [f for f in _features(envs) if f != "answerControls"]
-    mutated = _envs((SANDBOX,), ("--set-string", "cortexUi.env.VITE_FEATURES=" + "\\,".join(kept)))
+def test_control_the_rule_fails_when_re_runs_alone_are_turned_on():
+    """Without this control, test 2 could pass because it never sees re-runs on. Render the
+    sandbox with only re-runs turned on: re-runs must read as on and the features must lack
+    `answerControls`, which is exactly the combination test 2 refuses."""
+    mutated = _envs((SANDBOX,), ("--set", "cortexBff.rerun.enabled=true"))
     assert _rerun_on(mutated)
     assert "answerControls" not in _features(mutated)
