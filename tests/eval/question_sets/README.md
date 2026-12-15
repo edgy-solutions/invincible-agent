@@ -8,6 +8,12 @@ It is the 566-question set of the 2026-11-17 baseline, less three rows that aske
 
 `multi_part.yaml`: five finance questions (`mp-F1` to `mp-F5`) that each ask more than one thing. The expected actions were written before the set was run. It is a separate file because the baseline's scoring allows one expected action per row. Nothing scores this file yet.
 
+The calibration rows (`mp-C1` on, `kind: calibration`) each ask one kind of question a finance person asks, on the invented program and the members of the sample data only. `calibrates` names the kind: `compare_periods`, `members_grouped`, `range_phrase`, `follow_up`, `remainder`, `structure`, `fiscal_calendar` or `missing_period`. `answerable` was marked from the code, never from a run: `today`, `partly` or `not yet`, and `gaps` says what keeps a row from `today`. A calibration row may ask one thing.
+
+- `follows` names the earlier row a follow-up is typed after. The program and the period may be in either row's question. A `follow_up` row changes one thing from the row it follows.
+- A row with no `actions` is one no verb answers today, or one whose answer is already in the answer it follows. Its asks name no `from`.
+- `clarify: window` marks a question whose right answer is to ask which period first. Its action carries no `window`.
+
 - `expect.actions` lists every action the question needs, and an action is listed once for each subject it runs on. A missing or an extra action is a miss. Order doesn't matter. `window` is the period in the question's own words, which code turns into dates. It is never an action.
 - `expect.asks` lists what the question asks, in order, and the action each ask is answered `from`. `reduces` and `rolls_up` name a combination the output's own declaration allows. `then_reads` is a second call that code makes once the first has answered. The model is not expected to return it, so it isn't in `expect.actions`. `code` describes a step that isn't declared anywhere yet. Neither `then_reads` nor `code` is evidence that the step is built.
-- `runnable: false` means the sample data can't answer the row, and `not_runnable_because` says why. `runnable: true` is about the data only: the engine may not accept the row's period words yet. `needs_dataset: true` marks a row that groups or filters, which the engine refuses unless a dataset is configured.
+- `runnable: false` means the sample data can't answer the row, and `not_runnable_because` says why. `runnable: true` is about the data only: the engine may not accept the row's period words yet. `needs_dataset: true` marks a row that groups or filters, or that uses one of the engine's lookups (`lookups.LOOKUP_FNS`). The engine refuses both unless a dataset is configured.
