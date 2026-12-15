@@ -2879,6 +2879,9 @@ keycloak:
 # the authz directory (both syncs, readback-gated). DEFAULT-DISABLED so it
 # never surprise-runs/prunes; enable when ready. One-off run:
 #   kubectl create job --from=cronjob/<release>-topaz-seed manual-seed -n <ns>
+# Keep it OFF, and do not start a one-off run, when the policy declares a `private_overlay`
+# (policy/users.yaml): this job runs the plain topaz_sync.py, which removes the overlay person's
+# memberships. Sync with policy/sync/overlay_sync.py instead (policy/README.md).
 topazSeed:
   enabled: false
   schedule: "0 * * * *"            # hourly keep-current when enabled
@@ -3055,8 +3058,10 @@ topaz:
   #            /app/topaz ds set manifest /policies/manifest.yaml -N -P
   #      or add `--load-manifest` to the sync tool (planned follow-up).
   #
-  #   2. Entitlements: run policy/sync/topaz_sync.py against the
-  #      cluster's topaz endpoint. See policy/README.md.
+  #   2. Entitlements: run policy/sync/topaz_sync.py (or
+  #      policy/sync/overlay_sync.py when the policy declares a
+  #      private_overlay) against the cluster's topaz endpoint.
+  #      See policy/README.md.
   #
   # `externalTopaz.url` is the operator override for pointing the
   # chart at a topaz outside the release (unchanged from step 1).

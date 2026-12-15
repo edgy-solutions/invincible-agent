@@ -878,6 +878,20 @@ def readback_verify(
 # ---------------------------------------------------------------------------
 
 
+def private_overlay_rows(policy_dir: Path) -> int:
+    """How many `users` rows users.yaml declares as kept in a private overlay (0 if none).
+
+    Report-only input to a warning: it never changes the plan or the exit code, and any trouble
+    reading the file reads as 0, because load_policy has already refused a file that is unusable.
+    """
+    try:
+        doc = yaml.safe_load((policy_dir / "users.yaml").read_text(encoding="utf-8")) or {}
+        block = doc.get("private_overlay") if isinstance(doc, dict) else None
+        return int(block.get("rows", 0)) if isinstance(block, dict) else 0
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
+        return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Sync policy/ YAML entitlements to a running Topaz.",
@@ -928,6 +942,14 @@ def main() -> int:
         f"users={len(bundle.users)}  "
         f"retired_users={len(bundle.retired_users)}"
     )
+
+    overlay_rows = private_overlay_rows(policy_dir)
+    if overlay_rows:
+        print(
+            f"NOTE this policy has a private overlay of {overlay_rows} users row(s); a sync "
+            "without it removes that person's memberships; use overlay_sync.py.",
+            file=sys.stderr,
+        )
 
     desired = derive_desired(bundle)
     retired_ids = frozenset(r.id for r in bundle.retired_users)

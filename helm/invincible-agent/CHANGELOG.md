@@ -1,5 +1,11 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.102 — not yet cut
+
+**Opened after the 0.4.101 cut (#803, `24ed5d2c`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.101 section. `Chart.yaml` stays at 0.4.101 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
+
+- **Before the roll: sync the directory, with `policy/sync/overlay_sync.py`.** This release adds the group `openddil-supervisors` and grants it the fault walk. The roll's capability sync stops when a group it names is missing from the directory, so a roll without the sync fails. Use `overlay_sync.py`, dry run first, for this and every later sync of this policy: a plain `topaz_sync.py` run removes the person kept in the private overlay.
+
 ## 0.4.101 — 2026-12-14
 
 **0.4.101 is 0.4.100 (`39f34c04`) plus the 16 merges below, `39f34c04..5f243a12`, in the order they landed.** Each merged at a head that carried gov's approval; #790 changes only this file and needed none. The architect accepted the list as it stands on 2026-12-14, and ruled the same day that #807's two-line wording goes into this cut. The cortex pin does not move. 0.4.100 is the live release.

@@ -92,6 +92,11 @@ python policy/sync/topaz_sync.py \
     --policy-dir policy/
 ```
 
+**This policy declares a private overlay, so do not use the second command for it.** Run
+`sync/overlay_sync.py` instead (see "A private overlay of one `users` row" below): the plain sync
+removes the overlay person's memberships. On a fresh cluster, run the first command and then
+`overlay_sync.py`.
+
 Idempotent — same input twice is a no-op. `--load-manifest` on a
 cluster with an existing (identical) manifest is safe.
 
@@ -181,6 +186,32 @@ docker run --rm -v "$PWD/policy:/overlay:ro" \
 `policySource.type: configMap` is the no-git-access-from-cluster
 alternative: the policy repo's CI applies the five files as a
 ConfigMap and triggers the one-off Job itself.
+
+## A private overlay of one `users` row
+
+One person's row is kept outside this repository, because it carries an id that is not
+published. `users.yaml` declares what that row may grant (`private_overlay`: the groups, the default
+cell, the row count); only the id is private. A plain `topaz_sync.py` does not know the row, so a
+sync without the overlay REMOVES that person's memberships (it prints a note when the policy
+declares an overlay). Every sync of a policy that declares one must therefore go through
+`sync/overlay_sync.py`, which composes the overlay into a temporary copy of this tree, validates
+it, prints the task-audience cell report, and runs `topaz_sync.py` unchanged on the copy:
+
+```bash
+python policy/sync/overlay_sync.py --overlay FILE --check-only   # compose, validate, report; no connection
+python policy/sync/overlay_sync.py --overlay FILE --topaz-url URL # dry run: the plan, nothing written
+python policy/sync/overlay_sync.py --overlay FILE --topaz-url URL --apply
+```
+
+The chart's seed CronJob (`topazSeed`, off by default) runs the plain `topaz_sync.py`, hourly unless
+its schedule is changed. Keep it off wherever this policy is used: its first run would remove that
+person's memberships.
+
+It refuses an overlay that carries anything but `users` rows, a row whose groups or default differ
+from the declaration, an id already in this tree, or a file inside a git checkout. It never prints
+the id: it shows `<overlay user 1>`. It works in a temporary folder beside the overlay file, so
+the id never leaves that folder; if a run is killed, delete any `overlay-sync-*` folder left beside
+the overlay file.
 
 ## History note — the retired `topaz.seed` values path
 

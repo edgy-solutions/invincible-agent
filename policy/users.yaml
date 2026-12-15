@@ -141,14 +141,9 @@ users:
       # He does hold `risk_redraft:SUSTAINMENT` and `hazard_link_review:SUSTAINMENT` in
       # task_grants.yaml — the author's queue, which is the other half of the same role.
       - safety-engineers
-      # 2026-10-10 ruling: group audiences. Actor-only (no cell); see groups.yaml.
-      - maintenance-tier-org
-      # 2026-10-11 ruling: sandbox tier edge-01 task audiences. Actor-only (no cell).
-      - maint-approvers-edge-01
-      - maint-supervisors-edge-01
-      # 2026-10-27: the sandbox tier edge-02 mirror of the two groups above. Actor-only (no cell).
-      - maint-approvers-edge-02
-      - maint-supervisors-edge-02
+      # 2026-12-13: bob left maintenance-tier-org and the four maint-approvers/-supervisors groups.
+      # bob's cell is DATA_STEWARD AVIATION, not a MAINTENANCE one, so the maintenance task audiences
+      # held tasks bob could never be shown (the task-audience cell check measured it).
       # 2026-10-14 ruling: document_promotion:MANUFACTURING. Actor-only (no cell).
       - manufacturing-stewards
       - mcp-callers              # FIXTURE grant, 2026-10-31: sandbox MCP caller; not a claim about who calls the MCP surface in production.
@@ -181,6 +176,7 @@ users:
       - data-engineers
       - maintenance-mechanics
       - safety-engineers
+      - maintenance-tier-org     # 2026-12-13: actor-only (no cell); the ORG-tier maintenance audiences, held with maintenance-mechanics' MAINTENANCE cell
     default:
       persona: DATA_ENGINEER
       domains: [AVIATION]
@@ -207,26 +203,26 @@ users:
   # OpenDDIL's own principals sign in through the OIDC broker (values keycloak.brokers.openddil),
   # and their authz_id is OpenDDIL's raw `sub`, so the id here is that sub, NOT an email. This is
   # liaison.coalition's fixed id in OpenDDIL's realm. Seeded here so a task audience can name it:
-  # validate_policy refuses a grant_to that is not in this file. It carries no `default`
-  # persona/domain cell -- no persona is a supervisor's, and the architect ruled "the supervisor
-  # grant, not a mechanic one" (2026-10-17). It holds the document_promotion:MAINTENANCE audience
-  # (task_grants.yaml) and, from 2026-10-17, maint-supervisors-edge-01: in the OpenDDIL dry run
-  # atlantia chooses and liaison.coalition approves, and approving is the maint_supervisor_review
-  # step. The 10-17 script read "... alice releases"; the architect ruled 2026-10-28 (case
-  # 9062f943) that the supervisor's approval IS the release, so the dry run has two actors and no
-  # alice step. bob stays in that group as the fallback.
+  # validate_policy refuses a grant_to that is not in this file. It holds one cell from 2026-12-13:
+  # MAINTENANCE_SUPERVISOR / MAINTENANCE, through openddil-supervisors (the architect ruled "the
+  # supervisor grant, not a mechanic one", 2026-10-17); before that it held none. It holds the
+  # document_promotion:MAINTENANCE audience (task_grants.yaml) and the two maint-supervisors
+  # groups: in the OpenDDIL dry run atlantia
+  # chooses and liaison.coalition approves, and approving is the maint_supervisor_review step. The
+  # architect ruled 2026-10-28 (case 9062f943) that the supervisor's approval IS the release, so the
+  # dry run has two actors and no alice step.
   #
-  # From 2026-10-20 (architect directive item 1) it is also in maint-approvers-edge-01, the
-  # maint_fault_approval:edge-01 audience: the dry run needs liaison to hold the fault-approval
-  # task. That is the same audience atlantia chooses from; no same-actor rule was found to keep
-  # one person from holding both steps of one case.
+  # From 2026-12-13 liaison leaves both maint-approvers groups: the approvals are the chooser's,
+  # and the supervisor's own steps are the supervisors groups'.
   - id: 33333333-3333-4333-8333-333333333333
     display_name: Liaison (OpenDDIL brokered principal liaison.coalition - MAINTENANCE supervisor and document reviewer)
     groups:
-      - maint-approvers-edge-01     # 2026-10-20: actor-only (no cell); see groups.yaml
+      - openddil-supervisors        # 2026-12-13: the MAINTENANCE_SUPERVISOR / MAINTENANCE cell; see groups.yaml
       - maint-supervisors-edge-01   # 2026-10-17: actor-only (no cell); see groups.yaml
-      - maint-approvers-edge-02     # 2026-10-27: the edge-02 mirror, actor-only (no cell)
       - maint-supervisors-edge-02   # 2026-10-27: the edge-02 mirror, actor-only (no cell)
+    default:
+      persona: MAINTENANCE_SUPERVISOR
+      domains: [MAINTENANCE]
 
   # operator.atlantia's fixed id in OpenDDIL's realm (architect ruling 2026-10-16, item 5). It
   # holds one cell, MECHANIC·MAINTENANCE, through openddil-maintainers -- the group path, because
@@ -234,7 +230,7 @@ users:
   #
   # From 2026-10-17 it is also in maint-approvers-edge-01: in the dry run atlantia CHOOSES, and
   # choosing a disposition is maint_fault_propose's `decide` step (role: maintainer, audience
-  # maint_fault_approval:{tier}). bob stays in that group as the fallback.
+  # maint_fault_approval:{tier}).
   - id: 11111111-1111-4111-8111-111111111111
     display_name: Operator (OpenDDIL brokered principal operator.atlantia - MAINTENANCE mechanic)
     groups:
@@ -389,3 +385,14 @@ users:
   - id: svc:openddil
     display_name: openddil (service - iagent-openddil delegate client authz id)
     groups: []
+
+# One person's row is kept outside this repository, because it carries an id that is not
+# published. WHAT THAT ROW MAY GRANT is declared here and reviewed here; only the id is private.
+# `policy/sync/overlay_sync.py` refuses an overlay whose groups or default differ from this block,
+# whose row count differs, or whose id already appears in this tree. Nothing that reads this file
+# looks at this key but that tool and topaz_sync's warning (policy/README.md).
+private_overlay:
+  kind: users          # the only kind of row it may hold
+  rows: 1
+  groups: [openddil-maintainers, maint-approvers-edge-01, maint-approvers-edge-02]
+  default: {persona: MECHANIC, domains: [MAINTENANCE]}

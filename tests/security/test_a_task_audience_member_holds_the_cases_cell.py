@@ -99,10 +99,17 @@ def _pinned(tmp_path: Path) -> Path:
                                    "manufacturing-stewards", "mcp-callers"]  # bob's default cell needs aviation-stewards
         _user(d, LIAISON)["groups"] = ["maint-approvers-edge-01", "maint-supervisors-edge-01",
                                        "maint-approvers-edge-02", "maint-supervisors-edge-02"]
+        _user(d, LIAISON).pop("default", None)  # the repo's liaison now has a cell; this one pins the old cell-less one
         _user(d, ATLANTIA)["groups"] = ["openddil-maintainers", "maint-approvers-edge-01",
                                         "maint-approvers-edge-02"]
 
     _edit(pd / "users.yaml", pin)
+
+    def pin_grant(d):
+        # liaison was the only supervisor: the validator refuses a capability granted to an empty group
+        d["capabilities"]["mesh:s1000dFaultWalk"]["grant_to_groups"].remove("openddil-supervisors")
+
+    _edit(pd / "capability_grants.yaml", pin_grant)
     return pd
 
 
@@ -139,6 +146,12 @@ def test_the_baseline_only_shrinks():
     base = alc.load_baseline()
     assert base <= ORIGINAL_14, f"rows not in the original 14: {sorted(base - ORIGINAL_14)}"
     assert len(ORIGINAL_14) == 14 and len({a for a, _, _ in ORIGINAL_14}) == 8
+
+
+def test_the_baseline_is_empty_since_the_membership_change():
+    # 2026-12-13: all fourteen were cleared by a membership change. ORIGINAL_14 stays as the ceiling.
+    assert alc.load_baseline() == set()
+    assert not _real().failures
 
 
 def test_the_checked_audiences_are_counted_per_template():

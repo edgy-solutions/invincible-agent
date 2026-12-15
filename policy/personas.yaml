@@ -72,3 +72,8 @@ personas:
   # while the answer's VOICE read SUSTAINMENT_ENGINEER. Same note as SAFETY_ENGINEER above: a
   # label on the answer, not a filter on it; the DOMAIN half of the cell is what gates.
   - SUSTAINMENT_ENGINEER
+
+  # The OpenDDIL supervisor's answering persona (2026-12-13), granted with the MAINTENANCE domain
+  # by openddil-supervisors (groups.yaml). A label on the answer, not a filter on it; the DOMAIN half
+  # of the cell is what gates. No other registration is needed.
+  - MAINTENANCE_SUPERVISOR

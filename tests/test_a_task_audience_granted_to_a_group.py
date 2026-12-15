@@ -249,13 +249,14 @@ def test_every_real_audience_resolves_to_at_least_one_user():
         assert who, f"audience {a.key} routes to NOBODY"
 
 
-def test_the_maintenance_tier_audience_resolves_to_bob():
+def test_the_maintenance_tier_audience_resolves_to_erin():
     audiences, members = _real()
     by_key = {a.key: a for a in audiences}
     for key in ("maint_fault_approval:ORG",):
         a = by_key[key]
         assert a.grant_to == () and a.grant_to_groups == ("maintenance-tier-org",)
-        assert members["maintenance-tier-org"] == {"bob@example.com"}
+        # 2026-12-13: bob left (his cell is not a MAINTENANCE one); erin holds maintenance-mechanics.
+        assert members["maintenance-tier-org"] == {"erin@example.com"}
 
 
 def test_the_actor_group_grants_no_cell():
