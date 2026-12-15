@@ -1,5 +1,30 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.102 — 2026-12-15
+
+**0.4.102 is 0.4.101 (`24ed5d2c`) plus two changes: the revert of #807's two lines of wording (#815), and answer controls switched off in the sandbox with re-runs off with them (#817).** By Chris's decision with the architect of 2026-12-14, it is a small release cut from master, and nothing else is in it. #811, which was already on master, records a ruling in `docs/` and changes nothing that runs.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+| 1 | #811 | `10481124` | gov | Docs only: the ruling that a revoke never reports success while access remains |
+| 2 | #815 | `80265a59` | Lane 1 | Revert #807: the explain action's line and the knowledge-graph query's description go back to their 0.4.100 text |
+| 3 | #817 | `79fa2b0d` | Lane 1 | Answer controls off in the sandbox, and re-runs off with them |
+
+**Cortex:** `cortex-ui-0.4.11` at `233b4e06`, index `c5ce635e`, as in 0.4.100 and 0.4.101.
+
+**Before the roll:** Lane 1 shows Chris the rendered diff against the live release and rolls only on his yes, which covers the prime. Lane 1 tells OpenDDIL lane 02 when the roll starts and ends.
+
+**After the roll:** the six-leg check; the six asks, once each, reported whatever they say; and word to perf and cortex that the release is live.
+
+- **#807's wording is taken out again** (Lane 1, #815). 0.4.101's entry describes two lines: the explain action takes "a subject of any class as its topic", and the knowledge-graph query says what it answers. Both go back to their 0.4.100 text, and the test that sealed the new text is removed. 0.4.101 was never rolled, so the live prompts do not change. A corrected explain line was tested in three stages on 2026-12-15 and failed the third: of 408 calls, 5 questions moved down. It is not in this release.
+- **Answer controls are off in the sandbox, and re-runs with them** (Lane 1, #817). Cortex found that the controls are not connected: a changed setting snaps back and sends nothing. `answerControls` leaves the frontend's feature list, and `cortexBff.rerun.enabled` goes to `false`, because re-runs are never on without the controls. Both come back together with cortex-ui 0.4.12, in a later release. The seal now checks that the sandbox renders both off, and that re-runs are never on without the controls.
+
+**Known issues:**
+- **Three network-policy expiry tests are red on master.** The direct-caller exceptions and the presentation engine's exception in `values-sandbox.yaml` carry a backstop of 2026-12-14. The gate is off in the sandbox, so nothing changes at runtime. By Chris's decision, they are recorded as known reds that expire on 2026-12-22, and saf and gov propose, in #823 for 0.4.103, renewing or retiring each exception.
+- **A question with several parts is routed to one action**, as in 0.4.100.
+- **A finance figure "to date" counts only the window that was asked for**, as in 0.4.101. #799 repairs it in 0.4.103.
+- **Re-runs and answer controls are unavailable** until cortex-ui 0.4.12.
+
 ## 0.4.101 — 2026-12-14
 
 **0.4.101 is 0.4.100 (`39f34c04`) plus the 16 merges below, `39f34c04..5f243a12`, in the order they landed.** Each merged at a head that carried gov's approval; #790 changes only this file and needed none. The architect accepted the list as it stands on 2026-12-14, and ruled the same day that #807's two-line wording goes into this cut. The cortex pin does not move. 0.4.100 is the live release.
