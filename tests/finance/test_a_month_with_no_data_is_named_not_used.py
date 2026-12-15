@@ -136,3 +136,23 @@ def test_3_a_program_with_every_month_states_its_window_as_before(ask, fn, windo
     env = _ok(ask(fn, window))
     assert env["window"] == used
     assert "nothing is reported" not in env["window_note"]
+
+
+# -- 4. no input carries a month with ONE of the two measures (gov, #820 review) -------------------------
+# `_periods_holding_data` counts a month that has a BCWP or an ACWP, and "or" -> "and" survives every test
+# above, because the engine never computes over such a month. An asset's contract must declare the measure
+# columns `nullable: false` (`asset_inputs`, the contract check) and a null among a read's rows is refused
+# before any fact is built; the seed is checked whole at startup. These cases are that refusal on the
+# asset, naming the column: a month with one measure is never a month the window could keep or name.
+
+@pytest.mark.parametrize("blank", ["bcwp", "acwp"])
+@pytest.mark.parametrize("fn", BOTH)
+def test_4_an_asset_month_with_one_measure_is_refused_naming_the_column(ev_world, over_the_asset, blank, fn):
+    frame = _two_programs(frame_of(), ev_world.contract)
+    serve(ev_world, frame.with_columns(pl.when(pl.col("period") == GAP).then(None).otherwise(pl.col(blank))
+                                       .alias(blank)))
+    status, env = over_the_asset(fn, ["FY26-02", "FY26-03", "FY26-04"])
+    assert status == 502, env
+    assert env["detail"]["error"] == "asset_contract_violation"
+    assert env["detail"]["rule"] == "null_value"
+    assert env["detail"]["message"] == f"null value(s) in column {blank}"
