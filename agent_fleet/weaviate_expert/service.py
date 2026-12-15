@@ -176,6 +176,13 @@ def _can_read_document(caller_email: str, source_id: str) -> bool:
 #      one Sources card. The GATE is unaffected: it keys on source_url/uri/doc_id, never the uuid.
 #   4. An ABSENT collection is "No relevant information" on the ON path (the reader answers
 #      `empty`). OFF, the driver raises and the tool returns its error string.
+#   5. The filter list in the prompt (`fetch_weaviate_schema`) follows the same flag. ON, it is
+#      read through `MeshVectors.fields`, on the caller's behalf: an EMPTY caller gets no list
+#      (the text says no caller was named), where OFF reads it for anyone. On the ON path that
+#      caller's every search is refused anyway (difference 1).
+#   6. ON, a schema that cannot be read says why in the reader's words (`fields(...)`'s detail),
+#      where OFF carries the driver's exception text. The line's opening is the same on both.
+#      A collection that is read lists the same lines on both paths.
 _KNOWLEDGE_VIA_MESH_RAW = os.getenv("KNOWLEDGE_SEARCH_VIA_MESH")
 # Unset -> ON. A SET value (even empty) is parsed as written, so "" and "false" turn it off.
 KNOWLEDGE_SEARCH_VIA_MESH = (
@@ -275,6 +282,16 @@ def _search_direct(weaviate_client, collection_name: str, domain_label: str,
     return list(response.objects)
 
 
+def _mesh_vectors(weaviate_client) -> WeaviateVectors:
+    """The fleet's `MeshVectors` reader over Engine W's client. `for_client` takes the driver's
+    filter and metadata classes from the driver, so the mesh path here names neither."""
+    return WeaviateVectors.for_client(
+        client=weaviate_client,
+        embed=observe_query_embedding,
+        report=lambda m: print(f"[Engine W] mesh knowledge search: {m}", flush=True),
+    )
+
+
 def _search_via_mesh(weaviate_client, collection_name: str, domain_label: str,
                      semantic_query: str, metadata_filters, caller_email: str) -> list:
     """The same search through `MeshVectors.nominate`. Raises on a refusal or a failure; the tool
@@ -287,14 +304,7 @@ def _search_via_mesh(weaviate_client, collection_name: str, domain_label: str,
     caller: `retrieve_gated_chunks` raises the named `CallerRequired` first, so the live tool can
     answer a refusal that says what is missing instead of the generic error string.
     """
-    impl = WeaviateVectors(
-        client=weaviate_client,
-        embed=observe_query_embedding,
-        filters=wvc.query.Filter,
-        metadata=wvc.query.MetadataQuery,
-        report=lambda m: print(f"[Engine W] mesh knowledge search: {m}", flush=True),
-    )
-    result = impl.nominate(
+    result = _mesh_vectors(weaviate_client).nominate(
         # Declared a person, as engine-o's class pool does: `user_email` is the end user's
         # entitlement key, threaded from the supervisor's specialist dispatch.
         Initiator(subject=caller_email, kind="person"),
@@ -395,19 +405,42 @@ def get_weaviate_client():
     _GLOBAL_WEAVIATE_CLIENT = create_weaviate_client()
     return _GLOBAL_WEAVIATE_CLIENT
 
-def fetch_weaviate_schema(weaviate_client, collection_name: str) -> str:
-    """Fetches the live metadata properties available in Weaviate."""
+def fetch_weaviate_schema(weaviate_client, collection_name: str, caller_email: str = "") -> str:
+    """The metadata properties the collection declares, as the prompt's filter list.
+
+    Follows KNOWLEDGE_SEARCH_VIA_MESH, like the search: ON reads through `MeshVectors.fields`
+    on the caller's behalf, OFF is the incumbent driver walk. Differences 5 and 6 beside the flag.
+    """
+    if KNOWLEDGE_SEARCH_VIA_MESH:
+        return _schema_via_mesh(weaviate_client, collection_name, caller_email)
+    return _schema_direct(weaviate_client, collection_name)
+
+
+def _schema_lines(collection_name: str, fields) -> str:
+    """One text for both paths: `fields` is (name, type name) pairs."""
+    properties = [f"- {name} (Type: {type_name})" for name, type_name in fields]
+    return f"Available Metadata Filters for {collection_name}:\n" + "\n".join(properties)
+
+
+def _schema_via_mesh(weaviate_client, collection_name: str, caller_email: str) -> str:
+    if not (caller_email or "").strip():
+        return "Could not fetch Weaviate schema: the request names no caller"
+    # `fields` answers an outcome and does not raise for a person: nothing to catch here.
+    result = _mesh_vectors(weaviate_client).fields(
+        Initiator(subject=caller_email, kind="person"), collection=collection_name)
+    if result.outcome in ("failed", "unreachable"):
+        return f"Could not fetch Weaviate schema: {result.detail}"
+    return _schema_lines(collection_name,
+                         [(row.name, row.data_type) for row in (result.rows or ())])
+
+
+def _schema_direct(weaviate_client, collection_name: str) -> str:
+    """The incumbent: the collection's properties read off the driver."""
     try:
         collection = weaviate_client.collections.get(collection_name)
         config = collection.config.get()
-        
-        # Extract the property names and their data types
-        properties = []
-        for prop in config.properties:
-            properties.append(f"- {prop.name} (Type: {prop.data_type.name})")
-            
-        schema_str = f"Available Metadata Filters for {collection_name}:\n" + "\n".join(properties)
-        return schema_str
+        return _schema_lines(collection_name,
+                             [(prop.name, prop.data_type.name) for prop in config.properties])
     except Exception as e:
         return f"Could not fetch Weaviate schema: {str(e)}"
 
@@ -445,7 +478,8 @@ async def query_knowledge(ctx: Context, request: Dict[str, Any]) -> Dict[str, An
 
     # Fetch Weaviate schema dynamically via Restate
     async def fetch_weaviate_schema_task() -> str:
-        return await asyncio.to_thread(fetch_weaviate_schema, weaviate_client, doc_collection_name)
+        return await asyncio.to_thread(
+            fetch_weaviate_schema, weaviate_client, doc_collection_name, caller_email)
         
     weaviate_schema_string = await ctx.run("fetch-weaviate-schema", fetch_weaviate_schema_task)
 
