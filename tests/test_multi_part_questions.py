@@ -108,3 +108,24 @@ def test_a_row_that_groups_or_filters_says_it_needs_a_dataset(row):
 @each_row
 def test_a_row_that_cannot_run_says_why(row):
     assert row["runnable"] is not bool(row.get("not_runnable_because"))
+
+
+# The architect's ruling of 14 Dec, resolving a conflict with baseline-563: a plural child named
+# through a program is asked of the child class, as the owner-reviewed baseline has it. The ruling
+# names F2 and F5 only, so nothing else is pinned here. Each pin names the baseline row of the same
+# shape that the ruling followed, so the pin fails if that row stops saying so.
+FIN = "http://invincible-agent/fin#"
+RULED_SUBJECTS = {
+    "mp-F2": (FIN + "FundingLine", "t2-finFundingStatus-fin-FundingLine-1-fx"),
+    "mp-F5": (FIN + "ControlAccount", "t4-finVarianceDrivers-fin-ControlAccount-2-fx"),
+}
+
+
+@pytest.mark.parametrize("row_id", sorted(RULED_SUBJECTS))
+def test_a_ruled_subject_is_the_child_class_the_baseline_expects(row_id):
+    subject, witness = RULED_SUBJECTS[row_id]
+    baseline = yaml.safe_load(
+        (ROOT / "tests/eval/question_sets/baseline-563.yaml").read_text(encoding="utf-8"))
+    witnessed = [r["expect"]["subject_uri"] for r in baseline if r["id"] == witness]
+    assert witnessed == [subject], f"{witness} no longer expects {subject}"
+    assert {r["id"]: r for r in ROWS}[row_id]["expect"]["subject_uri"] == subject
