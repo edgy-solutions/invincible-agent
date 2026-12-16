@@ -1658,7 +1658,8 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
             if takes_window:
                 resolution = _window_statement(asked_window, exact_window, [one for _, one in states], source,
                                                params.get("program_id"))
-                _refuse_a_window_with_nothing_read(resolution, source, params.get("program_id"))
+                # NO `_refuse_a_window_with_nothing_read` HERE: a grouped read is of the asset only, which refuses
+                # an empty window itself, at the read or in `_in_the_resolved_periods`, in the same words.
                 if phrased:
                     fparams = {**fparams, "window": resolution.periods}
                     states = _in_the_resolved_periods(states, source, resolution.periods, params.get("program_id"),
