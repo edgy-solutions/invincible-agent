@@ -12,7 +12,7 @@ byte-identical content. The sha256 of the reasoning field is recorded as evidenc
    form one Eulerian circuit over 27 edges (28 calls; the first is an unjudged primer), with no
    unload or new salt inside the phase, so the cache carries across. Predecessor offsets 1, 2 and 4
    in file order. Across the committed set any two prompts share 530-568 characters of opening text,
-   and same-family predecessors add at most 38, so predecessor family is not what varies. Each
+   and pairs within one family share 530-535, so predecessor family is not what varies. Each
    history call records `shared_prefix_chars`: the length of the common prefix of the predecessor's
    and this prompt's flattened messages (null for the primer).
 4. **load**: rounds of 5 distinct prompts sent concurrently equal F1 (4 rounds, 20 calls, each prompt
