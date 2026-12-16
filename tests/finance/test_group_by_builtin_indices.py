@@ -36,8 +36,8 @@ def served(build, monkeypatch):
     or not (the control). The state-row fixtures of slice 3 sit beside it, unused."""
     def make(variant="prog", *, opted=True, **kw):
         post = build(variant, **kw)
-        monkeypatch.setitem(engine.SOURCES, FN, SHIPPED if opted else _row(group_by_max=0, filterable=False))
-        assert opted == (engine.SOURCES[FN].controls == ("group_by", "filter"))  # the shipped row opts in
+        monkeypatch.setitem(engine.SOURCES, FN, SHIPPED if opted else _row(group_by_max=0, filterable=False, condition_indices=()))
+        assert opted == (engine.SOURCES[FN].controls == ("group_by", "filter", "every_period"))  # the shipped row opts in
         return post
     return make
 
