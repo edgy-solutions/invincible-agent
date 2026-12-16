@@ -174,6 +174,11 @@ def derived_ingest_timeout(manifest=None) -> int:
     return int(batches * _SECONDS_PER_SLOT * _QUEUE_MARGIN)
 
 
+def graph_only(entry: dict) -> bool:
+    """True when doc-tools must load this entry into Jena only (no vector or Neo4j writes)."""
+    return entry.get("vectorize", True) is False
+
+
 CANONICAL_TTL_MANIFEST = [
     # ----- LAYER 1: MAINTENANCE (the operating domain the routing matrix exercises) -----
     {
@@ -182,6 +187,10 @@ CANONICAL_TTL_MANIFEST = [
         "s3_key": "maintenance/IOF_Core.rdf",
         "url": "https://raw.githubusercontent.com/iofoundry/ontology/master/core/Core.rdf",
         # IOF upstream; pin to a SHA once we have a known-good ref.
+        # Graph only. The same upstream file is loaded as IOF_Core_sustainment,
+        # which owns the vector and Neo4j rows. This entry stays in the
+        # MAINTENANCE Jena graph, which Engine O's MAINTENANCE class queries read.
+        "vectorize": False,
     },
     {
         "domain": "MAINTENANCE",
@@ -956,15 +965,18 @@ def upload_canonical_ttls() -> None:
             # ingest 2026-06-19.
             #
             # Pass the bare keys; boto3 adds the one prefix; reader finds them.
+            metadata = {
+                "domain": domain,
+                "source-url": source_metadata,
+                "canonical-name": name,
+            }
+            if graph_only(entry):
+                metadata["vectorize"] = "false"
             s3.put_object(
                 Bucket=bucket,
                 Key=s3_key,
                 Body=data,
-                Metadata={
-                    "domain": domain,
-                    "source-url": source_metadata,
-                    "canonical-name": name,
-                },
+                Metadata=metadata,
             )
             print(f"    [OK] → s3://{bucket}/{s3_key} ({len(data)} bytes)")
         except Exception as e:
@@ -1440,6 +1452,9 @@ def trigger_ingest_jobs(*, wait: bool = False, wait_timeout: int = 1800,
         s3_key = entry["s3_key"]
         partition_key = s3_key.replace("/", "__")
         file_url = _ontology_file_url(entry)
+        extra_metadata = {"domain": domain}
+        if graph_only(entry):
+            extra_metadata["vectorize"] = "false"
 
         # Register the partition key first. Errors here are non-fatal —
         # the sensor may have beaten us to it, and DuplicateDynamicPartitionError
@@ -1501,13 +1516,13 @@ def trigger_ingest_jobs(*, wait: bool = False, wait_timeout: int = 1800,
                             "ingest_ontology_to_jena": {
                                 "config": {
                                     "file_url": file_url,
-                                    "extra_metadata": {"domain": domain},
+                                    "extra_metadata": dict(extra_metadata),
                                 }
                             },
                             "sync_jena_ontologies_to_neo4j": {
                                 "config": {
                                     "file_url": file_url,
-                                    "extra_metadata": {"domain": domain},
+                                    "extra_metadata": dict(extra_metadata),
                                 }
                             },
                         }
