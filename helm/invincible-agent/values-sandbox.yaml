@@ -827,7 +827,10 @@ cortexUi:
     # cortexBff.rerun.enabled below. Cortex 0.4.9 (pinned since 0.4.99) draws a card's settings as
     # live controls (cortex d90902b). The server half is the re-run, and its fix for a setting's
     # label and display value (#742) is in 0.4.99.
-    VITE_FEATURES: "canvasExport,ingest,promotionRuns,reviewExport,exportRange,answerControls"
+    # 2026-12-14 (Chris, with the architect): `answerControls` is OFF again for 0.4.102. Cortex
+    # found the controls are not connected: a changed setting snaps back and sends nothing. The
+    # fix is cortex-ui 0.4.12, in a later release. cortexBff.rerun goes off with it (below).
+    VITE_FEATURES: "canvasExport,ingest,promotionRuns,reviewExport,exportRange"
     # 2026-10-10, rev 186b: cortex #6 sends `frontend_version` on /interview/stream only when this
     # is "true" (docker-entrypoint.sh at 865c080 filters it to "true"/""). Its platform half, IA
     # #27, rolled in 186 and reads a request with or without it, so this is the switch, not a
@@ -871,8 +874,11 @@ cortexBff:
   # Step 2 re-run of one card (2026-12-12, architect via Chris). This serves the controls block, the
   # re-run field on /orchestrate and the values search. It is on with cortex's `answerControls`
   # (frontend env above), and never ahead of it. The per-person limit stays at the base default, 2.
+  # 2026-12-14: OFF for 0.4.102, with `answerControls` (see above). The rule is that re-runs are
+  # never on without the controls, so turning the controls off turns this off in the same roll.
+  # It goes back on with them, with cortex-ui 0.4.12.
   rerun:
-    enabled: true
+    enabled: false
   # CPU limit 2, not the base 500m. One GET /me/entitlements costs ~2.6 s of CPU: ~37 Topaz directory
   # calls, each building its own httpx.Client. At 500m the pod was throttled in 40% of periods, and the
   # UI's 15 s entitlements timeout expired on every attempt (2026-11-12 incident). At 2 it was 4%.
