@@ -8202,6 +8202,23 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
                 f"argument to this verb rather than the thing it operates on, so a question "
                 f"naming the subject is served by this verb when it asks about {input_uri}"
             )
+        elif _compat == "universal" and input_uri:
+            # ADMITTED BY THE UNIVERSAL-REFERENT LEG (LEG 3): the verb takes ANY class as its
+            # topic, so "operates on <its input class>" is false of the subject in hand, the
+            # same trap as the referent branch above. `mesh:explain` is the one verb this
+            # reaches today, and its input class is mesh:DocPage. Measured in the stage-1
+            # action-qualifier census of 2026-12-16: under "operates on DocPage", 61 of 76
+            # computing calls on 12 questions declined explain for no action.
+            #
+            # The condition ("when the question asks what that subject is or what it means")
+            # and the NOT-clause are the corrected line of 2026-12-14. It was never measured
+            # alone; this draft is measured by the stage-2 declared examples and merged only
+            # after that take.
+            desc_bits.append(
+                f"takes a subject of any class as its topic when the question asks what that "
+                f"subject is or what it means, and answers from {input_uri}. NOT for a what-if "
+                f"question, a comparison, or finding which document covers something"
+            )
         elif input_uri:
             inh = _inheritance_phrase(input_uri)
             if inh:
