@@ -82,6 +82,19 @@ def test_3_no_window_still_answers_over_the_seed(declared, monkeypatch):
     assert env["window"] == ALL[:6]
 
 
+# -- 3b. nothing resolved: a program with no reported period, asked with no window, answers as it did ----------
+#: Measured 2026-12-16 before this test was written: over a seed with no fact, each answers 200 with no window
+#: stated. The refusal has nothing to read here (`_resolve_window` gives None), and must not stand in the way.
+
+@pytest.mark.parametrize("fn", ["fin_burn_rate", "fin_tcpi"])  # the single-state call site; the declared one
+def test_3_a_program_with_no_reported_period_and_no_window_answers_as_before(declared, monkeypatch, fn):
+    monkeypatch.setattr(engine, "can_view_program", lambda *a, **k: True)
+    monkeypatch.setattr(engine.STATE, "facts", [])
+    status, env = over_the_seed(fn)
+    assert status == 200, env
+    assert env.get("window") is None and env["rows"] == []
+
+
 # -- 4. a seed fact with a measure missing is named, never a TypeError ---------------------------------------
 
 @pytest.mark.parametrize("measure", ["bcws", "bcwp", "acwp"])
