@@ -343,3 +343,12 @@ def test_CONTROL_AN_ENTRY_THE_RENDER_DOES_NOT_CARRY_IS_FOUND(on, bare):
     an entry written here but not in the values is a flow cut even with it."""
     faults = _entry_faults(on, bare, {"central-gateway": [{"store": "neo4j", "via": "NEO4J_URI"}]})
     assert len(faults) == 1 and "cut even with the entry" in faults[0], faults
+
+
+def test_CONTROL_AN_ENTRY_UNDER_A_COMPONENT_THE_RENDER_LACKS_IS_FOUND(on, bare):
+    """An entry keyed by a component no workload carries: a renamed or retired component would
+    otherwise check nothing, because there is no pod to read the key from."""
+    caller = "a-component-no-workload-carries"
+    assert not [p.name for p in on.pods if _component(p) == caller], "the precondition does not hold"
+    faults = _entry_faults(on, bare, {caller: [{"store": "postgresql", "via": "DATABASE_URL"}]})
+    assert len(faults) == 1 and "no workload" in faults[0], faults
