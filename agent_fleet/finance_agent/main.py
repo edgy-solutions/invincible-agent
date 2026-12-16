@@ -1715,6 +1715,10 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
             if len(parts) <= 1 and fn in measures.SUMMARY else {}
         ),
         **({"limits": {"max_rows": asset_inputs.drill_max_rows()}} if opens else {}),
+        # THE COMBINED INDEX OVER THE ROWS ANSWERED (F5): every period and group the rows give,
+        # summed. Absent when there are no rows, and for every other verb.
+        **({"combined": _cb} if fn == "fin_performance_indices"
+           and (_cb := measures.performance_indices_combined(rows)) is not None else {}),
         # A BUILT-IN ROW'S RESTATEMENTS (Q6), filled from the rows above and ABSENT WHEN THE ROW
         # DECLARES NONE: same absent-means-silent rule. A sentence the rows cannot fill is named
         # under `explanations_withheld`, never served partly filled.

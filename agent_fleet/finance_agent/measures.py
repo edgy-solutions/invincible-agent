@@ -1270,6 +1270,49 @@ def fin_performance_indices(
     )
 
 
+def performance_indices_combined(rows: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """The cost and schedule indices over ALL the rows an answer gives, or None where it has none.
+
+    THE SUM OF THE ROWS' OWN QUANTITIES, over the periods and the groups answered, NEVER TO DATE.
+    A consumer can check it against the rows: `bcws`, `bcwp` and `acwp` are those columns added
+    up (the `_exact` strings, in Decimal), and the indices are `_ratio` of the sums. It is not
+    `cum_cpi`, which runs from the start of the data; this answers "their combined CPI over
+    these periods". `groups` counts the distinct `group` dicts (an ungrouped answer is one).
+
+    THE PROJECTOR DOES NOT CARRY IT YET: `_PROJECTED_ARCHETYPES` in presentation_agent/main.py
+    does not name this key, so no card shows it until that seam is declared, a separate change.
+    """
+    if not rows:
+        return None
+
+    def total(field: str) -> Decimal:
+        return sum(
+            (Decimal(r[f"{field}_exact"]) if r.get(f"{field}_exact") is not None else Decimal(str(r[field]))
+             for r in rows),
+            Decimal(0),
+        )
+
+    bcws, bcwp, acwp = total("bcws"), total("bcwp"), total("acwp")
+    groups = {tuple(sorted((r.get("group") or {}).items())) for r in rows}
+    combined = {
+        "periods": list(dict.fromkeys(r["period"] for r in rows)),
+        "groups": len(groups),
+        "bcws": bcws,
+        "bcwp": bcwp,
+        "acwp": acwp,
+        "cost_variance": bcwp - acwp,
+        "schedule_variance": bcwp - bcws,
+        "cpi": _ratio(bcwp, acwp),
+        "spi": _ratio(bcwp, bcws),
+        "amount_unit": rows[0].get("amount_unit"),
+    }
+    return _emit_money(
+        [combined],
+        money_fields=("bcws", "bcwp", "acwp", "cost_variance", "schedule_variance"),
+        ratio_fields=("cpi", "spi"),
+    )[0]
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 4. fin_burn_rate  ->  fin:BurnRateSeries                          (PERIOD_SERIES)
 # ─────────────────────────────────────────────────────────────────────────────
