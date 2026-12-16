@@ -8,6 +8,7 @@
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
+| — | #823 | — | saf | The network-policy exceptions that expired on 2026-12-14 are renewed to 2027-03-14 or retired (cortex-ui's keycloak entry), and each is checked against the render; the gate stays off in the sandbox |
 
 ## 0.4.102 — 2026-12-15
 

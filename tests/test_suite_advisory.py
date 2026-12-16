@@ -232,10 +232,3 @@ def test_control_an_entry_without_expiry_never_expires(tmp_path):
     assert "`tests/x.py::test_a`" in _section(p.stdout, "### Known reds")
     assert "none" in _section(p.stdout, "### New reds")
     assert "none" in _section(p.stdout, _EXPIRY_HEAD)
-
-
-def test_the_three_network_policy_known_reds_expire_on_the_22nd():
-    known = _module().parse_known((_SCRIPT.parent.parent / "tests" / "known_reds.txt").read_text(encoding="utf-8"))
-    mine = {e: c for e, c in known.items() if "network-policy exceptions" in c}
-    assert len(mine) == 3
-    assert all("expires 2026-12-22" in c for c in mine.values())
