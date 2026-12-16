@@ -587,7 +587,6 @@ def test_no_path_derived_domains(driver):
     # wrong domain because the writer that wrote it is gone). Listing
     # them here is a banked-not-blocked declaration.
     KNOWN_RESIDUE_EXEMPT = {
-        "mro/IOF_Core.rdf",
         "mro/MIL_Unified.ttl",
         "mro/Munitions.ttl",
         "sustainment/PCN_PDN_Extension.ttl",
