@@ -279,6 +279,8 @@ class SourceRow:
     #: True when it declares `filter`. Only a groupable built-in's row may (`GROUPABLE_BUILTINS`).
     group_by_max: int = 0
     filterable: bool = False
+    #: The indices the row's `every_period` condition may read (`("cpi", "spi")`); () = it declares none.
+    condition_indices: tuple[str, ...] = ()
     #: The unit the verb's answer is in, declared by the row: the seed's literal code on a `source: seed`
     #: row, `contract` on a `source: asset` row (the dataset contract's currency). "" = the verb answers no
     #: unit (a ratio, a lookup).
@@ -286,8 +288,9 @@ class SourceRow:
 
     @property
     def controls(self) -> tuple[str, ...]:
-        """The control params this row declares, in the order `group_by`, `filter`."""
-        return (*(("group_by",) if self.group_by_max else ()), *(("filter",) if self.filterable else ()))
+        """The control params this row declares, in the order `group_by`, `filter`, `every_period`."""
+        return (*(("group_by",) if self.group_by_max else ()), *(("filter",) if self.filterable else ()),
+                *(("every_period",) if self.condition_indices else ()))
 
 
 @dataclass(frozen=True)
@@ -708,8 +711,27 @@ def _seed_controls_refusal(mid: str) -> str:
     return f"row {mid!r}: group_by/filter on a source: seed row; the seed has no dimensions"
 
 
-def _builtin_controls(mid: str, raw: dict) -> tuple[int, bool]:
-    """`(group_by max, filterable)` of a built-in's `inputs`: a mapping with the one key `params`, whose keys are
+#: The indices an `every_period` condition may read: the PERIOD indices, never the to-date ones.
+CONDITION_INDICES = ("cpi", "spi")
+
+
+def _condition_indices(mid: str, decl: Any, group_by_max: int) -> tuple[str, ...]:
+    """The `indices` of an `every_period: {indices: [...]}` declaration. ValueError names the row and the key."""
+    if not group_by_max:
+        raise ValueError(f"row {mid!r}: inputs.params.every_period needs inputs.params.group_by: "
+                         f"a condition across groups needs groups")
+    if not isinstance(decl, dict) or set(decl) != {"indices"}:
+        raise ValueError(f"row {mid!r}: inputs.params.every_period is {decl!r}; it is {{indices: [...]}} and nothing else")
+    idx = decl["indices"]
+    if (not isinstance(idx, list) or not idx or any(not isinstance(i, str) or i not in CONDITION_INDICES for i in idx)
+            or len(set(idx)) != len(idx)):
+        raise ValueError(f"row {mid!r}: inputs.params.every_period.indices is {idx!r}; it is a non-empty list "
+                         f"drawn from {list(CONDITION_INDICES)}")
+    return tuple(idx)
+
+
+def _builtin_controls(mid: str, raw: dict) -> tuple[int, bool, tuple[str, ...]]:
+    """`(group_by max, filterable, condition indices)` of a built-in's `inputs`: a mapping with the one key `params`, whose keys are
     only the control params, checked as a declared row's are. Only `GROUPABLE_BUILTINS`, and never over the seed."""
     if mid not in GROUPABLE_BUILTINS:
         raise ValueError(f"measure_id {mid!r}: group_by/filter on a built-in: only {sorted(GROUPABLE_BUILTINS)}")
@@ -719,11 +741,14 @@ def _builtin_controls(mid: str, raw: dict) -> tuple[int, bool]:
     if not isinstance(inputs, dict) or set(inputs) != {"params"} or not isinstance(inputs["params"], dict):
         raise ValueError(f"row {mid!r}: inputs on a built-in is {{params: {{group_by, filter}}}} and nothing else; "
                          f"it carries {sorted(inputs) if isinstance(inputs, dict) else inputs!r}")
-    other = sorted(set(inputs["params"]) - set(_CONTROL_PARAMS))
+    other = sorted(set(inputs["params"]) - set(_CONTROL_PARAMS) - {"every_period"})
     if other:
         raise ValueError(f"row {mid!r}: inputs.params carries {other}; a built-in's row declares only "
-                         f"{list(_CONTROL_PARAMS)}")
-    return _check_controls(mid, inputs["params"], False, True)
+                         f"{[*_CONTROL_PARAMS, 'every_period']}")
+    group_by_max, filterable = _check_controls(mid, inputs["params"], False, True)
+    indices = (_condition_indices(mid, inputs["params"]["every_period"], group_by_max)
+               if "every_period" in inputs["params"] else ())
+    return group_by_max, filterable, indices
 
 
 def _check_controls(mid: str, params: dict, series_dataset: bool,
@@ -1130,12 +1155,14 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         if extras and not listed:
             raise ValueError(f"a built-in's row carries {', '.join('`'+k+'`' for k in sorted(extras))} only with `name` and "
                              f"`description`: they describe a listing, and this row lists nothing")
-        group_by_max, filterable = _builtin_controls(raw["measure_id"], raw) if "inputs" in raw else (0, False)
+        group_by_max, filterable, condition_indices = (
+            _builtin_controls(raw["measure_id"], raw) if "inputs" in raw else (0, False, ()))
         source_fields = _source(raw)
         return SourceRow(raw["measure_id"], *source_fields, unit=_unit(raw, source_fields[0]),
                          name=raw.get("name", "").strip(), description=raw.get("description", "").strip(),
                          explanations=explanations, default_version=default_version,
-                         group_by_max=group_by_max, filterable=filterable, **extras)
+                         group_by_max=group_by_max, filterable=filterable,
+                         condition_indices=condition_indices, **extras)
     moved = sorted(k for k in _MOVED_OUTPUT_KEYS if isinstance(raw.get("outputs"), dict)
                    and k in raw["outputs"])
     if moved:

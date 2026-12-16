@@ -53,6 +53,7 @@ try:  # flat in the image (/app), packaged in the repo — see §5 of the engine
     import export_dates
     import export_profiles
     import grouping
+    import index_condition
     import instance_overlays
     import lookups
     import measure_verbs
@@ -78,6 +79,7 @@ except ImportError:
     from agent_fleet.finance_agent import export_dates
     from agent_fleet.finance_agent import export_profiles
     from agent_fleet.finance_agent import grouping
+    from agent_fleet.finance_agent import index_condition
     from agent_fleet.finance_agent import instance_overlays
     from agent_fleet.finance_agent import lookups
     from agent_fleet.finance_agent import measure_verbs
@@ -1551,6 +1553,20 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
     opt = _builtin_row(fn)
     opted = opt is not None and bool(opt.controls)
     named = opted and any(k in params for k in grouping.CONTROL_PARAMS)
+    # `every_period`, when the row declares it: parsed BEFORE any read, and it needs a `group_by`. Stripped
+    # from `fparams` here, so the measure function never sees it. A row that declares none leaves it in
+    # `fparams`, where the call refuses it as it refuses any param the verb does not take (400).
+    condition: Optional[index_condition.Condition] = None
+    condition_report: Optional[dict[str, Any]] = None
+    if opt is not None and opt.condition_indices and index_condition.PARAM in params:
+        fparams = {k: v for k, v in fparams.items() if k != index_condition.PARAM}
+        try:
+            condition = index_condition.parse(params[index_condition.PARAM], opt.condition_indices)
+        except grouping.Refused as exc:
+            raise HTTPException(status_code=422, detail=exc.detail) from exc
+        if not params.get("group_by"):
+            raise HTTPException(status_code=422, detail={"refused": "condition_needs_group_by",
+                                                         "param": index_condition.PARAM})
     group_by: list[str] = []
     filters: list[dict[str, Any]] = []
     contract = None
@@ -1614,6 +1630,8 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
                     part = [{"period": r["period"], "group": dict(group),
                              **{k: v for k, v in r.items() if k != "period"}} for r in part]
                 parts.append(part)
+            if condition is not None:  # keep the groups that hold in every period; the report says so
+                parts, condition_report = index_condition.apply(parts, condition)
             rows = [r for part in parts for r in part]
             state = None
         else:
@@ -1715,6 +1733,9 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
             if len(parts) <= 1 and fn in measures.SUMMARY else {}
         ),
         **({"limits": {"max_rows": asset_inputs.drill_max_rows()}} if opens else {}),
+        # THE CONDITION `every_period` APPLIED, with what it kept: present whenever it was, even when no group
+        # meets (then `rows` is empty and there is no `combined`). `combined` below is over the rows AFTER it.
+        **({"condition": condition_report} if condition_report is not None else {}),
         # THE COMBINED INDEX OVER THE ROWS ANSWERED (F5): every period and group the rows give,
         # summed. Absent when there are no rows, and for every other verb.
         **({"combined": _cb} if fn == "fin_performance_indices"

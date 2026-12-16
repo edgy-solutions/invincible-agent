@@ -834,9 +834,12 @@ def _composer_dicts(name: str) -> list[ast.Dict]:
 # `combined` (fin_performance_indices only: the indices over every row the answer gives, absent when it
 # gives none): the same conditional spread, reading no table; its values are asserted in
 # tests/finance/test_the_combined_index_is_over_the_rows_answered.py.
+# `condition` (fin_performance_indices only: the `every_period` condition as applied, with the groups it kept;
+# present whenever it was asked, even when no group meets): the same conditional spread, reading no table;
+# its values are asserted in tests/finance/test_an_index_condition_holds_in_every_period.py.
 _SCALAR_SPREAD = frozenset({"version", "version_source", "grain", "controls", "value_unit",
                             "window", "window_source", "window_asked", "window_note",
-                            "window_phrases_unread", "combined"})
+                            "window_phrases_unread", "combined", "condition"})
 
 
 def _scalar_spread_keys(builder: ast.Dict) -> set[str]:
