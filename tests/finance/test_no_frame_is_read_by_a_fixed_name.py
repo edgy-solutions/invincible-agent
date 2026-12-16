@@ -73,6 +73,8 @@ ALLOW: dict[tuple[str, str, str], str] = {
         "a key of the built-in's answer row (a grouped row keeps `period` first), not a dataset frame column",
     ('main.py', '_declared_envelope', 'period'):
         "a key of run_declared's answer row (a grouped row keeps `period` first), not a dataset frame column",
+    ('measures.py', 'performance_indices_combined', 'period'):
+        "a key of the performance indices' answer row (index_series.build's literal `period`), not a dataset frame column",
     ('main.py', '_drill_read', 'program_id'):
         "a wire / value-param key (the request's `program_id`, a drill value's params), not a frame column",
     ('main.py', '_drill_read_builtin', 'program_id'):
