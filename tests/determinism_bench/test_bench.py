@@ -296,3 +296,136 @@ def test_examples_clean(name):
     text = (PKG / name).read_text(encoding="utf-8")
     assert not re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", text)
     assert not re.search(r"https?://(?!model-host\.invalid)", text)
+
+
+class Unreachable(Fake):
+    """Fake whose one failing route raises a ConnectError that carries the full URL, as a real client would."""
+
+    def __init__(self, fail_path, fail_method, **kw):
+        super().__init__(**kw)
+        self.fail_path, self.fail_method = fail_path, fail_method
+
+    async def __call__(self, req):
+        if req.url.path == self.fail_path and req.method == self.fail_method:
+            raise httpx.ConnectError(f"cannot reach {req.url}")
+        return await super().__call__(req)
+
+
+@pytest.mark.parametrize("path,method", [("/v1/chat/completions", "POST"), ("/api/version", "GET"),
+                                         ("/api/generate", "POST"), ("/api/ps", "GET")])
+def test_address_never_leaks_from_errors(tmp_path, capsys, path, method):
+    code, rep, out = run(tmp_path, Unreachable(path, method))
+    assert code == 2 and rep is not None
+    shown = capsys.readouterr()
+    texts = [f.read_text(encoding="utf-8") for f in (out / "calls.jsonl", out / "report.json", out / "report.md")]
+    texts += [shown.out, shown.err]
+    host = "model-host.invalid"
+    for t in texts:
+        assert URL not in t and host not in t
+
+
+def test_max_calls_guard_fires_at_runtime(tmp_path):
+    cfg = bench.load_config(write_cfg(tmp_path))
+    cfg["max_calls"] = 10
+    plan = bench.build_plan(PROMPTS, cfg["checks"], "unload")
+    assert bench.plan_counts(plan)["total"] > 10
+    out = tmp_path / "rt"
+    out.mkdir()
+    fake = Fake()
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+            runner = bench.Runner(cfg, PROMPTS, plan, out, client, URL, instant)
+            await runner.execute()
+            return runner
+    runner = asyncio.run(go())
+    assert runner.abort == "max_calls reached" and len(fake.chat) == 10
+
+
+def test_history_shared_prefix_chars():
+    plan = bench.build_plan(PROMPTS, ["history"], "unload")
+    by_id = {p["id"]: bench.flat(p["messages"]) for p in PROMPTS}
+    hist = [c for c in bench.plan_calls(plan) if c["phase"] == 2]
+    assert hist[0]["role"] == "primer" and hist[0]["shared_prefix_chars"] is None
+    assert len(hist) == 28
+    for c in hist[1:]:
+        a, b = by_id[c["predecessor"]], by_id[c["prompt_id"]]
+        k = c["shared_prefix_chars"]
+        assert a[:k] == b[:k] and (k == min(len(a), len(b)) or a[k] != b[k])
+
+
+def test_history_calls_record_shared_prefix(tmp_path):
+    code, rep, out = run(tmp_path, Fake())
+    calls = [json.loads(x) for x in (out / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+    hist = [c for c in calls if c.get("role") == "history"]
+    assert len(hist) == 27 and all(isinstance(c["shared_prefix_chars"], int) for c in hist)
+    assert all(c["shared_prefix_chars"] is None for c in calls if c.get("phase") in (1, 3))
+
+
+@pytest.mark.parametrize("over,kind,label,mode", [
+    ({}, "ollama", "load (queued)", "queued (parallel slots not declared)"),
+    ({"parallel_slots": 1}, "ollama", "load (queued)", "queued (1 parallel slot declared)"),
+    ({"parallel_slots": 4}, "ollama", "load (concurrent)", "concurrent (4 parallel slots declared)"),
+])
+def test_load_label_ollama(tmp_path, over, kind, label, mode):
+    code, rep, out = run(tmp_path, Fake(), cfg_over={"declared": over})
+    assert code == 0 and rep["checks"]["load"]["mode"] == mode
+    assert f"| {label} |" in (out / "report.md").read_text(encoding="utf-8")
+    assert rep["parallel_slots"]["value"] == over.get("parallel_slots", "unknown")
+
+
+def test_load_label_vllm(tmp_path):
+    code, rep, out = run(tmp_path, Fake("vllm"), cfg_over=vllm_cfg())
+    assert rep["checks"]["load"]["mode"] == "concurrent"
+    assert "| load (concurrent) |" in (out / "report.md").read_text(encoding="utf-8")
+
+
+def test_parallel_slots_validated(tmp_path, capsys):
+    code, rep, _ = run(tmp_path, Boom(), cfg_over={"declared": {"parallel_slots": 0}})
+    assert code == 2 and rep is None and "parallel_slots" in capsys.readouterr().out
+
+
+def test_require_not_tested_exits_2(tmp_path, capsys):
+    ref = refs_file(tmp_path, digest="e" * 64)
+    code, rep, out = run(tmp_path, Fake(), cfg_over=ref)
+    assert code == 0 and "required" not in rep["checks"]["reference"]
+    t2 = tmp_path / "req"
+    t2.mkdir()
+    code, rep, out = run(t2, Fake(), cfg_over={**refs_file(t2, digest="e" * 64), "require": ["reference"]})
+    assert code == 2 and rep["checks"]["reference"]["status"] == "not_tested"
+    assert rep["checks"]["reference"]["required"] is True and "required" not in rep["checks"]["fresh"]
+    assert "reference [required]" in (out / "report.md").read_text(encoding="utf-8")
+
+
+def test_require_fail_still_exits_1(tmp_path):
+    code, rep, _ = run(tmp_path, Fake(mode="cache"), cfg_over={"require": ["reference"]})
+    assert code == 1
+
+
+def test_require_not_testable_exits_2(tmp_path):
+    over = vllm_cfg(cache_salt=False)
+    over["require"] = ["fresh"]
+    code, rep, _ = run(tmp_path, Fake("vllm"), cfg_over=over)
+    assert code == 2 and rep["checks"]["fresh"]["status"] == "not_testable"
+
+
+def test_require_unknown_check_is_config_error(tmp_path, capsys):
+    code, rep, _ = run(tmp_path, Boom(), cfg_over={"checks": ["fresh"], "require": ["load"]})
+    assert code == 2 and rep is None and "require" in capsys.readouterr().out
+
+
+def test_judge_compares_full_hash(monkeypatch):
+    real = bench.sha256
+    monkeypatch.setattr(bench, "sha256", lambda b: "00000000" + real(b)[8:])
+    a = {"content_sha256": bench.sha256(b"one")}
+    b = {"content_sha256": bench.sha256(b"two")}
+    assert a["content_sha256"][:8] == b["content_sha256"][:8] and a != b
+    res = bench.judge({"p": [a, b]})
+    assert res["status"] == "fail" and res["failing_prompts"] == ["p"]
+
+
+def test_judge_full_hash_through_run(tmp_path, monkeypatch):
+    real = bench.sha256
+    monkeypatch.setattr(bench, "sha256", lambda b: "00000000" + real(b)[8:])
+    code, rep, _ = run(tmp_path, Fake(mode="cache"))
+    assert code == 1 and statuses(rep)["cache"] == "fail"

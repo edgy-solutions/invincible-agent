@@ -2,7 +2,7 @@
 
 Usage: python scripts/determinism_bench/bench.py --config PATH --out DIR [--plan] [--write-references PATH]
 Exit: 0 all checks pass / not_testable / not_tested; 1 any check fail; 2 incomplete, aborted,
-config error or plan over budget. The base URL is never printed or written; only its length and
+config error, plan over budget, or a required check (config `require`) not_tested / not_testable. The base URL is never printed or written; only its length and
 a sha256 prefix are recorded.
 """
 from __future__ import annotations
@@ -80,6 +80,12 @@ def load_config(path: pathlib.Path) -> dict:
     if not isinstance(checks, list) or not set(checks) <= set(CHECK_NAMES):
         raise ConfigError("checks must be a subset of " + ",".join(CHECK_NAMES))
     declared = raw.get("declared") or {}
+    slots = declared.get("parallel_slots")
+    if slots is not None and (not isinstance(slots, int) or isinstance(slots, bool) or slots < 1):
+        raise ConfigError("declared.parallel_slots must be a positive integer or null")
+    require = raw.get("require") or []
+    if not isinstance(require, list) or not set(require) <= set(checks):
+        raise ConfigError("require must be a list of names from checks")
     vllm = raw.get("vllm") or {}
     salt = vllm.get("cache_salt", "auto")
     if isinstance(salt, str) and salt.lower() in ("true", "false"):
@@ -98,9 +104,10 @@ def load_config(path: pathlib.Path) -> dict:
         "max_calls": max_calls,
         "prompts_path": (base / raw["prompts"]) if raw.get("prompts") else HERE / "prompts.json",
         "references_path": (base / raw["references"]) if raw.get("references") else HERE / "references.json",
-        "declared": {k: declared.get(k) for k in ("prefix_caching", "batch_invariant", "model_digest")},
+        "declared": {k: declared.get(k) for k in ("prefix_caching", "batch_invariant", "model_digest", "parallel_slots")},
         "cache_salt": salt,
         "checks": checks,
+        "require": require,
     }
 
 
@@ -167,9 +174,14 @@ def load_rounds(n: int) -> list[list[int]]:
     return chunks(list(range(n))) + chunks(list(range(0, n, 2)) + list(range(1, n, 2)))
 
 
+def flat(messages: list[dict]) -> str:
+    return "".join(f"<{m['role']}>{m['content']}" for m in messages)
+
+
 def build_plan(prompts: list[dict], checks: list[str], mode: str) -> dict:
     """mode: unload (ollama) | salt (vllm, per-request isolation) | none (vllm, no isolation)."""
     ids = [p["id"] for p in prompts]
+    flats = {p["id"]: flat(p["messages"]) for p in prompts}
     n = len(ids)
     steps: list[dict] = []
     counter = [0]
@@ -177,7 +189,7 @@ def build_plan(prompts: list[dict], checks: list[str], mode: str) -> dict:
     def call(**kw) -> dict:
         counter[0] += 1
         d = {"kind": "call", "n": counter[0], "check": None, "predecessor": None, "round": None,
-             "salt_key": None}
+             "salt_key": None, "shared_prefix_chars": None}
         d.update(kw)
         return d
 
@@ -205,6 +217,8 @@ def build_plan(prompts: list[dict], checks: list[str], mode: str) -> dict:
         for i, idx in enumerate(seq):
             steps.append(call(phase=2, check=None if i == 0 else "history", role="primer" if i == 0 else "history",
                               prompt_id=ids[idx], predecessor=None if i == 0 else ids[seq[i - 1]],
+                              shared_prefix_chars=None if i == 0 else len(
+                                  os.path.commonprefix([flats[ids[seq[i - 1]]], flats[ids[idx]]])),
                               salt_key=salt("history")))
     if "load" in checks:
         for r, chunk in enumerate(load_rounds(n), 1):
@@ -308,6 +322,8 @@ class Runner:
         for k in ("prefix_caching", "batch_invariant"):
             v = decl[k]
             m[k] = {"value": "unknown" if v is None else v, "source": "unknown" if v is None else "declared"}
+        ps = decl["parallel_slots"]
+        m["parallel_slots"] = {"value": "unknown" if ps is None else ps, "source": "unknown" if ps is None else "declared"}
 
     async def unload(self) -> None:
         t0 = time.monotonic()
@@ -335,6 +351,7 @@ class Runner:
             raise Abort("model did not unload; fresh calls are not possible")
 
     async def do_call(self, c: dict, counted: bool = False) -> None:
+        # defensive: run_async refuses an over-budget plan before any call
         if self.sent >= self.cfg["max_calls"]:
             raise Abort("max_calls reached")
         self.sent += 1
@@ -346,7 +363,7 @@ class Runner:
             body["cache_salt"] = self.salts.setdefault(c["salt_key"], uuid.uuid4().hex)
         rec = {"n": c["n"], "phase": c["phase"], "check": c["check"], "role": c["role"],
                "prompt_id": c["prompt_id"], "predecessor": c["predecessor"], "round": c["round"],
-               "in_flight_at_send": self.in_flight - 1, "sent_utc": utc(), "http_status": None,
+               "shared_prefix_chars": c["shared_prefix_chars"], "in_flight_at_send": self.in_flight - 1, "sent_utc": utc(), "http_status": None,
                "error_type": None, "content": None, "content_sha256": None, "reasoning_sha256": None,
                "prompt_tokens": None, "completion_tokens": None, "finish_reason": None}
         t0 = time.monotonic()
@@ -411,10 +428,13 @@ def judge(groups: dict[str, list[dict | None]]) -> dict:
             incomplete.append(pid)
         if len(good) >= 2:
             comps += len(good) - 1
-            fps = Counter(r["content_sha256"][:8] for r in good)
+            fps = Counter(r["content_sha256"] for r in good)
             if len(fps) > 1:
                 failing.append(pid)
-                details[pid] = dict(fps)
+                shown: Counter = Counter()
+                for h, k in fps.items():
+                    shown[h[:8]] += k
+                details[pid] = dict(shown)
             elif len(good) == len(recs):
                 same.append(pid)
     if failing:
@@ -468,6 +488,17 @@ def judge_reference(cfg, prompts, f1, meta, refs) -> dict:
     return res
 
 
+def load_mode(cfg: dict) -> str:
+    if cfg["type"] == "vllm":
+        return "concurrent"
+    n = cfg["declared"]["parallel_slots"]
+    if n is None:
+        return "queued (parallel slots not declared)"
+    if n == 1:
+        return "queued (1 parallel slot declared)"
+    return f"concurrent ({n} parallel slots declared)"
+
+
 def evaluate(cfg, prompts, plan, ex: dict[int, dict], meta: dict, refs: list[dict]) -> dict:
     ids = [p["id"] for p in prompts]
     cs = plan_calls(plan)
@@ -495,12 +526,16 @@ def evaluate(cfg, prompts, plan, ex: dict[int, dict], meta: dict, refs: list[dic
                 if c["role"] == name:
                     groups[c["prompt_id"]].append(ex.get(c["n"]))
             out[name] = judge(groups)
+            if name == "load":
+                out[name]["mode"] = load_mode(cfg)
             if no_iso:
                 out[name]["baseline"] = "first call, not verified fresh"
     if "reference" in sel:
         out["reference"] = judge_reference(cfg, prompts, f1, meta, refs)
-    for r in out.values():
+    for name, r in out.items():
         r.setdefault("failing_prompts", [])
+        if name in cfg["require"]:
+            r["required"] = True
     return out
 
 
@@ -516,7 +551,11 @@ def exit_code(checks: dict, aborted: str | None) -> int:
     st = [c["status"] for c in checks.values()]
     if "fail" in st:
         return 1
-    return 2 if "incomplete" in st else 0
+    if "incomplete" in st:
+        return 2
+    required_open = any(c.get("required") and c["status"] in ("not_tested", "not_testable")
+                        for c in checks.values())
+    return 2 if required_open else 0
 
 
 def write_report(out, cfg, prompts, prompts_sha, plan, runner, checks, started, finished, base, salt_info, refs_written):
@@ -525,6 +564,7 @@ def write_report(out, cfg, prompts, prompts_sha, plan, runner, checks, started, 
         "server_type": cfg["type"], "server_version": runner.meta.get("version"), "model": cfg["model"],
         "model_digest": runner.meta.get("model_digest"), "model_digest_source": runner.meta.get("model_digest_source"),
         "prefix_caching": runner.meta.get("prefix_caching"), "batch_invariant": runner.meta.get("batch_invariant"),
+        "parallel_slots": runner.meta.get("parallel_slots"), "require": cfg["require"],
         "cache_salt": salt_info, "base_url_len": len(base), "base_url_sha8": sha256(base.encode())[:8],
         "prompt_set_sha256": prompts_sha,
         "prompts": [{"id": p["id"], "messages_sha8": p["messages_sha256"][:8]} for p in prompts],
@@ -546,7 +586,12 @@ def write_report(out, cfg, prompts, prompts_sha, plan, runner, checks, started, 
     for n in CHECK_NAMES:
         c = checks[n]
         note = ", ".join(c["failing_prompts"]) or c.get("reason") or c.get("baseline") or "-"
-        lines.append(f"| {n} | {c['status']} | {c.get('comparisons', 0)} | {note} |")
+        label = n
+        if "mode" in c:
+            label += f" ({c['mode'].split(' ')[0]})"
+        if c.get("required"):
+            label += " [required]"
+        lines.append(f"| {label} | {c['status']} | {c.get('comparisons', 0)} | {note} |")
     if refs_written:
         lines += ["", "references written for: " + ", ".join(refs_written)]
     (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
