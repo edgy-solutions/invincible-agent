@@ -1,5 +1,14 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.103 — not yet cut
+
+**Opened after the 0.4.102 cut (#824, `8687b96f`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.102 section. `Chart.yaml` stays at 0.4.102 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
+
+**Landed since 0.4.102, in the order they land.** Each merges at a head that carries gov's approval.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+
 ## 0.4.102 — 2026-12-15
 
 **0.4.102 is 0.4.101 (`24ed5d2c`) plus two changes: the revert of #807's two lines of wording (#815), and answer controls switched off in the sandbox with re-runs off with them (#817).** By Chris's decision with the architect of 2026-12-14, it is a small release cut from master, and nothing else is in it. #811, which was already on master, records a ruling in `docs/` and changes nothing that runs.
