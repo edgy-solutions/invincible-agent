@@ -115,6 +115,43 @@ class WeaviateVectors:
         self._embedding_model: Optional[str] = None
         self._closed = False
 
+    @classmethod
+    def for_client(
+        cls,
+        *,
+        client: Any,
+        embed: Callable[[str], Any],
+        fetch_marker: Callable[[str], dict | None] | None = None,
+        oldest_object_unix_ms: Callable[[str], int | None] | None = None,
+        report: Callable[[str], None] | None = None,
+    ) -> WeaviateVectors:
+        """Construct against a REAL Weaviate client, resolving `filters`/`metadata` from the
+        driver itself. The one place in this file that imports `weaviate.classes` — named for it,
+        so the import is visible at its call site rather than hidden behind a default.
+
+        **ASKED FOR BY NAME, 2026-12-11** — `invincible-agent/lane/sdk`'s packet: three engine
+        call sites (`weaviate_expert/service.py`, `ontology_service/main.py` x2) import
+        `weaviate.classes` for no reason other than to hand `wvc.query.Filter` and
+        `wvc.query.MetadataQuery` through to `__init__` unevaluated — this collapses all three to
+        a call here instead.
+
+        `__init__` itself is UNCHANGED: `filters`/`metadata` stay required there, with no default,
+        for exactly the reason its own comment gives — a caller constructing directly and testing
+        with fakes should still get a `TypeError` for omitting either, not a silent scoreless
+        result. This method is a second, additional entry point, not a relaxation of the first.
+        """
+        import weaviate.classes as wvc  # the one import in this file -- see docstring above
+
+        return cls(
+            client=client,
+            embed=embed,
+            filters=wvc.query.Filter,
+            metadata=wvc.query.MetadataQuery,
+            fetch_marker=fetch_marker,
+            oldest_object_unix_ms=oldest_object_unix_ms,
+            report=report,
+        )
+
     # ── identity ────────────────────────────────────────────────────────────────────────────
 
     @staticmethod
