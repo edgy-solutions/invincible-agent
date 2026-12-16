@@ -65,7 +65,7 @@ docs:runbook-adding-an-engine a mesh:DocPage ;
   mesh:doc_kind "how-to" ;
   mesh:audience_hint "ARCHITECT" ;
   mesh:source "docs/pages/666decbd7dc529be7df085e09584a2788ab7fae90d33dbc2b8387fc6912a004a/adding-an-engine.md" ;
-  mesh:source_committed_at "2026-12-12T09:32:51-06:00" ;
+  mesh:source_committed_at "2026-12-16T15:06:44-06:00" ;
   mesh:body_sha "666decbd7dc529be7df085e09584a2788ab7fae90d33dbc2b8387fc6912a004a" ;
   mesh:explains mesh:resolveInstance ,
     mesh:enumerateInstances ,
@@ -104,7 +104,7 @@ docs:runbook-rolling-a-service a mesh:DocPage ;
   mesh:doc_kind "how-to" ;
   mesh:audience_hint "ARCHITECT" ;
   mesh:source "docs/pages/bee7b52763b7cd178bae0d151e279e3711b24fa0b9a3df922e4f7c51b7421400/rolling-a-service.md" ;
-  mesh:source_committed_at "2026-12-09T20:40:52-06:00" ;
+  mesh:source_committed_at "2026-12-16T15:06:44-06:00" ;
   mesh:body_sha "bee7b52763b7cd178bae0d151e279e3711b24fa0b9a3df922e4f7c51b7421400" .
 # rolling-a-service.md: explains none — an honest row, not an omission.
 
