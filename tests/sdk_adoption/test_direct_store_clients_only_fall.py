@@ -121,6 +121,17 @@ def test_every_named_interface_declares_something_to_implement():
     assert _interface_methods("MeshOntology") == {"ask", "construct"}
 
 
+def test_an_interfaces_property_is_asked_of_its_adapter():
+    """`MeshVectors` declares a property, `embedding_model`, beside its methods. An adapter that
+    lost it must read as missing it, and one that has it as missing nothing."""
+    assert "embedding_model" in _interface_methods("MeshVectors")
+    methods = sorted(_interface_methods("MeshVectors") - {"embedding_model"})
+    body = "".join(f"    def {m}(self): ...\n" for m in methods)
+    assert _missing("class V:\n" + body, "MeshVectors") == {"embedding_model"}
+    whole = "class V:\n" + body + "    @property\n    def embedding_model(self): ...\n"
+    assert _missing(whole, "MeshVectors") == set()
+
+
 def test_a_file_with_a_client_and_no_implementing_class_does_not_pass():
     assert _missing("import requests\nrequests.post(_JENA_ENDPOINT)\n",
                     "MeshOntology") == {"ask", "construct"}
@@ -253,6 +264,10 @@ def test_the_names_a_call_shares_with_something_else_are_not_counted(tmp_path):
            "client.post(DATAHUB_WRAPPER_URL)\n"     # another engine, not the store
            "client.post(url, data={'query': q})\n"  # an endpoint whose name says nothing
            "check(_JENA_ENDPOINT)\n"                # the endpoint named, no HTTP verb
+           "session()\n"                           # a bare name: a store call has a receiver
+           "iterator(rows)\n"
+           "execute_query(q)\n"
+           "client.post(url, timeout=JENA_URL_TIMEOUT)\n"  # starts like the endpoint, is not it
            "s = 'client.collections.get(x); driver.session()'\n")
     assert _calls(tmp_path, src) == {}
 
