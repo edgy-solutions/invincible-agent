@@ -214,6 +214,10 @@ class Neo4jGraph:
         """
         if self._driver is None:
             return MeshResult.unreachable(f"{what}: no Neo4j driver is configured")
+        if self._closed:
+            # Could not be asked, as in `store_answers`: a read on a closed driver raises, and
+            # that raise would otherwise be sorted as `failed`.
+            return MeshResult.unreachable(f"{what}: this instance closed its Neo4j driver")
         try:
             with self._driver.session() as session:
                 rows = [dict(r) for r in session.run(cypher, **params)]
