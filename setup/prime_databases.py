@@ -718,7 +718,7 @@ def pages_not_named_by_the_corpus(gen, committed: str) -> "list[str]":
     The prime used to re-render the corpus and compare. `render()` derives
     `mesh:source_committed_at` by shelling out to `git log`, correctly refusing to substitute an
     mtime or a wall clock — so in an image with no git it raised, and the 2026-09-18 03:51 roll
-    died at hook weight 10 with every later hook (ontology-seed 15, engine-reregister 20) never
+    died at hook weight 10 with every later hook (engine-reregister 20) never
     CREATED. A build-time derivation was being invoked at run time.
 
     THE CHECK SPLITS BY WHERE ITS EVIDENCE LIVES:
@@ -1549,7 +1549,7 @@ def trigger_ingest_jobs(*, wait: bool = False, wait_timeout: int = 1800,
     # WAIT FOR WHAT WE LAUNCHED.
     #
     # Without this, "Prime complete" means "twelve runs were enqueued", and the
-    # helm hook chain -- prime(10) -> ontologySeed(15) -> reregister(20), which
+    # helm hook chain -- prime(10) -> reregister(20), which
     # the chart calls "a correctness invariant, not a tunable" -- sequences the
     # JOBS while the actual ingest escapes the ordering entirely. Engines then
     # re-register against classes that do not exist yet and Contract D refuses
@@ -2109,7 +2109,7 @@ def main() -> None:
                              "terminal state and exit non-zero if any failed. Without "
                              "this, 'Prime complete' means only that runs were enqueued, "
                              "and the helm hook chain's documented ordering "
-                             "(prime -> ontologySeed -> reregister) does not actually "
+                             "(prime -> reregister) does not actually "
                              "hold for the ingest.")
     parser.add_argument("--ingest-timeout", type=int, default=None,
                         help="Seconds to wait with --wait-for-ingest. DEFAULT IS DERIVED from "

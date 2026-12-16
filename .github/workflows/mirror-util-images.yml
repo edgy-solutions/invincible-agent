@@ -4,7 +4,7 @@ name: Mirror utility images
 # stopped publishing it: `minio/mc` answers 401 to an anonymous pull on BOTH quay.io and docker.io
 # (measured 2026-09-30, and from a GitHub runner too), and no sandbox node caches it. Every
 # `helm upgrade` with hooks therefore blocked at hook weight -5 until the helm timeout, and rolls
-# had to be fired with `--no-hooks`, which also skips the reregister and ontology-seed hooks.
+# had to be fired with `--no-hooks`, which also skips the reregister hook.
 #
 # SO WE BUILD IT, NOT COPY IT. A copy needs a pullable source and there isn't one. The source
 # tree is still public, so this builds `mc` from the EXACT upstream release tag the chart already

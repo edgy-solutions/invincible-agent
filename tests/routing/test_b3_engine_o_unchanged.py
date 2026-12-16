@@ -273,7 +273,6 @@ ONE_TIME_MIGRATION_SCRIPTS = {
 RE_RUNNABLE_SEED_SCRIPTS_NOT_EXEMPT = {
     "scripts/seed_sandbox_predicates.py",
     "scripts/seed_datahub_catalog.py",
-    "scripts/seed_mro_extension_runtime.py",
     "scripts/seed_weaviate_manuals.py",
 }
 
