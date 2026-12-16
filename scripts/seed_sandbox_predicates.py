@@ -155,7 +155,7 @@ ENGINES = [
         "input_uri": _MESH + "GraphQuery",
         "output_uri": _MESH + "GraphExpertResponse",
         "endpoint_url": "http://iagent-engine-e:8086/query_graph",
-        "owner_persona": "AUDITOR",
+        "owner_persona": "",  # the caller's persona, as engine E registers (neo4j_expert/main.py)
         "domains": ["MAINTENANCE", "MANUFACTURING"],
         "synonyms": ["query graph", "graph lookup", "cypher query",
                      "find in graph", "knowledge graph search"],

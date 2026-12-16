@@ -102,7 +102,12 @@ async def lifespan(app: FastAPI):
             "ENGINE_E_PUBLIC_URL",
             "http://iagent-engine-e:8086/query_graph",
         ),
-        owner_persona="AUDITOR",
+        # NO OWNER PERSONA: the answer speaks in the CALLER's persona. The dispatch puts a
+        # verb's owner_persona ahead of the caller's, so "AUDITOR" here made a mechanic's
+        # question come back "for Auditor" (perf's B2 on 0.4.102), in a persona that is in no
+        # cell and nobody can act as. Nothing gates on this field for this verb; the
+        # resolveInstance lookups below keep theirs, a lookup's persona is never a voice.
+        owner_persona=None,
         # Per ADR-0009: Engine E queries the maintenance-manual knowledge
         # graph; its domain scopes follow the manual corpus it serves.
         domains=["MAINTENANCE", "MANUFACTURING"],
@@ -168,7 +173,7 @@ async def lifespan(app: FastAPI):
             "ENGINE_E_PUBLIC_URL",
             "http://iagent-engine-e:8086/query_graph",
         ),
-        owner_persona="AUDITOR",
+        owner_persona=None,  # the caller's persona; see the first registration
         domains=["MAINTENANCE", "MANUFACTURING"],
         cost_class="slow",
     )
@@ -228,7 +233,7 @@ async def lifespan(app: FastAPI):
             "ENGINE_E_PUBLIC_URL",
             "http://iagent-engine-e:8086/query_graph",
         ),
-        owner_persona="AUDITOR",
+        owner_persona=None,  # the caller's persona; see the first registration
         domains=["MAINTENANCE", "MANUFACTURING"],
         cost_class="slow",
     )
