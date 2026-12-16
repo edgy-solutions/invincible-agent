@@ -63,7 +63,7 @@ try:  # flat in the image (/app), packaged in the repo — see §5 of the engine
     import state_codec
     import variance_selection
     from entities import (
-        MethodRequired, NotInModel, SourceUnavailable, Unentitled, fiscal_periods, periods_in,
+        MethodRequired, NotInModel, SourceUnavailable, Unentitled, fiscal_periods, periods_in, periods_through,
     )
     from seed import build_seed, check_consistency, notional_banner
     from slots import (
@@ -88,7 +88,7 @@ except ImportError:
     from agent_fleet.finance_agent import state_codec
     from agent_fleet.finance_agent import variance_selection
     from agent_fleet.finance_agent.entities import (
-        MethodRequired, NotInModel, SourceUnavailable, Unentitled, fiscal_periods, periods_in,
+        MethodRequired, NotInModel, SourceUnavailable, Unentitled, fiscal_periods, periods_in, periods_through,
     )
     from agent_fleet.finance_agent.seed import build_seed, check_consistency, notional_banner
     from agent_fleet.finance_agent.slots import (
@@ -807,7 +807,15 @@ def _measure_source(fn: str, params: dict[str, Any], receipts: list[dict[str, An
         seed = _seed_row(fn)
         return STATE, {"kind": "seed", "reason": seed.source_reason, "ratified_by": seed.ratified_by}
     urn = asset_inputs.dataset_urn()
-    return _asset_state(urn, params, receipts, version, **(controls or {})), {"kind": "asset", "urn": urn}
+    return (_asset_state(urn, params, receipts, version, to_date=_reads_to_date(fn), **(controls or {})),
+            {"kind": "asset", "urn": urn})
+
+
+def _reads_to_date(fn: str) -> bool:
+    """Whether the measure holds a figure to date: a built-in by `measures.TO_DATE_VERBS`, a declared row by
+    the quantities it names. Its reads then start at the data's first period, whatever window was asked."""
+    row = DECLARED.get(fn)
+    return measure_verbs.reads_to_date(row) if row is not None else fn in measures.TO_DATE_VERBS
 
 
 def _state_params(params: dict[str, Any], source: Optional[dict[str, str]]) -> dict[str, Any]:
@@ -1438,6 +1446,17 @@ def _precheck_window(asked: Any) -> None:
         raise HTTPException(status_code=422, detail=detail) from exc
 
 
+def _to_date_from(fn: str, resolution: Optional[period_phrases.Resolution], states: list[Any],
+                  source: Optional[dict[str, str]], program_id: Any) -> Optional[str]:
+    """Where "to date" starts in an answer that holds such a figure: the first period the program has a fact
+    in, over the very states the figures were computed from. None for a measure with no such figure."""
+    if resolution is None or not _reads_to_date(fn):
+        return None
+    with (_asset_read_errors(source["urn"]) if source is not None and source["kind"] == "asset" else nullcontext()):
+        periods, _ = _periods_read(states, source, program_id, _window_calendar(source))
+    return periods[0] if periods else None
+
+
 def _window_statement(asked: Any, exact_window: Optional[list[str]], states: list[Any],
                       source: Optional[dict[str, str]], program_id: Any) -> Optional[period_phrases.Resolution]:
     """What the answer says about its window. Exact period labels: those periods, as asked. No window: every
@@ -1452,14 +1471,16 @@ def _window_statement(asked: Any, exact_window: Optional[list[str]], states: lis
 
 
 def _in_the_resolved_periods(states: list[tuple[Any, Any]], source: Optional[dict[str, str]],
-                             periods: list[str], program_id: Any) -> list[tuple[Any, Any]]:
+                             periods: list[str], program_id: Any, *, to_date: bool) -> list[tuple[Any, Any]]:
     """`[(group, state)]` read over every period, as the read of those period labels would have given them: a
     phrase's rows, groups, row counts and drills are the labels' own. A group with no row in them is dropped,
-    and none left is the labels' refusal. The seed is not read by period, so it passes."""
+    and none left is the labels' refusal. The seed is not read by period, so it passes.
+    `to_date`: the states keep the periods before the resolved ones too, as the labels' read does."""
     if not source or source["kind"] != "asset":
         return states
     contract = asset_inputs.dataset_contract()
-    held = [(group, asset_inputs.state_in_periods(one, contract, periods)) for group, one in states]
+    kept = periods_through(periods) if to_date else periods
+    held = [(group, asset_inputs.state_in_periods(one, contract, kept, shown=periods)) for group, one in states]
     held = [(group, one) for group, one in held if one is not None]
     if not held:
         raise NotInModel(f"the asset holds no rows for program {program_id!r} in this window")
@@ -1606,7 +1627,8 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
                                                params.get("program_id"))
                 if phrased:
                     fparams = {**fparams, "window": resolution.periods}
-                    states = _in_the_resolved_periods(states, source, resolution.periods, params.get("program_id"))
+                    states = _in_the_resolved_periods(states, source, resolution.periods, params.get("program_id"),
+                                                      to_date=_reads_to_date(fn))
             parts = []
             for group, one in states:
                 part = func(one, **_state_params(fparams, source))
@@ -1615,7 +1637,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
                              **{k: v for k, v in r.items() if k != "period"}} for r in part]
                 parts.append(part)
             rows = [r for part in parts for r in part]
-            state = None
+            state, read = None, [one for _, one in states]
         else:
             state, source = _measure_source(fn, source_params, receipts, version)
             if takes_window:
@@ -1624,9 +1646,11 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
                 if phrased:
                     fparams = {**fparams, "window": resolution.periods}
                     [(_, state)] = _in_the_resolved_periods(
-                        [({}, state)], source, resolution.periods, params.get("program_id"))
+                        [({}, state)], source, resolution.periods, params.get("program_id"),
+                        to_date=_reads_to_date(fn))
             rows = func(state, **_state_params(fparams, source))
-            parts = [rows]
+            parts, read = [rows], [state]
+        to_date_from = _to_date_from(fn, resolution, read, source, params.get("program_id"))
     except MethodRequired as exc:
         # THE SECOND GATE. Unreachable through this route (the declaration check above fires
         # first) and kept anyway, because ADR-0045 requires the refusal to live in the VERB
@@ -1695,6 +1719,8 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         **({"window_source": resolution.source} if resolution is not None else {}),
         **({"window_asked": resolution.asked} if resolution is not None and resolution.source == "asked" else {}),
         **({"window_note": resolution.note} if resolution is not None else {}),
+        # WHERE "TO DATE" STARTS, beside the periods shown: only for an answer that holds such a figure.
+        **({"to_date_from": to_date_from} if to_date_from is not None else {}),
         # Only when the phrase file is missing or broken and no window arrived: a phrase may have been said and lost.
         **({"window_phrases_unread": resolution.phrases_unread}
            if resolution is not None and resolution.phrases_unread else {}),
@@ -1846,7 +1872,11 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
     # An opted-in row over an asset ALWAYS takes the grouped path, a request naming neither control
     # included (one group, `{}`), as `_dataset_series_envelope` does: it is held to additivity too.
     grouped = opted and contract is not None
+    # The window is stated as a built-in states it. A declared row reads period labels only (a phrase is
+    # refused by `periods_in`, before the read, as an unknown period is).
+    asked_window = fparams.get("window") or None
     try:
+        exact_window = None if asked_window is None else periods_in(asked_window)
         # THE ONE SELECTION OF THE STATE (`_measure_source`): unset, the seed; set, the asset as
         # the caller, or the seed where the row declares `source: seed`.
         receipts: list[dict[str, Any]] = []
@@ -1862,11 +1892,13 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
                     part = [{"period": r["period"], "group": dict(group),
                              **{k: v for k, v in r.items() if k != "period"}} for r in part]
                 parts.append(part)
-            rows = [r for part in parts for r in part]
+            rows, read = [r for part in parts for r in part], [one for _, one in states]
         else:
             state, source = _measure_source(row.measure_id, fparams, receipts, version)
             rows = measure_verbs.run_declared(state, row, **fparams)
-            parts = [rows]
+            parts, read = [rows], [state]
+        resolution = _window_statement(asked_window, exact_window, read, source, fparams.get("program_id"))
+        to_date_from = _to_date_from(row.measure_id, resolution, read, source, fparams.get("program_id"))
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     fn = row.measure_id
@@ -1885,6 +1917,12 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         # answer says it (two literal keys, each its own spread, for the wire census).
         **({"version": version} if version is not None else {}),
         **({"version_source": how} if version is not None else {}),
+        # WHICH PERIODS, and where "to date" starts: as a built-in's answer says it, key by key.
+        **({"window": resolution.periods} if resolution is not None else {}),
+        **({"window_source": resolution.source} if resolution is not None else {}),
+        **({"window_asked": resolution.asked} if resolution is not None and resolution.source == "asked" else {}),
+        **({"window_note": resolution.note} if resolution is not None else {}),
+        **({"to_date_from": to_date_from} if to_date_from is not None else {}),
         "method": {"measure_id": row.measure_id, "name": row.name, "version": row.version,
                    "module_sha256": row.module_sha256},
         # More than one group: a verdict would describe one group only.
@@ -1920,7 +1958,8 @@ def _the_receipt(receipts: list[dict[str, Any]], urn: str) -> dict[str, Any]:
 
 def _asset_state(urn: str, params: dict[str, Any], receipts: list[dict[str, Any]],
                  version: Optional[str] = None, *, group_by: Optional[list[str]] = None,
-                 filters: Optional[list[dict[str, Any]]] = None, reads_budget: Optional[str] = None) -> Any:
+                 filters: Optional[list[dict[str, Any]]] = None, reads_budget: Optional[str] = None,
+                 to_date: bool = False) -> Any:
     """The `FinanceState` of one program (and window) read from the catalogued asset, as the
     caller. Every outcome the spec tabulates leaves here as its own status; none degrades to the
     seed. `NotInModel` (an unknown period, no rows) is left to the caller's 422. The read's
@@ -1931,14 +1970,18 @@ def _asset_state(urn: str, params: dict[str, Any], receipts: list[dict[str, Any]
 
     With `group_by` (a list, `[]` allowed: an opted-in declared state row's request) the read also selects the
     dimensions they name and the return is `[(group, state)]` (`asset_inputs.state_groups`); a
-    `grouping.Refused` is the 422 of its `detail`. Without them the return is the one state, as ever."""
+    `grouping.Refused` is the 422 of its `detail`. Without them the return is the one state, as ever.
+
+    `to_date`: the measure holds a figure to date, so the read starts at the data's first period and stops
+    at the window's last. The window still decides what there is to show: no row in it is the same refusal."""
     grouped = group_by is not None
     group_by, filters = group_by or [], filters or []
     program_id = params.get("program_id")
     if not isinstance(program_id, str) or not program_id:
         raise NotInModel(f"unknown program {program_id!r}")
     window = params.get("window")
-    periods = periods_in(window) if window is not None else None  # an unknown period: no read
+    shown = periods_in(window) if window is not None else None  # an unknown period: no read
+    periods = periods_through(window) if to_date and window is not None else shown
     with _asset_read_errors(urn):
         contract = asset_inputs.dataset_contract()
         if contract.versions and version is None:
@@ -1953,13 +1996,13 @@ def _asset_state(urn: str, params: dict[str, Any], receipts: list[dict[str, Any]
             try:
                 return asset_inputs.state_groups(df, program_id, contract,
                                                  account=asset_inputs.member_path(params.get("ca_id")),
-                                                 periods=periods, group_by=group_by, filters=filters,
+                                                 periods=periods, shown=shown, group_by=group_by, filters=filters,
                                                  reads_budget=reads_budget)
             except grouping.Refused as exc:
                 raise HTTPException(status_code=422, detail=exc.detail) from exc
         return asset_inputs.state_from_rows(df, program_id, contract,
                                             account=asset_inputs.member_path(params.get("ca_id")),
-                                            periods=periods)
+                                            periods=periods, shown=shown)
 
 
 @contextmanager

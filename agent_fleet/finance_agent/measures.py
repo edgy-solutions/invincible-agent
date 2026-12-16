@@ -29,7 +29,7 @@ from typing import Any, Callable, Literal, NamedTuple, Optional, get_args
 try:  # flat in the image (/app), packaged in the repo — see §5 of the engine runbook
     from entities import (
         EACMethod, FinanceState, FiscalPeriod, MethodRequired, NotInModel, period_order,
-        periods_in,
+        periods_in, periods_through,
     )
     from measure_modules import (
         burn_series, decomposition_policy, eac_formulas, funding_grid,
@@ -38,7 +38,7 @@ try:  # flat in the image (/app), packaged in the repo — see §5 of the engine
 except ImportError:
     from agent_fleet.finance_agent.entities import (
         EACMethod, FinanceState, FiscalPeriod, MethodRequired, NotInModel, period_order,
-        periods_in,
+        periods_in, periods_through,
     )
     from agent_fleet.finance_agent.measure_modules import (
         burn_series, decomposition_policy, eac_formulas, funding_grid,
@@ -46,6 +46,12 @@ except ImportError:
     )
 
 FIN = "http://invincible-agent/fin#"
+
+#: THE BUILT-INS WITH A FIGURE TO DATE (the `cum_*` columns and what is computed from them). Each counts
+#: every period from the data's first through the one it stands on (`periods_through`), whatever window was
+#: asked; the route reads those earlier periods too, and says in the answer where the count starts.
+TO_DATE_VERBS: frozenset[str] = frozenset({
+    "fin_performance_indices", "fin_burn_rate", "fin_eac_calculation", "fin_eac_comparison"})
 
 #: ONE VERB, ONE FIXED OUTPUT TYPE (ADR-0030). Read twice — by the route, to stamp the
 #: response, and by the registration, to fill Contract D's output end — so the two cannot
@@ -231,11 +237,15 @@ def _verdict_indices(rows: list[dict[str, Any]]) -> Optional[str]:
 
 
 def _verdict_burn(rows: list[dict[str, Any]]) -> Optional[str]:
-    """The FIRST period where cumulative spend passed cumulative plan, or nothing."""
+    """The FIRST period where cumulative spend passed cumulative plan, or nothing. The rows may start after
+    the program did: spend already above plan before the first such row is said so, never dated to that row."""
     for r in rows:
         b, p = r.get("cum_burn"), r.get("cum_planned")
         if isinstance(b, (int, float)) and isinstance(p, (int, float)) and b > p:
-            return f"Spend above plan since {r.get('period')}"
+            own = r.get("burn"), r.get("planned")
+            already = (all(isinstance(x, (int, float)) for x in own)
+                       and Decimal(str(b)) - Decimal(str(own[0])) > Decimal(str(p)) - Decimal(str(own[1])))
+            return f"Spend above plan since {'before ' if already else ''}{r.get('period')}"
     return None
 
 
@@ -964,6 +974,15 @@ EAC_FORMULA: dict[str, str] = {
 }
 
 
+def _periods_to_project(state: FinanceState, wp_ids: set[str],
+                        window: Optional[list[FiscalPeriod]]) -> list[FiscalPeriod]:
+    """What a forecast is projected from: everything through the window's last period. A forecast adds the
+    work still to do to the money ALREADY SPENT, so leaving out the spending before the window understates
+    both. A window with nothing reported in it is still summed alone, so it is refused as it always was."""
+    asked = periods_in(window)
+    return periods_through(window) if any(_totals_exact(state, wp_ids, asked)) else asked
+
+
 def fin_eac_calculation(
     state: FinanceState,
     *,
@@ -995,7 +1014,8 @@ def fin_eac_calculation(
     # it by its own test. `_ratio` divides Decimals and returns one, so cpi, spi and
     # percent_complete come back exact too, and the module is type-agnostic so it needed
     # no change at all.
-    bcws, bcwp, acwp = _totals_exact(state, wp_ids, periods)
+    summed = _periods_to_project(state, wp_ids, window)
+    bcws, bcwp, acwp = _totals_exact(state, wp_ids, summed)
     bac = Decimal(str(program.bac))
 
     cpi = _ratio(bcwp, acwp)
@@ -1041,7 +1061,7 @@ def fin_eac_calculation(
         "bac": bac, "bcws": bcws, "bcwp": bcwp, "acwp": acwp,
         "cpi": cpi, "spi": spi,
         "as_of_period": periods[-1] if periods else None,
-        "reported_periods": len({f.period for f in state.facts_for(wp_ids, periods)}),
+        "reported_periods": len({f.period for f in state.facts_for(wp_ids, summed)}),
         "value_unit": program.value_unit,
         "scope_label": program.name,
     }],
@@ -1095,7 +1115,8 @@ def fin_eac_comparison(
     periods = periods_in(window)
     wp_ids = {w.wp_id for w in state.work_packages
               if w.ca_id in {c.ca_id for c in state.accounts_of(program_id)}}
-    bcws, bcwp, acwp = _totals(state, wp_ids, periods)
+    summed = _periods_to_project(state, wp_ids, window)
+    bcws, bcwp, acwp = _totals(state, wp_ids, summed)
     bac = program.bac
     cpi = _ratio(bcwp, acwp)
     spi = _ratio(bcwp, bcws)
@@ -1178,7 +1199,7 @@ def fin_eac_comparison(
             "cpi": cpi, "spi": spi,
             "percent_complete": _ratio(bcwp, bac),
             "as_of_period": periods[-1] if periods else None,
-            "reported_periods": len({f.period for f in state.facts_for(wp_ids, periods)}),
+            "reported_periods": len({f.period for f in state.facts_for(wp_ids, summed)}),
             "value_unit": program.value_unit,
             "scope_label": program.name,
         })
@@ -1254,14 +1275,15 @@ def fin_performance_indices(
     # operand. `_ratio` divides Decimals and returns a Decimal, so the four indices come back
     # exact as well.
     quantities = ((period, *_totals_exact(state, wp_ids, [period]))
-                  for period in periods_in(window))
+                  for period in periods_through(window))
+    shown = set(periods_in(window))   # built from the program's first period, then cut to what was asked
     return _emit_money(
-        index_series.build(
+        [r for r in index_series.build(
             quantities,
             ratio=_ratio,
             scope_label=scope_label,
             amount_unit=program.value_unit,
-        ),
+        ) if r["period"] in shown],
         money_fields=_INDEX_MONEY_FIELDS,
         # THE INDICES ARE RATIOS AND ARE NOT QUANTIZED -- a factor, not an amount. Carried
         # exact beside the float so a consumer COMPARING two indices reads the authority,
@@ -1292,7 +1314,7 @@ def fin_burn_rate(
     challenge.
     """
     program = _require_program(state, program_id)
-    periods = periods_in(window)
+    shown = set(periods_in(window))   # built from the program's first period, then cut to what was asked
     wp_ids = {w.wp_id for w in state.work_packages
               if w.ca_id in {c.ca_id for c in state.accounts_of(program_id)}}
 
@@ -1319,14 +1341,14 @@ def fin_burn_rate(
     # float case, because a guard whose only evidence is an integer fixture is untested.
     quantities = ((period, bcws, acwp)
                   for period, (bcws, _bcwp, acwp)
-                  in ((p, _totals_exact(state, wp_ids, [p])) for p in periods))
+                  in ((p, _totals_exact(state, wp_ids, [p])) for p in periods_through(window)))
     return _emit_money(
-        burn_series.build(
+        [r for r in burn_series.build(
             quantities,
             budget_at_completion=Decimal(str(program.bac)),
             scope_label=program.name,
             value_unit=program.value_unit,
-        ),
+        ) if r["period"] in shown],
         money_fields=_BURN_MONEY_FIELDS,
         # RUNWAY IS A COUNT OF PERIODS, not an amount -- dimensionless, so it is NOT quantized.
         # Rounding a forecast horizon to the cent would be putting a currency on a duration.
