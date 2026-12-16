@@ -339,6 +339,76 @@ def test_THE_TWO_HTTP_NAMES_ARE_THE_HTTP_LIBRARYS_OWN_AND_NOT_BUILT_IN_TIMEOUTS(
         assert not issubclass(cls, (ConnectionError, TimeoutError))
 
 
+def _status(code: int, name: str = "UnexpectedStatusCodeError") -> type:
+    """Stands for the vector client's status error: known by NAME, read by `status_code`."""
+    return type(name, (Exception,), {"status_code": code})
+
+
+#: WRITTEN HERE and not read from the adapter, like the names above.
+_GATEWAY = (502, 503, 504)
+_THE_STORES_OWN = (400, 401, 403, 404, 422, 429, 500, 501, 505)
+
+
+@pytest.mark.parametrize("code", _GATEWAY)
+@pytest.mark.parametrize("method", ["fields", "collection_present"])
+def test_A_GATEWAY_THAT_DID_NOT_REACH_THE_STORE_IS_unreachable(method, code):
+    c = _Client(exists_raises=_status(code))
+    r = getattr(_vectors(c), method)(PERSON, collection="DocumentChunks")
+    assert r.outcome == "unreachable" and "no route to store" in r.detail
+
+
+@pytest.mark.parametrize("code", _THE_STORES_OWN)
+@pytest.mark.parametrize("method", ["fields", "collection_present"])
+def test_ANY_OTHER_STATUS_IS_THE_STORES_OWN_ANSWER_AND_IS_failed(method, code):
+    c = _Client(exists_raises=_status(code))
+    r = getattr(_vectors(c), method)(PERSON, collection="DocumentChunks")
+    assert r.outcome == "failed"
+
+
+def test_THE_ADAPTER_SORTS_EXACTLY_THE_THREE_GATEWAY_STATUSES():
+    from agent_fleet.utils.mesh_vectors import _GATEWAY_STATUSES
+
+    assert set(_GATEWAY_STATUSES) == set(_GATEWAY)
+
+
+@pytest.mark.parametrize("method", ["fields", "collection_present"])
+def test_A_GATEWAY_STATUS_ON_SOME_OTHER_ERROR_IS_NOT_READ(method):
+    """Only the client's status error is read for its status. Another exception that happens
+    to carry `status_code = 503` was raised by something the adapter does not know."""
+    c = _Client(exists_raises=_status(503, name="SomethingElseError"))
+    assert getattr(_vectors(c), method)(PERSON, collection="DocumentChunks").outcome == "failed"
+
+
+@pytest.mark.parametrize("method", ["fields", "collection_present"])
+def test_A_STATUS_ERROR_WITH_NO_READABLE_STATUS_IS_failed(method):
+    c = _Client(exists_raises=_status("503"))
+    assert getattr(_vectors(c), method)(PERSON, collection="DocumentChunks").outcome == "failed"
+
+
+@pytest.mark.parametrize("code", _GATEWAY)
+def test_fields_A_GATEWAY_STATUS_ON_THE_CONFIGURATION_READ_IS_unreachable(code):
+    c = _Client(config_raises=_status(code), props=[_Prop("site", _Type.TEXT)])
+    r = _vectors(c).fields(PERSON, collection="DocumentChunks")
+    assert c.config_read == ["DocumentChunks"]  # CONTROL: the read was made and raised
+    assert r.outcome == "unreachable"
+
+
+def test_THE_STATUS_ERROR_IS_THE_VECTOR_CLIENTS_OWN_AND_CARRIES_ITS_STATUS_AS_AN_INT():
+    """The adapter knows the status error by name and reads `status_code` from it. Both must be
+    what the real client has. Skips where the client is not installed."""
+    exceptions = pytest.importorskip("weaviate.exceptions")
+    httpx = pytest.importorskip("httpx")
+    from agent_fleet.utils.mesh_vectors import _STATUS_ERROR, _could_not_be_asked
+
+    cls = getattr(exceptions, _STATUS_ERROR, None)
+    assert isinstance(cls, type), f"the vector client has no exception named {_STATUS_ERROR}"
+    assert not issubclass(cls, (ConnectionError, TimeoutError))
+    for code, expected in ((503, True), (500, False)):
+        exc = cls("collection exists", httpx.Response(code))
+        assert exc.status_code == code and isinstance(exc.status_code, int)
+        assert _could_not_be_asked(exc) is expected
+
+
 def test_fields_A_CONFIGURATION_READ_THAT_RAISES_IS_failed():
     c = _Client(config_raises=True, props=[_Prop("site", _Type.TEXT)])
     r = _vectors(c).fields(PERSON, collection="DocumentChunks")

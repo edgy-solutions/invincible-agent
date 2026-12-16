@@ -205,9 +205,9 @@ class WeaviateVectors:
         *nothing to match against*.
 
         No client configured is `unreachable`, as in `fields` and `store_answers`: nothing was
-        asked. A 502, 503 or 504 from something in front of the store is `failed`, here and in
-        `fields`, on purpose: the client raises its status error for it, a request was sent and
-        an answer came back, and the adapter does not read status codes to guess who gave it.
+        asked. A 502, 503 or 504 is `unreachable` too, here and in `fields` (ruled 2026-12-15):
+        a gateway in front of the store gives those three, and it gives them because it did not
+        reach the store. Every other status is the store's own answer and stays `failed`.
         """
         self._require_person(initiator, "collection_present")
         if self._client is None:
@@ -514,11 +514,22 @@ _NOT_ASKED = frozenset({
 })
 
 
+#: The client's own error for an HTTP status it did not expect, and the three statuses of it
+#: that a gateway in front of the store gives when it did not reach the store. Named, like the
+#: set above. With any other status the store was asked and answered, so the call is `failed`.
+_STATUS_ERROR = "UnexpectedStatusCodeError"
+_GATEWAY_STATUSES = frozenset({502, 503, 504})
+
+
 def _could_not_be_asked(exc: BaseException) -> bool:
     """`unreachable` (true) or `failed` (false) for an exception the client raised."""
     if isinstance(exc, (ConnectionError, TimeoutError)):
         return True
-    return any(c.__name__ in _NOT_ASKED for c in type(exc).__mro__)
+    names = {c.__name__ for c in type(exc).__mro__}
+    if _STATUS_ERROR in names:
+        status = getattr(exc, "status_code", None)
+        return isinstance(status, int) and status in _GATEWAY_STATUSES
+    return bool(names & _NOT_ASKED)
 
 
 def _data_type_name(data_type: Any) -> str:
