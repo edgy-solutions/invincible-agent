@@ -197,6 +197,8 @@ def test_an_expired_entry_with_no_red_is_listed_as_expired_not_stale(tmp_path):
     "expires on 2026-12-22",   # a word between
     "Expires soon",            # capitalised, no date
     "expires 2026-12-22; expires 2026-12-29",  # two expiries
+    "expires 2026-12-223",     # a digit runs on past the date
+    "expires 2026-12-22-01",   # a hyphen runs on past the date
 ])
 def test_a_malformed_expiry_exits_2(tmp_path, spelling):
     p = _run(tmp_path, [], f"tests/x.py::test_a  # A: x; {spelling} (o)\n", today="2026-12-23")
