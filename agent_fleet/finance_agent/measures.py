@@ -985,8 +985,8 @@ def _periods_to_project(state: FinanceState, wp_ids: set[str],
 
 def _as_of(state: FinanceState, wp_ids: set[str], summed: list[FiscalPeriod]) -> tuple[Optional[FiscalPeriod], int]:
     """`(the last period read, how many were read)`: what an estimate is "as of". Never a period asked and not
-    read: asked through FY26-08 with facts through FY26-06 (or asked nothing, over a calendar running to
-    FY26-12), the estimate was projected from FY26-06, so that is the period it names."""
+    read: asked through two periods past the last with facts (or asked nothing, over a calendar running past
+    it), the estimate was projected from that last period with facts, so that is the period it names."""
     read = {f.period for f in state.facts_for(wp_ids, summed)}
     return next((p for p in reversed(summed) if p in read), None), len(read)
 
