@@ -270,12 +270,15 @@ def _named(name: str) -> type:
 #: there leaves its case here coming back `failed`. The two built-ins are matched by type.
 _NAMES = ("WeaviateClosedClientError", "WeaviateConnectionError", "WeaviateGRPCUnavailableError",
           "WeaviateStartUpError", "WeaviateTimeoutError")
-_COULD_NOT_BE_ASKED = [*(_named(n) for n in _NAMES), ConnectionRefusedError, TimeoutError]
+#: The HTTP library's own two, which the vector client re-raises raw (see the adapter's comment).
+_HTTP_NAMES = ("ConnectTimeout", "PoolTimeout")
+_COULD_NOT_BE_ASKED = [*(_named(n) for n in (*_NAMES, *_HTTP_NAMES)),
+                       ConnectionRefusedError, TimeoutError]
 
 
 def test_EVERY_NAME_THE_ADAPTER_SORTS_BY_HAS_A_CASE_HERE():
     """A name added to the adapter's set, or taken from it, must change the cases above too."""
-    assert set(_NOT_ASKED_NAMES) == set(_NAMES)
+    assert set(_NOT_ASKED_NAMES) == {*_NAMES, *_HTTP_NAMES}
 
 
 @pytest.mark.parametrize("raised", _COULD_NOT_BE_ASKED, ids=lambda c: c.__name__)
@@ -291,8 +294,28 @@ def test_A_STORE_THAT_WAS_ASKED_AND_RAISED_IS_failed(method):
     assert r.outcome == "failed" and "no route to store" in r.detail
 
 
-def test_fields_WITH_NO_STORE_CONFIGURED_IS_unreachable():
-    assert _vectors(None).fields(PERSON, collection="DocumentChunks").outcome == "unreachable"
+@pytest.mark.parametrize("method", ["fields", "collection_present"])
+def test_A_READ_WITH_NO_STORE_CONFIGURED_IS_unreachable_AND_SAYS_SO(method):
+    r = getattr(_vectors(None), method)(PERSON, collection="DocumentChunks")
+    assert r.outcome == "unreachable" and "no Weaviate client is configured" in r.detail
+
+
+def test_A_GRAPH_READ_AFTER_close_IS_unreachable_WITHOUT_ASKING():
+    """A closed driver raises on a read, and any raise in a read is `failed`. It could not be
+    asked, so the adapter answers before it reaches the driver."""
+    class _Asked(_Driver):
+        sessions = 0
+
+        def session(self):
+            self.sessions += 1
+            raise _Boom("driver closed")
+
+    driver = _Asked()
+    graph = _graph(driver)
+    assert graph._read("probe", "RETURN 1").outcome == "failed"  # the control: open, it asks
+    graph.close()
+    r = graph._read("probe", "RETURN 1")
+    assert r.outcome == "unreachable" and "closed" in r.detail and driver.sessions == 1
 
 
 def test_THE_NAMES_THE_ADAPTER_SORTS_BY_ARE_THE_VECTOR_CLIENTS_OWN():
@@ -301,8 +324,19 @@ def test_THE_NAMES_THE_ADAPTER_SORTS_BY_ARE_THE_VECTOR_CLIENTS_OWN():
     exceptions = pytest.importorskip("weaviate.exceptions")
     from agent_fleet.utils.mesh_vectors import _NOT_ASKED
 
-    missing = sorted(n for n in _NOT_ASKED if not isinstance(getattr(exceptions, n, None), type))
+    theirs = _NOT_ASKED - set(_HTTP_NAMES)
+    missing = sorted(n for n in theirs if not isinstance(getattr(exceptions, n, None), type))
     assert not missing, f"the vector client has no exception named {missing}"
+
+
+def test_THE_TWO_HTTP_NAMES_ARE_THE_HTTP_LIBRARYS_OWN_AND_NOT_BUILT_IN_TIMEOUTS():
+    """The two raw transport errors are matched by name, so the names must be real ones; and
+    they must NOT be built-in timeouts, or the name match would be doing nothing."""
+    httpx = pytest.importorskip("httpx")
+    for name in _HTTP_NAMES:
+        cls = getattr(httpx, name, None)
+        assert isinstance(cls, type), f"the HTTP library has no exception named {name}"
+        assert not issubclass(cls, (ConnectionError, TimeoutError))
 
 
 def test_fields_A_CONFIGURATION_READ_THAT_RAISES_IS_failed():

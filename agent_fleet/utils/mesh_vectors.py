@@ -239,8 +239,18 @@ class WeaviateVectors:
 
     def collection_present(self, initiator: Initiator, *, collection: str) -> MeshResult:
         """Is the collection there at all — the guard that separates *nothing matched* from
-        *nothing to match against*."""
+        *nothing to match against*.
+
+        No client configured is `unreachable`, as in `fields` and `store_answers`: nothing was
+        asked. A 502, 503 or 504 from something in front of the store is `failed`, here and in
+        `fields`, on purpose: the client raises its status error for it, a request was sent and
+        an answer came back, and the adapter does not read status codes to guess who gave it.
+        """
         self._require_person(initiator, "collection_present")
+        if self._client is None:
+            return MeshResult.unreachable(
+                f"collection_present({collection}): no Weaviate client is configured"
+            )
         try:
             present = bool(self._client.collections.exists(collection))
         except Exception as exc:
@@ -521,15 +531,23 @@ class WeaviateVectors:
         return rows
 
 
-#: The vector client's exceptions that mean the request never reached a store that could answer
-#: it. Named, not imported: this module takes its client by injection and imports no driver.
+#: The exceptions that mean the request never reached a store that could answer it. Named, not
+#: imported: this module takes its client by injection and imports no driver.
 #: Any other exception means the store was asked and the call raised.
+#:
+#: The last two are the HTTP library's names, not the vector client's. The client maps only
+#: three transport errors to its own classes and re-raises every other one raw; of those, a
+#: connection that timed out before it opened and a pool with no connection to give are the two
+#: where nothing was sent. A read error, a write timeout or a protocol error may have reached
+#: the store, so they stay `failed`.
 _NOT_ASKED = frozenset({
     "WeaviateConnectionError",
     "WeaviateClosedClientError",
     "WeaviateStartUpError",
     "WeaviateGRPCUnavailableError",
     "WeaviateTimeoutError",
+    "ConnectTimeout",
+    "PoolTimeout",
 })
 
 
