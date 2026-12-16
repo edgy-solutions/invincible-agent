@@ -205,7 +205,7 @@ class WeaviateVectors:
         *nothing to match against*.
 
         No client configured is `unreachable`, as in `fields` and `store_answers`: nothing was
-        asked. A 502, 503 or 504 is `unreachable` too, here and in `fields` (ruled 2026-12-15):
+        asked. A 502, 503 or 504 is `unreachable` too, here and in `fields` (SDK 0.9.32):
         a gateway in front of the store gives those three, and it gives them because it did not
         reach the store. Every other status is the store's own answer and stays `failed`.
         """
@@ -236,7 +236,8 @@ class WeaviateVectors:
         that exists and declares none. `failed` when there is no such collection, with a detail
         that names it: the caller asked about the wrong thing, and one that must branch on absence
         asks `collection_present`. `failed` too when the store was asked and raised.
-        `unreachable` with no client, or when the store could not be asked at all.
+        `unreachable` with no client, or when the store could not be asked at all; that includes
+        a gateway's 502, 503 or 504 (the SDK's 0.9.32 table).
         """
         self._require_person(initiator, "fields")
         if self._client is None:
