@@ -107,16 +107,23 @@ VERBS: List[Dict[str, Any]] = [
         "capability": "knowledge-lookup",
         "input_uri": f"{MESH}DocPage",
         "output_uri": f"{DOCS}DocExplanation",
+        # NO PROCEDURE CLAIM (the architect, 2026-12-16, after the first stage-2 pilot):
+        # "Procedures belong to the knowledge graph; explain keeps meanings, definitions and
+        # 'what does X mean'." The "how do I" synonym was the phrasing explain shared with
+        # queryKnowledgeGraph, and with the false "operates on DocPage" limit gone it took 8
+        # how-to questions from the graph. Removed with it: "how to", and "the procedure for
+        # doing it" in the description.
         "desc": (
-            "Return the reviewed write-up covering a named thing — the procedure for doing it, "
-            "or what it means — as the text an author wrote and a reviewer approved, with the "
-            "persona it addresses and the checks it names. Answers questions of the form 'how do "
-            "I …' and 'what is …' about parts of this system. NOT for computing a figure, "
-            "retrieving a record, or reporting current state: those are answered from data, and "
+            "Return the reviewed write-up covering a named thing — what it is or what it "
+            "means — as the text an author wrote and a reviewer approved, with the "
+            "persona it addresses and the checks it names. Answers questions of the form "
+            "'what is …' and 'what does … mean' about parts of this system. NOT for "
+            "computing a figure, retrieving a record, or reporting current state: those are "
+            "answered from data, and "
             "this returns prose. NOT a summary or a rewrite — the writing is carried whole. "
             "Returns nothing and says so when no write-up covers what was asked."
         ),
-        "synonyms": ["how do I", "how to", "what is", "explain", "documentation for",
+        "synonyms": ["what is", "explain", "documentation for",
                      "runbook for", "walk me through"],
         "anti_synonyms": ["compute", "calculate", "current value", "how many", "how much",
                           "status of", "latest"],

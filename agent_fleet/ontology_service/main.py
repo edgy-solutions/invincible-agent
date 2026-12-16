@@ -8213,11 +8213,13 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             # The condition ("when the question asks what that subject is or what it means")
             # and the NOT-clause are the corrected line of 2026-12-14. It was never measured
             # alone; this draft is measured by the stage-2 declared examples and merged only
-            # after that take.
+            # after that take. The architect, 2026-12-16, after the first pilot: explain owns
+            # differences between two terms or concepts, so the NOT-clause names comparing
+            # figures or values, not "a comparison".
             desc_bits.append(
                 f"takes a subject of any class as its topic when the question asks what that "
                 f"subject is or what it means, and answers from {input_uri}. NOT for a what-if "
-                f"question, a comparison, or finding which document covers something"
+                f"question, comparing figures or values, or finding which document covers something"
             )
         elif input_uri:
             inh = _inheritance_phrase(input_uri)
