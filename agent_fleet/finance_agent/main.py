@@ -1463,7 +1463,13 @@ def _window_statement(asked: Any, exact_window: Optional[list[str]], states: lis
     period summed, said so. A phrase: the periods it resolves to (or a refusal). A phrase over a program
     with no reported period is the period check's own refusal, as before this existed."""
     if exact_window is not None:
-        return period_phrases.exact(exact_window, asked)
+        with (_asset_read_errors(source["urn"]) if source is not None and source["kind"] == "asset"
+              else nullcontext()):
+            calendar = _window_calendar(source)
+            reported, _ = _periods_read(states, source, program_id, calendar)
+        order = calendar.order
+        missing = [p for p in exact_window if p in order and order[p] < order[reported[0]]] if reported else []
+        return period_phrases.exact(exact_window, asked, missing=missing)
     resolution = _resolve_window(asked, states, source, program_id)
     if resolution is None and asked is not None:
         periods_in(asked)  # raises NotInModel: a phrase was never a period
