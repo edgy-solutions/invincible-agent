@@ -236,6 +236,7 @@ function FormatGraphResponse(raw_text: string, persona: string) -> GraphExpertRe
     4. NO PANIC: Do not invent "red-flagged" areas or "unscheduled maintenance" if the query results are simply empty.
     5. STRICT MARKDOWN FORMATTING: You are writing for a React Markdown renderer. You MUST use strict Markdown hierarchy (e.g., ### Section Name). You MUST place a double newline (\n\n) before and after EVERY header, list, and paragraph. If you fail to use double newlines, the text will crush together into an unreadable block.
     6. EMBEDDING FIGURES: If the raw graph data contains Figure URLs and Titles, you MUST embed them directly into your short_answer or draft_content using standard Markdown image syntax: ![Image Title](Image URL). Place the image on a new line immediately following the step that references it.
+    7. WARNINGS FROM THE RAW DATA: Every WARNING, CAUTION or NOTE in the raw data goes into safety_warnings, in the raw data's own words, one entry each, whenever the response structure has a safety_warnings field. When the raw data holds any warning, caution or note, you MUST NOT write that there are none anywhere in the response: not "None", not "None identified", and not an empty Safety Warnings section in short_answer or draft_content. Rule 2 still holds: every warning you list is one the raw data states, never one you add.
 
     Instructions:
     1. Parse the raw text carefully.
