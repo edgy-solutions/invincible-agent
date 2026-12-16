@@ -110,19 +110,11 @@ def test_2_naming_the_gap_changes_no_figure(gap, monkeypatch, fn, window):
     assert named["rows"] == unnamed["rows"]
 
 
-def _amounts(rows):
-    """`rows` without `period_count`, at every depth. The count is not an amount: the default calls the verb with
-    no window and counts every calendar period, an exact window counts the periods it was computed over."""
-    if isinstance(rows, list):
-        return [_amounts(r) for r in rows]
-    if isinstance(rows, dict):
-        return {k: _amounts(v) for k, v in rows.items() if k != "period_count"}
-    return rows
-
-
+# `period_count` is compared too: an answer names only the periods it read (ruled 2026-12-16), so the default
+# counts the same periods as the exact full span.
 @pytest.mark.parametrize("fn", ["fin_burn_rate", "fin_variance_analysis"])
 def test_2_the_default_and_the_full_span_give_the_same_figures(gap, fn):
-    assert _amounts(_ok(gap(fn, None))["rows"]) == _amounts(_ok(gap(fn, ALL))["rows"])
+    assert _ok(gap(fn, None))["rows"] == _ok(gap(fn, ALL))["rows"]
 
 
 # -- 3. no gap, no clause ----------------------------------------------------------------------------------
