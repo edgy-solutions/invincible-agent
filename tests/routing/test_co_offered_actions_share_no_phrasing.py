@@ -16,6 +16,11 @@ phrasings it shares today. It is guarded both ways: a pair that stops sharing a 
 being co-offered, reds as stale, and so does a listed phrasing it no longer shares. A NEW shared
 phrasing reds, even on a listed pair. The list only shrinks.
 
+THE LIST IS DATED (the architect, 2026-12-16: "a dated known list, expires 2027-03-14, so only new
+pairs fail"). It is known through `_KNOWN_THROUGH` (UTC), the same reading as an "expires" date in
+`tests/known_reds.txt`. From the next day it exempts nothing, and every pair still on it reds the
+rule itself. A list nobody fixes cannot become permanent by being forgotten.
+
 NOTHING IS DROPPED. A registration the reader could not evaluate reds, and so does a verb that
 `registration_sites` knows and the palette does not hold. Either would otherwise be an action
 that passes by being absent.
@@ -31,6 +36,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -51,6 +57,17 @@ _KNOWN: "dict[tuple[str, str], frozenset[str]]" = {
     ("finEacCalculation", "finVarianceAtCompletion"): frozenset({"vac", "variance at completion"}),
     ("planDiff", "planSessionChanges"): frozenset({"what changed"}),
 }
+#: The last day (UTC) `_KNOWN` exempts anything. The architect's date; moving it is a ruling.
+_KNOWN_THROUGH = date(2027, 3, 14)
+
+
+def _known_on(day: date) -> "dict[tuple[str, str], frozenset[str]]":
+    """What the list exempts on `day`: all of it through `_KNOWN_THROUGH`, nothing after."""
+    return _KNOWN if day <= _KNOWN_THROUGH else {}
+
+
+def _today() -> date:
+    return datetime.now(timezone.utc).date()
 
 
 @pytest.fixture(scope="module")
@@ -76,11 +93,15 @@ def _pairs(mapping: dict) -> "dict[tuple[str, str], object]":
 
 def test_co_offered_actions_share_no_phrasing(derived):
     shared = {p: frozenset(w) for p, w in _pairs(derived["shared"]).items()}
-    new = {p: sorted(w - _KNOWN.get(p, frozenset())) for p, w in shared.items()}
+    known = _known_on(_today())
+    new = {p: sorted(w - known.get(p, frozenset())) for p, w in shared.items()}
     new = {p: w for p, w in new.items() if w}
+    expired = "" if known or not _KNOWN else (
+        f"The known list expired after {_KNOWN_THROUGH} and exempts nothing now. ")
     assert not new, (
-        "co-offered actions claim the same phrasing, so the choice step is offered two actions "
-        "that both say they own these words. Give each pair a phrasing only one of them claims:\n"
+        f"{expired}co-offered actions claim the same phrasing, so the choice step is offered two "
+        "actions that both say they own these words. Give each pair a phrasing only one of them "
+        "claims:\n"
         + "\n".join(f"  {a} ~ {b}: {w}  (e.g. {derived['co_offered'][f'{a}~{b}'][:2]})"
                     for (a, b), w in sorted(new.items())))
 
@@ -134,6 +155,15 @@ def _d(verb, cls, *, domains=(), referents=(), phrasings=("shared words",), offe
 
 def _shared(*decls, universal=()):
     return palette(decls, _PARENTS, [f"{_M}{u}" for u in universal]).shared
+
+
+def test_control_the_known_list_holds_through_its_last_day():
+    assert _known_on(_KNOWN_THROUGH) == _KNOWN and _known_on(date(2026, 12, 16)) == _KNOWN
+
+
+def test_control_the_known_list_exempts_nothing_the_day_after():
+    from datetime import timedelta
+    assert _known_on(_KNOWN_THROUGH + timedelta(days=1)) == {}
 
 
 def test_control_a_shared_phrasing_in_one_cell_is_flagged():
