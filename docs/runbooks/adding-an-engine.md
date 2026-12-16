@@ -197,9 +197,9 @@ the bare `py` launcher resolves to an interpreter without `rdflib`.
 
 ## §2 — Register the TTL with the prime
 
-The ontology-seed hook (`templates/ontology-seed-job.yaml`) is **not** a generic seeder:
-`command: ["python", "scripts/seed_mro_extension_runtime.py"]`. It seeds exactly the MRO
-extension. **Your TTL rides the PRIME ingest instead**, and the manifest is a Python list:
+The MRO extension (`setup/ontologies/mro_extension.ttl`) is not seeded by a hook any more: it
+is an entry in the prime manifest (`mro_extension`, domain MAINTENANCE), like any other TTL.
+**Your TTL rides the PRIME ingest the same way**, and the manifest is a Python list:
 
 `setup/prime_databases.py` → `ONTOLOGIES`, one dict per file:
 
@@ -675,7 +675,7 @@ check available before a prime runs.
 
 ### The seed window
 
-Hook order is **`prime(10) → ontologySeed(15) → reregister(20)`**.
+Hook order is **`prime(10) → reregister(20)`**.
 
 ```bash
 helm upgrade iagent ./helm/invincible-agent \

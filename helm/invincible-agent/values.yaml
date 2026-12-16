@@ -1679,8 +1679,8 @@ primeSubstrate:
   # it, and the arithmetic is recorded so the next reader can tell which happened.
   #
   # 4800s leaves ~840s over the measured queue. HELM_TIMEOUT went 75m -> 100m in the same
-  # change, because the seal requires >= 600s between them: ontologySeed and reregister run
-  # AFTER the prime inside the same helm window and need room that is not the prime's.
+  # change, because the seal requires >= 600s between them: reregister runs
+  # AFTER the prime inside the same helm window and needs room that is not the prime's.
   # EMPTY ON PURPOSE -- the prime DERIVES this from the manifest it is about to run.
   # A number here is a number somebody must remember to move when an ontology is added,
   # which is exactly how the 2026-09-14 red happened: docs-corpus added an entry and the
@@ -1851,7 +1851,7 @@ primeSubstrate:
       # omitted here — the SAME defect as data-analyst above, repeated
       # because that fix was hand-applied and never sealed. Measured
       # 2026-08-22: prime clean (16 ok / 0 failed / 0 unfinished),
-      # ontologySeed complete, reregister complete, and Engine P's verbs
+      # reregister complete, and Engine P's verbs
       # still absent, because it was never restarted. Every hook reported
       # success; the only visible evidence was the pod name not changing.
       # tests/test_reregister_covers_every_registering_engine.py now
@@ -1976,43 +1976,6 @@ demoSeed:
   # Extra env for the seed, applied LAST (wins over the above). At work, point
   # the text2vec-ollama vectorizer at your ollama via OLLAMA_API_ENDPOINT, and
   # override OLLAMA_EMBED_MODEL / WEAVIATE_DOC_COLLECTION if they differ.
-  env: {}
-  resources:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      cpu: 500m
-      memory: 512Mi
-
-# ==========================================================================
-# ontologySeed — GATED reproducible ROUTING substrate (bootstrap-state-debt).
-# Promotes scripts/seed_mro_extension_runtime.py (the 3 mro_extension routing
-# nouns from setup/ontologies/mro_extension.ttl -> Weaviate OntologyClass at
-# domain=MAINTENANCE + Neo4j :OntologyClass) to a gated Job. Runs at prime+5:
-# after prime's --wipe/ingest, before reregister. Default OFF — this is the
-# SANDBOX domain vocabulary; work brings its own nouns via overlayEnums. The
-# sandbox overlay (values-sandbox.yaml) flips it on so a fresh install reaches
-# working routing with zero hand-run scripts. See templates/ontology-seed-job.yaml.
-# ==========================================================================
-ontologySeed:
-  enabled: false
-  hook:
-    deletePolicy: "before-hook-creation"
-  # Same dagster-control-plane image prime uses (has scripts/ + neo4j +
-  # weaviate-client). Pin tag to a SHA for reproducibility.
-  image:
-    registry: ""
-    repository: "edgy-solutions/invincible-agent/dagster-control-plane"
-    tag: ""
-    pullPolicy: "Always"
-  # The seed reads Weaviate host SEPARATELY from port (host-only); the engines
-  # use a combined host:port ConfigMap form. Empty host -> the chart's in-cluster
-  # <release>-weaviate / <release>-weaviate-grpc services. Set for BYO-Weaviate.
-  weaviate:
-    httpHost: ""
-    grpcHost: ""
-  # Extra env for the seed, applied LAST (wins over the above).
   env: {}
   resources:
     requests:

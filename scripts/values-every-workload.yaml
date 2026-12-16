@@ -30,8 +30,6 @@ primeSubstrate:
   enabled: true
 demoSeed:
   enabled: true
-ontologySeed:
-  enabled: true
 topazSeed:
   enabled: true
   policySource:

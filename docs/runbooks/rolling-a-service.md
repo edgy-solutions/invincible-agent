@@ -71,7 +71,7 @@ behind. A reader acting on that label rolls the fix backwards.
     helm upgrade <release> <chart> -n <ns>       --reuse-values --set global.imageTag=<sha> --no-hooks
 
 `--no-hooks` is what makes this a *roll* rather than an upgrade: **it touches no hook and no PV**,
-so it does not wake the prime, the ontology seed, or the reregister job, and it cannot stall at
+so it does not wake the prime or the reregister job, and it cannot stall at
 hook weight 2 behind a pinned volume. It updates the deployments and the record together.
 
 **`kubectl set image` remains correct for one thing only** — a deliberate, announced, temporary
@@ -323,7 +323,7 @@ scripts/roll-lock.sh release           # after the gates pass, by the lane that 
 (`prime_databases.py`, `repositoryLocationName: "doc-tools"`). So a doc-tools roll during an iagent
 prime replaces the pod the ingest is running in, and kills it. iagent rev 216 failed exactly so:
 doc-tools rev 54 rolled inside it, the `mesh_system` run lost its worker, the run monitor failed it at
-60 minutes, prime exited non-zero, and helm skipped every later hook (ontology-seed, reregister,
+60 minutes, prime exited non-zero, and helm skipped every later hook (reregister,
 demo-seed). A packet asking the other lane to wait had been sent, and did not hold. doc-tools and the
 workbench copy `scripts/roll-lock.sh` into their own roll scripts.
 
