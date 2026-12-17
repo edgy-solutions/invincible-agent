@@ -374,13 +374,17 @@ def test_THE_STATEMENT_ITSELF_CARRIES_NO_INJECTED_VALUE():
     assert f"*1..{PATH_MAX_HOPS}" in q
 
 
-def test_the_default_hop_bound_is_READ_from_the_fleet_declaration_not_invented():
+def test_the_default_hop_bound_is_the_one_the_retired_route_declared():
     """`path` has no `max_hops` in the Protocol, so the implementation must choose — and a default
-    invented locally becomes a contract. This asserts it equals `main.py`'s declared default."""
+    invented locally becomes a contract. The values were read from `FindPathRequest.max_hops =
+    Field(4, ge=1, le=8)` while engine O served `/find_path`. That route is retired, so there is
+    no second declaration to read: this pins the values it declared, and a change here is a
+    change of contract, made on purpose."""
+    assert (PATH_MAX_HOPS, PATH_HOP_BOUNDS) == (4, (1, 8))
     src = _MAIN.read_text(encoding="utf-8", errors="replace")
-    m = re.search(r"max_hops:\s*int\s*=\s*Field\(\s*(\d+)\s*,\s*ge=(\d+)\s*,\s*le=(\d+)", src)
-    assert m, "main.py no longer declares FindPathRequest.max_hops; re-derive the default"
-    assert (int(m.group(1)), (int(m.group(2)), int(m.group(3)))) == (PATH_MAX_HOPS, PATH_HOP_BOUNDS)
+    assert not re.search(r"max_hops:\s*int\s*=\s*Field\(", src), (
+        "main.py declares a max_hops again; read the default from it instead of pinning it here"
+    )
 
 
 # ── the drift arm: duplicated Cypher must fail loudly ───────────────────────────────────────
@@ -428,12 +432,14 @@ def test_THE_DUPLICATED_CYPHER_STILL_AGREES_WITH_MAIN(here, there):
     )
 
 
-def test_the_cost_classes_agree_with_main():
+def test_the_cost_classes_are_the_ones_the_retired_route_declared():
+    """`_VALID_COST_CLASSES` left `main.py` with `/find_path`, its only reader. Same rule as the
+    hop bound: pin what it declared, and go red if `main.py` declares one again."""
+    assert VALID_COST_CLASSES == ("fast", "medium", "slow")
     src = _MAIN.read_text(encoding="utf-8", errors="replace")
-    m = re.search(r"_VALID_COST_CLASSES\s*=\s*\(([^)]*)\)", src)
-    assert m, "main.py no longer declares _VALID_COST_CLASSES"
-    declared = tuple(re.findall(r"[\"'](\w+)[\"']", m.group(1)))
-    assert declared == VALID_COST_CLASSES, (declared, VALID_COST_CLASSES)
+    assert not re.search(r"^_VALID_COST_CLASSES\s*=", src, re.MULTILINE), (
+        "main.py declares _VALID_COST_CLASSES again; assert the two agree instead of pinning"
+    )
 
 
 def test_THIS_MODULE_IMPORTS_NO_DRIVER():

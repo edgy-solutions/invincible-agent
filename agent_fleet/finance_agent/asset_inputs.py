@@ -588,7 +588,8 @@ def sum_over_extra_keys(df: Any, contract: Any) -> Any:
 
 def state_from_rows(df: Any, program_id: str, contract: Any,
                     account: Optional[tuple[str, ...]] = None,
-                    periods: Optional[list[str]] = None) -> FinanceState:
+                    periods: Optional[list[str]] = None,
+                    shown: Optional[list[str]] = None) -> FinanceState:
     """A real `FinanceState` from one program's rows. PURE over the frame.
 
     `account` is a control account's path: the state then holds that account's rows only, under its
@@ -601,12 +602,14 @@ def state_from_rows(df: Any, program_id: str, contract: Any,
     `periods` is the window: the facts, accounts and work packages are those of the rows in it. The
     program's budget is read BEFORE the window (after `account` narrowing): the work-package budget
     form sums one value per work package, including a package with nothing in the window.
+    `shown` is for a figure to date: `periods` then run from the first, and `shown` are the asked ones.
+    A read with no row in them has nothing to show and is refused as an empty window is.
     The frame is expected to hold the asked program ONLY; a row of another program is a
     violation, so a read that forgot its filter fails loudly rather than blending programs."""
     check_state_rows(df, program_id, contract)
     if account is not None:
         df = _rows_under_account(df, contract, account)
-    state = _state_of_frame(df, program_id, contract, account, periods)
+    state = _state_of_frame(df, program_id, contract, account, periods, shown)
     if state is None:
         raise NotInModel(f"the asset holds no rows for program {program_id!r} in this window")
     return state
@@ -619,10 +622,11 @@ def contract_currency(contract: Any) -> str:
 
 
 def _state_of_frame(df: Any, program_id: str, contract: Any, account: Optional[tuple[str, ...]],
-                    periods: Optional[list[str]]) -> Optional[FinanceState]:
+                    periods: Optional[list[str]],
+                    shown: Optional[list[str]] = None) -> Optional[FinanceState]:
     """The part of `state_from_rows` after its checks and the account narrowing, over a frame that has
-    both: the budget BEFORE the window, then the window, then the facts. None when the window leaves
-    no row. Shared with `state_groups`, so a group's state is built exactly as the whole program's is."""
+    both: the budget BEFORE the window, then the window, then the facts. None when the window (or
+    the periods `shown` of it) leaves no row. Shared with `state_groups`, so a group's state is built exactly as the whole program's is."""
     m = column_map(contract)
     first = df.row(0, named=True)
     if budget_form(contract) == "work_package":
@@ -631,7 +635,7 @@ def _state_of_frame(df: Any, program_id: str, contract: Any, account: Optional[t
     else:
         bac = first[m.budget]
     df = window_rows(df, contract, periods)
-    if df.height == 0:
+    if df.height == 0 or window_rows(df, contract, shown).height == 0:
         return None
     state = AssetState()
     state.frame = df
@@ -660,12 +664,14 @@ def _state_of_frame(df: Any, program_id: str, contract: Any, account: Optional[t
     return state
 
 
-def state_in_periods(state: FinanceState, contract: Any, periods: list[str]) -> Optional[FinanceState]:
+def state_in_periods(state: FinanceState, contract: Any, periods: list[str],
+                     shown: Optional[list[str]] = None) -> Optional[FinanceState]:
     """`state`, read over every period, as `_state_of_frame` builds it over `periods`: the same budget, and
-    the frame, facts, accounts and work packages of the rows in them. None when no row is. For a window
-    known only after the read (a phrase), so a phrase and the labels it resolves to are one answer."""
+    the frame, facts, accounts and work packages of the rows in them. None when no row is (of `periods`, or
+    of the ones `shown`, as there). For a window known only after the read (a phrase), so a phrase and the
+    labels it resolves to are one answer."""
     frame = window_rows(state.frame, contract, periods)
-    if frame.height == 0:
+    if frame.height == 0 or window_rows(frame, contract, shown).height == 0:
         return None
     out = AssetState()
     out.frame = frame
@@ -688,7 +694,7 @@ def _varies_within_package(df: Any, contract: Any, dimensions: list[str]) -> Opt
 
 
 def state_groups(df: Any, program_id: str, contract: Any, *, account: Optional[tuple[str, ...]] = None,
-                 periods: Optional[list[str]] = None, group_by: list[str], filters: list[dict[str, Any]],
+                 periods: Optional[list[str]] = None, shown: Optional[list[str]] = None, group_by: list[str], filters: list[dict[str, Any]],
                  reads_budget: Optional[str] = None) -> list[tuple[dict[str, str], FinanceState]]:
     """`[(group, FinanceState)]` of one program's rows, grouped by `group_by` over the rows `filters`
     keep, each state built as `state_from_rows` builds the whole program's. PURE over the frame.
@@ -700,7 +706,8 @@ def state_groups(df: Any, program_id: str, contract: Any, *, account: Optional[t
     per package, so every named dimension must hold one value within a package, checked BEFORE the
     filter (a package the filter cuts in two would keep its whole budget beside part of its cost).
     `grouping.Refused` for each; `NotInModel` when the filter leaves no rows, or when no group has a
-    row in the window, each with its own message. A group with none in the window is skipped."""
+    row in the window, each with its own message. A group with none in the window (of the
+    periods `shown`, for a figure to date) is skipped."""
     check_state_rows(df, program_id, contract)
     if account is not None:
         df = _rows_under_account(df, contract, account)
@@ -727,7 +734,7 @@ def state_groups(df: Any, program_id: str, contract: Any, *, account: Optional[t
     _grouping.check_cap(_grouping.count_groups(df, group_by))   # before any split
     out = []
     for group, sub in _grouping.groups(df, group_by):
-        state = _state_of_frame(sub, program_id, contract, account, periods)
+        state = _state_of_frame(sub, program_id, contract, account, periods, shown)
         if state is not None:
             out.append((group, state))
     if not out:

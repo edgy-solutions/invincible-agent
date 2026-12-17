@@ -541,8 +541,8 @@ wheels = [
 
 [[package]]
 name = "iagent-mesh"
-version = "0.9.29"
-source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.29#0011a41768d516e198cc1976baaf3b0f683275ba" }
+version = "0.9.31"
+source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.31#0d55c585aeb82b84858e430aa9c5d4b98cdf0771" }
 dependencies = [
     { name = "acryl-datahub" },
     { name = "httpx" },
@@ -1082,7 +1082,7 @@ requires-dist = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "hypercorn" },
-    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.29" },
+    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.31" },
     { name = "pydantic" },
     { name = "rdflib" },
 ]

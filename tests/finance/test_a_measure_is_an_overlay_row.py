@@ -331,9 +331,10 @@ def test_5_the_envelope_is_the_builtins_plus_method(double, client):
     # The performance indices' row opts in to group_by/filter (#702), so even its plain request says
     # `controls` (and `grain` when the asset is the source): a card knows the controls are offered.
     # fin_tcpi opts in to neither, so it carries neither.
-    # The built-in states its window (`window`, `window_source`, `window_note`); a declared measure takes none.
-    opted_in = {"controls", "grain", "window", "window_source", "window_note"}
+    # Both state their window and where "to date" starts (`window*`, `to_date_from`).
+    opted_in = {"controls", "grain"}
     assert "controls" in builtin.json()
+    assert {"window", "window_source", "window_note", "to_date_from"} <= declared_keys
     assert declared_keys == (set(builtin.json()) - opted_in) | {"method", "render"}
 
 

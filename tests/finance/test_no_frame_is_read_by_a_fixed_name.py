@@ -115,6 +115,10 @@ ALLOW: dict[tuple[str, str, str], str] = {
         "a key of an answer's series row or a declared row's roles dict, not a dataset frame column",
     ('measure_verbs.py', 'run_dataset_series', 'period'):
         "a key of an answer's series row or a declared row's roles dict, not a dataset frame column",
+    ('measures.py', 'fin_burn_rate', 'period'):
+        "a row of the answer, kept when its period is in the window asked for, not a dataset frame column",
+    ('measures.py', 'fin_performance_indices', 'period'):
+        "a row of the answer, kept when its period is in the window asked for, not a dataset frame column",
     ('measures.py', 'fin_variance_drivers', 'control_account'):
         'a hierarchy role word (the level asked for), not a column name; the column is `level_column(contract, level)`',
     ('measures.py', 'fin_variance_drivers', 'work_package'):

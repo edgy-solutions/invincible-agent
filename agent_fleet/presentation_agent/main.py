@@ -386,6 +386,54 @@ def _docs_explanation_passthrough(agent_response: Any) -> Dict[str, Any]:
     return {k: agent_response[k] for k in _DOCS_PASSTHROUGH_KEYS if k in agent_response}
 
 
+def _draft_reply_markdown(agent_response: Any) -> Optional[str]:
+    """Render engine E's `AuthoringResponse` (`draft_content` + `missing_info_flags`) as prose.
+
+    WHY THIS LIVES OUTSIDE THE COMPOSER: two seals extract `_render_document_deterministic`'s
+    `agent_response.get(<literal>)` calls as the ENVELOPE keys every ask card must carry, so
+    the fallback never renders silence
+    (`tests/docs/test_the_doc_explanation_passes_its_structure_through.py` and
+    `tests/routing/test_slot_disposition.py`). `draft_content` is not an envelope key and no
+    ask card should carry it: it is one shape of the FLAT reply, which that branch already
+    reads whole (it fenced the entire dict). So the shape is read here, beside the
+    passthrough helper above, and the envelope population those seals protect is unchanged.
+
+    THE CAUSE (B2/B3 on 0.4.100): an authoring reply has none of the envelope keys, so it fell
+    into the flat-reply branch and the user saw the whole dict as a ```json fence. This refines
+    that branch ONLY: envelope keys and the docs passthrough still win, and a reply with no
+    usable draft keeps the fenced JSON (never silence).
+
+    WHERE THE DRAFT SITS: engine E returns `FormatGraphResponse(...).model_dump()`, a
+    `GraphExpertResponse` (`baml_src/contracts.baml`): `{confidence_score, referenced_uris,
+    data: <AuthoringResponse | ...>, execution_trace}`, plus `sources`. Nothing between engine E
+    and this function lifts `data`, so on the wire the draft is at `["data"]["draft_content"]`.
+    That nested shape is read first; a top-level draft is also accepted. Reading only the top
+    level passed every test and fixed nothing live (gov's question on #809).
+
+    Returns None unless `draft_content` is a str with non-whitespace text. Otherwise the draft
+    (stripped, text passed through unchanged) plus, when flags survive, a `### Missing
+    information` heading and one bullet per flag. Introduces no code fence.
+    """
+    if not isinstance(agent_response, dict):
+        return None
+    holder = agent_response
+    nested = agent_response.get("data")
+    if isinstance(nested, dict) and "draft_content" in nested:
+        holder = nested
+    draft = holder.get("draft_content")
+    if not isinstance(draft, str) or not draft.strip():
+        return None
+    out = draft.strip()
+    flags = holder.get("missing_info_flags")
+    if isinstance(flags, str):
+        flags = [flags]
+    if isinstance(flags, list):
+        items = [str(f).strip() for f in flags if f is not None and str(f).strip()]
+        if items:
+            out += "\n\n### Missing information\n\n" + "\n".join("- " + i for i in items)
+    return out
+
+
 def _render_document_deterministic(
     raw_data: Any,
     persona: str,
@@ -432,7 +480,14 @@ def _render_document_deterministic(
         # NOT for a docs answer: its structure rides BESIDE the markdown via the passthrough
         # (`tests/docs/...passes_its_structure_through.py`), and the read-set above stays the
         # three envelope keys, which `test_slot_disposition` extracts from this function.
-        parts.append("```json\n" + json.dumps(agent_response, indent=2, default=str) + "\n```")
+        # A DRAFT-SHAPED reply (engine E's AuthoringResponse) is rendered as prose by
+        # `_draft_reply_markdown`, not fenced: B2/B3 on 0.4.100 showed the raw JSON. Envelope
+        # keys and the docs passthrough already won above; only then the draft, then the fence.
+        draft_md = _draft_reply_markdown(agent_response)
+        if draft_md is not None:
+            parts.append(draft_md)
+        else:
+            parts.append("```json\n" + json.dumps(agent_response, indent=2, default=str) + "\n```")
     markdown_content = "\n\n".join(parts) if parts else "No content available."
 
     component = {
