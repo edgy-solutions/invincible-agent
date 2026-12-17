@@ -9,6 +9,7 @@ verb: finProbeMissingColumn
 name: "Refusal probe: series over the missing-column asset"
 description: >-
   The cumulative series row's reader over dag-tools' asset that withholds bcwp.
+offered: false
 anti_synonyms:
   - cumulative earned value
   - s-curve
