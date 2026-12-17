@@ -1,0 +1,31 @@
+# One-off Job running the determinism bench. Replace the image and the placeholders.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: determinism-bench
+  namespace: REPLACE_ME
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: bench
+          image: REPLACE_ME
+          command: ["python", "scripts/determinism_bench/bench.py",
+                    "--config", "/config/config.yaml", "--out", "/out"]
+          env:
+            - name: BENCH_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: determinism-bench-address
+                  key: base-url
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: out, mountPath: /out}
+      volumes:
+        - name: config
+          configMap:
+            name: determinism-bench-config   # key config.yaml = a copy of config.example.yaml
+        - name: out
+          emptyDir: {}
