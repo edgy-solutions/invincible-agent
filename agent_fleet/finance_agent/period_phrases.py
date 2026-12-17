@@ -183,10 +183,12 @@ def settings() -> Settings:
 
 def exact(periods: list[str], asked: "list[str] | str", *, missing: "list[str] | tuple" = ()) -> Resolution:
     """The resolution of a window that named period labels and nothing else: those periods, as asked. `missing`
-    are the ones before the first period anything is reported in: the note says so, and refuses nothing."""
+    are the ones before the first or after the last period anything is reported in: they hold no data, so the
+    note names them and they are not among the periods used. Nothing is refused."""
     given = [asked] if isinstance(asked, str) else list(asked)
     tail = f"; nothing is reported for {', '.join(missing)}" if missing else ""
-    return Resolution(list(periods), "asked", given, "periods asked: " + ", ".join(given) + tail)
+    return Resolution([p for p in periods if p not in missing], "asked", given,
+                      "periods asked: " + ", ".join(given) + tail)
 
 
 def labels_only_calendar(labels: Any) -> Any:
