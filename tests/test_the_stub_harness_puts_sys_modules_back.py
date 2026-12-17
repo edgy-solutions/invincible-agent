@@ -425,7 +425,6 @@ _DEFERRING_FILES = frozenset({
     "tests/routing/test_b3a_ingest_helmet_40051.py",
     "tests/routing/test_the_pool_reaches_the_universal_referent.py",
     "tests/test_a_hole_is_drawn_only_for_the_disposition_that_means_one.py",
-    "tests/test_ontology_routing.py",
     "tests/test_predicate_hybrid_search.py",
     "tests/test_registration_retries_and_readiness_sees_it.py",
     "tests/test_routing_fallback.py",

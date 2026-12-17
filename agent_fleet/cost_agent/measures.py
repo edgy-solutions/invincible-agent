@@ -481,7 +481,7 @@ def cost_lot_breakdown(state: CostState, *, lot: int, rate_vintage: str) -> dict
 
 
 # ---------------------------------------------------------------------------------------
-# 2. cost_unit_price_trend — unit price per lot across the program, by category
+# 2. cost_unit_price_trend — unit price per lot across the program; a category is refused
 # ---------------------------------------------------------------------------------------
 def cost_unit_price_trend(state: CostState, *, category: Optional[str] = None) -> dict[str, Any]:
     """Cost per unit at each successive lot. The ORDER is the answer, not the values.
@@ -489,7 +489,19 @@ def cost_unit_price_trend(state: CostState, *, category: Optional[str] = None) -
     Takes no rate vintage: each lot is priced at the rates that were actually applied to it,
     which is what makes the series comparable across years. A single vintage imposed across
     nine fiscal years would be a counterfactual, not a trend.
+
+    A CATEGORY IS REFUSED UNTIL A PRICE PER CATEGORY EXISTS (RULED 2026-12-13). Every point is
+    the WHOLE unit price, and this used to return that series labelled with the category asked
+    for. The slot stays declared on purpose: the route drops a parameter the verb does not take,
+    so removing it would turn the refusal into a condition ignored.
     """
+    if category:
+        raise NotInModel(
+            "there is no unit price per cost category, only for the whole unit, so a trend for "
+            "one category cannot be given. Ask without a category for the whole unit price, or, "
+            "for one lot, ask for its category breakdown: it shows each category's share and "
+            "how that moved from the lot before.",
+            slot="category")
     points: list[dict[str, Any]] = []
     for n in state.lot_numbers:
         lot_obj = state.lot(n)
@@ -523,7 +535,7 @@ def cost_unit_price_trend(state: CostState, *, category: Optional[str] = None) -
         "value_label": "Cost per unit",
         "scope_label": state.program_name,
         "program": state.program_name,
-        "category": category or "all",
+        "category": "all",
         "points": points,
     }
 

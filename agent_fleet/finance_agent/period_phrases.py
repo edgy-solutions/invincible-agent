@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
@@ -34,13 +34,15 @@ FILE_NAME = "fin_period_phrases.yaml"
 
 LAST_MEANS = ("most_recent_complete", "before_current")
 BEFORE_FIRST = ("partial", "refuse")
-UNITS = ("month", "quarter", "half", "year", "all")
+UNITS = ("period", "month", "quarter", "half", "year", "all")
 WHICH = ("this", "last")
 _TOP_KEYS = {"last_means", "before_first_reported", "phrases"}
 
 #: The plural a message uses for each unit.
-_PLURAL = {"month": "months", "quarter": "quarters", "half": "halves", "year": "fiscal years", "all": "periods"}
-_SINGULAR = {"month": "month", "quarter": "quarter", "half": "half", "year": "fiscal year", "all": "period"}
+_PLURAL = {"period": "periods", "month": "months", "quarter": "quarters", "half": "halves",
+           "year": "fiscal years", "all": "periods"}
+_SINGULAR = {"period": "period", "month": "month", "quarter": "quarter", "half": "half",
+             "year": "fiscal year", "all": "period"}
 
 
 class PhrasesError(ValueError):
@@ -84,6 +86,7 @@ class Resolution:
     asked: Optional[list[str]]
     note: str
     phrases_unread: str = ""         # set on a default made while no phrase can be read: what the answer must say
+    empty: tuple[str, ...] = ()      # periods in `periods` in which the program has no data: computed over, never stated as read
 
 
 def normalise(text: str) -> str:
@@ -179,10 +182,30 @@ def settings() -> Settings:
     return _cache[key]
 
 
-def exact(periods: list[str], asked: "list[str] | str") -> Resolution:
-    """The resolution of a window that named period labels and nothing else: those periods, as asked."""
+def exact(periods: list[str], asked: "list[str] | str", *, missing: "list[str] | tuple" = ()) -> Resolution:
+    """The resolution of a window that named period labels and nothing else: those periods, as asked. `missing`
+    are the periods asked that hold no data, before, after or between the reported periods: the note names them
+    and they are not among the periods used. Nothing is refused."""
     given = [asked] if isinstance(asked, str) else list(asked)
-    return Resolution(list(periods), "asked", given, "periods asked: " + ", ".join(given))
+    tail = f"; nothing is reported for {', '.join(missing)}" if missing else ""
+    return Resolution([p for p in periods if p not in missing], "asked", given,
+                      "periods asked: " + ", ".join(given) + tail)
+
+
+def name_empty(res: Resolution, held: "set[str] | frozenset[str]", order: dict[str, int]) -> Resolution:
+    """`res` with the periods of it that hold no data (not in `held`) named as such in the note and listed in
+    `empty`, so the answer does not state them as read. `periods` stays whole: the figure is computed over it.
+    `res` itself when none is empty."""
+    empty = tuple(p for p in res.periods if p in order and p not in held)
+    if not empty:
+        return res
+    clause = f"; nothing is reported for {_span(list(empty), order)}"
+    tail = f". {res.phrases_unread}" if res.phrases_unread else ""
+    if tail and res.note.endswith(tail):
+        note = res.note[:-len(tail)] + clause + tail   # the trailing sentence stays last
+    else:
+        note = res.note + clause
+    return replace(res, note=note, empty=empty)
 
 
 def labels_only_calendar(labels: Any) -> Any:
@@ -277,7 +300,7 @@ def resolve(window: list[str] | str | None, *, calendar: Any, reported: list[str
 
     def units(kind: str) -> list[tuple[str, list[str]]]:
         """(unit label, its periods) in calendar order."""
-        if kind == "month":
+        if kind in ("period", "month"):
             return [(r.label, [r.label]) for r in rows]
         attr = {"quarter": "quarter", "half": "half", "year": "fiscal_year"}[kind]
         out: dict[str, list[str]] = {}
@@ -305,6 +328,8 @@ def resolve(window: list[str] | str | None, *, calendar: Any, reported: list[str
         raise WindowRefused("window_before_first_reported",
                             f"{what} falls before the first reported period; nothing is reported before {first}")
 
+    nothing_before = f"; nothing is reported before {first}"
+    starts_early = False                      # some asked range starts before the data does: said once, at the end
     got: list[str] = []
     notes: list[str] = []
     for el in asked:
@@ -312,6 +337,7 @@ def resolve(window: list[str] | str | None, *, calendar: Any, reported: list[str
         key = text.lower()
         if key in named:
             periods = reached(named[key], text)
+            starts_early |= order[named[key][0]] < first_i
             got += periods
             notes.append(f"{text}: {_span(periods, order)}" if len(named[key]) > 1 else text)
             continue
@@ -338,9 +364,11 @@ def resolve(window: list[str] | str | None, *, calendar: Any, reported: list[str
         if ph.which == "this":
             lab, ps = us[holds]
             kept = [p for p in ps if p in repset]
+            starts_early |= order[ps[0]] < first_i
             got += kept
             if all(order[p] <= cut_i for p in ps):
-                notes.append(f"{text} = {lab}: {_span(kept, order)}")
+                span = _span(kept, order)
+                notes.append(f"{text} = {lab}" + ("" if span == lab else f": {span}"))
             else:
                 notes.append(f"{lab} so far: {_span(kept, order)} (reported through {cutoff})")
             continue
@@ -369,11 +397,12 @@ def resolve(window: list[str] | str | None, *, calendar: Any, reported: list[str
                                 f"reported only through {cutoff}")
         short = len(have) < ph.n
         count = (f"{len(have)} of the {ph.n} {_PLURAL[ph.unit]} asked: "
-                 f"{have[0][0] if len(have) == 1 else have[0][0] + ' to ' + have[-1][0]}; "
-                 f"nothing is reported before {first}")
-        if short and settings.before_first_reported == "refuse":
+                 f"{have[0][0] if len(have) == 1 else have[0][0] + ' to ' + have[-1][0]}")
+        early = short or order[have[0][1][0]] > order[chosen[0][1][0]]
+        if early and settings.before_first_reported == "refuse":
             raise WindowRefused("window_before_first_reported", f"{text!r} reaches before the first reported "
-                                f"period: {count}")
+                                f"period: {count}{nothing_before}")
+        starts_early |= early
         pers = [p for _, ps in have for p in ps]
         got += pers
         if short:
@@ -383,4 +412,4 @@ def resolve(window: list[str] | str | None, *, calendar: Any, reported: list[str
             tail = _span(pers, order)
             notes.append(f"{text} = {names}" + ("" if names == tail else f": {tail}"))
     periods = sorted(set(got), key=order.__getitem__)
-    return Resolution(periods, "asked", asked, "; ".join(notes))
+    return Resolution(periods, "asked", asked, "; ".join(notes) + (nothing_before if starts_early else ""))

@@ -7,18 +7,14 @@ declaration shows as one diff line. `goldens/reducer_offers.txt` is that file, o
     <row> | <measure, or * for the row> | <reducer>[ over <member dimension>] | offered / refused: <why>
 
 Where a reducer is built, its line comes from the code: `sum` from `reducers.sum_applies`, `average`
-from `reducers.average_offer` and `count` from `reducers.count_offer` (C1: offered for every row,
-measures or none). Where it is not built yet, its line comes from the test list's rule, and the rule is
-written once, below:
+from `reducers.average_offer`, `count` from `reducers.count_offer` (C1: offered for every row, measures
+or none), `rank` from `reducers.rank_offer` and `top_n` from `reducers.top_n_offer`. Only `difference` is
+written as a rule, once, below:
 
-- `rank` (R1): offered for every measure of a row that declares measures. The units' literal is a
-  run-time check, not an offer-time one.
-- `top_n` (T1, T2, ruled 2026-12-08): offered for every measure of a row that declares `max_n`, and
-  refused on any row that does not.
 - `difference` (D1): offered for every measure. Its two operands' unit is a run-time check.
 
-When `rank`, `top_n` or `difference` lands in `agent_fleet/utils/reducers.py`, its rule here is
-replaced by the code's predicate, and the golden must not move.
+When `difference` lands in `agent_fleet/utils/reducers.py`, its rule here is replaced by the code's
+predicate, and the golden must not move.
 
 `sum` and `average` are asked once per candidate member dimension: each grain dimension (the period
 too) whose `refers_to` is a class, with that class as the set's, and the reserved `subject` (flag 1,
@@ -40,7 +36,7 @@ import yaml
 
 from agent_fleet.utils.output_rows import PER_ROW, SUBJECT, OutputRow, load_output_rows, rollup_dimensions
 from agent_fleet.utils.reducers import (NotOffered, Offer, average_offer, count_offer, member_dimension,
-                                         sum_applies)
+                                         rank_offer, sum_applies, top_n_offer)
 
 GOLDEN = Path(__file__).parent / "goldens" / "reducer_offers.txt"
 REDUCERS = ("count", "sum", "average", "rank", "top_n", "difference")
@@ -87,9 +83,10 @@ def lines_for(row: OutputRow) -> list[str]:
         for dim, cls in _members(row):
             got = average_offer(row, key, cls)
             out.append(f"{name} | {key} | average over {dim} | {_verdict(got)}")
-        out.append(f"{name} | {key} | rank | offered")
-        out.append(f"{name} | {key} | top_n | " + (f"offered, N up to {row.max_n}" if row.max_n is not None
-                                                     else "refused: the row declares no max_n"))
+        out.append(f"{name} | {key} | rank | {_verdict(rank_offer(row, key))}")
+        topped = top_n_offer(row, key)
+        out.append(f"{name} | {key} | top_n | "
+                   + (f"offered, N up to {row.max_n}" if isinstance(topped, Offer) else _verdict(topped)))
         out.append(f"{name} | {key} | difference | offered")
     return out
 
