@@ -138,3 +138,132 @@ def test_2_over_the_asset_a_window_wholly_past_the_data_is_refused(over_the_asse
     answered, so no period is listed as used."""
     status, env = over_the_asset("fin_burn_rate", ["FY26-07", "FY26-08"])
     assert status == 422 and "no rows" in env["detail"]["not_in_model"], env
+
+
+# -- 3. the count of a variance tree is of the periods read (ruled 2026-12-16) -----------------------------
+# The world: facts FY26-01 to FY26-06 with FY26-03 taken out, over the seed and over the asset. The calendar
+# runs to FY26-12, so a count of the calendar or of the window asked is never the count of what was read.
+
+from tests.finance.test_a_month_with_no_data_is_named_not_used import GAP, gap  # noqa: E402,F401
+
+READ = ["FY26-01", "FY26-02", "FY26-04", "FY26-05", "FY26-06"]
+EXACT_PAST = ["FY26-02", GAP, "FY26-04", "FY26-07"]
+DEEP = {"materiality": 0.001, "max_depth": 3}
+
+
+def _counts(node):
+    yield node["period_count"]
+    for kid in node.get("contributors") or ():
+        yield from _counts(kid)
+
+
+def test_3_no_window_counts_the_periods_read_at_every_node(gap):
+    from agent_fleet.finance_agent import main
+    env = _ok(gap("fin_variance_analysis", None, **DEEP))
+    assert env["window"] == READ
+    assert len(env["window"]) < len(main.periods_in(None))      # not by accident: the calendar is longer
+    counts = list(_counts(env["rows"][0]))
+    assert len(counts) > 1, "no children over this world: the root alone is asserted"
+    assert set(counts) == {len(env["window"])}
+
+
+def test_3_a_phrase_over_a_gap_counts_the_periods_read(gap):
+    env = _ok(gap("fin_variance_analysis", ["FY26"], **DEEP))
+    assert env["window"] == READ
+    assert set(_counts(env["rows"][0])) == {len(env["window"])}
+
+
+def test_3_an_exact_window_past_the_data_and_over_the_gap_counts_two(gap):
+    env = _ok(gap("fin_variance_analysis", EXACT_PAST, **DEEP))
+    assert env["window"] == ["FY26-02", "FY26-04"]
+    assert set(_counts(env["rows"][0])) == {2}
+
+
+@pytest.mark.parametrize("fn", ["fin_variance_analysis", "fin_burn_rate"])
+def test_3_no_window_equals_the_exact_window_of_the_periods_read(gap, fn):
+    default = _ok(gap(fn, None))
+    exact = _ok(gap(fn, list(default["window"])))
+    assert default["rows"] == exact["rows"]          # `period_count` included
+
+
+# -- 4. pin: the EAC's as-of and count over the gap ---------------------------------------------------------
+
+@pytest.mark.parametrize("window,as_of,reported", [
+    (None, "FY26-06", 5),
+    (["FY26"], "FY26-06", 5),
+    (EXACT_PAST, "FY26-06", 5),                      # asked through FY26-07: the last period WITH data is FY26-06
+    (["FY26-02", GAP, "FY26-04"], "FY26-04", 3),     # to date from the first: FY26-01, 02, 04
+], ids=["none", "phrase", "exact-past", "exact-inside"])
+def test_4_pin_the_eac_is_as_of_the_last_period_with_data(gap, window, as_of, reported):
+    for row in _ok(gap("fin_eac_calculation", window, method="CPI"))["rows"]:
+        assert row["as_of_period"] == as_of and row["reported_periods"] == reported
+        assert row["as_of_period"] != GAP
+
+
+# -- 5. pin: a period with no data is named, not listed ---------------------------------------------------
+
+def test_5_pin_an_exact_window_names_the_gap_and_the_trailing_period(gap):
+    env = _ok(gap("fin_variance_analysis", EXACT_PAST))
+    assert GAP in env["window_note"] and "FY26-07" in env["window_note"]
+    assert GAP not in env["window"] and "FY26-07" not in env["window"]
+
+
+def test_5_pin_a_phrase_resolves_no_further_than_the_last_reported_period(gap):
+    env = _ok(gap("fin_variance_analysis", ["FY26"]))
+    assert env["window"][-1] == "FY26-06"
+    assert not any(p in env["window_note"] for p in ("FY26-07", "FY26-08", "FY26-12"))
+
+
+def test_5_pin_a_half_past_the_cut_off_is_refused(gap):
+    status, env = gap("fin_variance_analysis", ["FY26-H2"])
+    assert status == 422 and env["detail"]["window_refused"] == "window_after_cutoff", env
+
+
+# -- 6. a to-date answer states where the span it read ENDS, as it states where it starts ----------------
+
+def _span(env):
+    return env.get("to_date_from"), env.get("to_date_through")
+
+
+def test_6_a_to_date_answer_ends_where_its_figure_read_not_where_the_window_asked(ask):
+    env = _ok(ask("fin_eac_calculation", ["FY26-02", "FY26-03", "FY26-04", "FY26-07"]))
+    # The figure to date is counted up to FY26-07, the window's last period. FY26-07 holds no data, so the last
+    # period it read is FY26-06: the span ends there, where the estimate is as of, and not at FY26-07.
+    assert _span(env) == ("FY26-01", "FY26-06")
+    assert env["to_date_through"] == env["rows"][0]["as_of_period"]
+
+
+def test_6_an_exact_window_inside_the_data_over_a_gap_ends_at_its_last_period(gap):
+    env = _ok(gap("fin_eac_calculation", ["FY26-02", GAP, "FY26-04"], method="CPI"))
+    assert _span(env) == ("FY26-01", "FY26-04")
+    assert env["to_date_through"] == env["rows"][0]["as_of_period"]
+
+
+def test_6_a_phrase_ends_at_the_last_period_reported(ask):
+    assert _span(_ok(ask("fin_burn_rate", ["FY26"]))) == ("FY26-01", "FY26-06")
+
+
+def test_6_a_measure_not_to_date_states_neither(ask):
+    env = _ok(ask("fin_variance_analysis", ["FY26-05", "FY26-06"]))
+    assert "to_date_from" not in env and "to_date_through" not in env
+
+
+def test_6_the_person_reads_both_ends():
+    env = {"window_source": "asked", "window": ["FY26-05", "FY26-06"], "window_asked": ["FY26-05", "FY26-06"],
+           "to_date_from": "FY26-01", "to_date_through": "FY26-06"}
+    said = render_account(account_entry({"sub_query": "q", "expert_response": env}))
+    assert "Figures to date count from FY26-01 through FY26-06." in said.split("\n")
+
+
+def test_6_an_envelope_with_only_the_start_says_the_old_line():
+    env = {"window_source": "asked", "window": ["FY26-05", "FY26-06"], "window_asked": ["FY26-05", "FY26-06"],
+           "to_date_from": "FY26-01"}
+    said = render_account(account_entry({"sub_query": "q", "expert_response": env}))
+    assert "Figures to date count from FY26-01." in said.split("\n")
+    assert "through" not in said
+
+
+def test_6_a_window_past_the_data_ends_at_the_last_period_with_data(ask):
+    env = _ok(ask("fin_eac_calculation", PAST))
+    assert _span(env) == ("FY26-01", "FY26-06")
+    assert env["to_date_through"] == env["rows"][0]["as_of_period"]
