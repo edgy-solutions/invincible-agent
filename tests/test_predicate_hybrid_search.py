@@ -46,7 +46,7 @@ def _stub_doubles() -> dict[str, object]:
         doubles["rdflib"] = rdflib
 
     # Always overwrite weaviate AND weaviate.classes. Other test modules
-    # (notably test_ontology_routing.py) install MagicMock() for both
+    # install MagicMock() for both
     # via sys.modules.setdefault, and a MagicMock weaviate module
     # auto-magic-generates a .classes attribute that would shadow our
     # sys.modules["weaviate.classes"] entry when the test's freshly-

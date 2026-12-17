@@ -9,6 +9,7 @@ verb: finProbeWrongType
 name: "Refusal probe: series over the wrong-type asset"
 description: >-
   The cumulative series row's reader over dag-tools' asset whose control_account arrives as a float. No dataset row reads control_account as a number, so this probe answers; the seal records that.
+offered: false
 anti_synonyms:
   - cumulative earned value
   - s-curve
