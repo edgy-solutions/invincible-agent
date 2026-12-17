@@ -344,3 +344,14 @@ def periods_in(window: Optional[list[FiscalPeriod]]) -> list[FiscalPeriod]:
     if unknown:
         raise NotInModel("unknown fiscal period(s): " + ", ".join(repr(u) for u in unknown))
     return sorted(set(window), key=lambda p: order[p])
+
+
+def periods_through(window: Optional[list[FiscalPeriod]]) -> list[FiscalPeriod]:
+    """Every calendar period up to the last one `window` names: what a figure TO DATE is counted over.
+
+    The window says which periods an answer SHOWS (`periods_in`); it never moves where "to date" starts."""
+    periods = periods_in(window)
+    if not periods:
+        return periods
+    order = period_order()
+    return [p for p in fiscal_periods() if order[p] <= order[periods[-1]]]

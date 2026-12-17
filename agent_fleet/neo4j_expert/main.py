@@ -66,11 +66,9 @@ async def lifespan(app: FastAPI):
         mint=engine_mint(client_id="iagent-engine-e", secret_env="ENGINE_E_CLIENT_SECRET"),
         name="engine_e_neo4j_expert",
         description=(
-            "Find which data module, manual, work instruction or task card covers "
-            "a subject, and read what it records: the steps, tools, parts, hazards "
-            "and diagrams. Answers questions of the form 'which document covers …' "
-            "and 'show the procedure or diagram for …', from the maintenance and "
-            "manufacturing manuals. NOT for what a term means."
+            "Knowledge graph expert. Runs a smolagents CodeAgent over Neo4j "
+            "(execute_cypher, get_graph_schema, search_manual_text) with "
+            "Restate-durable execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
         capability="knowledge-lookup",
@@ -142,11 +140,9 @@ async def lifespan(app: FastAPI):
         # it.
         name="engine_e_neo4j_expert_procedure_step",
         description=(
-            "Find which data module, manual, work instruction or task card covers "
-            "a subject, and read what it records: the steps, tools, parts, hazards "
-            "and diagrams. Answers questions of the form 'which document covers …' "
-            "and 'show the procedure or diagram for …', from the maintenance and "
-            "manufacturing manuals. NOT for what a term means."
+            "Knowledge graph expert. Runs a smolagents CodeAgent over Neo4j "
+            "(execute_cypher, get_graph_schema, search_manual_text) with "
+            "Restate-durable execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
         capability="knowledge-lookup",
@@ -207,11 +203,9 @@ async def lifespan(app: FastAPI):
         # verb does, not which subject path reached it.
         name="engine_e_neo4j_expert_procedure_data_module",
         description=(
-            "Find which data module, manual, work instruction or task card covers "
-            "a subject, and read what it records: the steps, tools, parts, hazards "
-            "and diagrams. Answers questions of the form 'which document covers …' "
-            "and 'show the procedure or diagram for …', from the maintenance and "
-            "manufacturing manuals. NOT for what a term means."
+            "Knowledge graph expert. Runs a smolagents CodeAgent over Neo4j "
+            "(execute_cypher, get_graph_schema, search_manual_text) with "
+            "Restate-durable execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
         capability="knowledge-lookup",
@@ -364,6 +358,13 @@ _announce_transport_auth(component="engine-e")
 app = FastAPI(
     **_docs_kwargs(),  # /docs,/redoc,/openapi.json OFF in deployment (Starlette-bypass class)
     dependencies=[Depends(_transport_auth("engine-e"))], title="Engine E: Neo4j Graph Expert", lifespan=lifespan)
+
+# Readiness waits for registration, with a deadline and a loud failure (see utils.mesh_registration).
+try:  # pragma: no cover - import path differs by runtime
+    from utils.mesh_registration import mount_readiness as _mount_readiness
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.mesh_registration import mount_readiness as _mount_readiness
+_mount_readiness(app)
 
 # ── /version ────────────────────────────────────────────────────────────────────────
 # ONE IMPLEMENTATION, MOUNTED PER SERVICE. The import dance matches the other utils:

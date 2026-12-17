@@ -1,5 +1,47 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.103 — not yet cut
+
+**Opened after the 0.4.102 cut (#824, `8687b96f`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.102 section. `Chart.yaml` stays at 0.4.102 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
+
+**Landed since 0.4.102, in the order they land.** Each merges at a head that carries gov's approval.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+| | #812 | at merge | sdk | The fleet pins iagent-mesh SDK v0.9.31, and the two read adapters gain the methods it adds |
+| | #834 | at merge | sdk | The fleet pins iagent-mesh SDK v0.9.32, and the vector adapter reads a gateway's 502, 503 or 504 as unreachable |
+| — | #823 | — | saf | The network-policy exceptions that expired on 2026-12-14 are renewed to 2027-03-14 or retired (cortex-ui's keycloak entry), and each is checked against the render; the gate stays off in the sandbox |
+| | #843 | at merge | Lane 1 | The cortex pin moves to cortex-ui 0.4.12, and the sandbox turns answer controls and re-runs back on together |
+
+- **The fleet pins iagent-mesh SDK v0.9.31** (lane/sdk; the architect via Chris, 2026-12-13). The root and all 16 engine `pyproject.toml` files move from v0.9.29 to v0.9.31, and each lock is regenerated with `uv lock --upgrade-package iagent-mesh`. `domainBroker.meshSdkVersion` moves with the fleet, v0.9.29 -> v0.9.31, and so does the generated capability file's header. 0.9.30 is skipped: its text promised outcomes its result type refuses. The fleet's graph and vector adapters gain the store operations 0.9.30 added (`store_answers`, `close`, and `fields` on vectors), built to the 0.9.31 outcomes. No engine calls them yet.
+- **The fleet pins iagent-mesh SDK v0.9.32** (lane/sdk; the architect via Chris, 2026-12-16). The root and all 16 engine `pyproject.toml` files move from v0.9.31 to v0.9.32, and each lock is regenerated with `uv lock --upgrade-package iagent-mesh`. `domainBroker.meshSdkVersion` moves with the fleet, v0.9.31 -> v0.9.32, and so does the generated capability file's header. 0.9.32 changes one row of the contract: a gateway in front of the store that answers 502, 503 or 504 is `unreachable`, not `failed`, in `collection_present` and `fields`. The fleet's vector adapter follows it. No engine calls either method yet.
+- **The cortex pin moves to cortex-ui 0.4.12** (Lane 1, #843; part of the 0.4.103 queue). The frontend digest moves `c5ce635e` → `eecfe00c` (`cortex-ui-0.4.12` at `f28add2e`, two commits after 0.4.11's `233b4e06`). 0.4.12 connects a card's settings controls: a changed setting sends one re-run request and draws the new answer. With it, the sandbox reverses #817: `answerControls` goes back into `cortexUi.env.VITE_FEATURES`, and `cortexBff.rerun.enabled` goes back to `true`, in the same change, because re-runs are never on without the controls. The seal `tests/test_the_sandbox_rerun_rides_with_answer_controls.py` asserts the on state again. The re-run request and the stream's end data are unchanged since 0.4.101. Upgrade note: the frontend pod rolls to the new digest, and cortex-bff restarts with re-runs enabled.
+
+## 0.4.102 — 2026-12-15
+
+**0.4.102 is 0.4.101 (`24ed5d2c`) plus two changes: the revert of #807's two lines of wording (#815), and answer controls switched off in the sandbox with re-runs off with them (#817).** By Chris's decision with the architect of 2026-12-14, it is a small release cut from master, and nothing else is in it. #811, which was already on master, records a ruling in `docs/` and changes nothing that runs.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+| 1 | #811 | `10481124` | gov | Docs only: the ruling that a revoke never reports success while access remains |
+| 2 | #815 | `80265a59` | Lane 1 | Revert #807: the explain action's line and the knowledge-graph query's description go back to their 0.4.100 text |
+| 3 | #817 | `79fa2b0d` | Lane 1 | Answer controls off in the sandbox, and re-runs off with them |
+
+**Cortex:** `cortex-ui-0.4.11` at `233b4e06`, index `c5ce635e`, as in 0.4.100 and 0.4.101.
+
+**Before the roll:** Lane 1 shows Chris the rendered diff against the live release and rolls only on his yes, which covers the prime. Lane 1 tells OpenDDIL lane 02 when the roll starts and ends.
+
+**After the roll:** the six-leg check; the six asks, once each, reported whatever they say; and word to perf and cortex that the release is live.
+
+- **#807's wording is taken out again** (Lane 1, #815). 0.4.101's entry describes two lines: the explain action takes "a subject of any class as its topic", and the knowledge-graph query says what it answers. Both go back to their 0.4.100 text, and the test that sealed the new text is removed. 0.4.101 was never rolled, so the live prompts do not change. A corrected explain line was tested in three stages on 2026-12-15 and failed the third: of 408 calls, 5 questions moved down. It is not in this release.
+- **Answer controls are off in the sandbox, and re-runs with them** (Lane 1, #817). Cortex found that the controls are not connected: a changed setting snaps back and sends nothing. `answerControls` leaves the frontend's feature list, and `cortexBff.rerun.enabled` goes to `false`, because re-runs are never on without the controls. Both come back together with cortex-ui 0.4.12, in a later release. The seal now checks that the sandbox renders both off, and that re-runs are never on without the controls.
+
+**Known issues:**
+- **Three network-policy expiry tests are red on master.** The direct-caller exceptions and the presentation engine's exception in `values-sandbox.yaml` carry a backstop of 2026-12-14. The gate is off in the sandbox, so nothing changes at runtime. By Chris's decision, they are recorded as known reds that expire on 2026-12-22, and saf and gov propose, in #823 for 0.4.103, renewing or retiring each exception.
+- **A question with several parts is routed to one action**, as in 0.4.100.
+- **A finance figure "to date" counts only the window that was asked for**, as in 0.4.101. #799 repairs it in 0.4.103.
+- **Re-runs and answer controls are unavailable** until cortex-ui 0.4.12.
+
 ## 0.4.101 — 2026-12-14
 
 **0.4.101 is 0.4.100 (`39f34c04`) plus the 16 merges below, `39f34c04..5f243a12`, in the order they landed.** Each merged at a head that carried gov's approval; #790 changes only this file and needed none. The architect accepted the list as it stands on 2026-12-14, and ruled the same day that #807's two-line wording goes into this cut. The cortex pin does not move. 0.4.100 is the live release.

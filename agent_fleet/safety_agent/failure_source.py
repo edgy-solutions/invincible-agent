@@ -74,7 +74,8 @@ def _connector_record_id(r: FailureRecord) -> str:
 CONNECTORS_ENV = "FAILURE_SOURCE_CONNECTORS"
 
 #: The fields a hit must carry for ``gather`` to build a record from it. ``failure_mode`` may be
-#: None (the verb names that "unrecorded failure mode"), but the KEY must be present.
+#: None (the verb lists such failures apart, in `no_recorded_mode`, and never ranks them),
+#: but the KEY must be present.
 REQUIRED_HIT_FIELDS = ("record_id", "failure_record_id", "part_number", "platform",
                        "failure_mode", "observed_on")
 _NULLABLE = ("failure_mode",)

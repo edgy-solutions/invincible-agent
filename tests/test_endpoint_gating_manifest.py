@@ -124,6 +124,13 @@ def _extract_routes(source_path: Path) -> set[tuple[str, str]]:
                 and getattr(node.func, "id", "") == "_mount_version"
                 and node.args):
             out.add(("GET", "/version"))
+    # The same shape for `_mount_readiness(app)` (agent_fleet/utils/mesh_registration.py,
+    # 0.4.102), which adds `GET /readyz` to every registering engine from one helper.
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call)
+                and getattr(node.func, "id", "") == "_mount_readiness"
+                and (node.args or node.keywords)):  # `(app)` or `(app=app)`
+            out.add(("GET", "/readyz"))
     return out
 
 

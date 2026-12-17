@@ -1,8 +1,9 @@
 # Dataset grants by group
 
 **Status: ACCEPTED, not built** (proposed by Lane 1, 2026-11-23). The architect accepted all four
-recommendations in §6 on 2026-11-26. The dag-tools owner confirmed §3 on 2026-11-28. The deployed
-Topaz was measured following `group#member` on 2026-11-29 (§3.1). The build is a separate PR (§7).
+recommendations in §6 on 2026-11-26, and ruled on Q5 on 2026-12-14. The dag-tools owner confirmed §3
+on 2026-11-28. The deployed Topaz was measured following `group#member` on 2026-11-29 (§3.1). The
+build is a separate PR (§7).
 
 **Origin.** fin found that a dataset read can be granted only to a user, one row per person. A
 team that reads a dataset needs one row per member, and a new member reads nothing until someone
@@ -114,9 +115,13 @@ comment asks to have ruled. Proposed:
   (the BFF at startup and engine-r after a merge) only add (ruled 2026-11-16).
 - **Revoking one person does not remove what a group gives them.** `POST /access_grants/revoke`
   records the act and deletes the person's own `reader` relation. If a granted group still contains
-  them, they can still read, and today the route would answer `revoked: true, removed: true`. At
-  the least, the answer must say that the person still reads through a group, and name the group.
-  Whether a revocation should also override the group is open (§6 Q5).
+  them, they can still read, and today the route would answer `revoked: true, removed: true`.
+  **Ruled 2026-12-14 (§6 Q5): a revoke never reports success while access remains.** It answers
+  "still has access through group X" and names the group. The
+  first version does not override the group.
+  *Lane 1's additions, not part of the ruling:* if several groups still give access, the answer names
+  every one. To keep the rule, the route asks the directory, after the delete, whether the person can
+  still read. If that read fails, the answer is not a success.
 - **A minted credential outlives the membership by up to 15 minutes.** The broker's credential
   stays valid for its own lifetime (`BROKER_CREDENTIAL_TTL_SEC`, 900 s by default), so a person who
   leaves a group can read until it expires. The delay is the same for a per-user grant today. The
@@ -146,11 +151,13 @@ comment asks to have ruled. Proposed:
 - **The key:** two groups granted one dataset both keep their read, through `union_grants` and a
   pruning run. A user and a group of the same name stay two grants.
 - **The marker:** an existing group with no cells and no marker is refused.
-- **Revoking one person** whose group is also granted: the answer names the group.
+- **Revoking one person:** with a granted group that still contains them, the answer is not a
+  success and names the group; with two such groups, it names both; with none, it is a success (the
+  control); and when the read after the delete fails, it is not a success.
 
 No test pins `dataset` as user-only today.
 
-## 6. Questions for the architect (Q1 to Q4 accepted, 2026-11-26; Q5 open)
+## 6. Questions for the architect (Q1 to Q4 accepted, 2026-11-26; Q5 ruled, 2026-12-14)
 
 So, for Q1 to Q4: dataset first; (b), a new kind of group that holds no cells; `svc:` members refused; and the
 logged count and hash.
@@ -168,11 +175,12 @@ logged count and hash.
 4. **The drift audit:** is a logged member count and hash at each sync enough, or must a widening
    wait for approval? Lane 1 recommends the log. Membership changes are already reviewed where
    `policy/users.yaml` changes (§4).
-5. **Revoking one person who also reads through a group (open, raised by gov 2026-12-12).** Should
-   the revocation override the group, or only say that the group still gives the read? Lane 1
-   recommends the second for the first PR. The directory has no "everyone in the group except this
-   person" without a new relation, and removing the person from the group is already a reviewed
-   act that does what is wanted. The build PR waits for the answer.
+5. **Revoking one person who also reads through a group** (raised by gov 2026-12-12). Should the
+   revocation override the group, or only say that the group still gives the read? **Ruled by the
+   architect, 2026-12-14:** version 1 need not override a granted group, but a revoke must never
+   report success while access remains. It answers "still has access through group X" and names the
+   group. Removing the person from the group is already a reviewed act, and it is how their read is
+   taken away.
 
 ## 7. Delivery
 
@@ -180,5 +188,5 @@ logged count and hash.
 - **Code:** `grant_sync.py`, `validate_policy.py`, and the tests in §5.
 - **Order:** the manifest must be live before any `subject_group` row is synced. Otherwise the
   directory refuses the relation, and the sync fails loudly. That is safe, but it is noise.
-- Implemented as a separate PR once the finance chain clears (the architect, 2026-11-26) and §6 Q5
-  is answered. This document merges first, and it is the spec that PR builds from.
+- Implemented as a separate PR once the finance chain clears (the architect, 2026-11-26). §6 Q5 is
+  answered. This document is the spec that PR builds from.

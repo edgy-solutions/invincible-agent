@@ -1,5 +1,6 @@
 # Known reds on master, read by scripts/suite_advisory.py (advisory CI job).
 # Format, one entry per line:  <nodeid-or-prefix>  # <group>: <cause> (<owner>)
+# An entry may carry "expires YYYY-MM-DD" in its comment: it counts as known through that date (UTC), and its red is NEW again from the next day.
 # An entry matches a red id that equals it, or that continues it with "[" (parametrized)
 # or "::" (a file- or class-level entry). A line with no "# " comment is refused.
 # Blank lines and lines starting with "#" are ignored.
