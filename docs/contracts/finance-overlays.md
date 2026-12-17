@@ -85,6 +85,7 @@ Top-level keys. Required unless marked optional. A key not in this table is refu
 | `example_ask` | Optional. A non-empty string: one question a person could ask that this measure answers. It must route to this measure's own verb; the check that it does is a sandbox eval still to come, so none is written yet. |
 | `group_label` | Optional. A non-empty string: the heading the measure is listed under. |
 | `default_version` | Optional, on a variance-candidates row only (section 9): the one of its contract's versions it reads when none is spoken. |
+| `offered` | Optional. `true` (the default) or `false`, unquoted; anything else is refused at load. `false` leaves the measure off the list the model picks from when a question is typed. It stays registered, callable and authorized, so this is not a permission: use `policy` for who may see it. |
 | `source` | Optional. Where the measure reads when `FIN_DATASET_URN` is set (section 5a): `asset` (the default) or `seed`, the notional model. A dataset row reads its own asset and is refused if it carries one. |
 | `reason` | Required with `source: seed`, refused otherwise. Why the measure stays on the seed under the flag. |
 | `ratified_by` | Required with `source: seed`, refused otherwise. Who ratified that. |
@@ -353,7 +354,8 @@ policy:
 range) is optional; nothing else is accepted. `state` maps each argument of the calculating function
 to a program quantity. The quantities are a closed list: `program.bac`; `period.bcws`, `period.bcwp`,
 `period.acwp` (that month alone); `cumulative.bcws`, `cumulative.bcwp`, `cumulative.acwp` (summed
-from the first month of the window, skipping months with nothing reported). Adding a quantity is a
+from the program's first month, whatever window was asked, skipping months with nothing reported; the
+answer names that month as `to_date_from`). Adding a quantity is a
 product change. A row cannot carry its own query or formula.
 
 **Computation.**

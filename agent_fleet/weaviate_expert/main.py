@@ -64,7 +64,7 @@ async def lifespan(app: FastAPI):
         owner_persona="TECH_WRITER",
         # Per ADR-0009: Engine W's strict per-collection segregation
         # already partitioned by domain; making it explicit here so the
-        # scope filter in /find_tool can match.
+        # scope filter in /search_predicates can match.
         domains=["MAINTENANCE", "MANUFACTURING"],
         cost_class="medium",  # Weaviate is fast; embedding + smolagents = medium overall
     )
@@ -371,6 +371,13 @@ _announce_transport_auth(component="engine-w")
 app = FastAPI(
     **_docs_kwargs(),  # /docs,/redoc,/openapi.json OFF in deployment (Starlette-bypass class)
     dependencies=[Depends(_transport_auth("engine-w"))], title="Engine W: Weaviate Semantic Expert", lifespan=lifespan)
+
+# Readiness waits for registration, with a deadline and a loud failure (see utils.mesh_registration).
+try:  # pragma: no cover - import path differs by runtime
+    from utils.mesh_registration import mount_readiness as _mount_readiness
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.mesh_registration import mount_readiness as _mount_readiness
+_mount_readiness(app)
 
 # ── /version ────────────────────────────────────────────────────────────────────────
 # ONE IMPLEMENTATION, MOUNTED PER SERVICE. The import dance matches the other utils:
