@@ -25,6 +25,12 @@ def _write(tmp_path: Path, body: dict, stem: str = "average") -> Path:
     return tmp_path
 
 
+def _ship_the_rest(directory: Path) -> None:
+    """The loader wants a row for every function: copy the shipped rows of the other three reducers."""
+    for stem in ("sum", "rank", "top_n"):
+        shutil.copy(reducers.reducers_dir() / f"{stem}.yaml", directory / f"{stem}.yaml")
+
+
 def _set_classes(row) -> list[str]:
     specs = list(row.dimensions.values()) + ([row.period] if row.period is not None else [])
     return sorted({s.refers_to[1] for s in specs if s.refers_to[0] == "class"})
@@ -46,7 +52,7 @@ def _cases():
 
 def test_the_shipped_row_loads_and_functions_match_it():
     rows = load_reducers()
-    assert set(rows) == set(FUNCTIONS) == {"average", "count"}
+    assert set(rows) == set(FUNCTIONS) == {"average", "count", "sum", "rank", "top_n"}
     assert rows["average"].result_additive_over == []
 
 
@@ -65,11 +71,13 @@ def test_the_loader_refuses_a_bad_row_and_loads_the_control(tmp_path, bad, reaso
     control.mkdir()
     _write(control, GOOD)
     _write(control, COUNT, "count")
+    _ship_the_rest(control)
     assert "average" in load_reducers(control)
     broken = tmp_path / "broken"
     broken.mkdir()
     _write(broken, bad)
     _write(broken, COUNT, "count")
+    _ship_the_rest(broken)
     with pytest.raises(ValueError) as err:
         load_reducers(broken)
     assert reason in str(err.value) and "average.yaml" in str(err.value)

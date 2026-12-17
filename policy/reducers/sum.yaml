@@ -1,0 +1,10 @@
+# One reducer, one function, one row (the aggregation page, section 2). Adding a reducer is a code change
+# plus a reviewed row, never a prompt change.
+# `sum` adds one measure over the members of a set. The total is additive over the measure's other names,
+# never over the dimension it was summed across.
+name: sum
+function: sum
+operands: one_measure_over_a_set
+applies_when: sum_applies
+result_unit: measure
+result_additive_over: measure_minus_dimension

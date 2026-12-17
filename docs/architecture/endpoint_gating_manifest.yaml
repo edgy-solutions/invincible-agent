@@ -138,14 +138,6 @@ services:
         consumers: [gateway.py]
         class: releasable_by_design
         justification: "UI config (personas dict + status ONLINE)"
-      - method: GET
-        path: /get_physical_assets
-        identity: none
-        gate: none
-        exposes: gated-content
-        consumers: [none-found]
-        class: ungated_by_accident
-        justification: "FINDING: existence-oracle — caller supplies a class IRI, receives linked physical DataAsset URNs (IRI->asset mapping); no identity, no gate"
       - method: POST
         path: /classes
         identity: "OPTIONAL-IGNORED — user_email present but never read"
@@ -186,22 +178,6 @@ services:
         consumers: [none-live]
         class: gated
         justification: "domain-scope filter; SECONDARY GAP: no per-IRI can_view"
-      - method: POST
-        path: /find_tool
-        identity: none
-        gate: none
-        exposes: gated-content
-        consumers: [none-found]
-        class: ungated_by_accident
-        justification: "FINDING: routing existence-oracle — verb edge + output_uri class IRI + endpoint; no identity, no gate, no domain filter (INTERNAL routing intent, but ungated)"
-      - method: POST
-        path: /find_path
-        identity: none
-        gate: none
-        exposes: gated-content
-        consumers: [none-found]
-        class: ungated_by_accident
-        justification: "FINDING: multi-hop verb paths expose verb_iri/output_uri/endpoint; no identity, no gate, no domain filter (INTERNAL routing intent, but ungated)"
       - method: POST
         path: /plan
         identity: none
