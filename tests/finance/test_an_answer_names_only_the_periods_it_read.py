@@ -217,3 +217,53 @@ def test_5_pin_a_phrase_resolves_no_further_than_the_last_reported_period(gap):
 def test_5_pin_a_half_past_the_cut_off_is_refused(gap):
     status, env = gap("fin_variance_analysis", ["FY26-H2"])
     assert status == 422 and env["detail"]["window_refused"] == "window_after_cutoff", env
+
+
+# -- 6. a to-date answer states where the span it read ENDS, as it states where it starts ----------------
+
+def _span(env):
+    return env.get("to_date_from"), env.get("to_date_through")
+
+
+def test_6_a_to_date_answer_ends_where_its_figure_read_not_where_the_window_asked(ask):
+    env = _ok(ask("fin_eac_calculation", ["FY26-02", "FY26-03", "FY26-04", "FY26-07"]))
+    # The figure to date is counted up to FY26-07, the window's last period. FY26-07 holds no data, so the last
+    # period it read is FY26-06: the span ends there, where the estimate is as of, and not at FY26-07.
+    assert _span(env) == ("FY26-01", "FY26-06")
+    assert env["to_date_through"] == env["rows"][0]["as_of_period"]
+
+
+def test_6_an_exact_window_inside_the_data_over_a_gap_ends_at_its_last_period(gap):
+    env = _ok(gap("fin_eac_calculation", ["FY26-02", GAP, "FY26-04"], method="CPI"))
+    assert _span(env) == ("FY26-01", "FY26-04")
+    assert env["to_date_through"] == env["rows"][0]["as_of_period"]
+
+
+def test_6_a_phrase_ends_at_the_last_period_reported(ask):
+    assert _span(_ok(ask("fin_burn_rate", ["FY26"]))) == ("FY26-01", "FY26-06")
+
+
+def test_6_a_measure_not_to_date_states_neither(ask):
+    env = _ok(ask("fin_variance_analysis", ["FY26-05", "FY26-06"]))
+    assert "to_date_from" not in env and "to_date_through" not in env
+
+
+def test_6_the_person_reads_both_ends():
+    env = {"window_source": "asked", "window": ["FY26-05", "FY26-06"], "window_asked": ["FY26-05", "FY26-06"],
+           "to_date_from": "FY26-01", "to_date_through": "FY26-06"}
+    said = render_account(account_entry({"sub_query": "q", "expert_response": env}))
+    assert "Figures to date count from FY26-01 through FY26-06." in said.split("\n")
+
+
+def test_6_an_envelope_with_only_the_start_says_the_old_line():
+    env = {"window_source": "asked", "window": ["FY26-05", "FY26-06"], "window_asked": ["FY26-05", "FY26-06"],
+           "to_date_from": "FY26-01"}
+    said = render_account(account_entry({"sub_query": "q", "expert_response": env}))
+    assert "Figures to date count from FY26-01." in said.split("\n")
+    assert "through" not in said
+
+
+def test_6_a_window_past_the_data_ends_at_the_last_period_with_data(ask):
+    env = _ok(ask("fin_eac_calculation", PAST))
+    assert _span(env) == ("FY26-01", "FY26-06")
+    assert env["to_date_through"] == env["rows"][0]["as_of_period"]

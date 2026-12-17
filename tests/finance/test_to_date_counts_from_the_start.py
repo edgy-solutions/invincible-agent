@@ -242,12 +242,12 @@ def test_7_every_built_in_that_takes_a_window_is_in_one_of_the_two_lists():
     assert engine.WINDOW_VERBS == {f for f in (*TO_DATE, *PERIOD_ONLY) if f in measures.OUTPUT_URI}
 
 
-START = "Figures to date count from FY26-01."
+START = "Figures to date count from FY26-01 through FY26-06."
 
 
 @pytest.mark.parametrize("window,said", [
     (LATE, f"Periods asked: FY26-05, FY26-06.\n{START}"),
-    ([ALL[1], ALL[4]], f"Periods asked: FY26-02, FY26-05.\n{START}"),
+    ([ALL[1], ALL[4]], "Periods asked: FY26-02, FY26-05.\nFigures to date count from FY26-01 through FY26-05."),
     (None, f"No period was asked: every reported period, FY26-01 to FY26-06.\n{START}"),
 ])
 def test_8_the_person_reads_which_periods_and_where_to_date_starts(ask, window, said):
@@ -284,15 +284,16 @@ def test_8_two_parts_over_different_periods_say_which_is_which(ask):
     assert _parts(ask, ("What is the burn rate?", "fin_burn_rate", LATE),
                   ("What is the cost index?", "fin_performance_indices", EARLY)) == (
         'Periods asked: FY26-05, FY26-06 (for "What is the burn rate").\n'
-        f"{START}\n"
-        'Periods asked: FY26-01, FY26-02, FY26-03 (for "What is the cost index").')
+        'Figures to date count from FY26-01 through FY26-06 (for "What is the burn rate").\n'
+        'Periods asked: FY26-01, FY26-02, FY26-03 (for "What is the cost index").\n'
+        'Figures to date count from FY26-01 through FY26-03 (for "What is the cost index").')
 
 
 def test_8_a_start_that_is_one_parts_only_names_that_part(ask):
     assert _parts(ask, ("What is the burn rate?", "fin_burn_rate", LATE),
                   ("What drove the variance?", "fin_variance_analysis", LATE)) == (
         "Periods asked: FY26-05, FY26-06.\n"
-        'Figures to date count from FY26-01 (for "What is the burn rate").')
+        'Figures to date count from FY26-01 through FY26-06 (for "What is the burn rate").')
 
 
 # -- over the dataset ------------------------------------------------------------------------------------
