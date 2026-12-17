@@ -7,7 +7,8 @@ the cost: 61 of 76 computing calls on 12 questions chose no action where explain
 
 The line now reads, after the architect's ownership ruling of 2026-12-17: "takes a subject of any
 class as its topic when the question asks what a term or concept means, or how two terms or
-concepts differ, and answers from <input>. NOT for what a procedure contains or tells you to do, a
+concepts differ. It answers only from reviewed write-ups, and says so when none covers the subject.
+NOT for what a procedure contains or tells you to do, a
 what-if question, comparing figures or values, or finding which document covers something".
 Explain owns meanings and the difference between two concepts; the knowledge graph owns what a
 procedure contains or tells you to do. The stage-2 declared examples measure it, and it merges
@@ -45,9 +46,9 @@ DOC_PAGE = _crowd.DOC_PAGE
 #: semicolon, before "NOT for".
 UNIVERSAL_TEXT = (
     "takes a subject of any class as its topic when the question asks what a term or concept "
-    f"means, or how two terms or concepts differ, and answers from {DOC_PAGE}. NOT for what a "
-    "procedure contains or tells you to do, a what-if question, comparing figures or values, or "
-    "finding which document covers something"
+    "means, or how two terms or concepts differ. It answers only from reviewed write-ups, and says "
+    "so when none covers the subject. NOT for what a procedure contains or tells you to do, a "
+    "what-if question, comparing figures or values, or finding which document covers something"
 )
 OLD_TEXT = f"operates on {DOC_PAGE}"
 
@@ -99,6 +100,10 @@ async def test_a_universal_verb_takes_any_subject_as_its_topic(ontology_main, en
     # (", and from any page") is a different line from the one to be measured.
     assert UNIVERSAL_TEXT in desc.split("; ")
     assert "operates on" not in desc
+    # No bare class name in explain's line (the architect, 2026-12-17). The first element is the
+    # registered description, which in this double names its input; every element after it is
+    # what classify_predicate adds, and none may name the class.
+    assert all(DOC_PAGE not in e for e in desc.split("; ")[1:]), desc
     assert desc.startswith(f"{EXPLAIN} on {DOC_PAGE}"), "the verb's own description stays first"
 
 
