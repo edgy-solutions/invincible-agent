@@ -260,6 +260,10 @@ spec:
               value: "true"
             - name: DEFAULT_VECTORIZER_MODULE
               value: none
+            {{- range $k, $v := .Values.weaviate.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
           volumeMounts:
             - name: data
               mountPath: /var/lib/weaviate
@@ -340,6 +344,10 @@ spec:
           env:
             - name: ADMIN_PASSWORD
               value: "{{ .Values.fuseki.auth.adminPassword | required "fuseki.auth.adminPassword is unset: the chart ships no default for this credential; set it in a values file kept out of git" }}"
+            {{- range $k, $v := .Values.fuseki.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
           volumeMounts:
             - name: data
               # PERSIST the TDB2 dataset — NOT /fuseki (the PVC was mounted there but the image's
