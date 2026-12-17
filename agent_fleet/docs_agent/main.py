@@ -111,8 +111,10 @@ VERBS: List[Dict[str, Any]] = [
         # "Procedures belong to the knowledge graph; explain keeps meanings, definitions and
         # 'what does X mean'." The "how do I" synonym was the phrasing explain shared with
         # queryKnowledgeGraph, and with the false "operates on DocPage" limit gone it took 8
-        # how-to questions from the graph. Removed with it: "how to", and "the procedure for
-        # doing it" in the description.
+        # how-to questions from the graph. Removed with it: "how to", "walk me through" (a
+        # procedure phrase; the graph's must-win "walk me through the gearbox inspection
+        # procedure" ran into it), and "the procedure for doing it" in the description.
+        # "runbook for" stays until the architect rules on this system's own how-to pages.
         "desc": (
             "Return the reviewed write-up covering a named thing — what it is or what it "
             "means — as the text an author wrote and a reviewer approved, with the "
@@ -123,8 +125,7 @@ VERBS: List[Dict[str, Any]] = [
             "this returns prose. NOT a summary or a rewrite — the writing is carried whole. "
             "Returns nothing and says so when no write-up covers what was asked."
         ),
-        "synonyms": ["what is", "explain", "documentation for",
-                     "runbook for", "walk me through"],
+        "synonyms": ["what is", "explain", "documentation for", "runbook for"],
         "anti_synonyms": ["compute", "calculate", "current value", "how many", "how much",
                           "status of", "latest"],
     },
