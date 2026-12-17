@@ -9,6 +9,7 @@ verb: finProbeRefusalSeries
 name: "Refusal probe: series over the row-level fixture"
 description: >-
   The cumulative series row's reader over dag-tools' row-level refusal fixture. One program per planted case plus the clean control NP-PLANT-NONE. It answers nothing anyone should read.
+offered: false
 anti_synonyms:
   - cumulative earned value
   - s-curve

@@ -526,8 +526,8 @@ wheels = [
 
 [[package]]
 name = "iagent-mesh"
-version = "0.9.29"
-source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.29#0011a41768d516e198cc1976baaf3b0f683275ba" }
+version = "0.9.32"
+source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.32#0693dc608984276d54e354b7d987bb19d086a42d" }
 dependencies = [
     { name = "acryl-datahub" },
     { name = "httpx" },
@@ -828,7 +828,7 @@ requires-dist = [
     { name = "acryl-datahub" },
     { name = "baml-py", specifier = "==0.219.0" },
     { name = "fastapi" },
-    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.29" },
+    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.32" },
     { name = "langfuse", specifier = ">=3.0.0,<5" },
     { name = "provenance-telemetry", specifier = "==0.2.2" },
     { name = "pydantic" },

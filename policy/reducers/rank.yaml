@@ -1,0 +1,10 @@
+# One reducer, one function, one row (the aggregation page, section 2). Adding a reducer is a code change
+# plus a reviewed row, never a prompt change.
+# `rank` orders the members by one measure, in a direction the request names. It adds no figure, so its
+# result has no unit and is additive over nothing.
+name: rank
+function: rank
+operands: one_figure_per_member
+applies_when: measure_declared
+result_unit: none
+result_additive_over: []
