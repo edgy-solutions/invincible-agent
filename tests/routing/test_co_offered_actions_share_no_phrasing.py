@@ -14,7 +14,8 @@ THE CURRENT PALETTE FAILS THE RULE ON FIVE PAIRS, AND THEY ARE LISTED BY NAME. T
 declaration changes, which come after the take, so `_KNOWN` names each pair with the exact
 phrasings it shares today. It is guarded both ways: a pair that stops sharing a phrasing, or stops
 being co-offered, reds as stale, and so does a listed phrasing it no longer shares. A NEW shared
-phrasing reds, even on a listed pair. The list only shrinks.
+phrasing reds, even on a listed pair: the list exempts phrasing by phrasing, never a pair whole,
+and a control holds that. The list only shrinks.
 
 THE LIST IS DATED (the architect, 2026-12-16: "a dated known list, expires 2027-03-14, so only new
 pairs fail"). It is known through `_KNOWN_THROUGH` (UTC), the same reading as an "expires" date in
@@ -23,7 +24,9 @@ rule itself. A list nobody fixes cannot become permanent by being forgotten.
 
 NOTHING IS DROPPED. A registration the reader could not evaluate reds, and so does a verb that
 `registration_sites` knows and the palette does not hold. Either would otherwise be an action
-that passes by being absent.
+that passes by being absent. The reader's two `unread` paths, a call it cannot evaluate and a loop
+that yields no registration, never fire on today's tree, so each has a control on a
+one-file tree.
 
 Nine pairs share a phrasing and are NOT flagged, because no cell offers both (for example
 analyzeWithCodeAgent, which is offered only where the other side is not). The rule is about
@@ -89,13 +92,30 @@ def _pairs(mapping: dict) -> "dict[tuple[str, str], object]":
     return {tuple(k.split("~")): v for k, v in mapping.items()}
 
 
+Shared = "dict[tuple[str, str], frozenset[str]]"
+
+
+def _new(shared: Shared, known: Shared) -> "dict[tuple[str, str], list[str]]":
+    """Each pair's shared phrasings that `known` does not list for THAT pair, phrasing by phrasing.
+
+    A listed pair is not exempt whole: a phrasing beyond its listed set is new.
+    """
+    new = {p: sorted(w - known.get(p, frozenset())) for p, w in shared.items()}
+    return {p: w for p, w in new.items() if w}
+
+
+def _stale(shared: Shared, known: Shared) -> "dict[tuple[str, str], list[str]]":
+    """Each listed phrasing its pair no longer shares, including a pair no longer co-offered."""
+    stale = {p: sorted(w - shared.get(p, frozenset())) for p, w in known.items()}
+    return {p: w for p, w in stale.items() if w}
+
+
 # ── the rule, on the palette in this tree ───────────────────────────────────────────────────────
 
 def test_co_offered_actions_share_no_phrasing(derived):
     shared = {p: frozenset(w) for p, w in _pairs(derived["shared"]).items()}
     known = _known_on(_today())
-    new = {p: sorted(w - known.get(p, frozenset())) for p, w in shared.items()}
-    new = {p: w for p, w in new.items() if w}
+    new = _new(shared, known)
     expired = "" if known or not _KNOWN else (
         f"The known list expired after {_KNOWN_THROUGH} and exempts nothing now. ")
     assert not new, (
@@ -108,8 +128,7 @@ def test_co_offered_actions_share_no_phrasing(derived):
 
 def test_no_known_pair_is_stale(derived):
     shared = {p: frozenset(w) for p, w in _pairs(derived["shared"]).items()}
-    stale = {p: sorted(w - shared.get(p, frozenset())) for p, w in _KNOWN.items()}
-    stale = {p: w for p, w in stale.items() if w}
+    stale = _stale(shared, _KNOWN)
     assert not stale, f"no longer shared by these co-offered pairs; delete them from _KNOWN: {stale}"
 
 
@@ -166,6 +185,31 @@ def test_control_the_known_list_exempts_nothing_the_day_after():
     assert _known_on(_KNOWN_THROUGH + timedelta(days=1)) == {}
 
 
+_AB = ("a", "b")
+
+
+def test_control_a_listed_pair_passes_on_exactly_its_listed_phrasings():
+    assert _new({_AB: frozenset({"what is"})}, {_AB: frozenset({"what is"})}) == {}
+
+
+def test_control_a_listed_pair_claiming_one_more_phrasing_reds():
+    # The list exempts phrasing by phrasing. A listed pair that comes to share a second phrasing
+    # reds on that phrasing alone, and the listed one stays exempt.
+    shared = {_AB: frozenset({"what is", "how do i"})}
+    assert _new(shared, {_AB: frozenset({"what is"})}) == {_AB: ["how do i"]}
+
+
+def test_control_a_listing_on_another_pair_exempts_nothing_here():
+    assert _new({_AB: frozenset({"what is"})}, {("a", "c"): frozenset({"what is"})}) == {
+        _AB: ["what is"]}
+
+
+def test_control_a_listed_phrasing_no_longer_shared_is_stale():
+    known = {_AB: frozenset({"what is", "how do i"})}
+    assert _stale({_AB: frozenset({"what is"})}, known) == {_AB: ["how do i"]}
+    assert _stale({}, known) == {_AB: ["how do i", "what is"]}   # no longer co-offered at all
+
+
 def test_control_a_shared_phrasing_in_one_cell_is_flagged():
     assert _shared(_d("a", "C0", domains=["D"]), _d("b", "C0", domains=["D"])) == {
         ("a", "b"): frozenset({"shared words"})}
@@ -205,3 +249,50 @@ def test_control_a_universal_referent_offers_everywhere():
 
 def test_control_a_declaration_not_offered_is_co_offered_with_nothing():
     assert not _shared(_d("a", "C0", domains=["D"]), _d("b", "C0", domains=["D"], offered=False))
+
+
+# ── controls: the reader reports what it could not read ─────────────────────────────────────────
+# Neither `unread` path can fire on today's tree: every call evaluates, and no loop is empty. Each
+# is exercised here on a one-file tree whose answer is known. The file sits under `src/` with a
+# package name nothing else uses, so its import fails and the reader takes the static path, which
+# imports nothing the test session holds.
+
+def _palette_reader():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "_offered_palette_under_test", _REPO / "scripts" / "offered_palette.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _read_one_file(tmp_path, body: str):
+    pkg = tmp_path / "src" / "zz_unread_probe_pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "main.py").write_text(
+        "def register_engine_to_mesh(**kw):\n    pass\n\n" + body, encoding="utf-8")
+    return _palette_reader().read_registrations(tmp_path)
+
+
+_SITE = "src/zz_unread_probe_pkg/main.py"
+
+
+def test_control_a_readable_registration_is_a_row(tmp_path):
+    rows, unread = _read_one_file(
+        tmp_path, 'register_engine_to_mesh(verb="mesh:probeVerb", input_uri="mesh:Probe")\n')
+    assert unread == [] and [(r["site"], r["verb"]) for r in rows] == [(f"{_SITE}:4", "mesh:probeVerb")]
+
+
+def test_control_a_registration_that_cannot_be_evaluated_is_unread(tmp_path):
+    rows, unread = _read_one_file(
+        tmp_path, 'register_engine_to_mesh(verb=NOT_BOUND_ANYWHERE, input_uri="mesh:Probe")\n')
+    assert rows == []
+    assert [u["site"] for u in unread] == [f"{_SITE}:4"], unread
+
+
+def test_control_a_loop_that_yields_no_registration_is_unread(tmp_path):
+    rows, unread = _read_one_file(
+        tmp_path, 'for v in []:\n    register_engine_to_mesh(verb=v, input_uri="mesh:Probe")\n')
+    assert rows == []
+    assert [(u["site"], u["why"]) for u in unread] == [
+        (f"{_SITE}:5", "its loop yielded no registration")], unread
