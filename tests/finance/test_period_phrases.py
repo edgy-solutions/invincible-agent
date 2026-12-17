@@ -356,3 +356,35 @@ def test_b_an_unknown_exact_label_keeps_the_old_key_and_adds_the_new_ones(post):
     d = r.json()["detail"]
     assert d["not_in_model"] == "unknown fiscal period(s): 'NO-SUCH-PERIOD'"
     assert d["window_refused"] == "window_phrase_unknown" and d["asked"] == ["NO-SUCH-PERIOD"] and d["message"]
+
+
+# -- a month inside the span with no data (fin, 2026-12-14) ------------------------------------------------
+
+def test_f_name_empty_names_a_gap_month_and_keeps_the_periods_it_was_computed_over():
+    held = set(REPORTED) - {"FY26-03"}
+    r = pp.name_empty(_res(["last 6 periods"]), held, CAL.order)
+    assert r.periods == REPORTED and r.empty == ("FY26-03",)
+    assert r.note == "last 6 periods = FY26-01 to FY26-06; nothing is reported for FY26-03"
+    two = pp.name_empty(_res(["last 6 periods"]), set(REPORTED) - {"FY26-02", "FY26-03", "FY26-05"}, CAL.order)
+    assert two.note.endswith("; nothing is reported for FY26-02 to FY26-03, FY26-05")
+
+
+def test_f_name_empty_is_the_same_object_when_no_month_is_empty():
+    r = _res(["last 6 periods"])
+    assert pp.name_empty(r, set(REPORTED), CAL.order) is r
+    assert r.empty == ()
+
+
+def test_f_name_empty_keeps_the_unread_phrases_sentence_last():
+    import dataclasses
+    unread = dataclasses.replace(SETTINGS, declared=False)
+    d = pp.default(REPORTED, calendar=CAL, settings=unread)
+    r = pp.name_empty(d, set(REPORTED) - {"FY26-03"}, CAL.order)
+    assert r.note == ("every reported period, FY26-01 to FY26-06; nothing is reported for FY26-03. "
+                      + pp.PHRASES_UNREAD_DEFAULT)
+    assert r.phrases_unread == pp.PHRASES_UNREAD_DEFAULT and r.empty == ("FY26-03",)
+
+
+def test_f_an_exact_window_names_a_gap_month_among_the_missing():
+    r = pp.exact(["FY26-02", "FY26-03", "FY26-04"], ["FY26-02", "FY26-03", "FY26-04"], missing=["FY26-03"])
+    assert r.periods == ["FY26-02", "FY26-04"] and r.note.endswith("; nothing is reported for FY26-03")
