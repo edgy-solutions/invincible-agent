@@ -107,25 +107,28 @@ VERBS: List[Dict[str, Any]] = [
         "capability": "knowledge-lookup",
         "input_uri": f"{MESH}DocPage",
         "output_uri": f"{DOCS}DocExplanation",
-        # NO PROCEDURE CLAIM (the architect, 2026-12-16, after the first stage-2 pilot):
-        # "Procedures belong to the knowledge graph; explain keeps meanings, definitions and
-        # 'what does X mean'." The "how do I" synonym was the phrasing explain shared with
-        # queryKnowledgeGraph, and with the false "operates on DocPage" limit gone it took 8
-        # how-to questions from the graph. Removed with it: "how to", "walk me through" (a
-        # procedure phrase; the graph's must-win "walk me through the gearbox inspection
-        # procedure" ran into it), and "the procedure for doing it" in the description.
-        # "runbook for" stays until the architect rules on this system's own how-to pages.
+        # OWNERSHIP (the architect, 2026-12-17, ruling explain against the knowledge graph):
+        # the graph owns what a procedure module contains or tells you to do (steps, tools,
+        # warnings, "how do I", "walk me through"); explain owns what a term or concept means
+        # and the difference between two concepts, for a subject of any class. A subject's
+        # class decides which subjects an action accepts, never which action wins.
+        # So this line claims no procedure ("how do I", "how to", "walk me through", "runbook
+        # for" are gone), no "what is ... about parts of this system", and not "documentation
+        # for" (finding which document covers something is a NOT below). "what is" went too:
+        # it was the phrasing explain shared word for word with describeAsset and
+        # retrieveKnowledge (the shared-phrasing census of 2026-12-16).
         "desc": (
-            "Return the reviewed write-up covering a named thing — what it is or what it "
-            "means — as the text an author wrote and a reviewer approved, with the "
-            "persona it addresses and the checks it names. Answers questions of the form "
-            "'what is …' and 'what does … mean' about parts of this system. NOT for "
-            "computing a figure, retrieving a record, or reporting current state: those are "
-            "answered from data, and "
+            "Return the reviewed write-up that says what a term or concept means, or how two "
+            "terms or concepts differ, as the text an author wrote and a reviewer approved, "
+            "with the persona it addresses and the checks it names. Takes a subject of any "
+            "class. NOT for what a procedure contains or tells you to do — its steps, tools "
+            "or warnings. NOT for computing a figure, retrieving a record, or reporting "
+            "current state: those are answered from data, and "
             "this returns prose. NOT a summary or a rewrite — the writing is carried whole. "
             "Returns nothing and says so when no write-up covers what was asked."
         ),
-        "synonyms": ["what is", "explain", "documentation for", "runbook for"],
+        "synonyms": ["explain", "what does it mean", "meaning of", "definition of",
+                     "difference between"],
         "anti_synonyms": ["compute", "calculate", "current value", "how many", "how much",
                           "status of", "latest"],
     },

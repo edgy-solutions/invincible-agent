@@ -8210,15 +8210,17 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             # action-qualifier census of 2026-12-16: under "operates on DocPage", 61 of 76
             # computing calls on 12 questions declined explain for no action.
             #
-            # The condition ("when the question asks what that subject is or what it means")
-            # and the NOT-clause are the corrected line of 2026-12-14. It was never measured
-            # alone; this draft is measured by the stage-2 declared examples and merged only
-            # after that take. The architect, 2026-12-16, after the first pilot: explain owns
-            # differences between two terms or concepts, so the NOT-clause names comparing
-            # figures or values, not "a comparison".
+            # The condition and the NOT-clause follow the architect's ownership ruling of
+            # 2026-12-17: explain owns what a term or concept means and the difference between
+            # two concepts, for a subject of any class; the knowledge graph owns what a
+            # procedure contains or tells you to do. A subject's class decides which subjects
+            # an action accepts, never which action wins. "answers from <input>" names where
+            # the answer comes from, not which subjects it accepts. This draft is measured by
+            # the stage-2 declared examples and merged only after that take.
             desc_bits.append(
-                f"takes a subject of any class as its topic when the question asks what that "
-                f"subject is or what it means, and answers from {input_uri}. NOT for a what-if "
+                f"takes a subject of any class as its topic when the question asks what a term "
+                f"or concept means, or how two terms or concepts differ, and answers from "
+                f"{input_uri}. NOT for what a procedure contains or tells you to do, a what-if "
                 f"question, comparing figures or values, or finding which document covers something"
             )
         elif input_uri:

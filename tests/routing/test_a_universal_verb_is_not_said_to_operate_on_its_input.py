@@ -5,12 +5,13 @@
 of a Column or a ProcedureStep subject. The stage-1 action-qualifier census of 2026-12-16 measured
 the cost: 61 of 76 computing calls on 12 questions chose no action where explain was right.
 
-The line now reads the corrected text of 2026-12-14: "takes a subject of any class as its topic
-when the question asks what that subject is or what it means, and answers from <input>. NOT for a
-what-if question, comparing figures or values, or finding which document covers something". The
-NOT-clause said "a comparison" until the architect ruled on 2026-12-16 that explain owns
-differences between two terms or concepts. It was never measured alone. The stage-2 declared
-examples measure it, and it merges only after that take.
+The line now reads, after the architect's ownership ruling of 2026-12-17: "takes a subject of any
+class as its topic when the question asks what a term or concept means, or how two terms or
+concepts differ, and answers from <input>. NOT for what a procedure contains or tells you to do, a
+what-if question, comparing figures or values, or finding which document covers something".
+Explain owns meanings and the difference between two concepts; the knowledge graph owns what a
+procedure contains or tells you to do. The stage-2 declared examples measure it, and it merges
+only after that take.
 
 The control: the same verb admitted by subject coverage still reads "operates on", so the absence
 assertion is worth something, and a neighbour admitted by subject is untouched.
@@ -39,13 +40,14 @@ EXPLAIN = "mesh:explain"
 KG = "mesh:queryKnowledgeGraph"
 STEP = "https://spec.industrialontologies.org/ontology/maintenance/MaintenanceReferenceOntology/ProcedureStep"
 DOC_PAGE = _crowd.DOC_PAGE
-#: The corrected line of 2026-12-14 with the 2026-12-16 NOT-clause, letter for letter. One
+#: The line of the 2026-12-17 ownership ruling, letter for letter. One
 #: "; "-separated element of the enum description, which is why it uses a full stop, not a
 #: semicolon, before "NOT for".
 UNIVERSAL_TEXT = (
-    "takes a subject of any class as its topic when the question asks what that subject is or "
-    f"what it means, and answers from {DOC_PAGE}. NOT for a what-if question, comparing figures or "
-    "values, or finding which document covers something"
+    "takes a subject of any class as its topic when the question asks what a term or concept "
+    f"means, or how two terms or concepts differ, and answers from {DOC_PAGE}. NOT for what a "
+    "procedure contains or tells you to do, a what-if question, comparing figures or values, or "
+    "finding which document covers something"
 )
 OLD_TEXT = f"operates on {DOC_PAGE}"
 
