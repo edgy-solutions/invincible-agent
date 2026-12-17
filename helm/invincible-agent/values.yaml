@@ -681,6 +681,9 @@ agentFleet:
   # when an environment turns it on. Leave it false here.
   transportAuth:
     require: false
+  # Seconds an engine may stay unregistered before it logs the reason and exits (CrashLoopBackOff).
+  # MUST be shorter than the helm upgrade timeout (HELM_TIMEOUT, 100m = 6000s).
+  registrationDeadlineSeconds: 900
   env:
     # 🔗 Agent Runtime Essentials
     #
@@ -861,6 +864,7 @@ engineB:
   enabled: false
   replicas: 1
   image: { name: "langgraph-support", tag: "" }
+  readinessPath: /health   # registers nothing with the mesh
   port: 8082
   resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { cpu: "1", memory: 1Gi } }
   # The checkpoint DSN is served from the chart Secret (envFrom), not set here.
@@ -870,6 +874,7 @@ engineC:
   enabled: true
   replicas: 1
   image: { name: "swarms-scraper", tag: "" }
+  readinessPath: /health   # registers nothing with the mesh
   port: 8083
   resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { cpu: "1", memory: 1Gi } }
   env: { SWARMS_MODEL: "gpt-oss-128k:120b" }
@@ -1207,6 +1212,7 @@ centralGateway:
   image:
     repository: "edgy-solutions/dag-tools/central-gateway"
     tag: "0.14.0"
+  readinessPath: /health   # not an engine of this fleet
   port: 8000
   resources:
     requests:
@@ -1253,7 +1259,7 @@ domainBroker:
   # the same inbound transport-auth dependency as the fleet, and a version skew here
   # means it authenticates by different rules than the services around it. Asserted
   # equal by tests/test_lock_coherence.py.
-  meshSdkVersion: "v0.9.29"
+  meshSdkVersion: "v0.9.31"
   # CLOSED NETWORK (no route to github.com / pypi.org): point the install at a mirror.
   # The SDK is fetched from <meshSdkBaseUrl>/<meshSdkVersion>.tar.gz, so the mirror holds the
   # GitHub tag tarball under that same file name (e.g. an Artifactory generic repo holding

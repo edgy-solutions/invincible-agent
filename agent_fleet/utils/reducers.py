@@ -1,8 +1,9 @@
 """REDUCERS: the declared reducers that fold a set of members' figures into one (aggregation page, section 2).
 
 A reducer is one function in code (`FUNCTIONS`) and one declaration row, `policy/reducers/<name>.yaml`.
-The loader refuses a row that names no function, and refuses a function that has no row. `average` and
-`count` are built so far; the other four reducers extend the vocabularies below when they land.
+The loader refuses a row that names no function, and refuses a function that has no row. `sum`,
+`average`, `count`, `rank` and `top_n` are built; `difference` is left, and extends the vocabularies below
+when it lands.
 
 Pure: no network call, no model call, no engine import. Imports as `utils.reducers` at `/app/utils/` in
 the flattened image and as `agent_fleet.utils.reducers` in the repo, so the sibling imports are relative.
@@ -30,10 +31,12 @@ _DIR_ENV = "REDUCERS_DIR"
 _PRECISION = 34  # the same precision as `rollup._CTX`
 
 _KEYS = frozenset({"name", "function", "operands", "applies_when", "result_unit", "result_additive_over"})
-# Closed vocabularies. The other four reducers extend each of these when they land.
-_OPERANDS = frozenset({"one_measure_over_a_set", "members_of_a_set"})
-_APPLIES_WHEN = frozenset({"sum_applies", "always"})
-_RESULT_UNIT = frozenset({"measure", "count"})
+# Closed vocabularies. `difference` extends each of these when it lands.
+_OPERANDS = frozenset({"one_measure_over_a_set", "members_of_a_set", "one_figure_per_member"})
+_APPLIES_WHEN = frozenset({"sum_applies", "always", "measure_declared", "max_n_declared"})
+_RESULT_UNIT = frozenset({"measure", "count", "none"})
+# `result_additive_over` is a list, or this one word: the measure's own list minus the member dimension.
+_ADDITIVE_WORD = "measure_minus_dimension"
 
 
 # ---- the declaration rows -------------------------------------------------------------------------
@@ -100,8 +103,8 @@ def load_reducers(directory: Union[Path, str, None] = None) -> dict[str, Reducer
         for key, allowed in (("operands", _OPERANDS), ("applies_when", _APPLIES_WHEN), ("result_unit", _RESULT_UNIT)):
             if raw[key] not in allowed:
                 raise _refuse(src, f"{key} {raw[key]!r} is outside the closed vocabulary {sorted(allowed)}")
-        if not isinstance(raw["result_additive_over"], list):
-            raise _refuse(src, "result_additive_over is not a list")
+        if not (isinstance(raw["result_additive_over"], list) or raw["result_additive_over"] == _ADDITIVE_WORD):
+            raise _refuse(src, f"result_additive_over is not a list or the word {_ADDITIVE_WORD!r}")
         rows[raw["name"]] = ReducerRow(raw["name"], raw["function"], raw["operands"], raw["applies_when"],
                                        raw["result_unit"], raw["result_additive_over"], src)
     for name in sorted(set(FUNCTIONS) - set(rows)):
@@ -178,6 +181,37 @@ def average_offer(row: OutputRow, key: str, set_class: str) -> Union[Offer, NotO
     return Offer("average", dim, f"Average {measure.label} per member of the set")  # type: ignore[union-attr]
 
 
+def sum_offer(row: OutputRow, key: str, set_class: str) -> Union[Offer, NotOffered]:
+    """`sum` is offered exactly where `sum_applies`."""
+    dim = sum_applies(row, key, set_class)
+    if isinstance(dim, NotOffered):
+        return dim
+    return Offer("sum", dim, f"Total {row.measures[key].label} over the set")  # type: ignore[index,union-attr]
+
+
+def rank_offer(row: OutputRow, key: str) -> Union[Offer, NotOffered]:
+    """`rank` is offered for every measure a row declares, whatever the measure's additivity."""
+    if row.measures == "per_row" or not isinstance(row.measures, dict):
+        return NotOffered(f"{row.output} declares its measures per row; there is no measure to rank")
+    if not row.measures:
+        return NotOffered(f"{row.output} declares no measures; there is nothing to rank")
+    measure = row.measures.get(key)
+    if measure is None:
+        return NotOffered(f"{row.output} declares no measure {key!r}")
+    return Offer("rank", "", f"Rank by {measure.label}")
+
+
+def top_n_offer(row: OutputRow, key: str) -> Union[Offer, NotOffered]:
+    """`top_n` is offered where `rank` is, on a row that declares `max_n` (R-136)."""
+    ranked = rank_offer(row, key)
+    if isinstance(ranked, NotOffered):
+        return ranked
+    if row.max_n is None:
+        return NotOffered("the row declares no max_n")
+    label = row.measures[key].label  # type: ignore[index,union-attr]
+    return Offer("top_n", "", f"Top members by {label}, up to {row.max_n}")
+
+
 def count_offer(row: OutputRow, member: str = SUBJECT) -> Union[Offer, NotOffered]:
     """`count` is offered for every row, measures or none (C1). It counts the distinct members named by
     `member`: a dimension of `row`, whose label it uses, or the reserved `subject`. It dedupes by IRI,
@@ -234,10 +268,20 @@ def _disjointness(iris: Sequence[str], ancestors: Union[Mapping[str, frozenset[s
     return None
 
 
-def average(members: Sequence[Member], *, measure: Any, ancestors: Union[Mapping[str, frozenset[str]], None] = None,
-            class_has_hierarchy: bool = False) -> Union[Averaged, Refused]:
-    """Mean of one measure over a set of members, sum / count. The rules run in the order written."""
-    # 1. dedupe by iri, keep the first
+NO_MEMBER_IDENTITY = "no_member_identity"
+
+
+def _nameless(members: Sequence[Member]) -> Union[Refused, None]:
+    """A row with no member identity is not a member (a remainder or summary row): refused, never dropped."""
+    nameless = [n for n, m in enumerate(members) if not m.iri]
+    if nameless:
+        return Refused(NO_MEMBER_IDENTITY, "; ".join(f"row {n} has no member IRI (a remainder or summary row)"
+                                                     for n in nameless))
+    return None
+
+
+def _deduped(members: Sequence[Member]) -> Union[Refused, list[Member]]:
+    """The members once each by iri, the first kept; the same iri with another figure, unit or failure refuses."""
     seen: dict[str, Member] = {}
     for m in members:
         first = seen.get(m.iri)
@@ -245,23 +289,18 @@ def average(members: Sequence[Member], *, measure: Any, ancestors: Union[Mapping
             seen[m.iri] = m
         elif (first.value, first.unit, first.failure) != (m.value, m.unit, m.failure):
             return Refused("dedupe", f"{m.iri} appears twice with different figures, units or failures")
-    count_before, uniq = len(members), list(seen.values())
-    count_after = len(uniq)
-    # 2. empty
-    if not uniq:
-        return Refused("empty", "no members to average")
-    # 3. a failed member refuses the set; every one is named
-    bad = [m for m in uniq if m.failure or m.value is None]
-    if bad:
-        return Refused("member_failed", "; ".join(f"{m.iri}: {m.failure or 'has no figure'}" for m in bad))
-    # 4. units: one literal, exactly; "contract" is not a literal (flag 3)
+    return list(seen.values())
+
+
+def _one_unit(uniq: Sequence[Member], measure: Any) -> Union[Refused, str, None]:
+    """The one literal unit of `uniq` (not empty), checked against the measure's declared unit."""
+    # one literal, exactly; "contract" is not a literal (flag 3)
     if any(m.unit == "contract" for m in uniq):
         return Refused("unit", "a member's unit is the unresolved word 'contract', not a literal")
     units = {m.unit for m in uniq}
     if len(units) > 1:
         return Refused("unit", f"members carry different units {sorted(map(repr, units))}")
     unit = uniq[0].unit
-    # 5. the declared unit
     declared = measure.unit
     if declared == "contract":  # a money measure: the members must carry its currency, some one literal
         if unit is None:
@@ -269,17 +308,49 @@ def average(members: Sequence[Member], *, measure: Any, ancestors: Union[Mapping
                                             "carry no unit")
     elif unit != declared:  # a literal, or None (dimensionless): the members match it exactly
         return Refused("unit_declared", f"members carry {unit!r}; the measure declares {declared!r}")
-    # 6. the hierarchy, 7. overlap
+    return unit
+
+
+def _prepared(members: Sequence[Member], measure: Any, ancestors: Union[Mapping[str, frozenset[str]], None],
+              class_has_hierarchy: bool, verb: str
+              ) -> Union[Refused, tuple[Union[str, None], int, int, list[tuple[str, Decimal]]]]:
+    """The checks `sum_members` and `average` share, in the order written: no identity, dedupe, empty, a failed
+    member, units, the declared unit, the hierarchy, overlap, then the one conversion to Decimal. Returns the
+    unit, the counts before and after dedupe, and the (iri, Decimal) pairs."""
+    nameless = _nameless(members)
+    if nameless is not None:
+        return nameless
+    uniq = _deduped(members)
+    if isinstance(uniq, Refused):
+        return uniq
+    count_before, count_after = len(members), len(uniq)
+    if not uniq:
+        return Refused("empty", f"no members to {verb}")
+    bad = [m for m in uniq if m.failure or m.value is None]
+    if bad:
+        return Refused("member_failed", "; ".join(f"{m.iri}: {m.failure or 'has no figure'}" for m in bad))
+    unit = _one_unit(uniq, measure)
+    if isinstance(unit, Refused):
+        return unit
     disjoint = _disjointness([m.iri for m in uniq], ancestors, class_has_hierarchy)
     if disjoint is not None:
         return disjoint
-    # 8. compute: the one conversion, then sum / count
     pairs: list[tuple[str, Decimal]] = []
     for m in uniq:
         try:
             pairs.append((m.iri, _rollup.to_decimal(m.value)))
         except ValueError as exc:
             return Refused("member_failed", f"{m.iri}: {exc}")
+    return unit, count_before, count_after, pairs
+
+
+def average(members: Sequence[Member], *, measure: Any, ancestors: Union[Mapping[str, frozenset[str]], None] = None,
+            class_has_hierarchy: bool = False) -> Union[Averaged, Refused]:
+    """Mean of one measure over a set of members, sum / count. The shared checks run first (`_prepared`)."""
+    got = _prepared(members, measure, ancestors, class_has_hierarchy, "average")
+    if isinstance(got, Refused):
+        return got
+    unit, count_before, count_after, pairs = got
     with decimal.localcontext() as ctx:
         ctx.prec = _PRECISION
         total = sum((v for _, v in pairs), Decimal(0))
@@ -288,7 +359,160 @@ def average(members: Sequence[Member], *, measure: Any, ancestors: Union[Mapping
                     f"Average {measure.label} over {count_after} members")
 
 
-NO_MEMBER_IDENTITY = "no_member_identity"
+@dataclass(frozen=True)
+class Summed:
+    value: Decimal
+    unit: Union[str, None]
+    count_before: int
+    count_after: int
+    members: tuple[tuple[str, Decimal], ...]
+    label: str
+    additive_over: tuple[str, ...] = ()   # the measure's own list minus the dimension summed over
+
+
+def sum_members(members: Sequence[Member], *, measure: Any, dimension: str,
+                ancestors: Union[Mapping[str, frozenset[str]], None] = None,
+                class_has_hierarchy: bool = False) -> Union[Summed, Refused]:
+    """Total of one measure over a set of members. The shared checks run first (`_prepared`); a member with
+    no figure refuses the set, it is never a zero. The total stays additive over the measure's other names."""
+    got = _prepared(members, measure, ancestors, class_has_hierarchy, "sum")
+    if isinstance(got, Refused):
+        return got
+    unit, count_before, count_after, pairs = got
+    with decimal.localcontext() as ctx:
+        ctx.prec = _PRECISION
+        total = sum((v for _, v in pairs), Decimal(0))
+    return Summed(total, unit, count_before, count_after, tuple(pairs),
+                  f"Total {measure.label} over {count_after} members",
+                  tuple(name for name in measure.additive_over if name != dimension))
+
+
+# ---- rank and top_n -------------------------------------------------------------------------------
+
+DIRECTIONS = ("ascending", "descending")
+
+
+@dataclass(frozen=True)
+class RankEntry:
+    position: int       # shared on a tie: 1, 1, 3
+    iri: str
+    value: Decimal
+    unit: Union[str, None]
+
+
+@dataclass(frozen=True)
+class Ranked:
+    """An ordering of members by one measure. It has no unit and no total: a ranking adds no figure."""
+    direction: str
+    entries: tuple[RankEntry, ...]
+    without_figure: tuple[tuple[str, str], ...]   # (identity, reason): listed apart, never 0, never dropped
+    count_before: int
+    count_after: int
+    label: str
+
+
+@dataclass(frozen=True)
+class TopN:
+    direction: str
+    n: int
+    entries: tuple[RankEntry, ...]
+    ranked: int                                   # how many members had a figure
+    count_after: int
+    without_figure: tuple[tuple[str, str], ...]
+    tied_beyond: int                              # members not shown with the value of the last one shown
+    label: str
+
+
+_UNDEFINED = "undefined:"
+
+
+def _direction_refusal(direction: Any) -> Union[Refused, None]:
+    """There is no default direction, and "worst" or "best" is not one (R-144)."""
+    if direction is None or direction == "":
+        return Refused("no_direction", f"a direction is required, one of {list(DIRECTIONS)}; there is no default")
+    if direction not in DIRECTIONS:
+        return Refused("bad_direction", f"direction {direction!r} is not one of {list(DIRECTIONS)}")
+    return None
+
+
+def _no_figure_text(k: int, count_after: int) -> str:
+    return f"{k} of {count_after} {'has' if k == 1 else 'have'} no figure and {'is' if k == 1 else 'are'} not ranked"
+
+
+def rank(members: Sequence[Member], *, measure: Any, direction: Any) -> Union[Ranked, Refused]:
+    """The members ordered by one measure. The rules run in the order written; a member with no figure is
+    listed apart and is never a zero."""
+    refusal = _direction_refusal(direction)
+    if refusal is not None:
+        return refusal
+    if not members:
+        return Refused("empty", "no members to rank")
+    nameless = _nameless(members)
+    if nameless is not None:
+        return nameless
+    uniq = _deduped(members)
+    if isinstance(uniq, Refused):
+        return uniq
+    # a failure that is not `undefined:` refuses the set; every one is named
+    bad = [m for m in uniq if m.failure and not m.failure.startswith(_UNDEFINED)]
+    if bad:
+        return Refused("member_failed", "; ".join(f"{m.iri}: {m.failure}" for m in bad))
+    figured = [m for m in uniq if m.value is not None and not m.failure]
+    unit: Union[str, None] = None
+    if figured:
+        got = _one_unit(figured, measure)
+        if isinstance(got, Refused):
+            return got
+        unit = got
+    pairs: list[tuple[str, Decimal]] = []
+    for m in figured:
+        try:
+            pairs.append((m.iri, _rollup.to_decimal(m.value)))
+        except ValueError as exc:
+            return Refused("member_failed", f"{m.iri}: {exc}")
+    without = tuple(sorted(
+        (m.iri, m.failure[len(_UNDEFINED):].strip() if m.failure else "has no figure")
+        for m in uniq if m.value is None or m.failure))
+    if not pairs:
+        return Refused("no_figures", "no member has a figure: "
+                                     + "; ".join(f"{iri}: {why}" for iri, why in without))
+    descending = direction == "descending"
+    pairs.sort(key=lambda p: (-p[1], p[0]) if descending else (p[1], p[0]))
+    entries: list[RankEntry] = []
+    for i, (iri, value) in enumerate(pairs):
+        place = entries[-1].position if entries and entries[-1].value == value else i + 1
+        entries.append(RankEntry(place, iri, value, unit))
+    label = f"{measure.label}, {'highest' if descending else 'lowest'} first"
+    if without:
+        label += f"; {_no_figure_text(len(without), len(uniq))}"
+    return Ranked(direction, tuple(entries), without, len(members), len(uniq), label)
+
+
+def top_n(members: Sequence[Member], *, measure: Any, direction: Any, n: Any, max_n: Any) -> Union[TopN, Refused]:
+    """The first `n` of `rank`, `n` up to the row's `max_n` (R-136, R-144, R-145). Never cut down to `max_n`,
+    never an "all others" row."""
+    refusal = _direction_refusal(direction)
+    if refusal is not None:
+        return refusal
+    if max_n is None:
+        return Refused("no_max_n", "the row declares no max_n, so top_n is not offered")
+    if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+        return Refused("bad_n", f"N must be a positive integer, got {n!r}")
+    if n > max_n:
+        return Refused("over_max_n", f"N is {n}, above the row's max_n of {max_n}")
+    ranked = rank(members, measure=measure, direction=direction)
+    if isinstance(ranked, Refused):
+        return ranked
+    shown = ranked.entries[:n]
+    rest = ranked.entries[n:]
+    tied = sum(1 for e in rest if e.value == shown[-1].value)
+    label = f"{len(shown)} of {ranked.count_after} by {measure.label}, " \
+            f"{'highest' if direction == 'descending' else 'lowest'} first"
+    if tied:
+        label += f"; {tied} not shown {'has' if tied == 1 else 'have'} the same value as the last"
+    if ranked.without_figure:
+        label += f"; {_no_figure_text(len(ranked.without_figure), ranked.count_after)}"
+    return TopN(direction, n, shown, len(ranked.entries), ranked.count_after, ranked.without_figure, tied, label)
 
 
 @dataclass(frozen=True)
@@ -524,4 +748,5 @@ def roll_up_set(members: Sequence[RollMember], *, measure: Any,
                     _roll_up_text(measure.label), len(members))
 
 
-FUNCTIONS: dict[str, Callable] = {"average": average, "count": count}
+FUNCTIONS: dict[str, Callable] = {"sum": sum_members, "average": average, "count": count, "rank": rank,
+                                  "top_n": top_n}

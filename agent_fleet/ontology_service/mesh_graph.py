@@ -32,13 +32,15 @@ from iagent_mesh.interfaces import Initiator
 from iagent_mesh.results import MeshResult
 
 #: The hop bound for `path`, which the Protocol signature does not carry — so the implementation
-#: must choose one, and **a default invented locally becomes a contract**. Not invented: read from
-#: `main.py`'s `FindPathRequest.max_hops = Field(4, ge=1, le=8)`, the fleet's existing declaration.
+#: must choose one, and **a default invented locally becomes a contract**. Not invented: taken from
+#: `FindPathRequest.max_hops = Field(4, ge=1, le=8)`, the declaration of engine O's `/find_path`.
+#: That route is retired, so THIS is now the fleet's one declaration of the bound; the conformance
+#: test pins the values.
 #: Cypher cannot parameterise a hop range, so it is templated after bounding.
 PATH_MAX_HOPS = 4
 PATH_HOP_BOUNDS = (1, 8)
 
-#: Read from `main.py`'s `_VALID_COST_CLASSES`; the conformance test asserts the two agree.
+#: Taken from `main.py`'s `_VALID_COST_CLASSES`, which went with `/find_path`; the declaration now.
 VALID_COST_CLASSES = ("fast", "medium", "slow")
 
 #: The ancestor-walk bound, from `_get_subject_ancestor_chain(subject_uri, max_hops: int = 5)`.
@@ -184,6 +186,7 @@ class Neo4jGraph:
         # can drive `registry` without the flatten-aware import dance.
         self._persona_cypher = persona_registry_cypher
         self._domain_cypher = domain_registry_cypher
+        self._closed = False
 
     # ── identity ────────────────────────────────────────────────────────────────────────────
 
@@ -213,12 +216,52 @@ class Neo4jGraph:
         """
         if self._driver is None:
             return MeshResult.unreachable(f"{what}: no Neo4j driver is configured")
+        if self._closed:
+            # Could not be asked, as in `store_answers`: a read on a closed driver raises, and
+            # that raise would otherwise be sorted as `failed`.
+            return MeshResult.unreachable(f"{what}: this instance closed its Neo4j driver")
         try:
             with self._driver.session() as session:
                 rows = [dict(r) for r in session.run(cypher, **params)]
         except Exception as exc:  # noqa: BLE001 — the substrate's failure, whatever shape it takes
             return MeshResult.failed(f"{what}: {type(exc).__name__}: {exc}")
         return MeshResult.answered(rows) if rows else MeshResult.empty()
+
+    # ── the store itself: no initiator, never raises (SDK 0.9.30) ───────────────────────────
+
+    def store_answers(self) -> MeshResult:
+        """Does Neo4j answer right now? `answered` or `unreachable`.
+
+        `answered` carries the one acknowledgement row the SDK's text names, `{"answers": True}`.
+
+        The driver's own `verify_connectivity()`, with its exception caught HERE: the Protocol
+        says this never raises, and a probe that cannot be asked is `unreachable`, never `failed`.
+        No driver, or a driver this instance has closed, is `unreachable` without asking.
+        """
+        if self._driver is None:
+            return MeshResult.unreachable("store_answers: no Neo4j driver is configured")
+        if self._closed:
+            return MeshResult.unreachable("store_answers: this instance closed its Neo4j driver")
+        try:
+            self._driver.verify_connectivity()
+        except Exception as exc:  # noqa: BLE001 — whatever the driver raises, the store did not answer
+            return MeshResult.unreachable(f"store_answers: {type(exc).__name__}: {exc}")
+        return MeshResult.answered([{"answers": True}])
+
+    def close(self) -> None:
+        """Close the driver this instance was handed. Never raises; a second call does nothing.
+
+        THE DRIVER IS THE INJECTED ONE, so closing here closes it for whoever else holds it:
+        call this where the process owns the driver's lifetime (app shutdown), not per request.
+        A close that raises is reported through `report` and swallowed, as the Protocol requires.
+        """
+        if self._driver is None or self._closed:
+            return
+        self._closed = True
+        try:
+            self._driver.close()
+        except Exception as exc:  # noqa: BLE001 — shutdown must not become a second failure
+            self._report(f"close: the Neo4j driver raised on close: {type(exc).__name__}: {exc}")
 
     # ── operations, in the order the read inventory shows them called ───────────────────────
 
