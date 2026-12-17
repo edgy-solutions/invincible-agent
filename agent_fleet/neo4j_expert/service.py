@@ -196,10 +196,12 @@ except ImportError:  # pragma: no cover
 
 try:  # pragma: no cover - import path differs by runtime
     from utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, past_answers_within, refusal_body
-    from utils.model_generations import GenerationRecordingClient, record_agent_model
+    from utils.model_generations import GenerationRecordingClient, label_trace_line, record_agent_model
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, past_answers_within, refusal_body
-    from agent_fleet.utils.model_generations import GenerationRecordingClient, record_agent_model
+    from agent_fleet.utils.model_generations import GenerationRecordingClient, label_trace_line, record_agent_model
+
+io_trace.set_label_sink(label_trace_line, personas=frozenset(PERSONA_PROMPTS))
 
 # The Cypher-writing loop can take several minutes per question on a slow model host.
 RUN_SETTINGS = RunSettings.from_env(default_limit_s=900)

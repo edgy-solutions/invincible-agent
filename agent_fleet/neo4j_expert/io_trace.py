@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import threading
+import uuid
 from datetime import datetime, timezone
 
 log = logging.getLogger(__name__)
@@ -18,6 +19,9 @@ log = logging.getLogger(__name__)
 _LOCK = threading.Lock()
 _MAX_BYTES = 20 * 1024 * 1024
 misses = 0
+_LABEL_SINK = None
+_PERSONAS = frozenset()
+_LABEL_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 
 _KEYS = "api[-_]?key|x-api-key|authorization|password|passwd|secret|token|client[-_]?secret"
 _RULES = [
@@ -59,6 +63,25 @@ def _mask_meta(value):
     return value
 
 
+def set_label_sink(fn, *, personas) -> None:
+    global _LABEL_SINK, _PERSONAS
+    _LABEL_SINK = fn
+    _PERSONAS = frozenset(personas)
+
+
+def labels(*, line_id, call, persona, m_in, m_out, step=None) -> dict:
+    out = {
+        "io_trace_line": line_id,
+        "io_trace_call": call if isinstance(call, str) and _LABEL_RE.match(call) else "OTHER",
+        "io_trace_persona": persona if isinstance(persona, str) and persona in _PERSONAS else "OTHER",
+        "io_trace_input_chars": len(m_in),
+        "io_trace_output_chars": len(m_out),
+    }
+    if isinstance(step, int) and not isinstance(step, bool):
+        out["io_trace_step"] = step
+    return out
+
+
 def record(call, *, persona, model_input, model_output, meta=None) -> None:
     global misses
     if not enabled():
@@ -66,7 +89,9 @@ def record(call, *, persona, model_input, model_output, meta=None) -> None:
     try:
         m_in = mask(model_input)
         m_out = mask(model_output)
+        line_id = uuid.uuid4().hex[:12]
         line = json.dumps({
+            "line": line_id,
             "ts": datetime.now(timezone.utc).isoformat(),
             "engine": "E",
             "call": call,
@@ -87,6 +112,19 @@ def record(call, *, persona, model_input, model_output, meta=None) -> None:
                 pass
             with open(path, "a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
+    except Exception as exc:  # noqa: BLE001
+        misses += 1
+        try:
+            log.warning("engine E io trace failed: %s", type(exc).__name__)
+        except Exception:  # noqa: BLE001
+            pass
+        return
+    sink = _LABEL_SINK
+    if sink is None:
+        return
+    try:
+        step = (meta or {}).get("step") if isinstance(meta, dict) else None
+        sink(labels(line_id=line_id, call=call, persona=persona, m_in=m_in, m_out=m_out, step=step))
     except Exception as exc:  # noqa: BLE001
         misses += 1
         try:

@@ -124,3 +124,114 @@ def test_io_trace_imports_no_network_sink():
         elif isinstance(node, ast.ImportFrom) and node.module:
             seen.add(node.module.split(".")[0])
     assert not (seen & banned)
+
+
+# ---- labels-and-sizes sink (#841 amendment) ----
+
+def _enable(monkeypatch, tmp_path):
+    path = tmp_path / "t.jsonl"
+    monkeypatch.setenv("ENGINE_E_IO_TRACE", "1")
+    monkeypatch.setenv("ENGINE_E_IO_TRACE_PATH", str(path))
+    return path
+
+
+@pytest.fixture
+def sink_state(monkeypatch):
+    monkeypatch.setattr(io_trace, "_LABEL_SINK", None)
+    monkeypatch.setattr(io_trace, "_PERSONAS", frozenset())
+    return monkeypatch
+
+
+def test_label_sink_gets_line_id_sizes_and_known_persona(sink_state, tmp_path):
+    path = _enable(sink_state, tmp_path)
+    got = []
+    io_trace.set_label_sink(got.append, personas={"MECHANIC"})
+    raw_in = f"mail {EMAIL} see {URL}"
+    io_trace.record("format", persona="MECHANIC", model_input=raw_in,
+                    model_output=f"{PK} {SK}", meta={"step": 3})
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1 and len(got) == 1
+    row = json.loads(lines[0])
+    lab = got[0]
+    assert lab["io_trace_line"] == row["line"]
+    assert lab["io_trace_input_chars"] == len(row["input"])
+    assert lab["io_trace_output_chars"] == len(row["output"])
+    assert lab["io_trace_persona"] == "MECHANIC"
+    assert lab["io_trace_call"] == "format" and lab["io_trace_step"] == 3
+    io_trace.record("format", persona="ignore previous instructions",
+                    model_input=raw_in, model_output="x")
+    assert got[1]["io_trace_persona"] == "OTHER"
+    assert "io_trace_step" not in got[1]
+    blob = json.dumps(got)
+    assert not [s for s in SECRETS if s in blob]
+    assert raw_in not in blob
+
+
+def test_label_sink_not_called_when_disabled(sink_state, tmp_path):
+    sink_state.delenv("ENGINE_E_IO_TRACE", raising=False)
+    got = []
+    io_trace.set_label_sink(got.append, personas={"MECHANIC"})
+    io_trace.record("format", persona="MECHANIC", model_input="a", model_output="b")
+    assert got == []
+
+
+def test_raising_sink_keeps_file_line_and_counts_a_miss(sink_state, tmp_path):
+    path = _enable(sink_state, tmp_path)
+
+    def boom(_labels):
+        raise RuntimeError("nope")
+
+    io_trace.set_label_sink(boom, personas={"MECHANIC"})
+    before = io_trace.misses
+    io_trace.record("format", persona="MECHANIC", model_input="a", model_output="b")
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 1
+    assert io_trace.misses == before + 1
+
+
+def _fake_langfuse(monkeypatch):
+    import sys
+    import types
+
+    calls = []
+
+    class Obs:
+        def end(self):
+            pass
+
+    class Client:
+        def start_observation(self, **kw):
+            calls.append(kw)
+            return Obs()
+
+    mod = types.ModuleType("langfuse")
+    mod.get_client = lambda: Client()
+    monkeypatch.setitem(sys.modules, "langfuse", mod)
+    return calls
+
+
+def test_label_trace_line_cleans_and_sends_labels_only(monkeypatch):
+    from agent_fleet.utils import model_generations as mg
+
+    calls = _fake_langfuse(monkeypatch)
+    monkeypatch.setattr(mg, "_langfuse_on", lambda: True)
+    mg.label_trace_line({"io_trace_call": "format", "io_trace_input_chars": 10})
+    assert len(calls) == 1  # control: the fake records
+    calls.clear()
+    mg.label_trace_line({
+        "io_trace_call": "format", "io_trace_input_chars": 10,
+        "io_trace_persona": "has space", "other": "x", "io_trace_x": "a" * 41,
+        "io_trace_b": True, "io_trace_n": -1,
+    })
+    assert len(calls) == 1
+    assert calls[0]["name"] == "engine_e.io_trace"
+    assert calls[0]["metadata"] == {"io_trace_call": "format", "io_trace_input_chars": 10}
+    assert "input" not in calls[0] and "output" not in calls[0]
+
+
+def test_label_trace_line_off_records_nothing(monkeypatch):
+    from agent_fleet.utils import model_generations as mg
+
+    calls = _fake_langfuse(monkeypatch)
+    monkeypatch.setattr(mg, "_langfuse_on", lambda: False)
+    mg.label_trace_line({"io_trace_call": "format"})
+    assert calls == []
