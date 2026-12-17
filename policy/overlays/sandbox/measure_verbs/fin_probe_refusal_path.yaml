@@ -9,6 +9,7 @@ verb: finProbeRefusalPath
 name: "Refusal probe: per-path flow over the row-level fixture"
 description: >-
   The EAC-variance flow row's reader (an amount counted once per terminal path) over dag-tools' row-level refusal fixture, the only reader that enforces varies_within_path.
+offered: false
 anti_synonyms:
   - cumulative earned value
   - s-curve
