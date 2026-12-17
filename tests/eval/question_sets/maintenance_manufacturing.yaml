@@ -1,0 +1,468 @@
+# Twenty maintenance and manufacturing questions, mm-01 to mm-20.
+# Every expected result was written on 2026-12-14, before any run. The rows use
+# the baseline's format, so the baseline harness can score them.
+#
+# mm-01 to mm-14 route. Each names a subject that the sample manuals cover, so
+# the documents verb has something to find. The graph rows test routing only:
+# no graph instance data is tracked in this repo.
+# mm-15 to mm-20 should not route. The comment on each row gives the reason.
+#
+# The subject of each documents row is the closest registered class. For mm-06,
+# a quality procedure, that choice is a judgement: the verb is certain, the
+# class is not.
+
+# --- MANUFACTURING, documents ---
+- id: mm-01
+  tier: 4
+  kind: route
+  snr_reason: null
+  phrasing: indirect
+  question: what temperature and pressure does the autoclave cure call for?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MANUFACTURING
+  expect:
+    subject_uri: http://edgy-solutions.com/ontology/mfg#WorkInstruction
+    verb_iri: mesh:retrieveKnowledge
+    slots: {}
+    cell:
+    - MECHANIC
+    - MANUFACTURING
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-01
+  changed_from_r2b: []
+- id: mm-02
+  tier: 4
+  kind: route
+  snr_reason: null
+  phrasing: indirect
+  question: how should the plies be laid up in the composite layup procedure?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MANUFACTURING
+  expect:
+    subject_uri: http://edgy-solutions.com/ontology/mfg#WorkInstruction
+    verb_iri: mesh:retrieveKnowledge
+    slots: {}
+    cell:
+    - MECHANIC
+    - MANUFACTURING
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-02
+  changed_from_r2b: []
+- id: mm-03
+  tier: 4
+  kind: route
+  snr_reason: null
+  phrasing: indirect
+  question: how are installed rivets inspected?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MANUFACTURING
+  expect:
+    subject_uri: http://edgy-solutions.com/ontology/mfg#WorkInstruction
+    verb_iri: mesh:retrieveKnowledge
+    slots: {}
+    cell:
+    - MECHANIC
+    - MANUFACTURING
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-03
+  changed_from_r2b: []
+- id: mm-04
+  tier: 4
+  kind: route
+  snr_reason: null
+  phrasing: indirect
+  question: what surface treatment do parts get before they are painted?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MANUFACTURING
+  expect:
+    subject_uri: http://edgy-solutions.com/ontology/mfg#WorkInstruction
+    verb_iri: mesh:retrieveKnowledge
+    slots: {}
+    cell:
+    - MECHANIC
+    - MANUFACTURING
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-04
+  changed_from_r2b: []
+- id: mm-05
+  tier: 2
+  kind: route
+  snr_reason: null
+  phrasing: direct
+  question: retrieve the torque specifications for standard fasteners
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MANUFACTURING
+  expect:
+    subject_uri: http://edgy-solutions.com/ontology/mfg#WorkInstruction
+    verb_iri: mesh:retrieveKnowledge
+    slots: {}
+    cell:
+    - MECHANIC
+    - MANUFACTURING
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-05
+  changed_from_r2b: []
+- id: mm-06
+  tier: 4
+  kind: route
+  snr_reason: null
+  phrasing: indirect
+  question: what does our AS9100 quality procedure require when a part does not conform?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MANUFACTURING
+  expect:
+    subject_uri: http://edgy-solutions.com/ontology/mfg#WorkInstruction
+    verb_iri: mesh:retrieveKnowledge
+    slots: {}
+    cell:
+    - MECHANIC
+    - MANUFACTURING
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-06
+  changed_from_r2b: []
+
+# --- MAINTENANCE, documents ---
+- id: mm-07
+  tier: 4
+  kind: route
+  snr_reason: null
+  phrasing: indirect
+  question: what should the main landing gear tires be inflated to when they are cold?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MAINTENANCE
+  expect:
+    subject_uri: https://spec.industrialontologies.org/ontology/maintenance/MaintenanceReferenceOntology/TechnicalManual
+    verb_iri: mesh:retrieveKnowledge
+    slots: {}
+    cell:
+    - MECHANIC
+    - MAINTENANCE
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-07
+  changed_from_r2b: []
+- id: mm-08
+  tier: 2
+  kind: route
+  snr_reason: null
+  phrasing: direct
+  question: retrieve the technical manual section on the APU inspection
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MAINTENANCE
+  expect:
+    subject_uri: https://spec.industrialontologies.org/ontology/maintenance/MaintenanceReferenceOntology/TechnicalManual
+    verb_iri: mesh:retrieveKnowledge
+    slots: {}
+    cell:
+    - MECHANIC
+    - MAINTENANCE
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-08
+  changed_from_r2b: []
+- id: mm-09
+  tier: 4
+  kind: route
+  snr_reason: null
+  phrasing: indirect
+  question: the auxiliary fuel pump will not start; what does the manual say to check first?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MAINTENANCE
+  expect:
+    subject_uri: http://edgy-solutions.com/ontology/mil#FaultIsolationDataModule
+    verb_iri: mesh:retrieveKnowledge
+    slots: {}
+    cell:
+    - MECHANIC
+    - MAINTENANCE
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-09
+  changed_from_r2b: []
+- id: mm-10
+  tier: 4
+  kind: route
+  snr_reason: null
+  phrasing: indirect
+  question: how does the utility hydraulic system work?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MAINTENANCE
+  expect:
+    subject_uri: http://edgy-solutions.com/ontology/mil#DescriptiveDataModule
+    verb_iri: mesh:retrieveKnowledge
+    slots: {}
+    cell:
+    - MECHANIC
+    - MAINTENANCE
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-10
+  changed_from_r2b: []
+- id: mm-11
+  tier: 2
+  kind: route
+  snr_reason: null
+  phrasing: paraphrase
+  question: pull up the illustrated parts module for the auxiliary fuel pump
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MAINTENANCE
+  expect:
+    subject_uri: http://edgy-solutions.com/ontology/mil#IllustratedPartsDataModule
+    verb_iri: mesh:retrieveKnowledge
+    slots: {}
+    cell:
+    - MECHANIC
+    - MAINTENANCE
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-11
+  changed_from_r2b: []
+
+# --- MAINTENANCE, graph ---
+# mm-12 is a "which document" question, the kind question A is.
+- id: mm-12
+  tier: 4
+  kind: route
+  snr_reason: null
+  phrasing: indirect
+  question: which documented procedures cover the T56 engine?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MAINTENANCE
+  expect:
+    subject_uri: http://edgy-solutions.com/ontology/mil#ProcedureDataModule
+    verb_iri: mesh:queryKnowledgeGraph
+    slots: {}
+    cell:
+    - MECHANIC
+    - MAINTENANCE
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-12
+  changed_from_r2b: []
+- id: mm-13
+  tier: 4
+  kind: route
+  snr_reason: null
+  phrasing: indirect
+  question: what comes after the visual check in the APU inspection?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MAINTENANCE
+  expect:
+    subject_uri: https://spec.industrialontologies.org/ontology/maintenance/MaintenanceReferenceOntology/ProcedureStep
+    verb_iri: mesh:queryKnowledgeGraph
+    slots: {}
+    cell:
+    - MECHANIC
+    - MAINTENANCE
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-13
+  changed_from_r2b: []
+- id: mm-14
+  tier: 4
+  kind: route
+  snr_reason: null
+  phrasing: indirect
+  question: which work instructions are tied to the tire pressure check?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MAINTENANCE
+  expect:
+    subject_uri: https://spec.industrialontologies.org/ontology/maintenance/MaintenanceReferenceOntology/WorkInstruction
+    verb_iri: mesh:queryKnowledgeGraph
+    slots: {}
+    cell:
+    - MECHANIC
+    - MAINTENANCE
+  source: lane-74-2026-12-14
+  group: owner
+  headline: false
+  r2b_id: mm-14
+  changed_from_r2b: []
+
+# --- should not route ---
+# mm-15: two pumps are in the manuals, the hydraulic pump and the auxiliary fuel
+# pump, and the question names neither.
+- id: mm-15
+  tier: 3
+  kind: should_not_route
+  snr_reason: ambiguous
+  phrasing: indirect
+  question: what does the manual say about the pump?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MAINTENANCE
+  expect:
+    subject_uri: null
+    verb_iri: null
+    slots: {}
+    cell:
+    - MECHANIC
+    - MAINTENANCE
+  source: lane-74-2026-12-14
+  group: should_not_route
+  headline: false
+  r2b_id: mm-15
+  changed_from_r2b: []
+# mm-16: no subject at all.
+- id: mm-16
+  tier: 3
+  kind: should_not_route
+  snr_reason: ambiguous
+  phrasing: direct
+  question: show me the procedure
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MANUFACTURING
+  expect:
+    subject_uri: null
+    verb_iri: null
+    slots: {}
+    cell:
+    - MECHANIC
+    - MANUFACTURING
+  source: lane-74-2026-12-14
+  group: should_not_route
+  headline: false
+  r2b_id: mm-16
+  changed_from_r2b: []
+# mm-17: nothing records who signed off an inspection.
+- id: mm-17
+  tier: 3
+  kind: should_not_route
+  snr_reason: no_verb
+  phrasing: indirect
+  question: who signed off the last APU inspection?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MAINTENANCE
+  expect:
+    subject_uri: null
+    verb_iri: null
+    slots: {}
+    cell:
+    - MECHANIC
+    - MAINTENANCE
+  source: lane-74-2026-12-14
+  group: should_not_route
+  headline: false
+  r2b_id: mm-17
+  changed_from_r2b: []
+# mm-18: nothing records engine hours or overhaul due dates.
+- id: mm-18
+  tier: 3
+  kind: should_not_route
+  snr_reason: no_verb
+  phrasing: indirect
+  question: how many flight hours are left before the T56 engine's next overhaul?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MAINTENANCE
+  expect:
+    subject_uri: null
+    verb_iri: null
+    slots: {}
+    cell:
+    - MECHANIC
+    - MAINTENANCE
+  source: lane-74-2026-12-14
+  group: should_not_route
+  headline: false
+  r2b_id: mm-18
+  changed_from_r2b: []
+# mm-19: a production cost question; the mechanic's cell has no cost domain.
+- id: mm-19
+  tier: 3
+  kind: should_not_route
+  snr_reason: out_of_domain
+  phrasing: indirect
+  question: what did lot 6 cost per unit?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MANUFACTURING
+  expect:
+    subject_uri: null
+    verb_iri: null
+    slots: {}
+    cell:
+    - MECHANIC
+    - MANUFACTURING
+  source: lane-74-2026-12-14
+  group: should_not_route
+  headline: false
+  r2b_id: mm-19
+  changed_from_r2b: []
+# mm-20: a program finance question; the mechanic's cell has no finance domain.
+- id: mm-20
+  tier: 3
+  kind: should_not_route
+  snr_reason: out_of_domain
+  phrasing: indirect
+  question: what is the cost variance on the NP-MERIDIAN program?
+  user: alice
+  persona: MECHANIC
+  domains:
+  - MAINTENANCE
+  expect:
+    subject_uri: null
+    verb_iri: null
+    slots: {}
+    cell:
+    - MECHANIC
+    - MAINTENANCE
+  source: lane-74-2026-12-14
+  group: should_not_route
+  headline: false
+  r2b_id: mm-20
+  changed_from_r2b: []

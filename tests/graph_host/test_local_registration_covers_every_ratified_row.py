@@ -81,6 +81,12 @@ def booted(stub_registrar, monkeypatch):
 
     from agent_fleet.graph_host import main as host
 
+    # The host reads GRAPH_POLICY_DIR ONCE, at import. If another file imported it first with
+    # the variable unset, the module still holds the container default and the setenv above
+    # changes nothing: this fixture then passed or failed by who ran before it. Measured
+    # 2026-12-13: two setup errors in a selection that left out the file that used to import
+    # the host with the right path. The module's own name is patched, so no order matters.
+    monkeypatch.setattr(host, "GRAPH_POLICY_DIR", _POLICY)
     monkeypatch.setattr(host, "engine_mint", lambda **kw: (lambda: "stub-token"))
 
     async def go():

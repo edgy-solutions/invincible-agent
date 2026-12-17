@@ -1,0 +1,10 @@
+# One reducer, one function, one row (the aggregation page, section 2). Adding a reducer is a code change
+# plus a reviewed row, never a prompt change.
+# `top_n` is `rank` cut to the first N, N up to the row's own max_n (R-136); a row with no max_n does not
+# offer it. Its result has no unit and is additive over nothing.
+name: top_n
+function: top_n
+operands: one_figure_per_member
+applies_when: max_n_declared
+result_unit: none
+result_additive_over: []
