@@ -2474,10 +2474,6 @@ These are the in-cluster URLs the orchestrator and the BFF talk to.
     engine endpoint scoped by `entitled_domains`.
   - `POST http://iagent-engine-o:8084/resolve` — RDF ontology URI
     classification via `ClassifyDomainIntent`.
-  - `POST http://iagent-engine-o:8084/find_tool` — exact lookup by
-    `(subject_uri, verb_label)`.
-  - `POST http://iagent-engine-o:8084/find_path` — multi-hop traversal
-    through the predicate graph (planning support, ADR-0011).
 - **Restate analyst (Engine A)**:
   `POST http://iagent-engine-a:8081/analyze`
   Accepts `AgentTask` JSON. Resolves semantic context, runs a
