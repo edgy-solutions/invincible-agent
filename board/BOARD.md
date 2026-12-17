@@ -371,7 +371,7 @@ Where it is: 5 blocked · 6 review · 2 claimed · 36 open · 34 done; next: Rul
 - [The planning projector omits subject_concept when null](items/01M6JKE7C6EA4T7W4W79VZH993.md) — invincible-agent/lane/74 · next · updated 2026-11-06
 - [promote_answer_artifact's publish step posts a body register can't take, with a token in it](items/01M6JKE9VBD93B9TM8QCVDA23K.md) — invincible-agent/lane/74 · next · updated 2026-11-06
 - [The BFF reads gateway_delegates.yaml from the merged policy view, and a row's for replaces DELEGATE_ON_BEHALF_OF](items/01M6KF81WMJJXVKQAP12M0QTMY.md) — invincible-agent/lane/01 · next · updated 2026-11-05
-- [NetworkPolicy gate-on, sandbox fully enabled by 12-01](items/01M6MCV3QR2YEBC6WQFAMQ52M1.md) — invincible-agent/lane/01 · next · PR invincible-agent#260 · updated 2026-11-04 ⚑ PR merged; the item runs to 12-01, so it stays open (invincible-agent/lane/01)
+- [NetworkPolicy gate-on, sandbox fully enabled by 12-01](items/01M6MCV3QR2YEBC6WQFAMQ52M1.md) — invincible-agent/lane/01 · next · PR invincible-agent#260 · updated 2026-12-15 ⚑ PR merged; the item runs to 12-01, so it stays open (invincible-agent/lane/01)
 - [The agent image installs packaging, setuptools and wheel unversioned after its locked sync](items/01M6N07ZJJ37W9NQ7KGRE1VRW9.md) — invincible-agent/lane/01 · next · updated 2026-11-05
 - [pub-tools carries the CP1252 repair and the V_CHARACTERISTICS fold forward on a reviewed build](items/01M6P5ZAJ382FBHEQDA23941EA.md) — unclaimed · next · updated 2026-11-05
 - [execute_direct_call puts a person's token in a direct_call request body](items/01M6QGKFTKSD18ZAPMA285F25X.md) — invincible-agent/lane/01 · next · updated 2026-11-06

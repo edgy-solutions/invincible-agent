@@ -66,11 +66,9 @@ async def lifespan(app: FastAPI):
         mint=engine_mint(client_id="iagent-engine-e", secret_env="ENGINE_E_CLIENT_SECRET"),
         name="engine_e_neo4j_expert",
         description=(
-            "Find which data module, manual, work instruction or task card covers "
-            "a subject, and read what it records: the steps, tools, parts, hazards "
-            "and diagrams. Answers questions of the form 'which document covers …' "
-            "and 'show the procedure or diagram for …', from the maintenance and "
-            "manufacturing manuals. NOT for what a term means."
+            "Knowledge graph expert. Runs a smolagents CodeAgent over Neo4j "
+            "(execute_cypher, get_graph_schema, search_manual_text) with "
+            "Restate-durable execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
         capability="knowledge-lookup",
@@ -142,11 +140,9 @@ async def lifespan(app: FastAPI):
         # it.
         name="engine_e_neo4j_expert_procedure_step",
         description=(
-            "Find which data module, manual, work instruction or task card covers "
-            "a subject, and read what it records: the steps, tools, parts, hazards "
-            "and diagrams. Answers questions of the form 'which document covers …' "
-            "and 'show the procedure or diagram for …', from the maintenance and "
-            "manufacturing manuals. NOT for what a term means."
+            "Knowledge graph expert. Runs a smolagents CodeAgent over Neo4j "
+            "(execute_cypher, get_graph_schema, search_manual_text) with "
+            "Restate-durable execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
         capability="knowledge-lookup",
@@ -207,11 +203,9 @@ async def lifespan(app: FastAPI):
         # verb does, not which subject path reached it.
         name="engine_e_neo4j_expert_procedure_data_module",
         description=(
-            "Find which data module, manual, work instruction or task card covers "
-            "a subject, and read what it records: the steps, tools, parts, hazards "
-            "and diagrams. Answers questions of the form 'which document covers …' "
-            "and 'show the procedure or diagram for …', from the maintenance and "
-            "manufacturing manuals. NOT for what a term means."
+            "Knowledge graph expert. Runs a smolagents CodeAgent over Neo4j "
+            "(execute_cypher, get_graph_schema, search_manual_text) with "
+            "Restate-durable execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
         capability="knowledge-lookup",

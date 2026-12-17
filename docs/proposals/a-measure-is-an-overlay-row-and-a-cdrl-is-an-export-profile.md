@@ -46,7 +46,7 @@ Overlay: `policy/overlays/<name>/measure_verbs/*.yaml`, selected by `MEASURE_VER
 |---|---|
 | `program.bac` | the program's budget at completion |
 | `period.bcws`, `period.bcwp`, `period.acwp` | that period's planned value, earned value, actual cost, summed over the program's work packages |
-| `cumulative.bcws`, `cumulative.bcwp`, `cumulative.acwp` | the same, summed from the FIRST PERIOD OF THE WINDOW through that period, skipping a period with nothing reported (all three quantities zero). This is the basis of the built-in `cum_*` columns (`index_series.build` accumulates over the periods it is handed), measured 2026-10-28; with no `window` it is the program's first period |
+| `cumulative.bcws`, `cumulative.bcwp`, `cumulative.acwp` | the same, summed from the PROGRAM'S FIRST PERIOD through that period, skipping a period with nothing reported (all three quantities zero). This is the basis of the built-in `cum_*` columns. A `window` decides which periods are shown, never where the sum starts (changed 2026-12-12; until then the sum started at the window's first period) |
 
 The engine computes these exactly (Decimal) per period in the window and calls the module once per
 period with keyword arguments named as the row's `state` keys. The module returns a Decimal, or

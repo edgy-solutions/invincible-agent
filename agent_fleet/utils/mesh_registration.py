@@ -586,7 +586,7 @@ def register_engine_to_mesh(
     Engines that pass all three checks emit one ``mlModel`` aspect with
     the full predicate-graph payload in ``customProperties``. Engines
     that fail any check keep serving requests; routing for them just
-    won't be discoverable by ``/find_tool`` until the next startup.
+    won't be discoverable by ``/search_predicates`` until the next startup.
     """
     refusal = _capability_refusal(capability, capability_reason)
     if refusal:
@@ -647,7 +647,7 @@ def register_engine_to_mesh(
             "MESH_REGISTER_ON_STARTUP=true but neither MESH_REGISTRAR_URL "
             "nor DATAHUB_GMS_URL set; skipping registration for engine %s. "
             "The engine will keep serving but won't be reachable via "
-            "/find_tool.",
+            "/search_predicates.",
             name,
         )
         return RegistrationResult(verb, False, "neither MESH_REGISTRAR_URL nor DATAHUB_GMS_URL set")
