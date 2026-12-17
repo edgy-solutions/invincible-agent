@@ -24,6 +24,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 
 # ONE name: Lane 1 names it finally; a rename is this line.
@@ -195,6 +196,30 @@ def langfuse_emit(rec: dict) -> None:
             if rec.get(k) is not None
         }
         get_client().start_observation(**kw).end()
+    except Exception:  # noqa: BLE001 -- telemetry never breaks the call
+        pass
+
+
+_LABEL_VALUE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
+
+
+def label_trace_line(labels: dict) -> None:
+    """Send one labels-and-sizes observation for an engine E trace line. Fail-soft."""
+    try:
+        clean = {}
+        for k, v in dict(labels).items():
+            if not (isinstance(k, str) and k.startswith("io_trace_")):
+                continue
+            if isinstance(v, int) and not isinstance(v, bool):
+                if v >= 0:
+                    clean[k] = v
+            elif isinstance(v, str) and _LABEL_VALUE_RE.match(v):
+                clean[k] = v
+        if not clean or not _langfuse_on():
+            return
+        from langfuse import get_client
+
+        get_client().start_observation(name="engine_e.io_trace", metadata=clean).end()
     except Exception:  # noqa: BLE001 -- telemetry never breaks the call
         pass
 
