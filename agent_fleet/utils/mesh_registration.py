@@ -159,6 +159,16 @@ def engine_mint(*, client_id: str, secret_env: str):
 # a LIVENESS probe would turn a slow dependency into a crash-loop, which is worse than the
 # outage it fixes. That distinction is the whole reason this returns a status rather than a
 # bare bool.
+#
+# READINESS NOW HAS A DEADLINE (14 Dec 2026, the 0.4.100 roll). The login service was slow for
+# minutes; engines P, cost and O registered nothing, retried quietly, and sat Ready while
+# unregistered until a hook restarted them 12 minutes later. The architect approved readiness
+# waiting for registration ON CONDITION that the wait has a time limit and a loud failure: a
+# pod must end up clearly failed, reason in its log and events, not waiting forever with a roll
+# stuck behind it. So after MESH_REGISTER_DEADLINE_S (default 900s) with anything still
+# unregistered, the process logs the reason, writes it to the termination message and EXITS;
+# the container restarts visibly (CrashLoopBackOff with the message) instead of hiding. This
+# does not change `_retry_forever`, and the probe is still READINESS (`/readyz`), not liveness.
 _REG_PENDING = "pending"
 _REG_OK = "registered"
 _REG_RETRYING = "retrying"
@@ -215,6 +225,129 @@ def _record(component: str, status: str, error: str | None = None) -> None:
             _REG_FAILED if _REG_FAILED in vals else
             _REG_RETRYING if _REG_RETRYING in vals else _REG_PENDING
         )
+
+
+# ── THE DEADLINE ─────────────────────────────────────────────────────────────────────────────
+# Incident: see the comment above. The deadline must be SHORTER than the helm upgrade timeout
+# (scripts/upgrade-sandbox.sh, HELM_TIMEOUT default 100m) so a dead login service fails pods
+# before helm gives up. A deadline plus exit, rather than waiting forever, because a pod that
+# waits forever is indistinguishable from a healthy one that is merely slow, and holds a roll
+# stuck behind it. A permanently refused (`failed`) component is not allowed to wait either.
+_DEADLINE_S = float(os.getenv("MESH_REGISTER_DEADLINE_S", "900"))
+#: Captured ONCE at import (process start, as far as this module is concerned), so the clock
+#: covers the whole boot including a slow lifespan, and a late first call cannot restart it.
+_STARTED_AT = time.monotonic()
+_DEADLINE_LOCK = threading.Lock()
+_DEADLINE_EXITED = False
+_WATCHDOG_STARTED = False
+
+
+def _deadline_passed(now: float | None) -> tuple[bool, float]:
+    t = time.monotonic() if now is None else now
+    elapsed = t - _STARTED_AT
+    return elapsed >= _DEADLINE_S, elapsed  # AT the deadline counts as passed
+
+
+def _deadline_reason() -> str:
+    st = registration_status()
+    bad = ", ".join(
+        f"{c}={v}" for c, v in sorted(st["components"].items()) if v != _REG_OK
+    ) or "unknown"
+    return (
+        f"mesh registration deadline of {_DEADLINE_S:g}s passed; not registered: {bad}; "
+        f"last error: {st['last_error']}"
+    )
+
+
+def registration_readiness(now: float | None = None) -> tuple[bool, dict]:
+    """(ready, detail). Not ready past the deadline is reported as status "failed" + reason."""
+    st = registration_status()
+    if registration_is_ready():
+        return True, st
+    passed, elapsed = _deadline_passed(now)
+    if passed:
+        return False, {**st, "status": "failed", "reason": _deadline_reason()}
+    return False, {**st, "deadline_s": _DEADLINE_S, "elapsed_s": round(elapsed, 3)}
+
+
+def check_registration_deadline(
+    now: float | None = None, *, exit_fn=os._exit, termination_log: str | None = None,
+) -> bool:
+    """One watchdog step. True when the deadline has passed with registration incomplete (the
+    process is told to exit, once); False otherwise."""
+    global _DEADLINE_EXITED
+    if registration_is_ready():
+        return False
+    if not _deadline_passed(now)[0]:
+        return False
+    reason = _deadline_reason()
+    with _DEADLINE_LOCK:
+        if _DEADLINE_EXITED:
+            return True
+        _DEADLINE_EXITED = True
+    with _REG_LOCK:
+        _REG_STATE["status"] = _REG_FAILED  # components keep their own detail
+    logger.error("mesh registration FAILED, exiting so the pod fails visibly: %s", reason)
+    path = termination_log or os.getenv("MESH_REGISTER_TERMINATION_LOG", "/dev/termination-log")
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(reason)
+    except Exception as exc:  # noqa: BLE001 -- the message is a courtesy, the exit is the point
+        logger.error("could not write the termination message to %s: %s", path, exc)
+    exit_fn(1)
+    return True
+
+
+def start_registration_watchdog(*, poll_s: float = 5.0, exit_fn=os._exit, clock=time.monotonic) -> None:
+    """Start ONE daemon thread that enforces the deadline. Idempotent. Stops once ready."""
+    global _WATCHDOG_STARTED
+    with _DEADLINE_LOCK:
+        if _WATCHDOG_STARTED:
+            return
+        _WATCHDOG_STARTED = True
+
+    def _run() -> None:
+        while True:
+            if check_registration_deadline(clock(), exit_fn=exit_fn):
+                return
+            if registration_is_ready() and _REG_STATE["components"]:
+                return  # registered: a registered engine never exits
+            time.sleep(poll_s)
+
+    threading.Thread(target=_run, name="mesh-register-deadline", daemon=True).start()
+
+
+def start_registration_watchdog_if_configured() -> bool:
+    """Start the watchdog only where the deployment SET `MESH_REGISTER_DEADLINE_S`.
+
+    The chart sets it on every engine (templates/engines.yaml). An import anywhere else (a test
+    process, a local `uvicorn`) starts no thread, because the watchdog's exit is `os._exit`: a
+    test that leaves a failed registration recorded would otherwise kill the whole pytest run
+    once it had lasted longer than the deadline. Readiness still reports the deadline without it.
+    """
+    if not os.getenv("MESH_REGISTER_DEADLINE_S"):
+        return False
+    start_registration_watchdog()
+    return True
+
+
+def mount_readiness(app) -> None:
+    """Add `GET /readyz` (a kubelet path the transport auth exempts by default) and start the
+    deadline watchdog. Idempotent per app."""
+    from fastapi import HTTPException
+
+    if getattr(app.state, "_mesh_readiness_mounted", False):
+        return
+    app.state._mesh_readiness_mounted = True
+
+    @app.get("/readyz")
+    async def _readyz() -> dict:
+        ok, detail = registration_readiness()
+        if not ok:
+            raise HTTPException(status_code=503, detail=detail)
+        return {"status": "ready", **detail}
+
+    start_registration_watchdog_if_configured()
 
 
 def _retry_forever(component: str, attempt_once) -> None:
@@ -586,7 +719,7 @@ def register_engine_to_mesh(
     Engines that pass all three checks emit one ``mlModel`` aspect with
     the full predicate-graph payload in ``customProperties``. Engines
     that fail any check keep serving requests; routing for them just
-    won't be discoverable by ``/find_tool`` until the next startup.
+    won't be discoverable by ``/search_predicates`` until the next startup.
     """
     refusal = _capability_refusal(capability, capability_reason)
     if refusal:
@@ -647,7 +780,7 @@ def register_engine_to_mesh(
             "MESH_REGISTER_ON_STARTUP=true but neither MESH_REGISTRAR_URL "
             "nor DATAHUB_GMS_URL set; skipping registration for engine %s. "
             "The engine will keep serving but won't be reachable via "
-            "/find_tool.",
+            "/search_predicates.",
             name,
         )
         return RegistrationResult(verb, False, "neither MESH_REGISTRAR_URL nor DATAHUB_GMS_URL set")

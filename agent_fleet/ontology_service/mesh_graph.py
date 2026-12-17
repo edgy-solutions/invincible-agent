@@ -32,13 +32,15 @@ from iagent_mesh.interfaces import Initiator
 from iagent_mesh.results import MeshResult
 
 #: The hop bound for `path`, which the Protocol signature does not carry — so the implementation
-#: must choose one, and **a default invented locally becomes a contract**. Not invented: read from
-#: `main.py`'s `FindPathRequest.max_hops = Field(4, ge=1, le=8)`, the fleet's existing declaration.
+#: must choose one, and **a default invented locally becomes a contract**. Not invented: taken from
+#: `FindPathRequest.max_hops = Field(4, ge=1, le=8)`, the declaration of engine O's `/find_path`.
+#: That route is retired, so THIS is now the fleet's one declaration of the bound; the conformance
+#: test pins the values.
 #: Cypher cannot parameterise a hop range, so it is templated after bounding.
 PATH_MAX_HOPS = 4
 PATH_HOP_BOUNDS = (1, 8)
 
-#: Read from `main.py`'s `_VALID_COST_CLASSES`; the conformance test asserts the two agree.
+#: Taken from `main.py`'s `_VALID_COST_CLASSES`, which went with `/find_path`; the declaration now.
 VALID_COST_CLASSES = ("fast", "medium", "slow")
 
 #: The ancestor-walk bound, from `_get_subject_ancestor_chain(subject_uri, max_hops: int = 5)`.

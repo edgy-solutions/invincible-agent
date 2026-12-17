@@ -126,9 +126,6 @@ A "Polyglot Agentic Data Mesh" on Kubernetes.
   - `/plan` — BAML `DecomposeQuery` (supervisor task plan).
   - `/search_predicates` — Weaviate hybrid search over the Predicate
     collection. This is the router (ADR-0004).
-  - `/find_tool` — exact (subject_uri, verb_label) lookup.
-  - `/find_path` — multi-hop traversal (ADR-0011).
-  - `/get_physical_assets` — DataHub-side asset lookup.
 - Do NOT import ML frameworks, Dagster, or agent SDKs.
 
 ## Engine D — DataHub Wrapper (agent_fleet/datahub_wrapper/)
@@ -211,7 +208,7 @@ answerer persona is a *per-subtask* concern. Don't conflate.
 ## Kubernetes / Infra Conventions
 - Cluster service names: `iagent-<engine>` (e.g. `iagent-engine-a`).
 - BFF: `http://iagent-cortex-bff:8090/orchestrate`
-- Engine O: port 8084 — `/route_intent`, `/resolve`, `/plan`, `/search_predicates`, `/find_tool`, `/find_path`
+- Engine O: port 8084 — `/route_intent`, `/resolve`, `/plan`, `/search_predicates`
 - Engine A: port 8081 — `/analyze`
 - Engine B: port 8082 — `/support`
 - Engine C: port 8083 — `/scrape`
