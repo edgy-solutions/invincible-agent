@@ -195,6 +195,18 @@ def test_every_expected_slot_value_is_one_the_engine_offers_or_the_question_says
 
 
 @each_row
+def test_every_member_a_filter_names_is_in_the_questions_own_words(row):
+    """The value test above skips a control slot, so a filter's members are checked here: each one
+    the row names is one the question says. A filter on what an earlier ask kept names none."""
+    for call in _calls(row):
+        for f in call["slots"].get("filter", []):
+            if _from_the_first_ask(f["in"]):
+                assert call in _seconds(row)
+                continue
+            assert f["in"] and all(str(member) in _words(row) for member in f["in"]), f["in"]
+
+
+@each_row
 def test_an_expected_subject_is_in_the_questions_own_words(row):
     for call in _calls(row):
         if subject := call.get("subject"):
