@@ -26,6 +26,10 @@ NOT_EXTRACTED, NOT_ON_LIST, AFTER_CUT_OFF = "not_extracted", "not_on_list", "aft
 ASK_REASONS: frozenset = frozenset(get_args(AskReason))
 CONDITION_REASONS: frozenset = frozenset(get_args(ConditionReason))
 
+#: Codes of two APPLIED conditions: the engine chose the periods because none was asked, and the period a
+#: figure to date starts counting from.
+WINDOW_DEFAULT, TO_DATE_FROM = "window_default", "to_date_from"
+
 _PERIOD_SLOTS = {"window", "period", "periods", "as_of_period", "fiscal_period"}
 
 
@@ -106,7 +110,8 @@ def window_from_envelope(data) -> Optional[dict]:
     return {"source": data.get("window_source"),
             "periods": _norm_periods(data.get("window")),
             "asked": data.get("window_asked"),
-            "note": data.get("window_note")}
+            "note": data.get("window_note"),
+            "to_date_from": data.get("to_date_from")}
 
 
 def window_refusal(data) -> Optional[dict]:
@@ -193,6 +198,8 @@ def account_entry(result: dict, refused_slots: Optional[list] = None,
     else:
         w = window_from_envelope(er)
         if w is not None:
+            # The engine's own sentence on the periods it used, kept for the person to read.
+            note = w["note"] if isinstance(w["note"], str) and w["note"].strip() else None
             if w["source"] == "default":
                 if w["periods"]:
                     for c in conditions:
@@ -207,11 +214,19 @@ def account_entry(result: dict, refused_slots: Optional[list] = None,
                     conditions.append(make_condition("window", None, NOT_APPLIED, REFUSED,
                                                      periods=w["periods"], detail=unread,
                                                      code="window_phrases_unread"))
+                if note and not any(
+                        c["status"] == NOT_APPLIED and _is_period_slot(c["slot"]) for c in conditions):
+                    conditions.append(make_condition("window", None, APPLIED, periods=w["periods"],
+                                                     detail=note, code=WINDOW_DEFAULT))
             elif w["source"] == "asked":
                 asked = w["asked"]
                 if isinstance(asked, (list, tuple)):
                     asked = ", ".join(str(a) for a in asked)
-                conditions.append(make_condition("window", asked, APPLIED, periods=w["periods"]))
+                conditions.append(make_condition("window", asked, APPLIED, periods=w["periods"], detail=note))
+            start = w["to_date_from"]
+            if isinstance(start, str) and start:
+                # The window says which periods are shown, not where a figure to date starts counting.
+                conditions.append(make_condition("window", None, APPLIED, periods=[start], code=TO_DATE_FROM))
     if ask is None:
         if er.get("status") == "engine_unreachable":
             ask = make_ask(sub_query, NOT_ANSWERED, UNREACHABLE, task=task)
@@ -236,6 +251,9 @@ def account_from_results(results: list) -> dict:
             entry = account_entry(r, [], task=i)
         for a in entry["asks"]:
             a["task"] = i
+        for c in entry["conditions"]:
+            if c["status"] == APPLIED:
+                c["task"] = i   # which ask the periods belong to, for the renderer
         asks.extend(entry["asks"])
         conditions.extend(entry["conditions"])
         if entry["shown"]:
@@ -252,6 +270,33 @@ def account_from_results(results: list) -> dict:
 def _stop(s: str) -> str:
     s = str(s).rstrip()
     return s if s.endswith((".", "!", "?")) else s + "."
+
+
+def _applied_text(c: dict) -> Optional[str]:
+    """The words of an applied condition: only where the engine said which periods it used."""
+    if c.get("code") == TO_DATE_FROM and c.get("periods"):
+        return f"Figures to date count from {c['periods'][0]}."
+    said = str(c.get("detail") or "").strip()
+    return _stop(said[0].upper() + said[1:]) if said else None
+
+
+def _applied_lines(account: dict) -> list:
+    """Each applied condition's words once. In an answer to several asks, a line that is not true of every
+    answered ask names the ones it belongs to."""
+    tasks_of: dict = {}
+    for c in account.get("conditions") or []:
+        text = _applied_text(c) if c.get("status") == APPLIED else None
+        if text:
+            tasks_of.setdefault(text, set()).add(c.get("task"))
+    answered = {a.get("task"): str(a.get("ask") or "").rstrip("?.! \t\r\n")
+                for a in account.get("asks") or [] if a.get("status") == ANSWERED}
+    lines = []
+    for text, tasks in tasks_of.items():
+        names = [answered[t] for t in answered if t in tasks and answered[t]]
+        if len(answered) > 1 and names and not tasks >= set(answered):
+            text = text.rstrip(".") + " (for " + " and ".join(f'"{n}"' for n in names) + ")."
+        lines.append(text)
+    return lines
 
 
 def render_account(account: dict) -> str:
@@ -272,6 +317,7 @@ def render_account(account: dict) -> str:
             lines.append(f'{subject} was not applied: {_stop(c["detail"])}')
         else:
             lines.append(f"{subject} was not applied.")
+    lines.extend(_applied_lines(account))
     sh = account.get("shown")
     if sh:
         lines.append(f"Showing {sh['count']} of {sh['of']}.")
