@@ -38,7 +38,8 @@
   domains: [PROGRAM_FINANCE]
   runnable: true
   expect:
-    subject_uri: http://invincible-agent/fin#Program
+    # Ruled 14 Dec: the funding lines, not the program, as baseline-563 has this shape.
+    subject_uri: http://invincible-agent/fin#FundingLine
     actions:
     - verb_iri: mesh:finFundingStatus
       slots: {program_id: NP-MERIDIAN}
@@ -122,7 +123,8 @@
   runnable: true
   needs_dataset: true
   expect:
-    subject_uri: http://invincible-agent/fin#Program
+    # Ruled 14 Dec: the control accounts, not the program, as baseline-563 has this shape.
+    subject_uri: http://invincible-agent/fin#ControlAccount
     actions:
     # One grouped read. It replaces listing the accounts and then asking for each one's index.
     - verb_iri: mesh:finPerformanceIndices
