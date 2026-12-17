@@ -1,7 +1,7 @@
 # GENERATED. DO NOT EDIT.
 # generated-by: scripts/generate_capability_file.py
 # source: iagent_pure.registration_sites.registered_verbs
-# iagent_mesh: 0.9.29
+# iagent_mesh: 0.9.31
 # capabilities: declared on each action
 # ids, SDK Protocols and not-yet-released: policy/capabilities.yaml
 capabilities:

@@ -206,6 +206,13 @@ app = FastAPI(
     **_docs_kwargs(),  # /docs,/redoc,/openapi.json OFF in deployment (Starlette-bypass class)
     dependencies=[Depends(_transport_auth("engine-da"))], lifespan=lifespan)
 
+# Readiness waits for registration, with a deadline and a loud failure (see utils.mesh_registration).
+try:  # pragma: no cover - import path differs by runtime
+    from utils.mesh_registration import mount_readiness as _mount_readiness
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.mesh_registration import mount_readiness as _mount_readiness
+_mount_readiness(app)
+
 # ── /version ────────────────────────────────────────────────────────────────────────
 # ONE IMPLEMENTATION, MOUNTED PER SERVICE. The import dance matches the other utils:
 # engine images flatten `agent_fleet/utils` -> `/app/utils`, the bff image keeps the

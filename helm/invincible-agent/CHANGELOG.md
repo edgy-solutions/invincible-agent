@@ -1,5 +1,17 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.103 — not yet cut
+
+**Opened after the 0.4.102 cut (#824, `8687b96f`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.102 section. `Chart.yaml` stays at 0.4.102 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
+
+**Landed since 0.4.102, in the order they land.** Each merges at a head that carries gov's approval.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+| | #812 | at merge | sdk | The fleet pins iagent-mesh SDK v0.9.31, and the two read adapters gain the methods it adds |
+
+- **The fleet pins iagent-mesh SDK v0.9.31** (lane/sdk; the architect via Chris, 2026-12-13). The root and all 16 engine `pyproject.toml` files move from v0.9.29 to v0.9.31, and each lock is regenerated with `uv lock --upgrade-package iagent-mesh`. `domainBroker.meshSdkVersion` moves with the fleet, v0.9.29 -> v0.9.31, and so does the generated capability file's header. 0.9.30 is skipped: its text promised outcomes its result type refuses. The fleet's graph and vector adapters gain the store operations 0.9.30 added (`store_answers`, `close`, and `fields` on vectors), built to the 0.9.31 outcomes. No engine calls them yet.
+
 ## 0.4.102 — 2026-12-15
 
 **0.4.102 is 0.4.101 (`24ed5d2c`) plus two changes: the revert of #807's two lines of wording (#815), and answer controls switched off in the sandbox with re-runs off with them (#817).** By Chris's decision with the architect of 2026-12-14, it is a small release cut from master, and nothing else is in it. #811, which was already on master, records a ruling in `docs/` and changes nothing that runs.

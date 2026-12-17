@@ -37,19 +37,17 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from agent_fleet.finance_agent.main import (  # noqa: E402
-    VERBS, _all_subjects, _dead_end_classes, _unroutable_classes,
+    VERBS, _all_subjects, _dead_end_classes, _registration_calls, _unroutable_classes,
 )
 
 FIN = "http://invincible-agent/fin#"
 
 
 def _planned_registrations():
-    """The exact (verb, subject, name) triples the lifespan will emit."""
-    return (
-        [(v["verb"], v["input_uri"], "engine_fin_finance") for v in VERBS]
-        + [(v["verb"], s, "engine_fin_finance_by_subject")
-           for v in VERBS for s in v.get("also_askable_of", ())]
-    )
+    """The exact (verb, subject, name) triples the lifespan will emit: READ from the list the
+    lifespan registers, never a copy of its naming rule (a copy here kept one name for every
+    extra subject after the engine had stopped using one)."""
+    return [(c["verb"], c["input_uri"], c["name"]) for c in _registration_calls()]
 
 
 def test_no_two_registrations_share_a_name_AND_a_verb():
@@ -113,3 +111,23 @@ def test_boot_checks_read_every_subject_not_just_the_primary():
     assert FIN + "Program" in _all_subjects()
     assert not _dead_end_classes(), _dead_end_classes()
     assert not _unroutable_classes(), _unroutable_classes()
+
+
+def test_performance_indices_is_askable_of_a_control_account_and_still_of_the_program():
+    """Ruled 2026-12-14: a question about a program's control accounts grounds to
+    fin:ControlAccount, so finPerformanceIndices is offered there. Its THIRD subject: the program
+    registration and the baseline one must both still be in the list, each under its own name,
+    or the sweep keeps only one of them."""
+    mine = {(subj, name) for verb, subj, name in _planned_registrations()
+            if verb == "mesh:finPerformanceIndices"}
+    subjects = {subj for subj, _n in mine}
+    assert subjects == {FIN + "PerformanceMeasurementBaseline", FIN + "Program", FIN + "ControlAccount"}, mine
+    assert len({name for _s, name in mine}) == 3, mine
+
+
+def test_the_program_keeps_the_name_it_was_registered_under():
+    """A renamed registration does not retire its old edge: the program's extra-subject rows keep
+    `engine_fin_finance_by_subject`, as deployed."""
+    program = [(verb, name) for verb, subj, name in _planned_registrations()
+               if subj == FIN + "Program" and name != "engine_fin_finance"]
+    assert program and all(name == "engine_fin_finance_by_subject" for _v, name in program), program
