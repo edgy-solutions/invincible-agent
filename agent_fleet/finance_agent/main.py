@@ -1509,6 +1509,17 @@ def _in_the_resolved_periods(states: list[tuple[Any, Any]], source: Optional[dic
     return held
 
 
+def _refuse_a_window_with_nothing_read(resolution: Any, source: Optional[dict[str, str]], program_id: Any) -> None:
+    """Raise `NotInModel` when a window asked for holds no period with data: before, after or between the reported
+    periods alike. An answer names only the periods it read, and one that read none is no answer. The asset refuses
+    this at its read, in these words; the seed is not read by period, so the same refusal is made here, from the
+    same statement. None: nothing was resolved."""
+    if resolution is None or [p for p in resolution.periods if p not in resolution.empty]:
+        return
+    where = "asset" if source and source.get("kind") == "asset" else "seed"
+    raise NotInModel(f"the {where} holds no rows for program {program_id!r} in this window")
+
+
 def _refuse_pathlike_id(fn: str, refusal: Callable[[], Exception]) -> None:
     """Raise `refusal()` when an id taken from a request holds a dot, a slash or a backslash. Called BEFORE the
     id is looked up in `DECLARED`, with the refusal the route gives an unknown id, so a dotted or
@@ -1647,6 +1658,8 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
             if takes_window:
                 resolution = _window_statement(asked_window, exact_window, [one for _, one in states], source,
                                                params.get("program_id"))
+                # NO `_refuse_a_window_with_nothing_read` HERE: a grouped read is of the asset only, which refuses
+                # an empty window itself, at the read or in `_in_the_resolved_periods`, in the same words.
                 if phrased:
                     fparams = {**fparams, "window": resolution.periods}
                     states = _in_the_resolved_periods(states, source, resolution.periods, params.get("program_id"),
@@ -1665,6 +1678,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
             if takes_window:
                 resolution = _window_statement(asked_window, exact_window, [state], source,
                                                params.get("program_id"))
+                _refuse_a_window_with_nothing_read(resolution, source, params.get("program_id"))
                 if phrased:
                     fparams = {**fparams, "window": resolution.periods}
                     [(_, state)] = _in_the_resolved_periods(
@@ -1920,6 +1934,7 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
             rows = measure_verbs.run_declared(state, row, **fparams)
             parts, read = [rows], [state]
         resolution = _window_statement(asked_window, exact_window, read, source, fparams.get("program_id"))
+        _refuse_a_window_with_nothing_read(resolution, source, fparams.get("program_id"))
         to_date_from = _to_date_from(row.measure_id, resolution, read, source, fparams.get("program_id"))
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
