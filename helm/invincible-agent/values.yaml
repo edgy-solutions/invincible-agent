@@ -319,7 +319,17 @@ global:
     # digest; `0.4.10` is 465f25dd (the control).
     # 367fbb4e..233b4e06 changes no Dockerfile, package.json, entrypoint or workflow, and changes no
     # import.meta.env read.
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:c5ce635e2c2262e21182f960a410ff6f7a46099ef932028ed6c9c03e67a281e6"
+    # RE-PINNED FOR 0.4.103: cortex-ui-0.4.11 -> cortex-ui-0.4.12 at
+    # f28add2e7eb480f3bc1355a8cb8ef432083c226c, index digest eecfe00c (the architect's 0.4.103
+    # order: the cortex-ui 0.4.12 pin, with answer controls and re-runs back on together in the
+    # sandbox). It connects a card's settings controls: a changed setting sends one re-run request
+    # and draws the new answer. 233b4e06 (0.4.11) is its ancestor (2 commits), so every 233b4e06
+    # line above still holds; the image switches no flag on by itself.
+    # Measured before pinning (2026-12-17, anonymous): `0.4.12` and the full sha resolve to this
+    # digest; `0.4.13` and the short sha resolve to nothing; `0.4.11` is c5ce635e (the control).
+    # 233b4e06..f28add2e changes no Dockerfile, package.json, entrypoint, workflow or lock file, and
+    # changes no import.meta.env read.
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:eecfe00ccc18fdc462b0174c619649e68bf3caa17dbc49fa7979e282a2d1337b"
     # v2.45.2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
     "docker.io/alpine/git": "sha256:16ad8e788e1d3b0c30f18da8dde5c0ace3b187445a62d8af893b003ca1e70592"
     # 17.5.0-debian-12-r2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
