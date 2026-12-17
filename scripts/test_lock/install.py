@@ -14,7 +14,7 @@ guard (mkdir), refuses while that exists or while a live process is in line in t
 forwarder.py atomically (the old file is kept as OLD_LOCK_PY.pre-forwarder, numbered if that
 exists), and removes the guard always, on refusal and on error too. If the old base does not exist
 there is no old holder: no guard, no queue check.
-Standard library only; Windows.
+Standard library only; Windows and Linux.
 """
 import argparse
 import ast
@@ -43,14 +43,20 @@ def busy(base: Path) -> str:
         return ""
     m = load_lock()
     lock = m.Lock(base)
-    if lock.dir.exists():
+    if m.WINDOWS and lock.dir.exists():
         o = lock.holder()
         return f"held by {o['lane']} {o['ticket']}" if o else "held (an older form, or a dead holder)"
+    # Linux: a bare flock is not refused; it uses the same lock file, so it and the tool exclude each other.
+    o = lock.holder()
+    if not m.WINDOWS and o:
+        h = m.open_process(o["pid"], o["born"])
+        m.close_process(h)
+        if h is not None:
+            return f"held by {o['lane']} {o['ticket']}"
     for name, t in lock.tickets():
         h = m.open_process(t["pid"], t["born"])
+        m.close_process(h)
         if h is not None:
-            if h != -1:
-                m._CloseHandle(h)
             return f"{t['lane']} is in line ({name})"
     return ""
 
@@ -84,8 +90,7 @@ def old_queue_live(queue: Path) -> str:
         except (OSError, ValueError, KeyError, TypeError):
             return f"{p.name} is unreadable"
         if h is not None:
-            if h != -1:
-                m._CloseHandle(h)
+            m.close_process(h)
             return f"{p.name} belongs to a live process"
     return ""
 
@@ -93,7 +98,9 @@ def old_queue_live(queue: Path) -> str:
 def install(target: Path, forwarder: bytes | None, old: Path | None) -> None:
     (target / "state").mkdir(parents=True, exist_ok=True)
     for name in ("lock.py", "README.md"):
-        shutil.copyfile(SRC / name, target / name)
+        new = target / f"{name}.new"
+        shutil.copyfile(SRC / name, new)
+        os.replace(new, target / name)
     if old is not None:
         keep = Path(str(old) + ".pre-forwarder")
         n = 0
