@@ -353,7 +353,8 @@ policy:
 range) is optional; nothing else is accepted. `state` maps each argument of the calculating function
 to a program quantity. The quantities are a closed list: `program.bac`; `period.bcws`, `period.bcwp`,
 `period.acwp` (that month alone); `cumulative.bcws`, `cumulative.bcwp`, `cumulative.acwp` (summed
-from the first month of the window, skipping months with nothing reported). Adding a quantity is a
+from the program's first month, whatever window was asked, skipping months with nothing reported; the
+answer names that month as `to_date_from`). Adding a quantity is a
 product change. A row cannot carry its own query or formula.
 
 **Computation.**
