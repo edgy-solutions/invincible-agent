@@ -1,6 +1,9 @@
 """Split a pytest log's reds into KNOWN (tests/known_reds.txt) and NEW. Advisory only.
 
-Usage: suite_advisory.py <pytest-log> <known-reds-file> --exit <int> [--merged-ref REF]
+Usage: suite_advisory.py <pytest-log> <known-reds-file> --exit <int> [--merged-ref REF] [--today YYYY-MM-DD]
+
+An entry whose comment says "expires YYYY-MM-DD" is known through that date (UTC); from the next
+day it stops matching and its red is reported as NEW again.
 
 Markdown goes to stdout, workflow annotations to stderr. Always exits 0, except 2 for a
 malformed known file or unreadable inputs.
@@ -11,6 +14,7 @@ import argparse
 import re
 import subprocess
 import sys
+from datetime import date, datetime, timezone
 
 # A parametrized id can hold spaces ("test_x[how is it used]"), so the id runs to pytest's " - "
 # message separator, not to the first space.
@@ -37,8 +41,34 @@ def parse_known(text: str) -> dict[str, str]:
         entry, comment = entry.strip(), comment.strip()
         if not sep or not entry or not comment:
             raise ValueError(f"line {n}: entry has no '# <group>: <cause> (<owner>)' comment: {raw!r}")
+        expiry_of(comment, n)
         known[entry] = comment
     return known
+
+
+_EXPIRES_WORD = re.compile(r"\bexpires\b", re.IGNORECASE)
+_EXPIRES = re.compile(r"\bexpires (\d{4}-\d{2}-\d{2})(?![\w-])", re.IGNORECASE)
+
+
+def expiry_of(comment: str, line_no: int | None = None) -> date | None:
+    """The date after "expires " in a comment, or None if the word is absent.
+
+    The word is matched in any case, and once it is present it must be followed by one real
+    YYYY-MM-DD date: "expires on <date>", a slash date, an unpadded date or a second "expires"
+    raises ValueError (exit 2), so no spelling of an expiry is silently read as none.
+    """
+    words = _EXPIRES_WORD.findall(comment)
+    if not words:
+        return None
+    m = _EXPIRES.search(comment)
+    if m is None or len(words) > 1:
+        w = _EXPIRES_WORD.search(comment)
+        raise ValueError(f"line {line_no}: malformed expiry {comment[w.start():w.start() + 24]!r};"
+                         " write 'expires YYYY-MM-DD' once")
+    try:
+        return date.fromisoformat(m.group(1))
+    except ValueError:
+        raise ValueError(f"line {line_no}: malformed expiry {m.group(1)!r}") from None
 
 _FIX_CITE = re.compile(r"\bfixed by (?:PR\s*#?|#)(\d+)\b", re.IGNORECASE)
 _MERGE_COMMIT = re.compile(r"^Merge pull request #(\d+) ")
@@ -71,8 +101,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("known")
     ap.add_argument("--exit", dest="code", type=int, required=True)
     ap.add_argument("--merged-ref", dest="merged_ref", default=None)
+    ap.add_argument("--today", default=None, help="YYYY-MM-DD (UTC); default is today's UTC date")
     args = ap.parse_args(argv)
     try:
+        today = date.fromisoformat(args.today) if args.today else datetime.now(timezone.utc).date()
         with open(args.log, encoding="utf-8", errors="replace") as f:
             reds = parse_reds(f.read())
         with open(args.known, encoding="utf-8") as f:
@@ -91,16 +123,19 @@ def main(argv: list[str]) -> int:
             return 2
         merged = merged_prs(log.stdout.splitlines())
 
+    expired = {e: d for e, c in known.items() if (d := expiry_of(c)) is not None and d < today}
+    live = {e: c for e, c in known.items() if e not in expired}
+
     new, known_hits = [], []
     hit_entries: set[str] = set()
     for red in reds:
-        entry = next((e for e in known if matches(red, e)), None)
+        entry = next((e for e in live if matches(red, e)), None)
         if entry is None:
             new.append(red)
         else:
             known_hits.append((red, known[entry]))
             hit_entries.add(entry)
-    stale = [e for e in known if e not in hit_entries]
+    stale = [e for e in live if e not in hit_entries]
     cited = [(e, n) for e in known if (n := cited_fix(known[e])) is not None and n in merged]
 
     out: list[str] = []
@@ -125,12 +160,16 @@ def main(argv: list[str]) -> int:
         out.extend([f"- `{e}` - PR {n}: {known[e]}" for e, n in cited] or ["none"])
     else:
         out.append("not checked (no --merged-ref)")
+    out.append("\n### Known entries past their expiry\n")
+    out.extend([f"- `{e}` - expired {d}: {known[e]}" for e, d in expired.items()] or ["none"])
     print("\n".join(out))
 
     for r in new:
         print(f"::warning file={r.split('::', 1)[0]},title=new red::{r}", file=sys.stderr)
     for e in stale:
         print(f"::notice title=known red not seen::{e}", file=sys.stderr)
+    for e, d in expired.items():
+        print(f"::warning title=expired known red::{e} expired {d}", file=sys.stderr)
     for e, n in cited:
         print(f"::warning title=stale known red::{e} cites merged PR {n}", file=sys.stderr)
     return 0
