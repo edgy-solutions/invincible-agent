@@ -830,10 +830,11 @@ def _composer_dicts(name: str) -> list[ast.Dict]:
 # `window`, `window_source`, `window_asked`, `window_note` (a built-in with a `window` parameter says which periods it
 # used and whether they were asked or defaulted): the same conditional spreads, reading no table; the values on the
 # wire are asserted in tests/finance/test_period_phrases.py. `window_phrases_unread` is the same (only while the
-# phrase file is missing or broken), asserted there too.
+# phrase file is missing or broken), asserted there too. `to_date_from` (where a figure to date starts) is the
+# same, only for a measure that holds one; asserted in test_to_date_counts_from_the_start.py.
 _SCALAR_SPREAD = frozenset({"version", "version_source", "grain", "controls", "value_unit",
                             "window", "window_source", "window_asked", "window_note",
-                            "window_phrases_unread"})
+                            "window_phrases_unread", "to_date_from"})
 
 
 def _scalar_spread_keys(builder: ast.Dict) -> set[str]:
