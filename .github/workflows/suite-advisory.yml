@@ -31,7 +31,8 @@ concurrency:
 jobs:
   advisory:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The suite runs serially and took 38m on #800, 44m on #813, and hit 45m on #820.
+    timeout-minutes: 75
     steps:
       # Full history: see suite-order-independence.yml for why.
       - uses: actions/checkout@v4
