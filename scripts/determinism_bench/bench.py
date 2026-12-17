@@ -19,13 +19,16 @@ import sys
 import time
 import uuid
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import yaml
 
 HARD_CAP = 150
 CHECK_NAMES = ["fresh", "cache", "history", "load", "reference"]
+ALL_CHECK_NAMES = CHECK_NAMES + ["settings"]   # settings is opt-in: never in the default list
+BLOCKS = ("off", "on")
+SETTINGS_DEFAULTS = {"num_batch": [512, 1024], "answer_field": "resolved_verb_iri", "log_utc_offset_hours": -6}
 HERE = pathlib.Path(__file__).resolve().parent
 HISTORY_STEPS = (1, 2, 4)
 LOAD_WIDTH = 5
@@ -77,8 +80,12 @@ def load_config(path: pathlib.Path) -> dict:
     if max_calls > HARD_CAP:
         raise ConfigError(f"max_calls above the hard cap of {HARD_CAP}")
     checks = raw.get("checks") or list(CHECK_NAMES)
-    if not isinstance(checks, list) or not set(checks) <= set(CHECK_NAMES):
-        raise ConfigError("checks must be a subset of " + ",".join(CHECK_NAMES))
+    if not isinstance(checks, list) or not set(checks) <= set(ALL_CHECK_NAMES):
+        raise ConfigError("checks must be a subset of " + ",".join(ALL_CHECK_NAMES))
+    ollama = parse_ollama(raw.get("ollama"))
+    settings = parse_settings(raw.get("settings"))
+    if "settings" in checks and not (server["type"] == "ollama" and ollama["api"] == "native"):
+        raise ConfigError("the settings check needs server.type ollama and ollama.api native")
     declared = raw.get("declared") or {}
     slots = declared.get("parallel_slots")
     if slots is not None and (not isinstance(slots, int) or isinstance(slots, bool) or slots < 1):
@@ -108,7 +115,42 @@ def load_config(path: pathlib.Path) -> dict:
         "cache_salt": salt,
         "checks": checks,
         "require": require,
+        "ollama_api": ollama["api"],
+        "ollama_options": ollama["options"],
+        "settings": settings,
     }
+
+
+def parse_ollama(raw) -> dict:
+    raw = {} if raw is None else raw
+    if not isinstance(raw, dict) or not set(raw) <= {"api", "options"}:
+        raise ConfigError("ollama must be a mapping with only api and options")
+    api = raw.get("api", "native")
+    if api not in ("native", "openai"):
+        raise ConfigError("ollama.api must be native or openai")
+    options = raw.get("options")
+    options = {} if options is None else options
+    if not isinstance(options, dict) or not all(
+            isinstance(k, str) and isinstance(v, (str, int, float, bool)) for k, v in options.items()):
+        raise ConfigError("ollama.options must map names to scalar values")
+    return {"api": api, "options": dict(options)}
+
+
+def parse_settings(raw) -> dict:
+    raw = {} if raw is None else raw
+    if not isinstance(raw, dict) or not set(raw) <= set(SETTINGS_DEFAULTS):
+        raise ConfigError("settings must be a mapping with only " + ",".join(SETTINGS_DEFAULTS))
+    s = {**SETTINGS_DEFAULTS, **raw}
+    nb = s["num_batch"]
+    if not isinstance(nb, list) or not nb or not all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in nb) \
+            or len(set(nb)) != len(nb):
+        raise ConfigError("settings.num_batch must be a non-empty list of distinct positive integers")
+    if not isinstance(s["answer_field"], str) or not s["answer_field"]:
+        raise ConfigError("settings.answer_field must be a non-empty string")
+    off = s["log_utc_offset_hours"]
+    if not isinstance(off, (int, float)) or isinstance(off, bool) or not -24 < off < 24:
+        raise ConfigError("settings.log_utc_offset_hours must be a number of hours")
+    return {"num_batch": list(nb), "answer_field": s["answer_field"], "log_utc_offset_hours": off}
 
 
 def resolve_base_url(cfg: dict, needed: bool) -> str | None:
@@ -180,6 +222,7 @@ def flat(messages: list[dict]) -> str:
 
 def build_plan(prompts: list[dict], checks: list[str], mode: str) -> dict:
     """mode: unload (ollama) | salt (vllm, per-request isolation) | none (vllm, no isolation)."""
+    checks = [c for c in checks if c != "settings"]   # the settings check has its own plan
     ids = [p["id"] for p in prompts]
     flats = {p["id"]: flat(p["messages"]) for p in prompts}
     n = len(ids)
@@ -232,6 +275,20 @@ def build_plan(prompts: list[dict], checks: list[str], mode: str) -> dict:
     return {"steps": steps, "mode": mode}
 
 
+def build_settings_plan(prompts: list[dict], batches: list[int], block: str) -> dict:
+    """One block of the settings check: per prompt, per num_batch, an unload then one call."""
+    steps: list[dict] = []
+    n = 0
+    for p in prompts:
+        for nb in batches:
+            n += 1
+            steps.append({"kind": "unload"})
+            steps.append({"kind": "call", "n": n, "check": "settings", "predecessor": None, "round": None,
+                          "salt_key": None, "shared_prefix_chars": None, "phase": 4, "role": "settings",
+                          "prompt_id": p["id"], "num_batch": nb, "block": block})
+    return {"steps": steps, "mode": f"settings-{block}"}
+
+
 def plan_calls(plan: dict) -> list[dict]:
     out = []
     for s in plan["steps"]:
@@ -272,18 +329,46 @@ def decide_salt(cfg: dict, version: str | None) -> dict:
     return {"setting": "auto", "supported": vt >= (0, 9, 0), "how": "auto: server version >= 0.9.0"}
 
 
+def native_body(cfg: dict, messages: list[dict], per_call: dict) -> dict:
+    """Ollama /api/chat body: request keys other than reasoning_effort go into options; effort is `think`."""
+    req = cfg["request"]
+    flatm = [{"role": m["role"], "content": m["content"] if isinstance(m["content"], str)
+              else "".join(x.get("text", "") for x in m["content"] if x.get("type") == "text")} for m in messages]
+    body = {"model": cfg["model"], "messages": flatm, "stream": False}
+    if "reasoning_effort" in req:
+        body["think"] = req["reasoning_effort"]
+    body["options"] = {**{k: v for k, v in req.items() if k != "reasoning_effort"},
+                       **cfg["ollama_options"], **per_call}
+    return body
+
+
+def parse_answer(content, field: str) -> tuple[str | None, str]:
+    """json.loads only: no fallback, no regex, no repair. Returns (answer, ok|malformed|no_field)."""
+    try:
+        d = json.loads(content)
+    except Exception:  # noqa: BLE001
+        return None, "malformed"
+    if not isinstance(d, dict):
+        return None, "malformed"
+    v = d.get(field)
+    if not isinstance(v, str):
+        return None, "no_field"
+    return v, "ok"
+
+
 class Runner:
-    def __init__(self, cfg, prompts, plan, out: pathlib.Path, client, base, sleep):
+    def __init__(self, cfg, prompts, plan, out: pathlib.Path, client, base, sleep, ledger=None, block=None, prior=0):
         self.cfg, self.prompts, self.plan, self.out = cfg, prompts, plan, out
+        self.block = block
         self.client, self.base, self.sleep = client, base, sleep
         self.by_id = {p["id"]: p for p in prompts}
         self.executed: dict[int, dict] = {}
-        self.sent = 0
+        self.sent = prior
         self.in_flight = 0
         self.salts: dict[str, str] = {}
         self.meta: dict = {}
         self.abort: str | None = None
-        self.log = (out / "calls.jsonl").open("w", encoding="utf-8")
+        self.log = ledger.open("a", encoding="utf-8") if ledger else (out / "calls.jsonl").open("w", encoding="utf-8")
 
     def write(self, rec: dict) -> None:
         self.log.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -357,8 +442,13 @@ class Runner:
         self.sent += 1
         if not counted:
             self.in_flight += 1
-        body = {"model": self.cfg["model"], "messages": self.by_id[c["prompt_id"]]["messages"],
-                "stream": False, **self.cfg["request"]}
+        native = self.cfg["type"] == "ollama" and self.cfg["ollama_api"] == "native"
+        if native:
+            per_call = {"num_batch": c["num_batch"]} if c.get("num_batch") is not None else {}
+            body = native_body(self.cfg, self.by_id[c["prompt_id"]]["messages"], per_call)
+        else:
+            body = {"model": self.cfg["model"], "messages": self.by_id[c["prompt_id"]]["messages"],
+                    "stream": False, **self.cfg["request"]}
         if self.cfg["type"] == "vllm" and c["salt_key"]:
             body["cache_salt"] = self.salts.setdefault(c["salt_key"], uuid.uuid4().hex)
         rec = {"n": c["n"], "phase": c["phase"], "check": c["check"], "role": c["role"],
@@ -366,21 +456,30 @@ class Runner:
                "shared_prefix_chars": c["shared_prefix_chars"], "in_flight_at_send": self.in_flight - 1, "sent_utc": utc(), "http_status": None,
                "error_type": None, "content": None, "content_sha256": None, "reasoning_sha256": None,
                "prompt_tokens": None, "completion_tokens": None, "finish_reason": None}
+        if self.block:
+            rec.update(block=self.block, num_batch=c["num_batch"])
         t0 = time.monotonic()
         try:
-            r = await self.client.post(self.base + "/v1/chat/completions", json=body)
+            r = await self.client.post(self.base + ("/api/chat" if native else "/v1/chat/completions"), json=body)
             rec["http_status"] = r.status_code
             if r.status_code != 200:
                 rec["error_type"] = f"HTTP {r.status_code}"
             else:
                 d = r.json()
-                ch = d["choices"][0]
-                msg = ch["message"]
-                content = msg.get("content")
-                reasoning = msg.get("reasoning") or msg.get("reasoning_content")
-                usage = d.get("usage") or {}
-                rec.update(prompt_tokens=usage.get("prompt_tokens"), completion_tokens=usage.get("completion_tokens"),
-                           finish_reason=ch.get("finish_reason"))
+                if native:
+                    msg = d["message"]
+                    content = msg.get("content")
+                    reasoning = msg.get("thinking")
+                    rec.update(prompt_tokens=d.get("prompt_eval_count"), completion_tokens=d.get("eval_count"),
+                               finish_reason=d.get("done_reason"))
+                else:
+                    ch = d["choices"][0]
+                    msg = ch["message"]
+                    content = msg.get("content")
+                    reasoning = msg.get("reasoning") or msg.get("reasoning_content")
+                    usage = d.get("usage") or {}
+                    rec.update(prompt_tokens=usage.get("prompt_tokens"), completion_tokens=usage.get("completion_tokens"),
+                               finish_reason=ch.get("finish_reason"))
                 if reasoning:
                     rec["reasoning_sha256"] = sha256(reasoning.encode("utf-8"))
                 if content:
@@ -390,6 +489,8 @@ class Runner:
                     rec["error_type"] = "no_content"
         except Exception as e:  # noqa: BLE001 - type name only
             rec["error_type"] = type(e).__name__
+        if self.block:
+            rec["answer"], rec["parse"] = parse_answer(rec["content"], self.cfg["settings"]["answer_field"])
         rec["finished_utc"] = utc()
         rec["wall_s"] = round(time.monotonic() - t0, 4)
         self.in_flight -= 1
@@ -449,6 +550,14 @@ def judge(groups: dict[str, list[dict | None]]) -> dict:
             "incomplete_prompts": incomplete, "fingerprints": details, "same_prompts": same}
 
 
+def api_of(cfg: dict) -> str:
+    return cfg["ollama_api"] if cfg["type"] == "ollama" else "openai"
+
+
+def options_of(cfg: dict) -> dict:
+    return cfg["ollama_options"] if cfg["type"] == "ollama" and cfg["ollama_api"] == "native" else {}
+
+
 def judge_reference(cfg, prompts, f1, meta, refs) -> dict:
     by_id = {p["id"]: p for p in prompts}
     matched, mism, incomplete, skipped = [], [], [], []
@@ -458,9 +567,13 @@ def judge_reference(cfg, prompts, f1, meta, refs) -> dict:
         if not p:
             skipped.append({"prompt_id": pid, "why": "no such prompt"})
             continue
-        differ = [k for k, mine in (("messages_sha256", p["messages_sha256"]), ("model", cfg["model"]),
-                                    ("model_digest", meta.get("model_digest")), ("request", cfg["request"]))
-                  if ref.get(k) != mine]
+        differ = [k for k, theirs, mine in (
+            ("messages_sha256", ref.get("messages_sha256"), p["messages_sha256"]),
+            ("model", ref.get("model"), cfg["model"]),
+            ("model_digest", ref.get("model_digest"), meta.get("model_digest")),
+            ("request", ref.get("request"), cfg["request"]),
+            ("ollama_api", ref.get("ollama_api", "openai"), api_of(cfg)),
+            ("ollama_options", ref.get("ollama_options", {}), options_of(cfg))) if theirs != mine]
         if differ:
             skipped.append({"prompt_id": pid, "why": "not comparable: " + ",".join(differ) + " differ"})
             continue
@@ -574,6 +687,8 @@ def write_report(out, cfg, prompts, prompts_sha, plan, runner, checks, started, 
         "max_overlap_observed": max_overlap(runner.executed), "aborted": runner.abort,
         "checks": checks, "references_written": refs_written,
     }
+    if cfg["type"] == "ollama":
+        rep.update(ollama_api=cfg["ollama_api"], ollama_options=cfg["ollama_options"])
     (out / "report.json").write_text(json.dumps(rep, indent=1), encoding="utf-8")
     lines = [f"# Determinism bench: {cfg['type']} {rep['server_version']} / {cfg['model']}", "",
              f"digest {rep['model_digest']} ({rep['model_digest_source']}); calls {rep['calls']['used']}/"
@@ -609,6 +724,7 @@ def write_references(path, cfg, prompts, runner, checks, started) -> list[str]:
              "content_sha256": f1[p["id"]]["content_sha256"],
              "server": {"type": cfg["type"], "version": runner.meta.get("version")},
              "model": cfg["model"], "model_digest": digest, "request": cfg["request"],
+             "ollama_api": api_of(cfg), "ollama_options": options_of(cfg),
              "evidence": f"determinism bench run {started}: fresh1 and fresh2 byte-identical"}
             for p in prompts if p["id"] in ok]
     doc = {"about": "Reference fingerprints for check 5: sha256 of choices[0].message.content from fresh computations. "
@@ -656,19 +772,242 @@ async def run_async(cfg, prompts, prompts_sha, refs, plan, out, base, transport,
     return exit_code(checks, runner.abort)
 
 
+# ---------------------------------------------------------------- settings check
+
+LEDGER = "settings-calls.jsonl"
+
+
+def read_ledger(path: pathlib.Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+
+def ledger_calls(recs: list[dict]) -> list[dict]:
+    return [r for r in recs if r.get("block") in BLOCKS]
+
+
+def settings_preflight(recs: list[dict], block: str, n_block: int, max_calls: int) -> str | None:
+    """Reason to refuse the block before any request, or None."""
+    calls = ledger_calls(recs)
+    if any(r["block"] == block for r in calls):
+        return f"the ledger already holds calls for block {block}"
+    if block == "on":
+        off_ok = sum(1 for r in calls if r["block"] == "off" and r.get("http_status") == 200)
+        if off_ok != n_block:
+            return "block on needs block off complete (every off call with HTTP 200) first"
+    if len(calls) + n_block > max_calls:
+        return "ledger calls plus this block's calls exceed max_calls"
+    return None
+
+
+def parse_log(paths: list[str], tz: timezone, year: int) -> list[dict]:
+    """Port of the sweep checker's log parser: one entry per llama-server start, with its tasks."""
+    loads, cur = [], None
+    for path in paths:
+        for l in open(path, encoding="utf-8", errors="replace"):
+            l = l.rstrip("\r\n")
+            m = re.match(r"(\w{3} +\d+ \d\d:\d\d:\d\d) \S+ \S+: (.*)", l)
+            if not m:
+                continue
+            t = datetime.strptime(f"{year} " + m.group(1), "%Y %b %d %H:%M:%S").replace(tzinfo=tz).astimezone(timezone.utc)
+            msg = m.group(2)
+            if 'msg="starting llama-server"' in msg:
+                def g(f):
+                    mm = re.search(rf" {f} (\S+)", msg)
+                    return mm[1] if mm else None
+                cur = dict(start=t, b=g("-b"), ub=g("-ub"), flash_attn_arg=g("--flash-attn"), ctx=g("-c"),
+                           np=g("-np"), tasks={})
+                loads.append(cur)
+                continue
+            if cur is None:
+                continue
+            m2 = re.match(r"llama_context: (flash_attn|n_batch|n_ubatch|n_ctx)\s+= (\S+)", msg)
+            if m2:
+                cur.setdefault("ctx_" + m2.group(1), m2.group(2))
+                continue
+            m2 = re.match(r"resolve_fused_ops: Flash Attention (enabled|disabled)", msg)
+            if m2:
+                cur["fa_resolved"] = m2.group(1)
+                continue
+            m3 = re.search(r"task (\d+) \| (.*)", msg)
+            if not m3 or m3.group(1) == "-1":
+                continue
+            T = cur["tasks"].setdefault(int(m3.group(1)), dict(first_cached=None, n_past_set=None, prompt_tokens=None))
+            body = m3.group(2)
+            if (x := re.search(r"cached n_tokens = (\d+)", body)) and T["first_cached"] is None:
+                T["first_cached"] = int(x.group(1))
+            if (x := re.search(r"n_past was set to (\d+)", body)):
+                T["n_past_set"] = int(x.group(1))
+            if (x := re.search(r"prompt eval time =\s+([0-9.]+) ms /\s+(\d+) tokens", body)):
+                T["prompt_tokens"] = int(x.group(2))
+    return loads
+
+
+def validate_calls(calls: list[dict], loads: list[dict], num_ctx) -> list[dict]:
+    """Port of the sweep checker's validate: one result per ledger call, in ledger order."""
+    res, prev = [], None
+    for c in calls:
+        s, f = datetime.fromisoformat(c["sent_utc"]), datetime.fromisoformat(c["finished_utc"])
+        lo = prev.replace(microsecond=0) if prev else s.replace(microsecond=0) - timedelta(seconds=1)
+        prev = f
+        cand = [L for L in loads if lo <= L["start"] <= f]
+        blk, nb, bad = c["block"], str(c["num_batch"]), []
+        r = dict(n=c["n"], block=blk, prompt_id=c["prompt_id"], num_batch=c["num_batch"], loads_matched=len(cand))
+        if len(cand) != 1:
+            bad.append(f"loads_matched={len(cand)}")
+        else:
+            L = cand[0]
+            ts = list(L["tasks"].values())
+            if not (L["b"] == L["ub"] == nb):
+                bad.append(f"b/ub={L['b']}/{L['ub']} want {nb}")
+            if not (L.get("ctx_n_batch") == L.get("ctx_n_ubatch") == nb):
+                bad.append(f"ctx_n_batch/n_ubatch={L.get('ctx_n_batch')}/{L.get('ctx_n_ubatch')} want {nb}")
+            if num_ctx is not None and L["ctx"] != str(num_ctx):
+                bad.append(f"-c={L['ctx']}")
+            if blk == "off":
+                if not (L["flash_attn_arg"] == "off" and L.get("ctx_flash_attn") == "disabled"):
+                    bad.append(f"fa arg/ctx={L['flash_attn_arg']}/{L.get('ctx_flash_attn')} want off/disabled")
+            elif L["flash_attn_arg"] == "off" or not (
+                    L.get("ctx_flash_attn") == "enabled"
+                    or (L.get("ctx_flash_attn") == "auto" and L.get("fa_resolved") == "enabled")):
+                bad.append(f"fa ctx/resolved={L.get('ctx_flash_attn')}/{L.get('fa_resolved')} not enabled")
+            if len(ts) != 1:
+                bad.append(f"tasks={len(ts)}")
+            else:
+                T = ts[0]
+                if T["first_cached"] != 0:
+                    bad.append(f"first_cached={T['first_cached']}")
+                if T["n_past_set"] is not None:
+                    bad.append(f"n_past={T['n_past_set']}")
+                if T["prompt_tokens"] != c.get("prompt_tokens"):
+                    bad.append(f"prompt_tokens={T['prompt_tokens']} ledger={c.get('prompt_tokens')}")
+        r["valid"], r["void_fields"] = not bad, bad
+        res.append(r)
+    return res
+
+
+def prompt_verdict(rows: list[dict], expected) -> dict:
+    """rows: this prompt's calls with HTTP 200. Malformed / no_field answers are null and count as wrong."""
+    label = lambda r: f"{r['block']}/{r['num_batch']}"
+    out = {"calls": len(rows), "same_bytes": len({r["content_sha256"] for r in rows}) == 1
+           and all(r["content_sha256"] for r in rows) if rows else False,
+           "answers": {label(r): r["answer"] for r in rows}}
+    if not rows:
+        out["verdict"] = "none"
+    elif expected is not None:
+        right = [label(r) for r in rows if r["answer"] is not None and r["answer"] == expected]
+        wrong = [label(r) for r in rows if label(r) not in right]
+        out.update(right=right, wrong=wrong,
+                   verdict="right_all" if not wrong else ("wrong_all" if not right else "split"))
+    else:
+        ans = {r["answer"] for r in rows}
+        out["verdict"] = "agree" if len(ans) == 1 and None not in ans else "disagree"
+    return out
+
+
+def settings_score(cfg: dict, prompts: list[dict], recs: list[dict], logs: list[str]) -> dict:
+    calls = ledger_calls(recs)
+    tz = timezone(timedelta(hours=cfg["settings"]["log_utc_offset_hours"]))
+    year = datetime.fromisoformat(calls[0]["sent_utc"]).astimezone(tz).year if calls else 1970
+    loads = parse_log(logs, tz, year)
+    results = validate_calls(calls, loads, cfg["ollama_options"].get("num_ctx"))
+    batches = cfg["settings"]["num_batch"]
+    rows = []
+    for c, r in zip(calls, results):
+        done = c.get("http_status") == 200
+        rows.append({**r, "http_status": c.get("http_status"), "state": "INCOMPLETE" if not done else
+                     ("VALID" if r["valid"] else "VOID"), "answer": c.get("answer"), "parse": c.get("parse"),
+                     "content_sha256": c.get("content_sha256")})
+    present = {(c["block"], c["prompt_id"], c["num_batch"]) for c in calls}
+    missing = [(b, p["id"], nb) for b in BLOCKS for p in prompts for nb in batches if (b, p["id"], nb) not in present]
+    verdicts = {}
+    for p in prompts:
+        pr = [x for x in rows if x["prompt_id"] == p["id"] and x["http_status"] == 200]
+        verdicts[p["id"]] = prompt_verdict(pr, p.get("expected"))
+        verdicts[p["id"]]["has_valid_call"] = any(x["state"] == "VALID" for x in pr)
+    n = {k: sum(1 for x in rows if x["state"] == k) for k in ("VALID", "VOID", "INCOMPLETE")}
+    n["INCOMPLETE"] += len(missing)
+    bad = ("wrong_all", "split", "disagree")
+    if any(v["has_valid_call"] and v["verdict"] in bad for v in verdicts.values()):
+        status = "fail"
+    elif n["VOID"]:
+        status = "void"
+    elif n["INCOMPLETE"]:
+        status = "incomplete"
+    else:
+        status = "pass"
+    vf = Counter(re.split(r"[=\s]", f)[0] for x in rows if x["state"] == "VOID" for f in x["void_fields"])
+    return {"status": status, "counts": n, "missing_calls": len(missing), "void_fields": dict(vf),
+            "calls": {"used": len(calls), "max": cfg["max_calls"]}, "prompts": verdicts,
+            "call_rows": [{k: v for k, v in x.items() if k != "content_sha256"} | {"sha8": (x["content_sha256"] or "")[:8]}
+                          for x in rows]}
+
+
+def write_settings_report(out: pathlib.Path, rep: dict, base: str | None) -> None:
+    if base:
+        rep["base_url_len"], rep["base_url_sha8"] = len(base), sha256(base.encode())[:8]
+    (out / "settings-report.json").write_text(json.dumps(rep, indent=1), encoding="utf-8")
+    n = rep["counts"]
+    vf = ", ".join(f"{k}={v}" for k, v in sorted(rep["void_fields"].items())) or "-"
+    lines = [f"# Settings check: {rep['status']}", "",
+             f"calls: {n['VALID']} VALID / {n['VOID']} VOID / {n['INCOMPLETE']} INCOMPLETE; void fields: {vf}",
+             f"budget: {rep['calls']['used']} calls used / max_calls {rep['calls']['max']}", "",
+             "| prompt | verdict | right | wrong | same_bytes |", "|---|---|---|---|---|"]
+    for pid, v in rep["prompts"].items():
+        right = ", ".join(v.get("right", [])) or "-"
+        wrong = ", ".join(v.get("wrong", [])) or "-"
+        if "right" not in v:
+            right = wrong = "-"
+            right = "; ".join(f"{k}={a}" for k, a in v["answers"].items()) or "-"
+        lines.append(f"| {pid} | {v['verdict']} | {right} | {wrong} | {v['same_bytes']} |")
+    (out / "settings-report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def settings_exit(status: str) -> int:
+    return {"pass": 0, "fail": 1}.get(status, 2)
+
+
+async def run_settings_async(cfg, prompts, plan, out, base, transport, sleep, ledger, block, prior):
+    headers = {}
+    if cfg["api_key_env"] and os.environ.get(cfg["api_key_env"]):
+        headers["Authorization"] = f"Bearer {os.environ[cfg['api_key_env']]}"
+    async with httpx.AsyncClient(transport=transport, timeout=cfg["timeout_s"], headers=headers) as client:
+        runner = Runner(cfg, prompts, plan, out, client, base, sleep, ledger=ledger, block=block, prior=prior)
+        try:
+            await runner.metadata()
+        except Abort as e:
+            runner.abort = str(e)
+            runner.log.close()
+        else:
+            await runner.execute()
+    sent = len(runner.executed)
+    ok = sum(1 for r in runner.executed.values() if r["http_status"] == 200)
+    print(f"settings block {block}: {sent} calls sent, {ok} with HTTP 200")
+    if runner.abort:
+        print(f"aborted: {runner.abort}")
+    return 2 if runner.abort or ok != len([c for c in plan_calls(plan)]) else 0
+
+
 def main(argv=None, transport=None, sleep=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--write-references")
+    ap.add_argument("--settings-block", choices=BLOCKS)
+    ap.add_argument("--settings-score", nargs="+", metavar="LOG")
     a = ap.parse_args(argv)
     out = pathlib.Path(a.out)
     try:
         cfg = load_config(pathlib.Path(a.config))
         prompts, prompts_sha = load_prompts(cfg["prompts_path"])
         refs = load_references(cfg["references_path"])
-        base = resolve_base_url(cfg, needed=not a.plan)
+        base = resolve_base_url(cfg, needed=not (a.plan or a.settings_score))
+        if (a.settings_block or a.settings_score) and "settings" not in cfg["checks"]:
+            raise ConfigError("--settings-block / --settings-score need settings in checks")
+        if a.settings_block and a.settings_score:
+            raise ConfigError("--settings-block and --settings-score are separate invocations")
         mode = "unload" if cfg["type"] == "ollama" else ("none" if cfg["cache_salt"] is False else "salt")
         try:
             plan = build_plan(prompts, cfg["checks"], mode)
@@ -678,6 +1017,22 @@ def main(argv=None, transport=None, sleep=None) -> int:
         print(f"config error: {e}")
         return 2
     out.mkdir(parents=True, exist_ok=True)
+    if a.settings_score:
+        recs = read_ledger(out / LEDGER)
+        if not ledger_calls(recs):
+            print("no settings ledger calls in the output directory")
+            return 2
+        try:
+            rep = settings_score(cfg, prompts, recs, a.settings_score)
+        except OSError as e:
+            print(f"cannot read a log file ({type(e).__name__})")
+            return 2
+        write_settings_report(out, rep, base)
+        n = rep["counts"]
+        print(f"settings: {rep['status']} ({n['VALID']} VALID, {n['VOID']} VOID, {n['INCOMPLETE']} INCOMPLETE)")
+        return settings_exit(rep["status"])
+    if a.settings_block:
+        plan = build_settings_plan(prompts, cfg["settings"]["num_batch"], a.settings_block)
     counts = plan_counts(plan)
     over = counts["total"] > cfg["max_calls"]
     if a.plan or over:
@@ -695,6 +1050,14 @@ def main(argv=None, transport=None, sleep=None) -> int:
             print("plan over budget; no request made")
             return 2
         return 0
+    if a.settings_block:
+        why = settings_preflight(read_ledger(out / LEDGER), a.settings_block, counts["total"], cfg["max_calls"])
+        if why:
+            print(f"refused: {why}; no request made")
+            return 2
+        prior = len(ledger_calls(read_ledger(out / LEDGER)))
+        return asyncio.run(run_settings_async(cfg, prompts, plan, out, base, transport, sleep or asyncio.sleep,
+                                              out / LEDGER, a.settings_block, prior))
     return asyncio.run(run_async(cfg, prompts, prompts_sha, refs, plan, out, base, transport,
                                  sleep or asyncio.sleep, a.write_references))
 

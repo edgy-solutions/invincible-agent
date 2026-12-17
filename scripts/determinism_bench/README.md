@@ -1,7 +1,7 @@
 # Determinism bench
 
 Runs a fixed prompt set against one model endpoint (Ollama or vLLM) and judges five determinism
-checks by outputs only. A fingerprint is the sha256 of `choices[0].message.content`; "same" means
+checks (plus an opt-in sixth, `settings`) by outputs only. A fingerprint is the sha256 of `choices[0].message.content`; "same" means
 byte-identical content. The sha256 of the reasoning field is recorded as evidence and never judged.
 
 ## Checks
@@ -19,6 +19,9 @@ byte-identical content. The sha256 of the reasoning field is recorded as evidenc
    judged at least twice). The report states the overlap actually observed.
 5. **reference**: F1 equals a committed reference fingerprint, only when prompt hash, model, model
    digest and request parameters all match. No calls.
+
+6. **settings** (opt-in, not in the default `checks`): the same prompt answered fresh under each server
+   setting gives the right answer under all of them. See "Settings check" below.
 
 Statuses: pass, fail, incomplete (a compared call errored), not_testable, not_tested.
 
@@ -55,6 +58,49 @@ BENCH_BASE_URL=... python scripts/determinism_bench/bench.py --config config.yam
 The address is read from the environment and is never printed or written: only its length and a
 sha256 prefix are recorded. `job.example.yaml` runs the same command as a one-off Kubernetes Job.
 Output: `calls.jsonl`, `report.json`, `report.md` (and `plan.json` with `--plan`).
+
+## Native Ollama API
+
+For `type: ollama` the default is `ollama.api: native`: `POST /api/chat` with `stream: false`,
+`think` set from `request.reasoning_effort`, and `options` = every other `request` key, then
+`ollama.options`, then any per-call setting. Message content parts are flattened to one string.
+The reply's `message.content`, `message.thinking`, `prompt_eval_count`, `eval_count` and `done_reason`
+are what is recorded. `ollama.api: openai` keeps the `/v1/chat/completions` path. `report.json` records
+`ollama_api` and `ollama_options`. A reference (check 5) is comparable only when its `ollama_api` and
+`ollama_options` match too; a reference with neither key reads as `openai` with no options.
+
+## Settings check
+
+Needs `type: ollama`, `ollama.api: native`, and `settings` in `checks`. Config:
+`settings: {num_batch: [512, 1024], answer_field: resolved_verb_iri, log_utc_offset_hours: -6}`.
+A prompt may carry an optional `"expected": "<string>"`; without it the check judges agreement only.
+
+Flash attention is a server-wide switch the operator flips between two invocations; `num_batch` is
+set per request. Per block, for each prompt and each `num_batch`: unload, then one call.
+
+1. Run the off block against a server with flash attention off: `--settings-block off`.
+2. The operator restarts the server with flash attention on.
+3. Run `--settings-block on`.
+4. Score against the server log: `--settings-score LOG [LOG ...]` (no network).
+
+Calls go to `settings-calls.jsonl` in `--out` (append mode). A block is refused (exit 2, no request) if
+the ledger already holds it, if `on` is asked before every `off` call is HTTP 200, or if the ledger
+plus the block would exceed `max_calls`. Budget: prompts x batches x 2 blocks = 36 for 9 prompts
+(18 per block).
+
+Parse rule: `json.loads(content)` only; no fallback, no repair. A parse error, a non-object, or a
+missing or non-string `answer_field` gives answer null, and a null answer counts as wrong (malformed
+counts as wrong).
+
+Scoring parses the server log (syslog local time, offset `log_utc_offset_hours`, year from the ledger's
+first `sent_utc`) and marks each call VALID or VOID (server loads in the call window, `-b`/`-ub`,
+`n_batch`/`n_ubatch`, `-c` equal to `ollama.options.num_ctx` when set, flash attention state for the
+block, one cold task, prompt tokens equal to the ledger's); a call with HTTP other than 200 is
+INCOMPLETE. Per prompt: with `expected`, `right_all`, `wrong_all` or `split`; without, `agree` or
+`disagree`; and whether all content hashes are equal (`same_bytes`). Status: fail if any prompt with a
+VALID call is wrong_all / split / disagree; else void if any call VOID; else incomplete if any call is
+missing or non-200; else pass (exit 0 / 1 / 2). Outputs: `settings-report.json` and `settings-report.md`
+(answers, never content).
 
 ## Prompts and references
 

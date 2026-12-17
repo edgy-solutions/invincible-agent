@@ -1,5 +1,6 @@
 """Offline tests for scripts/determinism_bench: every server is a fake behind httpx.MockTransport."""
 import asyncio
+import datetime
 import hashlib
 import json
 import pathlib
@@ -19,6 +20,11 @@ PKG = ROOT / "scripts" / "determinism_bench"
 PROMPTS = json.loads((PKG / "prompts.json").read_text(encoding="utf-8"))["prompts"]
 IDS = [p["id"] for p in PROMPTS]
 BY_SHA = {p["messages_sha256"]: p["id"] for p in PROMPTS}
+
+
+def flatten(messages):
+    return [{"role": m["role"], "content": m["content"] if isinstance(m["content"], str)
+             else "".join(x["text"] for x in m["content"] if x.get("type") == "text")} for m in messages]
 URL = "http://model-host.invalid:11434"
 MODEL = "m:1"
 DIGEST = "d" * 64
@@ -31,6 +37,9 @@ def msha(messages):
 
 def sha(s):
     return hashlib.sha256(s.encode("utf-8")).hexdigest()
+
+
+BY_FLAT = {msha(flatten(p["messages"])): p["id"] for p in PROMPTS}
 
 
 async def instant(_):
@@ -71,18 +80,23 @@ class Fake:
             if not self.never_clear:
                 self.resident, self.prev = False, None
             return httpx.Response(200, json={})
-        assert path == "/v1/chat/completions"
+        assert path in ("/v1/chat/completions", "/api/chat")
+        native = path == "/api/chat"
         body = json.loads(req.content)
         self.chat.append(body)
         if self.fail_n == len(self.chat):
             return httpx.Response(500, text="boom")
-        pid = BY_SHA[msha(body["messages"])]
+        pid = (BY_FLAT if native else BY_SHA)[msha(body["messages"])]
         self.resident = True
         self.prev_at_entry, self.prev = self.prev, pid
         self.conc += 1
         await asyncio.sleep(0.005)
         self.conc_after = self.conc
         self.conc -= 1
+        if native:
+            return httpx.Response(200, json={
+                "message": {"content": self.content(pid), "thinking": "r"}, "done_reason": "stop",
+                "prompt_eval_count": 1, "eval_count": 2})
         return httpx.Response(200, json={
             "choices": [{"message": {"content": self.content(pid), "reasoning": "r"}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 2}})
@@ -109,7 +123,8 @@ def refs_file(tmp_path, content="answer::question-a", digest=DIGEST, request=Non
     p = next(x for x in PROMPTS if x["id"] == "question-a")
     doc = {"references": [{"prompt_id": "question-a", "messages_sha256": p["messages_sha256"],
                            "content_sha256": sha(content), "model": MODEL, "model_digest": digest,
-                           "request": request or {"temperature": 0, "reasoning_effort": "low"}}]}
+                           "request": request or {"temperature": 0, "reasoning_effort": "low"},
+                           "ollama_api": "native", "ollama_options": {}}]}
     f = tmp_path / "refs.json"
     f.write_text(json.dumps(doc), encoding="utf-8")
     return {"references": "refs.json"}
@@ -178,7 +193,7 @@ def test_all_pass_ollama(tmp_path, capsys):
     assert rep["calls"]["used"] == 75
     # every fresh call is preceded by unload then a ps with the model absent
     calls = [json.loads(line) for line in (out / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
-    chat_idx = [i for i, e in enumerate(fake.log) if e[1] == "/v1/chat/completions"]
+    chat_idx = [i for i, e in enumerate(fake.log) if e[1] == "/api/chat"]
     for c in calls:
         if c.get("role") in ("fresh1", "fresh2"):
             i = chat_idx[c["n"] - 1]
@@ -311,7 +326,7 @@ class Unreachable(Fake):
         return await super().__call__(req)
 
 
-@pytest.mark.parametrize("path,method", [("/v1/chat/completions", "POST"), ("/api/version", "GET"),
+@pytest.mark.parametrize("path,method", [("/api/chat", "POST"), ("/api/version", "GET"),
                                          ("/api/generate", "POST"), ("/api/ps", "GET")])
 def test_address_never_leaks_from_errors(tmp_path, capsys, path, method):
     code, rep, out = run(tmp_path, Unreachable(path, method))
@@ -429,3 +444,380 @@ def test_judge_full_hash_through_run(tmp_path, monkeypatch):
     monkeypatch.setattr(bench, "sha256", lambda b: "00000000" + real(b)[8:])
     code, rep, _ = run(tmp_path, Fake(mode="cache"))
     assert code == 1 and statuses(rep)["cache"] == "fail"
+
+
+# ---------------------------------------------------------------- native API
+
+def test_native_body_shape(tmp_path):
+    fake = Fake()
+    code, rep, _ = run(tmp_path, fake, cfg_over={
+        "checks": ["fresh"], "request": {"temperature": 0, "reasoning_effort": "low", "seed": 7},
+        "ollama": {"api": "native", "options": {"top_p": 1.0, "num_ctx": 4096}}})
+    assert code == 0 and rep["ollama_api"] == "native" and rep["ollama_options"] == {"top_p": 1.0, "num_ctx": 4096}
+    b = fake.chat[0]
+    assert set(b) == {"model", "messages", "stream", "think", "options"}
+    assert b["think"] == "low" and b["stream"] is False
+    assert b["options"] == {"temperature": 0, "seed": 7, "top_p": 1.0, "num_ctx": 4096}
+    assert all(isinstance(m["content"], str) for m in b["messages"])
+    assert [m["role"] for m in b["messages"]] == [m["role"] for m in PROMPTS[0]["messages"]]
+
+
+def test_native_body_plain_string_and_no_think():
+    cfg = {"model": "m", "request": {"temperature": 0}, "ollama_options": {"top_p": 1.0}}
+    body = bench.native_body(cfg, [{"role": "user", "content": "hi"}], {"num_batch": 512})
+    assert body == {"model": "m", "messages": [{"role": "user", "content": "hi"}], "stream": False,
+                    "options": {"temperature": 0, "top_p": 1.0, "num_batch": 512}}
+
+
+def test_api_openai_keeps_v1_path(tmp_path):
+    fake = Fake()
+    code, rep, _ = run(tmp_path, fake, cfg_over={"checks": ["fresh"], "ollama": {"api": "openai"}})
+    assert code == 0 and rep["ollama_api"] == "openai"
+    paths = {p for _, p in fake.log}
+    assert "/v1/chat/completions" in paths and "/api/chat" not in paths
+    assert fake.chat[0]["reasoning_effort"] == "low" and "options" not in fake.chat[0]
+
+
+@pytest.mark.parametrize("over", [{"ollama": {"api": "grpc"}}, {"ollama": {"nope": 1}},
+                                  {"ollama": {"options": {"a": [1]}}}, {"ollama": {"options": [1]}},
+                                  {"settings": {"num_batch": []}}, {"settings": {"zzz": 1}}])
+def test_ollama_and_settings_sections_validated(tmp_path, capsys, over):
+    code, rep, _ = run(tmp_path, Boom(), cfg_over=over)
+    assert code == 2 and "config error" in capsys.readouterr().out
+
+
+def test_settings_with_vllm_is_config_error(tmp_path, capsys):
+    code, rep, _ = run(tmp_path, Boom(), cfg_over={"server": {"type": "vllm", "base_url": URL},
+                                                   "checks": ["settings"]})
+    assert code == 2 and "settings" in capsys.readouterr().out
+
+
+def test_settings_with_openai_api_is_config_error(tmp_path, capsys):
+    code, rep, _ = run(tmp_path, Boom(), cfg_over={"checks": ["settings"], "ollama": {"api": "openai"}})
+    assert code == 2 and "config error" in capsys.readouterr().out
+
+
+def test_reference_without_ollama_keys_is_not_comparable(tmp_path):
+    over = refs_file(tmp_path)
+    doc = json.loads((tmp_path / "refs.json").read_text(encoding="utf-8"))
+    for r in doc["references"]:
+        del r["ollama_api"], r["ollama_options"]
+    (tmp_path / "refs.json").write_text(json.dumps(doc), encoding="utf-8")
+    code, rep, _ = run(tmp_path, Fake(), cfg_over={**over, "checks": ["reference"],
+                                                   "ollama": {"api": "native", "options": {"top_p": 1.0}}})
+    ref = rep["checks"]["reference"]
+    assert ref["status"] == "not_tested"
+    assert "not comparable: ollama_api,ollama_options differ" in ref["reason"]
+    # the same reference is comparable to an openai run with no options
+    code, rep, _ = run(tmp_path, Fake(), cfg_over={**over, "checks": ["reference"], "ollama": {"api": "openai"}})
+    assert rep["checks"]["reference"]["status"] in ("incomplete", "pass", "fail")
+
+
+def test_write_references_records_api_and_options(tmp_path):
+    fake = Fake()
+    code, rep, out = run(tmp_path, fake, "--write-references", str(tmp_path / "w.json"),
+                         cfg_over={"checks": ["fresh"], "ollama": {"api": "native", "options": {"top_p": 1.0}}})
+    rows = json.loads((tmp_path / "w.json").read_text(encoding="utf-8"))["references"]
+    assert rows and all(r["ollama_api"] == "native" and r["ollama_options"] == {"top_p": 1.0} for r in rows)
+
+
+# ---------------------------------------------------------------- settings check
+
+RIGHT = json.dumps({"resolved_verb_iri": "iri:right"})
+
+
+class SFake(Fake):
+    """Native fake whose answers are chosen per (prompt, num_batch, block); the test flips .block."""
+
+    def __init__(self, ans=None, **kw):
+        super().__init__(**kw)
+        self.block, self.nb, self.ans = "off", None, ans or (lambda pid, nb, blk: RIGHT)
+
+    async def __call__(self, req):
+        if req.url.path == "/api/chat":
+            self.nb = json.loads(req.content)["options"]["num_batch"]
+        return await super().__call__(req)
+
+    def content(self, pid):
+        return self.ans(pid, self.nb, self.block)
+
+
+def sprompts(tmp_path, expected="iri:right"):
+    ps = []
+    for p in PROMPTS:
+        q = dict(p)
+        if expected is not None:
+            q["expected"] = expected
+        ps.append(q)
+    (tmp_path / "p2.json").write_text(json.dumps({"prompts": ps}), encoding="utf-8")
+
+
+def scfg(tmp_path, expected="iri:right", **over):
+    sprompts(tmp_path, expected)
+    cfg = {"checks": ["settings"], "prompts": "p2.json", "ollama": {"api": "native", "options": {"num_ctx": 131072}}}
+    cfg.update(over)
+    return write_cfg(tmp_path, **cfg)
+
+
+def smain(tmp_path, cfgp, transport, *extra):
+    return bench.main(["--config", str(cfgp), "--out", str(tmp_path / "out"), *extra],
+                      transport=httpx.MockTransport(transport), sleep=instant)
+
+
+def both_blocks(tmp_path, fake, **over):
+    cfgp = scfg(tmp_path, **over)
+    assert smain(tmp_path, cfgp, fake, "--settings-block", "off") == 0
+    fake.block = "on"
+    assert smain(tmp_path, cfgp, fake, "--settings-block", "on") == (2 if fake.fail_n else 0)
+    return cfgp
+
+
+def ledger(tmp_path):
+    return [json.loads(l) for l in (tmp_path / "out" / "settings-calls.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+T0 = datetime.datetime(2026, 3, 10, 12, 0, 0, tzinfo=datetime.timezone.utc)
+LOCAL = datetime.timezone(datetime.timedelta(hours=-6))
+
+
+def fabricate(tmp_path):
+    """Give each call a distinct 20 s slot so the synthetic log can be matched second by second."""
+    recs, i = ledger(tmp_path), 0
+    for r in recs:
+        if r.get("block"):
+            s = T0 + datetime.timedelta(seconds=20 * i)
+            r["sent_utc"], r["finished_utc"] = s.isoformat(), (s + datetime.timedelta(seconds=5)).isoformat()
+            i += 1
+    (tmp_path / "out" / "settings-calls.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
+
+
+def make_log(tmp_path, name="d.log", fa_arg=None, extra_load=(), ctx=131072, tokens=None):
+    lines, calls = [], [r for r in ledger(tmp_path) if r.get("block")]
+
+    def ts(s, add):
+        t = (datetime.datetime.fromisoformat(s) + datetime.timedelta(seconds=add)).astimezone(LOCAL)
+        return t.strftime("%b %d %H:%M:%S") + " modelhost ollama[1]: "
+
+    for i, r in enumerate(calls):
+        nb, on = r["num_batch"], r["block"] == "on"
+        fa = (fa_arg or {}).get(r["block"], "auto" if on else "off")
+        for k in ([1, 2] if i in extra_load else [1]):
+            p = ts(r["sent_utc"], k)
+            lines += [p + f'time=x msg="starting llama-server" cmd="llama-server -m x -b {nb} -ub {nb} -c {ctx} --flash-attn {fa} -np 1"',
+                      p + f"llama_context: n_ctx       = {ctx}",
+                      p + f"llama_context: n_batch     = {nb}",
+                      p + f"llama_context: n_ubatch    = {nb}",
+                      p + f"llama_context: flash_attn  = {'auto' if on else 'disabled'}"]
+            if on:
+                lines.append(p + "resolve_fused_ops: Flash Attention enabled")
+        T = tokens or r["prompt_tokens"]
+        p = ts(r["sent_utc"], 3)
+        lines += [p + f"slot launch_slot: id 0 | task {i} | processing task, cached n_tokens = 0, task.n_tokens = {T}",
+                  p + f"slot print_timing: id 0 | task {i} | prompt eval time = 12.5 ms / {T} tokens"]
+    f = tmp_path / name
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return f
+
+
+def score(tmp_path, cfgp, *logs):
+    return smain(tmp_path, cfgp, Boom(), "--settings-score", *map(str, logs))
+
+
+def srep(tmp_path):
+    return json.loads((tmp_path / "out" / "settings-report.json").read_text(encoding="utf-8"))
+
+
+def test_settings_plan_counts(tmp_path, capsys):
+    plan = bench.build_settings_plan(PROMPTS, [512, 1024], "off")
+    steps = plan["steps"]
+    assert bench.plan_counts(plan)["total"] == 18 and bench.plan_counts(plan)["unloads"] == 18
+    assert all(steps[i]["kind"] == "unload" and steps[i + 1]["kind"] == "call" for i in range(0, 36, 2))
+    assert [s["num_batch"] for s in steps[1:5:2]] == [512, 1024]
+    boom = Boom()
+    cfgp = scfg(tmp_path)
+    assert smain(tmp_path, cfgp, boom, "--plan", "--settings-block", "off") == 0 and boom.n == 0
+    assert "plan: 18 calls" in capsys.readouterr().out
+    assert not (tmp_path / "out" / "settings-calls.jsonl").exists()
+
+
+def test_settings_run_unloads_before_each_call_and_sets_num_batch(tmp_path):
+    fake = SFake()
+    cfgp = scfg(tmp_path)
+    assert smain(tmp_path, cfgp, fake, "--settings-block", "off") == 0
+    seq = [p for _, p in fake.log if p in ("/api/generate", "/api/chat")]
+    assert seq == ["/api/generate", "/api/chat"] * 18
+    assert [b["options"]["num_batch"] for b in fake.chat] == [512, 1024] * 9
+    recs = [r for r in ledger(tmp_path) if r.get("block")]
+    assert len(recs) == 18 and all(r["block"] == "off" and r["parse"] == "ok" and r["answer"] == "iri:right" for r in recs)
+
+
+def test_settings_refusals_make_no_request(tmp_path, capsys):
+    boom, cfgp = Boom(), scfg(tmp_path)
+    # on before off
+    assert smain(tmp_path, cfgp, boom, "--settings-block", "on") == 2 and boom.n == 0
+    # repeated block
+    fake = SFake()
+    assert smain(tmp_path, cfgp, fake, "--settings-block", "off") == 0
+    n = len(fake.chat)
+    assert smain(tmp_path, cfgp, boom, "--settings-block", "off") == 2 and boom.n == 0 and len(fake.chat) == n
+    # off incomplete (one call not 200): on is refused
+    recs = ledger(tmp_path)
+    next(r for r in recs if r.get("block"))["http_status"] = 500
+    (tmp_path / "out" / "settings-calls.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
+    assert smain(tmp_path, cfgp, boom, "--settings-block", "on") == 2 and boom.n == 0
+    assert "refused" in capsys.readouterr().out
+
+
+def test_settings_refused_over_max_calls(tmp_path):
+    boom, fake = Boom(), SFake()
+    cfgp = scfg(tmp_path, max_calls=20)
+    assert smain(tmp_path, cfgp, fake, "--settings-block", "off") == 0
+    assert smain(tmp_path, cfgp, boom, "--settings-block", "on") == 2 and boom.n == 0
+
+
+@pytest.mark.parametrize("content,answer,parse", [
+    (RIGHT, "iri:right", "ok"),
+    ('{"resolved_verb_iri": 0. nine}', None, "malformed"),
+    ('["resolved_verb_iri"]', None, "malformed"),
+    ('Sure: {"resolved_verb_iri": "iri:right"}', None, "malformed"),
+    ('{"other": "iri:right"}', None, "no_field"),
+    ('{"resolved_verb_iri": 7}', None, "no_field"),
+])
+def test_parse_answer(content, answer, parse):
+    assert bench.parse_answer(content, "resolved_verb_iri") == (answer, parse)
+
+
+def test_malformed_and_no_field_count_as_wrong(tmp_path):
+    def ans(pid, nb, blk):
+        return {"question-a": '{"resolved_verb_iri": 0. nine}'}.get(pid, RIGHT) if pid == "question-a" else (
+            '{"other": 1}' if pid == IDS[1] else RIGHT)
+    fake = SFake(ans)
+    cfgp = both_blocks(tmp_path, fake)
+    recs = [r for r in ledger(tmp_path) if r.get("block")]
+    assert {r["parse"] for r in recs if r["prompt_id"] == "question-a"} == {"malformed"}
+    assert {r["parse"] for r in recs if r["prompt_id"] == IDS[1]} == {"no_field"}
+    fabricate(tmp_path)
+    assert score(tmp_path, cfgp, make_log(tmp_path)) == 1
+    rep = srep(tmp_path)
+    assert rep["prompts"]["question-a"]["verdict"] == "wrong_all" and rep["prompts"][IDS[1]]["verdict"] == "wrong_all"
+    assert rep["counts"]["VALID"] == 36 and rep["status"] == "fail"
+
+
+def test_score_pass_and_verdicts(tmp_path, capsys):
+    fake = SFake()
+    cfgp = both_blocks(tmp_path, fake)
+    fabricate(tmp_path)
+    assert score(tmp_path, cfgp, make_log(tmp_path)) == 0
+    rep = srep(tmp_path)
+    assert rep["status"] == "pass" and rep["counts"] == {"VALID": 36, "VOID": 0, "INCOMPLETE": 0}
+    assert all(v["verdict"] == "right_all" and v["same_bytes"] for v in rep["prompts"].values())
+    md = (tmp_path / "out" / "settings-report.md").read_text(encoding="utf-8")
+    assert "36 VALID" in md and "budget: 36 calls used / max_calls 150" in md
+    assert sum(1 for l in md.splitlines() if l.startswith("| ") and "right_all" in l) == 9
+
+
+def test_score_wrong_all_split_and_same_bytes(tmp_path):
+    def ans(pid, nb, blk):
+        if pid == IDS[0]:
+            return json.dumps({"resolved_verb_iri": "iri:wrong"})
+        if pid == IDS[1] and blk == "on" and nb == 1024:
+            return json.dumps({"resolved_verb_iri": "iri:other"})
+        return RIGHT
+    cfgp = both_blocks(tmp_path, SFake(ans))
+    fabricate(tmp_path)
+    assert score(tmp_path, cfgp, make_log(tmp_path)) == 1
+    v = srep(tmp_path)["prompts"]
+    assert v[IDS[0]]["verdict"] == "wrong_all"
+    assert v[IDS[1]]["verdict"] == "split" and v[IDS[1]]["wrong"] == ["on/1024"] and len(v[IDS[1]]["right"]) == 3
+    assert v[IDS[1]]["same_bytes"] is False and v[IDS[2]]["verdict"] == "right_all"
+
+
+def test_score_agree_without_expected(tmp_path):
+    cfgp = both_blocks(tmp_path, SFake(), expected=None)
+    fabricate(tmp_path)
+    assert score(tmp_path, cfgp, make_log(tmp_path)) == 0
+    assert {v["verdict"] for v in srep(tmp_path)["prompts"].values()} == {"agree"}
+
+
+def test_score_disagree_without_expected(tmp_path):
+    def ans(pid, nb, blk):
+        return json.dumps({"resolved_verb_iri": "iri:a" if nb == 512 else "iri:b"}) if pid == IDS[0] else RIGHT
+    cfgp = both_blocks(tmp_path, SFake(ans), expected=None)
+    fabricate(tmp_path)
+    assert score(tmp_path, cfgp, make_log(tmp_path)) == 1
+    assert srep(tmp_path)["prompts"][IDS[0]]["verdict"] == "disagree"
+
+
+def test_score_void_second_load_in_window(tmp_path):
+    cfgp = both_blocks(tmp_path, SFake())
+    fabricate(tmp_path)
+    assert score(tmp_path, cfgp, make_log(tmp_path, extra_load={3})) == 2
+    rep = srep(tmp_path)
+    assert rep["status"] == "void" and rep["counts"]["VOID"] == 1
+    row = next(r for r in rep["call_rows"] if r["state"] == "VOID")
+    assert row["loads_matched"] == 2 and "loads_matched=2" in row["void_fields"]
+    assert rep["void_fields"]["loads_matched"] == 1
+
+
+def test_score_void_flash_attn_off_in_on_block(tmp_path):
+    cfgp = both_blocks(tmp_path, SFake())
+    fabricate(tmp_path)
+    assert score(tmp_path, cfgp, make_log(tmp_path, fa_arg={"on": "off"})) == 2
+    rep = srep(tmp_path)
+    assert rep["counts"]["VOID"] == 18 and rep["status"] == "void"
+
+
+def test_score_void_on_ctx_and_prompt_tokens(tmp_path):
+    cfgp = both_blocks(tmp_path, SFake())
+    fabricate(tmp_path)
+    assert score(tmp_path, cfgp, make_log(tmp_path, ctx=4096)) == 2
+    assert srep(tmp_path)["void_fields"]["-c"] == 36
+    assert score(tmp_path, cfgp, make_log(tmp_path, tokens=99)) == 2
+    assert srep(tmp_path)["void_fields"]["prompt_tokens"] == 36
+
+
+def test_score_precedence(tmp_path):
+    def ans(pid, nb, blk):
+        return json.dumps({"resolved_verb_iri": "iri:wrong"}) if pid == IDS[0] else RIGHT
+    # FAIL > VOID: a wrong prompt with VALID calls, and a void call elsewhere
+    cfgp = both_blocks(tmp_path, SFake(ans))
+    fabricate(tmp_path)
+    assert score(tmp_path, cfgp, make_log(tmp_path, extra_load={20})) == 1
+    assert srep(tmp_path)["status"] == "fail"
+
+
+def test_score_void_beats_incomplete_and_incomplete_alone(tmp_path):
+    fake = SFake(fail_n=20)
+    cfgp = both_blocks(tmp_path, fake)
+    fabricate(tmp_path)
+    assert score(tmp_path, cfgp, make_log(tmp_path)) == 2
+    rep = srep(tmp_path)
+    assert rep["status"] == "incomplete" and rep["counts"] == {"VALID": 35, "VOID": 0, "INCOMPLETE": 1}
+    assert score(tmp_path, cfgp, make_log(tmp_path, extra_load={30})) == 2
+    assert srep(tmp_path)["status"] == "void"
+
+
+def test_score_missing_calls_are_incomplete(tmp_path):
+    fake = SFake()
+    cfgp = scfg(tmp_path)
+    assert smain(tmp_path, cfgp, fake, "--settings-block", "off") == 0
+    fabricate(tmp_path)
+    assert score(tmp_path, cfgp, make_log(tmp_path)) == 2
+    rep = srep(tmp_path)
+    assert rep["status"] == "incomplete" and rep["missing_calls"] == 18
+
+
+def test_settings_outputs_never_carry_the_address(tmp_path, capsys):
+    cfgp = both_blocks(tmp_path, SFake())
+    fabricate(tmp_path)
+    assert score(tmp_path, cfgp, make_log(tmp_path)) == 0
+    shown = capsys.readouterr()
+    out = tmp_path / "out"
+    texts = [(out / n).read_text(encoding="utf-8") for n in ("settings-report.json", "settings-report.md", "settings-calls.jsonl")]
+    texts += [shown.out, shown.err]
+    for t in texts:
+        assert URL not in t and "model-host.invalid" not in t
+    rep = srep(tmp_path)
+    assert rep["base_url_len"] == len(URL) and rep["base_url_sha8"] == sha(URL)[:8]
+    assert "answer::" not in texts[1]
