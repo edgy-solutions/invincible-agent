@@ -90,6 +90,21 @@ services:
       announced_at_import: true
     routes:
       - method: GET
+        path: /readyz
+        identity: none
+        gate: none
+        exposes: registration state
+        consumers: [kubelet]
+        class: releasable_by_design
+        justification: >-
+          READINESS, NOT LIVENESS (0.4.102). 503 while mesh registration is retrying, 503 with
+          status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
+          process with the reason in its log and termination message. The kubelet probes it
+          without a credential, so it is a path the SDK's transport auth exempts by default.
+          It discloses registration state per component and no data. Mounted by the ONE
+          helper agent_fleet/utils/mesh_registration.mount_readiness, which the route scanner
+          recognises as `_mount_readiness(app)`.
+      - method: GET
         path: /version
         identity: none
         gate: none
@@ -416,6 +431,21 @@ services:
       announced_at_import: true
     routes:
       - method: GET
+        path: /readyz
+        identity: none
+        gate: none
+        exposes: registration state
+        consumers: [kubelet]
+        class: releasable_by_design
+        justification: >-
+          READINESS, NOT LIVENESS (0.4.102). 503 while mesh registration is retrying, 503 with
+          status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
+          process with the reason in its log and termination message. The kubelet probes it
+          without a credential, so it is a path the SDK's transport auth exempts by default.
+          It discloses registration state per component and no data. Mounted by the ONE
+          helper agent_fleet/utils/mesh_registration.mount_readiness, which the route scanner
+          recognises as `_mount_readiness(app)`.
+      - method: GET
         path: /version
         identity: none
         gate: none
@@ -522,6 +552,21 @@ services:
       announced_at_import: true
     routes:
       - method: GET
+        path: /readyz
+        identity: none
+        gate: none
+        exposes: registration state
+        consumers: [kubelet]
+        class: releasable_by_design
+        justification: >-
+          READINESS, NOT LIVENESS (0.4.102). 503 while mesh registration is retrying, 503 with
+          status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
+          process with the reason in its log and termination message. The kubelet probes it
+          without a credential, so it is a path the SDK's transport auth exempts by default.
+          It discloses registration state per component and no data. Mounted by the ONE
+          helper agent_fleet/utils/mesh_registration.mount_readiness, which the route scanner
+          recognises as `_mount_readiness(app)`.
+      - method: GET
         path: /version
         identity: none
         gate: none
@@ -586,6 +631,21 @@ services:
       announced_at_import: true
     routes:
       - method: GET
+        path: /readyz
+        identity: none
+        gate: none
+        exposes: registration state
+        consumers: [kubelet]
+        class: releasable_by_design
+        justification: >-
+          READINESS, NOT LIVENESS (0.4.102). 503 while mesh registration is retrying, 503 with
+          status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
+          process with the reason in its log and termination message. The kubelet probes it
+          without a credential, so it is a path the SDK's transport auth exempts by default.
+          It discloses registration state per component and no data. Mounted by the ONE
+          helper agent_fleet/utils/mesh_registration.mount_readiness, which the route scanner
+          recognises as `_mount_readiness(app)`.
+      - method: GET
         path: /version
         identity: none
         gate: none
@@ -634,6 +694,21 @@ services:
       posture_default: "OBSERVE — logs unverified callers, refuses none"
       announced_at_import: true
     routes:
+      - method: GET
+        path: /readyz
+        identity: none
+        gate: none
+        exposes: registration state
+        consumers: [kubelet]
+        class: releasable_by_design
+        justification: >-
+          READINESS, NOT LIVENESS (0.4.102). 503 while mesh registration is retrying, 503 with
+          status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
+          process with the reason in its log and termination message. The kubelet probes it
+          without a credential, so it is a path the SDK's transport auth exempts by default.
+          It discloses registration state per component and no data. Mounted by the ONE
+          helper agent_fleet/utils/mesh_registration.mount_readiness, which the route scanner
+          recognises as `_mount_readiness(app)`.
       - method: GET
         path: /version
         identity: none
@@ -750,6 +825,21 @@ services:
       announced_at_import: true
     routes:
       - method: GET
+        path: /readyz
+        identity: none
+        gate: none
+        exposes: registration state
+        consumers: [kubelet]
+        class: releasable_by_design
+        justification: >-
+          READINESS, NOT LIVENESS (0.4.102). 503 while mesh registration is retrying, 503 with
+          status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
+          process with the reason in its log and termination message. The kubelet probes it
+          without a credential, so it is a path the SDK's transport auth exempts by default.
+          It discloses registration state per component and no data. Mounted by the ONE
+          helper agent_fleet/utils/mesh_registration.mount_readiness, which the route scanner
+          recognises as `_mount_readiness(app)`.
+      - method: GET
         path: /version
         identity: none
         gate: none
@@ -795,6 +885,21 @@ services:
       same as every other engine — it was born WITHOUT it and the glob-based transport seal
       caught that on its first run, which is why this service now appears here at all.
     routes:
+      - method: GET
+        path: /readyz
+        identity: none
+        gate: none
+        exposes: registration state
+        consumers: [kubelet]
+        class: releasable_by_design
+        justification: >-
+          READINESS, NOT LIVENESS (0.4.102). 503 while mesh registration is retrying, 503 with
+          status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
+          process with the reason in its log and termination message. The kubelet probes it
+          without a credential, so it is a path the SDK's transport auth exempts by default.
+          It discloses registration state per component and no data. Mounted by the ONE
+          helper agent_fleet/utils/mesh_registration.mount_readiness, which the route scanner
+          recognises as `_mount_readiness(app)`.
       - method: GET
         path: /version
         identity: none
@@ -983,6 +1088,21 @@ services:
       tests/test_service_enumerations_agree.py caught it by name. Doing it here at birth is
       the cheap version of that fix.
     routes:
+      - method: GET
+        path: /readyz
+        identity: none
+        gate: none
+        exposes: registration state
+        consumers: [kubelet]
+        class: releasable_by_design
+        justification: >-
+          READINESS, NOT LIVENESS (0.4.102). 503 while mesh registration is retrying, 503 with
+          status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
+          process with the reason in its log and termination message. The kubelet probes it
+          without a credential, so it is a path the SDK's transport auth exempts by default.
+          It discloses registration state per component and no data. Mounted by the ONE
+          helper agent_fleet/utils/mesh_registration.mount_readiness, which the route scanner
+          recognises as `_mount_readiness(app)`.
       - method: GET
         path: /version
         identity: none
@@ -1175,6 +1295,21 @@ services:
       tests/test_service_enumerations_agree.py — which exists to cover that blindness — caught
       the omission BY NAME. The layered guard worked; these rows are what it was asking for.
     routes:
+      - method: GET
+        path: /readyz
+        identity: none
+        gate: none
+        exposes: registration state
+        consumers: [kubelet]
+        class: releasable_by_design
+        justification: >-
+          READINESS, NOT LIVENESS (0.4.102). 503 while mesh registration is retrying, 503 with
+          status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
+          process with the reason in its log and termination message. The kubelet probes it
+          without a credential, so it is a path the SDK's transport auth exempts by default.
+          It discloses registration state per component and no data. Mounted by the ONE
+          helper agent_fleet/utils/mesh_registration.mount_readiness, which the route scanner
+          recognises as `_mount_readiness(app)`.
       - method: GET
         path: /version
         identity: none
@@ -1377,6 +1512,21 @@ services:
       for the gate that decision needs.
     routes:
       - method: GET
+        path: /readyz
+        identity: none
+        gate: none
+        exposes: registration state
+        consumers: [kubelet]
+        class: releasable_by_design
+        justification: >-
+          READINESS, NOT LIVENESS (0.4.102). 503 while mesh registration is retrying, 503 with
+          status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
+          process with the reason in its log and termination message. The kubelet probes it
+          without a credential, so it is a path the SDK's transport auth exempts by default.
+          It discloses registration state per component and no data. Mounted by the ONE
+          helper agent_fleet/utils/mesh_registration.mount_readiness, which the route scanner
+          recognises as `_mount_readiness(app)`.
+      - method: GET
         path: /version
         identity: none
         gate: none
@@ -1440,6 +1590,21 @@ services:
       severity is attached to it. That re-classification is ADR-0051 §10.1's overlay row, which
       is also the moment the compartment question (§9) reopens.
     routes:
+      - method: GET
+        path: /readyz
+        identity: none
+        gate: none
+        exposes: registration state
+        consumers: [kubelet]
+        class: releasable_by_design
+        justification: >-
+          READINESS, NOT LIVENESS (0.4.102). 503 while mesh registration is retrying, 503 with
+          status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
+          process with the reason in its log and termination message. The kubelet probes it
+          without a credential, so it is a path the SDK's transport auth exempts by default.
+          It discloses registration state per component and no data. Mounted by the ONE
+          helper agent_fleet/utils/mesh_registration.mount_readiness, which the route scanner
+          recognises as `_mount_readiness(app)`.
       - method: GET
         path: /version
         identity: none
@@ -1558,6 +1723,21 @@ services:
       posture_default: "OBSERVE — logs unverified callers, refuses none"
       announced_at_import: true
     routes:
+      - method: GET
+        path: /readyz
+        identity: none
+        gate: none
+        exposes: registration state
+        consumers: [kubelet]
+        class: releasable_by_design
+        justification: >-
+          READINESS, NOT LIVENESS (0.4.102). 503 while mesh registration is retrying, 503 with
+          status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
+          process with the reason in its log and termination message. The kubelet probes it
+          without a credential, so it is a path the SDK's transport auth exempts by default.
+          It discloses registration state per component and no data. Mounted by the ONE
+          helper agent_fleet/utils/mesh_registration.mount_readiness, which the route scanner
+          recognises as `_mount_readiness(app)`.
       - method: GET
         path: /version
         identity: none
@@ -2970,6 +3150,20 @@ services:
       posture_default: "OBSERVE — logs unverified callers, refuses none"
       announced_at_import: true
     routes:
+      - method: GET
+        path: /readyz
+        identity: none
+        gate: none
+        exposes: registration state
+        consumers: [kubelet]
+        class: releasable_by_design
+        justification: >-
+          READINESS, NOT LIVENESS (0.4.102). 503 while mesh registration is retrying, 503 with
+          status "failed" past MESH_REGISTER_DEADLINE_S, after which the watchdog exits the
+          process with the reason in its log and termination message. The kubelet probes it
+          without a credential, so it is a path the SDK's transport auth exempts by default.
+          It discloses registration and checkpointer state and no data. Its handler shares one
+          body with GET /ready, which stays for compatibility.
       - method: GET
         path: /version
         identity: none
