@@ -160,10 +160,12 @@ try:
     from tools import execute_cypher as _module_execute_cypher, get_neo4j_driver, read_rows
     from prompts import PERSONA_PROMPTS
     import graph_schema
+    import io_trace
 except ImportError:
     from .tools import execute_cypher as _module_execute_cypher, get_neo4j_driver, read_rows
     from .prompts import PERSONA_PROMPTS
     from . import graph_schema
+    from . import io_trace
 
 # Phase 3 source attribution wraps `execute_cypher` inside the request
 # handler so each Cypher result's URI/IRI fields flow into
@@ -875,6 +877,7 @@ get_graph_schema returns. Do not guess.
 
                 # Initialize the LLM (configurable via env var, defaults to lightweight model)
                 model = record_agent_model(get_smolagent_model(), "neo4j_expert.model")
+                model = io_trace.wrap_model(model, persona=persona_str)
                 
                 # Calibration STEP CALLBACK — the reliable struggle source.
                 # step_callbacks fire DURING the run (once per ActionStep), so
@@ -1104,6 +1107,16 @@ paths and titles in your final_answer so the downstream formatter can render the
                 
                 baml_trace += f"Prompt Sent:\n{prompt}\n\n"
                 baml_trace += f"Raw LLM Response:\n{raw_llm_response}\n"
+                try:
+                    _io_in = call.http_request.body.text()
+                except Exception:
+                    _io_in = ""
+                try:
+                    _io_out = call.http_response.body.text()
+                except Exception:
+                    _io_out = ""
+                io_trace.record("format", persona=persona_str, model_input=_io_in, model_output=_io_out,
+                                meta={"response_type": type(baml_response).__name__})
             
             # Combine both the smolagents trace and the BAML trace
             combined_trace = execution_trace + baml_trace
