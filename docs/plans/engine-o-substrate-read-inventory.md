@@ -60,9 +60,9 @@ exclusion list WITH A REASON. Nothing is silently dropped.
 | `_discover_enumerate_providers` (L1452) | which engines are registered as `mesh:enumerateInstances` providers, on the resolver TTL | `MeshGraph.providers_for(verb)` |
 | `_discover_instance_resolvers` (L1495) | the same read for `mesh:resolveInstance` — endpoint_url, provider, timeout_s, domains | same operation, different verb |
 | `_served_class_uris` (L1886) | classes carrying a verb in these domains, plus declared referents — the productive-option gate | `MeshGraph.classes_with_a_verb(domains, include_referents)` |
-| `get_physical_assets` (L2440) | `(:OntologyClass {uri})-[:HAS_DATA]->(:DataAsset)` — ontology IRI to physical URNs | `MeshGraph.data_assets_for(iri)` |
-| `find_tool` (L2537) | resolve one predicate edge from (subject_uri, verb_label), cheapest by `cost_class` | `MeshGraph.edge(subject, verb)` |
-| `find_path` (L2721) | shortest composition start→end respecting allowed cost classes | `MeshGraph.path(start, end, cost_classes)` |
+| `get_physical_assets` (RETIRED 2026-12-13: no caller, no call; route and tests removed) | `(:OntologyClass {uri})-[:HAS_DATA]->(:DataAsset)` — ontology IRI to physical URNs | `MeshGraph.data_assets_for(iri)` |
+| `find_tool` (RETIRED 2026-12-13: no caller, no call; route and tests removed) | resolve one predicate edge from (subject_uri, verb_label), cheapest by `cost_class` | `MeshGraph.edge(subject, verb)` |
+| `find_path` (RETIRED 2026-12-13: no caller, no call; route and tests removed) | shortest composition start→end respecting allowed cost classes | `MeshGraph.path(start, end, cost_classes)` |
 | `operable_subjects` (L3593) | OntologyClass nodes carrying at least one registered verb edge, domain-scoped and can_view-filtered | `MeshGraph.operable_subjects(domain, actor)` |
 | `find_compatible_verbs` (L3985) + `_get_subject_ancestor_chain` (L4152) | walk `subClassOf*0..max_hops` and return the predicates that can operate on the subject | `MeshGraph.verbs_for(subject, max_hops)` + `MeshGraph.ancestors(iri, max_hops)` |
 

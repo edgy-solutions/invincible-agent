@@ -291,6 +291,11 @@ def check_consistency(state: FinanceState) -> list[str]:
         # multiples of fifty thousand. The DATA was right and the ASSERTION was wrong.
         # $5,000 is the real invariant, and it is what "no cents, no false precision" means.
         for label, amount in (("bcws", f.bcws), ("bcwp", f.bcwp), ("acwp", f.acwp)):
+            # A MISSING MEASURE IS NAMED, never a TypeError at boot: the asset refuses the same null by its
+            # column (`null_value`), and a seed fact has no other way to say it.
+            if amount is None:
+                problems.append(f"{f.wp_id} {f.period} {label} is missing - a period fact carries all three measures")
+                continue
             if amount % 5_000 != 0:
                 problems.append(
                     f"{f.wp_id} {f.period} {label}={amount} is not a round multiple of 5,000 "

@@ -48,9 +48,10 @@ version too: over a versioned contract it lists `version` (spoken, required) or 
 `default_version` (optional), or it is refused at load; `version_a`/`version_b` are a comparison's.
 
 ── THE CUMULATIVE BASIS ─────────────────────────────────────────────────────────────────────
-`cumulative.*` means what the built-in `cum_*` columns mean: summed from the FIRST PERIOD OF THE
-WINDOW, skipping a period with nothing reported (`index_series.build` accumulates over the periods
-it is handed and skips `(0, 0, 0)`). Measured, not assumed; the seal compares the two.
+`cumulative.*` means what the built-in `cum_*` columns mean: summed from the PROGRAM'S FIRST PERIOD,
+whatever window was asked (the window says which periods are SHOWN), skipping a period with nothing
+reported (`index_series.build` accumulates over the periods it is handed and skips `(0, 0, 0)`).
+Measured, not assumed; the seal compares the two.
 
 ── THE MODULE PATH, AND THE FLAT IMAGE ──────────────────────────────────────────────────────
 The engine image flattens `agent_fleet/finance_agent/` to `/app`, so `agent_fleet.finance_agent.
@@ -82,10 +83,10 @@ from iagent_mesh.declarations import DeclarationError, compose_rows, read_rows
 
 try:  # flat in the image (/app), packaged in the repo -- see `measures.py`
     import measures as _measures
-    from entities import periods_in
+    from entities import periods_in, periods_through
 except ImportError:
     from agent_fleet.finance_agent import measures as _measures
-    from agent_fleet.finance_agent.entities import periods_in
+    from agent_fleet.finance_agent.entities import periods_in, periods_through
 try:  # the shared contract reader: /app/utils in the image, agent_fleet/utils in the repo
     from utils import dataset_contracts as _contracts
 except ImportError:
@@ -167,6 +168,7 @@ _TOP_KEYS = frozenset({
     "measure_id", "verb", "name", "description", "synonyms", "anti_synonyms",
     "inputs", "computation", "outputs", "render", "policy", "menu",
     "source", "reason", "ratified_by", "example_ask", "group_label", "default_version",
+    "offered",
 })
 #: `source` values. Under `FIN_DATASET_URN`, `asset` is the default and `seed` the declared exception.
 SOURCE_ASSET, SOURCE_SEED = "asset", "seed"
@@ -364,6 +366,8 @@ class MeasureVerbRow:
     #: `ENGINE_CAPABILITY`, when the row declares none. `capability_reason` is only for "none".
     capability: str = ENGINE_CAPABILITY
     capability_reason: Optional[str] = None
+    #: False leaves the action out of the model's list; it stays registered, callable and authorized.
+    offered: bool = True
 
     @property
     def controls(self) -> tuple[str, ...]:
@@ -1105,6 +1109,15 @@ def _check_walk_labels(wl: Any, kind: str, op: str) -> None:
             raise ValueError(f"render.walk_labels.{k} must be a non-empty string")
 
 
+def _offered(raw: dict) -> bool:
+    """`offered`, True when absent. Only a YAML boolean: the string "false" is truthy, and the registration helper's
+    own refusal is caught and printed at startup, so a bad value has to stop the load here."""
+    value = raw.get("offered", True)
+    if not isinstance(value, bool):
+        raise ValueError(f"`offered` must be true or false, unquoted; this one is {value!r}")
+    return value
+
+
 def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureVerbRow | SourceRow:
     # Raises ValueError: `compose_rows` re-raises it as MeasureVerbError WITH THE FILE NAMED.
     fns, verbs = _names(builtins)
@@ -1416,6 +1429,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
         required_params=required_params,
         param_labels=param_labels,
         default_version=default_version,
+        offered=_offered(raw),
         group_by_max=group_by_max, filterable=filterable,
         capability=capability, capability_reason=capability_reason,
         **_listing_fields(raw),
@@ -1576,8 +1590,14 @@ def source_files() -> dict[str, str]:
 
 # ── THE EXECUTOR ─────────────────────────────────────────────────────────────────────────────
 
+def reads_to_date(row: MeasureVerbRow) -> bool:
+    """Whether a declared state row computes from a figure to date (any `cumulative.*` quantity)."""
+    return any(str(name).startswith("cumulative.") for name in (getattr(row, "state", None) or {}).values())
+
+
 def run_declared(state, row: MeasureVerbRow, *, program_id: str, window=None) -> list[dict[str, Any]]:
-    """One row per reported period. Pure over `FinanceState`; no I/O.
+    """One row per reported period of the window. Pure over `FinanceState`; no I/O. `cumulative.*` counts
+    from the program's first period, so the periods before the window are summed and not shown.
 
     Each vocabulary quantity is computed EXACTLY (Decimal, `_totals_exact`); the module is called
     once per period with the row's `state` mapping; `None` becomes a null value carrying the
@@ -1591,13 +1611,16 @@ def run_declared(state, row: MeasureVerbRow, *, program_id: str, window=None) ->
     key = row.series_key
     cum = [Decimal(0), Decimal(0), Decimal(0)]
     out: list[dict[str, Any]] = []
-    for period in periods_in(window):
+    shown = set(periods_in(window))
+    for period in periods_through(window):
         bcws, bcwp, acwp = _measures._totals_exact(state, wp_ids, [period])
         if (bcws, bcwp, acwp) == (0, 0, 0):
             continue
         cum[0] += bcws
         cum[1] += bcwp
         cum[2] += acwp
+        if period not in shown:
+            continue
         values = {
             "program.bac": Decimal(str(program.bac)),
             "period.bcws": bcws, "period.bcwp": bcwp, "period.acwp": acwp,
