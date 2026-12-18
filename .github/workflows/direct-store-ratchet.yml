@@ -34,6 +34,10 @@ on:
       - ".github/workflows/direct-store-ratchet.yml"
   workflow_dispatch:
 
+# The job reads the tree and nothing else, so the token is held to that.
+permissions:
+  contents: read
+
 jobs:
   direct-store-ratchet:
     runs-on: ubuntu-latest
