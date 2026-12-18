@@ -562,8 +562,8 @@ wheels = [
 
 [[package]]
 name = "iagent-mesh"
-version = "0.9.32"
-source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.32#0693dc608984276d54e354b7d987bb19d086a42d" }
+version = "0.9.33"
+source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.33#444631665e5d6e7a6be6442f306cadbb5361c2f2" }
 dependencies = [
     { name = "acryl-datahub" },
     { name = "httpx" },
@@ -793,7 +793,7 @@ requires-dist = [
     { name = "baml-py", specifier = "==0.219.0" },
     { name = "fastapi" },
     { name = "httpx" },
-    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.32" },
+    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.33" },
     { name = "langfuse", specifier = ">=3.0.0,<5" },
     { name = "neo4j" },
     { name = "packaging" },
