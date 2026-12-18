@@ -143,7 +143,13 @@ EXCEPTIONS: list[Exception_] = [
         # a comparable value, so this is a backstop rather than a deadline anybody agreed. It is
         # deliberately short enough to force a conversation rather than long enough to be
         # forgotten. Moving it is a decision someone makes ON PURPOSE, which is the point.
-        backstop=date(2026, 12, 14),
+        #
+        # MOVED ON PURPOSE 2026-12-15, from 2026-12-14, reviewed with gov (architect's order:
+        # renew each expired exception with a reason and a new date, or retire it). The reason:
+        # the migration has not landed. agent_fleet/presentation_agent/graph_menu_source.py
+        # still reaches Weaviate over urllib.request on WEAVIATE_HTTP_HOST, so removing the grant
+        # would break the presentation path. The new date is one quarter, the span of the first.
+        backstop=date(2027, 3, 14),
     ),
 ]
 

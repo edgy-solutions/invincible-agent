@@ -445,7 +445,7 @@ requires-dist = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "hypercorn" },
-    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.31" },
+    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.32" },
     { name = "provenance-telemetry", specifier = "==0.2.2" },
     { name = "pydantic" },
 ]
@@ -618,8 +618,8 @@ wheels = [
 
 [[package]]
 name = "iagent-mesh"
-version = "0.9.31"
-source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.31#0d55c585aeb82b84858e430aa9c5d4b98cdf0771" }
+version = "0.9.32"
+source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.32#0693dc608984276d54e354b7d987bb19d086a42d" }
 dependencies = [
     { name = "acryl-datahub" },
     { name = "httpx" },
