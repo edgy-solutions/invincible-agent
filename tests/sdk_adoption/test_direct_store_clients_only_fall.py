@@ -16,9 +16,11 @@ import pytest
 
 from iagent_pure.store_client_census import (
     KINDS,
+    LISTED_DIRECT_CALLS,
     PROVIDER_ADAPTER_EXCLUSIONS,
     STORE_VENDORS,
     census,
+    enclosing_function,
     findings,
     methods_by_class,
 )
@@ -71,7 +73,7 @@ def test_the_exclusion_list_needs_a_ruling():
         "agent_fleet/utils/mesh_writers/neo4j_graph.py": {
             "implements": "MeshGraphWriter", "owed": ("delete_node", "has_node")},
         "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
-            "implements": "MeshVectorsWriter", "owed": ("has", "write_with_payload")},
+            "implements": "MeshVectorsWriter", "owed": ()},
         "agent_fleet/ontology_service/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
         "agent_fleet/utils/mesh_vectors.py": {"implements": "MeshVectors", "owed": ()},
         "agent_fleet/ontology_service/mesh_ontology.py": {
@@ -287,3 +289,68 @@ def test_the_baseline_carries_every_kind():
     for engine, surfaces in BASELINE["counts"].items():
         for surface, cell in surfaces.items():
             assert set(cell) == set(KINDS), (engine, surface, cell)
+
+
+def test_the_listed_direct_calls_need_a_ruling():
+    """Ruled 2026-12-16: the registrar keeps three kinds of direct vector call -- collection
+    creation, the two property-filtered sweeps and the vector-count diagnostic. A new entry
+    must change this literal copy too, so it is deliberate and reviewed."""
+    assert LISTED_DIRECT_CALLS == {
+        ("mesh_registrar", "vector"): {
+            "agent_fleet/mesh_registrar/v2_substrate.py": {
+                "_ensure_predicate_collection": "collection creation",
+                "sweep_stale_weaviate_predicate_rows": "property-filtered sweep: stale rows",
+                "evict_undeployed_frontend_versions":
+                    "property-filtered sweep: frontend-version eviction",
+            },
+            "agent_fleet/mesh_registrar/main.py": {
+                "_vector_coverage": "vector-count diagnostic",
+            },
+        },
+    }
+
+
+def _calls_by_function(engine: str, surface: str) -> dict[tuple[str, str | None], int]:
+    """{(file, enclosing top-level function): direct calls} for one engine and surface."""
+    out: dict[tuple[str, str | None], int] = {}
+    for e, s, kind, rel, line in findings(ROOT):
+        if (e, s, kind) == (engine, surface, "calls"):
+            key = (rel, enclosing_function((ROOT / rel).read_text("utf-8"), line))
+            out[key] = out.get(key, 0) + 1
+    return out
+
+
+def test_a_converted_engines_direct_calls_are_only_the_listed_ones():
+    """Every direct call of a listed engine and surface sits in a listed function, and every
+    listed function still holds one. The first half stops the list hiding a new call; the
+    second stops an entry outliving the call it was ruled for."""
+    for (engine, surface), files in LISTED_DIRECT_CALLS.items():
+        held = _calls_by_function(engine, surface)
+        listed = {(rel, fn) for rel, fns in files.items() for fn in fns}
+        outside = {f"{rel}:{fn}": n for (rel, fn), n in held.items() if (rel, fn) not in listed}
+        assert not outside, f"{engine}/{surface}: direct calls outside the listed functions: {outside}"
+        empty = sorted(f"{rel}:{fn}" for rel, fn in listed - set(held))
+        assert not empty, f"{engine}/{surface}: listed functions that hold no direct call: {empty}"
+        assert sum(held.values()) == BASELINE["counts"][engine][surface]["calls"]
+
+
+def test_the_enclosing_function_is_the_top_level_one():
+    """Control for the check above: a call in a nested function belongs to the function that
+    holds it, and a call at module level or in a method belongs to none."""
+    source = (
+        "import x\n"               # 1
+        "x.go()\n"                 # 2
+        "def outer():\n"           # 3
+        "    def inner():\n"       # 4
+        "        x.go()\n"         # 5
+        "    return inner\n"       # 6
+        "class C:\n"               # 7
+        "    def m(self):\n"       # 8
+        "        x.go()\n"         # 9
+        "async def later():\n"     # 10
+        "    x.go()\n"             # 11
+    )
+    assert enclosing_function(source, 2) is None
+    assert enclosing_function(source, 5) == "outer"
+    assert enclosing_function(source, 9) is None
+    assert enclosing_function(source, 11) == "later"
