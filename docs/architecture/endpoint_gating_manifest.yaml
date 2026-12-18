@@ -2917,11 +2917,11 @@ services:
       - method: GET
         path: /data_module/figures
         identity: get_current_user
-        gate: auth-only
+        gate: "can_read on every attributable source of the data module (source_url, doc_id; else its own uri) and of each figure (its own source_url/doc_id); always on"
         exposes: gated-content
         consumers: [cortex-ui]
         class: gated
-        justification: "auth-gated figure metadata (incl S3 url) for any caller-supplied DataModule URI. FINDING: no domain/Topaz scope on the arbitrary URI (bytes themselves gated by /federated_image)"
+        justification: "figure metadata (incl S3 url) goes only to a caller whose authz_id passes can_read on the document of every attributable source of the data module (source_url and doc_id, else its own uri); a withheld data module (or one with no attributable source) answers exactly as a missing one does; a figure whose own source_url/doc_id or whose data module's sources are unreadable is dropped as if not linked, with no count; an unreachable or malformed PDP answer is 503. Not behind ENABLE_AGENTIC_AUTH."
       - method: GET
         path: /electric/shape
         identity: "get_current_user -> authz_id + sub"
@@ -3026,11 +3026,11 @@ services:
       - method: GET
         path: /instances_by_property
         identity: "current_user (verified JWT)"
-        gate: auth-only
+        gate: "can_read on each part's own IRI; always on"
         exposes: gated-content
         consumers: [cortex-ui]
         class: gated
-        justification: "gateway.py:944. Front-door twin of engine-o's internal route of the same name — same name, DIFFERENT plane and different gate; do not read one as covering the other."
+        justification: "a part row is returned only to a caller whose authz_id passes can_read on the part's own IRI as a document; a withheld part is dropped as though it were never in that state, with no count or marker; an unreachable or malformed PDP answer is a 503 for the whole answer, never a partial list. Front-door twin of engine-o's internal route of the same name — same name, DIFFERENT plane and different gate; do not read one as covering the other."
       - method: GET
         path: /notices/{notice_id}/provenance
         identity: "current_user (verified JWT)"

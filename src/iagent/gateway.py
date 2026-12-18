@@ -3247,8 +3247,21 @@ async def instances_by_property_dashboard(
             )
             rr.raise_for_status()
     except Exception as exc:
-        raise HTTPException(status_code=502, detail={"error": "parts_by_state_unreachable", "message": str(exc)})
+        logger.error("instances_by_property: engine O unreachable (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail={"error": "parts_by_state_unreachable",
+                                                     "message": "The parts service could not be reached."})
     parts = rr.json().get("parts", [])
+    # A part is read only by a caller who may read its own IRI as a document: a part the caller may
+    # not read is dropped as though it were never in this state (no count, no marker). An authorizer
+    # that cannot answer is a 503 for the whole answer, never a partial list.
+    from starlette.concurrency import run_in_threadpool
+    subject = (current_user.authz_id or "").strip()
+    readable = []
+    for p in parts:
+        sources = _graph_node_sources({"uri": p.get("part")})
+        if await run_in_threadpool(_all_sources_readable, subject, sources):
+            readable.append(p)
+    parts = readable
     # Map engine-o's {part, ref, ruleset} rows to the archetype's column keys (state is the query filter).
     rows = [{"instance": p.get("part"), "state": state, "ref": p.get("ref"), "ruleset": p.get("ruleset")}
             for p in parts]
@@ -14930,6 +14943,13 @@ def _graph_node_sources(props: dict) -> list[str]:
     return [own] if own else []
 
 
+class GraphSourceUnavailable(HTTPException):
+    """The directory that decides a source read cannot answer: always a 503, never a 403 or a 404."""
+
+    def __init__(self, error: str):
+        super().__init__(status_code=503, detail={"error": error})
+
+
 def _can_read_graph_source(subject: str, source_id: str) -> bool:
     """Ask the PDP whether `subject` has `can_read` on the `document` `source_id`: the same check
     as engine W's `_can_read_document`. An empty subject or source is a no, a 404 is a no, and a
@@ -14939,7 +14959,7 @@ def _can_read_graph_source(subject: str, source_id: str) -> bool:
         return False
     base = os.getenv("TOPAZ_DIRECTORY_URL", "").strip()
     if not base:
-        raise HTTPException(status_code=503, detail={"error": "authorization_unconfigured"})
+        raise GraphSourceUnavailable("authorization_unconfigured")
     try:
         from agent_fleet.utils.pdp_answer import check_answer
         r = httpx.post(
@@ -14958,12 +14978,42 @@ def _can_read_graph_source(subject: str, source_id: str) -> bool:
         r.raise_for_status()
         return check_answer(r)
     except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=503, detail={"error": "authorization_unavailable"}
-        ) from exc
+        raise GraphSourceUnavailable("authorization_unavailable") from exc
     except Exception as exc:  # noqa: BLE001 - fail closed on a defect
         logger.error("graph source read check failed (%s)", type(exc).__name__)
         return False
+
+
+def _figure_sources(dm_props: dict, fig_props: dict) -> list[str]:
+    """The documents a figure is attributable to: its data module's sources
+    (`_graph_node_sources`) plus the figure's OWN explicit `source_url` / `doc_id` (same validity
+    rules), deduplicated, order kept. Never the figure's own uri: a figure is not a document."""
+    found = list(_graph_node_sources(dm_props))
+    fig_props = fig_props if isinstance(fig_props, dict) else {}
+    own = _graph_node_sources({k: fig_props.get(k) for k in ("source_url", "doc_id")})
+    for source in own:
+        if source not in found:
+            found.append(source)
+    return found
+
+
+def _all_sources_readable(subject: str, sources: list[str], asked: dict[str, bool] | None = None) -> bool:
+    """False for no sources; otherwise True only when `_can_read_graph_source` is True for every
+    one. `GraphSourceUnavailable` propagates: an authorizer that cannot answer is never a no.
+    `asked`, when given, holds the answers already had in this request, so a source shared by
+    several pieces (a data module's, under each of its figures) is asked once."""
+    if not sources:
+        return False
+    for source in sources:
+        if asked is not None and source in asked:
+            ok = asked[source]
+        else:
+            ok = _can_read_graph_source(subject, source)
+            if asked is not None:
+                asked[source] = ok
+        if not ok:
+            return False
+    return True
 
 
 def _graph_node_not_found(node_id: str) -> JSONResponse:
@@ -20608,9 +20658,10 @@ async def get_case_action(case_id: str, response: Response,
 #   - This endpoint queries Neo4j for those nodes and returns
 #     a compact JSON for the panel to render
 #
-# Authz: gates on JWT auth (the rest is non-PII metadata about figures
-# the caller can already see surfaced as Source cards). Per-domain
-# scope follows naturally from what the engine returned as sources.
+# Authz: the data module is gated on the read grants of its sources
+# (_graph_node_sources), then each figure on its own plus the module's
+# (_figure_sources), via _all_sources_readable with a per-request memo;
+# a withheld data module answers as a missing one.
 
 @app.get("/data_module/figures")
 def data_module_figures(
@@ -20644,24 +20695,38 @@ def data_module_figures(
     # `mil:hasFigure` becomes a relationship named `hasFigure`,
     # `mil:hasURL` becomes a `hasURL` property, etc.
     cypher = """
-    MATCH (dm:Resource {uri: $uri})-[:hasFigure]->(fig:Resource)
+    MATCH (dm:Resource {uri: $uri})
+    OPTIONAL MATCH (dm)-[:hasFigure]->(fig:Resource)
     RETURN
+      properties(dm) AS dm_props,
+      properties(fig) AS fig_props,
       fig.uri AS uri,
       coalesce(fig.label, fig.uri) AS label,
       fig.hasURL AS url,
       coalesce(fig.renderingOrigin, '') AS rendering_origin
     """
+    # The data module and each figure are read only through their sources (`_figure_sources`):
+    # a withheld data module answers as a missing one, a withheld figure is dropped as if unlinked.
+    subject = (current_user.authz_id or "").strip()
+    missing = {"uri": uri, "figures": []}
+    dm_props: dict | None = None
     figures: list[dict] = []
+    fig_props_of: list[dict] = []
     try:
         with neo4j_driver.session() as session:
             result = session.run(cypher, {"uri": uri})
             for record in result:
+                if dm_props is None:
+                    dm_props = record["dm_props"] or {}
+                if record["fig_props"] is None:
+                    continue  # the data module has no figure
                 figures.append({
                     "uri": record["uri"],
                     "label": record["label"],
                     "url": record["url"],
                     "rendering_origin": record["rendering_origin"] or "",
                 })
+                fig_props_of.append(record["fig_props"])
     except Exception as exc:  # noqa: BLE001
         logger.error(
             "data_module_figures Neo4j query error for uri=%s: %s",
@@ -20670,6 +20735,17 @@ def data_module_figures(
         raise HTTPException(
             status_code=502, detail="neo4j query failed",
         ) from exc
+
+    if dm_props is None:
+        return missing
+    asked: dict[str, bool] = {}
+    if not _all_sources_readable(subject, _graph_node_sources(dm_props), asked):
+        logger.info("data module figures withheld: a source is not readable by the caller")
+        return missing
+    figures = [
+        fig for fig, fprops in zip(figures, fig_props_of)
+        if _all_sources_readable(subject, _figure_sources(dm_props, fprops), asked)
+    ]
 
     # Dedup by URL — the 40051 XML often references the same image via
     # both `<graphic boardno="X"/>` AND a separate `<figure>` element,
