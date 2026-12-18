@@ -101,15 +101,16 @@ def test_the_gateway_path_REPORTS_a_success(fleet, monkeypatch):
 
 @pytest.mark.parametrize("gms", [None, "http://gms.test"])
 def test_the_configuration_exits_report_too(fleet, monkeypatch, gms):
-    """No registrar and no GMS; or GMS set and acryl-datahub absent. Either was a bare `None`."""
+    """No registrar, with or without a GMS address: the result is the named "unregistered"
+    failure either way. It was once a bare `None`, and later a direct emit to that GMS."""
     monkeypatch.delenv("MESH_REGISTRAR_URL")
     if gms is None:
         monkeypatch.delenv("DATAHUB_GMS_URL", raising=False)
     else:
         monkeypatch.setenv("DATAHUB_GMS_URL", gms)
-        monkeypatch.setitem(sys.modules, "datahub", None)  # import fails
     r = _call()
     assert isinstance(r, mr.RegistrationResult) and not r and r.reason, f"returned {r!r}"
+    assert r.reason == f"unregistered ({mr.NO_REGISTRAR_REASON})"
 
 
 # ── CONSUMER: the line engine-docs prints ──────────────────────────────────────────────────────
