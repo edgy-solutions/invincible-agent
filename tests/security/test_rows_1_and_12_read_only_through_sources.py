@@ -215,6 +215,16 @@ def test_a_data_module_source_is_asked_once_for_all_its_figures(client, monkeypa
     assert pdp.asked == [DM_URI, SRC_B]
 
 
+def test_a_remembered_no_drops_every_figure_that_names_the_same_unreadable_source(client, monkeypatch):
+    """The memo keeps a refusal as well as a grant: a second figure naming a document already
+    refused in this request is dropped without asking again."""
+    rows = [_row(FIG_A), _row(FIG_B, {"source_url": SRC_B}), _row(FIG_C, {"doc_id": SRC_B})]
+    pdp = _figs(monkeypatch, rows, _Pdp(readable={DM_URI}))
+    r = _get_figs(client)
+    assert r.status_code == 200 and r.json() == _body(FIG_A)
+    assert pdp.asked == [DM_URI, SRC_B]
+
+
 def test_an_unreadable_data_module_answers_as_a_missing_one(client, monkeypatch):
     missing = _missing(client, monkeypatch)
     pdp = _figs(monkeypatch, [_row(FIG_A)], _Pdp())

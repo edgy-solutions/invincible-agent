@@ -20658,9 +20658,10 @@ async def get_case_action(case_id: str, response: Response,
 #   - This endpoint queries Neo4j for those nodes and returns
 #     a compact JSON for the panel to render
 #
-# Authz: gates on JWT auth (the rest is non-PII metadata about figures
-# the caller can already see surfaced as Source cards). Per-domain
-# scope follows naturally from what the engine returned as sources.
+# Authz: the data module is gated on the read grants of its sources
+# (_graph_node_sources), then each figure on its own plus the module's
+# (_figure_sources), via _all_sources_readable with a per-request memo;
+# a withheld data module answers as a missing one.
 
 @app.get("/data_module/figures")
 def data_module_figures(
