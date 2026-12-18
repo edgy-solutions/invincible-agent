@@ -441,6 +441,101 @@ already filed for datasets. Does NOT block the Engine W seal (the gate gates on
 the doc_id identity now; cataloging makes that identity also a cataloged asset
 later). Memory: `project_document_cataloging_arc`.
 
+## Amendment 2026-12-17 — access in a merged store: every piece names its sources, and a withheld source is handled one way everywhere
+
+Normalization merges several sources into one store: playbooks, manuals,
+and the records extracted from them. This amendment records how access
+follows each extracted piece once its sources are merged, and what a reader
+without access sees. It applies the 07-06 invariant (deny by default; an
+over-grant is a spill) and the 07-06b correction (a document is a cataloged
+asset) to that store. Ruled by the architect on 2026-12-17.
+
+**What the code does today** (verified at the time of writing):
+
+- Engine W gates each chunk on its source document (`source_url`, then
+  `uri`, then `doc_id`) and fails closed when a chunk has no source
+  (`agent_fleet/weaviate_expert/service.py`, `_gate_hits`). No chunk holds a
+  copy of an access list, so a grant change takes effect at the next read.
+- A graph node records no source. An extracted node is merged on its key and
+  then written with `SET n += $props`
+  (`agent_fleet/utils/mesh_writers/neo4j_graph.py`). When two sources
+  name the same key, they share one node and the later write overwrites the
+  earlier properties.
+- No rule exists anywhere for a piece that has more than one source.
+- A reader without access is told three different things: Engine W says that
+  matching documents exist when it drops every chunk, and says nothing when
+  it drops only some; Engine E returns the denied node identities as
+  `denied_not_granted`; the docs engine shows the withheld page's title.
+
+### 1. A piece names its sources, never a copy of their access
+
+Every node, edge, chunk and normalized record carries the list of source
+asset ids it was built from. Access stays a read-time decision against each
+source asset, as it is for chunks today. A piece never stores an access
+list, so no grant change requires a re-ingest.
+
+### 2. The ingest never synthesizes; answers compose at read time
+
+The ingest extracts and attributes; it does not write anything that is
+built from several sources. That leaves two kinds of multi-source piece in
+the store:
+
+- **The same passage or value held by several sources.** The piece lists
+  every source that holds it. A reader who can read any one of those sources
+  can read the piece, because the text is in a document they hold. The
+  answer cites the source it was read through.
+- **A merged entity** (one part named in a manual and in a playbook). Each
+  statement on the entity is attributed to the source it came from, and a
+  reader sees only the statements from sources they can read. The entity
+  appears if at least one readable source names it. This needs per-statement
+  attribution, which `SET n += $props` loses today.
+
+Synthesis happens only at read time, from pieces the reader can read.
+**Anything built from several sources needs all of them**: a reader may
+see it only if they can read every source it was built from. A piece that
+cannot be attributed to its sources fails closed.
+
+The search filter narrows and the gate decides. Restricting a search to the
+reader's readable sources is a speed-up. The per-piece gate stays the
+enforcement.
+
+### 3. One withheld-content behaviour for every engine
+
+- **No content from a withheld piece reaches the model or the reader.**
+- **An identity is content.** A withheld source's id, uri or title does not
+  enter the model's input, in any engine.
+- **The answer says it is partial**, in the way the asset's disclosure
+  setting allows (below). This carries the period rulings of 2026-12-16 (an
+  answer names only the periods it read; a window with nothing read is
+  refused) over to sources.
+- **The disclosure setting belongs to the asset's catalog classification.**
+  It has three values: the title is shown, a count only, or nothing. The
+  default is count-only. Under "nothing" the withheld source is not counted
+  and the answer does not say that it is partial on that source's account. A
+  document not yet cataloged (07-06b's cataloging arc) takes the default.
+  The disclosure is shown to the reader with the answer; it never enters the
+  model's input.
+- A reader asks for access through the existing HITL grant flow (07-06),
+  per source asset.
+
+### 4. Open question 5 is closed by the source list
+
+An answer's `CITES` edges name the source assets of every piece the answer
+used, by their own asset URNs. A filtered read records its filter in that
+edge's `access_decision.filters_applied` (Capture B). No view-shaped Source
+URN is minted. Because an answer is composed from several sources,
+re-deciding it for another viewer (per-viewer derived viewability) requires
+that viewer to be able to read every source its `CITES` names.
+
+### What follows (after the take; not in this amendment)
+
+Engine PRs bring each engine to §3, one at a time: Engine W counts a
+partial drop instead of dropping silently; Engine E keeps denied identities
+out of the model's input; the docs engine's withheld row carries the
+page title only when the asset's classification allows it, and never into
+the model's input. The graph writer's per-statement
+attribution (§2) is part of the normalization build.
+
 ## Related
 
 - [ADR-0009 — Sunset classification axes](ADR-0009-sunset-classification-axes.md):
@@ -875,6 +970,9 @@ are NOT decided here:
    post-filter view-shaped Source URN? The shape choice has
    implications for de-duplication across artifacts and for
    re-decision against a downstream viewer.
+   *Closed by the amendment of 2026-12-17 (§4): CITES names the source
+   asset URNs, the filter is recorded in `access_decision`, and no
+   view-shaped URN is minted.*
 
 ## Non-goals (do NOT build in this session)
 
