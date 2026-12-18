@@ -3938,9 +3938,10 @@ async def lifespan(fastapi_app: FastAPI):
         description=(
             "Returns a structured profile of a named asset in the DataHub "
             "catalog: owner, tags, domain, description, last-updated "
-            "timestamp, and a high-level summary. Use this for general "
-            "'tell me about X' or 'describe X' questions where the user "
-            "wants an overview rather than a specific attribute. For "
+            "timestamp, and a high-level summary. Use this for a question "
+            "that names an asset and asks for its overview — 'tell me about "
+            "X', 'describe X' — where the user wants an overview rather "
+            "than a specific attribute. For "
             "single-attribute lookups (owner only, schema only, freshness "
             "only), the more specific verbs rank higher."
         ),
@@ -3951,7 +3952,7 @@ async def lifespan(fastapi_app: FastAPI):
         verb_synonyms=[
             "describe", "describe dataset", "describe dashboard",
             "tell me about", "profile of", "summarize",
-            "what is", "overview of", "asset profile",
+            "overview of", "asset profile",
             "give me the rundown on", "summary of",
         ],
         # ADR-0008 follow-up: repel multi-asset / catalog-listing phrasings.
@@ -4126,9 +4127,10 @@ async def lifespan(fastapi_app: FastAPI):
         description=(
             "Returns a structured profile of a named asset in the DataHub "
             "catalog: owner, tags, domain, description, last-updated "
-            "timestamp, and a high-level summary. Use this for general "
-            "'tell me about X' or 'describe X' questions where the user "
-            "wants an overview rather than a specific attribute. For "
+            "timestamp, and a high-level summary. Use this for a question "
+            "that names an asset and asks for its overview — 'tell me about "
+            "X', 'describe X' — where the user wants an overview rather "
+            "than a specific attribute. For "
             "single-attribute lookups (owner only, schema only, freshness "
             "only), the more specific verbs rank higher."
         ),
@@ -4146,7 +4148,7 @@ async def lifespan(fastapi_app: FastAPI):
         verb_synonyms=[
             "describe", "describe dataset", "describe dashboard",
             "tell me about", "profile of", "summarize",
-            "what is", "overview of", "asset profile",
+            "overview of", "asset profile",
             "give me the rundown on", "summary of",
         ],
         endpoint_url=_engine_a_endpoint,
