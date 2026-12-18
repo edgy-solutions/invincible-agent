@@ -1,5 +1,14 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.104 — not yet cut
+
+**Opened after the 0.4.103 cut (#844, `8ea4abf8`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.103 section. `Chart.yaml` stays at 0.4.103 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
+
+**Landed since 0.4.103, in the order they land.** Each merges at a head that carries gov's approval.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+
 ## 0.4.103 — 2026-12-17
 
 **0.4.103 is 0.4.102 (`8687b96f`) plus the 28 merges below, `8687b96f..5506cba9`, in the order they landed.** Each merged at a head that carried gov's approval, except #808: it changes only this file and merged on gov's read. The architect set the order, via Chris. #822 and #827 were skipped at their turn and are not in 0.4.103: #822 went red once master was merged in, and #827 had changes requested. #821 waits for its routing test.
