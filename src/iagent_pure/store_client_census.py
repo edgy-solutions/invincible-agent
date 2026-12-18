@@ -111,7 +111,9 @@ PROVIDER_ADAPTER_EXCLUSIONS: dict[str, dict[str, object]] = {
     "agent_fleet/utils/mesh_writers/neo4j_graph.py": {
         "implements": "MeshGraphWriter", "owed": ("delete_node", "has_node")},
     "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
-        "implements": "MeshVectorsWriter", "owed": ("has",)},
+        # SDK 0.9.33 adds write_with_payload to the interface. The adapter defines it, and
+        # `has`, in the registrar conversion, which removes both from this list.
+        "implements": "MeshVectorsWriter", "owed": ("has", "write_with_payload")},
     "agent_fleet/ontology_service/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
     "agent_fleet/utils/mesh_vectors.py": {"implements": "MeshVectors", "owed": ()},
     "agent_fleet/ontology_service/mesh_ontology.py": {"implements": "MeshOntology", "owed": ()},
