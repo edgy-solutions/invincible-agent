@@ -21,6 +21,9 @@ from src.iagent import gateway
 
 SENTINEL = "SENTINEL-graph-node-7f3a91"
 READER = "reader@example.test"
+# The caller's email and id differ from its authz_id, so the gate is shown to ask as the authz_id.
+READER_EMAIL = "reader-mail@example.test"
+READER_ID = "sub-reader"
 DOC_A = "doc:test-a"
 DOC_B = "doc:test-b"
 TOPAZ = "http://topaz.test"
@@ -96,11 +99,15 @@ def _node(**props):
     return {"labels": ["Thing"], "properties": {"note": SENTINEL, **props}}
 
 
-@pytest.fixture
-def client(monkeypatch):
-    user = type("U", (), {"authz_id": READER, "id": "sub-reader", "email": READER,
+def _user(authz_id=READER):
+    return type("U", (), {"authz_id": authz_id, "id": READER_ID, "email": READER_EMAIL,
                           "roles": [], "persona": None, "entitled_domains": [],
                           "is_authenticated": True})()
+
+
+@pytest.fixture
+def client(monkeypatch):
+    user = _user()
     monkeypatch.setenv("TOPAZ_DIRECTORY_URL", TOPAZ)
     gateway.app.dependency_overrides[gateway.get_current_user] = lambda: user
     with TestClient(gateway.app, raise_server_exceptions=False) as c:
@@ -121,6 +128,14 @@ def _refused(r, status, pdp_asked=None, pdp=None):
     assert '"properties"' not in r.text and '"labels"' not in r.text
 
 
+def _returned_unchanged(r, node, node_id="x"):
+    """A readable node comes back whole: every label and every property, nothing dropped."""
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["labels"] == node["labels"] and body["properties"] == node["properties"]
+    assert body["_metadata"]["uri"] == node_id and body["_metadata"]["type"] == "Neo4j Node"
+
+
 def _missing(client, monkeypatch, path="/graph/node/x"):
     """The route's own answer for a node that is not in the graph at all."""
     monkeypatch.setattr(gateway, "neo4j_driver", _driver(None))
@@ -137,8 +152,7 @@ def _withheld(r, missing):
 def test_a_node_with_a_readable_source_is_returned(client, monkeypatch):
     pdp = _arrange(monkeypatch, _node(source_url=DOC_A), _Pdp(readable={DOC_A}))
     r = client.get("/graph/node/x")
-    assert r.status_code == 200
-    assert r.json()["properties"]["note"] == SENTINEL and r.json()["labels"] == ["Thing"]
+    _returned_unchanged(r, _node(source_url=DOC_A))
     assert pdp.asked == [DOC_A]
 
 
@@ -178,13 +192,13 @@ def test_every_source_must_be_readable(client, monkeypatch):
 def test_both_sources_readable_is_a_200(client, monkeypatch):
     pdp = _arrange(monkeypatch, _node(source_url=DOC_A, doc_id=DOC_B),
                    _Pdp(readable={DOC_A, DOC_B}))
-    assert client.get("/graph/node/x").status_code == 200
+    _returned_unchanged(client.get("/graph/node/x"), _node(source_url=DOC_A, doc_id=DOC_B))
     assert pdp.asked == [DOC_A, DOC_B]
 
 
 def test_a_node_with_only_its_own_uri_is_asked_as_a_document(client, monkeypatch):
     pdp = _arrange(monkeypatch, _node(uri=DOC_A), _Pdp(readable={DOC_A}))
-    assert client.get("/graph/node/x").status_code == 200
+    _returned_unchanged(client.get("/graph/node/x"), _node(uri=DOC_A))
     assert pdp.asked == [DOC_A]
 
 
@@ -222,8 +236,19 @@ def test_both_routes_refuse_a_reader_without_access(client, monkeypatch, path):
 @pytest.mark.parametrize("path", ["/graph/node/x", "/node_details/x"])
 def test_both_routes_return_a_readable_node(client, monkeypatch, path):
     _arrange(monkeypatch, _node(source_url=DOC_A), _Pdp(readable={DOC_A}))
-    r = client.get(path)
-    assert r.status_code == 200 and r.json()["properties"]["note"] == SENTINEL
+    _returned_unchanged(client.get(path), _node(source_url=DOC_A))
+
+
+@pytest.mark.parametrize("authz_id", ["", "   ", None])
+def test_a_caller_with_a_blank_authz_id_is_refused_without_asking(client, monkeypatch, authz_id):
+    missing = _missing(client, monkeypatch)
+    asked = []
+    yes_to_anyone = lambda url, json=None, timeout=None, **kw: (asked.append(json["subject_id"]),
+                                                                _Resp({"check": True}))[1]
+    _arrange(monkeypatch, _node(source_url=DOC_A), yes_to_anyone)
+    gateway.app.dependency_overrides[gateway.get_current_user] = lambda: _user(authz_id)
+    _withheld(client.get("/graph/node/x"), missing)
+    assert asked == []
 
 
 def test_a_missing_node_is_a_404_with_its_body(client, monkeypatch):
