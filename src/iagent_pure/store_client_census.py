@@ -105,13 +105,15 @@ ROOTS = (("agent_fleet",), ("src", "iagent"))
 # reads the interface from the SDK and the class from the file, so an entry cannot hide a direct
 # client. "owed" lists interface methods the adapter does not define yet; the same test fails
 # when a listed method is defined, or an unlisted one is missing, so the list only shrinks.
+# 2026-12-18: the pin to SDK 0.9.33 widened MeshVectorsWriter with write_with_payload. The pin
+# PR (#850) records it as owed; the registrar conversion (#852) defines it and retires the debt.
 # Keys are files, as paths relative to the repo root, never bare file names: the same name in
 # another engine is still counted.
 PROVIDER_ADAPTER_EXCLUSIONS: dict[str, dict[str, object]] = {
     "agent_fleet/utils/mesh_writers/neo4j_graph.py": {
         "implements": "MeshGraphWriter", "owed": ("delete_node", "has_node")},
     "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
-        "implements": "MeshVectorsWriter", "owed": ("has",)},
+        "implements": "MeshVectorsWriter", "owed": ("has", "write_with_payload")},
     "agent_fleet/ontology_service/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
     "agent_fleet/utils/mesh_vectors.py": {"implements": "MeshVectors", "owed": ()},
     "agent_fleet/ontology_service/mesh_ontology.py": {"implements": "MeshOntology", "owed": ()},
