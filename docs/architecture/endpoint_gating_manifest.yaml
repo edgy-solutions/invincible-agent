@@ -2933,19 +2933,19 @@ services:
       - method: GET
         path: /node_details/{node_id}
         identity: get_current_user
-        gate: none
+        gate: "can_read on every attributable source (source_url, doc_id; else the node's own uri); always on"
         exposes: gated-content
         consumers: [cortex-ui NodeInspector]
-        class: ungated_by_accident
-        justification: "FINDING: authenticated but NO content gate — raw Neo4j node ALL-properties for any caller-supplied id; effectively read-anything-in-the-graph. (Auth required, so lower severity than the unauthenticated routes.)"
+        class: gated
+        justification: "labels and properties go only to a caller whose authz_id passes can_read on the document of every attributable source (source_url and doc_id, else the node's own uri), each asked of the PDP; a node with no attributable source, or with one source unreadable, answers exactly as a missing node does (404, same body); an unreachable or malformed PDP answer is 503. Not behind ENABLE_AGENTIC_AUTH."
       - method: GET
         path: /graph/node/{node_id}
         identity: get_current_user
-        gate: none
+        gate: "can_read on every attributable source (source_url, doc_id; else the node's own uri); always on"
         exposes: gated-content
         consumers: [cortex-ui NodeInspector]
-        class: ungated_by_accident
-        justification: "FINDING: same as /node_details — authenticated, no content gate, returns any node's full properties"
+        class: gated
+        justification: "same handler and gate as /node_details/{node_id}: can_read on every attributable source; a withheld node answers as a missing one (404)."
       - method: POST
         path: /compile
         identity: get_current_user

@@ -14902,13 +14902,95 @@ async def health():
 # Deep Inspection (Neo4j Proxy)
 # ══════════════════════════════════════════════════════════
 
+_UNKNOWN_DOCUMENT = "Unknown Document"
+
+
+def _graph_node_sources(props: dict) -> list[str]:
+    """The documents a graph node is attributable to.
+
+    The explicit source fields `source_url` and `doc_id` come first: every one present as a
+    non-blank string, in that order, without duplicates. The literal "Unknown Document" is no
+    source (engine W reads it the same way). When there are none, the node's own `uri` is the one
+    source (engine E's rule: the node is the document). Otherwise the node has no attributable
+    source and the list is empty."""
+    props = props if isinstance(props, dict) else {}
+
+    def _usable(value) -> str:
+        text = value.strip() if isinstance(value, str) else ""
+        return "" if text == _UNKNOWN_DOCUMENT else text
+
+    found: list[str] = []
+    for field in ("source_url", "doc_id"):
+        text = _usable(props.get(field))
+        if text and text not in found:
+            found.append(text)
+    if found:
+        return found
+    own = _usable(props.get("uri"))
+    return [own] if own else []
+
+
+def _can_read_graph_source(subject: str, source_id: str) -> bool:
+    """Ask the PDP whether `subject` has `can_read` on the `document` `source_id`: the same check
+    as engine W's `_can_read_document`. An empty subject or source is a no, a 404 is a no, and a
+    defect here is a no. A directory that is unconfigured, cannot be reached, answers a non-2xx
+    or answers malformed is the outage class: 503, never a 403."""
+    if not subject or not source_id:
+        return False
+    base = os.getenv("TOPAZ_DIRECTORY_URL", "").strip()
+    if not base:
+        raise HTTPException(status_code=503, detail={"error": "authorization_unconfigured"})
+    try:
+        from agent_fleet.utils.pdp_answer import check_answer
+        r = httpx.post(
+            f"{base.rstrip('/')}/api/v3/directory/check",
+            json={
+                "object_type": "document",
+                "object_id": source_id,
+                "relation": "can_read",
+                "subject_type": "user",
+                "subject_id": subject,
+            },
+            timeout=5.0,
+        )
+        if r.status_code == 404:
+            return False
+        r.raise_for_status()
+        return check_answer(r)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=503, detail={"error": "authorization_unavailable"}
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 - fail closed on a defect
+        logger.error("graph source read check failed (%s)", type(exc).__name__)
+        return False
+
+
+def _graph_node_not_found(node_id: str) -> JSONResponse:
+    """The one answer for a node that is missing and for a node the caller may not read: the same
+    404 status and the same body, so the answer does not tell the two apart."""
+    return JSONResponse(status_code=404, content={
+        "_metadata": {"uri": node_id, "status": "NOT_FOUND"},
+        "error": "No matching node found in the graph database for this identifier.",
+    })
+
+
 @app.get("/node_details/{node_id}")
 @app.get("/graph/node/{node_id}")
 async def get_node_details(node_id: str, current_user: User = Depends(get_current_user)):
     """
-    Directly query the Neo4j Graph Database for a specific node ID.
-    Used by the frontend NodeInspector to prove data provenance.
+    Query the Neo4j graph for a specific node ID (used by the frontend NodeInspector to show
+    data provenance).
+
+    The node's labels and properties go only to a caller who may read every attributable source
+    of the node: `source_url` and `doc_id`, else the node's own `uri` (`_graph_node_sources`).
+    Each source is checked as `can_read` on a `document` (`_can_read_graph_source`). A node with
+    no attributable source, or with a source the caller may not read, answers exactly as a missing
+    node does (`_graph_node_not_found`: 404, same body); an authorizer that cannot answer is a 503.
+    The gate is always on.
     """
+    from starlette.concurrency import run_in_threadpool
+
     try:
         # Some Data bindings might be S1000D Data Modules or normal graph IDs
         with neo4j_driver.session() as session:
@@ -14923,25 +15005,36 @@ async def get_node_details(node_id: str, current_user: User = Depends(get_curren
             record = result.single()
 
             if not record:
-                return {
-                    "_metadata": {"uri": node_id, "status": "NOT_FOUND"},
-                    "error": "No matching node found in the graph database for this identifier."
-                }
+                return _graph_node_not_found(node_id)
 
-            return {
-                "_metadata": {
-                    "uri": node_id,
-                    "type": "Neo4j Node",
-                    "retrieved_at": datetime.now(timezone.utc).isoformat()
-                },
-                "labels": record["labels"],
-                "properties": record["properties"]
-            }
+            labels, properties = record["labels"], record["properties"]
+
+        sources = _graph_node_sources(properties)
+        if not sources:
+            logger.info("graph node withheld: no attributable source")
+            return _graph_node_not_found(node_id)
+        subject = (current_user.authz_id or "").strip()
+        for source in sources:
+            if not await run_in_threadpool(_can_read_graph_source, subject, source):
+                logger.info("graph node withheld: a source is not readable by the caller")
+                return _graph_node_not_found(node_id)
+
+        return {
+            "_metadata": {
+                "uri": node_id,
+                "type": "Neo4j Node",
+                "retrieved_at": datetime.now(timezone.utc).isoformat()
+            },
+            "labels": labels,
+            "properties": properties
+        }
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error("Failed to query Neo4j: %s", exc)
         return {
             "_metadata": {"uri": node_id, "status": "ERROR"},
-            "error": str(exc)
+            "error": "The graph database query failed."
         }
 
 
