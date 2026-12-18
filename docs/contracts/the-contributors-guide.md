@@ -95,7 +95,7 @@ The real-dataset guide (its section 8) lists the rows of `policyOverlay.componen
 `fin_export_profiles/` and `fin_instances/`. Those are covered in [finance-overlays.md](finance-overlays.md).
 
 Each directory is read when the engine starts. For the variance-selection directory, a directory that
-does not exist is treated as empty and logged as a warning, not refused (`variance_selection.py:249`,
+does not exist is treated as empty and logged as a warning, not refused (`agent_fleet/finance_agent/variance_selection.py::load_selections`,
 in code), several directories in one variable are separated by `os.pathsep` (`:` in the pods), and a later directory's row for the
 same program replaces the earlier one. The other directories follow the rules in
 [finance-overlays.md](finance-overlays.md); this guide has not re-checked each of them.
@@ -150,7 +150,7 @@ dataset series row or a state row are built. Everything about an algorithm's out
 The contract declares which columns are dimensions; the engine never decides.
 
 A series or state row that opts in (section 3.4) offers these columns, in this order
-(`grouping.py:37`, `declared_dimensions`, in code):
+(`agent_fleet/finance_agent/grouping.py::declared_dimensions`, in code):
 
 1. the `hierarchy` levels;
 2. the columns in the contract's `dimensions`;
@@ -237,7 +237,7 @@ periods:
 something. A cost for one cost element can be added across cost elements, work packages and periods, so
 it lists all three. Grouping adds up (collapses) every grain column you did not group by, so **a column is
 refused for a grouping if it is not additive over a column that grouping collapses.** A column with no
-`additive_over` is additive over nothing (`grouping.py:127`, `check_additive`, in code). A state read
+`additive_over` is additive over nothing (`agent_fleet/finance_agent/grouping.py::check_additive`, in code). A state read
 is of one version, so its grouping collapses nothing over the version column; the amounts need not list it.
 
 Worked, with the contract above, for a series row that sums `bcwp` per period:
@@ -546,7 +546,7 @@ report are not.
 `policyOverlay` clones your policy repo at one pinned ref and copies the named directories into the pods
 (real-dataset guide, section 8). The chart's own comment says the ref is "a full commit sha or a tag (a
 branch name is refused at clone)", and a missing ref is refused at render
-(`helm/invincible-agent/templates/_helpers.tpl:795`). A full 40-character sha is compared after checkout
+(`helm/invincible-agent/templates/_helpers.tpl::invincible-agent.policyOverlayActive`). A full 40-character sha is compared after checkout
 and a mismatch stops the pod's start. A changed ref changes the pod template and rolls the pods that use
 it. The pods mount the copied directories read-only.
 

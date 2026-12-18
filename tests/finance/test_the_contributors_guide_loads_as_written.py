@@ -12,7 +12,8 @@ text at test time (nothing is copied here) and checks each against the code:
   grouped question, and (control) refuses `not_additive` once `bcwp`'s `additive_over` is cut;
 - the selection file loads through the real loader;
 - every quoted refusal's fragments are inside a definition the comment beside it names (a function, a class, a
-  module constant or a template `define`), and no cite names a line number;
+  module constant or a template `define`), no cite names a line number, in a comment or in prose, and every
+  prose `path::Name` names one definition;
 - the two numbers equal `grouping.MAX_GROUPS` and `grouping.MAX_GROUP_BY`.
 """
 
@@ -338,7 +339,25 @@ def cite_problems(text: str, read=_repo_file) -> list[str]:
 _LOOKS_LIKE_A_CITE = re.compile(r"<!-- \S+?\.(?:py|tpl):")
 _LINE_CITE = re.compile(r"<!-- \S+?\.(?:py|tpl):\d")
 # prose that places code by line drifts the same way: "`.../measure_verbs.py`, around line 1210" was 110 lines off
-_PROSE_LINE = re.compile(r"\.(?:py|tpl)`?[,:]? (?:around |near |at |on )?lines? \d")
+# and so does `grouping.py:127` written in prose (four of those survived the first pass, all four then accurate)
+_PROSE_LINE = re.compile(r"\.(?:py|tpl)(?::\d|`?[,:]? (?:around |near |at |on )?lines? \d)")
+# a prose cite by name, `path::Name`: the name must resolve exactly as a comment's does
+_PROSE_NAME = re.compile(r"`(\S+?\.(?:py|tpl))::([\w.\-]+)`")
+
+
+def prose_name_problems(text: str, read=_repo_file) -> list[str]:
+    """Every prose `path::Name` whose path does not exist or whose name is not defined exactly once there."""
+    bad = []
+    for n, line in enumerate(text.splitlines(), 1):
+        for path, name in _PROSE_NAME.findall(line):
+            try:
+                got = definitions(path, read(path)).get(name, [])
+            except OSError:
+                bad.append(f"guide line {n}: {path} does not exist")
+                continue
+            if len(got) != 1:
+                bad.append(f"guide line {n}: {name} is defined {len(got)} times in {path}")
+    return bad
 
 
 def line_cites(text: str) -> list[int]:
@@ -373,6 +392,25 @@ def test_every_quoted_refusal_is_inside_a_definition_its_comment_names():
 
 def test_no_cite_names_a_line_number():
     assert line_cites(guide_text()) == []
+
+
+def test_every_prose_cite_names_one_definition():
+    text = guide_text()
+    assert len(_PROSE_NAME.findall(text)) >= 4, "the prose cites by name were not found: a regex that matches nothing"
+    assert prose_name_problems(text) == []
+
+
+def test_a_prose_cite_by_line_or_by_a_missing_name_is_refused():
+    text = guide_text()
+    prose = "`agent_fleet/finance_agent/grouping.py::check_additive`"
+    assert text.count(prose) == 1
+    at = text[:text.index(prose)].count("\n") + 1
+    # the `file:NNN` form in prose, as four cites were written before
+    assert line_cites(text.replace(prose, "`grouping.py:127`")) == [at]
+    assert line_cites(text.replace(prose, "`agent_fleet/finance_agent/grouping.py:127`")) == [at]
+    # a name that is gone
+    assert prose_name_problems(text.replace(prose, "`agent_fleet/finance_agent/grouping.py::no_such_name`")) == [
+        f"guide line {at}: no_such_name is defined 0 times in agent_fleet/finance_agent/grouping.py"]
 
 
 # controls: each edits the REAL guide text (or feeds the real checker synthetic source) and must be refused by name
