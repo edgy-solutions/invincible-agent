@@ -45,7 +45,6 @@ import time
 # The ONE authenticated registration transport (SDK v0.3.0). Carries the retry semantics
 # that used to live in this file — see the note at the call site for why the move went this
 # direction and not the other.
-from iagent_mesh.registration_transport import RegistrationResult as _TransportResult
 from iagent_mesh.registration_transport import register_with_mesh
 from typing import Iterable, Optional
 
@@ -657,6 +656,12 @@ def _no_registrar(verb: str, component: str) -> RegistrationResult:
     raised, and not recorded as a component: a deployment with no registrar had no readiness
     entry for these before the direct emit was deleted, and it has none now.
     """
+    # Imported here, not at the top: this module's import needs only `register_with_mesh`,
+    # as it did before, and callers that stub the transport stub that one name.
+    from iagent_mesh.registration_transport import (
+        RegistrationResult as _TransportResult,
+    )
+
     announced = _TransportResult(registered=False, reason=NO_REGISTRAR_REASON)
     logger.error(
         "❌ %s — registration is on (MESH_REGISTER_ON_STARTUP) and nothing was written "

@@ -65,7 +65,7 @@ docs:runbook-adding-an-engine a mesh:DocPage ;
   mesh:doc_kind "how-to" ;
   mesh:audience_hint "ARCHITECT" ;
   mesh:source "docs/pages/50289ac01e2a44a3c0e32a94cdfd2d2f51db7433fba9e427566ef9c8af5b9aa6/adding-an-engine.md" ;
-  mesh:source_committed_at "2026-12-12T09:32:51-06:00" ;
+  mesh:source_committed_at "2026-12-17T21:37:40-06:00" ;
   mesh:body_sha "50289ac01e2a44a3c0e32a94cdfd2d2f51db7433fba9e427566ef9c8af5b9aa6" ;
   mesh:explains mesh:resolveInstance ,
     mesh:enumerateInstances ,

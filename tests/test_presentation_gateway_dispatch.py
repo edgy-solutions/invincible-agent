@@ -93,12 +93,14 @@ def test_the_two_422_classes_are_NOT_the_same():
 
 @pytest.mark.parametrize("status", [None, 500, 502, 503])
 def test_non_422_failures_are_unreachable(status):
-    """Transport and credential failures are the ONLY class where direct emit is
-    a genuine stopgap, so they must not be conflated with a refusal."""
+    """Transport and credential failures are their own class, repaired at the network or
+    the mint, so they must not be conflated with a refusal. There is no direct emit to fall
+    back on, and the detail no longer offers one."""
     m = _mod()
     cls, detail = m._classify_gateway_refusal(status, "connection refused")
     assert cls == "gateway-unreachable"
-    assert "stopgap" in detail
+    assert "REPAIR: network or mint" in detail
+    assert "stopgap" not in detail
 
 
 # ── the dispatch: gateway first, and success writes ONCE ───────────────────
