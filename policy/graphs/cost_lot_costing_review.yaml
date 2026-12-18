@@ -26,10 +26,12 @@ description: >-
   One production lot's cost read three ways under a single rate vintage: the five-bucket
   decomposition, the ordered build-up from base cost to final price, and the applied-versus-
   estimating rate comparison, each citing the artifact it came from. Answers whether a lot's
-  costing hangs together and where the three views disagree. NOT any single one of those
-  measures — it composes them, and it calls costLotBreakdown, costPriceComposition and
-  costRateComparison to do it. OWNS the phrasings: review this lot's costing, does the costing
-  hang together, walk me through this lot's cost, check the lot's pricing.
+  costing hangs together and where the three views disagree. Answers only a request to check
+  the costing as a whole; a question about one view — whether the rates moved, or are why a
+  lot came in over its quote — is that view's. NOT any single one of those measures — it
+  composes them, and it calls costLotBreakdown, costPriceComposition and costRateComparison
+  to do it. OWNS the phrasings: review this lot's costing, does the costing hang together,
+  walk me through this lot's cost, check the lot's costing end to end.
 input_uri: http://invincible-agent/cost#ProductionLot
 output_uri: http://invincible-agent/cost#LotCostingReview
 owner_persona: COST_ANALYST
@@ -39,7 +41,7 @@ cost_class: high
 requires_human_approval: false
 timeout_s: 120
 synonyms: ["review this lot's costing", "does the costing hang together",
-           "walk me through this lot's cost", "check the lot's pricing"]
+           "walk me through this lot's cost", "check the lot's costing end to end"]
 anti_synonyms: ["what is the unit price trend", "which suppliers are concentrated",
                 "how fast are we spending"]
 
