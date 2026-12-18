@@ -1,0 +1,77 @@
+# Direct store calls only fall: the census against its committed baseline, on every PR that can move it.
+#
+# WIRED TO pull_request, WHICH DEPARTS FROM docs/plans/no-ci-gate-on-the-suite.md's dispatch-only
+# rule ON THE ARCHITECT'S ORDER: "make the census a ratchet: CI fails if any engine's
+# direct-call count rises above the committed baseline, and the baseline is lowered in the PR that
+# removes calls." The subject is one test directory: hermetic, no cluster, no network, no model
+# call. It counts the direct store clients and calls in the PR's tree and compares each engine's
+# count with tests/sdk_adoption/direct_store_baseline.json.
+#
+# Two tests carry the ratchet. A count above the baseline fails, and names the file and line.
+# A count BELOW the baseline fails too, until the PR lowers the baseline
+# (scripts/store_client_census.py --write): a fall that is not written down can be spent again.
+#
+# No base-branch filter, so a stacked lane PR gets it too. The path filter is the two trees the
+# census walks (agent_fleet and src), the census itself and its baseline.
+#
+# THE FALLBACK IS PRE-COMMITTED: if this goes red for an environment reason even once, demote it
+# to `workflow_dispatch` and say so in the packet.
+#
+# The last step fails a run whose tests skipped or number fewer than the file defines: a job that
+# skips everything must not read as green.
+
+name: direct store ratchet
+
+on:
+  pull_request:
+    paths:
+      - "agent_fleet/**"
+      - "src/**"
+      - "scripts/store_client_census.py"
+      - "tests/sdk_adoption/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/direct-store-ratchet.yml"
+  workflow_dispatch:
+
+jobs:
+  direct-store-ratchet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v5
+
+      - name: install
+        # The extra is required: the SDK's interfaces, which the exclusion list is checked
+        # against, live in it.
+        run: uv sync --locked --extra agent-fleet
+
+      - name: no engine's direct store count is above or below its baseline
+        run: |
+          set -u
+          rc=0
+          uv run pytest tests/sdk_adoption -q -rf --junitxml=direct-store.xml || rc=$?
+          echo "pytest exit code: $rc"
+          exit "$rc"
+
+      - name: the run really ran every test
+        run: |
+          set -u
+          expected="$(cat tests/sdk_adoption/test_*.py | grep -c '^def test_')"
+          uv run python - "$expected" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          expected = int(sys.argv[1])
+          cases = list(ET.parse("direct-store.xml").getroot().iter("testcase"))
+          skipped = [c.get("name") for c in cases if c.find("skipped") is not None]
+          if skipped:
+              sys.exit(f"skipped tests read as green: {skipped}")
+          if len(cases) < expected:
+              sys.exit(f"ran {len(cases)} tests, the files define {expected}")
+          print(f"ok: {len(cases)} tests, none skipped")
+          PY
