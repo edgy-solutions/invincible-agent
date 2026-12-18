@@ -61,27 +61,64 @@ module with three in-module callers and a seal that monkeypatches the global by 
 Measured 2026-09-15 against the configured endpoint: the response carries ``"model":
 "nomic-embed-text"``, unversioned. ``identity()`` therefore returns ``None`` for the version, which
 ``CollectionMarker`` treats as a state rather than as a value to invent.
+
+── THE 0.9.33 SURFACE: PAYLOAD, KEY, `has`, EMBED REUSE ──────────────────
+``write_with_payload`` stores the caller's properties beside the text in ONE whole-object write: a
+second write replaces every property, so a key the caller stops sending is gone. The writer's own
+properties (``mesh_id``, ``domains``, ``embed_key`` and the collection's text property) are
+reserved, and a payload naming one is refused before the store is touched.
+
+The text is stored under ``text`` unless the collection is listed in ``text_properties`` (the
+registrar's Predicate collection stores it as ``search_text``, the name its reader searches), so
+the text is stored once and never copied into the payload.
+
+A row's key is its id when the id is a canonical lower-case UUID, and is derived from
+``(collection, id)`` otherwise. ``has`` reads whether that key is present and answers ``empty``
+for an absent row or an absent collection.
+
+A write whose embed key (requested model, document prefix, exact text) matches the key stored on
+the row, where the row holds a vector, reuses that vector and calls no embedder. ``relocate``
+clears the stored key, because a supplied vector was not produced from the text; a vectorless
+write stores none. ⚠ The key covers the REQUESTED model name, not the served version or the
+dimension: a model swapped behind an unchanged name reuses the old vector.
 """
 
 from __future__ import annotations
 
+import hashlib
 import time
 import uuid
-from typing import Any, Optional, Sequence
+from datetime import datetime
+from typing import Any, Mapping, Optional, Sequence
 
 from iagent_mesh.interfaces import (
     MESH_COLLECTION_META,
     Initiator,
     collection_marker,
 )
+from iagent_mesh.results import MeshResult
 from iagent_mesh.write_results import MeshWriteResult
 
 try:  # container flat layout
-    from utils.embed import embed_document, observe_query_embedding
-    from utils.weaviate_utils import named_vector, named_vector_config
+    from utils.embed import (
+        DOCUMENT_PREFIX,
+        embed_document,
+        embed_model_name,
+        observe_query_embedding,
+    )
+    from utils.weaviate_utils import VECTOR_SPACE, named_vector, named_vector_config
 except ImportError:  # pragma: no cover — import path differs by runtime
-    from agent_fleet.utils.embed import embed_document, observe_query_embedding
-    from agent_fleet.utils.weaviate_utils import named_vector, named_vector_config
+    from agent_fleet.utils.embed import (
+        DOCUMENT_PREFIX,
+        embed_document,
+        embed_model_name,
+        observe_query_embedding,
+    )
+    from agent_fleet.utils.weaviate_utils import (
+        VECTOR_SPACE,
+        named_vector,
+        named_vector_config,
+    )
 
 __all__ = ["FleetEmbedder", "WeaviateVectorsWriter"]
 
@@ -120,16 +157,54 @@ _TRANSPORT = frozenset({
 })
 
 
-def _row_uuid(collection: str, id: str) -> uuid.UUID:
-    """The deterministic object id for a caller-supplied logical ``id``.
+#: The properties this writer sets on every object, besides the text property (which is configured
+#: per collection). A payload carrying one of these names is refused.
+_ID_PROPERTY = "mesh_id"
+_DOMAINS_PROPERTY = "domains"
+_EMBED_KEY_PROPERTY = "embed_key"
+_DEFAULT_TEXT_PROPERTY = "text"
 
-    Weaviate addresses objects by UUID, and the ruling is that the CALLER supplies the id. The two
-    are reconciled the way the registrar already does it — ``uuid5`` over a known name string — so
-    the same logical id always maps to the same object and a re-write REPLACES rather than
-    duplicating. The collection is part of the name so the same logical id in two collections does
-    not collide into one uuid.
+
+def _row_uuid(collection: str, id: str) -> uuid.UUID:
+    """How an ``id`` becomes the object's key. The same rule in every method (SDK v0.9.33).
+
+    An ``id`` that is already a UUID in canonical lower-case form is the key, unchanged. That is
+    what lets a collection written under another derivation (the registrar's Predicate rows) keep
+    its keys: the caller passes each row's existing key as ``id``.
+
+    Any other ``id`` is derived: ``uuid5`` over ``"<collection>/<id>"``. The collection is part
+    of the name so the same id in two collections does not collide. This derivation never changes.
     """
+    try:
+        as_key = uuid.UUID(id)
+    except (ValueError, AttributeError, TypeError):
+        as_key = None
+    if as_key is not None and str(as_key) == id:
+        return as_key
     return uuid.uuid5(uuid.NAMESPACE_DNS, f"{collection}/{id}")
+
+
+def _payload_refusal(payload: Mapping[str, Any], reserved: frozenset) -> str | None:
+    """Why this payload is refused, naming the key, or ``None`` when every key and value is fine."""
+    for key, value in payload.items():
+        if key in reserved:
+            return (
+                f"payload key {key!r} is one of this writer's own properties "
+                f"({', '.join(sorted(reserved))}); a caller does not set it"
+            )
+        if isinstance(value, (str, bool)):
+            continue
+        if isinstance(value, datetime):
+            if value.tzinfo is None or value.utcoffset() is None:
+                return f"payload key {key!r} holds a datetime with no timezone"
+            continue
+        if isinstance(value, (tuple, list)) and all(isinstance(v, str) for v in value):
+            continue
+        return (
+            f"payload key {key!r} holds a {type(value).__name__}; a payload value is a string, "
+            f"a bool, a datetime with a timezone, or a list of strings"
+        )
+    return None
 
 
 class FleetEmbedder:
@@ -138,6 +213,21 @@ class FleetEmbedder:
     def __init__(self, *, timeout: float = 30.0, probe_text: str = "iagent embed probe") -> None:
         self._timeout = timeout
         self._probe_text = probe_text
+
+    def embed_key(self, text: str) -> str:
+        """The embed key for ``text``, computed WITHOUT a request to the endpoint.
+
+        It covers the text, the document prefix and the REQUESTED model name. It does not cover
+        the model's version or the dimension: learning either is a live request
+        (:meth:`identity`), and a reuse must work while the endpoint is down. A change of
+        dimension or version under an unchanged model name is therefore not seen by this key.
+
+        Byte-identical to the key the registrar has stored on Predicate rows since it began
+        reusing embeds, so those rows keep reusing through this writer.
+        """
+        return hashlib.sha256(
+            f"{embed_model_name()}\n{DOCUMENT_PREFIX}{text}".encode()
+        ).hexdigest()
 
     def embed(self, text: str) -> Sequence[float]:
         """The DOCUMENT-prefixed vector for this text. See the module docstring on prefixes."""
@@ -172,6 +262,7 @@ class WeaviateVectorsWriter:
         embedder: Any,
         written_by: str = _DEFAULT_WRITTEN_BY,
         meta_collection: str = MESH_COLLECTION_META,
+        text_properties: Mapping[str, str] | None = None,
     ) -> None:
         if client is None:
             raise ValueError("client is None — a writer with nowhere to write is not a writer")
@@ -197,6 +288,58 @@ class WeaviateVectorsWriter:
         #: rather than at a constant: a number invented here would become this fleet's next
         #: independently-invented dimension, which is a defect already measured on this codebase.
         self._observed_dimension: Optional[int] = None
+        #: Which property holds the text, per collection. ``text`` unless the collection is named
+        #: here: a collection another reader already searches keeps the property that reader reads
+        #: (the Predicate collection's is ``search_text``), and the text is stored once.
+        self._text_properties = dict(text_properties or {})
+        for name, prop in self._text_properties.items():
+            if not (prop or "").strip():
+                raise ValueError(f"text property for collection {name!r} is empty")
+        #: How many writes through THIS writer reused a stored vector and did not embed.
+        self.embeds_reused = 0
+
+    def _text_property(self, collection: str) -> str:
+        return self._text_properties.get(collection, _DEFAULT_TEXT_PROPERTY)
+
+    def _reserved(self, collection: str) -> frozenset:
+        """The property names this writer sets itself in ``collection``."""
+        return frozenset({
+            _ID_PROPERTY, _DOMAINS_PROPERTY, _EMBED_KEY_PROPERTY, self._text_property(collection),
+        })
+
+    def _embed_key_for(self, text: str) -> str | None:
+        """The embed key for ``text``, or ``None`` when the embedder cannot give one without
+        being called. With no key there is no reuse and none is stored: every write embeds."""
+        make = getattr(self._embedder, "embed_key", None)
+        if make is None:
+            return None
+        try:
+            key = make(text)
+        except Exception:  # noqa: BLE001 — no key means no reuse, never a failed write
+            return None
+        return key if isinstance(key, str) and key else None
+
+    def _reusable_vector(self, collection: str, row_id: uuid.UUID, key: str) -> list | None:
+        """The stored vector, when the object at ``row_id`` holds one under an equal embed key.
+
+        ONE read, of the properties and the vector together. A read that fails means "nothing to
+        reuse", not a failed write: the write then embeds, as it would for a new object.
+        """
+        try:
+            if not self._client.collections.exists(collection):
+                return None
+            old = self._client.collections.get(collection).query.fetch_object_by_id(
+                row_id, include_vector=True
+            )
+        except Exception:  # noqa: BLE001
+            return None
+        if old is None:
+            return None
+        properties = getattr(old, "properties", None) or {}
+        stored = (getattr(old, "vector", None) or {}).get(VECTOR_SPACE) or []
+        if properties.get(_EMBED_KEY_PROPERTY) == key and len(stored) > 0:
+            return list(stored)
+        return None
 
     # ── the two doors ───────────────────────────────────────────────────────────────────────
 
@@ -223,10 +366,75 @@ class WeaviateVectorsWriter:
         caller: an empty argument, a wrong-dimension vector, an embed that failed with no waiver.
         """
         initiator.require_person_or_delegate("vectors.write")
+        return self._write(
+            collection=collection, id=id, text=text, payload={}, domains=domains,
+            vector_required=vector_required,
+        )
 
+    def write_with_payload(
+        self,
+        initiator: Initiator,
+        *,
+        collection: str,
+        id: str,
+        text: str,
+        payload: Mapping[str, Any],
+        domains: Sequence[str] = (),
+        vector_required: bool = True,
+    ) -> MeshWriteResult:
+        """``write``, storing ``payload`` with the object (SDK v0.9.33).
+
+        Each write REPLACES the whole object: afterwards it holds this write's payload plus this
+        writer's own properties, and a key an earlier write carried and this one omits is gone.
+
+        Refused before the store is touched, with a detail naming the key: a key this writer sets
+        itself (``mesh_id``, ``domains``, ``embed_key`` and the collection's text property), and a
+        value that is not a string, a bool, a datetime with a timezone, or a list of strings.
+
+        The gate raises rather than returning ``refused`` — see :meth:`write`.
+        """
+        initiator.require_person_or_delegate("vectors.write_with_payload")
+        return self._write(
+            collection=collection, id=id, text=text, payload=payload, domains=domains,
+            vector_required=vector_required,
+        )
+
+    def _write(
+        self,
+        *,
+        collection: str,
+        id: str,
+        text: str,
+        payload: Mapping[str, Any],
+        domains: Sequence[str],
+        vector_required: bool,
+    ) -> MeshWriteResult:
         for label, value in (("collection", collection), ("id", id), ("text", text)):
             if not (value or "").strip():
                 return MeshWriteResult.refused(f"{label} is empty")
+        if not isinstance(payload, Mapping):
+            return MeshWriteResult.refused(
+                f"payload is a {type(payload).__name__}, not a mapping of property names to values"
+            )
+        refusal = _payload_refusal(payload, self._reserved(collection))
+        if refusal is not None:
+            return MeshWriteResult.refused(refusal)
+
+        # EMBED REUSE. The key is computed without calling the embedder, and the stored object is
+        # read BEFORE the embedder is asked for anything: a write that needs no embedding must
+        # complete while the embed endpoint is down.
+        embed_key = self._embed_key_for(text)
+        if embed_key is not None:
+            reused = self._reusable_vector(collection, _row_uuid(collection, id), embed_key)
+            if reused is not None:
+                self._observed_dimension = len(reused)
+                result = self._store(
+                    collection=collection, id=id, text=text, payload=payload, domains=domains,
+                    embedding=reused, embed_key=embed_key, degraded_detail=None,
+                )
+                if result.outcome == "written":
+                    self.embeds_reused += 1
+                return result
 
         vector: Optional[list[float]] = None
         embed_detail: Optional[str] = None
@@ -243,12 +451,16 @@ class WeaviateVectorsWriter:
                     f"without its vector is present, countable and unretrievable by vector search "
                     f"— pass vector_required=False to accept that state deliberately."
                 )
+            # No embed key is stored with a vectorless object: there is no vector for a later
+            # write to reuse.
             return self._store(
                 collection=collection,
                 id=id,
                 text=text,
+                payload=payload,
                 domains=domains,
                 embedding=None,
+                embed_key=None,
                 degraded_detail=(
                     f"stored without a vector by waiver (vector_required=False): "
                     f"{embed_detail or 'the embedder returned an empty vector'}. This row needs a "
@@ -262,8 +474,8 @@ class WeaviateVectorsWriter:
         self._observed_dimension = len(vector)
 
         return self._store(
-            collection=collection, id=id, text=text, domains=domains, embedding=vector,
-            degraded_detail=None,
+            collection=collection, id=id, text=text, payload=payload, domains=domains,
+            embedding=vector, embed_key=embed_key, degraded_detail=None,
         )
 
     def relocate(
@@ -323,7 +535,14 @@ class WeaviateVectorsWriter:
                     f"no row {id!r} in {collection!r} to relocate — relocate() moves the vector of "
                     f"an existing row; creating one is write()'s job, which would also embed it"
                 )
-            handle.data.update(uuid=row_id, vector=named_vector(supplied))
+            # The embed key is cleared in the same update: this vector did not come from the
+            # embedder, so a later write of the same text must embed and not reuse it. An empty
+            # key equals no key a write computes.
+            handle.data.update(
+                uuid=row_id,
+                properties={_EMBED_KEY_PROPERTY: ""},
+                vector=named_vector(supplied),
+            )
         except Exception as exc:  # noqa: BLE001 — classified in _classify
             return self._classify(exc)
         return MeshWriteResult.written()
@@ -351,6 +570,30 @@ class WeaviateVectorsWriter:
             return self._classify(exc)
         return MeshWriteResult.written()
 
+    def has(self, initiator: Initiator, *, collection: str, id: str) -> MeshResult:
+        """Does an object at ``id`` exist in ``collection``? ``answered`` with one row when it
+        does, ``empty`` when it does not (an absent collection holds no object), and ``failed`` or
+        ``unreachable`` when the store could not say. The id becomes a key as it does in
+        :meth:`write`. The collection is never created here.
+        """
+        initiator.require_person_or_delegate("vectors.has")
+        for label, value in (("collection", collection), ("id", id)):
+            if not (value or "").strip():
+                return MeshResult.failed(f"{label} is empty")
+        try:
+            if not self._client.collections.exists(collection):
+                return MeshResult.empty()
+            present = self._client.collections.get(collection).data.exists(
+                uuid=_row_uuid(collection, id)
+            )
+        except Exception as exc:  # noqa: BLE001 — classified, never read as absent
+            detail = f"{type(exc).__name__}: {exc}"
+            if isinstance(exc, OSError) or type(exc).__name__ in _TRANSPORT:
+                return MeshResult.unreachable(detail)
+            return MeshResult.failed(detail)
+        return MeshResult.answered([{"collection": collection, "id": id}]) if present \
+            else MeshResult.empty()
+
     # ── the store, and the marker written in the same act that creates the collection ───────
 
     def _store(
@@ -359,6 +602,7 @@ class WeaviateVectorsWriter:
         collection: str,
         id: str,
         text: str,
+        payload: Mapping[str, Any],
         domains: Sequence[str],
         # NAMED `embedding`, NOT `vector`, AND THE SEAL IS WHY. `tests/routing/
         # test_a_vector_is_written_where_the_search_looks.py` collects every `vector=` expression in
@@ -368,16 +612,26 @@ class WeaviateVectorsWriter:
         # keeps the matcher's population exactly the writes, rather than teaching the matcher about
         # this module's internals.
         embedding: Optional[Sequence[float]],
+        embed_key: str | None,
         degraded_detail: Optional[str],
     ) -> MeshWriteResult:
         try:
             created = self._ensure_collection(collection)
             handle = self._client.collections.get(collection)
             row_id = _row_uuid(collection, id)
-            write_kwargs: dict[str, Any] = {
-                "uuid": row_id,
-                "properties": {"mesh_id": id, "text": text, "domains": list(domains)},
+            # The payload first, this writer's own properties after it. A payload cannot carry
+            # one of their names (refused in `_write`), so nothing here overwrites a caller's key.
+            properties: dict[str, Any] = {
+                key: list(value) if isinstance(value, (tuple, list)) else value
+                for key, value in payload.items()
             }
+            properties[_ID_PROPERTY] = id
+            properties[self._text_property(collection)] = text
+            properties[_DOMAINS_PROPERTY] = list(domains)
+            # Stored only beside a vector the embedder made (or one reused under the same key).
+            if embedding is not None and embed_key is not None:
+                properties[_EMBED_KEY_PROPERTY] = embed_key
+            write_kwargs: dict[str, Any] = {"uuid": row_id, "properties": properties}
             # The key is OMITTED rather than set to None in the waived case: `named_vector(None)`
             # returns None by design, and passing `vector=None` into the client would be a third
             # state next to "addressed" and "absent" for no one's benefit. The call is written
