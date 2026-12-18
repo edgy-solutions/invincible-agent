@@ -62,13 +62,24 @@ except ImportError:
 # query and returns a persona-typed GraphExpertResponse.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # OWNERSHIP (the architect, 2026-12-17 and 2026-12-18): the graph owns what a procedure
+    # contains or tells you to do, and its line claims those phrasings IN WORDS ("how do I",
+    # "how to", "walk me through", steps, tools, warnings). explain's line gave them up in the
+    # same PR. Measured on D (12-18): with explain's claim gone and nothing said here, the
+    # classifier answered UNKNOWN on step and procedure questions ("none of the available verbs
+    # are designed to provide procedural steps"). Full stops only: "; " separates the enum
+    # description's elements. All three registrations below carry this text byte for byte.
     register_engine_to_mesh(
         mint=engine_mint(client_id="iagent-engine-e", secret_env="ENGINE_E_CLIENT_SECRET"),
         name="engine_e_neo4j_expert",
         description=(
-            "Knowledge graph expert. Runs a smolagents CodeAgent over Neo4j "
-            "(execute_cypher, get_graph_schema, search_manual_text) with "
-            "Restate-durable execution and mem0 long-term memory."
+            "Knowledge graph expert for the maintenance manuals. Answers what "
+            "a procedure contains or tells you to do: its steps, tools, "
+            "warnings and figures, and questions of the form 'how do I …', "
+            "'how to …' and 'walk me through …' a maintenance task. Runs a "
+            "smolagents CodeAgent over Neo4j (execute_cypher, "
+            "get_graph_schema, search_manual_text) with Restate-durable "
+            "execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
         capability="knowledge-lookup",
@@ -140,9 +151,13 @@ async def lifespan(app: FastAPI):
         # it.
         name="engine_e_neo4j_expert_procedure_step",
         description=(
-            "Knowledge graph expert. Runs a smolagents CodeAgent over Neo4j "
-            "(execute_cypher, get_graph_schema, search_manual_text) with "
-            "Restate-durable execution and mem0 long-term memory."
+            "Knowledge graph expert for the maintenance manuals. Answers what "
+            "a procedure contains or tells you to do: its steps, tools, "
+            "warnings and figures, and questions of the form 'how do I …', "
+            "'how to …' and 'walk me through …' a maintenance task. Runs a "
+            "smolagents CodeAgent over Neo4j (execute_cypher, "
+            "get_graph_schema, search_manual_text) with Restate-durable "
+            "execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
         capability="knowledge-lookup",
@@ -203,9 +218,13 @@ async def lifespan(app: FastAPI):
         # verb does, not which subject path reached it.
         name="engine_e_neo4j_expert_procedure_data_module",
         description=(
-            "Knowledge graph expert. Runs a smolagents CodeAgent over Neo4j "
-            "(execute_cypher, get_graph_schema, search_manual_text) with "
-            "Restate-durable execution and mem0 long-term memory."
+            "Knowledge graph expert for the maintenance manuals. Answers what "
+            "a procedure contains or tells you to do: its steps, tools, "
+            "warnings and figures, and questions of the form 'how do I …', "
+            "'how to …' and 'walk me through …' a maintenance task. Runs a "
+            "smolagents CodeAgent over Neo4j (execute_cypher, "
+            "get_graph_schema, search_manual_text) with Restate-durable "
+            "execution and mem0 long-term memory."
         ),
         verb="mesh:queryKnowledgeGraph",
         capability="knowledge-lookup",
