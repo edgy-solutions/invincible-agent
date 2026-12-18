@@ -1,11 +1,25 @@
 """Direct store clients per engine: the SDK adoption census, as a detector.
 
-A "direct" store client is an engine reaching Weaviate or Neo4j with the vendor library rather
-than through the SDK protocols (`MeshVectors`, `MeshGraph`). The detector walks a tree with `ast`,
-so comments, strings and docstrings never count. It counts two things per file:
+A "direct" store client is an engine reaching a store with the vendor library, or over HTTP by
+the store's own endpoint, rather than through the SDK protocols (`MeshVectors`, `MeshGraph`,
+`MeshOntology` and the writers). The detector walks a tree with `ast`, so comments, strings and
+docstrings never count. It counts three things per file:
 
 * imports: an `Import` / `ImportFrom` whose module root is a store vendor;
-* constructions: a `Call` whose dotted name is a store vendor's client constructor.
+* constructions: a `Call` whose dotted name is a store vendor's client constructor;
+* calls: a `Call` that sends work to the store (ruled 2026-12-14: the count is of calls, not only
+  of imports and constructions -- a function handed a client built elsewhere imports nothing and
+  constructs nothing). A call is recognised one of two ways, both DATA in `STORE_VENDORS`:
+  - `call_suffixes`: the trailing attribute names of the call target, e.g. `x.collections.get(...)`
+    or `x.session()`; `"*"` matches any one name. The receiver's name is not read, except where
+    the suffix itself names it (`emitter.emit`).
+  - `endpoint_names`: an HTTP-verb call (`.post(...)`, a helper named `..._post(...)`) one of whose
+    arguments is a variable named like the store's endpoint. Stores with no vendor library (the
+    SPARQL store, the catalogue's HTTP API) are only visible this way.
+
+WHAT `calls` DOES NOT SEE, stated so zero is not over-read: a store reached through a variable whose
+name says nothing (`self._endpoint`), and a query run on a session or transaction object (the
+session's opening is the counted call, once, however many queries it runs).
 
 The vendor table is DATA (`STORE_VENDORS`); a new store is a row, not a code change.
 Grouping: the engine is the first directory under `agent_fleet/` (so `agent_fleet/utils` is the
@@ -16,9 +30,13 @@ setup/, tests/) are operator tools or tests and are not counted.
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
-STORE_VENDORS: dict[str, dict[str, list[str]]] = {
+KINDS = ("imports", "constructions", "calls")
+HTTP_VERBS = frozenset({"get", "post", "put", "patch", "delete", "request", "stream"})
+
+STORE_VENDORS: dict[str, dict[str, list]] = {
     "graph": {
         "modules": ["neo4j"],
         "constructors": [
@@ -26,6 +44,10 @@ STORE_VENDORS: dict[str, dict[str, list[str]]] = {
             "neo4j.GraphDatabase.driver",
             "AsyncGraphDatabase.driver",
         ],
+        # A session opened on a driver, or a driver-level call. `session.run` / `tx.run` are NOT
+        # listed: `ctx.run`, `uvicorn.run` and `subprocess.run` share the name, and every query
+        # needs a session, which is counted.
+        "call_suffixes": [("session",), ("verify_connectivity",), ("execute_query",)],
     },
     "vector": {
         "modules": ["weaviate"],
@@ -38,6 +60,31 @@ STORE_VENDORS: dict[str, dict[str, list[str]]] = {
             "weaviate.WeaviateClient",
             "WeaviateClient",
         ],
+        "call_suffixes": [
+            # A receiver is required: a bare `collections.Counter()` is the standard library.
+            ("*", "collections", "*"),
+            ("data", "insert"), ("data", "insert_many"), ("data", "replace"), ("data", "update"),
+            ("data", "delete_by_id"), ("data", "delete_many"), ("data", "exists"),
+            ("query", "hybrid"), ("query", "near_vector"), ("query", "near_text"),
+            ("query", "near_object"), ("query", "bm25"), ("query", "fetch_objects"),
+            ("query", "fetch_object_by_id"),
+            ("aggregate", "*"),
+            ("config", "add_property"),
+            ("iterator",),
+        ],
+    },
+    # No vendor library: the SPARQL store is reached over HTTP by its endpoint.
+    "sparql": {
+        "modules": [],
+        "constructors": [],
+        "endpoint_names": r"(?i)(jena|fuseki|sparql)\w*(endpoint|url)$",
+    },
+    "catalogue": {
+        "modules": ["datahub"],
+        "constructors": ["DatahubRestEmitter", "DatahubKafkaEmitter", "DataHubGraph"],
+        "call_suffixes": [("emitter", "emit"), ("emitter", "emit_mcp"), ("emitter", "emit_mce")],
+        # The catalogue's own endpoint. `DATAHUB_WRAPPER_URL` is another engine, not the store.
+        "endpoint_names": r"(?i)^_?(datahub_(gms|frontend)\w*url|gms_url)$",
     },
 }
 
@@ -49,23 +96,25 @@ BFF_ROW = "bff-orchestrator"
 ROOTS = (("agent_fleet",), ("src", "iagent"))
 
 # Ruled 2026-12-11 (architect, via Chris): the adoption-to-zero target excludes the SDK's own
-# provider adapters -- a file that implements MeshGraph/MeshVectors is required to construct the
+# provider adapters -- a file that implements an SDK interface is required to construct the
 # vendor client directly; that is the adapter's job, not a bypass. Growing this list changes what
 # "zero" means, so it needs its own ruling each time -- test_the_exclusion_list_needs_a_ruling
 # pins it to a literal copy; update that copy together with any change here.
-# Keys are paths relative to the repo root (a key ending in "/" is a directory), never bare
-# file names: the same name in another engine is still counted.
-PROVIDER_ADAPTER_EXCLUSIONS: dict[str, str] = {
-    "agent_fleet/utils/mesh_writers/": (
-        "directory of SDK writer-protocol implementations (MeshGraphWriter, MeshVectorsWriter) "
-        "-- required to construct the vendor client by design"
-    ),
-    "agent_fleet/ontology_service/mesh_graph.py": (
-        "implements MeshGraph by wrapping the vendor graph driver directly"
-    ),
-    "agent_fleet/utils/mesh_vectors.py": (
-        "implements MeshVectors by wrapping the vendor vector client directly"
-    ),
+# Ruled 2026-12-14: the list is for files that implement an SDK interface, and each entry names
+# the interface beside the file. test_every_excluded_file_implements_the_interface_it_names
+# reads the interface from the SDK and the class from the file, so an entry cannot hide a direct
+# client. "owed" lists interface methods the adapter does not define yet; the same test fails
+# when a listed method is defined, or an unlisted one is missing, so the list only shrinks.
+# Keys are files, as paths relative to the repo root, never bare file names: the same name in
+# another engine is still counted.
+PROVIDER_ADAPTER_EXCLUSIONS: dict[str, dict[str, object]] = {
+    "agent_fleet/utils/mesh_writers/neo4j_graph.py": {
+        "implements": "MeshGraphWriter", "owed": ("delete_node", "has_node")},
+    "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
+        "implements": "MeshVectorsWriter", "owed": ("has",)},
+    "agent_fleet/ontology_service/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
+    "agent_fleet/utils/mesh_vectors.py": {"implements": "MeshVectors", "owed": ()},
+    "agent_fleet/ontology_service/mesh_ontology.py": {"implements": "MeshOntology", "owed": ()},
 }
 
 
@@ -74,9 +123,15 @@ def _excluded(parts: tuple[str, ...]) -> bool:
 
 
 def _is_provider_adapter(rel: Path) -> bool:
-    posix = rel.as_posix()
-    return any(posix == key or (key.endswith("/") and posix.startswith(key))
-               for key in PROVIDER_ADAPTER_EXCLUSIONS)
+    return rel.as_posix() in PROVIDER_ADAPTER_EXCLUSIONS
+
+
+def methods_by_class(source: str) -> dict[str, set[str]]:
+    """Each top-level class in ``source`` and the methods its own body defines."""
+    return {
+        c.name: {n.name for n in c.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        for c in ast.parse(source).body if isinstance(c, ast.ClassDef)
+    }
 
 
 def engine_of(rel: Path) -> str:
@@ -99,8 +154,44 @@ def _dotted(node: ast.AST) -> str | None:
     return None
 
 
+def _chain(node: ast.AST) -> tuple[str, ...]:
+    """The trailing names of a call target: `a.b.c` -> (a, b, c); `f(x).b.c` -> (b, c)."""
+    bits: list[str] = []
+    while isinstance(node, ast.Attribute):
+        bits.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        bits.append(node.id)
+    return tuple(reversed(bits))
+
+
+def _suffix_matches(chain: tuple[str, ...], suffix: tuple[str, ...]) -> bool:
+    n = len(suffix)
+    return len(chain) >= n and all(s in ("*", c) for s, c in zip(suffix, chain[-n:]))
+
+
+def _call_surface(node: ast.Call) -> str | None:
+    """The store this call sends work to, or None."""
+    chain = _chain(node.func)
+    if not chain:
+        return None
+    if isinstance(node.func, ast.Attribute):
+        for surface, v in STORE_VENDORS.items():
+            if any(_suffix_matches(chain, tuple(s)) for s in v.get("call_suffixes", ())):
+                return surface
+    # `client.post(...)` and a helper named `_store_post(...)` are both an HTTP verb.
+    if chain[-1].rsplit("_", 1)[-1] in HTTP_VERBS:
+        args = [*node.args, *(k.value for k in node.keywords)]
+        names = [c[-1] for c in map(_chain, args) if c]
+        for surface, v in STORE_VENDORS.items():
+            pattern = v.get("endpoint_names")
+            if pattern and any(re.search(pattern, name) for name in names):
+                return surface
+    return None
+
+
 def scan_file(path: Path) -> list[tuple[str, str, int]]:
-    """[(surface, kind, lineno)] with kind in {"imports", "constructions"}."""
+    """[(surface, kind, lineno)] with kind in `KINDS`."""
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
     except (SyntaxError, UnicodeDecodeError, ValueError):
@@ -120,6 +211,8 @@ def scan_file(path: Path) -> list[tuple[str, str, int]]:
             name = _dotted(node.func)
             if name in ctors:
                 out.append((ctors[name], "constructions", node.lineno))
+            elif surface := _call_surface(node):
+                out.append((surface, "calls", node.lineno))
     return out
 
 
@@ -138,9 +231,9 @@ def findings(root: Path) -> list[tuple[str, str, str, str, int]]:
 
 
 def census(root: Path) -> dict[str, dict[str, dict[str, int]]]:
-    """{engine: {surface: {"imports": n, "constructions": m}}}, zero rows omitted."""
+    """{engine: {surface: {kind: n for kind in KINDS}}}, zero rows omitted."""
     out: dict[str, dict[str, dict[str, int]]] = {}
     for engine, surface, kind, _f, _l in findings(root):
-        cell = out.setdefault(engine, {}).setdefault(surface, {"imports": 0, "constructions": 0})
+        cell = out.setdefault(engine, {}).setdefault(surface, dict.fromkeys(KINDS, 0))
         cell[kind] += 1
     return {e: dict(sorted(s.items())) for e, s in sorted(out.items())}
