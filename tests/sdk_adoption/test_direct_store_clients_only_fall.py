@@ -71,7 +71,7 @@ def test_the_exclusion_list_needs_a_ruling():
         "agent_fleet/utils/mesh_writers/neo4j_graph.py": {
             "implements": "MeshGraphWriter", "owed": ("delete_node", "has_node")},
         "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
-            "implements": "MeshVectorsWriter", "owed": ("has",)},
+            "implements": "MeshVectorsWriter", "owed": ("has", "write_with_payload")},
         "agent_fleet/ontology_service/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
         "agent_fleet/utils/mesh_vectors.py": {"implements": "MeshVectors", "owed": ()},
         "agent_fleet/ontology_service/mesh_ontology.py": {

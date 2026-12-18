@@ -8,6 +8,9 @@
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
+| | #850 | at merge | sdk | The fleet pins iagent-mesh SDK v0.9.33 |
+
+- **The fleet pins iagent-mesh SDK v0.9.33** (sdk, #850; the architect via Chris, 2026-12-17). The root and all 16 engine `pyproject.toml` files move from v0.9.32 to v0.9.33, and each lock is regenerated with `uv lock --upgrade-package iagent-mesh`. `domainBroker.meshSdkVersion` moves with the fleet, v0.9.32 -> v0.9.33, and so does the generated capability file's header. 0.9.33 adds to the vectors writer: a write that carries a payload, a presence read, a key rule for rows whose id is already a UUID, and reuse of a stored vector when the embedded text is unchanged. This PR changes no engine code and no adapter; the registrar conversion that uses the new calls is its own PR. Until it lands, the direct-store census lists `write_with_payload` beside `has` as a method the fleet's vectors writer owes the interface; the conversion defines both and must clear the list.
 
 ## 0.4.103 — 2026-12-17
 
