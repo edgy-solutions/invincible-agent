@@ -8299,7 +8299,7 @@
     },
     "/graph/node/{node_id}": {
       "get": {
-        "description": "Directly query the Neo4j Graph Database for a specific node ID.\nUsed by the frontend NodeInspector to prove data provenance.",
+        "description": "Query the Neo4j graph for a specific node ID (used by the frontend NodeInspector to show\ndata provenance).\n\nThe node's labels and properties go only to a caller who may read every attributable source\nof the node: `source_url` and `doc_id`, else the node's own `uri` (`_graph_node_sources`).\nEach source is checked as `can_read` on a `document` (`_can_read_graph_source`). A node with\nno attributable source, or with a source the caller may not read, answers exactly as a missing\nnode does (`_graph_node_not_found`: 404, same body); an authorizer that cannot answer is a 503.\nThe gate is always on.",
         "operationId": "get_node_details_graph_node__node_id__get",
         "parameters": [
           {
@@ -10396,7 +10396,7 @@
     },
     "/node_details/{node_id}": {
       "get": {
-        "description": "Directly query the Neo4j Graph Database for a specific node ID.\nUsed by the frontend NodeInspector to prove data provenance.",
+        "description": "Query the Neo4j graph for a specific node ID (used by the frontend NodeInspector to show\ndata provenance).\n\nThe node's labels and properties go only to a caller who may read every attributable source\nof the node: `source_url` and `doc_id`, else the node's own `uri` (`_graph_node_sources`).\nEach source is checked as `can_read` on a `document` (`_can_read_graph_source`). A node with\nno attributable source, or with a source the caller may not read, answers exactly as a missing\nnode does (`_graph_node_not_found`: 404, same body); an authorizer that cannot answer is a 503.\nThe gate is always on.",
         "operationId": "get_node_details_node_details__node_id__get",
         "parameters": [
           {
