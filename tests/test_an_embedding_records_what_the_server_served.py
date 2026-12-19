@@ -50,6 +50,7 @@ def _stub(monkeypatch, *, served, dim=768):
     monkeypatch.setattr(embed.httpx, "post", lambda *a, **k: _Resp(payload))
     monkeypatch.setattr(embed, "_resolve_endpoint", lambda: ("http://stub/v1", "k", "requested-model"))
     monkeypatch.setattr(embed, "_LAST_SERVED", None, raising=False)
+    monkeypatch.setattr(embed, "_LAST_DIMENSION", None, raising=False)
 
 
 def test_the_observation_reports_what_the_SERVER_said(monkeypatch):
@@ -108,3 +109,31 @@ def test_the_existing_helpers_are_UNCHANGED(monkeypatch):
     _stub(monkeypatch, served="requested-model")
     v = embed.embed_query("probe")
     assert isinstance(v, list) and len(v) == 768 and isinstance(v[0], float)
+
+
+# --- the last served identity, read with no request ------------------------
+
+
+def test_the_last_served_identity_is_the_replys_model_and_its_vectors_length(monkeypatch):
+    _stub(monkeypatch, served="actually-served-model", dim=5)
+    assert embed.last_served_identity() is None, "nothing has been served in this process yet"
+    embed.embed_document("some text")
+    assert embed.last_served_identity() == ("actually-served-model", 5)
+
+
+def test_reading_the_last_served_identity_makes_no_request(monkeypatch):
+    _stub(monkeypatch, served="m", dim=5)
+    embed.embed_document("some text")
+
+    def no_request(*a, **k):
+        raise AssertionError("last_served_identity reached the endpoint")
+
+    monkeypatch.setattr(embed.httpx, "post", no_request)
+    assert embed.last_served_identity() == ("m", 5)
+
+
+def test_a_reply_that_names_no_model_gives_no_served_identity(monkeypatch):
+    """The requested model is never substituted for a served one the reply did not name."""
+    _stub(monkeypatch, served=None, dim=5)
+    embed.embed_document("some text")
+    assert embed.last_served_identity() is None

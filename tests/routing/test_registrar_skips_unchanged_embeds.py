@@ -357,14 +357,18 @@ class SchemaClient:
 def test_k_a_new_collection_declares_embed_key():
     c = SchemaClient()
     sub._ensure_predicate_collection(c)
-    assert "embed_key" in [p.name for p in c.created["properties"]]
+    names = [p.name for p in c.created["properties"]]
+    assert "embed_key" in names and "embed_served" in names
 
 
 def test_l_an_old_collection_gets_embed_key_added_once():
     old = SchemaColl(["verb_iri", "search_text"])
     sub._ensure_predicate_collection(SchemaClient(old))
-    assert old.added == ["embed_key"]
-    current = SchemaColl(["verb_iri", "embed_key"])
+    assert old.added == ["embed_key", "embed_served"]
+    keyed = SchemaColl(["verb_iri", "embed_key"])
+    sub._ensure_predicate_collection(SchemaClient(keyed))
+    assert keyed.added == ["embed_served"], "a collection that has the key gains only the new one"
+    current = SchemaColl(["verb_iri", "embed_key", "embed_served"])
     sub._ensure_predicate_collection(SchemaClient(current))
     assert current.added == []
 
