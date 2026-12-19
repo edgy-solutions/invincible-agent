@@ -2914,11 +2914,11 @@ services:
       - method: POST
         path: /decision_subgraph
         identity: get_current_user
-        gate: "auth-only (bounded to OntologyClass schema)"
+        gate: "can_view (per-IRI, ENABLE_AGENTIC_AUTH-flagged): every class, neighbour and chain node is asked per request"
         exposes: gated-content
         consumers: [cortex-ui decision-path map]
-        class: releasable_by_design
-        justification: "auth-gated ontology CLASS schema neighborhood (low sensitivity); NOTE: no entitlement filter — revisit if class existence becomes compartment-sensitive"
+        class: gated
+        justification: "each OntologyClass the route would return (captured, 1-hop neighbour, ancestor chain) is asked of `_can_view_ontology_class`, the same can_view rego engine O asks; a withheld class reads as missing (no count, no new field); a path is cut at its first withheld node; an authorizer that cannot answer is a 503"
       - method: GET
         path: /federated_image
         identity: "get_current_user -> entitled_domains"
