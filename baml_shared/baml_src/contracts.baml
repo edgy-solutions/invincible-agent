@@ -1017,13 +1017,20 @@ function ClassifyPredicate(
   // OpenRouter / OpenAI key) and in production (cloud LLM via the
   // configured fallback chain). The constrained-enum return + UNKNOWN
   // value let BAML handle the "nothing fits" case cleanly.
+  //
+  // CHOOSE BY WHAT THE QUESTION ASKS FOR (architect, via Chris, 2026-12-17, fix 6 of the
+  // confusion fixes). The task used to say "best operates on a subject of that class" and the
+  // guidance "The subject is a STRONG signal ... substrate fit is". The offered list already
+  // holds only predicates that accept the subject, so those sentences could only rank by
+  // class. Measured 2026-12-16 on host A: the captured "check it for me", whose subject was a
+  // low-confidence default, took describeAsset because its line ended "operates on Column".
+  // Every question passes through this prompt, so the change is measured alone and last.
   client MainAgent
   prompt #"
     You are the predicate classifier for an SPO routing layer. The
     upstream subject classifier already placed this query against a
     registered OntologyClass. Your job is to pick the ONE predicate (verb)
-    from the permitted list below that best operates on a subject of that
-    class, given the user's intent.
+    from the permitted list below.
 
     The permitted predicate list is injected as a strict enum in the
     output format. You may NOT invent a verb IRI; select one of the
@@ -1040,10 +1047,9 @@ function ClassifyPredicate(
     {{ domain }}
 
     {% endif %}GUIDANCE:
-    - The subject is a STRONG signal. A verb whose description says it
-      operates on catalog assets does NOT belong on a WorkInstruction,
-      even if the verb name and the query share the word "describe".
-      Lexical proximity is not correctness; substrate fit is.
+    - Every listed predicate accepts this subject; choose by what the
+      question asks for, and choose UNKNOWN when it asks for nothing a
+      predicate does.
     - **Inheritance counts as substrate fit.** A candidate's description
       may include a phrase like "compatible with subject via inheritance
       (idp:Table ⊆ idp:Dataset)". That phrase is a GUARANTEE from the
