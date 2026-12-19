@@ -11,7 +11,7 @@ name: Amount flow for one version
 description: >-
   The amounts of one named version of a program's plan or estimate (the baseline PMB, the
   contractor's EAC-CTR or the government's EAC-GOV), split down the work breakdown structure into a
-  flow map. NOT the difference between two versions (finFlowVersionDifference), and NOT actual cost
+  flow map. NOT the difference between two versions (the compare action, figures: versions), and NOT actual cost
   (finFlowActualCost).
 synonyms:
   - version amount flow

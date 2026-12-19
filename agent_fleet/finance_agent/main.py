@@ -67,7 +67,7 @@ try:  # flat in the image (/app), packaged in the repo — see §5 of the engine
     )
     from seed import build_seed, check_consistency, notional_banner
     from slots import (
-        VALUE_LABELS, check_labelled, copy_slot, missing_mandatory, refusal_for,
+        VALUE_LABELS, VALUE_PHRASES, check_labelled, copy_slot, missing_mandatory, refusal_for,
         resolve_label, slots_for, with_live_vocabularies,
     )
 except ImportError:
@@ -92,7 +92,7 @@ except ImportError:
     )
     from agent_fleet.finance_agent.seed import build_seed, check_consistency, notional_banner
     from agent_fleet.finance_agent.slots import (
-        VALUE_LABELS, check_labelled, copy_slot, missing_mandatory, refusal_for,
+        VALUE_LABELS, VALUE_PHRASES, check_labelled, copy_slot, missing_mandatory, refusal_for,
         resolve_label, slots_for, with_live_vocabularies,
     )
 
@@ -917,6 +917,60 @@ def by_subject_name(subject_uri: str) -> str:
     return "engine_fin_finance_by_" + subject_uri.rsplit("#", 1)[-1].lower()
 
 
+#: THE COMPARE ACTION (step 5a): one registration for the declared rows that serve a `(figures,
+#: aspect)` cell. Its `fn` is served by `_compare_envelope`; its slots are derived from the
+#: `slots.fin_compare` signature, so the two closed sets come out of the `Literal`s in `measures`.
+COMPARE_FN = measure_verbs.COMPARE_FN
+COMPARE_VERB = measure_verbs.COMPARE_VERB
+COMPARE_DESCRIPTION = measure_verbs.COMPARE_DESCRIPTION
+COMPARE_SYNONYMS = list(measure_verbs.COMPARE_SYNONYMS)
+
+
+def _cell_rows() -> list["measure_verbs.MeasureVerbRow"]:
+    """The declared rows that serve one cell of the compare action, in `measure_id` order."""
+    return [r for _, r in sorted(DECLARED.items()) if r.is_cell]
+
+
+def _compare_slots() -> list[dict[str, Any]]:
+    """The compare action's slots: derived from the signature, each enum slot carrying the phrases
+    that decide its values (`value_phrases`), plus the versions row's `version_a` / `version_b`,
+    spoken-optional here (the cell's own row asks for them at serve time)."""
+    out = []
+    for s in slots_for(COMPARE_FN):
+        decided = VALUE_PHRASES.get(s["name"])
+        if decided:
+            s = {**s, "value_phrases": {v: list(decided[v]) for v in s["values"] if v in decided}}
+        out.append(s)
+    versions = next((r for r in _cell_rows() if r.figures == "versions"), None)
+    if versions is not None:
+        out += [{**s, "required": False, "kind": "spoken-optional"}
+                for s in _declared_slots(versions) if s["name"] in ("version_a", "version_b")]
+    return out
+
+
+def _compare_call() -> dict[str, Any]:
+    cells = _cell_rows()
+    caps = {(r.capability, r.capability_reason) for r in cells}
+    if len(caps) != 1:
+        raise ValueError(f"the rows serving the compare action declare different capabilities: {sorted(map(str, caps))}")
+    ((capability, capability_reason),) = caps
+    return dict(
+        name="engine_fin_finance",
+        description=COMPARE_DESCRIPTION,
+        verb=COMPARE_VERB,
+        capability=capability,
+        capability_reason=capability_reason,
+        input_uri=_declared_input_uri(),
+        output_uri=measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
+        verb_synonyms=list(COMPARE_SYNONYMS),
+        verb_anti_synonyms=None,
+        fn=COMPARE_FN,
+        domains=sorted({c for r in cells for c in r.cells}),
+        offered=any(r.offered for r in cells),
+        slots=_compare_slots(),
+    )
+
+
 def _registration_calls() -> list[dict[str, Any]]:
     """The keyword arguments of every `register_engine_to_mesh` call this engine makes for its
     verbs (built-in then declared), minus the `mint`. One list, read by the lifespan and by the
@@ -958,6 +1012,8 @@ def _registration_calls() -> list[dict[str, Any]]:
         for v, subject_uri, reg_name in plan
     ]
     for r in DECLARED.values():
+        if r.is_cell:  # a cell of the compare action registers nothing of its own
+            continue
         calls.append(dict(
             name="engine_fin_finance",
             description=r.description or r.name,
@@ -976,6 +1032,8 @@ def _registration_calls() -> list[dict[str, Any]]:
             offered=r.offered,
             slots=with_live_vocabularies(_declared_slots(r), periods=periods, phrases=False),
         ))
+    if _cell_rows():
+        calls.append(_compare_call())
     # Every slot of every call carries its words, or the lifespan refuses to boot.
     for c in calls:
         check_labelled(f"{c['fn']} ({c['verb']})", c["slots"])
@@ -1307,8 +1365,11 @@ def list_verbs() -> dict[str, Any]:
             "output_uri": measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS,
             "slots": with_live_vocabularies(_declared_slots(r), phrases=False),
         }
-        for r in DECLARED.values()
-    ]}
+        for r in DECLARED.values() if not r.is_cell
+    ] + ([{
+        "verb": COMPARE_VERB, "fn": COMPARE_FN, "input_uri": _declared_input_uri(),
+        "output_uri": measures.FIN + measure_verbs.DECLARED_OUTPUT_CLASS, "slots": _compare_slots(),
+    }] if _cell_rows() else [])}
 
 
 def _answer_sources(urn: Optional[str], receipt: Optional[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1557,6 +1618,59 @@ def _unknown_measure(fn: str) -> Callable[[], Exception]:
     return lambda: HTTPException(status_code=404, detail=f"unknown measure {fn!r}")
 
 
+def _served_choice(slot: dict[str, Any], served: list[str]) -> dict[str, Any]:
+    """`slot` narrowed to the values that are served, in the slot's own order, with its labels and
+    phrases narrowed to match."""
+    values = [v for v in slot["values"] if v in served]
+    out = {**slot, "values": values, "value_labels": {v: slot["value_labels"][v] for v in values}}
+    if "value_phrases" in slot:
+        out["value_phrases"] = {v: p for v, p in slot["value_phrases"].items() if v in values}
+    return out
+
+
+def _compare_envelope(params: dict[str, Any], *, caller: str, route: bool) -> dict[str, Any]:
+    """Serve the compare action: find the cell row for the asked `(figures, aspect)` and answer AS THAT
+    ROW, through `_measure_envelope`, so the cell check, the visibility rules and the row's own asks
+    (its versions) run unchanged and the answer is the one `/measure/<measure_id>` gives.
+
+    Every ask is a 422 `needs_slots` naming the choices, never a 403/409. An ask for `figures` offers
+    only the figures some cell serves (ruled 2026-12-19, Q4), whether they are missing, unknown, or
+    have no cell. A missing `aspect` is `all`:
+    served, it is answered with `compare_note` naming the other aspects served for those figures;
+    unserved, it is asked."""
+    slots = {s["name"]: s for s in _compare_slots()}
+    cells = {(r.figures, r.aspect): r for r in _cell_rows()}
+    figures_served = [f for f in slots["figures"]["values"] if any(f == c[0] for c in cells)]
+
+    def ask(name: str, served: list[str]) -> HTTPException:
+        return HTTPException(status_code=422, detail={
+            "needs_slots": [name], "question": refusal_for(COMPARE_FN, [_served_choice(slots[name], served)]),
+            "slots": [_served_choice(slots[name], served)]})
+
+    missing = [_served_choice(s, figures_served) if s["name"] == "figures" else s
+               for s in slots.values() if s["kind"] == "spoken-mandatory" and params.get(s["name"]) is None]
+    if missing:
+        raise HTTPException(status_code=422, detail={
+            "needs_slots": [m["name"] for m in missing],
+            "question": refusal_for(COMPARE_FN, missing), "slots": missing})
+    figures = params["figures"]
+    if figures not in slots["figures"]["values"]:
+        raise ask("figures", figures_served)
+    aspects_served = [a for a in slots["aspect"]["values"] if (figures, a) in cells]
+    if not aspects_served:
+        raise ask("figures", figures_served)
+    asked = params.get("aspect")
+    aspect = asked if asked is not None else slots["aspect"]["default"]
+    if (figures, aspect) not in cells:
+        raise ask("aspect", aspects_served)
+    rest = {k: v for k, v in params.items() if k not in ("figures", "aspect")}
+    envelope = _measure_envelope(cells[(figures, aspect)].measure_id, rest, caller=caller, route=route)
+    others = [a for a in aspects_served if a != aspect]
+    if asked is None and others:
+        envelope = {**envelope, "compare_note": "Also served for these figures, by aspect: " + ", ".join(others) + "."}
+    return envelope
+
+
 def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bool = False) -> dict[str, Any]:
     """Execute one verb and build the envelope `/measure/{fn}` serves.
 
@@ -1584,6 +1698,8 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         if not route:  # a drill is a follow-up on one answer, never a panel of a package
             raise HTTPException(status_code=404, detail=f"unknown measure {fn!r}")
         return _drill_page(params, caller)  # names no program: the value does, and the page checks the caller against it
+    if fn == COMPARE_FN and _cell_rows():
+        return _compare_envelope(params, caller=caller, route=route)
     _require_cell(fn, caller)
     if fn in DECLARED:
         return _declared_envelope(DECLARED[fn], params)
@@ -2650,7 +2766,7 @@ def run_measure(fn: str, req: MeasureRequest) -> dict[str, Any]:
     `measure_not_in_cell`. Visibility first, so a caller outside the program learns nothing about
     the measure's cells."""
     _refuse_pathlike_id(fn, _unknown_measure(fn))
-    if fn not in measures.OUTPUT_URI and fn not in DECLARED:  # a verb name is not a program secret: 404 stays first
+    if fn not in measures.OUTPUT_URI and fn not in DECLARED and not (fn == COMPARE_FN and _cell_rows()):  # a verb name is not a program secret: 404 stays first
         raise HTTPException(status_code=404, detail=f"unknown measure {fn!r}")
     caller = _verb_caller(req.user_email)
     if fn != drill.DRILL_FN:
@@ -3031,7 +3147,9 @@ def drill_rows_download(req: DrillDownloadRequest) -> Response:
 #: verb -> fn, DERIVED from VERBS so a verb added above is immediately packageable and this
 #: map cannot itself name a verb the catalogue does not hold.
 VERB_TO_FN: dict[str, str] = {v["verb"]: v["fn"] for v in VERBS}
-VERB_TO_FN.update({"mesh:" + r.verb: r.measure_id for r in DECLARED.values()})
+VERB_TO_FN.update({"mesh:" + r.verb: r.measure_id for r in DECLARED.values() if not r.is_cell})
+if _cell_rows():
+    VERB_TO_FN[COMPARE_VERB] = COMPARE_FN
 
 
 class PackagePanel(BaseModel):

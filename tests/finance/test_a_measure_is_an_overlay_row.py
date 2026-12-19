@@ -226,7 +226,10 @@ def test_4_registers_beside_the_builtins(declared, monkeypatch):
     monkeypatch.setattr(engine, "DECLARED", {})
     n_builtin = len(engine._registration_calls())
     monkeypatch.setattr(engine, "DECLARED", declared)
-    assert len(calls) == n_builtin + len(SHIPPED)   # one registration per shipped sample row
+    cells = [fn for fn in SHIPPED if declared[fn].is_cell]
+    assert cells   # CONTROL: the count below is about the cells too
+    # one registration per shipped sample row, except the cells of the compare action, which share its one
+    assert len(calls) == n_builtin + len(SHIPPED) - len(cells) + 1
     c = by_verb["mesh:finToCompletePerformanceIndex"]
     assert c["fn"] == "fin_tcpi"
     assert c["output_uri"] == measures.FIN + "DeclaredMeasureSeries"
