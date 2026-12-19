@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from contextlib import asynccontextmanager
 from typing import Any, List, Literal, Optional
 
 import httpx
@@ -83,7 +84,24 @@ from iagent_mesh.transport_auth import announce as _announce_transport_auth
 from iagent_mesh.transport_auth import app_docs_kwargs as _docs_kwargs
 from iagent_mesh.transport_auth import make_transport_auth_dependency as _transport_auth
 _announce_transport_auth(component="mesh-registrar")
+
+
+@asynccontextmanager
+async def _refuse_to_start_without_a_delegate(_app: FastAPI):
+    """The registrar does not start unless it knows whom it writes for.
+
+    Ruled by the architect, 2026-12-18: every store write names the registrar as a delegate, so
+    an unset MESH_REGISTRAR_ON_BEHALF_OF is a refusal at startup, by name
+    (`RegistrarIdentityUnset`), and not a failure of the first registration an engine sends.
+    The chart already requires the value (`meshRegistrar.onBehalfOfUser`); this is the same rule
+    for a registrar started any other way.
+    """
+    _v2substrate.registrar_initiator()
+    yield
+
+
 app = FastAPI(
+    lifespan=_refuse_to_start_without_a_delegate,
     **_docs_kwargs(),  # /docs,/redoc,/openapi.json OFF in deployment (Starlette-bypass class)
     dependencies=[Depends(_transport_auth("mesh-registrar"))],
     title="mesh-registrar",
