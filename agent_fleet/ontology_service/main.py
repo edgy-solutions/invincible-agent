@@ -7955,6 +7955,14 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
     # rule is the CLASS of question ("a quantity this system does not compute"),
     # never one domain's vocabulary list. The examples are illustrative of the
     # class, not an enumeration to be matched.
+    #
+    # IT ALSO OWNS A QUESTION THAT ASKS FOR NOTHING (architect, via Chris, 2026-12-17, fix 4 of
+    # the confusion fixes). Measured 2026-12-16 on host A: four of the eight no-action rows
+    # ("can you look at this one?", "what about that field?") and the captured "check it for
+    # me" took describeAsset, because this line owned only a quantity the system does not
+    # compute and said nothing of a question that requests nothing. The subject such a
+    # question carries came from a default, so the sentence names it: whatever subject was
+    # resolved. Shared by every cell, so it is measured alone, on the full row set.
     tb.Predicate.add_value("UNKNOWN").description(
         "No registered predicate in the candidate set is a sensible fit "
         "for this query given the resolved subject. Use this when every "
@@ -7965,7 +7973,10 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         "benefit, headcount or staffing, risk ownership. Naming a real subject "
         "does not make a question answerable: a candidate that merely operates on "
         "the same subject is the WRONG ANSWER, not the nearest one. Prefer this "
-        "over a verb whose output would not actually answer what was asked."
+        "over a verb whose output would not actually answer what was asked. "
+        "A question that names nothing and asks for nothing in particular — look "
+        "at this, is it ok, do the usual, sort it out — is this, whatever subject "
+        "was resolved for it."
     )
 
     try:
