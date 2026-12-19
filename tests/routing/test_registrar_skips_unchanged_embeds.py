@@ -270,8 +270,49 @@ def test_p_a_store_that_refuses_the_write_raises(embed):
         def insert(self, **kw):
             raise ValueError("the store said no")
 
-    with pytest.raises(RuntimeError, match="the store said no"):
+    with pytest.raises(sub.RegistrarStoreRefused, match="the store said no") as refused:
         _run(Refusing(None))
+    # The writer's own word travels on the exception: a caller reads it, never parses the message.
+    assert refused.value.outcome == "failed", refused.value.outcome
+    assert "the store said no" in (refused.value.detail or "")
+    assert refused.value.what and refused.value.context
+    # Still a RuntimeError: the saga's compensation catches that, as it did before.
+    assert isinstance(refused.value, RuntimeError)
+
+
+def _start_the_registrar(monkeypatch):
+    """Run the registrar app's startup, as the server does, and return once it has started."""
+    import asyncio
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    name = "mesh_registrar_main__embed_reuse_seal"
+    reg = sys.modules.get(name)
+    if reg is None:
+        path = Path(sub.__file__).resolve().parent / "main.py"
+        spec = importlib.util.spec_from_file_location(name, path)
+        reg = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, name, reg)
+        spec.loader.exec_module(reg)
+
+    async def start():
+        async with reg.app.router.lifespan_context(reg.app):
+            return "started"
+
+    return asyncio.run(start())
+
+
+def test_r_the_registrar_refuses_to_start_with_no_delegate(monkeypatch):
+    monkeypatch.delenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, raising=False)
+    with pytest.raises(sub.RegistrarIdentityUnset, match=sub.REGISTRAR_ON_BEHALF_OF_ENV):
+        _start_the_registrar(monkeypatch)
+
+
+def test_s_the_registrar_starts_when_the_delegate_is_named(monkeypatch):
+    """The control for test_r: the same startup, with the value set, completes."""
+    monkeypatch.setenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, "someone@example.test")
+    assert _start_the_registrar(monkeypatch) == "started"
 
 
 def test_q_with_no_delegate_configured_nothing_is_written(embed, monkeypatch):
@@ -326,3 +367,34 @@ def test_l_an_old_collection_gets_embed_key_added_once():
     current = SchemaColl(["verb_iri", "embed_key"])
     sub._ensure_predicate_collection(SchemaClient(current))
     assert current.added == []
+
+
+def test_t_a_presence_check_the_store_cannot_answer_raises_the_named_refusal(monkeypatch):
+    """`has` could not say: that is the named refusal with the writer's outcome, never 'absent'."""
+    monkeypatch.setenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, "someone@example.test")
+
+    class CannotSay(Coll):
+        def exists(self, uuid):
+            raise ValueError("the store could not say")
+
+    with pytest.raises(sub.RegistrarStoreRefused) as refused:
+        sub._predicate_row_exists(Client(CannotSay(None)), "row-1")
+    assert refused.value.what == "predicate row check failed"
+    assert refused.value.outcome == "failed", refused.value.outcome
+    assert "the store could not say" in (refused.value.detail or "")
+    assert refused.value.context == {"row_id": "row-1"}
+
+
+def test_u_an_edge_count_the_graph_cannot_answer_raises_the_named_refusal(monkeypatch):
+    import types
+
+    answer = types.SimpleNamespace(outcome="unreachable", detail="the graph is away", rows=[])
+    monkeypatch.setattr(
+        sub, "_writer",
+        lambda driver, family: types.SimpleNamespace(has_edges=lambda i, identity_filter: answer),
+    )
+    with pytest.raises(sub.RegistrarStoreRefused) as refused:
+        sub._count(None, sub.PREDICATE_EDGE_FAMILY, None, None)
+    assert refused.value.what == "edge count failed"
+    assert refused.value.outcome == "unreachable"
+    assert refused.value.detail == "the graph is away"

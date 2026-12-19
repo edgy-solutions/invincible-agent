@@ -203,10 +203,29 @@ def _writer(driver: Any, family: dict) -> Neo4jGraphWriter:
     return Neo4jGraphWriter(driver=driver, **family)
 
 
+class RegistrarStoreRefused(RuntimeError):
+    """A store, reached through its SDK writer, did not do what the registrar asked.
+
+    Carries the writer's own answer, so a caller reads WHY from ``outcome`` (the SDK's word:
+    ``denied``, ``unavailable``, ``rejected``...) and never by parsing the message. A
+    ``RuntimeError`` subclass: the saga's compensation path already catches that, and a write the
+    store refused must reach it exactly as before.
+    """
+
+    def __init__(self, what: str, *, outcome: str, detail: str | None, context: dict | None = None):
+        self.what = what
+        self.outcome = outcome
+        self.detail = detail
+        self.context = dict(context or {})
+        super().__init__(f"{what}: {outcome}: {detail} {self.context}")
+
+
 def _raise_unless_applied(what: str, result: MeshWriteResult, **context: Any) -> None:
     """Exceptions PROPAGATE here (module docstring) — a write result is turned back into one."""
     if not result.applied:
-        raise RuntimeError(f"{what}: {result.outcome}: {result.detail} {context}")
+        raise RegistrarStoreRefused(
+            what, outcome=result.outcome, detail=result.detail, context=context,
+        )
 
 
 def _count(driver: Any, family: dict, initiator: Initiator, f: EdgeIdentityFilter) -> int:
@@ -220,7 +239,7 @@ def _count(driver: Any, family: dict, initiator: Initiator, f: EdgeIdentityFilte
     if seen.outcome == "empty":
         return 0
     if seen.outcome != "answered":
-        raise RuntimeError(f"edge count failed: {seen.outcome}: {seen.detail}")
+        raise RegistrarStoreRefused("edge count failed", outcome=seen.outcome, detail=seen.detail)
     return len(seen.rows)
 
 
@@ -794,7 +813,10 @@ def _predicate_row_exists(weaviate_client: Any, row_id: str) -> bool:
     if seen.outcome == "empty":
         return False
     if seen.outcome != "answered":
-        raise RuntimeError(f"predicate row check failed: {seen.outcome}: {seen.detail}")
+        raise RegistrarStoreRefused(
+            "predicate row check failed", outcome=seen.outcome, detail=seen.detail,
+            context={"row_id": row_id},
+        )
     return True
 
 
