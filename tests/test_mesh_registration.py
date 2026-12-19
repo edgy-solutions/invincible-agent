@@ -139,9 +139,17 @@ def test_no_registrar_is_the_named_unregistered_failure(
     announcement, and no DataHub emitter is built."""
     monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
     monkeypatch.delenv("MESH_REGISTRAR_URL", raising=False)
+    # Start from an empty readiness record, so an entry found afterwards is this call's.
+    monkeypatch.setitem(mesh_registration._REG_STATE, "components", {})
 
     with caplog.at_level("ERROR", logger="mesh_registration"):
         result = register()
+
+    # NOT A COMPONENT. Nothing was written anywhere, so the readiness record must hold no
+    # entry for it: an entry of "registered" would report the process ready on no write.
+    assert component not in mesh_registration.registration_status()["components"], (
+        mesh_registration.registration_status()
+    )
 
     assert isinstance(result, mesh_registration.RegistrationResult)
     assert result.succeeded is False and not result

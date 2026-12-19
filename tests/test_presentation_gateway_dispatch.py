@@ -189,6 +189,51 @@ def test_a_refusal_returns_its_CLASS_not_a_bare_false(monkeypatch):
     assert out[0] == "gateway-rejected-STALE-IMAGE"
 
 
+def test_a_REFUSED_presentation_ends_there_and_never_blames_a_missing_registrar(monkeypatch):
+    """A registrar IS set and a current gateway refuses the manifest. The call ends at the
+    refusal: it returns None, records the component failed, starts no retry, and never
+    reaches the no-registrar ending, whose line ("MESH_REGISTRAR_URL is not set") names the
+    opposite repair from the reason class logged just above it."""
+    import logging
+
+    m = _mod()
+    _stub_transport(monkeypatch, m, registered=False, status_code=422,
+                    reason="Contract D: output_uri not found as :OntologyClass")
+    monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
+    monkeypatch.setenv("MESH_REGISTRAR_URL", "http://r:8080")
+    for key, empty in (("components", {}), ("status", m._REG_PENDING), ("last_error", None)):
+        monkeypatch.setitem(m._REG_STATE, key, empty)
+    retries = []
+    monkeypatch.setattr(m, "_start_retry", lambda name, attempt: retries.append(name))
+
+    lines = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record):
+            lines.append(record.getMessage())
+
+    handler = _Capture(level=logging.DEBUG)
+    m.logger.addHandler(handler)
+    try:
+        out = m.register_presentation_to_mesh(
+            name="p_refused", description="d",
+            subject_uri=f"{_MESH}OwnershipFact",
+            object_uri=f"{_MESH}KnowledgeDocument",
+            archetype="KNOWLEDGE_DOCUMENT",
+        )
+    finally:
+        m.logger.removeHandler(handler)
+
+    assert out is None, f"a refused presentation returned {out!r}"
+    # THE CONTROL: the refusal was reached and reported, so the absence below is not the
+    # absence of every line.
+    assert any("gateway-rejected-REFUSED" in line and "p_refused" in line for line in lines), lines
+    assert not any(m.NO_REGISTRAR_REASON in line for line in lines), lines
+    assert not any("UNREGISTERED" in line for line in lines), lines
+    assert m.registration_status()["components"]["p_refused"] == m._REG_FAILED
+    assert retries == [], "a refusal no wait can cure was retried"
+
+
 def test_a_transport_exception_does_not_escape(monkeypatch):
     """Registration failure must never crash the engine (ADR-0006): serving
     continues, the verb simply does not route."""
