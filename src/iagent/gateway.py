@@ -15023,6 +15023,49 @@ def _can_read_graph_source(subject: str, source_id: str) -> bool:
         return False
 
 
+def _can_view_ontology_class(subject: str, iri: str) -> bool:
+    """Ask the PDP whether `subject` may SEE ontology class `iri`: the same question, the same
+    request body and the same rego (`invincible_agent.ontology.can_view`) engine O's
+    `_can_view_class` asks. Flag off (`ENABLE_AGENTIC_AUTH`) is True; an empty iri is a no and a
+    defect here is a no. An authorizer that cannot be reached, answers a non-2xx or answers
+    malformed is the outage class: 503, never a no. Env is read at call time."""
+    if os.getenv("ENABLE_AGENTIC_AUTH", "false").lower() not in ("true", "1", "yes"):
+        return True
+    if not iri:
+        return False
+    authorizer = os.getenv("TOPAZ_AUTHORIZER_URL") or os.getenv("TOPAZ_URL") or "http://topaz-svc:8383"
+    default_visibility = os.getenv("ONTOLOGY_DEFAULT_VISIBILITY", "releasable").lower()
+    try:
+        from agent_fleet.utils.pdp_answer import decision_answer
+        resp = httpx.post(
+            f"{authorizer}/api/v2/authz/is",
+            headers={"Content-Type": "application/json"},
+            json={
+                "identity_context": {"identity": subject or "anonymous",
+                                     "type": "IDENTITY_TYPE_MANUAL"},
+                "policy_context": {"path": "invincible_agent.ontology.can_view",
+                                   "decisions": ["allowed"]},
+                "resource_context": {
+                    "iri": iri,
+                    "user_id": subject,
+                    "default_visibility": default_visibility,
+                },
+            },
+            timeout=5.0,
+        )
+        resp.raise_for_status()
+        return decision_answer(resp, "allowed")
+    except httpx.HTTPError as exc:  # unreachable, a non-2xx or a malformed answer: never a "no"
+        logger.warning("ontology can_view unavailable (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail={
+            "error": "authorization_unavailable",
+            "message": "the authorizer could not be asked, or its answer could not be read",
+        }) from exc
+    except Exception as exc:  # noqa: BLE001 - fail closed on a defect
+        logger.warning("ontology can_view check failed (%s)", type(exc).__name__)
+        return False
+
+
 def _figure_sources(dm_props: dict, fig_props: dict) -> list[str]:
     """The documents a figure is attributable to: its data module's sources
     (`_graph_node_sources`) plus the figure's OWN explicit `source_url` / `doc_id` (same validity
@@ -15288,6 +15331,38 @@ def _parse_ancestor_chain(path_rows: list[dict]) -> dict:
     }
 
 
+def _filter_decision_subgraph_rows(
+    records: list[dict], chain_rows: list[dict], can_view
+) -> tuple[list[dict], list[dict]]:
+    """PURE: leave out every class `can_view(iri)` refuses, as if it were not in the graph. A row
+    whose node is withheld is dropped; a kept row whose neighbour is withheld loses its edge
+    (the node stays); a chain path is cut at its first withheld node, and a path whose subject is
+    withheld contributes nothing. No count, no marker."""
+    kept: list[dict] = []
+    for row in records:
+        uri = row.get("uri")
+        if uri and not can_view(uri):
+            continue
+        neighbor = row.get("neighbor_uri")
+        if neighbor and not can_view(neighbor):
+            row = {**row, "rel_type": None, "neighbor_uri": None}
+        kept.append(row)
+    chains: list[dict] = []
+    for row in chain_rows:
+        nodes = row.get("nodes") or []
+        edges = row.get("edges") or []
+        k = len(nodes)
+        for i, n in enumerate(nodes):
+            uri = n.get("uri")
+            if uri and not can_view(uri):
+                k = i
+                break
+        if k == 0:
+            continue
+        chains.append({**row, "nodes": nodes[:k], "edges": edges[:max(k - 1, 0)]})
+    return kept, chains
+
+
 @app.post("/decision_subgraph", response_model=DecisionSubgraphResponse)
 async def decision_subgraph(
     req: DecisionSubgraphRequest,
@@ -15346,39 +15421,54 @@ async def decision_subgraph(
                     {"nodes": rec.get("nodes"), "edges": rec.get("edges")}
                     for rec in chain_result
                 ]
-        parsed = _parse_decision_subgraph(records, captured)
-        chain = _parse_ancestor_chain(chain_rows)
-
-        # Merge the ancestor spine into the live layer — the intermediate
-        # ancestors become REAL live nodes/edges (not a badge). De-dupe
-        # against the 1-hop nodes/edges already present.
-        seen_nodes = {n["uri"] for n in parsed["live_nodes"]}
-        for n in chain["chain_nodes"]:
-            if n["uri"] not in seen_nodes:
-                parsed["live_nodes"].append(n)
-                seen_nodes.add(n["uri"])
-        seen_edges = {(e["source"], e["target"], e["type"]) for e in parsed["live_edges"]}
-        for e in chain["chain_edges"]:
-            key = (e["source"], e["target"], e["type"])
-            if key not in seen_edges:
-                parsed["live_edges"].append(e)
-                seen_edges.add(key)
-
-        return DecisionSubgraphResponse(
-            available=True,
-            ancestor_chain=chain["ordered_chain"],
-            **parsed,
-        )
     except Exception as exc:  # noqa: BLE001
         # COULDN'T-CHECK. Do NOT fabricate a base layer. Report the live
         # read failed so the frontend labels the map "captured-only,
         # cannot verify what changed" rather than presenting historical
-        # structure as current.
-        logger.error("decision_subgraph live read failed: %s", exc)
+        # structure as current. The exception text is never echoed.
+        logger.error("decision_subgraph live read failed (%s)", type(exc).__name__)
         return DecisionSubgraphResponse(
             available=False,
-            reason=f"live graph read failed: {exc}",
+            reason="live graph read failed",
         )
+
+    # The class gate runs OUTSIDE the broad try: an authorizer that cannot answer is a 503, not
+    # a couldn't-check. One memo per request: each iri is asked once.
+    from starlette.concurrency import run_in_threadpool
+    subject = (current_user.authz_id or "").strip()
+    memo: dict[str, bool] = {}
+
+    def _viewable(iri: str) -> bool:
+        if iri not in memo:
+            memo[iri] = _can_view_ontology_class(subject, iri)
+        return memo[iri]
+
+    records, chain_rows = await run_in_threadpool(
+        _filter_decision_subgraph_rows, records, chain_rows, _viewable
+    )
+    parsed = _parse_decision_subgraph(records, captured)
+    chain = _parse_ancestor_chain(chain_rows)
+
+    # Merge the ancestor spine into the live layer — the intermediate
+    # ancestors become REAL live nodes/edges (not a badge). De-dupe
+    # against the 1-hop nodes/edges already present.
+    seen_nodes = {n["uri"] for n in parsed["live_nodes"]}
+    for n in chain["chain_nodes"]:
+        if n["uri"] not in seen_nodes:
+            parsed["live_nodes"].append(n)
+            seen_nodes.add(n["uri"])
+    seen_edges = {(e["source"], e["target"], e["type"]) for e in parsed["live_edges"]}
+    for e in chain["chain_edges"]:
+        key = (e["source"], e["target"], e["type"])
+        if key not in seen_edges:
+            parsed["live_edges"].append(e)
+            seen_edges.add(key)
+
+    return DecisionSubgraphResponse(
+        available=True,
+        ancestor_chain=chain["ordered_chain"],
+        **parsed,
+    )
 
 
 # ══════════════════════════════════════════════════════════
