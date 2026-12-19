@@ -178,6 +178,15 @@ def test_memo_asks_once_per_distinct_source(monkeypatch):
     assert pdp.asked == [DM_SRC]
 
 
+def test_memo_spans_data_modules_that_share_a_source(monkeypatch):
+    """The memo is per call, not per data module: a source two data modules share is asked once."""
+    pdp = _Pdp({DM_SRC})
+    _setup(monkeypatch, {DM: (_dm(), [_fig(1)]), DM2: (_dm(DM2, DM_SRC), [_fig(2)])}, pdp)
+    out = _enrich([DM, DM2])
+    assert [s["has_figures"] for s in out] == [True, True]
+    assert pdp.asked == [DM_SRC]
+
+
 def test_empty_subject_is_false_for_every_source(monkeypatch):
     _setup(monkeypatch, {DM: (_dm(), [_fig(1)])}, _Pdp({DM_SRC}))
     out = _enrich([DM, DM2], subject="")
