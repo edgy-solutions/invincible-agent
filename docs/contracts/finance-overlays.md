@@ -71,7 +71,9 @@ Top-level keys. Required unless marked optional. A key not in this table is refu
 | key | what it holds |
 |---|---|
 | `measure_id` | The row's key. Must be `fin_` then lower-case letters, digits or `_`. Cannot be a built-in measure's id, except in a source-only row (below). |
-| `verb` | The name the question is routed by. Cannot be a built-in verb's name. |
+| `verb` | The name the question is routed by. Cannot be a built-in verb's name. A row carries `verb` OR `figures` with `aspect`, never both. |
+| `figures` | A cell row's figures (with `aspect`, in place of `verb`): one of `cost_to_date`, `schedule_to_date`, `at_completion`, `versions`, `eac_methods`. The row is then one cell of the compare action, which registers once for all cell rows. |
+| `aspect` | A cell row's aspect (with `figures`): one of `where`, `who`, `why`, `bridge`, `over_time`, `all`. Two rows may not claim one (`figures`, `aspect`). |
 | `name` | The title shown above the figure. |
 | `description` | Optional. Plain words telling the router when this measure is the right one, and when it is not (name the neighbours). |
 | `synonyms` | Optional. Phrases a user might say for this measure. |

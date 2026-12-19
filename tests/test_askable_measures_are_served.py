@@ -71,6 +71,19 @@ def _builtins():
     return measure_verbs.load_askable_builtins()
 
 
+def _served_cells(rows):
+    """Served verb -> the cells it answers for: a row's own, the union for the compare action."""
+    out = {}
+    for r in rows:
+        out.setdefault(measure_verbs.served_verb(r), set()).update(_cells_of(r))
+    return out
+
+
+def _own(rows):
+    """The rows served as entries of their own (every row but the compare action's cells)."""
+    return [r for r in rows if not r.is_cell]
+
+
 def _declared_only(measures):
     """The served entries that are declared rows, not built-ins."""
     b = {e["verb"] for e in _builtins()}
@@ -86,10 +99,18 @@ def test_one_entry_per_declared_row_with_or_without_a_menu(monkeypatch):
     got = menu_blocks.askable()
     assert got.composed is True and got.invalid == []
     declared = _declared_only(got.measures)
-    assert len(declared) == len(rows)
+    own, cells = [r for r in rows if not r.is_cell], [r for r in rows if r.is_cell]
+    assert cells, "control: the sample has cells of the compare action"
+    # one entry per row, except the cells of the compare action, which are its one entry
+    assert len(declared) == len(own) + 1
     by_verb = {m["verb"]: m for m in declared}
-    assert len(by_verb) == len(rows)
-    for r in rows:
+    assert len(by_verb) == len(declared)
+    compare = by_verb[measure_verbs.COMPARE_VERB]
+    assert compare["name"] == measure_verbs.COMPARE_NAME
+    assert compare["phrasings"] == list(measure_verbs.COMPARE_SYNONYMS)
+    assert compare["cells"] == sorted({c for r in cells for c in r.cells})
+    assert compare["example_ask"] is None and compare["subject"] == measure_verbs.declared_subject()
+    for r in own:
         assert by_verb["mesh:" + r.verb] == {
             "verb": "mesh:" + r.verb, "name": r.name, "description": r.description,
             "phrasings": list(r.synonyms), "cells": sorted(r.cells),
@@ -106,17 +127,19 @@ def test_the_verb_joins_to_the_engine_and_to_the_menu_blocks(monkeypatch):
     rows = _rows()
     monkeypatch.setattr(fin, "DECLARED", {r.measure_id: r for r in rows})
     reported = {v["fn"]: v["verb"] for v in fin.list_verbs()["verbs"]}
+    # a cell of the compare action is reported under the action's fn
+    reported_for = {r.measure_id: reported[fin.COMPARE_FN if r.is_cell else r.measure_id] for r in rows}
     _use_sample(monkeypatch)
     served = menu_blocks.askable().measures
     got = {m["verb"] for m in _declared_only(served)}
-    assert got == {reported[r.measure_id] for r in rows}
+    assert got == set(reported_for.values())
     # every built-in verb served is a verb the engine registers
     builtin_served = {m["verb"] for m in served} - got
     assert builtin_served, "control: built-ins are served"
     assert builtin_served <= {v["verb"] for v in fin.VERBS}
     placed = {b["declared_by"] for b in menu_blocks.compose().blocks}
     assert placed and placed <= got
-    assert placed == {reported[r.measure_id] for r in rows if r.menu}
+    assert placed == {reported_for[r.measure_id] for r in rows if r.menu}
 
 
 # 3
@@ -125,7 +148,7 @@ def test_visible_to_keeps_rows_whose_cells_the_caller_holds(monkeypatch):
     _use_sample(monkeypatch)
     measures = _declared_only(menu_blocks.askable().measures)
     cell = sorted(rows[0].cells)[0]
-    expected = {"mesh:" + r.verb for r in rows if cell.upper() in _cells_of(r)}
+    expected = {v for v, cs in _served_cells(rows).items() if cell.upper() in cs}
     assert expected
     got = menu_blocks.visible_to(measures, [cell.lower()])
     assert {m["verb"] for m in got} == expected
@@ -141,7 +164,7 @@ def test_the_route_lists_for_the_holder_and_not_for_the_stranger(monkeypatch):
     rows = _rows()
     _use_sample(monkeypatch)
     cell = sorted(rows[0].cells)[0]
-    x_rows = {"mesh:" + r.verb for r in rows if cell.upper() in _cells_of(r)}
+    x_rows = {v for v, cs in _served_cells(rows).items() if cell.upper() in cs}
     assert x_rows
     a = _get([cell.lower()])
     assert a["composed"] is True
@@ -149,7 +172,7 @@ def test_the_route_lists_for_the_holder_and_not_for_the_stranger(monkeypatch):
     held_other = set().union(*(_cells_of(r) for r in rows)) - {cell.upper()}
     b = _get(sorted(held_other))  # identical but for holding none of X
     assert not ({m["verb"] for m in b["measures"]} & {
-        "mesh:" + r.verb for r in rows if _cells_of(r) == {cell.upper()}})
+        v for v, cs in _served_cells(rows).items() if cs == {cell.upper()}})
     c = _get(["NOT_A_DECLARED_CELL"])
     assert c["composed"] is True and c["measures"] == []
 
@@ -257,7 +280,8 @@ def test_compose_and_askable_share_one_load(monkeypatch):
 
 # 7  shape and unit come from the row
 def test_shape_and_unit_are_served_from_the_row(monkeypatch):
-    rows = _rows()
+    every = _rows()
+    rows = _own(every)
     assert any(_unit_of(r) for r in rows), "control: a row with a unit"
     assert any(_unit_of(r) is None for r in rows), "control: a row without a unit"
     _use_sample(monkeypatch)
@@ -266,7 +290,13 @@ def test_shape_and_unit_are_served_from_the_row(monkeypatch):
         m = by_verb["mesh:" + r.verb]
         assert m["shape"] == r.archetype
         assert m["unit"] == _unit_of(r)
-    domains = sorted(set().union(*(_cells_of(r) for r in rows)))
+    cells = [r for r in every if r.is_cell]
+    assert cells, "control: the compare action has cells"
+    shapes, units = {r.archetype for r in cells}, {_unit_of(r) for r in cells}
+    compare = by_verb[measure_verbs.COMPARE_VERB]
+    assert compare["shape"] == (shapes.pop() if len(shapes) == 1 else None)
+    assert compare["unit"] == (units.pop() if len(units) == 1 else None)
+    domains = sorted(set().union(*(_cells_of(r) for r in every)))
     body = _get(domains)
     served = {m["verb"]: m for m in body["measures"]}
     assert served
@@ -302,12 +332,13 @@ def test_declared_example_ask_and_group_label_are_served(monkeypatch, tmp_path):
     import shutil
     ov = tmp_path / "ov"
     shutil.copytree(_SAMPLE, ov)
-    target = _rows()[0]
+    target = _own(_rows())[0]
     f = ov / (target.measure_id + ".yaml")
     f.write_text(f.read_text(encoding="utf-8").rstrip("\n")
                  + "\nexample_ask: an example question\ngroup_label: a group label\n",
                  encoding="utf-8")
-    rows = measure_verbs.load_measure_verbs(overlay_dirs=[ov])
+    every = measure_verbs.load_measure_verbs(overlay_dirs=[ov])
+    rows = _own(every)
     by_id = {r.measure_id: r for r in rows}
     assert by_id[target.measure_id].example_ask and by_id[target.measure_id].group_label
     assert any(not r.example_ask and not r.group_label for r in rows), "control"
@@ -320,6 +351,9 @@ def test_declared_example_ask_and_group_label_are_served(monkeypatch, tmp_path):
         assert m["group_label"] == (r.group_label or None)
     t = served["mesh:" + by_id[target.measure_id].verb]
     assert t["example_ask"] == "an example question" and t["group_label"] == "a group label"
+    assert any(r.is_cell for r in every), "control: the compare action has cells"
+    c = served[measure_verbs.COMPARE_VERB]
+    assert c["example_ask"] is None and c["group_label"] is None
 
 
 # 8c  a built-in load failure
@@ -333,7 +367,7 @@ def test_a_builtin_load_failure_keeps_the_declared_entries(monkeypatch):
     _use_sample(monkeypatch)
     got = menu_blocks.askable()
     assert got.composed is True
-    assert {m["verb"] for m in got.measures} == {"mesh:" + r.verb for r in rows}
+    assert {m["verb"] for m in got.measures} == set(_served_cells(rows))
     assert got.invalid == [{"source": "measure_builtins", "reason": "unreadable: RuntimeError"}]
 
 
@@ -343,7 +377,8 @@ def test_a_verb_both_declared_and_builtin_is_left_out_and_named_twice(monkeypatc
     real = measure_verbs.load_askable_builtins
     real_entries = real()
     assert real_entries, "control: a real built-in beside the clash"
-    clash = "mesh:" + rows[0].verb
+    clash = "mesh:" + _own(rows)[0].verb
+    others = set(_served_cells(rows)) - {clash}
 
     def with_clash(*a, **k):
         return list(real(*a, **k)) + [{**real_entries[0], "verb": clash}]
@@ -353,7 +388,7 @@ def test_a_verb_both_declared_and_builtin_is_left_out_and_named_twice(monkeypatc
     got = menu_blocks.askable()
     verbs = {m["verb"] for m in got.measures}
     assert clash not in verbs
-    assert {"mesh:" + r.verb for r in rows[1:]} <= verbs
+    assert others and others <= verbs
     assert {e["verb"] for e in real_entries} <= verbs
     assert sorted(i["source"] for i in got.invalid) == ["measure_builtins", "measure_verbs"]
     assert all(clash in i["reason"] and i["reason"].startswith("ambiguous: ") for i in got.invalid)

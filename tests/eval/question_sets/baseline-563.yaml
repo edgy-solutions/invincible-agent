@@ -9180,8 +9180,10 @@
   - PROGRAM_FINANCE
   expect:
     subject_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
-    verb_iri: mesh:finFlowEacVariance
+    verb_iri: mesh:finCompare
     slots:
+      figures: at_completion
+      aspect: where
       program_id: NP-MERIDIAN
     cell:
     - PROGRAM_FINANCE_ANALYST
@@ -9628,8 +9630,10 @@
   - PROGRAM_FINANCE
   expect:
     subject_uri: http://invincible-agent/fin#Program
-    verb_iri: mesh:finFlowEacVariance
+    verb_iri: mesh:finCompare
     slots:
+      figures: at_completion
+      aspect: where
       program_id: NP-MERIDIAN
     cell:
     - PROGRAM_FINANCE_ANALYST
@@ -10304,8 +10308,10 @@
   - PROGRAM_FINANCE
   expect:
     subject_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
-    verb_iri: mesh:finFlowEacVariance
+    verb_iri: mesh:finCompare
     slots:
+      figures: at_completion
+      aspect: where
       program_id: NP-MERIDIAN
     cell:
     - PROGRAM_FINANCE_ANALYST
@@ -10616,8 +10622,10 @@
   - PROGRAM_FINANCE
   expect:
     subject_uri: http://invincible-agent/fin#Program
-    verb_iri: mesh:finFlowEacVariance
+    verb_iri: mesh:finCompare
     slots:
+      figures: at_completion
+      aspect: where
       program_id: NP-MERIDIAN
     cell:
     - PROGRAM_FINANCE_ANALYST
@@ -11244,8 +11252,10 @@
   - PROGRAM_FINANCE
   expect:
     subject_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
-    verb_iri: mesh:finFlowEacVariance
+    verb_iri: mesh:finCompare
     slots:
+      figures: at_completion
+      aspect: where
       program_id: NP-MERIDIAN
     cell:
     - PROGRAM_FINANCE_ANALYST
@@ -11531,8 +11541,10 @@
   - PROGRAM_FINANCE
   expect:
     subject_uri: http://invincible-agent/fin#Program
-    verb_iri: mesh:finFlowEacVariance
+    verb_iri: mesh:finCompare
     slots:
+      figures: at_completion
+      aspect: where
       program_id: NP-MERIDIAN
     cell:
     - PROGRAM_FINANCE_ANALYST

@@ -963,6 +963,15 @@ def fin_variance_analysis(
 #: in the refusal message, in the slot declaration and in the validation on the same edit.
 EAC_METHODS: tuple[str, ...] = get_args(EACMethod)
 
+#: The compare action's two closed-set arguments (step 5a, ruled 2026-12-17). Read out of these
+#: `Literal`s by `slots.fin_compare`'s signature and by the overlay loader, never re-typed: a value
+#: added here is a slot value, a loadable row key and a refusal's choice on the same edit.
+#: `figures` has no default (spoken-mandatory); `aspect` defaults to `all`.
+Figures = Literal["cost_to_date", "schedule_to_date", "at_completion", "versions", "eac_methods"]
+Aspect = Literal["where", "who", "why", "bridge", "over_time", "all"]
+FIGURES: tuple[str, ...] = get_args(Figures)
+ASPECTS: tuple[str, ...] = get_args(Aspect)
+
 #: The formula each method applies, stated in the response beside the number it produced.
 #: A forecast that does not carry its method is not an estimate at completion, it is a
 #: figure — and the whole argument for the mandatory slot is that the figure alone is

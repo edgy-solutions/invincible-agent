@@ -206,7 +206,8 @@ def test_a_declared_row_missing_its_required_param_is_a_422_naming_it(tmp_path):
 
 def _registered(monkeypatch, row):
     monkeypatch.setattr(engine, "DECLARED", {row.measure_id: row})
-    (call,) = [c for c in engine._registration_calls() if c["fn"] == row.measure_id]
+    fn = engine.COMPARE_FN if row.is_cell else row.measure_id   # a cell registers through the compare action
+    (call,) = [c for c in engine._registration_calls() if c["fn"] == fn]
     return {s["name"]: (s["kind"], s["required"]) for s in call["slots"]}
 
 
@@ -240,10 +241,18 @@ def test_every_shipped_row_registers_what_its_row_requires(tmp_path, monkeypatch
         (ov / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
         (row,) = measure_verbs.load_measure_verbs(tmp_path / "none", [ov], builtins=((), ()))
         registered = _registered(monkeypatch, row)
-        assert set(registered) == set(row.params), path.name
+        if row.is_cell:
+            # The compare action carries the cell's params beside the two that choose the cell. Its version
+            # slots are spoken-optional, since the other cell takes none; the cell's row asks for them at serve.
+            assert set(registered) == set(row.params) | {"figures", "aspect"}, path.name
+            optional = {"version_a", "version_b"}
+        else:
+            assert set(registered) == set(row.params), path.name
+            optional = set()
         for name in row.params:
             seen += 1
-            assert registered[name] == _asked(engine._declared_param_required(row, name)), (path.name, name)
+            required = engine._declared_param_required(row, name) and name not in optional
+            assert registered[name] == _asked(required), (path.name, name)
     assert seen
 
 
