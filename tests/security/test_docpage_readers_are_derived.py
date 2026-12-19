@@ -46,6 +46,13 @@ def test_3_a_gated_page_with_an_empty_intersection_is_empty_not_everyone():
     assert out["http://x/docs#open"] == ["a@x", "b@x"]       # control: no svc, no retired
 
 
+def test_3b_a_service_or_retired_id_in_a_gated_verb_is_never_a_page_reader():
+    pages = {"http://x/docs#gated": [M + "verbOne", M + "verbTwo"]}
+    caps = {"capabilities": {"mesh:verbOne": {"grant_to": ["a@x", "svc:bot", "gone@x"]},
+                             "mesh:verbTwo": {"grant_to": ["a@x", "svc:bot", "gone@x"]}}}
+    out = gen.derive_readers(pages, caps, USERS)
+    assert out["http://x/docs#gated"] == ["a@x"]             # control: the person stays
+
 def test_4_a_changed_input_changes_the_regeneration():
     pages = {"http://x/docs#g": [M + "verbOne"]}
     caps = {"capabilities": {"mesh:verbOne": {"grant_to": ["a@x"]}}}

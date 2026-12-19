@@ -74,7 +74,11 @@ def people(users_raw: dict) -> list[str]:
 
 
 def derive_readers(pages: dict[str, list[str]], capabilities_raw: dict, users_raw: dict) -> dict[str, list[str]]:
-    """PURE: the readers of each page. A gated page's list may be empty and stays empty."""
+    """PURE: the readers of each page. A gated page's list may be empty and stays empty.
+
+    A reader is always a PERSON (the same set as `people`): the gate's subject is the verified
+    person, and a service reads only for a person by declared delegation, so a `svc:` or retired
+    id in a verb's grant_to never becomes a page reader."""
     caps = (capabilities_raw or {}).get("capabilities") or {}
     everyone = people(users_raw)
     out: dict[str, list[str]] = {}
@@ -87,7 +91,7 @@ def derive_readers(pages: dict[str, list[str]], capabilities_raw: dict, users_ra
         for cap in verbs:
             granted = {str(x) for x in ((caps.get(capability_id(cap)) or {}).get("grant_to") or [])}
             held = granted if held is None else held & granted
-        out[iri] = sorted(held or ())
+        out[iri] = sorted((held or set()) & set(everyone))
     return out
 
 
