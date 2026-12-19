@@ -52,6 +52,44 @@ def _sub():
     return m
 
 
+@pytest.fixture(autouse=True)
+def _the_registrar_writes_as_a_delegate(monkeypatch):
+    """The row is written through the SDK writer, which admits a person or a delegate only."""
+    monkeypatch.setenv("MESH_REGISTRAR_ON_BEHALF_OF", "registrar-owner")
+
+
+class _Rows:
+    """Weaviate stand-in that keeps each row whole, keyed by uuid."""
+
+    def __init__(self):
+        self.rows = {}
+        outer = self
+
+        class _Coll:
+            def __init__(self):
+                self.data = self
+
+            def exists(self, uuid=None):
+                return uuid in outer.rows
+
+            def insert(self, properties=None, uuid=None, **kw):
+                outer.rows[uuid] = dict(properties or {})
+
+            def replace(self, properties=None, uuid=None, **kw):
+                outer.rows[uuid] = dict(properties or {})
+
+        class _Collections:
+            @staticmethod
+            def exists(name):
+                return True
+
+            @staticmethod
+            def get(name):
+                return _Coll()
+
+        self.collections = _Collections()
+
+
 class _Captor:
     """Minimal Weaviate stand-in that records the properties written."""
 
@@ -105,7 +143,7 @@ def _write(v, client, **over):
         expected_fields=["owner"],
     )
     base.update(over)
-    v.upsert_weaviate_predicate_row(**base)
+    return base, v.upsert_weaviate_predicate_row(**base)
 
 
 # ── THE FROZEN VERB KEY — the non-regression that breaks silently ──────────
@@ -312,45 +350,40 @@ def test_mark_registration_complete_stamps_the_SAME_row_the_write_created():
     """It must address the row by the full identity, or it marks nothing (or
     worse, something else)."""
     v = _sub()
-    marked = {}
+    c = _Rows()
+    row, stamp = _write(v, c, frontend_id="cortex-ui-desktop")
+    before = dict(next(iter(c.rows.values())))
 
-    class _Coll:
-        def __init__(self): self.data = self
-        def exists(self, uuid=None): return True
-        def update(self, uuid=None, properties=None): marked.update({"uuid": uuid, **(properties or {})})
-
-    class _Client:
-        collections = type("C", (), {"get": staticmethod(lambda n: _Coll())})()
-
-    ok = v.mark_registration_complete(
-        weaviate_client=_Client(), verb_iri="mesh:rendersAs",
-        input_uri=f"{_MESH}OwnershipFact", frontend_id="cortex-ui-desktop",
-        archetype="KNOWLEDGE_DOCUMENT",
-    )
+    ok = v.mark_registration_complete(registered_at=stamp, **row)
     assert ok is True
-    assert marked["registration_complete"] is True
-    assert marked["uuid"] == v._deterministic_predicate_uuid(
+    assert list(c.rows) == [v._deterministic_predicate_uuid(
         "mesh:rendersAs", f"{_MESH}OwnershipFact", "cortex-ui-desktop", "KNOWLEDGE_DOCUMENT"
-    )
+    )], "the mark wrote a row other than the one the upsert created"
+    (after,) = c.rows.values()
+    assert after.pop("registration_complete") is True
+    # A SECOND FULL WRITE that changes nothing else: every property the first write stored is
+    # there with the same value, the first write's `registered_at` included.
+    assert after == before
+
+
+def test_the_mark_refuses_to_invent_a_write_time():
+    v = _sub()
+    c = _Rows()
+    row, _stamp = _write(v, c)
+    with pytest.raises(ValueError, match="registered_at"):
+        v.mark_registration_complete(registered_at="", **row)
 
 
 def test_marking_an_ABSENT_row_reports_False_rather_than_pretending():
     """Nothing to mark is a disagreement worth surfacing: the saga just proved
     both stores held the row, so its absence here means something moved."""
     v = _sub()
+    c = _Rows()
+    row, stamp = _write(v, c)
+    c.rows.clear()
 
-    class _Coll:
-        def __init__(self): self.data = self
-        def exists(self, uuid=None): return False
-        def update(self, uuid=None, properties=None): raise AssertionError("must not update")
-
-    class _Client:
-        collections = type("C", (), {"get": staticmethod(lambda n: _Coll())})()
-
-    assert v.mark_registration_complete(
-        weaviate_client=_Client(), verb_iri="mesh:rendersAs",
-        input_uri=f"{_MESH}OwnershipFact", frontend_id="x", archetype="y",
-    ) is False
+    assert v.mark_registration_complete(registered_at=stamp, **row) is False
+    assert c.rows == {}, "marking an absent row wrote one"
 
 
 def test_the_saga_marks_AFTER_the_probe_not_before():
