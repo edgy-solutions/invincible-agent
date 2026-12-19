@@ -7914,14 +7914,19 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
                 f"with that member as its subject. Choose it only when the question also asks {_follows}."
             )
         elif _compat == "referent" and input_uri:
-            # The verb answers about ITS OWN class and takes the resolved subject as a
-            # PARAMETER. Said in the terms the answer path already uses, because the binding
-            # is the same fact: the instance goes in the slot, not in the subject.
-            desc_bits.append(
-                f"answers about {input_uri}, PARAMETERISED BY the subject — the subject is an "
-                f"argument to this verb rather than the thing it operates on, so a question "
-                f"naming the subject is served by this verb when it asks about {input_uri}"
-            )
+            # The verb takes the resolved subject as a PARAMETER: the instance goes in the slot.
+            #
+            # ONLY THE FACT OF ACCEPTANCE (architect, via Chris, 2026-12-17, fix 5 of the
+            # confusion fixes). The line used to add "answers about <its class> … served by
+            # this verb when it asks about <its class>". Measured 2026-12-16 on host A: no
+            # finance row names the baseline class, so that clause told the model the two
+            # flow actions fit only a question nobody asked, and e28, e29 and e31 went to
+            # neighbours whose line said "operates on Program". A class clause was deciding
+            # which action won. The offered list already holds only actions that accept the
+            # subject; the line says that and leaves the choice to what the question asks.
+            # Shared by every referent action (every measure overlay, every cost action with
+            # a lot slot), so it is measured alone, on the full row set.
+            desc_bits.append("takes the subject as an argument")
         elif input_uri:
             inh = _inheritance_phrase(input_uri)
             if inh:
