@@ -8668,7 +8668,7 @@ def _project_sources(mat: dict) -> list[dict] | None:
     return out or None
 
 
-def _enrich_sources_with_has_figures(sources: list[dict]) -> None:
+def _enrich_sources_with_has_figures(sources: list[dict], subject: str) -> None:
     """For each source whose label looks like a mil/ontology data-module
     URI, set `has_figures: bool` based on Neo4j. Used to hide the
     cortex-ui slide-in trigger when clicking it would only show
@@ -8680,7 +8680,15 @@ def _enrich_sources_with_has_figures(sources: list[dict]) -> None:
     in that case is to fall back to the heuristic camera-icon visibility
     (label pattern match), matching pre-enrichment behavior. Mutates in
     place to avoid copying the list.
+
+    `has_figures` is True exactly when `GET /data_module/figures?uri=<that uri>` would return at
+    least one figure for `subject`: the data module's sources and each figure's sources
+    (`_readable_figures`) must be readable by the caller; no data module or no figure is False.
+    One `asked` memo serves the whole call. If the directory cannot answer
+    (`GraphSourceUnavailable`) at any point, `has_figures` is set on NO source: a 503 is never a
+    true or a false. Every answer is computed first and assigned only after the whole phase.
     """
+    # 2026-12-19: row 2 of the BFF's caller-less graph reads; same gate as rows 1 and 12.
     # The figures endpoint takes the URI from `source.label` when it
     # looks like an ontology URI; otherwise `source.uri`. Match the
     # same precedence here so the has_figures check covers the same
@@ -8711,25 +8719,51 @@ def _enrich_sources_with_has_figures(sources: list[dict]) -> None:
     uris = list(uri_to_idx.keys())
     cypher = """
     UNWIND $uris AS uri
-    OPTIONAL MATCH (dm:Resource {uri: uri})-[:hasFigure]->(f:Resource)
-    RETURN uri, count(f) > 0 AS has_figures
+    OPTIONAL MATCH (dm:Resource {uri: uri})
+    OPTIONAL MATCH (dm)-[:hasFigure]->(f:Resource)
+    RETURN uri, properties(dm) AS dm_props, properties(f) AS fig_props
     """
+    rows: dict[str, tuple[dict | None, list[dict]]] = {}
     try:
         with neo4j_driver.session() as session:
             result = session.run(cypher, {"uris": uris})
             for record in result:
                 u = record["uri"]
-                has = bool(record["has_figures"])
-                for idx in uri_to_idx.get(u, []):
-                    sources[idx]["has_figures"] = has
+                dm_props, figs = rows.setdefault(u, (None, []))
+                if record["dm_props"] is not None and dm_props is None:
+                    dm_props = record["dm_props"] or {}
+                    rows[u] = (dm_props, figs)
+                if record["fig_props"] is not None:
+                    figs.append(record["fig_props"])
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "has_figures enrichment failed (UI falls back to label "
-            "heuristic): %s", exc,
+            "heuristic): %s", type(exc).__name__,
         )
+        return
+
+    asked: dict[str, bool] = {}
+    answers: dict[str, bool] = {}
+    try:
+        for u in uris:
+            dm_props, figs = rows.get(u, (None, []))
+            if dm_props is None or not figs:
+                answers[u] = False
+                continue
+            keep = _readable_figures(subject, dm_props, figs, asked)
+            answers[u] = bool(keep) and any(keep)
+    except GraphSourceUnavailable:
+        logger.warning(
+            "has_figures enrichment skipped: the directory could not answer "
+            "(UI falls back to label heuristic)",
+        )
+        return
+    for u, has in answers.items():
+        for idx in uri_to_idx[u]:
+            sources[idx]["has_figures"] = has
 
 
-def _sources_event_payload(mat: dict) -> tuple[list[dict] | None, dict | None]:
+def _sources_event_payload(mat: dict, subject: str) -> tuple[list[dict] | None, dict | None]:
     """Build the SSE 'sources' event's payload halves from a subtask_sources
     materialization: the projected Source[] list and its provenance floor (ADR-0041 §7,
     section 5 of the ingest/origin seam -- `src/iagent/provenance_floor.provenance_floor`).
@@ -8751,7 +8785,7 @@ def _sources_event_payload(mat: dict) -> tuple[list[dict] | None, dict | None]:
     # cortex-ui only shows the "View figures" camera-icon trigger when clicking it would
     # actually surface figures. Failures leave `has_figures` UNSET and the UI falls back to
     # its label-pattern heuristic.
-    _enrich_sources_with_has_figures(projected_sources)
+    _enrich_sources_with_has_figures(projected_sources, subject)
     from . import provenance_floor as _provenance_floor_mod
     # A PROMOTED DROP READS user-drop AND LEAVES `ingest_ids`. The promoted set is read off the
     # sources' own `promoted_by`, which the retrieval path copied from the graph's PROMOTION fact.
@@ -12504,7 +12538,12 @@ async def _generate_dagster_stream_inner(
                     # emit-once-per-run semantics as route_decision and
                     # graph_trace — first subtask wins. Multi-subtask UI
                     # semantics will revisit this.
-                    projected_sources, _floor = _sources_event_payload(mat)
+                    from starlette.concurrency import run_in_threadpool
+                    # `user_email` carries `current_user.authz_id` (legacy name); the PDP
+                    # checks are synchronous httpx calls, so they run off the event loop.
+                    projected_sources, _floor = await run_in_threadpool(
+                        _sources_event_payload, mat, user_email,
+                    )
                     if projected_sources:
                         logger.info(
                             "📡 Emitting SSE 'sources' for run %s: %d source(s)",
@@ -15014,6 +15053,24 @@ def _all_sources_readable(subject: str, sources: list[str], asked: dict[str, boo
         if not ok:
             return False
     return True
+
+
+def _readable_figures(
+    subject: str, dm_props: dict, fig_props_list: list[dict], asked: dict[str, bool],
+) -> list[bool] | None:
+    """The one decider of which figures a caller may see, shared by `GET /data_module/figures`
+    and the SSE `sources` enrichment (`_enrich_sources_with_has_figures`) so they cannot drift.
+
+    None when the data module itself is not readable (`_graph_node_sources` through
+    `_all_sources_readable`); otherwise one bool per figure: True when every one of its
+    `_figure_sources` is readable. `asked` is the caller's per-request memo.
+    `GraphSourceUnavailable` propagates."""
+    if not _all_sources_readable(subject, _graph_node_sources(dm_props), asked):
+        return None
+    return [
+        _all_sources_readable(subject, _figure_sources(dm_props, fprops), asked)
+        for fprops in fig_props_list
+    ]
 
 
 def _graph_node_not_found(node_id: str) -> JSONResponse:
@@ -20739,13 +20796,11 @@ def data_module_figures(
     if dm_props is None:
         return missing
     asked: dict[str, bool] = {}
-    if not _all_sources_readable(subject, _graph_node_sources(dm_props), asked):
+    keep = _readable_figures(subject, dm_props, fig_props_of, asked)
+    if keep is None:
         logger.info("data module figures withheld: a source is not readable by the caller")
         return missing
-    figures = [
-        fig for fig, fprops in zip(figures, fig_props_of)
-        if _all_sources_readable(subject, _figure_sources(dm_props, fprops), asked)
-    ]
+    figures = [fig for fig, ok in zip(figures, keep) if ok]
 
     # Dedup by URL — the 40051 XML often references the same image via
     # both `<graphic boardno="X"/>` AND a separate `<figure>` element,
