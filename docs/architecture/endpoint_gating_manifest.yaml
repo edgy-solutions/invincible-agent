@@ -337,12 +337,18 @@ services:
           read as one, which is the transport-vs-entitlement distinction this file exists to keep.
       - method: POST
         path: /instances_by_property
-        identity: none
-        gate: none
+        identity: "the verified caller's own bearer (CallerIdentity.authz_id), never a body field"
+        gate: "can_read on each part's own IRI as a document; always on"
         exposes: gated-content
         consumers: [gateway.py]
-        class: internal
-        justification: "Property -> instance lookup. READ. Same closure condition."
+        class: gated
+        justification: >-
+          Property -> instance lookup. READ. A part is returned only to a caller whose verified
+          authz_id passes can_read on the part's own IRI as a document, asked of the directory once
+          per distinct IRI per request; a part the caller may not read is left out with no count or
+          marker (`count` is the number returned). A blank or unverified caller has no subject, so
+          every part is withheld without asking. A directory outage or malformed answer is a 503,
+          never a "no". The BFF forwards the caller's own bearer here.
       - method: POST
         path: /where_used
         identity: user_email
@@ -358,12 +364,19 @@ services:
           is this route's output class.
       - method: POST
         path: /page_for_subject
-        identity: none
-        gate: none
+        identity: "the verified caller's own bearer (CallerIdentity.authz_id), never a body field"
+        gate: "can_read on each page's own IRI as a document; always on"
         exposes: gated-content
         consumers: [engine-docs]
-        class: internal
-        justification: "Doc pages explaining a subject. READ over Jena's internal/DOCS graph. Same closure condition as the other internal reads. NOTE the corpus is NOT domain-scoped the way the ontology graphs are, so entitlement filtering does not happen here - engine-docs is the only declared consumer and the gate lives at its front door."
+        class: gated
+        justification: >-
+          Doc pages explaining a subject. READ over Jena's internal/DOCS graph. A page is returned
+          only to a caller whose verified authz_id passes can_read on the page's own IRI as a
+          document (the same gate cuts the docs subject pool before scoring); a withheld page is
+          left out with no count or notice, the rest keep their order. A blank or unverified caller
+          is withheld without asking; a directory outage or malformed answer is a 503, never a "no".
+          engine-docs relays the person's own bearer here, and only here. Its own can_invoke page
+          gate is separate and unchanged.
       - method: POST
         path: /write_item_state
         identity: "transport auth (CallerIdentity.authz_id)"
