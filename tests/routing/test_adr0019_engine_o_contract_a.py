@@ -405,3 +405,52 @@ async def test_n1_on_topic_still_dispatches(ontology_main, monkeypatch):
 
     # Teeth (2): the confirmed verb propagates back.
     assert response.resolved_verb_iri == "mesh:queryKnowledgeGraph"
+
+
+_NO_REQUEST = (
+    "A question that names nothing and asks for nothing in particular — look "
+    "at this, is it ok, do the usual, sort it out — is this, whatever subject "
+    "was resolved for it."
+)
+
+
+@pytest.mark.asyncio
+async def test_unknown_owns_a_question_that_asks_for_nothing(ontology_main, monkeypatch):
+    """UNKNOWN's offered line owns a question that requests nothing (architect, via Chris,
+    2026-12-17, fix 4 of the confusion fixes).
+
+    Read from the enum the model is OFFERED, not from the source: the line is one sentence of
+    the UNKNOWN value's description, after the quantity clause it already carried. It holds no
+    "; " (the separator between a value's description elements), and no other value carries it.
+    """
+    recorder = _BAMLRecorder()
+    monkeypatch.setattr(ontology_main, "b", recorder)
+
+    async def _hybrid_returns_verb(*_args, **_kwargs):
+        return [{
+            "verb_iri": "mesh:describeAsset",
+            "input_uri": "idp:Column",
+            "description": "Catalog profile of a named asset (test stub).",
+            "verb_type": "ObjectProperty",
+            "owner_persona": "AUDITOR",
+        }]
+    monkeypatch.setattr(ontology_main, "predicate_hybrid_search", _hybrid_returns_verb)
+
+    request = ontology_main.ClassifyPredicateRequest(
+        query="check it for me",
+        subject_uri="idp:Column",
+        subject_reasoning="selected by default with low confidence",
+        entitled_domains=[],
+        domain="DATA",
+        compatible_verb_iris=["mesh:describeAsset"],
+    )
+    await ontology_main.classify_predicate(request)
+
+    offered = recorder.calls[0]["tb_values"] or {}
+    unknown = offered.get("UNKNOWN", "")
+    assert unknown.endswith(_NO_REQUEST), unknown
+    assert unknown.count(_NO_REQUEST) == 1
+    assert "QUANTITY OR JUDGEMENT THIS SYSTEM DOES NOT COMPUTE" in unknown  # the old clause stays
+    assert "; " not in unknown
+    # Control: the sentence belongs to UNKNOWN alone.
+    assert [v for v, d in offered.items() if v != "UNKNOWN" and _NO_REQUEST in d] == []
