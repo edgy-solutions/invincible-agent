@@ -85,7 +85,9 @@ _CARRIES_STATUS = {"HTTPException": 0, "TerminalError": 1, "StepFailAndRelease":
 _RETURNED_ANSWERS = {"HTTPException": 0, "JSONResponse": None}
 # A function that builds what a site raises, read by hand: name -> the class. `_picker_unavailable`
 # hands back the HTTPException it was given, keeping its status.
-FACTORIES = {"_picker_unavailable": "HTTPException"}
+FACTORIES = {"_picker_unavailable": "HTTPException",
+             # an HTTPException subclass that is always a 503 (its __init__ fixes the status)
+             "GraphSourceUnavailable": "HTTPException"}
 # The classes that ARE an answer when they leave the last function: a route's 503 and a terminal
 # failure. Everything else leaving a route would be a 500, or a retry at a Restate handler.
 # ProgramAuthorizationUnavailable is one too: safety's dispatch reaches its measures by `getattr`, which
