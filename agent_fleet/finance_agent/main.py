@@ -1619,10 +1619,13 @@ def _unknown_measure(fn: str) -> Callable[[], Exception]:
 
 
 def _served_choice(slot: dict[str, Any], served: list[str]) -> dict[str, Any]:
-    """`slot` narrowed to the values that are served, in the slot's own order."""
+    """`slot` narrowed to the values that are served, in the slot's own order, with its labels and
+    phrases narrowed to match."""
     values = [v for v in slot["values"] if v in served]
-    return {**slot, "values": values,
-            "value_labels": {v: slot["value_labels"][v] for v in values}}
+    out = {**slot, "values": values, "value_labels": {v: slot["value_labels"][v] for v in values}}
+    if "value_phrases" in slot:
+        out["value_phrases"] = {v: p for v, p in slot["value_phrases"].items() if v in values}
+    return out
 
 
 def _compare_envelope(params: dict[str, Any], *, caller: str, route: bool) -> dict[str, Any]:
@@ -1630,7 +1633,9 @@ def _compare_envelope(params: dict[str, Any], *, caller: str, route: bool) -> di
     ROW, through `_measure_envelope`, so the cell check, the visibility rules and the row's own asks
     (its versions) run unchanged and the answer is the one `/measure/<measure_id>` gives.
 
-    Every ask is a 422 `needs_slots` naming the choices, never a 403/409. A missing `aspect` is `all`:
+    Every ask is a 422 `needs_slots` naming the choices, never a 403/409. An ask for `figures` offers
+    only the figures some cell serves (ruled 2026-12-19, Q4), whether they are missing, unknown, or
+    have no cell. A missing `aspect` is `all`:
     served, it is answered with `compare_note` naming the other aspects served for those figures;
     unserved, it is asked."""
     slots = {s["name"]: s for s in _compare_slots()}
@@ -1642,16 +1647,15 @@ def _compare_envelope(params: dict[str, Any], *, caller: str, route: bool) -> di
             "needs_slots": [name], "question": refusal_for(COMPARE_FN, [_served_choice(slots[name], served)]),
             "slots": [_served_choice(slots[name], served)]})
 
-    missing = [s for s in slots.values() if s["kind"] == "spoken-mandatory" and params.get(s["name"]) is None]
+    missing = [_served_choice(s, figures_served) if s["name"] == "figures" else s
+               for s in slots.values() if s["kind"] == "spoken-mandatory" and params.get(s["name"]) is None]
     if missing:
         raise HTTPException(status_code=422, detail={
             "needs_slots": [m["name"] for m in missing],
             "question": refusal_for(COMPARE_FN, missing), "slots": missing})
     figures = params["figures"]
     if figures not in slots["figures"]["values"]:
-        raise HTTPException(status_code=422, detail={
-            "needs_slots": ["figures"], "question": refusal_for(COMPARE_FN, [slots["figures"]]),
-            "slots": [slots["figures"]]})
+        raise ask("figures", figures_served)
     aspects_served = [a for a in slots["aspect"]["values"] if (figures, a) in cells]
     if not aspects_served:
         raise ask("figures", figures_served)

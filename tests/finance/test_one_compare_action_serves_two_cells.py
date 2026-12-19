@@ -150,11 +150,19 @@ def test_the_versions_cell_asks_for_its_versions_at_serve_time(post):
     assert status == 422 and set(body["detail"]["needs_slots"]) == {"version_a", "version_b"}
 
 
-def test_a_missing_figures_asks_naming_all_five_values(post):
+SERVED_FIGURES = [f for f in FIGURES if any(f == c[0] for c in CELLS)]
+
+
+def test_a_missing_figures_asks_offering_only_the_served_figures(post):
+    """Ruled 2026-12-19 (Q4): the one compare card asks which figures, offering only served cells."""
+    assert SERVED_FIGURES and SERVED_FIGURES != FIGURES                                       # CONTROL: some are not served
     status, body = post("fin_compare", MERIDIAN)
     d = body["detail"]
     assert status == 422 and d["needs_slots"] == ["figures"]
-    assert all(v in d["question"] for v in FIGURES) and d["slots"][0]["values"] == FIGURES
+    assert d["question"] == "which figures — " + ", ".join(SERVED_FIGURES) + "?"
+    assert d["slots"][0]["values"] == SERVED_FIGURES
+    assert set(d["slots"][0]["value_labels"]) == set(SERVED_FIGURES)
+    assert set(d["slots"][0].get("value_phrases", {})) <= set(SERVED_FIGURES)
 
 
 def test_a_missing_aspect_that_is_not_served_is_asked_with_the_served_aspects(post):
@@ -176,7 +184,7 @@ def test_an_unserved_cell_is_asked_never_refused(post):
     assert body["detail"]["question"] == "which figures — at_completion, versions?"
     status, body = post("fin_compare", MERIDIAN, figures="nonsense")
     assert status == 422 and body["detail"]["needs_slots"] == ["figures"]
-    assert all(v in body["detail"]["question"] for v in FIGURES)
+    assert body["detail"]["question"] == "which figures — at_completion, versions?"
 
 
 def test_a_served_all_is_answered_with_a_note_naming_the_other_aspects(post, monkeypatch):
