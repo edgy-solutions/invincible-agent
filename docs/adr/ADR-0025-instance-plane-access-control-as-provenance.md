@@ -465,10 +465,7 @@ not composed and the one bit more, were ruled on 2026-12-18.
   name the same key, they share one node and the later write overwrites the
   earlier properties.
 - No rule exists anywhere for a piece that has more than one source.
-- A reader without access is told three different things: Engine W says that
-  matching documents exist when it drops every chunk, and says nothing when
-  it drops only some; Engine E returns the denied node identities as
-  `denied_not_granted`; the docs engine shows the withheld page's title.
+- A reader without access is told different things by different engines.
 
 ### 1. A piece names its sources, never a copy of their access
 
@@ -542,11 +539,9 @@ that viewer to be able to read every source its `CITES` names.
 
 ### What follows (after the take; not in this amendment)
 
-Engine PRs bring each engine to §3, one at a time: Engine W counts a
-partial drop instead of dropping silently; Engine E keeps denied identities
-out of the model's input; the docs engine's withheld row carries the
-page title only when the asset's classification allows it, and never into
-the model's input. The graph writer's per-statement
+Engine PRs bring each engine to §3, one at a time: Engine W, Engine E and
+the docs engine each handle a withheld source as §3 says. The graph
+writer's per-statement
 attribution (§2) is part of the normalization build.
 
 ## Related
