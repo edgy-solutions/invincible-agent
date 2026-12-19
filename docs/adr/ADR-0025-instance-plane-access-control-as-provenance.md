@@ -455,9 +455,10 @@ not composed and the one bit more, were ruled on 2026-12-18.
 **What the code does today** (verified at the time of writing):
 
 - Engine W gates each chunk on its source document (`source_url`, then
-  `uri`, then `doc_id`) and fails closed when a chunk has no source
-  (`agent_fleet/weaviate_expert/service.py`, `_gate_hits`). No chunk holds a
-  copy of an access list, so a grant change takes effect at the next read.
+  `uri`, then `doc_id`) and, with the gate on, fails closed when a chunk has
+  no source (`agent_fleet/weaviate_expert/service.py`, `_gate_hits`). No
+  chunk holds a copy of an access list, so a grant change takes effect at the
+  next read.
 - A graph node records no source. An extracted node is merged on its key and
   then written with `SET n += $props`
   (`agent_fleet/utils/mesh_writers/neo4j_graph.py`). When two sources
@@ -523,10 +524,10 @@ enforcement.
   The disclosure is shown to the reader with the answer; it never enters the
   model's input.
 - **One bit more, except under "nothing".** Where the setting shows the title
-  or a count, the notice may also say that at least one withheld piece is a
-  warning, or that a withheld source speaks to a value the answer gives, so
-  that the value may be contested. It gives no text, no source, and nothing
-  more about the piece. Under "nothing" it says neither.
+  or a count, a composed answer's notice may also say that at least one
+  withheld piece is a warning, or that a withheld source speaks to a value
+  the answer gives, so that the value may be contested. It gives no text, no
+  source, and nothing more about the piece. Under "nothing" it says neither.
 - A reader asks for access through the existing HITL grant flow (07-06),
   per source asset.
 
