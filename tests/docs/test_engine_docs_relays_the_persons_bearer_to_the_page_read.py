@@ -6,6 +6,8 @@
   4. SCOPE     the bearer goes only to ONTOLOGY_SERVICE_URL and only on /page_for_subject.
   5. SILENCE   a distinctive exception message is absent from the detail and from the log; the
                bearer is in no log record.
+  6. THE APP   through engine-docs' own app: the received header reaches engine O byte-equal,
+               and no header is the 401 refusal with no call (the capture dependency is live).
 """
 from __future__ import annotations
 
@@ -138,3 +140,46 @@ def test_5_control_the_class_name_reaches_the_log(world, caplog):
     finally:
         orr._INBOUND_AUTHORIZATION.reset(tok)
     assert "RuntimeError" in caplog.text
+
+
+# ---- 6. THROUGH THE APP: the header the app received is the header engine-o gets -------------
+# Every test above sets the ContextVar by hand, so none of them would notice if the app stopped
+# capturing it. These drive engine-docs' own app, so the app-level
+# Depends(capture_docs_inbound_authorization) is the only thing that can put the header there.
+
+@pytest.fixture
+def app_client(monkeypatch):
+    import iagent_mesh.transport_auth as ta
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("ONTOLOGY_SERVICE_URL", URL)
+    monkeypatch.setattr(ta, "resolve_posture", lambda: ta.POSTURE_OBSERVE)
+    monkeypatch.setattr(m, "READER", _reader())
+    monkeypatch.setattr(m, "STORE", object())
+    post = _Post()
+    monkeypatch.setattr(httpx, "post", post)
+    tok = orr._INBOUND_AUTHORIZATION.set("")  # nothing inherited from this thread
+    try:
+        yield TestClient(m.app), post
+    finally:
+        orr._INBOUND_AUTHORIZATION.reset(tok)
+
+
+EXPLAIN = {"fn": "explain", "params": {"subject": SUBJECT}}
+
+
+def test_6_the_apps_inbound_header_reaches_engine_o_byte_equal(app_client):
+    client, post = app_client
+    header = "Bearer tok-6.relayed_AS-is"
+    r = client.post("/explain", json=EXPLAIN, headers={"Authorization": header})
+    assert r.status_code == 200, r.text                       # an empty corpus abstains
+    assert [c[0] for c in post.calls] == [f"{URL}/page_for_subject"], post.calls
+    assert post.calls[0][1].get("Authorization") == header, post.calls
+
+
+def test_6_no_header_at_the_app_is_the_401_refusal_and_no_call(app_client):
+    client, post = app_client
+    r = client.post("/explain", json=EXPLAIN)
+    assert r.status_code == 401, r.text
+    assert r.json()["detail"]["error"] == "session_unavailable", r.json()
+    assert post.calls == []

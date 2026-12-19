@@ -5,7 +5,9 @@
   2. COVERAGE  every DocPage in the corpus has an entry; no entry names a page that is not there.
   3. EMPTY     a gated page whose invoker intersection is empty gets [] and never the everyone
                default (fixture; control: an ungated page gets everyone).
+  3b. PERSONS  a service or retired id in a gated verb's grant_to is never a page reader.
   4. STALE     changing a user or a grant changes the regeneration (the seal can go red).
+  5. CHECK     --check exits non-zero on drift and never writes (control: a fresh file passes).
 """
 from __future__ import annotations
 
@@ -62,3 +64,14 @@ def test_4_a_changed_input_changes_the_regeneration():
     users2 = {"users": USERS["users"] + [{"id": "c@x"}]}
     open_pages = {"http://x/docs#o": []}
     assert gen.derive_readers(open_pages, caps, users2) != gen.derive_readers(open_pages, caps, USERS)
+
+
+def test_5_check_exits_non_zero_on_drift_and_never_writes(tmp_path, monkeypatch):
+    out = tmp_path / "docpage_readers.yaml"
+    monkeypatch.setattr(gen, "OUT", out)
+    monkeypatch.setattr(gen, "ROOT", tmp_path)
+    out.write_text("pages: {}\n", encoding="utf-8")
+    assert gen.main(["--check"]) == 1
+    assert out.read_text(encoding="utf-8") == "pages: {}\n"   # --check reads, never writes
+    out.write_text(gen.generate(), encoding="utf-8", newline="\n")
+    assert gen.main(["--check"]) == 0                        # control: a fresh file passes

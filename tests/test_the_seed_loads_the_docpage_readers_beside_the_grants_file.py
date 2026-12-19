@@ -5,6 +5,7 @@
   3. ABSENT   no file: one WARN on stderr, nothing added, exit 0.
   4. BESIDE   ASSET_GRANTS_FILE in a temp dir: THAT dir's file is read, not the repo's.
   5. MALFORMED exit 2 before any write.
+  6. ADDED     run() receives the committed grants PLUS the readers, never the readers alone.
 """
 from __future__ import annotations
 
@@ -100,3 +101,18 @@ def test_5_a_malformed_file_exits_2_before_any_write(seed, body, capsys):
     assert gs.main() == 2
     assert not fake.relations and not fake.objects
     assert "REFUSED" in capsys.readouterr().err
+
+
+def test_6_run_receives_the_committed_grants_plus_the_readers(seed, monkeypatch):
+    """main() is THE PRUNING sync: whatever it hands run() is the whole desired state, so the
+    readers are ADDED to the committed grants, never put in their place."""
+    _fake, d = seed
+    committed = {"subject": "a@x", "asset": "urn:x:asset", "granted_by": "t", "reason": "t"}
+    (d / "asset_grants.yaml").write_text(yaml.safe_dump({"grants": [committed]}), encoding="utf-8")
+    _write(d, {"pages": {PAGE: ["b@x"]}})
+    seen: list[dict] = []
+    monkeypatch.setattr(gs, "run", lambda raw, url, **kw: seen.append(raw) or 0)
+    assert gs.main() == 0
+    grants = seen[0]["grants"]
+    assert grants[0] == committed, grants                    # the committed grant survives
+    assert [(g["subject"], g["asset"], g["kind"]) for g in grants[1:]] == [("b@x", PAGE, "document")]
