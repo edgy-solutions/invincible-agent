@@ -143,10 +143,17 @@ def _read_dir(d: Path, prefixes) -> dict[str, dict]:
 
 
 def _measure_verb(row) -> str:
-    """The verb the finance engine registers for a declared measure row: `"mesh:" + row.verb`
-    (`agent_fleet/finance_agent/main.py`, the declared-row registration and `/verbs`). The join
-    seal in tests/test_menu_blocks_are_keyed_by_verb.py keeps this honest."""
-    return "mesh:" + row.verb
+    """The verb the finance engine registers for a declared measure row: `"mesh:" + row.verb`, or
+    for a cell of the compare action the action's one verb (`measure_verbs.served_verb`; the
+    engine's declared-row registration and `/verbs`). The join seal in
+    tests/test_menu_blocks_are_keyed_by_verb.py keeps this honest."""
+    from agent_fleet.finance_agent.measure_verbs import served_verb
+    return served_verb(row)
+
+
+def _union(lists) -> list:
+    """The values of several lists, each once, in first-seen order."""
+    return list(dict.fromkeys(v for xs in lists for v in xs))
 
 
 def _measure_rows() -> list:
@@ -184,10 +191,22 @@ def _measure_blocks() -> dict[str, dict]:
     """`{source: {"block": {...}}}` for every declared measure row that carries a `menu:` block.
     Raises whatever the loader raises; `compose` turns that into an unreadable source."""
     out: dict[str, dict] = {}
-    for r in _measure_rows():
+    rows = [r for r in _measure_rows() if r.menu is not None]
+    cells = [r for r in rows if r.is_cell]
+    # THE CELLS OF THE COMPARE ACTION ARE ONE CARD: the menu is keyed by verb (ruling 2026-11-22)
+    # and they share one. Placed alike, they merge into one block, sourced by the action's `fn`;
+    # placed differently, each keeps its own block and the same-verb rule leaves them all out.
+    if cells and len({(r.menu["subject"], r.menu["archetype"]) for r in cells}) == 1:
+        from agent_fleet.finance_agent.measure_verbs import COMPARE_FN
+        m = cells[0].menu
+        out[f"measure_verbs/{COMPARE_FN}"] = {"block": {
+            "subject": m["subject"], "archetype": m["archetype"],
+            "persona_fit": _union(r.menu["persona_fit"] for r in cells),
+            "domain_fit": _union(r.menu["domain_fit"] for r in cells),
+            "declared_by": _measure_verb(cells[0])}}
+        rows = [r for r in rows if not r.is_cell]
+    for r in rows:
         m = r.menu
-        if m is None:
-            continue
         out[f"measure_verbs/{r.measure_id}"] = {"block": {
             "subject": m["subject"], "archetype": m["archetype"],
             "persona_fit": list(m["persona_fit"]), "domain_fit": list(m["domain_fit"]),
@@ -286,9 +305,10 @@ def askable() -> AskableMeasures:
     declared: list = []
     if os.getenv(_MEASURE_OVERLAY_ENV, ""):
         try:
-            from agent_fleet.finance_agent.measure_verbs import declared_subject
-            _subject = declared_subject()
-            rows = _measure_rows()
+            from agent_fleet.finance_agent import measure_verbs as _mv
+            _subject = _mv.declared_subject()
+            rows = [r for r in _measure_rows() if not r.is_cell]
+            cells = [r for r in _measure_rows() if r.is_cell]
             declared = [{"verb": _measure_verb(r), "name": r.name,
                          "description": r.description,
                          "phrasings": list(r.synonyms), "cells": sorted(r.cells),
@@ -299,6 +319,20 @@ def askable() -> AskableMeasures:
                          # The engine's registration, kept off the served entry (see the route).
                          "subject": _subject}
                         for r in rows]
+            if cells:
+                # THE CELLS OF THE COMPARE ACTION ARE ONE ENTRY, under the action's verb: picking
+                # it names no figures, so the engine asks for them, naming the choices (step 5a).
+                def _alike(values):
+                    return values[0] if len(set(values)) == 1 else None
+                declared.append({
+                    "verb": _mv.COMPARE_VERB, "name": _mv.COMPARE_NAME,
+                    "description": _mv.COMPARE_DESCRIPTION,
+                    "phrasings": list(_mv.COMPARE_SYNONYMS),
+                    "cells": sorted({c for r in cells for c in r.cells}),
+                    "shape": _alike([r.archetype for r in cells]),
+                    "unit": _alike([r.render.get("unit") if isinstance(r.render, dict) else None
+                                    for r in cells]),
+                    "example_ask": None, "group_label": None, "subject": _subject})
             read = True
         except Exception as exc:
             _log_unreadable("measure_verbs", exc)

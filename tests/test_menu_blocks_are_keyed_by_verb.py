@@ -52,7 +52,7 @@ def _sample_rows():
 
 
 def _verb(r) -> str:
-    return "mesh:" + r.verb
+    return measure_verbs.served_verb(r)
 
 
 def _get():
@@ -108,12 +108,22 @@ def test_declared_measure_menus_are_served(monkeypatch):
     got = menu_blocks.compose()
     assert got.composed is True
     assert {b["declared_by"] for b in got.blocks} == {_verb(r) for r in with_menu}
-    assert len(got.blocks) == len(with_menu)
+    # one block per verb: the cells of the compare action share its one card
+    cells = [r for r in with_menu if r.is_cell]
+    assert cells, "control: the sample places cells of the compare action"
+    assert len(got.blocks) == len(with_menu) - len(cells) + 1
     by_verb = {b["declared_by"]: b for b in got.blocks}
     for r in with_menu:
         b = by_verb[_verb(r)]
-        assert {k: b[k] for k in ("subject", "archetype", "persona_fit", "domain_fit")} == {
-            k: r.menu[k] for k in ("subject", "archetype", "persona_fit", "domain_fit")}
+        assert (b["subject"], b["archetype"]) == (r.menu["subject"], r.menu["archetype"])
+        for k in ("persona_fit", "domain_fit"):
+            if r.is_cell:
+                assert set(r.menu[k]) <= set(b[k]), (r.measure_id, k)   # the card fits every cell's fits
+            else:
+                assert b[k] == r.menu[k], (r.measure_id, k)
+    compare = by_verb[measure_verbs.COMPARE_VERB]
+    for k in ("persona_fit", "domain_fit"):
+        assert set(compare[k]) == {v for r in cells for v in r.menu[k]}, k
 
 
 # 4  the join seal
@@ -125,7 +135,7 @@ def test_the_served_verb_is_the_verb_the_engine_reports(monkeypatch):
     _env(monkeypatch, measure=_MEASURE_SAMPLE)
     got = menu_blocks.compose()
     served = {b["declared_by"] for b in got.blocks}
-    expected = {reported[r.measure_id] for r in rows if r.menu}
+    expected = {reported[fin.COMPARE_FN if r.is_cell else r.measure_id] for r in rows if r.menu}
     assert served and served == expected
 
 
@@ -141,6 +151,24 @@ def test_a_menu_file_and_a_measure_row_sharing_a_verb_are_both_left_out(monkeypa
     assert set(by) == {"clash", src}
     assert "declares the same verb" in by["clash"] and src in by["clash"]
     assert "clash" in by[src]
+
+
+
+# 5b
+def test_cells_of_the_compare_action_placed_differently_are_all_left_out(monkeypatch):
+    import dataclasses
+    rows = _sample_rows()
+    cells = [r for r in rows if r.is_cell and r.menu]
+    assert len(cells) >= 2, "control: two placed cells"
+    moved = dataclasses.replace(cells[0], menu={**cells[0].menu, "subject": "mesh:SomewhereElse"})
+    _env(monkeypatch, measure=_MEASURE_SAMPLE)
+    monkeypatch.setattr(menu_blocks, "_measure_rows", lambda: [moved if r is cells[0] else r for r in rows])
+    got = menu_blocks.compose()
+    assert got.composed is True and got.blocks, "control: the other rows are still served"
+    assert measure_verbs.COMPARE_VERB not in {b["declared_by"] for b in got.blocks}
+    sources = {i["source"]: i["reason"] for i in got.invalid}
+    for r in cells:
+        assert "declares the same verb" in sources[f"measure_verbs/{r.measure_id}"]
 
 
 # 6

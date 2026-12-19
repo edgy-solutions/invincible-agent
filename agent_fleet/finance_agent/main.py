@@ -920,12 +920,10 @@ def by_subject_name(subject_uri: str) -> str:
 #: THE COMPARE ACTION (step 5a): one registration for the declared rows that serve a `(figures,
 #: aspect)` cell. Its `fn` is served by `_compare_envelope`; its slots are derived from the
 #: `slots.fin_compare` signature, so the two closed sets come out of the `Literal`s in `measures`.
-COMPARE_FN = "fin_compare"
-COMPARE_VERB = "mesh:finCompare"
-COMPARE_DESCRIPTION = (
-    "Compares a program's figures (to date, at completion, between versions, across EAC methods), "
-    "broken down by aspect (where, who, why, a bridge, over time, or all).")
-COMPARE_SYNONYMS = ["compare", "compare figures"]
+COMPARE_FN = measure_verbs.COMPARE_FN
+COMPARE_VERB = measure_verbs.COMPARE_VERB
+COMPARE_DESCRIPTION = measure_verbs.COMPARE_DESCRIPTION
+COMPARE_SYNONYMS = list(measure_verbs.COMPARE_SYNONYMS)
 
 
 def _cell_rows() -> list["measure_verbs.MeasureVerbRow"]:

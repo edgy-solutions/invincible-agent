@@ -218,6 +218,21 @@ _MOVED_OUTPUT_KEYS = {
 #: names no class: the measure is told apart by its id on the wire (`measure`, `method.measure_id`),
 #: so a deployment adds a measure and no ontology.
 DECLARED_OUTPUT_CLASS = "DeclaredMeasureSeries"
+#: THE COMPARE ACTION (step 5a): one registration for the declared rows that serve a `(figures,
+#: aspect)` cell. Held here, not in the engine, because the gateway's menu and askable list read the
+#: rows through this module and must serve the action by the verb the engine registers.
+COMPARE_FN = "fin_compare"
+COMPARE_VERB = "mesh:finCompare"
+COMPARE_NAME = "Compare figures"
+COMPARE_DESCRIPTION = (
+    "Compares a program's figures (to date, at completion, between versions, across EAC methods), "
+    "broken down by aspect (where, who, why, a bridge, over time, or all).")
+COMPARE_SYNONYMS = ("compare", "compare figures")
+
+
+def served_verb(row: "MeasureVerbRow") -> str:
+    """The verb a declared row is served under: its own, or -- a cell -- the compare action's."""
+    return COMPARE_VERB if row.is_cell else "mesh:" + row.verb
 #: The keys of the optional `menu:` block: where the row's card sits on the menu (the ruling of
 #: 2026-11-07: "the measure's overlay row declares its menu placement, the BFF serves it, cortex
 #: reads it"). The BFF serves this field set and no other. `subject` and `archetype` restate what
