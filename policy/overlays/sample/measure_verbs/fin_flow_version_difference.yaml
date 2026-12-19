@@ -5,7 +5,8 @@
 # A dataset row always reads its asset as the caller, so it answers only a caller who holds the
 # reader grant on the URN below (policy/asset_grants.yaml); everyone else gets 403 access_denied.
 measure_id: fin_flow_version_difference
-verb: finFlowVersionDifference
+figures: versions
+aspect: where
 name: Difference between two versions
 description: >-
   The difference between two named versions of a program's plan or estimate (version_a less
@@ -13,10 +14,6 @@ description: >-
   down the work breakdown structure into a flow map, so a reader sees which branches moved and which
   way. NOT one version's amounts (finFlowVersionAmount), NOT cost variance
   (finFlowCostVariance), and NOT a comparison of EAC methods.
-synonyms:
-  - version difference flow
-  - difference between two versions
-  - compare two versions by work breakdown structure
 anti_synonyms:
   - one version's amount
   - cost variance flow

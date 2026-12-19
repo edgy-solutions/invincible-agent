@@ -78,6 +78,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Iterable, Optional
 
+import yaml
+
 from iagent_mesh import MeasureSeries, MeasureSeriesReference
 from iagent_mesh.declarations import DeclarationError, compose_rows, read_rows
 
@@ -165,7 +167,7 @@ ENGINE_CAPABILITY = "program-finance"
 # tombstone never reaches `_build` (`compose_rows` pops it), and `deleted: false` is not a key an
 # author writes. Docs: `docs/contracts/finance-overlays.md` section 2; the seal compares the two.
 _TOP_KEYS = frozenset({
-    "measure_id", "verb", "name", "description", "synonyms", "anti_synonyms",
+    "measure_id", "verb", "figures", "aspect", "name", "description", "synonyms", "anti_synonyms",
     "inputs", "computation", "outputs", "render", "policy", "menu",
     "source", "reason", "ratified_by", "example_ask", "group_label", "default_version",
     "offered",
@@ -368,6 +370,14 @@ class MeasureVerbRow:
     capability_reason: Optional[str] = None
     #: False leaves the action out of the model's list; it stays registered, callable and authorized.
     offered: bool = True
+    #: A CELL row (step 5a) serves one `(figures, aspect)` of the compare action and has `verb == ""`:
+    #: it registers nothing of its own. Both "" for a verb row.
+    figures: str = ""
+    aspect: str = ""
+
+    @property
+    def is_cell(self) -> bool:
+        return bool(self.figures)
 
     @property
     def controls(self) -> tuple[str, ...]:
@@ -1118,7 +1128,78 @@ def _offered(raw: dict) -> bool:
     return value
 
 
-def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureVerbRow | SourceRow:
+#: The compare action's two closed sets, read out of the `Literal`s in `measures` (never re-typed).
+FIGURES: tuple[str, ...] = _measures.FIGURES
+ASPECTS: tuple[str, ...] = _measures.ASPECTS
+
+#: The one-release map of retired verbs (step 5a): data, so no code names a retired verb.
+FOLDS_FILE = "measure_verb_folds.yaml"
+
+
+def _folds_path() -> Optional[Path]:
+    """`<repo>/policy/overlays/measure_verb_folds.yaml`, found by walking up (as `_default_seed_dir`
+    does). None when absent: after the release that carried the map it is deleted, and no row folds."""
+    for ancestor in Path(__file__).resolve().parents:
+        candidate = ancestor / "policy" / "overlays" / FOLDS_FILE
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def load_folds(path: Path | str | None = None) -> tuple[Optional[datetime.date], dict[str, tuple[str, str]]]:
+    """`(through, {retired verb: (figures, aspect)})`. No file is no folds; a malformed file RAISES
+    (the engine must not boot with a map it cannot read)."""
+    p = Path(path) if path is not None else _folds_path()
+    if p is None or not p.is_file():
+        return None, {}
+    raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+    if (not isinstance(raw, dict) or set(raw) != {"through", "folds"}
+            or not isinstance(raw["folds"], dict)):
+        raise MeasureVerbError(f"{p.name}: must be a mapping of exactly `through` and `folds`")
+    through = raw["through"]
+    if isinstance(through, str):
+        through = datetime.date.fromisoformat(through)
+    if not isinstance(through, datetime.date):
+        raise MeasureVerbError(f"{p.name}: `through` must be a date")
+    folds: dict[str, tuple[str, str]] = {}
+    for verb, cell in raw["folds"].items():
+        if (not isinstance(cell, dict) or set(cell) != {"figures", "aspect"}
+                or cell["figures"] not in FIGURES or cell["aspect"] not in ASPECTS):
+            raise MeasureVerbError(
+                f"{p.name}: fold {verb!r} must be `figures` (one of {list(FIGURES)}) and `aspect` "
+                f"(one of {list(ASPECTS)})")
+        folds[str(verb)] = (cell["figures"], cell["aspect"])
+    return through, folds
+
+
+def _cell(raw: dict, file: str, folds: dict[str, tuple[str, str]]) -> tuple[str, str, str]:
+    """`(verb, figures, aspect)` of a declared row: a VERB row (`verb`, no cell), or a CELL row
+    (`figures` and `aspect`, no verb). A retired verb loads as the cell the fold map names, with one
+    warning. Raises ValueError (the composer names the file)."""
+    pair = [k for k in ("figures", "aspect") if k in raw]
+    if "verb" in raw and pair:
+        raise ValueError(
+            f"row carries `verb` and {' and '.join('`'+k+'`' for k in pair)}: a row is either a verb "
+            f"or a cell of the compare action (`figures` and `aspect`), never both")
+    if len(pair) == 1:
+        other = "aspect" if pair[0] == "figures" else "figures"
+        raise ValueError(f"row carries `{pair[0]}` without `{other}`: a cell row carries both")
+    if pair:
+        for k, allowed in (("figures", FIGURES), ("aspect", ASPECTS)):
+            if raw[k] not in allowed:
+                raise ValueError(f"`{k}` {raw[k]!r} is not one of {list(allowed)}")
+        return "", raw["figures"], raw["aspect"]
+    verb = _need(raw, "verb")
+    if verb in folds:
+        figures, aspect = folds[verb]
+        _log.warning("measure row %s: `verb: %s` is retired and loads as `figures: %s`, `aspect: %s`; "
+                     "replace `verb` with those keys", file or raw.get("measure_id"), verb, figures, aspect)
+        return "", figures, aspect
+    return verb, "", ""
+
+
+def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]], file: str = "",
+           folds: Optional[dict[str, tuple[str, str]]] = None) -> MeasureVerbRow | SourceRow:
     # Raises ValueError: `compose_rows` re-raises it as MeasureVerbError WITH THE FILE NAMED.
     fns, verbs = _names(builtins)
     if raw.get("measure_id") in fns:
@@ -1169,7 +1250,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
             f"module (ADR-0053 section 3)")
     kind = (KIND_DATASET if isinstance(raw.get("inputs"), dict) and "dataset" in raw["inputs"]
             else KIND_STATE)
-    for path in ("measure_id", "verb", "name", "inputs.params.program_id",
+    for path in ("measure_id", "name", "inputs.params.program_id",
                  "inputs.dataset" if kind == KIND_DATASET else "inputs.state",
                  "computation.module", "computation.function", "computation.version",
                  "computation.derived_from.authority", "computation.derived_from.clause",
@@ -1177,7 +1258,8 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
                  "render.shape", *(("render.series",) if kind == KIND_STATE else ()),
                  "policy.status", "policy.cells", "policy.granted_by", "policy.reason"):
         _need(raw, path)
-    mid, verb = raw["measure_id"], raw["verb"]
+    mid = raw["measure_id"]
+    verb, figures, aspect = _cell(raw, file, load_folds()[1] if folds is None else folds)
     if not _ID_RE.match(str(mid)):
         raise ValueError(f"measure_id {mid!r} does not match {_ID_RE.pattern}")
     if verb in verbs:
@@ -1395,7 +1477,7 @@ def _build(raw: dict, builtins: tuple[Iterable[str], Iterable[str]]) -> MeasureV
     source, source_reason, ratified_by = _source(raw)
     derived = comp["derived_from"]
     return MeasureVerbRow(
-        measure_id=mid, verb=verb, name=str(raw["name"]),
+        measure_id=mid, verb=verb, figures=figures, aspect=aspect, name=str(raw["name"]),
         description=str(raw.get("description") or "").strip(),
         synonyms=tuple(raw.get("synonyms") or ()),
         anti_synonyms=tuple(raw.get("anti_synonyms") or ()),
@@ -1568,24 +1650,42 @@ def _compose(policy_dir, overlay_dirs, builtins) -> list[MeasureVerbRow | Source
         builtins = (_measures.OUTPUT_URI, [v["verb"].split(":", 1)[-1] for v in _main.VERBS])
     d = Path(policy_dir) if policy_dir is not None else MEASURE_VERB_POLICY_DIR()
     ov = overlay_dirs if overlay_dirs is not None else MEASURE_VERB_OVERLAY_DIRS()
-    return compose_rows(
-        d, ov, key_field="measure_id", builder=lambda raw: _build(raw, builtins),
+    files = _files(d, ov)
+    folds = load_folds()[1]
+    rows = compose_rows(
+        d, ov, key_field="measure_id",
+        builder=lambda raw: _build(raw, builtins, files.get(raw.get("measure_id"), ""), folds),
         label="measure verb row", error=MeasureVerbError,
     )
+    claimed: dict[tuple[str, str], MeasureVerbRow] = {}
+    for r in rows:
+        if isinstance(r, MeasureVerbRow) and r.is_cell:
+            other = claimed.setdefault((r.figures, r.aspect), r)
+            if other is not r:
+                raise MeasureVerbError(
+                    f"{files.get(other.measure_id)} and {files.get(r.measure_id)} both claim the "
+                    f"cell figures={r.figures!r}, aspect={r.aspect!r}: one row serves a cell")
+    return rows
 
 
-def source_files() -> dict[str, str]:
-    """`measure_id -> the file that declares it` after the same composition `_compose` makes (an overlay
-    row replaces the seed row of its key): what a boot refusal names beside the row."""
+def _files(d: Path, ov: Iterable[Path]) -> dict[str, str]:
+    """`measure_id -> the file that declares it` after composition (an overlay row replaces the seed
+    row of its key)."""
     files = {k: f.name for k, (f, _raw) in read_rows(
-        MEASURE_VERB_POLICY_DIR(), key_field="measure_id", error=MeasureVerbError).items()}
-    for od in MEASURE_VERB_OVERLAY_DIRS():
+        d, key_field="measure_id", error=MeasureVerbError).items()}
+    for od in ov:
         for k, (f, raw) in read_rows(od, key_field="measure_id", error=MeasureVerbError).items():
             if raw.get("deleted"):
                 files.pop(k, None)
             else:
                 files[k] = f.name
     return files
+
+
+def source_files() -> dict[str, str]:
+    """`measure_id -> the file that declares it` after the same composition `_compose` makes (an overlay
+    row replaces the seed row of its key): what a boot refusal names beside the row."""
+    return _files(MEASURE_VERB_POLICY_DIR(), MEASURE_VERB_OVERLAY_DIRS())
 
 
 # ── THE EXECUTOR ─────────────────────────────────────────────────────────────────────────────

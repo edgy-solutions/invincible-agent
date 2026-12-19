@@ -460,8 +460,8 @@ returns under `detail.error`, with status 422; the engine keeps running.
 | `` holds both bounds and needs `rule` `` <!-- agent_fleet/finance_agent/variance_selection.py:228 --> | start | `amount` and `percent` with no `rule` | add `rule: both` or `rule: either` |
 | `` holds one bound, and `rule` combines two `` <!-- agent_fleet/finance_agent/variance_selection.py:230 --> | start | a `rule` with one bound | remove the `rule` |
 | `` declare the same program_id `` <!-- agent_fleet/finance_agent/variance_selection.py:255 --> | start | two files in one directory for one program | keep one file per program per directory |
-| `selection_not_declared` <!-- agent_fleet/finance_agent/main.py:2248 --> | ask | no file for the program | add the program's file |
-| `selection_level_not_held` <!-- agent_fleet/finance_agent/main.py:2262 --> | ask | `level` is not a level of the row, or is below the control account | name a level at or above the control account |
+| `selection_not_declared` <!-- agent_fleet/finance_agent/main.py:2362 --> | ask | no file for the program | add the program's file |
+| `selection_level_not_held` <!-- agent_fleet/finance_agent/main.py:2376 --> | ask | `level` is not a level of the row, or is below the control account | name a level at or above the control account |
 
 ---
 
@@ -509,10 +509,10 @@ Quoted from `agent_fleet/finance_agent/measure_verbs.py`, for the built rules of
 
 | the refusal | when | the cause | the fix |
 |---|---|---|---|
-| `` imports `` ... `` ; a measure module imports only `` <!-- agent_fleet/finance_agent/measure_verbs.py:1321 --> | start | the module imports something off the list | remove the import; compute with `Decimal` and the standard library only |
-| `` declares no VERSION, so it has no manifest `` <!-- agent_fleet/finance_agent/measure_verbs.py:1327 --> | start | no `VERSION` in the module | add `VERSION = "1.0.0"` |
-| `` row says version `` ... `` the two must agree `` <!-- agent_fleet/finance_agent/measure_verbs.py:1330 --> | start | the row's `computation.version` differs from `VERSION` | make them equal |
-| `` has no function `` <!-- agent_fleet/finance_agent/measure_verbs.py:1334 --> | start | the row names a function the module lacks | fix the name |
+| `` imports `` ... `` ; a measure module imports only `` <!-- agent_fleet/finance_agent/measure_verbs.py:1416 --> | start | the module imports something off the list | remove the import; compute with `Decimal` and the standard library only |
+| `` declares no VERSION, so it has no manifest `` <!-- agent_fleet/finance_agent/measure_verbs.py:1422 --> | start | no `VERSION` in the module | add `VERSION = "1.0.0"` |
+| `` row says version `` ... `` the two must agree `` <!-- agent_fleet/finance_agent/measure_verbs.py:1425 --> | start | the row's `computation.version` differs from `VERSION` | make them equal |
+| `` has no function `` <!-- agent_fleet/finance_agent/measure_verbs.py:1429 --> | start | the row names a function the module lacks | fix the name |
 
 There are no refusals to list for the proposed parts, because they are not in the code.
 

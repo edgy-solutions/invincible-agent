@@ -204,9 +204,12 @@ def test_a_caller_without_the_grant_is_refused_and_the_holder_is_not(post, world
     (BY_PERIOD, "period", PERIODS), (BY_PERIOD, "basis", ["period", "cumulative"]),
     (ONE_VERSION, "version", VERSIONS), (TWO_VERSIONS, "version_a", VERSIONS), (TWO_VERSIONS, "version_b", VERSIONS)])
 def test_a_missing_slot_is_asked_and_registers_with_its_declared_values(post, world, fn, slot, values):
-    (call,) = [c for c in engine._registration_calls() if c["fn"] == fn]
+    # A cell of the compare action registers nothing of its own: the action carries the cell's slot,
+    # spoken-optional because the other cell takes no such slot, and the cell's row asks for it at serve time.
+    cell = world.rows[fn].is_cell
+    (call,) = [c for c in engine._registration_calls() if c["fn"] == (engine.COMPARE_FN if cell else fn)]
     (declared,) = [s for s in call["slots"] if s["name"] == slot]
-    assert declared["values"] == values and declared["required"] is True
+    assert declared["values"] == values and declared["required"] is (not cell)
     status, body = post(fn, **{k: v for k, v in CALLS[fn].items() if k != slot})
     assert status == 422 and body["detail"]["needs_slots"] == [slot], body
     assert world.asked == []                                                 # asked before any read
@@ -230,10 +233,18 @@ def raw(path):
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
+def phrases(row):
+    """The phrases a row claims: its own synonyms or, for a cell of the compare action (a row naming its
+    `figures`), the phrases that pick that `figures` value -- the cell has no phrasing of its own."""
+    if "figures" in row:
+        return engine.VALUE_PHRASES["figures"][row["figures"]]
+    return row.get("synonyms") or []
+
+
 @pytest.mark.parametrize("fn", sorted(NEW))
 def test_each_row_states_a_question_that_holds_a_phrase_of_its_own_a_program_and_every_value(world, fn):
     ask, row = ask_of(fn), raw(SAMPLE / f"{fn}.yaml")
-    assert any(s.lower() in ask.lower() for s in row["synonyms"]), ask
+    assert any(s.lower() in ask.lower() for s in phrases(row)), ask
     assert NEW[fn][0] in ask
     for slot, value in CALLS[fn].items():
         assert value in ask, (slot, ask)
@@ -242,10 +253,10 @@ def test_each_row_states_a_question_that_holds_a_phrase_of_its_own_a_program_and
 
 @pytest.mark.parametrize("fn", sorted(NEW))
 def test_no_phrase_of_the_row_is_another_sample_rows(fn):
-    mine = {s.lower() for s in raw(SAMPLE / f"{fn}.yaml")["synonyms"]}
+    mine = {s.lower() for s in phrases(raw(SAMPLE / f"{fn}.yaml"))}
     for path in sorted(SAMPLE.glob("*.yaml")):
         if path.stem != fn:
-            assert not mine & {s.lower() for s in raw(path).get("synonyms", ())}, path.name
+            assert not mine & {s.lower() for s in phrases(raw(path))}, path.name
 
 
 @pytest.mark.parametrize("fn", sorted(NEW))
@@ -254,7 +265,7 @@ def test_a_sample_row_whose_phrase_the_question_holds_names_the_question_as_not_
     ask = ask_of(fn).lower()
     for path in sorted(SAMPLE.glob("*.yaml")):
         row = raw(path)
-        held = [s for s in row["synonyms"] if s.lower() in ask]
+        held = [s for s in phrases(row) if s.lower() in ask]
         not_mine = [s for s in row.get("anti_synonyms") or () if s.lower() in ask]
         if path.stem == fn:
             assert held and not not_mine

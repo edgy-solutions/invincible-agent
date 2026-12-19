@@ -661,13 +661,13 @@ rows:
     - verb_iri: mesh:finPerformanceIndices
       input_uri: http://invincible-agent/fin#Program
       compatibility: subject
-    - verb_iri: mesh:finFlowEacVariance
+    - verb_iri: mesh:finCompare
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: referent
     - verb_iri: mesh:finEacCalculation
       input_uri: http://invincible-agent/fin#Program
       compatibility: subject
-    - verb_iri: mesh:finFlowVersionDifference
+    - verb_iri: mesh:finCompare
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: referent
     - verb_iri: mesh:finProbeMissingColumn
@@ -866,12 +866,12 @@ rows:
           cost_class: null
           arity: null
           slots: '[]'
-        - verb_iri: mesh:finFlowEacVariance
-          verb_local: finFlowEacVariance
+        - verb_iri: mesh:finCompare
+          verb_local: finCompare
           input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
           compatibility: referent
           output_uri: ''
-          endpoint_url: http://not-the-recorded-verb:8080/finFlowEacVariance
+          endpoint_url: http://not-the-recorded-verb:8080/finCompare
           owner_persona: ''
           domains:
           - PROGRAM_FINANCE
@@ -890,12 +890,12 @@ rows:
           cost_class: null
           arity: null
           slots: '[]'
-        - verb_iri: mesh:finFlowVersionDifference
-          verb_local: finFlowVersionDifference
+        - verb_iri: mesh:finCompare
+          verb_local: finCompare
           input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
           compatibility: referent
           output_uri: ''
-          endpoint_url: http://not-the-recorded-verb:8080/finFlowVersionDifference
+          endpoint_url: http://not-the-recorded-verb:8080/finCompare
           owner_persona: ''
           domains:
           - PROGRAM_FINANCE
@@ -1196,10 +1196,10 @@ rows:
     - verb_iri: mesh:finFlowActualCost
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: referent
-    - verb_iri: mesh:finFlowEacVariance
+    - verb_iri: mesh:finCompare
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: referent
-    - verb_iri: mesh:finFlowVersionDifference
+    - verb_iri: mesh:finCompare
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: referent
     - verb_iri: mesh:finFlowCostVariance
@@ -1490,24 +1490,24 @@ rows:
           cost_class: null
           arity: null
           slots: '[]'
-        - verb_iri: mesh:finFlowEacVariance
-          verb_local: finFlowEacVariance
+        - verb_iri: mesh:finCompare
+          verb_local: finCompare
           input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
           compatibility: referent
           output_uri: ''
-          endpoint_url: http://not-the-recorded-verb:8080/finFlowEacVariance
+          endpoint_url: http://not-the-recorded-verb:8080/finCompare
           owner_persona: ''
           domains:
           - PROGRAM_FINANCE
           cost_class: null
           arity: null
           slots: '[]'
-        - verb_iri: mesh:finFlowVersionDifference
-          verb_local: finFlowVersionDifference
+        - verb_iri: mesh:finCompare
+          verb_local: finCompare
           input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
           compatibility: referent
           output_uri: ''
-          endpoint_url: http://not-the-recorded-verb:8080/finFlowVersionDifference
+          endpoint_url: http://not-the-recorded-verb:8080/finCompare
           owner_persona: ''
           domains:
           - PROGRAM_FINANCE
@@ -1682,7 +1682,7 @@ rows:
     - verb_iri: mesh:finProbeRefusalSeries
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: referent
-    - verb_iri: mesh:finFlowEacVariance
+    - verb_iri: mesh:finCompare
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: referent
     - verb_iri: mesh:finFlowVersionAmount
@@ -1700,7 +1700,7 @@ rows:
     - verb_iri: mesh:finWaterfallCostVariance
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: referent
-    - verb_iri: mesh:finFlowVersionDifference
+    - verb_iri: mesh:finCompare
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: referent
     - verb_iri: mesh:finFlowCostVariance
@@ -1922,12 +1922,12 @@ rows:
           cost_class: null
           arity: null
           slots: '[]'
-        - verb_iri: mesh:finFlowEacVariance
-          verb_local: finFlowEacVariance
+        - verb_iri: mesh:finCompare
+          verb_local: finCompare
           input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
           compatibility: referent
           output_uri: ''
-          endpoint_url: http://not-the-recorded-verb:8080/finFlowEacVariance
+          endpoint_url: http://not-the-recorded-verb:8080/finCompare
           owner_persona: ''
           domains:
           - PROGRAM_FINANCE
@@ -1994,12 +1994,12 @@ rows:
           cost_class: null
           arity: null
           slots: '[]'
-        - verb_iri: mesh:finFlowVersionDifference
-          verb_local: finFlowVersionDifference
+        - verb_iri: mesh:finCompare
+          verb_local: finCompare
           input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
           compatibility: referent
           output_uri: ''
-          endpoint_url: http://not-the-recorded-verb:8080/finFlowVersionDifference
+          endpoint_url: http://not-the-recorded-verb:8080/finCompare
           owner_persona: ''
           domains:
           - PROGRAM_FINANCE
@@ -2160,7 +2160,7 @@ rows:
     - verb_iri: mesh:finEacTrend
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: subject
-    - verb_iri: mesh:finFlowEacVariance
+    - verb_iri: mesh:finCompare
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: subject
     - verb_iri: mesh:finFlowActualCost
@@ -2175,7 +2175,7 @@ rows:
     - verb_iri: mesh:finFlowVersionAmount
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: subject
-    - verb_iri: mesh:finFlowVersionDifference
+    - verb_iri: mesh:finCompare
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: subject
     - verb_iri: mesh:finFlowCostVariance
@@ -2289,12 +2289,12 @@ rows:
           cost_class: null
           arity: null
           slots: '[]'
-        - verb_iri: mesh:finFlowEacVariance
-          verb_local: finFlowEacVariance
+        - verb_iri: mesh:finCompare
+          verb_local: finCompare
           input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
           compatibility: subject
           output_uri: ''
-          endpoint_url: http://not-the-recorded-verb:8080/finFlowEacVariance
+          endpoint_url: http://not-the-recorded-verb:8080/finCompare
           owner_persona: ''
           domains:
           - PROGRAM_FINANCE
@@ -2349,12 +2349,12 @@ rows:
           cost_class: null
           arity: null
           slots: '[]'
-        - verb_iri: mesh:finFlowVersionDifference
-          verb_local: finFlowVersionDifference
+        - verb_iri: mesh:finCompare
+          verb_local: finCompare
           input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
           compatibility: subject
           output_uri: ''
-          endpoint_url: http://not-the-recorded-verb:8080/finFlowVersionDifference
+          endpoint_url: http://not-the-recorded-verb:8080/finCompare
           owner_persona: ''
           domains:
           - PROGRAM_FINANCE
@@ -2510,7 +2510,7 @@ rows:
     - verb_iri: mesh:finEacCalculation
       input_uri: http://invincible-agent/fin#Program
       compatibility: subject
-    - verb_iri: mesh:finFlowEacVariance
+    - verb_iri: mesh:finCompare
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: referent
     - verb_iri: mesh:finProbeRefusalPath
@@ -2522,7 +2522,7 @@ rows:
     - verb_iri: mesh:finFlowActualCostForPeriod
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: referent
-    - verb_iri: mesh:finFlowVersionDifference
+    - verb_iri: mesh:finCompare
       input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
       compatibility: referent
     - verb_iri: mesh:finProbeMissingColumn
@@ -2660,12 +2660,12 @@ rows:
           cost_class: null
           arity: null
           slots: '[]'
-        - verb_iri: mesh:finFlowEacVariance
-          verb_local: finFlowEacVariance
+        - verb_iri: mesh:finCompare
+          verb_local: finCompare
           input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
           compatibility: referent
           output_uri: ''
-          endpoint_url: http://not-the-recorded-verb:8080/finFlowEacVariance
+          endpoint_url: http://not-the-recorded-verb:8080/finCompare
           owner_persona: ''
           domains:
           - PROGRAM_FINANCE
@@ -2708,12 +2708,12 @@ rows:
           cost_class: null
           arity: null
           slots: '[]'
-        - verb_iri: mesh:finFlowVersionDifference
-          verb_local: finFlowVersionDifference
+        - verb_iri: mesh:finCompare
+          verb_local: finCompare
           input_uri: http://invincible-agent/fin#PerformanceMeasurementBaseline
           compatibility: referent
           output_uri: ''
-          endpoint_url: http://not-the-recorded-verb:8080/finFlowVersionDifference
+          endpoint_url: http://not-the-recorded-verb:8080/finCompare
           owner_persona: ''
           domains:
           - PROGRAM_FINANCE

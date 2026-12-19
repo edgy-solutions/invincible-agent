@@ -1,0 +1,12 @@
+# ONE-RELEASE MAP of retired measure verbs (step 5a, ruling 6 of 2026-12-17). An overlay row that
+# still carries `verb: <retired verb>` loads as the compare action's cell named here, with one
+# warning naming the file, the old verb and the new keys. This is DATA so that no code names a
+# retired verb. The map exists for deployments whose rows predate 5a; the sample rows already carry
+# `figures` and `aspect`.
+#
+# `through` is PROVISIONAL: "the cut carrying 5a plus one release". The architect confirms the date.
+# A test fails once it has passed ("delete the fold map"); the first PR after it deletes this file.
+through: 2027-02-15
+folds:
+  finFlowEacVariance: {figures: at_completion, aspect: where}
+  finFlowVersionDifference: {figures: versions, aspect: where}

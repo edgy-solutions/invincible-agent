@@ -5,13 +5,12 @@
 # as the caller, so it answers only a caller who holds the reader grant on the URN below
 # (policy/asset_grants.yaml); everyone else gets 403 access_denied.
 measure_id: fin_flow_eac_variance
-verb: finFlowEacVariance
+figures: at_completion
+aspect: where
 name: EAC variance
 description: >-
   Estimate at completion less budget at completion, split down the program's hierarchy into a
   flow map, taken once per work package.
-synonyms:
-  - eac variance flow
 anti_synonyms:
   - actual cost flow
 inputs:

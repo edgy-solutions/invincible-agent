@@ -140,6 +140,8 @@ PARAM_LABELS: Dict[str, str] = {
     "version_a": "Version",
     "version_b": "Compared with",   # `version_b` is subtracted from `version_a` (measure_verbs.py)
     "method": "EAC method",
+    "figures": "Figures",
+    "aspect": "Aspect",
     "level": "Level",
     "variance_kind": "Variance",
     "element": "Hierarchy element",
@@ -163,7 +165,55 @@ VALUE_LABELS: Dict[str, Dict[str, str]] = {
     "level": {"control_account": "Control account", "work_package": "Work package"},
     "variance_kind": {"cost": "Cost", "schedule": "Schedule"},
     "basis": {"period": "This period only", "cumulative": "Cumulative to date"},
+    "figures": {
+        "cost_to_date": "Cost to date",
+        "schedule_to_date": "Schedule to date",
+        "at_completion": "At completion",
+        "versions": "Between two versions",
+        "eac_methods": "Across EAC methods",
+    },
+    "aspect": {
+        "where": "Where it sits",
+        "who": "Who owns it",
+        "why": "What drove it",
+        "bridge": "A bridge",
+        "over_time": "Over time",
+        "all": "Everything",
+    },
 }
+
+#: The words that DECIDE each value of a compare argument, `{argument: {value: [phrase]}}`, declared
+#: once (step 5a, ruling 3: a phrasing sits under the value it decides). The registration carries
+#: them on the argument's slot as `value_phrases`; no per-value vocabulary existed to carry them.
+#: `tests/routing/test_no_two_values_of_one_argument_share_a_phrase.py` seals that no phrase sits
+#: under two values of one argument. Keys are the `Figures` / `Aspect` values; a value may be absent.
+VALUE_PHRASES: Dict[str, Dict[str, List[str]]] = {
+    "figures": {
+        "at_completion": ["eac variance", "estimate at completion less budget",
+                          "variance at completion flow"],
+        "versions": ["version difference", "difference between two versions",
+                     "compare two versions"],
+    },
+    "aspect": {
+        "where": ["where does it sit", "by work breakdown structure", "which branches"],
+        "who": ["by owner"],
+        "why": ["what drove it"],
+        "bridge": ["bridge"],
+        "over_time": ["each month", "over time"],
+        "all": ["everything"],
+    },
+}
+
+
+def fin_compare(program_id: str, figures: measures.Figures, aspect: measures.Aspect = "all") -> None:
+    """THE SIGNATURE the compare action's slots are derived from (never called). `figures` has no
+    default, so it is spoken-mandatory with its values read out of the `Literal`; `aspect`'s default
+    is the declared `all`. The version slots are the served row's, added at registration."""
+    raise NotImplementedError("a signature for `slots_for`; `main._compare_envelope` serves it")
+
+
+#: Slot-derivation stubs: a name `slots_for` derives from though `measures` has no such function.
+_STUBS = {"fin_compare": fin_compare}
 
 
 def resolve_label(name: str, referent: Optional[str] = None,
@@ -300,7 +350,7 @@ def slots_for(fn_name: str) -> List[dict]:
     No `decorate` hook: this engine's one data-dependent vocabulary is attached by
     `with_live_vocabularies` at registration, deliberately kept out of the pure derivation.
     """
-    fn = getattr(measures, fn_name, None)
+    fn = getattr(measures, fn_name, None) or _STUBS.get(fn_name)
     if fn is None:
         return []
     labels = {n: lab for n in {*_REFERENT_KIND, *PARAM_LABELS}
