@@ -74,25 +74,32 @@ _ALWAYS = {"Exception", "BaseException", "<bare>"}
 _CAUGHT_BY = {DECODING: {DECODING, "MalformedPdpAnswer", "RequestError", "HTTPError", "ValueError"},
               CONNECT: {CONNECT, "TransportError", "RequestError", "HTTPError"},
               BAD_STATUS: {BAD_STATUS, "HTTPError"},
-              "PromotionRefused": {"PromotionRefused", "RuntimeError"}}
+              "PromotionRefused": {"PromotionRefused", "RuntimeError"},
+              # a subclass of HTTPException: a bare `except HTTPException` catches it, and a narrow
+              # `except GraphSourceUnavailable` is its own arm
+              "GraphSourceUnavailable": {"GraphSourceUnavailable", "HTTPException"}}
 # The classes a translation may land on. Anything else is undecided, and undecided fails.
 TRANSLATIONS = {"HTTPException", "TerminalError", "StepFailAndRelease", "AuthorizationUnavailable",
-                "PromotionRefused", "ProgramAuthorizationUnavailable", "_AuthorizerUnavailable"}
+                "PromotionRefused", "ProgramAuthorizationUnavailable", "_AuthorizerUnavailable",
+                "GraphSourceUnavailable"}
 # The ones that carry a status, and must name it: an unnamed TerminalError is a 500. Where a positional
 # status is the class's own signature, the position.
-_CARRIES_STATUS = {"HTTPException": 0, "TerminalError": 1, "StepFailAndRelease": None, "PromotionRefused": None}
+_CARRIES_STATUS = {"HTTPException": 0, "TerminalError": 1, "StepFailAndRelease": None, "PromotionRefused": None,
+                   # always a 503: its __init__ fixes the status
+                   "GraphSourceUnavailable": None}
 # What a handler may RETURN and still have answered: `_decide`'s refusal, safety's JSONResponse.
 _RETURNED_ANSWERS = {"HTTPException": 0, "JSONResponse": None}
 # A function that builds what a site raises, read by hand: name -> the class. `_picker_unavailable`
 # hands back the HTTPException it was given, keeping its status.
 FACTORIES = {"_picker_unavailable": "HTTPException",
              # an HTTPException subclass that is always a 503 (its __init__ fixes the status)
-             "GraphSourceUnavailable": "HTTPException"}
+             "GraphSourceUnavailable": "GraphSourceUnavailable"}
 # The classes that ARE an answer when they leave the last function: a route's 503 and a terminal
 # failure. Everything else leaving a route would be a 500, or a retry at a Restate handler.
 # ProgramAuthorizationUnavailable is one too: safety's dispatch reaches its measures by `getattr`, which
 # no walk can follow, so `test_the_safety_dispatch_answers_503` reads the arm instead.
-ANSWERS = {"HTTPException", "TerminalError", "PromotionRefused", "ProgramAuthorizationUnavailable"}
+ANSWERS = {"HTTPException", "TerminalError", "PromotionRefused", "ProgramAuthorizationUnavailable",
+           "GraphSourceUnavailable"}
 # What runs a function it is handed, on the spot and inside the caller's try: a value given to one of
 # these is a call. `ctx.run` also decides what a raise means: only a TerminalError is terminal, so any
 # other class leaving it is retried rather than answered.
@@ -542,6 +549,11 @@ ANSWERED_LATER = {
     # and gives nothing but a model reply. /resolve makes every check again itself, and answers 503:
     # test_the_subject_call_may_start_beside_intent.py::test_on_an_outage_is_still_resolves_503.
     "agent_fleet/ontology_service/main.py::_ask_subject_early",
+    # `has_figures` on the SSE `sources` event is a listing hint on a stream already in flight, which
+    # cannot become a 503. On an outage it is left UNSET (the UI falls back to its label heuristic),
+    # never true or false, and the door it hints at, `GET /data_module/figures`, asks again and answers
+    # 503: test_row_2_has_figures_reads_only_through_sources.py::test_the_figures_route_answers_503_on_an_outage.
+    "src/iagent/gateway.py::_enrich_sources_with_has_figures",
 }
 # Each of these arms re-raises the case that matters and turns the rest into something else, so the
 # row holds the guard a person read: any other raise in the arm would pass for this one.
@@ -648,6 +660,19 @@ def gate():
         return False
     except httpx.DecodingError:
         raise HTTPException(status_code=503)
+""", "swallowed"),
+    "a narrow GraphSourceUnavailable arm that swallows": ("""
+def gate():
+    try:
+        return check_answer(r)
+    except httpx.DecodingError:
+        raise GraphSourceUnavailable("x")
+
+def route():
+    try:
+        return gate()
+    except GraphSourceUnavailable:
+        pass
 """, "swallowed"),
     "a non-503 translation": ("""
 def gate():
@@ -1019,6 +1044,26 @@ async def route():
 }
 
 
+def test_an_httpexception_arm_that_re_raises_lets_graph_source_unavailable_through():
+    """`GraphSourceUnavailable` is an HTTPException: the base-class arm catches it, and re-raising
+    leaves a 503, so this is no defect."""
+    c = _synthetic("""
+def gate():
+    try:
+        return check_answer(r)
+    except httpx.HTTPError:
+        raise GraphSourceUnavailable("x")
+
+def route():
+    try:
+        return gate()
+    except HTTPException:
+        raise
+""")
+    found = [p for r in c.roots() for p in c.problems(r)]
+    assert found == [], found
+
+
 @pytest.mark.parametrize("name", sorted(_DEFECTS))
 def test_the_detector_sees_each_defect(name):
     src, word = _DEFECTS[name]
@@ -1164,6 +1209,14 @@ def _ontology_view(mp):
     return lambda: eo._can_view_class("a@x", "urn:x")
 
 
+def _gateway_view(mp):
+    """The BFF's own copy of engine O's can_view question (`/decision_subgraph`'s gate)."""
+    from src.iagent import gateway
+    mp.setenv("ENABLE_AGENTIC_AUTH", "true")
+    mp.setenv("TOPAZ_AUTHORIZER_URL", URL)
+    return lambda: gateway._can_view_ontology_class("a@x", "urn:x")
+
+
 def _ontology_invoke(mp):
     eo = _ontology()
     mp.setattr(eo, "ENABLE_AGENTIC_AUTH", True)
@@ -1268,6 +1321,7 @@ SITES = {
     "docs.can_invoke": ("check", _docs, _is_http_503),
     "datahub._topaz_can_view": ("decision", _datahub, _is_http_503),
     "ontology._can_view_class": ("decision", _ontology_view, _is_http_503),
+    "gateway._can_view_ontology_class": ("decision", _gateway_view, _is_http_503),
     "ontology._can_invoke_capability": ("check", _ontology_invoke, _is_http_503),
     "review_starter.can_invoke_start_review": ("check", _review_starter, _is_terminal_503),
     "spo.check_can_invoke": ("check", _spo_invoke, _is_step_503),
