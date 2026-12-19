@@ -448,7 +448,9 @@ and the records extracted from them. This amendment records how access
 follows each extracted piece once its sources are merged, and what a reader
 without access sees. It applies the 07-06 invariant (deny by default; an
 over-grant is a spill) and the 07-06b correction (a document is a cataloged
-asset) to that store. Ruled by the architect on 2026-12-17.
+asset) to that store. Ruled by the architect on 2026-12-17. The passage held
+by several sources (§2), and in §3 the "nothing" setting, the reads that are
+not composed and the one bit more, were ruled on 2026-12-18.
 
 **What the code does today** (verified at the time of writing):
 
@@ -501,13 +503,18 @@ enforcement.
 
 ### 3. One withheld-content behaviour for every engine
 
-- **No content from a withheld piece reaches the model or the reader.**
+- **No content from a withheld piece reaches the model or the reader.** The
+  reader is told only what the notice below allows.
 - **An identity is content.** A withheld source's id, uri or title does not
   enter the model's input, in any engine.
-- **The answer says it is partial**, in the way the asset's disclosure
-  setting allows (below). This carries the period rulings of 2026-12-16 (an
-  answer names only the periods it read; a window with nothing read is
-  refused) over to sources.
+- **A composed answer says it is partial**, in the way the asset's
+  disclosure setting allows (below). This carries the period rulings of
+  2026-12-16 (an answer names only the periods it read; a window with nothing
+  read is refused) over to sources.
+- **A read that is not composed withholds as absence.** A lookup by id
+  answers for a withheld piece exactly as for a missing one: the same status
+  and the same body. A withheld member of a list or a set is left out, and
+  the list carries no count of what was left out.
 - **The disclosure setting belongs to the asset's catalog classification.**
   It has three values: the title is shown, a count only, or nothing. The
   default is count-only. Under "nothing" the withheld source is not counted
@@ -515,6 +522,11 @@ enforcement.
   document not yet cataloged (07-06b's cataloging arc) takes the default.
   The disclosure is shown to the reader with the answer; it never enters the
   model's input.
+- **One bit more, except under "nothing".** Where the setting shows the title
+  or a count, the notice may also say that at least one withheld piece is a
+  warning, or that a withheld source speaks to a value the answer gives, so
+  that the value may be contested. It gives no text, no source, and nothing
+  more about the piece. Under "nothing" it says neither.
 - A reader asks for access through the existing HITL grant flow (07-06),
   per source asset.
 
