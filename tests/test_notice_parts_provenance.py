@@ -166,7 +166,7 @@ def test_THE_STATEMENT_READS_THE_EDGES_AND_FACTS_THE_REV_180_GRAPH_CARRIES():
 # ── the envelope: the bff's own sources event ────────────────────────────────────────────────
 
 def test_A_PROMOTED_DROP_READS_USER_DROP_AND_IS_NOT_LISTED_UNVERIFIED():
-    projected, floor = _gw._sources_event_payload(_mat(_answer()["sources"]))
+    projected, floor = _gw._sources_event_payload(_mat(_answer()["sources"]), "reader@example.test")
     assert floor == {"obtained_via": "user-drop", "ingest_ids": [], "unidentified": 0}
     for s in projected:
         assert (s["obtained_via"], s["ingest_id"], s["dropped_by"], s["promoted_by"]) == (
@@ -179,7 +179,7 @@ def test_CONTROL_THE_SAME_DROP_UNPROMOTED_STAYS_LISTED():
     `ingest_ids == []` above mean promoted."""
     ans = _answer(promoted_by=None)
     assert all(s["promoted_by"] is None for s in ans["sources"])
-    _, floor = _gw._sources_event_payload(_mat(ans["sources"]))
+    _, floor = _gw._sources_event_payload(_mat(ans["sources"]), "reader@example.test")
     assert floor == {"obtained_via": "user-drop", "ingest_ids": [INGEST_ID], "unidentified": 0}
 
 
@@ -192,8 +192,8 @@ def test_A_SOURCE_WITH_PROVENANCE_IS_NEVER_UNSTAMPED_AND_ONE_WITHOUT_IS():
                                                     promoted_by=None)]), "PCN-SEEDED-1")["sources"]
     assert seeded and all("provenance" not in s for s in seeded)
     assert all(s["obtained_via"] is None and s["ingest_id"] is None for s in seeded)
-    _, f_stamped = _gw._sources_event_payload(_mat(stamped))
-    _, f_seeded = _gw._sources_event_payload(_mat(seeded))
+    _, f_stamped = _gw._sources_event_payload(_mat(stamped), "reader@example.test")
+    _, f_seeded = _gw._sources_event_payload(_mat(seeded), "reader@example.test")
     assert f_stamped["obtained_via"] == "user-drop"
     assert f_seeded["obtained_via"] == "unstamped"
 
@@ -203,7 +203,7 @@ def test_A_PROMOTED_BY_WITH_NO_INGEST_ID_PROMOTES_NOTHING():
     ingest_id has nothing to promote, and it stays `unidentified`."""
     src = _answer()["sources"][0]
     del src["provenance"]["ingest_id"]
-    _, floor = _gw._sources_event_payload(_mat([src]))
+    _, floor = _gw._sources_event_payload(_mat([src]), "reader@example.test")
     assert floor == {"obtained_via": "user-drop", "ingest_ids": [], "unidentified": 1}
 
 
