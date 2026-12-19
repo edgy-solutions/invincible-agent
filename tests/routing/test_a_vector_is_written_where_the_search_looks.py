@@ -416,24 +416,26 @@ def test_the_extractors_find_what_they_are_looking_for():
         "an unresolvable callee must be treated as a store write. The residue of this rule is "
         "COLLECT: a helper named anything at all is exactly how a bare vector would re-enter."
     )
-    # THE CONFORMANCE HAND-OFF'S CONTROL: the same bare value through six bare callees. Only a
+    # THE CONFORMANCE HAND-OFF'S CONTROL: the same bare value through eight bare callees. Only a
     # name this module imported from the SDK's conformance module is skipped, under the name it is
-    # CALLED by. The same prefix with no such import, with an import from somewhere else, or on a
-    # non-check name, is collected.
+    # CALLED by. The same prefix with no such import, with an import from somewhere else, with a
+    # RELATIVE import of a same-named package, or on a non-check name, is collected.
     handoff = ast.parse(
         "from iagent_mesh.conformance import check_vectors_writer_key_contract\n"
         "from iagent_mesh.conformance import check_vectors_writer_contract as conforms\n"
         "from iagent_mesh.conformance import check_offline\n"
         "from somewhere_else import check_vectors_writer_elsewhere\n"
+        "from .iagent_mesh.conformance import check_vectors_writer_nearby\n"
         "check_vectors_writer_key_contract(writer=w, vector=[0.7])\n"  # imported   -> skipped
         "conforms(writer=w, vector=[0.71])\n"                          # its alias  -> skipped
         "check_vectors_writer_contract(writer=w, vector=[0.72])\n"     # aliased away, unbound
         "check_vectors_writer_raw(writer=w, vector=[0.73])\n"          # prefix, no import
         "check_vectors_writer_elsewhere(writer=w, vector=[0.74])\n"    # prefix, other module
         "check_offline(writer=w, vector=[0.75])\n"                     # SDK, not a writer check
+        "check_vectors_writer_nearby(writer=w, vector=[0.76])\n"       # prefix, RELATIVE import
         "check_vectors(writer=w, vector=[0.8])\n"                      # a helper
     )
-    assert _vector_sources(handoff) == ["[0.72]", "[0.73]", "[0.74]", "[0.75]", "[0.8]"], (
+    assert _vector_sources(handoff) == ["[0.72]", "[0.73]", "[0.74]", "[0.75]", "[0.76]", "[0.8]"], (
         "the conformance hand-off is trusted by its import from the SDK's conformance module, "
         f"never by its name — got {_vector_sources(handoff)}"
     )
