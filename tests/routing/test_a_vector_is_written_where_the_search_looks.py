@@ -127,8 +127,29 @@ def test_the_fallback_form_is_reachable_on_the_pinned_range():
 _STORE_WRITE_OPS = frozenset({"insert", "insert_many", "replace", "update"})
 
 
-#: The SDK's conformance entry points for the vectors writer (`iagent_mesh.conformance`).
+#: The SDK's conformance entry points for the vectors writer, and the module they come from. A
+#: callee is trusted as one of them by WHERE THE MODULE IMPORTS IT FROM, never by its name alone
+#: (`_sdk_conformance_checks`).
+_CONFORMANCE_MODULE = "iagent_mesh.conformance"
 _CONFORMANCE_CHECK_PREFIX = "check_vectors_writer_"
+
+
+def _sdk_conformance_checks(tree: ast.AST) -> frozenset[str]:
+    """The local names this module binds to the SDK's vectors-writer conformance checks.
+
+    Only `from iagent_mesh.conformance import check_vectors_writer_… [as alias]` counts, and the
+    name returned is the one the module CALLS (the alias, when there is one). A function merely
+    NAMED `check_vectors_writer_<anything>` and defined here, or imported from anywhere else, is
+    not in this set, so a bare vector passed to it is collected like any other helper's.
+    """
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level == 0 \
+                and node.module == _CONFORMANCE_MODULE:
+            for alias in node.names:
+                if alias.name.startswith(_CONFORMANCE_CHECK_PREFIX):
+                    names.add(alias.asname or alias.name)
+    return frozenset(names)
 
 
 def _vector_sources(tree: ast.AST) -> list[str]:
@@ -168,11 +189,12 @@ def _vector_sources(tree: ast.AST) -> list[str]:
     the sweep is ever narrowed back to a path list, this must be narrowed with it.
     """
     out: list[str] = []
+    handoffs = _sdk_conformance_checks(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             if not any(kw.arg == "vector" for kw in node.keywords):
                 continue
-            if not _is_store_write(node.func):
+            if not _is_store_write(node.func, handoffs):
                 continue
             for kw in node.keywords:
                 if kw.arg == "vector":
@@ -189,20 +211,23 @@ def _vector_sources(tree: ast.AST) -> list[str]:
     return out
 
 
-def _is_store_write(func: ast.expr) -> bool:
+def _is_store_write(func: ast.expr, handoffs: frozenset[str] = frozenset()) -> bool:
     """Does this callee write to weaviate? UNRESOLVABLE COUNTS AS YES.
 
     Returning True for what it cannot classify is the whole design: the alternative residue admits
     exactly the indirections nobody has looked at, which is the state every instance of the
     vector-slot defect was found in.
+
+    ``handoffs`` is `_sdk_conformance_checks` of the module the call sits in.
     """
     if isinstance(func, ast.Name):
-        # ONE NAMED HAND-OFF, the same kind as `writer.relocate(vector=...)`: the SDK's conformance
-        # checks take the vector they will pass to the writer's `relocate`. They are matched by the
-        # SDK's own prefix for them and nothing shorter, so a local helper named anything else is
-        # still collected.
+        # ONE HAND-OFF, the same kind as `writer.relocate(vector=...)`: the SDK's conformance checks
+        # take the vector they will pass to the writer's `relocate`. A bare callee is that hand-off
+        # only when THIS MODULE IMPORTED THE NAME FROM THE SDK'S CONFORMANCE MODULE. The name alone
+        # proves nothing: a local `check_vectors_writer_raw(...)` is a helper named to look like
+        # one, and it is collected.
         # Any other bare call is unresolvable — fail closed.
-        return not func.id.startswith(_CONFORMANCE_CHECK_PREFIX)
+        return func.id not in handoffs
     if not isinstance(func, ast.Attribute):
         return True  # a call on a subscript or a call — also unresolvable
     chain: list[str] = []
@@ -391,14 +416,26 @@ def test_the_extractors_find_what_they_are_looking_for():
         "an unresolvable callee must be treated as a store write. The residue of this rule is "
         "COLLECT: a helper named anything at all is exactly how a bare vector would re-enter."
     )
-    # THE CONFORMANCE HAND-OFF'S CONTROL: same bare value, two bare callees, one prefix apart.
+    # THE CONFORMANCE HAND-OFF'S CONTROL: the same bare value through six bare callees. Only a
+    # name this module imported from the SDK's conformance module is skipped, under the name it is
+    # CALLED by. The same prefix with no such import, with an import from somewhere else, or on a
+    # non-check name, is collected.
     handoff = ast.parse(
-        "check_vectors_writer_key_contract(writer=w, vector=[0.7])\n"   # hand-off  -> skipped
-        "check_vectors(writer=w, vector=[0.8])\n"                       # a helper  -> collected
+        "from iagent_mesh.conformance import check_vectors_writer_key_contract\n"
+        "from iagent_mesh.conformance import check_vectors_writer_contract as conforms\n"
+        "from iagent_mesh.conformance import check_offline\n"
+        "from somewhere_else import check_vectors_writer_elsewhere\n"
+        "check_vectors_writer_key_contract(writer=w, vector=[0.7])\n"  # imported   -> skipped
+        "conforms(writer=w, vector=[0.71])\n"                          # its alias  -> skipped
+        "check_vectors_writer_contract(writer=w, vector=[0.72])\n"     # aliased away, unbound
+        "check_vectors_writer_raw(writer=w, vector=[0.73])\n"          # prefix, no import
+        "check_vectors_writer_elsewhere(writer=w, vector=[0.74])\n"    # prefix, other module
+        "check_offline(writer=w, vector=[0.75])\n"                     # SDK, not a writer check
+        "check_vectors(writer=w, vector=[0.8])\n"                      # a helper
     )
-    assert _vector_sources(handoff) == ["[0.8]"], (
-        "the conformance hand-off is matched by the SDK's full prefix and by nothing shorter — "
-        f"got {_vector_sources(handoff)}"
+    assert _vector_sources(handoff) == ["[0.72]", "[0.73]", "[0.74]", "[0.75]", "[0.8]"], (
+        "the conformance hand-off is trusted by its import from the SDK's conformance module, "
+        f"never by its name — got {_vector_sources(handoff)}"
     )
     assert _creates_collections(fixture) == 1, "the create counter miscounts"
     assert "embed_document" in _called_names(fixture)
