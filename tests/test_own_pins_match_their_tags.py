@@ -5,6 +5,9 @@ import copy
 import importlib.util
 import io
 import json
+import os
+import shutil
+import subprocess
 import urllib.error
 from pathlib import Path
 
@@ -187,3 +190,48 @@ def test_workflow_step_sits_before_login():
     assert "env" not in step and "continue-on-error" not in step
     assert "secrets." not in json.dumps(step)
     assert step["if"] == steps[login]["if"] == "steps.version_seal.outputs.pending != 'true'"
+
+
+def _bash() -> str | None:
+    if os.name == "nt":
+        for p in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
+            if Path(p).exists():
+                return p
+    return shutil.which("bash")
+
+
+def _step_run() -> str:
+    wf = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    for job in wf["jobs"].values():
+        for step in job["steps"]:
+            if step.get("name") == STEP:
+                assert "shell" not in step  # so Actions runs it as `bash -e {0}`, as below
+                return step["run"]
+    raise AssertionError(f"no step named {STEP!r}")
+
+
+# `python` is stubbed: pip succeeds, the check script exits with the code under test.
+_STUB = """python() {
+  case "$*" in
+    *"-m pip install"*) return 0 ;;
+    *check_own_pins_against_tags.py*) echo "called: $*"; return "$STUB_RC" ;;
+    *) echo "unexpected python call: $*" >&2; return 99 ;;
+  esac
+}
+"""
+
+
+@pytest.mark.parametrize("script_rc", [0, 1, 3])
+def test_workflow_step_fails_exactly_when_the_script_fails(script_rc):
+    """The step's own run block, run as Actions runs it: a failing check fails the release with the
+    script's code, and a passing check passes. Catches `exit 0` or `|| true` in the step."""
+    bash = _bash()
+    assert bash, "no bash: this seal must run, not skip"
+    out = subprocess.run(
+        [bash, "--noprofile", "--norc", "-e", "-c", _STUB + _step_run()],
+        env={**os.environ, "STUB_RC": str(script_rc)},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert "called: scripts/check_own_pins_against_tags.py helm/invincible-agent/values.yaml" in out.stdout
+    assert out.returncode == script_rc, (out.returncode, out.stdout, out.stderr)
+    assert ("::error::" in out.stdout) == (script_rc != 0)
