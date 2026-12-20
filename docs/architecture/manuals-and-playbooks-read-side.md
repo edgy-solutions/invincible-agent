@@ -1,6 +1,6 @@
 # The manuals-and-playbooks read side
 
-Status: design, revised 2026-12-20 with the architect's rulings U1–U6 (2026-12-19) and M1 (a) of
+Status: design, revised 2026-12-20 with the architect's rulings U1–U6 (2026-12-18) and M1 (a) of
 Lane 74's merge design. Nothing on this page is built yet. It builds in the engine order of §5.
 
 - **What is stored.** The store's shape is `doc-tools/docs/contracts/playbook-structure.md`. This
@@ -176,7 +176,7 @@ Before the class PR:
 
 ## 7. Rulings
 
-| # | Question | Ruled (2026-12-19) |
+| # | Question | Ruled (U1–U6 2026-12-18; M1 2026-12-19) |
 | --- | --- | --- |
 | U1 | Does the access-scope label take part in a read, and who maps a label to the PDP? | A pre-filter only. It never admits. The PDP maps labels. |
 | U2 | Does the partial notice say that a withheld piece is a warning? | Yes, one bit, and not at the "nothing" level. |
