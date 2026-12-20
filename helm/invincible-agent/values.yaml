@@ -329,7 +329,23 @@ global:
     # digest; `0.4.13` and the short sha resolve to nothing; `0.4.11` is c5ce635e (the control).
     # 233b4e06..f28add2e changes no Dockerfile, package.json, entrypoint, workflow or lock file, and
     # changes no import.meta.env read.
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:eecfe00ccc18fdc462b0174c619649e68bf3caa17dbc49fa7979e282a2d1337b"
+    # RE-PINNED FOR 0.4.104: cortex-ui-0.4.12 -> cortex-ui master at
+    # 0b3480761250120e266e7f525bfa2d3909dbb527 (#83), index digest 48ba7cd8 (the architect's order
+    # of 2026-12-20: the cortex-ui pin goes after the digest seal). It words the figures and
+    # node-inspector statuses (a 503 reads "authorization unavailable"; 502 and 504 are pinned),
+    # moves hand-written types to the generated ones, and drops three unused AWS SDK packages.
+    # No release tag is cut at this commit, so the tag row records the full sha. The 0.4.12 tag
+    # (f28add2e) was cut off master and is not an ancestor of 0b348076, so the lines above do not
+    # carry by ancestry: 7 of the 8 files 0.4.12 changed are byte-identical at 0b348076, and the
+    # eighth (client.ts) moved on.
+    # Measured before pinning (2026-12-20, anonymous): the full sha resolves to this digest;
+    # `0.4.13`, the short sha, `sha-0b34807` and `master` resolve to nothing; `0.4.12` is
+    # eecfe00c (the control).
+    # f28add2e..0b348076 changes no Dockerfile or entrypoint, and changes no import.meta.env read.
+    # package.json drops @aws-sdk/client-s3, credential-providers and s3-request-presigner (no
+    # source imports any of them) and the lock file follows; the workflow adds one CI step (the
+    # hand-written types count can only go down).
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:48ba7cd8d6b3404cda64ad16c5fb646a6b473912fb7215eeba30aadcd4d80993"
     # v2.45.2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
     "docker.io/alpine/git": "sha256:16ad8e788e1d3b0c30f18da8dde5c0ace3b187445a62d8af893b003ca1e70592"
     # 17.5.0-debian-12-r2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
@@ -365,7 +381,7 @@ global:
     "ghcr.io/edgy-solutions/dag-tools/central-gateway": "0.20.0"
     "ghcr.io/edgy-solutions/dag-tools/user-deployment": "0.20.0"
     "ghcr.io/edgy-solutions/pub-tools": "sha-1aa2cbe"
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "0.4.12"
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "0b3480761250120e266e7f525bfa2d3909dbb527"
     "ghcr.io/edgy-solutions/mirror/mc": "RELEASE.2025-08-13T08-35-41Z"
   imagePullPolicy: IfNotPresent
   # -- Suffix for internal K8s service resolution (e.g., .default.svc.cluster.local)
