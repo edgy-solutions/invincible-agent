@@ -1603,6 +1603,31 @@ def test_a_process_that_has_observed_nothing_reuses_while_the_endpoint_is_down()
         "a reuse keeps the identity the vector was made under")
 
 
+def test_a_swapped_model_is_not_reused_while_the_endpoint_is_down():
+    """The row was served by A, this process has seen B, and the embed fails. In the SDK's
+    terms the key is unequal, so this is NOT a reuse: the write must embed, and since it
+    cannot, it says so. Nothing is counted as reused and nothing is stored -- the row keeps
+    the vector, the key and the identity it had."""
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    before_vector = _stored_vector(client, "Scratch", "r")
+    before = dict(_row(client, "Scratch", "r")[0])
+    assert before["embed_served"] == f"served-a|{_STUB_DIM}"
+
+    down = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM), fail=True)
+    assert down.embed_key("the text") == _ServingEmbedder().embed_key("the text"), (
+        "the fixture must keep the KEY equal, or the key and not the served identity refuses")
+    writer, result = _write_once(client, down)
+
+    assert result.outcome != "written", (
+        f"a vector made by another served model was reported written: {result}")
+    assert writer.embeds_reused == 0
+    assert _stored_vector(client, "Scratch", "r") == before_vector
+    after = _row(client, "Scratch", "r")[0]
+    assert after["embed_served"] == before["embed_served"]
+    assert after["embed_key"] == before["embed_key"]
+
+
 def test_a_row_with_no_recorded_identity_keeps_reusing():
     """Rows written before the property existed: their re-embed waits for Chris's word."""
     client = _StubClient()
