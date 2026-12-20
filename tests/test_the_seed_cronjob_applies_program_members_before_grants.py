@@ -155,7 +155,11 @@ def _run_seed(mode: str, tmp_path, *, recipient_readers: bool) -> tuple[int, lis
     log = tmp_path / "argv.log"
     env = {**os.environ, "PATH": f"{stub_dir}{os.pathsep}{os.environ.get('PATH', '')}",
            "STUB_LOG": log.as_posix()}
-    r = subprocess.run(["sh", "-c", _ROOTS.sub(lambda m: f"{root}/{m.group(1)}", script)],
+    # Run from a file, not `sh -c <script>`: Git for Windows' sh drops a -c argument past ~8K
+    # characters, and the overlay-mode script with the temporary root substituted is longer.
+    seed = tmp_path / "seed.sh"
+    seed.write_text(_ROOTS.sub(lambda m: f"{root}/{m.group(1)}", script), encoding="utf-8", newline="\n")
+    r = subprocess.run(["sh", seed.as_posix()],
                        capture_output=True, text=True, encoding="utf-8", env=env)
     ran = [ln.split()[0].rsplit("/", 1)[-1].removesuffix(".py")
            for ln in (log.read_text(encoding="utf-8").splitlines() if log.exists() else []) if ln.strip()]
@@ -170,8 +174,12 @@ _RUN_CASES = [("image", True), ("configMap", True), ("configMap", False), ("git"
 def test_recipient_reader_sync_runs_exactly_when_the_overlay_has_the_file(tmp_path, mode, present):
     rc, ran, stderr = _run_seed(mode, tmp_path, recipient_readers=present)
     assert rc == 0, f"{mode} mode: the script exited {rc}: {stderr[-1500:]}"
-    # Control: the stub really stood in for python, and the run reached the last leg.
-    assert ran[:1] == ["validate_policy"] and ran[-1:] == ["capability_grant_sync"], ran
+    # Control: the stub really stood in for python, and the run reached the last leg. In the overlay
+    # modes the docs-page readers are derived into the composed dir first, so validate_policy reads
+    # them too; image mode derives nothing.
+    first = ["validate_policy"] if mode == "image" else ["generate_docpage_readers", "validate_policy"]
+    assert ran[:len(first)] == first and ran[-1:] == ["capability_grant_sync"], ran
+    assert ran.count("generate_docpage_readers") == (0 if mode == "image" else 1), ran
     assert ("recipient_reader_sync" in ran) is present, (
         f"{mode} mode, recipient_readers.yaml {'present' if present else 'absent'}: ran {ran}")
     skipped = "recipient_reader_sync skipped" in stderr

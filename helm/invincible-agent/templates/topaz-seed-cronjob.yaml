@@ -278,11 +278,11 @@ spec:
                     echo "WARN: policy overlay has no recipient_readers.yaml -- recipient_reader_sync SKIPPED; no recipient reader is asserted, every recipient check denies (fail-closed)" >&2
                     RECIPIENT_READERS_PRESENT=0
                   fi
-                  # docpage_readers.yaml is DERIVED here, never copied: from this overlay's users.yaml and
-                  # capability_grants.yaml (just composed above) and the image's docs corpus. Never the image's
-                  # copy (it names the image's users). An overlay that ships one is the two-truths trap.
+                  # docpage_readers.yaml is DERIVED here, never copied: from users.yaml and capability_grants.yaml
+                  # of this overlay (just composed above) and the docs corpus in the image. Never the copy in the
+                  # image (it names the users of the image). An overlay that ships one is the two-truths trap.
                   if [ -f "$OVERLAY/docpage_readers.yaml" ]; then
-                    echo "FATAL: overlay contains docpage_readers.yaml -- the seed derives it from the overlay's users.yaml and capability_grants.yaml; delete it from the overlay" >&2
+                    echo "FATAL: overlay contains docpage_readers.yaml -- the seed derives it from users.yaml and capability_grants.yaml in the overlay; delete it from the overlay" >&2
                     exit 2
                   fi
                   echo "===== DERIVE docpage_readers.yaml (overlay users + capability grants) ====="
