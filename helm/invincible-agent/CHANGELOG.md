@@ -9,8 +9,16 @@
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
 | | #850 | at merge | sdk | The fleet pins iagent-mesh SDK v0.9.33 |
+| | #866 | at merge | Lane 1 | The sandbox pins cortex-ui master 0b348076 |
+| | #867 | at merge | saf | Overlay-mode seeds derive the docs-page readers from the overlay's own users and capability grants |
 
 - **The fleet pins iagent-mesh SDK v0.9.33** (sdk, #850; the architect via Chris, 2026-12-17). The root and all 16 engine `pyproject.toml` files move from v0.9.32 to v0.9.33, and each lock is regenerated with `uv lock --upgrade-package iagent-mesh`. `domainBroker.meshSdkVersion` moves with the fleet, v0.9.32 -> v0.9.33, and so does the generated capability file's header. 0.9.33 adds to the vectors writer: a write that carries a payload, a presence read, a key rule for rows whose id is already a UUID, and reuse of a stored vector when the embedded text is unchanged. This PR changes no engine code and no adapter; the registrar conversion that uses the new calls is its own PR. Until it lands, the direct-store census lists `write_with_payload` beside `has` as a method the fleet's vectors writer owes the interface; the conversion defines both and must clear the list.
+
+- **The release job compares each own cross-repo pin with its tag** (Lane 1; the architect via Chris, 2026-12-19). `global.imageDigestTags` records the tag each `ghcr.io/edgy-solutions/` row of `imageDigests` was read at, and `scripts/check_own_pins_against_tags.py` resolves each tag anonymously and read-only, before the login step, and fails the release on a mismatch. Own images only; third-party pins are out of scope. No template reads the key.
+
+- **The sandbox pins cortex-ui master 0b348076** (Lane 1, #866; the architect via Chris, 2026-12-20). `global.imageDigests` moves the cortex-ui frontend from 0.4.12 (eecfe00c) to master at `0b348076` (#83), index digest 48ba7cd8, and its `imageDigestTags` row records the full sha, because no release tag is cut at that commit. The image words the figures and node-inspector statuses (a 503 reads "authorization unavailable"), moves hand-written types to the generated ones, and drops three unused AWS SDK packages. Its Dockerfile, entrypoint and `import.meta.env` reads are unchanged since 0.4.12; it switches no flag on by itself.
+
+- **Overlay-mode seeds derive the docs-page readers from the overlay's own users and capability grants** (saf, #867; the architect via Chris, 2026-12-19). In configMap and git policy modes the seed CronJob runs `scripts/generate_docpage_readers.py --policy-dir /work/policy` after composing the policy dir. So `docpage_readers.yaml` comes from the overlay's users.yaml and capability_grants.yaml and the image's docs corpus, never from the image's copy, which names the image's users. An overlay that ships its own `docpage_readers.yaml` is fatal. Image mode is unchanged.
 
 ## 0.4.103 — 2026-12-17
 

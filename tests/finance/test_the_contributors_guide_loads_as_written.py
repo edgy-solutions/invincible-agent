@@ -1,7 +1,7 @@
 """The contributor's guide is loaded as written (2026-12-05).
 
 `docs/contracts/the-contributors-guide.md` carries four examples in fenced blocks whose first line is
-`# loads-as: <kind>`, quotes every refusal beside an HTML comment naming its `path:line`, and states two numbers
+`# loads-as: <kind>`, quotes every refusal beside an HTML comment naming its `path::Name`, and states two numbers
 (the group cap and the largest `group_by`). This file takes the blocks, the quotes and the numbers out of the guide
 text at test time (nothing is copied here) and checks each against the code:
 
@@ -11,12 +11,15 @@ text at test time (nothing is copied here) and checks each against the code:
 - the measure row loads through the engine's own loader with `group_by_max` and `filterable` as declared, asks a
   grouped question, and (control) refuses `not_additive` once `bcwp`'s `additive_over` is cut;
 - the selection file loads through the real loader;
-- every quoted refusal's fragments are in the cited file within 40 lines of a cited line;
+- every quoted refusal's fragments are inside a definition the comment beside it names (a function, a class, a
+  module constant or a template `define`), no cite names a line number, in a comment or in prose, and every
+  prose `path::Name` names one definition;
 - the two numbers equal `grouping.MAX_GROUPS` and `grouping.MAX_GROUP_BY`.
 """
 
 from __future__ import annotations
 
+import ast
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,13 +46,12 @@ KINDS = ("dataset_contract", "calendar", "measure_verb", "variance_selection")
 URN = "urn:li:dataset:(urn:li:dataPlatform:s3,np_meridian_costs,PROD)"
 PROGRAM, WHO = "NP-MERIDIAN", "alice@example.com"
 MEASURE = "fin_np_cumulative_by"
-NEAR = 40
 
 # -- the guide ----------------------------------------------------------------------------------------------
 
 _FENCE = re.compile(r"```(yaml|csv)\n(.*?)```", re.S)
 _TAG = re.compile(r"\A# loads-as: (\w+)\n")
-_COMMENT = re.compile(r"<!-- (\S+?):(\d+(?:,\d+)*) -->")
+_COMMENT = re.compile(r"<!-- (\S+?)::([\w.\-]+(?:,[\w.\-]+)*) -->")
 _DOUBLE = re.compile(r"``(.+?)``", re.S)
 _SINGLE = re.compile(r"`([^`]+)`")
 
@@ -224,12 +226,64 @@ def test_cutting_bcwps_additive_over_refuses_the_same_request_not_additive(build
 
 
 # -- 6: every quoted refusal ---------------------------------------------------------------------------------
+#
+# A quote is anchored to a NAME, never to a line number: lines move whenever a PR adds code above them, and a cite
+# by line went red on PRs that had touched nothing the guide says. The comment beside a quote is
+# `<!-- path::Name[,Name] -->`; a Name is the dotted qualname of a def / async def / class, the target of a
+# module-level assignment (a constant), or, in a `.tpl`, the name in a `define "<name>"` action.
 
-def quotes() -> tuple[list[tuple[int, list[str], str, list[int]]], int]:
-    """`(guide line, fragments, path, cited lines)` of each quote beside a `<!-- path:line -->`; and the number of
+def _children(node: ast.AST):
+    """The statements directly under `node`, looking through anything that is not a statement (an `except`
+    clause, a `match` case) so a definition inside a module-level `if` or `try` is found."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.stmt):
+            yield child
+        else:
+            yield from _children(child)
+
+
+def definitions(path: str, source: str) -> dict[str, list[tuple[int, int]]]:
+    """`{name: [(first line, last line), ...]}` (1-based, inclusive) of every nameable definition in `source`, read as
+    the file `path` would be. A name defined twice has two spans: the caller decides that is a red."""
+    out: dict[str, list[tuple[int, int]]] = {}
+    suffix = Path(path).suffix
+    if suffix == ".py":
+        def visit(parent: ast.AST, prefix: str, module_level: bool) -> None:
+            for node in _children(parent):
+                span = (node.lineno, node.end_lineno)
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    qual = prefix + node.name
+                    out.setdefault(qual, []).append(span)
+                    visit(node, qual + ".", False)
+                    continue
+                if module_level and isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            out.setdefault(target.id, []).append(span)
+                elif module_level and isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    out.setdefault(node.target.id, []).append(span)
+                visit(node, prefix, module_level)
+        visit(ast.parse(source), "", True)
+    elif suffix == ".tpl":
+        lines = source.splitlines()
+        starts = [(i, m.group(1)) for i, text in enumerate(lines, 1) if (m := re.search(r'define "([^"]+)"', text))]
+        for k, (i, name) in enumerate(starts):
+            last = starts[k + 1][0] - 1 if k + 1 < len(starts) else len(lines)
+            out.setdefault(name, []).append((i, last))
+    else:
+        raise ValueError(f"cannot resolve names in {suffix}")
+    return out
+
+
+def _repo_file(path: str) -> str:
+    return (REPO / path).read_text(encoding="utf-8")
+
+
+def quotes(text: str) -> tuple[list[tuple[int, list[str], str, list[str]]], int]:
+    """`(guide line, fragments, path, names)` of each quote beside a `<!-- path::Name -->`; and the number of
     comments that sit beside no quote (skipped)."""
     out, unquoted = [], 0
-    for n, line in enumerate(guide_text().splitlines(), 1):
+    for n, line in enumerate(text.splitlines(), 1):
         m = _COMMENT.search(line)
         if m is None:
             continue
@@ -239,36 +293,237 @@ def quotes() -> tuple[list[tuple[int, list[str], str, list[int]]], int]:
         if not fragments:
             unquoted += 1
             continue
-        out.append((n, fragments, m.group(1), [int(x) for x in m.group(2).split(",")]))
+        out.append((n, fragments, m.group(1), m.group(2).split(",")))
     return out, unquoted
 
 
+def cite_problems(text: str, read=_repo_file) -> list[str]:
+    """Every quote whose fragment is not on a line inside a definition its comment names. A name that is not
+    defined, or is defined more than once, is a problem of its own: an ambiguous name is never 'take the first'."""
+    bad = []
+    for n, fragments, path, names in quotes(text)[0]:
+        try:
+            source = read(path)
+        except OSError:
+            bad.append(f"guide line {n}: {path} does not exist")
+            continue
+        try:
+            defs = definitions(path, source)
+        except (ValueError, SyntaxError) as e:
+            bad.append(f"guide line {n}: {e}")
+            continue
+        spans, resolved = [], True
+        for name in names:
+            got = defs.get(name, [])
+            if not got:
+                bad.append(f"guide line {n}: {name} is not defined in {path}")
+                resolved = False
+            elif len(got) > 1:
+                bad.append(f"guide line {n}: {name} is defined {len(got)} times in {path}")
+                resolved = False
+            else:
+                spans.append(got[0])
+        if not resolved:
+            continue
+        lines = source.splitlines()
+        for frag in fragments:
+            spellings = (frag, frag.replace("{", "{{").replace("}", "}}"))   # an f-string writes a brace twice
+            where = [i for i, t in enumerate(lines, 1) if any(s in t for s in spellings)]
+            if any(a <= w <= b for w in where for a, b in spans):
+                continue
+            here = f"it is at line(s) {where}" if where else "it is not in the file at all"
+            bad.append(f"guide line {n}: {frag!r} is not inside {','.join(names)} in {path} ({here})")
+    return bad
+
+
+_LOOKS_LIKE_A_CITE = re.compile(r"<!-- \S+?\.(?:py|tpl):")
+_LINE_CITE = re.compile(r"<!-- \S+?\.(?:py|tpl):\d")
+# prose that places code by line drifts the same way: "`.../measure_verbs.py`, around line 1210" was 110 lines off
+# and so does `grouping.py:127` written in prose (four of those survived the first pass, all four then accurate)
+_PROSE_LINE = re.compile(r"\.(?:py|tpl)(?::\d|`?[,:]? (?:around |near |at |on )?lines? \d)")
+# a prose cite by name, `path::Name`: the name must resolve exactly as a comment's does
+_PROSE_NAME = re.compile(r"`(\S+?\.(?:py|tpl))::([\w.\-]+)`")
+
+
+def prose_name_problems(text: str, read=_repo_file) -> list[str]:
+    """Every prose `path::Name` whose path does not exist or whose name is not defined exactly once there."""
+    bad = []
+    for n, line in enumerate(text.splitlines(), 1):
+        for path, name in _PROSE_NAME.findall(line):
+            try:
+                got = definitions(path, read(path)).get(name, [])
+            except OSError:
+                bad.append(f"guide line {n}: {path} does not exist")
+                continue
+            if len(got) != 1:
+                bad.append(f"guide line {n}: {name} is defined {len(got)} times in {path}")
+    return bad
+
+
+def line_cites(text: str) -> list[int]:
+    """Guide lines holding a cite by line number (the old form), or prose that places a file's code by line."""
+    return [n for n, line in enumerate(text.splitlines(), 1) if _LINE_CITE.search(line) or _PROSE_LINE.search(line)]
+
+
+def parse_problems(text: str) -> list[str]:
+    """What would make the parser skip a cite in silence: a comment that looks like a cite and does not match
+    `_COMMENT`, a comment beside no quote, and fewer quotes than comments."""
+    lines = text.splitlines()
+    bad = [f"guide line {n}: a comment that looks like a cite does not parse: {line.strip()[-80:]}"
+           for n, line in enumerate(lines, 1) if _LOOKS_LIKE_A_CITE.search(line) and not _COMMENT.search(line)]
+    found, unquoted = quotes(text)
+    comments = sum(1 for line in lines if _COMMENT.search(line))
+    if (len(found), unquoted) != (comments, 0):
+        bad.append(f"{len(found)} quotes, {unquoted} unquoted, {comments} comments")
+    return bad
+
+
 def test_the_parser_finds_the_quotes():
-    found, unquoted = quotes()
-    comments = sum(1 for line in guide_text().splitlines() if _COMMENT.search(line))
-    # every `path:line` comment is beside a quote the parser read, so none is skipped in silence
-    assert (len(found), unquoted) == (comments, 0), (len(found), unquoted, comments)
+    found, _unquoted = quotes(guide_text())
+    # every cite-looking comment parses and is beside a quote the parser read, so none is skipped in silence
+    assert parse_problems(guide_text()) == []
     assert len(found) >= 20, f"only {len(found)} quotes were found: a regex that matches nothing is a red"
 
 
-def test_every_quoted_refusal_is_in_its_file_within_forty_lines_of_a_cited_line():
-    found, unquoted = quotes()
-    assert len(found) >= 20, (len(found), unquoted)
-    bad = []
-    for n, fragments, path, cited in found:
-        f = REPO / path
-        if not f.is_file():
-            bad.append(f"guide line {n}: {path} does not exist")
-            continue
-        lines = f.read_text(encoding="utf-8").splitlines()
-        for frag in fragments:
-            spellings = (frag, frag.replace("{", "{{").replace("}", "}}"))   # an f-string writes a brace twice
-            where = [i for i, text in enumerate(lines, 1) if any(s in text for s in spellings)]
-            if not where:
-                bad.append(f"guide line {n}: {frag!r} is not in {path}")
-            elif not any(abs(w - c) <= NEAR for w in where for c in cited):
-                bad.append(f"guide line {n}: {frag!r} is at {where} in {path}, not within {NEAR} of {cited}")
-    assert not bad, "\n".join(bad)
+def test_every_quoted_refusal_is_inside_a_definition_its_comment_names():
+    assert len(quotes(guide_text())[0]) >= 20
+    assert cite_problems(guide_text()) == []
+
+
+def test_no_cite_names_a_line_number():
+    assert line_cites(guide_text()) == []
+
+
+def test_every_prose_cite_names_one_definition():
+    text = guide_text()
+    assert len(_PROSE_NAME.findall(text)) >= 4, "the prose cites by name were not found: a regex that matches nothing"
+    assert prose_name_problems(text) == []
+
+
+def test_a_prose_cite_by_line_or_by_a_missing_name_is_refused():
+    text = guide_text()
+    prose = "`agent_fleet/finance_agent/grouping.py::check_additive`"
+    assert text.count(prose) == 1
+    at = text[:text.index(prose)].count("\n") + 1
+    # the `file:NNN` form in prose, as four cites were written before
+    assert line_cites(text.replace(prose, "`grouping.py:127`")) == [at]
+    assert line_cites(text.replace(prose, "`agent_fleet/finance_agent/grouping.py:127`")) == [at]
+    # a name that is gone
+    assert prose_name_problems(text.replace(prose, "`agent_fleet/finance_agent/grouping.py::no_such_name`")) == [
+        f"guide line {at}: no_such_name is defined 0 times in agent_fleet/finance_agent/grouping.py"]
+
+
+# controls: each edits the REAL guide text (or feeds the real checker synthetic source) and must be refused by name
+
+def with_comment(text: str, n: int, inner: str) -> str:
+    """The guide with the comment on guide line `n` rewritten to `<!-- inner -->`."""
+    lines = text.splitlines(keepends=True)
+    assert lines[n - 1].count("<!-- ") == 1, n
+    lines[n - 1] = re.sub(r"<!-- .*? -->", lambda _m: f"<!-- {inner} -->", lines[n - 1])
+    return "".join(lines)
+
+
+def real_quote(path_end: str, name: str):
+    return next(q for q in quotes(guide_text())[0] if q[2].endswith(path_end) and q[3] == [name])
+
+
+def test_a_fragment_outside_its_named_definition_is_refused():
+    n, fragments, path, names = real_quote("grouping.py", "check_values")
+    defs = definitions(path, _repo_file(path))
+    lines = _repo_file(path).splitlines()
+    other = next(k for k, v in defs.items()
+                 if len(v) == 1 and k not in names and not any(f in "\n".join(lines[v[0][0] - 1:v[0][1]]) for f in fragments))
+    assert cite_problems(guide_text()) == []
+    problems = cite_problems(with_comment(guide_text(), n, f"{path}::{other}"))
+    assert any(f"guide line {n}:" in p and "is not inside " + other in p for p in problems), problems
+
+
+def test_a_name_that_is_not_defined_is_refused():
+    n, _fragments, path, _names = real_quote("grouping.py", "check_values")
+    problems = cite_problems(with_comment(guide_text(), n, f"{path}::no_such_name"))
+    assert f"guide line {n}: no_such_name is not defined in {path}" in problems, problems
+
+
+def _quote_of(path: str, names: str, frag: str) -> str:
+    return f"| `{frag}` <!-- {path}::{names} -->\n"
+
+
+def test_an_ambiguous_name_is_refused_never_the_first():
+    both_branches = 'if SWITCH:\n    def f():\n        return "marker"\nelse:\n    def f():\n        return "other"\n'
+    wrapped = 'def f():\n    return "marker"\n\nf = wrap(f)\n'
+    for source in (both_branches, wrapped):
+        assert len(definitions("m.py", source)["f"]) == 2
+        problems = cite_problems(_quote_of("m.py", "f", "marker"), read=lambda p, s=source: s)
+        assert problems == ["guide line 1: f is defined 2 times in m.py"], problems
+
+
+def test_a_cite_by_line_number_is_found_and_does_not_parse():
+    n = real_quote("grouping.py", "check_values")[0]
+    mutated = with_comment(guide_text(), n, "agent_fleet/finance_agent/grouping.py:136")
+    assert line_cites(mutated) == [n]
+    assert any(f"guide line {n}:" in p for p in parse_problems(mutated)), parse_problems(mutated)
+    typo = with_comment(guide_text(), n, "agent_fleet/finance_agent/grouping.py::check values")
+    assert any(f"guide line {n}:" in p for p in parse_problems(typo)), parse_problems(typo)
+    # prose that places code by line is found too (section 5.1 once said "around line 1210")
+    text = guide_text()
+    prose = "(`agent_fleet/finance_agent/measure_verbs.py`, in `_build`)"
+    assert text.count(prose) == 1
+    at = text[:text.index(prose)].count("\n") + 1
+    assert line_cites(text.replace(prose, "(`agent_fleet/finance_agent/measure_verbs.py`, around line 1210)")) == [at]
+
+
+_SYNTHETIC = '''def top():
+    return "in-top"
+
+
+class Box:
+    def method(self):
+        def inner():
+            return "in-inner"
+        return "in-method"
+
+
+LIMIT = 3
+CAP: int = 5
+'''
+
+
+def _check(source: str, path: str, names: str, frag: str) -> list[str]:
+    return cite_problems(_quote_of(path, names, frag), read=lambda p: source)
+
+
+def test_each_kind_of_name_resolves_to_its_span_and_holds_only_its_lines():
+    defs = definitions("m.py", _SYNTHETIC)
+    assert defs == {"top": [(1, 2)], "Box": [(5, 9)], "Box.method": [(6, 9)], "Box.method.inner": [(7, 8)],
+                    "LIMIT": [(12, 12)], "CAP": [(13, 13)]}, defs
+    for names, inside, outside in (("top", "in-top", "in-method"),
+                                   ("Box.method", "in-method", "in-top"),
+                                   ("Box.method.inner", "in-inner", "in-method"),
+                                   ("LIMIT", "LIMIT = 3", "CAP: int"),
+                                   ("CAP", "CAP: int = 5", "LIMIT = 3")):
+        assert _check(_SYNTHETIC, "m.py", names, inside) == [], names
+        problems = _check(_SYNTHETIC, "m.py", names, outside)
+        assert len(problems) == 1 and f"is not inside {names} in m.py" in problems[0], (names, problems)
+    # `method` is not a name on its own: it is `Box.method`; a member is not a top-level definition
+    assert _check(_SYNTHETIC, "m.py", "method", "in-method") == ["guide line 1: method is not defined in m.py"]
+    assert _check(_SYNTHETIC, "m.py", "inner", "in-inner") == ["guide line 1: inner is not defined in m.py"]
+    # a class-body assignment and a local one are not constants
+    assert "x" not in definitions("m.py", "class C:\n    x = 1\n\ndef g():\n    y = 2\n")
+    assert "y" not in definitions("m.py", "class C:\n    x = 1\n\ndef g():\n    y = 2\n")
+
+
+_TEMPLATE = '{{- define "a" -}}\nA\n{{- end -}}\n{{- define "b" -}}\nB\n'
+
+
+def test_a_template_define_spans_to_the_next_define_or_the_end():
+    assert definitions("x.tpl", _TEMPLATE) == {"a": [(1, 3)], "b": [(4, 5)]}
+    assert _check(_TEMPLATE, "x.tpl", "b", "B") == []
+    assert _check(_TEMPLATE, "x.tpl", "a", "A") == []
+    problems = _check(_TEMPLATE, "x.tpl", "a", "B")
+    assert len(problems) == 1 and "is not inside a in x.tpl" in problems[0], problems
+    assert definitions("x.tpl", '{{ define "k-1.v" }}\nz\n') == {"k-1.v": [(1, 2)]}
+    with pytest.raises(ValueError, match="cannot resolve names in .yaml"):
+        definitions("x.yaml", "a: 1\n")
 
 
 # -- 7: the two numbers ----------------------------------------------------------------------------------------
@@ -323,7 +578,7 @@ def table_rows() -> dict[str, tuple[int, list[str]]]:
         end = next(i for i in range(here + 1, len(lines)) if lines[i].startswith("#") or lines[i] == "---")
         spans.append((here + 1, end + 1))
     out: dict[str, tuple[int, list[str]]] = {}
-    for n, fragments, _path, _cited in quotes()[0]:
+    for n, fragments, _path, _names in quotes(guide_text())[0]:
         if any(a <= n <= b for a, b in spans) and lines[n - 1].startswith("|"):
             assert fragments[0] not in out, f"two rows begin {fragments[0]!r}"
             out[fragments[0]] = (n, fragments)

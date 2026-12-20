@@ -64,7 +64,10 @@ try:  # flat in the image (/app), packaged in the repo — runbook §5, FLAT FIR
     import explain as explain_mod
     import slots as slots_mod
     from body_store import BodyUnavailable, MinioBodyStore
-    from ontology_reader import OntologyDocPageReader, ReaderUnavailable
+    from ontology_reader import (
+        OntologyDocPageReader, ReaderSessionRefused, ReaderUnavailable,
+        capture_docs_inbound_authorization,
+    )
     from reads import BodyStore, DocPageReader
 except ImportError:  # pragma: no cover — exercised by the flat-layout seal
     from agent_fleet.docs_agent import entitlement as entitlement_mod
@@ -72,7 +75,8 @@ except ImportError:  # pragma: no cover — exercised by the flat-layout seal
     from agent_fleet.docs_agent import slots as slots_mod
     from agent_fleet.docs_agent.body_store import BodyUnavailable, MinioBodyStore
     from agent_fleet.docs_agent.ontology_reader import (
-        OntologyDocPageReader, ReaderUnavailable,
+        OntologyDocPageReader, ReaderSessionRefused, ReaderUnavailable,
+        capture_docs_inbound_authorization,
     )
     from agent_fleet.docs_agent.reads import BodyStore, DocPageReader
 
@@ -278,7 +282,7 @@ _announce_transport_auth(component=COMPONENT)
 app = FastAPI(
     lifespan=lifespan,
     **_docs_kwargs(),
-    dependencies=[Depends(_transport_auth(COMPONENT))],
+    dependencies=[Depends(_transport_auth(COMPONENT)), Depends(capture_docs_inbound_authorization)],
     title="engine-docs — the corpus answers for itself",
     description=(
         "One verb. `mesh:explain` returns the reviewed write-up covering a named thing, carried "
@@ -407,6 +411,11 @@ def explain_endpoint(req: ExplainRequest,
 
     try:
         rows = READER.page_for_subject(subject)
+    except ReaderSessionRefused as exc:
+        # NOT AN ABSTAIN, NOT EMPTY, NOT ANONYMOUS: no session arrived, or engine-o says it has
+        # expired. A fixed message; no upstream text reaches the detail.
+        raise HTTPException(status_code=401, detail={"error": "session_unavailable",
+                                                     "message": exc.message}) from None
     except ReaderUnavailable as exc:
         # NOT AN ABSTAIN. "The corpus could not be consulted" and "nothing explains this" must not
         # render alike: the first is a reader who should come back, the second is a gap in the

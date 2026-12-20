@@ -14,6 +14,12 @@ KW = dict(
 )
 
 
+@pytest.fixture(autouse=True)
+def _the_registrar_writes_as_a_delegate(monkeypatch):
+    """The row is written through the SDK writer, which admits a person or a delegate only."""
+    monkeypatch.setenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, "registrar-owner")
+
+
 class Obj:
     def __init__(self, props, vector):
         self.properties, self.vector = props, vector
@@ -187,6 +193,25 @@ def test_i_reuse_counts_once_and_an_embed_does_not(embed, monkeypatch):
     assert len(embed) == 2 and sub._EMBED_REUSED["n"] == 1
 
 
+def test_i2_the_registrars_embedder_reports_the_served_identity_under_its_import_path(monkeypatch):
+    """What the process last observed reaches the writer through the registrar's embedder, under
+    BOTH names the registrar may import the embed module by. ``None`` here would store no
+    ``embed_served`` on any Predicate row."""
+    import importlib
+
+    seen = ("served-x", 3)
+    patched = 0
+    for name in ("agent_fleet.utils.embed", "utils.embed"):
+        try:
+            mod = importlib.import_module(name)
+        except ImportError:
+            continue
+        monkeypatch.setattr(mod, "last_served_identity", lambda: seen)
+        patched += 1
+    assert patched, "control: at least one name the registrar imports was patched"
+    assert sub._RegistrarEmbedder().served_identity() == seen
+
+
 def test_j_health_reports_the_reuse_count(monkeypatch):
     """/health reads the counter itself, not a constant: a distinctive value must come back."""
     import importlib.util
@@ -213,6 +238,108 @@ def test_j_health_reports_the_reuse_count(monkeypatch):
     monkeypatch.setitem(reg._v2substrate._EMBED_REUSED, "n", 7)
     body = reg.health(types.SimpleNamespace(status_code=200))
     assert body["embeds_reused"] == 7
+
+
+# --- the second (mark-complete) write --------------------------------------
+
+_STAMP = "2026-12-01T00:00:00.000000Z"
+
+
+def test_m_the_mark_write_reuses_the_vector_carries_the_stamp_and_is_not_counted(embed, monkeypatch):
+    monkeypatch.setitem(sub._EMBED_REUSED, "n", 0)
+    coll = Coll(_stored())
+    assert sub.mark_registration_complete(
+        weaviate_client=Client(coll), registered_at=_STAMP, **KW) is True
+    (op, kw), = coll.writes
+    assert embed == [] and op == "replace"
+    assert kw["vector"] == {VECTOR_SPACE: [1.0, 2.0]}
+    assert kw["properties"]["registered_at"] == _STAMP
+    assert kw["properties"]["registration_complete"] is True
+    assert sub._EMBED_REUSED["n"] == 0, "the mark write's reuse was counted as a skipped embed"
+
+
+def test_m_control_the_first_write_stamps_its_own_time_and_no_completion(embed):
+    coll = Coll(_stored())
+    stamp = sub.upsert_weaviate_predicate_row(weaviate_client=Client(coll), **KW)
+    (_op, kw), = coll.writes
+    assert kw["properties"]["registered_at"] == stamp != _STAMP
+    assert "registration_complete" not in kw["properties"]
+
+
+def test_n_the_mark_write_on_an_absent_row_writes_nothing(embed):
+    coll = Coll(None)
+    assert sub.mark_registration_complete(
+        weaviate_client=Client(coll), registered_at=_STAMP, **KW) is False
+    assert coll.writes == [] and embed == []
+
+
+def test_o_the_text_and_the_domains_are_stored_once_under_the_names_the_reader_reads(embed):
+    _op, kw = _run(Coll(None))
+    props = kw["properties"]
+    assert props["search_text"] == sub._build_search_text(
+        verb_iri=KW["verb_iri"], verb_local=sub._get_verb_local_name(KW["verb_iri"]),
+        synonyms=KW["synonyms"], description=KW["description"])
+    assert "text" not in props, "the text was stored a second time under the writer's default name"
+    assert props["domains"] == ["a"] and props["synonyms"] == ["s"]
+    assert kw["uuid"] == sub._deterministic_predicate_uuid(KW["verb_iri"], KW["input_uri"])
+
+
+def test_p_a_store_that_refuses_the_write_raises(embed):
+    class Refusing(Coll):
+        def insert(self, **kw):
+            raise ValueError("the store said no")
+
+    with pytest.raises(sub.RegistrarStoreRefused, match="the store said no") as refused:
+        _run(Refusing(None))
+    # The writer's own word travels on the exception: a caller reads it, never parses the message.
+    assert refused.value.outcome == "failed", refused.value.outcome
+    assert "the store said no" in (refused.value.detail or "")
+    assert refused.value.what and refused.value.context
+    # Still a RuntimeError: the saga's compensation catches that, as it did before.
+    assert isinstance(refused.value, RuntimeError)
+
+
+def _start_the_registrar(monkeypatch):
+    """Run the registrar app's startup, as the server does, and return once it has started."""
+    import asyncio
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    name = "mesh_registrar_main__embed_reuse_seal"
+    reg = sys.modules.get(name)
+    if reg is None:
+        path = Path(sub.__file__).resolve().parent / "main.py"
+        spec = importlib.util.spec_from_file_location(name, path)
+        reg = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, name, reg)
+        spec.loader.exec_module(reg)
+
+    async def start():
+        async with reg.app.router.lifespan_context(reg.app):
+            return "started"
+
+    return asyncio.run(start())
+
+
+def test_r_the_registrar_refuses_to_start_with_no_delegate(monkeypatch):
+    monkeypatch.delenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, raising=False)
+    with pytest.raises(sub.RegistrarIdentityUnset, match=sub.REGISTRAR_ON_BEHALF_OF_ENV):
+        _start_the_registrar(monkeypatch)
+
+
+def test_s_the_registrar_starts_when_the_delegate_is_named(monkeypatch):
+    """The control for test_r: the same startup, with the value set, completes."""
+    monkeypatch.setenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, "someone@example.test")
+    assert _start_the_registrar(monkeypatch) == "started"
+
+
+def test_q_with_no_delegate_configured_nothing_is_written(embed, monkeypatch):
+    monkeypatch.delenv(sub.REGISTRAR_ON_BEHALF_OF_ENV)
+    coll = Coll(None)
+    with pytest.raises(sub.RegistrarIdentityUnset):
+        sub.upsert_weaviate_predicate_row(weaviate_client=Client(coll), **KW)
+    assert coll.writes == [] and embed == []
 
 
 # --- the embed_key property in the collection schema -----------------------
@@ -249,13 +376,48 @@ class SchemaClient:
 def test_k_a_new_collection_declares_embed_key():
     c = SchemaClient()
     sub._ensure_predicate_collection(c)
-    assert "embed_key" in [p.name for p in c.created["properties"]]
+    names = [p.name for p in c.created["properties"]]
+    assert "embed_key" in names and "embed_served" in names
 
 
 def test_l_an_old_collection_gets_embed_key_added_once():
     old = SchemaColl(["verb_iri", "search_text"])
     sub._ensure_predicate_collection(SchemaClient(old))
-    assert old.added == ["embed_key"]
-    current = SchemaColl(["verb_iri", "embed_key"])
+    assert old.added == ["embed_key", "embed_served"]
+    keyed = SchemaColl(["verb_iri", "embed_key"])
+    sub._ensure_predicate_collection(SchemaClient(keyed))
+    assert keyed.added == ["embed_served"], "a collection that has the key gains only the new one"
+    current = SchemaColl(["verb_iri", "embed_key", "embed_served"])
     sub._ensure_predicate_collection(SchemaClient(current))
     assert current.added == []
+
+
+def test_t_a_presence_check_the_store_cannot_answer_raises_the_named_refusal(monkeypatch):
+    """`has` could not say: that is the named refusal with the writer's outcome, never 'absent'."""
+    monkeypatch.setenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, "someone@example.test")
+
+    class CannotSay(Coll):
+        def exists(self, uuid):
+            raise ValueError("the store could not say")
+
+    with pytest.raises(sub.RegistrarStoreRefused) as refused:
+        sub._predicate_row_exists(Client(CannotSay(None)), "row-1")
+    assert refused.value.what == "predicate row check failed"
+    assert refused.value.outcome == "failed", refused.value.outcome
+    assert "the store could not say" in (refused.value.detail or "")
+    assert refused.value.context == {"row_id": "row-1"}
+
+
+def test_u_an_edge_count_the_graph_cannot_answer_raises_the_named_refusal(monkeypatch):
+    import types
+
+    answer = types.SimpleNamespace(outcome="unreachable", detail="the graph is away", rows=[])
+    monkeypatch.setattr(
+        sub, "_writer",
+        lambda driver, family: types.SimpleNamespace(has_edges=lambda i, identity_filter: answer),
+    )
+    with pytest.raises(sub.RegistrarStoreRefused) as refused:
+        sub._count(None, sub.PREDICATE_EDGE_FAMILY, None, None)
+    assert refused.value.what == "edge count failed"
+    assert refused.value.outcome == "unreachable"
+    assert refused.value.detail == "the graph is away"

@@ -37,10 +37,12 @@ anchor-counted, so a change to the reader breaks this arm loudly instead of drif
 from __future__ import annotations
 
 import datetime
+import hashlib
 import importlib
 import inspect
 import os
 import re
+import types
 import uuid
 from pathlib import Path
 from typing import Any, Optional, Sequence
@@ -55,6 +57,10 @@ from iagent_mesh.conformance import (
     check_graph_writer_write_node_contract,
     check_vectors_writer_contract,
     check_vectors_writer_delete_contract,
+    check_vectors_writer_embed_reuse_contract,
+    check_vectors_writer_has_contract,
+    check_vectors_writer_key_contract,
+    check_vectors_writer_payload_contract,
     check_writer_marker,
     check_writer_offline,
 )
@@ -69,6 +75,7 @@ from iagent_mesh.results import MeshResult
 
 from agent_fleet.utils.mesh_writers.neo4j_graph import ENDPOINT_ABSENT, Neo4jGraphWriter
 from agent_fleet.utils.mesh_writers.weaviate_vectors import (
+    FleetEmbedder,
     WeaviateVectorsWriter,
     _row_uuid,  # the writer's OWN id derivation: a test that recomputes it can diverge
 )
@@ -109,9 +116,20 @@ class _StubEmbedder:
         self.identity_calls += 1
         return (self.model, None, _STUB_DIM)
 
+    def embed_key(self, text: str) -> str:
+        """Local arithmetic, not a call: it is NOT counted in `touches`, and it covers the model,
+        so two stubs with two models give two keys for one text."""
+        return hashlib.sha256(f"{self.model}\n{text}".encode()).hexdigest()
+
     def touches(self) -> tuple[int, int]:
         """Every way this embedder can be reached, as one comparable pair."""
         return (len(self.embedded), self.identity_calls)
+
+
+class _KeylessEmbedder(_StubEmbedder):
+    """An embedder that offers no embed key: the Protocol's two methods and nothing else."""
+
+    embed_key = None  # type: ignore[assignment]
 
 
 # ── the weaviate double ─────────────────────────────────────────────────────────────────────────
@@ -133,8 +151,10 @@ class _StubData:
 
     def update(self, *, uuid: Any, properties: dict = None, vector: Any = None) -> None:  # noqa: A002
         self._c.calls.append(("update", uuid, properties, vector))
+        # A MERGE, as the real client's update is: properties not named keep their values. (This
+        # double replaced them until the writer's relocate began naming one property.)
         existing = self._c.rows.get(uuid, ({}, None))
-        self._c.rows[uuid] = (properties if properties is not None else existing[0], vector)
+        self._c.rows[uuid] = ({**existing[0], **(properties or {})}, vector)
 
     def delete_by_id(self, uuid: Any) -> bool:  # noqa: A002
         self._c.calls.append(("delete", uuid, None, None))
@@ -151,6 +171,24 @@ class _StubCollection:
     @property
     def data(self) -> _StubData:
         return _StubData(self)
+
+    @property
+    def query(self) -> _StubQuery:
+        return _StubQuery(self)
+
+
+class _StubQuery:
+    def __init__(self, collection: _StubCollection) -> None:
+        self._c = collection
+
+    def fetch_object_by_id(self, uuid: Any, include_vector: bool = False) -> Any:
+        row = self._c.rows.get(uuid)
+        if row is None:
+            return None
+        properties, vector = row
+        return types.SimpleNamespace(
+            uuid=uuid, properties=dict(properties),
+            vector=dict(vector or {}) if include_vector else {})
 
 
 class _StubCollections:
@@ -601,6 +639,192 @@ def test_the_sdk_vectors_contracts_hold_against_the_double():
         lambda c, i: _row_uuid(c, i) in client.collections.by_name[c].rows)
 
 
+# ── SDK v0.9.33: payload, key, has and embed reuse, against the double ─────────────────────────
+
+#: What the writer sets itself in a collection whose text property is the default. Read from the
+#: writer, so a property it starts stamping is excluded here without this file being told.
+def _own_keys(writer: WeaviateVectorsWriter, collection: str) -> frozenset:
+    return writer._reserved(collection)
+
+
+def _row(client: _StubClient, collection: str, id: str) -> tuple | None:
+    held = client.collections.by_name.get(collection)
+    return None if held is None else held.rows.get(_row_uuid(collection, id))
+
+
+def _stored_vector(client: _StubClient, collection: str, id: str) -> Sequence[float] | None:
+    row = _row(client, collection, id)
+    if row is None or not row[1]:
+        return None
+    return row[1].get(VECTOR_SPACE)
+
+
+def test_the_sdk_payload_contract_holds_against_the_double():
+    client = _StubClient()
+    writer, failing, _good = _vectors_pair(client)
+
+    def stored_payload(collection: str, id: str) -> dict | None:
+        row = _row(client, collection, id)
+        if row is None:
+            return None
+        own = _own_keys(writer, collection)
+        return {k: v for k, v in row[0].items() if k not in own}
+
+    check_vectors_writer_payload_contract(
+        writer=writer, writer_with_failing_embedder=failing, initiator=_PERSON,
+        collection="Scratch", id="row-p", text="payload text", reserved_key="mesh_id",
+        stored_payload=stored_payload)
+
+
+@pytest.mark.parametrize("reserved", ["mesh_id", "domains", "embed_key", "embed_served", "text"])
+def test_every_property_the_writer_sets_is_refused_in_a_payload(reserved):
+    """The SDK's arm names ONE reserved key; the writer sets five."""
+    client = _StubClient()
+    writer = WeaviateVectorsWriter(client=client, embedder=_StubEmbedder())
+    r = writer.write_with_payload(
+        _PERSON, collection="Scratch", id="r", text="t", payload={reserved: "x"})
+    assert r.outcome == "refused" and reserved in r.detail
+    assert client.collections.by_name == {}, "a refused payload reached the store"
+
+
+def test_the_sdk_key_contract_holds_against_the_double():
+    client = _StubClient()
+    writer = WeaviateVectorsWriter(client=client, embedder=_StubEmbedder())
+    # The collection exists before the arm reads its keys.
+    assert writer.write(_PERSON, collection="Scratch", id="seed", text="seed").applied
+    check_vectors_writer_key_contract(
+        writer=writer, initiator=_PERSON, collection="Scratch", text="key text",
+        key_shaped_id=str(uuid.uuid4()), natural_id="row-natural",
+        vector=[0.25] * _STUB_DIM,
+        stored_keys=lambda c: {str(k) for k in client.collections.by_name[c].rows})
+
+
+def test_only_a_canonical_lower_case_uuid_is_a_key():
+    """An upper-case or brace-wrapped UUID is a NAME, and is derived like any other: taking it as
+    a key would give one object two ids that differ only in spelling."""
+    canonical = str(uuid.uuid4())
+    assert _row_uuid("S", canonical) == uuid.UUID(canonical)
+    for spelled in (canonical.upper(), "{" + canonical + "}", canonical.replace("-", "")):
+        assert _row_uuid("S", spelled) != uuid.UUID(canonical), spelled
+        assert _row_uuid("S", spelled) == uuid.uuid5(uuid.NAMESPACE_DNS, f"S/{spelled}")
+
+
+def test_the_sdk_has_contract_holds_against_the_double():
+    client = _StubClient()
+    writer = WeaviateVectorsWriter(client=client, embedder=_StubEmbedder())
+    check_vectors_writer_has_contract(
+        call_write=lambda: writer.write(_PERSON, collection="Scratch", id="row-h", text="here"),
+        call_has_matching=lambda: writer.has(_PERSON, collection="Scratch", id="row-h"),
+        call_has_not_matching=lambda: writer.has(_PERSON, collection="Scratch", id="never"))
+
+
+def test_has_on_an_absent_collection_is_empty_and_creates_nothing():
+    client = _StubClient()
+    writer = WeaviateVectorsWriter(client=client, embedder=_StubEmbedder())
+    assert writer.has(_PERSON, collection="Nowhere", id="r").outcome == "empty"
+    assert client.collections.by_name == {}
+    with pytest.raises(ServiceIdentityRefused):
+        writer.has(_SERVICE, collection="Nowhere", id="r")
+
+
+def test_has_reports_a_store_it_could_not_ask_as_unreachable_not_empty():
+    class _Down:
+        class collections:
+            @staticmethod
+            def exists(_name: str) -> bool:
+                raise ConnectionError("store is down")
+
+    r = WeaviateVectorsWriter(client=_Down(), embedder=_StubEmbedder()).has(
+        _PERSON, collection="S", id="r")
+    assert r.outcome == "unreachable", r.outcome
+
+
+def test_the_sdk_embed_reuse_contract_holds_against_the_double():
+    """Three writers over ONE store, three embedders, three counters. Each counter is BOTH ways
+    an embedder can be reached (`touches`), so a reuse that probed `identity()` fails here too."""
+    client = _StubClient()
+    good, other = _StubEmbedder(), _StubEmbedder(model="another-embed-model")
+    down = _StubEmbedder(fail=True)
+    assert good.model == down.model != other.model
+    writer = WeaviateVectorsWriter(client=client, embedder=good)
+    # The collection is created (and its marker stamped, one `identity()` call) before the arm
+    # counts anything.
+    assert writer.write(_PERSON, collection="Scratch", id="seed", text="seed").applied
+    check_vectors_writer_embed_reuse_contract(
+        writer=writer,
+        writer_with_other_embedder=WeaviateVectorsWriter(client=client, embedder=other),
+        writer_with_failing_embedder=WeaviateVectorsWriter(client=client, embedder=down),
+        initiator=_PERSON, collection="Scratch", id="row-e",
+        text="the text", changed_text="the text, changed",
+        vector=[0.25] * _STUB_DIM,
+        embed_calls=lambda: sum(good.touches()),
+        other_embed_calls=lambda: sum(other.touches()),
+        failing_embed_calls=lambda: sum(down.touches()),
+        stored_vector=lambda c, i: _stored_vector(client, c, i))
+    assert writer.embeds_reused == 2, "steps 2 and 3 are this writer's two reuses"
+
+
+def test_an_embedder_with_no_embed_key_always_embeds_and_stores_no_key():
+    """The CONTROL for the reuse arm: the same two writes, an embedder that offers no key."""
+    client = _StubClient()
+    embedder = _KeylessEmbedder()
+    writer = WeaviateVectorsWriter(client=client, embedder=embedder)
+    for _ in range(2):
+        assert writer.write(_PERSON, collection="Scratch", id="r", text="same").outcome == "written"
+    assert len(embedder.embedded) == 2 and writer.embeds_reused == 0
+    assert "embed_key" not in _row(client, "Scratch", "r")[0]
+
+
+def test_relocate_clears_the_embed_key_and_keeps_the_payload():
+    client = _StubClient()
+    writer = WeaviateVectorsWriter(client=client, embedder=_StubEmbedder())
+    assert writer.write_with_payload(
+        _PERSON, collection="Scratch", id="r", text="t", payload={"kept": "yes"}).applied
+    assert _row(client, "Scratch", "r")[0]["embed_key"]
+    assert writer.relocate(
+        _PERSON, collection="Scratch", id="r", vector=[0.25] * _STUB_DIM).outcome == "written"
+    properties, vector = _row(client, "Scratch", "r")
+    assert properties["embed_key"] == "" and properties["kept"] == "yes"
+    assert vector == {VECTOR_SPACE: [0.25] * _STUB_DIM}
+
+
+def test_a_collection_keeps_the_text_property_its_reader_reads():
+    """The text is stored ONCE, under the property configured for the collection, and that name
+    is the reserved one there."""
+    client = _StubClient()
+    writer = WeaviateVectorsWriter(
+        client=client, embedder=_StubEmbedder(), text_properties={"Predicate": "search_text"})
+    assert writer.write_with_payload(
+        _PERSON, collection="Predicate", id="r", text="the words", payload={"text": "free"}).applied
+    properties = _row(client, "Predicate", "r")[0]
+    assert properties["search_text"] == "the words" and properties["text"] == "free"
+    refused = writer.write_with_payload(
+        _PERSON, collection="Predicate", id="r", text="t", payload={"search_text": "x"})
+    assert refused.outcome == "refused" and "search_text" in refused.detail
+    # A collection not named keeps the default.
+    assert writer.write(_PERSON, collection="Other", id="r", text="plain").applied
+    assert _row(client, "Other", "r")[0]["text"] == "plain"
+
+
+def test_the_fleet_embed_key_is_the_one_predicate_rows_already_carry(monkeypatch):
+    """Byte-identical to what the registrar stored before it wrote through this writer, so a roll
+    does not re-embed every Predicate row. Computed with no request: `embed_document` and the
+    probe both raise if reached."""
+    import agent_fleet.utils.mesh_writers.weaviate_vectors as module
+    from agent_fleet.utils.embed import DOCUMENT_PREFIX, embed_model_name
+
+    def _reached(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("embed_key reached the embed endpoint")
+
+    monkeypatch.setattr(module, "embed_document", _reached)
+    monkeypatch.setattr(module, "observe_query_embedding", _reached)
+    text = "verb words for the key"
+    expected = hashlib.sha256(
+        f"{embed_model_name()}\n{DOCUMENT_PREFIX}{text}".encode()).hexdigest()
+    assert FleetEmbedder().embed_key(text) == expected
+    assert FleetEmbedder().embed_key(text + ".") != expected
+
+
 # ── delete ──────────────────────────────────────────────────────────────────────────────────────
 
 def test_delete_addresses_the_SAME_uuid_the_write_used_and_nothing_else():
@@ -953,6 +1177,9 @@ def test_a_service_identity_RAISES_and_does_not_return_a_refused_result():
         lambda: vectors.write(_SERVICE, collection="S", id="r", text="t"),
         lambda: vectors.relocate(_SERVICE, collection="S", id="r", vector=[0.1] * _STUB_DIM),
         lambda: vectors.delete(_SERVICE, collection="S", id="r"),
+        lambda: vectors.has(_SERVICE, collection="S", id="r"),
+        lambda: vectors.write_with_payload(
+            _SERVICE, collection="S", id="r", text="t", payload={"k": "v"}),
     ):
         with pytest.raises(ServiceIdentityRefused):
             call()
@@ -1293,3 +1520,146 @@ def test_LIVE_the_sdk_vectors_arms_hold_and_a_written_row_is_retrievable_by_name
         finally:
             client.close()
     assert after == before, f"collections changed outside scratch: {sorted(after ^ before)}"
+
+
+# --- what was SERVED is stored beside the embed key (ruled 2026-12-19) ------------------------
+
+
+class _ServingEmbedder(_StubEmbedder):
+    """A stub that also says what its endpoint SERVED, as a process would have observed it.
+
+    ``observed`` is ``None`` until it embeds (a process that has had no reply), unless the test
+    hands one in (a process that has already seen the endpoint). ``model`` (the REQUESTED name,
+    which is all the key covers) stays the same across these stubs: the served model is what moves.
+    """
+
+    def __init__(self, *, serves: str = "served-a", observed=None, fail: bool = False) -> None:
+        super().__init__(fail=fail)
+        self.serves, self.observed = serves, observed
+
+    def embed(self, text: str) -> Sequence[float]:
+        vector = super().embed(text)
+        self.observed = (self.serves, len(vector))
+        return vector
+
+    def served_identity(self):
+        return self.observed
+
+
+def _write_once(client, embedder, text="the text"):
+    writer = WeaviateVectorsWriter(client=client, embedder=embedder)
+    result = writer.write(_PERSON, collection="Scratch", id="r", text=text)
+    return writer, result
+
+
+def test_a_write_records_what_was_served_beside_the_key():
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    properties = _row(client, "Scratch", "r")[0]
+    assert properties["embed_served"] == f"served-a|{_STUB_DIM}"
+    assert properties["embed_key"], "the served identity is stored beside the key, not in its place"
+
+
+def test_the_same_served_identity_reuses_the_vector():
+    """The CONTROL for the two tests below: same key, same served identity, no embed."""
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    again = _ServingEmbedder(observed=("served-a", _STUB_DIM))
+    writer, result = _write_once(client, again)
+    assert result.outcome == "written" and again.embedded == [] and writer.embeds_reused == 1
+
+
+def test_a_model_swapped_behind_the_same_name_is_embedded_again():
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    swapped = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    assert swapped.embed_key("the text") == _ServingEmbedder().embed_key("the text"), (
+        "the fixture must keep the KEY equal, or the key and not the served identity refuses")
+    writer, result = _write_once(client, swapped)
+    assert result.outcome == "written" and swapped.embedded == ["the text"]
+    assert writer.embeds_reused == 0
+    assert _row(client, "Scratch", "r")[0]["embed_served"] == f"served-b|{_STUB_DIM}"
+
+
+def test_a_changed_dimension_behind_the_same_name_is_embedded_again():
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    wider = _ServingEmbedder(observed=("served-a", _STUB_DIM + 1))
+    _, result = _write_once(client, wider)
+    assert result.outcome == "written" and wider.embedded == ["the text"]
+
+
+def test_a_process_that_has_observed_nothing_reuses_while_the_endpoint_is_down():
+    """Nothing to compare is not a difference: the row keeps its vector through an outage."""
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    before = _stored_vector(client, "Scratch", "r")
+    down = _ServingEmbedder(fail=True)
+    assert down.served_identity() is None
+    writer, result = _write_once(client, down)
+    assert result.outcome == "written" and down.embedded == [] and writer.embeds_reused == 1
+    assert _stored_vector(client, "Scratch", "r") == before
+    assert _row(client, "Scratch", "r")[0]["embed_served"] == f"served-a|{_STUB_DIM}", (
+        "a reuse keeps the identity the vector was made under")
+
+
+def test_a_swapped_model_is_not_reused_while_the_endpoint_is_down():
+    """The row was served by A, this process has seen B, and the embed fails. In the SDK's
+    terms the key is unequal, so this is NOT a reuse: the write must embed, and since it
+    cannot, it says so. Nothing is counted as reused and nothing is stored -- the row keeps
+    the vector, the key and the identity it had."""
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    before_vector = _stored_vector(client, "Scratch", "r")
+    before = dict(_row(client, "Scratch", "r")[0])
+    assert before["embed_served"] == f"served-a|{_STUB_DIM}"
+
+    down = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM), fail=True)
+    assert down.embed_key("the text") == _ServingEmbedder().embed_key("the text"), (
+        "the fixture must keep the KEY equal, or the key and not the served identity refuses")
+    writer, result = _write_once(client, down)
+
+    assert result.outcome != "written", (
+        f"a vector made by another served model was reported written: {result}")
+    assert writer.embeds_reused == 0
+    assert _stored_vector(client, "Scratch", "r") == before_vector
+    after = _row(client, "Scratch", "r")[0]
+    assert after["embed_served"] == before["embed_served"]
+    assert after["embed_key"] == before["embed_key"]
+
+
+def test_a_row_with_no_recorded_identity_keeps_reusing():
+    """Rows written before the property existed: their re-embed waits for Chris's word."""
+    client = _StubClient()
+    _write_once(client, _StubEmbedder())                      # offers no served identity
+    assert "embed_served" not in _row(client, "Scratch", "r")[0]
+    knows = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    writer, result = _write_once(client, knows)
+    assert result.outcome == "written" and knows.embedded == [] and writer.embeds_reused == 1
+    assert "embed_served" not in _row(client, "Scratch", "r")[0], (
+        "a reuse must not stamp a row with an identity nothing observed for its vector")
+
+
+def test_a_served_record_of_another_dimension_is_not_stored():
+    """The record is read after the embed returns; one whose dimension is not this vector's is
+    another call's, and is discarded rather than stored against this vector."""
+    client = _StubClient()
+
+    class Stale(_ServingEmbedder):
+        def embed(self, text):
+            vector = _StubEmbedder.embed(self, text)
+            self.observed = ("served-a", len(vector) + 3)
+            return vector
+
+    _write_once(client, Stale())
+    properties = _row(client, "Scratch", "r")[0]
+    assert properties["embed_key"] and "embed_served" not in properties
+
+
+def test_relocate_clears_the_served_identity_with_the_key():
+    client = _StubClient()
+    writer, _ = _write_once(client, _ServingEmbedder())
+    assert writer.relocate(
+        _PERSON, collection="Scratch", id="r", vector=[0.25] * _STUB_DIM).outcome == "written"
+    properties = _row(client, "Scratch", "r")[0]
+    assert properties["embed_key"] == "" and properties["embed_served"] == ""
