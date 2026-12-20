@@ -182,13 +182,17 @@ def test_the_flag_changes_neither_the_answer_nor_the_asks(monkeypatch, pdp):
     for hidden in (set(), {A, N, P2}, {B}):
         pdp.hidden = hidden
         out = {}
-        for flag in ("true", "false"):
-            monkeypatch.setenv("ENABLE_AGENTIC_AUTH", flag)
+        # Every spelling, and unset (None): the route must answer and ask the same for all.
+        for flag in ("true", "false", "False", "0", "no", "", None):
+            if flag is None:
+                monkeypatch.delenv("ENABLE_AGENTIC_AUTH", raising=False)
+            else:
+                monkeypatch.setenv("ENABLE_AGENTIC_AUTH", flag)
             pdp.calls.clear()
             out[flag] = (_dump(_call(monkeypatch, GRAPH)), pdp.asked())
-        assert out["true"][0] == out["false"][0]
-        assert out["true"][1] == out["false"][1]
         assert out["true"][1]
+        for flag, got in out.items():
+            assert got == out["true"], flag
 
 
 # 3
