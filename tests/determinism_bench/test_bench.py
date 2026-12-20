@@ -875,3 +875,23 @@ def test_window_back_to_back_calls_validate_as_before():
     loads = [wload(T0 + datetime.timedelta(seconds=4)), wload(s2 + datetime.timedelta(milliseconds=800))]
     calls = [wcall(1, s1, f1), wcall(2, s2, s2 + datetime.timedelta(seconds=5))]
     assert wvalidate(calls, loads) == [(1, True), (1, True)]
+
+
+def test_window_margin_is_one_second_not_more():
+    """A stray load logged 2 s before a call's send second, after the previous call finished, leaves the model resident.
+    It is outside the call's 1 s margin, so the call matches 0 loads and voids; a wider margin would take it as the call's own."""
+    s1, s2 = T0, T0 + datetime.timedelta(seconds=20, milliseconds=400)
+    loads = [wload(s1), wload(T0 + datetime.timedelta(seconds=18))]
+    calls = [wcall(1, s1, s1 + datetime.timedelta(seconds=5)), wcall(2, s2, s2 + datetime.timedelta(seconds=5))]
+    rows = bench.validate_calls(calls, loads, 131072)
+    assert rows[1]["loads_matched"] == 0 and rows[1]["void_fields"] == ["loads_matched=0"]
+
+
+def test_window_previous_finish_is_rounded_down_to_the_second():
+    """The previous finish is rounded down like the send. Call 1 finishes at T0+5.3 and call 2's own load is logged in
+    second T0+5: call 1's window also holds it (2 loads, void), and call 2 still matches it (1 load)."""
+    s1, f1 = T0, T0 + datetime.timedelta(seconds=5, milliseconds=300)
+    s2 = T0 + datetime.timedelta(seconds=5, milliseconds=500)
+    loads = [wload(T0 + datetime.timedelta(seconds=1)), wload(T0 + datetime.timedelta(seconds=5, milliseconds=800))]
+    calls = [wcall(1, s1, f1), wcall(2, s2, s2 + datetime.timedelta(seconds=5))]
+    assert wvalidate(calls, loads) == [(2, False), (1, True)]
