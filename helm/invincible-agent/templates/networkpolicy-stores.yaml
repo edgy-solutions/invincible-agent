@@ -26,8 +26,9 @@
   over `urllib.request` — no driver package, so no import-based ban can see it, which is the
   third arm of the dependency rule. It is load-bearing today: removing this access before the
   MeshVectors migration lands breaks the presentation path. It ends with that migration; the
-  recorded backstop is 2026-12-14. Admitting it here, explicitly, is what makes this policy
-  honest rather than aspirational — and the accompanying seal is expected to fail once the
+  recorded backstop is 2027-03-14, moved on purpose on 2026-12-15 with its reason in
+  tests/test_substrate_allowlist_exceptions_expire.py. Admitting it here, explicitly, is what
+  makes this policy honest rather than aspirational — and the accompanying seal is expected to fail once the
   backstop date passes while this grant is still present, which is the point: the failure is
   the reminder to remove it.
 

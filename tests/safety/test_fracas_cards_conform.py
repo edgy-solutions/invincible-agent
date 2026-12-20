@@ -158,14 +158,17 @@ def test_a_KNOWLEDGE_DOCUMENT_binding_is_not_projected_so_its_rows_never_become_
 
 
 def test_CONTRIBUTION_RANKING_payload_shape_still_holds(monkeypatch):
-    rows = _payload("what_failed_on_this_part", monkeypatch)["rows"]
+    payload = _payload("what_failed_on_this_part", monkeypatch)
+    rows = payload["rows"]
     for r in rows:
         assert isinstance(r["entity_name"], str) and r["entity_name"]
         assert isinstance(r["contribution"], (int, float)) and not isinstance(r["contribution"], bool)
     # order is upstream: descending by contribution, and the share is a share of the total
     assert [r["contribution"] for r in rows] == sorted((r["contribution"] for r in rows), reverse=True)
     assert [r["rank"] for r in rows] == list(range(1, len(rows) + 1))
-    assert abs(sum(r["share_of_total"] for r in rows) - 1) < 0.01
+    assert abs(sum(r["share_of_total"] for r in rows)
+               + payload["no_recorded_mode"]["share_of_total"] - 1) < 0.01
+    assert all(r["entity_id"] != "unrecorded failure mode" for r in rows)
     assert all(r["record_ids"] and r["citations"] for r in rows), "provenance rides in every row"
 
 

@@ -383,6 +383,47 @@ def service_identity_recipients(file_label: str, pairs) -> list[str]:
     return out
 
 
+def service_identity_groups(user_rows) -> list[str]:
+    """A SERVICE IDENTITY HOLDS NO GROUP. Refuses a `svc:*` user row that carries `groups:`.
+
+    THE GAP THIS CLOSES: `service_identity_recipients` checks GRANTEES, and a grantee check never
+    sees a MEMBER. A grant to a group reaches a service through its membership, so `svc:x` with
+    `groups: [some-group]` receives everything granted to that group (its cells in groups.yaml,
+    task audiences granted by `grant_to_groups`, level_readers, dimension_holders) and the grantee
+    check passes it clean.
+
+    In the policy files, group membership is written in one place: `topaz_sync.derive_desired`
+    makes a group `member` relation for each name in a user row's `groups:`. The other syncs
+    write program members, recipient readers or dataset owners, or name `group#member` as a
+    grantee; none writes group membership. A membership added by hand in the live directory
+    (Topaz) never passes through this check; the next topaz sync, which a person runs, prunes it
+    (`("group", "member")` is in its MANAGED_RELATIONS).
+
+    There is NO exemption for capability grants, unlike `service_identity_recipients`: membership
+    conveys disclosure through every group-granted rail, so a service in a group is the confused
+    deputy whatever the group was granted for.
+
+    PURE - no filesystem. ``user_rows`` = the raw `users` list; non-dict entries are skipped.
+    """
+    out: list[str] = []
+    for row in user_rows:
+        if not isinstance(row, dict):
+            continue
+        uid = str(row.get("id", "")).strip()
+        if not uid.startswith(SERVICE_SUBJECT_PREFIX):
+            continue
+        groups = row.get("groups")
+        if groups is None or groups == []:
+            continue
+        out.append(
+            f"users.yaml: {uid!r} is a SERVICE identity and holds group(s) {groups!r}. "
+            f"A group's reads would reach every caller the service serves (confused deputy), "
+            f"and a service acting for nobody reads nothing as itself. Remove the groups; "
+            f"grant to the acting human instead."
+        )
+    return out
+
+
 def unknown_user_subjects(file_label: str, pairs, known_users: set[str]) -> list[str]:
     """AUTHOR-BUG GATE (validators catch author bugs; readbacks catch sync bugs —
     neither substitutes for the other). EVERY grant sync (asset/task/ontology/
@@ -1977,6 +2018,10 @@ def validate(
     # `svc:` grantee itself; this is the shared check, kept so the two cannot drift).
     errors.extend(service_identity_recipients("recipient_readers.yaml",
         [(r.object_id, gt) for r in readers for gt in r.grant_to]))
+    # A `svc:` USER holding a group receives that group's reads; the grantee checks above never
+    # see a member. Outside the `known_users` guard, like its neighbours.
+    _svc_rows = users_raw.get("users", [])
+    errors.extend(service_identity_groups(_svc_rows if isinstance(_svc_rows, list) else []))
 
     return errors
 

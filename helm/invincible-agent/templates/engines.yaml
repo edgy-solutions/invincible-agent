@@ -101,7 +101,13 @@ spec:
                 name: {{ $.Release.Name }}-config
             - secretRef:
                 name: {{ $.Release.Name }}-secrets
+          terminationMessagePolicy: FallbackToLogsOnError
           env:
+            # The registration deadline (utils.mesh_registration): past it an engine that has not
+            # registered logs the reason, writes the termination message and exits. MUST stay
+            # shorter than the helm upgrade timeout (scripts/upgrade-sandbox.sh HELM_TIMEOUT).
+            - name: MESH_REGISTER_DEADLINE_S
+              value: {{ $eng.registrationDeadlineSeconds | default $.Values.agentFleet.registrationDeadlineSeconds | default 900 | quote }}
             {{- range $k, $v := $eng.env }}
             - name: {{ $k }}
               {{- if and (eq $k "GRAPH_HOST_POSTGRES_DSN") (include "invincible-agent.checkpointsDatabase" $) }}
@@ -155,15 +161,31 @@ spec:
           # but the warmup itself still takes 5-30s on a worker thread.
           # Probe timing must give that headroom without masking real hangs.
           #
-          # - Readiness uses /health (cheap, always async) so it stays green
-          #   while warmup runs on a thread. timeoutSeconds=10 + failureThreshold=6
-          #   gives ~60s grace if anything else stalls the loop.
+          # - Readiness is `readinessPath` (default /readyz). For an engine that registers with the
+          #   mesh, /readyz is 200 only once every registration component has succeeded; until then
+          #   it is 503 and the pod is out of the Service (no more Ready-and-unroutable). It is
+          #   cheap and async, so it stays answerable while warmup runs on a thread. Entries that
+          #   register nothing (engine-b, engine-c, central-gateway) set `readinessPath: /health`.
+          #   /readyz, not /ready: the SDK's transport auth exempts /readyz by default, so the
+          #   kubelet is never 401'd under REQUIRE_TRANSPORT_AUTH.
+          #   READINESS HAS A DEADLINE: after MESH_REGISTER_DEADLINE_S with anything unregistered
+          #   the process logs the reason, writes it to the termination message and exits, so
+          #   the pod ends CrashLoopBackOff with the reason in its events instead of hiding.
+          #   timeoutSeconds=10 + failureThreshold=6 gives ~60s grace if anything else stalls the loop.
+          # - startupProbe is a TCP check on the port with 600s of room, so a slow synchronous
+          #   startup is not killed by liveness while it boots.
           # - Liveness uses a TCP probe to avoid re-killing the pod for a slow
           #   /health response during a transient loop hiccup; only a true port
           #   loss restarts the container.
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 1
+            failureThreshold: 60
           readinessProbe:
             httpGet:
-              path: /health
+              path: {{ $eng.readinessPath | default "/readyz" }}
               port: http
               scheme: HTTP
             initialDelaySeconds: 30

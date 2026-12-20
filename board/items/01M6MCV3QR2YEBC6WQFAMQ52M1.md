@@ -8,7 +8,7 @@ priority: next
 blocked_on: []
 pr: [invincible-agent#260]
 ruling_ref: architect via Chris 11-04: NetworkPolicy gate-on scheduled; target sandbox fully enabled by 12-01; labels and the seal as one PR tonight
-updated: 2026-11-04
+updated: 2026-12-15
 ---
 
 The NetworkPolicy templates were built at 0.4.52 and have never been enabled (`networkPolicy.enabled: false`). This item turns them on for the sandbox by 12-01. The work cluster follows only after the sandbox has run a week enabled.
@@ -27,6 +27,6 @@ The NetworkPolicy templates were built at 0.4.52 and have never been enabled (`n
 **Then the sandbox is enabled one substrate at a time,** in this order: Jena, then Weaviate, then Neo4j.
 
 - Each step is its own roll with the settle gate. Each flip is granted by name, once that substrate's measurement is on the board.
-- At each step, the `directCallers` entries in `values-sandbox.yaml` are re-dated or tightened. Every entry expires on `2026-12-14` today, and none may reach that date untouched.
+- At each step, the `directCallers` entries in `values-sandbox.yaml` are re-dated or tightened. Every entry passed its `2026-12-14` expiry with no decision. By Chris's decision of 2026-12-15, the three tests that guard those dates are known reds through `2026-12-22` (group D in `tests/known_reds.txt`). saf and gov propose renewing or retiring each exception in one PR for 0.4.103, and that PR deletes the three known reds.
 
 **Done** when all three substrates are enabled on the sandbox, each step's measurement is recorded, and no allowlist entry is past or near its `expires` without a decision.

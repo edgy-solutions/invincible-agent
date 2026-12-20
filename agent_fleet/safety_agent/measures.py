@@ -628,6 +628,7 @@ def what_failed_on_this_part(state: Any = None, *, part_number: str) -> Dict[str
     question — "what failed on this part" — by citing every `FailureRecord` the fixture holds for
     it, from EVERY platform (FRACAS's "program") and EVERY system of record, not just the one the
     caller happened to ask from.
+    Failures with no recorded mode are not ranked: they are listed apart in `no_recorded_mode`.
 
     THE INPUT IS ANY COMPONENT (RULED 2026-10-15/16). The verb is registered on pcn:Component and
     on safety:SafetyCriticalItem; the critical list is not a gate. A part with visible records
@@ -688,7 +689,7 @@ def what_failed_on_this_part(state: Any = None, *, part_number: str) -> Dict[str
     platforms = sorted({r.platform for r in records})
     systems = sorted({r.system_of_record for r in records})
 
-    # ── THE CONTRIBUTION_RANKING ROWS: ONE ROW PER FAILURE MODE, THE BAR IS HOW MANY TIMES ───
+    # ── THE CONTRIBUTION_RANKING ROWS: ONE ROW PER REAL FAILURE MODE, THE BAR IS HOW MANY ────
     #
     # The archetype ranks CONTRIBUTORS to a total, so the contributor here is the failure MODE
     # and the magnitude is its occurrence count across everything the caller may view. One row
@@ -697,6 +698,14 @@ def what_failed_on_this_part(state: Any = None, *, part_number: str) -> Dict[str
     # quantity this time (count, descending), unlike `find_orphaned_hazards`, so the bars ARE
     # monotonic with rank. Ties break on the mode's name so the order is deterministic.
     #
+    # ONLY REAL MODES ARE RANKED (RULED 2026-12-14, architect). A failure whose source recorded
+    # no mode (None, empty, or blank) is not a mode: "nobody recorded why" is not a cause, and it
+    # can be the LARGEST group, so ranking it would put it first among "the top failure modes".
+    # Those failures are listed apart, with their count and records, in `no_recorded_mode`. Shares
+    # stay out of ALL failures, the ones with no mode included, so a mode's share is not
+    # inflated by dropping them, and the rows' shares plus `no_recorded_mode.share_of_total`
+    # sum to 1.
+    #
     # ROW FIELDS PASS THROUGH THE PROJECTOR VERBATIM, so the provenance rides inside each row:
     # `record_ids` and `citations` are what keep the card CITATIONS-NOT-NARRATIVE (ADR-0051 §5).
     # No `favourable` key, for the reason `find_orphaned_hazards` gives: a failure has no good
@@ -704,8 +713,12 @@ def what_failed_on_this_part(state: Any = None, *, part_number: str) -> Dict[str
     # contributors recorded" - the same truth the `note` states, drawn by the renderer's own
     # refusal vocabulary rather than a fabricated zero-row.
     by_mode: Dict[str, List[Any]] = {}
+    no_mode: List[Any] = []
     for r in records:
-        by_mode.setdefault(r.failure_mode or "unrecorded failure mode", []).append(r)
+        if (r.failure_mode or "").strip():
+            by_mode.setdefault(r.failure_mode, []).append(r)
+        else:
+            no_mode.append(r)
     total = len(records) or 1
     ordered = sorted(by_mode.items(), key=lambda kv: (-len(kv[1]), kv[0]))
     rows = [
@@ -738,6 +751,13 @@ def what_failed_on_this_part(state: Any = None, *, part_number: str) -> Dict[str
         # THE ARCHETYPE'S KEY AND ENVELOPE. `failures` stays beside `rows` because the seals and
         # the one-record-per-failure reading consumers use read it by name.
         "rows": rows,
+        "no_recorded_mode": {
+            "count": len(no_mode),
+            "share_of_total": round(len(no_mode) / total, 4),
+            "platforms": sorted({r.platform for r in no_mode}),
+            "record_ids": [r.record_id for r in no_mode],
+            "citations": [r.citation for r in no_mode],
+        },
         "value_label": "failures",
         "value_unit": "failures",
         "scope_label": part_number,
@@ -765,6 +785,12 @@ def what_failed_on_this_part(state: Any = None, *, part_number: str) -> Dict[str
         else (
             f"{len(records)} failure(s) for {part_number} across {len(platforms)} program(s) "
             f"and {len(systems)} system(s) of record."
+            + (
+                f" {len(no_mode)} of {len(records)} failure(s) have no recorded mode and are "
+                "not ranked."
+                if no_mode
+                else ""
+            )
         )
     )
     return out
