@@ -193,6 +193,25 @@ def test_i_reuse_counts_once_and_an_embed_does_not(embed, monkeypatch):
     assert len(embed) == 2 and sub._EMBED_REUSED["n"] == 1
 
 
+def test_i2_the_registrars_embedder_reports_the_served_identity_under_its_import_path(monkeypatch):
+    """What the process last observed reaches the writer through the registrar's embedder, under
+    BOTH names the registrar may import the embed module by. ``None`` here would store no
+    ``embed_served`` on any Predicate row."""
+    import importlib
+
+    seen = ("served-x", 3)
+    patched = 0
+    for name in ("agent_fleet.utils.embed", "utils.embed"):
+        try:
+            mod = importlib.import_module(name)
+        except ImportError:
+            continue
+        monkeypatch.setattr(mod, "last_served_identity", lambda: seen)
+        patched += 1
+    assert patched, "control: at least one name the registrar imports was patched"
+    assert sub._RegistrarEmbedder().served_identity() == seen
+
+
 def test_j_health_reports_the_reuse_count(monkeypatch):
     """/health reads the counter itself, not a constant: a distinctive value must come back."""
     import importlib.util

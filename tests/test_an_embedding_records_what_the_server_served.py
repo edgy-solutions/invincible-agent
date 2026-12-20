@@ -137,3 +137,20 @@ def test_a_reply_that_names_no_model_gives_no_served_identity(monkeypatch):
     _stub(monkeypatch, served=None, dim=5)
     embed.embed_document("some text")
     assert embed.last_served_identity() is None
+
+
+@pytest.mark.parametrize("first_item", [{"embedding": [], "index": 0}, {"index": 0}], ids=["empty", "missing"])
+def test_a_reply_with_no_vector_forgets_the_dimension_of_the_reply_before(monkeypatch, first_item):
+    """The identity is the LAST reply's. A reply that carries no vector has no dimension, and the
+    dimension of an earlier reply is never kept under the newer reply's model."""
+    _stub(monkeypatch, served="m", dim=5)
+    embed.embed_document("some text")
+    assert embed.last_served_identity() == ("m", 5), "control: the good reply was recorded"
+
+    payload = {"object": "list", "model": "m", "data": [first_item]}
+    monkeypatch.setattr(embed.httpx, "post", lambda *a, **k: _Resp(payload))
+    try:
+        embed.embed_document("some text")
+    except Exception:  # noqa: BLE001 — the caller may refuse a vectorless reply; the record is the claim
+        pass
+    assert embed.last_served_identity() is None
