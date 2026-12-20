@@ -17,15 +17,18 @@ returned only to a reader who may read **every** source the piece is attributed 
    treats a node.
 3. Otherwise the piece has **no attributable source** (§3).
 
-In the BFF this is `_graph_node_sources` in `src/iagent/gateway.py`. Engine W reads `source_url`,
-then `uri`, then `doc_id` (`_gate_hits` in `agent_fleet/weaviate_expert/service.py`), and engine E
-gates a node on its own uri (`fetch_content` in `agent_fleet/neo4j_expert/service.py`). The BFF's
-order generalizes both.
+In the BFF this is `_graph_node_sources` in `src/iagent/gateway.py`. Engine W gates a hit on one
+source, the first present of `source_url`, `uri` and `doc_id` (`_gate_hits` in
+`agent_fleet/weaviate_expert/service.py`), and engine E gates a node on its own uri (`fetch_content`
+in `agent_fleet/neo4j_expert/service.py`). The BFF's order generalizes both: it asks every
+`source_url` and `doc_id`, not the first. This section governs the BFF's reads. An engine keeps its
+own order until its gate is on (§5).
 
 **A declared access label is not a second gate.** A store may declare an access scope on each piece
 as a label; the playbook structure contract does (`doc-tools/docs/contracts/playbook-structure.md`).
-The gate on this page is `can_read` on the source document, and nothing else decides a read. How a
-declared label relates to that check is *unruled*.
+The gate on this page is `can_read` on the source document, and nothing else decides a read. A
+declared label is a pre-filter only: it may drop a piece early, it never admits one, and mapping a
+label to what it allows is the PDP's (ruled 12-18). `can_read` on the source still decides.
 
 **The check.** Each source is asked of the PDP as `can_read` on a `document`, for the reader's
 `authz_id`:
