@@ -72,9 +72,11 @@ It is declared, never inferred, and only ever narrowed.
 
 **Review status.** doc-tools has built the review ledger
 (`doc-tools/docs/contracts/playbook-structure.md` §13). It sits apart from the graph and the vector
-store, with one entry per piece id and text hash. The ingest reads the ledger and stamps
-`review_status`, `reviewer_role`, `reviewed_at` and `review_chosen_type` on the row of each piece
-that needs review. A changed text has a new hash, so it reads as `unreviewed`.
+store. Its entries are keyed on piece id and text hash, and for one piece and hash the latest
+entry (the highest sequence number) wins. When a ledger is configured, the ingest reads it and
+stamps `review_status`, `reviewer_role`, `reviewed_at` and `review_chosen_type` on the row of each
+piece that needs review. Today none is configured (§13, open item 6). A changed text has a new
+hash, so it reads as `unreviewed`.
 
 - `rejected` is removed before precedence. It is a filter, not a rank.
 - `unreviewed` is shown, and marked.
@@ -86,8 +88,10 @@ that needs review. A changed text has a new hash, so it reads as `unreviewed`.
   open item 2). A rejected piece is never shown, so a stamp alone is not enough. This page therefore
   also keeps a read-time check: before a piece is served, the read asks the ledger for the latest
   entry on that piece id and text hash. doc-tools owes the read interface for this check (§5,
-  step 0). It is a read-only lookup by document, like the ingest's hook. Until that interface
-  exists, a later rejection takes effect only at the next ingest (R1 in §7).
+  step 0). It is a read-only lookup by document, like the ingest's hook. If the ledger cannot be
+  read, the piece is withheld, never served. An unread entry could be the rejection, which is why
+  §13 fails a document on a malformed entry instead of skipping it. Until that interface exists, a
+  later rejection takes effect only at the next ingest (R1 in §7).
 - No piece needs review yet, because no model extraction exists (structure contract §13, open
   item 1). Today no row is stamped `rejected`.
 
