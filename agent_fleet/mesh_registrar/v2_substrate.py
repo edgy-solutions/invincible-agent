@@ -40,6 +40,14 @@ try:  # package first: one module object per exception and class (the image copi
 except ImportError:  # pragma: no cover - container layout
     from utils.mesh_writers.neo4j_graph import ENDPOINT_ABSENT, Neo4jGraphWriter  # type: ignore[no-redef]
 
+try:
+    from agent_fleet.utils.mesh_writers.weaviate_vectors import FleetEmbedder, WeaviateVectorsWriter
+except ImportError:  # pragma: no cover - container layout
+    from utils.mesh_writers.weaviate_vectors import (  # type: ignore[no-redef]
+        FleetEmbedder,
+        WeaviateVectorsWriter,
+    )
+
 logger = logging.getLogger(__name__)
 
 
@@ -195,10 +203,29 @@ def _writer(driver: Any, family: dict) -> Neo4jGraphWriter:
     return Neo4jGraphWriter(driver=driver, **family)
 
 
+class RegistrarStoreRefused(RuntimeError):
+    """A store, reached through its SDK writer, did not do what the registrar asked.
+
+    Carries the writer's own answer, so a caller reads WHY from ``outcome`` (the SDK's word:
+    ``denied``, ``unavailable``, ``rejected``...) and never by parsing the message. A
+    ``RuntimeError`` subclass: the saga's compensation path already catches that, and a write the
+    store refused must reach it exactly as before.
+    """
+
+    def __init__(self, what: str, *, outcome: str, detail: str | None, context: dict | None = None):
+        self.what = what
+        self.outcome = outcome
+        self.detail = detail
+        self.context = dict(context or {})
+        super().__init__(f"{what}: {outcome}: {detail} {self.context}")
+
+
 def _raise_unless_applied(what: str, result: MeshWriteResult, **context: Any) -> None:
     """Exceptions PROPAGATE here (module docstring) — a write result is turned back into one."""
     if not result.applied:
-        raise RuntimeError(f"{what}: {result.outcome}: {result.detail} {context}")
+        raise RegistrarStoreRefused(
+            what, outcome=result.outcome, detail=result.detail, context=context,
+        )
 
 
 def _count(driver: Any, family: dict, initiator: Initiator, f: EdgeIdentityFilter) -> int:
@@ -212,7 +239,7 @@ def _count(driver: Any, family: dict, initiator: Initiator, f: EdgeIdentityFilte
     if seen.outcome == "empty":
         return 0
     if seen.outcome != "answered":
-        raise RuntimeError(f"edge count failed: {seen.outcome}: {seen.detail}")
+        raise RegistrarStoreRefused("edge count failed", outcome=seen.outcome, detail=seen.detail)
     return len(seen.rows)
 
 
@@ -471,6 +498,55 @@ def _embed_key(text: str, model: str, prefix: str) -> str:
     return hashlib.sha256(f"{model}\n{prefix}{text}".encode("utf-8")).hexdigest()
 
 
+#: The property Engine O's hybrid search reads the row's text from. The writer stores the text
+#: there, once (ruled 2026-12-16: configured per collection on the writer, no second copy).
+_PREDICATE_TEXT_PROPERTY = "search_text"
+
+
+class _RegistrarEmbedder(FleetEmbedder):
+    """The fleet embedder, with the registrar's embed key and its call-time lookup.
+
+    ``embed_document`` is looked up at each call, under the name the runtime imports it by, as
+    the registrar always has. The embed key is :func:`_embed_key`, unchanged, so a Predicate row
+    stored before the registrar wrote through the SDK keeps reusing its vector.
+    """
+
+    def embed(self, text: str) -> Any:
+        try:
+            from utils.embed import embed_document
+        except ImportError:
+            from agent_fleet.utils.embed import embed_document
+        return embed_document(text)
+
+    def embed_key(self, text: str) -> str:
+        try:
+            from utils.embed import DOCUMENT_PREFIX, embed_model_name
+        except ImportError:
+            from agent_fleet.utils.embed import DOCUMENT_PREFIX, embed_model_name
+        return _embed_key(text, embed_model_name(), DOCUMENT_PREFIX)
+
+
+def _predicate_writer(weaviate_client: Any) -> WeaviateVectorsWriter:
+    """The SDK vectors writer over the Predicate collection. Built per call: it holds no state
+    the registrar needs across calls, and the client it wraps is the caller's."""
+    return WeaviateVectorsWriter(
+        client=weaviate_client,
+        embedder=_RegistrarEmbedder(),
+        written_by="agent_fleet.mesh_registrar.v2_substrate",
+        text_properties={_PREDICATE_COLLECTION: _PREDICATE_TEXT_PROPERTY},
+    )
+
+
+def _predicate_row_id(
+    verb_iri: str, input_uri: str, frontend_id: str, archetype: str, frontend_version: str,
+) -> str:
+    """The row's EXISTING key, as the id handed to the writer. A canonical lower-case UUID is
+    stored under exactly that key, so every row keeps the uuid it already has."""
+    return str(_deterministic_predicate_uuid(
+        verb_iri, input_uri, frontend_id or "", archetype or "", frontend_version or "",
+    ))
+
+
 def _ensure_predicate_collection(weaviate_client: Any) -> None:
     """Create the Weaviate ``Predicate`` collection WITH
     ``IndexPropertyLength=true`` if it does not already exist.
@@ -618,8 +694,16 @@ def upsert_weaviate_predicate_row(
     synonyms: list[str],
     anti_synonyms: list[str],
     tool_urn: str,
-) -> None:
+    registered_at: "str | None" = None,
+    registration_complete: bool = False,
+) -> str:
     """Upsert the Predicate row Engine O's hybrid search reads against.
+
+    Written through the SDK's vectors writer (``write_with_payload``): one whole-object write,
+    the vector embedded by the writer or reused when the text and model are unchanged. Returns
+    the ``registered_at`` it stored, which :func:`mark_registration_complete` carries into the
+    second write. ``registered_at`` and ``registration_complete`` are that second write's two
+    arguments; a first write passes neither.
 
     Deterministic UUID over `(verb_iri, input_uri)` keeps re-syncs
     idempotent. Raises on any Weaviate exception — the saga MUST know
@@ -634,141 +718,118 @@ def upsert_weaviate_predicate_row(
         description=description,
     )
 
-    properties = {
+    stamped = registered_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    # The text (`search_text`) and `domains` are the writer's own arguments, so they are not in
+    # the payload: the writer stores each once, under the property Engine O reads.
+    payload: dict = {
         "verb_iri": verb_iri,
         "verb_local": verb_local,
         "input_uri": input_uri,
         "output_uri": output_uri,
         "endpoint_url": endpoint_url,
         "owner_persona": owner_persona,
-        "domains": list(domains),
         "cost_class": cost_class,
         "requires_human_approval": bool(requires_human_approval),
-        "search_text": search_text,
-        "synonyms": list(synonyms),
-        "anti_synonyms": list(anti_synonyms),
+        "synonyms": tuple(synonyms),
+        "anti_synonyms": tuple(anti_synonyms),
         "description": description,
         "tool_urn": tool_urn,
-        # SECOND SPECIES PAYLOAD. Written for BOTH kinds so a reader never has to
-        # infer the species from which fields happen to be present -- the same
-        # discriminator-rides-in-the-data rule the manifest follows.
+        # Species + frontend. A row with no tool_kind is an Engine row, which is
+        # what every pre-existing row is; the read side defaults the same way.
         "tool_kind": tool_kind or "Engine",
         "frontend_id": frontend_id or "",
         "archetype": archetype or "",
         "frontend_version": frontend_version or "",
-        "registered_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-        "expected_fields": list(expected_fields or []),
+        # Write time, for the stale-row sweep — the registrar's own clock, the same one a
+        # deploy's startedAt is compared against. Server-side timestamps would need a config
+        # change on a collection that already exists, and the sweep must not depend on a
+        # setting it cannot guarantee. The second (mark-complete) write carries the FIRST
+        # write's value, so completing a registration does not make its row look newer.
+        "registered_at": stamped,
+        # What a presentation declares it reads (the submitted_fields contract).
+        # Always written, empty when undeclared, so a re-registration that DROPS
+        # the declaration clears the stored value instead of leaving a stale one.
+        "expected_fields": tuple(expected_fields or []),
     }
-    # ABSENT MEANS NOTHING. `recomputes` is OMITTED rather than written False
-    # when the caller did not declare it, because False-by-default and
-    # live-by-accident are both lies about a component nobody asked. This
-    # mirrors `_is_live_view()` in capability_registry.py (ab0bcfd): "a contract
-    # that never declared the flag says NOTHING, and is not read as live." The
-    # two ends of ADR-0042 Ruling 9 must keep the same default or the ruling
-    # means different things at the writer and the reader.
+    # Whether a presentation RECOMPUTES its value. Written only when DECLARED: each write
+    # replaces the whole row, so an omitted key is absent, and absent is the value that means
+    # "not declared". Stamping False here would be the registrar answering a question the
+    # presentation was never asked. This mirrors `_is_live_view()` in capability_registry.py
+    # (ab0bcfd): "a contract that never declared the flag says NOTHING, and is not read as
+    # live." The two ends of ADR-0042 Ruling 9 must keep the same default or the ruling means
+    # different things at the writer and the reader.
     if recomputes is not None:
-        properties["recomputes"] = bool(recomputes)
+        payload["recomputes"] = bool(recomputes)
+    # Present only on the second write. A first write leaves it absent, and absent is what a
+    # reader treats as "not complete".
+    if registration_complete:
+        payload["registration_complete"] = True
 
-    # Presentations key per FRONTEND and per ARCHETYPE; verbs keep the frozen
-    # two-part key (empty extras reproduce the original name string byte for
-    # byte, so all existing verb rows upsert in place rather than duplicating).
-    deterministic_uuid = _deterministic_predicate_uuid(
-        verb_iri, input_uri, frontend_id or "", archetype or "",
-        frontend_version or "",
-    )
-    # Create the collection WITH the length index if absent, BEFORE the
-    # get()+insert below — otherwise Weaviate auto-schema creates it indexless
-    # and Engine O's domain-scope filter can never run (see helper docstring).
+    # Create the collection WITH the length index if absent, BEFORE the write — otherwise
+    # Weaviate auto-schema creates it indexless and Engine O's domain-scope filter can never run
+    # (see helper docstring). Collection creation stays the registrar's own (a listed exception).
     _ensure_predicate_collection(weaviate_client)
-    collection = weaviate_client.collections.get(_PREDICATE_COLLECTION)
 
-    # Compute the vector explicitly via embed_document(). Weaviate is dumb
-    # storage of the vector — NO server-side text2vec module is used.
-    # Predicate rows are CORPUS (the read-side hybrid query uses embed_query
-    # for the QUERY-prefixed vector). Asymmetric prefixes are the contract;
-    # using the wrong helper silently splits the embedding space. See
-    # utils/embed.py for the rationale.
+    # The writer embeds with embed_document() — Predicate rows are CORPUS, and the read-side
+    # hybrid query uses embed_query; asymmetric prefixes are the contract (utils/embed.py). It
+    # reuses the stored vector when the embed key (model + exact embedded text) is unchanged and
+    # the row holds a vector, and then calls no embedder.
     #
-    # On embed gateway failure we still write the row WITHOUT a vector
-    # so the registration saga isn't blocked on the LLM stack being
-    # healthy. BM25 queries still work; a backfill can populate vectors
-    # once the gateway is restored.
-    try:
-        from utils.embed import DOCUMENT_PREFIX, embed_document, embed_model_name
-    except ImportError:
-        from agent_fleet.utils.embed import (
-            DOCUMENT_PREFIX, embed_document, embed_model_name,
+    # vector_required=False: on embed gateway failure the row is still written WITHOUT a vector,
+    # so the registration saga isn't blocked on the LLM stack being healthy. BM25 queries still
+    # work; a backfill can populate vectors once the gateway is restored.
+    writer = _predicate_writer(weaviate_client)
+    result = writer.write_with_payload(
+        registrar_initiator(),
+        collection=_PREDICATE_COLLECTION,
+        id=_predicate_row_id(verb_iri, input_uri, frontend_id, archetype, frontend_version),
+        text=search_text,
+        payload=payload,
+        domains=list(domains),
+        vector_required=False,
+    )
+    if result.outcome == "written_without_vector":
+        print(f"[mesh_registrar v2] embed_document failed for Predicate row "
+              f"{verb_iri}|{input_uri}; writing without vector "
+              f"(BM25-only until backfill): {result.detail}")
+    # Exceptions PROPAGATE (module docstring): the saga MUST know if Weaviate did not accept the
+    # write, because the conjunctive-read invariant is only safe if both stores agree.
+    _raise_unless_applied(
+        "predicate row write", result, verb_iri=verb_iri, input_uri=input_uri,
+    )
+    # The status surface counts embeds a REGISTRATION skipped. The second write reuses the
+    # first write's vector every time, by construction, and is not counted.
+    if not registration_complete:
+        _EMBED_REUSED["n"] += writer.embeds_reused
+    return stamped
+
+
+def _predicate_row_exists(weaviate_client: Any, row_id: str) -> bool:
+    """Is the row there. A store that could not say RAISES: an unreachable store read as "absent"
+    is the confident-empty answer `MeshResult` exists to prevent."""
+    seen = _predicate_writer(weaviate_client).has(
+        registrar_initiator(), collection=_PREDICATE_COLLECTION, id=row_id,
+    )
+    if seen.outcome == "empty":
+        return False
+    if seen.outcome != "answered":
+        raise RegistrarStoreRefused(
+            "predicate row check failed", outcome=seen.outcome, detail=seen.detail,
+            context={"row_id": row_id},
         )
-    try:
-        from utils.weaviate_utils import VECTOR_SPACE, named_vector
-    except ImportError:  # pragma: no cover — import path differs by runtime
-        from agent_fleet.utils.weaviate_utils import VECTOR_SPACE, named_vector
-
-    # SKIP THE EMBED WHEN NOTHING THAT FEEDS IT CHANGED (ruled 2026-12-07). The key is the
-    # hash of the exact payload + requested model; it is stored on the row. A row whose stored
-    # key matches AND which holds a vector in the named space reuses that vector. `replace`
-    # overwrites the whole object, so the reused vector is passed again below via named_vector.
-    embed_key = _embed_key(search_text, embed_model_name(), DOCUMENT_PREFIX)
-    row_exists = collection.data.exists(uuid=deterministic_uuid)
-    predicate_vector = None
-    if row_exists:
-        try:
-            old = collection.query.fetch_object_by_id(
-                deterministic_uuid, include_vector=True
-            )
-            old_props = getattr(old, "properties", None) or {}
-            old_vec = (getattr(old, "vector", None) or {}).get(VECTOR_SPACE) or []
-            if old_props.get("embed_key") == embed_key and len(old_vec) > 0:
-                predicate_vector = list(old_vec)
-                _EMBED_REUSED["n"] += 1
-        except Exception as e:
-            print(f"[mesh_registrar v2] could not read stored vector for "
-                  f"{verb_iri}|{input_uri}; re-embedding: {e}")
-            predicate_vector = None
-
-    if predicate_vector is None:
-        try:
-            predicate_vector = embed_document(search_text)
-            properties["embed_key"] = embed_key
-        except Exception as e:
-            print(f"[mesh_registrar v2] embed_document failed for Predicate row "
-                  f"{verb_iri}|{input_uri}; writing without vector "
-                  f"(BM25-only until backfill): {e}")
-            predicate_vector = None
-    else:
-        properties["embed_key"] = embed_key
-
-    write_kwargs: dict = {
-        "uuid": deterministic_uuid,
-        "properties": properties,
-    }
-    if predicate_vector is not None:
-        # ADDRESSED TO THE NAMED SPACE, never passed positionally. A bare list lands in the
-        # LEGACY slot, which nothing searches: the row then reads back carrying a vector and
-        # `nearObject` on it refuses with "vector not found for target: default".
-        #
-        # BOTH BRANCHES BELOW NEED IT, and the replace branch is the one that would have been
-        # missed: `insert` runs once on a cold store, `replace` runs on EVERY re-registration,
-        # so a fix applied only to insert works until the first roll and then stops. Measured
-        # as its own arm rather than assumed to follow. A REUSED vector goes through here too:
-        # `replace` overwrites the whole object, so a reused vector not re-sent is lost.
-        write_kwargs["vector"] = named_vector(predicate_vector)
-
-    if row_exists:
-        collection.data.replace(**write_kwargs)
-    else:
-        collection.data.insert(**write_kwargs)
-
+    return True
 
 
 def mark_registration_complete(
     *,
     weaviate_client: Any,
+    registered_at: str,
     verb_iri: str,
     input_uri: str,
     frontend_id: str = "",
     archetype: str = "",
     frontend_version: str = "",
+    **row: Any,
 ) -> bool:
     """Stamp the row as COMPLETE. The saga's final act, after the probe.
 
@@ -777,18 +838,32 @@ def mark_registration_complete(
     landed here". A row written but never marked is debris by definition, which
     is what lets a single-store reader stay honest without a second round trip.
 
+    A SECOND FULL WRITE of the same row (ruled 2026-12-16), since the SDK writer replaces whole
+    objects and has no partial update: ``row`` is every other argument the first
+    :func:`upsert_weaviate_predicate_row` took, and ``registered_at`` is the value that first
+    write returned. The text is unchanged, so the writer reuses the stored vector and calls no
+    embedder; a row the first write stored WITHOUT a vector is embedded again here.
+
     Returns False when the row is absent — the caller has nothing to mark, which
     is itself a disagreement worth surfacing rather than swallowing.
     """
-    deterministic_uuid = _deterministic_predicate_uuid(
-        verb_iri, input_uri, frontend_id or "", archetype or "",
-        frontend_version or "",
-    )
-    collection = weaviate_client.collections.get(_PREDICATE_COLLECTION)
-    if not collection.data.exists(uuid=deterministic_uuid):
+    if not (registered_at or "").strip():
+        raise ValueError(
+            "registered_at is empty: the second write carries the first write's value"
+        )
+    row_id = _predicate_row_id(verb_iri, input_uri, frontend_id, archetype, frontend_version)
+    if not _predicate_row_exists(weaviate_client, row_id):
         return False
-    collection.data.update(
-        uuid=deterministic_uuid, properties={"registration_complete": True}
+    upsert_weaviate_predicate_row(
+        weaviate_client=weaviate_client,
+        verb_iri=verb_iri,
+        input_uri=input_uri,
+        frontend_id=frontend_id,
+        archetype=archetype,
+        frontend_version=frontend_version,
+        registered_at=registered_at,
+        registration_complete=True,
+        **row,
     )
     return True
 
@@ -807,16 +882,19 @@ def compensate_weaviate_predicate_row(
     frontend/archetype parts for presentations, this call site kept the
     two-part form and silently addressed a DIFFERENT row — so a
     compensation would delete nothing while reporting success, leaving the
-    half-written row it was supposed to remove.
+    half-written row it was supposed to remove. Both sides now take the id from
+    :func:`_predicate_row_id`.
     """
-    deterministic_uuid = _deterministic_predicate_uuid(
-        verb_iri, input_uri, frontend_id or "", archetype or "",
-        frontend_version or "",
-    )
-    collection = weaviate_client.collections.get(_PREDICATE_COLLECTION)
-    if not collection.data.exists(uuid=deterministic_uuid):
+    row_id = _predicate_row_id(verb_iri, input_uri, frontend_id, archetype, frontend_version)
+    if not _predicate_row_exists(weaviate_client, row_id):
         return False
-    collection.data.delete_by_id(uuid=deterministic_uuid)
+    _raise_unless_applied(
+        "predicate row delete",
+        _predicate_writer(weaviate_client).delete(
+            registrar_initiator(), collection=_PREDICATE_COLLECTION, id=row_id,
+        ),
+        verb_iri=verb_iri, input_uri=input_uri,
+    )
     return True
 
 
@@ -1135,8 +1213,8 @@ def probe_both_stores(
         verb_iri, input_uri, frontend_id or "", archetype or "",
         frontend_version or "",
     )
-    collection = weaviate_client.collections.get(_PREDICATE_COLLECTION)
-    if not collection.data.exists(uuid=deterministic_uuid):
+    # Read through the writer's `has`: the row's existing key is the id (`_predicate_row_id`).
+    if not _predicate_row_exists(weaviate_client, str(deterministic_uuid)):
         raise RuntimeError(
             f"probe_both_stores: Weaviate has no Predicate row for "
             f"verb_iri={verb_iri!r} input_uri={input_uri!r} "

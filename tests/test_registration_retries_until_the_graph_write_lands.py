@@ -101,8 +101,8 @@ def mr(monkeypatch):
     spec.loader.exec_module(mod)
     monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
     monkeypatch.setenv("MESH_REGISTRAR_URL", "http://registrar.invalid:8090")
-    # The DataHub fallback is left UNCONFIGURED on purpose. It is not what any arm here is
-    # about, and an unset GMS url makes it a logged no-op instead of a network call.
+    # The GMS url is unset as it is in a checkout. Nothing here reads it: the direct
+    # DataHub emit that once did is deleted.
     monkeypatch.delenv("DATAHUB_GMS_URL", raising=False)
     return mod
 
@@ -286,9 +286,8 @@ def test_NO_refusal_class_ever_ends_with_the_presentation_marked_REGISTERED(
 def test_the_ONLY_success_record_in_the_function_is_the_GATEWAY_branch():
     """The structural half of the arm above, and it reaches somewhere behaviour cannot.
 
-    The arms here run with DATAHUB_GMS_URL unset, which is the honest configuration for a
-    checkout but means the audit emit returns early. So what they cannot rule out is a
-    `_record(name, _REG_OK)` added further down that path later. This reads the source: there
+    The arms here cannot rule out a `_record(name, _REG_OK)` added further down the
+    function later (there was once a DataHub audit emit down there, since deleted). This reads the source: there
     is exactly ONE success record in the function, and it sits under the gateway acceptance.
 
     A text assertion is the weaker instrument and it is used deliberately for the one claim

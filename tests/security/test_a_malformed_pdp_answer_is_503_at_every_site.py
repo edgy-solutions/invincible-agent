@@ -1209,11 +1209,28 @@ def _ontology_view(mp):
     return lambda: eo._can_view_class("a@x", "urn:x")
 
 
+def _gateway_view(mp):
+    """The BFF's own copy of engine O's can_view question (`/decision_subgraph`'s gate)."""
+    from src.iagent import gateway
+    mp.setenv("ENABLE_AGENTIC_AUTH", "true")
+    mp.setenv("TOPAZ_AUTHORIZER_URL", URL)
+    return lambda: gateway._can_view_ontology_class("a@x", "urn:x")
+
+
 def _ontology_invoke(mp):
     eo = _ontology()
     mp.setattr(eo, "ENABLE_AGENTIC_AUTH", True)
     mp.setattr(eo, "TOPAZ_DIRECTORY_URL", URL)
     return lambda: eo._can_invoke_capability("a@x", "cap")
+
+
+def _ontology_documents(mp):
+    import types as _t
+    eo = _ontology()
+    mp.setattr(eo, "TOPAZ_DIRECTORY_URL", URL)
+    mp.setattr(eo, "_current_caller", lambda: _t.SimpleNamespace(verified=True, authz_id="a@x"))
+    return lambda: bool(asyncio.run(
+        eo._keep_documents_caller_may_read([{"iri": "x"}], lambda p: p["iri"])))
 
 
 def _review_starter(mp):
@@ -1313,7 +1330,9 @@ SITES = {
     "docs.can_invoke": ("check", _docs, _is_http_503),
     "datahub._topaz_can_view": ("decision", _datahub, _is_http_503),
     "ontology._can_view_class": ("decision", _ontology_view, _is_http_503),
+    "gateway._can_view_ontology_class": ("decision", _gateway_view, _is_http_503),
     "ontology._can_invoke_capability": ("check", _ontology_invoke, _is_http_503),
+    "ontology._keep_documents_caller_may_read": ("check", _ontology_documents, _is_http_503),
     "review_starter.can_invoke_start_review": ("check", _review_starter, _is_terminal_503),
     "spo.check_can_invoke": ("check", _spo_invoke, _is_step_503),
     "spo.check_can_act": ("check", _spo_act, _is_http_error),

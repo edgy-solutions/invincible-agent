@@ -258,6 +258,55 @@ def read_ledger(dsn: str) -> list:
         conn.close()
 
 
+DOCPAGE_READERS_FILENAME = "docpage_readers.yaml"
+DOCPAGE_READERS_GRANTED_BY = "seed"
+DOCPAGE_READERS_REASON = ("derived read grant for an existing DocPage "
+                          "(scripts/generate_docpage_readers.py)")
+
+
+def docpage_reader_grants(raw: dict) -> tuple[list[dict], list[str]]:
+    """PURE: a parsed docpage_readers.yaml (`pages: {<page IRI>: [<authz_id>, ...]}`) ->
+    (one `reader` grant dict per (page, reader), errors). The page IRI is the Topaz `document`
+    object id as is; an empty list is a page nobody may read, and adds nothing."""
+    pages = (raw or {}).get("pages")
+    if not isinstance(pages, dict):
+        return [], ["docpage_readers MALFORMED: `pages` is not a mapping of page IRI -> readers"]
+    grants: list[dict] = []
+    errors: list[str] = []
+    for iri in sorted(pages, key=str):
+        readers = pages[iri]
+        if not isinstance(iri, str) or not iri.strip() or not isinstance(readers, list) \
+                or not all(isinstance(r, str) and r.strip() for r in readers):
+            errors.append(f"docpage_readers[{iri!r}] MALFORMED: a page IRI maps to a list of "
+                          "non-empty reader ids")
+            continue
+        for reader in sorted(set(readers)):
+            grants.append({"subject": reader, "asset": iri, "kind": "document",
+                           "granted_by": DOCPAGE_READERS_GRANTED_BY,
+                           "reason": DOCPAGE_READERS_REASON})
+    return grants, errors
+
+
+def load_docpage_reader_grants(grants_file: str, err=None) -> tuple[list[dict], list[str]]:
+    """The docs-page readers in the SAME directory as the asset-grants file in use. Absent: no
+    grants, one WARN line, carry on (image mode finds the image's copy; an overlay may carry none).
+    Present but malformed: errors, for the caller to refuse before any write."""
+    import yaml
+
+    err = sys.stderr if err is None else err
+    path = os.path.join(os.path.dirname(os.path.abspath(grants_file)), DOCPAGE_READERS_FILENAME)
+    if not os.path.isfile(path):
+        print(f"WARN: the docs-page readers file ({DOCPAGE_READERS_FILENAME}) is absent beside the "
+              "asset grants; no page reader is asserted", file=err)
+        return [], []
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = yaml.safe_load(f) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        return [], [f"docpage_readers MALFORMED: unreadable ({type(exc).__name__})"]
+    return docpage_reader_grants(raw)
+
+
 def main() -> int:
     """CLI (the seed CronJob, THE one pruner): sync git-asserted reader grants into Topaz.
     The input is committed policy UNION the approved-grant ledger rows not yet committed, when
@@ -275,6 +324,12 @@ def main() -> int:
 
     with open(grants_file) as f:
         raw = yaml.safe_load(f) or {}
+    docpage_grants, docpage_errors = load_docpage_reader_grants(grants_file)
+    if docpage_errors:
+        print("REFUSED — malformed docs-page readers (fix the file; nothing applied):", file=sys.stderr)
+        for e in docpage_errors:
+            print(f"  {e}", file=sys.stderr)
+        return 2
     rows: list = []
     dsn = os.getenv("PROJECTOR_POSTGRES_DSN", "").strip()
     if dsn:
@@ -288,6 +343,12 @@ def main() -> int:
         if isinstance(committed, list):      # a non-list is malformed: load_grants refuses it below
             raw = {**raw, "grants": union_grants(committed, rows)}
         print(f"ledger: {len(rows)} row(s) unioned into committed policy")
+    if docpage_grants:
+        # Desired state, so THE pruner (this CLI) keeps them; run()'s add-only callers never load them.
+        committed = raw.get("grants") or []
+        if isinstance(committed, list):
+            raw = {**raw, "grants": committed + docpage_grants}
+        print(f"docs-page readers: {len(docpage_grants)} reader grant(s) added to desired state")
     return run(raw, topaz_url, ledger_keys=ledger_grant_keys(rows))
 
 

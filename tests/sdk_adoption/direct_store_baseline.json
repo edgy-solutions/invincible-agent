@@ -1,6 +1,6 @@
 {
   "rule": "direct store-client count per engine and surface may only fall; lower it with --write",
-  "generated_from": "1be10334034807bd550932b2d3ebf44468423056",
+  "generated_from": "ac1139d05bec4ac976724c723089b1b13e10eeb9",
   "counts": {
     "bff-orchestrator": {
       "graph": {
@@ -30,7 +30,7 @@
       "vector": {
         "imports": 3,
         "constructions": 0,
-        "calls": 25
+        "calls": 12
       }
     },
     "neo4j_expert": {
@@ -63,11 +63,6 @@
       }
     },
     "utils": {
-      "catalogue": {
-        "imports": 6,
-        "constructions": 2,
-        "calls": 2
-      },
       "vector": {
         "imports": 4,
         "constructions": 1,
