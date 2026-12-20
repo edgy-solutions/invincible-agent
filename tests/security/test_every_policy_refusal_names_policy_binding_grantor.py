@@ -324,6 +324,9 @@ NOT_POLICY: dict[str, str] = {
     f"{FIN}::_drill_stale::drill_stale | The measure changed after this a": CONFLICT,  # the engine's measure or params moved since the answer: re-ask
     f"{FIN}::_require_as_of::as_of_moved | The data was reloaded after this": CONFLICT,  # the dataset was reloaded since the answer: re-ask
     'agent_fleet/docs_agent/main.py::explain_endpoint::<str>': CONFLICT,
+    # engine-docs relays the person's own bearer to engine-o's page read: no bearer, or engine-o's 401, is the person's
+    # session (missing or expired) and nothing to grant until they sign in again; never an abstain or an anonymous read
+    'agent_fleet/docs_agent/main.py::explain_endpoint::session_unavailable | <exc.message>': AUTHN,
     'agent_fleet/ontology_service/main.py::write_decision_record::decision_record_immutable | a DIFFERENT record already exist': CONFLICT,
     'agent_fleet/planning_agent/main.py::fork::<str>': CONFLICT,
     'agent_fleet/restate_analyst/workflow_runner.py::keep_revision::case {} does not hold this episode (open: {}); a': CONFLICT,

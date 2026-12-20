@@ -47,7 +47,7 @@ def _card(answer):
 # ── 1. mpn on sources, through the bff ──────────────────────────────────────────────────────
 
 def test_EVERY_SOURCE_REACHES_THE_EVENT_WITH_ITS_PART_AND_ITS_NOTICE():
-    projected, _ = _gw._sources_event_payload(_mat(_answer()["sources"]))
+    projected, _ = _gw._sources_event_payload(_mat(_answer()["sources"]), "reader@example.test")
     assert [s["mpn"] for s in projected] == PARTS
     assert {s["notice_id"] for s in projected} == {NOTICE}
 
@@ -55,7 +55,7 @@ def test_EVERY_SOURCE_REACHES_THE_EVENT_WITH_ITS_PART_AND_ITS_NOTICE():
 def test_CONTROL_A_SOURCE_THAT_NEVER_CARRIED_AN_MPN_DOES_NOT_GROW_ONE():
     """The projection passes the field through; it does not invent it."""
     bare = [{"type": "document", "label": "x", "uri": "http://e/x"}]
-    projected, _ = _gw._sources_event_payload(_mat(bare))
+    projected, _ = _gw._sources_event_payload(_mat(bare), "reader@example.test")
     assert "mpn" not in projected[0] and "notice_id" not in projected[0]
 
 
@@ -63,7 +63,7 @@ def test_CONTROL_A_SOURCE_THAT_NEVER_CARRIED_AN_MPN_DOES_NOT_GROW_ONE():
 
 def _rows_and_floor(answer):
     card = _card(answer)
-    projected, floor = _gw._sources_event_payload(_mat(answer["sources"]))
+    projected, floor = _gw._sources_event_payload(_mat(answer["sources"]), "reader@example.test")
     return card, {s["uri"]: s for s in projected}, floor
 
 

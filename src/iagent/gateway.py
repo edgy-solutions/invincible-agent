@@ -3231,6 +3231,7 @@ _PCN_DASHBOARD_COLUMNS = [
 
 @app.get("/instances_by_property")
 async def instances_by_property_dashboard(
+    request: Request,
     state: str = "dispatchQualification",
     current_user: User = Depends(get_current_user),
 ):
@@ -3240,10 +3241,14 @@ async def instances_by_property_dashboard(
     renderer receives only the archetype shape."""
     if state not in _PCN_STATE_VOCABULARY:
         raise HTTPException(status_code=400, detail={"error": "unknown_state", "state_vocabulary": _PCN_STATE_VOCABULARY})
+    # Engine O gates each part on the VERIFIED caller too, so it is sent the CALLER'S OWN bearer,
+    # forwarded as-is (never minted); a call without it is read there as anonymous and gets no part.
+    caller_bearer = _user_bearer(request)
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
             rr = await client.post(
                 f"{_DAGSONTOLOGY_SVC_URL}/instances_by_property", json={"disposition_state": state},
+                **({"headers": {"Authorization": f"Bearer {caller_bearer}"}} if caller_bearer else {}),
             )
             rr.raise_for_status()
     except Exception as exc:
@@ -8668,7 +8673,7 @@ def _project_sources(mat: dict) -> list[dict] | None:
     return out or None
 
 
-def _enrich_sources_with_has_figures(sources: list[dict]) -> None:
+def _enrich_sources_with_has_figures(sources: list[dict], subject: str) -> None:
     """For each source whose label looks like a mil/ontology data-module
     URI, set `has_figures: bool` based on Neo4j. Used to hide the
     cortex-ui slide-in trigger when clicking it would only show
@@ -8680,7 +8685,15 @@ def _enrich_sources_with_has_figures(sources: list[dict]) -> None:
     in that case is to fall back to the heuristic camera-icon visibility
     (label pattern match), matching pre-enrichment behavior. Mutates in
     place to avoid copying the list.
+
+    `has_figures` is True exactly when `GET /data_module/figures?uri=<that uri>` would return at
+    least one figure for `subject`: the data module's sources and each figure's sources
+    (`_readable_figures`) must be readable by the caller; no data module or no figure is False.
+    One `asked` memo serves the whole call. If the directory cannot answer
+    (`GraphSourceUnavailable`) at any point, `has_figures` is set on NO source: a 503 is never a
+    true or a false. Every answer is computed first and assigned only after the whole phase.
     """
+    # 2026-12-19: row 2 of the BFF's caller-less graph reads; same gate as rows 1 and 12.
     # The figures endpoint takes the URI from `source.label` when it
     # looks like an ontology URI; otherwise `source.uri`. Match the
     # same precedence here so the has_figures check covers the same
@@ -8711,25 +8724,51 @@ def _enrich_sources_with_has_figures(sources: list[dict]) -> None:
     uris = list(uri_to_idx.keys())
     cypher = """
     UNWIND $uris AS uri
-    OPTIONAL MATCH (dm:Resource {uri: uri})-[:hasFigure]->(f:Resource)
-    RETURN uri, count(f) > 0 AS has_figures
+    OPTIONAL MATCH (dm:Resource {uri: uri})
+    OPTIONAL MATCH (dm)-[:hasFigure]->(f:Resource)
+    RETURN uri, properties(dm) AS dm_props, properties(f) AS fig_props
     """
+    rows: dict[str, tuple[dict | None, list[dict]]] = {}
     try:
         with neo4j_driver.session() as session:
             result = session.run(cypher, {"uris": uris})
             for record in result:
                 u = record["uri"]
-                has = bool(record["has_figures"])
-                for idx in uri_to_idx.get(u, []):
-                    sources[idx]["has_figures"] = has
+                dm_props, figs = rows.setdefault(u, (None, []))
+                if record["dm_props"] is not None and dm_props is None:
+                    dm_props = record["dm_props"] or {}
+                    rows[u] = (dm_props, figs)
+                if record["fig_props"] is not None:
+                    figs.append(record["fig_props"])
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "has_figures enrichment failed (UI falls back to label "
-            "heuristic): %s", exc,
+            "heuristic): %s", type(exc).__name__,
         )
+        return
+
+    asked: dict[str, bool] = {}
+    answers: dict[str, bool] = {}
+    try:
+        for u in uris:
+            dm_props, figs = rows.get(u, (None, []))
+            if dm_props is None or not figs:
+                answers[u] = False
+                continue
+            keep = _readable_figures(subject, dm_props, figs, asked)
+            answers[u] = bool(keep) and any(keep)
+    except GraphSourceUnavailable:
+        logger.warning(
+            "has_figures enrichment skipped: the directory could not answer "
+            "(UI falls back to label heuristic)",
+        )
+        return
+    for u, has in answers.items():
+        for idx in uri_to_idx[u]:
+            sources[idx]["has_figures"] = has
 
 
-def _sources_event_payload(mat: dict) -> tuple[list[dict] | None, dict | None]:
+def _sources_event_payload(mat: dict, subject: str) -> tuple[list[dict] | None, dict | None]:
     """Build the SSE 'sources' event's payload halves from a subtask_sources
     materialization: the projected Source[] list and its provenance floor (ADR-0041 §7,
     section 5 of the ingest/origin seam -- `src/iagent/provenance_floor.provenance_floor`).
@@ -8751,7 +8790,7 @@ def _sources_event_payload(mat: dict) -> tuple[list[dict] | None, dict | None]:
     # cortex-ui only shows the "View figures" camera-icon trigger when clicking it would
     # actually surface figures. Failures leave `has_figures` UNSET and the UI falls back to
     # its label-pattern heuristic.
-    _enrich_sources_with_has_figures(projected_sources)
+    _enrich_sources_with_has_figures(projected_sources, subject)
     from . import provenance_floor as _provenance_floor_mod
     # A PROMOTED DROP READS user-drop AND LEAVES `ingest_ids`. The promoted set is read off the
     # sources' own `promoted_by`, which the retrieval path copied from the graph's PROMOTION fact.
@@ -12504,7 +12543,12 @@ async def _generate_dagster_stream_inner(
                     # emit-once-per-run semantics as route_decision and
                     # graph_trace — first subtask wins. Multi-subtask UI
                     # semantics will revisit this.
-                    projected_sources, _floor = _sources_event_payload(mat)
+                    from starlette.concurrency import run_in_threadpool
+                    # `user_email` carries `current_user.authz_id` (legacy name); the PDP
+                    # checks are synchronous httpx calls, so they run off the event loop.
+                    projected_sources, _floor = await run_in_threadpool(
+                        _sources_event_payload, mat, user_email,
+                    )
                     if projected_sources:
                         logger.info(
                             "📡 Emitting SSE 'sources' for run %s: %d source(s)",
@@ -14984,6 +15028,49 @@ def _can_read_graph_source(subject: str, source_id: str) -> bool:
         return False
 
 
+def _can_view_ontology_class(subject: str, iri: str) -> bool:
+    """Ask the PDP whether `subject` may SEE ontology class `iri`: the same question, the same
+    request body and the same rego (`invincible_agent.ontology.can_view`) engine O's
+    `_can_view_class` asks. Flag off (`ENABLE_AGENTIC_AUTH`) is True; an empty iri is a no and a
+    defect here is a no. An authorizer that cannot be reached, answers a non-2xx or answers
+    malformed is the outage class: 503, never a no. Env is read at call time."""
+    if os.getenv("ENABLE_AGENTIC_AUTH", "false").lower() not in ("true", "1", "yes"):
+        return True
+    if not iri:
+        return False
+    authorizer = os.getenv("TOPAZ_AUTHORIZER_URL") or os.getenv("TOPAZ_URL") or "http://topaz-svc:8383"
+    default_visibility = os.getenv("ONTOLOGY_DEFAULT_VISIBILITY", "releasable").lower()
+    try:
+        from agent_fleet.utils.pdp_answer import decision_answer
+        resp = httpx.post(
+            f"{authorizer}/api/v2/authz/is",
+            headers={"Content-Type": "application/json"},
+            json={
+                "identity_context": {"identity": subject or "anonymous",
+                                     "type": "IDENTITY_TYPE_MANUAL"},
+                "policy_context": {"path": "invincible_agent.ontology.can_view",
+                                   "decisions": ["allowed"]},
+                "resource_context": {
+                    "iri": iri,
+                    "user_id": subject,
+                    "default_visibility": default_visibility,
+                },
+            },
+            timeout=5.0,
+        )
+        resp.raise_for_status()
+        return decision_answer(resp, "allowed")
+    except httpx.HTTPError as exc:  # unreachable, a non-2xx or a malformed answer: never a "no"
+        logger.warning("ontology can_view unavailable (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail={
+            "error": "authorization_unavailable",
+            "message": "the authorizer could not be asked, or its answer could not be read",
+        }) from exc
+    except Exception as exc:  # noqa: BLE001 - fail closed on a defect
+        logger.warning("ontology can_view check failed (%s)", type(exc).__name__)
+        return False
+
+
 def _figure_sources(dm_props: dict, fig_props: dict) -> list[str]:
     """The documents a figure is attributable to: its data module's sources
     (`_graph_node_sources`) plus the figure's OWN explicit `source_url` / `doc_id` (same validity
@@ -15014,6 +15101,24 @@ def _all_sources_readable(subject: str, sources: list[str], asked: dict[str, boo
         if not ok:
             return False
     return True
+
+
+def _readable_figures(
+    subject: str, dm_props: dict, fig_props_list: list[dict], asked: dict[str, bool],
+) -> list[bool] | None:
+    """The one decider of which figures a caller may see, shared by `GET /data_module/figures`
+    and the SSE `sources` enrichment (`_enrich_sources_with_has_figures`) so they cannot drift.
+
+    None when the data module itself is not readable (`_graph_node_sources` through
+    `_all_sources_readable`); otherwise one bool per figure: True when every one of its
+    `_figure_sources` is readable. `asked` is the caller's per-request memo.
+    `GraphSourceUnavailable` propagates."""
+    if not _all_sources_readable(subject, _graph_node_sources(dm_props), asked):
+        return None
+    return [
+        _all_sources_readable(subject, _figure_sources(dm_props, fprops), asked)
+        for fprops in fig_props_list
+    ]
 
 
 def _graph_node_not_found(node_id: str) -> JSONResponse:
@@ -15231,6 +15336,38 @@ def _parse_ancestor_chain(path_rows: list[dict]) -> dict:
     }
 
 
+def _filter_decision_subgraph_rows(
+    records: list[dict], chain_rows: list[dict], can_view
+) -> tuple[list[dict], list[dict]]:
+    """PURE: leave out every class `can_view(iri)` refuses, as if it were not in the graph. A row
+    whose node is withheld is dropped; a kept row whose neighbour is withheld loses its edge
+    (the node stays); a chain path is cut at its first withheld node, and a path whose subject is
+    withheld contributes nothing. No count, no marker."""
+    kept: list[dict] = []
+    for row in records:
+        uri = row.get("uri")
+        if uri and not can_view(uri):
+            continue
+        neighbor = row.get("neighbor_uri")
+        if neighbor and not can_view(neighbor):
+            row = {**row, "rel_type": None, "neighbor_uri": None}
+        kept.append(row)
+    chains: list[dict] = []
+    for row in chain_rows:
+        nodes = row.get("nodes") or []
+        edges = row.get("edges") or []
+        k = len(nodes)
+        for i, n in enumerate(nodes):
+            uri = n.get("uri")
+            if uri and not can_view(uri):
+                k = i
+                break
+        if k == 0:
+            continue
+        chains.append({**row, "nodes": nodes[:k], "edges": edges[:max(k - 1, 0)]})
+    return kept, chains
+
+
 @app.post("/decision_subgraph", response_model=DecisionSubgraphResponse)
 async def decision_subgraph(
     req: DecisionSubgraphRequest,
@@ -15289,39 +15426,54 @@ async def decision_subgraph(
                     {"nodes": rec.get("nodes"), "edges": rec.get("edges")}
                     for rec in chain_result
                 ]
-        parsed = _parse_decision_subgraph(records, captured)
-        chain = _parse_ancestor_chain(chain_rows)
-
-        # Merge the ancestor spine into the live layer — the intermediate
-        # ancestors become REAL live nodes/edges (not a badge). De-dupe
-        # against the 1-hop nodes/edges already present.
-        seen_nodes = {n["uri"] for n in parsed["live_nodes"]}
-        for n in chain["chain_nodes"]:
-            if n["uri"] not in seen_nodes:
-                parsed["live_nodes"].append(n)
-                seen_nodes.add(n["uri"])
-        seen_edges = {(e["source"], e["target"], e["type"]) for e in parsed["live_edges"]}
-        for e in chain["chain_edges"]:
-            key = (e["source"], e["target"], e["type"])
-            if key not in seen_edges:
-                parsed["live_edges"].append(e)
-                seen_edges.add(key)
-
-        return DecisionSubgraphResponse(
-            available=True,
-            ancestor_chain=chain["ordered_chain"],
-            **parsed,
-        )
     except Exception as exc:  # noqa: BLE001
         # COULDN'T-CHECK. Do NOT fabricate a base layer. Report the live
         # read failed so the frontend labels the map "captured-only,
         # cannot verify what changed" rather than presenting historical
-        # structure as current.
-        logger.error("decision_subgraph live read failed: %s", exc)
+        # structure as current. The exception text is never echoed.
+        logger.error("decision_subgraph live read failed (%s)", type(exc).__name__)
         return DecisionSubgraphResponse(
             available=False,
-            reason=f"live graph read failed: {exc}",
+            reason="live graph read failed",
         )
+
+    # The class gate runs OUTSIDE the broad try: an authorizer that cannot answer is a 503, not
+    # a couldn't-check. One memo per request: each iri is asked once.
+    from starlette.concurrency import run_in_threadpool
+    subject = (current_user.authz_id or "").strip()
+    memo: dict[str, bool] = {}
+
+    def _viewable(iri: str) -> bool:
+        if iri not in memo:
+            memo[iri] = _can_view_ontology_class(subject, iri)
+        return memo[iri]
+
+    records, chain_rows = await run_in_threadpool(
+        _filter_decision_subgraph_rows, records, chain_rows, _viewable
+    )
+    parsed = _parse_decision_subgraph(records, captured)
+    chain = _parse_ancestor_chain(chain_rows)
+
+    # Merge the ancestor spine into the live layer — the intermediate
+    # ancestors become REAL live nodes/edges (not a badge). De-dupe
+    # against the 1-hop nodes/edges already present.
+    seen_nodes = {n["uri"] for n in parsed["live_nodes"]}
+    for n in chain["chain_nodes"]:
+        if n["uri"] not in seen_nodes:
+            parsed["live_nodes"].append(n)
+            seen_nodes.add(n["uri"])
+    seen_edges = {(e["source"], e["target"], e["type"]) for e in parsed["live_edges"]}
+    for e in chain["chain_edges"]:
+        key = (e["source"], e["target"], e["type"])
+        if key not in seen_edges:
+            parsed["live_edges"].append(e)
+            seen_edges.add(key)
+
+    return DecisionSubgraphResponse(
+        available=True,
+        ancestor_chain=chain["ordered_chain"],
+        **parsed,
+    )
 
 
 # ══════════════════════════════════════════════════════════
@@ -20739,13 +20891,11 @@ def data_module_figures(
     if dm_props is None:
         return missing
     asked: dict[str, bool] = {}
-    if not _all_sources_readable(subject, _graph_node_sources(dm_props), asked):
+    keep = _readable_figures(subject, dm_props, fig_props_of, asked)
+    if keep is None:
         logger.info("data module figures withheld: a source is not readable by the caller")
         return missing
-    figures = [
-        fig for fig, fprops in zip(figures, fig_props_of)
-        if _all_sources_readable(subject, _figure_sources(dm_props, fprops), asked)
-    ]
+    figures = [fig for fig, ok in zip(figures, keep) if ok]
 
     # Dedup by URL — the 40051 XML often references the same image via
     # both `<graphic boardno="X"/>` AND a separate `<figure>` element,
