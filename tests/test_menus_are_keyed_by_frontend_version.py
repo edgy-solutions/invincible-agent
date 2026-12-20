@@ -77,6 +77,12 @@ def test_a_versioned_key_differs_and_versions_differ_from_each_other():
 
 # ═══════════════════════════ b. the row ═══════════════════════════
 
+@pytest.fixture(autouse=True)
+def _the_registrar_writes_as_a_delegate(monkeypatch):
+    """The row is written through the SDK writer, which admits a person or a delegate only."""
+    monkeypatch.setenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, "registrar-owner")
+
+
 class _Captor:
     """Weaviate stand-in that records every row written, keyed by uuid."""
 
@@ -127,7 +133,7 @@ def _write(client, **over):
         archetype="KNOWLEDGE_DOCUMENT", expected_fields=["owner"],
     )
     base.update(over)
-    sub.upsert_weaviate_predicate_row(**base)
+    return base, sub.upsert_weaviate_predicate_row(**base)
 
 
 def test_b_two_versions_write_two_rows_carrying_version_and_registered_at():
@@ -152,10 +158,19 @@ def test_b_unversioned_write_carries_empty_version_and_a_stamp():
 
 def test_b_mark_complete_addresses_the_versioned_row():
     c = _Captor()
-    _write(c, frontend_version="1.0.0")
-    assert sub.mark_registration_complete(
+    row, stamp = _write(c, frontend_version="1.0.0")
+    _write(c, frontend_version="2.0.0")
+    # The mark is a SECOND FULL WRITE of the same row, carrying the first write's stamp.
+    assert sub.mark_registration_complete(registered_at=stamp, **row)
+    assert len(c.rows) == 2, "the mark wrote a third row instead of the one the upsert made"
+    by_version = {r["frontend_version"]: r for r in c.rows.values()}
+    assert by_version["1.0.0"]["registration_complete"] is True
+    assert by_version["1.0.0"]["registered_at"] == stamp
+    assert by_version["1.0.0"]["expected_fields"] == ["owner"]
+    assert "registration_complete" not in by_version["2.0.0"]
+    assert sub.compensate_weaviate_predicate_row(
         weaviate_client=c, verb_iri="mesh:rendersAs", input_uri=f"{_MESH}OwnershipFact",
-        frontend_id="cortex", archetype="KNOWLEDGE_DOCUMENT", frontend_version="1.0.0")
+        frontend_id="cortex", archetype="KNOWLEDGE_DOCUMENT", frontend_version="2.0.0") is True
     assert sub.compensate_weaviate_predicate_row(
         weaviate_client=c, verb_iri="mesh:rendersAs", input_uri=f"{_MESH}OwnershipFact",
         frontend_id="cortex", archetype="KNOWLEDGE_DOCUMENT", frontend_version="1.0.0") is True
