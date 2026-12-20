@@ -170,7 +170,8 @@ Before the class PR:
   confirms how a registered output resolves to this TTL, so that the class lands under the IRI the
   row names.
 - **What the class does not do.** It does not lift the playbook kind's hold. It also does not add
-  the overlay row that doc-tools §8.2 also owes. That row is a separate PR.
+  the overlay row that `doc-tools/docs/contracts/playbook-kind.md` §8.2 also owes. That row is
+  a separate PR.
 - **Getting it to the cluster.** The class reaches the cluster only with an ontology refresh, and
   that is a prime, which waits for its own authorization.
 
