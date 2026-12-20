@@ -849,7 +849,13 @@ def validate_calls(calls: list[dict], loads: list[dict], num_ctx) -> list[dict]:
     res, prev = [], None
     for c in calls:
         s, f = datetime.fromisoformat(c["sent_utc"]), datetime.fromisoformat(c["finished_utc"])
-        lo = prev.replace(microsecond=0) if prev else s.replace(microsecond=0) - timedelta(seconds=1)
+        # A call's window opens 1 s before its own send (log clock margin), never earlier than the previous
+        # ledger call's finish. Opening at the previous finish alone swept up every load on the host between
+        # two sessions of one ledger (certification part B, 2026-12-19). A model left resident by a stray load
+        # still voids the call: its own window then holds 0 loads.
+        lo = s.replace(microsecond=0) - timedelta(seconds=1)
+        if prev:
+            lo = max(lo, prev.replace(microsecond=0))
         prev = f
         cand = [L for L in loads if lo <= L["start"] <= f]
         blk, nb, bad = c["block"], str(c["num_batch"]), []

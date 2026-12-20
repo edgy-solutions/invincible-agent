@@ -821,3 +821,57 @@ def test_settings_outputs_never_carry_the_address(tmp_path, capsys):
     rep = srep(tmp_path)
     assert rep["base_url_len"] == len(URL) and rep["base_url_sha8"] == sha(URL)[:8]
     assert "answer::" not in texts[1]
+
+
+# ---------------------------------------------------------------- call windows (validate_calls)
+# Each call's window is [max(previous call's finish, own send - 1 s), own finish], both rounded down to the second.
+
+
+def wload(t, nb=512, tokens=100):
+    """One parsed load, as parse_log returns it, with a valid off-block shape."""
+    return dict(start=t.replace(microsecond=0), b=str(nb), ub=str(nb), ctx="131072", flash_attn_arg="off",
+                ctx_flash_attn="disabled", ctx_n_batch=str(nb), ctx_n_ubatch=str(nb),
+                tasks={0: dict(first_cached=0, n_past_set=None, prompt_tokens=tokens)})
+
+
+def wcall(n, sent, finished, nb=512, tokens=100):
+    return dict(n=n, block="off", prompt_id=f"p{n}", num_batch=nb, prompt_tokens=tokens,
+                sent_utc=sent.isoformat(), finished_utc=finished.isoformat())
+
+
+def wvalidate(calls, loads):
+    return [(r["loads_matched"], r["valid"]) for r in bench.validate_calls(calls, loads, 131072)]
+
+
+def test_window_two_sessions_with_foreign_loads_between_are_valid():
+    """(a) One ledger, two sessions a day apart, other jobs' loads on the host in between (the part B void).
+    The second session's first call matches only its own load, logged 1 s before its send's second (within the margin)."""
+    s1 = T0 + datetime.timedelta(milliseconds=300)
+    s2 = T0 + datetime.timedelta(days=1, milliseconds=400)
+    foreign = [wload(T0 + datetime.timedelta(hours=h)) for h in range(1, 8)]
+    loads = [wload(s1), *foreign, wload(s2 - datetime.timedelta(seconds=1))]
+    calls = [wcall(1, s1, s1 + datetime.timedelta(seconds=5)), wcall(2, s2, s2 + datetime.timedelta(seconds=5))]
+    assert wvalidate(calls, loads) == [(1, True), (1, True)]
+
+
+def test_window_control_stray_load_before_a_call_still_voids_it():
+    """(b) Control. A stray load between two calls leaves the model resident, so the second call starts no load
+    of its own: its window holds 0 loads and it voids."""
+    s1, s2 = T0, T0 + datetime.timedelta(seconds=20)
+    loads = [wload(s1), wload(T0 + datetime.timedelta(seconds=10))]
+    calls = [wcall(1, s1, s1 + datetime.timedelta(seconds=5)), wcall(2, s2, s2 + datetime.timedelta(seconds=5))]
+    rows = bench.validate_calls(calls, loads, 131072)
+    assert (rows[0]["loads_matched"], rows[0]["valid"]) == (1, True)
+    assert rows[1]["loads_matched"] == 0 and not rows[1]["valid"] and rows[1]["void_fields"] == ["loads_matched=0"]
+
+
+def test_window_back_to_back_calls_validate_as_before():
+    """(c) Back-to-back calls in one session. The second is sent 0.2 s after the first finishes, so its send - 1 s
+    falls inside the first call; the window still opens at the first call's finish and leaves the first call's
+    late-logged load out. Each load is logged after its own send. Each call matches exactly its own load."""
+    s1 = T0
+    f1 = T0 + datetime.timedelta(seconds=5)
+    s2 = f1 + datetime.timedelta(milliseconds=200)
+    loads = [wload(T0 + datetime.timedelta(seconds=4)), wload(s2 + datetime.timedelta(milliseconds=800))]
+    calls = [wcall(1, s1, f1), wcall(2, s2, s2 + datetime.timedelta(seconds=5))]
+    assert wvalidate(calls, loads) == [(1, True), (1, True)]
