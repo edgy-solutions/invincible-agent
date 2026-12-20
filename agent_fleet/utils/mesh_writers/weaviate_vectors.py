@@ -57,6 +57,11 @@ module that predates this writer. Routed, not fixed here — the fix belongs wit
 returning its envelope's ``model`` instead of recording it in a global, which is a change to a
 module with three in-module callers and a seal that monkeypatches the global by name.
 
+⚠ The same race reaches ``embed_served``: the writer reads the last served identity straight after
+its own ``embed`` returns. A record whose dimension is not this vector's is discarded (it is
+provably another call's); a concurrent call that served a different model at the same dimension is
+not detectable here, and would be recorded against this vector.
+
 ── `version` IS ABSENT, WHICH IS A STATE ────────────────────────────────────────────────────
 Measured 2026-09-15 against the configured endpoint: the response carries ``"model":
 "nomic-embed-text"``, unversioned. ``identity()`` therefore returns ``None`` for the version, which
@@ -65,7 +70,8 @@ Measured 2026-09-15 against the configured endpoint: the response carries ``"mod
 ── THE 0.9.33 SURFACE: PAYLOAD, KEY, `has`, EMBED REUSE ──────────────────
 ``write_with_payload`` stores the caller's properties beside the text in ONE whole-object write: a
 second write replaces every property, so a key the caller stops sending is gone. The writer's own
-properties (``mesh_id``, ``domains``, ``embed_key`` and the collection's text property) are
+properties (``mesh_id``, ``domains``, ``embed_key``, ``embed_served`` and the collection's text
+property) are
 reserved, and a payload naming one is refused before the store is touched.
 
 The text is stored under ``text`` unless the collection is listed in ``text_properties`` (the
@@ -79,8 +85,21 @@ for an absent row or an absent collection.
 A write whose embed key (requested model, document prefix, exact text) matches the key stored on
 the row, where the row holds a vector, reuses that vector and calls no embedder. ``relocate``
 clears the stored key, because a supplied vector was not produced from the text; a vectorless
-write stores none. ⚠ The key covers the REQUESTED model name, not the served version or the
-dimension: a model swapped behind an unchanged name reuses the old vector.
+write stores none. The key covers the REQUESTED model name; it is computed with no request, so a
+reuse works while the endpoint is down.
+
+What was SERVED is stored beside the key (ruled 2026-12-19), in ``embed_served``: the model the
+endpoint said it served and the dimension of the vector, as observed when that vector was made.
+A write reuses a stored vector only if, besides the key, the row's served identity equals the one
+this process last observed. Two cases reuse on the key alone, and both are deliberate:
+
+* this process has observed nothing yet (it has not embedded): there is nothing to compare, and
+  refusing reuse would strip good vectors during an outage;
+* the row records no served identity (it was written before this property existed): its one-time
+  re-embed waits for Chris's word, so until then it reuses as it always has.
+
+⚠ So a model swapped behind an unchanged name is caught from this process's first real embed
+onward, never before it, and never for a row with no recorded identity.
 """
 
 from __future__ import annotations
@@ -104,6 +123,7 @@ try:  # container flat layout
         DOCUMENT_PREFIX,
         embed_document,
         embed_model_name,
+        last_served_identity,
         observe_query_embedding,
     )
     from utils.weaviate_utils import VECTOR_SPACE, named_vector, named_vector_config
@@ -112,6 +132,7 @@ except ImportError:  # pragma: no cover — import path differs by runtime
         DOCUMENT_PREFIX,
         embed_document,
         embed_model_name,
+        last_served_identity,
         observe_query_embedding,
     )
     from agent_fleet.utils.weaviate_utils import (
@@ -162,7 +183,21 @@ _TRANSPORT = frozenset({
 _ID_PROPERTY = "mesh_id"
 _DOMAINS_PROPERTY = "domains"
 _EMBED_KEY_PROPERTY = "embed_key"
+#: What the endpoint SERVED for the stored vector: ``"<served model>|<dimension>"``. Beside the
+#: key, never inside it: the key must be computable with the endpoint down.
+_EMBED_SERVED_PROPERTY = "embed_served"
 _DEFAULT_TEXT_PROPERTY = "text"
+
+
+def _served_text(identity: Any) -> str | None:
+    """``(model, dimension)`` as the stored string, or ``None`` for anything else."""
+    try:
+        model, dimension = identity
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(model, str) or not model or not isinstance(dimension, int) or dimension <= 0:
+        return None
+    return f"{model}|{dimension}"
 
 
 def _row_uuid(collection: str, id: str) -> uuid.UUID:
@@ -232,6 +267,11 @@ class FleetEmbedder:
     def embed(self, text: str) -> Sequence[float]:
         """The DOCUMENT-prefixed vector for this text. See the module docstring on prefixes."""
         return embed_document(text, timeout=self._timeout)
+
+    def served_identity(self) -> tuple[str, int] | None:
+        """``(served model, dimension)`` from this process's last embedding reply, WITHOUT a
+        request. ``None`` until the process has had one. See ``embed.last_served_identity``."""
+        return last_served_identity()
 
     def identity(self) -> tuple[str, Optional[str], int]:
         """``(model, version, dimension)``, probed fresh. ``version`` is ``None``: unversioned."""
@@ -304,8 +344,20 @@ class WeaviateVectorsWriter:
     def _reserved(self, collection: str) -> frozenset:
         """The property names this writer sets itself in ``collection``."""
         return frozenset({
-            _ID_PROPERTY, _DOMAINS_PROPERTY, _EMBED_KEY_PROPERTY, self._text_property(collection),
+            _ID_PROPERTY, _DOMAINS_PROPERTY, _EMBED_KEY_PROPERTY, _EMBED_SERVED_PROPERTY,
+            self._text_property(collection),
         })
+
+    def _served_now(self) -> str | None:
+        """What this process last observed the endpoint serve, as the stored string. No request.
+        ``None`` when the embedder cannot say, or has observed nothing yet."""
+        ask = getattr(self._embedder, "served_identity", None)
+        if ask is None:
+            return None
+        try:
+            return _served_text(ask())
+        except Exception:  # noqa: BLE001 — nothing observed means nothing to compare
+            return None
 
     def _embed_key_for(self, text: str) -> str | None:
         """The embed key for ``text``, or ``None`` when the embedder cannot give one without
@@ -319,11 +371,18 @@ class WeaviateVectorsWriter:
             return None
         return key if isinstance(key, str) and key else None
 
-    def _reusable_vector(self, collection: str, row_id: uuid.UUID, key: str) -> list | None:
-        """The stored vector, when the object at ``row_id`` holds one under an equal embed key.
+    def _reusable_vector(
+        self, collection: str, row_id: uuid.UUID, key: str
+    ) -> tuple[list, str | None] | None:
+        """The stored vector and its recorded served identity, when the object at ``row_id`` holds
+        a vector under an equal embed key AND was not served by something this process has since
+        seen replaced.
 
         ONE read, of the properties and the vector together. A read that fails means "nothing to
         reuse", not a failed write: the write then embeds, as it would for a new object.
+
+        The served comparison is made only when BOTH sides are known (module docstring): a row
+        with no recorded identity, or a process that has observed nothing, reuses on the key.
         """
         try:
             if not self._client.collections.exists(collection):
@@ -337,9 +396,13 @@ class WeaviateVectorsWriter:
             return None
         properties = getattr(old, "properties", None) or {}
         stored = (getattr(old, "vector", None) or {}).get(VECTOR_SPACE) or []
-        if properties.get(_EMBED_KEY_PROPERTY) == key and len(stored) > 0:
-            return list(stored)
-        return None
+        if properties.get(_EMBED_KEY_PROPERTY) != key or len(stored) == 0:
+            return None
+        recorded = properties.get(_EMBED_SERVED_PROPERTY) or None
+        observed = self._served_now()
+        if recorded is not None and observed is not None and recorded != observed:
+            return None
+        return (list(stored), recorded)
 
     # ── the two doors ───────────────────────────────────────────────────────────────────────
 
@@ -388,7 +451,8 @@ class WeaviateVectorsWriter:
         writer's own properties, and a key an earlier write carried and this one omits is gone.
 
         Refused before the store is touched, with a detail naming the key: a key this writer sets
-        itself (``mesh_id``, ``domains``, ``embed_key`` and the collection's text property), and a
+        itself (``mesh_id``, ``domains``, ``embed_key``, ``embed_served`` and the collection's text
+        property), and a
         value that is not a string, a bool, a datetime with a timezone, or a list of strings.
 
         The gate raises rather than returning ``refused`` — see :meth:`write`.
@@ -427,10 +491,14 @@ class WeaviateVectorsWriter:
         if embed_key is not None:
             reused = self._reusable_vector(collection, _row_uuid(collection, id), embed_key)
             if reused is not None:
-                self._observed_dimension = len(reused)
+                stored_vector, recorded_served = reused
+                self._observed_dimension = len(stored_vector)
+                # The row keeps the identity its vector was MADE under. A reuse does not restamp
+                # it with what the process observes now: nothing was embedded here.
                 result = self._store(
                     collection=collection, id=id, text=text, payload=payload, domains=domains,
-                    embedding=reused, embed_key=embed_key, degraded_detail=None,
+                    embedding=stored_vector, embed_key=embed_key, embed_served=recorded_served,
+                    degraded_detail=None,
                 )
                 if result.outcome == "written":
                     self.embeds_reused += 1
@@ -461,6 +529,7 @@ class WeaviateVectorsWriter:
                 domains=domains,
                 embedding=None,
                 embed_key=None,
+                embed_served=None,
                 degraded_detail=(
                     f"stored without a vector by waiver (vector_required=False): "
                     f"{embed_detail or 'the embedder returned an empty vector'}. This row needs a "
@@ -473,9 +542,15 @@ class WeaviateVectorsWriter:
         # collection, which is the only number a later relocate actually has to match.
         self._observed_dimension = len(vector)
 
+        # What the endpoint said it served for THIS vector, read straight after the call that made
+        # it, with the vector's own length as the dimension. Not stored when the reply named no
+        # model, or names a dimension other than this vector's (the record is of another call).
+        served = self._served_now()
+        if served is not None and not served.endswith(f"|{len(vector)}"):
+            served = None
         return self._store(
             collection=collection, id=id, text=text, payload=payload, domains=domains,
-            embedding=vector, embed_key=embed_key, degraded_detail=None,
+            embedding=vector, embed_key=embed_key, embed_served=served, degraded_detail=None,
         )
 
     def relocate(
@@ -537,10 +612,11 @@ class WeaviateVectorsWriter:
                 )
             # The embed key is cleared in the same update: this vector did not come from the
             # embedder, so a later write of the same text must embed and not reuse it. An empty
-            # key equals no key a write computes.
+            # key equals no key a write computes. The served identity goes with it: no endpoint
+            # served this vector.
             handle.data.update(
                 uuid=row_id,
-                properties={_EMBED_KEY_PROPERTY: ""},
+                properties={_EMBED_KEY_PROPERTY: "", _EMBED_SERVED_PROPERTY: ""},
                 vector=named_vector(supplied),
             )
         except Exception as exc:  # noqa: BLE001 — classified in _classify
@@ -613,6 +689,7 @@ class WeaviateVectorsWriter:
         # this module's internals.
         embedding: Optional[Sequence[float]],
         embed_key: str | None,
+        embed_served: str | None,
         degraded_detail: Optional[str],
     ) -> MeshWriteResult:
         try:
@@ -631,6 +708,8 @@ class WeaviateVectorsWriter:
             # Stored only beside a vector the embedder made (or one reused under the same key).
             if embedding is not None and embed_key is not None:
                 properties[_EMBED_KEY_PROPERTY] = embed_key
+                if embed_served:
+                    properties[_EMBED_SERVED_PROPERTY] = embed_served
             write_kwargs: dict[str, Any] = {"uuid": row_id, "properties": properties}
             # The key is OMITTED rather than set to None in the waived case: `named_vector(None)`
             # returns None by design, and passing `vector=None` into the client would be a third
