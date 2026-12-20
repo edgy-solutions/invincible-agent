@@ -2901,7 +2901,7 @@ services:
       - method: POST
         path: /decision_subgraph
         identity: get_current_user
-        gate: "can_view (per-IRI, ENABLE_AGENTIC_AUTH-flagged): every class, neighbour and chain node is asked per request"
+        gate: "can_view (per-IRI, always on): every class, neighbour and chain node is asked per request"
         exposes: gated-content
         consumers: [cortex-ui decision-path map]
         class: gated

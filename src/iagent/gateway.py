@@ -15026,11 +15026,10 @@ def _can_read_graph_source(subject: str, source_id: str) -> bool:
 def _can_view_ontology_class(subject: str, iri: str) -> bool:
     """Ask the PDP whether `subject` may SEE ontology class `iri`: the same question, the same
     request body and the same rego (`invincible_agent.ontology.can_view`) engine O's
-    `_can_view_class` asks. Flag off (`ENABLE_AGENTIC_AUTH`) is True; an empty iri is a no and a
+    `_can_view_class` asks. Always on: this gate does not read `ENABLE_AGENTIC_AUTH` (engine O's
+    `_can_view_class` still does). An empty iri is a no and a
     defect here is a no. An authorizer that cannot be reached, answers a non-2xx or answers
     malformed is the outage class: 503, never a no. Env is read at call time."""
-    if os.getenv("ENABLE_AGENTIC_AUTH", "false").lower() not in ("true", "1", "yes"):
-        return True
     if not iri:
         return False
     authorizer = os.getenv("TOPAZ_AUTHORIZER_URL") or os.getenv("TOPAZ_URL") or "http://topaz-svc:8383"
