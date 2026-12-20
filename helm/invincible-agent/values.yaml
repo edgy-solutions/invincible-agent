@@ -336,8 +336,8 @@ global:
     # moves hand-written types to the generated ones, and drops three unused AWS SDK packages.
     # No release tag is cut at this commit, so the tag row records the full sha. The 0.4.12 tag
     # (f28add2e) was cut off master and is not an ancestor of 0b348076, so the lines above do not
-    # carry by ancestry: 7 of the 8 files 0.4.12 changed are byte-identical at 0b348076, and the
-    # eighth (client.ts) moved on.
+    # carry by ancestry: 8 of the 9 files 0.4.12 changed are byte-identical at 0b348076, and the
+    # ninth (client.ts) moved on; counted over 233b4e06..f28add2e, the 0.4.11 to 0.4.12 range.
     # Measured before pinning (2026-12-20, anonymous): the full sha resolves to this digest;
     # `0.4.13`, the short sha, `sha-0b34807` and `master` resolve to nothing; `0.4.12` is
     # eecfe00c (the control).
