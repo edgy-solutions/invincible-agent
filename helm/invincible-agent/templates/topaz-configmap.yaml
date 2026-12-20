@@ -182,12 +182,16 @@ data:
       # catalog URNs and the gate does NOT re-key — cataloging adds the catalog
       # entry + lineage, not a new identity. Grants: interim manual/`asset_grants`
       # (extend grant_sync to documents); catalog-sourced once the arc lands.
+      # `page_reader` holds the docs-page read grants. Only grant_sync's CLI writes it, from
+      # docpage_readers.yaml, and prunes it only against a present, well-formed file. It is a
+      # separate relation so that no sync that prunes `reader` removes it.
       document:
         relations:
           owner: user
           reader: user
+          page_reader: user
         permissions:
-          can_read: reader | owner
+          can_read: reader | owner | page_reader
           can_write: owner
 
       # ADR-0025 ontology-IRI namespace (2026-07-08) — Engine O's ontology
