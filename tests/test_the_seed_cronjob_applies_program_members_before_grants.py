@@ -121,7 +121,16 @@ def test_the_banner_counts_the_syncs_it_ran(mode):
 # the shell's own branches are what is measured.
 _ROOTS = re.compile(r"(?<![\w$./-])/(app|work|overlay-src|overlay|topaz-config)(?=[/\s\"']|$)", re.M)
 _DATA = re.compile(r"^\s*for f in ([\w. ]+); do$", re.M)
-_STUB = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$STUB_LOG\"\n"
+# The stub records its argv. For the docs-page derive it also does the one thing the seed relies
+# on: it writes <policy-dir>/docpage_readers.yaml, so a derive pointed anywhere else leaves the
+# composed dir without the file.
+_STUB = (
+    "#!/bin/sh\n"
+    "printf '%s\\n' \"$*\" >> \"$STUB_LOG\"\n"
+    "if [ \"$1\" = scripts/generate_docpage_readers.py ] && [ \"$2\" = --policy-dir ]; then\n"
+    "  : > \"$3/docpage_readers.yaml\"\n"
+    "fi\n"
+)
 
 
 def _seed_script(mode: str) -> str:
@@ -133,7 +142,8 @@ def _seed_script(mode: str) -> str:
     return scripts[0]
 
 
-def _run_seed(mode: str, tmp_path, *, recipient_readers: bool) -> tuple[int, list[str], str]:
+def _run_seed(mode: str, tmp_path, *, recipient_readers: bool,
+              docpage_readers: bool = False) -> tuple[int, list[str], str]:
     root = tmp_path.as_posix()
     script = _seed_script(mode)
     (tmp_path / "app" / "policy").mkdir(parents=True)
@@ -148,6 +158,8 @@ def _run_seed(mode: str, tmp_path, *, recipient_readers: bool) -> tuple[int, lis
             (overlay / f).write_text("{}\n", encoding="utf-8")
         if recipient_readers:
             (overlay / "recipient_readers.yaml").write_text("{}\n", encoding="utf-8")
+        if docpage_readers:
+            (overlay / "docpage_readers.yaml").write_text("{}\n", encoding="utf-8")
     stub_dir = tmp_path / "stub-bin"
     stub_dir.mkdir()
     (stub_dir / "python").write_text(_STUB, encoding="utf-8", newline="\n")
@@ -155,7 +167,11 @@ def _run_seed(mode: str, tmp_path, *, recipient_readers: bool) -> tuple[int, lis
     log = tmp_path / "argv.log"
     env = {**os.environ, "PATH": f"{stub_dir}{os.pathsep}{os.environ.get('PATH', '')}",
            "STUB_LOG": log.as_posix()}
-    r = subprocess.run(["sh", "-c", _ROOTS.sub(lambda m: f"{root}/{m.group(1)}", script)],
+    # Run from a file, not `sh -c <script>`: Git for Windows' sh drops a -c argument past ~8K
+    # characters, and the overlay-mode script with the temporary root substituted is longer.
+    seed = tmp_path / "seed.sh"
+    seed.write_text(_ROOTS.sub(lambda m: f"{root}/{m.group(1)}", script), encoding="utf-8", newline="\n")
+    r = subprocess.run(["sh", seed.as_posix()],
                        capture_output=True, text=True, encoding="utf-8", env=env)
     ran = [ln.split()[0].rsplit("/", 1)[-1].removesuffix(".py")
            for ln in (log.read_text(encoding="utf-8").splitlines() if log.exists() else []) if ln.strip()]
@@ -170,8 +186,12 @@ _RUN_CASES = [("image", True), ("configMap", True), ("configMap", False), ("git"
 def test_recipient_reader_sync_runs_exactly_when_the_overlay_has_the_file(tmp_path, mode, present):
     rc, ran, stderr = _run_seed(mode, tmp_path, recipient_readers=present)
     assert rc == 0, f"{mode} mode: the script exited {rc}: {stderr[-1500:]}"
-    # Control: the stub really stood in for python, and the run reached the last leg.
-    assert ran[:1] == ["validate_policy"] and ran[-1:] == ["capability_grant_sync"], ran
+    # Control: the stub really stood in for python, and the run reached the last leg. In the overlay
+    # modes the docs-page readers are derived into the composed dir first, so validate_policy reads
+    # them too; image mode derives nothing.
+    first = ["validate_policy"] if mode == "image" else ["generate_docpage_readers", "validate_policy"]
+    assert ran[:len(first)] == first and ran[-1:] == ["capability_grant_sync"], ran
+    assert ran.count("generate_docpage_readers") == (0 if mode == "image" else 1), ran
     assert ("recipient_reader_sync" in ran) is present, (
         f"{mode} mode, recipient_readers.yaml {'present' if present else 'absent'}: ran {ran}")
     skipped = "recipient_reader_sync skipped" in stderr
@@ -179,3 +199,42 @@ def test_recipient_reader_sync_runs_exactly_when_the_overlay_has_the_file(tmp_pa
     if mode != "image":
         copied = (tmp_path / "work" / "policy" / "recipient_readers.yaml").exists()
         assert copied is present, f"{mode} mode: the composed policy dir {'lacks' if present else 'has'} the file"
+
+
+# ── ADDED 2026-12-20: THE DOCS-PAGE DERIVE, RUN (gov, #867: T1 and T2 survived the text seals) ──
+# The text seals read that the guard and the derive are in the script. A guard that never fires
+# (T1) and a derive without --policy-dir (T2, which reads and writes the image's copies) both
+# kept every one of them green. So both run here, through the same stub.
+_OVERLAY_MODES = ["configMap", "git"]
+
+
+def _derive_calls(tmp_path) -> list[str]:
+    log = tmp_path / "argv.log"
+    lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    return [ln for ln in lines if ln.split() and ln.split()[0].endswith("generate_docpage_readers.py")]
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="sh not installed")
+@pytest.mark.parametrize("mode", _OVERLAY_MODES)
+def test_an_overlay_that_ships_docpage_readers_is_refused_before_any_leg(tmp_path, mode):
+    rc, ran, stderr = _run_seed(mode, tmp_path, recipient_readers=True, docpage_readers=True)
+    assert rc == 2, f"{mode} mode: an overlay with docpage_readers.yaml exited {rc}, expected 2"
+    assert "FATAL: overlay contains docpage_readers.yaml" in stderr, f"{mode} mode: no FATAL line: {stderr[-800:]}"
+    assert ran == [], f"{mode} mode: the refused run still called {ran}"
+    assert not (tmp_path / "work" / "policy" / "docpage_readers.yaml").exists(), (
+        f"{mode} mode: the refused run left a docpage_readers.yaml in the composed dir")
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="sh not installed")
+@pytest.mark.parametrize("mode", list(_MODES))
+def test_the_seed_derives_the_docpage_readers_into_the_composed_dir(tmp_path, mode):
+    # Also the control for the refusal above: the same overlay without the file runs to the end.
+    rc, ran, stderr = _run_seed(mode, tmp_path, recipient_readers=True)
+    assert rc == 0, f"{mode} mode: the script exited {rc}: {stderr[-1500:]}"
+    derived = tmp_path / "work" / "policy" / "docpage_readers.yaml"
+    if mode == "image":
+        assert _derive_calls(tmp_path) == [] and not derived.exists(), f"image mode derived: {ran}"
+        return
+    want = f"scripts/generate_docpage_readers.py --policy-dir {tmp_path.as_posix()}/work/policy"
+    assert _derive_calls(tmp_path) == [want], f"{mode} mode: the derive ran as {_derive_calls(tmp_path)}"
+    assert derived.exists(), f"{mode} mode: the composed dir has no docpage_readers.yaml after the derive"
