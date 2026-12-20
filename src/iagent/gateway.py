@@ -3231,6 +3231,7 @@ _PCN_DASHBOARD_COLUMNS = [
 
 @app.get("/instances_by_property")
 async def instances_by_property_dashboard(
+    request: Request,
     state: str = "dispatchQualification",
     current_user: User = Depends(get_current_user),
 ):
@@ -3240,10 +3241,14 @@ async def instances_by_property_dashboard(
     renderer receives only the archetype shape."""
     if state not in _PCN_STATE_VOCABULARY:
         raise HTTPException(status_code=400, detail={"error": "unknown_state", "state_vocabulary": _PCN_STATE_VOCABULARY})
+    # Engine O gates each part on the VERIFIED caller too, so it is sent the CALLER'S OWN bearer,
+    # forwarded as-is (never minted); a call without it is read there as anonymous and gets no part.
+    caller_bearer = _user_bearer(request)
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
             rr = await client.post(
                 f"{_DAGSONTOLOGY_SVC_URL}/instances_by_property", json={"disposition_state": state},
+                **({"headers": {"Authorization": f"Bearer {caller_bearer}"}} if caller_bearer else {}),
             )
             rr.raise_for_status()
     except Exception as exc:

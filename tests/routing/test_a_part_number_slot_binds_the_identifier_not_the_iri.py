@@ -239,7 +239,7 @@ _BOUND = {"outcome": "exact", "spoken": "x", "instance_id": IRI, "matched_on": "
 
 
 def _docs(eo, monkeypatch):
-    async def _page(spoken, query):
+    async def _page(spoken, query, memo=None):
         return dict(_BOUND)
 
     monkeypatch.setattr(eo, "_docs_pool_applies", lambda *a, **k: True)
