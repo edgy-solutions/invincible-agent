@@ -23,7 +23,7 @@ gates a node on its own uri (`fetch_content` in `agent_fleet/neo4j_expert/servic
 order generalizes both.
 
 **A declared access label is not a second gate.** A store may declare an access scope on each piece
-as a label; the playbook structure contract does (doc-tools `docs/contracts/playbook-structure.md`).
+as a label; the playbook structure contract does (`doc-tools/docs/contracts/playbook-structure.md`).
 The gate on this page is `can_read` on the source document, and nothing else decides a read. How a
 declared label relates to that check is *unruled*.
 
