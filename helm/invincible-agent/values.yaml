@@ -358,6 +358,15 @@ global:
     "ghcr.io/edgy-solutions/mirror/mc": "sha256:ee1e889d7bda12996f0ec8b2bf49bb25361c374cb2b2611ad31737d93200be68"
     # 26.6.4 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
     "quay.io/keycloak/keycloak": "sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4"
+  # The tag each OWN pin (`ghcr.io/edgy-solutions/`) in `imageDigests` was read at. The release job
+  # resolves each one, read-only and before any login, and fails on a mismatch, so a re-pin changes
+  # the digest row and its tag row together. No template reads this key.
+  imageDigestTags:
+    "ghcr.io/edgy-solutions/dag-tools/central-gateway": "0.20.0"
+    "ghcr.io/edgy-solutions/dag-tools/user-deployment": "0.20.0"
+    "ghcr.io/edgy-solutions/pub-tools": "sha-1aa2cbe"
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "0.4.12"
+    "ghcr.io/edgy-solutions/mirror/mc": "RELEASE.2025-08-13T08-35-41Z"
   imagePullPolicy: IfNotPresent
   # -- Suffix for internal K8s service resolution (e.g., .default.svc.cluster.local)
   clusterDomain: ""

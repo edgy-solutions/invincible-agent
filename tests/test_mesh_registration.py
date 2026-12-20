@@ -1,16 +1,15 @@
-"""Tests for ``agent_fleet.utils.mesh_registration`` (ADR-0004 Step D.1).
+"""Tests for ``agent_fleet.utils.mesh_registration``: the switch, and the one writer.
 
-Same skip-default / fail-soft / payload-contract semantics as the SDK's
-``MeshTool`` lifespan, packaged for engines that don't go through the SDK.
-
-We mock the ``datahub`` package the same way ``tests/test_core.py`` in
-``iagent-mesh-sdk`` does — by stuffing fake modules into ``sys.modules``
-before the helper performs its lazy import.
+Registration is off unless ``MESH_REGISTER_ON_STARTUP`` says so. When it is on, the
+mesh-registrar is the only writer. With no ``MESH_REGISTRAR_URL`` the result is the named
+"unregistered" failure, for an engine and for a presentation alike, and nothing is sent to
+DataHub: the direct emit that used to run there is deleted (the architect via Chris,
+2026-12-18).
 """
 
 from __future__ import annotations
 
-import json
+import ast
 import sys
 import types
 from pathlib import Path
@@ -25,59 +24,38 @@ if str(_REPO) not in sys.path:
 
 from agent_fleet.utils import mesh_registration  # noqa: E402
 
+_SRC = (_REPO / "agent_fleet" / "utils" / "mesh_registration.py").read_text(encoding="utf-8")
+
 
 # ---------------------------------------------------------------------------
-# Fake acryl-datahub classes — capture-only stand-ins
+# A DataHub emitter that records being built. Nothing may build it.
 # ---------------------------------------------------------------------------
-class _FakeEmittedMcp:
-    def __init__(self, entityUrn=None, aspect=None, **kwargs):
-        self.entityUrn = entityUrn
-        self.aspect = aspect
-
-
-class _FakeMlModelProps:
-    def __init__(self, description=None, customProperties=None, **kwargs):
-        self.description = description
-        self.customProperties = customProperties or {}
-
-
 class _FakeEmitter:
     instances: list = []
 
     def __init__(self, gms_server=None, token=None, **kwargs):
-        self.gms_server = gms_server
-        self.token = token
-        self.emitted: list = []
         _FakeEmitter.instances.append(self)
 
     def emit(self, mcp):
-        self.emitted.append(mcp)
+        raise AssertionError("a registration wrote to DataHub directly")
 
 
 @pytest.fixture
-def fake_datahub(monkeypatch):
-    """Inject fake ``datahub.*`` modules so the helper's lazy import resolves."""
+def datahub_is_importable(monkeypatch):
+    """A working ``datahub`` package and a configured GMS: everything the deleted direct
+    emit needed in order to run."""
     _FakeEmitter.instances = []
-
-    mcp_mod = types.ModuleType("datahub.emitter.mcp")
-    mcp_mod.MetadataChangeProposalWrapper = _FakeEmittedMcp
-
-    rest_mod = types.ModuleType("datahub.emitter.rest_emitter")
-    rest_mod.DatahubRestEmitter = _FakeEmitter
-
-    schema_mod = types.ModuleType("datahub.metadata.schema_classes")
-    schema_mod.MLModelPropertiesClass = _FakeMlModelProps
-
-    parent = types.ModuleType("datahub")
-    parent_emitter = types.ModuleType("datahub.emitter")
-    parent_metadata = types.ModuleType("datahub.metadata")
-
-    monkeypatch.setitem(sys.modules, "datahub", parent)
-    monkeypatch.setitem(sys.modules, "datahub.emitter", parent_emitter)
-    monkeypatch.setitem(sys.modules, "datahub.metadata", parent_metadata)
-    monkeypatch.setitem(sys.modules, "datahub.emitter.mcp", mcp_mod)
-    monkeypatch.setitem(sys.modules, "datahub.emitter.rest_emitter", rest_mod)
-    monkeypatch.setitem(sys.modules, "datahub.metadata.schema_classes", schema_mod)
+    mods = {name: types.ModuleType(name) for name in (
+        "datahub", "datahub.emitter", "datahub.metadata", "datahub.emitter.mcp",
+        "datahub.emitter.rest_emitter", "datahub.metadata.schema_classes",
+    )}
+    mods["datahub.emitter.mcp"].MetadataChangeProposalWrapper = lambda **k: k
+    mods["datahub.emitter.rest_emitter"].DatahubRestEmitter = _FakeEmitter
+    mods["datahub.metadata.schema_classes"].MLModelPropertiesClass = lambda **k: k
+    for name, mod in mods.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+    monkeypatch.setenv("DATAHUB_GMS_URL", "http://fake-gms:8080")
+    monkeypatch.setenv("DATAHUB_TOKEN", "fake-token")
 
 
 # ---------------------------------------------------------------------------
@@ -108,7 +86,7 @@ def test_skips_when_register_env_unset(monkeypatch, caplog):
         mesh_registration.register_engine_to_mesh(**_call_kwargs())
 
     assert any(
-        "Skipping DataHub registration" in r.getMessage() for r in caplog.records
+        "Skipping mesh registration" in r.getMessage() for r in caplog.records
     )
 
 
@@ -117,187 +95,120 @@ def test_only_explicit_truthy_values_enable_registration(monkeypatch, val, caplo
     """Only ``true|1|yes|on`` (case-insensitive) actually enable. Anything
     else — including unrecognized strings — is treated as opt-out."""
     monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", val)
-    monkeypatch.setenv("DATAHUB_GMS_URL", "http://datahub-gms:8080")
+    monkeypatch.setenv("MESH_REGISTRAR_URL", "http://stub-registrar")
 
     with caplog.at_level("INFO", logger="mesh_registration"):
         mesh_registration.register_engine_to_mesh(**_call_kwargs())
 
     assert any(
-        "Skipping DataHub registration" in r.getMessage() for r in caplog.records
+        "Skipping mesh registration" in r.getMessage() for r in caplog.records
     )
 
 
 # ---------------------------------------------------------------------------
-# Missing GMS URL — clear warning, no crash
+# No registrar configured: the named "unregistered" failure, and no other writer
 # ---------------------------------------------------------------------------
-def test_missing_gms_url_warns_and_returns(monkeypatch, caplog):
+def _presentation_kwargs():
+    return {
+        "name": "a_test_presentation",
+        "description": "test presentation",
+        "subject_uri": "mesh:AgentResponse",
+        "object_uri": "mesh:Table",
+        "archetype": "table",
+    }
+
+
+_REGISTRATIONS = [
+    pytest.param(
+        lambda: mesh_registration.register_engine_to_mesh(**_call_kwargs()),
+        "mesh:analyzeWithCodeAgent", "engine_a_test", id="engine",
+    ),
+    pytest.param(
+        lambda: mesh_registration.register_presentation_to_mesh(**_presentation_kwargs()),
+        "mesh:rendersAs", "a_test_presentation", id="presentation",
+    ),
+]
+
+
+@pytest.mark.parametrize("register, verb, component", _REGISTRATIONS)
+def test_no_registrar_is_the_named_unregistered_failure(
+    datahub_is_importable, monkeypatch, caplog, register, verb, component
+):
+    """Registration on, no MESH_REGISTRAR_URL, and DataHub fully reachable: the result is
+    the failure, it names its cause, the log line is the SDK's own UNREGISTERED
+    announcement, and no DataHub emitter is built."""
     monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
-    monkeypatch.delenv("DATAHUB_GMS_URL", raising=False)
+    monkeypatch.delenv("MESH_REGISTRAR_URL", raising=False)
+    # Start from an empty readiness record, so an entry found afterwards is this call's.
+    monkeypatch.setitem(mesh_registration._REG_STATE, "components", {})
 
-    with caplog.at_level("WARNING", logger="mesh_registration"):
-        mesh_registration.register_engine_to_mesh(**_call_kwargs())
+    with caplog.at_level("ERROR", logger="mesh_registration"):
+        result = register()
 
-    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-    assert any("DATAHUB_GMS_URL" in r.getMessage() for r in warnings)
-
-
-# ---------------------------------------------------------------------------
-# Missing acryl-datahub package — clear warning, no crash
-# ---------------------------------------------------------------------------
-def test_missing_acryl_datahub_warns_and_returns(monkeypatch, caplog):
-    monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
-    monkeypatch.setenv("DATAHUB_GMS_URL", "http://datahub-gms:8080")
-
-    # Force the ``from datahub...`` block to raise ImportError.
-    for mod_name in [
-        "datahub", "datahub.emitter", "datahub.emitter.mcp",
-        "datahub.emitter.rest_emitter", "datahub.metadata",
-        "datahub.metadata.schema_classes",
-    ]:
-        monkeypatch.delitem(sys.modules, mod_name, raising=False)
-
-    real_import = __builtins__["__import__"] if isinstance(__builtins__, dict) else __builtins__.__import__
-
-    def _refuse(name, *args, **kwargs):
-        if name.startswith("datahub"):
-            raise ImportError(f"refusing {name} for this test")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr("builtins.__import__", _refuse)
-
-    with caplog.at_level("WARNING", logger="mesh_registration"):
-        mesh_registration.register_engine_to_mesh(**_call_kwargs())
-
-    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-    assert any("acryl-datahub is not installed" in r.getMessage() for r in warnings)
-
-
-# ---------------------------------------------------------------------------
-# Happy path — emits one MCP with the full predicate payload
-# ---------------------------------------------------------------------------
-def test_emits_full_predicate_payload(fake_datahub, monkeypatch, caplog):
-    monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
-    monkeypatch.setenv("DATAHUB_GMS_URL", "http://fake-gms:8080")
-    monkeypatch.setenv("DATAHUB_TOKEN", "fake-token")
-
-    with caplog.at_level("INFO", logger="mesh_registration"):
-        mesh_registration.register_engine_to_mesh(
-            **_call_kwargs(
-                verb="mro:applyDiagnostics",
-                input_uri="mro:Symptom",
-                output_uri="mro:FaultReport",
-                verb_synonyms=["diagnose", "troubleshoot"],
-                owner_persona="MECHANIC",
-                cost_class="medium",
-                requires_human_approval=True,
-                version="1.2.3",
-            )
-        )
-
-    assert _FakeEmitter.instances, "expected exactly one emitter constructed"
-    emitter = _FakeEmitter.instances[0]
-    assert emitter.gms_server == "http://fake-gms:8080"
-    assert emitter.token == "fake-token"
-    assert len(emitter.emitted) == 1
-
-    mcp = emitter.emitted[0]
-    assert mcp.entityUrn == "urn:li:mlModel:(urn:li:dataPlatform:mesh,engine_a_test,PROD)"
-
-    props = mcp.aspect.customProperties
-    assert props["mesh_is_registration"] == "true"
-    assert props["mesh_tool_kind"] == "Engine"  # distinguishes from SDK MeshTool
-    assert props["mesh_verb_iri"] == "mro:applyDiagnostics"
-    assert json.loads(props["mesh_verb_synonyms"]) == ["diagnose", "troubleshoot"]
-    assert props["mesh_input_uri"] == "mro:Symptom"
-    assert props["mesh_output_uri"] == "mro:FaultReport"
-    assert props["mesh_namespace_authority"] == "domain"  # mro: -> domain
-    assert props["mesh_owner_persona"] == "MECHANIC"
-    assert props["mesh_cost_class"] == "medium"
-    assert props["mesh_requires_human_approval"] == "true"
-    assert props["mesh_endpoint_url"] == "http://engine-a:8081/analyze"
-    # Per ADR-0009: domains default to empty list (domain-agnostic) when
-    # the caller omits the field.
-    assert json.loads(props["mesh_domains"]) == []
-    assert json.loads(props["mesh_openapi_schema"]) == {}
-    assert props["mesh_sdk_version"] == "0.0.0"  # engine emit, not SDK
-    assert props["mesh_tool_version"] == "1.2.3"
-
-
-def test_domains_field_is_published(fake_datahub, monkeypatch):
-    """Per ADR-0009: ``domains`` list survives round-trip through DataHub
-    customProperties as a JSON-encoded array string."""
-    monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
-    monkeypatch.setenv("DATAHUB_GMS_URL", "http://fake-gms:8080")
-
-    mesh_registration.register_engine_to_mesh(
-        **_call_kwargs(domains=["MAINTENANCE", "MANUFACTURING"])
+    # NOT A COMPONENT. Nothing was written anywhere, so the readiness record must hold no
+    # entry for it: an entry of "registered" would report the process ready on no write.
+    assert component not in mesh_registration.registration_status()["components"], (
+        mesh_registration.registration_status()
     )
 
-    props = _FakeEmitter.instances[0].emitted[0].aspect.customProperties
-    assert json.loads(props["mesh_domains"]) == ["MAINTENANCE", "MANUFACTURING"]
+    assert isinstance(result, mesh_registration.RegistrationResult)
+    assert result.succeeded is False and not result
+    assert result.verb == verb
+    assert result.reason == f"unregistered ({mesh_registration.NO_REGISTRAR_REASON})"
+    assert "MESH_REGISTRAR_URL" in result.reason
+    assert _FakeEmitter.instances == [], "a registration built a DataHub emitter"
+    lines = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert any("UNREGISTERED" in m and component in m and "MESH_REGISTRAR_URL" in m for m in lines), lines
 
 
-def test_id_namespaces_field_is_published(fake_datahub, monkeypatch):
-    """The DataHub fallback's audit record carries the identifier namespaces the engine
-    claims, as a JSON array of prefixes -- never a string's characters."""
+@pytest.mark.parametrize("register, verb, component", _REGISTRATIONS)
+def test_an_empty_registrar_url_is_no_registrar(datahub_is_importable, monkeypatch, register, verb, component):
     monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
-    monkeypatch.setenv("DATAHUB_GMS_URL", "http://fake-gms:8080")
-
-    mesh_registration.register_engine_to_mesh(
-        **_call_kwargs(id_namespaces=["HAZ-", "CSI-"])
-    )
-
-    props = _FakeEmitter.instances[0].emitted[0].aspect.customProperties
-    assert json.loads(props["mesh_id_namespaces"]) == ["HAZ-", "CSI-"]
+    monkeypatch.setenv("MESH_REGISTRAR_URL", "")
+    result = register()
+    assert result is not None and result.succeeded is False
+    assert _FakeEmitter.instances == []
 
 
-def test_mesh_prefix_resolves_to_platform_authority(fake_datahub, monkeypatch):
+def test_with_a_registrar_the_same_engine_call_registers(datahub_is_importable, monkeypatch):
+    """THE CONTROL. The arm above fails for want of a registrar and for nothing else: give
+    the same call a registrar that accepts and it succeeds, still without DataHub."""
     monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
-    monkeypatch.setenv("DATAHUB_GMS_URL", "http://fake-gms:8080")
+    monkeypatch.setenv("MESH_REGISTRAR_URL", "http://stub-registrar")
+    sent: list = []
 
-    mesh_registration.register_engine_to_mesh(**_call_kwargs(verb="mesh:foo"))
+    class _Ok:
+        registered = True
 
-    props = _FakeEmitter.instances[0].emitted[0].aspect.customProperties
-    assert props["mesh_namespace_authority"] == "platform"
+        def announcement(self, component):
+            return f"registered {component}"
 
+    def _send(url, manifest, **_k):
+        sent.append((url, dict(manifest)))
+        return _Ok()
 
-def test_unknown_prefix_resolves_to_domain_authority(fake_datahub, monkeypatch):
-    """Per ADR-0005 default: anything not in ``mesh:`` is a domain namespace."""
-    monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
-    monkeypatch.setenv("DATAHUB_GMS_URL", "http://fake-gms:8080")
-
-    mesh_registration.register_engine_to_mesh(
-        **_call_kwargs(verb="future-domain:doStuff")
-    )
-
-    props = _FakeEmitter.instances[0].emitted[0].aspect.customProperties
-    assert props["mesh_namespace_authority"] == "domain"
+    monkeypatch.setattr(mesh_registration, "register_with_mesh", _send)
+    result = mesh_registration.register_engine_to_mesh(**_call_kwargs())
+    assert result.succeeded is True
+    assert len(sent) == 1 and sent[0][0].startswith("http://stub-registrar")
+    assert _FakeEmitter.instances == []
 
 
-# ---------------------------------------------------------------------------
-# Emit failure must not crash the engine (ADR-0006 fail-soft)
-# ---------------------------------------------------------------------------
-def test_emit_failure_is_swallowed(fake_datahub, monkeypatch, caplog):
-    monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
-    monkeypatch.setenv("DATAHUB_GMS_URL", "http://fake-gms:8080")
-
-    class _ExplodingEmitter(_FakeEmitter):
-        def emit(self, mcp):
-            raise RuntimeError("DataHub unreachable")
-
-    monkeypatch.setattr(
-        sys.modules["datahub.emitter.rest_emitter"],
-        "DatahubRestEmitter",
-        _ExplodingEmitter,
-    )
-
-    # The call must complete without raising.
-    with caplog.at_level("WARNING", logger="mesh_registration"):
-        mesh_registration.register_engine_to_mesh(**_call_kwargs())
-
-    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-    assert any(
-        "Failed to register" in r.getMessage()
-        and "DataHub unreachable" in r.getMessage()
-        for r in warnings
-    )
+def test_the_module_cannot_reach_datahub_at_all():
+    """The structural half. The behaviour arms cover two entry points; this reads the
+    source, so a third writer added later is caught as well: the module imports nothing
+    from ``datahub`` and never reads the GMS address or its token."""
+    tree = ast.parse(_SRC)
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.add(node.module or "")
+    assert not [m for m in imported if m.split(".")[0] == "datahub"], imported
+    read = {
+        n.value for n in ast.walk(tree)
+        if isinstance(n, ast.Constant) and isinstance(n.value, str)
+        and n.value in ("DATAHUB_GMS_URL", "DATAHUB_TOKEN")
+    }
+    assert read == set(), f"the module reads {sorted(read)}"

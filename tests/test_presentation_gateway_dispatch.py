@@ -1,30 +1,26 @@
-"""PRESENTATIONS GO THROUGH THE GATEWAY — and the fallback admits what it is.
+"""PRESENTATIONS GO THROUGH THE GATEWAY — and through nothing else.
 
-WHY THE FALLBACK IS THE DANGEROUS PART. Per ADR-0006 §Addendum the mesh-registrar
-is SOLE WRITER of predicate edges into Neo4j + Weaviate. A presentation that goes
-through it lands a rendersAs row; one that falls back to direct DataHub emit lands
-an AUDIT RECORD and nothing else -- the DataHub->Weaviate materialiser was retired
-2026-06-13, so those emissions reach nothing.
-
-So a SILENT fallback rebuilds this arc's founding failure exactly:
+Per ADR-0006 §Addendum the mesh-registrar is SOLE WRITER of predicate edges into Neo4j +
+Weaviate. A presentation that goes through it lands a rendersAs row. There used to be a
+fallback: a presentation the gateway did not accept was emitted straight to DataHub, which
+landed an AUDIT RECORD and nothing else -- the DataHub->Weaviate materialiser was retired
+2026-06-13, so those emissions reached nothing. A silent fallback of that kind rebuilds
+this arc's founding failure exactly:
 
     gateway refuses -> engine emits direct -> log says registered -> rendersAs
     stays 0 -> three components report success while nothing is written.
 
-That is the same shape as doc-tools' linker returning SUCCESS on a 401 skip, and
-as `outbound_auth_headers` sending token-less on mint failure. A fallback that
-does not announce its own degradation is a dead path dressed as a working one.
+That fallback is deleted (the architect via Chris, 2026-12-18). A refusal is recorded and,
+where time can cure it, retried; with no MESH_REGISTRAR_URL the result is the named
+"unregistered" failure.
 
 WHAT THIS SEALS:
-  * the gateway is TRIED FIRST when MESH_REGISTRAR_URL is set -- it is the writer,
-    and direct emit is not a second writer;
-  * success returns WITHOUT a direct emit, so one registration never produces two
-    DataHub writes with different provenance;
+  * the gateway is the writer, and the module holds no second one;
   * the three refusal CLASSES are discriminated, because they have OPPOSITE
     repairs behind ONE symptom (rendersAs stays 0):
-      - STALE-IMAGE  -> ship the registrar image; direct emit cannot help
-      - REFUSED      -> fix the registration; direct emit records the same bad claim
-      - unreachable  -> network/credential; direct emit is a real stopgap
+      - STALE-IMAGE  -> ship the registrar image
+      - REFUSED      -> fix the registration
+      - unreachable  -> network/credential
   * the IRI convention is inherited: predicate COMPACT, subject/object FULL.
 
 Run: uv run --frozen --with pytest pytest tests/test_presentation_gateway_dispatch.py -v
@@ -97,12 +93,14 @@ def test_the_two_422_classes_are_NOT_the_same():
 
 @pytest.mark.parametrize("status", [None, 500, 502, 503])
 def test_non_422_failures_are_unreachable(status):
-    """Transport and credential failures are the ONLY class where direct emit is
-    a genuine stopgap, so they must not be conflated with a refusal."""
+    """Transport and credential failures are their own class, repaired at the network or
+    the mint, so they must not be conflated with a refusal. There is no direct emit to fall
+    back on, and the detail no longer offers one."""
     m = _mod()
     cls, detail = m._classify_gateway_refusal(status, "connection refused")
     assert cls == "gateway-unreachable"
-    assert "stopgap" in detail
+    assert "REPAIR: network or mint" in detail
+    assert "stopgap" not in detail
 
 
 # ── the dispatch: gateway first, and success writes ONCE ───────────────────
@@ -191,6 +189,51 @@ def test_a_refusal_returns_its_CLASS_not_a_bare_false(monkeypatch):
     assert out[0] == "gateway-rejected-STALE-IMAGE"
 
 
+def test_a_REFUSED_presentation_ends_there_and_never_blames_a_missing_registrar(monkeypatch):
+    """A registrar IS set and a current gateway refuses the manifest. The call ends at the
+    refusal: it returns None, records the component failed, starts no retry, and never
+    reaches the no-registrar ending, whose line ("MESH_REGISTRAR_URL is not set") names the
+    opposite repair from the reason class logged just above it."""
+    import logging
+
+    m = _mod()
+    _stub_transport(monkeypatch, m, registered=False, status_code=422,
+                    reason="Contract D: output_uri not found as :OntologyClass")
+    monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
+    monkeypatch.setenv("MESH_REGISTRAR_URL", "http://r:8080")
+    for key, empty in (("components", {}), ("status", m._REG_PENDING), ("last_error", None)):
+        monkeypatch.setitem(m._REG_STATE, key, empty)
+    retries = []
+    monkeypatch.setattr(m, "_start_retry", lambda name, attempt: retries.append(name))
+
+    lines = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record):
+            lines.append(record.getMessage())
+
+    handler = _Capture(level=logging.DEBUG)
+    m.logger.addHandler(handler)
+    try:
+        out = m.register_presentation_to_mesh(
+            name="p_refused", description="d",
+            subject_uri=f"{_MESH}OwnershipFact",
+            object_uri=f"{_MESH}KnowledgeDocument",
+            archetype="KNOWLEDGE_DOCUMENT",
+        )
+    finally:
+        m.logger.removeHandler(handler)
+
+    assert out is None, f"a refused presentation returned {out!r}"
+    # THE CONTROL: the refusal was reached and reported, so the absence below is not the
+    # absence of every line.
+    assert any("gateway-rejected-REFUSED" in line and "p_refused" in line for line in lines), lines
+    assert not any(m.NO_REGISTRAR_REASON in line for line in lines), lines
+    assert not any("UNREGISTERED" in line for line in lines), lines
+    assert m.registration_status()["components"]["p_refused"] == m._REG_FAILED
+    assert retries == [], "a refusal no wait can cure was retried"
+
+
 def test_a_transport_exception_does_not_escape(monkeypatch):
     """Registration failure must never crash the engine (ADR-0006): serving
     continues, the verb simply does not route."""
@@ -217,34 +260,19 @@ def test_a_transport_exception_does_not_escape(monkeypatch):
     assert out[0] == "gateway-unreachable"
 
 
-# ── the retirement trigger must stay findable ──────────────────────────────
+# ── the fallback is retired, and stays retired ─────────────────────────────
 
-def test_the_fallback_carries_a_RETIREMENT_TRIGGER():
-    """A fallback with no removal condition becomes permanent, and a permanent
-    fallback is what ADR-0006's preserved linker turned into: months of SUCCESS
-    while writing nothing. This pins that the condition and its check survive
-    refactoring — delete the trigger and this goes red."""
+def test_the_fallback_is_GONE_and_its_trigger_with_it():
+    """The fallback carried a RETIREMENT TRIGGER so that it could not become permanent.
+    It was retired by ruling, so the trigger went with it. What must not happen is the
+    trigger text going while the emit stays, or the emit coming back: the module names
+    no DataHub emitter and reads no GMS address."""
     src = _SRC.read_text(encoding="utf-8")
-    assert "RETIREMENT TRIGGER" in src, "the fallback lost its removal condition"
-    assert "manifest_species" in src, "the trigger lost the fact it checks"
-    assert "kubectl" in src, "the trigger lost the command that checks it"
-
-
-def test_the_trigger_does_NOT_key_on_a_log_line():
-    """THE REGRESSION ARM, from a trigger that shipped dead on arrival.
-
-    The first version required `kubectl logs | grep "VIA GATEWAY"`. This
-    module's logger propagated to a root uvicorn had replaced, so engine-f
-    registered ten presentations through the gateway and printed nothing — the
-    condition could not be observed even when it was TRUE, which makes it not a
-    condition. A trigger must key on a fact a server states about itself, not on
-    a string a logger might swallow.
-    """
-    src = _SRC.read_text(encoding="utf-8")
-    trigger = src.split("RETIREMENT TRIGGER", 1)[1].split("WHY A TRIGGER", 1)[0]
-    assert "grep" not in trigger or "manifest_species" in trigger, (
-        "the retirement condition is grep-on-logs again — it cannot be observed "
-        "when the logger is silent, which is exactly how it shipped dead"
+    assert "RETIREMENT TRIGGER" not in src
+    assert "import DatahubRestEmitter" not in src
+    assert 'getenv("DATAHUB_GMS_URL")' not in src and 'getenv("DATAHUB_TOKEN")' not in src
+    assert "_no_registrar(_PREDICATE_RENDERS_AS, name)" in src, (
+        "the no-registrar exit of a presentation is no longer the named failure"
     )
 
 
