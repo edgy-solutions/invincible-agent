@@ -9,13 +9,13 @@
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
 | | #850 | at merge | sdk | The fleet pins iagent-mesh SDK v0.9.33 |
-| | #TBD | at merge | saf | Docs-page read grants get their own relation; the seed refuses a tree without the readers file |
+| | #868 | at merge | saf | Docs-page read grants get their own relation; the seed refuses a tree without the readers file |
 
 - **The fleet pins iagent-mesh SDK v0.9.33** (sdk, #850; the architect via Chris, 2026-12-17). The root and all 16 engine `pyproject.toml` files move from v0.9.32 to v0.9.33, and each lock is regenerated with `uv lock --upgrade-package iagent-mesh`. `domainBroker.meshSdkVersion` moves with the fleet, v0.9.32 -> v0.9.33, and so does the generated capability file's header. 0.9.33 adds to the vectors writer: a write that carries a payload, a presence read, a key rule for rows whose id is already a UUID, and reuse of a stored vector when the embedded text is unchanged. This PR changes no engine code and no adapter; the registrar conversion that uses the new calls is its own PR. Until it lands, the direct-store census lists `write_with_payload` beside `has` as a method the fleet's vectors writer owes the interface; the conversion defines both and must clear the list.
 
 - **The release job compares each own cross-repo pin with its tag** (Lane 1; the architect via Chris, 2026-12-19). `global.imageDigestTags` records the tag each `ghcr.io/edgy-solutions/` row of `imageDigests` was read at, and `scripts/check_own_pins_against_tags.py` resolves each tag anonymously and read-only, before the login step, and fails the release on a mismatch. Own images only; third-party pins are out of scope. No template reads the key.
 
-- **Docs-page read grants get their own relation; the seed refuses a tree without the readers file** (saf, #TBD; the architect via Chris, 2026-12-19). The Topaz manifest's `document` type gains `page_reader`, and `can_read` becomes `reader | owner | page_reader`. grant_sync's CLI writes the docs-page read grants from `docpage_readers.yaml` to `page_reader` and prunes them only against a present, well-formed file. The `reader` prune never lists `page_reader`, so a run from any tree leaves them alone. An absent readers file exits 6 and one naming no page exits 2, both before any write. Roll note: the manifest must declare `page_reader` before the seed writes it.
+- **Docs-page read grants get their own relation; the seed refuses a tree without the readers file** (saf, #868; the architect via Chris, 2026-12-19). The Topaz manifest's `document` type gains `page_reader`, and `can_read` becomes `reader | owner | page_reader`. grant_sync's CLI writes the docs-page read grants from `docpage_readers.yaml` to `page_reader` and prunes them only against a present, well-formed file. The `reader` prune never lists `page_reader`, so a run from any tree leaves them alone. An absent readers file exits 6 and one naming no page exits 2, both before any write. Roll note: the manifest must declare `page_reader` before the seed writes it.
 
 ## 0.4.103 — 2026-12-17
 
