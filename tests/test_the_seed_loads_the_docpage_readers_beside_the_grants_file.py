@@ -12,6 +12,9 @@
   8. STALE TREE a `reader` prune from a tree that does not name the page never deletes `page_reader`.
   9. READBACK  a page grant that does not resolve can_read returns 4.
   10. MANIFEST the chart's `document` type declares `page_reader` and can_read includes it; dataset is unchanged.
+  11. PAGE ONLY the page sync deletes `page_reader` rows only: a `document#reader` row survives,
+               whether or not the readers file names its person or page.
+  12. OBJECTS the page sync sets a `user` object for every grantee and a `document` object per page.
 """
 from __future__ import annotations
 
@@ -215,3 +218,44 @@ def test_10_the_manifest_declares_page_reader_and_dataset_is_unchanged():
     assert document["relations"]["page_reader"] == "user"
     assert "page_reader" in document["permissions"]["can_read"]
     assert dataset["permissions"]["can_read"] == "reader | owner"
+
+
+class _DeleteLog(_PageFake):
+    """The fake, recording every relation the sync deletes."""
+
+    def __init__(self):
+        super().__init__()
+        self.deleted: list = []
+
+    def delete_relation(self, rel):
+        self.deleted.append(rel)
+        super().delete_relation(rel)
+
+
+def test_11_the_page_sync_deletes_page_reader_rows_only():
+    fake = _DeleteLog()
+    other = "http://invincible-agent/docs#other"
+    readers = {
+        _page("a@x", "reader"),                                  # the file names the person and page
+        _page("r@x", "reader"),                                  # the file names neither the person nor the grant
+        DirRelation("document", other, "reader", "user", "r@x"), # a page the file does not name
+    }
+    fake.relations |= readers | {_page("old@x")}
+    grants = [gs.GrantRecord("a@x", PAGE, "seed", "t", kind="document")]
+    gs.sync_page_readers(fake, grants)
+    assert readers <= fake.relations                             # every reader row survives
+    assert fake.deleted == [_page("old@x")]                      # control: the stale page grant is pruned
+    assert _page("a@x") in fake.relations
+
+
+def test_12_the_page_sync_sets_a_user_object_per_grantee_and_a_document_per_page():
+    fake = _PageFake()
+    two = "http://invincible-agent/docs#runbook-y"
+    grants = [gs.GrantRecord("a@x", PAGE, "seed", "t", kind="document"),
+              gs.GrantRecord("b@x", PAGE, "seed", "t", kind="document"),
+              gs.GrantRecord("a@x", two, "seed", "t", kind="document")]
+    gs.sync_page_readers(fake, grants)
+    assert {o for o in fake.objects if o.type == "user"} == {DirObject("user", "a@x"),
+                                                             DirObject("user", "b@x")}
+    assert {o for o in fake.objects if o.type == "document"} == {DirObject("document", PAGE),
+                                                                 DirObject("document", two)}
