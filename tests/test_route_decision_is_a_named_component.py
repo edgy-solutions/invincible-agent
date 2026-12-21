@@ -106,12 +106,37 @@ def test_fallback_reason_is_present_only_on_a_fallback():
 def _supervisor_statuses() -> set[str]:
     from iagent.defs import dynamic_supervisor as ds
 
-    return {ds._ROUTING_MATCHED, ds._ROUTING_NO_MATCH, ds._ROUTING_INFRA_ERROR}
+    # Derived, not named: a new _ROUTING_ status the supervisor can write must reach the Literal.
+    return {v for k, v in vars(ds).items() if k.startswith("_ROUTING_") and isinstance(v, str)}
 
 
 def test_every_route_status_the_supervisor_writes_is_in_the_literal():
     literal = typing.get_args(RouteDecision.model_fields["route_status"].annotation)
-    assert set(literal) == _supervisor_statuses() | {""}
+    statuses = _supervisor_statuses()
+    assert {"matched", "no_match", "infra_error"} <= statuses
+    assert set(literal) == statuses | {""}
+
+
+def _openapi_over(monkeypatch, existing: dict) -> dict:
+    from iagent import gateway
+
+    base = {"openapi": "3.1.0", "paths": {}, "components": {"schemas": dict(existing)}}
+    monkeypatch.setattr(gateway, "_default_openapi", lambda: json.loads(json.dumps(base)))
+    monkeypatch.setattr(gateway.app, "openapi_schema", None)
+    return gateway.app.openapi()
+
+
+def test_a_same_name_component_with_a_different_schema_is_refused(monkeypatch):
+    with pytest.raises(RuntimeError, match="RouteDecision"):
+        _openapi_over(monkeypatch, {"RouteDecision": {"type": "object", "properties": {}}})
+
+
+def test_a_same_name_component_with_the_same_schema_is_kept(monkeypatch):
+    same = component_schemas()["RouteDecision"]
+    doc = _openapi_over(monkeypatch, {"RouteDecision": same})
+    assert doc["components"]["schemas"]["RouteDecision"] == same
+    for name in component_schemas():
+        assert name in doc["components"]["schemas"], name
 
 
 def _committed() -> dict:
