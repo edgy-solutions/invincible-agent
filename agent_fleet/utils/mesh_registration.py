@@ -1,24 +1,18 @@
 """Engine self-registration for the predicate-graph routing layer
 (iagent ADR-0004 Step D.1).
 
-The iagent-mesh-sdk ``MeshTool`` registers SDK-built tools to DataHub on
-startup so doc-tools' AITool binding plane can materialize them as
-predicate edges in Neo4j. Hardcoded fleet engines (Engine A, E, DA, W,
-etc.) don't use ``MeshTool`` -- they're FastAPI apps with their own
-business logic -- but they're equally valid peers in the predicate
-graph. This helper gives them the same registration contract without
-forcing them through the SDK.
+Hardcoded fleet engines (Engine A, E, DA, W, etc.) are FastAPI apps with their
+own business logic, and they are peers in the predicate graph all the same.
+This helper posts their registration manifests to the mesh-registrar gateway,
+which validates them, writes the predicate edges and records them in DataHub.
 
-The wire shape matches ``MeshTool`` byte-for-byte (same URN scheme, same
-``customProperties`` keys). doc-tools' ``aitool_registration_sensor``
-picks both up indiscriminately.
+THE GATEWAY IS THE ONLY WRITER (the architect via Chris, 2026-12-18). This
+module used to emit straight to DataHub when no registrar was configured or the
+registrar did not accept a presentation. Both emits are deleted: with no
+``MESH_REGISTRAR_URL`` a registration returns the named "unregistered" failure.
 
-Per ADR-0006: DataHub is the inbox; runtime serving is independent.
-Registration failure logs a warning and returns; the engine keeps
-serving requests regardless.
-
-Per ADR-0005: the ``verb`` URI's prefix determines ``namespace_authority``
-on the emitted aspect.
+Per ADR-0006: runtime serving is independent of registration. A registration
+failure is logged and reported; the engine keeps serving requests regardless.
 
 Usage from an engine's FastAPI lifespan::
 
@@ -56,9 +50,8 @@ from typing import Iterable, Optional
 
 # NOT a bare getLogger. uvicorn replaces the root handler at startup, so a logger
 # that relies on propagation is silently DROPPED — and this module is the one that
-# announces whether a registration reached the gateway or fell back to audit-only
-# emit. On 2026-08-21 engine-f registered ten presentations through the gateway and
-# printed nothing at all: the three-way fallback classification, built so an
+# announces whether a registration reached the gateway. On 2026-08-21 engine-f registered ten presentations through the gateway and
+# printed nothing at all: the three-way refusal classification, built so an
 # operator could tell "ship the image" from "fix the registration" from "check the
 # network", discriminated perfectly into a log nobody could read.
 #
@@ -77,7 +70,7 @@ logger = ensure_stdout_logger("mesh_registration")
 SYSTEM_DEFAULT_FRONTEND_ID = "__system_default__"
 
 #: Same opt-in env var semantics as the SDK. Set to one of these (case
-#: insensitive) to actually emit; anything else and the helper logs that
+#: insensitive) to actually register; anything else and the helper logs that
 #: it's skipping and returns.
 _TRUTHY = {"true", "1", "yes", "on"}
 
@@ -92,22 +85,12 @@ def _gms_server_base(url: str) -> str:
     404s at ``/api/graphql/aspects`` — seen live at work-deploy, where
     the shared agentFleet.env value is (correctly, for the readers) the
     graphql form, and where MESH_REGISTRAR_URL wasn't set so this
-    direct-emit fallback actually ran (sandbox always took the
-    registrar path, which is why the collision stayed invisible).
-    Normalizing here lets ONE env value serve both consumers."""
+    module's direct emit ran (sandbox always took the registrar path,
+    which is why the collision stayed invisible). That direct emit is
+    deleted; the mesh-registrar, which does the emitting, still calls
+    this. Normalizing here lets ONE env value serve both consumers."""
     return url.rstrip("/").removesuffix("/api/graphql").rstrip("/")
 
-
-#: Engines that go through this helper are tagged with this kind on the
-#: registration aspect, distinguishing them from SDK-tools at the consume
-#: side. Currently informational only; doc-tools doesn't branch on it.
-_TOOL_KIND_ENGINE = "Engine"
-
-#: Presentation capabilities (per ADR-0017) use the same registration
-#: pipeline as engines but advertise an SPO triple instead of a verb
-#: edge. The kind lets the consume side distinguish without changing
-#: the URN scheme.
-_TOOL_KIND_PRESENTATION = "Presentation"
 
 #: The predicate IRI for every presentation registration. Per ADR-0017,
 #: presentation capabilities are SPO triples of shape
@@ -159,6 +142,16 @@ def engine_mint(*, client_id: str, secret_env: str):
 # a LIVENESS probe would turn a slow dependency into a crash-loop, which is worse than the
 # outage it fixes. That distinction is the whole reason this returns a status rather than a
 # bare bool.
+#
+# READINESS NOW HAS A DEADLINE (14 Dec 2026, the 0.4.100 roll). The login service was slow for
+# minutes; engines P, cost and O registered nothing, retried quietly, and sat Ready while
+# unregistered until a hook restarted them 12 minutes later. The architect approved readiness
+# waiting for registration ON CONDITION that the wait has a time limit and a loud failure: a
+# pod must end up clearly failed, reason in its log and events, not waiting forever with a roll
+# stuck behind it. So after MESH_REGISTER_DEADLINE_S (default 900s) with anything still
+# unregistered, the process logs the reason, writes it to the termination message and EXITS;
+# the container restarts visibly (CrashLoopBackOff with the message) instead of hiding. This
+# does not change `_retry_forever`, and the probe is still READINESS (`/readyz`), not liveness.
 _REG_PENDING = "pending"
 _REG_OK = "registered"
 _REG_RETRYING = "retrying"
@@ -215,6 +208,129 @@ def _record(component: str, status: str, error: str | None = None) -> None:
             _REG_FAILED if _REG_FAILED in vals else
             _REG_RETRYING if _REG_RETRYING in vals else _REG_PENDING
         )
+
+
+# ── THE DEADLINE ─────────────────────────────────────────────────────────────────────────────
+# Incident: see the comment above. The deadline must be SHORTER than the helm upgrade timeout
+# (scripts/upgrade-sandbox.sh, HELM_TIMEOUT default 100m) so a dead login service fails pods
+# before helm gives up. A deadline plus exit, rather than waiting forever, because a pod that
+# waits forever is indistinguishable from a healthy one that is merely slow, and holds a roll
+# stuck behind it. A permanently refused (`failed`) component is not allowed to wait either.
+_DEADLINE_S = float(os.getenv("MESH_REGISTER_DEADLINE_S", "900"))
+#: Captured ONCE at import (process start, as far as this module is concerned), so the clock
+#: covers the whole boot including a slow lifespan, and a late first call cannot restart it.
+_STARTED_AT = time.monotonic()
+_DEADLINE_LOCK = threading.Lock()
+_DEADLINE_EXITED = False
+_WATCHDOG_STARTED = False
+
+
+def _deadline_passed(now: float | None) -> tuple[bool, float]:
+    t = time.monotonic() if now is None else now
+    elapsed = t - _STARTED_AT
+    return elapsed >= _DEADLINE_S, elapsed  # AT the deadline counts as passed
+
+
+def _deadline_reason() -> str:
+    st = registration_status()
+    bad = ", ".join(
+        f"{c}={v}" for c, v in sorted(st["components"].items()) if v != _REG_OK
+    ) or "unknown"
+    return (
+        f"mesh registration deadline of {_DEADLINE_S:g}s passed; not registered: {bad}; "
+        f"last error: {st['last_error']}"
+    )
+
+
+def registration_readiness(now: float | None = None) -> tuple[bool, dict]:
+    """(ready, detail). Not ready past the deadline is reported as status "failed" + reason."""
+    st = registration_status()
+    if registration_is_ready():
+        return True, st
+    passed, elapsed = _deadline_passed(now)
+    if passed:
+        return False, {**st, "status": "failed", "reason": _deadline_reason()}
+    return False, {**st, "deadline_s": _DEADLINE_S, "elapsed_s": round(elapsed, 3)}
+
+
+def check_registration_deadline(
+    now: float | None = None, *, exit_fn=os._exit, termination_log: str | None = None,
+) -> bool:
+    """One watchdog step. True when the deadline has passed with registration incomplete (the
+    process is told to exit, once); False otherwise."""
+    global _DEADLINE_EXITED
+    if registration_is_ready():
+        return False
+    if not _deadline_passed(now)[0]:
+        return False
+    reason = _deadline_reason()
+    with _DEADLINE_LOCK:
+        if _DEADLINE_EXITED:
+            return True
+        _DEADLINE_EXITED = True
+    with _REG_LOCK:
+        _REG_STATE["status"] = _REG_FAILED  # components keep their own detail
+    logger.error("mesh registration FAILED, exiting so the pod fails visibly: %s", reason)
+    path = termination_log or os.getenv("MESH_REGISTER_TERMINATION_LOG", "/dev/termination-log")
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(reason)
+    except Exception as exc:  # noqa: BLE001 -- the message is a courtesy, the exit is the point
+        logger.error("could not write the termination message to %s: %s", path, exc)
+    exit_fn(1)
+    return True
+
+
+def start_registration_watchdog(*, poll_s: float = 5.0, exit_fn=os._exit, clock=time.monotonic) -> None:
+    """Start ONE daemon thread that enforces the deadline. Idempotent. Stops once ready."""
+    global _WATCHDOG_STARTED
+    with _DEADLINE_LOCK:
+        if _WATCHDOG_STARTED:
+            return
+        _WATCHDOG_STARTED = True
+
+    def _run() -> None:
+        while True:
+            if check_registration_deadline(clock(), exit_fn=exit_fn):
+                return
+            if registration_is_ready() and _REG_STATE["components"]:
+                return  # registered: a registered engine never exits
+            time.sleep(poll_s)
+
+    threading.Thread(target=_run, name="mesh-register-deadline", daemon=True).start()
+
+
+def start_registration_watchdog_if_configured() -> bool:
+    """Start the watchdog only where the deployment SET `MESH_REGISTER_DEADLINE_S`.
+
+    The chart sets it on every engine (templates/engines.yaml). An import anywhere else (a test
+    process, a local `uvicorn`) starts no thread, because the watchdog's exit is `os._exit`: a
+    test that leaves a failed registration recorded would otherwise kill the whole pytest run
+    once it had lasted longer than the deadline. Readiness still reports the deadline without it.
+    """
+    if not os.getenv("MESH_REGISTER_DEADLINE_S"):
+        return False
+    start_registration_watchdog()
+    return True
+
+
+def mount_readiness(app) -> None:
+    """Add `GET /readyz` (a kubelet path the transport auth exempts by default) and start the
+    deadline watchdog. Idempotent per app."""
+    from fastapi import HTTPException
+
+    if getattr(app.state, "_mesh_readiness_mounted", False):
+        return
+    app.state._mesh_readiness_mounted = True
+
+    @app.get("/readyz")
+    async def _readyz() -> dict:
+        ok, detail = registration_readiness()
+        if not ok:
+            raise HTTPException(status_code=503, detail=detail)
+        return {"status": "ready", **detail}
+
+    start_registration_watchdog_if_configured()
 
 
 def _retry_forever(component: str, attempt_once) -> None:
@@ -367,12 +483,11 @@ def _emit_to_registrar(
         import httpx
     except ImportError:
         logger.warning(
-            "httpx is not installed; falling back from mesh-registrar to "
-            "direct DataHub emit for engine %s. Install httpx to use the "
-            "gateway path.",
+            "httpx is not installed; engine %s cannot reach the mesh-registrar "
+            "and is unregistered. Install httpx to use the gateway path.",
             name,
         )
-        return RegistrationResult(verb, False, "no MESH_REGISTRAR_URL or DATAHUB_GMS_URL")
+        return RegistrationResult(verb, False, "unregistered (httpx is not installed)")
 
     urn = f"urn:li:mlModel:(urn:li:dataPlatform:mesh,{name},PROD)"
     manifest = {
@@ -528,6 +643,34 @@ class RegistrationResult:
                 f"reason={self.reason!r})")
 
 
+#: Why a registration is unregistered when registration is on and no registrar is
+#: configured. The gateway is the only writer, so there is nowhere else to send it.
+NO_REGISTRAR_REASON = "MESH_REGISTRAR_URL is not set"
+
+
+def _no_registrar(verb: str, component: str) -> RegistrationResult:
+    """The named "unregistered" failure for a registration with no registrar to take it.
+
+    Announced in the SDK transport's own words (`mesh registration: UNREGISTERED (...)`), so
+    this reads in a log exactly like a registrar that could not be reached. Reported, not
+    raised, and not recorded as a component: a deployment with no registrar had no readiness
+    entry for these before the direct emit was deleted, and it has none now.
+    """
+    # Imported here, not at the top: this module's import needs only `register_with_mesh`,
+    # as it did before, and callers that stub the transport stub that one name.
+    from iagent_mesh.registration_transport import (
+        RegistrationResult as _TransportResult,
+    )
+
+    announced = _TransportResult(registered=False, reason=NO_REGISTRAR_REASON)
+    logger.error(
+        "❌ %s — registration is on (MESH_REGISTER_ON_STARTUP) and nothing was written "
+        "anywhere. Set MESH_REGISTRAR_URL; until then /search_predicates cannot find this.",
+        announced.announcement(component),
+    )
+    return RegistrationResult(verb, False, f"unregistered ({NO_REGISTRAR_REASON})")
+
+
 def _capability_refusal(capability, reason) -> "Optional[str]":
     """Why this capability declaration is refused, or None when it is well formed."""
     if not isinstance(capability, str) or not capability.strip():
@@ -567,26 +710,24 @@ def register_engine_to_mesh(
     capability: str,
     capability_reason: Optional[str] = None,
 ) -> "RegistrationResult":
-    """Emit a DataHub MCP describing this engine as a predicate edge.
+    """Register this engine as a predicate edge, through the mesh-registrar.
 
-    All registration emits are opt-in via ``MESH_REGISTER_ON_STARTUP``.
+    Registration is opt-in via ``MESH_REGISTER_ON_STARTUP``.
     ``capability`` (and, for ``"none"``, ``capability_reason``) is the capability this action
     serves, declared where the action is declared. It is validated FIRST, before the enabled
     check, so a declaration without one is refused whether or not registration is on. Neither
-    value goes into the emit: they are declared for the generated capability file
+    value goes on the wire: they are declared for the generated capability file
     (`scripts/generate_capability_file.py`) and nothing in the runtime reads them.
 
-    The helper performs three checks in order; any failure leaves a
-    clear log line and returns without raising:
+    The helper performs two checks in order; a failure leaves a clear log line and
+    returns a failed ``RegistrationResult`` without raising:
 
     1. Is registration enabled?
-    2. Is ``DATAHUB_GMS_URL`` configured?
-    3. Is ``acryl-datahub`` installed in this image?
+    2. Is ``MESH_REGISTRAR_URL`` configured? If not, the result is the named
+       "unregistered" failure (`NO_REGISTRAR_REASON`). Nothing is emitted anywhere.
 
-    Engines that pass all three checks emit one ``mlModel`` aspect with
-    the full predicate-graph payload in ``customProperties``. Engines
-    that fail any check keep serving requests; routing for them just
-    won't be discoverable by ``/search_predicates`` until the next startup.
+    An engine that fails a check keeps serving requests; its verbs are not
+    discoverable by ``/search_predicates`` until a registration lands.
     """
     refusal = _capability_refusal(capability, capability_reason)
     if refusal:
@@ -595,7 +736,7 @@ def register_engine_to_mesh(
 
     if os.getenv("MESH_REGISTER_ON_STARTUP", "false").lower() not in _TRUTHY:
         logger.info(
-            "Skipping DataHub registration for engine %s "
+            "Skipping mesh registration for engine %s "
             "(set MESH_REGISTER_ON_STARTUP=true to enable)",
             name,
         )
@@ -605,12 +746,11 @@ def register_engine_to_mesh(
         # half that makes the result safe to count on.
         return RegistrationResult(verb, False, "MESH_REGISTER_ON_STARTUP is not true")
 
-    # mesh-registrar gateway dispatch — opt-in via MESH_REGISTRAR_URL.
-    # When set, the engine POSTs a small manifest to the gateway and the
-    # gateway handles Contract D validation + DataHub emit + idempotency
-    # centrally. Engine doesn't need acryl-datahub or DataHub protocol
-    # knowledge. Returns early on success — the legacy DataHub path
-    # below is only used when the gateway isn't configured.
+    # mesh-registrar gateway dispatch. The engine POSTs a small manifest to the
+    # gateway and the gateway handles Contract D validation + DataHub emit +
+    # idempotency centrally. Engine doesn't need acryl-datahub or DataHub protocol
+    # knowledge. With no MESH_REGISTRAR_URL there is no other writer: the result
+    # below is the named "unregistered" failure.
     registrar_url = os.getenv("MESH_REGISTRAR_URL", "").rstrip("/")
     if registrar_url:
         return _emit_to_registrar(
@@ -625,149 +765,19 @@ def register_engine_to_mesh(
             requires_human_approval=requires_human_approval,
             version=version, openapi_schema=openapi_schema,
             provider=provider, timeout_s=timeout_s,
-            # THE GATEWAY IS THE LIVE PATH. Omitting this here while setting `mesh_slots`
-            # in the DataHub fallback below is precisely the defect this repo already
-            # measured once: presentations emitted direct-to-DataHub while the
-            # DataHub->substrate materialiser was RETIRED, so 11 URNs reached 0 rows.
+            # THE GATEWAY IS THE ONLY PATH. A property left out here reaches no edge
+            # and no reader. The defect was measured once, when a direct-to-DataHub emit
+            # still existed: presentations went there while the DataHub->substrate
+            # materialiser was RETIRED, so 11 URNs reached 0 rows.
             slots=slots,
-            # Same reasoning as `slots` above, and the same failure if omitted: the
-            # gateway is the live path, so a property set only in the DataHub fallback
-            # below reaches no edge and no reader.
+            # Same reasoning as `slots` above, and the same failure if omitted.
             arity=arity,
             required_args=required_args,
             id_namespaces=id_namespaces,
             offered=offered,
         )
 
-    gms_url = os.getenv("DATAHUB_GMS_URL")
-    token = os.getenv("DATAHUB_TOKEN", "")
-
-    if not gms_url:
-        logger.warning(
-            "MESH_REGISTER_ON_STARTUP=true but neither MESH_REGISTRAR_URL "
-            "nor DATAHUB_GMS_URL set; skipping registration for engine %s. "
-            "The engine will keep serving but won't be reachable via "
-            "/search_predicates.",
-            name,
-        )
-        return RegistrationResult(verb, False, "neither MESH_REGISTRAR_URL nor DATAHUB_GMS_URL set")
-
-    try:
-        from datahub.emitter.mcp import MetadataChangeProposalWrapper
-        from datahub.emitter.rest_emitter import DatahubRestEmitter
-        from datahub.metadata.schema_classes import MLModelPropertiesClass
-    except ImportError:
-        logger.warning(
-            "acryl-datahub is not installed; skipping registration for "
-            "engine %s. Install acryl-datahub in the image to enable.",
-            name,
-        )
-        return RegistrationResult(verb, False, "acryl-datahub is not installed")
-
-    # URN scheme matches iagent-mesh-sdk MeshTool exactly; doc-tools'
-    # aitool_registration_sensor treats them identically.
-    urn = f"urn:li:mlModel:(urn:li:dataPlatform:mesh,{name},PROD)"
-
-    # Per ADR-0005: mesh: prefix -> platform authority; anything else -> domain.
-    namespace_authority = "platform" if verb.startswith("mesh:") else "domain"
-
-    custom_props = {
-        # Marker for doc-tools' filter
-        "mesh_is_registration":         "true",
-        "mesh_tool_kind":               _TOOL_KIND_ENGINE,
-        # Predicate identity + typing
-        "mesh_verb_iri":                verb,
-        "mesh_verb_synonyms":           json.dumps(list(verb_synonyms or [])),
-        # Anti-synonyms: NL phrases that should REPEL this verb in the
-        # /search_predicates re-rank. See ADR-0008 follow-up — addresses
-        # the confidently-wrong routing pattern where verb_synonyms alone
-        # can't disambiguate semantically-adjacent intents (e.g.
-        # traceLineage scoring 0.71 for "what tables do you have").
-        "mesh_verb_anti_synonyms":      json.dumps(list(verb_anti_synonyms or [])),
-        "mesh_input_uri":               input_uri,
-        "mesh_output_uri":              output_uri,
-        "mesh_namespace_authority":     namespace_authority,
-        # Routing / policy metadata
-        "mesh_owner_persona":           owner_persona or "",
-        # Per ADR-0009: domains are a scope filter, not a routing key.
-        # JSON-encoded list of domain scopes this engine serves; empty list
-        # means domain-agnostic.
-        "mesh_domains":                 json.dumps(list(domains or [])),
-        "mesh_cost_class":              cost_class,
-        # Eligibility declarations. Mirrored here for symmetry with the gateway
-        # manifest — this DataHub path no longer materialises to the substrate
-        # (ADR-0006 §Addendum retired the linker), so it is the audit record rather
-        # than the live write. An asymmetry between the two is the thing that has
-        # cost this repo real time, so they move together.
-        "mesh_arity":                   arity or "",
-        "mesh_required_args":           json.dumps([str(a) for a in (required_args or [])]),
-        "mesh_requires_human_approval": "true" if requires_human_approval else "false",
-        # Runtime
-        "mesh_endpoint_url":            endpoint_url,
-        # ORPHAN FIELD — projected as a string and read by NOTHING. engine-p, the largest
-        # registrant, passes it ZERO times, so its registrations carry "{}". It is not a
-        # derived artifact of a per-verb Pydantic model either: MeshTool declares only
-        # semantics (verb, input_uri, output_uri, synonyms) and carries no input model, and
-        # engine-p's MeasureRequest types the ENVELOPE (`state_ref`, `params: dict`) rather
-        # than any verb's arguments. Left in place rather than deleted — removing it is a
-        # doc-tools projection change that should not ride the slots work.
-        # DO NOT PUT ROUTING SEMANTICS HERE. See `mesh_slots` below: a passthrough nobody
-        # consumes is the worst possible host for the declaration everything downstream will.
-        "mesh_openapi_schema":          json.dumps(openapi_schema or {}),
-        # WHAT THE VERB TAKES — the third thing a registration must say, beside what it is
-        # ABOUT (input_uri) and what it PRODUCES (output_uri). Its absence is why the router
-        # cannot know a slot is missing (it only knows nothing cleared threshold) and why a
-        # spoken parameter is dropped in silence on every verb that has a default for it.
-        #
-        # Each record: {name, kind, type, required, values?, default?}, kind being one of
-        # spoken-mandatory | spoken-optional | handle | ceremony. The KIND is the one fact no
-        # type system carries — `baseline_state: str` and `site_id: str` are the same shape
-        # with opposite provenance.
-        #
-        # ADDITIVE, per the local idiom: absent means [] and means today's behaviour, exactly
-        # as `mesh_domains` absent means domain-agnostic.
-        #
-        # NOT YET PROJECTED. doc-tools' aitool_linker.py builds the Neo4j edge from an
-        # explicit ALLOWLIST, so this key is silently dropped there until that repo adds a row
-        # for it — no error, no warning. Declarations therefore sit dark rather than half-lit,
-        # which is the intended landing order.
-        "mesh_slots":                   json.dumps(slots or []),
-        # Mirrors the gateway manifest's `id_namespaces`; the audit record, not the live write.
-        "mesh_id_namespaces":           json.dumps(_namespace_list(id_namespaces)),
-        "mesh_offered":                 "true" if _offered_flag(offered) else "false",
-        # Versioning; sdk_version=0.0.0 distinguishes engine-helper emits
-        # from SDK MeshTool emits at the consume side if anyone wants to
-        # branch on it later.
-        "mesh_sdk_version":             "0.0.0",
-        "mesh_tool_version":            version,
-    }
-
-    props = MLModelPropertiesClass(
-        description=description,
-        customProperties=custom_props,
-    )
-
-    try:
-        emitter = DatahubRestEmitter(gms_server=_gms_server_base(gms_url), token=token)
-        mcp = MetadataChangeProposalWrapper(entityUrn=urn, aspect=props)
-        emitter.emit(mcp)
-        logger.info(
-            "✅ Registered engine %s as %s -> (%s -> %s)",
-            urn,
-            verb,
-            input_uri,
-            output_uri,
-        )
-        return RegistrationResult(verb, True)
-    except Exception as e:  # noqa: BLE001  -- ADR-0006: do not crash the engine
-        logger.warning(
-            "⚠️ Failed to register engine %s to DataHub: %s. "
-            "Engine will keep serving; routing will resume after the next "
-            "successful registration cycle.",
-            urn,
-            e,
-        )
-        return RegistrationResult(verb, False, str(e))
+    return _no_registrar(verb, name)
 
 
 #: Namespaces the compact `prefix:Local` forms expand against. Kept beside the registration
@@ -873,15 +883,14 @@ def _classify_gateway_refusal(status_code, reason: str):
             return ("gateway-rejected-STALE-IMAGE",
                     f"the deployed registrar asked for verb-shaped fields "
                     f"({', '.join(_STALE_REGISTRAR_FIELDS)}), so it predates the "
-                    f"Presentation species. REPAIR: ship the registrar image — "
-                    f"direct emit will not produce a rendersAs row. Gateway said: {reason}")
+                    f"Presentation species. REPAIR: ship the registrar image. "
+                    f"Gateway said: {reason}")
         return ("gateway-rejected-REFUSED",
                 f"a current gateway REFUSED this manifest (Contract D, or a malformed "
-                f"presentation). REPAIR: fix the registration — direct emit only records "
-                f"the same bad claim as audit. Gateway said: {reason}")
+                f"presentation). REPAIR: fix the registration. Gateway said: {reason}")
     return ("gateway-unreachable",
             f"transport or credential failure (status={status_code}). REPAIR: network or "
-            f"mint. Direct emit is a real stopgap here. Detail: {reason}")
+            f"mint. Detail: {reason}")
 
 
 def _emit_presentation_to_registrar(
@@ -980,8 +989,8 @@ def register_presentation_to_mesh(
     domain_fit: Optional[Iterable[str]] = None,
     version: str = "0.1.0",
     mint=None,
-) -> None:
-    """Emit a DataHub MCP describing a presentation capability as a
+) -> RegistrationResult | None:
+    """Register a presentation capability, through the mesh-registrar, as a
     ``(subject_uri, mesh:rendersAs, object_uri)`` triple.
 
     Per ADR-0017, Engine F (and any other component that knows how to
@@ -1045,45 +1054,26 @@ def register_presentation_to_mesh(
     """
     if os.getenv("MESH_REGISTER_ON_STARTUP", "false").lower() not in _TRUTHY:
         logger.info(
-            "Skipping DataHub registration for presentation %s "
+            "Skipping mesh registration for presentation %s "
             "(set MESH_REGISTER_ON_STARTUP=true to enable)",
             name,
         )
         return
 
-    # ── THE GATEWAY IS THE WRITER. Direct emit is the FALLBACK. ──────────────
+    # ── THE GATEWAY IS THE ONLY WRITER ───────────────────────────────────────
     #
     # RegistrationManifest learned the Presentation species (tool_kind
     # discriminant, SPO triple normalised onto the verb-edge shape), so this
     # mirrors the engine dispatch above. Per ADR-0006 §Addendum the gateway is
     # SOLE WRITER of predicate edges into Neo4j + Weaviate: a presentation that
-    # goes through it lands a rendersAs row, and one that does not lands an
-    # audit record in DataHub and nothing else.
+    # goes through it lands a rendersAs row.
     #
-    # The fallback exists ONLY so deploy ordering does not matter — an engine-f
-    # that boots before the registrar image ships still registers SOMETHING
-    # rather than failing. It is not a second writer, and it must never be
-    # mistaken for one.
-    #
-    # ═══ RETIREMENT TRIGGER — this branch is scheduled for DELETION ═══
-    # Condition: every deployed mesh-registrar advertises "Presentation" in
-    # `manifest_species` on /health. Check:
-    #     kubectl -n <ns> exec deploy/iagent-mesh-registrar --     #         python -c "import urllib.request,json;     #         print(json.load(urllib.request.urlopen('http://localhost:8090/health'))['manifest_species'])"
-    # When that lists 'Presentation' fleet-wide, delete this fallback branch and
-    # the `mesh_registration_via` property with it.
-    #
-    # THIS TRIGGER USED TO KEY ON A LOG LINE ("VIA GATEWAY") and was DEAD ON
-    # ARRIVAL: this module's logger propagated to a root that uvicorn had
-    # replaced, so engine-f registered ten presentations through the gateway and
-    # printed nothing — the condition could not be observed even when it was
-    # true. A condition that cannot be observed is not a condition. It now reads
-    # a fact the server states about itself, which cannot go silent the same way
-    # and whose ABSENCE is as meaningful as its content.
-    #
-    # WHY A TRIGGER AND NOT A TODO: ADR-0006 preserved doc-tools' linker as a
-    # manual fallback, its DataHub token went stale, and it spent months
-    # returning SUCCESS while writing nothing — a dead path dressed as a working
-    # one. A fallback with no removal condition becomes that.
+    # THERE WAS A FALLBACK HERE, AND IT IS DELETED (the architect via Chris,
+    # 2026-12-18). A presentation the gateway did not accept, or one registered
+    # with no gateway configured, was emitted straight to DataHub as an audit
+    # record that no reader could route by. Now a refusal is recorded and, where
+    # time can cure it, retried; and no MESH_REGISTRAR_URL is the named
+    # "unregistered" failure.
     registrar_url = os.getenv("MESH_REGISTRAR_URL")
     if registrar_url:
         outcome = _emit_presentation_to_registrar(
@@ -1106,33 +1096,28 @@ def register_presentation_to_mesh(
             )
             _record(name, _REG_OK)
             return
-        # FALLING BACK. Loud, and with the REASON CLASS named, because the two
+        # NOT REGISTERED. Loud, and with the REASON CLASS named, because the
         # classes have OPPOSITE repairs and one symptom (rendersAs stays 0):
         #
         #   gateway-rejected-STALE-IMAGE : the deployed registrar predates the
         #       Presentation species and is asking for verb-shaped fields.
-        #       REPAIR: ship the registrar image. Direct emit will NOT help.
+        #       REPAIR: ship the registrar image.
         #   gateway-rejected-REFUSED     : a current gateway refused this
         #       manifest — Contract D, or a genuinely malformed presentation.
-        #       REPAIR: fix the registration. Direct emit will NOT help either;
-        #       it only records the same bad claim as audit.
+        #       REPAIR: fix the registration.
         #   gateway-unreachable          : transport/mint failure. REPAIR: the
-        #       network or the credential. Direct emit is a real stopgap here.
+        #       network or the credential.
         logger.warning(
-            "⚠️  presentation %s FELL BACK to direct DataHub emit — reason class: %s. "
-            "The fallback writes an AUDIT RECORD ONLY: no rendersAs row reaches "
-            "Weaviate, so this presentation stays undiscoverable via /search_predicates "
-            "until the gateway accepts it. Detail: %s",
+            "⚠️  presentation %s was NOT registered — reason class: %s. "
+            "No rendersAs row reaches Weaviate, so this presentation stays "
+            "undiscoverable via /search_predicates until the gateway accepts it. "
+            "Detail: %s",
             name, outcome[0], outcome[1],
         )
-        _fallback_reason = outcome[0]
-
         # THE RETRY WAITS ON THE GRAPH WRITE, NOT ON A LOG LINE. Per ADR-0006 §Addendum the
         # gateway is SOLE WRITER of the rendersAs row, so only a gateway acceptance is the
-        # thing being waited for; the DataHub fallback writes an AUDIT RECORD ONLY and must
-        # never satisfy the retry or mark the component registered. A retry that accepted
-        # the fallback would report success over a presentation that is still undiscoverable
-        # via /search_predicates.
+        # thing being waited for, and nothing else satisfies the retry or marks the
+        # component registered.
         #
         # WHY REFUSED IS NOT RETRIED: the three reason classes have opposite repairs.
         # gateway-unreachable is a network or credential fault and
@@ -1160,123 +1145,9 @@ def register_presentation_to_mesh(
                 ) is True
 
             _start_retry(name, attempt_once)
-    else:
-        _fallback_reason = "no-registrar-url"
+        # The registrar did not accept it, and nothing else writes a registration: the
+        # outcome is the status recorded above, which the retry updates if it lands.
+        return None
 
-    gms_url = os.getenv("DATAHUB_GMS_URL")
-    token = os.getenv("DATAHUB_TOKEN", "")
+    return _no_registrar(_PREDICATE_RENDERS_AS, name)
 
-    if not gms_url:
-        logger.warning(
-            "MESH_REGISTER_ON_STARTUP=true but DATAHUB_GMS_URL not set; "
-            "skipping registration for presentation %s. /render_ui will "
-            "fall back to legacy BAML DesignUI until the next successful "
-            "registration cycle.",
-            name,
-        )
-        return
-
-    try:
-        from datahub.emitter.mcp import MetadataChangeProposalWrapper
-        from datahub.emitter.rest_emitter import DatahubRestEmitter
-        from datahub.metadata.schema_classes import MLModelPropertiesClass
-    except ImportError:
-        logger.warning(
-            "acryl-datahub is not installed; skipping registration for "
-            "presentation %s. Install acryl-datahub in the image to "
-            "enable.",
-            name,
-        )
-        return
-
-    urn = f"urn:li:mlModel:(urn:li:dataPlatform:mesh,{name},PROD)"
-    namespace_authority = "platform" if subject_uri.startswith("mesh:") else "domain"
-
-    # ── THE WIRE CARRIES FULL IRIs (2026-08-21) ───────────────────────────────────────
-    # doc-tools' linker materializes a registration by MATCHing both triple endpoints as
-    # :OntologyClass nodes, and those nodes hold FULL IRIs. Engine registrations already
-    # satisfy that because their callers pass full form
-    # (`http://invincible-agent/idp#Dataset`); PRESENTATION_CAPABILITIES uses COMPACT form
-    # (`mesh:OwnershipFact`), so a presentation's MATCH missed on BOTH ends and the row was
-    # never created. Measured against the live substrate 2026-08-21.
-    #
-    # Expanded HERE, at the emit boundary, rather than by rewriting the table: the compact
-    # form is the in-repo vocabulary and `canonical_iri_for_lookup` exists to fold both, but
-    # THE WIRE HAS ONE CONVENTION and it is the one the linker reads. Fixing it at the
-    # boundary keeps presentations byte-comparable with engine registrations instead of
-    # asking the linker to compensate for a producer that speaks differently.
-    subject_uri = _expand_mesh_iri(subject_uri)
-    object_uri = _expand_mesh_iri(object_uri)
-
-    custom_props = {
-        # Marker for doc-tools' filter — same key as engine registrations.
-        "mesh_is_registration":         "true",
-        "mesh_tool_kind":               _TOOL_KIND_PRESENTATION,
-        # SPO triple identity. Per ADR-0017 the predicate is constant.
-        "mesh_subject_uri":             subject_uri,
-        "mesh_predicate_iri":           _PREDICATE_RENDERS_AS,
-        "mesh_object_uri":              object_uri,
-        # Renderer-side metadata.
-        "mesh_archetype":               archetype,
-        "mesh_expected_fields":         json.dumps(list(expected_fields or [])),
-        "mesh_namespace_authority":     namespace_authority,
-        # Scoping. Same JSON-encoded list convention as engine
-        # registrations so /search_predicates handles both uniformly.
-        "mesh_persona_fit":             json.dumps(list(persona_fit or [])),
-        "mesh_domain_fit":              json.dumps(list(domain_fit or [])),
-        # Versioning.
-        "mesh_sdk_version":             "0.0.0",
-        "mesh_tool_version":            version,
-        # THE RECORD ADMITS WHAT IT IS. Reaching this emit means the gateway did
-        # not accept the registration, so this row is an AUDIT RECORD and not a
-        # materialised capability: no rendersAs row exists in Weaviate for it and
-        # /search_predicates cannot find it. Stamped so a reader of DataHub can
-        # tell a presentation that ROUTES from one that merely happened, without
-        # cross-referencing Weaviate to find out.
-        "mesh_registration_via":        f"direct-fallback({_fallback_reason})",
-    }
-
-    props = MLModelPropertiesClass(
-        description=description,
-        customProperties=custom_props,
-    )
-
-    try:
-        emitter = DatahubRestEmitter(gms_server=_gms_server_base(gms_url), token=token)
-        mcp = MetadataChangeProposalWrapper(entityUrn=urn, aspect=props)
-        emitter.emit(mcp)
-        # NOT A REGISTRATION, AND IT USED TO SAY IT WAS.
-        #
-        # This line is only ever reached on the FALLBACK path — the gateway-accepted case
-        # returns above with its own "registered VIA GATEWAY" line. So every emission here
-        # follows either a refusal or a missing registrar, and the warning a few lines up
-        # has already said what that means: an audit record only, no rendersAs row in
-        # Weaviate, undiscoverable via /search_predicates.
-        #
-        # It nevertheless logged "✅ Registered presentation ...", three lines after the
-        # warning that said the opposite. MEASURED 2026-09-08 on engine-f: two presentations
-        # rejected under Contract D for missing object classes, each rejection immediately
-        # followed by a green success line for the same presentation.
-        #
-        # The word "Registered" is the defect, not the level. A reader — or a readiness
-        # probe built on this line — would inherit the lie, which is exactly why this is
-        # being fixed before the readiness work rather than after it.
-        logger.warning(
-            "⚠️  presentation %s was NOT registered — audit record only, via direct "
-            "DataHub emit (%s). No rendersAs row reaches Weaviate, so /search_predicates "
-            "will not find it and /render_ui falls back to legacy BAML DesignUI for this "
-            "shape. Claim recorded: (%s -> %s -> %s)",
-            urn,
-            _fallback_reason,
-            subject_uri,
-            _PREDICATE_RENDERS_AS,
-            object_uri,
-        )
-    except Exception as e:  # noqa: BLE001  -- ADR-0006: do not crash the engine
-        logger.warning(
-            "⚠️ Failed to register presentation %s to DataHub: %s. "
-            "Engine F /render_ui will fall back to legacy BAML DesignUI "
-            "for this shape until the next successful registration cycle.",
-            urn,
-            e,
-        )

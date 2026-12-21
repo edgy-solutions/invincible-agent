@@ -830,7 +830,9 @@ cortexUi:
     # 2026-12-14 (Chris, with the architect): `answerControls` is OFF again for 0.4.102. Cortex
     # found the controls are not connected: a changed setting snaps back and sends nothing. The
     # fix is cortex-ui 0.4.12, in a later release. cortexBff.rerun goes off with it (below).
-    VITE_FEATURES: "canvasExport,ingest,promotionRuns,reviewExport,exportRange"
+    # 2026-12-17 (the architect's 0.4.103 order, via Chris): ON again with cortex-ui 0.4.12, which
+    # connects the controls (cortex f28add2e). cortexBff.rerun goes back on with it, in this PR.
+    VITE_FEATURES: "canvasExport,ingest,promotionRuns,reviewExport,exportRange,answerControls"
     # 2026-10-10, rev 186b: cortex #6 sends `frontend_version` on /interview/stream only when this
     # is "true" (docker-entrypoint.sh at 865c080 filters it to "true"/""). Its platform half, IA
     # #27, rolled in 186 and reads a request with or without it, so this is the switch, not a
@@ -877,8 +879,9 @@ cortexBff:
   # 2026-12-14: OFF for 0.4.102, with `answerControls` (see above). The rule is that re-runs are
   # never on without the controls, so turning the controls off turns this off in the same roll.
   # It goes back on with them, with cortex-ui 0.4.12.
+  # 2026-12-17: ON again for 0.4.103, with `answerControls` and cortex-ui 0.4.12 (see above).
   rerun:
-    enabled: false
+    enabled: true
   # CPU limit 2, not the base 500m. One GET /me/entitlements costs ~2.6 s of CPU: ~37 Topaz directory
   # calls, each building its own httpx.Client. At 500m the pod was throttled in 40% of periods, and the
   # UI's 15 s entitlements timeout expired on every attempt (2026-11-12 incident). At 2 it was 4%.
@@ -1038,9 +1041,24 @@ engineSafety:
 # tables A and B -- a CONFIGURATION census, not a traffic census; the flag-on census is the
 # traffic half, and a cut it names is a new row.
 #
-# Every entry expires 2026-12-14, the same backstop as the engine-f exception in
+# Every entry expires 2027-03-14, the same backstop as the engine-f exception in
 # templates/networkpolicy-stores.yaml. The ban tightens by DELETING entries as callers move
 # onto the Mesh* services.
+#
+# RENEWED 2026-12-15, reviewed with gov (architect's order): the first backstop, 2026-12-14,
+# passed with no caller moved. Each entry was kept because its flow is configured in the
+# caller's gate-on render and cut without the entry: the caller's env carries `via`, and `via`
+# names a Service backed by `store`. One reason covers every entry because every entry was put
+# to the same three checks and passed them; tests/test_networkpolicy_flows_survive.py repeats
+# the checks per entry, so an entry whose configured flow goes away reds at once, not at the
+# next date. That is a configuration fact only: it does not show the caller's code reads
+# `via`, and many engine entries exist because agentFleet.env gives every engine every key.
+# The date is still the backstop for the migration question.
+#
+# Retired at the same review: cortex-ui -> keycloak. The pod serves static files, and its
+# Keycloak setting is browser config; the browser reaches Keycloak through the ingress, which
+# the Keycloak policy already admits. Corrected: dag-tools and pub-tools reach postgresql on
+# DAGSTER_POSTGRES_HOST, not DATABASE_URL.
 #
 # NOT HERE, DELIBERATELY:
 #   - the model/embedding endpoint is OFF-CLUSTER: it goes in `networkPolicy.extraEgress` in the
@@ -1056,251 +1074,249 @@ networkPolicy:
     kubernetes.io/metadata.name: kube-system
   directCallers:
     engine-o:  # table A: the ontology service reaches its own stores directly
-      - {store: neo4j, via: NEO4J_URI, expires: "2026-12-14"}
-      - {store: fuseki, via: JENA_SPARQL_ENDPOINT, expires: "2026-12-14"}
-      - {store: weaviate, via: WEAVIATE_HTTP_HOST, expires: "2026-12-14"}
-      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2026-12-14"}
-      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2026-12-14"}
-      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
+      - {store: neo4j, via: NEO4J_URI, expires: "2027-03-14"}
+      - {store: fuseki, via: JENA_SPARQL_ENDPOINT, expires: "2027-03-14"}
+      - {store: weaviate, via: WEAVIATE_HTTP_HOST, expires: "2027-03-14"}
+      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2027-03-14"}
+      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2027-03-14"}
+      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
       # found cut by tests/test_networkpolicy_flows_survive.py (flows derived from the render):
-      - {store: postgresql, via: DATABASE_URL, expires: "2026-12-14"}
-      - {store: keycloak, via: KEYCLOAK_REALM_URL, expires: "2026-12-14"}
-      - {store: central-gateway, via: CENTRAL_GATEWAY_URL, expires: "2026-12-14"}
-      - {store: dagster-webserver, via: DAGSTER_WEBSERVER_URL, expires: "2026-12-14"}
+      - {store: postgresql, via: DATABASE_URL, expires: "2027-03-14"}
+      - {store: keycloak, via: KEYCLOAK_REALM_URL, expires: "2027-03-14"}
+      - {store: central-gateway, via: CENTRAL_GATEWAY_URL, expires: "2027-03-14"}
+      - {store: dagster-webserver, via: DAGSTER_WEBSERVER_URL, expires: "2027-03-14"}
     engine-a:  # table A "every engine" rows, expanded over the engines enabled in this file
-      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2026-12-14"}
-      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2026-12-14"}
-      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
+      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2027-03-14"}
+      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2027-03-14"}
+      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
     engine-d:  # table A "every engine" rows, expanded over the engines enabled in this file
-      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2026-12-14"}
-      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2026-12-14"}
-      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
+      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2027-03-14"}
+      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2027-03-14"}
+      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
     engine-p:  # table A "every engine" rows, expanded over the engines enabled in this file
-      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2026-12-14"}
-      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2026-12-14"}
-      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2026-12-14"}
-      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
+      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2027-03-14"}
+      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2027-03-14"}
+      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2027-03-14"}
+      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
     engine-fin:  # table A "every engine" rows, expanded over the engines enabled in this file
-      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2026-12-14"}
-      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2026-12-14"}
-      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2026-12-14"}
-      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
+      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2027-03-14"}
+      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2027-03-14"}
+      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2027-03-14"}
+      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
     engine-cost:  # table A "every engine" rows, expanded over the engines enabled in this file
-      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2026-12-14"}
-      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2026-12-14"}
-      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2026-12-14"}
-      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
+      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2027-03-14"}
+      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2027-03-14"}
+      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2027-03-14"}
+      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
     engine-safety:  # table A "every engine" rows, expanded over the engines enabled in this file
-      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2026-12-14"}
-      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2026-12-14"}
-      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2026-12-14"}
-      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
+      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2027-03-14"}
+      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2027-03-14"}
+      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2027-03-14"}
+      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
     engine-docs:  # table A "every engine" rows, expanded over the engines enabled in this file
-      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2026-12-14"}
-      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2026-12-14"}
-      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2026-12-14"}
-      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
+      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2027-03-14"}
+      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2027-03-14"}
+      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2027-03-14"}
+      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
     engine-lg:  # table A "every engine" rows, expanded over the engines enabled in this file
-      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2026-12-14"}
-      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2026-12-14"}
-      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2026-12-14"}
-      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
-      - {store: postgresql, via: LANGGRAPH_POSTGRES_URI, expires: "2026-12-14"}
+      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2027-03-14"}
+      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2027-03-14"}
+      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2027-03-14"}
+      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
+      - {store: postgresql, via: LANGGRAPH_POSTGRES_URI, expires: "2027-03-14"}
     engine-e:  # table A "every engine" rows, expanded over the engines enabled in this file
-      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2026-12-14"}
-      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2026-12-14"}
-      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2026-12-14"}
-      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
+      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2027-03-14"}
+      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2027-03-14"}
+      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2027-03-14"}
+      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
     engine-f:  # table A "every engine" rows, expanded over the engines enabled in this file
-      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2026-12-14"}
-      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2026-12-14"}
-      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2026-12-14"}
-      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
+      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2027-03-14"}
+      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2027-03-14"}
+      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2027-03-14"}
+      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
     engine-w:  # table A "every engine" rows, expanded over the engines enabled in this file
-      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2026-12-14"}
-      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2026-12-14"}
-      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2026-12-14"}
-      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2026-12-14"}
-      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
+      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2027-03-14"}
+      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2027-03-14"}
+      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2027-03-14"}
+      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2027-03-14"}
+      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
     data-analyst:  # table A "every engine" rows, expanded over the engines enabled in this file
-      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2026-12-14"}
-      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2026-12-14"}
-      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2026-12-14"}
-      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
-      - {store: keycloak, via: KEYCLOAK_REALM_URL, expires: "2026-12-14"}
+      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2027-03-14"}
+      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2027-03-14"}
+      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2027-03-14"}
+      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
+      - {store: keycloak, via: KEYCLOAK_REALM_URL, expires: "2027-03-14"}
     central-gateway:  # table A "every engine" rows, expanded over the engines enabled in this file
-      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2026-12-14"}
-      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2026-12-14"}
-      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2026-12-14"}
-      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2026-12-14"}
-      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2026-12-14"}
-      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
+      - {store: engine-o, via: ONTOLOGY_SERVICE_URL, expires: "2027-03-14"}
+      - {store: engine-a, via: RESTATE_ANALYST_URL, expires: "2027-03-14"}
+      - {store: engine-d, via: DATAHUB_WRAPPER_URL, expires: "2027-03-14"}
+      - {store: engine-e, via: NEO4J_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-f, via: PRESENTATION_AGENT_SVC_URL, expires: "2027-03-14"}
+      - {store: engine-w, via: WEAVIATE_EXPERT_SVC_URL, expires: "2027-03-14"}
+      - {store: data-analyst, via: ENGINE_DA_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-p, via: ENGINE_P_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-fin, via: ENGINE_FIN_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-cost, via: ENGINE_COST_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-safety, via: ENGINE_SAFETY_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-docs, via: ENGINE_DOCS_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: engine-lg, via: ENGINE_LG_PUBLIC_URL, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
     cortex-bff:  # table B: configured consumer the store policy did not admit
-      - {store: postgresql, via: DATABASE_URL, expires: "2026-12-14"}
-      - {store: neo4j, via: NEO4J_URI, expires: "2026-12-14"}
-      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2026-12-14"}
-      - {store: keycloak, via: KEYCLOAK_REALM_URL, expires: "2026-12-14"}
+      - {store: postgresql, via: DATABASE_URL, expires: "2027-03-14"}
+      - {store: neo4j, via: NEO4J_URI, expires: "2027-03-14"}
+      - {store: restate, via: RESTATE_INGRESS_URL, expires: "2027-03-14"}
+      - {store: keycloak, via: KEYCLOAK_REALM_URL, expires: "2027-03-14"}
       # found cut by tests/test_networkpolicy_flows_survive.py (flows derived from the render):
-      - {store: weaviate, via: WEAVIATE_HTTP_HOST, expires: "2026-12-14"}
-      - {store: fuseki, via: JENA_SPARQL_ENDPOINT, expires: "2026-12-14"}
-      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2026-12-14"}
-    cortex-ui:  # table B: configured consumer the store policy did not admit
-      - {store: keycloak, via: KEYCLOAK_REALM_URL, expires: "2026-12-14"}
+      - {store: weaviate, via: WEAVIATE_HTTP_HOST, expires: "2027-03-14"}
+      - {store: fuseki, via: JENA_SPARQL_ENDPOINT, expires: "2027-03-14"}
+      - {store: topaz, via: TOPAZ_DIRECTORY_URL, expires: "2027-03-14"}
     dagster-daemon:  # table B: configured consumer the store policy did not admit
-      - {store: postgresql, via: DAGSTER_POSTGRES_HOST, expires: "2026-12-14"}
+      - {store: postgresql, via: DAGSTER_POSTGRES_HOST, expires: "2027-03-14"}
     dagster-user-code:  # table B: configured consumer the store policy did not admit
-      - {store: postgresql, via: DAGSTER_POSTGRES_HOST, expires: "2026-12-14"}
+      - {store: postgresql, via: DAGSTER_POSTGRES_HOST, expires: "2027-03-14"}
     dagster-webserver:  # table B: configured consumer the store policy did not admit
-      - {store: postgresql, via: DAGSTER_POSTGRES_HOST, expires: "2026-12-14"}
+      - {store: postgresql, via: DAGSTER_POSTGRES_HOST, expires: "2027-03-14"}
     projector:  # table B: configured consumer the store policy did not admit
-      - {store: postgresql, via: PROJECTOR_POSTGRES_DSN, expires: "2026-12-14"}
+      - {store: postgresql, via: PROJECTOR_POSTGRES_DSN, expires: "2027-03-14"}
     electric:  # table B: configured consumer the store policy did not admit
-      - {store: postgresql, via: DATABASE_URL, expires: "2026-12-14"}
+      - {store: postgresql, via: DATABASE_URL, expires: "2027-03-14"}
     dag-tools:  # table B: configured consumer the store policy did not admit
-      - {store: postgresql, via: DATABASE_URL, expires: "2026-12-14"}
+      - {store: postgresql, via: DAGSTER_POSTGRES_HOST, expires: "2027-03-14"}
     pub-tools:  # table B: configured consumer the store policy did not admit
-      - {store: postgresql, via: DATABASE_URL, expires: "2026-12-14"}
+      - {store: postgresql, via: DAGSTER_POSTGRES_HOST, expires: "2027-03-14"}
 
 # THE AS-OF SETTING (values.yaml, userDeployments.dag-tools.broker.asOf). The sandbox broker reads a
 # data as-of for s3_parquet sources, set at an earlier roll with --set and so far kept only in the

@@ -1,6 +1,6 @@
 # Fifteen questions that each ask more than one thing: five finance, ten across the other engines.
-# The expected actions were written before any of them was run as a set; change one only with
-# the reason in the commit.
+# Then the calibration rows (mp-K1 on). The expected actions were written before any of them was
+# run as a set; change one only with the reason in the commit.
 # The fields are described in README.md, and tests/test_multi_part_questions.py checks them.
 - id: mp-F1
   kind: multi_part
@@ -38,7 +38,8 @@
   domains: [PROGRAM_FINANCE]
   runnable: true
   expect:
-    subject_uri: http://invincible-agent/fin#Program
+    # Ruled 14 Dec: the funding lines, not the program, as baseline-563 has this shape.
+    subject_uri: http://invincible-agent/fin#FundingLine
     actions:
     - verb_iri: mesh:finFundingStatus
       slots: {program_id: NP-MERIDIAN}
@@ -122,7 +123,8 @@
   runnable: true
   needs_dataset: true
   expect:
-    subject_uri: http://invincible-agent/fin#Program
+    # Ruled 14 Dec: the control accounts, not the program, as baseline-563 has this shape.
+    subject_uri: http://invincible-agent/fin#ControlAccount
     actions:
     # One grouped read. It replaces listing the accounts and then asking for each one's index.
     - verb_iri: mesh:finPerformanceIndices
@@ -402,3 +404,370 @@
       from: mesh:lookupOwnership
     - ask: when it was last refreshed
       from: mesh:checkFreshness
+
+
+# THE CALIBRATION ROWS (mp-K1 on). Each one is a kind of question a finance person asks, on the
+# invented program only, and `calibrates` names the kind. Its expectations were written before any
+# run, and `answerable` was marked from the code on master, never from a run: `today`, `partly` or
+# `not yet`, with the `gaps` that keep it from `today`.
+- id: mp-K1
+  kind: calibration
+  calibrates: compare_periods
+  question: On NP-MERIDIAN, how did each work package's cost variance in FY26-Q1 compare with FY26-Q2, and which packages moved the most between the two quarters?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  answerable: partly
+  gaps:
+  - No verb takes two periods to set side by side. A window is one list of periods summed into one figure, so each quarter is its own action.
+  - Planning is off in the sandbox, so a question runs as one task. One quarter's ranking can come back; the other and the comparison can't.
+  - The change between the quarters is a step no output row declares.
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    - verb_iri: mesh:finVarianceDrivers
+      slots: {program_id: NP-MERIDIAN, variance_kind: cost, level: work_package}
+      window: FY26-Q1
+    - verb_iri: mesh:finVarianceDrivers
+      slots: {program_id: NP-MERIDIAN, variance_kind: cost, level: work_package}
+      window: FY26-Q2
+    asks:
+    - ask: each work package's cost variance in each quarter
+      from: mesh:finVarianceDrivers
+    - ask: which packages moved the most between the quarters
+      from: mesh:finVarianceDrivers
+      code: subtract each package's FY26-Q1 contribution from its FY26-Q2 one and rank by the size of the change
+
+- id: mp-K2
+  kind: calibration
+  calibrates: members_grouped
+  question: For control accounts 1.1, 2.1 and 3.1 on NP-MERIDIAN, what are the CPI and SPI year to date, by account and by period?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  needs_dataset: true
+  answerable: today
+  gaps: []
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    # One read: the filter names the three accounts, the grouping splits them, and the series is per period.
+    - verb_iri: mesh:finPerformanceIndices
+      slots: {program_id: NP-MERIDIAN, group_by: [control_account], filter: [{dimension: control_account, in: ["1.1", "2.1", "3.1"]}]}
+      window: year to date
+    asks:
+    - ask: each account's CPI in each period
+      from: mesh:finPerformanceIndices
+    - ask: each account's SPI in each period
+      from: mesh:finPerformanceIndices
+
+- id: mp-K3
+  kind: calibration
+  calibrates: range_phrase
+  question: What's NP-MERIDIAN's cost variance year to date, and is it favourable?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  answerable: today
+  gaps: []
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    # The fiscal year runs past the cut-off, so the engine reads it as the year so far and says so.
+    - verb_iri: mesh:finVarianceAnalysis
+      slots: {program_id: NP-MERIDIAN, variance_kind: cost}
+      window: year to date
+    asks:
+    - ask: the cost variance year to date
+      from: mesh:finVarianceAnalysis
+    - ask: whether it is favourable
+      from: mesh:finVarianceAnalysis
+
+- id: mp-K4
+  kind: calibration
+  calibrates: range_phrase
+  question: What's NP-MERIDIAN's burn rate quarter to date?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  answerable: not yet
+  gaps:
+  - The engine refuses "quarter to date" as a phrase it doesn't read. It matches a whole phrase exactly, and the phrase list has "this quarter", which reads the same, but not this one.
+  - The slot-filling prompt maps a paraphrase to its listed phrase, but passes a phrase that isn't listed on in the speaker's words. Which of the two this is, is the model's call, and no run has measured it.
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    - verb_iri: mesh:finBurnRate
+      slots: {program_id: NP-MERIDIAN}
+      window: quarter to date
+    asks:
+    - ask: the burn rate over the quarter so far
+      from: mesh:finBurnRate
+
+- id: mp-K5
+  kind: calibration
+  calibrates: range_phrase
+  question: How much of NP-MERIDIAN's authorized funding has been obligated inception to date?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  answerable: not yet
+  gaps:
+  - The engine refuses "inception to date" as a phrase it doesn't read. The phrase list has "to date" (every reported period) but not this one.
+  - The slot-filling prompt maps a paraphrase to its listed phrase, but passes a phrase that isn't listed on in the speaker's words. Which of the two this is, is the model's call, and no run has measured it.
+  - Every reported period is the program's life only when the first reported period is the program's first. Nothing records whether it is.
+  - Funding status answers from the notional seed even where a dataset is configured, until the dataset's contract carries funding lines (its measure row, ruled 2026-11-09). The figures it gives are not live.
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    - verb_iri: mesh:finFundingStatus
+      slots: {program_id: NP-MERIDIAN}
+      window: inception to date
+    asks:
+    - ask: how much of the authorized funding is obligated since the program began
+      from: mesh:finFundingStatus
+
+- id: mp-K6
+  kind: calibration
+  calibrates: range_phrase
+  question: What has NP-MERIDIAN's cost performance index been over the last 12 months?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  answerable: today
+  gaps: []
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    # Six periods are reported, so the engine answers over six of the twelve months and says that nothing is reported before the first.
+    - verb_iri: mesh:finPerformanceIndices
+      slots: {program_id: NP-MERIDIAN}
+      window: last 12 months
+    asks:
+    - ask: the cost performance index in each month
+      from: mesh:finPerformanceIndices
+    - ask: the cost performance index over the whole span
+      from: mesh:finPerformanceIndices
+
+- id: mp-K7
+  kind: calibration
+  calibrates: range_phrase
+  question: What did NP-MERIDIAN spend each month from November through February?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  answerable: not yet
+  gaps:
+  - The engine refuses a phrase with a month name or "from" as a date phrase. It reads the fiscal calendar's period labels, so the same span is reachable only by naming the four periods.
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    - verb_iri: mesh:finBurnRate
+      slots: {program_id: NP-MERIDIAN}
+      window: from November through February
+    asks:
+    - ask: the spend in each month of the range
+      from: mesh:finBurnRate
+
+- id: mp-K8
+  kind: calibration
+  calibrates: follow_up
+  follows: mp-K3
+  question: And on schedule?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  answerable: not yet
+  gaps:
+  - A typed turn carries no history. The request has no field for it and routing is given only the question, the persona and the domains, so "And on schedule?" is read alone, with no program and no period.
+  - A re-run can change the variance kind of the newest answer without a model call, but it is off (in the sandbox too) and is reached only from the answer's card, never from a typed turn.
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    - verb_iri: mesh:finVarianceAnalysis
+      slots: {program_id: NP-MERIDIAN, variance_kind: schedule}
+      window: year to date
+    asks:
+    - ask: the schedule variance year to date
+      from: mesh:finVarianceAnalysis
+    - ask: whether it is favourable
+      from: mesh:finVarianceAnalysis
+
+- id: mp-K9
+  kind: calibration
+  calibrates: follow_up
+  follows: mp-K6
+  question: Same again, but just for control account 2.1.
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  answerable: not yet
+  gaps:
+  - A typed turn carries no history, so "Same again" has nothing to repeat.
+  - A re-run is off, is reached only from the card, and refuses a binding that the first answer's recorded settings don't hold. The first answer was asked without an account.
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    - verb_iri: mesh:finPerformanceIndices
+      slots: {program_id: NP-MERIDIAN, ca_id: "2.1"}
+      window: last 12 months
+    asks:
+    - ask: control account 2.1's cost performance index in each month
+      from: mesh:finPerformanceIndices
+    - ask: its cost performance index over the whole span
+      from: mesh:finPerformanceIndices
+
+- id: mp-K10
+  kind: calibration
+  calibrates: remainder
+  question: Which three work packages drove most of NP-MERIDIAN's cost variance last quarter?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  answerable: today
+  gaps: []
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    # The ranking keeps three and serves the rest as one "All other" row that lists its members.
+    - verb_iri: mesh:finVarianceDrivers
+      slots: {program_id: NP-MERIDIAN, variance_kind: cost, level: work_package, top_n: 3}
+      window: last quarter
+    asks:
+    - ask: which three work packages drove most of the cost variance
+      from: mesh:finVarianceDrivers
+    - ask: what share each one carries
+      from: mesh:finVarianceDrivers
+
+- id: mp-K11
+  kind: calibration
+  calibrates: remainder
+  follows: mp-K10
+  question: What's in the remainder?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  answerable: not yet
+  gaps:
+  - A typed turn carries no history, so "the remainder" names nothing.
+  - The first answer already holds the answer. Its "All other" row lists each member and its contribution, so the card has them. finDrillRows pages the dataset rows under those members, but only from the `drill` value the first answer served on that row, which a typed turn doesn't have.
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    # No new call: the answer is in the first answer.
+    actions: []
+    asks:
+    - ask: which work packages the remainder holds, and what each contributes
+      code: read the members of the first answer's "All other" row
+
+- id: mp-K12
+  kind: calibration
+  calibrates: structure
+  question: What sits directly under NP-MERIDIAN?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  needs_dataset: true
+  answerable: today
+  gaps: []
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    # An element equal to the program is the top of its breakdown.
+    - verb_iri: mesh:finHierarchyChildren
+      slots: {program_id: NP-MERIDIAN, element: NP-MERIDIAN}
+    asks:
+    - ask: the elements one level below the program
+      from: mesh:finHierarchyChildren
+
+- id: mp-K13
+  kind: calibration
+  calibrates: structure
+  question: Which program does work package WP-2101 belong to?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  answerable: not yet
+  gaps:
+  - No verb answers it. finHierarchyChildren walks down from a program that the question names. The engine finds an item's program for itself but serves that to no one.
+  expect:
+    subject_uri: http://invincible-agent/fin#WorkPackage
+    actions: []
+    asks:
+    - ask: the program that work package WP-2101 is under
+
+- id: mp-K14
+  kind: calibration
+  calibrates: structure
+  question: How many control accounts on NP-MERIDIAN are still open?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: false
+  not_runnable_because: The sample data records no open or closed status for a control account. A control account holds its ids, name, budget and technique only.
+  answerable: not yet
+  gaps:
+  - Nothing in the engine reads a control account's status. finHierarchyChildren lists the accounts, so they can be counted, but not by whether they are open.
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions: []
+    asks:
+    - ask: how many of the program's control accounts are open
+
+- id: mp-K15
+  kind: calibration
+  calibrates: fiscal_calendar
+  question: Which fiscal quarter is NP-MERIDIAN's current status period in, and when does that quarter end?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  needs_dataset: true
+  answerable: today
+  gaps: []
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    actions:
+    - verb_iri: mesh:finCalendarPeriods
+      slots: {program_id: NP-MERIDIAN}
+    asks:
+    - ask: the fiscal quarter the status period is in
+      from: mesh:finCalendarPeriods
+    - ask: the date that quarter ends
+      from: mesh:finCalendarPeriods
+      code: the end date of the last period of that quarter
+
+- id: mp-K16
+  kind: calibration
+  calibrates: missing_period
+  question: What's NP-MERIDIAN's average monthly spend?
+  user: alice
+  persona: PROGRAM_FINANCE_ANALYST
+  domains: [PROGRAM_FINANCE]
+  runnable: true
+  answerable: not yet
+  gaps:
+  - Nothing asks which period. The period is an optional slot, and the slot step asks only for a mandatory one. With no period, the engine reads every reported period and adds a note saying so. The assumption is stated, but it is still a guess.
+  expect:
+    subject_uri: http://invincible-agent/fin#Program
+    # Ask first; then this action, with the period the person names.
+    clarify: window
+    actions:
+    - verb_iri: mesh:finBurnRate
+      slots: {program_id: NP-MERIDIAN}
+    asks:
+    - ask: the average spend per period over the period the person names
+      from: mesh:finBurnRate
+      reduces: {output: BurnRateSeries, measure: burn, by: average over period}

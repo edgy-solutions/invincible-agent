@@ -98,11 +98,12 @@ def test_absent_slots_still_project_as_empty_rather_than_missing():
 def test_the_engine_side_manifest_carries_slots_to_the_GATEWAY_not_only_to_datahub():
     """THE DEFECT THIS FILE IS NAMED FOR, asserted structurally.
 
-    `register_engine_to_mesh` has two exits: the mesh-registrar gateway (LIVE) and a
-    direct-to-DataHub emit (AUDIT-ONLY FALLBACK, whose consumer is retired). Setting
-    `mesh_slots` on the fallback while omitting it from the gateway call produces a
-    registration that looks complete in DataHub and reaches the graph with nothing — the
-    exact shape measured on 2026-08-21 as 11 URNs / 0 rows.
+    `register_engine_to_mesh` used to have two exits: the mesh-registrar gateway (LIVE) and
+    a direct-to-DataHub emit (AUDIT-ONLY FALLBACK, whose consumer was retired). Setting
+    `mesh_slots` on the fallback while omitting it from the gateway call produced a
+    registration that looked complete in DataHub and reached the graph with nothing — the
+    exact shape measured on 2026-08-21 as 11 URNs / 0 rows. The fallback is deleted; the
+    gateway is the only exit, and it must carry the slots.
 
     Read out of the source so it cannot pass by a mock agreeing with itself."""
     from agent_fleet.utils import mesh_registration as mr
@@ -115,8 +116,10 @@ def test_the_engine_side_manifest_carries_slots_to_the_GATEWAY_not_only_to_datah
         "register_engine_to_mesh does not forward slots to the mesh-registrar gateway — "
         "the declarations reach only the retired DataHub path"
     )
-    # ...and the fallback still carries them, so this is parity rather than a swap.
-    assert "mesh_slots" in src
+    # ...and there is no second exit left to carry them instead.
+    assert "mesh_slots" not in src, (
+        "register_engine_to_mesh builds a DataHub property bag again — the direct emit is back"
+    )
 
 
 def test_the_retired_path_is_not_what_anyone_should_be_pinning():

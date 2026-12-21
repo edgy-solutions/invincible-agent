@@ -266,30 +266,41 @@ def run_registration_saga(
         )
 
     # Step: Weaviate upsert -------------------------------------------------
+    # ONE set of row arguments for both writes of this row: the upsert here and the
+    # mark-complete at the commit point, which is a second full write (the SDK writer replaces
+    # whole objects). Built once so the two cannot drift apart.
+    predicate_row = {
+        "weaviate_client": weaviate_client,
+        "verb_iri": verb_iri,
+        "input_uri": input_uri,
+        "output_uri": output_uri,
+        "description": description,
+        "endpoint_url": endpoint_url,
+        "owner_persona": owner_persona,
+        "domains": domains,
+        "cost_class": cost_class,
+        "requires_human_approval": requires_human_approval,
+        "synonyms": synonyms,
+        "anti_synonyms": anti_synonyms,
+        "tool_urn": tool_urn,
+        "tool_kind": tool_kind,
+        "frontend_id": frontend_id,
+        "archetype": archetype,
+        "frontend_version": frontend_version,
+        "expected_fields": expected_fields,
+        "recomputes": recomputes,
+    }
+    #: The `registered_at` the LAST successful upsert attempt stored; the mark-complete write
+    #: carries it, so completing a registration does not move the row's write time.
+    first_write: dict = {}
+
+    def _upsert_predicate_row() -> None:
+        first_write["registered_at"] = substrate.upsert_weaviate_predicate_row(**predicate_row)
+
     try:
         attempts = _retry_step(
             name="upsert_weaviate_predicate_row",
-            step_fn=lambda: substrate.upsert_weaviate_predicate_row(
-                weaviate_client=weaviate_client,
-                verb_iri=verb_iri,
-                input_uri=input_uri,
-                output_uri=output_uri,
-                description=description,
-                endpoint_url=endpoint_url,
-                owner_persona=owner_persona,
-                domains=domains,
-                cost_class=cost_class,
-                requires_human_approval=requires_human_approval,
-                synonyms=synonyms,
-                anti_synonyms=anti_synonyms,
-                tool_urn=tool_urn,
-                tool_kind=tool_kind,
-                frontend_id=frontend_id,
-                archetype=archetype,
-                frontend_version=frontend_version,
-                expected_fields=expected_fields,
-                recomputes=recomputes,
-            ),
+            step_fn=_upsert_predicate_row,
             deadline=deadline,
         )
         forward_retry_attempts += attempts
@@ -418,12 +429,8 @@ def run_registration_saga(
     # next registration — degraded and self-healing, never wrong.
     try:
         _marked = substrate.mark_registration_complete(
-            weaviate_client=weaviate_client,
-            verb_iri=verb_iri,
-            input_uri=input_uri,
-            frontend_id=frontend_id,
-            archetype=archetype,
-            frontend_version=frontend_version,
+            registered_at=first_write["registered_at"],
+            **predicate_row,
         )
         if not _marked:
             logger.warning(

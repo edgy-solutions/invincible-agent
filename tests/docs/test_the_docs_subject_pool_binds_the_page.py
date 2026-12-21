@@ -210,6 +210,11 @@ def eo(store, monkeypatch):
     monkeypatch.setattr(mod, "_JENA_ENDPOINT", "http://fuseki/ds/query", raising=False)
     monkeypatch.setattr(mod, "_jena_client", lambda: _CorpusJena(store, posted), raising=False)
     monkeypatch.setattr(mod, "_can_view_class", lambda email, iri: True)
+    # The page read is gated ALWAYS: the verified caller (this file's autouse fixture) may read
+    # every page. What the gate withholds is sealed in
+    # tests/security/test_ontology_select_reads_pass_the_source_gate.py.
+    monkeypatch.setattr(mod, "_directory_check",
+                        lambda object_type, object_id, relation, subject_id: True)
 
     async def _answerable(uri, domains):
         return False
@@ -336,6 +341,24 @@ def test_a_vague_spoken_subject_falls_back_to_the_question(eo, monkeypatch):
     r = _fill(eo, monkeypatch, ENGINE_Q, json.dumps({"subject": "it"}), ["DOCS"])
     assert r.slots == {"subject": ENGINE_PAGE}
     assert r.resolution["subject"]["bound_from"] == "question"
+
+
+def test_a_page_the_caller_may_not_read_is_never_bound_through_fill_slots(eo, monkeypatch):
+    """THE DENYING PAIR of the allow above. The same question, the same real corpus and the same
+    `/fill_slots` path; only the directory differs: it denies the engine page and allows every
+    other page. The page that wins under allow (test_fill_slots_binds_an_unspoken_subject_from_
+    the_question) must not be bound, and the directory must have been asked for it (otherwise
+    nothing gated and the absence proves nothing)."""
+    asked: list[tuple] = []
+
+    def _deny_the_engine_page(object_type, object_id, relation, subject_id):
+        asked.append((object_type, object_id, relation, subject_id))
+        return object_id != ENGINE_PAGE
+
+    monkeypatch.setattr(eo, "_directory_check", _deny_the_engine_page)
+    r = _fill(eo, monkeypatch, ENGINE_Q, "{}", ["DOCS"])
+    assert r.slots.get("subject") != ENGINE_PAGE, (r.slots, r.refused)
+    assert ("document", ENGINE_PAGE, "can_read", "u@x") in asked, asked
 
 
 def test_outside_DOCS_the_fan_out_still_decides(eo, monkeypatch):

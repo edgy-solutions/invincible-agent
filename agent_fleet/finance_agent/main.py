@@ -426,7 +426,11 @@ VERBS: list[dict[str, Any]] = [
         # correctly returned no_match. The modelling was right and the question was
         # unanswerable, which is the pair that makes this a coverage gap rather than a
         # threshold one.
-        "also_askable_of": [FIN + "Program"],
+        # ALSO ASKABLE OF A CONTROL ACCOUNT (ruled 2026-12-14): a question about a program's
+        # control accounts grounds to fin:ControlAccount, where this verb was not offered. It
+        # reports the program's indices, or one named account's; a threshold or a combined index
+        # over chosen accounts is not something it applies.
+        "also_askable_of": [FIN + "Program", FIN + "ControlAccount"],
         "desc": (
             "Cost and schedule performance indices reported period by period, both per-period "
             "and cumulative, with the budgeted, claimed and actual quantities each ratio was "
@@ -902,6 +906,17 @@ def _declared_slots(row: "measure_verbs.MeasureVerbRow") -> list[dict[str, Any]]
             for s in slots for req in (_declared_param_required(row, s["name"]),)]
 
 
+def by_subject_name(subject_uri: str) -> str:
+    """The registration name of a verb's ADDITIONAL subject: one name per subject, never one name
+    for all. The registrar sweeps a (name, verb) pair's rows whose subject differs, so one verb
+    registered from two extra subjects under one name keeps only the last. The program keeps the
+    name it has always registered under (a renamed registration leaves its old edge standing);
+    any other subject is named after its class."""
+    if subject_uri == FIN + "Program":
+        return "engine_fin_finance_by_subject"
+    return "engine_fin_finance_by_" + subject_uri.rsplit("#", 1)[-1].lower()
+
+
 def _registration_calls() -> list[dict[str, Any]]:
     """The keyword arguments of every `register_engine_to_mesh` call this engine makes for its
     verbs (built-in then declared), minus the `mint`. One list, read by the lifespan and by the
@@ -915,7 +930,7 @@ def _registration_calls() -> list[dict[str, Any]]:
     plan = [
         (v, v["input_uri"], "engine_fin_finance") for v in VERBS
     ] + [
-        (v, subj, "engine_fin_finance_by_subject")
+        (v, subj, by_subject_name(subj))
         for v in VERBS for subj in v.get("also_askable_of", ())
     ]
     contract = asset_inputs.dataset_contract() if asset_inputs.dataset_urn() is not None else None
@@ -1196,6 +1211,13 @@ app = FastAPI(
     dependencies=[Depends(_transport_auth("engine-fin")), Depends(asset_inputs.capture_bearer)],
     lifespan=lifespan,
 )
+
+# Readiness waits for registration, with a deadline and a loud failure (see utils.mesh_registration).
+try:  # pragma: no cover - import path differs by runtime
+    from utils.mesh_registration import mount_readiness as _mount_readiness
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.mesh_registration import mount_readiness as _mount_readiness
+_mount_readiness(app)
 
 # ── /version ────────────────────────────────────────────────────────────────────────
 # ONE IMPLEMENTATION, MOUNTED PER SERVICE. The import dance matches the other utils:

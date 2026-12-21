@@ -319,7 +319,33 @@ global:
     # digest; `0.4.10` is 465f25dd (the control).
     # 367fbb4e..233b4e06 changes no Dockerfile, package.json, entrypoint or workflow, and changes no
     # import.meta.env read.
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:c5ce635e2c2262e21182f960a410ff6f7a46099ef932028ed6c9c03e67a281e6"
+    # RE-PINNED FOR 0.4.103: cortex-ui-0.4.11 -> cortex-ui-0.4.12 at
+    # f28add2e7eb480f3bc1355a8cb8ef432083c226c, index digest eecfe00c (the architect's 0.4.103
+    # order: the cortex-ui 0.4.12 pin, with answer controls and re-runs back on together in the
+    # sandbox). It connects a card's settings controls: a changed setting sends one re-run request
+    # and draws the new answer. 233b4e06 (0.4.11) is its ancestor (2 commits), so every 233b4e06
+    # line above still holds; the image switches no flag on by itself.
+    # Measured before pinning (2026-12-17, anonymous): `0.4.12` and the full sha resolve to this
+    # digest; `0.4.13` and the short sha resolve to nothing; `0.4.11` is c5ce635e (the control).
+    # 233b4e06..f28add2e changes no Dockerfile, package.json, entrypoint, workflow or lock file, and
+    # changes no import.meta.env read.
+    # RE-PINNED FOR 0.4.104: cortex-ui-0.4.12 -> cortex-ui master at
+    # 0b3480761250120e266e7f525bfa2d3909dbb527 (#83), index digest 48ba7cd8 (the architect's order
+    # of 2026-12-20: the cortex-ui pin goes after the digest seal). It words the figures and
+    # node-inspector statuses (a 503 reads "authorization unavailable"; 502 and 504 are pinned),
+    # moves hand-written types to the generated ones, and drops three unused AWS SDK packages.
+    # No release tag is cut at this commit, so the tag row records the full sha. The 0.4.12 tag
+    # (f28add2e) was cut off master and is not an ancestor of 0b348076, so the lines above do not
+    # carry by ancestry: 8 of the 9 files 0.4.12 changed are byte-identical at 0b348076, and the
+    # ninth (client.ts) moved on; counted over 233b4e06..f28add2e, the 0.4.11 to 0.4.12 range.
+    # Measured before pinning (2026-12-20, anonymous): the full sha resolves to this digest;
+    # `0.4.13`, the short sha, `sha-0b34807` and `master` resolve to nothing; `0.4.12` is
+    # eecfe00c (the control).
+    # f28add2e..0b348076 changes no Dockerfile or entrypoint, and changes no import.meta.env read.
+    # package.json drops @aws-sdk/client-s3, credential-providers and s3-request-presigner (no
+    # source imports any of them) and the lock file follows; the workflow adds one CI step (the
+    # hand-written types count can only go down).
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:48ba7cd8d6b3404cda64ad16c5fb646a6b473912fb7215eeba30aadcd4d80993"
     # v2.45.2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
     "docker.io/alpine/git": "sha256:16ad8e788e1d3b0c30f18da8dde5c0ace3b187445a62d8af893b003ca1e70592"
     # 17.5.0-debian-12-r2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
@@ -348,6 +374,15 @@ global:
     "ghcr.io/edgy-solutions/mirror/mc": "sha256:ee1e889d7bda12996f0ec8b2bf49bb25361c374cb2b2611ad31737d93200be68"
     # 26.6.4 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
     "quay.io/keycloak/keycloak": "sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4"
+  # The tag each OWN pin (`ghcr.io/edgy-solutions/`) in `imageDigests` was read at. The release job
+  # resolves each one, read-only and before any login, and fails on a mismatch, so a re-pin changes
+  # the digest row and its tag row together. No template reads this key.
+  imageDigestTags:
+    "ghcr.io/edgy-solutions/dag-tools/central-gateway": "0.20.0"
+    "ghcr.io/edgy-solutions/dag-tools/user-deployment": "0.20.0"
+    "ghcr.io/edgy-solutions/pub-tools": "sha-1aa2cbe"
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "0b3480761250120e266e7f525bfa2d3909dbb527"
+    "ghcr.io/edgy-solutions/mirror/mc": "RELEASE.2025-08-13T08-35-41Z"
   imagePullPolicy: IfNotPresent
   # -- Suffix for internal K8s service resolution (e.g., .default.svc.cluster.local)
   clusterDomain: ""
@@ -681,6 +716,9 @@ agentFleet:
   # when an environment turns it on. Leave it false here.
   transportAuth:
     require: false
+  # Seconds an engine may stay unregistered before it logs the reason and exits (CrashLoopBackOff).
+  # MUST be shorter than the helm upgrade timeout (HELM_TIMEOUT, 100m = 6000s).
+  registrationDeadlineSeconds: 900
   env:
     # 🔗 Agent Runtime Essentials
     #
@@ -861,6 +899,7 @@ engineB:
   enabled: false
   replicas: 1
   image: { name: "langgraph-support", tag: "" }
+  readinessPath: /health   # registers nothing with the mesh
   port: 8082
   resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { cpu: "1", memory: 1Gi } }
   # The checkpoint DSN is served from the chart Secret (envFrom), not set here.
@@ -870,6 +909,7 @@ engineC:
   enabled: true
   replicas: 1
   image: { name: "swarms-scraper", tag: "" }
+  readinessPath: /health   # registers nothing with the mesh
   port: 8083
   resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { cpu: "1", memory: 1Gi } }
   env: { SWARMS_MODEL: "gpt-oss-128k:120b" }
@@ -1207,6 +1247,7 @@ centralGateway:
   image:
     repository: "edgy-solutions/dag-tools/central-gateway"
     tag: "0.14.0"
+  readinessPath: /health   # not an engine of this fleet
   port: 8000
   resources:
     requests:
@@ -1253,7 +1294,7 @@ domainBroker:
   # the same inbound transport-auth dependency as the fleet, and a version skew here
   # means it authenticates by different rules than the services around it. Asserted
   # equal by tests/test_lock_coherence.py.
-  meshSdkVersion: "v0.9.31"
+  meshSdkVersion: "v0.9.33"
   # CLOSED NETWORK (no route to github.com / pypi.org): point the install at a mirror.
   # The SDK is fetched from <meshSdkBaseUrl>/<meshSdkVersion>.tar.gz, so the mirror holds the
   # GitHub tag tarball under that same file name (e.g. an Artifactory generic repo holding

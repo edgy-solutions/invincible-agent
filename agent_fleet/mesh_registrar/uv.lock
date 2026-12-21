@@ -528,8 +528,8 @@ wheels = [
 
 [[package]]
 name = "iagent-mesh"
-version = "0.9.31"
-source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.31#0d55c585aeb82b84858e430aa9c5d4b98cdf0771" }
+version = "0.9.33"
+source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.33#444631665e5d6e7a6be6442f306cadbb5361c2f2" }
 dependencies = [
     { name = "acryl-datahub" },
     { name = "httpx" },
@@ -664,7 +664,7 @@ requires-dist = [
     { name = "acryl-datahub" },
     { name = "fastapi" },
     { name = "httpx" },
-    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.31" },
+    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.33" },
     { name = "neo4j" },
     { name = "pydantic", specifier = ">=2.0" },
     { name = "python-dotenv" },

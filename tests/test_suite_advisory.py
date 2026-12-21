@@ -234,8 +234,59 @@ def test_control_an_entry_without_expiry_never_expires(tmp_path):
     assert "none" in _section(p.stdout, _EXPIRY_HEAD)
 
 
-def test_the_three_network_policy_known_reds_expire_on_the_22nd():
+# THE NETWORK-POLICY EXCEPTION TESTS ARE NEVER KNOWN REDS. They exist to red when an exception in
+# values-sandbox.yaml outlives its date; a known_reds.txt entry would turn that red into a quiet
+# line in the advisory, which is the failure they guard against. #825 recorded three of them as
+# known reds until #823 renewed or retired the exceptions; this seal keeps them from coming back.
+# The names are typed once, here, and test_the_guarded_names_are_the_modules_own_tests reds on a
+# rename, so a renamed test cannot slip out from under the seal.
+_NETPOL_TESTS = (
+    ("tests/test_networkpolicy_admits_the_allowlist_by_component.py",
+     "test_THE_EXCEPTION_GRANT_EXPIRES_WITH_THE_EXCEPTION"),
+    ("tests/test_networkpolicy_direct_callers_join.py",
+     "test_EVERY_ENTRY_HAS_VIA_AND_AN_UNEXPIRED_EXPIRES"),
+    ("tests/test_substrate_allowlist_exceptions_expire.py",
+     "test_THE_EXCEPTION_HAS_NOT_OUTLIVED_ITS_BACKSTOP"),
+)
+NAMES = tuple(name for _, name in _NETPOL_TESTS)
+
+
+def network_policy_known_reds(known):
+    """Entries that would hide a network-policy exception test: any entry naming one, and any entry
+    the advisory's own matcher applies to one (a file- or class-level prefix, or a parametrized id)."""
+    m = _module()
+    ids = [f"{path}::{name}" for path, name in _NETPOL_TESTS]
+    return [e for e in known
+            if any(n in e for n in NAMES)
+            or any(m.matches(i, e) or e.startswith(i + "[") for i in ids)]
+
+
+def test_the_guarded_names_are_the_modules_own_tests():
+    import ast
+    root = _SCRIPT.parent.parent
+    for path, name in _NETPOL_TESTS:
+        tree = ast.parse((root / path).read_text(encoding="utf-8"))
+        defined = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+        assert name in defined, f"{name} is no longer defined in {path}; update _NETPOL_TESTS"
+
+
+def test_no_network_policy_exception_test_is_a_known_red():
     known = _module().parse_known((_SCRIPT.parent.parent / "tests" / "known_reds.txt").read_text(encoding="utf-8"))
-    mine = {e: c for e, c in known.items() if "network-policy exceptions" in c}
-    assert len(mine) == 3
-    assert all("expires 2026-12-22" in c for c in mine.values())
+    assert known, "tests/known_reds.txt parsed to nothing; the seal below would pass on an empty read"
+    assert network_policy_known_reds(known) == []
+
+
+def test_control_a_network_policy_known_red_is_found(tmp_path):
+    entry = ("tests/test_substrate_allowlist_exceptions_expire.py::"
+             "test_THE_EXCEPTION_HAS_NOT_OUTLIVED_ITS_BACKSTOP[presentation-agent]")
+    kf = tmp_path / "known.txt"
+    kf.write_text(f"{entry}  # D: an exception past its backstop; expires 2026-12-22 (lane 01)\n"
+                  "tests/x.py::test_a  # A: x (o)\n", encoding="utf-8")
+    assert network_policy_known_reds(_module().parse_known(kf.read_text(encoding="utf-8"))) == [entry]
+
+
+def test_control_a_file_level_entry_is_found(tmp_path):
+    kf = tmp_path / "known.txt"
+    kf.write_text("tests/test_networkpolicy_direct_callers_join.py  # D: whole file (o)\n", encoding="utf-8")
+    assert network_policy_known_reds(_module().parse_known(kf.read_text(encoding="utf-8"))) == [
+        "tests/test_networkpolicy_direct_callers_join.py"]

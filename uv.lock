@@ -1446,7 +1446,7 @@ requires-dist = [
     { name = "httpx" },
     { name = "httpx", marker = "extra == 'agent-fleet'" },
     { name = "hypercorn", marker = "extra == 'agent-fleet'" },
-    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.31" },
+    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.33" },
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "langchain-community", marker = "extra == 'agent-fleet'" },
     { name = "langchain-weaviate", marker = "extra == 'agent-fleet'" },
@@ -1492,7 +1492,7 @@ provides-extras = ["agent-fleet"]
 dev = [
     { name = "dagster-dg-cli" },
     { name = "dagster-webserver" },
-    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.31" },
+    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.33" },
     { name = "lxml", specifier = ">=6.1.1" },
     { name = "packaging" },
     { name = "polars", specifier = ">=1.20" },
@@ -1504,8 +1504,8 @@ dev = [
 
 [[package]]
 name = "iagent-mesh"
-version = "0.9.31"
-source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.31#0d55c585aeb82b84858e430aa9c5d4b98cdf0771" }
+version = "0.9.33"
+source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.33#444631665e5d6e7a6be6442f306cadbb5361c2f2" }
 dependencies = [
     { name = "acryl-datahub" },
     { name = "httpx" },

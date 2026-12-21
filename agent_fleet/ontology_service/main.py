@@ -464,6 +464,40 @@ def _directory_check(object_type: str, object_id: str, relation: str, subject_id
         return False
 
 
+def _verified_gate_subject() -> str:
+    """The VERIFIED caller's authz_id for a per-source read gate, or "" (anonymous, unverified,
+    forged or absent). Never a body field, never the email. "" is withheld without asking."""
+    caller = _current_caller()
+    if caller is None or not getattr(caller, "verified", False):
+        return ""
+    return str(getattr(caller, "authz_id", "") or "").strip()
+
+
+async def _keep_documents_caller_may_read(items, iri_of, memo: dict | None = None) -> list:
+    """The `items` whose own IRI (`iri_of(item)`) the verified caller may `can_read` as a `document`.
+
+    ALWAYS ON (no flag read): a piece is shown only if the caller may read every
+    one of its sources, and the source of a part or a DocPage is its own IRI. Withheld means left
+    out, with no notice, and the kept items keep their order. A blank subject is withheld without
+    asking. `memo` lives for ONE request (the caller passes it down; it is never module-level):
+    each distinct IRI is asked once. A clean deny is withheld; a directory outage or malformed
+    answer is the 503 `_directory_check` raises."""
+    subject = _verified_gate_subject()
+    if not subject:
+        return []
+    memo = {} if memo is None else memo
+    kept = []
+    for item in items:
+        iri = str(iri_of(item) or "")
+        if not iri:
+            continue
+        if iri not in memo:
+            memo[iri] = await asyncio.to_thread(_directory_check, "document", iri, "can_read", subject)
+        if memo[iri]:
+            kept.append(item)
+    return kept
+
+
 def _require_capability(caller, capability: str, what: str) -> str:
     """Refuse an effect write the caller may not perform, and RECORD the caller either way.
 
@@ -1361,6 +1395,13 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+# Readiness waits for registration, with a deadline and a loud failure (see utils.mesh_registration).
+try:  # pragma: no cover - import path differs by runtime
+    from utils.mesh_registration import mount_readiness as _mount_readiness
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.mesh_registration import mount_readiness as _mount_readiness
+_mount_readiness(app)
 
 # ── /version ────────────────────────────────────────────────────────────────────────
 # ONE IMPLEMENTATION, MOUNTED PER SERVICE. The import dance matches the other utils:
@@ -4062,7 +4103,7 @@ async def _bind_from_scope(referent: str, spoken: str, bound: dict[str, str],
                             "label": m.get("label", ""), "score": 1.0} for m in members]}
 
 
-async def _bind_docs_slot(spoken: str, query: str) -> dict | None:
+async def _bind_docs_slot(spoken: str, query: str, memo: dict | None = None) -> dict | None:
     """The `/fill_slots` resolution record for a page bind, or None when no page wins.
 
     The spoken words first, the whole question second: "an engine" is enough on its own, and a
@@ -4071,7 +4112,7 @@ async def _bind_docs_slot(spoken: str, query: str) -> dict | None:
     for source, text in (("spoken", spoken), ("question", query)):
         if not (text or "").strip():
             continue
-        match = await _match_docs_subject(text)
+        match = await _match_docs_subject(text, memo)
         page = match.get("page")
         if page:
             return {
@@ -4087,14 +4128,20 @@ async def _bind_docs_slot(spoken: str, query: str) -> dict | None:
     return None
 
 
-async def _match_docs_subject(identifier: str) -> dict:
-    """Score `identifier` against every DocPage. NEVER RAISES; an unreadable pool binds nothing."""
+async def _match_docs_subject(identifier: str, memo: dict | None = None) -> dict:
+    """Score `identifier` against every DocPage the caller may read. An unreadable pool binds
+    nothing; a directory outage raises the 503 (never "no page"). `memo` is the request's own."""
     try:
         rows = await execute_sparql(_build_all_pages_query(), domain="DOCS")
     except Exception as exc:  # noqa: BLE001 - the old path must still run
         logging.warning("DOCS subject pool unreadable (%s: %s)", type(exc).__name__, exc)
         return {"page": None, "candidates": [], "error": f"{type(exc).__name__}: {exc}"}
-    return _match_doc_pages(identifier, _doc_rows_to_pages(rows))
+    # The pool is cut to the pages the caller may read BEFORE scoring: a withheld page never wins,
+    # is no candidate and moves no score or runner-up. This sits OUTSIDE the try above on purpose:
+    # a directory outage is the 503 `_directory_check` raises, never "no page".
+    pages = await _keep_documents_caller_may_read(_doc_rows_to_pages(rows), lambda p: p.get("iri"),
+                                                  memo)
+    return _match_doc_pages(identifier, pages)
 
 
 def _docs_pool_provenance(match: dict) -> dict:
@@ -5598,6 +5645,8 @@ async def fill_slots(request: FillSlotsRequest):
     if refused:
         _slots_logger.warning("fill_slots: %s refused %s", request.verb_iri, "; ".join(refused))
 
+    docs_read_memo: dict = {}  # this request's page-read answers (one directory check per IRI)
+
     # ── RESOLVE REFERENTS ────────────────────────────────────────────────────────
     # A slot declaring `referent` holds an opaque id, and a speaker says "the Aurora
     # site". The model has no way to know that is `S1`; `mesh:resolveInstance` does, and
@@ -5613,7 +5662,7 @@ async def fill_slots(request: FillSlotsRequest):
         for name, decl in by_name.items():
             if name in accepted or not _docs_pool_accepts(decl.get("referent")):
                 continue
-            bound = await _bind_docs_slot("", request.query)
+            bound = await _bind_docs_slot("", request.query, docs_read_memo)
             if bound is not None:
                 accepted[name] = _bound_value(decl, bound)
                 resolution[name] = bound
@@ -5636,7 +5685,7 @@ async def fill_slots(request: FillSlotsRequest):
         # cannot serve it: no provider knows a DocPage, and a universal referent turns every
         # class it does find into `wrong_class`. No page winning falls through to the fan-out.
         if _docs_pool_applies(request.acting_domains, request.subject_uri) and _docs_pool_accepts(referent):
-            bound = await _bind_docs_slot(spoken_value, request.query)
+            bound = await _bind_docs_slot(spoken_value, request.query, docs_read_memo)
             if bound is not None:
                 accepted[name] = _bound_value(decl, bound)
                 resolution[name] = bound
@@ -6641,6 +6690,9 @@ async def instances_by_property(request: InstancesByPropertyRequest) -> dict:
     the same graph the policy lives in."""
     query = _build_parts_query(request.disposition_state)
     rows = await execute_sparql(query, domain=request.domain)
+    # Each part is shown only if the caller may read it: `can_read` on `document <?part IRI>`,
+    # always on, withheld parts left out and `count` the number returned.
+    rows = await _keep_documents_caller_may_read(rows, lambda r: r.get("part"))
     return {"disposition_state": request.disposition_state, "parts": rows, "count": len(rows)}
 
 
@@ -6721,6 +6773,8 @@ async def page_for_subject_route(request: PageForSubjectRequest) -> dict:
     """
     rows = await execute_sparql(_build_page_query(request.subject), domain="DOCS")
     pages = _order_doc_pages(_doc_rows_to_pages(rows), request.audience)
+    # A page is shown only if the caller may `can_read` its own IRI (always on; order unchanged).
+    pages = await _keep_documents_caller_may_read(pages, lambda p: p.get("iri"))
     return {"subject": request.subject, "pages": pages, "count": len(pages)}
 
 
@@ -7914,6 +7968,30 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
                 f"answers about {input_uri}, PARAMETERISED BY the subject — the subject is an "
                 f"argument to this verb rather than the thing it operates on, so a question "
                 f"naming the subject is served by this verb when it asks about {input_uri}"
+            )
+        elif _compat == "universal" and input_uri:
+            # ADMITTED BY THE UNIVERSAL-REFERENT LEG (LEG 3): the verb takes ANY class as its
+            # topic, so "operates on <its input class>" is false of the subject in hand, the
+            # same trap as the referent branch above. `mesh:explain` is the one verb this
+            # reaches today, and its input class is mesh:DocPage. Measured in the stage-1
+            # action-qualifier census of 2026-12-16: under "operates on DocPage", 61 of 76
+            # computing calls on 12 questions declined explain for no action.
+            #
+            # The condition and the NOT-clause follow the architect's ownership ruling of
+            # 2026-12-17: explain owns what a term or concept means and the difference between
+            # two concepts, for a subject of any class; the knowledge graph owns what a
+            # procedure contains or tells you to do. A subject's class decides which subjects
+            # an action accepts, never which action wins. The source is said as where answers
+            # come from, never as a class name (the architect, 2026-12-17: "no bare class name
+            # in explain's line"); a full stop, not a semicolon, because "; " separates the enum
+            # description's elements. This draft is measured by the stage-2 declared examples
+            # and merged only after that take.
+            desc_bits.append(
+                f"takes a subject of any class as its topic when the question asks what a term "
+                f"or concept means, or how two terms or concepts differ. It answers only from "
+                f"reviewed write-ups, and says so when none covers the subject. NOT for what a "
+                f"procedure contains or tells you to do, a what-if "
+                f"question, comparing figures or values, or finding which document covers something"
             )
         elif input_uri:
             inh = _inheritance_phrase(input_uri)

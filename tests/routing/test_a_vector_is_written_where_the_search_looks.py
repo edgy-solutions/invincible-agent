@@ -50,6 +50,13 @@ _SEED = _REPO / "scripts" / "seed_sandbox_predicates.py"
 #: enumerates it.
 _PREDICATE_WRITERS = (_REGISTRAR, _SEED)
 
+#: WHERE THE REGISTRAR'S VECTOR IS NOW WRITTEN. The registrar hands its row to the fleet's vectors
+#: writer (`write_with_payload`) and no longer calls the store's insert or replace itself, so the
+#: `vector=` expression this file exists to check lives in the writer. The registrar still CREATES
+#: the collection, which is why it stays in `_PREDICATE_WRITERS` for the create-side arms.
+_VECTORS_WRITER = _REPO / "agent_fleet" / "utils" / "mesh_writers" / "weaviate_vectors.py"
+_VECTOR_WRITE_SITES = (_VECTORS_WRITER, _SEED)
+
 
 # ---------------------------------------------------------------------------
 # The helper itself
@@ -120,6 +127,31 @@ def test_the_fallback_form_is_reachable_on_the_pinned_range():
 _STORE_WRITE_OPS = frozenset({"insert", "insert_many", "replace", "update"})
 
 
+#: The SDK's conformance entry points for the vectors writer, and the module they come from. A
+#: callee is trusted as one of them by WHERE THE MODULE IMPORTS IT FROM, never by its name alone
+#: (`_sdk_conformance_checks`).
+_CONFORMANCE_MODULE = "iagent_mesh.conformance"
+_CONFORMANCE_CHECK_PREFIX = "check_vectors_writer_"
+
+
+def _sdk_conformance_checks(tree: ast.AST) -> frozenset[str]:
+    """The local names this module binds to the SDK's vectors-writer conformance checks.
+
+    Only `from iagent_mesh.conformance import check_vectors_writer_… [as alias]` counts, and the
+    name returned is the one the module CALLS (the alias, when there is one). A function merely
+    NAMED `check_vectors_writer_<anything>` and defined here, or imported from anywhere else, is
+    not in this set, so a bare vector passed to it is collected like any other helper's.
+    """
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level == 0 \
+                and node.module == _CONFORMANCE_MODULE:
+            for alias in node.names:
+                if alias.name.startswith(_CONFORMANCE_CHECK_PREFIX):
+                    names.add(alias.asname or alias.name)
+    return frozenset(names)
+
+
 def _vector_sources(tree: ast.AST) -> list[str]:
     """Every expression this module hands to the STORE as a vector, as source text.
 
@@ -157,11 +189,12 @@ def _vector_sources(tree: ast.AST) -> list[str]:
     the sweep is ever narrowed back to a path list, this must be narrowed with it.
     """
     out: list[str] = []
+    handoffs = _sdk_conformance_checks(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             if not any(kw.arg == "vector" for kw in node.keywords):
                 continue
-            if not _is_store_write(node.func):
+            if not _is_store_write(node.func, handoffs):
                 continue
             for kw in node.keywords:
                 if kw.arg == "vector":
@@ -178,15 +211,23 @@ def _vector_sources(tree: ast.AST) -> list[str]:
     return out
 
 
-def _is_store_write(func: ast.expr) -> bool:
+def _is_store_write(func: ast.expr, handoffs: frozenset[str] = frozenset()) -> bool:
     """Does this callee write to weaviate? UNRESOLVABLE COUNTS AS YES.
 
     Returning True for what it cannot classify is the whole design: the alternative residue admits
     exactly the indirections nobody has looked at, which is the state every instance of the
     vector-slot defect was found in.
+
+    ``handoffs`` is `_sdk_conformance_checks` of the module the call sits in.
     """
     if isinstance(func, ast.Name):
-        return True  # bare call, unresolvable — fail closed
+        # ONE HAND-OFF, the same kind as `writer.relocate(vector=...)`: the SDK's conformance checks
+        # take the vector they will pass to the writer's `relocate`. A bare callee is that hand-off
+        # only when THIS MODULE IMPORTED THE NAME FROM THE SDK'S CONFORMANCE MODULE. The name alone
+        # proves nothing: a local `check_vectors_writer_raw(...)` is a helper named to look like
+        # one, and it is collected.
+        # Any other bare call is unresolvable — fail closed.
+        return func.id not in handoffs
     if not isinstance(func, ast.Attribute):
         return True  # a call on a subscript or a call — also unresolvable
     chain: list[str] = []
@@ -375,6 +416,29 @@ def test_the_extractors_find_what_they_are_looking_for():
         "an unresolvable callee must be treated as a store write. The residue of this rule is "
         "COLLECT: a helper named anything at all is exactly how a bare vector would re-enter."
     )
+    # THE CONFORMANCE HAND-OFF'S CONTROL: the same bare value through eight bare callees. Only a
+    # name this module imported from the SDK's conformance module is skipped, under the name it is
+    # CALLED by. The same prefix with no such import, with an import from somewhere else, with a
+    # RELATIVE import of a same-named package, or on a non-check name, is collected.
+    handoff = ast.parse(
+        "from iagent_mesh.conformance import check_vectors_writer_key_contract\n"
+        "from iagent_mesh.conformance import check_vectors_writer_contract as conforms\n"
+        "from iagent_mesh.conformance import check_offline\n"
+        "from somewhere_else import check_vectors_writer_elsewhere\n"
+        "from .iagent_mesh.conformance import check_vectors_writer_nearby\n"
+        "check_vectors_writer_key_contract(writer=w, vector=[0.7])\n"  # imported   -> skipped
+        "conforms(writer=w, vector=[0.71])\n"                          # its alias  -> skipped
+        "check_vectors_writer_contract(writer=w, vector=[0.72])\n"     # aliased away, unbound
+        "check_vectors_writer_raw(writer=w, vector=[0.73])\n"          # prefix, no import
+        "check_vectors_writer_elsewhere(writer=w, vector=[0.74])\n"    # prefix, other module
+        "check_offline(writer=w, vector=[0.75])\n"                     # SDK, not a writer check
+        "check_vectors_writer_nearby(writer=w, vector=[0.76])\n"       # prefix, RELATIVE import
+        "check_vectors(writer=w, vector=[0.8])\n"                      # a helper
+    )
+    assert _vector_sources(handoff) == ["[0.72]", "[0.73]", "[0.74]", "[0.75]", "[0.76]", "[0.8]"], (
+        "the conformance hand-off is trusted by its import from the SDK's conformance module, "
+        f"never by its name — got {_vector_sources(handoff)}"
+    )
     assert _creates_collections(fixture) == 1, "the create counter miscounts"
     assert "embed_document" in _called_names(fixture)
     assert "embed_query" not in _called_names(fixture), (
@@ -383,7 +447,7 @@ def test_the_extractors_find_what_they_are_looking_for():
     )
 
 
-@pytest.mark.parametrize("path", _PREDICATE_WRITERS, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", _VECTOR_WRITE_SITES, ids=lambda p: p.name)
 def test_no_writer_passes_a_bare_vector(path: Path):
     """THE DEFECT ITSELF: a positional list lands in the legacy slot, which nothing searches.
 
@@ -422,15 +486,30 @@ def test_the_replace_path_is_covered_and_not_just_insert():
     looking like a regression in something else entirely. Measured as its own scratch arm
     (ArmE/ArmF) rather than assumed to follow from insert.
     """
-    src = _REGISTRAR.read_text(encoding="utf-8")
+    # The registrar's row is written by the fleet's vectors writer, so the shared mapping is there.
+    src = _VECTORS_WRITER.read_text(encoding="utf-8")
     assert "data.replace(**write_kwargs)" in src and "data.insert(**write_kwargs)" in src, (
-        "the registrar no longer shares one `write_kwargs` between replace and insert — if they "
-        "have been split, BOTH need the named vector and this seal must check both"
+        "the vectors writer no longer shares one `write_kwargs` between replace and insert — if "
+        "they have been split, BOTH need the named vector and this seal must check both"
     )
-    # One dict, built once, used by both — so the vector shape cannot differ between them.
-    assert len(_vector_sources(_tree(_REGISTRAR))) == 1, (
-        "more than one vector write in the registrar: the single-write_kwargs invariant this "
-        "seal relies on has gone, and each site now needs its own assertion"
+    # One dict, built once, used by both — so the vector shape cannot differ between them. The
+    # writer's ONLY other vector write is `relocate`'s update of a supplied vector.
+    assert sorted(_vector_sources(_tree(_VECTORS_WRITER))) == [
+        "named_vector(embedding)", "named_vector(supplied)",
+    ], (
+        "the vectors writer's vector writes are no longer exactly the shared write_kwargs and "
+        "relocate's update: the single-write_kwargs invariant this seal relies on has gone, and "
+        "each site now needs its own assertion"
+    )
+
+    # THE REGISTRAR ITSELF WRITES NO VECTOR, and reaches the store's row through the writer. A
+    # `vector=` reappearing here is a direct write come back beside the writer.
+    registrar = _tree(_REGISTRAR)
+    assert _vector_sources(registrar) == [], (
+        f"the registrar passes a vector to the store itself: {_vector_sources(registrar)}"
+    )
+    assert "write_with_payload" in _called_names(registrar), (
+        "the registrar no longer writes its Predicate row through the vectors writer"
     )
 
     seed = _SEED.read_text(encoding="utf-8")

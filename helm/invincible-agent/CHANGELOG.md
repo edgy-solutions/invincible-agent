@@ -1,16 +1,107 @@
 # invincible-agent helm chart — changelog
 
-## 0.4.103 — not yet cut
+## 0.4.104 — 2026-12-21
 
-**Opened after the 0.4.102 cut (#824, `8687b96f`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.102 section. `Chart.yaml` stays at 0.4.102 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
-
-**Landed since 0.4.102, in the order they land.** Each merges at a head that carries gov's approval.
+**0.4.104 is 0.4.103 (`8ea4abf8`) plus the 25 merges below, `8ea4abf8..b87f9ba7`, in the order they landed.** Each merged at a head that carried gov's approval, except #845, which changes only this file and merged on gov's read. The architect set the order, via Chris. #822 and #827, skipped at their turn in 0.4.103, are in this release.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
-| | #812 | at merge | sdk | The fleet pins iagent-mesh SDK v0.9.31, and the two read adapters gain the methods it adds |
+| 1 | #845 | `0d0ea722` | Lane 1 | This file only: 0.4.104 opens as not yet cut |
+| 2 | #851 | `2ccbff78` | saf | The graph-node route is gated on the read grants of the node's sources |
+| 3 | #854 | `8050583d` | saf | The parts-by-state and data-module figure reads are gated on their sources |
+| 4 | #822 | `3819f417` | sdk | The store census counts calls, and has SPARQL and catalogue rows |
+| 5 | #827 | `8889f9a7` | Lane 74 | The finance calibration rows join the multi-part set, marked from the code |
+| 6 | #850 | `116a3a1f` | sdk | The fleet pins iagent-mesh SDK v0.9.33 |
+| 7 | #855 | `6d34f1e2` | sdk | The direct-store census is a ratchet that CI runs on every PR that can move it |
+| 8 | #860 | `b7c7ffab` | Lane 1 | `has_figures` is gated on the caller's sources (row 2) |
+| 9 | #861 | `53dc1348` | Lane 1 | `/decision_subgraph` is gated per ontology class (row 7) |
+| 10 | #852 | `adbdb35c` | sdk | The registrar writes its Predicate row through the SDK's vectors writer |
+| 11 | #853 | `56693fbb` | sdk | Engines register through the registrar only; the two direct DataHub emits are deleted |
+| 12 | #864 | `acb04e56` | saf | Engine O's SELECT reads pass the per-piece source gate |
+| 13 | #849 | `25ef04d7` | fin | The contributors' guide cites a definition by name, never a line number |
+| 14 | #862 | `61a78c9c` | Lane 1 | The release job compares each own cross-repo pin with its tag |
+| 15 | #866 | `28f42c41` | Lane 1 | The sandbox pins cortex-ui master 0b348076 |
+| 16 | #863 | `dc0b8334` | sdk | The vectors writer stores what was served beside the embed key |
+| 17 | #867 | `42a85283` | saf | Overlay-mode seeds derive the docs-page readers from the overlay's own users and capability grants |
+| 18 | #846 | `26aa5c06` | saf | ADR-0025: access in a merged store; open question 5 is closed |
+| 19 | #869 | `10c4fa49` | saf | Read-side page A: a piece is read through its sources |
+| 20 | #871 | `2ce18ed7` | saf | Page A: a declared label is a pre-filter, and section 1 says whose source order it gives |
+| 21 | #868 | `36b74ee4` | saf | Docs-page read grants get their own relation; the seed refuses a tree without the readers file |
+| 22 | #865 | `a6ddc49f` | Lane 1 | Row 7's decision-subgraph class gate is always on |
+| 23 | #870 | `f8163b97` | Lane 1 | Page B: the manuals-and-playbooks read side, with its rulings |
+| 24 | #875 | `e372210e` | saf | Page A: the BFF's source order differs from the engines' |
+| 25 | #830 | `b87f9ba7` | Lane 74 | explain's universal row stops saying it operates on DocPage |
 
-- **The fleet pins iagent-mesh SDK v0.9.31** (lane/sdk; the architect via Chris, 2026-12-13). The root and all 16 engine `pyproject.toml` files move from v0.9.29 to v0.9.31, and each lock is regenerated with `uv lock --upgrade-package iagent-mesh`. `domainBroker.meshSdkVersion` moves with the fleet, v0.9.29 -> v0.9.31, and so does the generated capability file's header. 0.9.30 is skipped: its text promised outcomes its result type refuses. The fleet's graph and vector adapters gain the store operations 0.9.30 added (`store_answers`, `close`, and `fields` on vectors), built to the 0.9.31 outcomes. No engine calls them yet.
+**Cortex:** cortex-ui master at `0b348076` (#83), index `48ba7cd8` (0.4.103 had `cortex-ui-0.4.12`, index `eecfe00c`).
+
+**Before the roll:** Lane 1 shows Chris the rendered diff against the live release and rolls only on his yes. The Topaz steps are Chris's, by hand, in this order: load the manifest that declares `page_reader` (#868), then run grant_sync from a tree that contains #868, then roll. The seed must not write `page_reader` before the manifest declares it. saf's two conditions on #864, the sync fix (#868) and the overlay chart change (#867), are both in this release. Lane 1 tells OpenDDIL lane 02 when the roll starts and ends.
+
+**After the roll:** the six-leg check, and word to perf and cortex that the release is live.
+
+**Upgrade notes:** every pod restarts on the chart bump. The frontend pod rolls to the `48ba7cd8` digest (#866). In configMap and git policy modes the Topaz seed CronJob gains the step that derives the docs-page readers (#867), and the Topaz manifest gains `page_reader` (#868). #851, #854, #860, #861, #864 and #865 gate reads on the caller's grants, so a caller without a grant sees less than before.
+
+**Not in 0.4.104:** the `mesh:PlaybookArtifact` class (#873), the SDK follow-ups #872 and #874, and #847 and #848, which wait for perf's measurements.
+
+- **The fleet pins iagent-mesh SDK v0.9.33** (sdk, #850; the architect via Chris, 2026-12-17). The root and all 16 engine `pyproject.toml` files move from v0.9.32 to v0.9.33, and each lock is regenerated with `uv lock --upgrade-package iagent-mesh`. `domainBroker.meshSdkVersion` moves with the fleet, v0.9.32 -> v0.9.33, and so does the generated capability file's header. 0.9.33 adds to the vectors writer: a write that carries a payload, a presence read, a key rule for rows whose id is already a UUID, and reuse of a stored vector when the embedded text is unchanged. This PR changes no engine code and no adapter; the registrar conversion that uses the new calls is its own PR. Until it lands, the direct-store census lists `write_with_payload` beside `has` as a method the fleet's vectors writer owes the interface; the conversion defines both and must clear the list.
+- **The release job compares each own cross-repo pin with its tag** (Lane 1, #862; the architect via Chris, 2026-12-19). `global.imageDigestTags` records the tag each `ghcr.io/edgy-solutions/` row of `imageDigests` was read at, and `scripts/check_own_pins_against_tags.py` resolves each tag anonymously and read-only, before the login step, and fails the release on a mismatch. Own images only; third-party pins are out of scope. No template reads the key.
+- **The sandbox pins cortex-ui master 0b348076** (Lane 1, #866; the architect via Chris, 2026-12-20). `global.imageDigests` moves the cortex-ui frontend from 0.4.12 (eecfe00c) to master at `0b348076` (#83), index digest 48ba7cd8, and its `imageDigestTags` row records the full sha, because no release tag is cut at that commit. The image words the figures and node-inspector statuses (a 503 reads "authorization unavailable"), moves hand-written types to the generated ones, and drops three unused AWS SDK packages. Its Dockerfile, entrypoint and `import.meta.env` reads are unchanged since 0.4.12; it switches no flag on by itself.
+- **Overlay-mode seeds derive the docs-page readers from the overlay's own users and capability grants** (saf, #867; the architect via Chris, 2026-12-19). In configMap and git policy modes the seed CronJob runs `scripts/generate_docpage_readers.py --policy-dir /work/policy` after composing the policy dir. So `docpage_readers.yaml` comes from the overlay's users.yaml and capability_grants.yaml and the image's docs corpus, never from the image's copy, which names the image's users. An overlay that ships its own `docpage_readers.yaml` is fatal. Image mode is unchanged.
+- **Docs-page read grants get their own relation; the seed refuses a tree without the readers file** (saf, #868; the architect via Chris, 2026-12-19). The Topaz manifest's `document` type gains `page_reader`, and `can_read` becomes `reader | owner | page_reader`. grant_sync's CLI writes the docs-page read grants from `docpage_readers.yaml` to `page_reader` and prunes them only against a present, well-formed file. The `reader` prune never lists `page_reader`, so a run from any tree leaves them alone. An absent readers file exits 6 and one naming no page exits 2, both before any write. Roll note: the manifest must declare `page_reader` before the seed writes it.
+
+**Known issues:**
+- **A question with several parts is routed to one action**, as in 0.4.103.
+
+## 0.4.103 — 2026-12-17
+
+**0.4.103 is 0.4.102 (`8687b96f`) plus the 28 merges below, `8687b96f..5506cba9`, in the order they landed.** Each merged at a head that carried gov's approval, except #808: it changes only this file and merged on gov's read. The architect set the order, via Chris. #822 and #827 were skipped at their turn and are not in 0.4.103: #822 went red once master was merged in, and #827 had changes requested. #821 waits for its routing test.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+| 1 | #808 | `ca8d644c` | Lane 1 | This file only: 0.4.103 opens as not yet cut |
+| 2 | #825 | `5c58f5f5` | Lane 1 | Known reds carry an expiry; the three network-policy reds are known through 2026-12-22 |
+| 3 | #802 | `4efb3e2b` | sdk | The graph-host registration test's fixture no longer depends on import order |
+| 4 | #812 | `5f6834e8` | sdk | The fleet pins iagent-mesh SDK v0.9.31, and the two read adapters gain the methods it adds |
+| 5 | #799 | `34b74442` | fin | A finance figure "to date" counts from the first period, not from the window |
+| 6 | #800 | `474cb51e` | fin | Finance: "this period", "last N periods", and a range that starts before the data says so |
+| 7 | #813 | `20af6ef6` | fin | An answer names only the periods it read |
+| 8 | #842 | `90673120` | Lane 1 | CI only: the suite advisory gets 75 minutes, not 45 |
+| 9 | #820 | `e7caf58c` | fin | A month with no data inside the reported span is named and left out of the periods used |
+| 10 | #828 | `ae06bf23` | fin | The seed refuses like the asset: a window with nothing read, and a missing measure |
+| 11 | #796 | `2efc82eb` | fin | A measure can be left off the model's list, and the four probes are |
+| 12 | #794 | `b5f475fb` | sdk | Engine O retires `/get_physical_assets`, `/find_tool` and `/find_path` |
+| 13 | #793 | `55bf2584` | 74 | Docs only: ADR-0011, path-finding returns as an SDK method bound to a person |
+| 14 | #797 | `9c2f5c9a` | 74 | Ten more multi-part questions for the evaluation set |
+| 15 | #798 | `29064446` | 74 | Sum, rank and top-N reducers, each behind a setting that is off |
+| 16 | #804 | `4fb8e7c6` | Lane 1 | Dataset grants by group: a revoke never reports success while access remains |
+| 17 | #805 | `1bc79b29` | 74 | The cost price trend refuses a category instead of ignoring it |
+| 18 | #806 | `54f03af7` | 74 | Twenty maintenance and manufacturing questions, expected results first |
+| 19 | #809 | `d2fb7452` | Lane 1 | A draft-shaped reply reads as prose, not as a JSON block |
+| 20 | #819 | `033cc1c0` | fin | `finPerformanceIndices` is offered on a control account, under its own registration name |
+| 21 | #810 | `c1e8a169` | Lane 1 | Engine registration has a deadline: readiness waits for it, and a pod that cannot register fails loudly |
+| 22 | #818 | `d6f91f1f` | 74 | F2 and F5 expect the child class, as the baseline does |
+| 23 | #829 | `0737f961` | 74 | Co-offered actions share no phrasing: a static rule that fails the build |
+| 24 | #834 | `e253103b` | sdk | The fleet pins iagent-mesh SDK v0.9.32, and the vector adapter reads a gateway's 502, 503 or 504 as unreachable |
+| 25 | #826 | `7516d106` | saf | Failures with no recorded mode are listed apart instead of ranked |
+| 26 | #823 | `76e74539` | saf | The network-policy exceptions that expired on 2026-12-14 are renewed to 2027-03-14 or retired (cortex-ui's keycloak entry), and each is checked against the render; the gate stays off in the sandbox |
+| 27 | #843 | `855aa84a` | Lane 1 | The cortex pin moves to cortex-ui 0.4.12, and the sandbox turns answer controls and re-runs back on together |
+| 28 | #814 | `5506cba9` | saf | The policy check refuses a service identity that holds a group |
+
+**Cortex:** `cortex-ui-0.4.12` at `f28add2e`, index `eecfe00c` (0.4.102 had `cortex-ui-0.4.11`, index `c5ce635e`).
+
+**Before the roll:** Lane 1 shows Chris the rendered diff against the live release and rolls only on his yes. Lane 1 tells OpenDDIL lane 02 when the roll starts and ends.
+
+**After the roll:** the six-leg check, and word to perf and cortex that the release is live.
+
+**Upgrade notes:** every pod restarts on the chart bump. #810 also changes the engine pod spec: the readiness path, the startup probe and the registration deadline. The frontend pod rolls to the 0.4.12 digest, and cortex-bff restarts with re-runs enabled (#843).
+
+- **The fleet pins iagent-mesh SDK v0.9.31** (sdk, #812; the architect via Chris, 2026-12-13). The root and all 16 engine `pyproject.toml` files move from v0.9.29 to v0.9.31, and each lock is regenerated with `uv lock --upgrade-package iagent-mesh`. `domainBroker.meshSdkVersion` moves with the fleet, v0.9.29 -> v0.9.31, and so does the generated capability file's header. 0.9.30 is skipped: its text promised outcomes its result type refuses. The fleet's graph and vector adapters gain the store operations 0.9.30 added (`store_answers`, `close`, and `fields` on vectors), built to the 0.9.31 outcomes. No engine calls them yet.
+- **Engine registration has a deadline** (Lane 1, #810). An engine that registers with the mesh now reports ready on `/readyz`, which answers 503 until every registration has succeeded, so an unregistered pod stays out of its Service instead of sitting Ready and unroutable. Past `agentFleet.registrationDeadlineSeconds` (default 900; an engine entry may set its own), an engine still unregistered logs the reason, writes it as its termination message and exits, so the pod ends in CrashLoopBackOff with the reason in its events. The deadline must stay shorter than the upgrade timeout. Every engine gains a TCP startup probe with 600 seconds of room. Entries that register nothing (engine-b, engine-c and central-gateway) keep `/health` through `readinessPath`.
+- **The fleet pins iagent-mesh SDK v0.9.32** (sdk, #834; the architect via Chris, 2026-12-16). The root and all 16 engine `pyproject.toml` files move from v0.9.31 to v0.9.32, and each lock is regenerated with `uv lock --upgrade-package iagent-mesh`. `domainBroker.meshSdkVersion` moves with the fleet, v0.9.31 -> v0.9.32, and so does the generated capability file's header. 0.9.32 changes one row of the contract: a gateway in front of the store that answers 502, 503 or 504 is `unreachable`, not `failed`, in `collection_present` and `fields`. The fleet's vector adapter follows it. No engine calls either method yet.
+- **The expired network-policy exceptions are renewed or retired** (saf, #823). The direct-caller exceptions and the presentation engine's exception in `values-sandbox.yaml` move their backstop from 2026-12-14 to 2027-03-14, cortex-ui's keycloak entry is retired, and each remaining exception is checked against the render. The three network-policy reds that 0.4.102 listed as known now pass, and their known-red entries are removed. The gate stays off in the sandbox, so nothing changes at runtime.
+- **The cortex pin moves to cortex-ui 0.4.12** (Lane 1, #843). The frontend digest moves `c5ce635e` → `eecfe00c` (`cortex-ui-0.4.12` at `f28add2e`, two commits after 0.4.11's `233b4e06`). 0.4.12 connects a card's settings controls: a changed setting sends one re-run request and draws the new answer. With it, the sandbox reverses #817: `answerControls` goes back into `cortexUi.env.VITE_FEATURES`, and `cortexBff.rerun.enabled` goes back to `true`, in the same change, because re-runs are never on without the controls. The seal `tests/test_the_sandbox_rerun_rides_with_answer_controls.py` asserts the on state again. The re-run request and the stream's end data are unchanged since 0.4.101. Upgrade note: the frontend pod rolls to the new digest, and cortex-bff restarts with re-runs enabled.
+
+**Known issues:**
+- **A question with several parts is routed to one action**, as in 0.4.102. #797 and #806 add evaluation questions, and #798's reducers are behind a setting that is off.
 
 ## 0.4.102 — 2026-12-15
 
