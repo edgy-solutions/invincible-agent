@@ -1717,8 +1717,10 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
                         to_date=_reads_to_date(fn))
             rows = func(state, **_state_params(fparams, source))
             parts, read = [rows], [state]
+        # `or None`: an empty window is computed over every period, so it bounds the span as no window does.
+        # Not `asked_window`: for a phrase, `fparams["window"]` holds the periods it resolved to.
         to_date_from, to_date_through = _to_date_span(
-            fn, resolution, fparams.get("window"), read, source, params.get("program_id")) or (None, None)
+            fn, resolution, fparams.get("window") or None, read, source, params.get("program_id")) or (None, None)
     except MethodRequired as exc:
         # THE SECOND GATE. Unreachable through this route (the declaration check above fires
         # first) and kept anyway, because ADR-0045 requires the refusal to live in the VERB
@@ -1969,7 +1971,7 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         resolution = _window_statement(asked_window, exact_window, read, source, fparams.get("program_id"))
         _refuse_a_window_with_nothing_read(resolution, source, fparams.get("program_id"))
         to_date_from, to_date_through = _to_date_span(
-            row.measure_id, resolution, fparams.get("window"), read, source, fparams.get("program_id")) or (None, None)
+            row.measure_id, resolution, asked_window, read, source, fparams.get("program_id")) or (None, None)
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     fn = row.measure_id

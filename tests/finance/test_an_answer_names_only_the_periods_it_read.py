@@ -24,7 +24,7 @@ from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members i
 from tests.finance.test_a_ranked_driver_opens_to_its_rows import serve, served  # noqa: E402,F401
 from tests.finance.test_fin_inputs_resolver import _clean_env, declared, frame_of  # noqa: E402,F401
 from tests.finance.test_to_date_counts_from_the_start import (  # noqa: E402,F401
-    ALL, ask, engine, ev_world, over_the_asset, over_the_seed,
+    ALICE, ALL, METHOD, TestClient, ask, engine, ev_world, over_the_asset, over_the_seed,
 )
 
 pytestmark = pytest.mark.filterwarnings("ignore::jwt.warnings.InsecureKeyLengthWarning")
@@ -267,3 +267,32 @@ def test_6_a_window_past_the_data_ends_at_the_last_period_with_data(ask):
     env = _ok(ask("fin_eac_calculation", PAST))
     assert _span(env) == ("FY26-01", "FY26-06")
     assert env["to_date_through"] == env["rows"][0]["as_of_period"]
+
+
+def _with_an_empty_window(fn):
+    """`fn` over the seed asked with `"window": []`, which `ask` drops as no window: the empty list is sent as it is."""
+    params = {"program_id": seed.PROGRAM_ID, **METHOD.get(fn, {}), "window": []}
+    with TestClient(engine.app) as c:
+        r = c.post(f"/measure/{fn}", json={"params": params, "user_email": ALICE})
+    return r.status_code, r.json()
+
+
+# The seed only: the seed computes an empty window over every period, while a catalogued dataset reads no row
+# for it and refuses it (`window_rows` keeps the rows whose period is in `[]`), so there is no span to state.
+@pytest.mark.parametrize("ask", ["seed"], indirect=True)
+@pytest.mark.parametrize("fn", ["fin_burn_rate", "fin_performance_indices", "fin_eac_calculation",
+                                "fin_eac_comparison", "fin_tcpi", "fin_vac_cpi"])
+def test_6_an_empty_window_states_the_span_as_no_window_does(ask, fn):
+    # An empty window is computed over every period, so its span is the one no window states: from the first
+    # period with data through the last.
+    env = _ok(_with_an_empty_window(fn))
+    assert _span(env) == ("FY26-01", LAST)
+    assert _span(env) == _span(_ok(ask(fn, None)))
+
+
+@pytest.mark.parametrize("fn", ["fin_tcpi", "fin_vac_cpi"])
+def test_6_a_declared_row_over_a_split_window_past_the_data_ends_at_the_last_period_with_data(ask, fn):
+    # The window's last period, FY26-08, holds no data, so the span ends at FY26-06 where the read stopped. It
+    # does not end at FY26-02, the last period the window shows that holds data.
+    env = _ok(ask(fn, ["FY26-02", "FY26-08"]))
+    assert _span(env) == ("FY26-01", LAST)
