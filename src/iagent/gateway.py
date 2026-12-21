@@ -934,6 +934,28 @@ app = FastAPI(
 from .authz.call_capability import DoorGuard  # noqa: E402
 app.add_middleware(DoorGuard, router=app.router)
 
+# Cortex generates its types from docs/api/cortex-bff.openapi.json. The `route_decision` event travels
+# over the stream, not a route response, so no route references RouteDecision; add it to the
+# components by hand. Paths are untouched. A same-name component with a different schema is an error.
+_default_openapi = app.openapi
+
+
+def _openapi_with_route_decision() -> dict:
+    if app.openapi_schema is None:
+        from .route_decision_model import component_schemas
+
+        schema = _default_openapi()
+        schemas = schema.setdefault("components", {}).setdefault("schemas", {})
+        for _name, _def in component_schemas().items():
+            if _name in schemas and schemas[_name] != _def:
+                raise RuntimeError(f"OpenAPI component {_name!r} already exists with a different schema")
+            schemas[_name] = _def
+        app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = _openapi_with_route_decision  # type: ignore[method-assign]
+
 # ── /version and /fleet/version ─────────────────────────────────────────────────────────
 #
 # "IS THE FIX ON THE POD?" was answered twice by hand on 2026-09-08 — pod age, then
