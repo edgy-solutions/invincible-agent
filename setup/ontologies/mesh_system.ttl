@@ -882,3 +882,26 @@ mesh:DoorsExportArtifact a owl:Class ;
   rdfs:subClassOf mesh:PDFArtifact ;
   rdfs:label "DOORS Export Artifact" ;
   rdfs:comment "A requirements-module export from DOORS, dropped under the format-level content kind doors-export. It declares no domain (architect ruling 2026-10-02): its origin is resolved from the export preamble's labelled lines by identity.document_identity, not asserted by its kind." .
+
+# -----------------------------------------------------------------------------
+# The playbook kind's output (doc-tools' `playbook` row, outputs `mesh:PlaybookArtifact`;
+# docs/architecture/manuals-and-playbooks-read-side.md §6). Ruled U6 (2026-12-18): the parent is
+# prov:Entity, as training:Course's is in training_extension.ttl.
+#
+# NOT under mesh:Artifact or any of its leaves. That tree is what the ingestion door accepts, and
+# tests/test_ingest_content_kind_tree.py pins its direct children to the door's file kinds; a
+# playbook arrives by cloning its repository, never at the door. NOT under the PDF leaf either:
+# a markdown file is not PDF-shaped.
+#
+# THE IRI IS THE ONE THE REGISTERED OUTPUT NAMES. The row's output CURIE `mesh:PlaybookArtifact`
+# expands through this file's `mesh:` prefix (and the registrar's, agent_fleet/utils/
+# mesh_registration.py `_IRI_PREFIXES`) to http://invincible-agent/mesh#PlaybookArtifact, which
+# is what tests/test_content_kind_outputs_are_declared_classes.py resolves.
+#
+# Declaring the class does not lift the playbook kind's hold, and it does not add the overlay row
+# (a separate PR). It reaches the cluster only with an ontology refresh.
+# -----------------------------------------------------------------------------
+mesh:PlaybookArtifact a owl:Class ;
+  rdfs:subClassOf prov:Entity ;
+  rdfs:label "Playbook Artifact" ;
+  rdfs:comment "A playbook: an operational guide written in markdown and kept in a git repository, read in by cloning that repository at a recorded revision. Its headings divide it into sections, and a section is cited by repository, path and heading." .
