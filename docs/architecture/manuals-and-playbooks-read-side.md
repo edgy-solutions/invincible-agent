@@ -1,7 +1,7 @@
 # The manuals-and-playbooks read side
 
-Status: design, revised 2026-12-20 with the architect's rulings U1–U6 (2026-12-18) and M1 (a) of
-Lane 74's merge design. Nothing on this page is built yet. It builds in the engine order of §5.
+Status: design, revised 2026-12-20 with the architect's rulings U1–U6 (2026-12-18), M1 (a) of
+Lane 74's merge design, and R1. Nothing on this page is built yet. It builds in the engine order of §5.
 
 - **What is stored.** The store's shape is `doc-tools/docs/contracts/playbook-structure.md`. This
   page calls it "the structure contract" and does not restate it.
@@ -84,14 +84,14 @@ hash, so it reads as `unreviewed`.
 - From the first build, the read filters on the stamped row. A row stamped `rejected` is never
   served.
 - A stamp is only as new as the last ingest. A rejection recorded after that ingest does not reach
-  the row until the document is ingested again. The structure contract leaves this open (its §13,
-  open item 2). A rejected piece is never shown, so a stamp alone is not enough. This page therefore
-  also keeps a read-time check: before a piece is served, the read asks the ledger for the latest
-  entry on that piece id and text hash. doc-tools owes the read interface for this check (§5,
-  step 0). It is a read-only lookup by document, like the ingest's hook. If the ledger cannot be
-  read, the piece is withheld, never served. An unread entry could be the rejection, which is why
-  §13 fails a document on a malformed entry instead of skipping it. Until that interface exists, a
-  later rejection takes effect only at the next ingest (R1 in §7).
+  the row until the document is ingested again (structure contract §13, open item 2). Ruled (R1):
+  a verdict reaches readers at read time, and a rejected piece stops showing at once. So the read
+  also checks the ledger: before a piece is served, it asks for the latest entry on that piece id
+  and text hash. Steps 2 and 3 of §5 do this from their first build. doc-tools owes the read
+  interface for the check (§5, step 0), and those steps do not land before it. It is a read-only
+  lookup by document, like the ingest's hook. If the ledger cannot be read, the piece is withheld,
+  never served. An unread entry could be the rejection, which is why §13 fails a document on a
+  malformed entry instead of skipping it.
 - No piece needs review yet, because no model extraction exists (structure contract §13, open
   item 1). Today no row is stamped `rejected`.
 
@@ -152,10 +152,10 @@ Each step is its own PR, tested on the playbook fixtures, and lands only after t
 
 | # | Where | Change |
 | --- | --- | --- |
-| 0 | prerequisites | The gate page and its BFF gates have landed. doc-tools builds the structure ingest on fixtures, ingests the reviewed doc pages as a source (M1 (a)), and owes the rank property (§3.1), the specificity measure (§3.3) and the ledger's read interface: the latest entry for a piece id and text hash, read-only (§2). |
+| 0 | prerequisites | The gate page and its BFF gates have landed. doc-tools builds the structure ingest on fixtures, ingests the reviewed doc pages as a source (M1 (a)), and owes the rank property (§3.1), the specificity measure (§3.3) and the ledger's read interface: the latest entry for a piece id and text hash, read-only (§2). Steps 2 and 3 wait for it (R1). |
 | 1 | ontology (`setup/ontologies/mesh_system.ttl`) | `mesh:PlaybookArtifact`, its own PR (§6). The piece classes and the alignment and conflict edges come with step 3. |
-| 2 | engine W (`agent_fleet/weaviate_expert`) | Reads the procedure row and the term row. Gates each row per source with the existing per-document check, always on (U4). Uses the scope label as a pre-filter only (U1). Drops a row stamped `rejected` (§2). |
-| 3 | engine E (`agent_fleet/neo4j_expert`) | Walks out from the hits along the contract's edges. Returns warnings with every step. Gates content and identities on every hop, follows no edge to a withheld piece, and drops a piece stamped `rejected`. Once the ledger's read interface exists, it also checks the latest entry at read time (§2). |
+| 2 | engine W (`agent_fleet/weaviate_expert`) | Reads the procedure row and the term row. Gates each row per source with the existing per-document check, always on (U4). Uses the scope label as a pre-filter only (U1). Drops a row stamped `rejected`, and checks the latest ledger entry at read time (§2, R1). |
+| 3 | engine E (`agent_fleet/neo4j_expert`) | Walks out from the hits along the contract's edges. Returns warnings with every step. Gates content and identities on every hop, follows no edge to a withheld piece, and drops a piece stamped `rejected`. Checks the latest ledger entry at read time (§2, R1). |
 | 4 | a pure function in `agent_fleet/utils` | Precedence: readable pieces in; ordered, marked and disagreeing pieces out; warnings kept. Tested alone against the conflict fixtures. Engine E calls it. |
 | 5 | BFF (`src/iagent/gateway.py`) | Carries the partial notice to the reader beside the sources event, outside the model's input: the count once per source, and the one bit of §4. |
 | 6 | cortex-ui (sibling repo) | Shows typed warnings, the disagreeing, proposed and unreviewed marks, and the partial notice. |
@@ -192,7 +192,7 @@ Before the class PR:
 
 ## 7. Rulings
 
-| # | Question | Ruled (U1–U6 2026-12-18; M1 2026-12-19) |
+| # | Question | Ruled (U1–U6 2026-12-18; M1 2026-12-19; R1 2026-12-20) |
 | --- | --- | --- |
 | U1 | Does the access-scope label take part in a read, and who maps a label to the PDP? | A pre-filter only. It never admits. The PDP maps labels. |
 | U2 | Does the partial notice say that a withheld piece is a warning? | Yes, one bit, and not at the "nothing" level. |
@@ -201,10 +201,7 @@ Before the class PR:
 | U5 | Do several withheld pieces from one source count once? | Yes, once per source. |
 | U6 | The parent class of `mesh:PlaybookArtifact`. | `prov:Entity`. |
 | M1 | Where reviewed doc pages are read from (Lane 74's merge design). | (a): one source in this store, gated like any other. The docs engine retires (§5, step 7). |
-
-Not ruled:
-
-- **R1.** When a review verdict is recorded after the ingest, should it reach readers at read time, through the ledger check above, or only at the next ingest? doc-tools leaves it open (`doc-tools/docs/contracts/playbook-structure.md` §13, open item 2). This page proposes read time, because a rejected piece is never shown.
+| R1 | Does a review verdict recorded after the ingest reach readers at read time, or only at the next ingest? doc-tools leaves it open (`doc-tools/docs/contracts/playbook-structure.md` §13, open item 2). | At read time. A rejected piece stops showing at once (§2). |
 
 Lane 74's M2 to M7 are not ruled. M2 (how a reviewed doc page's status is shown) touches §2 and is
 taken in a later revision when it is ruled.
