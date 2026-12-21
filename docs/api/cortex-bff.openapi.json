@@ -5836,6 +5836,275 @@
         "title": "RevokeAccessGrantRequest",
         "type": "object"
       },
+      "RouteDecision": {
+        "additionalProperties": false,
+        "description": "One routing decision, as the `route_decision` stream event carries it.\n\nThe event travels over the stream, not a route response, so no route references this\ncomponent. `fallback_reason` is present only when `fallback` is true.",
+        "properties": {
+          "about": {
+            "$ref": "#/components/schemas/RouteDecisionAbout"
+          },
+          "acting": {
+            "$ref": "#/components/schemas/RouteDecisionActing"
+          },
+          "action": {
+            "$ref": "#/components/schemas/RouteDecisionAction"
+          },
+          "candidates": {
+            "description": "The resolver's candidate pool, winner and losers, carried as the supervisor recorded it.",
+            "items": {},
+            "title": "Candidates",
+            "type": "array"
+          },
+          "excluded": {
+            "description": "Rows the eligibility gates removed, carried as recorded (every row whose disposal is not 'flagged').",
+            "items": {},
+            "title": "Excluded",
+            "type": "array"
+          },
+          "fallback": {
+            "title": "Fallback",
+            "type": "boolean"
+          },
+          "fallback_reason": {
+            "description": "Present only when fallback is true, and then never empty. The supervisor's structured reason: subject_unknown, instance_not_found, no_compatible_verbs, domain_scope_excluded, no_verb_classified or infra_error. For records without one, the projector derives no_subject, no_compatible_verbs, no_predicate_matched or infra_error. Absent when fallback is false.",
+            "title": "Fallback Reason",
+            "type": "string"
+          },
+          "flags": {
+            "description": "Rows the eligibility gates kept but flagged (disposal == 'flagged'), carried as recorded.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "handled_by": {
+            "$ref": "#/components/schemas/RouteDecisionHandledBy"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          },
+          "route_status": {
+            "description": "The supervisor writes exactly matched, no_match or infra_error (the _ROUTING_* constants in defs/dynamic_supervisor.py, set by _classify_route; matched also comes from direct_dispatch.py). An empty string means the record carried no route_status.",
+            "enum": [
+              "matched",
+              "no_match",
+              "infra_error",
+              ""
+            ],
+            "title": "Route Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "about",
+          "action",
+          "handled_by",
+          "route_status",
+          "reason_code",
+          "fallback",
+          "acting",
+          "candidates",
+          "excluded",
+          "flags"
+        ],
+        "title": "RouteDecision",
+        "type": "object"
+      },
+      "RouteDecisionAbout": {
+        "additionalProperties": false,
+        "description": "The subject the question was grounded to, and how far the instance lookup got.",
+        "properties": {
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "extracted_identifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extracted Identifier"
+          },
+          "instance_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Detail"
+          },
+          "instance_identifier": {
+            "title": "Instance Identifier",
+            "type": "string"
+          },
+          "instance_label": {
+            "title": "Instance Label",
+            "type": "string"
+          },
+          "instance_match": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Match"
+          },
+          "instance_resolved": {
+            "title": "Instance Resolved",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "uri",
+          "confidence",
+          "instance_resolved",
+          "instance_identifier",
+          "instance_label",
+          "extracted_identifier",
+          "instance_match",
+          "instance_detail"
+        ],
+        "title": "RouteDecisionAbout",
+        "type": "object"
+      },
+      "RouteDecisionActing": {
+        "additionalProperties": false,
+        "description": "The caller persona and domains the decision was computed under.",
+        "properties": {
+          "domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "persona": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona"
+          }
+        },
+        "required": [
+          "persona",
+          "domains"
+        ],
+        "title": "RouteDecisionActing",
+        "type": "object"
+      },
+      "RouteDecisionAction": {
+        "additionalProperties": false,
+        "description": "The verb chosen for the subject, with the classifier's confidence and candidate count.",
+        "properties": {
+          "candidate_count": {
+            "title": "Candidate Count",
+            "type": "integer"
+          },
+          "classify_called": {
+            "title": "Classify Called",
+            "type": "boolean"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "iri": {
+            "title": "Iri",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "owner_persona": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Persona"
+          }
+        },
+        "required": [
+          "label",
+          "iri",
+          "confidence",
+          "classify_called",
+          "candidate_count",
+          "owner_persona"
+        ],
+        "title": "RouteDecisionAction",
+        "type": "object"
+      },
+      "RouteDecisionHandledBy": {
+        "additionalProperties": false,
+        "description": "The engine or handler that took the question. On a fallback this is the generalist.",
+        "properties": {
+          "endpoint_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Url"
+          },
+          "engine_name": {
+            "title": "Engine Name",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine_name",
+          "provider",
+          "endpoint_url"
+        ],
+        "title": "RouteDecisionHandledBy",
+        "type": "object"
+      },
       "RowEditCounts": {
         "additionalProperties": false,
         "description": "How many of each edit a steward's correction carried.",
