@@ -491,6 +491,18 @@ def _embed_key_property(wvc: Any) -> Any:
     )
 
 
+def _embed_served_property(wvc: Any) -> Any:
+    """`embed_served`: the served model and dimension of the row's vector, written by the fleet's
+    vectors writer beside `embed_key`; not searchable, not filterable."""
+    return wvc.config.Property(
+        name="embed_served",
+        data_type=wvc.config.DataType.TEXT,
+        skip_vectorization=True,
+        index_searchable=False,
+        index_filterable=False,
+    )
+
+
 def _embed_key(text: str, model: str, prefix: str) -> str:
     """sha256 over the exact payload embed_document sends plus the requested model."""
     import hashlib
@@ -524,6 +536,15 @@ class _RegistrarEmbedder(FleetEmbedder):
         except ImportError:
             from agent_fleet.utils.embed import DOCUMENT_PREFIX, embed_model_name
         return _embed_key(text, embed_model_name(), DOCUMENT_PREFIX)
+
+    def served_identity(self) -> Any:
+        """The served model and dimension of this process's last embedding reply, looked up under
+        the same name ``embed`` uses, so both read one module's record. No request is made."""
+        try:
+            from utils.embed import last_served_identity
+        except ImportError:
+            from agent_fleet.utils.embed import last_served_identity
+        return last_served_identity()
 
 
 def _predicate_writer(weaviate_client: Any) -> WeaviateVectorsWriter:
@@ -579,16 +600,19 @@ def _ensure_predicate_collection(weaviate_client: Any) -> None:
         from agent_fleet.utils.weaviate_utils import named_vector_config
 
     if weaviate_client.collections.exists(_PREDICATE_COLLECTION):
-        # A collection created before `embed_key` existed lacks the property; add it so the
-        # first replace does not depend on auto-schema being enabled. Best effort: any failure
-        # (property present, auto-schema covers it) must not block a registration.
+        # A collection created before `embed_key` or `embed_served` existed lacks the property;
+        # add it so the first replace does not depend on auto-schema being enabled. Best effort:
+        # any failure (property present, auto-schema covers it) must not block a registration.
         try:
             coll = weaviate_client.collections.get(_PREDICATE_COLLECTION)
             names = {p.name for p in coll.config.get().properties}
-            if "embed_key" not in names:
-                coll.config.add_property(_embed_key_property(wvc))
+            for name, declare in (
+                ("embed_key", _embed_key_property), ("embed_served", _embed_served_property),
+            ):
+                if name not in names:
+                    coll.config.add_property(declare(wvc))
         except Exception as e:
-            print(f"[mesh_registrar v2] embed_key property check skipped: {e}")
+            print(f"[mesh_registrar v2] embed property check skipped: {e}")
         return
     weaviate_client.collections.create(
         name=_PREDICATE_COLLECTION,
@@ -617,6 +641,7 @@ def _ensure_predicate_collection(weaviate_client: Any) -> None:
             wvc.config.Property(name="description", data_type=wvc.config.DataType.TEXT),
             wvc.config.Property(name="tool_urn", data_type=wvc.config.DataType.TEXT),
             _embed_key_property(wvc),
+            _embed_served_property(wvc),
             # ── SECOND SPECIES PAYLOAD (presentations) ────────────────────────
             # A verb row is fully described by (input)-[verb]->(output). A
             # PRESENTATION row is not: the selector also needs to know WHOSE menu
