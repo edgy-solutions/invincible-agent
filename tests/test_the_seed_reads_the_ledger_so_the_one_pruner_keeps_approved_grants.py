@@ -56,6 +56,11 @@ def seed(tmp_path, monkeypatch):
     f = tmp_path / "asset_grants.yaml"
     f.write_text(yaml.safe_dump(COMMITTED), encoding="utf-8")
     monkeypatch.setenv("ASSET_GRANTS_FILE", str(f))
+    # The CLI refuses a policy tree without the docs-page readers file; these tests are about the
+    # ledger, so one well-formed page sits beside the grants and the page apply is a no-op double.
+    (tmp_path / gs.DOCPAGE_READERS_FILENAME).write_text(
+        yaml.safe_dump({"pages": {"urn:x:page": ["carol"]}}), encoding="utf-8")
+    monkeypatch.setattr(gs, "run_page_readers", lambda grants, url, **kw: 0)
     monkeypatch.delenv("PROJECTOR_POSTGRES_DSN", raising=False)
     constructed = []
     ctx = _Ctx(fake)
