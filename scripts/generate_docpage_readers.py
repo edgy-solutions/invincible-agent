@@ -21,6 +21,13 @@ policy/capability_grants.yaml (`capabilities.<cap>.grant_to`), policy/users.yaml
 
     python scripts/generate_docpage_readers.py            # write it
     python scripts/generate_docpage_readers.py --check    # fail if it has drifted
+    python scripts/generate_docpage_readers.py --policy-dir DIR   # derive from DIR's own inputs
+
+`--policy-dir DIR` reads DIR/capability_grants.yaml and DIR/users.yaml and writes (or, with
+--check, compares) DIR/docpage_readers.yaml; the docs corpus stays the image's. The topaz-seed
+CronJob runs it in the overlay policy modes (topazSeed.policySource.type configMap or git) after
+composing /work/policy, so the readers never come from the image's copy (which names the image's
+users). A missing input file under --policy-dir exits 2 with nothing written.
 """
 from __future__ import annotations
 
@@ -100,26 +107,49 @@ def render(readers: dict[str, list[str]]) -> str:
                                    sort_keys=False, default_flow_style=False, width=1000)
 
 
-def generate() -> str:
+def generate(capability_grants: pathlib.Path | None = None, users: pathlib.Path | None = None) -> str:
+    """Resolved at call time from the module globals unless a path is given."""
     pages = corpus_pages(CORPUS.read_text(encoding="utf-8"))
-    caps = yaml.safe_load(CAPABILITY_GRANTS.read_text(encoding="utf-8"))
-    users = yaml.safe_load(USERS.read_text(encoding="utf-8"))
-    return render(derive_readers(pages, caps, users))
+    caps = yaml.safe_load((capability_grants or CAPABILITY_GRANTS).read_text(encoding="utf-8"))
+    users_raw = yaml.safe_load((users or USERS).read_text(encoding="utf-8"))
+    return render(derive_readers(pages, caps, users_raw))
+
+
+def _shown(path: pathlib.Path) -> str:
+    try:
+        return str(path.relative_to(ROOT))
+    except ValueError:
+        return str(path)
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--policy-dir", type=pathlib.Path, default=None,
+                    help="derive from DIR/capability_grants.yaml + DIR/users.yaml into DIR/docpage_readers.yaml")
     args = ap.parse_args(argv)
-    text = generate()
+    if args.policy_dir is not None:
+        d = args.policy_dir
+        caps_path, users_path, out = d / "capability_grants.yaml", d / "users.yaml", d / "docpage_readers.yaml"
+        for need in (caps_path, users_path):
+            if not need.is_file():
+                print(f"generate_docpage_readers: missing input {need}", file=sys.stderr)
+                return 2
+        text = generate(caps_path, users_path)
+    else:
+        out = OUT
+        text = generate()
     if args.check:
-        current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
+        current = out.read_text(encoding="utf-8") if out.exists() else ""
         if current != text:
-            print(f"{OUT.relative_to(ROOT)} has drifted; run scripts/generate_docpage_readers.py",
+            print(f"{_shown(out)} has drifted; run scripts/generate_docpage_readers.py",
                   file=sys.stderr)
             return 1
         return 0
-    OUT.write_text(text, encoding="utf-8", newline="\n")
+    out.write_text(text, encoding="utf-8", newline="\n")
+    if args.policy_dir is not None:
+        n_readers = sum(len(v) for v in yaml.safe_load(text)["pages"].values())
+        print(f"wrote {out}: {len(yaml.safe_load(text)['pages'])} page(s), {n_readers} reader grant(s)")
     return 0
 
 
