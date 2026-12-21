@@ -119,3 +119,92 @@ async def test_a_subject_admitted_neighbour_is_untouched(ontology_main, enums):
     await _ask(ontology_main, {EXPLAIN: "universal", KG: "subject"})
     desc = enums[-1][KG]
     assert f"operates on {STEP}" in desc and "any class" not in desc
+
+
+# ---------------------------------------------------------------------------------------------
+# THE OWNERSHIP SPLIT, READ FROM THE REGISTRATIONS THEMSELVES (gov's review of 2026-12-21).
+#
+# The faults gov ran on #830 found three claims in the new comments with no test behind them:
+#   E3  explain's DESCRIPTION, not only its synonyms, claims no procedure phrasing;
+#   K2  no line this PR adds holds "; ", the separator `classify_predicate` puts between the
+#       enum description's elements (`"; ".join(desc_bits)` in ontology_service);
+#   K3  the knowledge graph's line claims the procedure phrasings in words. Without them the
+#       classifier answered UNKNOWN on step questions (D, 12-18).
+# Static reads of the source: no import of either engine, no model call.
+# ---------------------------------------------------------------------------------------------
+import ast  # noqa: E402
+
+#: The phrasings explain gave up and the graph claims (the architect, 2026-12-17).
+GIVEN_UP = ("how do I", "how to", "walk me through", "runbook for")
+CLAIMED = ("how do I", "how to", "walk me through")
+SEPARATOR = "; "
+
+
+def _tree(rel: str) -> ast.AST:
+    return ast.parse((_REPO / rel).read_text(encoding="utf-8"))
+
+
+def _explain_desc() -> str:
+    """The `desc` of the one VERBS entry whose verb is mesh:explain."""
+    found = []
+    for n in ast.walk(_tree("agent_fleet/docs_agent/main.py")):
+        if isinstance(n, ast.Dict):
+            kv = {k.value: v for k, v in zip(n.keys, n.values) if isinstance(k, ast.Constant)}
+            verb = kv.get("verb")
+            if isinstance(verb, ast.Constant) and verb.value == EXPLAIN:
+                found.append(ast.literal_eval(kv["desc"]))
+    assert len(found) == 1, f"expected one explain entry in docs_agent VERBS, read {len(found)}"
+    return found[0]
+
+
+def _graph_descs() -> "list[str]":
+    """The description of every register_engine_to_mesh call registering the graph's verb."""
+    out = []
+    for n in ast.walk(_tree("agent_fleet/neo4j_expert/main.py")):
+        if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "register_engine_to_mesh":
+            kw = {k.arg: k.value for k in n.keywords}
+            if isinstance(kw.get("verb"), ast.Constant) and kw["verb"].value == KG:
+                out.append(ast.literal_eval(kw["description"]))
+    return out
+
+
+def _claims(text: str, phrasing: str) -> bool:
+    return phrasing.lower() in text.lower()
+
+
+def test_the_readers_read_the_lines_this_pr_wrote():
+    """Without this, an empty read passes every absence assertion below."""
+    assert "what a term or concept means" in _explain_desc()
+    graph = _graph_descs()
+    assert len(graph) == 3, f"the graph registers its verb three times; read {len(graph)}"
+    assert all(d.startswith("Knowledge graph expert for the maintenance manuals.") for d in graph)
+
+
+def test_control_the_matcher_sees_a_procedure_claim_in_prose():
+    assert _claims("Answers how do I questions.", "how do I")
+    assert not _claims("how two terms or concepts differ", "how to")
+
+
+@pytest.mark.parametrize("phrasing", GIVEN_UP)
+def test_explains_description_claims_no_procedure(phrasing):
+    """E3. The synonyms gave these up and are tested; the prose is read by the classifier too."""
+    assert not _claims(_explain_desc(), phrasing), (
+        f"explain's description claims {phrasing!r}, which the 2026-12-17 ruling gives to the "
+        "knowledge graph")
+
+
+@pytest.mark.parametrize("phrasing", CLAIMED)
+def test_the_graphs_description_claims_the_procedure_phrasings(phrasing):
+    """K3. Agreement between the three registrations (the multi-subject pin) says nothing
+    about what they claim."""
+    missing = [i for i, d in enumerate(_graph_descs()) if not _claims(d, phrasing)]
+    assert not missing, f"graph registrations {missing} do not claim {phrasing!r}"
+
+
+def test_no_line_this_pr_adds_holds_the_element_separator():
+    """K2. A "; " inside one of these lines splits it into two elements of the enum
+    description, so the classifier reads a fragment as a separate fact."""
+    lines = {"explain": _explain_desc(), "universal line": UNIVERSAL_TEXT}
+    lines.update({f"graph registration {i}": d for i, d in enumerate(_graph_descs())})
+    held = sorted(name for name, text in lines.items() if SEPARATOR in text)
+    assert not held, f"{held} hold {SEPARATOR!r}, the enum description's element separator"
