@@ -9,6 +9,9 @@ A withheld class reads as MISSING (ADR-0025 amendment, ruled 2026-12-18): no bit
 field. So the strongest assertion here is equality: the response for a caller who cannot see class X
 equals the response the route gives when X is not in the graph at all.
 
+The gate is always on: `ENABLE_AGENTIC_AUTH` changes neither what the route returns nor what it
+asks the authorizer (engine O's own `_can_view_class` still follows its flag).
+
 Neo4j and the authorizer are doubles; nothing reaches a network.
 """
 from __future__ import annotations
@@ -163,22 +166,33 @@ def _dump(resp):
 
 
 # 1
-def test_flag_off_is_todays_behaviour(monkeypatch, pdp):
+def test_flag_off_still_asks_and_withholds(monkeypatch, pdp):
     monkeypatch.setenv("ENABLE_AGENTIC_AUTH", "false")
     pdp.hidden = {A, N, P2}
     r = _call(monkeypatch, GRAPH)
-    assert {n["uri"] for n in r.live_nodes} == {A, B, P1, P2, P3}
-    assert {n["uri"] for n in r.context_nodes} == {P1, N}
-    assert r.ancestor_chain == [A, P1, P2, P3]
-    assert pdp.calls == []
+    assert pdp.calls
+    assert A not in {n["uri"] for n in r.live_nodes}
+    assert N not in {n["uri"] for n in r.context_nodes}
+    monkeypatch.setenv("ENABLE_AGENTIC_AUTH", "true")
+    assert _dump(r) == _dump(_call(monkeypatch, GRAPH))
 
 
 # 2
-def test_all_viewable_equals_flag_off(monkeypatch, pdp):
-    on = _dump(_call(monkeypatch, GRAPH))
-    monkeypatch.setenv("ENABLE_AGENTIC_AUTH", "false")
-    assert on == _dump(_call(monkeypatch, GRAPH))
-    assert on["available"] is True and len(pdp.calls) > 0
+def test_the_flag_changes_neither_the_answer_nor_the_asks(monkeypatch, pdp):
+    for hidden in (set(), {A, N, P2}, {B}):
+        pdp.hidden = hidden
+        out = {}
+        # Every spelling, and unset (None): the route must answer and ask the same for all.
+        for flag in ("true", "false", "False", "0", "no", "", None):
+            if flag is None:
+                monkeypatch.delenv("ENABLE_AGENTIC_AUTH", raising=False)
+            else:
+                monkeypatch.setenv("ENABLE_AGENTIC_AUTH", flag)
+            pdp.calls.clear()
+            out[flag] = (_dump(_call(monkeypatch, GRAPH)), pdp.asked())
+        assert out["true"][1]
+        for flag, got in out.items():
+            assert got == out["true"], flag
 
 
 # 3
@@ -306,18 +320,20 @@ def test_each_env_name_and_default_is_the_one_engine_o_reads(monkeypatch, pdp):
     assert one()[0] == f"{URL}/api/v2/authz/is"
     monkeypatch.setenv("ONTOLOGY_DEFAULT_VISIBILITY", "DENY")
     assert one()[1] == "deny"
-    for on in ("true", "1", "yes", "TRUE"):
-        monkeypatch.setenv("ENABLE_AGENTIC_AUTH", on)
+    def check():
+        pdp.hidden = set()
         pdp.calls.clear()
         gw._can_view_ontology_class("emp-1", A)
-        assert len(pdp.calls) == 1, on
-    for off in ("false", "0", "no", ""):
-        monkeypatch.setenv("ENABLE_AGENTIC_AUTH", off)
-        pdp.calls.clear()
-        assert gw._can_view_ontology_class("emp-1", A) is True
-        assert pdp.calls == [], off
-    monkeypatch.delenv("ENABLE_AGENTIC_AUTH")
-    assert gw._can_view_ontology_class("emp-1", A) is True and pdp.calls == []
+        assert len(pdp.calls) == 1
+        pdp.hidden = {A}
+        assert gw._can_view_ontology_class("emp-1", A) is False
+        pdp.hidden = set()
+
+    for val in ("true", "1", "yes", "TRUE", "false", "0", "no", ""):
+        monkeypatch.setenv("ENABLE_AGENTIC_AUTH", val)
+        check()
+    monkeypatch.delenv("ENABLE_AGENTIC_AUTH", raising=False)
+    check()
 
 
 # 13
