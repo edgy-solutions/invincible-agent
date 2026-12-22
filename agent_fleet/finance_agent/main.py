@@ -1484,15 +1484,21 @@ def _precheck_window(asked: Any) -> None:
         raise HTTPException(status_code=422, detail=detail) from exc
 
 
-def _to_date_from(fn: str, resolution: Optional[period_phrases.Resolution], states: list[Any],
-                  source: Optional[dict[str, str]], program_id: Any) -> Optional[str]:
-    """Where "to date" starts in an answer that holds such a figure: the first period the program has a fact
-    in, over the very states the figures were computed from. None for a measure with no such figure."""
+def _to_date_span(fn: str, resolution: Optional[period_phrases.Resolution], window: Any, states: list[Any],
+                  source: Optional[dict[str, str]], program_id: Any) -> Optional[tuple[str, str]]:
+    """Where "to date" starts and ends in an answer that holds such a figure: the first and last period the
+    program has a fact in, over the very states the figures were computed from and no further than the last
+    period of `window`, the window the figures were computed over (None: every period reported). None for a
+    measure with no such figure."""
     if resolution is None or not _reads_to_date(fn):
         return None
     with (_asset_read_errors(source["urn"]) if source is not None and source["kind"] == "asset" else nullcontext()):
         periods, _ = _periods_read(states, source, program_id, _window_calendar(source))
-    return periods[0] if periods else None
+    # The figure counts from the data's first period to the last period of the window it was computed over:
+    # what lies past that was not read. A period asked that holds no data still bounds it, as it bounds the read.
+    reached = set(periods_through(window if window is not None else resolution.periods))
+    periods = [p for p in periods if p in reached]
+    return (periods[0], periods[-1]) if periods else None
 
 
 def _window_statement(asked: Any, exact_window: Optional[list[str]], states: list[Any],
@@ -1711,7 +1717,10 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
                         to_date=_reads_to_date(fn))
             rows = func(state, **_state_params(fparams, source))
             parts, read = [rows], [state]
-        to_date_from = _to_date_from(fn, resolution, read, source, params.get("program_id"))
+        # `or None`: an empty window is computed over every period, so it bounds the span as no window does.
+        # Not `asked_window`: for a phrase, `fparams["window"]` holds the periods it resolved to.
+        to_date_from, to_date_through = _to_date_span(
+            fn, resolution, fparams.get("window") or None, read, source, params.get("program_id")) or (None, None)
     except MethodRequired as exc:
         # THE SECOND GATE. Unreachable through this route (the declaration check above fires
         # first) and kept anyway, because ADR-0045 requires the refusal to live in the VERB
@@ -1782,6 +1791,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         **({"window_note": resolution.note} if resolution is not None else {}),
         # WHERE "TO DATE" STARTS, beside the periods shown: only for an answer that holds such a figure.
         **({"to_date_from": to_date_from} if to_date_from is not None else {}),
+        **({"to_date_through": to_date_through} if to_date_through is not None else {}),
         # Only when the phrase file is missing or broken and no window arrived: a phrase may have been said and lost.
         **({"window_phrases_unread": resolution.phrases_unread}
            if resolution is not None and resolution.phrases_unread else {}),
@@ -1960,7 +1970,8 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
             parts, read = [rows], [state]
         resolution = _window_statement(asked_window, exact_window, read, source, fparams.get("program_id"))
         _refuse_a_window_with_nothing_read(resolution, source, fparams.get("program_id"))
-        to_date_from = _to_date_from(row.measure_id, resolution, read, source, fparams.get("program_id"))
+        to_date_from, to_date_through = _to_date_span(
+            row.measure_id, resolution, asked_window, read, source, fparams.get("program_id")) or (None, None)
     except NotInModel as exc:
         raise HTTPException(status_code=422, detail={"not_in_model": str(exc)}) from exc
     fn = row.measure_id
@@ -1985,6 +1996,7 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
         **({"window_asked": resolution.asked} if resolution is not None and resolution.source == "asked" else {}),
         **({"window_note": resolution.note} if resolution is not None else {}),
         **({"to_date_from": to_date_from} if to_date_from is not None else {}),
+        **({"to_date_through": to_date_through} if to_date_through is not None else {}),
         "method": {"measure_id": row.measure_id, "name": row.name, "version": row.version,
                    "module_sha256": row.module_sha256},
         # More than one group: a verdict would describe one group only.
