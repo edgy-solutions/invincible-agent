@@ -328,10 +328,83 @@ def test_r_the_registrar_refuses_to_start_with_no_delegate(monkeypatch):
         _start_the_registrar(monkeypatch)
 
 
-def test_s_the_registrar_starts_when_the_delegate_is_named(monkeypatch):
+def test_s_the_registrar_starts_when_the_delegate_is_named(embed, monkeypatch):
     """The control for test_r: the same startup, with the value set, completes."""
     monkeypatch.setenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, "someone@example.test")
     assert _start_the_registrar(monkeypatch) == "started"
+
+
+def test_s2_the_start_asks_the_embedding_endpoint_once(embed, monkeypatch):
+    """A run of reuses never embeds, so the start does: one request, and its vector is not kept."""
+    monkeypatch.setenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, "someone@example.test")
+    assert _start_the_registrar(monkeypatch) == "started"
+    assert embed == [sub._START_OBSERVATION_TEXT]
+
+
+def test_s2b_the_start_request_waits_no_longer_than_its_own_bound(embed, monkeypatch):
+    """The start passes its own short wait, never the embed call's default."""
+    waits = []
+
+    def fake(text, timeout=30.0):
+        waits.append(timeout)
+        return [9.0, 9.0]
+
+    _patch_embed_document(monkeypatch, fake)
+    monkeypatch.setenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, "someone@example.test")
+    assert _start_the_registrar(monkeypatch) == "started"
+    assert waits == [sub._START_OBSERVATION_TIMEOUT_S]
+    assert sub._START_OBSERVATION_TIMEOUT_S < 30.0
+
+
+def test_s3_the_start_does_not_ask_when_the_delegate_is_missing(embed, monkeypatch):
+    monkeypatch.delenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, raising=False)
+    with pytest.raises(sub.RegistrarIdentityUnset):
+        _start_the_registrar(monkeypatch)
+    assert embed == []
+
+
+def _ways_the_start_request_fails():
+    """What the real client raises: transport errors that are not OSErrors, and the embed
+    module's own RuntimeError for a reply with no embedding in it."""
+    import httpx
+
+    text = "refused by a-host-name-that-must-not-be-logged"
+    return [
+        ConnectionError(text),
+        httpx.ConnectError(text),
+        httpx.ReadTimeout(text),
+        RuntimeError(text),
+    ]
+
+
+@pytest.mark.parametrize("failure", _ways_the_start_request_fails(), ids=lambda e: type(e).__name__)
+def test_s4_an_endpoint_that_does_not_answer_never_stops_the_start(failure, monkeypatch, caplog):
+    """Best effort: the failure is logged by its class, never by its text, and the start completes."""
+    def down(text, timeout=30.0):
+        raise failure
+
+    _patch_embed_document(monkeypatch, down)
+    monkeypatch.setenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, "someone@example.test")
+    with caplog.at_level("WARNING"):
+        assert _start_the_registrar(monkeypatch) == "started"
+        assert sub.observe_embed_endpoint_at_start() is None
+    assert type(failure).__name__ in caplog.text
+    assert "a-host-name-that-must-not-be-logged" not in caplog.text
+
+
+def test_s5_the_start_observation_returns_what_the_reply_recorded(embed, monkeypatch):
+    """After the request, the observation is the embed module's record, under either import name."""
+    import importlib
+
+    seen = ("served-x", 3)
+    for name in ("agent_fleet.utils.embed", "utils.embed"):
+        try:
+            mod = importlib.import_module(name)
+        except ImportError:
+            continue
+        monkeypatch.setattr(mod, "last_served_identity", lambda: seen)
+    assert sub.observe_embed_endpoint_at_start() == seen
+    assert embed == [sub._START_OBSERVATION_TEXT]
 
 
 def test_q_with_no_delegate_configured_nothing_is_written(embed, monkeypatch):

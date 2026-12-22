@@ -30,6 +30,7 @@ are stubbed for a v0.2 follow-up.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -97,6 +98,9 @@ async def _refuse_to_start_without_a_delegate(_app: FastAPI):
     for a registrar started any other way.
     """
     _v2substrate.registrar_initiator()
+    # One embedding request, off the event loop, so a run of reuses still knows what the
+    # endpoint serves (ruled 2026-12-21). It never stops the start.
+    await asyncio.to_thread(_v2substrate.observe_embed_endpoint_at_start)
     yield
 
 
