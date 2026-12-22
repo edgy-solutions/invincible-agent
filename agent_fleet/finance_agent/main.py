@@ -1716,6 +1716,8 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
             state, read = None, [one for _, one in states]
         else:
             state, source = _measure_source(fn, source_params, receipts, version)
+            # Not gated on `takes_window`: the asset applies a window whatever the verb, so ungated the seed
+            # gives the asset's 422 for any verb that reaches here (all take a window today).
             _refuse_an_empty_window(params.get("window"), source, params.get("program_id"))
             if takes_window:
                 resolution = _window_statement(asked_window, exact_window, [state], source,
@@ -1728,7 +1730,8 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
                         to_date=_reads_to_date(fn))
             rows = func(state, **_state_params(fparams, source))
             parts, read = [rows], [state]
-        # `or None`: an empty window is computed over every period, so it bounds the span as no window does.
+        # An empty window never reaches this line: the seed refuses it above (`_refuse_an_empty_window`) and the
+        # asset refuses it at its read. `or None` is only a guard.
         # Not `asked_window`: for a phrase, `fparams["window"]` holds the periods it resolved to.
         to_date_from, to_date_through = _to_date_span(
             fn, resolution, fparams.get("window") or None, read, source, params.get("program_id")) or (None, None)
