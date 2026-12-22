@@ -199,6 +199,20 @@ def test_a_REFUSED_presentation_ends_there_and_never_blames_a_missing_registrar(
     m = _mod()
     _stub_transport(monkeypatch, m, registered=False, status_code=422,
                     reason="Contract D: output_uri not found as :OntologyClass")
+    # The fake transport gets the result type the no-registrar ending imports, so a call
+    # that wrongly falls through to that ending RUNS it, and is caught by the assertions
+    # below on what it returns and logs, never by a missing name in this test's own fake.
+    class _Announced:
+        def __init__(self, registered, reason=""):
+            self.registered, self.reason = registered, reason
+
+        def announcement(self, component):
+            return f"mesh registration: UNREGISTERED ({self.reason}) for {component}"
+
+    monkeypatch.setattr(
+        sys.modules["iagent_mesh.registration_transport"], "RegistrationResult", _Announced,
+        raising=False,
+    )
     monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
     monkeypatch.setenv("MESH_REGISTRAR_URL", "http://r:8080")
     for key, empty in (("components", {}), ("status", m._REG_PENDING), ("last_error", None)):
