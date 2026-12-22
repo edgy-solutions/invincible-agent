@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import ast
 import importlib
+import io
+import tokenize
 from pathlib import Path
 
 import pytest
@@ -20,6 +22,7 @@ from agent_fleet.finance_agent import measures  # noqa: E402
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import _two_programs, world  # noqa: E402,F401
 from tests.finance.test_a_ranked_driver_opens_to_its_rows import serve, served  # noqa: E402,F401
 from tests.finance.test_fin_inputs_resolver import _clean_env, declared, frame_of  # noqa: E402,F401
+from agent_fleet.finance_agent import seed  # noqa: E402
 from tests.finance.test_to_date_counts_from_the_start import (  # noqa: E402,F401
     ALICE, METHOD, ONE, TestClient, ask, call, engine, ev_world, over_the_asset, over_the_seed,
 )
@@ -69,6 +72,33 @@ def _modules_each_verb_calls() -> dict[str, set[str]]:
     return {fn: reached(fn) for fn in defined if fn.startswith("fin_") and isinstance(defined[fn], ast.FunctionDef)}
 
 
+def _other_ways_to_reach_a_module(src: str) -> list[str]:
+    """THE DERIVATION'S BLIND SPOT, closed by refusing it: the derivation sees a module only as a name bound by
+    `from <...>measure_modules import (<module>, ...)`. Any other way measures.py could reach one -- `import
+    <...>measure_modules.<module>`, `from <...>measure_modules.<module> import <fn>`, or the package named
+    anywhere but in such an import -- would derive no module for the verb that uses it, and the table could
+    then omit it unseen. Each is named here."""
+    out: list[str] = []
+    allowed_lines: set[int] = set()
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.ImportFrom):
+            parts = (node.module or "").split(".")
+            if parts[-1] == "measure_modules":
+                allowed_lines |= set(range(node.lineno, node.end_lineno + 1))
+            elif "measure_modules" in parts:
+                out.append(f"line {node.lineno}: `from {node.module} import ...` reaches a module's names directly")
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                if "measure_modules" in a.name.split("."):
+                    out.append(f"line {node.lineno}: `import {a.name}` reaches a module directly")
+    for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+        if tok.type == tokenize.NAME and tok.string == "measure_modules" and tok.start[0] not in allowed_lines:
+            out.append(f"line {tok.start[0]}: the package is named outside a `from ... import` of its modules")
+        elif tok.type == tokenize.STRING and "measure_modules" in tok.string:
+            out.append(f"line {tok.start[0]}: the package is named in a string, which an import by name could use")
+    return out
+
+
 def _the_table_agrees_with_the_code(table, derived) -> list[str]:
     out: list[str] = []
     for fn, mods in sorted(derived.items()):
@@ -91,6 +121,24 @@ def test_the_module_each_built_in_names_is_the_one_its_code_calls():
     assert not _the_table_agrees_with_the_code(measures.METHOD_MODULE, derived)
     assert {fn for fn, mods in derived.items() if mods} == set(BUILT_INS) - set(LOOKUPS)
     assert not any(derived[fn] for fn in (*LOOKUPS, "fin_drill_rows"))
+
+
+def test_measures_reaches_a_module_only_the_way_the_derivation_reads():
+    assert not _other_ways_to_reach_a_module(_MEASURES.read_text(encoding="utf-8"))
+
+
+def test_the_import_form_check_can_fail():
+    """THE CONTROL: each other way to reach a module is named, and the form the derivation reads is not."""
+    src = (
+        "from agent_fleet.finance_agent.measure_modules import (\n    burn_series,\n)\n"
+        "from agent_fleet.finance_agent.measure_modules.eac_formulas import estimate_at_completion\n"
+        "import agent_fleet.finance_agent.measure_modules.funding_grid\n"
+        "x = agent_fleet.finance_agent.measure_modules.funding_grid.build\n"
+        "m = importlib.import_module('measure_modules.tcpi')\n"
+    )
+    said = _other_ways_to_reach_a_module(src)
+    # lines 1-3 are the form the derivation reads; 4 to 7 are each another way, and each is named
+    assert {int(s.split(":")[0].split()[1]) for s in said} == {4, 5, 6, 7}, said
 
 
 def test_the_comparison_can_fail():
@@ -129,6 +177,17 @@ def test_the_funding_status_names_its_module_too(monkeypatch):
     status, env = over_the_seed(FUNDING)
     assert status == 200, env
     assert env["method_module"] == {"name": "funding_grid", "version": measures.METHOD_MODULE[FUNDING]["version"]}
+
+
+def test_an_answer_carries_a_copy_of_the_table_not_the_table(monkeypatch):
+    """A consumer that edits its answer must not edit the table every later answer is read from."""
+    monkeypatch.setattr(engine, "can_view_program", lambda *a, **k: True)
+    fn = "fin_variance_drivers"
+    before = dict(measures.METHOD_MODULE[fn])
+    env = engine._measure_envelope(fn, {"program_id": seed.PROGRAM_ID}, caller=ALICE)
+    assert env["method_module"] == before and env["method_module"] is not measures.METHOD_MODULE[fn]
+    env["method_module"]["version"] = "edited downstream"
+    assert measures.METHOD_MODULE[fn] == before
 
 
 @pytest.mark.parametrize("fn", DECLARED)
