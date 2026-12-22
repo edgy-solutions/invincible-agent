@@ -27,6 +27,10 @@ Reader is this tool's alone; it ensures grantee `user` objects exist
 relations not asserted in git (removing a grant from the file REVOKES it — the
 deny-by-default direction).
 
+The CLI also owns `document#page_reader`, the docs-page read grants written from
+docpage_readers.yaml. It prunes that relation only against a present, well-formed readers file,
+and the `reader` prune never lists it, so a run from any tree leaves it alone.
+
 PROVE-THE-NEGATIVE ON THE GRANT PATH (the grant mechanism CREATES access, so a
 bug that grants too broadly is a spill-generator — it gets the same fail-closed
 discipline as the gate). A grant is REFUSED, not silently applied, when it is:
@@ -57,6 +61,11 @@ from topaz_sync import DirObject, DirRelation, DesiredState  # noqa: E402
 # sync owns it). Disjoint from the other two tools' managed sets.
 MANAGED_GRANT_OBJECT_TYPES: list[str] = []          # owns no object type outright
 MANAGED_GRANT_RELATIONS = [("dataset", "reader"), ("document", "reader")]
+
+# The docs-page read grants live on their own relation, which no `reader` prune lists. Only the
+# CLI (`run_page_readers`) writes and prunes it.
+PAGE_READER_RELATION = "page_reader"
+MANAGED_PAGE_READER_RELATIONS = [("document", PAGE_READER_RELATION)]
 
 #: The object types a grant may name. `dataset` is the default (an absent `kind:`).
 GRANT_KINDS = ("dataset", "document")
@@ -235,6 +244,10 @@ def readback_grants(client, grants: list[GrantRecord]) -> tuple[int, int]:
 #: nothing is pruned: an unreachable store must never revoke a grant it holds.
 EXIT_LEDGER_UNREADABLE = 5
 
+#: Exit code: the docs-page readers file is absent beside the asset grants. Nothing is applied and
+#: nothing is pruned: a tree without the file must never revoke page grants it does not know.
+EXIT_DOCPAGE_READERS_ABSENT = 6
+
 _LEDGER_SELECT = ("SELECT seq, subject, asset, kind, entry, granted_by, reason "
                   "FROM access_grant_ledger ORDER BY seq")
 
@@ -258,14 +271,130 @@ def read_ledger(dsn: str) -> list:
         conn.close()
 
 
+DOCPAGE_READERS_FILENAME = "docpage_readers.yaml"
+DOCPAGE_READERS_GRANTED_BY = "seed"
+DOCPAGE_READERS_REASON = ("derived read grant for an existing DocPage "
+                          "(scripts/generate_docpage_readers.py)")
+
+
+def docpage_reader_grants(raw: dict) -> tuple[list[GrantRecord], list[str]]:
+    """PURE: a parsed docpage_readers.yaml (`pages: {<page IRI>: [<authz_id>, ...]}`) ->
+    (one document grant per (page, reader), errors). The page IRI is the Topaz `document`
+    object id as is; a page mapped to an empty list is read by nobody and adds nothing. A
+    `pages` mapping that names no page is an error."""
+    pages = (raw or {}).get("pages")
+    if not isinstance(pages, dict):
+        return [], ["docpage_readers MALFORMED: `pages` is not a mapping of page IRI -> readers"]
+    if not pages:
+        return [], ["docpage_readers MALFORMED: names no page"]
+    grants: list[GrantRecord] = []
+    errors: list[str] = []
+    for iri in sorted(pages, key=str):
+        readers = pages[iri]
+        if not isinstance(iri, str) or not iri.strip() or not isinstance(readers, list) \
+                or not all(isinstance(r, str) and r.strip() for r in readers):
+            errors.append(f"docpage_readers[{iri!r}] MALFORMED: a page IRI maps to a list of "
+                          "non-empty reader ids")
+            continue
+        for reader in sorted(set(readers)):
+            grants.append(GrantRecord(subject=reader, asset=iri, kind="document",
+                                      granted_by=DOCPAGE_READERS_GRANTED_BY,
+                                      reason=DOCPAGE_READERS_REASON))
+    return grants, errors
+
+
+def load_docpage_reader_grants(grants_file: str) -> tuple["list[GrantRecord] | None", list[str]]:
+    """The docs-page readers in the SAME directory as the asset-grants file in use. Absent:
+    (None, []), for the caller to refuse. Present but malformed or unreadable: ([], errors), for
+    the caller to refuse before any write."""
+    import yaml
+
+    path = os.path.join(os.path.dirname(os.path.abspath(grants_file)), DOCPAGE_READERS_FILENAME)
+    if not os.path.isfile(path):
+        return None, []
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = yaml.safe_load(f) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        return [], [f"docpage_readers MALFORMED: unreadable ({type(exc).__name__})"]
+    return docpage_reader_grants(raw)
+
+
+def derive_page_reader_desired(grants: list[GrantRecord]) -> DesiredState:
+    """PURE: docs-page grants -> the grantee `user` objects plus one `page_reader` relation per grant."""
+    state = DesiredState()
+    for g in grants:
+        state.objects.add(DirObject("user", g.subject))
+        state.relations.add(
+            DirRelation(
+                object_type="document",
+                object_id=g.asset,
+                relation=PAGE_READER_RELATION,
+                subject_type="user",
+                subject_id=g.subject,
+            )
+        )
+    return state
+
+
+def snapshot_page_readers(client) -> DesiredState:
+    """The live `document#page_reader` relations, and nothing else."""
+    live = DesiredState()
+    for obj_type, rel in MANAGED_PAGE_READER_RELATIONS:
+        live.relations.update(client.list_relations(object_type=obj_type, relation=rel))
+    return live
+
+
+def sync_page_readers(client, grants: list[GrantRecord]):
+    """Apply the docs-page grants. Ensures grantee `user` objects and granted `document` objects
+    exist (never pruned), then diffs and applies `page_reader` relations only. Always prunes: only
+    the CLI calls it, and only with a present, well-formed readers file. Returns the Plan."""
+    from topaz_sync import plan_diff, apply_plan
+
+    desired = derive_page_reader_desired(grants)
+    for u in sorted({o.id for o in desired.objects if o.type == "user"}):
+        client.set_object(DirObject("user", u))
+    for d in sorted({g.asset for g in grants}):
+        client.set_object(DirObject("document", d))
+    live = snapshot_page_readers(client)
+    plan = plan_diff(DesiredState(objects=set(), relations=set(desired.relations)),
+                     live.objects, live.relations)
+    apply_plan(client, plan, {})
+    return plan
+
+
+def run_page_readers(grants: list[GrantRecord], topaz_url: str, *, out=None, err=None) -> int:
+    """Sync the docs-page readers, then read every grant back through `can_read`. Exit 0 ok;
+    4 when a grant does not resolve."""
+    from topaz_sync import TopazClient
+
+    out = sys.stdout if out is None else out
+    err = sys.stderr if err is None else err
+    with TopazClient(topaz_url) as client:
+        plan = sync_page_readers(client, grants)
+        print(f"synced: +{len(plan.add_relations)} page reader grants, "
+              f"-{len(plan.del_relations)} revoked", file=out)
+        failures = 0
+        for g in grants:
+            if not client.check("document", g.asset, "can_read", g.subject):
+                print(f"  [FAIL] {g.subject} can_read {g.asset}", file=out)
+                failures += 1
+    if failures:
+        print(f"FAIL: {failures} docs-page grant(s) did not resolve can_read", file=err)
+        return 4
+    return 0
+
+
 def main() -> int:
     """CLI (the seed CronJob, THE one pruner): sync git-asserted reader grants into Topaz.
     The input is committed policy UNION the approved-grant ledger rows not yet committed, when
     PROJECTOR_POSTGRES_DSN is set. A ledger that is configured but unreadable exits 5 having
-    applied and pruned NOTHING.
+    applied and pruned NOTHING. The docs-page readers (docpage_readers.yaml beside the grants
+    file) are applied only after the reader grants succeed, to `document#page_reader`.
     Env: ASSET_GRANTS_FILE (default policy/asset_grants.yaml), TOPAZ_DIRECTORY_URL,
     PROJECTOR_POSTGRES_DSN (the ledger; unset = no ledger, committed policy only).
-    Exit: 0 ok · 2 malformed grants · 3 dangling grants · 4 readback failed · 5 ledger unreadable.
+    Exit: 0 ok · 2 malformed grants · 3 dangling grants · 4 readback failed · 5 ledger unreadable
+    · 6 docs-page readers file absent.
     Malformed/dangling → apply NOTHING (fail-closed: a broken grant file does
     not partially apply)."""
     import yaml
@@ -275,6 +404,17 @@ def main() -> int:
 
     with open(grants_file) as f:
         raw = yaml.safe_load(f) or {}
+    docpage_grants, docpage_errors = load_docpage_reader_grants(grants_file)
+    if docpage_grants is None:
+        print("REFUSED — the docs-page readers file (docpage_readers.yaml) is absent beside the "
+              "asset grants: this policy tree predates it, or the overlay did not supply it. "
+              "Nothing applied, nothing pruned.", file=sys.stderr)
+        return EXIT_DOCPAGE_READERS_ABSENT
+    if docpage_errors:
+        print("REFUSED — malformed docs-page readers (fix the file; nothing applied):", file=sys.stderr)
+        for e in docpage_errors:
+            print(f"  {e}", file=sys.stderr)
+        return 2
     rows: list = []
     dsn = os.getenv("PROJECTOR_POSTGRES_DSN", "").strip()
     if dsn:
@@ -288,7 +428,11 @@ def main() -> int:
         if isinstance(committed, list):      # a non-list is malformed: load_grants refuses it below
             raw = {**raw, "grants": union_grants(committed, rows)}
         print(f"ledger: {len(rows)} row(s) unioned into committed policy")
-    return run(raw, topaz_url, ledger_keys=ledger_grant_keys(rows))
+    rc = run(raw, topaz_url, ledger_keys=ledger_grant_keys(rows))
+    if rc != 0:
+        return rc          # fail closed: the page readers are left as they are
+    print(f"docs-page readers: {len(docpage_grants)} page reader grant(s) desired")
+    return run_page_readers(docpage_grants, topaz_url)
 
 
 def run(raw: dict, topaz_url: str, *, prune: bool = True, ledger_keys: frozenset = frozenset(),

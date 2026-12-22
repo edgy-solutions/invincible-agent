@@ -49,7 +49,8 @@ def _stub(monkeypatch, *, served, dim=768):
     payload = {"object": "list", "model": served, "data": [{"embedding": [0.0] * dim, "index": 0}]}
     monkeypatch.setattr(embed.httpx, "post", lambda *a, **k: _Resp(payload))
     monkeypatch.setattr(embed, "_resolve_endpoint", lambda: ("http://stub/v1", "k", "requested-model"))
-    monkeypatch.setattr(embed, "_LAST_SERVED", None, raising=False)
+    monkeypatch.setenv("LLM_EMBED_MODEL", "requested-model")
+    monkeypatch.setattr(embed, "_LAST_SERVED", None)
 
 
 def test_the_observation_reports_what_the_SERVER_said(monkeypatch):
@@ -108,3 +109,76 @@ def test_the_existing_helpers_are_UNCHANGED(monkeypatch):
     _stub(monkeypatch, served="requested-model")
     v = embed.embed_query("probe")
     assert isinstance(v, list) and len(v) == 768 and isinstance(v[0], float)
+
+
+# --- the last served identity, read with no request ------------------------
+
+
+def test_the_last_served_identity_is_the_replys_model_and_its_vectors_length(monkeypatch):
+    _stub(monkeypatch, served="actually-served-model", dim=5)
+    assert embed.last_served_identity() is None, "nothing has been served in this process yet"
+    embed.embed_document("some text")
+    assert embed.last_served_identity() == ("actually-served-model", 5)
+
+
+def test_reading_the_last_served_identity_makes_no_request(monkeypatch):
+    _stub(monkeypatch, served="m", dim=5)
+    embed.embed_document("some text")
+
+    def no_request(*a, **k):
+        raise AssertionError("last_served_identity reached the endpoint")
+
+    monkeypatch.setattr(embed.httpx, "post", no_request)
+    assert embed.last_served_identity() == ("m", 5)
+
+
+def test_a_reply_that_names_no_model_gives_no_served_identity(monkeypatch):
+    """The requested model is never substituted for a served one the reply did not name."""
+    _stub(monkeypatch, served=None, dim=5)
+    embed.embed_document("some text")
+    assert embed.last_served_identity() is None
+
+
+@pytest.mark.parametrize("first_item", [{"embedding": [], "index": 0}, {"index": 0}], ids=["empty", "missing"])
+def test_a_reply_with_no_vector_forgets_the_dimension_of_the_reply_before(monkeypatch, first_item):
+    """The identity is the LAST reply's. A reply that carries no vector has no dimension, and the
+    dimension of an earlier reply is never kept under the newer reply's model."""
+    _stub(monkeypatch, served="m", dim=5)
+    embed.embed_document("some text")
+    assert embed.last_served_identity() == ("m", 5), "control: the good reply was recorded"
+
+    payload = {"object": "list", "model": "m", "data": [first_item]}
+    monkeypatch.setattr(embed.httpx, "post", lambda *a, **k: _Resp(payload))
+    try:
+        embed.embed_document("some text")
+    except Exception:  # noqa: BLE001 — the caller may refuse a vectorless reply; the record is the claim
+        pass
+    assert embed.last_served_identity() is None
+
+
+def test_an_identity_observed_under_another_requested_model_is_not_reported(monkeypatch):
+    """The requested model is read per call. After it changes, what the last reply served under
+    the old name is not the identity of a write under the new one."""
+    _stub(monkeypatch, served="m", dim=5)
+    embed.embed_document("some text")
+    assert embed.last_served_identity() == ("m", 5), "control: reported under the name it answered"
+    monkeypatch.setenv("LLM_EMBED_MODEL", "another-requested-model")
+    assert embed.last_served_identity() is None
+
+
+def test_one_reply_is_one_record(monkeypatch):
+    """The served model and the dimension of a reply are stored in one assignment, so no reader
+    can see one reply's model beside another reply's dimension."""
+    _stub(monkeypatch, served="m", dim=5)
+    seen = []
+    real = embed._record_served
+
+    def spy(*a, **k):
+        before = embed._LAST_SERVED
+        real(*a, **k)
+        seen.append((before, embed._LAST_SERVED))
+
+    monkeypatch.setattr(embed, "_record_served", spy)
+    embed.embed_document("some text")
+    assert seen == [(None, ("m", "requested-model", 5))]
+    assert not hasattr(embed, "_LAST_DIMENSION"), "a second record would bring the race back"

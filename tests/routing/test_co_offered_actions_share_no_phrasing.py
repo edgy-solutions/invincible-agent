@@ -54,9 +54,6 @@ from iagent_pure.registration_sites import registered_verbs  # noqa: E402
 #: The pairs the current palette flags, each with exactly the phrasings it shares. The fixes are
 #: declaration changes after the take; each lands by deleting its line here.
 _KNOWN: "dict[tuple[str, str], frozenset[str]]" = {
-    ("describeAsset", "explain"): frozenset({"what is"}),
-    ("explain", "queryKnowledgeGraph"): frozenset({"how do i"}),
-    ("explain", "retrieveKnowledge"): frozenset({"what is"}),
     ("finEacCalculation", "finVarianceAtCompletion"): frozenset({"vac", "variance at completion"}),
     ("planDiff", "planSessionChanges"): frozenset({"what changed"}),
 }

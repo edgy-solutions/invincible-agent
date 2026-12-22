@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import sys
-import types
 from pathlib import Path
 
 import pytest
@@ -102,32 +101,16 @@ def test_a_valid_declaration_registers_and_neither_value_is_emitted(monkeypatch)
     assert sent[0] == sent[1], "the payload does not depend on the declaration"
 
 
-def test_the_datahub_emit_carries_neither_value(monkeypatch):
-    sys.path.insert(0, str(_REPO / "tests"))
-    from test_mesh_registration import _FakeEmitter, _FakeEmittedMcp, _FakeMlModelProps  # noqa: PLC0415
-
-    _FakeEmitter.instances = []
-    mods = {
-        "datahub": types.ModuleType("datahub"),
-        "datahub.emitter": types.ModuleType("datahub.emitter"),
-        "datahub.metadata": types.ModuleType("datahub.metadata"),
-        "datahub.emitter.mcp": types.ModuleType("datahub.emitter.mcp"),
-        "datahub.emitter.rest_emitter": types.ModuleType("datahub.emitter.rest_emitter"),
-        "datahub.metadata.schema_classes": types.ModuleType("datahub.metadata.schema_classes"),
-    }
-    mods["datahub.emitter.mcp"].MetadataChangeProposalWrapper = _FakeEmittedMcp
-    mods["datahub.emitter.rest_emitter"].DatahubRestEmitter = _FakeEmitter
-    mods["datahub.metadata.schema_classes"].MLModelPropertiesClass = _FakeMlModelProps
-    for k, v in mods.items():
-        monkeypatch.setitem(sys.modules, k, v)
+def test_with_no_registrar_a_valid_declaration_is_unregistered_and_carries_neither_value(monkeypatch):
+    """There was a direct-to-DataHub emit here, and it is deleted. A valid declaration with
+    no registrar configured gets the named failure, and the declaration is not in it."""
     monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
     monkeypatch.delenv("MESH_REGISTRAR_URL", raising=False)
-    monkeypatch.setenv("DATAHUB_GMS_URL", "http://fake-gms:8080")
+    sent = _capture(monkeypatch)
     res = mr.register_engine_to_mesh(**_kw(capability="none", capability_reason=_WHY))
-    assert res.succeeded
-    props = _FakeEmitter.instances[0].emitted[0].aspect.customProperties
-    blob = json.dumps(props, default=str)
-    assert _WHY not in blob and "capability" not in blob and '"none"' not in blob
+    assert res.succeeded is False and sent == []
+    assert res.reason == f"unregistered ({mr.NO_REGISTRAR_REASON})"
+    assert _WHY not in res.reason and "capability" not in res.reason
 
 
 def test_none_with_its_reason_registers(monkeypatch):

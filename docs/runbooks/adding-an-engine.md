@@ -490,8 +490,7 @@ way.)*
 | `ENGINE_FIN_PUBLIC_URL` | ConfigMap (templated FQDN) | **effectively required** | falls back to `http://iagent-engine-fin:8096` — a **BARE NAME**, which registers a non-FQDN endpoint into the mesh. Works in-namespace, breaks across, and is invisible until a cross-namespace caller fails |
 | `ENGINE_FIN_CLIENT_SECRET` | Secret (§6 step 3) | **required to register** | `engine_mint` raises `KeyError` per attempt → **every verb unregistered, engine healthy** |
 | `MESH_REGISTER_ON_STARTUP` | ConfigMap | **required to register** | default `"false"` → registration **skipped entirely**, with one log line. Serving is unaffected, so nothing else notices |
-| `MESH_REGISTRAR_URL` | ConfigMap | no | unset → falls back to the **legacy direct-to-DataHub** path. Historically that path reached a RETIRED materialiser — 11 URNs, 0 rows. Prefer the gateway |
-| `DATAHUB_GMS_URL` / `DATAHUB_TOKEN` | ConfigMap / Secret | only on the legacy path | unset → registration logs a warning and returns |
+| `MESH_REGISTRAR_URL` | ConfigMap | **required when registration is on** | unset → every registration returns the named failure `unregistered (MESH_REGISTRAR_URL is not set)` and logs `mesh registration: UNREGISTERED`. Nothing is written anywhere: the legacy direct-to-DataHub path is deleted (it reached a RETIRED materialiser — 11 URNs, 0 rows) |
 | `REQUIRE_TRANSPORT_AUTH` | ConfigMap | no | unset → **OBSERVE**: inbound callers logged, none refused. This is the intended posture today |
 | `CENTRAL_GATEWAY_URL` | ConfigMap | only when `FIN_DATASET_URN` is set | the gateway the mesh client asks for a ticket. Unset with the flag set, engine-fin refuses to boot. It is **not** consulted on the notional path |
 | `FIN_DATASET_CONTRACT` | ConfigMap | only when `FIN_DATASET_URN` is set | the id of the contract the read is held to. Unset with the flag set, engine-fin refuses to boot |

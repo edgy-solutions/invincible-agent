@@ -161,7 +161,7 @@ def _post_embedding(input_payload, timeout: float) -> list:
             f"Embedding endpoint {base_url} returned an empty response for "
             f"model={model!r}: {payload!r}"
         )
-    _record_served(payload.get("model"), model)
+    _record_served(payload.get("model"), model, data)
     return data
 
 
@@ -173,12 +173,35 @@ def _post_embedding(input_payload, timeout: float) -> list:
 #: the second is invisible to every constant on either side of the wire.
 #: Measured 2026-09-15 against the configured endpoint: the response carries
 #: `"model": "nomic-embed-text"`, unversioned, in the same payload as the vector it describes.
-_LAST_SERVED: tuple[str | None, str] | None = None
+#: The third member is the length of the first vector in that same reply, ``None`` when the reply
+#: carried no vector. One reply is one assignment: a concurrent reply can replace the whole record,
+#: never pair one call's model with another call's dimension.
+_LAST_SERVED: tuple[str | None, str, int | None] | None = None
 
 
-def _record_served(served: str | None, requested: str) -> None:
+def _record_served(served: str | None, requested: str, data: list) -> None:
     global _LAST_SERVED
-    _LAST_SERVED = (served, requested)
+    first = data[0].get("embedding") if data and isinstance(data[0], dict) else None
+    _LAST_SERVED = (served, requested, len(first) if first else None)
+
+
+def last_served_identity() -> tuple[str, int] | None:
+    """``(served model, dimension)`` from this process's LAST embedding reply. No request is made.
+
+    ``None`` until this process has had a reply, and ``None`` when that reply named no model or
+    carried no vector: absent is a state, and the requested model is never substituted for it.
+    ``None`` too when that reply answered a request for a model other than the one a write would
+    request now: what was observed under one requested name says nothing about another.
+    The endpoint reports one ``model`` string and no separate version, so that string is the
+    served version (ruled 2026-12-19).
+    """
+    last = _LAST_SERVED
+    if last is None:
+        return None
+    served, requested, dimension = last
+    if served is None or not dimension or requested != embed_model_name():
+        return None
+    return (served, dimension)
 
 
 @dataclass(frozen=True)
@@ -220,7 +243,7 @@ def observe_query_embedding(text: str, timeout: float = 30.0) -> EmbeddingObserv
     One call, one response: the identity and the vector cannot come from different moments.
     """
     vector = embed_query(text, timeout=timeout)
-    served, requested = _LAST_SERVED if _LAST_SERVED else (None, _resolve_endpoint()[2])
+    served, requested = _LAST_SERVED[:2] if _LAST_SERVED else (None, _resolve_endpoint()[2])
     return EmbeddingObservation(
         served=served, requested=requested, dimension=len(vector), vector=tuple(vector)
     )

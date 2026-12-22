@@ -111,7 +111,8 @@ def window_from_envelope(data) -> Optional[dict]:
             "periods": _norm_periods(data.get("window")),
             "asked": data.get("window_asked"),
             "note": data.get("window_note"),
-            "to_date_from": data.get("to_date_from")}
+            "to_date_from": data.get("to_date_from"),
+            "to_date_through": data.get("to_date_through")}
 
 
 def window_refusal(data) -> Optional[dict]:
@@ -226,7 +227,9 @@ def account_entry(result: dict, refused_slots: Optional[list] = None,
             start = w["to_date_from"]
             if isinstance(start, str) and start:
                 # The window says which periods are shown, not where a figure to date starts counting.
-                conditions.append(make_condition("window", None, APPLIED, periods=[start], code=TO_DATE_FROM))
+                through = w.get("to_date_through")
+                span = [start, through] if isinstance(through, str) and through else [start]
+                conditions.append(make_condition("window", None, APPLIED, periods=span, code=TO_DATE_FROM))
     if ask is None:
         if er.get("status") == "engine_unreachable":
             ask = make_ask(sub_query, NOT_ANSWERED, UNREACHABLE, task=task)
@@ -275,7 +278,10 @@ def _stop(s: str) -> str:
 def _applied_text(c: dict) -> Optional[str]:
     """The words of an applied condition: only where the engine said which periods it used."""
     if c.get("code") == TO_DATE_FROM and c.get("periods"):
-        return f"Figures to date count from {c['periods'][0]}."
+        p = c["periods"]
+        if len(p) > 1:
+            return f"Figures to date count from {p[0]} through {p[1]}."
+        return f"Figures to date count from {p[0]}."
     said = str(c.get("detail") or "").strip()
     return _stop(said[0].upper() + said[1:]) if said else None
 

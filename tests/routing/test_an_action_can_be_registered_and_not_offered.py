@@ -258,10 +258,14 @@ def test_the_audit_record_says_what_the_edge_was_told():
         assert props["mesh_offered"] == text
 
 
-def test_the_datahub_fallback_mirrors_it(monkeypatch):
+def test_the_registrar_is_the_only_exit_that_carries_it(monkeypatch):
+    """The direct-to-DataHub emit that mirrored the flag is deleted, so the engine side hands
+    `offered` to the registrar and writes no DataHub property of its own."""
     from agent_fleet.utils import mesh_registration as mr  # noqa: PLC0415
     src = inspect.getsource(mr.register_engine_to_mesh)
-    assert '"mesh_offered"' in src and "_offered_flag(offered)" in src
+    assert "offered=offered" in src
+    assert '"mesh_offered"' not in src
+    assert "_offered_flag(offered)" in inspect.getsource(mr._emit_to_registrar)
 
 
 def test_the_write_side_and_the_cypher_name_the_same_property():
