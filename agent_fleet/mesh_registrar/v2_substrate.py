@@ -547,6 +547,34 @@ class _RegistrarEmbedder(FleetEmbedder):
         return last_served_identity()
 
 
+#: What the start observation embeds, and how long it waits. The text is never stored.
+_START_OBSERVATION_TEXT = "mesh-registrar start"
+_START_OBSERVATION_TIMEOUT_S = 5.0
+
+
+def observe_embed_endpoint_at_start() -> Any:
+    """Ask the embedding endpoint once, so this process knows what it serves before it writes.
+
+    Ruled by the architect, 2026-12-21. A registrar whose writes are all reuses never embeds, so
+    it never learns the served model and never notices a swapped one. One request at start sets
+    that observation; the reply's vector is discarded. Best effort: an endpoint that does not
+    answer is logged by exception class and the registrar starts as it did before, reusing on
+    the key alone until its first embedding. Returns the observed identity, or None.
+    """
+    try:
+        from utils.embed import embed_document
+    except ImportError:
+        from agent_fleet.utils.embed import embed_document
+    try:
+        embed_document(_START_OBSERVATION_TEXT, timeout=_START_OBSERVATION_TIMEOUT_S)
+    except Exception as e:  # noqa: BLE001 -- never stop the start on the observation
+        logger.warning(
+            "[mesh_registrar v2] embed endpoint not observed at start: %s", type(e).__name__
+        )
+        return None
+    return _RegistrarEmbedder().served_identity()
+
+
 def _predicate_writer(weaviate_client: Any) -> WeaviateVectorsWriter:
     """The SDK vectors writer over the Predicate collection. Built per call: it holds no state
     the registrar needs across calls, and the client it wraps is the caller's."""
