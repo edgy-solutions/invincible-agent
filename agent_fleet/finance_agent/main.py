@@ -1551,6 +1551,16 @@ def _refuse_a_window_with_nothing_read(resolution: Any, source: Optional[dict[st
     raise NotInModel(f"the {where} holds no rows for program {program_id!r} in this window")
 
 
+def _refuse_an_empty_window(window: Any, source: Optional[dict[str, str]], program_id: Any) -> None:
+    """Raise `NotInModel` for `"window": []`. It names no period, so nothing is read for it, and the answer is
+    refused like any window that reads nothing (ruled 12-16, #828). The asset refuses it at its read
+    (`window_rows` keeps no row), in these words. The seed is not read by period, and without this it
+    would compute over every period, as if no window had been asked."""
+    if isinstance(window, list) and not window:
+        where = "asset" if source and source.get("kind") == "asset" else "seed"
+        raise NotInModel(f"the {where} holds no rows for program {program_id!r} in this window")
+
+
 def _refuse_pathlike_id(fn: str, refusal: Callable[[], Exception]) -> None:
     """Raise `refusal()` when an id taken from a request holds a dot, a slash or a backslash. Called BEFORE the
     id is looked up in `DECLARED`, with the refusal the route gives an unknown id, so a dotted or
@@ -1706,6 +1716,7 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
             state, read = None, [one for _, one in states]
         else:
             state, source = _measure_source(fn, source_params, receipts, version)
+            _refuse_an_empty_window(params.get("window"), source, params.get("program_id"))
             if takes_window:
                 resolution = _window_statement(asked_window, exact_window, [state], source,
                                                params.get("program_id"))
@@ -1966,6 +1977,7 @@ def _declared_envelope(row: "measure_verbs.MeasureVerbRow", params: dict[str, An
             rows, read = [r for part in parts for r in part], [one for _, one in states]
         else:
             state, source = _measure_source(row.measure_id, fparams, receipts, version)
+            _refuse_an_empty_window(fparams.get("window"), source, fparams.get("program_id"))
             rows = measure_verbs.run_declared(state, row, **fparams)
             parts, read = [rows], [state]
         resolution = _window_statement(asked_window, exact_window, read, source, fparams.get("program_id"))

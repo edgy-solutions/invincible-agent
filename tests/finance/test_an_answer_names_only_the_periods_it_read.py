@@ -24,7 +24,7 @@ from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members i
 from tests.finance.test_a_ranked_driver_opens_to_its_rows import serve, served  # noqa: E402,F401
 from tests.finance.test_fin_inputs_resolver import _clean_env, declared, frame_of  # noqa: E402,F401
 from tests.finance.test_to_date_counts_from_the_start import (  # noqa: E402,F401
-    ALICE, ALL, METHOD, TestClient, ask, engine, ev_world, over_the_asset, over_the_seed,
+    ALICE, ALL, METHOD, ONE, TestClient, ask, call, engine, ev_world, over_the_asset, over_the_seed,
 )
 
 pytestmark = pytest.mark.filterwarnings("ignore::jwt.warnings.InsecureKeyLengthWarning")
@@ -269,25 +269,37 @@ def test_6_a_window_past_the_data_ends_at_the_last_period_with_data(ask):
     assert env["to_date_through"] == env["rows"][0]["as_of_period"]
 
 
-def _with_an_empty_window(fn):
-    """`fn` over the seed asked with `"window": []`, which `ask` drops as no window: the empty list is sent as it is."""
-    params = {"program_id": seed.PROGRAM_ID, **METHOD.get(fn, {}), "window": []}
+def _with_an_empty_window(ask, fn):
+    """`(program, answer)`: `fn` asked with `"window": []`. The list is sent as it is, because `ask` drops an
+    empty window as none."""
+    world = getattr(ask, "world", None)
+    program = seed.PROGRAM_ID if world is None else ONE
+    params = {"program_id": program, **METHOD.get(fn, {}), "window": []}
+    if world is not None:
+        return program, call(world, ALICE, fn, params)
     with TestClient(engine.app) as c:
         r = c.post(f"/measure/{fn}", json={"params": params, "user_email": ALICE})
-    return r.status_code, r.json()
+    return program, (r.status_code, r.json())
 
 
-# The seed only: the seed computes an empty window over every period, while a catalogued dataset reads no row
-# for it and refuses it (`window_rows` keeps the rows whose period is in `[]`), so there is no span to state.
-@pytest.mark.parametrize("ask", ["seed"], indirect=True)
-@pytest.mark.parametrize("fn", ["fin_burn_rate", "fin_performance_indices", "fin_eac_calculation",
-                                "fin_eac_comparison", "fin_tcpi", "fin_vac_cpi"])
-def test_6_an_empty_window_states_the_span_as_no_window_does(ask, fn):
-    # An empty window is computed over every period, so its span is the one no window states: from the first
-    # period with data through the last.
-    env = _ok(_with_an_empty_window(fn))
-    assert _span(env) == ("FY26-01", LAST)
-    assert _span(env) == _span(_ok(ask(fn, None)))
+def _refused_as_reading_nothing(answer, where, program):
+    status, env = answer
+    assert status == 422 and env["detail"] == {
+        "not_in_model": f"the {where} holds no rows for program {program!r} in this window"}, env
+
+
+@pytest.mark.parametrize("fn", BOTH)
+def test_6_an_empty_window_is_refused_over_the_seed_as_over_the_asset(ask, fn):
+    """Over the seed this was a 200, computed over every period as if no window had been asked, while the asset
+    refused it. An empty window names no period, so it reads none, and it is refused on every path in the same
+    words (the architect's Q7 of 2026-12-22, under the 2026-12-16 ruling of #828)."""
+    program, answer = _with_an_empty_window(ask, fn)
+    _refused_as_reading_nothing(answer, "seed" if getattr(ask, "world", None) is None else "asset", program)
+
+
+def test_6_the_funding_status_refuses_an_empty_window_too(seed_only):
+    program, answer = _with_an_empty_window(seed_only, FUNDING)
+    _refused_as_reading_nothing(answer, "seed", program)
 
 
 @pytest.mark.parametrize("fn", ["fin_tcpi", "fin_vac_cpi"])
