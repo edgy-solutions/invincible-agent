@@ -1,7 +1,7 @@
 # GENERATED. DO NOT EDIT.
 # generated-by: scripts/generate_capability_file.py
 # source: iagent_pure.registration_sites.registered_verbs
-# iagent_mesh: 0.9.33
+# iagent_mesh: 0.9.34
 # capabilities: declared on each action
 # ids, SDK Protocols and not-yet-released: policy/capabilities.yaml
 capabilities:
@@ -39,11 +39,23 @@ services:
   capability: mesh-access
   source: iagent_mesh/interfaces.py
 - kind: protocol
+  name: MeshCatalogue
+  capability: mesh-access
+  source: iagent_mesh/interfaces.py
+- kind: protocol
   name: MeshData
   capability: mesh-access
   source: iagent_mesh/interfaces.py
 - kind: protocol
   name: MeshGraph
+  capability: mesh-access
+  source: iagent_mesh/interfaces.py
+- kind: protocol
+  name: MeshGraphExplore
+  capability: mesh-access
+  source: iagent_mesh/interfaces.py
+- kind: protocol
+  name: MeshGraphRouteReads
   capability: mesh-access
   source: iagent_mesh/interfaces.py
 - kind: protocol
