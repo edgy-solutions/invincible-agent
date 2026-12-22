@@ -49,8 +49,8 @@ def _stub(monkeypatch, *, served, dim=768):
     payload = {"object": "list", "model": served, "data": [{"embedding": [0.0] * dim, "index": 0}]}
     monkeypatch.setattr(embed.httpx, "post", lambda *a, **k: _Resp(payload))
     monkeypatch.setattr(embed, "_resolve_endpoint", lambda: ("http://stub/v1", "k", "requested-model"))
-    monkeypatch.setattr(embed, "_LAST_SERVED", None, raising=False)
-    monkeypatch.setattr(embed, "_LAST_DIMENSION", None, raising=False)
+    monkeypatch.setenv("LLM_EMBED_MODEL", "requested-model")
+    monkeypatch.setattr(embed, "_LAST_SERVED", None)
 
 
 def test_the_observation_reports_what_the_SERVER_said(monkeypatch):
@@ -154,3 +154,31 @@ def test_a_reply_with_no_vector_forgets_the_dimension_of_the_reply_before(monkey
     except Exception:  # noqa: BLE001 — the caller may refuse a vectorless reply; the record is the claim
         pass
     assert embed.last_served_identity() is None
+
+
+def test_an_identity_observed_under_another_requested_model_is_not_reported(monkeypatch):
+    """The requested model is read per call. After it changes, what the last reply served under
+    the old name is not the identity of a write under the new one."""
+    _stub(monkeypatch, served="m", dim=5)
+    embed.embed_document("some text")
+    assert embed.last_served_identity() == ("m", 5), "control: reported under the name it answered"
+    monkeypatch.setenv("LLM_EMBED_MODEL", "another-requested-model")
+    assert embed.last_served_identity() is None
+
+
+def test_one_reply_is_one_record(monkeypatch):
+    """The served model and the dimension of a reply are stored in one assignment, so no reader
+    can see one reply's model beside another reply's dimension."""
+    _stub(monkeypatch, served="m", dim=5)
+    seen = []
+    real = embed._record_served
+
+    def spy(*a, **k):
+        before = embed._LAST_SERVED
+        real(*a, **k)
+        seen.append((before, embed._LAST_SERVED))
+
+    monkeypatch.setattr(embed, "_record_served", spy)
+    embed.embed_document("some text")
+    assert seen == [(None, ("m", "requested-model", 5))]
+    assert not hasattr(embed, "_LAST_DIMENSION"), "a second record would bring the race back"
