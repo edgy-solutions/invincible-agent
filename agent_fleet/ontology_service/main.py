@@ -7969,6 +7969,30 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
                 f"argument to this verb rather than the thing it operates on, so a question "
                 f"naming the subject is served by this verb when it asks about {input_uri}"
             )
+        elif _compat == "universal" and input_uri:
+            # ADMITTED BY THE UNIVERSAL-REFERENT LEG (LEG 3): the verb takes ANY class as its
+            # topic, so "operates on <its input class>" is false of the subject in hand, the
+            # same trap as the referent branch above. `mesh:explain` is the one verb this
+            # reaches today, and its input class is mesh:DocPage. Measured in the stage-1
+            # action-qualifier census of 2026-12-16: under "operates on DocPage", 61 of 76
+            # computing calls on 12 questions declined explain for no action.
+            #
+            # The condition and the NOT-clause follow the architect's ownership ruling of
+            # 2026-12-17: explain owns what a term or concept means and the difference between
+            # two concepts, for a subject of any class; the knowledge graph owns what a
+            # procedure contains or tells you to do. A subject's class decides which subjects
+            # an action accepts, never which action wins. The source is said as where answers
+            # come from, never as a class name (the architect, 2026-12-17: "no bare class name
+            # in explain's line"); a full stop, not a semicolon, because "; " separates the enum
+            # description's elements. This draft is measured by the stage-2 declared examples
+            # and merged only after that take.
+            desc_bits.append(
+                f"takes a subject of any class as its topic when the question asks what a term "
+                f"or concept means, or how two terms or concepts differ. It answers only from "
+                f"reviewed write-ups, and says so when none covers the subject. NOT for what a "
+                f"procedure contains or tells you to do, a what-if "
+                f"question, comparing figures or values, or finding which document covers something"
+            )
         elif input_uri:
             inh = _inheritance_phrase(input_uri)
             if inh:
