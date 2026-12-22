@@ -883,6 +883,32 @@ mesh:DoorsExportArtifact a owl:Class ;
   rdfs:label "DOORS Export Artifact" ;
   rdfs:comment "A requirements-module export from DOORS, dropped under the format-level content kind doors-export. It declares no domain (architect ruling 2026-10-02): its origin is resolved from the export preamble's labelled lines by identity.document_identity, not asserted by its kind." .
 
+# The document kind's output (doc-tools' `document` row, outputs `mesh:GeneralDocumentArtifact`;
+# doc-tools ADR-0231, "our own documents", architect order 2026-10-25). A third leaf under PDF,
+# beside the two above, for the same reason: the row has no ingress prefix of its own and arrives
+# through the existing pdf seam, and its passes read page text.
+mesh:GeneralDocumentArtifact a owl:Class ;
+  rdfs:subClassOf mesh:PDFArtifact ;
+  rdfs:label "General Document Artifact" ;
+  rdfs:comment "One of our own documents (a manual, a plan, a report) dropped under the content kind document. It arrives through the pdf seam; identity.document_identity names it from its title block and document.document_outline reads its sections, both without a model." .
+
+# The CAD format-level kinds' outputs (doc-tools' `step-ap242` and `dxf` rows). They refine the
+# CAD leaf, as the three above refine PDF, and for the same tree rule: mesh:Artifact's direct
+# children are exactly ingest_status.FILE_KINDS, and a STEP or DXF file is a CAD file.
+# UNLIKE the PDF placements above, this one was not measured. No doc-tools sensor reads
+# ingress-user/cad/ today, so a STEP or DXF drop has no running path to its identity pass. The
+# class says what such a drop IS; it does not claim that one is processed. Both rows declare no
+# domain (a file format is not an origin, ruling 2026-10-02).
+mesh:StepAp242Artifact a owl:Class ;
+  rdfs:subClassOf mesh:CADArtifact ;
+  rdfs:label "STEP AP242 Artifact" ;
+  rdfs:comment "A STEP AP242 model file dropped under the format-level content kind step-ap242. It declares no domain: its origin is resolved by cad.step_ap242_identity, not asserted by its kind." .
+
+mesh:DxfArtifact a owl:Class ;
+  rdfs:subClassOf mesh:CADArtifact ;
+  rdfs:label "DXF Artifact" ;
+  rdfs:comment "A DXF drawing file dropped under the format-level content kind dxf. It declares no domain: its origin is resolved by cad.dxf_identity, not asserted by its kind." .
+
 # -----------------------------------------------------------------------------
 # The playbook kind's output (doc-tools' `playbook` row, outputs `mesh:PlaybookArtifact`;
 # docs/architecture/manuals-and-playbooks-read-side.md §6). Ruled U6 (2026-12-18): the parent is
