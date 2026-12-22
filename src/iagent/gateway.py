@@ -934,6 +934,28 @@ app = FastAPI(
 from .authz.call_capability import DoorGuard  # noqa: E402
 app.add_middleware(DoorGuard, router=app.router)
 
+# Cortex generates its types from docs/api/cortex-bff.openapi.json. The `route_decision` event travels
+# over the stream, not a route response, so no route references RouteDecision; add it to the
+# components by hand. Paths are untouched. A same-name component with a different schema is an error.
+_default_openapi = app.openapi
+
+
+def _openapi_with_route_decision() -> dict:
+    if app.openapi_schema is None:
+        from .route_decision_model import component_schemas
+
+        schema = _default_openapi()
+        schemas = schema.setdefault("components", {}).setdefault("schemas", {})
+        for _name, _def in component_schemas().items():
+            if _name in schemas and schemas[_name] != _def:
+                raise RuntimeError(f"OpenAPI component {_name!r} already exists with a different schema")
+            schemas[_name] = _def
+        app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = _openapi_with_route_decision  # type: ignore[method-assign]
+
 # ── /version and /fleet/version ─────────────────────────────────────────────────────────
 #
 # "IS THE FIX ON THE POD?" was answered twice by hand on 2026-09-08 — pod age, then
@@ -15031,11 +15053,10 @@ def _can_read_graph_source(subject: str, source_id: str) -> bool:
 def _can_view_ontology_class(subject: str, iri: str) -> bool:
     """Ask the PDP whether `subject` may SEE ontology class `iri`: the same question, the same
     request body and the same rego (`invincible_agent.ontology.can_view`) engine O's
-    `_can_view_class` asks. Flag off (`ENABLE_AGENTIC_AUTH`) is True; an empty iri is a no and a
+    `_can_view_class` asks. Always on: this gate does not read `ENABLE_AGENTIC_AUTH` (engine O's
+    `_can_view_class` still does). An empty iri is a no and a
     defect here is a no. An authorizer that cannot be reached, answers a non-2xx or answers
     malformed is the outage class: 503, never a no. Env is read at call time."""
-    if os.getenv("ENABLE_AGENTIC_AUTH", "false").lower() not in ("true", "1", "yes"):
-        return True
     if not iri:
         return False
     authorizer = os.getenv("TOPAZ_AUTHORIZER_URL") or os.getenv("TOPAZ_URL") or "http://topaz-svc:8383"

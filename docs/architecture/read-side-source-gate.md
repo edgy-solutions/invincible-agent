@@ -20,8 +20,10 @@ returned only to a reader who may read **every** source the piece is attributed 
 In the BFF this is `_graph_node_sources` in `src/iagent/gateway.py`. Engine W gates a hit on one
 source, the first present of `source_url`, `uri` and `doc_id` (`_gate_hits` in
 `agent_fleet/weaviate_expert/service.py`), and engine E gates a node on its own uri (`fetch_content`
-in `agent_fleet/neo4j_expert/service.py`). The BFF's order generalizes both: it asks every
-`source_url` and `doc_id`, not the first. This section governs the BFF's reads. An engine keeps its
+in `agent_fleet/neo4j_expert/service.py`). The BFF's order differs from both: it asks every
+`source_url` and `doc_id`, not the first, and reads the `uri` only when neither is present. So a
+piece with a `uri` and a `doc_id` but no `source_url` is gated on its `uri` by engine W and on its
+`doc_id` by the BFF. This section governs the BFF's reads. An engine keeps its
 own order until its gate is on (§5).
 
 **A declared access label is not a second gate.** A store may declare an access scope on each piece
@@ -126,7 +128,7 @@ has landed; a fixing PR adds its own row.
 | `GET /graph/node/{node_id}`, `GET /node_details/{node_id}` (`get_node_details`) | this page, §1–§4: every source passes `can_read`; withheld answers as missing |
 | `GET /instances_by_property`, `GET /data_module/figures` | this page; a part through `_graph_node_sources`; figures through `_readable_figures`: the data module's own sources (`_graph_node_sources`) first, and none is shown if it has no source or any is unreadable, then each figure's `_figure_sources`, each through `_all_sources_readable`, a figure with no source or an unreadable one left out |
 | `_enrich_sources_with_has_figures` (the answer's sources) | `_readable_figures`, as above, with the caller's own subject; an outage sets nothing |
-| `POST /decision_subgraph` (`_filter_decision_subgraph_rows`) | engine O's class check, asked once per class per request (`_can_view_ontology_class`); a withheld class is left out as missing: its row is dropped, a kept row loses its edge to a withheld neighbour, and a chain stops at its first withheld node; an outage is 503 `authorization_unavailable`. Follows `ENABLE_AGENTIC_AUTH`, as engine O's class check does |
+| `POST /decision_subgraph` (`_filter_decision_subgraph_rows`) | the class check engine O's `_can_view_class` makes, asked of the PDP by the BFF itself, once per class per request (`_can_view_ontology_class`); a withheld class is left out as missing: its row is dropped, a kept row loses its edge to a withheld neighbour, and a chain stops at its first withheld node; an outage is 503 `authorization_unavailable`. Always on: the BFF does not read `ENABLE_AGENTIC_AUTH`. Engine O's own `_can_view_class` still does, so engine O's reads of a class stay open while the flag is off |
 | `_answer_is_newest`, `_rerun_newest_id` | the answer's own check (`_entitled_artifact_rec`, and ownership for a re-run), keyed on the same answer id |
 | `GET /cases/{id}` (`_read_action_records`), `GET /cases/{id}/action` | the case's own check (`can_view_case`; the delegate check), keyed on the same case id |
 | `_read_accepted_origin` (retry, stage, origin write) | the route's caller check; the origin never reaches the response |
