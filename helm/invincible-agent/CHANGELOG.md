@@ -9,8 +9,11 @@
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
 | | #873 | at merge | Lane 1 | The ontology declares `mesh:PlaybookArtifact` |
+| | #872 | at merge | sdk | One record of what the embedding endpoint served |
 
 - **The ontology declares `mesh:PlaybookArtifact`** (Lane 1, #873; the architect via Chris, U6 2026-12-18, ordered 2026-12-20). `setup/ontologies/mesh_system.ttl` declares the class doc-tools' `playbook` row names as its output, as a subclass of `prov:Entity`, outside the ContentKind tree, because a playbook arrives by clone, not at the ingestion door. Ontology only, and no chart values change. The class reaches the cluster with the next ontology refresh, which waits for its own authorization. It does not lift the playbook kind's hold, and it does not add the kind's overlay row.
+
+- **One record of what the embedding endpoint served** (sdk, #872; ordered by the architect via Chris; the SDK lane's two review nits on #863). `agent_fleet/utils/embed.py` keeps the served model, the served dimension and the model that was requested in one record written in one assignment, where it kept two globals. `last_served_identity()` answers nothing once the requested model differs from the one the record was made under, until the next reply. No chart values change, and no stored row changes.
 
 ## 0.4.104 — 2026-12-21
 
