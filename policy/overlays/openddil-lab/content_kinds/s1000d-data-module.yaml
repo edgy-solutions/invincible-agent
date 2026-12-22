@@ -8,6 +8,6 @@ domain: maintenance
 arrives_as: [xml]
 label: S1000D data module
 passes:
-  - s1000d.S1000dGraphBuilder
+  - s1000d.data_module_graph
 outputs:
   - mil:DataModule
