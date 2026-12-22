@@ -12,7 +12,7 @@
 | | #872 | at merge | sdk | One record of what the embedding endpoint served |
 | | #874 | at merge | sdk | Registration refusal test: the fake transport has a result type |
 | | #881 | at merge | Lane 1 | The ontology declares the document, STEP AP242 and DXF kinds' output classes |
-| | #PRNUM | at merge | Lane 1 | cortex-ui re-pinned to master at e8d9aed1 (#85) |
+| | #882 | at merge | Lane 1 | cortex-ui re-pinned to master at e8d9aed1 (#85) |
 
 - **The ontology declares `mesh:PlaybookArtifact`** (Lane 1, #873; the architect via Chris, U6 2026-12-18, ordered 2026-12-20). `setup/ontologies/mesh_system.ttl` declares the class doc-tools' `playbook` row names as its output, as a subclass of `prov:Entity`, outside the ContentKind tree, because a playbook arrives by clone, not at the ingestion door. Ontology only, and no chart values change. The class reaches the cluster with the next ontology refresh, which waits for its own authorization. It does not lift the playbook kind's hold, and it does not add the kind's overlay row.
 
@@ -22,7 +22,7 @@
 
 - **The ontology declares the document, STEP AP242 and DXF kinds' output classes** (Lane 1, #881; the architect via Chris, ordered 2026-12-22). `setup/ontologies/mesh_system.ttl` declares `mesh:GeneralDocumentArtifact` under `mesh:PDFArtifact`, beside its two siblings, and `mesh:StepAp242Artifact` and `mesh:DxfArtifact` under `mesh:CADArtifact`: the three classes doc-tools' `document`, `step-ap242` and `dxf` rows name as outputs. The CAD placement follows the file format and was not measured: no sensor reads CAD drops today, so neither kind has a running path. Ontology only, and no chart values change. The classes reach the cluster with the next ontology refresh, which waits for its own authorization.
 
-- **cortex-ui re-pinned to master at `e8d9aed1`** (Lane 1, #PRNUM; the architect via Chris, ordered 2026-12-22, last in 0.4.105). `global.imageDigests` pins `ghcr.io/edgy-solutions/cortex-ui/frontend` to `sha256:3e8533e0…` (was `48ba7cd8…` at `0b348076`), and the tag row records the full sha. It brings cortex-ui #84 (a task's state is the wire's `HumanTask.status`) and #85 (a settled task stores the verb that settled it). The range changes no Dockerfile, entrypoint, package or workflow file, and no `import.meta.env` read. The cortexUi pod restarts on the roll that carries it.
+- **cortex-ui re-pinned to master at `e8d9aed1`** (Lane 1, #882; the architect via Chris, ordered 2026-12-22, last in 0.4.105). `global.imageDigests` pins `ghcr.io/edgy-solutions/cortex-ui/frontend` to `sha256:3e8533e0…` (was `48ba7cd8…` at `0b348076`), and the tag row records the full sha. It brings cortex-ui #84 (a task's state is the wire's `HumanTask.status`) and #85 (a settled task stores the verb that settled it). The range changes no Dockerfile, entrypoint, package or workflow file, and no `import.meta.env` read. The cortexUi pod restarts on the roll that carries it.
 
 ## 0.4.104 — 2026-12-21
 
