@@ -661,8 +661,10 @@ def test_every_envelope_table_emits_UNDER_ITS_OWN_LOWERCASED_NAME():
 # `VALUE_UNIT` removed 12-07, by a DELIBERATE EDIT: the unit moved into the measure rows (Chris's ruling
 # "Move unit into the rows") and the envelope builder no longer reads a table for it. The arm that held it
 # is `test_value_unit_is_on_the_wire_iff_the_verbs_ROW_declares_a_unit`.
+# `METHOD_MODULE` joined 2026-12-22 (ADR-0053 §5: a built-in names the module that computed it, at its version);
+# its pairs are held against this file's derivation in test_a_built_in_names_its_method_version.py.
 _TRAVELS_TODAY = frozenset(
-    {"OUTPUT_URI", "VALUE_LABEL", "SERIES", "REFERENCE", "VERDICT", "SUMMARY"}
+    {"OUTPUT_URI", "VALUE_LABEL", "SERIES", "REFERENCE", "VERDICT", "SUMMARY", "METHOD_MODULE"}
 )
 
 

@@ -1791,6 +1791,10 @@ def _measure_envelope(fn: str, params: dict[str, Any], *, caller: str, route: bo
         "data_provenance": _source_provenance(source, receipts, version),
         **({} if source is None else {"data_source": source}),
         **({"sources": _src} if (_src := _source_sources(source, receipts)) else {}),
+        # WHICH MODULE COMPUTED THESE FIGURES, AND AT WHICH OF ITS VERSIONS (ADR-0053 §5): a figure that moved
+        # with a module bump is then told apart from one that moved with the data. Not `method`, which is a
+        # declared row's block (another shape); absent for a verb that computes with no module.
+        **({"method_module": measures.METHOD_MODULE[fn]} if fn in measures.METHOD_MODULE else {}),
         # THE ONE VERSION a built-in read over a dataset that declares versions, and whether the caller
         # spoke it or the row's default filled it; absent over a dataset that declares none.
         # Two literal keys, each its own conditional spread, for the wire census.
