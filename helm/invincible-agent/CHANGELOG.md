@@ -8,6 +8,9 @@
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
+| | #873 | at merge | Lane 1 | The ontology declares `mesh:PlaybookArtifact` |
+
+- **The ontology declares `mesh:PlaybookArtifact`** (Lane 1, #873; the architect via Chris, U6 2026-12-18, ordered 2026-12-20). `setup/ontologies/mesh_system.ttl` declares the class doc-tools' `playbook` row names as its output, as a subclass of `prov:Entity`, outside the ContentKind tree, because a playbook arrives by clone, not at the ingestion door. Ontology only, and no chart values change. The class reaches the cluster with the next ontology refresh, which waits for its own authorization. It does not lift the playbook kind's hold, and it does not add the kind's overlay row.
 
 ## 0.4.104 — 2026-12-21
 
