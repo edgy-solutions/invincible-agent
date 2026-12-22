@@ -54,3 +54,19 @@ def test_the_class_is_inside_the_artifact_tree_but_not_a_leaf_of_it(graph, name)
     assert (_MESH[name], RDFS.subClassOf, _MESH.Artifact) not in graph, (
         f"mesh:{name} is a direct child of mesh:Artifact; the door accepts only its file kinds"
     )
+
+
+@pytest.mark.parametrize("name", sorted(_PARENT))
+def test_the_class_has_one_label(graph, name):
+    labels = list(graph.objects(_MESH[name], RDFS.label))
+    assert len(labels) == 1, f"mesh:{name} has {len(labels)} rdfs:label values, not one"
+
+
+def test_no_two_classes_share_a_label(graph):
+    # A label is what a person reads: two classes under one label are one name for two things.
+    owners: dict[str, list[str]] = {}
+    for cls in set(graph.subjects(RDF.type, OWL.Class)):
+        for label in graph.objects(cls, RDFS.label):
+            owners.setdefault(str(label).strip().casefold(), []).append(str(cls))
+    shared = {label: sorted(classes) for label, classes in owners.items() if len(classes) > 1}
+    assert not shared, f"classes share an rdfs:label: {shared}"
