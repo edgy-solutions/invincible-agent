@@ -9,8 +9,11 @@
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
 | | #873 | at merge | Lane 1 | The ontology declares `mesh:PlaybookArtifact` |
+| | #874 | at merge | sdk | Registration refusal test: the fake transport has a result type |
 
 - **The ontology declares `mesh:PlaybookArtifact`** (Lane 1, #873; the architect via Chris, U6 2026-12-18, ordered 2026-12-20). `setup/ontologies/mesh_system.ttl` declares the class doc-tools' `playbook` row names as its output, as a subclass of `prov:Entity`, outside the ContentKind tree, because a playbook arrives by clone, not at the ingestion door. Ontology only, and no chart values change. The class reaches the cluster with the next ontology refresh, which waits for its own authorization. It does not lift the playbook kind's hold, and it does not add the kind's overlay row.
+
+- **Registration refusal test: the fake transport has a result type** (sdk, #874; ordered by the architect via Chris; gov's non-blocking nit on #853). The fake registration transport in `tests/test_presentation_gateway_dispatch.py` had no result type, so a call that wrongly fell through to the no-registrar ending died on a missing name in the fake and the test's assertions never ran. The fake now carries one, so the assertions catch that call. Test only; no engine code and no chart values change.
 
 ## 0.4.104 — 2026-12-21
 
