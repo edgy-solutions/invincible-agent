@@ -172,6 +172,49 @@ def test_a_conflict_stored_one_way_is_read_from_either_end():
     assert r2.conflicts == (("term-a", "term-b"),)
 
 
+@pytest.mark.parametrize(
+    "aspect, entry",
+    [("warnings", "sec"), ("warnings", "proc"), ("contents", "chunk"), ("contents", "sec")],
+)
+def test_a_withheld_entry_hands_back_nothing_it_leads_to(aspect, entry):
+    # Neither out nor into may traverse from a withheld piece, and contents may not serve a
+    # withheld section entry itself: the entry's neighbours are all readable here.
+    gate = Gate(can_read=lambda s: s != "pb-x")
+    r = walk(aspect, [entry], fixture(**{entry: {"source": "pb-x"}}), gate)
+    assert r.pieces == () and r.steps == () and r.entries == ()
+    assert r.notice.withheld_sources == 1
+    # control: the same entry, readable, leads somewhere
+    assert walk(aspect, [entry], fixture(), gate).pieces != ()
+
+
+def test_meaning_neither_counts_nor_serves_an_aligned_mention_of_another_kind():
+    def with_aligned(kind, source):
+        g = fixture()
+        g.pieces["x"] = P("x", kind, source, text="cachesync, as a tool")
+        g.edges.append(("x", "aligns_to", "canon-term"))
+        return g
+
+    gate = Gate(can_read=lambda s: s != "pb-x")
+    withheld = walk("meaning", ["term-a"], with_aligned("tool_mention", "pb-x"), gate)
+    assert withheld.notice.withheld_sources == 0
+    readable = walk("meaning", ["term-a"], with_aligned("tool_mention", "pb-a"), gate)
+    assert "x" not in ids(readable.pieces)
+    # control: a term mention aligned the same way is counted when withheld, served when readable
+    assert walk("meaning", ["term-a"], with_aligned("term_mention", "pb-x"), gate).notice.withheld_sources == 1
+    assert "x" in ids(walk("meaning", ["term-a"], with_aligned("term_mention", "pb-a"), gate).pieces)
+
+
+def test_a_conflict_names_only_served_mentions():
+    # term-z is readable and conflicts with the entry, but aligns to nothing the walk reaches.
+    g = fixture()
+    g.pieces["term-z"] = P("term-z", "term_mention", "pb-a", text="Warm copy, unaligned")
+    g.edges += [("term-a", "conflicts_with", "term-z"), ("term-z", "conflicts_with", "term-a")]
+    r = walk("meaning", ["term-a"], g, open_gate())
+    assert "term-z" not in ids(r.pieces)
+    assert r.conflicts == (("term-a", "term-b"),)  # control: the in-walk pair is named
+    assert r.notice.value_contested is False
+
+
 def test_a_withheld_entry_is_never_kind_checked():
     # A withheld entry of the wrong kind answers exactly as one of the right kind: no error that
     # names a kind, nothing walked, one source counted.
