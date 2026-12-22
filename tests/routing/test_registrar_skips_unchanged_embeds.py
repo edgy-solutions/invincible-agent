@@ -341,6 +341,21 @@ def test_s2_the_start_asks_the_embedding_endpoint_once(embed, monkeypatch):
     assert embed == [sub._START_OBSERVATION_TEXT]
 
 
+def test_s2b_the_start_request_waits_no_longer_than_its_own_bound(embed, monkeypatch):
+    """The start passes its own short wait, never the embed call's default."""
+    waits = []
+
+    def fake(text, timeout=30.0):
+        waits.append(timeout)
+        return [9.0, 9.0]
+
+    _patch_embed_document(monkeypatch, fake)
+    monkeypatch.setenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, "someone@example.test")
+    assert _start_the_registrar(monkeypatch) == "started"
+    assert waits == [sub._START_OBSERVATION_TIMEOUT_S]
+    assert sub._START_OBSERVATION_TIMEOUT_S < 30.0
+
+
 def test_s3_the_start_does_not_ask_when_the_delegate_is_missing(embed, monkeypatch):
     monkeypatch.delenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, raising=False)
     with pytest.raises(sub.RegistrarIdentityUnset):
@@ -348,17 +363,32 @@ def test_s3_the_start_does_not_ask_when_the_delegate_is_missing(embed, monkeypat
     assert embed == []
 
 
-def test_s4_an_endpoint_that_does_not_answer_never_stops_the_start(monkeypatch, caplog):
+def _ways_the_start_request_fails():
+    """What the real client raises: transport errors that are not OSErrors, and the embed
+    module's own RuntimeError for a reply with no embedding in it."""
+    import httpx
+
+    text = "refused by a-host-name-that-must-not-be-logged"
+    return [
+        ConnectionError(text),
+        httpx.ConnectError(text),
+        httpx.ReadTimeout(text),
+        RuntimeError(text),
+    ]
+
+
+@pytest.mark.parametrize("failure", _ways_the_start_request_fails(), ids=lambda e: type(e).__name__)
+def test_s4_an_endpoint_that_does_not_answer_never_stops_the_start(failure, monkeypatch, caplog):
     """Best effort: the failure is logged by its class, never by its text, and the start completes."""
     def down(text, timeout=30.0):
-        raise ConnectionError("refused by a-host-name-that-must-not-be-logged")
+        raise failure
 
     _patch_embed_document(monkeypatch, down)
     monkeypatch.setenv(sub.REGISTRAR_ON_BEHALF_OF_ENV, "someone@example.test")
     with caplog.at_level("WARNING"):
         assert _start_the_registrar(monkeypatch) == "started"
         assert sub.observe_embed_endpoint_at_start() is None
-    assert "ConnectionError" in caplog.text
+    assert type(failure).__name__ in caplog.text
     assert "a-host-name-that-must-not-be-logged" not in caplog.text
 
 
