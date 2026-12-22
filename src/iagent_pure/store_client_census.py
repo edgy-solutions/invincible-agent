@@ -107,17 +107,51 @@ ROOTS = (("agent_fleet",), ("src", "iagent"))
 # when a listed method is defined, or an unlisted one is missing, so the list only shrinks.
 # 2026-12-18: the pin to SDK 0.9.33 widened MeshVectorsWriter with write_with_payload. The pin
 # PR (#850) records it as owed; the registrar conversion (#852) defines it and retires the debt.
+# #852 defines `has` and write_with_payload on the fleet's vectors writer: its owed list is empty.
 # Keys are files, as paths relative to the repo root, never bare file names: the same name in
 # another engine is still counted.
 PROVIDER_ADAPTER_EXCLUSIONS: dict[str, dict[str, object]] = {
     "agent_fleet/utils/mesh_writers/neo4j_graph.py": {
         "implements": "MeshGraphWriter", "owed": ("delete_node", "has_node")},
     "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
-        "implements": "MeshVectorsWriter", "owed": ("has", "write_with_payload")},
+        "implements": "MeshVectorsWriter", "owed": ()},
     "agent_fleet/ontology_service/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
     "agent_fleet/utils/mesh_vectors.py": {"implements": "MeshVectors", "owed": ()},
     "agent_fleet/ontology_service/mesh_ontology.py": {"implements": "MeshOntology", "owed": ()},
 }
+
+# Ruled 2026-12-16 (architect, via Chris), for the registrar's conversion to the SDK writer: three
+# kinds of direct vector call stay, because no SDK interface offers a read by property, the
+# creation of a collection or a walk over stored vectors. They are still COUNTED -- the
+# registrar's vector cell does not reach zero -- and this names the functions that hold them.
+# test_a_converted_engines_direct_calls_are_only_the_listed_ones fails when a direct call of a
+# listed engine and surface sits anywhere else, and when a listed function holds none, so the
+# list cannot hide a new call or outlive the last one. Adding an entry needs its own ruling;
+# test_the_listed_direct_calls_need_a_ruling pins a literal copy.
+# Keys are (engine, surface); values map a file to the functions allowed to call the store.
+LISTED_DIRECT_CALLS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
+    ("mesh_registrar", "vector"): {
+        "agent_fleet/mesh_registrar/v2_substrate.py": {
+            "_ensure_predicate_collection": "collection creation",
+            "sweep_stale_weaviate_predicate_rows": "property-filtered sweep: stale rows",
+            "evict_undeployed_frontend_versions":
+                "property-filtered sweep: frontend-version eviction",
+        },
+        "agent_fleet/mesh_registrar/main.py": {
+            "_vector_coverage": "vector-count diagnostic",
+        },
+    },
+}
+
+
+def enclosing_function(source: str, line: int) -> str | None:
+    """The top-level function in ``source`` whose body holds ``line``; None at module level or
+    inside a class. A listed exception is a whole top-level function, so that is what is named."""
+    for node in ast.parse(source).body:
+        if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.lineno <= line <= (node.end_lineno or node.lineno)):
+            return node.name
+    return None
 
 
 def _excluded(parts: tuple[str, ...]) -> bool:

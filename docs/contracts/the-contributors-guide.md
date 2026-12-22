@@ -42,8 +42,9 @@ cause and its fix. Every example uses an invented dataset. Every example is mean
 as written; the last section ("Which examples a test loads") says which tests exist and which are still
 owed.
 
-**A refusal is quoted only when it was copied from the code.** The file and line of each quote is in an
-HTML comment beside it, so it is invisible when the page is rendered. A refusal described in words,
+**A refusal is quoted only when it was copied from the code.** The file, and the definition (the function,
+class, constant or template) that holds each quote, are named in an HTML comment beside it, which is invisible
+when the page is rendered. A line number is never used, because lines move. A refusal described in words,
 without a quote, is not an exact message.
 
 ---
@@ -94,7 +95,7 @@ The real-dataset guide (its section 8) lists the rows of `policyOverlay.componen
 `fin_export_profiles/` and `fin_instances/`. Those are covered in [finance-overlays.md](finance-overlays.md).
 
 Each directory is read when the engine starts. For the variance-selection directory, a directory that
-does not exist is treated as empty and logged as a warning, not refused (`variance_selection.py:249`,
+does not exist is treated as empty and logged as a warning, not refused (`agent_fleet/finance_agent/variance_selection.py::load_selections`,
 in code), several directories in one variable are separated by `os.pathsep` (`:` in the pods), and a later directory's row for the
 same program replaces the earlier one. The other directories follow the rules in
 [finance-overlays.md](finance-overlays.md); this guide has not re-checked each of them.
@@ -149,7 +150,7 @@ dataset series row or a state row are built. Everything about an algorithm's out
 The contract declares which columns are dimensions; the engine never decides.
 
 A series or state row that opts in (section 3.4) offers these columns, in this order
-(`grouping.py:37`, `declared_dimensions`, in code):
+(`agent_fleet/finance_agent/grouping.py::declared_dimensions`, in code):
 
 1. the `hierarchy` levels;
 2. the columns in the contract's `dimensions`;
@@ -236,7 +237,7 @@ periods:
 something. A cost for one cost element can be added across cost elements, work packages and periods, so
 it lists all three. Grouping adds up (collapses) every grain column you did not group by, so **a column is
 refused for a grouping if it is not additive over a column that grouping collapses.** A column with no
-`additive_over` is additive over nothing (`grouping.py:127`, `check_additive`, in code). A state read
+`additive_over` is additive over nothing (`agent_fleet/finance_agent/grouping.py::check_additive`, in code). A state read
 is of one version, so its grouping collapses nothing over the version column; the amounts need not list it.
 
 Worked, with the contract above, for a series row that sums `bcwp` per period:
@@ -381,20 +382,20 @@ Each quote below was copied from the code; its place is in the comment beside it
 
 | the refusal | when | the cause | the fix |
 |---|---|---|---|
-| `` the contract mixes the old and the new form: `` <!-- agent_fleet/utils/dataset_contracts.py:322 --> | load | one piece is old form, another new | write every piece in the new form |
-| `` declares no refers_to; it never defaults to `attribute` `` <!-- agent_fleet/utils/dataset_contracts.py:621 --> | load | a `dimensions` entry has no `refers_to` | write `refers_to: attribute` or `{class: ...}` |
-| `` declares no label `` <!-- agent_fleet/utils/dataset_contracts.py:369,623 --> | load | a `dimensions` entry, or the period or version block, has no `label` | add a label |
-| `` dimensions has no entry for column(s) `` <!-- agent_fleet/utils/dataset_contracts.py:505 --> | load | a hierarchy level or an extra key has no `dimensions` entry | add an entry for it |
-| `` is personal data; a dimension's values are `` <!-- agent_fleet/utils/dataset_contracts.py:612 --> | load | a `personal_data` column is listed as a dimension | take it out of `dimensions` |
-| `` is neither `{class: <URI>}` nor `attribute` `` <!-- agent_fleet/utils/dataset_contracts.py:353 --> | load | `refers_to` is some other word, or a CURIE | write a full URI or `attribute` |
-| `` is additive over `` ... `` which no column declares `` <!-- agent_fleet/utils/dataset_contracts.py:429 --> | load | `additive_over` names a column the contract has not declared | name a declared column |
-| `` row {mid!r}: group_by/filter: only a dataset series row or a state row `` <!-- agent_fleet/finance_agent/measure_verbs.py:739 --> | load | `group_by` or `filter` on a row that is neither a dataset series row nor a state row | remove the control, or draw the row as a series |
-| `` inputs.params.group_by.max is `` ... `` it is an integer from 1 to 3 `` <!-- agent_fleet/finance_agent/measure_verbs.py:755 --> | load | `max` is missing, zero, above 3 or not an integer | an integer from 1 to 3 |
-| `{"refused": "bad_control", ...}` <!-- agent_fleet/finance_agent/grouping.py:34 --> | request | a control has the wrong shape (a duplicate, a non-list, an empty `in`) | send the shape in adding-a-measure-by-declaration.md section 6 |
-| `{"refused": "dimension_not_offered", ...}` <!-- agent_fleet/finance_agent/grouping.py:100,102 --> | request | the dimension is not offered (unknown, personal, the scope, the period, or undeclared) | name a dimension the contract declares |
-| `{"refused": "value_not_offered", ...}` <!-- agent_fleet/finance_agent/grouping.py:117 --> | request | a filter value is not one the person can read | pick a value from the person's own |
-| `{"refused": "not_additive", ...}` <!-- agent_fleet/finance_agent/grouping.py:136 --> | request | a summed column is not additive over a collapsed grain column | section 3.3 |
-| `{"refused": "overlay_input_too_large"}` <!-- agent_fleet/finance_agent/grouping.py:176 --> | request | more than 500 groups | add a filter or group by fewer dimensions |
+| `` the contract mixes the old and the new form: `` <!-- agent_fleet/utils/dataset_contracts.py::_refuse_mixed.mixed --> | load | one piece is old form, another new | write every piece in the new form |
+| `` declares no refers_to; it never defaults to `attribute` `` <!-- agent_fleet/utils/dataset_contracts.py::_parse_dimensions_new --> | load | a `dimensions` entry has no `refers_to` | write `refers_to: attribute` or `{class: ...}` |
+| `` declares no label `` <!-- agent_fleet/utils/dataset_contracts.py::_labelled,_parse_dimensions_new --> | load | a `dimensions` entry, or the period or version block, has no `label` | add a label |
+| `` dimensions has no entry for column(s) `` <!-- agent_fleet/utils/dataset_contracts.py::_parse_fields --> | load | a hierarchy level or an extra key has no `dimensions` entry | add an entry for it |
+| `` is personal data; a dimension's values are `` <!-- agent_fleet/utils/dataset_contracts.py::_parse_dimensions_new --> | load | a `personal_data` column is listed as a dimension | take it out of `dimensions` |
+| `` is neither `{class: <URI>}` nor `attribute` `` <!-- agent_fleet/utils/dataset_contracts.py::parse_refers_to --> | load | `refers_to` is some other word, or a CURIE | write a full URI or `attribute` |
+| `` is additive over `` ... `` which no column declares `` <!-- agent_fleet/utils/dataset_contracts.py::_parse_fields --> | load | `additive_over` names a column the contract has not declared | name a declared column |
+| `` row {mid!r}: group_by/filter: only a dataset series row or a state row `` <!-- agent_fleet/finance_agent/measure_verbs.py::_check_controls --> | load | `group_by` or `filter` on a row that is neither a dataset series row nor a state row | remove the control, or draw the row as a series |
+| `` inputs.params.group_by.max is `` ... `` it is an integer from 1 to 3 `` <!-- agent_fleet/finance_agent/measure_verbs.py::_check_controls --> | load | `max` is missing, zero, above 3 or not an integer | an integer from 1 to 3 |
+| `{"refused": "bad_control", ...}` <!-- agent_fleet/finance_agent/grouping.py::_bad --> | request | a control has the wrong shape (a duplicate, a non-list, an empty `in`) | send the shape in adding-a-measure-by-declaration.md section 6 |
+| `{"refused": "dimension_not_offered", ...}` <!-- agent_fleet/finance_agent/grouping.py::check_dimensions --> | request | the dimension is not offered (unknown, personal, the scope, the period, or undeclared) | name a dimension the contract declares |
+| `{"refused": "value_not_offered", ...}` <!-- agent_fleet/finance_agent/grouping.py::check_values --> | request | a filter value is not one the person can read | pick a value from the person's own |
+| `{"refused": "not_additive", ...}` <!-- agent_fleet/finance_agent/grouping.py::check_additive --> | request | a summed column is not additive over a collapsed grain column | section 3.3 |
+| `{"refused": "overlay_input_too_large"}` <!-- agent_fleet/finance_agent/grouping.py::check_cap --> | request | more than 500 groups | add a filter or group by fewer dimensions |
 
 ---
 
@@ -452,16 +453,16 @@ returns under `detail.error`, with status 422; the engine keeps running.
 
 | the refusal | when | the cause | the fix |
 |---|---|---|---|
-| `` unknown key(s) `` <!-- agent_fleet/finance_agent/variance_selection.py:164 --> | start | the file has a key no form uses | remove it |
-| `` is not allowed with form `` <!-- agent_fleet/finance_agent/variance_selection.py:176 --> | start | a key belongs to another form (for example `count` with `form: threshold`) | use the keys of the form you chose |
-| `` form 'count' requires `count` `` <!-- agent_fleet/finance_agent/variance_selection.py:186 --> | start | `form: count` with no `count` | add an integer of at least 1 |
-| `` must be a decimal STRING (a YAML number is refused) `` <!-- agent_fleet/finance_agent/variance_selection.py:128 --> | start | a bound written as a number | quote it: `"50000"` |
-| `` unknown category `` <!-- agent_fleet/finance_agent/variance_selection.py:213 --> | start | a threshold key is not `cv_current`, `cv_cumulative`, `sv_current`, `sv_cumulative` or `vac` | use one of the five |
-| `` holds both bounds and needs `rule` `` <!-- agent_fleet/finance_agent/variance_selection.py:228 --> | start | `amount` and `percent` with no `rule` | add `rule: both` or `rule: either` |
-| `` holds one bound, and `rule` combines two `` <!-- agent_fleet/finance_agent/variance_selection.py:230 --> | start | a `rule` with one bound | remove the `rule` |
-| `` declare the same program_id `` <!-- agent_fleet/finance_agent/variance_selection.py:255 --> | start | two files in one directory for one program | keep one file per program per directory |
-| `selection_not_declared` <!-- agent_fleet/finance_agent/main.py:2248 --> | ask | no file for the program | add the program's file |
-| `selection_level_not_held` <!-- agent_fleet/finance_agent/main.py:2262 --> | ask | `level` is not a level of the row, or is below the control account | name a level at or above the control account |
+| `` unknown key(s) `` <!-- agent_fleet/finance_agent/variance_selection.py::_parse --> | start | the file has a key no form uses | remove it |
+| `` is not allowed with form `` <!-- agent_fleet/finance_agent/variance_selection.py::_parse --> | start | a key belongs to another form (for example `count` with `form: threshold`) | use the keys of the form you chose |
+| `` form 'count' requires `count` `` <!-- agent_fleet/finance_agent/variance_selection.py::_parse --> | start | `form: count` with no `count` | add an integer of at least 1 |
+| `` must be a decimal STRING (a YAML number is refused) `` <!-- agent_fleet/finance_agent/variance_selection.py::_decimal --> | start | a bound written as a number | quote it: `"50000"` |
+| `` unknown category `` <!-- agent_fleet/finance_agent/variance_selection.py::_parse --> | start | a threshold key is not `cv_current`, `cv_cumulative`, `sv_current`, `sv_cumulative` or `vac` | use one of the five |
+| `` holds both bounds and needs `rule` `` <!-- agent_fleet/finance_agent/variance_selection.py::_parse --> | start | `amount` and `percent` with no `rule` | add `rule: both` or `rule: either` |
+| `` holds one bound, and `rule` combines two `` <!-- agent_fleet/finance_agent/variance_selection.py::_parse --> | start | a `rule` with one bound | remove the `rule` |
+| `` declare the same program_id `` <!-- agent_fleet/finance_agent/variance_selection.py::load_selections --> | start | two files in one directory for one program | keep one file per program per directory |
+| `selection_not_declared` <!-- agent_fleet/finance_agent/main.py::_variance_envelope --> | ask | no file for the program | add the program's file |
+| `selection_level_not_held` <!-- agent_fleet/finance_agent/main.py::_variance_envelope --> | ask | `level` is not a level of the row, or is below the control account | name a level at or above the control account |
 
 ---
 
@@ -476,7 +477,7 @@ no overlay package. What follows is the design, with the built rules marked.
 ### 5.1 What exists today: the rules a measure module already meets
 
 A measure row names a module and a function (`computation.module`, `computation.function`). When the
-engine loads the row, it checks (`agent_fleet/finance_agent/measure_verbs.py`, around line 1210):
+engine loads the row, it checks (`agent_fleet/finance_agent/measure_verbs.py`, in `_build`):
 
 - the module's source imports only `decimal`, `typing`, `__future__`, `math` and `fractions`. The check
   reads the import statements and nothing else;
@@ -509,10 +510,10 @@ Quoted from `agent_fleet/finance_agent/measure_verbs.py`, for the built rules of
 
 | the refusal | when | the cause | the fix |
 |---|---|---|---|
-| `` imports `` ... `` ; a measure module imports only `` <!-- agent_fleet/finance_agent/measure_verbs.py:1321 --> | start | the module imports something off the list | remove the import; compute with `Decimal` and the standard library only |
-| `` declares no VERSION, so it has no manifest `` <!-- agent_fleet/finance_agent/measure_verbs.py:1327 --> | start | no `VERSION` in the module | add `VERSION = "1.0.0"` |
-| `` row says version `` ... `` the two must agree `` <!-- agent_fleet/finance_agent/measure_verbs.py:1330 --> | start | the row's `computation.version` differs from `VERSION` | make them equal |
-| `` has no function `` <!-- agent_fleet/finance_agent/measure_verbs.py:1334 --> | start | the row names a function the module lacks | fix the name |
+| `` imports `` ... `` ; a measure module imports only `` <!-- agent_fleet/finance_agent/measure_verbs.py::_build --> | start | the module imports something off the list | remove the import; compute with `Decimal` and the standard library only |
+| `` declares no VERSION, so it has no manifest `` <!-- agent_fleet/finance_agent/measure_verbs.py::_build --> | start | no `VERSION` in the module | add `VERSION = "1.0.0"` |
+| `` row says version `` ... `` the two must agree `` <!-- agent_fleet/finance_agent/measure_verbs.py::_build --> | start | the row's `computation.version` differs from `VERSION` | make them equal |
+| `` has no function `` <!-- agent_fleet/finance_agent/measure_verbs.py::_build --> | start | the row names a function the module lacks | fix the name |
 
 There are no refusals to list for the proposed parts, because they are not in the code.
 
@@ -545,7 +546,7 @@ report are not.
 `policyOverlay` clones your policy repo at one pinned ref and copies the named directories into the pods
 (real-dataset guide, section 8). The chart's own comment says the ref is "a full commit sha or a tag (a
 branch name is refused at clone)", and a missing ref is refused at render
-(`helm/invincible-agent/templates/_helpers.tpl:795`). A full 40-character sha is compared after checkout
+(`helm/invincible-agent/templates/_helpers.tpl::invincible-agent.policyOverlayActive`). A full 40-character sha is compared after checkout
 and a mismatch stops the pod's start. A changed ref changes the pod template and rolls the pods that use
 it. The pods mount the copied directories read-only.
 
@@ -567,7 +568,7 @@ engine now.
 
 | the refusal | when | the cause | the fix |
 |---|---|---|---|
-| `` policyOverlay.ref is required when policyOverlay.enabled: a full commit sha or a tag (a branch name is refused at clone) `` <!-- helm/invincible-agent/templates/_helpers.tpl:795 --> | render | `policyOverlay.enabled` with no `ref` | set a full sha or a tag |
+| `` policyOverlay.ref is required when policyOverlay.enabled: a full commit sha or a tag (a branch name is refused at clone) `` <!-- helm/invincible-agent/templates/_helpers.tpl::invincible-agent.policyOverlayActive --> | render | `policyOverlay.enabled` with no `ref` | set a full sha or a tag |
 
 Other delivery refusals (a required directory missing, an empty contract directory, a `ref` that is a
 branch) are described in the real-dataset guide's section 8 and are not repeated here.

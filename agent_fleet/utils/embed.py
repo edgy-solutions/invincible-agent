@@ -162,6 +162,7 @@ def _post_embedding(input_payload, timeout: float) -> list:
             f"model={model!r}: {payload!r}"
         )
     _record_served(payload.get("model"), model)
+    _record_dimension(data)
     return data
 
 
@@ -179,6 +180,29 @@ _LAST_SERVED: tuple[str | None, str] | None = None
 def _record_served(served: str | None, requested: str) -> None:
     global _LAST_SERVED
     _LAST_SERVED = (served, requested)
+
+
+#: The length of the first vector in the last reply, recorded in the same act as `_LAST_SERVED`.
+_LAST_DIMENSION: int | None = None
+
+
+def _record_dimension(data: list) -> None:
+    global _LAST_DIMENSION
+    first = data[0].get("embedding") if data and isinstance(data[0], dict) else None
+    _LAST_DIMENSION = len(first) if first else None
+
+
+def last_served_identity() -> tuple[str, int] | None:
+    """``(served model, dimension)`` from this process's LAST embedding reply. No request is made.
+
+    ``None`` until this process has had a reply, and ``None`` when that reply named no model or
+    carried no vector: absent is a state, and the requested model is never substituted for it.
+    The endpoint reports one ``model`` string and no separate version, so that string is the
+    served version (ruled 2026-12-19).
+    """
+    if _LAST_SERVED is None or _LAST_SERVED[0] is None or not _LAST_DIMENSION:
+        return None
+    return (_LAST_SERVED[0], _LAST_DIMENSION)
 
 
 @dataclass(frozen=True)
