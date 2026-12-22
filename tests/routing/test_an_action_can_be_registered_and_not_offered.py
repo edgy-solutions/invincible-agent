@@ -393,8 +393,19 @@ def test_the_contract_B_short_circuit_still_comes_first(ontology_main, monkeypat
 def test_find_compatible_verbs_never_mentions_the_setting(ontology_main):
     eo = ontology_main
     assert not _SETTING.search(eo._FIND_COMPAT_VERBS_CYPHER)
-    assert not _SETTING.search((_REPO / "agent_fleet" / "ontology_service" / "mesh_graph.py").read_text(
-        encoding="utf-8"))
+    # The graph adapter has one read of the setting since SDK 0.9.34: `not_offered` and its
+    # statement. Every OTHER statement and every OTHER method is still held to never naming it.
+    from agent_fleet.ontology_service import mesh_graph
+    statements = {n: v for n, v in vars(mesh_graph).items()
+                  if n.endswith("_CYPHER") and isinstance(v, str)}
+    methods = {n: f for n, f in vars(mesh_graph.Neo4jGraph).items() if inspect.isfunction(f)}
+    assert "NOT_OFFERED_CYPHER" in statements and "VERBS_FOR_CYPHER" in statements
+    assert "not_offered" in methods and "verbs_for" in methods
+    named_in = sorted(
+        [n for n, v in statements.items() if n != "NOT_OFFERED_CYPHER" and _SETTING.search(v)]
+        + [n for n, f in methods.items()
+           if n != "not_offered" and _SETTING.search(inspect.getsource(f))])
+    assert not named_in, f"only `not_offered` reads the setting in the graph adapter: {named_in}"
     assert not [f for f in eo.CompatibleVerb.model_fields if "offered" in f]
     assert not _SETTING.search(inspect.getsource(eo.find_compatible_verbs))
 
