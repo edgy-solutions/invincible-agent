@@ -172,6 +172,71 @@ def test_a_conflict_stored_one_way_is_read_from_either_end():
     assert r2.conflicts == (("term-a", "term-b"),)
 
 
+def test_a_withheld_entry_is_never_kind_checked():
+    # A withheld entry of the wrong kind answers exactly as one of the right kind: no error that
+    # names a kind, nothing walked, one source counted.
+    g = fixture(s1={"source": "pb-x"}, proc={"source": "pb-x"})
+    gate = Gate(can_read=lambda s: s != "pb-x")
+    wrong = walk("steps", ["s1"], g, gate)
+    right = walk("steps", ["proc"], g, gate)
+    for r in (wrong, right):
+        assert r.entries == () and r.pieces == () and r.steps == ()
+        assert r.notice.withheld_sources == 1
+        assert "pb-x" not in repr(r) and "step" not in repr(r.notice)
+    # control: the same wrong-kind entry, readable, is refused
+    with pytest.raises(ValueError):
+        walk("steps", ["s1"], g, open_gate())
+
+
+def test_a_withheld_neighbour_of_a_kind_never_served_is_not_counted():
+    def with_attachment():
+        g = fixture()
+        g.pieces["odd"] = P("odd", "chunk", "pb-x")
+        g.edges.append(("odd", "attaches_to", "sec"))
+        return g
+
+    gate = Gate(can_read=lambda s: s != "pb-x")
+    r = walk("warnings", ["sec"], with_attachment(), gate)
+    assert r.notice.withheld_sources == 0 and r.notice.warning_withheld is False
+    assert "odd" not in repr(r)
+    # control: a withheld WARNING on the same section is counted
+    g = with_attachment()
+    g.pieces["odd"] = P("odd", "warning", "pb-x")
+    r2 = walk("warnings", ["sec"], g, gate)
+    assert r2.notice.withheld_sources == 1 and r2.notice.warning_withheld is True
+
+    # the same on an outgoing edge: a withheld chunk hung under the procedure is not a step
+    def with_child(kind):
+        g = fixture()
+        g.pieces["odd"] = P("odd", kind, "pb-x", position=4)
+        g.edges.append(("proc", "contains_step", "odd"))
+        return g
+
+    r3 = walk("steps", ["proc"], with_child("chunk"), gate)
+    assert r3.notice.withheld_sources == 0 and [v.step.id for v in r3.steps] == ["s1", "s2", "s3"]
+    # control: a withheld STEP there is counted
+    r4 = walk("steps", ["proc"], with_child("step"), gate)
+    assert r4.notice.withheld_sources == 1 and [v.step.id for v in r4.steps] == ["s1", "s2", "s3"]
+
+
+def test_a_raising_can_read_withholds_and_a_raising_notice_class_counts():
+    g = fixture(s2={"source": "pb-x"})
+
+    def can_read(s):
+        if s == "pb-x":
+            raise RuntimeError("access service down")
+        return True
+
+    r = walk("steps", ["proc"], g, Gate(can_read=can_read))
+    assert [v.step.id for v in r.steps] == ["s1", "s3"] and r.notice.withheld_sources == 1
+
+    def notice_class(s):
+        raise RuntimeError("no class")
+
+    r2 = walk("steps", ["proc"], g, Gate(can_read=lambda s: s != "pb-x", notice_class=notice_class))
+    assert r2.notice.withheld_sources == 1
+
+
 def test_a_withheld_step_is_nowhere_in_the_result():
     g = fixture(s2={"source": "pb-x"})
     r = walk("steps", ["proc"], g, Gate(can_read=lambda s: s != "pb-x"))

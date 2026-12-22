@@ -10,6 +10,14 @@ What is NOT here: the store adapter, the edge names in the store, the ledger loo
 callables, and calls ``walk``; step 4 (precedence) runs on the result. This module invents no store
 edge name: it speaks only the contract's relations, listed once in ``RELATIONS``.
 
+Entry ids are step 3's to supply, and only from gated resolution. ``walk`` raises ``ValueError``
+for an unknown aspect, a wrong entry count, an unknown entry id, or a READABLE entry of the wrong
+kind. Step 3's route answers every one of them with the same refusal, which names no kind and no
+id. A withheld entry raises nothing; it walks to nothing and is counted in the notice.
+
+A raise from ``can_read`` or from the ledger lookup withholds the piece and counts its source
+(fail closed). A raise from ``notice_class`` counts the source: "nothing" must be declared.
+
 No I/O, no network, no model, no store client.
 """
 
@@ -142,13 +150,19 @@ class _Walker:
 
     def _can_read(self, source: str) -> bool:
         if source not in self._read:
-            self._read[source] = bool(self.gate.can_read(source))
+            try:
+                self._read[source] = bool(self.gate.can_read(source))
+            except Exception:  # fail closed, as a ledger failure does: withheld, and counted
+                self._read[source] = False
         return self._read[source]
 
     def _withhold(self, piece: Piece) -> _Decision:
         quiet = False
         if piece.source is not None:
-            quiet = self.gate.notice_class(piece.source) == "nothing"
+            try:
+                quiet = self.gate.notice_class(piece.source) == "nothing"
+            except Exception:  # an unknown class is counted: "nothing" must be said, not assumed
+                quiet = False
             if not quiet:
                 self._sources.add(piece.source)
         if not quiet and piece.kind == "warning":
@@ -188,29 +202,32 @@ class _Walker:
     def serve(self, piece: Piece) -> None:
         self.served.setdefault(piece.id, piece)
 
-    def out(self, piece: Piece, relation: str) -> list[Piece]:
-        """Admitted neighbours out of an admitted piece (a withheld one is never traversed)."""
-        if not self.admit(piece):
-            return []
-        return self.admitted(self.graph.out(piece.id, relation))
+    # Neighbours are filtered to the kind the walk serves BEFORE the gate, so the notice never
+    # counts a withheld piece that this aspect would not have shown (gov's read of #888).
 
-    def into(self, piece: Piece, relation: str) -> list[Piece]:
+    def out(self, piece: Piece, relation: str, kind: str) -> list[Piece]:
+        """Admitted neighbours of one kind out of an admitted piece (a withheld one is never traversed)."""
         if not self.admit(piece):
             return []
-        return self.admitted(self.graph.into(piece.id, relation))
+        return self.admitted([p for p in self.graph.out(piece.id, relation) if p.kind == kind])
+
+    def into(self, piece: Piece, relation: str, kind: str) -> list[Piece]:
+        if not self.admit(piece):
+            return []
+        return self.admitted([p for p in self.graph.into(piece.id, relation) if p.kind == kind])
 
     # -- helpers -----------------------------------------------------------------------------
 
     def warnings_for_step(self, step: Piece) -> list[Piece]:
-        groups: list[list[Piece]] = [self.into(step, ATTACHES_TO)]
-        for proc in self.into(step, CONTAINS_STEP):
-            groups.append(self.into(proc, ATTACHES_TO))
-            for section in self.into(proc, HAS_PROCEDURE):
-                groups.append(self.into(section, ATTACHES_TO))
+        groups: list[list[Piece]] = [self.into(step, ATTACHES_TO, "warning")]
+        for proc in self.into(step, CONTAINS_STEP, "procedure"):
+            groups.append(self.into(proc, ATTACHES_TO, "warning"))
+            for section in self.into(proc, HAS_PROCEDURE, "section"):
+                groups.append(self.into(section, ATTACHES_TO, "warning"))
         out: list[Piece] = []
         seen: set[str] = set()
         for group in groups:
-            for w in _by_position([x for x in group if x.kind == "warning"]):
+            for w in _by_position(group):
                 if w.id not in seen:
                     seen.add(w.id)
                     out.append(w)
@@ -218,54 +235,46 @@ class _Walker:
 
     def _step_views(self, proc: Piece, with_tools: bool) -> list[StepView]:
         views = []
-        for step in _by_position(
-            [s for s in self.out(proc, CONTAINS_STEP) if s.kind == "step"]
-        ):
+        for step in _by_position(self.out(proc, CONTAINS_STEP, "step")):
             self.serve(step)
             warnings = self.warnings_for_step(step)
             for w in warnings:
                 self.serve(w)
             tools: list[Piece] = []
             if with_tools:
-                tools = _by_position(
-                    [t for t in self.out(step, REQUIRES_TOOL) if t.kind == "tool_mention"]
-                )
+                tools = _by_position(self.out(step, REQUIRES_TOOL, "tool_mention"))
                 for t in tools:
                     self.serve(t)
             views.append(StepView(step, tuple(warnings), tuple(tools)))
         return views
 
     def _warnings_on(self, piece: Piece) -> None:
-        for w in _by_position([x for x in self.into(piece, ATTACHES_TO) if x.kind == "warning"]):
+        for w in _by_position(self.into(piece, ATTACHES_TO, "warning")):
             self.serve(w)
 
     def _procedure_warnings(self, proc: Piece) -> None:
         self._warnings_on(proc)
-        for step in _by_position([s for s in self.out(proc, CONTAINS_STEP) if s.kind == "step"]):
+        for step in _by_position(self.out(proc, CONTAINS_STEP, "step")):
             self._warnings_on(step)
 
     def warnings(self, entry: Piece) -> None:
         if entry.kind == "procedure":
             self._procedure_warnings(entry)
-            for section in self.into(entry, HAS_PROCEDURE):
+            for section in self.into(entry, HAS_PROCEDURE, "section"):
                 self._warnings_on(section)
         else:
             self._warnings_on(entry)
-            for proc in _by_position(
-                [p for p in self.out(entry, HAS_PROCEDURE) if p.kind == "procedure"]
-            ):
+            for proc in _by_position(self.out(entry, HAS_PROCEDURE, "procedure")):
                 self._procedure_warnings(proc)
 
     def contents(self, entry: Piece) -> None:
         if entry.kind == "chunk":
-            sections = [s for s in self.out(entry, CHUNK_OF) if s.kind == "section"]
+            sections = self.out(entry, CHUNK_OF, "section")
         else:
             sections = [entry] if self.admit(entry) else []
         for section in sections:
             self.serve(section)
-            for proc in _by_position(
-                [p for p in self.out(section, HAS_PROCEDURE) if p.kind == "procedure"]
-            ):
+            for proc in _by_position(self.out(section, HAS_PROCEDURE, "procedure")):
                 self.serve(proc)
 
     def meaning(self, entry: Piece) -> None:
@@ -275,9 +284,9 @@ class _Walker:
         for canon in self.graph.out(entry.id, ALIGNS_TO):
             if canon.kind not in _CANONICAL:
                 continue
-            for m in self.admitted(self.graph.into(canon.id, ALIGNS_TO)):
-                if m.kind == "term_mention":
-                    found.setdefault(m.id, m)
+            aligned = [m for m in self.graph.into(canon.id, ALIGNS_TO) if m.kind == "term_mention"]
+            for m in self.admitted(aligned):
+                found.setdefault(m.id, m)
         self.serve(entry)
         for m in sorted(found.values(), key=lambda p: (p.source or "", p.id)):
             self.serve(m)
@@ -324,18 +333,20 @@ def walk(aspect: str, entry_ids: Sequence[str], graph: PieceGraph, gate: Gate) -
     want = 2 if aspect == "difference" else 1
     if len(entry_ids) != want:
         raise ValueError(f"aspect {aspect!r} takes exactly {want} entry id(s), got {len(entry_ids)}")
+    w = _Walker(graph, gate)
     entries = []
     for eid in entry_ids:
         piece = graph.get(eid)
         if piece is None:
             raise ValueError(f"unknown entry {eid!r}")
-        if piece.kind not in _ENTRY_KINDS[aspect]:
+        # The gate first: a withheld entry is never kind-checked, so no error names its kind.
+        # It walks to nothing and counts in the notice, as page B's "difference" asks.
+        if w.admit(piece) and piece.kind not in _ENTRY_KINDS[aspect]:
             raise ValueError(
                 f"aspect {aspect!r} takes an entry of kind {_ENTRY_KINDS[aspect]}, got {piece.kind!r}"
             )
         entries.append(piece)
 
-    w = _Walker(graph, gate)
     views: list[StepView] = []
     if aspect in ("steps", "tools"):
         entry = entries[0]
