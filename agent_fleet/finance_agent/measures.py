@@ -845,6 +845,9 @@ def fin_variance_analysis(
 
     all_wps = {w.wp_id for w in state.work_packages
                if w.ca_id in {c.ca_id for c in state.accounts_of(program_id)}}
+    # An answer names only the periods it read (ruled 2026-12-16): the count is of the periods in `periods` that
+    # hold a fact, never of the calendar or of the window asked; counted as `_as_of` counts EAC's reported_periods.
+    periods_read = len({f.period for f in state.facts_for(all_wps, periods)})
     # DECIMAL FROM HERE DOWN (ADR-0053 section 7 step 2). This verb produces
     # `variance` and `residual`, both subtractions. The ROOT is converted here and
     # every node below inherits it, so one boundary serves the whole tree.
@@ -880,7 +883,7 @@ def fin_variance_analysis(
                 variance, root_variance),
             "bcws": bcws, "bcwp": bcwp, "acwp": acwp,
             "value_unit": program.value_unit,
-            "period_count": len(periods),
+            "period_count": periods_read,
         }
         if extra:
             # None is a field the state's source does not carry: absent, as the drivers drop it.
