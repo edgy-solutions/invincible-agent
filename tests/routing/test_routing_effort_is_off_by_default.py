@@ -59,7 +59,7 @@ class _Rec:
 
         class _R:
             resolved_verb_iri = "UNKNOWN"
-            confidence_score = 0.05
+            fit_percent = 5
             reasoning = "stub"
         return _R()
 

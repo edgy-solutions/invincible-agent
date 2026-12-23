@@ -54,6 +54,11 @@ def generated(tmp_path_factory):
     contracts = (src / "contracts.baml").read_text(encoding="utf-8")
     taken = [re.search(rf"(?ms)^{what} \{{.*?^\}}", contracts).group(0)
              for what in ("enum Predicate", "class PredicateClassification")]
+    # ClassifyPredicate's field is `fit_percent int` since 2026-12-22 (a whole number, read by its own
+    # rule, tests/routing/test_confidence_is_a_whole_number.py). This file holds the LIST rule of a
+    # 0..1 `confidence_score float`, so the copied class carries that field as it was.
+    taken[1] = re.sub(r"fit_percent int\n.*\n", 'confidence_score float\n    @description("0.0 to 1.0.")\n', taken[1])
+    assert "confidence_score float" in taken[1]
     version = re.search(r'version "([^"]+)"', (src / "generators.baml").read_text(encoding="utf-8")).group(1)
     root = tmp_path_factory.mktemp("list_reply")
     (root / "baml_src").mkdir()

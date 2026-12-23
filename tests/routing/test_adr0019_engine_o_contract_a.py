@@ -203,11 +203,11 @@ class _BAMLRecorder:
     the endpoint continues past the LLM step."""
 
     def __init__(self, response_iri: str = "UNKNOWN",
-                 response_confidence: float = 0.10,
+                 response_fit_percent: int = 10,
                  response_reasoning: str = "stub: declined"):
         self.calls: list[dict] = []
         self.response_iri = response_iri
-        self.response_confidence = response_confidence
+        self.response_fit_percent = response_fit_percent
         self.response_reasoning = response_reasoning
 
     async def ClassifyPredicate(self, **kwargs):
@@ -226,7 +226,7 @@ class _BAMLRecorder:
 
         class _R:
             resolved_verb_iri = self.response_iri
-            confidence_score = self.response_confidence
+            fit_percent = self.response_fit_percent
             reasoning = self.response_reasoning
         return _R()
 
@@ -272,7 +272,7 @@ async def test_n1_calls_baml_with_two_value_enum(ontology_main, monkeypatch):
     # Recorder injected as the module-level ``b`` (BAML client). Real
     # production binds ``b.ClassifyPredicate`` to the LLM; we swap it
     # out so the test observes whether the endpoint even tried.
-    recorder = _BAMLRecorder(response_iri="UNKNOWN", response_confidence=0.05)
+    recorder = _BAMLRecorder(response_iri="UNKNOWN", response_fit_percent=5)
     monkeypatch.setattr(ontology_main, "b", recorder)
 
     # Stub predicate_hybrid_search to RETURN the verb as a Weaviate
@@ -368,7 +368,7 @@ async def test_n1_on_topic_still_dispatches(ontology_main, monkeypatch):
     """
     recorder = _BAMLRecorder(
         response_iri="mesh:queryKnowledgeGraph",
-        response_confidence=0.85,
+        response_fit_percent=85,
         response_reasoning="stub: lone verb fits on-topic query",
     )
     monkeypatch.setattr(ontology_main, "b", recorder)

@@ -114,7 +114,7 @@ def audit():
 class _World:
     def __init__(self, eo, monkeypatch, *, driver, pick="UNKNOWN", cands=ALL):
         self.eo, self.searches = eo, []
-        self.baml = _BAMLRecorder(response_iri=pick, response_confidence=0.8, response_reasoning="r")
+        self.baml = _BAMLRecorder(response_iri=pick, response_fit_percent=80, response_reasoning="r")
         monkeypatch.setattr(eo, "b", self.baml)
         monkeypatch.setattr(eo, "_NEO4J_DRIVER", driver)
 

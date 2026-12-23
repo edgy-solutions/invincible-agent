@@ -3111,7 +3111,7 @@ class PredicateClassificationAst:
     def __init__(self, tb: type_builder.TypeBuilder):
         _tb = tb._tb # type: ignore (we know how to use this private attribute)
         self._bldr = _tb.class_("PredicateClassification")
-        self._properties: typing.Set[str] = set([  "resolved_verb_iri",  "confidence_score",  "reasoning",  ])
+        self._properties: typing.Set[str] = set([  "resolved_verb_iri",  "fit_percent",  "reasoning",  ])
         self._props = PredicateClassificationProperties(self._bldr, self._properties)
 
     def type(self) -> baml_py.FieldType:
@@ -3144,8 +3144,8 @@ class PredicateClassificationProperties:
         return type_builder.ClassPropertyViewer(self.__bldr.property("resolved_verb_iri"))
     
     @property
-    def confidence_score(self) -> type_builder.ClassPropertyViewer:
-        return type_builder.ClassPropertyViewer(self.__bldr.property("confidence_score"))
+    def fit_percent(self) -> type_builder.ClassPropertyViewer:
+        return type_builder.ClassPropertyViewer(self.__bldr.property("fit_percent"))
     
     @property
     def reasoning(self) -> type_builder.ClassPropertyViewer:

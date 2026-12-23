@@ -111,6 +111,12 @@ except ImportError:
 b = ReadableConfidenceClient(b)
 
 
+def _fit_score(result) -> float:
+    """ClassifyPredicate's `fit_percent` (a whole number, 0 to 100) as the 0..1 confidence this
+    engine returns. The one place the scale changes."""
+    return result.fit_percent / 100
+
+
 def _with_unread_mark(provenance: dict | None, result) -> dict | None:
     """/resolve's provenance with the subject reply's mark beside `recall_override`, when the model's
     confidence could not be read. Unchanged otherwise: a confidence that was read carries no mark."""
@@ -8055,13 +8061,14 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             detail=f"BAML ClassifyPredicate failed: {exc}",
         ) from exc
 
+    score = _fit_score(result)
     resolved_verb_iri = str(result.resolved_verb_iri)
     if resolved_verb_iri in (request.follow_on_of or {}):
         # One verb is returned today, so a follow-on is always chosen without its subject verb.
         _refusal = follow_on_accept([resolved_verb_iri], request.follow_on_of).refused
         _why = _refusal[0][1] if _refusal else "follow-on chosen without its subject verb"
         _audit(cands=candidates, picked=None, fallback_reason="follow_on_without_subject",
-               confidence=result.confidence_score, reasoning=_why)
+               confidence=score, reasoning=_why)
         return ClassifyPredicateResponse(
             resolved_verb_iri="UNKNOWN",
             confidence_score=0.0,
@@ -8081,11 +8088,11 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
     _audit(
         cands=candidates, picked=matched_predicate,
         fallback_reason=(None if matched_predicate else "classifier_unknown"),
-        confidence=result.confidence_score, reasoning=result.reasoning,
+        confidence=score, reasoning=result.reasoning,
     )
     return ClassifyPredicateResponse(
         resolved_verb_iri=resolved_verb_iri,
-        confidence_score=result.confidence_score,
+        confidence_score=score,
         confidence_unread=_confidence_unread(result),
         reasoning=result.reasoning,
         predicate=matched_predicate,

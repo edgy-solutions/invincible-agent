@@ -1000,8 +1000,8 @@ enum Predicate {
 class PredicateClassification {
   resolved_verb_iri Predicate
     @description("The verb IRI that best matches the user's intent given the resolved subject. Must be one of the IRIs provided in the dynamic enum.")
-  confidence_score float
-    @description("0.0 (no fit) to 1.0 (clear fit). The supervisor's PREDICATE_FALLBACK_SCORE_THRESHOLD env var thresholds against this.")
+  fit_percent int
+    @description("How well the verb fits, as a whole number: 0 (no fit) to 100 (clear fit). Engine O divides it by 100; the supervisor's PREDICATE_FALLBACK_SCORE_THRESHOLD thresholds against that.")
   reasoning string
     @description("One sentence on why this verb was picked given the query and subject. If subject_uri == 'UNKNOWN', explain the pick against query alone.")
 }
@@ -1061,9 +1061,10 @@ function ClassifyPredicate(
     - If subject_uri is "UNKNOWN", the upstream classifier could not
       place the query — pick the verb that best matches the raw query
       and lower confidence accordingly.
-    - confidence_score is your own assessment of how well the verb fits.
-      Below ~0.4 the supervisor will fall back to a generalist agent;
-      above that, the specialist gets dispatched.
+    - fit_percent is your own assessment of how well the verb fits, as a
+      whole number from 0 to 100. Below about 40 the supervisor will fall
+      back to a generalist agent; above that, the specialist gets
+      dispatched.
     - reasoning: one sentence. If you reject substrate mismatches, say
       so explicitly so the operator can act on the signal.
 

@@ -46,9 +46,9 @@ CALLS = {
         [f'"resolved_uri": "{VERB}"', '"confidence_score": %s', '"reasoning": "x, y"',
          '"instance_identifier": "lot 4"']),
     "ClassifyPredicate": (
-        "confidence_score",
+        "fit_percent",
         {"query": "q", "subject_uri": "s", "subject_reasoning": "", "domain": "COST"}, "Predicate",
-        [f'"resolved_verb_iri": "{VERB}"', '"confidence_score": %s', '"reasoning": "x, y"']),
+        [f'"resolved_verb_iri": "{VERB}"', '"fit_percent": %s', '"reasoning": "x, y"']),
     "FillVerbSlots": (
         "confidence", {"question": "q", "verb": VERB, "slot_spec": "[]", "today": "unknown"}, None,
         ['"slots_json": "{}"', '"confidence": %s', '"reasoning": "x, y"']),
@@ -123,6 +123,14 @@ READ = [("0. nine", 0.9), ("0.nine", 0.9), ('"0. nine"', 0.9), ("0. Four", 0.4),
         ("0 . 9 5", 0.95), ("zero point nine", 0.9), ("point nine", 0.9), ('"0,9"', 0.9), ("0. five", 0.5)]
 #: Unread: nothing in them is a number in [0, 1].
 UNREAD = ["high", "nine", "", "null"]
+#: ClassifyPredicate's `fit_percent` is a whole number in 0..100 (2026-12-22): words and digit words are
+#: read; ANY decimal, `high`, nothing, `null` and `101` are marked at 50. (`0. nine` moved here as unread.)
+READ_FIT = [("nine zero", 90), ("ninety", 90), ("forty-five", 45), ("one hundred", 100), ("four 5", 45)]
+UNREAD_FIT = ["high", "", "null", "0. nine", "0.9", "101"]
+_FLOAT_CALLS = [c for c in CALLS if c != "ClassifyPredicate"]
+_READ_CASES = [(c, w, r) for c in _FLOAT_CALLS for w, r in READ] + [("ClassifyPredicate", w, r) for w, r in READ_FIT]
+_UNREAD_CASES = [(c, w, rc.UNREADABLE) for c in _FLOAT_CALLS for w in UNREAD] + [
+    ("ClassifyPredicate", w, rc.FIT_UNREADABLE) for w in UNREAD_FIT]
 _UNREAD_LINE, _READ_LINE = "could not be read", "was not a number; read as"
 
 
@@ -130,16 +138,14 @@ def _lines(caplog, text):
     return [r for r in caplog.records if text in r.getMessage()]
 
 
-@pytest.mark.parametrize("call", list(CALLS))
-@pytest.mark.parametrize("written, read", READ + [(w, rc.UNREADABLE) for w in UNREAD])
+@pytest.mark.parametrize("call, written, read", _READ_CASES + _UNREAD_CASES)
 def test_a_confidence_that_is_not_a_number_is_read(ask, server, call, written, read):
     score, _ = ask(call, written)
     assert score == pytest.approx(read)
     assert server.asked == 1, "the model is asked once: the reply is read again, not asked for again"
 
 
-@pytest.mark.parametrize("call", list(CALLS))
-@pytest.mark.parametrize("written", UNREAD)
+@pytest.mark.parametrize("call, written", [(c, w) for c, w, _ in _UNREAD_CASES])
 def test_only_a_confidence_that_truly_cannot_be_read_is_marked_and_logged(ask, caplog, call, written):
     with caplog.at_level(logging.WARNING):
         _, out = ask(call, written)
@@ -148,8 +154,7 @@ def test_only_a_confidence_that_truly_cannot_be_read_is_marked_and_logged(ask, c
     assert rc.MARK in _lines(caplog, _UNREAD_LINE)[0].getMessage()
 
 
-@pytest.mark.parametrize("call", list(CALLS))
-@pytest.mark.parametrize("written, read", READ)
+@pytest.mark.parametrize("call, written, read", _READ_CASES)
 def test_control_a_confidence_that_was_read_carries_no_mark(ask, caplog, call, written, read):
     with caplog.at_level(logging.WARNING):
         _, out = ask(call, written)
@@ -192,7 +197,7 @@ def _confidence_calls() -> set[str]:
     src = "\n".join(p.read_text(encoding="utf-8") for p in (_ROOT / "baml_shared" / "baml_src").glob("*.baml")
                     if p.name != "clients.baml")
     typed = {m.group(1) for m in re.finditer(r"(?ms)^class (\w+) \{(.*?)^\}", src)
-             if re.search(r"(?m)^\s+confidence(_score)? float", m.group(2))}
+             if re.search(r"(?m)^\s+(confidence(_score)? float|fit_percent int)", m.group(2))}
     return {f for f, t in re.findall(r"(?m)^function (\w+)\([^)]*\) -> (\w+)", src) if t in typed}
 
 
@@ -256,12 +261,13 @@ def test_guard_without_the_wrapper_the_same_replies_fail(ask, call):
 
 
 def test_the_choice_and_the_reason_are_the_replys_own(ask):
-    _, out = ask("ClassifyPredicate", "0. nine")
+    _, out = ask("ClassifyPredicate", "nine zero")
     assert (str(getattr(out.resolved_verb_iri, "value", out.resolved_verb_iri)), out.reasoning) == (VERB, "x, y")
 
 
-@pytest.mark.parametrize("call", list(CALLS))
-@pytest.mark.parametrize("written", ["0.9", "0.0", "0", "0.12", ".4", "0.9.", "9/10", '"0.7"'])
+@pytest.mark.parametrize("call, written", [
+    (c, w) for c in _FLOAT_CALLS for w in ["0.9", "0.0", "0", "0.12", ".4", "0.9.", "9/10", '"0.7"']
+] + [("ClassifyPredicate", w) for w in ["90", "0", "100", '"90"']])
 def test_a_number_is_never_touched(ask, call, written):
     """A real 0.0 is the model saying no. `9/10` is not a float and the parser reads it, so it stands."""
     assert ask(call, written)[0] == ask(call, written, client=_bare())[0]
@@ -342,5 +348,5 @@ def test_control_either_order_records_the_call_once(ask, readable_inside, record
         client = rec(rc.ReadableConfidenceClient(inner), emit=records.append)
     else:
         client = rc.ReadableConfidenceClient(rec(inner, emit=records.append))
-    assert ask("ClassifyPredicate", "0. nine", client=client)[0] == pytest.approx(0.9)
+    assert ask("ClassifyPredicate", "nine zero", client=client)[0] == 90
     assert len(records) == recorded

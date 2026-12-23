@@ -375,7 +375,7 @@ class PlatformScope(BaseModel):
 
 class PredicateClassification(BaseModel):
     resolved_verb_iri: typing.Union[Predicate, str] = Field(description='The verb IRI that best matches the user\'s intent given the resolved subject. Must be one of the IRIs provided in the dynamic enum.')
-    confidence_score: float = Field(description='0.0 (no fit) to 1.0 (clear fit). The supervisor\'s PREDICATE_FALLBACK_SCORE_THRESHOLD env var thresholds against this.')
+    fit_percent: int = Field(description='How well the verb fits, as a whole number: 0 (no fit) to 100 (clear fit). Engine O divides it by 100; the supervisor\'s PREDICATE_FALLBACK_SCORE_THRESHOLD thresholds against that.')
     reasoning: str = Field(description='One sentence on why this verb was picked given the query and subject. If subject_uri == \'UNKNOWN\', explain the pick against query alone.')
 
 class ProcessEvolution(BaseModel):

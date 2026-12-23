@@ -76,7 +76,7 @@ def enums(ontology_main, monkeypatch):
 
     class _B:
         async def ClassifyPredicate(self, **kw):
-            return SimpleNamespace(resolved_verb_iri=EXPLAIN, confidence_score=0.9, reasoning="stub")
+            return SimpleNamespace(resolved_verb_iri=EXPLAIN, fit_percent=90, reasoning="stub")
     monkeypatch.setattr(ontology_main, "b", _B())
     monkeypatch.setattr(ontology_main, "TypeBuilder", _Recorder)
 

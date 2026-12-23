@@ -204,7 +204,7 @@ class _BAML:
 
     async def ClassifyPredicate(self, **kw):
         self.offered.append(list(kw["baml_options"]["tb"].values))
-        return type("R", (), {"resolved_verb_iri": self.pick, "confidence_score": 0.9,
+        return type("R", (), {"resolved_verb_iri": self.pick, "fit_percent": 90,
                               "reasoning": "stub"})()
 
 

@@ -27,6 +27,21 @@ as above, but `high`, `0. 9`, `null` or nothing at all drops that item from the 
 (checked on baml-py 0.219.0, 2026-12-12). So the reply's own text says whether a confidence is
 garbled, not the parsed items, a dropped item comes back, and only the item whose confidence could
 not be read carries the mark.
+
+A WHOLE-NUMBER FIT (`fit_percent`, ClassifyPredicate's field since 2026-12-22, an int in 0..100) is
+read by the same rule on its own scale, named by the field. OBSERVED on baml-py 0.219.0, 2026-12-22,
+parsing an int field offline: `90`, `"90"`, `90%`, `90.` and `100.0` read 90, 90, 90, 90 and 100;
+`1e2` reads 100; `101` and `-5` are read as they are, beyond the range; and a DECIMAL is rounded
+without a word: `90.5` is 91, `0.9` is 1, `0. nine` is 0, `9/10` is 1. `ninety`, `nine zero`,
+`forty-five`, `one hundred`, `high`, `null`, nothing, and a reply without the field all raise. So a
+decimal never reaches the model-facing reader as an error, and the reply's own text is checked on
+every call, not only on a failure.
+* READ: a whole-number literal 0..100 (left alone), the number words `zero` to `ninety`, a tens word
+  and a digit (`forty five`, `forty-five`), `hundred` and `one hundred`, and a digit-word sequence
+  (`nine zero` is 90, `four 5` is 45). The value must be a whole number in 0..100.
+* UNREAD: everything else, ANY decimal included (`0.9`, `90.5`, `0. nine`: it is not a whole number,
+  so it is marked and not rounded), `101`, `-5`, `90%`, `9/10`, `high`, `null`, nothing. It stands at
+  `FIT_UNREADABLE` (50) and carries the mark.
 """
 from __future__ import annotations
 
@@ -37,16 +52,52 @@ import re
 _log = logging.getLogger(__name__)
 
 UNREADABLE = 0.5
+#: The same value on the 0..100 scale of `fit_percent`.
+FIT_UNREADABLE = 50
 #: The mark on a reply whose confidence could not be read. Engine O's replies carry it under this
 #: name, and seeding refuses on it.
 MARK = "confidence_unread"
 
 #: The confidence field and its value, as the model wrote it: a quoted string, or the rest of the
 #: line up to the comma that ends the field or the closing brace.
-_FIELD = re.compile(r'("confidence(?:_score)?"\s*:[ \t]*)("[^"\n]*"|[^,\n}]*)')
+_FIELD = re.compile(r'("(?:confidence(?:_score)?|fit_percent)"\s*:[ \t]*)("[^"\n]*"|[^,\n}]*)')
 _WORDS = {w: str(i) for i, w in enumerate(
     "zero one two three four five six seven eight nine".split())}
 _WORDS["point"] = "."
+_TENS = {w: 10 * (i + 2) for i, w in enumerate(
+    "twenty thirty forty fifty sixty seventy eighty ninety".split())}
+_TEENS = {w: 10 + i for i, w in enumerate(
+    "ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split())}
+
+
+def _digit(token: str) -> str | None:
+    """`nine` or `9` as "9"; None for any other token."""
+    if re.fullmatch(r"\d", token):
+        return token
+    return None if token == "point" else _WORDS.get(token)
+
+
+def read_percent(said: str) -> int | None:
+    """The whole number in 0..100 that `said` writes in words or digit words, or None."""
+    # A hyphen joins two words (`forty-five`); any other `-` stays in a token `_digit` rejects.
+    tokens = re.split(r"\s+|(?<=[a-z])-(?=[a-z])", said.lower().strip())
+    value = None
+    if tokens in (["hundred"], ["one", "hundred"]):
+        value = 100
+    elif len(tokens) == 1 and tokens[0] in _TEENS:
+        value = _TEENS[tokens[0]]
+    elif len(tokens) == 1 and tokens[0] in _TENS:
+        value = _TENS[tokens[0]]
+    elif len(tokens) == 2 and tokens[0] in _TENS and _digit(tokens[1]) not in (None, "0"):
+        value = _TENS[tokens[0]] + int(_digit(tokens[1]))
+    elif all(_digit(t) is not None for t in tokens):
+        value = int("".join(_digit(t) for t in tokens))
+    return value if value is not None and 0 <= value <= 100 else None
+
+
+def _whole_percent(said: str) -> bool:
+    """A whole-number literal in 0..100, which the parser reads as it stands."""
+    return re.fullmatch(r"\d+", said) is not None and int(said) <= 100
 
 
 def read(said: str) -> float | None:
@@ -84,6 +135,13 @@ def rewrite(reply: str) -> tuple[str, bool] | None:
     if found is None:
         return None
     said = _said(found)
+    if "fit_percent" in found.group(1):
+        if _whole_percent(said):
+            return None
+        value = read_percent(said)
+        unread = value is None
+        value = FIT_UNREADABLE if unread else value
+        return f"{reply[:found.start(2)]}{value}{reply[found.end(2):]}", unread
     if _is_number(said):
         return None
     value = read(said)
@@ -105,11 +163,11 @@ def confidence_unread(result) -> bool:
 
 def _confidence(result):
     """The confidence of a parsed reply, or of one item of a list reply; None when it has none."""
-    return getattr(result, "confidence_score", getattr(result, "confidence", None))
+    return getattr(result, "confidence_score", getattr(result, "confidence", getattr(result, "fit_percent", None)))
 
 
 def _set_confidence(item, value: float) -> None:
-    setattr(item, "confidence_score" if hasattr(item, "confidence_score") else "confidence", value)
+    setattr(item, next(f for f in ("confidence_score", "confidence", "fit_percent") if hasattr(item, f)), value)
 
 
 def _beyond(said) -> bool:
@@ -165,6 +223,11 @@ class ReadableConfidenceClient:
         if isinstance(result, list):
             again = self._each(name, self._reply(opts["collector"]), opts)
             return result if again is None else again
+        if hasattr(result, "fit_percent"):
+            # The parser rounds a decimal into an int without a word (`0.9` is 1), so the reply's own
+            # text is checked on every call; a whole number in 0..100 is left as it is.
+            again = self._again(name, self._reply(opts["collector"]), opts)
+            return result if again is None else again
         said = _confidence(result)
         if said != 0 and not _beyond(said):
             return result
@@ -189,7 +252,8 @@ class ReadableConfidenceClient:
         Each garbled confidence is first written as its own placeholder number, so an item in the
         parsed list is matched to the field it came from by value, never by counting: a model may
         think aloud before the list, and an item may be dropped for another reason."""
-        fields = [f for f in _FIELD.finditer(reply) if not _is_number(_said(f))] \
+        fields = [f for f in _FIELD.finditer(reply)
+                  if "fit_percent" not in f.group(1) and not _is_number(_said(f))] \
             if isinstance(reply, str) else []
         if not fields:
             return None
@@ -244,7 +308,7 @@ class ReadableConfidenceClient:
             return None
         if unread:
             _log.warning("%s: the model's confidence could not be read; it stands at %s, and the "
-                         "reply is marked %s and never seeds a step", name, UNREADABLE, MARK)
+                         "reply is marked %s and never seeds a step", name, _confidence(parsed), MARK)
             return _mark(parsed)
         _log.warning("%s: the model's confidence was not a number; read as %s", name,
                      _confidence(parsed))

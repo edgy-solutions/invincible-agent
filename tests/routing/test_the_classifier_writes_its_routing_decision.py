@@ -84,7 +84,7 @@ def _stub(eo, monkeypatch, *, pick="UNKNOWN", cands=CANDS, confidence=0.77,
                 raise RuntimeError("baml down")
             return await super().ClassifyPredicate(**kw)
 
-    monkeypatch.setattr(eo, "b", _B(response_iri=pick, response_confidence=confidence,
+    monkeypatch.setattr(eo, "b", _B(response_iri=pick, response_fit_percent=round(confidence * 100),
                                     response_reasoning=reasoning))
 
     async def _search(*a, **k):
