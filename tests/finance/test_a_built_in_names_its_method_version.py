@@ -20,7 +20,8 @@ pytest.importorskip("polars")
 
 from agent_fleet.finance_agent import measures  # noqa: E402
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import _two_programs, world  # noqa: E402,F401
-from tests.finance.test_a_ranked_driver_opens_to_its_rows import serve, served  # noqa: E402,F401
+from tests.finance.test_a_ranked_driver_opens_to_its_rows import answer, page, serve, served  # noqa: E402,F401
+from tests.finance.lookup_serving import post_lookup  # noqa: E402
 from tests.finance.test_fin_inputs_resolver import _clean_env, declared, frame_of  # noqa: E402,F401
 from agent_fleet.finance_agent import seed  # noqa: E402
 from tests.finance.test_to_date_counts_from_the_start import (  # noqa: E402,F401
@@ -196,3 +197,32 @@ def test_a_declared_row_carries_its_method_block_and_no_method_module(ask, fn):
     status, env = ask(fn, None)
     assert status == 200, env
     assert "method_module" not in env and env["method"]["version"]
+
+
+def test_a_built_in_the_table_does_not_name_sends_no_key(monkeypatch):
+    """ABSENT, NOT EMPTY, where the envelope decides it. No built-in reaches the envelope's no-entry branch today
+    (the lookups and the drill return through their own builders), so this test makes one: a built-in whose
+    table entry is gone sends no `method_module`. An empty `{}` reds here. A consumer that reads the key by
+    presence, as `test_a_measure_is_an_overlay_row` does, would otherwise take the answer as one a module computed."""
+    monkeypatch.setattr(engine, "can_view_program", lambda *a, **k: True)
+    fn = "fin_variance_drivers"
+    monkeypatch.delitem(measures.METHOD_MODULE, fn)
+    env = engine._measure_envelope(fn, {"program_id": seed.PROGRAM_ID}, caller=ALICE)
+    assert "method_module" not in env, env.get("method_module")
+
+
+@pytest.mark.parametrize("fn", LOOKUPS)
+def test_a_lookup_answer_sends_no_method_module(monkeypatch, fn):
+    """A lookup computes with no module, so its answer names none, by absence. Membership is granted as the wire
+    census grants it: `post_lookup` grants the asset, not the program."""
+    monkeypatch.setattr(engine, "can_view_program", lambda *a, **k: True)
+    r = post_lookup(fn, {"program_id": seed.PROGRAM_ID}, ALICE)
+    assert r.status_code == 200, r.text
+    assert "method_module" not in r.json()
+
+
+def test_a_drill_page_sends_no_method_module(served):
+    """The drill is a page of rows and computes no figure, so it names no module either."""
+    status, got = page(served, answer(served)["rows"][0]["drill"])
+    assert status == 200, got
+    assert "method_module" not in got
