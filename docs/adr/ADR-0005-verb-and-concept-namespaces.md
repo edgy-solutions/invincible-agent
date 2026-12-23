@@ -228,8 +228,8 @@ Read from master `8a083a20`. The two namespace classes stand, and so does the ru
 concept is minted in `mesh:` only after a survey. The text above is kept as the 2026-05-29 record.
 Its validation rules describe a path that no longer exists, and most of them were never built.
 
-**The path moved.** The text puts validation in doc-tools, at the propose stage of
-`ingest_global_aitool_links`. ADR-0006's v0.2 amendment made the registrar
+**The path moved, so the place of the checks is superseded.** The text puts validation in doc-tools,
+at the propose stage of `ingest_global_aitool_links`. ADR-0006's v0.2 amendment made the registrar
 (`agent_fleet/mesh_registrar/main.py`) the only writer of a tool's edge and its search row, so a rule
 about tool registrations now belongs there.
 

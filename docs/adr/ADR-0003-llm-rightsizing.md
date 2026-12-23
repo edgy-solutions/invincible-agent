@@ -177,7 +177,7 @@ either name.
 | Agent reasoning | `SMOLAGENTS_MODEL` | as decided |
 | mem0 fact extraction | `MEM0_LLM_MODEL` | as decided (phase 1) |
 | Structured output (BAML) | `OLLAMA_MODEL` or `OPENAI_MODEL`, by provider, then `SMOLAGENTS_MODEL` (`agent_fleet/llm_utils.py`) | **phase 2 is not met as written** |
-| Embedding | `LLM_EMBED_MODEL`, default `nomic-embed-text` (`agent_fleet/utils/embed.py`) | **phase 3 is met under this name**, with one exception below |
+| Embedding | `LLM_EMBED_MODEL`, default `nomic-embed-text` (`agent_fleet/utils/embed.py`) | **phase 3 is met under this name**, with one exception below. The name `EMBEDDER_MODEL` is superseded |
 | mem0's embedding | `MEM0_EMBEDDER_MODEL`, then `LLM_EMBED_MODEL` | added since |
 
 **Phase 2.** `OLLAMA_MODEL` and `OPENAI_MODEL` name a provider, not a class of work. An engine that
