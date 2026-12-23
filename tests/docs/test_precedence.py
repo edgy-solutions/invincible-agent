@@ -361,3 +361,29 @@ def test_a_piece_that_lost_a_pair_is_not_narrowed_back_in():
     g = order([a, b, c], [("a", "c"), ("b", "c")]).groups[0]
     assert (g.winner, g.decided_by) == ("b", "recency")
     assert not g.reported
+
+
+def test_a_piece_that_only_tied_cannot_win_beside_another():
+    # rev-c at 5ec5d13a: a beats c on rank; b only ties c. b has won nothing, so it cannot win,
+    # even though a second piece (a) is left; a wins by authority and the b-c tie is reported.
+    a = _c("a", rank=1, found_by="model", review_status="unreviewed")
+    b = _c("b", found_by="model", review_status="approved")
+    c = _c("c", rank=2, found_by="model", review_status="approved")
+    g = order([a, b, c], [("a", "c"), ("b", "c")]).groups[0]
+    assert (g.winner, g.decided_by) == ("a", "authority")
+    assert g.unresolved_pairs == (("b", "c"),) and g.reported
+    assert g.disagreeing == ("b", "c")
+
+
+def test_two_groups_in_one_call():
+    a = _c("a", rank=1)
+    b = _c("b", rank=2)
+    x = _c("x", aligns_to="term:y", commit_date="2026-01-01T00:00:00Z")
+    y = _c("y", aligns_to="term:y", commit_date="2026-02-01T00:00:00Z")
+    res = order([a, b, x, y], [("a", "b"), ("x", "y")])
+    got = [(g.canonical, g.members, g.winner, g.decided_by) for g in res.groups]
+    assert got == [
+        ("term:x", ("a", "b"), "a", "authority"),
+        ("term:y", ("x", "y"), "y", "recency"),
+    ]
+    assert res.marks == {"b": ("disagreeing",), "x": ("disagreeing",)}

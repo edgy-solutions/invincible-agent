@@ -13,8 +13,11 @@ only to model-found pieces (structure contract F9): a structural piece is never 
 status is ignored and it ranks with an approved piece. See
 ``doc-tools/docs/contracts/playbook-structure.md`` section 4 and section 9 F7-F10.
 
-In a group of three or more, each conflict is decided as a pair first, and a piece that loses a
-pair cannot win the group (see ``_decide``). A group with no winner is always reported.
+In a group of three or more, each conflict is decided as a pair first, and only a piece that won a
+pair and lost none can win the group (see ``_decide``). A group with no winner is always reported.
+Only the winner's place respects the pairs: the order after the winner sorts by the levels every
+member has, so with a third piece unranked it can list a playbook above the manual that beat it.
+A cycle has no order that respects every pair; read nothing more into the losers' order.
 
 Engine E (step 3) calls ``order`` on the pieces its walk returned.
 
@@ -153,12 +156,12 @@ def _decide(
 
     Each conflict is first decided as a pair. A piece that loses a pair to a member it conflicts
     with cannot win the group: a value missing on a third member turns a level off for the whole
-    group, and must not undo a pair the level did decide (rev-c on #916). Then:
+    group, and must not undo a pair the level did decide (rev-c on #916). Only a piece that won a
+    pair and lost none can win; a piece that only tied has won nothing. Of those pieces:
 
-    - nobody left: no winner;
-    - one left: it wins if it won a pair, and the deciding level is the latest level among the
-      pairs it won; if it only tied, there is no winner;
-    - several left: the four levels narrow them, as for a pair.
+    - none: no winner;
+    - one: it wins, and the deciding level is the latest level among the pairs it won;
+    - several: the four levels narrow them, as for a pair.
 
     A group with no winner is reported (page B section 3.5).
     """
@@ -174,11 +177,9 @@ def _decide(
         w = survivors[0].id
         losers.add(b if w == a else a)
         won.setdefault(w, []).append(level)
-    eligible = [c for c in mc if c.id not in losers]
+    eligible = [c for c in mc if c.id in won and c.id not in losers]
     if len(eligible) == 1:
         only = eligible[0].id
-        if only not in won:
-            return None, None, pairs
         return only, max(won[only], key=LEVELS.index), pairs
     if not eligible:
         return None, None, pairs
