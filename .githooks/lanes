@@ -26,3 +26,5 @@ ia-gov  lane/gov lane/gov-*
 ia-fin  lane/fin lane/fin-* fin/*
 ia-perf lane/perf lane/perf-*
 ia-sdk  lane/sdk lane/sdk-*   # 2026-12-12 (Chris): the SDK lane (iagent-mesh-sdk); it sends patches, a lane that commits here carries them
+ia-sdkl lane/sdkl lane/sdkl-*   # 2026-12-23 (architect via Chris): sdk-linux, graph read conversions outside the registrar, from Linux; not lane/sdk-linux-*, which ia-sdk's lane/sdk-* would claim first
+ia-build lane/build lane/build-*   # 2026-12-23 (architect via Chris): build-linux, ADR-0065 slice C, the uncovered flows and the seals, from Linux
