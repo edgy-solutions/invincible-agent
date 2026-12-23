@@ -393,8 +393,33 @@ def test_the_contract_B_short_circuit_still_comes_first(ontology_main, monkeypat
 def test_find_compatible_verbs_never_mentions_the_setting(ontology_main):
     eo = ontology_main
     assert not _SETTING.search(eo._FIND_COMPAT_VERBS_CYPHER)
-    assert not _SETTING.search((_REPO / "agent_fleet" / "ontology_service" / "mesh_graph.py").read_text(
-        encoding="utf-8"))
+    # The graph adapter has one read of the setting since SDK 0.9.34: `not_offered` and its
+    # statement. Everything ELSE in the file is still held to never naming it: every top-level
+    # statement (module functions included) and every statement in the class body (static
+    # methods and helpers included). Read from the syntax tree, so nothing is skipped by kind.
+    import ast
+    src = (_REPO / "agent_fleet" / "ontology_service" / "mesh_graph.py").read_text(encoding="utf-8")
+
+    def _name(node):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return node.name
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            return node.targets[0].id
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            return node.target.id
+        return f"<{type(node).__name__} at line {node.lineno}>"
+
+    top = ast.parse(src).body
+    graph = next(n for n in top if isinstance(n, ast.ClassDef) and n.name == "Neo4jGraph")
+    held = [(_name(n), n) for n in top if n is not graph] \
+        + [(f"Neo4jGraph.{_name(n)}", n) for n in graph.body]
+    names = [name for name, _ in held]
+    assert {"NOT_OFFERED_CYPHER", "VERBS_FOR_CYPHER", "Neo4jGraph.not_offered",
+            "Neo4jGraph.verbs_for"} <= set(names), names
+    exempt = {"NOT_OFFERED_CYPHER", "Neo4jGraph.not_offered"}
+    named_in = sorted(name for name, node in held
+                      if name not in exempt and _SETTING.search(ast.get_source_segment(src, node)))
+    assert not named_in, f"only `not_offered` reads the setting in the graph adapter: {named_in}"
     assert not [f for f in eo.CompatibleVerb.model_fields if "offered" in f]
     assert not _SETTING.search(inspect.getsource(eo.find_compatible_verbs))
 

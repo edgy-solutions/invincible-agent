@@ -35,8 +35,11 @@ capabilities:
 protocols:
   Embedder: mesh-access
   MeshArtifacts: mesh-access
+  MeshCatalogue: mesh-access
   MeshData: mesh-access
   MeshGraph: mesh-access
+  MeshGraphExplore: mesh-access
+  MeshGraphRouteReads: mesh-access
   MeshGraphWriter: mesh-access
   MeshOntology: mesh-access
   MeshOntologyWriter: mesh-access

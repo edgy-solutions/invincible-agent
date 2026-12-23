@@ -35,8 +35,11 @@ from iagent_mesh.interfaces import Initiator, MeshGraph, ServiceIdentityRefused 
 from iagent_mesh.results import MeshResult  # noqa: E402
 
 from agent_fleet.ontology_service.mesh_graph import (  # noqa: E402
+    ANCESTORS_BATCH_CYPHER,
     ANCESTORS_CYPHER,
     CLASSES_WITH_A_VERB_CYPHER,
+    LABELS_FOR_CYPHER,
+    NOT_OFFERED_CYPHER,
     OPERABLE_SUBJECTS_CYPHER,
     PATH_HOP_BOUNDS,
     PATH_MAX_HOPS,
@@ -89,6 +92,9 @@ def _graph(rows=(), raises=None):
 def _operations(g: Neo4jGraph):
     return [
         ("ancestors", lambda i: g.ancestors(i, "idp:Table", max_hops=5)),
+        ("ancestors_batch", lambda i: g.ancestors_batch(i, ["idp:Table"], max_hops=5)),
+        ("not_offered", lambda i: g.not_offered(i)),
+        ("labels_for", lambda i: g.labels_for(i, ["idp:Table"])),
         ("verbs_for", lambda i: g.verbs_for(i, "idp:Table", max_hops=5)),
         ("classes_with_a_verb", lambda i: g.classes_with_a_verb(i, ["FINANCE"])),
         ("operable_subjects", lambda i: g.operable_subjects(i, "FINANCE")),
@@ -456,4 +462,96 @@ def test_THIS_MODULE_IMPORTS_NO_DRIVER():
     assert "neo4j" not in imported, "mesh_graph.py must not import a driver; it is injected"
     assert imported <= {"__future__", "typing", "iagent_mesh"}, (
         f"mesh_graph.py grew a dependency beyond the SDK: {sorted(imported)}"
+    )
+
+
+# ── the three reads SDK 0.9.34 adds ─────────────────────────────────────────────────────────
+
+
+def test_ancestors_batch_puts_the_class_first_and_never_repeats_it():
+    g = _graph(rows=[
+        {"uri": "idp:Table", "chain": ["idp:Dataset", "idp:Table", None, "idp:Asset"]},
+        {"uri": "idp:Lone", "chain": []},
+    ])
+    out = g.ancestors_batch(PERSON, ["idp:Table", "idp:Lone", "inst:not-a-class"], max_hops=5)
+    assert out.outcome == "answered"
+    assert list(out.rows) == [
+        {"iri": "idp:Table", "chain": ["idp:Table", "idp:Dataset", "idp:Asset"]},
+        {"iri": "idp:Lone", "chain": ["idp:Lone"]},
+    ]
+    assert "inst:not-a-class" not in repr(out.rows), "an IRI with no class node is never echoed"
+
+
+def test_ancestors_batch_sends_the_iris_as_a_parameter_and_the_bound_as_an_int():
+    g = _graph(rows=[{"uri": "idp:Table", "chain": []}])
+    g.ancestors_batch(PERSON, ["idp:Table"], max_hops=3)
+    cypher, params = g._driver.session_obj.seen[-1]
+    assert params == {"uris": ["idp:Table"]}
+    assert "*0..3]" in cypher and "$MAXHOPS$" not in cypher and "idp:Table" not in cypher
+
+
+@pytest.mark.parametrize("bad", [0, 9, True, "5", 2.0])
+def test_ancestors_batch_bounds_the_hops_before_any_read(bad):
+    g = _graph(rows=[{"uri": "idp:Table", "chain": []}])
+    out = g.ancestors_batch(PERSON, ["idp:Table"], max_hops=bad)
+    assert out.outcome == "failed"
+    assert g._driver.session_obj.seen == []
+
+
+@pytest.mark.parametrize("name", ["ancestors_batch", "labels_for"])
+def test_an_empty_list_is_a_caller_bug_raised_before_any_read(name):
+    g = _graph(rows=[{"uri": "x"}])
+    call = {
+        "ancestors_batch": lambda: g.ancestors_batch(PERSON, [], max_hops=5),
+        "labels_for": lambda: g.labels_for(PERSON, []),
+    }[name]
+    with pytest.raises(ValueError):
+        call()
+    assert g._driver.session_obj.seen == []
+
+
+def test_not_offered_returns_the_verb_iris_and_nothing_else():
+    g = _graph(rows=[{"verb_iri": "mesh:probe"}, {"verb_iri": None}])
+    out = g.not_offered(PERSON)
+    assert (out.outcome, list(out.rows)) == ("answered", [{"verb_iri": "mesh:probe"}])
+    assert _graph(rows=[]).not_offered(PERSON).outcome == "empty"
+
+
+def test_labels_for_drops_a_class_with_no_label():
+    g = _graph(rows=[{"uri": "idp:Table", "label": "Table"}, {"uri": "idp:Bare", "label": None}])
+    out = g.labels_for(PERSON, ["idp:Table", "idp:Bare", "inst:not-a-class"])
+    assert (out.outcome, list(out.rows)) == ("answered", [{"uri": "idp:Table", "label": "Table"}])
+    only_bare = _graph(rows=[{"uri": "idp:Bare", "label": ""}])
+    assert only_bare.labels_for(PERSON, ["idp:Bare"]).outcome == "empty"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda g: g.ancestors_batch(PERSON, ["idp:Table"], max_hops=5),
+        lambda g: g.not_offered(PERSON),
+        lambda g: g.labels_for(PERSON, ["idp:Table"]),
+    ],
+    ids=["ancestors_batch", "not_offered", "labels_for"],
+)
+def test_the_three_new_reads_tell_unread_from_empty(call):
+    assert call(Neo4jGraph(driver=None)).outcome == "unreachable"
+    assert call(_graph(raises=RuntimeError("boom"))).outcome == "failed"
+    assert call(_graph(rows=[])).outcome == "empty"
+
+
+def test_THE_THREE_NEW_STATEMENTS_AGREE_WITH_THE_READS_THEY_WILL_REPLACE():
+    """No route calls the new methods yet; each still runs its own copy. Drift reds here."""
+    main_src = _MAIN.read_text(encoding="utf-8", errors="replace")
+    chain = _const(main_src, "_CLASS_CHAIN_CYPHER")
+    assert chain is not None, "_CLASS_CHAIN_CYPHER is gone from main.py; re-point or drop this arm"
+    assert _norm(ANCESTORS_BATCH_CYPHER.replace("$MAXHOPS$", "5")) == _norm(chain)
+
+    not_offered_src = (_MAIN.parent / "not_offered.py").read_text(encoding="utf-8")
+    theirs = _const(not_offered_src, "NOT_OFFERED_CYPHER")
+    assert theirs is not None, "NOT_OFFERED_CYPHER is gone from not_offered.py"
+    assert _norm(NOT_OFFERED_CYPHER) == _norm(theirs)
+
+    assert f'"{LABELS_FOR_CYPHER}"' in main_src, (
+        "the input-declared label read in main.py no longer carries this statement"
     )
