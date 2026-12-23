@@ -360,15 +360,15 @@ def prose_name_problems(text: str, read=_repo_file) -> list[str]:
     return bad
 
 
-_NAMES_CODE = re.compile(r"\.(?:py|tpl)::")
-_ANY_COMMENT = re.compile(r"<!--.*?-->")
+# Marks or spaces between the path and the `::` do not hide a cite.
+_NAMES_CODE = re.compile(r"\.(?:py|tpl)[`*\s]*::")
 
 
 def unread_prose_cites(text: str) -> list[int]:
-    """Guide lines holding a `path::Name` that neither resolver reads: it is outside a comment, and not alone in
-    backticks. Refused, not resolved: without the backticks nothing marks where the name ends."""
+    """Guide lines holding a `path::Name` that neither resolver reads: it is not a comment cite, and not alone
+    in backticks. Refused, not resolved: without the backticks nothing marks where the name ends."""
     return [n for n, line in enumerate(text.splitlines(), 1)
-            if _NAMES_CODE.search(_PROSE_NAME.sub("", _ANY_COMMENT.sub("", line)))]
+            if _NAMES_CODE.search(_PROSE_NAME.sub("", _COMMENT.sub("", line)))]
 
 
 def line_cites(text: str) -> list[int]:
@@ -432,7 +432,12 @@ def test_a_prose_cite_outside_backticks_is_refused_whether_or_not_its_name_exist
     prose = f"`{path}::check_additive`"
     assert text.count(prose) == 1
     at = text[:text.index(prose)].count("\n") + 1
-    for unread in (f"{path}::{name}", f"({path}::{name}).", f"`see {path}::{name}`", f"`{path}::{name}()`"):
+    comment = f"<!-- {path}::check_additive -->"
+    for unread in (f"{path}::{name}", f"({path}::{name}).", f"`see {path}::{name}`", f"`{path}::{name}()`",
+                   f"`{path}`::`{name}`", f"`{path}`::{name}", f"**{path}**::{name}", f"{path} :: {name}",
+                   f"`{path} ::{name}`", f"helm/x/_helpers.tpl::{name}", f"<!-- see {path}::{name} -->",
+                   # a good cite or a comment on the line does not exempt the rest of it
+                   f"{prose} and {path}::{name}", f"{comment} {path}::{name} {comment}"):
         planted = text.replace(prose, unread)
         assert prose_name_problems(planted) == [], "the resolver reads this form now: it need not be refused"
         assert unread_prose_cites(planted) == [at], unread
