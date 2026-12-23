@@ -5,7 +5,9 @@ WHAT IT PINS, written here rather than read from the files:
   * the decide kind accepts exactly those options. The runner goes on to `approve` whatever the
     answer was, so a verb that declines to choose would open an approval of nothing;
   * every option has its row in option_deciders.yaml, and no row names an option that is not offered;
+  * each act goes to its own named audience;
   * the person who chose cannot approve: driven through the real runner, not read off the YAML;
+  * an approval is recorded in the approval chain and a rejection is not, through the same runner;
   * nothing selects the definition yet. Its header lists what must be true first.
 
 It does not show that the option rail is enforced. No code reads option_deciders.yaml, and the runner
@@ -96,9 +98,11 @@ def test_every_option_has_one_decider_row_and_no_row_names_another():
     assert sorted(rows) == sorted(_OPTIONS)
 
 
-def test_the_two_acts_have_two_audiences():
-    steps = _steps()
-    assert steps["decide"].audience != steps["approve"].audience
+def test_each_act_goes_to_its_own_audience():
+    """The audience decides who may answer, so both are written out: swapped or misspelled fails."""
+    assert {i: s.audience for i, s in _steps().items()} == {
+        "decide": "obsolescence_decision:SUSTAINMENT",
+        "approve": "obsolescence_approval:SUSTAINMENT"}
 
 
 # ── THE RUN: the real executor over the committed file ──────────────────────────────────────────
@@ -127,7 +131,7 @@ class _Ctx:
         return _P()
 
 
-async def _drive(monkeypatch, decided_by="decider@example.com"):
+async def _drive(monkeypatch, decided_by="decider@example.com", answer="approved"):
     rows: list = []
     monkeypatch.setattr(main, "_register_human_task",
                         lambda wf, task, kind="workflow_ack", case_id=None:
@@ -137,9 +141,9 @@ async def _drive(monkeypatch, decided_by="decider@example.com"):
         steps["decide"].resolved_promise_name():
             {"status": "last_time_buy", "acted_by": decided_by, "comments": "why"},
         steps["approve"].resolved_promise_name():
-            {"status": "approved", "acted_by": "approver@example.com"},
+            {"status": answer, "acted_by": "approver@example.com"},
     })
-    await main._run_definition(ctx, "wf-seal", _load(_FILE),
+    ctx.envelope = await main._run_definition(ctx, "wf-seal", _load(_FILE),
                                {"authz_id": "opener@example.com"},
                                from_registry=True)
     return ctx, rows, steps
@@ -174,10 +178,24 @@ async def test_A_CHOICE_WITH_NO_ACTOR_OPENS_NO_APPROVAL(monkeypatch):
     assert "exclu" in str(exc.value)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer,recorded", [
+    ("approved", [("approver", "approver@example.com")]),
+    ("rejected", []),
+])
+async def test_AN_APPROVAL_IS_RECORDED_AND_A_REJECTION_IS_NOT(monkeypatch, answer, recorded):
+    ctx, _rows, _s = await _drive(monkeypatch, answer=answer)
+    chain = ctx.envelope["approval_chain"]
+    assert [(e["role"], e["approver_sub"]) for e in chain] == recorded, chain
+
+
 # ── NOT YET SELECTED ────────────────────────────────────────────────────────────────────────────
 
 def _selectors(policy: Path) -> list[str]:
-    """Every trigger or decision file, seed or overlay, that names the definition in a value."""
+    """Every trigger or decision file, seed or overlay, that names the definition in a value.
+
+    A table's own `after:` is not counted: it says what FOLLOWS the definition, not what starts it.
+    """
     def names(node) -> bool:
         if isinstance(node, dict):
             return any(names(v) for v in node.values())
@@ -189,14 +207,22 @@ def _selectors(policy: Path) -> list[str]:
     files = [f for r in roots for d in ("triggers", "decisions", "content_kinds")
              for f in sorted((r / d).glob("*.yaml"))]
     assert files, "no trigger or decision file was found: the search is broken, not the data"
-    return [str(f.relative_to(policy)) for f in files if names(_load(f))]
+
+    def selects(doc) -> bool:
+        if isinstance(doc, dict):
+            doc = {k: v for k, v in doc.items() if k != "after"}
+        return names(doc)
+
+    return [str(f.relative_to(policy)) for f in files if selects(_load(f))]
 
 
 def test_nothing_selects_it_until_its_header_says_it_may():
     assert _selectors(_POLICY) == [], (
-        "obsolescence_resolution can now start. Before it does, all four conditions in its header "
+        "obsolescence_resolution can now start. Before it does, all six conditions in its header "
         "must hold: the runner reads `options`, the choice is checked against option_deciders.yaml, "
-        "both audiences are granted, and the trigger is ruled and its tasks name the part.")
+        "both audiences are granted, the trigger is ruled and its tasks name the part, a table "
+        "declares `after: obsolescence_resolution`, and it is ruled whether `approve` also excludes "
+        "a delegate who made the choice (`decide.acted_via`).")
 
 
 def test_CONTROL_the_search_finds_a_row_that_selects_it(tmp_path):
@@ -204,3 +230,14 @@ def test_CONTROL_the_search_finds_a_row_that_selects_it(tmp_path):
     (tmp_path / "decisions" / "x.yaml").write_text(
         yaml.safe_dump({"decision": "x", "rows": [{"when": {}, "then": _ID}]}), encoding="utf-8")
     assert _selectors(tmp_path) == ["decisions/x.yaml"]
+
+
+def test_CONTROL_a_chaining_table_is_not_a_selector_unless_it_also_selects_it(tmp_path):
+    (tmp_path / "decisions").mkdir()
+    table = {"decision": "c", "after": _ID, "rows": [{"when": {"outcome": "approved"}, "then": "disposed"}]}
+    path = tmp_path / "decisions" / "c.yaml"
+    path.write_text(yaml.safe_dump(table), encoding="utf-8")
+    assert _selectors(tmp_path) == []
+    table["rows"][0]["then"] = _ID
+    path.write_text(yaml.safe_dump(table), encoding="utf-8")
+    assert _selectors(tmp_path) == ["decisions/c.yaml"]

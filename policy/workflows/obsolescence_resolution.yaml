@@ -1,7 +1,7 @@
 # Obsolescence resolution -- ADR-0065 section 5, step 4: choose a resolution for a part, then approve it.
 #
 # STATUS: AUTHORED, NOT TRIGGERED. No trigger and no decision row selects this definition, and
-# tests/test_the_obsolescence_resolution_is_declared.py keeps it that way until all four are true:
+# tests/test_the_obsolescence_resolution_is_declared.py keeps it that way until all six are true:
 #   1. THE RUNNER READS `options`. Today it reads only `chooses_from`, so the list below is declared
 #      and not enforced. (Lane 74's item: the runner reads the step.)
 #   2. THE CHOICE IS CHECKED against policy/option_deciders.yaml. No code reads that file yet, so
@@ -11,6 +11,12 @@
 #   4. THE TRIGGER IS RULED: ADR-0065 section 5 names two (a disposition that dispatches work, or a
 #      risk score over a declared threshold). Neither is wired, so no fact is known to arrive, and
 #      the two tasks below do not say which part they are for. They must, before this runs.
+#   5. A CHAINING TABLE SAYS WHAT FOLLOWS: a decision table with `after: obsolescence_resolution`.
+#      None exists. Without one the case fails when this definition ends, after both people have
+#      answered.
+#   6. DELEGATES ARE RULED ON: must `approve` also exclude `decide.acted_via` when it is present?
+#      `excludes` names the person who chose, not a delegate who acted for them, so one delegate
+#      could make both acts for two different people.
 #
 # TWO ACTS, TWO RAILS (ADR-0065 section 5; gov's ruling 1 on #276). `decide` offers the options, and
 # who may choose each is `obsolescence_resolution.<option>` in option_deciders.yaml. `approve` is the
@@ -20,6 +26,7 @@
 # answer was, which is why safety_concurrence.yaml holds one act: its first act can say no. Here
 # every answer `decide` accepts is a choice that needs approval, so going on is always right. A
 # verb that declines to choose must NOT be added to the decide kind without splitting this row.
+# Only `/act` holds an answer to the kind's verbs. The runner does not check it.
 #
 # A LAST-TIME BUY'S RECORD, `ltb_decision {quantity, by, rationale, approved_by}`, IS NOT WRITTEN
 # HERE. `by` and `rationale` are the decide act's actor and comment, and `approved_by` is the approve
