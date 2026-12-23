@@ -1,8 +1,11 @@
 # ADR-0057 — The domain model is edited by conversation and changed by review
 
-**Status:** Proposed. The architect approved it on 2026-10-14 with three additions, all folded
-in (§2's eighth question, §4's self-ratification exclusion, §4's migration-note minimum), and it
-is merged. **It becomes Accepted when the first engine-o verb lands.** Nothing is built yet.
+**Status:** Accepted. The architect approved it on 2026-10-14 with three additions, all folded
+in (§2's eighth question, §4's self-ratification exclusion, §4's migration-note minimum).
+**Header corrected 2026-12-22, on the architect's order.** Until then it read Proposed, to become
+Accepted when the first engine-o verb landed. The approval is the decision, so the status no longer
+waits on the build. **Still not built** (read from master `8a083a20`): no engine serves
+`mesh:explainModel`, `mesh:proposeModelChange` or `mesh:diffModel`.
 **Date:** 2026-10-14
 **Deciders:** architect (decision); Chris (review); Lane 1 (draft)
 **Related:**
