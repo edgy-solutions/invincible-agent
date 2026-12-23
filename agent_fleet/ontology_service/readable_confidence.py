@@ -42,6 +42,10 @@ every call, not only on a failure.
 * UNREAD: everything else, ANY decimal included (`0.9`, `90.5`, `0. nine`: it is not a whole number,
   so it is marked and not rounded), `101`, `-5`, `90%`, `9/10`, `high`, `null`, nothing. It stands at
   `FIT_UNREADABLE` (50) and carries the mark.
+* The parser also takes the key bare, in single quotes, or with the value after a line break, and
+  rounds a decimal in each (found by rev-c, 2026-12-23), so the reader finds the field in all of
+  them. A parsed fit whose field the text does not show, or whose value is outside 0..100, is
+  marked at 50 too.
 """
 from __future__ import annotations
 
@@ -60,7 +64,13 @@ MARK = "confidence_unread"
 
 #: The confidence field and its value, as the model wrote it: a quoted string, or the rest of the
 #: line up to the comma that ends the field or the closing brace.
-_FIELD = re.compile(r'("(?:confidence(?:_score)?|fit_percent)"\s*:[ \t]*)("[^"\n]*"|[^,\n}]*)')
+_FIELD = re.compile(r'("confidence(?:_score)?"\s*:[ \t]*)("[^"\n]*"|[^,\n}]*)')
+#: The `fit_percent` field and its value, in every spelling the parser accepts: the key in double
+#: quotes, in single quotes or bare, and the value on the same line or after a line break. The key
+#: must stand where a key does, at the start of a line or after `{` or `,`, so that prose naming the
+#: field mid-sentence is not taken for it.
+_FIT = re.compile(r"""((?:^|[{,])[ \t]*(?:"fit_percent"|'fit_percent'|fit_percent)\s*:\s*)"""
+                  r"""("[^"\n]*"|'[^'\n]*'|[^,\n}]*)""", re.M)
 _WORDS = {w: str(i) for i, w in enumerate(
     "zero one two three four five six seven eight nine".split())}
 _WORDS["point"] = "."
@@ -125,23 +135,31 @@ def _is_number(said: str) -> bool:
         return False
 
 
+def _last(field: re.Pattern, reply: str | None) -> re.Match | None:
+    """The LAST match of `field` in `reply`: a model may think aloud before its reply."""
+    found = None
+    for found in field.finditer(reply or ""):
+        pass
+    return found
+
+
 def rewrite(reply: str) -> tuple[str, bool] | None:
     """``(reply with its confidence written as a number, whether it could not be read)``, or None
     when there is nothing to change: the confidence already is a number, or the reply has no
     confidence field. The LAST field counts: a model may think aloud before its reply."""
-    found = None
-    for found in _FIELD.finditer(reply or ""):
-        pass
-    if found is None:
-        return None
-    said = _said(found)
-    if "fit_percent" in found.group(1):
+    found = _last(_FIT, reply)
+    if found is not None:
+        said = found.group(2).strip().strip("\"'").strip()
         if _whole_percent(said):
             return None
         value = read_percent(said)
         unread = value is None
         value = FIT_UNREADABLE if unread else value
         return f"{reply[:found.start(2)]}{value}{reply[found.end(2):]}", unread
+    found = _last(_FIELD, reply)
+    if found is None:
+        return None
+    said = _said(found)
     if _is_number(said):
         return None
     value = read(said)
@@ -224,10 +242,7 @@ class ReadableConfidenceClient:
             again = self._each(name, self._reply(opts["collector"]), opts)
             return result if again is None else again
         if hasattr(result, "fit_percent"):
-            # The parser rounds a decimal into an int without a word (`0.9` is 1), so the reply's own
-            # text is checked on every call; a whole number in 0..100 is left as it is.
-            again = self._again(name, self._reply(opts["collector"]), opts)
-            return result if again is None else again
+            return self._fit(name, result, self._reply(opts["collector"]), opts)
         said = _confidence(result)
         if said != 0 and not _beyond(said):
             return result
@@ -252,8 +267,7 @@ class ReadableConfidenceClient:
         Each garbled confidence is first written as its own placeholder number, so an item in the
         parsed list is matched to the field it came from by value, never by counting: a model may
         think aloud before the list, and an item may be dropped for another reason."""
-        fields = [f for f in _FIELD.finditer(reply)
-                  if "fit_percent" not in f.group(1) and not _is_number(_said(f))] \
+        fields = [f for f in _FIELD.finditer(reply) if not _is_number(_said(f))] \
             if isinstance(reply, str) else []
         if not fields:
             return None
@@ -293,6 +307,32 @@ class ReadableConfidenceClient:
                 _log.warning("%s: the confidence of item %d was not a number; read as %s",
                              name, at + 1, value)
         return items if changed else None
+
+    def _fit(self, name, result, reply, opts):
+        """A parsed whole-number fit, as it stands only when the reply's text shows a whole number in
+        0..100. The parser rounds a decimal into an int without a word (`0.9` is 1), so the reply's
+        own text is checked on every call. A fit whose text cannot be found, whose reply will not
+        parse once made readable, or whose value is outside 0..100 stands at `FIT_UNREADABLE` and
+        carries the mark. With no reply text at all there is nothing to read, and the parse stands
+        when it is in range."""
+        if isinstance(reply, str) and _last(_FIT, reply) is None:
+            return self._unread_fit(name, result, "its fit_percent was not found in the reply's text")
+        if isinstance(reply, str) and rewrite(reply) is not None:
+            again = self._again(name, reply, opts)
+            if again is not None:
+                return again
+            return self._unread_fit(name, result, "it does not parse with its fit_percent made readable")
+        said = result.fit_percent
+        if isinstance(said, int) and not isinstance(said, bool) and 0 <= said <= 100:
+            return result
+        return self._unread_fit(name, result, "its fit_percent is outside 0..100")
+
+    @staticmethod
+    def _unread_fit(name, result, why):
+        _set_confidence(result, FIT_UNREADABLE)
+        _log.warning("%s: %s; it stands at %s, and the reply is marked %s and never seeds a step",
+                     name, why, FIT_UNREADABLE, MARK)
+        return _mark(result)
 
     def _again(self, name, reply, opts):
         """The reply parsed with its confidence made readable, or None: today's outcome stands."""

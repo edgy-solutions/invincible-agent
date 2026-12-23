@@ -14,8 +14,10 @@ are unchanged. Three things are held here:
 """
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -127,3 +129,76 @@ async def test_a_fit_of_forty_is_dispatched(ontology_main, monkeypatch):
 async def test_a_fit_of_thirty_nine_falls_back(ontology_main, monkeypatch):
     slots = await _routed(ontology_main, monkeypatch, 39)
     assert (slots["verb_iri"], slots["no_verb_reason"]) == ("", "low_confidence")
+
+
+# ---- every key spelling the parser accepts (rev-c, 2026-12-23) ------------------------------------
+# The parser reads `fit_percent` with the key bare, in single quotes, or with the value after a line
+# break, and rounds a decimal there too. The reader must find the field in each of those spellings,
+# or a reply meaning 0.9 becomes 1, falls back, and carries no mark.
+
+_KEY = {"bare": "fit_percent: %s", "single quotes": "'fit_percent': %s",
+        "line break": '"fit_percent":\n  %s'}
+
+
+def _say(server, key: str, value: str):
+    """ClassifyPredicate through engine O's client and the real parser, the stub replying with
+    `fit_percent` spelled as `key`."""
+    from tests.routing.test_a_malformed_confidence_is_read_not_refused import VERB as stub_verb
+    from tests.routing.test_a_malformed_confidence_is_read_not_refused import baml_py, eo
+    server.said = "{\n  " + ",\n  ".join(
+        [f'"resolved_verb_iri": "{stub_verb}"', _KEY[key] % value, '"reasoning": "x, y"']) + "\n}"
+    registry = baml_py.ClientRegistry()
+    registry.add_llm_client("Stub", "openai-generic", {
+        "base_url": f"http://127.0.0.1:{server.port}/v1", "model": "stub"})
+    registry.set_primary("Stub")
+    tb = eo.TypeBuilder()
+    tb.Predicate.add_value(stub_verb)
+    out = asyncio.run(eo.b.ClassifyPredicate(
+        query="q", subject_uri="s", subject_reasoning="", domain="COST",
+        baml_options={"client_registry": registry, "tb": tb}))
+    return out.fit_percent, out
+
+
+@pytest.mark.parametrize("key", list(_KEY))
+def test_a_decimal_under_any_key_spelling_is_fifty_and_marked(server, key):
+    score, out = _say(server, key, "0.9")
+    assert score == rc.FIT_UNREADABLE
+    assert rc.confidence_unread(out) is True
+
+
+def test_a_bare_key_with_one_hundred_and_one_is_fifty_and_marked(server):
+    score, out = _say(server, "bare", "101")
+    assert score == rc.FIT_UNREADABLE
+    assert rc.confidence_unread(out) is True
+
+
+@pytest.mark.parametrize("key", list(_KEY))
+def test_control_a_whole_number_under_any_key_spelling_is_untouched(server, key):
+    score, out = _say(server, key, "90")
+    assert score == 90
+    assert rc.confidence_unread(out) is False
+
+
+# ---- a fit the reply's text does not show ---------------------------------------------------------
+
+def _fit(reply, fit_percent):
+    return rc.ReadableConfidenceClient(object())._fit(
+        "ClassifyPredicate", SimpleNamespace(fit_percent=fit_percent), reply, {})
+
+
+def test_a_fit_whose_text_cannot_be_found_is_fifty_and_marked():
+    out = _fit('{\n  "resolved_verb_iri": "v",\n  "reasoning": "x"\n}', 1)
+    assert out.fit_percent == rc.FIT_UNREADABLE
+    assert rc.confidence_unread(out) is True
+
+
+def test_a_fit_outside_the_range_with_no_reply_text_is_fifty_and_marked():
+    out = _fit(None, 101)
+    assert out.fit_percent == rc.FIT_UNREADABLE
+    assert rc.confidence_unread(out) is True
+
+
+def test_control_a_fit_in_range_with_no_reply_text_stands():
+    out = _fit(None, 40)
+    assert out.fit_percent == 40
+    assert rc.confidence_unread(out) is False
