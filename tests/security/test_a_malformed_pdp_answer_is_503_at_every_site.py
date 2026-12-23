@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import functools
 import importlib.util
 import inspect
 import re
@@ -1264,18 +1265,15 @@ def _spo_act(mp):
     return lambda: spo.check_can_act("aud", "a@x")
 
 
+@functools.lru_cache(maxsize=None)
 def _executor():
     """The executor's `main`, by path. Its name is shared by every engine, so the name cannot find it."""
     name = "restate_analyst_main_for_the_pdp_seal"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, _RA / "main.py")
-        module = sys.modules[name] = importlib.util.module_from_spec(spec)
-        try:
-            spec.loader.exec_module(module)
-        except BaseException:
-            del sys.modules[name]
-            raise
-    return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, _RA / "main.py")
+    module = importlib.util.module_from_spec(spec)
+    with stub_modules({name: module}):
+        spec.loader.exec_module(module)
+    return module
 
 
 def _main_act(mp):
