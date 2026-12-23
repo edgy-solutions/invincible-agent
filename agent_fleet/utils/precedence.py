@@ -13,6 +13,9 @@ only to model-found pieces (structure contract F9): a structural piece is never 
 status is ignored and it ranks with an approved piece. See
 ``doc-tools/docs/contracts/playbook-structure.md`` section 4 and section 9 F7-F10.
 
+In a group of three or more, each conflict is decided as a pair first, and a piece that loses a
+pair cannot win the group (see ``_decide``). A group with no winner is always reported.
+
 Engine E (step 3) calls ``order`` on the pieces its walk returned.
 
 No I/O, no network, no model, no store client.
@@ -143,6 +146,48 @@ def _sort_key(members: Sequence[Contender]):
     return key
 
 
+def _decide(
+    mc: Sequence[Contender], edges: Sequence[tuple[str, str]]
+) -> tuple[str | None, str | None, list[tuple[str, str]]]:
+    """Pick a group's winner: (winner, deciding level, unresolved pairs).
+
+    Each conflict is first decided as a pair. A piece that loses a pair to a member it conflicts
+    with cannot win the group: a value missing on a third member turns a level off for the whole
+    group, and must not undo a pair the level did decide (rev-c on #916). Then:
+
+    - nobody left: no winner;
+    - one left: it wins if it won a pair, and the deciding level is the latest level among the
+      pairs it won; if it only tied, there is no winner;
+    - several left: the four levels narrow them, as for a pair.
+
+    A group with no winner is reported (page B section 3.5).
+    """
+    by_id = {c.id: c for c in mc}
+    pairs: list[tuple[str, str]] = []
+    losers: set[str] = set()
+    won: dict[str, list[str]] = {}
+    for a, b in edges:
+        survivors, level = _narrow([by_id[a], by_id[b]])
+        if level is None:
+            pairs.append((a, b))
+            continue
+        w = survivors[0].id
+        losers.add(b if w == a else a)
+        won.setdefault(w, []).append(level)
+    eligible = [c for c in mc if c.id not in losers]
+    if len(eligible) == 1:
+        only = eligible[0].id
+        if only not in won:
+            return None, None, pairs
+        return only, max(won[only], key=LEVELS.index), pairs
+    if not eligible:
+        return None, None, pairs
+    survivors, level = _narrow(eligible)
+    if level is None:
+        return None, None, pairs
+    return survivors[0].id, level, pairs
+
+
 def order(pieces: Sequence[Contender], conflicts: Iterable[tuple[str, str]]) -> PrecedenceResult:
     _validate(pieces)
     hidden = sorted(c.id for c in pieces if c.found_by == "model" and c.review_status == "rejected")
@@ -181,13 +226,8 @@ def order(pieces: Sequence[Contender], conflicts: Iterable[tuple[str, str]]) -> 
     for ids in comps.values():
         members = sorted(ids)
         mc = [shown_pieces[i] for i in members]
-        survivors, decided_by = _narrow(mc)
-        pairs = []
-        for a, b in sorted(edges):
-            if a in ids and not _narrow([shown_pieces[a], shown_pieces[b]])[1]:
-                pairs.append((a, b))
-        if decided_by is not None:
-            winner = survivors[0].id
+        winner, decided_by, pairs = _decide(mc, [e for e in sorted(edges) if e[0] in ids])
+        if winner is not None:
             ordered = (winner, *[c.id for c in sorted(mc, key=_sort_key(mc)) if c.id != winner])
             disagreeing = tuple(m for m in members if m != winner)
             mset = set(members) - {winner}
@@ -211,7 +251,7 @@ def order(pieces: Sequence[Contender], conflicts: Iterable[tuple[str, str]]) -> 
                 winner=winner,
                 decided_by=decided_by,
                 disagreeing=disagreeing,
-                reported=bool(pairs),
+                reported=winner is None or bool(pairs),
                 unresolved_pairs=tuple(pairs),
                 warnings_with_winner=warns,
             )

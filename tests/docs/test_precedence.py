@@ -216,3 +216,148 @@ def test_one_names_system_missing_specificity_not_applicable():
     g = order([a, b], [("a", "b")]).groups[0]
     assert g.decided_by == "recency"
     assert g.winner == "b"
+
+
+# rev-c's review of #916 at 965f8c61: two group faults and the planted faults that survived.
+
+
+def test_group_with_no_winner_is_reported():
+    # Every pair is decided, but the two pieces that won their pairs cannot be told apart.
+    a = _c("a", rank=1)
+    b = _c("b", names_system=True, commit_date="2026-02-01T00:00:00Z")
+    c = _c("c", rank=2, names_system=False, commit_date="2026-01-01T00:00:00Z")
+    g = order([a, b, c], [("a", "c"), ("b", "c")]).groups[0]
+    assert g.winner is None and g.decided_by is None
+    assert g.unresolved_pairs == () and g.reported
+    assert g.disagreeing == ("a", "b", "c")
+
+
+def test_unranked_third_piece_cannot_undo_authority():
+    # Page B section 3.1: the rank 1 manual beats the rank 2 playbook it conflicts with, and a
+    # third piece with no rank does not turn that around.
+    a = _c("a", rank=1, commit_date="2026-01-01T00:00:00Z")
+    c = _c("c", rank=2, commit_date="2026-03-01T00:00:00Z")
+    g = order([a, c], [("a", "c")]).groups[0]
+    assert (g.winner, g.decided_by) == ("a", "authority")
+    b = _c("b", commit_date="2026-02-01T00:00:00Z")
+    g = order([a, b, c], [("a", "c"), ("b", "c")]).groups[0]
+    assert (g.winner, g.decided_by) == ("a", "authority")
+    assert g.disagreeing == ("b", "c") and not g.reported
+    assert g.order == ("a", "c", "b")
+
+
+def test_every_piece_loses_a_pair_no_winner():
+    # x beats y on rank; y beats z on date (z has no rank); z beats x on date.
+    x = _c("x", rank=1, commit_date="2026-01-01T00:00:00Z")
+    y = _c("y", rank=2, commit_date="2026-03-01T00:00:00Z")
+    z = _c("z", commit_date="2026-02-01T00:00:00Z")
+    g = order([x, y, z], [("x", "y"), ("y", "z"), ("x", "z")]).groups[0]
+    assert g.winner is None and g.order is None and g.reported
+    assert g.unresolved_pairs == ()
+
+
+def test_lone_piece_that_only_tied_does_not_win():
+    # The same cycle, plus w, which ties x and conflicts with nobody else: w loses no pair but
+    # wins none either.
+    x = _c("x", rank=1, commit_date="2026-01-01T00:00:00Z")
+    y = _c("y", rank=2, commit_date="2026-03-01T00:00:00Z")
+    z = _c("z", commit_date="2026-02-01T00:00:00Z")
+    w = _c("w", commit_date="2026-01-01T00:00:00Z")
+    g = order([w, x, y, z], [("x", "y"), ("y", "z"), ("x", "z"), ("w", "x")]).groups[0]
+    assert g.winner is None and g.reported
+    assert g.unresolved_pairs == (("w", "x"),)
+
+
+def test_authority_decides_before_review():
+    a = _c("a", rank=1, found_by="model", review_status="unreviewed")
+    b = _c("b", rank=2, found_by="model", review_status="approved")
+    g = order([a, b], [("a", "b")]).groups[0]
+    assert (g.winner, g.decided_by) == ("a", "authority")
+
+
+def test_edge_between_unaligned_pieces_ignored():
+    res = order([_c("a", aligns_to=None), _c("b", aligns_to=None)], [("a", "b")])
+    assert res.groups == () and res.marks == {}
+
+
+def test_edge_between_kinds_not_compared_ignored():
+    res = order([_c("a", kind="heading"), _c("b", kind="heading")], [("a", "b")])
+    assert res.groups == () and res.marks == {}
+
+
+def test_edge_from_a_piece_to_itself_ignored():
+    res = order([_c("a")], [("a", "a")])
+    assert res.groups == () and res.marks == {}
+
+
+def test_winners_own_warning_not_listed():
+    a = _c("a", rank=1)
+    b = _c("b", rank=2)
+    wa = _c("wa", kind="warning", attached_to="a")
+    wb = _c("wb", kind="warning", attached_to="b")
+    g = order([a, b, wa, wb], [("a", "b")]).groups[0]
+    assert g.winner == "a"
+    assert g.warnings_with_winner == ("wb",)
+
+
+def test_order_after_the_winner_uses_every_level():
+    w = _c("w", rank=1, names_system=True, commit_date="2026-06-01T00:00:00Z")
+    p = _c("p", rank=2, names_system=True, commit_date="2026-01-01T00:00:00Z")
+    q = _c("q", rank=2, names_system=True, commit_date="2026-02-01T00:00:00Z")
+    r = _c("r", rank=2, names_system=False, commit_date="2026-03-01T00:00:00Z")
+    s = _c(
+        "s",
+        rank=2,
+        names_system=True,
+        commit_date="2026-04-01T00:00:00Z",
+        found_by="model",
+        review_status="unreviewed",
+    )
+    t = _c("t", rank=3, names_system=True, commit_date="2026-05-01T00:00:00Z")
+    edges = [("w", i) for i in "pqrst"]
+    g = order([w, p, q, r, s, t], edges).groups[0]
+    # rank, then review, then naming the system, then newest; never by id alone
+    assert g.order == ("w", "q", "p", "r", "s", "t")
+
+
+def test_a_chain_of_edges_is_one_group():
+    a, b, c = _c("a", rank=1), _c("b", rank=2), _c("c", rank=3)
+    res = order([a, b, c], [("a", "b"), ("b", "c")])
+    assert len(res.groups) == 1
+    assert res.groups[0].members == ("a", "b", "c")
+    assert res.groups[0].winner == "a"
+
+
+def test_recency_reads_the_time_zone():
+    # 10:00 UTC is later than 12:00 at +05:00 (07:00 UTC); read without the offset it is earlier.
+    a = _c("a", commit_date="2026-01-01T10:00:00+00:00")
+    b = _c("b", commit_date="2026-01-01T12:00:00+05:00")
+    g = order([a, b], [("a", "b")]).groups[0]
+    assert (g.winner, g.decided_by) == ("a", "recency")
+
+
+@pytest.mark.parametrize("path", CASES, ids=lambda p: p.stem)
+def test_no_winner_means_reported(path):
+    pieces, edges, _ = _build(path)
+    for g in order(pieces, edges).groups:
+        assert g.winner is not None or g.reported
+
+
+def test_lone_winner_named_by_its_latest_deciding_level():
+    # w beats a on rank and b on date (b has no rank): the date was needed, so recency decided.
+    w = _c("w", rank=1, commit_date="2026-03-01T00:00:00Z")
+    a = _c("a", rank=2, commit_date="2026-04-01T00:00:00Z")
+    b = _c("b", commit_date="2026-01-01T00:00:00Z")
+    g = order([w, a, b], [("w", "a"), ("w", "b")]).groups[0]
+    assert (g.winner, g.decided_by) == ("w", "recency")
+
+
+def test_a_piece_that_lost_a_pair_is_not_narrowed_back_in():
+    # c is the newest, but it lost to a on rank and to b on naming the system. a and b both won
+    # their pairs; between them only the date applies, and b is newer.
+    a = _c("a", rank=1, commit_date="2026-01-01T00:00:00Z")
+    b = _c("b", names_system=True, commit_date="2026-02-01T00:00:00Z")
+    c = _c("c", rank=2, names_system=False, commit_date="2026-03-01T00:00:00Z")
+    g = order([a, b, c], [("a", "c"), ("b", "c")]).groups[0]
+    assert (g.winner, g.decided_by) == ("b", "recency")
+    assert not g.reported
