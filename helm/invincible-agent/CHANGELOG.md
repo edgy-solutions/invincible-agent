@@ -1,21 +1,33 @@
 # invincible-agent helm chart — changelog
 
-## 0.4.105 — not yet cut
+## 0.4.105 — 2026-12-23
 
-**Opened after the 0.4.104 cut (#876, `acceab4e`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.104 section. `Chart.yaml` stays at 0.4.104 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
-
-**Landed since 0.4.104, in the order they land.** Each merges at a head that carries gov's approval.
+**0.4.105 is 0.4.104 (`acceab4e`) plus the 12 merges below, `acceab4e..8a083a20`, in the order they landed.** Each merged at a head that carried gov's approval, except #877, which changes only this file and merged on gov's read. The architect set the order, via Chris.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
-| | #873 | at merge | Lane 1 | The ontology declares `mesh:PlaybookArtifact` |
-| | #872 | at merge | sdk | One record of what the embedding endpoint served |
-| | #874 | at merge | sdk | Registration refusal test: the fake transport has a result type |
-| | #881 | at merge | Lane 1 | The ontology declares the document, STEP AP242 and DXF kinds' output classes |
-| | #882 | at merge | Lane 1 | cortex-ui re-pinned to master at e8d9aed1 (#85) |
-| | #879 | at merge | sdk | The registrar makes one embedding request at start |
-| | #884 | at merge | sdk | The fleet pins iagent-mesh v0.9.34 |
-| | #889 | at merge | build-linux | A lifecycle status carries exactly one as-of; both ADR-0065 records are sealed to the Part |
+| 1 | #877 | `eb91db70` | Lane 1 | This file only: 0.4.105 opens as not yet cut |
+| 2 | #878 | `0793f4d2` | Lane 1 | Publish RouteDecision as a named component in the BFF OpenAPI document |
+| 3 | #836 | `1fcd65d2` | fin | period_count counts the periods read, not the calendar |
+| 4 | #873 | `377fa413` | Lane 1 | The ontology declares `mesh:PlaybookArtifact` |
+| 5 | #872 | `203f4b49` | sdk | One record of what the embedding endpoint served |
+| 6 | #874 | `3b3cb780` | sdk | Registration refusal test: the fake transport has a result type |
+| 7 | #881 | `a26e8956` | Lane 1 | The ontology declares the document, STEP AP242 and DXF kinds' output classes |
+| 8 | #880 | `46db629d` | fin | An empty window is refused over the seed, as over the asset |
+| 9 | #882 | `06f6ba72` | Lane 1 | cortex-ui re-pinned to master at e8d9aed1 (#85) |
+| 10 | #879 | `ed278f4a` | sdk | The registrar makes one embedding request at start |
+| 11 | #884 | `365c5e8a` | sdk | The fleet pins iagent-mesh v0.9.34 |
+| 12 | #888 | `8a083a20` | Lane 74 | The six fixed walks of the explain-and-graph action, as a pure module |
+
+**Cortex:** cortex-ui master at `e8d9aed1` (#85), index `3e8533e0` (0.4.104 had master `0b348076`, index `48ba7cd8`).
+
+**Before the roll:** Lane 1 shows Chris the rendered diff against the live release and rolls only on his yes. 0.4.105 adds no Topaz manifest change and no seed step. 0.4.104's Topaz hand steps (#868: the manifest that declares `page_reader`, then grant_sync from a tree that contains #868) were not finished when this was cut. They are owed before whichever of 0.4.104 and 0.4.105 rolls first, in the same order. Lane 1 tells OpenDDIL lane 02 when the roll starts and ends.
+
+**After the roll:** the six-leg check, and word to perf, cortex, fin and saf that the release is live.
+
+**Upgrade notes:** every pod restarts on the chart bump. The frontend pod rolls to the `3e8533e0` digest (#882). `domainBroker.meshSdkVersion` moves to v0.9.34 with the fleet (#884). Each registrar start now sends one short embedding request, and the first registration after the endpoint's served model changes re-embeds the rows that record a different one (#879). The classes #873 and #881 declare reach the cluster only with the next ontology refresh, which waits for its own authorization.
+
+**Not in 0.4.105:** the S1000D rename (#883), which waits for a doc-tools release that carries the rename on both of its rows and pairs with a later cut. Also out: fin's #885, the SDK's #887, #893 and #899, the lane-rows PR #894, and #847 and #848, which wait for perf's measurements.
 
 - **The ontology declares `mesh:PlaybookArtifact`** (Lane 1, #873; the architect via Chris, U6 2026-12-18, ordered 2026-12-20). `setup/ontologies/mesh_system.ttl` declares the class doc-tools' `playbook` row names as its output, as a subclass of `prov:Entity`, outside the ContentKind tree, because a playbook arrives by clone, not at the ingestion door. Ontology only, and no chart values change. The class reaches the cluster with the next ontology refresh, which waits for its own authorization. It does not lift the playbook kind's hold, and it does not add the kind's overlay row.
 
@@ -31,7 +43,8 @@
 
 - **The fleet pins `iagent-mesh` v0.9.34** (sdk, #884; the architect via Chris, 2026-12-22, third in the 0.4.105 order). Seventeen pyprojects, their locks and `domainBroker.meshSdkVersion` move from v0.9.33; every lock resolves to the commit the tag names. The graph adapter defines the three reads 0.9.34 adds (`ancestors_batch`, `not_offered`, `labels_for`), person-only, and no route calls them yet. The capability map lists the three interfaces 0.9.34 adds. No engine returns anything different.
 
-- **A lifecycle status carries exactly one as-of** (build-linux, #889; the architect via Chris, ordered 2026-12-22; ADR-0065 slice C, ruling 3). `setup/ontologies/product_structure_extension.ttl` gives `ps:LifecycleStatus` a restriction of exactly one `ps:asOf`, where the as-of was a sentence in a comment. `ps:asOf` keeps no domain, because it dates every assertion in the file. A new seal checks that `lifecycle_status` and `ltb_decision` hang off `ps:Part` and nothing else, and that their fields match iagent-mesh's `LifecycleStatus` and `LtbDecision`. Ontology and tests only, and no chart values change. Neither record is writable yet. The restriction reaches the cluster with the next ontology refresh, which waits for its own authorization.
+**Known issues:**
+- **A question with several parts is routed to one action**, as in 0.4.104.
 
 ## 0.4.104 — 2026-12-21
 
