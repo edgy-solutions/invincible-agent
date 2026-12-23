@@ -1,10 +1,17 @@
 # ADR-0045 — Engine F: finance verbs over standard ontologies
 
-**Status:** Accepted (2026-08-28). **Build sequencing: post-planning-engine.** Nothing here starts
-until the canvas chain closes, and §7's blocker lands before any verb is written.
+**Status:** Accepted (2026-08-28). **Built.** The engine landed on 2026-08-29 (`ab71e0706`). The
+six verbs route, refuse and return rows, and the Amendment 2026-08-29 below says so the day after.
+An instance slot is filled by name through `mesh:resolveInstance`, for which the engine registers
+its own provider (`/resolve_instance`). *Status note, 2026-12-22, read from master `365c5e8a5`:* the
+build-sequencing sentence and the Blocked-on paragraph below are kept as the 2026-08-28 record and
+no longer describe the engine. The plan item they name is platform work with consumers beyond
+finance. Its front matter still reads `status: open`, and this note does not close it.
+**Build sequencing (2026-08-28):** post-planning-engine. Nothing here starts until the canvas chain
+closes, and §7's blocker lands before any verb is written.
 **Date:** 2026-08-28
 **Deciders:** Architect
-**Blocked-on:** plan item `[[slot-resolution-entities-in-the-resolver-substrate]]` — see §7. This is
+**Blocked-on (2026-08-28):** plan item `[[slot-resolution-entities-in-the-resolver-substrate]]` — see §7. This is
 a hard block, not a preference: Engine F's flagship question carries an instance slot, and building
 six verbs before the slot picker exists means building six verbs that route to
 `NO_VERB_CLASSIFIED`.
