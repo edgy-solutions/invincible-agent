@@ -418,6 +418,17 @@ now picks the verb through `/classify_predicate` and no longer calls `/search_pr
 line for a person's question comes from the classifier, with its confidence and its reasoning
 (`tests/routing/test_the_classifier_writes_its_routing_decision.py`).
 
+**The line does not cover every question.** Engine O writes one line for each `/classify_predicate`
+request it receives. The supervisor sends no request in three cases, so there is no line:
+
+- the subject came back `UNKNOWN`;
+- no verb is available for the subject, either because none exists or because the caller's domains
+  exclude them all;
+- the turn answers an earlier ask, and the route is carried over from it (`pre_resolved`).
+
+A request that never reaches Engine O leaves no line either. In all of these the supervisor's own
+routing record says `classify_called: false`.
+
 **What Phase 2 named, and what stands in its place:**
 
 | Phase 2 item | in its place | disposition |
@@ -426,7 +437,7 @@ line for a person's question comes from the classifier, with its confidence and 
 | checking a new registration for flipped routes | staged measured runs before a prompt changes, the last over the 563 questions (R-129), and a CI check that two actions offered together share no phrasing (`.github/workflows/co-offered-phrasing.yml`) | **dropped** in the registrar |
 | `/internal/canary_pulse` and a job every five minutes | nothing runs on a schedule | **not replaced.** See below |
 | the `routing_decisions` table | the audit line | **stays deferred**, on the triggers in "Implementation status" |
-| refusing to route below a score margin | ADR-0033's ask, which fires on a missing slot or an ambiguous subject | **dropped.** The margin is between search scores. The classifier now picks the verb and can pick one the search ranked lower, so a small margin no longer means an unsure choice |
+| refusing to route below a score margin | a threshold on the classifier's confidence: below `PREDICATE_FALLBACK_SCORE_THRESHOLD` (default 0.40) the supervisor sends the question to Engine A as `low_confidence`. Separately, ADR-0033's ask fires on a missing slot or an ambiguous subject | **dropped.** The margin is between search scores. The classifier now picks the verb and can pick one the search ranked lower, so a small margin no longer means an unsure choice |
 
 **Two differences from the text above.** The measurement covers the whole route (subject, verb,
 slots), not only `/search_predicates`. It also calls the model, so it runs when someone starts it, on
@@ -440,4 +451,5 @@ not withdraw that requirement, and it is not met. If it is built, it reads ancho
 committed sets and adds no `expected_questions` field to a registration.
 
 ADR-0016 (§5 and its revisit triggers) and ADR-0017 cite the `routing_decisions` table and the canary
-as future work. Those references now mean the audit line and the unmet ADR-0019 requirement.
+as future work. Those references now mean the audit line, with the gaps listed above, and the unmet
+ADR-0019 requirement.

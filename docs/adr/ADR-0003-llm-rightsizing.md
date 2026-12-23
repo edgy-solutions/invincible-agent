@@ -168,7 +168,7 @@ This ADR sets the **pattern**; the rollout is incremental:
 ## Amendment 2026-12-22: phases 2 and 3 under the names the code uses
 
 Read from master `8a083a20`. The decision stands: a model is chosen per kind of work, by a setting,
-never per engine and never in code. The text above is kept as the 2026-05-29 record. Two of its
+never per engine and never in code. Two settings do not follow it yet, listed under "Exceptions". The text above is kept as the 2026-05-29 record. Two of its
 settings, `BAML_LLM_MODEL` and `EMBEDDER_MODEL`, were never added, and no code or chart value reads
 either name.
 
@@ -177,7 +177,7 @@ either name.
 | Agent reasoning | `SMOLAGENTS_MODEL` | as decided |
 | mem0 fact extraction | `MEM0_LLM_MODEL` | as decided (phase 1) |
 | Structured output (BAML) | `OLLAMA_MODEL` or `OPENAI_MODEL`, by provider, then `SMOLAGENTS_MODEL` (`agent_fleet/llm_utils.py`) | **phase 2 is not met as written** |
-| Embedding | `LLM_EMBED_MODEL`, default `nomic-embed-text` (`agent_fleet/utils/embed.py`) | **phase 3 is met under this name** |
+| Embedding | `LLM_EMBED_MODEL`, default `nomic-embed-text` (`agent_fleet/utils/embed.py`) | **phase 3 is met under this name**, with one exception below |
 | mem0's embedding | `MEM0_EMBEDDER_MODEL`, then `LLM_EMBED_MODEL` | added since |
 
 **Phase 2.** `OLLAMA_MODEL` and `OPENAI_MODEL` name a provider, not a class of work. An engine that
@@ -200,3 +200,12 @@ foresee:
   comparable, even at the same dimension. "Switch one env var" does not hold for this class.
 - **A vector is recorded under the model that served it**, as the endpoint's reply names it, not
   under the name that was asked for.
+
+**Exceptions.** Both are owed work, and this amendment does not approve either as a pattern:
+
+- **`OLLAMA_EMBED_MODEL`** names the embedding model for the demo manuals collection.
+  `scripts/seed_weaviate_manuals.py`, which the chart's demo seed job runs, reads it when it sets up
+  the collection's vectorizer. Its default is also `nomic-embed-text`, so the two agree today.
+  Changing `LLM_EMBED_MODEL` alone leaves that collection on the old model.
+- **`SWARMS_MODEL`** names the model for one engine, the scraper
+  (`agent_fleet/swarms_scraper/main.py`; the chart sets it under `engineC`).
