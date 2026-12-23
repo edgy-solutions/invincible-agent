@@ -56,6 +56,27 @@ ORDER BY hops ASC
 RETURN scope.uri AS uri, scope.label AS label, hops
 """
 
+#: `ancestors_batch`'s one statement: `main.py`'s `_CLASS_CHAIN_CYPHER` with the hop bound
+#: templated. The conformance test holds the two equal at the route's own bound.
+ANCESTORS_BATCH_CYPHER = """
+MATCH (c:OntologyClass)
+WHERE c.uri IN $uris
+OPTIONAL MATCH (c)-[:subClassOf*0..$MAXHOPS$]->(a:OntologyClass)
+RETURN c.uri AS uri, collect(DISTINCT a.uri) AS chain
+"""
+
+#: `not_offered`'s one statement: `not_offered.py`'s `NOT_OFFERED_CYPHER`, held equal by test.
+NOT_OFFERED_CYPHER = (
+    "MATCH (:OntologyClass)-[r]->(:OntologyClass) "
+    "WHERE r.iri IS NOT NULL AND r.offered = false "
+    "RETURN DISTINCT r.iri AS verb_iri"
+)
+
+#: `labels_for`'s one statement: the input-declared label read in `main.py`, held equal by test.
+LABELS_FOR_CYPHER = (
+    "MATCH (c:OntologyClass) WHERE c.uri IN $uris RETURN c.uri AS uri, c.label AS label"
+)
+
 #: `verbs_for`'s one statement: LEG 1 (coverage) of `main.py`'s `_FIND_COMPAT_VERBS_CYPHER`, the
 #: route's own rule, so the route can move onto this method without changing an answer. The
 #: conformance test holds the two equal with comments stripped; `main.py` keeps the commentary.
@@ -280,6 +301,69 @@ class Neo4jGraph:
             return MeshResult.failed(f"ancestors: max_hops must be an int in [{lo}, {hi}]")
         cypher = ANCESTORS_CYPHER.replace("$MAXHOPS$", str(max_hops))
         return self._read("ancestors", cypher, subject_uri=iri)
+
+    def ancestors_batch(
+        self, initiator: Initiator, iris: Sequence[str], *, max_hops: int
+    ) -> MeshResult:
+        """The `subClassOf` chain for many IRIs in one read (SDK 0.9.34).
+
+        Rows are `{"iri", "chain"}`: the class itself first, then its ancestors. An IRI with no
+        `OntologyClass` node yields no row and is never echoed. An empty `iris` is a caller bug
+        and raises `ValueError` before any read. No route calls this yet.
+        """
+        self._require_person(initiator, "ancestors_batch")
+        asked = [str(i) for i in iris if i]
+        if not asked:
+            raise ValueError("ancestors_batch: iris is empty")
+        lo, hi = PATH_HOP_BOUNDS
+        if not isinstance(max_hops, int) or isinstance(max_hops, bool) or not lo <= max_hops <= hi:
+            return MeshResult.failed(f"ancestors_batch: max_hops must be an int in [{lo}, {hi}]")
+        cypher = ANCESTORS_BATCH_CYPHER.replace("$MAXHOPS$", str(max_hops))
+        read = self._read("ancestors_batch", cypher, uris=asked)
+        if read.outcome != "answered":
+            return read
+        rows = []
+        for r in read.rows:
+            own = r.get("uri")
+            if not own:
+                continue
+            own = str(own)
+            rest = [str(u) for u in (r.get("chain") or []) if u and str(u) != own]
+            rows.append({"iri": own, "chain": [own] + rest})
+        return MeshResult.answered(rows) if rows else MeshResult.empty()
+
+    def not_offered(self, initiator: Initiator) -> MeshResult:
+        """The verb IRIs registered with `offered = false` (SDK 0.9.34). Rows are `{"verb_iri"}`.
+
+        `empty` is checked-and-nothing-withheld; `failed` and `unreachable` are unread, and what
+        to do then is the caller's decision. No route calls this yet.
+        """
+        self._require_person(initiator, "not_offered")
+        read = self._read("not_offered", NOT_OFFERED_CYPHER)
+        if read.outcome != "answered":
+            return read
+        rows = [{"verb_iri": str(r["verb_iri"])} for r in read.rows if r.get("verb_iri")]
+        return MeshResult.answered(rows) if rows else MeshResult.empty()
+
+    def labels_for(self, initiator: Initiator, uris: Sequence[str]) -> MeshResult:
+        """Labels of `OntologyClass` nodes (SDK 0.9.34). Rows are `{"uri", "label"}`.
+
+        A URI that is not a class, or a class with no label, yields no row and is never echoed.
+        An empty `uris` raises `ValueError` before any read. No route calls this yet.
+        """
+        self._require_person(initiator, "labels_for")
+        asked = [str(u) for u in uris if u]
+        if not asked:
+            raise ValueError("labels_for: uris is empty")
+        read = self._read("labels_for", LABELS_FOR_CYPHER, uris=asked)
+        if read.outcome != "answered":
+            return read
+        rows = [
+            {"uri": str(r["uri"]), "label": str(r["label"])}
+            for r in read.rows
+            if r.get("uri") and r.get("label")
+        ]
+        return MeshResult.answered(rows) if rows else MeshResult.empty()
 
     def verbs_for(self, initiator: Initiator, subject: str, *, max_hops: int) -> MeshResult:
         """Predicates that can operate on `subject`, walking the ancestor chain.
