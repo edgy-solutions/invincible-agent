@@ -1,6 +1,7 @@
 # ADR-0036 — Config layering: seed, overlay, composition
 
-**Status:** Accepted (pattern + composition site). No overlay exists yet — written BEFORE the first one, so the pattern is doctrine rather than whatever the first deployment improvised.
+**Status:** Accepted (pattern + composition site). Written before the first overlay, so the pattern is doctrine rather than whatever the first deployment improvised.
+**Amended 2026-12-22:** overlays exist and compose at load time; §2's site is restated to load time through one shared composer per shape, and §3's properties bind the code. See the amendment.
 **Date:** 2026-08-03
 **Deciders:** Platform team
 **Related:**
@@ -118,3 +119,76 @@ withheld — *"eleven statuses, three seed entries deleted"* is reviewable and n
 3. **Do workflow definitions overlay at all,** or does work simply author its own? A process is
    arguably not a delta on someone else's process — unlike a vocabulary, where deltas are natural.
    Deferred to the first work-authored workflow.
+
+## Amendment 2026-12-22: composition moved to load time; the ADR follows on the site, the code follows on the properties
+
+**What exists.** Overlays exist now. A survey of master on 2026-12-22 found 18 loaders that
+compose a shipped seed with deployment overlays **at load time**, each from a directory search path
+named by an environment variable. None composes at the repo. Ten of them compose through five
+shared composers in the SDK (`iagent_mesh.declarations.compose_rows`, and the `compose` functions
+in `iagent_mesh.graph_manifest`, `iagent_mesh.ingest`, `iagent_mesh.task_kinds` and
+`iagent_mesh.systems_of_record`). The other eight carry merge code of their own:
+
+- `agent_fleet/finance_agent/fiscal_calendar.py` (`load_calendars`)
+- `agent_fleet/finance_agent/variance_selection.py` (`load_selections`)
+- `agent_fleet/finance_agent/instance_overlays.py` (`load_instances`)
+- `src/iagent/export_profiles.py`
+- `src/iagent/canvas_template.py`
+- `agent_fleet/safety_agent/measures.py` (`platform_programs`)
+- `policy/sync/capability_grant_sync.py` (`apply_capability_overlays`)
+- `agent_fleet/restate_analyst/workflow_definition.py` (`definition_dirs`), a search path with no
+  merge: a deployment's definition replaces the seed's by name.
+
+The status line's "No overlay exists yet" no longer holds, and §2's site was not followed.
+
+**The question: which moves, the ADR or the code? Both, on different clauses.**
+
+**The ADR moves on §2, the site.** §2 rejected composition at ingest for two reasons. Today's
+practice answers one of them and leaves the other owed:
+
+- *"N implementations of one law."* This was the stronger reason, and a shared composer answers
+  it. A loader that calls `compose_rows` has not learned layering; it is handed it. The objection
+  is to the eight loaders that compose for themselves, not to load time.
+- *"The ref must hash an artifact you can open."* This is still owed, and it is now a requirement
+  on the loader, not on CI. Where a decision record cites composed config by reference (as
+  `ruleset_ref` and `trust_table_ref` do), the reference is a content hash **of the composed
+  result**, and the composed result can be written out as a readable file on request. Graph host
+  does the first half: each composed graph has a content ref
+  (`iagent_mesh.graph_manifest.manifest_ref`). Its own comment, which says composition happens at
+  the repo, predates this amendment and is corrected when it is next touched. Config that no
+  record cites by reference owes neither.
+
+So §2 is restated: **composition happens at load time, through one shared composer per config
+shape, owned by the SDK. CI composition is no longer required.** The CI composition step listed in
+Consequences is withdrawn with it.
+
+**The code moves on §3, the properties.** §3's three properties are what made overlays safe, and
+they bind wherever composition happens:
+
+- **§3a, the same validation.** It holds at every loader surveyed but two. `platform_programs`
+  checks only that a value is non-empty, and a later overlay silently overwrites an earlier one.
+  The capability-grant overlay validates only in part.
+- **§3b, provenance carries the layer.** It holds at **none** of the shared composers. A composed
+  entry does not record which layer asserted it; the source survives only in error messages or a
+  side map. This is the property most worth building, and it is built once, in the SDK composer,
+  not eighteen times.
+- **§3c, deletion is expressible.** It holds in the shared composers (`deleted: true` tombstones a
+  seed row). It does not hold in the calendar, variance-selection, canvas-template or
+  platform-program loaders, where removing a seed entry means forking the seed. The
+  capability-grant overlay is add-only. Because it governs access, whether a grant overlay may
+  delete is decided under access review and not assumed here.
+
+**The order of work this implies** (not built by this amendment):
+
+1. Layer provenance in the SDK composers (§3b). This is an SDK change, reviewed there.
+2. Move the eight self-composing loaders onto a shared composer, or have each record why it can't.
+   `platform_programs` goes first, because it is the one that fails §3a.
+3. A composed-result hash wherever a decision record cites composed config (§2's second reason).
+
+**Open questions, answered by practice.**
+1. Granularity is **per row**: an overlay row replaces a seed row whole, keyed by name or id.
+   Nothing has asked for field-level merge.
+2. The composed artifact is **built fresh at each load, not committed**. The lean holds, and the
+   inspectable form is the readable output required above.
+3. Workflow definitions **do not overlay**. A deployment authors whole definitions, which replace
+   the seed's by name, as this question leaned.
