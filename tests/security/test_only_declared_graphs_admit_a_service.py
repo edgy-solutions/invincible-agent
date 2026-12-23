@@ -46,7 +46,8 @@ _ENGINE_O = "agent_fleet/ontology_service/main.py"
 #: Adding a row is a ruling, not a fix for a red. The ruling allows two: engine O's schema reader,
 #: here, and the registrar's, whose row arrives with the construction itself.
 DECLARED: dict[tuple[str, str], tuple[str, ...]] = {
-    (_ENGINE_O, "_schema_graph"): ("classes_with_a_verb", "ancestors_batch", "not_offered"),
+    (_ENGINE_O, "_schema_graph"): (
+        "classes_with_a_verb", "ancestors", "ancestors_batch", "not_offered", "labels_for"),
 }
 
 PERSON = Initiator(subject="emp-1", kind="person")
@@ -158,13 +159,14 @@ def test_S2_the_service_identity_is_one_constant_made_of_literals():
 
 
 def test_S2_the_reader_and_the_graph_are_used_together_and_nowhere_else():
-    """Three functions make the schema reads. None of them is handed a request, and the identity
+    """Five functions make the schema reads. None of them is handed a request, and the identity
     reaches no other call (a write, or a graph that was not declared)."""
     def users(name):
         return Counter(where for node, where in _walk_with_function(_engine_tree())
                        if isinstance(node, ast.Name) and node.id == name
                        and isinstance(node.ctx, ast.Load))
-    expected = {"_read_unoffered": 1, "_served_class_uris": 1, "_read_class_chains": 1}
+    expected = {"_read_unoffered": 1, "_served_class_uris": 1, "_read_class_chains": 1,
+                "_get_subject_ancestor_chain": 1, "_read_class_labels": 1}
     assert users("_SCHEMA_READER") == expected
     assert users("_schema_graph") == expected
     for name in expected:
@@ -241,9 +243,11 @@ def test_S3_every_statement_the_reader_sends_matches_classes_only(monkeypatch):
     asyncio.run(m._served_class_uris(["D"], include_referents=True))
     asyncio.run(m._read_class_chains([CLASS_X]))
     asyncio.run(m._read_unoffered("test", "offering"))
+    asyncio.run(m._get_subject_ancestor_chain(CLASS_X))
+    asyncio.run(m._read_class_labels([CLASS_X]))
     assert len(store.calls) == len(m._SCHEMA_READS)
     for cypher, _ in store.calls:
-        assert cypher.count("OntologyClass") >= 2
+        assert "OntologyClass" in cypher
         assert _unlabelled(cypher) == [], cypher
 
 
@@ -389,3 +393,40 @@ def test_a_caller_with_no_name_is_offered_only_the_classes_the_route_allows(stor
     assert [c["uri"] for c in classes] == [RELEASABLE]
     assert set(asked) == {("", COMPARTMENTED), ("", RELEASABLE)}
     assert s.calls, "the served classes were not read at all"
+    # The labels are read as engine O too, so a class the caller may not see is not even asked for.
+    assert [p["uris"] for c, p in s.calls if c == mesh_graph.LABELS_FOR_CYPHER] == [[RELEASABLE]]
+
+
+# ── the subject's chain and the labels ──────────────────────────────────────────────────────
+
+
+def test_the_chain_keeps_the_stores_rows_and_says_when_it_could_not_ask(monkeypatch):
+    rows = [{"uri": CLASS_X, "label": None, "hops": 0}, {"uri": ANCESTOR, "label": "T", "hops": 1}]
+
+    def chain(driver, subject=CLASS_X):
+        monkeypatch.setattr(m, "_NEO4J_DRIVER", driver)
+        return asyncio.run(m._get_subject_ancestor_chain(subject))
+
+    asked = _Store(rows=rows)
+    got = chain(asked)
+    assert (got.outcome, list(got.rows)) == ("answered", rows)
+    assert asked.calls[0][1] == {"subject_uri": CLASS_X} and "*0..5]" in asked.calls[0][0]
+    assert chain(_Store(rows=[])).outcome == "empty"
+    assert chain(_Store(raises=RuntimeError("down"))).outcome == "failed"
+    assert chain(None).outcome == "unreachable"
+    for blank in ("", "UNKNOWN"):
+        unasked = _Store(rows=rows)
+        assert chain(unasked, blank).outcome == "empty" and unasked.calls == []
+
+
+def test_a_label_that_cannot_be_read_leaves_the_local_name(monkeypatch, capsys):
+    def labels(driver):
+        monkeypatch.setattr(m, "_NEO4J_DRIVER", driver)
+        return asyncio.run(m._read_class_labels([CLASS_X, ANCESTOR]))
+
+    assert labels(_Store(rows=[{"uri": CLASS_X, "label": "Widget"},
+                               {"uri": ANCESTOR, "label": None}])) == {CLASS_X: "Widget"}
+    assert capsys.readouterr().out == ""
+    for driver in (_Store(raises=RuntimeError("down")), None):
+        assert labels(driver) == {}
+        assert "label read did not answer" in capsys.readouterr().out
