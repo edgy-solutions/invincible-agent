@@ -1,8 +1,9 @@
 """`Neo4jGraph.class_edges`: iagent-mesh-sdk #41's contract, held here until the pin carries it.
 
 The SDK's own check (`check_mesh_graph_class_edges_contract`) ships with the release that adds the
-method. The store below answers `CLASS_EDGES_CYPHER` from a small graph by the statement's shape;
-no Neo4j runs here.
+method. No Neo4j runs here. The store below answers from a small graph and takes only the hop bound
+from the text it is sent, so the tests that use it hold what the adapter does with rows.
+`test_the_statement_holds_the_clauses_the_contract_rests_on` holds the statement itself.
 """
 from __future__ import annotations
 
@@ -154,3 +155,26 @@ def test_the_nodes_and_the_edges_come_from_one_statement():
     _read(["ex:mum", "ex:child"], store, ancestors_of="ex:child", max_hops=8)
     assert store.calls == [
         (CLASS_EDGES_CYPHER.replace("$MAXHOPS$", "8"), ["ex:child", "ex:mum"], "ex:child")]
+
+
+@pytest.mark.parametrize("clause", [
+    # a class with no edges keeps its row; edges both ways; no neighbour that is not a class
+    "WHERE n.uri IN $uris\nOPTIONAL MATCH (n)-[r]-(m:OntologyClass)\nRETURN",
+    # up from the start, itself included, by `subClassOf` alone
+    ("MATCH p = (s:OntologyClass {uri: $ancestors_of})"
+     "-[:subClassOf*0..$MAXHOPS$]->(n:OntologyClass)\n"),
+    # never through a node that is not a class
+    "WHERE all(c IN nodes(p) WHERE c:OntologyClass)\n",
+    # each path gives its last edge, so between them the paths give every edge
+    "WITH n, last(relationships(p)) AS r\nRETURN",
+])
+def test_the_statement_holds_the_clauses_the_contract_rests_on(clause):
+    assert CLASS_EDGES_CYPHER.count(clause) == 1
+
+
+def test_both_halves_of_the_statement_return_the_same_columns():
+    asked, walk = CLASS_EDGES_CYPHER.split("UNION\n")
+    columns = ("RETURN n.uri AS uri, labels(n) AS labels,\n"
+               "       startNode(r).uri AS source, endNode(r).uri AS target, "
+               "type(r) AS relationship\n")
+    assert asked.endswith(columns) and walk.endswith(columns)
