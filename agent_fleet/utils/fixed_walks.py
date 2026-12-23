@@ -1,0 +1,375 @@
+"""The six fixed walks of the explain-and-graph action: a pure module.
+
+Architect ruling M5 (2026-12-22): fixed walks replace model-written graph queries. Each of the six
+aspects in ``ASPECTS`` is one FIXED walk over the pieces of
+``docs/architecture/manuals-and-playbooks-read-side.md`` ("page B"): what a read returns (§1), the
+gate on each piece (§2), and the partial notice (§4).
+
+What is NOT here: the store adapter, the edge names in the store, the ledger lookup, and precedence
+(page B §3). Page B §5 step 3 (engine E) supplies the reader behind ``PieceGraph`` and the ``Gate``
+callables, and calls ``walk``; step 4 (precedence) runs on the result. This module invents no store
+edge name: it speaks only the contract's relations, listed once in ``RELATIONS``.
+
+Entry ids are step 3's to supply, and only from gated resolution. ``walk`` raises ``ValueError``
+for an unknown aspect, a wrong entry count, an unknown entry id, or a READABLE entry of the wrong
+kind. Step 3's route answers every one of them with the same refusal, which names no kind and no
+id. A withheld entry raises nothing; it walks to nothing and is counted in the notice.
+
+A raise from ``can_read`` or from the ledger lookup withholds the piece and counts its source
+(fail closed). A raise from ``notice_class`` counts the source: "nothing" must be declared.
+
+No I/O, no network, no model, no store client.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Protocol
+
+KINDS = (
+    "section",
+    "procedure",
+    "step",
+    "warning",
+    "tool_mention",
+    "term_mention",
+    "chunk",
+    "canonical_tool",
+    "canonical_term",
+)
+_CANONICAL = frozenset({"canonical_tool", "canonical_term"})
+
+# The contract's relations. The store's edge names are step 3's to map; nothing here names one.
+HAS_PROCEDURE = "has_procedure"  # section -> procedure
+CONTAINS_STEP = "contains_step"  # procedure -> step
+REQUIRES_TOOL = "requires_tool"  # step -> tool_mention
+ATTACHES_TO = "attaches_to"  # warning -> step | procedure | section
+ALIGNS_TO = "aligns_to"  # mention -> canonical
+CONFLICTS_WITH = "conflicts_with"  # mention <-> mention, symmetric
+CHUNK_OF = "chunk_of"  # chunk -> section
+RELATIONS = (
+    HAS_PROCEDURE,
+    CONTAINS_STEP,
+    REQUIRES_TOOL,
+    ATTACHES_TO,
+    ALIGNS_TO,
+    CONFLICTS_WITH,
+    CHUNK_OF,
+)
+
+ASPECTS = ("meaning", "difference", "steps", "tools", "warnings", "contents")
+
+_ENTRY_KINDS = {
+    "meaning": ("term_mention",),
+    "difference": ("term_mention",),
+    "steps": ("procedure",),
+    "tools": ("procedure",),
+    "warnings": ("procedure", "section"),
+    "contents": ("chunk", "section"),
+}
+
+
+@dataclass(frozen=True)
+class Piece:
+    id: str
+    kind: str
+    source: str | None
+    text: str = ""
+    title: str = ""
+    position: int = 0
+    review_status: str | None = None
+    warning_type: str | None = None
+
+
+class PieceGraph(Protocol):
+    def out(self, piece_id: str, relation: str) -> list[Piece]: ...
+
+    def into(self, piece_id: str, relation: str) -> list[Piece]: ...
+
+    def get(self, piece_id: str) -> Piece | None: ...
+
+
+@dataclass
+class Gate:
+    can_read: Callable[[str], bool]
+    ledger_status: Callable[[Piece], str | None] | None = None
+    notice_class: Callable[[str], str] = lambda s: "count"
+
+
+@dataclass(frozen=True)
+class PartialNotice:
+    """The partial notice. It carries NO ids, titles or text.
+
+    It goes to the reader, never into the model's input (page B §4).
+    """
+
+    withheld_sources: int = 0
+    warning_withheld: bool = False
+    value_contested: bool = False
+
+
+@dataclass(frozen=True)
+class StepView:
+    step: Piece
+    warnings: tuple[Piece, ...]
+    tools: tuple[Piece, ...] = ()
+
+
+@dataclass(frozen=True)
+class WalkResult:
+    aspect: str
+    entries: tuple[str, ...]
+    pieces: tuple[Piece, ...]
+    steps: tuple[StepView, ...]
+    conflicts: tuple[tuple[str, str], ...]
+    marks: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    notice: PartialNotice = field(default_factory=PartialNotice)
+
+
+@dataclass(frozen=True)
+class _Decision:
+    admitted: bool
+    status: str | None = None
+    quiet: bool = False  # withheld under a "nothing" notice class
+
+
+def _by_position(pieces: Sequence[Piece]) -> list[Piece]:
+    return sorted(pieces, key=lambda p: (p.position, p.id))
+
+
+class _Walker:
+    def __init__(self, graph: PieceGraph, gate: Gate) -> None:
+        self.graph = graph
+        self.gate = gate
+        self._read: dict[str, bool] = {}
+        self._decided: dict[str, _Decision] = {}
+        self._sources: set[str] = set()
+        self._warning_withheld = False
+        self.served: dict[str, Piece] = {}
+
+    def _can_read(self, source: str) -> bool:
+        if source not in self._read:
+            try:
+                self._read[source] = bool(self.gate.can_read(source))
+            except Exception:  # fail closed, as a ledger failure does: withheld, and counted
+                self._read[source] = False
+        return self._read[source]
+
+    def _withhold(self, piece: Piece) -> _Decision:
+        quiet = False
+        if piece.source is not None:
+            try:
+                quiet = self.gate.notice_class(piece.source) == "nothing"
+            except Exception:  # an unknown class is counted: "nothing" must be said, not assumed
+                quiet = False
+            if not quiet:
+                self._sources.add(piece.source)
+        if not quiet and piece.kind == "warning":
+            self._warning_withheld = True
+        return _Decision(False, quiet=quiet)
+
+    def admit(self, piece: Piece) -> bool:
+        return self._decide(piece).admitted
+
+    def _decide(self, piece: Piece) -> _Decision:
+        if piece.id in self._decided:
+            return self._decided[piece.id]
+        self._decided[piece.id] = d = self._decide_once(piece)
+        return d
+
+    def _decide_once(self, piece: Piece) -> _Decision:
+        if piece.kind in _CANONICAL:
+            return _Decision(False, quiet=True)
+        if piece.source is None:
+            return self._withhold(piece)
+        if not self._can_read(piece.source):
+            return self._withhold(piece)
+        status = piece.review_status
+        if self.gate.ledger_status is not None:
+            try:
+                got = self.gate.ledger_status(piece)
+            except Exception:
+                return self._withhold(piece)
+            status = got if got is not None else status
+        if status == "rejected":
+            return _Decision(False, quiet=True)
+        return _Decision(True, status=status)
+
+    def admitted(self, pieces: Sequence[Piece]) -> list[Piece]:
+        return [p for p in pieces if self.admit(p)]
+
+    def serve(self, piece: Piece) -> None:
+        self.served.setdefault(piece.id, piece)
+
+    # Neighbours are filtered to the kind the walk serves BEFORE the gate, so the notice never
+    # counts a withheld piece that this aspect would not have shown (gov's read of #888).
+
+    def out(self, piece: Piece, relation: str, kind: str) -> list[Piece]:
+        """Admitted neighbours of one kind out of an admitted piece (a withheld one is never traversed)."""
+        if not self.admit(piece):
+            return []
+        return self.admitted([p for p in self.graph.out(piece.id, relation) if p.kind == kind])
+
+    def into(self, piece: Piece, relation: str, kind: str) -> list[Piece]:
+        if not self.admit(piece):
+            return []
+        return self.admitted([p for p in self.graph.into(piece.id, relation) if p.kind == kind])
+
+    # -- helpers -----------------------------------------------------------------------------
+
+    def warnings_for_step(self, step: Piece) -> list[Piece]:
+        groups: list[list[Piece]] = [self.into(step, ATTACHES_TO, "warning")]
+        for proc in self.into(step, CONTAINS_STEP, "procedure"):
+            groups.append(self.into(proc, ATTACHES_TO, "warning"))
+            for section in self.into(proc, HAS_PROCEDURE, "section"):
+                groups.append(self.into(section, ATTACHES_TO, "warning"))
+        out: list[Piece] = []
+        seen: set[str] = set()
+        for group in groups:
+            for w in _by_position(group):
+                if w.id not in seen:
+                    seen.add(w.id)
+                    out.append(w)
+        return out
+
+    def _step_views(self, proc: Piece, with_tools: bool) -> list[StepView]:
+        views = []
+        for step in _by_position(self.out(proc, CONTAINS_STEP, "step")):
+            self.serve(step)
+            warnings = self.warnings_for_step(step)
+            for w in warnings:
+                self.serve(w)
+            tools: list[Piece] = []
+            if with_tools:
+                tools = _by_position(self.out(step, REQUIRES_TOOL, "tool_mention"))
+                for t in tools:
+                    self.serve(t)
+            views.append(StepView(step, tuple(warnings), tuple(tools)))
+        return views
+
+    def _warnings_on(self, piece: Piece) -> None:
+        for w in _by_position(self.into(piece, ATTACHES_TO, "warning")):
+            self.serve(w)
+
+    def _procedure_warnings(self, proc: Piece) -> None:
+        self._warnings_on(proc)
+        for step in _by_position(self.out(proc, CONTAINS_STEP, "step")):
+            self._warnings_on(step)
+
+    def warnings(self, entry: Piece) -> None:
+        if entry.kind == "procedure":
+            self._procedure_warnings(entry)
+            for section in self.into(entry, HAS_PROCEDURE, "section"):
+                self._warnings_on(section)
+        else:
+            self._warnings_on(entry)
+            for proc in _by_position(self.out(entry, HAS_PROCEDURE, "procedure")):
+                self._procedure_warnings(proc)
+
+    def contents(self, entry: Piece) -> None:
+        if entry.kind == "chunk":
+            sections = self.out(entry, CHUNK_OF, "section")
+        else:
+            sections = [entry] if self.admit(entry) else []
+        for section in sections:
+            self.serve(section)
+            for proc in _by_position(self.out(section, HAS_PROCEDURE, "procedure")):
+                self.serve(proc)
+
+    def meaning(self, entry: Piece) -> None:
+        if not self.admit(entry):
+            return
+        found: dict[str, Piece] = {}
+        for canon in self.graph.out(entry.id, ALIGNS_TO):
+            if canon.kind not in _CANONICAL:
+                continue
+            aligned = [m for m in self.graph.into(canon.id, ALIGNS_TO) if m.kind == "term_mention"]
+            for m in self.admitted(aligned):
+                found.setdefault(m.id, m)
+        self.serve(entry)
+        for m in sorted(found.values(), key=lambda p: (p.source or "", p.id)):
+            self.serve(m)
+
+    def conflicts(self) -> tuple[list[tuple[str, str]], bool]:
+        pairs: set[tuple[str, str]] = set()
+        contested = False
+        for m in list(self.served.values()):
+            if m.kind != "term_mention":
+                continue
+            # The relation is symmetric, but a store may keep each edge one way only: read both.
+            both = self.graph.out(m.id, CONFLICTS_WITH) + self.graph.into(m.id, CONFLICTS_WITH)
+            for other in both:
+                if other.kind != "term_mention" or other.id == m.id:
+                    continue
+                d = self._decide(other)
+                if d.admitted:
+                    if other.id in self.served:
+                        pairs.add(tuple(sorted((m.id, other.id))))  # type: ignore[arg-type]
+                elif not d.quiet:
+                    contested = True
+        return sorted(pairs), contested
+
+    def notice(self, contested: bool) -> PartialNotice:
+        return PartialNotice(len(self._sources), self._warning_withheld, contested)
+
+    def marks(self) -> dict[str, tuple[str, ...]]:
+        out: dict[str, tuple[str, ...]] = {}
+        for p in self.served.values():
+            status = self._decided[p.id].status
+            marks = []
+            if status is None or status == "unreviewed":
+                marks.append("unreviewed")
+            if p.kind == "warning" and (p.warning_type == "proposed" or status == "proposed"):
+                marks.append("proposed")
+            if marks:
+                out[p.id] = tuple(marks)
+        return out
+
+
+def walk(aspect: str, entry_ids: Sequence[str], graph: PieceGraph, gate: Gate) -> WalkResult:
+    if aspect not in ASPECTS:
+        raise ValueError(f"unknown aspect {aspect!r}; the aspects are {ASPECTS}")
+    want = 2 if aspect == "difference" else 1
+    if len(entry_ids) != want:
+        raise ValueError(f"aspect {aspect!r} takes exactly {want} entry id(s), got {len(entry_ids)}")
+    w = _Walker(graph, gate)
+    entries = []
+    for eid in entry_ids:
+        piece = graph.get(eid)
+        if piece is None:
+            raise ValueError(f"unknown entry {eid!r}")
+        # The gate first: a withheld entry is never kind-checked, so no error names its kind.
+        # It walks to nothing and counts in the notice, as page B's "difference" asks.
+        if w.admit(piece) and piece.kind not in _ENTRY_KINDS[aspect]:
+            raise ValueError(
+                f"aspect {aspect!r} takes an entry of kind {_ENTRY_KINDS[aspect]}, got {piece.kind!r}"
+            )
+        entries.append(piece)
+
+    views: list[StepView] = []
+    if aspect in ("steps", "tools"):
+        entry = entries[0]
+        if w.admit(entry):
+            views = w._step_views(entry, with_tools=aspect == "tools")
+    elif aspect == "warnings":
+        w.warnings(entries[0])
+    elif aspect == "contents":
+        w.contents(entries[0])
+    else:
+        for entry in entries:
+            w.meaning(entry)
+
+    pairs: list[tuple[str, str]] = []
+    contested = False
+    if aspect in ("meaning", "difference"):
+        pairs, contested = w.conflicts()
+    return WalkResult(
+        aspect=aspect,
+        entries=tuple(e.id for e in entries if w.admit(e)),  # a withheld entry id is not echoed
+        pieces=tuple(w.served.values()),
+        steps=tuple(views),
+        conflicts=tuple(pairs),
+        marks=w.marks(),
+        notice=w.notice(contested),
+    )
