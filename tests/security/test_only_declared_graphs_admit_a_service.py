@@ -572,7 +572,8 @@ def test_a_label_that_cannot_be_read_leaves_the_local_name(monkeypatch, capsys):
 
     assert labels(_Store(rows=[{"uri": CLASS_X, "label": "Widget"},
                                {"uri": ANCESTOR, "label": None}])) == {CLASS_X: "Widget"}
-    assert capsys.readouterr().out == ""
+    assert labels(_Store(rows=[])) == {}
+    assert capsys.readouterr().out == "", "a class with no label is an answer, not an outage"
     for driver in (_Store(raises=RuntimeError("down")), None):
         assert labels(driver) == {}
         assert "label read did not answer" in capsys.readouterr().out
