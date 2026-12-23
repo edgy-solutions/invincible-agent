@@ -1657,6 +1657,29 @@ def test_one_writer_counts_a_swap_once_and_not_the_next_new_row():
     assert writer.embeds_after_swap == 1
 
 
+def test_one_writer_counts_each_row_it_re_embedded_after_a_swap():
+    client = _StubClient()
+    for row in ("r", "s"):
+        WeaviateVectorsWriter(client=client, embedder=_ServingEmbedder()).write(
+            _PERSON, collection="Scratch", id=row, text=f"text of {row}")
+    swapped = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    writer = WeaviateVectorsWriter(client=client, embedder=swapped)
+    for row in ("r", "s"):
+        assert writer.write(
+            _PERSON, collection="Scratch", id=row, text=f"text of {row}").outcome == "written"
+    assert writer.embeds_after_swap == 2
+
+
+def test_a_row_whose_text_changed_is_not_counted_as_a_swap():
+    """Its text, not the swap, is why it is embedded again (the writer's docstring says so)."""
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    swapped = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    writer, result = _write_once(client, swapped, text="another text")
+    assert result.outcome == "written"
+    assert writer.embeds_after_swap == 0 and writer.swapped_from is None
+
+
 def test_a_changed_dimension_behind_the_same_name_is_embedded_again():
     client = _StubClient()
     _write_once(client, _ServingEmbedder())

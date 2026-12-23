@@ -104,7 +104,9 @@ onward, never before it, and never for a row with no recorded identity.
 The writer counts, in ``embeds_after_swap``, each write that embedded again because the recorded
 served identity differs from the observed one, and stored the new vector. ``swapped_from`` and
 ``swapped_to`` keep the two identities of the last one. A write that could not embed is not
-counted: it is reported as written without a vector.
+counted: it is reported as written without a vector. Nor is a row whose text changed: it is
+embedded again because of its text, whatever model it was made under, so it is not counted
+as a swap.
 """
 
 from __future__ import annotations
