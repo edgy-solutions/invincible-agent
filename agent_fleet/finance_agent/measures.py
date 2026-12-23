@@ -69,6 +69,25 @@ OUTPUT_URI: dict[str, str] = {
     "fin_drill_rows":          FIN + "DrillRowPage",
 }
 
+#: WHICH MEASURE MODULE COMPUTED A BUILT-IN'S FIGURES, AT ITS OWN VERSION (ADR-0053 §5): two answers to one
+#: question must be distinguishable by which algorithm ran, so a figure that moved with a module bump is not
+#: read as a figure that moved with the data. The name is the module's own and the version is read from the
+#: module, never typed here. A verb that computes with no module (the lookups and the drill) has no entry.
+#: The verb-to-module pairs are typed; `test_a_built_in_names_its_method_version.py` derives them from this
+#: file's own calls and holds the two equal.
+METHOD_MODULE: dict[str, dict[str, str]] = {
+    fn: {"name": mod.__name__.rsplit(".", 1)[-1], "version": mod.VERSION}
+    for fn, mod in (
+        ("fin_variance_analysis",   decomposition_policy),
+        ("fin_eac_calculation",     eac_formulas),
+        ("fin_eac_comparison",      eac_formulas),
+        ("fin_performance_indices", index_series),
+        ("fin_burn_rate",           burn_series),
+        ("fin_variance_drivers",    variance_driver_ranking),
+        ("fin_funding_status",      funding_grid),
+    )
+}
+
 
 def _money(d: Decimal) -> Decimal:
     """Money to the cent. Rates and ratios are NOT quantized — a ratio is a factor, not an
