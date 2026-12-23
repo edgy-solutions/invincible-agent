@@ -154,3 +154,6 @@ def test_the_one_class_statement_seeks_the_class_and_names_an_unnamed_provider()
     assert one_params == {"verb": "mesh:v", "subject_uri": INSTANCE_CLASS}
     assert every_params == {"verb": "mesh:v"}
     assert all("coalesce(r.provider, type(r)) AS provider" in c for c in (one, every))
+    # Without it the person's token would go to the endpoint of every verb on the class. The store
+    # above does not look at the verb, so only this line would notice.
+    assert all("WHERE r.iri = $verb\n" in c for c in (one, every))
