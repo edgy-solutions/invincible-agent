@@ -22,7 +22,9 @@ This test refuses that too; an example that must stay is an entry in ALLOWED, wi
 Known limits. The scan reads literals, never values:
 - a URN assembled from names is not found: an f-string or `+` whose platform, name or
   environment is a module constant, a `.format()` call, or `%` formatting. A constant that holds
-  a whole URN is found, at its own literal.
+  a whole URN is found, at its own literal. Nor is a URN whose parts are joined by anything
+  but adjacency or `+` between bare literals: a bracketed part (`("head") + "tail"`),
+  `"".join([...])`, or `+=` onto a name.
 - the environment part is matched in capitals only (`PROD`, `DEV`, ...), as DataHub writes its
   fabric types; a lowercase environment is not matched.
 """
@@ -140,9 +142,15 @@ def find_complete_dataset_urns(root: Path) -> tuple[set[tuple[str, str]], int]:
     return found, read
 
 
+def refused(found: set[tuple[str, str]], allowed=ALLOWED) -> list[tuple[str, str]]:
+    """The (file, URN) pairs found that no ALLOWED entry covers. An entry covers its own URN in
+    its own file, never the file: a second URN in an allowed file is still refused."""
+    return sorted(found - set(allowed))
+
+
 def test_no_engine_source_names_a_complete_dataset_urn():
     found, _ = find_complete_dataset_urns(REPO)
-    new = sorted(found - set(ALLOWED))
+    new = refused(found)
     assert not new, (
         "ADR-0014 Rule 1: an engine does not carry a dataset's URN; it asks the catalogue. "
         f"Found: {new}"
@@ -182,6 +190,8 @@ def test_the_six_urns_the_adr_removed_would_be_refused():
         "urn:li:dataset:(",
         "urn:li:dataset:(urn:li:dataPlatform:{platform},{name},{env})",
         "urn:li:dataset:(urn:li:dataPlatform:s3,{name},PROD)",
+        "urn:li:dataset:(urn:li:dataPlatform:{platform},gold.a.b,PROD)",
+        "urn:li:dataset:(urn:li:dataPlatform:s3,<name>,PROD)",
         "urn:li:dataset:(<platform>,<name>,<env>)",
         "urn:li:dataset:(platform,name,env)",
         "urn:li:mlModel:(urn:li:dataPlatform:mesh,engine_docs,PROD)",
@@ -189,6 +199,14 @@ def test_the_six_urns_the_adr_removed_would_be_refused():
 )
 def test_a_prefix_or_a_template_is_not_a_complete_urn(text):
     assert not COMPLETE_DATASET_URN.findall(text)
+
+
+def test_an_allowed_file_is_refused_a_second_urn():
+    """ALLOWED is keyed by (file, URN): the entry keeps its own URN and nothing else in that file."""
+    (path, kept), = ALLOWED
+    other = COMPLETE_DATASET_URN.findall(ADR.read_text(encoding="utf-8"))[0]
+    assert other != kept
+    assert refused({(path, kept), (path, other)}) == [(path, other)]
 
 
 def _tree(tmp_path: Path, files: dict[str, str]) -> Path:
