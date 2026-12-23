@@ -3181,7 +3181,7 @@ async def _resolve_instance(
     # PN-8802 is safety#SafetyCriticalItem (engine_safety_sustainment) and pcn#Component
     # (engine_o_sustainment); the first is a subclass of the second, so it is one part seen
     # twice, not two readings. The chain is read from the ontology (same reach as
-    # `_CLASS_CHAIN_CYPHER`) ONLY when more than one class is present. A graph failure leaves
+    # `/find_compatible_verbs`) ONLY when more than one class is present. A graph failure leaves
     # `_chains` empty: nothing narrows and today's `ambiguous_in_domain` stands, with the
     # axis status on it saying the read was unavailable.
     _classes = sorted({c.class_uri for c in candidates if c.class_uri})
@@ -3396,13 +3396,30 @@ def _local_name(uri: str) -> str:
     return uri.rsplit("#", 1)[-1].rsplit("/", 1)[-1]
 
 
+#: ENGINE O READING ITS OWN SCHEMA, AS ITSELF (saf's ruling 2, 2026-12-23). The identity is this
+#: engine's own registration identity, fixed here and never taken from a request: these reads fill
+#: answers every caller shares, so a person's name on them would be decorative. What a caller may
+#: SEE is decided where it always was, by the route's own per-class check on what comes back.
+_SCHEMA_READER = Initiator(subject="svc:engine-o", kind="service")
+
+#: The reads made through it, and nothing else. A read of instance data can never be added: the
+#: adapter refuses any name outside the SDK's service-readable list.
+_SCHEMA_READS = ("classes_with_a_verb", "ancestors_batch", "not_offered")
+
+
+def _schema_graph() -> Neo4jGraph:
+    """The one graph that admits `_SCHEMA_READER`. Built over the driver as it is NOW: `lifespan`
+    sets the driver after this module loads."""
+    return Neo4jGraph(driver=_NEO4J_DRIVER, service_reads=_SCHEMA_READS)
+
+
 async def _read_unoffered(where: str, effect: str) -> frozenset:
     """The set of not-offered action IRIs. A failed or missing read is empty (and warned once).
 
     The setting only tidies the model's list, it is not a permission, so a failure offers everything.
     """
     unoffered = (
-        await asyncio.to_thread(_not_offered.read_not_offered, _NEO4J_DRIVER)
+        await asyncio.to_thread(_not_offered.read_not_offered, _schema_graph(), _SCHEMA_READER)
         if _NEO4J_DRIVER else None
     )
     if unoffered is None:
@@ -3538,26 +3555,10 @@ except ImportError:  # pragma: no cover - import path differs by runtime
 #: The `*0..5` walk mirrors `/find_compatible_verbs` exactly: a class is served when IT or an
 #: ANCESTOR carries a verb, because that is the walk the router will perform next. A filter
 #: with a different reach than the consumer it feeds would drop classes that do route.
-_SERVED_CLASSES_CYPHER = """
-MATCH (c:OntologyClass)-[:subClassOf*0..5]->(anc:OntologyClass)
-MATCH (anc)-[r]->(:OntologyClass)
-WHERE r.iri IS NOT NULL
-  AND coalesce(r.endpoint_url, '') <> ''
-  AND (
-    size($domains) = 0
-    OR coalesce(r.domains, []) = []
-    OR any(d IN r.domains WHERE d IN $domains)
-  )
-RETURN DISTINCT c.uri AS uri
-UNION
-MATCH (c:OntologyClass)-[:subClassOf*1..5]->(m:OntologyClass)
-WHERE m.uri = $referent_root
-RETURN DISTINCT c.uri AS uri
-"""
-
-#: Declared exemption: groundable on purpose, served by no verb. See mesh:ResolvableReferent
-#: in mesh_system.ttl for why the marker is a subClassOf edge rather than an annotation.
-_RESOLVABLE_REFERENT_ROOT = "http://invincible-agent/mesh#ResolvableReferent"
+#:
+#: THE STATEMENT IS `CLASSES_WITH_A_VERB_CYPHER` in `utils/mesh_graph.py`, with the declared
+#: exemption (groundable on purpose, served by no verb: mesh:ResolvableReferent in
+#: mesh_system.ttl) beside it.
 
 #: (domains-key) -> (expiry, frozenset). Verb edges change only at registration, so a short
 #: TTL is ample and keeps a per-request graph walk off the hot path.
@@ -3611,36 +3612,23 @@ async def _served_class_uris(domains: list, include_referents: bool = False) -> 
     if not _NEO4J_DRIVER:
         return frozenset()
 
-    def _run() -> set:
-        with _NEO4J_DRIVER.session() as session:
-            rows = session.run(
-                _SERVED_CLASSES_CYPHER,
-                domains=list(domains or []),
-                # None matches no node, so the UNION contributes nothing -- the reach
-                # changes without a second query to keep in step.
-                referent_root=_RESOLVABLE_REFERENT_ROOT if include_referents else None,
-            )
-            return {str(r["uri"]) for r in rows if r["uri"]}
-
-    try:
-        served = frozenset(await asyncio.to_thread(_run))
-    except Exception as exc:  # noqa: BLE001
-        print(f"[Engine O] productive-option gate: served-class lookup failed "
-              f"({type(exc).__name__}) — NOT filtering this request")
+    read = await asyncio.to_thread(
+        _schema_graph().classes_with_a_verb, _SCHEMA_READER, list(domains or []),
+        include_referents=include_referents)
+    if read.outcome in ("failed", "unreachable"):
+        print(f"[Engine O] productive-option gate: served-class lookup did not answer "
+              f"({read.detail}) — NOT filtering this request")
         return frozenset()
+    # `empty` is an answer (no class is served in these domains) and is cached like any other.
+    served = frozenset(str(r["uri"]) for r in read.rows if r.get("uri"))
     _SERVED_CACHE[key] = (now + _SERVED_TTL_S, served)
     return served
 
 
-#: One batched walk for a whole response: each distinct class URI -> itself + its ancestors, the
-#: same `*0..5` reach as `_SERVED_CLASSES_CYPHER` and `/find_compatible_verbs`. A different
-#: reach would let a slot admit a subclass the router then cannot route.
-_CLASS_CHAIN_CYPHER = """
-MATCH (c:OntologyClass)
-WHERE c.uri IN $uris
-OPTIONAL MATCH (c)-[:subClassOf*0..5]->(a:OntologyClass)
-RETURN c.uri AS uri, collect(DISTINCT a.uri) AS chain
-"""
+#: The reach of the class-chain read, the same `*0..5` as the served-class walk and
+#: `/find_compatible_verbs`. A different reach would let a slot admit a subclass the router then
+#: cannot route.
+_CLASS_CHAIN_HOPS = 5
 
 
 async def _attach_class_chains(candidates: list) -> list:
@@ -3666,32 +3654,22 @@ async def _attach_class_chains(candidates: list) -> list:
 
 
 async def _read_class_chains(uris) -> tuple[dict[str, list[str]], str]:
-    """One batched `_CLASS_CHAIN_CYPHER` read: class -> [itself, then its ancestors].
+    """One batched `ancestors_batch` read: class -> [itself, then its ancestors].
 
-    Returns `(chains, "read")`, or `({}, "unavailable")` when there is no driver or the query
-    raises (one line naming the exception type). NEVER RAISES. A class with no node is simply
-    absent from `chains`; nothing is invented.
+    Returns `(chains, "read")`, or `({}, "unavailable")` when there is no driver or the store
+    does not answer (one line saying why). A class with no node is simply absent from `chains`;
+    nothing is invented.
     """
     uris = sorted({str(u) for u in uris if u})
     if not uris or not _NEO4J_DRIVER:
         return {}, "unavailable"
-
-    def _run() -> dict:
-        with _NEO4J_DRIVER.session() as session:
-            rows = session.run(_CLASS_CHAIN_CYPHER, uris=uris)
-            return {str(r["uri"]): [str(u) for u in (r["chain"] or []) if u] for r in rows}
-
-    try:
-        raw = await asyncio.to_thread(_run)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[Engine O] class-chain lookup failed ({type(exc).__name__}) — "
+    read = await asyncio.to_thread(
+        _schema_graph().ancestors_batch, _SCHEMA_READER, uris, max_hops=_CLASS_CHAIN_HOPS)
+    if read.outcome in ("failed", "unreachable"):
+        print(f"[Engine O] class-chain lookup did not answer ({read.detail}) — "
               f"candidates go out without class_chain")
         return {}, "unavailable"
-    chains: dict[str, list[str]] = {}
-    for own, chain in raw.items():
-        if chain:
-            chains[own] = [own] + [u for u in chain if u != own]
-    return chains, "read"
+    return {r["iri"]: list(r["chain"]) for r in read.rows}, "read"
 
 
 def _unadmitted_pool_msg(candidates: list[dict]) -> str:
