@@ -1,9 +1,11 @@
 # ADR-0052 — Customer data enters through `dlt` → DataHub, never into an engine
 
 **Status:** Accepted (first slice), 2026-11-04, as the architect ruled. Decision recorded
-2026-09-11, written before the build. **Accepted is not conformance:** of §1–§6 the first slice
-meets only §4, and that trivially. §3 is built but not enforced and §5 is met in part. The status
-table in "The finance first slice" below gives each section as met or not met.
+2026-09-11, written before the build. **Accepted is not conformance:** at acceptance, of §1–§6
+the first slice met only §4, and that trivially; §3 was built but not enforced and §5 was met in
+part. The status table in "The finance first slice" below was re-read from the code on 2026-12-22,
+and the architect re-ruled §3 and §6 the same day: §4 and §6 are met, §3 and §5 are met in part,
+and §1 and §2 are not met. No decision in this ADR changes.
 `dlt` is still **not a dependency of this repo**; dag-tools carries it. This ADR decides the SHAPE
 a customer-data connector takes so that three engines do not each invent one; it does not claim a
 customer connector exists.
@@ -130,22 +132,25 @@ consumer of it is meant to catch?* If not, a green over it is a claim about the 
 
 ## The finance first slice
 
-The status of each section, as of acceptance. A section is met only when the whole of it holds;
-what a partial build reaches is in the row. The slice is engine-fin's declared measures
-reading a synthetic earned-value asset by URN, behind `FIN_DATASET_URN`
-(`agent_fleet/finance_agent/asset_inputs.py`, design in
-[`fin-inputs-resolver`](../plans/fin-inputs-resolver.md)). **Nothing here has run on a cluster.**
-`tests/sandbox_e2e/test_variance_set_reads_the_ev_fixture.py` is that proof, and it skips until the
-roll, naming what it is waiting on.
+The status of each section, **re-read on 2026-12-22** from this repo at master `365c5e8a5` and
+dag-tools at master `5f9db26`. The table as accepted on 2026-11-04 is in this file's history at
+`3eeea7a15`. A section is met only when the whole of it holds; what a partial build reaches is in
+the row. The slice is engine-fin reading a synthetic earned-value asset by URN, behind
+`FIN_DATASET_URN` (`agent_fleet/finance_agent/asset_inputs.py`, design in
+[`fin-inputs-resolver`](../plans/fin-inputs-resolver.md)). The table is read from the code, and it
+says nothing about what has run on a cluster. That proof is
+`tests/sandbox_e2e/test_variance_set_reads_the_ev_fixture.py` and
+`tests/sandbox_e2e/test_the_refusal_fixture_refuses_live.py`, each of which skips, naming what it
+is waiting on, until what it needs is in place.
 
 | § | what it decides | met? | what the slice does |
 |---|---|---|---|
 | 1 | a `dagster-dlt` asset per source | **not met** | `ev_fixture` (dag-tools, `user_deployment/mesh_demo_assets.py`) is a plain `@asset` reading a packaged CSV. dag-tools has a `dlt` factory and component, but they sit in its `orchestrator` extra, which the user-deployment image does not install |
-| 2 | a published schema; drift sealed at the boundary | **not met** | no schema is published or read. The engine checks its own column contract on the frame at read time (`check_schema`): a broken rule is a 502 `asset_contract_violation` naming the rule, never a figure. That is the answer-time error §2's indicator names, failing closed |
-| 3 | the read is by URN, under the initiator | **not met**: built, not enforced | `mesh_ticketed_read` builds the client with the caller's bearer and nothing else. No person means 401, no grant means 403 `access_denied` naming the asset. Sealed against a double. The gateway's `enforce` posture is not live, so a token that fails verification is not yet refused |
+| 2 | a published schema; drift sealed at the boundary | **not met** | no schema is published or read. The engine holds each read to its own declared contract, whole, not only the columns a measure names (`asset_inputs.check_state_rows`; ruled 2026-11-10): a broken rule is a 502 `asset_contract_violation` naming the rule, never a figure. That is the answer-time error §2's indicator names, failing closed |
+| 3 | the read is by URN, under the initiator | **met in part** (re-ruled 2026-12-22; accepted as not met: built, not enforced) | `mesh_ticketed_read` builds the client with the caller's bearer and nothing else. No person means 401, no grant means 403 `access_denied` naming the asset. Sealed against a double. The gateway enforces in the chart: `values-sandbox.yaml` sets its `GATEWAY_IDENTITY_POSTURE` to `enforce` from chart 0.4.85 (`26817b82a`, 2026-11-11; 0.4.85 was never rolled, so it first rolled as 0.4.86). The engines' internal doors still observe: they read their own `INTERNAL_DOOR_POSTURE`, which is unset there. The live setting has not been read. **Met when** the internal doors are on `enforce`, and Lane 1 has read the live setting once after the roll that puts them there |
 | 4 | `dlt` pulls; a dataset is not state | **met**, trivially | no pull exists. The resolver writes nothing and keeps nothing between requests |
-| 5 | the fixture wears the dataset's interface | **not met**: in part | declared measures read any asset by URN through one route, client and contract. With the flag on, built-in verbs, instance resolution and exports stay on the seed, which is the "engine loads a seed file" §5 warns of |
-| 6 | fixtures carry the errors | **not met** | `ev_fixture` is clean, and its figures equal the seed's by construction. Each of the ten contract rules has a violating frame in `tests/finance/test_fin_inputs_resolver.py`, so the detection is sealed, off-cluster, in the tests and not in the fixture |
+| 5 | the fixture wears the dataset's interface | **not met**: in part | with the flag on, each state measure reads the asset as the caller unless its row declares `source: seed` (`main._measure_source`; per row, ruled 2026-11-09). That covers declared measures and the built-in verbs alike, and exports, which compute through the same envelope (`_export_program_state`, `_cdrl_source`). The lookups read the asset only, and refuse with no dataset configured. Two seed paths remain. `fin_funding_status` declares `source: seed` (`policy/measure_verbs/fin_funding_status.yaml`: the contract carries no funding lines yet), and its answer says so; a mixed export fills that panel from the seed and names it. Instance resolution lists the seed's members beside the asset's, and a seed id wins an asset member of the same id (`_members_of`). And there is no published schema (§2), which §5's interface includes |
+| 6 | fixtures carry the errors | **met** (re-ruled 2026-12-22, by the separate refusal fixture; accepted as not met) | `ev_fixture` stays clean **on purpose**: it is the fixture a governed read is meant to accept, and its figures equal the seed's by construction. The errors are carried by a separate refusal fixture, in dag-tools since 0.13.0 (`user_deployment/demo_ev_refusal.py`, group `mesh_demo_refusal`): one planted case per contract rule, each in its own `NP-PLANT-` program. The sandbox overlay names those programs (`policy/overlays/sandbox/fin_instances/planted_refusal_programs.yaml`) and its probe rows read them. `tests/finance/test_the_refusal_probes_refuse_as_derived.py` holds every case to its answer through the real route, offline, reading the cases from dag-tools' source, so a case dag-tools adds is a red. The unit frames in `tests/finance/test_fin_inputs_resolver.py` remain |
 
 **The three items left open at build time:**
 
