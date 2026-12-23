@@ -67,21 +67,60 @@ def _walk_with_function(tree: ast.AST):
     yield from walk(tree, "<module>")
 
 
-def _grants_in(source: str) -> list[str]:
-    """The enclosing function of every place that could give a graph `service_reads`.
+def _loose_uses(tree: ast.AST, name: str) -> list[str]:
+    """Where the class `name` is used as anything but a plain import, an annotation, or a direct
+    call that spells out its arguments.
 
-    The keyword on ANY call (so `partial(...)`, an alias or a wrapper counts), a `**` splat into
-    `Neo4jGraph`, the name as a string (a dict that is splatted, `setattr`), and the private
-    attribute the constructor fills."""
+    An alias, a subclass, `partial(X, ...)`, `X.model_validate(...)` and `X(**options)` each make
+    one without the call saying what it was made with, so each is a finding rather than something
+    to follow."""
+    plain, annotations = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and None not in {k.arg for k in node.keywords}:
+            plain.add(id(node.func))
+        for note in (getattr(node, "annotation", None), getattr(node, "returns", None)):
+            if note is not None:
+                annotations |= {id(n) for n in ast.walk(note)}
     found = []
-    for node, where in _walk_with_function(ast.parse(source)):
-        if isinstance(node, ast.Call):
-            named = {k.arg for k in node.keywords}
-            graph = ast.unparse(node.func).split(".")[-1] == "Neo4jGraph"
-            if "service_reads" in named or (graph and None in named):
-                found.append(where)
-        elif ((isinstance(node, ast.Constant) and node.value in ("service_reads", "_service_reads"))
-                or (isinstance(node, ast.Attribute) and node.attr == "_service_reads")):
+    for node, where in _walk_with_function(tree):
+        if isinstance(node, ast.alias):
+            loose = node.name.split(".")[-1] == name and node.asname not in (None, name)
+        elif isinstance(node, (ast.Name, ast.Attribute)):
+            loose = (node.id if isinstance(node, ast.Name) else node.attr) == name
+        else:
+            loose = isinstance(node, ast.Constant) and node.value == name
+        if loose and id(node) not in plain | annotations:
+            found.append(where)
+    return found
+
+
+def _grants_in(source: str) -> list[str]:
+    """The enclosing function of every place that could give a graph `service_reads`, outside the
+    adapter: a loose use of `Neo4jGraph`, the keyword on ANY call, the name as a string (a dict
+    that is splatted, `setattr`), and any mention of the two private names that decide."""
+    tree = ast.parse(source)
+    found = _loose_uses(tree, "Neo4jGraph")
+    private = ("_service_reads", "_admit")
+    for node, where in _walk_with_function(tree):
+        if ((isinstance(node, ast.Call) and "service_reads" in {k.arg for k in node.keywords})
+                or (isinstance(node, ast.Constant) and node.value in ("service_reads", *private))
+                or (isinstance(node, ast.Attribute) and node.attr in private)):
+            found.append(where)
+    return found
+
+
+def _makes_a_graph(source: str) -> list[str]:
+    """Inside the adapter: every way its own class could be made or extended there. `type(x)` is
+    let through only as `type(x).__name__`, which an error message uses."""
+    tree = ast.parse(source)
+    spoken = {id(n.value) for n in ast.walk(tree)
+              if isinstance(n, ast.Attribute) and n.attr == "__name__"}
+    found = _loose_uses(tree, "Neo4jGraph")
+    for node, where in _walk_with_function(tree):
+        if ((isinstance(node, ast.Call) and ast.unparse(node.func) in ("Neo4jGraph", "type")
+             and id(node) not in spoken)
+                or (isinstance(node, ast.Name) and node.id == "cls")
+                or (isinstance(node, ast.Attribute) and node.attr == "__class__")):
             found.append(where)
     return found
 
@@ -99,7 +138,7 @@ def test_S1_every_graph_that_admits_a_service_is_declared():
     for path in files:
         rel = path.relative_to(_REPO).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
-        if rel != _ADAPTER and ("service_reads" in text or "Neo4jGraph" in text):
+        if rel != _ADAPTER and any(n in text for n in ("service_reads", "Neo4jGraph", "_admit")):
             found.update((rel, where) for where in _grants_in(text))
     assert dict(found) == {site: 1 for site in DECLARED}, (
         f"the graphs that admit a service are {dict(found)}; DECLARED names {sorted(DECLARED)}. "
@@ -114,6 +153,9 @@ def test_S1_every_graph_that_admits_a_service_is_declared():
     "build(driver=d, options={'service_reads': names})",
     "setattr(g, '_service_reads', names)",
     "g._service_reads.union(names)",
+    "partial(Neo4jGraph, **options)",
+    "getattr(mesh_graph, 'Neo4jGraph')(driver=d, **options)",
+    "setattr(g, '_admit', print)",
 ])
 def test_S1_the_scan_sees_a_third_construction(planted):
     """The seal's own control: each way of making another one is found, and named by function."""
@@ -121,8 +163,39 @@ def test_S1_the_scan_sees_a_third_construction(planted):
     assert set(_grants_in(source)) == {"elsewhere"}
 
 
-def test_S1_the_scan_ignores_a_graph_that_admits_nobody():
-    assert _grants_in("def f(d):\n    return Neo4jGraph(driver=d, report=print)\n") == []
+@pytest.mark.parametrize("planted", [
+    "from agent_fleet.utils.mesh_graph import Neo4jGraph as G\n",
+    "G = Neo4jGraph\ng = G(driver=d, **options)\n",
+    "class Open(Neo4jGraph):\n    def _admit(self, initiator, operation):\n        return None\n",
+    "class Open(mesh_graph.Neo4jGraph):\n    pass\n",
+    "g = Neo4jGraph(driver=d)\ng._admit = lambda *a: None\n",
+])
+def test_S1_the_scan_sees_an_alias_a_subclass_and_a_patched_check(planted):
+    assert _grants_in(planted)
+
+
+@pytest.mark.parametrize("innocent", [
+    "from agent_fleet.utils.mesh_graph import Neo4jGraph\n",
+    "def f(d) -> Neo4jGraph:\n    return Neo4jGraph(driver=d, report=print)\n",
+    "def f(g: Neo4jGraph | None):\n    return g\n",
+])
+def test_S1_the_scan_ignores_a_graph_that_admits_nobody(innocent):
+    assert _grants_in(innocent) == []
+
+
+def test_S1_the_adapter_makes_no_graph_of_its_own():
+    """The scan above skips the adapter's file, because the class and its checks live there. So a
+    factory there, or a subclass, would go unseen by it."""
+    source = (_REPO / _ADAPTER).read_text(encoding="utf-8")
+    assert _makes_a_graph(source) == []
+    for planted in (
+        "def reader(d):\n    return Neo4jGraph(driver=d, service_reads=MESH_GRAPH_SERVICE_READS)\n",
+        "class Open(Neo4jGraph):\n    pass\n",
+        "def again(g, d):\n    return type(g)(driver=d)\n",
+        "def again(g, d):\n    return g.__class__(driver=d)\n",
+        "class A:\n    @classmethod\n    def make(cls, d):\n        return cls(driver=d)\n",
+    ):
+        assert _makes_a_graph(source + "\n\n" + planted), planted
 
 
 def test_S1_the_reads_admitted_are_the_ones_declared():
@@ -152,6 +225,17 @@ def test_S2_the_service_identity_is_one_constant_made_of_literals():
     assert not call.args and all(isinstance(k.value, ast.Constant) for k in call.keywords)
     assert (m._SCHEMA_READER.subject, m._SCHEMA_READER.kind) == ("svc:engine-o", "service")
 
+    # No other way of making one, or of turning one into another. The one copy is a request's.
+    makers = {"model_copy", "model_construct", "model_validate", "model_validate_json",
+              "model_validate_strings", "construct", "parse_obj", "parse_raw"}
+    copies: Counter = Counter()
+    for path in sorted((_REPO / "agent_fleet" / "ontology_service").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        assert _loose_uses(tree, "Initiator") == [], path.name
+        copies.update((path.name, ast.unparse(node)) for node in ast.walk(tree)
+                      if isinstance(node, ast.Attribute) and node.attr in makers)
+    assert dict(copies) == {("main.py", "request.model_copy"): 1}
+
     writes = [n for n in ast.walk(_engine_tree()) if isinstance(n, ast.Name)
               and n.id == "_SCHEMA_READER" and isinstance(n.ctx, ast.Store)]
     assert len(writes) == 1, "the identity is assigned more than once"
@@ -169,6 +253,41 @@ def test_S2_the_reader_and_the_graph_are_used_together_and_nowhere_else():
     assert users("_schema_graph") == expected
     for name in expected:
         assert "request" not in inspect.signature(getattr(m, name)).parameters
+
+    borrowed = {}
+    for path in _source_files():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if "_schema_graph" in text or "_SCHEMA_READER" in text:
+            borrowed[path.relative_to(_REPO).as_posix()] = _borrows(text)
+    assert borrowed == {_ENGINE_O: []}, f"used from another module, or by name: {borrowed}"
+
+
+def _borrows(source: str) -> list[str]:
+    """Every mention of the reader or its graph that is not the module's own bare name."""
+    names = ("_schema_graph", "_SCHEMA_READER")
+    return [ast.unparse(n) if not isinstance(n, ast.alias) else n.name
+            for n in ast.walk(ast.parse(source))
+            if (isinstance(n, ast.Attribute) and n.attr in names)
+            or (isinstance(n, ast.alias) and n.name in names)
+            or (isinstance(n, ast.Constant) and n.value in names)]
+
+
+@pytest.mark.parametrize("planted", [
+    "main._schema_graph().ancestors(main._SCHEMA_READER, iri, max_hops=5)",
+    "from agent_fleet.ontology_service.main import _schema_graph",
+    "getattr(main, '_SCHEMA_READER')",
+])
+def test_S2_a_borrowed_reader_is_seen(planted):
+    assert _borrows(planted)
+
+
+@pytest.mark.parametrize("planted", [
+    "who = Initiator.model_validate({'subject': s, 'kind': 'service'})",
+    "who = Initiator(**fields)",
+    "I = Initiator",
+])
+def test_S2_an_identity_made_another_way_is_seen(planted):
+    assert _loose_uses(ast.parse(planted), "Initiator")
 
 
 # ── S3: class nodes only ────────────────────────────────────────────────────────────────────
@@ -337,6 +456,12 @@ def test_a_served_answer_is_cached_even_when_it_is_empty_and_an_outage_is_not(st
     s = store(raises=RuntimeError("down"))
     assert (ask(), ask()) == (frozenset(), frozenset())
     assert len(s.calls) == 2, "an outage was remembered as an answer"
+
+
+def test_the_served_classes_are_asked_for_in_the_callers_domains(store):
+    s = store(rows=[])
+    asyncio.run(m._served_class_uris(["sustainment"]))
+    assert [p["domains"] for _, p in s.calls] == [["SUSTAINMENT"]]
 
 
 def test_the_class_chain_says_when_it_was_not_read(store):

@@ -666,7 +666,8 @@ def test_the_ENGINE_mints_an_Initiator_only_where_this_file_seals_the_chain() ->
             for node in ast.walk(fn):
                 enclosing.setdefault(id(node), fn.name)
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "Initiator":
+        # `Initiator(...)`, and `Initiator.model_validate(...)` or any other method that makes one.
+        if isinstance(node, ast.Call) and "Initiator" in ast.unparse(node.func).split("."):
             minters.setdefault(enclosing.get(id(node), "<module>"), []).append(node.lineno)
     services = {name: len(minters.pop(name, [])) for name in SERVICE_MINTS}
     assert services == SERVICE_MINTS, f"the service mints changed: {services}"
