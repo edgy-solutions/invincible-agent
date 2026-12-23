@@ -1581,6 +1581,82 @@ def test_a_model_swapped_behind_the_same_name_is_embedded_again():
     assert _row(client, "Scratch", "r")[0]["embed_served"] == f"served-b|{_STUB_DIM}"
 
 
+def test_a_swap_is_counted_with_both_identities():
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    swapped = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    writer, result = _write_once(client, swapped)
+    assert result.outcome == "written"
+    assert writer.embeds_after_swap == 1
+    assert writer.swapped_from == f"served-a|{_STUB_DIM}"
+    assert writer.swapped_to == f"served-b|{_STUB_DIM}"
+
+
+def test_no_swap_counts_nothing():
+    """Same identity, a process that observed nothing, and a first write: none is a swap."""
+    client = _StubClient()
+    writer, _ = _write_once(client, _ServingEmbedder())
+    assert writer.embeds_after_swap == 0 and writer.swapped_from is None
+    same = _ServingEmbedder(observed=("served-a", _STUB_DIM))
+    writer, _ = _write_once(client, same)
+    assert writer.embeds_after_swap == 0
+    assert writer.swapped_from is None and writer.swapped_to is None
+    writer, _ = _write_once(client, _ServingEmbedder(fail=True))
+    assert writer.embeds_after_swap == 0
+    assert writer.swapped_from is None and writer.swapped_to is None
+
+
+def test_a_row_with_no_recorded_identity_is_not_counted_as_a_swap():
+    client = _StubClient()
+    _write_once(client, _StubEmbedder())                      # offers no served identity
+    knows = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    writer, _ = _write_once(client, knows)
+    assert writer.embeds_after_swap == 0 and writer.swapped_from is None
+
+
+def test_a_swap_whose_embed_fails_is_not_counted():
+    """The write is reported as written without a vector, and is not a counted re-embed."""
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    down = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM), fail=True)
+    writer = WeaviateVectorsWriter(client=client, embedder=down)
+    result = writer.write(
+        _PERSON, collection="Scratch", id="r", text="the text", vector_required=False)
+    assert result.outcome == "written_without_vector"
+    assert writer.embeds_after_swap == 0
+    assert writer.swapped_from is None and writer.swapped_to is None
+
+
+def test_a_swap_whose_store_fails_is_not_counted(monkeypatch):
+    """The vector was made again, but the row was not written: nothing was re-embedded in it."""
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+
+    def refuse(self, **_kwargs):
+        raise RuntimeError("the store refused the write")
+
+    monkeypatch.setattr(_StubData, "insert", refuse)
+    monkeypatch.setattr(_StubData, "replace", refuse)
+    swapped = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    writer, result = _write_once(client, swapped)
+    assert result.outcome != "written"
+    assert writer.embeds_after_swap == 0
+    assert writer.swapped_from is None and writer.swapped_to is None
+
+
+def test_one_writer_counts_a_swap_once_and_not_the_next_new_row():
+    """A writer that re-embedded one row after a swap, then writes a row never stored before,
+    has re-embedded one row, not two."""
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    swapped = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    writer = WeaviateVectorsWriter(client=client, embedder=swapped)
+    writer.write(_PERSON, collection="Scratch", id="r", text="the text")
+    result = writer.write(_PERSON, collection="Scratch", id="new", text="other text")
+    assert result.outcome == "written"
+    assert writer.embeds_after_swap == 1
+
+
 def test_a_changed_dimension_behind_the_same_name_is_embedded_again():
     client = _StubClient()
     _write_once(client, _ServingEmbedder())
