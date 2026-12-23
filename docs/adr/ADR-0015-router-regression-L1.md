@@ -1,8 +1,8 @@
 # ADR-0015 — Router regression testing at the `/search_predicates` layer
 
 **Status:** Phase 1 Accepted (2026-06-04). Phase 2 (Postgres table +
-canary cron + drift detection) deferred. See "Implementation status"
-below.
+canary cron + drift detection) was deferred, and is **not to be built as
+sketched** (amended 2026-12-22). See the amendment at the end.
 **Date:** 2026-06-03 (proposed); 2026-06-04 (Phase 1 shipped)
 **Deciders:** Platform team
 **Related:**
@@ -406,3 +406,38 @@ is added for that specific pattern.
   reinforcement from disambiguation answers). This ADR is about
   detection; improvement strategy is a future ADR once detection is
   in place and producing data.
+
+## Amendment 2026-12-22: Phase 2 is not to be built as sketched
+
+Read from master `8a083a20`. Phase 1 stands and has grown. Phase 2 was designed before the platform
+had a routing measurement. It has one now, and building Phase 2 as sketched would make a second. The
+text above is kept as the record of 2026-06-03 and 2026-06-04.
+
+**Phase 1 today.** Engine O writes the `iagent.routing.audit` line from two places. The supervisor
+now picks the verb through `/classify_predicate` and no longer calls `/search_predicates`, so the
+line for a person's question comes from the classifier, with its confidence and its reasoning
+(`tests/routing/test_the_classifier_writes_its_routing_decision.py`).
+
+**What Phase 2 named, and what stands in its place:**
+
+| Phase 2 item | in its place | disposition |
+|---|---|---|
+| 30–50 `expected_questions` per engine, sent with the registration | committed question sets in `tests/eval/question_sets/`: 563 questions with the verb, slots and cell each should reach, plus the example questions the finance, cost and safety engines ship | **dropped.** The questions live in the repository, where a change to one is reviewed |
+| checking a new registration for flipped routes | staged measured runs before a prompt changes, the last over the 563 questions (R-129), and a CI check that two actions offered together share no phrasing (`.github/workflows/co-offered-phrasing.yml`) | **dropped** in the registrar |
+| `/internal/canary_pulse` and a job every five minutes | nothing runs on a schedule | **not replaced.** See below |
+| the `routing_decisions` table | the audit line | **stays deferred**, on the triggers in "Implementation status" |
+| refusing to route below a score margin | ADR-0033's ask, which fires on a missing slot or an ambiguous subject | **dropped.** The margin is between search scores. The classifier now picks the verb and can pick one the search ranked lower, so a small margin no longer means an unsure choice |
+
+**Two differences from the text above.** The measurement covers the whole route (subject, verb,
+slots), not only `/search_predicates`. It also calls the model, so it runs when someone starts it, on
+the sandbox, and not every five minutes.
+
+**What is not replaced: noticing a change nobody made.** The canary was for drift between
+registrations, such as an index rebuild or a swapped embedding model. A measurement that runs before
+a planned change does not see that. [ADR-0019](ADR-0019-ontology-routing-substrate.md) §4 made the
+canary **required, not deferred**, for a handful of anchor questions per domain. This amendment does
+not withdraw that requirement, and it is not met. If it is built, it reads anchor questions from the
+committed sets and adds no `expected_questions` field to a registration.
+
+ADR-0016 (§5 and its revisit triggers) and ADR-0017 cite the `routing_decisions` table and the canary
+as future work. Those references now mean the audit line and the unmet ADR-0019 requirement.

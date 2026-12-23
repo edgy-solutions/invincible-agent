@@ -1,6 +1,8 @@
 # ADR-0003 — Right-size LLMs per workload class on the agent mesh
 
 **Status:** Accepted
+**Amended 2026-12-22:** the settings that phases 2 and 3 name were never added. The amendment at the
+end says which settings the code reads instead, and what phase 2 still lacks.
 **Date:** 2026-05-29
 **Deciders:** Platform team
 **Related:** [ADR-0001](ADR-0001-mem0-llm-decouple.md) (specific
@@ -162,3 +164,39 @@ This ADR sets the **pattern**; the rollout is incremental:
   that subsumes our env-var convention. At that point migrate to it
   for BAML calls specifically; mem0 stays on its own env var unless
   mem0 grows a similar mechanism.
+
+## Amendment 2026-12-22: phases 2 and 3 under the names the code uses
+
+Read from master `8a083a20`. The decision stands: a model is chosen per kind of work, by a setting,
+never per engine and never in code. The text above is kept as the 2026-05-29 record. Two of its
+settings, `BAML_LLM_MODEL` and `EMBEDDER_MODEL`, were never added, and no code or chart value reads
+either name.
+
+| class | the setting in use | state |
+|---|---|---|
+| Agent reasoning | `SMOLAGENTS_MODEL` | as decided |
+| mem0 fact extraction | `MEM0_LLM_MODEL` | as decided (phase 1) |
+| Structured output (BAML) | `OLLAMA_MODEL` or `OPENAI_MODEL`, by provider, then `SMOLAGENTS_MODEL` (`agent_fleet/llm_utils.py`) | **phase 2 is not met as written** |
+| Embedding | `LLM_EMBED_MODEL`, default `nomic-embed-text` (`agent_fleet/utils/embed.py`) | **phase 3 is met under this name** |
+| mem0's embedding | `MEM0_EMBEDDER_MODEL`, then `LLM_EMBED_MODEL` | added since |
+
+**Phase 2.** `OLLAMA_MODEL` and `OPENAI_MODEL` name a provider, not a class of work. An engine that
+makes only BAML calls can be given its own model through them. There is no one setting that moves
+every structured call and leaves the reasoning loop alone. What the fleet has instead is reasoning
+effort per routing call: `IAGENT_ROUTING_EFFORT_INTENT`, `_SUBJECT`, `_VERB` and `_SLOTS`, each off
+unless set. That lowers the cost of a structured call on the same model, which answers part of the
+latency argument above and none of the model-choice one.
+
+`BAML_LLM_MODEL` is not to be added from this ADR alone. A change of model on the routing calls
+changes what they answer, so it needs a measured run over the committed questions first, as a
+prompt change does (R-129).
+
+**Phase 3.** The model name is no longer hardcoded in each engine. Apart from mem0's
+own calls, `embed.py` is the one place here that calls the embedding endpoint, and it reads the
+setting. Two rules came with it that this ADR did not
+foresee:
+
+- **A changed embedding model means rebuilt collections.** Vectors from two models are not
+  comparable, even at the same dimension. "Switch one env var" does not hold for this class.
+- **A vector is recorded under the model that served it**, as the endpoint's reply names it, not
+  under the name that was asked for.
