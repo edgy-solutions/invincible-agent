@@ -370,6 +370,27 @@ def test_S3_every_statement_the_reader_sends_matches_classes_only(monkeypatch):
         assert _unlabelled(cypher) == [], cypher
 
 
+@pytest.mark.parametrize("statement,parts", [
+    ("CLASSES_WITH_A_VERB_CYPHER", [
+        "MATCH (c:OntologyClass)-[:subClassOf*0..5]->(anc:OntologyClass) MATCH (anc)-[r]->",
+        "MATCH (c:OntologyClass)-[:subClassOf*1..5]->(m:OntologyClass) WHERE m.uri = $referent_root",
+    ]),
+    ("ANCESTORS_CYPHER", [
+        "MATCH (start:OntologyClass {uri: $subject_uri})",
+        "(start)-[:subClassOf*0..$MAXHOPS$]->(scope:OntologyClass)",
+        "length(path) AS hops ORDER BY hops ASC",
+        "RETURN scope.uri AS uri, scope.label AS label, hops",
+    ]),
+    ("LABELS_FOR_CYPHER", ["c.uri IN $uris RETURN c.uri AS uri, c.label AS label"]),
+])
+def test_the_statement_walks_up_in_order_and_returns_the_right_column(statement, parts):
+    """The text is asserted because no double can run a walk. Engine O's own copies used to hold
+    it, by an agreement check; there is one copy now. A walk turned round answers with subclasses,
+    and the prompt's inheritance phrase is written in the order the ancestors come back."""
+    text = " ".join(getattr(mesh_graph, statement).split())
+    assert [p for p in parts if p not in text] == []
+
+
 def test_S3_the_pattern_reader_can_say_no():
     assert _unlabelled("MATCH (c:OntologyClass)-[r]->(x) RETURN x") == ["(x:)"]
     assert _unlabelled("MATCH (:OntologyClass)-[r]->() RETURN r") == ["(:)"]
