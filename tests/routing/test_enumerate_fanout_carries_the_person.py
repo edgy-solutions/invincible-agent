@@ -85,7 +85,7 @@ def world(monkeypatch):
         calls: list = []
         monkeypatch.setattr(eo, "httpx", _HttpxProxy(handler, seen))
         monkeypatch.setattr(eo, "_discover_enumerate_providers",
-                            lambda refresh=False: (calls.append(1), eo.MeshResult.answered(list(rows)))[1])
+                            lambda user_email, refresh=False: (calls.append(1), eo.MeshResult.answered(list(rows)))[1])
 
         async def _pass(candidates, *, user_email, entitled_domains):
             return candidates
