@@ -394,6 +394,19 @@ def test_a_cursor_is_not_good_for_a_value_of_another_type():
         reads.find(ALICE, label="Item", equals={"key": "1"}, cursor=cursor)
 
 
+def test_a_cursor_is_not_good_for_another_order_start_or_relationship():
+    reads = _reads(closure_depths={"DEPENDS_ON": 3, "OWNS": 3})
+    ranked = reads.find(ALICE, label="Item", equals={"color": "blue"}, order_by="rank")
+    walk = {"from_identity": "s", "relationship": "DEPENDS_ON"}
+    step = reads.closure(ALICE, **walk).rows[0].next_cursor
+    assert reads.closure(ALICE, **walk, cursor=step).outcome == "answered"
+    with pytest.raises(CursorRefused):
+        _crowd(reads, ranked.rows[0].next_cursor)
+    for other in ({"from_identity": "z1"}, {"relationship": "OWNS"}):
+        with pytest.raises(CursorRefused):
+            reads.closure(ALICE, **{**walk, **other}, cursor=step)
+
+
 # ── what the owner may declare ──────────────────────────────────────────────────────────────
 
 
@@ -407,12 +420,21 @@ def test_a_cursor_is_not_good_for_a_value_of_another_type():
     ({"closure_depths": {"DEPENDS_ON": 0}}, "DEPENDS_ON"),
     ({"closure_depths": {"A]->() //": 1}}, "plain"),
     ({"match_properties": {"Item": ("a b",)}}, "plain"),
+    ({"order_properties": {"Item": ("rank, 1 //",)}}, "plain"),
+    ({"entities": {"Item) //": RouteEntity("id", _may_read)}, "match_properties": {},
+      "order_properties": {}}, "plain"),
     ({"entities": {"Item": RouteEntity("id} //", _may_read)}, "match_properties": {},
       "order_properties": {}}, "plain"),
 ])
 def test_a_wrong_declaration_is_refused(over, why):
     with pytest.raises(ValueError, match=why):
         _reads(**over)
+
+
+def test_a_start_asked_about_twice_is_answered_once_at_its_first_position():
+    out = _reads(result_cap=3).has_neighbours(
+        ALICE, from_identities=["p2", "p1", "p2"], relationship="OWNS")
+    assert [(c.uri, c.has_neighbour) for c in out.rows] == [("p2", False), ("p1", True)]
 
 
 def test_one_string_is_not_a_batch_of_starts():
