@@ -26,4 +26,3 @@ ia-gov  lane/gov lane/gov-*
 ia-fin  lane/fin lane/fin-* fin/*
 ia-perf lane/perf lane/perf-*
 ia-sdk  lane/sdk lane/sdk-*   # 2026-12-12 (Chris): the SDK lane (iagent-mesh-sdk); it sends patches, a lane that commits here carries them
-ia-build-linux lane/build-linux lane/build-linux-*   # 2026-12-22 (the architect via Chris): the Linux build lane; draft PRs only, Lane 1 merges

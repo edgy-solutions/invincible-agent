@@ -4,9 +4,10 @@ the one ``ps:Part``, and each carries the fields its shipped contract names and 
 ``test_product_structure_vocabulary.py`` already holds the menu rule, the absent-versus-null
 wording and the LTB fields' ranges. It does not hold what this file does:
 
-  * each class is declared once, with one label, the contract's name as its ``skos:altLabel`` and
+  * each class is declared, with one label, the contract's name as its ``skos:altLabel`` and
     exactly the IOF Core parent it was given;
-  * each is reachable from a ``ps:Part``, and from nothing else;
+  * each is linked to a ``ps:Part``, and to nothing else: not by a second property, not by a
+    property defined from one of the links, and not by a restriction on another class;
   * a lifecycle status carries exactly one ``ps:asOf`` (ADR-0065 ruling 3), said as a restriction
     on the class, while ``ps:asOf`` itself keeps no domain because it dates every assertion;
   * the vocabulary's fields and iagent-mesh's ``LifecycleStatus`` and ``LtbDecision`` agree,
@@ -41,6 +42,13 @@ _PART_LINKS = {
     "lifecycleStatus": ("Part", "LifecycleStatus"),
     "ltbFor": ("LtbDecision", "Part"),
 }
+
+#: Every object property between a class and a part. ``ps:successor`` is a field of the status, not
+#: its link to the part it is about, but it does run from the class to a ``ps:Part``.
+_TO_A_PART = {**_PART_LINKS, "successor": ("LifecycleStatus", "Part")}
+
+#: The axioms that make one property stand for another, so a link could arrive with no range of its own.
+_PROPERTY_AXIOMS = (RDFS.subPropertyOf, OWL.inverseOf, OWL.equivalentProperty)
 
 #: Contract field -> the property that carries it. ``as_of`` is ``ps:asOf``, the file's one
 #: truth-date property; it has no domain, so the restriction test below is what ties it to the class.
@@ -114,10 +122,28 @@ def test_only_a_part_reaches_the_class(graph, name):
     links = {p for p in graph.subjects(RDFS.range, cls)} | {
         p for p in graph.subjects(RDFS.domain, cls)
         if (p, RDF.type, OWL.ObjectProperty) in graph and (p, RDFS.range, _PS.Part) in graph
-        and p.split("#")[1] in _PART_LINKS
     }
-    expected = {_PS[p] for p, pair in _PART_LINKS.items() if name in pair}
+    expected = {_PS[p] for p, pair in _TO_A_PART.items() if name in pair}
     assert links == expected, f"ps:{name} is linked by {sorted(map(str, links))}"
+
+
+@pytest.mark.parametrize("prop", sorted(_TO_A_PART))
+def test_no_other_property_is_defined_from_the_link(graph, prop):
+    # A subproperty or an inverse needs no range of its own to reach the class, so the test above
+    # does not see it: ps:usageLifecycle rdfs:subPropertyOf ps:lifecycleStatus is a second way in.
+    link = _PS[prop]
+    axioms = {(s, p, o) for p in _PROPERTY_AXIOMS for s, o in graph.subject_objects(p) if link in (s, o)}
+    assert not axioms, f"ps:{prop} is tied to another property: {sorted(map(str, axioms))}"
+
+
+@pytest.mark.parametrize("term", sorted({*_CLASSES, *_TO_A_PART}))
+def test_no_anonymous_node_names_the_class_or_its_link(graph, term):
+    # A restriction on another class (ps:PartUsage must have some ps:lifecycleStatus) reaches the
+    # record without declaring a property. Every anonymous node is read, not only owl:Restriction,
+    # so a union or an anonymous inverse inside one is seen too. The one as-of restriction passes:
+    # it names ps:asOf, and it hangs under ps:LifecycleStatus rather than naming it.
+    named = [(p, o) for s, p, o in graph if isinstance(s, rdflib.BNode) and _PS[term] in (p, o)]
+    assert not named, f"ps:{term} is named inside an anonymous node, by {sorted(map(str, named))}"
 
 
 def test_a_successor_is_a_part(graph):
