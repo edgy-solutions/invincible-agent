@@ -7,7 +7,8 @@ wording and the LTB fields' ranges. It does not hold what this file does:
   * each class is declared, with one label, the contract's name as its ``skos:altLabel`` and
     exactly the IOF Core parent it was given;
   * each is linked to a ``ps:Part``, and to nothing else: not by a second property, not by a
-    property defined from one of the links, and not by a restriction on another class;
+    property defined from one of the links, not by a restriction on another class, and not through
+    a subclass or an equivalent class;
   * a lifecycle status carries exactly one ``ps:asOf`` (ADR-0065 ruling 3), said as a restriction
     on the class, while ``ps:asOf`` itself keeps no domain because it dates every assertion;
   * the vocabulary's fields and iagent-mesh's ``LifecycleStatus`` and ``LtbDecision`` agree,
@@ -144,6 +145,17 @@ def test_no_anonymous_node_names_the_class_or_its_link(graph, term):
     # it names ps:asOf, and it hangs under ps:LifecycleStatus rather than naming it.
     named = [(p, o) for s, p, o in graph if isinstance(s, rdflib.BNode) and _PS[term] in (p, o)]
     assert not named, f"ps:{term} is named inside an anonymous node, by {sorted(map(str, named))}"
+
+
+@pytest.mark.parametrize("name", sorted(_CLASSES))
+def test_no_other_class_stands_for_the_class(graph, name):
+    # A property onto a subclass or an equivalent class reaches the record while naming neither the
+    # class nor its link, so every test above would pass it.
+    below = set(graph.subjects(RDFS.subClassOf, _PS[name]))
+    same = set(graph.subjects(OWL.equivalentClass, _PS[name]))
+    same |= set(graph.objects(_PS[name], OWL.equivalentClass))
+    assert not below, f"ps:{name} has subclasses: {sorted(map(str, below))}"
+    assert not same, f"ps:{name} has equivalent classes: {sorted(map(str, same))}"
 
 
 def test_a_successor_is_a_part(graph):
