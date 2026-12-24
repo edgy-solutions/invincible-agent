@@ -2,12 +2,14 @@
 
 saf's rulings of 2026-12-24, on engine O's pattern. A log line about a failure carries a fixed reason,
 the exception's type, the first 8 hex of the sha256 of its message, and the NAME of the setting that
-holds the address. An identifier a caller typed is a hash too. The agent library prints every tool
-call and everything a tool returned unless it is told not to: that is content read as the caller, so
-engine E runs it silent.
+holds the address. What a caller typed, a caller's account and a node's identity are hashes too. The
+agent library prints every tool call and everything a tool returned unless it is told not to: that is
+content read as the caller, so engine E runs it silent. The calibration record is printed to the same
+log, so it holds op names, counts and hashes, and no node the gate refused.
 
 THE SEAL reads the syntax tree. In an `except ... as e` arm of engine E, no `print` or `logger` call
-may use `e` except inside `failure(...)`, and nothing may ask for a traceback.
+may use `e` except inside `failure(...)`, and nothing may ask for a traceback. No log call may use one of
+`PRIVATE` except inside `sha8(...)`.
 
 KNOWN LIMITS. Replies and tool results that repeat an exception's text are not covered: they are in
 `REPLIES_THAT_REPEAT` below, counted, so that a new one is seen. A line that holds a name bound from an
@@ -20,8 +22,10 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 import logging
 import sys
+import types
 from pathlib import Path
 
 import httpx
@@ -41,6 +45,11 @@ SETTINGS = {"NEO4J_URI", "TOPAZ_DIRECTORY_URL", "RESTATE_INGRESS_URL", "LLM_BASE
 #: Replies and tool results that still repeat an exception's text, per module. Not a log line, so not
 #: ruled yet. The count may fall and not rise.
 REPLIES_THAT_REPEAT = {"main.py": 2, "service.py": 6, "tools.py": 1}
+
+#: Names that hold the caller's account, the caller's words, or a node's identity.
+PRIVATE = {"caller_email", "user_id", "user_email", "user_query", "semantic_query", "query", "question",
+           "identifier", "canonical", "source_id", "uri", "uris", "from_uri", "denied", "granted",
+           "name_contains", "label", "metadata_filters"}
 
 SECRET = "SECRET-HOST.invalid:7687 said the caller typed SECRET-NAME"
 
@@ -83,6 +92,19 @@ def log_sites(source: str) -> list[int]:
     return sorted(found)
 
 
+def private_sites(source: str) -> list[int]:
+    """Lines of a log call that print one of `PRIVATE` outside `sha8(...)`, `len(...)` or `failure(...)`."""
+    def bare(node):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") in {"sha8", "len", "failure"}:
+            return False
+        if (isinstance(node, ast.Name) and node.id in PRIVATE) or (
+                isinstance(node, ast.Attribute) and node.attr in PRIVATE):
+            return True
+        return any(bare(c) for c in ast.iter_child_nodes(node))
+    return sorted({n.lineno for n in ast.walk(ast.parse(source))
+                   if isinstance(n, ast.Call) and _is_log(n) and any(map(bare, ast.iter_child_nodes(n)))})
+
+
 def reply_sites(source: str) -> list[int]:
     """Lines of a `return` in an except arm that repeats the exception's text."""
     return sorted({r.lineno for arm in _arms(ast.parse(source)) if arm.name
@@ -93,6 +115,20 @@ def reply_sites(source: str) -> list[int]:
 @pytest.mark.parametrize("module", MODULES)
 def test_no_log_line_can_repeat_an_exceptions_text(module):
     assert log_sites((ENGINE / module).read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_no_log_line_prints_the_caller_or_a_node(module):
+    assert private_sites((ENGINE / module).read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize("planted, seen", [
+    ('print(f"x {caller_email!r}")', [1]), ('logger.warning("x %s", str(user_id))', [1]),
+    ('print(f"x {request.identifier}")', [1]), ('print(f"{len(denied)} {denied}")', [1]),
+    ('print(f"x {sha8(caller_email)} {len(denied)}")', []),
+])
+def test_control_a_private_name_is_seen(planted, seen):
+    assert private_sites(planted) == seen
 
 
 @pytest.mark.parametrize("module", MODULES)
@@ -157,6 +193,62 @@ def test_the_agents_steps_are_not_printed(engine, printed):
     assert "SECRET-CONTENT" not in text and "SECRET-ANSWER" not in text and "Calling tool" not in text
 
 
+class _Manuals:
+    """The manual text store: a vector search that fails, and one chunk for the keyword search."""
+
+    def __init__(self):
+        self.collections = self.query = self
+
+    def get(self, _name):
+        return self
+
+    def near_vector(self, **_k):
+        raise RuntimeError(SECRET)
+
+    def bm25(self, **_k):
+        return types.SimpleNamespace(objects=[types.SimpleNamespace(
+            uuid="SECRET-UUID", metadata=None, properties={"text": "SECRET-TEXT", "source_url": "SECRET-DOC"})])
+
+
+def test_the_calibration_record_holds_counts_and_hashes_only(engine, printed, monkeypatch):
+    """The whole record is compared, so a field that comes back is seen whatever it is called."""
+    monkeypatch.setattr(engine.e, "ENABLE_AGENTIC_AUTH", True)
+    monkeypatch.setattr(engine.e, "_can_read_document", lambda _who, uri: uri == "SECRET-MINE")
+    monkeypatch.setattr(engine.e, "embed_query", lambda _q: [0.1])
+    monkeypatch.setattr(engine.e, "get_weaviate_client", _Manuals)
+    known = engine.driver.answer
+    engine.driver.answer = lambda cypher, params: (
+        [{"uri": "SECRET-FOUND", "label": "SECRET-FOUND"}] if " AS uri" in cypher else known(cypher, params))
+    model = _model([
+        ("find_nodes", {"label": "SECRET_LABEL", "name_contains": "SECRET-NAME"}),
+        ("find_nodes", {"label": "SECRET LABEL"}),
+        ("traverse", {"from_uri": "SECRET-FROM"}),
+        ("get_graph_schema", {"label": "SECRET_LABEL"}),
+        ("count_accessible", {"label": "SECRET_LABEL"}),
+        ("fetch_content", {"uris": ["SECRET-MINE", "SECRET-REFUSED"]}),
+        ("search_manual_text", {"semantic_query": "SECRET-WORDS"}),
+        ANSWER])
+    with pytest.raises(_Past):
+        engine.run(model, user_query="SECRET-QUESTION", user_email="SECRET@x", user_id="SECRET-ID")
+    text = printed()
+    records = [json.loads(x.split("[Engine E CALIB] ", 1)[1]) for x in text.splitlines()
+               if x.startswith("[Engine E CALIB] {")]
+    assert records == [{
+        "engine": "E", "caller": sha8("SECRET@x"), "domain": "M", "intent": sha8("SECRET-QUESTION"),
+        "auth_enabled": True,
+        "ops": [{"op": "find_nodes"}, {"op": "find_nodes"}, {"op": "traverse"}, {"op": "get_graph_schema"},
+                {"op": "count_accessible"},
+                {"op": "fetch_content", "requested_n": 2, "granted_n": 1, "denied_n": 1},
+                {"op": "search_manual_text", "kept_n": 0, "dropped_n": 1}],
+        "n_ops": 7, "n_steps": 8, "reached_final": True, "tool_errors": 1, "step_errors": 0, "struggle": 1}]
+    assert f"fetch_content DENIED 1 ungated node(s) (caller sha8={sha8('SECRET@x')})" in text
+    assert "search_manual_text DROPPED 1" in text and f"BEFORE synthesis (caller sha8={sha8('SECRET@x')})" in text
+    assert f"BM25 fallback: reason=error type=RuntimeError sha8={sha8(SECRET)} setting=LLM_BASE_URL|WEAVIATE_HTTP_HOST" in text
+    # The agent did get the refused node named, as before: only the log lost it.
+    assert "SECRET-REFUSED" in "".join(model.sent)
+    _is_silent(text)
+
+
 def test_a_failed_schema_read_says_its_reason(engine, printed):
     def down(*_a):
         raise RuntimeError(SECRET)
@@ -185,7 +277,7 @@ def test_a_failed_read_check_says_its_reason_and_denies(engine, printed, monkeyp
     monkeypatch.setattr(engine.e.httpx, "post", broken)
     assert engine.e._can_read_document("a@x", "doc-1") is False
     text = printed()
-    assert f"src='doc-1': reason=error type=ValueError sha8={sha8(SECRET)} setting=TOPAZ_DIRECTORY_URL" in text
+    assert f"src sha8={sha8('doc-1')}: reason=error type=ValueError sha8={sha8(SECRET)} setting=TOPAZ_DIRECTORY_URL" in text
     _is_silent(text)
 
 
