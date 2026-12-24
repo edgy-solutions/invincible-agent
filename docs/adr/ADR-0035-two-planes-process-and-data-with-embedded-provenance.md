@@ -1,6 +1,7 @@
 # ADR-0035 — Two planes: process and data, joined by embedded provenance
 
 **Status:** Accepted (plane boundary + provenance doctrine). Data-plane exemplar deferred to its own work.
+**Amended 2026-12-22:** §6 is contingent on ADR-0034's acceptance; §5 and §7 stand without it.
 **Date:** 2026-08-01
 **Deciders:** Platform team
 **Related:**
@@ -192,3 +193,27 @@ not a TODO. The PCN classes shipped exactly that way.
 
 3. **Where do human annotations on a stopgap source live?** They are process knowledge, not source truth,
    and must not blend into it — arguably proto-decision-records. Ruled at ingestion time, per source.
+
+## Amendment 2026-12-22: §6 waits on ADR-0034; §5 and §7 do not
+
+**§6 is contingent, not in force.** §6 builds source-freshness demotion on ADR-0034's rungs and its
+demotion tripwire, and ADR-0034 is still **Proposed**. An accepted section cannot rest on a
+mechanism that has not been decided, so §6 now reads as **contingent on ADR-0034's acceptance**.
+Until then, nothing demotes a source automatically, and nothing should be built that assumes it
+does.
+
+**The rung vocabulary in code does not settle it.** `agent_fleet/utils/trust_table.py` has
+ADR-0034's rungs (`RUNGS`). `TrustTable.rung_for` keys a rung on a format fingerprint and a
+pipeline version: it answers how far to trust *this extraction path*, not how fresh *this source*
+is. Reusing it for §6 would need a second key (the source and its last refresh), and that is a
+decision ADR-0034 has not made. When ADR-0034 is accepted, §6 is re-read against whatever it
+decides, and is either kept as written or amended again.
+
+**What stands without ADR-0034.**
+- **§5** is in force: every assertion names its `authoritative_source` and carries `obtained_via`
+  and `as_of`. A stopgap's caveat travels with each assertion, and the consumer decides what it is
+  worth. That is the governed part of a stopgap today: visible, not demoted.
+- **§7** is in force as a decision, though it is not built: the staleness query reads only
+  `obtained_via` and `as_of`, which §5 already requires. It doesn't need a rung. It is not built
+  because nothing reads it yet, which is ADR-0054 §8's rule (no writer or query without its
+  reader). It is built when the first consumer asks the §7 question.

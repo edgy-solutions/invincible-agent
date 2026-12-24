@@ -1,6 +1,21 @@
 # ADR-0004 — Predicate-graph routing for the agent mesh
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0018](ADR-0018-symmetric-spo-routing.md) for how a question is
+routed. The model still stands: a tool is an operator from one concept to another, held as an edge
+between two ontology classes.
+**Header corrected 2026-12-22, on the architect's order.** It read Accepted until then. The text
+below is the 2026-05-29 decision, unchanged. What became of each step of the build sequence, read
+from master `8a083a20`:
+  - **A** (verb, input and output on a registration) stands.
+  - **B** (doc-tools writes the edge) moved to the registrar, by ADR-0006's v0.2 amendment.
+  - **C** (`/find_tool`, `/find_path`) was built, then retired on 2026-12-12. No code in this repo calls either.
+    ADR-0011's revision of 2026-12-13 proposes path-finding as an SDK method bound to a person.
+  - **D** (the supervisor walks `/find_path`) is replaced by ADR-0018's subject and verb
+    classification, with Neo4j deciding which verbs a subject can take.
+  - **E and F** (personas, domains and intents as views) were reworked by
+    [ADR-0009](ADR-0009-sunset-classification-axes.md) as E' and F'. Personas and domains are read
+    from the graph. Intents were dropped.
+
 **Date:** 2026-05-29
 **Deciders:** Platform team
 **Related:**

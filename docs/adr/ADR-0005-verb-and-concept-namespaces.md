@@ -1,6 +1,8 @@
 # ADR-0005 — Two-class namespacing for verbs and concepts in the predicate graph
 
 **Status:** Accepted
+**Amended 2026-12-22:** the two namespace classes stand. The registration-time checks moved to the
+registrar's path and are mostly not built. The amendment at the end lists each.
 **Date:** 2026-05-29
 **Deciders:** Platform team
 **Related:**
@@ -219,3 +221,43 @@ A tool registering with `verb="mesh:synthesizeMultiAgentReport"`:
 - An external standards body publishes a universal verb ontology that
   subsumes domain-specific vocabularies. Unlikely in the near term but
   would warrant reconsidering the two-class split.
+
+## Amendment 2026-12-22: what checks a registration, and what does not
+
+Read from master `8a083a20`. The two namespace classes stand, and so does the rule that a platform
+concept is minted in `mesh:` only after a survey. The text above is kept as the 2026-05-29 record.
+Its validation rules describe a path that no longer exists, and most of them were never built.
+
+**The path moved, so the place of the checks is superseded.** The text puts validation in doc-tools,
+at the propose stage of `ingest_global_aitool_links`. ADR-0006's v0.2 amendment made the registrar
+(`agent_fleet/mesh_registrar/main.py`) the only writer of a tool's edge and its search row, so a rule
+about tool registrations now belongs there.
+
+| rule above | state |
+|---|---|
+| a tool's input and output classes exist | **met**, in the registrar (Contract D). A missing class is refused once the ontology is loaded |
+| a domain verb must exist in the ontology that owns its prefix | **not built**. The registrar requires a verb and checks nothing about its namespace |
+| every verb and concept carries `namespace_authority` | **not built**. Two scripts write `"platform"` on the edges they seed. The registrar writes no such property and nothing reads one |
+| a new `mesh:` verb needs a row in `minted-concepts.md`, checked in CI | **not built**. No check reads the file, which has not changed since 2026-05-29. A text search of the engines finds 58 `mesh:` verb names; 4 have a row |
+| a `namespace-prefixes.md` registry of prefixes and owners | **not written** |
+
+One rule has been added since: a verb is registered in its short form (`mesh:explain`, never the full
+IRI), held by `tests/test_every_registered_verb_is_compact.py`.
+
+**What the gap costs today.** Every verb written in the engines is in `mesh:`, so no domain verb is
+being accepted unchecked. The first tool to claim one (`mro:applyDiagnostics`, in the example above)
+would be, and the registrar would not say so.
+
+**What is owed, and in what order.** The checks belong in the registrar, and the registrar work waits
+on the embed-reuse work already in it.
+
+1. **Refuse a verb whose namespace is neither `mesh:` nor a declared domain prefix.** This needs the
+   prefix registry.
+2. **Refuse a domain verb that its ontology does not define.**
+3. **Derive `namespace_authority` from the prefix** where a reader needs it. The text stores it for
+   cases the prefix cannot settle. None has appeared, so storing it waits for the first.
+4. **Decide what `minted-concepts.md` is for.** Either CI checks it and the missing rows are written,
+   or the survey is recorded where the verb is declared and the file is closed.
+
+Until the first two are built, no other document should say that a registration is checked for its
+namespace.

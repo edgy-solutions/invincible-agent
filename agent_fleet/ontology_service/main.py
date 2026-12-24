@@ -2593,15 +2593,8 @@ RETURN DISTINCT
 #: could list it, but because the one thing that could was never asked. Engine-fin registered
 #: the capability and nothing called it: a registration with no caller, which is the shape
 #: this repo has now removed three times.
-_ENUMERATE_PROVIDERS_CYPHER = """
-MATCH (i:OntologyClass {uri: 'http://invincible-agent/mesh#InstanceClass'})-[r]->(o:OntologyClass)
-WHERE r.iri = 'mesh:enumerateInstances' AND r.endpoint_url IS NOT NULL
-RETURN DISTINCT
-  r.endpoint_url   AS endpoint_url,
-  coalesce(r.provider, type(r)) AS provider,
-  r.timeout_s      AS timeout_s,
-  r.domains        AS domains
-"""
+_ENUMERATE_VERB = "mesh:enumerateInstances"
+_ENUMERATE_SUBJECT = "http://invincible-agent/mesh#InstanceClass"
 
 _ENUMERATE_PROVIDERS_CACHE: list[dict] | None = None
 _ENUMERATE_PROVIDERS_CACHE_TS: float = 0.0
@@ -2671,8 +2664,11 @@ def _outcome_truncated(o) -> bool:
     return getattr(o, "truncated", False) is True
 
 
-def _discover_enumerate_providers(refresh: bool = False) -> MeshResult:
+def _discover_enumerate_providers(user_email: str, refresh: bool = False) -> MeshResult:
     """Registered `mesh:enumerateInstances` providers, cached on the resolver TTL.
+
+    Read through `Neo4jGraph.providers_for` as the person `user_email` names, whom the route has
+    already checked. The cache is shared between people: the registry holds nothing scoped to one.
 
     Deliberately the same shape and the same cache discipline as
     `_discover_instance_resolvers` — one registry, one staleness window, and a reader who
@@ -2690,22 +2686,22 @@ def _discover_enumerate_providers(refresh: bool = False) -> MeshResult:
         return MeshResult.unreachable(
             "enumerate-provider discovery: no Neo4j driver is configured"
         )
-    try:
-        with _NEO4J_DRIVER.session() as session:
-            rows = session.run(_ENUMERATE_PROVIDERS_CYPHER).data()
-    except Exception as exc:  # noqa: BLE001
+    read = Neo4jGraph(
+        driver=_NEO4J_DRIVER, providers_subject_uri=_ENUMERATE_SUBJECT,
+    ).providers_for(Initiator(subject=user_email, kind="person"), _ENUMERATE_VERB)
+    if read.outcome in ("failed", "unreachable"):
+        # "<exception type>: <message>", under this lookup's own name rather than the adapter's.
+        reason = (read.detail or "").removeprefix("providers_for: ")
         # **THE LOG ALREADY KNEW AND THE RETURN VALUE COULD NOT SAY.** This printed "no providers
         # this call" and returned `[]`, which the caller rendered as "no provider is registered" —
         # a confident claim about the REGISTRY made from an OUTAGE. The caller is careful about
         # exactly this distinction one level down (it counts an unreachable provider apart from a
         # provider that answered empty); it was handed a `[]` that could not carry it.
-        print(f"[Engine O] enumerate-provider discovery failed ({type(exc).__name__}) — "
+        print(f"[Engine O] enumerate-provider discovery failed ({reason.partition(':')[0]}) — "
               f"the registry could not be READ; this is not an empty registry")
-        return MeshResult.failed(
-            f"enumerate-provider discovery: {type(exc).__name__}: {exc}"
-        )
+        return MeshResult.failed(f"enumerate-provider discovery: {reason}")
     discovered = []
-    for r in rows:
+    for r in read.rows:
         if not r.get("endpoint_url"):
             continue
         raw = r.get("timeout_s")
@@ -3884,7 +3880,7 @@ async def enumerate_instances(request: EnumerateInstancesRequest):
     relay_mode, relay_headers = _relay_authorization()
     if relay_mode == "expired":
         return _session_expired_response()
-    discovery = _discover_enumerate_providers()
+    discovery = _discover_enumerate_providers(user_email=request.user_email)
     if discovery.outcome in ("failed", "unreachable"):
         # **AN OUTAGE IS NOT AN EMPTY REGISTRY**, and this function already knows the difference —
         # it counts a provider that answered empty apart from one that was unreachable. The same
