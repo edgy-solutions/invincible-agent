@@ -283,6 +283,16 @@ ps:LifecycleStatus a owl:Class ;
 ps:lifecycleStatus a owl:ObjectProperty ;
     rdfs:domain ps:Part ; rdfs:range ps:LifecycleStatus .
 
+# as_of (ADR-0065 ruling 3: `as_of`, not `date`). A status is one source's statement ON ONE
+# DATE, so it carries exactly one ps:asOf. Said as a restriction and NOT as a domain on
+# ps:asOf: that property dates every assertion in this file, and a domain here would make
+# every dated usage a lifecycle status. The shipped contract (iagent-mesh `LifecycleStatus`)
+# requires as_of too; tests/test_lifecycle_status_and_ltb_decision_hang_off_a_part.py checks
+# the two agree.
+ps:LifecycleStatus rdfs:subClassOf [ a owl:Restriction ;
+    owl:onProperty ps:asOf ;
+    owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+
 ps:status a owl:DatatypeProperty ;
     rdfs:domain ps:LifecycleStatus ; rdfs:range xsd:string ;
     rdfs:comment """A value from policy/registry/lifecycle_status.yaml (seed plus a deployment's
