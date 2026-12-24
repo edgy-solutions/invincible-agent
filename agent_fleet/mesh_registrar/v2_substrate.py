@@ -547,7 +547,9 @@ class _RegistrarEmbedder(FleetEmbedder):
         return last_served_identity()
 
 
-#: What the start observation embeds, and how long it waits. The text is never stored.
+#: What the start observation embeds, and the timeout handed to the embed request. httpx applies
+#: that timeout to each phase of the request (connect, read, write, pool), so it is not a bound on
+#: the total wait. The text is never stored.
 _START_OBSERVATION_TEXT = "mesh-registrar start"
 _START_OBSERVATION_TIMEOUT_S = 5.0
 
@@ -850,6 +852,15 @@ def upsert_weaviate_predicate_row(
     _raise_unless_applied(
         "predicate row write", result, verb_iri=verb_iri, input_uri=input_uri,
     )
+    # Ruled 2026-12-22: after a served-model swap, a registration that re-embedded rows says so
+    # in one plain line, with the count. Counted by the writer from what it did; no store call.
+    if writer.embeds_after_swap:
+        logger.warning(
+            "[mesh_registrar v2] the embedding endpoint now serves %s, not %s: "
+            "re-embedded %d Predicate row(s) for %s|%s",
+            writer.swapped_to, writer.swapped_from, writer.embeds_after_swap,
+            verb_iri, input_uri,
+        )
     # The status surface counts embeds a REGISTRATION skipped. The second write reuses the
     # first write's vector every time, by construction, and is not counted.
     if not registration_complete:

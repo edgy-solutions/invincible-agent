@@ -98,7 +98,7 @@ def engine_o():
             # every arm reaches its own assertion against a route that predates the flag.
             graph = getattr(mod, "Neo4jGraph", None)
             if graph is None:
-                from agent_fleet.ontology_service.mesh_graph import Neo4jGraph as graph
+                from agent_fleet.utils.mesh_graph import Neo4jGraph as graph
             _ORIGINAL.update(graph=graph)
             yield mod
 

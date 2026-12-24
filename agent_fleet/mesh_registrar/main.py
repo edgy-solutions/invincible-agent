@@ -124,6 +124,14 @@ except ImportError:  # pragma: no cover
 _mount_version(app, "mesh-registrar")
 
 
+# `/health` asks the graph through the SDK's `MeshGraph.store_answers`, the fleet's one probe of
+# "does Neo4j answer", with engine-o's in-image/repo-root import duality. The module imports no
+# driver: the registrar's own driver is handed to it.
+try:
+    from utils.mesh_graph import Neo4jGraph  # type: ignore[no-redef]
+except ImportError:
+    from agent_fleet.utils.mesh_graph import Neo4jGraph
+
 # Lazy-init the Neo4j driver so /health works even when Neo4j is briefly
 # unreachable. /v1/register requires it.
 _NEO4J_DRIVER: Optional[Any] = None
@@ -729,13 +737,19 @@ except Exception:  # pragma: no cover -- telemetry never load-bearing
 
 @app.get("/health")
 def health(response: Response) -> dict:
-    """Readiness probe: DB-reachability check."""
+    """Readiness probe: DB-reachability check, through `MeshGraph.store_answers`.
+
+    The `try` is for building the driver, which raises when the password is unset or the URI is
+    bad; `store_answers` never raises, and a graph that does not answer is its `unreachable`, whose
+    detail is the error reported here.
+    """
     db_ok = False
     db_error = None
     try:
-        driver = _get_neo4j_driver()
-        driver.verify_connectivity()
-        db_ok = True
+        probe = Neo4jGraph(driver=_get_neo4j_driver()).store_answers()
+        db_ok = probe.outcome == "answered"
+        if not db_ok:
+            db_error = (probe.detail or probe.outcome)[:200]
     except Exception as e:
         db_error = str(e)[:200]
     # `/health` is the READINESS probe for this service

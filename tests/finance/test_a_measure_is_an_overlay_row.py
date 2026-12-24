@@ -335,7 +335,9 @@ def test_5_the_envelope_is_the_builtins_plus_method(double, client):
     opted_in = {"controls", "grain"}
     assert "controls" in builtin.json()
     assert {"window", "window_source", "window_note", "to_date_from", "to_date_through"} <= declared_keys
-    assert declared_keys == (set(builtin.json()) - opted_in) | {"method", "render"}
+    # A built-in names its module in `method_module` (ADR-0053 §5); a declared row names it in `method`.
+    assert "method_module" in builtin.json() and "method_module" not in declared_keys
+    assert declared_keys == (set(builtin.json()) - opted_in - {"method_module"}) | {"method", "render"}
 
 
 def test_5_a_budget_already_spent_is_undefined_with_its_reason(double, client, monkeypatch):
