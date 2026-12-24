@@ -129,7 +129,8 @@ CATALOGUE: list[dict[str, Any]] = [
         "verb": "mesh:costRateComparison",
         "capability": "cost-analysis",
         "synonyms": ["applied versus estimated rates", "did the rates move",
-                     "how do actual rates compare to the estimate"],
+                     "how do actual rates compare to the estimate",
+                     "are the rates why the lot cost more"],
         "anti_synonyms": ["what is the rate table", "what did the lot cost",
                           "is unit price falling"],
     },
@@ -994,7 +995,9 @@ _DESCRIPTIONS: dict[str, str] = {
         "run, so direction is readable. NOT a single lot's cost and NOT a rate table.",
     "cost_rate_comparison":
         "The rates actually applied to a lot set against the rates assumed when it was "
-        "estimated, factor by factor. NOT the rate table itself and NOT a price.",
+        "estimated, factor by factor. Answers whether the rates moved from the estimate, "
+        "factor by factor, and whether the rates are why a lot came in over or under its "
+        "estimate. NOT the rate table itself and NOT a price.",
     "cost_labor_composition":
         "How a lot's worked effort divides between hands-on production, indirect support "
         "and engineering or management effort, with hours and applied rate for each. NOT "
