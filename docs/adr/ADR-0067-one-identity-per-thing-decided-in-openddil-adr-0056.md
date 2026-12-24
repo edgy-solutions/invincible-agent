@@ -1,7 +1,8 @@
 # ADR-0067 — One identity per thing (a reference to openddil ADR-0056)
 
 **Status:** Reference. Accepted 2026-11-07 (architect, via Chris). The decision is not made here and is not
-restated here. This record holds only what iagent builds from it. Nothing below is built yet.
+restated here. This record holds only what iagent builds from it. What is built, as of 2026-12-24, is listed under
+"What this does not establish".
 **Decided in:** `openddil-contracts/decisions/ADR-0056-one-identity-per-thing-every-other-id-is-an-alias.md` at `2894f0c`
 **Date:** 2026-11-07
 **Deciders:** architect; Chris (ADR-0056's four edits and its five rulings are his, 2026-11-07)
@@ -118,6 +119,12 @@ against ADR-0056. It is not written here.
 
 ## What this does not establish
 
-- Nothing is built: no alias row, no binding row and no `graph_mapping`.
+- Most of it is not built. As of 2026-12-24:
+  - **Built, for vocabulary terms (§1, §10; 2026-11-07).** `scripts/mint_term_identity.py` mints a term's identity, and
+    `policy/sync/validate_policy.py` holds each one to its form and to one term.
+    `scripts/generate_vocabulary_skos.py` writes the SKOS export. It has no `skos:exactMatch` row yet.
+  - **Alias rows exist as sample data only.** They are in `policy/overlays/sample/product_structure/where_used.yaml`,
+    read by `agent_fleet/ontology_service/where_used.py`. They are in a file, not in the graph as item 1 asks.
+  - **Not built.** There is no binding row and no `graph_mapping`, and the episode id is not yet aligned.
 - It decides nothing that ADR-0056 leaves to openddil, such as era 2's seed string and who mints which identity.
 - It does not move any id already issued.
