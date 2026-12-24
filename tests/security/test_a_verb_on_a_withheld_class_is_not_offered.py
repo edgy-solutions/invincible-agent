@@ -1,12 +1,14 @@
-"""A VERB WHOSE INPUT CLASS THE CALLER MAY NOT SEE IS NOT OFFERED TO THAT CALLER (saf, 2026-12-24).
+"""A VERB THAT NAMES A CLASS THE CALLER MAY NOT SEE IS NOT OFFERED TO THAT CALLER (saf, 2026-12-24).
 
-A verb's description and its `input_uri` name the class it works on. Engine O offers verbs on three
-routes (`/find_compatible_verbs`, `/classify_predicate`, `/search_predicates`) and checked that class
-on none of them, so a compartmented class reached the model's list and the reply through any verb
-registered on it. Checking the subject's class does not help: the caller can see the subject.
+A verb's description, its `input_uri` and its `output_uri` name classes. Engine O offers verbs on three
+routes (`/find_compatible_verbs`, `/classify_predicate`, `/search_predicates`) and checked them
+on none, so a compartmented class reached the model's list and the reply through any verb that works on
+it or returns it. Checking the subject's class does not help: the caller can see the subject.
 
-The cut is per registration, so a verb also registered on a visible class stays, on that class. The
-reply reads as it does when nobody registered the verb. An authorizer outage is a 503.
+A registration is offered only when both classes are viewable, and a follow-on only when its row class
+is too. The cut is per registration, so a verb also registered on visible classes stays, on those. The
+reply is the one the caller would get if nobody had registered the verb: the same verbs under the same
+limit, with the same scores. An authorizer outage is a 503.
 
 No model call, no network, no graph.
 """
@@ -16,6 +18,7 @@ import asyncio
 import json
 import logging
 import sys
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -47,14 +50,70 @@ from tests.security.test_a_withheld_ancestor_leaves_every_chain import (  # noqa
 OPEN, HIDDEN = "mesh:openVerb", "mesh:hiddenVerb"
 
 
-def _hit(verb, cls, score=0.9):
-    return eo._predicate_row("q", _crowd._row(verb, cls, [], score).properties, score)
+def _hit(verb, cls, score=0.9, domains=(), endpoint="http://x", out=""):
+    """One registration, as the store holds it. `score` is how well it matches the question."""
+    o = _crowd._row(verb, cls, list(domains), score)
+    o.properties.update(endpoint_url=endpoint, output_uri=out)
+    o.uuid = uuid.uuid5(uuid.NAMESPACE_URL, f"{verb}|{cls}|{out}")
+    return o
+
+
+#: The two ways a registration names the withheld class: it works on it, or it returns it.
+NAMES_IT = [pytest.param({"cls": SECRET}, id="input"), pytest.param({"cls": PART, "out": SECRET}, id="output")]
+
+
+def _admits(o, f) -> bool:
+    """Whether the real client's filter `f` admits `o`. Text matches word by word, as in the store."""
+    if f is None:
+        return True
+    if hasattr(f, "filters"):
+        return (all if f.operator.name == "AND" else any)(_admits(o, g) for g in f.filters)
+    op, value = f.operator.name, f.value
+    if f.target == "_id":
+        assert op == "NOT_EQUAL"
+        return str(o.uuid) != str(value)
+    if f.target == "len(domains)":
+        return len(o.properties["domains"]) == value
+    if f.target == "domains":
+        assert op == "CONTAINS_ANY"
+        return bool(set(value) & set(o.properties["domains"]))
+    assert op == "EQUAL", f"a filter this store does not know: {f!r}"
+    return _crowd._tokens(value) <= _crowd._tokens(o.properties[f.target])
+
+
+class _Store:
+    """The Predicate collection: the filter, then the limit, then scores relative to the best row."""
+
+    def __init__(self, box):
+        self.box = box
+        self.query = self
+        self.collections = SimpleNamespace(exists=lambda _n: True, get=lambda _n: self)
+
+    def hybrid(self, *, limit, filters, vector=None, **_k):
+        self.box.runs.append("bm25" if vector is None else "hybrid")
+        if len(self.box.runs) == self.box.down_at:
+            raise ConnectionError(f"http://store/{HIDDEN}")
+        found = sorted((o for o in self.box.hits if _admits(o, filters)),
+                       key=lambda o: -o.metadata.score)[:limit]
+        best = max((o.metadata.score for o in found), default=1)
+        return SimpleNamespace(objects=[
+            SimpleNamespace(uuid=o.uuid, properties=dict(o.properties),
+                            metadata=SimpleNamespace(score=o.metadata.score / best)) for o in found])
+
+    bm25 = hybrid
+
+
+@pytest.fixture(params=[True, False], ids=["mesh", "incumbent"])
+def via_mesh(request):
+    """Which arm serves the first search. A search that leaves rows out is always the incumbent's."""
+    return request.param
 
 
 @pytest.fixture()
-def engine(asked, monkeypatch):  # noqa: F811
-    """Engine O over a scripted predicate search. `box.hits` is what the search finds."""
-    box = SimpleNamespace(hits=[], enums=[], pick="UNKNOWN", unoffered=frozenset())
+def engine(asked, monkeypatch, via_mesh):  # noqa: F811
+    """Engine O over a small Predicate collection: `box.hits`."""
+    box = SimpleNamespace(hits=[], enums=[], pick="UNKNOWN", unoffered=frozenset(),
+                          runs=[], down_at=0)
 
     class _Recorder(_crowd._Enum):
         def __init__(self):
@@ -65,22 +124,21 @@ def engine(asked, monkeypatch):  # noqa: F811
         async def ClassifyPredicate(self, **_kw):
             return SimpleNamespace(resolved_verb_iri=box.pick, confidence_score=0.9, reasoning="stub")
 
-    async def _search(*_a, **_k):
-        return [dict(h) for h in box.hits]
-
     async def _same(request, **_k):
         return request, None
 
     async def _unoffered(*_a, **_k):
         return box.unoffered
 
-    monkeypatch.setattr(eo, "predicate_hybrid_search", _search)
+    monkeypatch.setattr(eo, "ONTOLOGY_CLASS_POOL_VIA_MESH", via_mesh)
+    monkeypatch.setattr(eo, "embed_query", lambda *_a, **_k: [0.0])
+    monkeypatch.setattr(eo, "observe_query_embedding", lambda *_a, **_k: SimpleNamespace(
+        vector=[0.0], served="m", requested="m", dimension=1))
     monkeypatch.setattr(eo, "b", _B())
     monkeypatch.setattr(eo, "TypeBuilder", _Recorder)
     monkeypatch.setattr(eo, "_bound", _same)
     monkeypatch.setattr(eo, "_read_unoffered", _unoffered)
-    monkeypatch.setattr(eo, "_WEAVIATE_CLIENT",
-                        SimpleNamespace(collections=SimpleNamespace(exists=lambda _n: True)))
+    monkeypatch.setattr(eo, "_WEAVIATE_CLIENT", _Store(box))
     return box
 
 
@@ -90,9 +148,13 @@ def _classify(verbs=(OPEN, HIDDEN), *, subject=PART, caller=ANA, **over):
     return asyncio.run(eo.classify_predicate(eo.ClassifyPredicateRequest(**{**kw, **over})))
 
 
-def _search(caller=ANA):
-    return asyncio.run(eo.search_predicates(eo.SearchPredicatesRequest(
-        query="q", entitled_domains=["D"], user_email=caller, request_id="r")))
+def _search(caller=ANA, **over):
+    return asyncio.run(eo.search_predicates(eo.SearchPredicatesRequest(**{
+        "query": "q", "entitled_domains": ["D"], "user_email": caller, "request_id": "r", **over})))
+
+
+def _untimed(rows):  # noqa: F811
+    return [{k: v for k, v in r.items() if k not in ("occurred_at", "search_ms", "total_ms")} for r in rows]
 
 
 # -- /classify_predicate ----------------------------------------------------------------------
@@ -101,8 +163,13 @@ def _search(caller=ANA):
 @pytest.mark.parametrize("subject, verbs", [(PART, (OPEN, HIDDEN)), ("UNKNOWN", ())],
                          ids=["compatible", "unknown-subject"])
 def test_a_verb_on_a_withheld_class_leaves_the_prompt_the_pool_and_the_audit_row(
-        engine, asked, rows, caller, subject, verbs):  # noqa: F811
+        engine, asked, rows, caller, subject, verbs, via_mesh):  # noqa: F811
     engine.hits, engine.pick = [_hit(HIDDEN, SECRET), _hit(OPEN, PART, 0.8)], OPEN
+    if via_mesh and not caller and not verbs:
+        with pytest.raises(HTTPException) as refused:  # the mesh arm refuses a blank caller
+            _classify(verbs, subject=subject, caller=caller)
+        assert refused.value.status_code == 400
+        return
     reply = _classify(verbs, subject=subject, caller=caller)
     assert set(engine.enums[-1]) == {OPEN, "UNKNOWN"}, "the control: a releasable class still offers its verb"
     assert reply.candidate_verb_iris == [OPEN] and reply.resolved_verb_iri == OPEN
@@ -119,10 +186,11 @@ def test_a_verb_also_registered_on_a_visible_class_stays_on_that_class(engine):
     assert SECRET not in json.dumps(engine.enums[-1])
 
 
+@pytest.mark.parametrize("names", NAMES_IT)
 @pytest.mark.parametrize("subject, verbs", [(PART, (HIDDEN,)), ("UNKNOWN", ())],
                          ids=["compatible", "unknown-subject"])
-def test_a_withheld_verb_reads_as_one_nobody_registered(engine, subject, verbs):
-    engine.hits = [_hit(HIDDEN, SECRET)]
+def test_a_withheld_verb_reads_as_one_nobody_registered(engine, subject, verbs, names):
+    engine.hits = [_hit(HIDDEN, **names)]
     withheld = _classify(verbs, subject=subject)
     engine.hits = []
     assert withheld == _classify(verbs, subject=subject)
@@ -134,6 +202,58 @@ def test_a_withheld_verb_is_not_named_among_the_actions_not_offered(engine):
     reply = _classify((), subject="UNKNOWN")
     assert reply.not_offered_verb_iris == [OPEN]
     assert HIDDEN not in reply.model_dump_json()
+
+
+@pytest.mark.parametrize("names", NAMES_IT)
+@pytest.mark.parametrize("domains", [(), ("ELSEWHERE",)], ids=["in-scope", "another-domain"])
+@pytest.mark.parametrize("over", [
+    {}, {"verb_compatibility": {OPEN: "follow_on"}, "follow_on_of": {OPEN: HIDDEN}},
+], ids=["alone", "with-a-follow-on"])
+@pytest.mark.parametrize("verbs", [(HIDDEN,), (HIDDEN, OPEN)])
+def test_a_verb_withheld_and_not_offered_reads_as_one_nobody_registered(
+        engine, verbs, over, domains, names):
+    """The caller sends the IRI, so naming it back would confirm that the verb exists."""
+    engine.hits = [_hit(HIDDEN, domains=domains, **names), _hit(OPEN, PART)]
+    engine.unoffered = frozenset({HIDDEN})
+    withheld = _classify(verbs, **over)
+    enums = [set(e) for e in engine.enums]
+    engine.hits, engine.unoffered, engine.enums[:] = [_hit(OPEN, PART)], frozenset(), []
+    if over:  # its text names the parent, so it leaves with it: nothing is left
+        engine.hits = []
+    assert withheld == _classify(verbs, **over)
+    assert enums == [set(e) for e in engine.enums]
+
+
+def test_a_verb_not_offered_is_named_from_another_domain_too(engine):
+    """As before this check: the name is only what the caller sent, and its class is visible."""
+    engine.hits = [_hit(HIDDEN, PART, domains=["ELSEWHERE"]), _hit(OPEN, PART)]
+    engine.unoffered = frozenset({HIDDEN})
+    assert _classify().not_offered_verb_iris == [HIDDEN]
+
+
+def test_a_verb_not_offered_is_still_named_when_one_of_its_registrations_is_visible(engine):
+    engine.hits, engine.unoffered = [_hit(HIDDEN, SECRET), _hit(HIDDEN, PART)], frozenset({HIDDEN})
+    assert _classify((HIDDEN,)).not_offered_verb_iris == [HIDDEN]
+
+
+def test_a_withheld_follow_on_of_a_verb_not_offered_is_not_named(engine):
+    engine.hits, engine.unoffered = [_hit(OPEN, PART), _hit(HIDDEN, SECRET)], frozenset({OPEN})
+    follows = {"verb_compatibility": {HIDDEN: "follow_on"}, "follow_on_of": {HIDDEN: OPEN}}
+    withheld = _classify(**follows)
+    engine.hits = [_hit(OPEN, PART)]
+    assert withheld == _classify(**follows) and withheld.not_offered_verb_iris == [OPEN]
+
+
+@pytest.mark.parametrize("unoffered, down_at", [(set(), 2), (set(), 3), ({HIDDEN}, 1)],
+                         ids=["the-listing", "the-second-search", "the-listing-before-the-search"])
+def test_a_store_that_fails_later_is_a_503_that_names_no_verb(engine, rows, caplog, unoffered, down_at):  # noqa: F811
+    engine.hits, engine.unoffered = [_hit(HIDDEN, SECRET), _hit(OPEN, PART)], frozenset(unoffered)
+    engine.down_at = down_at
+    with pytest.raises(HTTPException) as refused:
+        _classify()
+    assert refused.value.status_code == 503 and HIDDEN not in refused.value.detail
+    assert [r["fallback_reason"] for r in rows] == ["search_error"]
+    assert HIDDEN not in caplog.text and engine.enums == []
 
 
 @pytest.mark.parametrize("parent_class, offered", [(SECRET, set()), (PART, {HIDDEN, OPEN})],
@@ -171,14 +291,21 @@ def test_with_agentic_auth_off_nothing_is_asked_and_every_verb_is_offered(
     _classify()
     assert {HIDDEN, OPEN} <= set(engine.enums[-1])
     assert [c.verb_iri for c in _search().candidates] == [HIDDEN, OPEN]
-    assert asked == []
+    engine.unoffered = frozenset({HIDDEN})
+    assert _classify().not_offered_verb_iris == [HIDDEN]
+    assert asked == [] and len(engine.runs) == 3, "one search a call, no listing"
 
 
 # -- /search_predicates -----------------------------------------------------------------------
 
 @pytest.mark.parametrize("caller", [ANA, ""])
-def test_the_search_names_no_verb_on_a_withheld_class(engine, asked, rows, caller):  # noqa: F811
+def test_the_search_names_no_verb_on_a_withheld_class(engine, asked, rows, caller, via_mesh):  # noqa: F811
     engine.hits = [_hit(HIDDEN, SECRET), _hit(OPEN, PART, 0.8)]
+    if via_mesh and not caller:
+        with pytest.raises(HTTPException) as refused:
+            _search(caller)
+        assert refused.value.status_code == 400 and engine.runs == []
+        return
     reply = _search(caller)
     assert [(c.verb_iri, c.subject_uri) for c in reply.candidates] == [(OPEN, PART)]
     assert HIDDEN not in json.dumps(rows) and rows[-1]["picked_verb"] == OPEN
@@ -192,6 +319,99 @@ def test_a_search_that_finds_only_withheld_verbs_reads_as_no_match(engine):
     assert withheld == _search() and not withheld.found
 
 
+NEAR = SECRET + "-list"  #: visible, and its IRI holds every word of the withheld one's
+
+
+@pytest.mark.parametrize("names", NAMES_IT)
+@pytest.mark.parametrize("limit", [1, 2, 3, 10])
+@pytest.mark.parametrize("route", [_search, lambda **k: _classify((), subject="UNKNOWN")],
+                         ids=["search", "classify"])
+def test_the_reply_is_the_one_without_the_withheld_verbs(engine, rows, route, limit, names):  # noqa: F811
+    """Places under the limit and scores included. The search is not told which rows are withheld until
+    it has met one, so the withheld verbs rank first, in the middle and past the limit."""
+    seen = [_hit(OPEN, PART, 0.8), _hit("mesh:near", NEAR, 0.7), _hit("mesh:top", TOP, 0.5),
+            _hit("mesh:none", "", 0.4)]
+    withheld = [_hit(v, score=n, **names) for v, n in ((HIDDEN, 0.9), (OPEN, 0.85), ("mesh:hiddenToo", 0.6))]
+    engine.hits = withheld + seen
+    told = route(limit=limit)
+    drawer = _untimed(rows)
+    rows.clear()
+    engine.hits = seen
+    assert told == route(limit=limit)
+    assert drawer == _untimed(rows)
+
+
+def test_the_second_search_has_the_first_ones_scope(engine):
+    """The routes upper-case the caller's domains. The listing and the second search need that too."""
+    engine.hits = [_hit(HIDDEN, SECRET, domains=["D"]), _hit(OPEN, PART, 0.8, domains=["D"]),
+                   _hit("mesh:far", PART, 0.7, domains=["ELSEWHERE"])]
+    assert [c.verb_iri for c in _search(entitled_domains=["d"]).candidates] == [OPEN]
+    assert _classify((), subject="UNKNOWN", entitled_domains=["d"]).candidate_verb_iris == [OPEN]
+
+
+def test_the_second_search_is_among_the_compatible_verbs(engine):
+    """Better matches that are not compatible must not crowd out the one that is."""
+    engine.hits = [_hit(HIDDEN, SECRET, 0.9), _hit(OPEN, PART, 0.1),
+                   *(_hit(f"mesh:rival{i}", PART, 0.5) for i in range(30))]
+    assert _classify().candidate_verb_iris == [OPEN]
+
+
+def test_a_withheld_verb_that_the_word_match_lets_in_shifts_no_score(engine, rows):  # noqa: F811
+    """The store matches a verb's IRI word by word, so a search among the compatible verbs also meets
+    one whose IRI holds their words. Nobody asked for it, but it would still set the top score."""
+    engine.hits = [_hit(OPEN + "-more", SECRET, 0.9), _hit(OPEN, PART, 0.6), _hit("mesh:near", PART, 0.3)]
+    told, drawer = _classify((OPEN, "mesh:near")), _untimed(rows)
+    rows.clear()
+    del engine.hits[0]
+    assert told == _classify((OPEN, "mesh:near")) and drawer == _untimed(rows)
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["embedded", "bm25"])
+def test_the_listing_and_the_second_search_rank_by_one_embedding(engine, monkeypatch, fails, via_mesh):
+    """A gateway that fails between the two would list only the rows that match by word."""
+    calls = []
+
+    def _embed(*_a, **_k):
+        calls.append(1)
+        if fails or len(calls) > (1 if via_mesh else 2):
+            raise ConnectionError("the gateway is down")
+        return [0.0]
+
+    monkeypatch.setattr(eo, "embed_query", _embed)
+    engine.hits = [_hit(HIDDEN, SECRET), _hit(OPEN, PART, 0.8)]
+    assert [c.verb_iri for c in _search().candidates] == [OPEN]
+    assert engine.runs[1:] == ["bm25" if fails else "hybrid"] * 2
+    assert len(calls) == (1 if via_mesh else 2)
+
+
+def test_a_verb_whose_two_classes_are_visible_is_offered_with_both(engine, asked):  # noqa: F811
+    engine.hits = [_hit(OPEN, PART, out=OTHER)]
+    assert [(c.verb_iri, c.subject_uri, c.output_uri) for c in _search().candidates] == [(OPEN, PART, OTHER)]
+    assert sorted(asked) == sorted([(ANA, PART), (ANA, OTHER)]) and len(engine.runs) == 1
+
+
+def test_a_renderer_on_a_withheld_class_is_not_a_verb(engine, asked):  # noqa: F811
+    engine.hits = [_hit("mesh:rendersAs", SECRET, endpoint=""), _hit(OPEN, PART, 0.8)]
+    assert [c.verb_iri for c in _search().candidates] == [OPEN]
+    assert (ANA, SECRET) not in asked and len(engine.runs) == 1
+
+
+def test_only_a_search_that_met_a_withheld_verb_is_run_again(engine, asked):  # noqa: F811
+    engine.hits = [_hit(OPEN, PART)]
+    _search()
+    assert len(engine.runs) == 1
+    engine.hits = [_hit(OPEN, PART), _hit(HIDDEN, SECRET), _hit("mesh:far", OTHER, domains=["ELSEWHERE"])]
+    _search()
+    assert len(engine.runs) == 4, "the search, the listing and the search without the withheld"
+    assert (ANA, OTHER) not in asked, "a class outside the caller's domains is not asked about"
+
+
+def test_a_registration_the_listing_missed_is_still_cut(engine, monkeypatch):
+    engine.hits = [_hit(HIDDEN, SECRET), _hit(OPEN, PART, 0.8)]
+    monkeypatch.setattr(eo, "_predicate_registrations_sync", lambda *_a: [])
+    assert [c.verb_iri for c in _search().candidates] == [OPEN]
+
+
 def test_a_search_during_an_outage_is_a_503(engine, monkeypatch):
     engine.hits = [_hit(OPEN, PART)]
     monkeypatch.setattr(eo, "_can_view_class", _outage)
@@ -200,7 +420,7 @@ def test_a_search_during_an_outage_is_a_503(engine, monkeypatch):
     assert refused.value.status_code == 503
 
 
-def test_a_registration_with_no_input_class_names_nothing_and_stays(engine, asked):  # noqa: F811
+def test_a_registration_with_no_class_names_nothing_and_stays(engine, asked):  # noqa: F811
     engine.hits = [_hit(OPEN, "")]
     assert [c.verb_iri for c in _search().candidates] == [OPEN]
     assert asked == []
@@ -210,7 +430,7 @@ def test_the_log_counts_what_was_withheld_and_names_nothing(engine, caplog):
     engine.hits = [_hit(HIDDEN, SECRET), _hit(OPEN, PART)]
     with caplog.at_level(logging.INFO):
         _search()
-    assert "search_predicates: 1 registration(s) not offered, input class withheld" in caplog.text
+    assert "search_predicates: 1 registration(s) not offered, class withheld" in caplog.text
     assert HIDDEN not in caplog.text and SECRET not in caplog.text
 
 
@@ -247,7 +467,8 @@ def test_no_leg_returns_a_verb_on_a_withheld_class(walked, via_mesh):
     reply = walked.run({
         "subject": [_on("covers", "subject", _route.SUBJECT), _on("hiddenCovers", "subject", SECRET)],
         "referent": [_on("takes", "referent", OTHER), _on("hiddenTakes", "referent", SECRET)],
-        "universal": [_on("hiddenTopic", "universal", SECRET)],
+        "universal": [_on("hiddenTopic", "universal", SECRET),
+                      _on("hiddenReturns", "universal", OTHER, output_uri=SECRET)],
     }, via_mesh=via_mesh)
     assert [v["verb_local"] for v in _route._verbs(reply)] == ["covers", "takes"]
     assert SECRET not in reply.text and "hidden" not in reply.text
@@ -264,19 +485,34 @@ def test_a_withheld_registration_does_not_displace_a_visible_one(walked):
         ("both", OTHER, "referent")]
 
 
-def _follow_on_walk(walked, monkeypatch, input_uri):
+def _follow_on_walk(walked, monkeypatch, **child):
+    """The verb on SUBJECT returns the notice's rows, whose row class is PCN. One verb works on those."""
     monkeypatch.setenv(fo.OFFERS_ENV, "true")
-    parent = _on("noticeParts", "subject", _route.SUBJECT, output_uri=_follow.notice_parts.OUTPUT_URI)
-    child = {**_follow._w_row(), "input_uri": input_uri}
+    parent = _on("noticeParts", "subject", _route.SUBJECT, output_uri=NOTICE)
+    child = {**_follow._w_row(), "output_uri": OTHER, **child}
     return walked.run({"subject": [parent]}, walks={_follow.PCN: {"subject": [child]}})
 
 
-@pytest.mark.parametrize("input_uri, offered", [(SECRET, []), (_route.SUBJECT, ["mesh:fanOut"])],
+NOTICE = _follow.notice_parts.OUTPUT_URI
+
+
+@pytest.mark.parametrize("child", [{"input_uri": SECRET}, {"output_uri": SECRET}], ids=["input", "output"])
+def test_a_follow_on_that_names_a_withheld_class_is_cut(walked, monkeypatch, child):
+    reply = _follow_on_walk(walked, monkeypatch, **child)
+    assert [v["verb_local"] for v in _route._verbs(reply)] == ["noticeParts"]
+
+
+@pytest.mark.parametrize("hidden, offered", [(_follow.PCN, []), (None, ["mesh:fanOut"])],
                          ids=["withheld", "control"])
-def test_a_follow_on_is_cut_too_and_shares_the_answers(walked, monkeypatch, input_uri, offered):
-    reply = _follow_on_walk(walked, monkeypatch, input_uri)
+def test_a_follow_on_whose_row_class_is_withheld_is_not_offered(walked, monkeypatch, hidden, offered):
+    """The child names PCN only as its `follow_on_class`: its own two classes are visible."""
+    walked.view = lambda _who, uri: uri != hidden
+    reply = _follow_on_walk(walked, monkeypatch, input_uri=_route.SUBJECT)
     assert [v["verb_iri"] for v in _route._verbs(reply)][1:] == offered
-    assert sorted(walked.asked) == sorted({(_route.PERSON, _route.SUBJECT), (_route.PERSON, input_uri)})
+    assert (_follow.PCN in reply.text) is bool(offered)
+    of_child = [(_route.PERSON, OTHER)] if offered else []  # a withheld row class is not walked
+    assert sorted(walked.asked) == sorted(
+        [(_route.PERSON, u) for u in (_route.SUBJECT, NOTICE, _follow.PCN)] + of_child), "each class once"
 
 
 def test_an_outage_is_a_503_in_the_first_walk_and_in_a_follow_on_walk(walked, monkeypatch):
@@ -284,6 +520,8 @@ def test_an_outage_is_a_503_in_the_first_walk_and_in_a_follow_on_walk(walked, mo
     walked.view = _outage
     assert walked.run({"subject": [_on("covers", "subject", _route.SUBJECT)]}).status_code == 503
     walked.view = lambda who, uri: _outage(who, uri) if uri == OTHER else True
-    reply = _follow_on_walk(walked, monkeypatch, OTHER)
+    reply = _follow_on_walk(walked, monkeypatch)
     assert reply.status_code == 503
     assert reply.json()["detail"] == {"error": "authorization_unavailable"}
+    walked.view = lambda who, uri: _outage(who, uri) if uri == _follow.PCN else True
+    assert _follow_on_walk(walked, monkeypatch).status_code == 503, "the row class's own question"

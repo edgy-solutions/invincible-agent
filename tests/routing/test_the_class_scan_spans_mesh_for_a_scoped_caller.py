@@ -179,7 +179,10 @@ def test_THE_MESH_APPEND_IS_NOT_THE_PREDICATE_SEARCHS_RULE(ontology_main):
     while it is. Remove it and the predicate search acquires exactly this defect, silently.
     """
     import inspect
-    src = inspect.getsource(ontology_main._predicate_hybrid_search_sync)
+    src = inspect.getsource(ontology_main._predicate_scope)
+    search = inspect.getsource(ontology_main._predicate_hybrid_search_sync)
+    assert "_predicate_scope(entitled_domains)" in search, (
+        "the predicate search no longer takes its domain filter from _predicate_scope")
     assert 'length=True' in src and '.equal(0)' in src, (
         "the predicate search's domain-agnostic escape arm is gone. The exemption recorded in "
         "this arm's docstring depended on it, so that search now needs the MESH append or an "
