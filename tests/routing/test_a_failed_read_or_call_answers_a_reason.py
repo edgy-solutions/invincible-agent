@@ -214,3 +214,17 @@ def test_a_provider_call_logs_neither_the_name_asked_nor_the_message(dead, capsy
     assert "the thing asked about" not in logged
     assert f"identifier sha8={sha8('the thing asked about')}" in logged
     _holds("", logged)
+
+
+def test_a_provider_call_that_carries_a_bearer_logs_the_type_alone(dead, capsys, caplog):
+    """No reason and no hash either: the failure's text could name the token."""
+    dead.setattr(eo.httpx, "AsyncClient", _boom)
+    dead.setattr(eo, "_relay_authorization", lambda: ("relay", {"Authorization": "Bearer made-up"}))
+    got = asyncio.run(eo._call_resolver(
+        {"provider": "p", "endpoint_url": "http://provider.invalid/r"},
+        "the thing asked about", "q", user_email=ANA))
+    assert got.status == "error"
+    logged = _logged(caplog, capsys)
+    assert f"ERRORED on identifier sha8={sha8('the thing asked about')}: RuntimeError\n" in logged
+    assert sha8(MESSAGE) not in logged and "made-up" not in logged
+    assert not [p for p in PIECES if p in logged], logged
