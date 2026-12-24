@@ -3875,25 +3875,37 @@ def _resolve_export_answers(artifact_ids: list[str], user_id: str) -> list[dict]
 
 
 def _read_export_records(artifact_ids: list[str], user_id: str) -> list:
-    """The `_ARTIFACT_BY_ID_CYPHER` record of each id, owner-checked: 404 for one that does not
-    resolve (refused, never dropped), 503 when the store is down."""
+    """The record of each id, read through `GatewayArtifacts.get` (the SDK's `MeshArtifacts`): 404
+    for one that does not resolve (refused, never dropped), 503 when the store is down.
+
+    OWNER ONLY: the delegate map passed is empty, so the adapter's seeding-delegate arm admits
+    nobody. An export has never been open to a delegate, and `GET /artifacts/{id}` is."""
+    from iagent_mesh import Initiator
+
+    from .artifact_reads import ANSWER_ARTIFACT_KIND, GatewayArtifacts
+
+    owned = GatewayArtifacts(neo4j_driver, dict)
     records: list = []
     for artifact_id in artifact_ids:
-        try:
-            with neo4j_driver.session() as session:
-                rec = session.run(
-                    _ARTIFACT_BY_ID_CYPHER, artifact_id=artifact_id, user_id=user_id
-                ).single()
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("export answer read failed for %s: %s", artifact_id, exc)
-            raise HTTPException(status_code=503, detail="artifact store unavailable") from exc
+        rows: tuple = ()
+        # `Initiator` refuses a blank subject. Nobody owns an artifact under one, so: not found.
+        if (user_id or "").strip():
+            try:
+                rows = owned.get(
+                    Initiator(subject=user_id, kind="person"),
+                    kind=ANSWER_ARTIFACT_KIND, id=artifact_id,
+                ).rows
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("export answer read failed for %s: %s", artifact_id, exc)
+                raise HTTPException(
+                    status_code=503, detail="artifact store unavailable") from exc
 
-        if not rec or not rec.get("is_owner"):
+        if not rows:
             raise HTTPException(
                 status_code=404,
                 detail={"reason": "answer_not_found", "artifact_id": artifact_id},
             )
-        records.append(rec)
+        records.append(rows[0])
     return records
 
 
@@ -4459,7 +4471,7 @@ async def _export_plan_answers(
 
     The answers whose verb is in the profile's `kinds` are rendered by engine-cost's
     `/answers_export`; the rest are refused by name, as `_refused_entries` shapes them. The
-    rows come from the same `_ARTIFACT_BY_ID_CYPHER` records the board resolved from.
+    rows come from the same `_read_export_records` records the board resolved from.
     """
     from agent_fleet.utils import answer_exports as _ae
     try:
@@ -9525,9 +9537,8 @@ def _accumulated_slots(artifact_id: str, user_id: str) -> dict:
 
 
 # The statement lives beside the MeshArtifacts implementation that reads it; it now also returns
-# `seeded_by` (ADR-0041 §8.1). `_resolve_export_answers` still reads it owner-only: an export is a
+# `seeded_by` (ADR-0041 §8.1). `_read_export_records` still reads it owner-only: an export is a
 # disclosure act, and ADR-0047 §5.1's seeding-delegate rule is a READ rule, not an export one.
-from .artifact_reads import ARTIFACT_BY_ID_CYPHER as _ARTIFACT_BY_ID_CYPHER  # noqa: E402
 from . import artifact_reads  # noqa: E402
 
 # ── Origin entitlement (architect ruling, 2026-10-02) ──────────────────────────────
