@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import sys
 from pathlib import Path
 
 import pytest
@@ -88,9 +89,24 @@ def test_the_version_is_the_measures_own(client, monkeypatch):
 
 def test_a_refusal_names_no_method(client):
     """A refusal computed nothing, so no method produced it."""
-    for params in ({"lot": 3}, {"lot": 999, "rate_vintage": "2021-02-01"}):
+    for params in ({"lot": 3}, {"lot": 3, "rate_vintage": ""}, {"lot": 4, "rate_vintage": "2021-02-01"},
+                   {"lot": 999, "rate_vintage": "2021-02-01"}):
         body = _ask(client, "cost_lot_breakdown", params)
-        assert body["refused"] is True and "method_module" not in body, body
+        assert body["refused"] is True and "method_module" not in body, (params, body)
+
+
+def test_an_answer_that_ignored_a_parameter_still_names_its_method(client):
+    body = _ask(client, "cost_labor_composition", {"lot": 3, "rate_vintage": "2021-02-01"})
+    assert body["ignored_params"] == ["rate_vintage"], body
+    assert body["method_module"] == measures.METHOD_MODULE["cost_labor_composition"], body
+
+
+def test_the_export_names_no_version(client, monkeypatch):
+    """`package_export` answers and computes no figure. Its own function is stood in for: it needs a build."""
+    monkeypatch.setitem(measures.VERBS, "package_export", lambda state, **kw: {"output_uri": "x"})
+    params = {s: "x" for s in engine.slot_decls.mandatory_slots("package_export")}
+    body = _ask(client, "package_export", params)
+    assert body["refused"] is False and "method_module" not in body, body
 
 
 def test_the_answer_carries_a_copy_of_the_table():
@@ -168,6 +184,29 @@ def _computation(fn: str, sources: dict[str, str]) -> tuple[str, set[str]]:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16], seen
 
 
+def _reached_outside(fn: str, sources: dict[str, str]) -> set[str]:
+    """What `fn` uses from a module the digest does not read: neither a computing file nor the standard
+    library. A figure that came from there could move with the digest unmoved."""
+    outside: dict[str, dict[str, str]] = {}
+    for file, src in sources.items():
+        for node in ast.walk(ast.parse(src)):
+            if isinstance(node, ast.Import):
+                bound = [(a.asname or a.name.split(".")[0], a.name) for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                package = (node.module or "").endswith("cost_agent")
+                bound = [(a.asname or a.name, a.name if package else node.module or a.name) for a in node.names]
+            else:
+                continue
+            for name, module in bound:
+                if (module.split(".")[0] not in sys.stdlib_module_names
+                        and f"{module.split('.')[-1]}.py" not in _COMPUTING_FILES):
+                    outside.setdefault(file, {})[name] = module
+    defined = _defined(sources)
+    return {f"{outside[file][n.id].split('.')[-1]}.{n.id}" for name in _computation(fn, sources)[1]
+            for file, node in defined[name] for n in ast.walk(node)
+            if isinstance(n, ast.Name) and n.id in outside.get(file, {})}
+
+
 def _sources() -> dict[str, str]:
     return {f: (_ENGINE / f).read_text(encoding="utf-8") for f in _COMPUTING_FILES}
 
@@ -180,6 +219,23 @@ def test_a_changed_computation_is_a_named_decision():
         "the code that computes these cost measures is not the code pinned at their version. For each: if its "
         "figures can move, bump it in measures.METHOD_MODULE; either way pin it here as "
         f"{moved}")
+
+
+def test_no_measure_computes_with_a_module_the_digest_does_not_read():
+    sources = _sources()
+    outside = {fn: reached for fn in CALLS if (reached := _reached_outside(fn, sources))}
+    assert not outside, f"add the module to _COMPUTING_FILES and re-pin: {outside}"
+
+
+@pytest.mark.parametrize("call, named", [
+    ('lots_for_recipient("internal")', "seed.lots_for_recipient"),
+    ("canvas_reader.resolve(None)", "canvas.canvas_reader")])
+def test_a_reach_into_another_engine_module_is_named(call, named):
+    """The control: each way `measures.py` could take a figure from outside the digest (lane 74, on #939)."""
+    old = '    """Applied versus estimating rates for one lot, factor by factor."""\n'
+    sources = _edited("measures.py", old, old + f"    {call}\n")
+    assert {fn for fn in CALLS if _reached_outside(fn, sources)} == {"cost_rate_comparison"}
+    assert _reached_outside("cost_rate_comparison", sources) == {named}
 
 
 def _edited(file: str, old: str, new: str) -> dict[str, str]:
