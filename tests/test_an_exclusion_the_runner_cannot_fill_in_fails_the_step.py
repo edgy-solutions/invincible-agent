@@ -65,6 +65,7 @@ async def test_an_id_the_runner_cannot_read_fails_the_step(rows, workflow, step)
     "{ outputs.obsolescence.decide.acted_by }",
     "{outputs.obsolescence.decide.acted_by",
     "outputs.obsolescence.decide.acted_by}",
+    "user:{outputs.part-obsolescence.decide.acted_by}:x",  # the braces are at neither end
 ])
 async def test_one_bad_entry_among_good_ones_fails_the_step(rows, bad):
     good = "{outputs.obsolescence.decide.acted_by}"
