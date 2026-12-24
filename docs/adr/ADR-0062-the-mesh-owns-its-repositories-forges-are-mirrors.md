@@ -1,9 +1,15 @@
 # ADR-0062 — The mesh owns its repositories; forges are mirrors
 
-**Status:** Proposed. On 2026-10-28 the architect accepted §1–§3, §6 and §7 and ruled on the open
+**Status:** Accepted. On 2026-10-28 the architect accepted §1–§3, §6 and §7 and ruled on the open
 questions; those rulings are folded in here. lane/74 wrote §4 and lane/gov wrote §5. The architect
-said on 2026-11-03 that §1–§7 have all been ruled, in pieces, and ruled this ADR merged as Proposed.
-Nothing is built.
+said on 2026-11-03 that §1–§7 have all been ruled, in pieces.
+**Header corrected 2026-12-22, on the architect's order.** Until then it read Proposed, as the ADR
+was merged, and said that nothing was built.
+**Built in part** (read from master `8a083a20`): `agent_fleet/repository_agent/` holds the
+repository core (`repo_core.py`: propose, merge by the reviewed sha, tag and its repair, audit notes,
+pre-receive checks; `sshsig.py`: the signature) and the grant path (`grant_flow.py`). It is a library
+with tests. No service wraps it, the chart does not deploy it, and nothing outside its own package
+and tests imports it.
 **Date:** 2026-10-28
 **Deciders:** architect (decision); Chris (review); Lane 1 (draft: §1–§3, §6–§8); lane/74 (§4);
 lane/gov (§5)
