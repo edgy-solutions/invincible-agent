@@ -1,3 +1,4 @@
+import hashlib
 import os
 import sys
 import asyncio
@@ -232,12 +233,12 @@ def fetch_dynamic_schema_from_neo4j(domain_label: str, instance_id=None, class_u
         logger.warning("the graph schema could not be read: %s", e, exc_info=True)
         return ""
 
-def fetch_weaviate_schema(weaviate_client, collection_name: str, caller_email: str = "") -> str:
+def fetch_weaviate_schema(weaviate_client, collection_name: str, caller_email: str) -> str:
     """The metadata properties the collection declares, as the prompt's filter list.
 
     Read on the caller's behalf through `MeshVectors.fields`. A request that names no caller gets
     no list: the reader takes a person, and nobody is not one. A list that cannot be read says so
-    without the store's own message, which the model can do nothing with; the log has it."""
+    without the store's own message, and so does the log."""
     if not caller_email.strip():
         return "Could not fetch Weaviate schema: the request names no caller"
     import weaviate.classes as wvc
@@ -246,7 +247,11 @@ def fetch_weaviate_schema(weaviate_client, collection_name: str, caller_email: s
                              filters=wvc.query.Filter, metadata=wvc.query.MetadataQuery)
     result = reader.fields(Initiator(subject=caller_email, kind="person"), collection=collection_name)
     if result.outcome in ("failed", "unreachable"):
-        logger.warning("the manual's filter fields could not be read: %s", result.detail)
+        # The detail holds the store's own message, so the log gets its hash: enough to tell one
+        # failure from another, and nothing of what it says.
+        logger.warning("the manual's filter fields could not be read: outcome=%s collection=%s sha=%s",
+                       result.outcome, collection_name,
+                       hashlib.sha256((result.detail or "").encode()).hexdigest()[:8])
         why = "did not answer" if result.outcome == "unreachable" else "could not give the list"
         return f"Could not fetch Weaviate schema: the store {why}"
     lines = [f"- {row.name} (Type: {row.data_type})" for row in (result.rows or ())]
