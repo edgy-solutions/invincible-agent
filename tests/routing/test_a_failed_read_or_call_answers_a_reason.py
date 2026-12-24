@@ -14,13 +14,16 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 from neo4j.exceptions import ServiceUnavailable
 
 from agent_fleet.ontology_service import main as eo
-from agent_fleet.utils.failure_text import sha8
+from agent_fleet.utils.failure_text import read_failure, sha8
+from agent_fleet.utils.mesh_vectors import WeaviateVectors
+from iagent_mesh.interfaces import Initiator
 from iagent_mesh.results import MeshResult
 
 #: Shaped like a driver's own message. The names are reserved, not real.
@@ -228,3 +231,70 @@ def test_a_provider_call_that_carries_a_bearer_logs_the_type_alone(dead, capsys,
     assert f"ERRORED on identifier sha8={sha8('the thing asked about')}: RuntimeError\n" in logged
     assert sha8(MESSAGE) not in logged and "made-up" not in logged
     assert not [p for p in PIECES if p in logged], logged
+
+
+def test_a_provider_call_that_ran_out_of_time_logs_neither_the_name_asked_nor_the_message(dead, capsys, caplog):
+    def late(*_, **__):
+        raise eo.httpx.ReadTimeout(MESSAGE)
+
+    dead.setattr(eo.httpx, "AsyncClient", late)
+    dead.setattr(eo, "_relay_authorization", lambda: ("none", {}))
+    got = asyncio.run(eo._call_resolver(
+        {"provider": "p", "endpoint_url": "http://provider.invalid/r"},
+        "the thing asked about", "q", user_email=ANA))
+    assert got.status == "timeout"
+    logged = _logged(caplog, capsys)
+    assert "EXCEEDED its budget" in logged and "ReadTimeout after" in logged
+    assert f"identifier sha8={sha8('the thing asked about')}" in logged
+    assert "the thing asked about" not in logged and not [p for p in PIECES if p in logged], logged
+
+
+# ── the vector adapter: engine O logs what it reports and what it returns ───────────────────
+
+class _Collections:
+    """A Weaviate whose collections are there, or that fails when asked; a search always fails."""
+
+    def __init__(self, there: bool) -> None:
+        self.exists = (lambda _name: True) if there else _boom
+        self.get = self.use = _boom
+
+
+def _vectors(there: bool) -> WeaviateVectors:
+    def embed(_text):
+        return SimpleNamespace(vector=[0.1], served="m", requested="m", dimension=1)
+
+    return WeaviateVectors(client=SimpleNamespace(collections=_Collections(there)), embed=embed,
+                           filters=SimpleNamespace(), metadata=lambda **_: None)
+
+
+@pytest.mark.parametrize("pool, collection", [
+    (lambda: eo._class_pool_via_mesh_sync("q", domains=["D"], user_email=ANA), "OntologyClass"),
+    (lambda: eo._predicate_pool_via_mesh_sync("q", ["D"], 5, user_email=ANA), "Predicate"),
+], ids=["classes", "verbs"])
+def test_a_failed_embedding_reaches_engine_os_log_without_its_message(dead, capsys, caplog, pool, collection):
+    """The real adapter, with engine O's own `report`. The search after it fails too, so it is a 503."""
+    dead.setattr(eo, "_WEAVIATE_CLIENT", SimpleNamespace(collections=_Collections(True)))
+    dead.setattr(eo, "observe_query_embedding", _boom)
+    with pytest.raises(HTTPException) as refused:
+        pool()
+    assert refused.value.status_code == 503
+    logged = _logged(caplog, capsys)
+    _holds(str(refused.value.detail), logged)
+    assert (f"nominate({collection}): embedding failed, degrading to bm25 "
+            f"(reason=error type=RuntimeError sha8={sha8(MESSAGE)} setting=LLM_BASE_URL)") in logged, logged
+
+
+@pytest.mark.parametrize("there, read", [
+    (False, lambda v, who: v.nominate(who, collection="C", text="q")),
+    (True, lambda v, who: v.nominate(who, collection="C", text="q")),
+    (False, lambda v, who: v.collection_present(who, collection="C")),
+    (False, lambda v, who: v.fields(who, collection="C")),
+    (True, lambda v, who: v.fields(who, collection="C")),
+], ids=["nominate-is-it-there", "nominate-search", "collection_present", "fields-is-it-there", "fields-read"])
+def test_a_vector_read_that_raised_gives_its_type_to_the_log_line(there, read):
+    """`read_failure` finds the type in the adapter's detail. Without it, the first word of the
+    message would be printed as the type."""
+    result = read(_vectors(there), Initiator(subject=ANA, kind="person"))
+    assert result.outcome in ("failed", "unreachable") and MESSAGE in result.detail
+    line = read_failure(result, "WEAVIATE_HTTP_HOST")
+    assert f"type=RuntimeError sha8={sha8(MESSAGE)} " in line, line
