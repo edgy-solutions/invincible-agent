@@ -6,9 +6,10 @@ and the store. The behaviour tests plant one text in each step that can fail and
 reply, the stored step result, the log and stdout.
 
 THE SEAL reads the syntax tree of every module in `agent_fleet/mesh_registrar/`. An exception caught
-`as e`, or a local that is assigned it, may be read only inside `failure(...)` or `type(...)`, in a
-plain `raise e`, in `raise ... from e`, or to assign it to a local. `logger.exception`, `exc_info` and
-the calls that hand out a traceback are not allowed.
+`as e`, or a name that is assigned it, also by way of another name or at module level, may be read
+only inside `failure(...)` or `type(...)`, in a plain `raise e`, in `raise ... from e`, or to assign it
+to a name. Any `.exception(...)` call, `exc_info` and the calls that hand out a traceback are not
+allowed.
 
 WHAT THE SEAL DOES NOT FOLLOW: an exception's text put on an attribute or in a container and read
 elsewhere, a result's `.detail`, `sys.exc_info` under another name, an exception nobody catches, and
@@ -36,6 +37,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HOST, VALUE = "store.planted.example", "planted-value-7f3a"
 TEXT = f"could not reach {HOST}:7687 as {VALUE}"
 MARK = re.compile(r"reason=[a-z_]+ type=_StoreDown sha8=[0-9a-f]{8}")
+TOLD = re.compile(MARK.pattern + r"\. ")  # a reply's sentence ends at the hash: no setting is named there
 MANIFEST = {"name": "engine_x", "verb_iri": "mesh:x", "input_uri": "mesh:In", "output_uri": "mesh:Out",
             "endpoint_url": "http://engine-x:8000/x", "owner_persona": "AUDITOR"}
 
@@ -102,11 +104,11 @@ def test_a_failed_step_is_told_without_its_text(steps, register, step, words):
     assert reply.status_code == 503
     detail = reply.json()["detail"]
     assert detail["status"] == "compensated"
-    assert detail["reason"].startswith(words) and MARK.match(detail["reason"], len(words)), detail["reason"]
+    assert detail["reason"].startswith(words) and TOLD.match(detail["reason"], len(words)), detail["reason"]
     assert "caller can retry" in detail["reason"]
     _clean(reply.text + said)
     assert re.search(rf"attempt 1 failed \({MARK.pattern}\); retrying in [\d.]+s \(remaining budget", said)
-    assert re.search(rf"EXHAUSTED retries after \d+ attempts: {MARK.pattern}", said)
+    assert re.search(rf"EXHAUSTED retries after [1-9]\d* attempts: {MARK.pattern}", said)
 
 
 def test_a_saga_that_crashes_is_told_without_its_text(steps, register, monkeypatch):
@@ -188,7 +190,7 @@ def test_the_step_restate_stores_holds_no_text(steps, monkeypatch, step, words):
     returned = asyncio.run(handler(journal, request))
     stored = journal.stored[v2_restate.SAGA_STEP_NAME]
     assert stored == returned and stored["http_code"] == 503
-    assert stored["reason"].startswith(words) and MARK.match(stored["reason"], len(words))
+    assert stored["reason"].startswith(words) and TOLD.match(stored["reason"], len(words))
     _clean(repr(journal.stored))
 
 
@@ -254,25 +256,43 @@ def _reads(node: ast.AST, names: set[str]):
         yield from _reads(child, names)
 
 
+def _own(scope: ast.AST):
+    """Every node of a function, closures included; of a module, only what runs at import."""
+    for node in ast.iter_child_nodes(scope):
+        if isinstance(scope, ast.Module) or getattr(scope, "at_import", False):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue
+            node.at_import = True
+        yield node
+        yield from _own(node)
+
+
+def _names_given(nodes: list[ast.AST], names: set[str]) -> set[str]:
+    """`names`, and every name assigned one of them, however many steps away."""
+    while True:
+        more = {t.id for n in nodes if isinstance(n, ast.Assign) and isinstance(n.value, ast.Name)
+                and n.value.id in names for t in n.targets if isinstance(t, ast.Name)}
+        if more <= names:
+            return names
+        names = names | more
+
+
 def text_sites(source: str) -> list[int]:
-    tree, found = ast.parse(source), set()
-    for scope in ast.walk(tree):
-        if not isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        held: set[str] = set()
-        arms = [n for n in ast.walk(scope) if isinstance(n, ast.ExceptHandler) and n.name]
-        for arm in arms:
-            found.update(line for stmt in arm.body for line in _reads(stmt, {arm.name}))
-            held |= {t.id for n in ast.walk(arm) if isinstance(n, ast.Assign)
-                     and isinstance(n.value, ast.Name) and n.value.id == arm.name
-                     for t in n.targets if isinstance(t, ast.Name)}
-        if held and not isinstance(scope, ast.Module):
-            found.update(line for stmt in scope.body for line in _reads(stmt, held))
-    for node in ast.walk(tree):
+    found: set[int] = set()
+    for kind in (ast.Module, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        tree = ast.parse(source)
+        for scope in [n for n in ast.walk(tree) if isinstance(n, kind)]:
+            nodes = list(_own(scope))
+            for arm in [n for n in nodes if isinstance(n, ast.ExceptHandler) and n.name]:
+                found.update(line for stmt in arm.body for line in _reads(stmt, {arm.name}))
+                held = _names_given(list(ast.walk(arm)), {arm.name}) - {arm.name}
+                held = _names_given(nodes, held)
+                # A module's name can be read by any function in it.
+                found.update(line for stmt in scope.body for line in _reads(stmt, held))
+    for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Call):
-            on_a_logger = isinstance(node.func, ast.Attribute) and "log" in ast.unparse(node.func.value).lower()
-            if (_called(node) == "exception" and on_a_logger) or _called(node) in TRACEBACKS \
-                    or any(k.arg == "exc_info" for k in node.keywords):
+            if (_called(node) == "exception" and isinstance(node.func, ast.Attribute)) \
+                    or _called(node) in TRACEBACKS or any(k.arg == "exc_info" for k in node.keywords):
                 found.add(node.lineno)
     return sorted(found)
 
@@ -300,12 +320,21 @@ PLANTED = {
     "logger.exception": "logger.exception('failed')",
     "exc_info": "logger.error('failed', exc_info=True)",
     "in a new exception": "raise RuntimeError(f'failed: {e}') from e",
+    "a second local": "a = e\n  b = a\n  print(b)",
+    "another logger's exception": "audit.exception('failed')",
 }
+AT_IMPORT = "why = None\ntry:\n  g()\nexcept Exception as e:\n  why = e\n"
 
 
 @pytest.mark.parametrize("planted", PLANTED.values(), ids=PLANTED)
 def test_control_a_planted_line_is_seen(planted):
     assert text_sites(ARM + planted)
+
+
+@pytest.mark.parametrize("read", ["print(why)", "def f():\n  return str(why)"], ids=["at import", "in a function"])
+def test_control_a_name_kept_at_import_is_seen(read):
+    assert text_sites(AT_IMPORT + read)
+    assert not text_sites(AT_IMPORT + read.replace("print", "failure").replace("str", "failure"))
 
 
 @pytest.mark.parametrize("fine", [
