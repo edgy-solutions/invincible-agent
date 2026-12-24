@@ -78,6 +78,8 @@ def _whole(status, reason: str) -> str:
 @pytest.mark.parametrize("body, reason_class", [
     (json.dumps({"detail": {"status": "rejected", "missing": [TEXT]}}), "gateway-rejected-REFUSED"),
     (f"ConnectError: {TEXT}", "gateway-rejected-REFUSED"),
+    # Words that look like a failed call are still the registrar's: no type is read out of them.
+    (f"Detail: registrar unreachable: svc_probe: {TEXT}", "gateway-rejected-REFUSED"),
     (f"output_uri required {TEXT}", "gateway-rejected-STALE-IMAGE"),
 ])
 def test_a_refusal_keeps_its_class_and_no_word_of_the_registrars(register, body, reason_class):
