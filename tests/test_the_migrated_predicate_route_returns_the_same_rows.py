@@ -444,19 +444,21 @@ def test_the_two_arms_also_send_the_SAME_QUERY(main, monkeypatch, domains, label
 # ── the compat-scoped call: the graph's verbs go into the query on both arms ─────────────────
 
 
-def test_a_COMPAT_SCOPED_call_returns_the_same_rows_and_asks_the_same_question(main, monkeypatch):
+@pytest.mark.parametrize("over", [None, 1], ids=["the-default-limit", "a-limit-above-the-ceiling"])
+def test_a_COMPAT_SCOPED_call_returns_the_same_rows_and_asks_the_same_question(main, monkeypatch, over):
     """Same rows, limit, domain scope, vector and score on both arms. ONE difference in what is
     sent, pinned here: the incumbent ORs an `equal` per verb, the reader sends the set as one
     `contains_any`, which the store expands into that same OR."""
     verbs = ["mesh:penalised", "mesh:plain"]
-    off_rows, off_counts, off = _pool(main, monkeypatch, on=False, verb_iris=verbs)
-    on_rows, on_counts, on = _pool(main, monkeypatch, on=True, verb_iris=verbs)
+    limit = main._COMPAT_RECALL_CEILING + over if over else 10
+    off_rows, off_counts, off = _pool(main, monkeypatch, on=False, verb_iris=verbs, limit=limit)
+    on_rows, on_counts, on = _pool(main, monkeypatch, on=True, verb_iris=verbs, limit=limit)
 
     assert off_rows == on_rows and off_rows
     assert off_counts["embed_query"] == on_counts["observe_query_embedding"] == 1
     assert off_counts["observe_query_embedding"] == on_counts["embed_query"] == 0
     (was,), (now,) = off.calls, on.calls
-    assert was["limit"] == now["limit"] == main._COMPAT_RECALL_CEILING
+    assert was["limit"] == now["limit"] == max(limit, main._COMPAT_RECALL_CEILING)
     assert (was["kind"], was["query"]) == (now["kind"], now["query"])
     assert was["filters"][0] == now["filters"][0] == "all_of"
     assert was["filters"][1][0] == now["filters"][1][0]
