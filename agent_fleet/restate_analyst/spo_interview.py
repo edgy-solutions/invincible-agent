@@ -300,12 +300,28 @@ def set_metadata(
     id: Optional[str] = None,
     name: Optional[str] = None,
     classification: Optional[str] = None,
+    participants: Optional[list[str]] = None,
+    domain_stages: Optional[list[str]] = None,
+    visible: Optional[list[str]] = None,
 ) -> None:
     """Record workflow-level fields. ``classification`` is the workflow's declared
     domain — it scopes the verb question (``authorized_verbs``), it is NOT the author's
-    entitlement (Decision A: a definition is authored once, run by many)."""
-    if id is not None:
+    entitlement (Decision A: a definition is authored once, run by many).
+
+    ``participants`` are role names. ``visible`` is what an observer may see of a run; the
+    schema refuses ``domain_stages`` that it does not list."""
+    if id is not None and id != state.id:
+        # An `excludes` names the workflow by id. Renaming under it would leave a bar that binds
+        # to nothing, so the rename is refused rather than rewritten behind the author's back.
+        if any(s.get("excludes") for s in state.steps):
+            raise ValueError("the workflow id cannot change once a step excludes an earlier actor")
         state.id = id
+    if participants is not None:
+        state.participants = [{"role": role} for role in participants]
+    if domain_stages is not None:
+        state.domain_stages = list(domain_stages)
+    if visible is not None:
+        state.observable_state = {"visible": list(visible), "internal": []}
     if name is not None:
         state.name = name
     if classification is not None:
@@ -355,12 +371,35 @@ def add_human_await(
     summary: Optional[str] = None,
     subject_ref: Optional[str] = None,
     step_id: Optional[str] = None,
+    task_kind: Optional[str] = None,
+    authorized_task_kinds: Optional[list[dict]] = None,
+    options: Optional[list[str]] = None,
+    role: Optional[str] = None,
+    approves: Optional[list[str]] = None,
+    excludes_steps: Optional[list[str]] = None,
 ) -> dict:
     """Append a ``human_await`` step, ENFORCING the audience against the author's
     allowed set. The audience is the Topaz ``task_audience`` the approval routes to
     (``can_act``); an out-of-set audience is refused (a human_await that routes to a
-    non-existent/unauthorized audience would suspend awaiting nobody — DoS/hang)."""
+    non-existent/unauthorized audience would suspend awaiting nobody — DoS/hang).
+
+    ``task_kind`` is a pick from ``authorized_task_kinds`` (``{task_kind, accepts}``). With no set
+    there is nothing to pick from, so it is refused: a kind nobody declared registers no task row.
+    Every one of ``options`` and ``approves`` must be an answer that kind accepts.
+
+    ``excludes_steps`` are ids of EARLIER ``human_await`` steps whose actor may not act on this
+    one. The author names a step and this function writes the placeholder: a mistyped placeholder
+    would otherwise be found only when a run reaches the step."""
     validate_pick(audience, authorized_audiences, key="audience")
+    if task_kind:
+        validate_pick(task_kind, authorized_task_kinds or [], key="task_kind")
+    accepts = next((k.get("accepts") or [] for k in authorized_task_kinds or []
+                    if task_kind and k.get("task_kind") == task_kind), [])
+    for named, answers in (("options", options), ("approves", approves)):
+        unknown = [x for x in answers or [] if x not in accepts]
+        if unknown:
+            raise ValueError(f"{named} {unknown}: not an answer the step's task kind accepts")
+    excludes = [_actor_of(state, sid) for sid in excludes_steps or []]
     step: dict[str, Any] = {
         "kind": "human_await",
         "id": _fresh_step_id(state, "approve", step_id),
@@ -372,8 +411,28 @@ def add_human_await(
         step["summary"] = summary
     if subject_ref:
         step["subject_ref"] = subject_ref
+    if task_kind:
+        step["task_kind"] = task_kind
+    if options:
+        step["options"] = list(options)
+    if role:
+        step["role"] = role
+    if approves:
+        step["approves"] = list(approves)
+    if excludes:
+        step["excludes"] = excludes
     state.steps.append(step)
     return step
+
+
+def _actor_of(state: InterviewState, step_id: str) -> str:
+    """The placeholder for whoever acted on an earlier ``human_await`` step of this workflow."""
+    if not state.id:
+        raise ValueError("name the workflow (its id) before excluding an earlier actor")
+    if not any(s.get("id") == step_id and s.get("kind") == "human_await" for s in state.steps):
+        raise ValueError(f"{step_id!r} is not an earlier step a person acts on, so it has no actor "
+                         "to exclude")
+    return f"{{outputs.{state.id}.{step_id}.acted_by}}"
 
 
 def add_direct_call(
@@ -413,6 +472,7 @@ def apply_pick(
     authorized_verbs: list[dict],
     authorized_audiences: list[dict],
     authorized_capabilities: Optional[list[dict]] = None,
+    authorized_task_kinds: Optional[list[dict]] = None,
 ) -> Optional[dict]:
     """The single enforcement funnel: dispatch one validated pick onto ``state``.
 
@@ -431,6 +491,9 @@ def apply_pick(
             id=pick.get("workflow_id"),
             name=pick.get("workflow_name"),
             classification=pick.get("classification"),
+            participants=pick.get("participants"),
+            domain_stages=pick.get("domain_stages"),
+            visible=pick.get("visible"),
         )
         return None
     if action == "AddSpoStep":
@@ -451,6 +514,12 @@ def apply_pick(
             summary=pick.get("step_summary"),
             subject_ref=pick.get("subject_uri"),
             step_id=pick.get("step_id"),
+            task_kind=pick.get("task_kind"),
+            authorized_task_kinds=authorized_task_kinds,
+            options=pick.get("options"),
+            role=pick.get("role"),
+            approves=pick.get("approves"),
+            excludes_steps=pick.get("excludes_steps"),
         )
     if action == "AddDirectCall":
         return add_direct_call(
