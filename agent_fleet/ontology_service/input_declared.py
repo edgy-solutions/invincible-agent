@@ -40,19 +40,23 @@ def input_declared_classes(verb_rows, *, served, visible, floor):
         if r.get("endpoint") and r.get("score") is not None
     ]
     rows = sorted(rows, key=lambda r: r["score"], reverse=True)
-    if not rows or rows[0]["score"] < floor:
+
+    def no_verb(top_score):
         return [], {
             "reason": "no_verb_above_floor",
             "verb_iri": "",
-            "top_score": rows[0]["score"] if rows else None,
+            "top_score": top_score,
             "floor": floor,
             "dropped": [],
         }
+    if not rows or rows[0]["score"] < floor:
+        return no_verb(rows[0]["score"] if rows else None)
     top = rows[0]
     verb = top.get("verb_iri") or ""
     classes: list[dict] = []
     dropped: list[dict] = []
     seen: set = set()
+    withheld = False
     for r in rows:
         if (r.get("verb_iri") or "") != verb:
             continue
@@ -63,6 +67,7 @@ def input_declared_classes(verb_rows, *, served, visible, floor):
         # The trace reaches the reply, so it lists only classes the caller may see. Asked first: an
         # unserved class is listed too, and only if it passes.
         if not visible(uri):
+            withheld = True
             continue
         if uri not in served:
             dropped.append({"uri": uri, "check": "not_served"})
@@ -73,6 +78,9 @@ def input_declared_classes(verb_rows, *, served, visible, floor):
             "via_verb": verb,
             "verb_description": r.get("description") or "",
         })
+    if withheld and not classes and not dropped:
+        # Nothing the verb takes may be named, so neither may the verb: the trace of an empty search.
+        return no_verb(None)
     return classes, {
         "reason": "declared_input" if classes else "not_served_or_not_visible",
         "verb_iri": verb,

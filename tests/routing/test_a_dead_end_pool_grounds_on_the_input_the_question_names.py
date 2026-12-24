@@ -327,8 +327,19 @@ def test_pure_a_class_the_caller_may_not_see_is_not_listed(others, served):
     others = [_verb("v", *o) for o in others]
     kept, trace = _pure([_verb("v", SCI, 0.9), *others], served=served, visible=lambda u: u != SCI)
     assert SCI not in repr((kept, trace))
-    if others:
-        assert (kept, trace) == _pure(others, served=served), "and nothing counts it"
+    assert (kept, trace) == _pure(others, served=served), "and nothing tells that it was there"
+
+
+def test_pure_a_top_verb_with_no_visible_input_reads_as_an_empty_search():
+    """Not the next verb either: a score above the floor would tell that something was left out."""
+    rows = [_verb("top", SCI, 0.9), _verb("next", PLATFORM, 0.85)]
+    assert _pure(rows, visible=lambda u: u != SCI) == _pure([])
+
+
+def test_pure_a_top_verb_that_declares_no_input_is_still_named():
+    kept, trace = _pure([_verb("top", "", 0.9)])
+    assert kept == [] and trace["verb_iri"] == MESH + "top"
+    assert (trace["reason"], trace["top_score"]) == ("not_served_or_not_visible", 0.9)
 
 
 @pytest.mark.asyncio
@@ -343,6 +354,8 @@ async def test_the_reply_never_names_a_class_the_caller_may_not_see(rig, monkeyp
     assert '"input_declared"' in reply, "the control: the reply carries the trace"
     assert not [uri for uri in hidden if uri in reply]
     assert not set(hidden) & set(rig.baml.offered or ())
+    if len(hidden) == 2:
+        assert "whatFailedOnThisPart" not in reply and "not_visible" not in reply
 
 
 # 11
