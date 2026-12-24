@@ -8,18 +8,24 @@ never committed.
 Subcommands: plan, capture, compare, and --selftest. Everything except `capture` is
 stdlib only and offline; `capture` loads the mesh client lazily, inside its function.
 
-WARNING ATTACHMENT IS NOT DECIDED HERE. parse_answer records, for each warning, three
-positions only: prev_step_index, next_step_index and inside_step_index. S1000D puts a
-warning before its step; model prose may put it after or inside. Which step a warning
-"applies to" is a rule for Lane 1 and 7f to declare. This harness must not invent it.
+WARNING ATTACHMENT follows a declared order (proposed by 7f, 12-24; the architect may
+overrule). parse_answer still records all three positions per warning: prev_step_index,
+next_step_index and inside_step_index. It then adds `attachment` and `attached_step_index`:
+the step the warning is INSIDE if any, else the NEXT step, else "unattached" (None). The
+step BEFORE is never used for attachment: a model that puts a warning after its step must
+read as `differs`, never `same`.
 
 Compare rules (declared, and the only ones; copied verbatim into the report under `rules`):
   worse   : warnings count fell (7f: every warning shown, they must not fall); OR a Q9
             answer went from 0 sources to 1 or more; OR sources fell from 1 or more to 0
-            for any non-Q9 question.
-  same    : every count is equal.
+            for any non-Q9 question; OR the question kind is xml_procedural and steps fell
+            from 1 or more to 0 (7f: losing every step of a procedure is as clear as
+            losing every source).
+  same    : every count is equal AND warnings_by_step (attachment) is equal.
   differs : anything else (unjudged; a step-count change has no direction without the
-            manual's true count).
+            manual's true count; steps falling to 0 for any other kind stays differs).
+  parser mismatch: a pair whose two records carry different `parser` versions is not
+            classified; it is listed under `parser_mismatch`.
   There is no `better`: the harness has no ground truth.
 Every `worse` carries reason "UNREVIEWED" and its triggering rules; a human fills the reason.
 """
@@ -37,7 +43,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-PARSER_VERSION = "1"
+PARSER_VERSION = "2"
 
 KINDS = ("xml_procedural", "xml_descriptive", "pdf", "none")
 ID_RE = re.compile(r"^Q[1-9]-[A-Za-z0-9_-]+$")
@@ -45,10 +51,14 @@ ID_RE = re.compile(r"^Q[1-9]-[A-Za-z0-9_-]+$")
 RULES = [
     "worse: warnings count fell (7f: every warning shown, they must not fall); "
     "OR a Q9 answer went from 0 sources to 1 or more; "
-    "OR sources fell from 1 or more to 0 for any non-Q9 question.",
-    "same: every count is equal.",
+    "OR sources fell from 1 or more to 0 for any non-Q9 question; "
+    "OR the question kind is xml_procedural and steps fell from 1 or more to 0 "
+    "(7f: losing every step of a procedure is as clear as losing every source).",
+    "same: every count is equal AND warnings_by_step (attachment) is equal.",
     "differs: anything else (unjudged; a step-count change has no direction "
-    "without the manual's true count).",
+    "without the manual's true count; steps falling to 0 for any other kind stays differs).",
+    "parser mismatch: a pair whose two records carry different parser versions is not "
+    "classified; it is listed under parser_mismatch.",
     "There is no 'better': the harness has no ground truth.",
     "Every 'worse' carries reason 'UNREVIEWED'; a human fills the reason.",
 ]
@@ -192,6 +202,16 @@ def parse_answer(markdown: str):
                 next_i = s["index"]
         w["prev_step_index"] = prev_i
         w["next_step_index"] = next_i
+        # Declared order (7f, 12-24): inside, else next, else unattached. Never prev.
+        if w["inside_step_index"] is not None:
+            w["attachment"] = "inside"
+            w["attached_step_index"] = w["inside_step_index"]
+        elif next_i is not None:
+            w["attachment"] = "next"
+            w["attached_step_index"] = next_i
+        else:
+            w["attachment"] = "unattached"
+            w["attached_step_index"] = None
     return steps, warnings
 
 
@@ -244,12 +264,22 @@ def make_counts(steps, warnings, sources):
     for w in warnings:
         by[w["kind"]] += 1
     top = sum(1 for s in steps if s["depth"] == 0)
+    by_step = {}
+    unattached = 0
+    for w in warnings:
+        a = w.get("attached_step_index")
+        if a is None:
+            unattached += 1
+        else:
+            by_step[a] = by_step.get(a, 0) + 1
     return {
         "steps": len(steps),
         "top_level_steps": top,
         "sub_steps": len(steps) - top,
         "warnings": len(warnings),
         "warnings_by_kind": by,
+        "warnings_unattached": unattached,
+        "warnings_by_step": {str(k): by_step[k] for k in sorted(by_step)},
         "sources": len(sources),
     }
 
@@ -453,7 +483,11 @@ def compare(base_dir, new_dir):
     unpaired += [{"id": i, "side": "new"} for i in sorted(set(new) - set(base))]
     errored = []
     pairs = []
-    totals = {"same": 0, "differs": 0, "worse": 0, "errored": 0, "unpaired": len(unpaired)}
+    parser_mismatch = []
+    totals = {
+        "same": 0, "differs": 0, "worse": 0, "errored": 0,
+        "unpaired": len(unpaired), "parser_mismatch": 0,
+    }
     for i in sorted(set(base) & set(new)):
         b, n = base[i], new[i]
         sides = [s for s, r in (("base", b), ("new", n)) if r.get("error")]
@@ -461,8 +495,17 @@ def compare(base_dir, new_dir):
             errored.append({"id": i, "sides": sides})
             totals["errored"] += 1
             continue
+        if b.get("parser") != n.get("parser"):
+            parser_mismatch.append(
+                {"id": i, "base_parser": b.get("parser"), "new_parser": n.get("parser")}
+            )
+            totals["parser_mismatch"] += 1
+            continue
         bc, nc = b["counts"], n["counts"]
         meas = {k: _m(bc[k], nc[k]) for k in _TOP_MEASURES}
+        meas["warnings_unattached"] = _m(
+            bc.get("warnings_unattached", 0), nc.get("warnings_unattached", 0)
+        )
         meas["warnings_by_kind"] = {
             k: _m(bc["warnings_by_kind"].get(k, 0), nc["warnings_by_kind"].get(k, 0))
             for k in _KINDS_W
@@ -475,7 +518,12 @@ def compare(base_dir, new_dir):
             trig.append("q9_sources_appeared")
         if template != "Q9" and bc["sources"] >= 1 and nc["sources"] == 0:
             trig.append("sources_vanished_non_q9")
+        if n.get("kind") == "xml_procedural" and bc["steps"] >= 1 and nc["steps"] == 0:
+            trig.append("xml_procedural_steps_vanished")
         flat_equal = all(v["delta"] == 0 for k, v in meas.items() if k != "warnings_by_kind")
+        flat_equal = flat_equal and (
+            bc.get("warnings_by_step", {}) == nc.get("warnings_by_step", {})
+        )
         flat_equal = flat_equal and all(v["delta"] == 0 for v in meas["warnings_by_kind"].values())
         if trig:
             cls = "worse"
@@ -496,6 +544,7 @@ def compare(base_dir, new_dir):
         "pairs": pairs,
         "errored": errored,
         "unpaired": unpaired,
+        "parser_mismatch": parser_mismatch,
         "totals": totals,
     }
 
@@ -518,10 +567,13 @@ def cmd_compare(args):
         print(f"{e['id']}\terrored\t{','.join(e['sides'])}")
     for u in rep["unpaired"]:
         print(f"{u['id']}\tunpaired\t{u['side']} only")
+    for pm in rep["parser_mismatch"]:
+        print(f"{pm['id']}\tparser_mismatch\t{pm['base_parser']} vs {pm['new_parser']}")
     t = rep["totals"]
     print(
         f"totals: same={t['same']} differs={t['differs']} worse={t['worse']} "
-        f"errored={t['errored']} unpaired={t['unpaired']} (no 'better': no ground truth)"
+        f"errored={t['errored']} unpaired={t['unpaired']} "
+        f"parser_mismatch={t['parser_mismatch']} (no 'better': no ground truth)"
     )
     return 0
 
@@ -578,6 +630,24 @@ def _selftest():
     _, w = parse_answer("1. a\n2. b\n   NOTE: inside\n3. c")
     check("5b inside step", w[0]["inside_step_index"] == 2)
     check("5c inside null when broken", parse_answer("1. a\n\nNOTE: x")[1][0]["inside_step_index"] is None)
+    # 13 attachment
+    _, w = parse_answer("1. a\n2. b\n   NOTE: inside\n3. c")
+    check("13a inside step 2 attaches inside", w[0]["attachment"] == "inside" and w[0]["attached_step_index"] == 2)
+    _, w = parse_answer("1. a\n2. b\n\nCAUTION: between\n\n3. c")
+    check("13b between 2 and 3 attaches next 3", w[0]["attachment"] == "next" and w[0]["attached_step_index"] == 3)
+    s13, w = parse_answer("1. a\n2. b\n\nNOTE: after")
+    check("13c after last step is unattached",
+          w[0]["attachment"] == "unattached" and w[0]["attached_step_index"] is None
+          and make_counts(s13, w, [])["warnings_unattached"] == 1)
+    s13, w = parse_answer("WARNING: a\n\nNOTE: b")
+    c13 = make_counts(s13, w, [])
+    check("13d warnings and no steps all unattached",
+          all(x["attachment"] == "unattached" for x in w) and c13["warnings_unattached"] == 2
+          and c13["warnings_by_step"] == {})
+    s13, w = parse_answer("WARNING: first\n1. a\n2. b\n   NOTE: in\n\nCAUTION: pre3\n3. c\n\nNOTE: tail")
+    c13 = make_counts(s13, w, [])
+    check("13e warnings_by_step mixed", c13["warnings_by_step"] == {"1": 1, "2": 1, "3": 1}
+          and c13["warnings_unattached"] == 1)
     # 6
     s, w = parse_answer("```\n1. foo\nWARNING: x\n```\ntext")
     check("6 fenced ignored", not s and not w)
@@ -601,17 +671,20 @@ def _selftest():
     tmp = tempfile.mkdtemp(prefix="mb-selftest-")
     try:
         # 10
-        def rec(d, rid, steps=4, warns=2, srcs=1, err=None):
+        def rec(d, rid, steps=4, warns=2, srcs=1, err=None, kind=None, by_step=None, parser="2"):
             tpl = rid.split("-")[0]
             c = {
                 "steps": steps, "top_level_steps": steps, "sub_steps": 0,
                 "warnings": warns,
                 "warnings_by_kind": {"WARNING": warns, "CAUTION": 0, "NOTE": 0},
                 "sources": srcs,
+                "warnings_unattached": 0,
+                "warnings_by_step": by_step if by_step is not None else {"1": warns},
             }
             Path(d).mkdir(parents=True, exist_ok=True)
             (Path(d) / f"{rid}.json").write_text(
-                json.dumps({"id": rid, "template": tpl, "error": err, "counts": c}),
+                json.dumps({"id": rid, "template": tpl, "kind": kind, "error": err,
+                            "parser": parser, "counts": c}),
                 encoding="utf-8",
             )
 
@@ -633,10 +706,26 @@ def _selftest():
         check("10d Q9 sources appeared is worse", cl["Q9-src"]["class"] == "worse")
         check("10e errored", [e["id"] for e in rep["errored"]] == ["Q4-err"])
         check("10f unpaired", rep["unpaired"] == [{"id": "Q5-onlynew", "side": "new"}])
-        check("10g totals", rep["totals"] == {"same": 1, "differs": 1, "worse": 2, "errored": 1, "unpaired": 1})
+        check("10g totals", rep["totals"] == {"same": 1, "differs": 1, "worse": 2, "errored": 1,
+                                              "unpaired": 1, "parser_mismatch": 0})
         rec(b, "Q6-van", srcs=2); rec(n, "Q6-van", srcs=0)
         check("10h non-Q9 sources vanished is worse",
               {p["id"]: p for p in compare(b, n)["pairs"]}["Q6-van"]["class"] == "worse")
+        rec(b, "Q7-proc", steps=4, kind="xml_procedural"); rec(n, "Q7-proc", steps=0, kind="xml_procedural")
+        rec(b, "Q7-desc", steps=4, kind="xml_descriptive"); rec(n, "Q7-desc", steps=0, kind="xml_descriptive")
+        rec(b, "Q7-mov", by_step={"2": 2}); rec(n, "Q7-mov", by_step={"3": 2})
+        rec(b, "Q7-par", parser="1"); rec(n, "Q7-par", parser="2")
+        rep2 = compare(b, n)
+        c2 = {p["id"]: p for p in rep2["pairs"]}
+        check("14a xml_procedural steps to 0 is worse, rule named",
+              c2["Q7-proc"]["class"] == "worse"
+              and "xml_procedural_steps_vanished" in c2["Q7-proc"]["triggered_rules"])
+        check("14b xml_descriptive steps to 0 differs", c2["Q7-desc"]["class"] == "differs")
+        check("14c warning moved step 2 to 3 differs, not same", c2["Q7-mov"]["class"] == "differs")
+        check("14d parser mismatch listed, not classified",
+              "Q7-par" not in c2 and rep2["parser_mismatch"] == [
+                  {"id": "Q7-par", "base_parser": "1", "new_parser": "2"}]
+              and rep2["totals"]["parser_mismatch"] == 1)
 
         # 12 plan
         def qfile(name, qs):
@@ -691,7 +780,7 @@ def _selftest():
         check(
             "capture records",
             rc == 0 and r1["counts"]["steps"] == 2 and r1["counts"]["warnings"] == 1
-            and r1["sources"] == ["d1", "d2"] and r1["parser"] == "1"
+            and r1["sources"] == ["d1", "d2"] and r1["parser"] == "2"
             and r2["error"] == "RuntimeError 502" and run["n"] == 2 and run["n_error"] == 1,
         )
         check("answer written byte-exact", Path(out2, "Q1-a.answer.md").read_bytes() == b"1. a\r\n2. b\nWARNING: hot")
