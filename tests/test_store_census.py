@@ -308,3 +308,272 @@ def test_real_repo_census_finds_each_backend():
     backends = {s.split(":", 1)[0] for s in pop}
     for b in ("postgres", "neo4j", "weaviate", "restate"):
         assert b in backends, f"the scan found no {b} store: a silent empty scan"
+
+
+# ------------------------------------------------------------------ 7. every write is a site or a reason
+
+
+def py(*lines: str) -> str:
+    """A planted module from literal lines, so a line number in an assertion is the line written here."""
+    return "\n".join(lines) + "\n"
+
+
+def rows(root: Path) -> list[tuple]:
+    """(function, line, backend, store, reason) for every site, in line order."""
+    return sorted(((s.function, s.line, s.backend, s.store, s.reason) for s in sc.derive_sites(root)),
+                  key=lambda r: (r[1], str(r[3])))
+
+
+def test_sparql_drops_clears_and_deletes_are_sites(tmp_path):  # fault 1a
+    root = make_repo(tmp_path, {"q.py": py(
+        "def f(c, g):",
+        '    c.update("DROP SILENT GRAPH <http://x/g1>")',
+        '    c.update("CLEAR GRAPH <http://x/g2>")',
+        '    c.update("CLEAR ALL")',
+        '    c.update("DROP DEFAULT")',
+        '    c.update("DELETE WHERE { <a> <b> ?c }")',
+        '    c.update("DELETE { GRAPH <http://x/g3> { ?a ?b ?c } } WHERE { ?a ?b ?c }")',
+        '    c.update(f"DROP SILENT GRAPH <{g}>")',
+    )})
+    assert rows(root) == [
+        ("f", 2, "sparql", "sparql:http://x/g1", "literal"),
+        ("f", 3, "sparql", "sparql:http://x/g2", "literal"),
+        ("f", 4, "sparql", None, "unscoped-graph"),
+        ("f", 5, "sparql", None, "unscoped-graph"),
+        ("f", 6, "sparql", None, "unscoped-graph"),
+        ("f", 7, "sparql", "sparql:http://x/g3", "literal"),
+        ("f", 8, "sparql", None, "computed"),
+    ]
+
+
+def test_weaviate_untraced_handle_is_underivable_not_dropped(tmp_path):  # fault 1b
+    root = make_repo(tmp_path, {"w.py": py(
+        "class S:",
+        "    def a(self):",
+        "        self.col.data.insert({})",
+        "def b(client):",
+        '    return client.collections.get("X")',
+        "def c(client):",
+        "    h = b(client)",
+        '    h.data.delete_by_id("u")',
+        '    h.data.update(uuid="1")',
+    )})
+    assert rows(root) == [
+        ("S.a", 3, "weaviate", None, "untraced-handle"),
+        ("c", 8, "weaviate", None, "untraced-handle"),
+        ("c", 9, "weaviate", None, "untraced-handle"),
+    ]
+
+
+def test_cypher_writes_through_a_variable_land_in_its_labels(tmp_path):  # fault 1c
+    root = make_repo(tmp_path, {"n.py": py(
+        "def f(tx, lab):",
+        '    tx.run("MATCH (a:Box {id: $i}) SET a.x = $x")',
+        '    tx.run("MATCH (a:Box) SET a += {y: 1}")',
+        '    tx.run("MATCH (a:Box) REMOVE a.z")',
+        '    tx.run("MATCH (a:Box) DELETE a")',
+        '    tx.run("MATCH (n:Crate) DETACH DELETE n")',
+        '    tx.run("MATCH (n) DETACH DELETE n")',
+        '    tx.run("MATCH (n) SET n.p = 1")',
+        '    tx.run(f"MATCH (r:{lab}) DETACH DELETE r")',
+    )})
+    assert rows(root) == [
+        ("f", 2, "neo4j", "neo4j:Box", "literal"),
+        ("f", 3, "neo4j", "neo4j:Box", "literal"),
+        ("f", 4, "neo4j", "neo4j:Box", "literal"),
+        ("f", 5, "neo4j", "neo4j:Box", "literal"),
+        ("f", 6, "neo4j", "neo4j:Crate", "literal"),
+        ("f", 7, "neo4j", None, "unbound-variable"),
+        ("f", 8, "neo4j", None, "unbound-variable"),
+        ("f", 9, "neo4j", None, "computed"),
+    ]
+
+
+def test_sql_table_joined_in_is_computed_never_a_constant(tmp_path):  # fault 1d
+    root = make_repo(tmp_path, {"a.py": py(
+        "def f(cur, t, s):",
+        '    cur.execute("INSERT INTO " + t + " (a) VALUES (1)")',
+        '    cur.execute("DELETE FROM " + s + "." + t)',
+        '    cur.execute("UPDATE %s SET a = 1" % t)',
+        '    cur.execute("INSERT INTO {} (a) VALUES (1)".format(t))',
+    )})
+    assert rows(root) == [("f", n, "postgres", None, "computed") for n in (2, 3, 4, 5)]
+
+
+def test_restate_write_outside_any_service_is_underivable(tmp_path):  # fault 1e
+    root = make_repo(tmp_path, {"r.py": py(
+        "def helper(ctx, k):",
+        '    ctx.set("a", 1)',
+        "    ctx.clear(k)",
+        "    ctx.clear_all()",
+    )})
+    assert rows(root) == [("helper", n, "restate", None, "no-service") for n in (2, 3, 4)]
+
+
+def test_restate_clear_and_clear_all_are_writes(tmp_path):  # fault 12 (and 1e, inside a service)
+    root = make_repo(tmp_path, {"r.py": py(
+        "import restate",
+        'svc = restate.Service("billing")',
+        "@svc.handler()",
+        "async def h(ctx):",
+        '    ctx.clear("total")',
+        "    ctx.clear_all()",
+    )})
+    assert rows(root) == [
+        ("h", 5, "restate", "restate:billing/total", "literal"),
+        ("h", 6, "restate", "restate:billing/*", "clear-all"),
+    ]
+
+
+def test_skipped_in_scope_files_are_candidates(tmp_path, monkeypatch):  # fault 2
+    root = make_repo(tmp_path, {
+        "big.py": 'def f(c):\n    c.execute("INSERT INTO huge (a) VALUES (1)")\n',
+        "gone.py": "x = 1\n",
+        "ok.py": "y = 1\n",
+    })
+    (root / "gone.py").unlink()
+    monkeypatch.setattr(sc, "MAX_BYTES", 20)
+    assert sc.out_of_scope_candidates(root) == [sc.Candidate("big.py", "oversize"),
+                                                sc.Candidate("gone.py", "unreadable")]
+    assert sc.derive_sites(root) == []
+
+
+def test_set_label_needs_a_bound_variable(tmp_path):  # fault 3
+    root = make_repo(tmp_path, {
+        "p.py": py('PROMPT = "A chaining or selection table is set whole: decision, after (see the rows) it is read."'),
+        "n.py": py("def f(s):", '    s.run("MATCH (n:X) SET n:Y")'),
+    })
+    assert rows(root) == [("f", 2, "neo4j", "neo4j:Y", "literal")]
+
+
+def test_orphan_helper_in_a_single_service_module_is_unknown_service(tmp_path):  # fault 4 (and 10)
+    root = make_repo(tmp_path, {"r.py": py(
+        "import restate",
+        'svc = restate.Service("billing")',
+        "async def orphan(ctx):",
+        '    ctx.set("z", 1)',
+        "@svc.handler()",
+        "async def h(ctx):",
+        '    ctx.set("y", 1)',
+    )})
+    assert rows(root) == [
+        ("orphan", 4, "restate", None, "unknown-service"),
+        ("h", 7, "restate", "restate:billing/y", "literal"),
+    ]
+
+
+# ------------------------------------------------------------------ 8. faults that survived mutation
+
+
+@pytest.mark.parametrize("verb", ["update", "replace"])
+def test_weaviate_update_and_replace_are_writes(tmp_path, verb):  # fault 7
+    root = make_repo(tmp_path, {"w.py": py("def f(client):",
+                                           f'    client.collections.get("Alpha").data.{verb}(uuid="1")')})
+    assert rows(root) == [("f", 2, "weaviate", "weaviate:Alpha", "literal")]
+
+
+@pytest.mark.parametrize("verb", ["delete_by_id", "delete_many"])
+def test_weaviate_deletes_are_writes(tmp_path, verb):  # fault 8
+    root = make_repo(tmp_path, {"w.py": py("def f(client):",
+                                           f'    client.collections.get("Alpha").data.{verb}("1")')})
+    assert rows(root) == [("f", 2, "weaviate", "weaviate:Alpha", "literal")]
+
+
+def test_computed_sparql_graph_is_underivable(tmp_path):  # fault 13
+    root = make_repo(tmp_path, {"q.py": py(
+        "def f(c, g):",
+        '    c.update(f"INSERT DATA {{ GRAPH <{g}> {{ <a> <b> <c> }} }}")',
+    )})
+    assert rows(root) == [("f", 2, "sparql", None, "computed")]
+
+
+def test_computed_bucket_is_underivable(tmp_path):  # fault 14
+    root = make_repo(tmp_path, {"o.py": py("def f(s3, b, k):", "    s3.put_object(Bucket=b, Key=k, Body=b'')")})
+    assert rows(root) == [("f", 2, "objectstore", None, "computed")]
+
+
+def test_unparseable_file_is_a_candidate(tmp_path):  # fault 19
+    root = make_repo(tmp_path, {"bad.py": "def (:\n"})
+    assert sc.out_of_scope_candidates(root) == [sc.Candidate("bad.py", "unparseable")]
+
+
+def test_docstring_sql_gives_no_site(tmp_path):  # fault 21
+    root = make_repo(tmp_path, {
+        "d.py": py('"""INSERT INTO modoc (a) VALUES (1): documented, not run."""',
+                   "def f(c):",
+                   '    """INSERT INTO foo (a) VALUES (1) is what this would do."""',
+                   "    return 1"),
+    })
+    assert rows(root) == []
+
+
+def test_lowercase_prose_gives_no_sql_site(tmp_path):  # fault 22
+    root = make_repo(tmp_path, {"p.py": py("def f():", '    return "insert into the table the rows that were read"')})
+    assert rows(root) == []
+
+
+def test_merge_on_create_set_is_only_the_merged_label(tmp_path):  # fault 23
+    root = make_repo(tmp_path, {"n.py": py("def f(s):", '    s.run("MERGE (n:A) ON CREATE SET n.x = 1")')})
+    assert rows(root) == [("f", 2, "neo4j", "neo4j:A", "literal")]
+
+
+def test_loader_refuses_an_unknown_key(tmp_path):  # fault 27
+    with pytest.raises(sc.DeclarationError, match="unknown key `colour`"):
+        decl(tmp_path, row("    colour: red\n"))
+
+
+def test_loader_refuses_another_version(tmp_path):  # fault 34
+    with pytest.raises(sc.DeclarationError, match="version: 1"):
+        decl(tmp_path, GOOD.replace("version: 1", "version: 2"))
+
+
+def test_cli_exits_2_on_a_malformed_declaration(tmp_path, capsys):  # fault 31
+    root = make_repo(tmp_path, {"a.py": "x = 1\n"})
+    decl(tmp_path, row())  # a valid file first, so the next one is the only fault
+    (root / "policy" / "store_classes.yaml").write_text(row("    releasability: public\n"), encoding="utf-8")
+    assert sc.main(["--root", str(root)]) == 2
+    assert "MALFORMED DECLARATION" in capsys.readouterr().err
+
+
+def test_cli_exits_0_when_stores_are_only_unclassified(tmp_path, capsys):  # fault 32
+    root = make_repo(tmp_path, {"a.py": 'def f(c):\n    c.execute("INSERT INTO stray (a) VALUES (1)")\n'})
+    decl(tmp_path, GOOD)
+    assert sc.main(["--root", str(root)]) == 0
+    assert "unclassified: 1" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------ constant-prefixed names
+
+
+_PREFIXED = {
+    "sql-add": ('cur.execute("INSERT INTO audit_" + t + " (a) VALUES (1)")', "postgres:audit_"),
+    "sql-mod": ('cur.execute("INSERT INTO audit_%s (a) VALUES (1)" % t)', "postgres:audit_"),
+    "sql-format": ('cur.execute("INSERT INTO audit_{} (a) VALUES (1)".format(t))', "postgres:audit_"),
+    "sql-fstring": ('cur.execute(f"INSERT INTO audit_{t} (a) VALUES (1)")', "postgres:audit_"),
+    "cy-add": ('s.run("MERGE (n:Audit_" + t + " {id: 1})")', "neo4j:Audit_"),
+    "cy-mod": ('s.run("MERGE (n:Audit_%s {id: 1})" % t)', "neo4j:Audit_"),
+    "cy-format": ('s.run("MERGE (n:Audit_{} {{id: 1}})".format(t))', "neo4j:Audit_"),
+    "sp-mod": ('g.update("INSERT DATA { GRAPH <urn:audit:%s> { <a> <b> <c> } }" % t)', "sparql:urn:audit:"),
+}
+
+
+@pytest.mark.parametrize("form", sorted(_PREFIXED))
+def test_a_constant_prefixed_name_is_computed_never_its_prefix(tmp_path, form):
+    line, prefix = _PREFIXED[form]
+    root = make_repo(tmp_path, {"a.py": f"def f(cur, s, g, t):\n    {line}\n"})
+    sites = sc.derive_sites(root)
+    assert [s.reason for s in sites] == ["computed"], sites  # one site: the build, not also its operand
+    assert all(s.store is None for s in sites)
+    assert prefix not in stores(root)
+
+
+@pytest.mark.parametrize("line, store", [
+    ('cur.execute("INSERT INTO audit_" + "log (a) VALUES (1)")', "postgres:audit_log"),
+    ('cur.execute("INSERT INTO audit_log (a) VALUES (%s)" % t)', "postgres:audit_log"),
+    ('cur.execute("INSERT INTO audit_log (a) VALUES ({})".format(t))', "postgres:audit_log"),
+    ('s.run("MERGE (n:Audit {id: %s})" % t)', "neo4j:Audit"),
+])
+def test_a_whole_constant_name_stays_literal_through_a_build(tmp_path, line, store):  # control
+    root = make_repo(tmp_path, {"a.py": f"def f(cur, s, t):\n    {line}\n"})
+    sites = sc.derive_sites(root)
+    assert [(s.store, s.reason) for s in sites] == [(store, "literal")], sites

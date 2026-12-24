@@ -14,24 +14,59 @@ sync, and a producer for a `rebuildable` store).
 ## The population is derived
 
 The detector reads tracked files only (`git ls-files`) and never imports the code it scans. A store id
-is `<backend>:<name>`. Rules cover Postgres/DuckDB/sqlite SQL, Neo4j Cypher (one id per label and
-relationship type), Weaviate collections, DataHub urns (`datahub:<entityType>@<platform>`, one id per
-platform), Restate `ctx.set`/`ctx.clear` keys, SPARQL updates and object-store puts.
+is `<backend>:<name>`. Every write is either a derived site or an underivable site with a reason.
+Nothing is dropped silently. The kinds covered:
 
-A rule that cannot derive a name returns no store and a reason (`computed`, `unknown-service`). It
-never returns a stand-in constant. Those sites are reported as underivable. A Restate key that is not
-a literal still has a derived service, so it counts as `restate:<service>/*` with reason `computed-key`.
+- SQL on Postgres, DuckDB and sqlite: `INSERT INTO`, `UPDATE`, `DELETE FROM`, `CREATE TABLE`, `COPY`,
+  `ALTER TABLE`. A table name joined in with `+`, `%`, `%s` or `.format(...)` is computed, also when
+  only part of it is joined in: `"INSERT INTO audit_" + t` is one computed site, never `audit_`. The
+  same holds for a Cypher label and a SPARQL graph. A piece of a string build is read only as part of
+  the whole build.
+- Neo4j Cypher: one id per label and relationship type for `MERGE`/`CREATE` and `SET n:Label`. A write
+  through a variable (`SET n.p = ...`, `SET n += {...}`, `REMOVE n.p`, `DELETE n`, `DETACH DELETE n`)
+  lands in the labels that variable is bound to in the same query. A variable with no bound label is
+  `unbound-variable`. `SET n:Label` counts only when `n` appears in a node pattern of the same text.
+- Weaviate: `collections.create`, and `.data.insert/insert_many/update/replace/delete_by_id/delete_many`
+  and `.batch` on a handle traced to `collections.get(<name>)`. The same data write on a handle that a
+  function returned, a parameter or `self.<attr>`, in a file that uses Weaviate, is `untraced-handle`.
+- DataHub urns (`datahub:<entityType>@<platform>`, one id per platform).
+- Restate `ctx.set`, `ctx.clear` and `ctx.clear_all`.
+- SPARQL: `INSERT DATA`, `DELETE DATA`, `INSERT {`, `DELETE {`, `DELETE WHERE`, `DROP` and `CLEAR`
+  (`GRAPH <g>`, `ALL`, `DEFAULT`, `NAMED`). A named graph is `sparql:<g>`. No graph, or `ALL`/`DEFAULT`/
+  `NAMED`, is `unscoped-graph`.
+- Object-store `put_object`.
 
-A Restate write outside a handler takes the services whose handlers reach it by calls within the same
-module. A helper reached from two services writes both, so it has a site for each. A helper that no
-handler reaches is `unknown-service`. Calls through attributes, arguments or other modules are not
-followed.
+A rule that cannot derive a name returns no store and a reason (`computed`, `unknown-service`,
+`no-service`, `unscoped-graph`, `unbound-variable`, `untraced-handle`). It never returns a stand-in
+constant. Those sites are reported as underivable.
+
+## Restate
+
+A key that is not a literal still has a derived service, so it counts as `restate:<service>/*` with
+reason `computed-key`; `ctx.clear_all()` is `restate:<service>/*` with reason `clear-all`.
+
+A handler decorated by a service variable writes that service's state. A module-level helper takes the
+services whose handlers reach it by bare-name calls within the same module, to a fixed point. A helper
+reached from two services writes both, so it has a site for each. A helper that no handler reaches is
+`unknown-service`, even when the module holds exactly one service: there is no single-service guess.
+A write in a module with no Restate service is `no-service`. Calls through attributes, arguments or
+other modules are not followed.
 
 ## Scope is printed
 
 In scope: tracked `*.py`, `*.sql`, `*.cypher` outside `tests/`, `docs/` and `baml_shared/baml_client/`.
 Everything else that looks like a write, and file writes (`open(..., "w")`), is listed as an
 out-of-scope candidate, so a narrowed scope stays visible.
+
+A file in scope that cannot be read is also a candidate, never dropped: `oversize` (over `MAX_BYTES`),
+`unreadable`, `binary`, or `unparseable` (Python that does not parse).
+
+## Still out of scope
+
+- Writes made over HTTP: DataHub's GraphQL and the Topaz directory. The detector sees calls and query
+  text in Python, SQL and Cypher, not requests to a service that owns its own store.
+- The SQL backend is guessed per file from its imports (`duckdb`, then `sqlite3`, else Postgres). A file
+  that imports duckdb and also writes Postgres is labelled duckdb throughout.
 
 ## Label first
 

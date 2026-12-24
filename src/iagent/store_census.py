@@ -84,22 +84,32 @@ def _in_scope(p: str) -> bool:
     return True
 
 
-def _read(root: Path, p: str) -> str | None:
+def _read_checked(root: Path, p: str) -> tuple[str | None, str | None]:
+    """(text, None) or (None, reason). The reason is one of `unreadable`, `oversize`, `binary`."""
     f = root / p
     try:
-        if not f.is_file() or f.stat().st_size > MAX_BYTES:
-            return None
+        if not f.is_file():
+            return None, "unreadable"
+        if f.stat().st_size > MAX_BYTES:
+            return None, "oversize"
         data = f.read_bytes()
     except OSError:
-        return None
+        return None, "unreadable"
     if b"\0" in data[:4096]:
-        return None
-    return data.decode("utf-8", "replace")
+        return None, "binary"
+    return data.decode("utf-8", "replace"), None
+
+
+def _read(root: Path, p: str) -> str | None:
+    return _read_checked(root, p)[0]
 
 
 # --------------------------------------------------------------------------------- text rules
 
-_NAME = r'((?:"[^"]+"|\{\w*\}|[\w\x00]+)(?:\.(?:"[^"]+"|\{\w*\}|[\w\x00]+))?)'
+# A name is a run of pieces, so `audit_%s` / `audit_{}` stays one (computed) token, never `audit_`.
+_PIECES = r'(?:\{\w*\}|%\(\w+\)s|%s|[\w\x00])+'
+_NAME = (r'((?:"[^"]+"|' + _PIECES + r')'
+         r'(?:\.(?:"[^"]+"|' + _PIECES + r'))?)')
 _PG = [
     r"\bINSERT\s+INTO\s+" + _NAME,
     r"\bUPDATE\s+(?:ONLY\s+)?" + _NAME + r"\s+SET\b",
@@ -113,7 +123,7 @@ _SQLISH_AFTER = re.compile(r"\s*(?:\(|VALUES\b|WHERE\b|SET\b|SELECT\b|;|$|RETURN
 
 
 def _clean_table(tok: str) -> tuple[str | None, str]:
-    if "\x00" in tok or "{" in tok:
+    if "\x00" in tok or "{" in tok or "%" in tok:
         return None, "computed"
     parts = [(x[1:-1] if x.startswith('"') else x.lower()) for x in re.findall(r'"[^"]+"|[^.]+', tok)]
     return ".".join(parts), "literal"
@@ -134,48 +144,117 @@ def sql_sites(text: str, backend: str = "postgres") -> list[tuple[str | None, st
 _CY_CLAUSE = re.compile(r"\b(MERGE|CREATE)\b\s*(?:\w+\s*=\s*)?(?=\()", re.I)
 _CY_END = re.compile(r"\b(MATCH|OPTIONAL|WITH|RETURN|SET|WHERE|UNWIND|MERGE|CREATE|DELETE|DETACH|CALL|ON|ORDER|"
                      r"LIMIT|REMOVE|FOREACH|USING|UNION)\b", re.I)
-_CY_NODE = re.compile(r"\(\s*[\w\x00]*\s*((?::\s*(?:\{\w*\}|[\w`\x00]+)\s*)+)")
-_CY_REL = re.compile(r"\[\s*[\w\x00]*\s*:\s*(\{\w*\}|[\w`\x00]+(?:\s*\|\s*:?[\w`\x00]+)*)")
-_CY_SETLABEL = re.compile(r"\bSET\s+\w+\s*((?::\s*[\w`\x00]+)+)(?!\s*=)", re.I)
+_CY_LAB = r"(?:\{\w*\}|%\(\w+\)s|%s|[\w`\x00])+"  # a run of pieces, as _PIECES
+_CY_NODE = re.compile(r"\(\s*[\w\x00]*\s*((?::\s*" + _CY_LAB + r"\s*)+)")
+_CY_REL = re.compile(r"\[\s*[\w\x00]*\s*:\s*(" + _CY_LAB + r"(?:\s*\|\s*:?" + _CY_LAB + r")*)")
+_CY_SETLABEL = re.compile(r"\bSET\s+(\w+)\s*((?::\s*" + _CY_LAB + r")+)(?!\s*=)", re.I)
+_CY_BIND = re.compile(r"\(\s*(\w+)\s*((?::\s*" + _CY_LAB + r"\s*)*)")
+_CY_RELBIND = re.compile(r"\[\s*(\w+)\s*:\s*(" + _CY_LAB + r"(?:\s*\|\s*:?" + _CY_LAB + r")*)")
+_CY_MARKER = re.compile(r"\b(?:MATCH|MERGE|UNWIND)\b")  # case-sensitive: lowercase prose is not a query
+_CY_SETPROP = re.compile(r"\bSET\b")
+_CY_SETVAR = re.compile(r"(?:^|,)\s*(\w+)\s*(?:\.[\w`]+\s*)?\+?=(?!=)")
+_CY_DELETE = re.compile(r"\bDELETE\s+(\w+(?:\s*,\s*\w+)*)")
+_CY_REMOVE = re.compile(r"\bREMOVE\b")
+_CY_REMOVEVAR = re.compile(r"(?:^|,)\s*(\w+)\s*[.:]")
+_CY_NOT_VARS = {"FROM", "WHERE", "DATA"}  # `DELETE FROM` is SQL, `DELETE WHERE/DATA` is SPARQL
 
 
 def _label_site(tok: str, prefix: str) -> tuple[str | None, str]:
     tok = tok.strip().strip("`")
-    if "\x00" in tok or "{" in tok or not tok:
+    if "\x00" in tok or "{" in tok or "%" in tok or not tok:
         return None, "computed"
     return f"neo4j:{prefix}{tok}", "literal"
+
+
+def _cy_bindings(text: str) -> dict[str, list[tuple[str, str]]]:
+    """Variable -> the (label token, prefix) pairs its node and relationship patterns bind."""
+    bound: dict[str, list[tuple[str, str]]] = {}
+    for m in _CY_BIND.finditer(text):
+        labs = bound.setdefault(m.group(1), [])
+        for lab in re.findall(r":\s*(" + _CY_LAB + r")", m.group(2)):
+            if (lab, "") not in labs:
+                labs.append((lab, ""))
+    for m in _CY_RELBIND.finditer(text):
+        labs = bound.setdefault(m.group(1), [])
+        for t in re.split(r"\s*\|\s*:?", m.group(2)):
+            if (t, "rel:") not in labs:
+                labs.append((t, "rel:"))
+    return bound
+
+
+def _cy_segment(text: str, start: int) -> str:
+    end = _CY_END.search(text, start)
+    return text[start: end.start() if end else len(text)]
+
+
+def _cy_var_sites(var: str, bound: dict[str, list[tuple[str, str]]]) -> list[tuple[str | None, str]]:
+    labs = bound.get(var)
+    if not labs:
+        return [(None, "unbound-variable")]
+    return [_label_site(lab, pre) for lab, pre in labs]
 
 
 def cypher_sites(text: str) -> list[tuple[str | None, str]]:
     found: list[tuple[str | None, str]] = []
     for m in _CY_CLAUSE.finditer(text):
-        if re.search(r"\bON\s+$", text[max(0, m.start() - 6):m.start()], re.I):
-            continue  # ON CREATE / ON MATCH: a SET modifier, the MERGE names the node
         end = _CY_END.search(text, m.end())
         clause = text[m.end(): end.start() if end else len(text)]
         for nm in _CY_NODE.finditer(clause):
-            for lab in re.findall(r":\s*(\{\w*\}|[\w`\x00]+)", nm.group(1)):
+            for lab in re.findall(r":\s*(" + _CY_LAB + r")", nm.group(1)):
                 found.append(_label_site(lab, ""))
         for rm in _CY_REL.finditer(clause):
             for t in re.split(r"\s*\|\s*:?", rm.group(1)):
                 found.append(_label_site(t, "rel:"))
+    bound = _cy_bindings(text)
     for m in _CY_SETLABEL.finditer(text):
-        for lab in re.findall(r":\s*([\w`\x00]+)", m.group(1)):
+        if m.group(1) not in bound:
+            continue  # `set whole: decision` in prose binds nothing: no node pattern names `whole`
+        for lab in re.findall(r":\s*(" + _CY_LAB + r")", m.group(2)):
             found.append(_label_site(lab, ""))
-    return found
+    if _CY_MARKER.search(text):
+        # A write through a variable lands in the labels that variable is bound to in this query.
+        for m in _CY_SETPROP.finditer(text):
+            for v in _CY_SETVAR.findall(_cy_segment(text, m.end())):
+                found.extend(_cy_var_sites(v, bound))
+        for m in _CY_DELETE.finditer(text):
+            for v in re.split(r"\s*,\s*", m.group(1)):
+                if v not in _CY_NOT_VARS:
+                    found.extend(_cy_var_sites(v, bound))
+        for m in _CY_REMOVE.finditer(text):
+            for v in _CY_REMOVEVAR.findall(_cy_segment(text, m.end())):
+                found.extend(_cy_var_sites(v, bound))
+    uniq: list[tuple[str | None, str]] = []
+    for f in found:
+        if f not in uniq:
+            uniq.append(f)
+    return uniq
 
 
 _SP_WRITE = re.compile(r"\b(?:INSERT\s+DATA|DELETE\s+DATA|INSERT\s*\{)", re.I)
 _SP_GRAPH = re.compile(r"\bGRAPH\s*<([^>]*)>", re.I)
+# Case-sensitive on purpose: `clear all the rows` in prose is not a graph update.
+_SP_DELETE = re.compile(r"\bDELETE\s*\{|\bDELETE\s+WHERE\s*\{")
+_SP_DROP = re.compile(r"\b(?:DROP|CLEAR)\s+(?:SILENT\s+)?(?:GRAPH\s*<([^>]*)>|(ALL|DEFAULT|NAMED)\b)")
+
+
+def _graph_site(g: str) -> tuple[str | None, str]:
+    return (None, "computed") if ("\x00" in g or "{" in g or "%" in g) else (f"sparql:{g}", "literal")
 
 
 def sparql_sites(text: str) -> list[tuple[str | None, str]]:
-    if not _SP_WRITE.search(text):
-        return []
+    found: list[tuple[str | None, str]] = []
     graphs = _SP_GRAPH.findall(text)
-    if not graphs:
-        return [("sparql:default", "literal")]
-    return [(None, "computed") if ("\x00" in g or "{" in g) else (f"sparql:{g}", "literal") for g in graphs]
+    if _SP_WRITE.search(text):
+        found += [_graph_site(g) for g in graphs] if graphs else [("sparql:default", "literal")]
+    if _SP_DELETE.search(text):
+        found += [_graph_site(g) for g in graphs] if graphs else [(None, "unscoped-graph")]
+    for m in _SP_DROP.finditer(text):
+        found.append(_graph_site(m.group(1)) if m.group(1) is not None else (None, "unscoped-graph"))
+    uniq: list[tuple[str | None, str]] = []
+    for f in found:
+        if f not in uniq:
+            uniq.append(f)
+    return uniq
 
 
 # ------------------------------------------------------------------------------------ AST rules
@@ -310,14 +389,14 @@ def rule_sparql(ctx: "_Ctx", sc: _Scope) -> list[WriteSite]:
     out: list[WriteSite] = []
     for n in sc.nodes:
         text = _text_of(n, ctx)
-        if text is None or len(text) < 10:
+        if text is None or len(text) < 8:  # `CLEAR ALL` is 9 characters
             continue
         for res in sparql_sites(text):
             out.append(_site(ctx.path, sc.qual, n.lineno, "sparql", res))
     return out
 
 
-_WV_WRITES = {"insert", "insert_many", "update", "replace"}
+_WV_WRITES = {"insert", "insert_many", "update", "replace", "delete_by_id", "delete_many"}
 
 
 def _is_collections_call(n: ast.AST, verb: str) -> bool:
@@ -349,7 +428,7 @@ def rule_weaviate(ctx: "_Ctx", sc: _Scope) -> list[WriteSite]:
             continue
         if n.attr == "batch":
             base = n.value
-        elif (n.attr in _WV_WRITES or n.attr.startswith("delete")) and isinstance(n.value, ast.Attribute) \
+        elif n.attr in _WV_WRITES and isinstance(n.value, ast.Attribute) \
                 and n.value.attr == "data":
             base = n.value.value
         else:
@@ -358,6 +437,10 @@ def rule_weaviate(ctx: "_Ctx", sc: _Scope) -> list[WriteSite]:
         if src is not None:
             out.append(_site(ctx.path, sc.qual, n.lineno, "weaviate",
                              _wv_name(src.args[0] if src.args else None, ctx)))
+        elif n.attr != "batch" and ctx.weaviate_file:
+            # A handle a function returned, a parameter, or `self.<attr>`: no collections.get(<name>)
+            # to read, so the write is reported, not dropped, and no name is guessed.
+            out.append(WriteSite(ctx.path, sc.qual, n.lineno, "weaviate", None, "untraced-handle"))
     return out
 
 
@@ -414,6 +497,7 @@ def rule_datahub(ctx: "_Ctx", sc: _Scope) -> list[WriteSite]:
 
 
 _RESTATE_KINDS = {"Service", "VirtualObject", "Workflow"}
+_RESTATE_WRITES = ("set", "clear", "clear_all")
 
 
 def _restate_services(tree: ast.Module) -> dict[str, str]:
@@ -471,17 +555,22 @@ def _restate_reach(scopes: list[_Scope], svcs: dict[str, str]) -> dict[str, froz
 
 def rule_restate(ctx: "_Ctx", sc: _Scope) -> list[WriteSite]:
     out: list[WriteSite] = []
-    if not ctx.services:
-        return out
     svcs = sorted(ctx.reach.get(sc.qual, ()))
-    if not svcs and len(set(ctx.services.values())) == 1:
-        svcs = [next(iter(ctx.services.values()))]
     for n in sc.nodes:
-        if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("set", "clear")
-                and isinstance(n.func.value, ast.Name) and "ctx" in n.func.value.id.lower() and n.args):
+        if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                and n.func.attr in _RESTATE_WRITES
+                and isinstance(n.func.value, ast.Name) and "ctx" in n.func.value.id.lower()
+                and (n.args or n.func.attr == "clear_all")):
             continue
-        if not svcs:
+        if not ctx.services:
+            out.append(WriteSite(ctx.path, sc.qual, n.lineno, "restate", None, "no-service"))
+            continue
+        if not svcs:  # no handler reaches this scope: unknown-service, whatever the module holds
             out.append(WriteSite(ctx.path, sc.qual, n.lineno, "restate", None, "unknown-service"))
+            continue
+        if n.func.attr == "clear_all":
+            for svc in svcs:
+                out.append(WriteSite(ctx.path, sc.qual, n.lineno, "restate", f"restate:{svc}/*", "clear-all"))
             continue
         key = _const_str(n.args[0], ctx.consts)
         for svc in svcs:
@@ -513,13 +602,59 @@ class _Ctx:
     sql_backend: str
     services: dict[str, str]
     reach: dict[str, frozenset[str]] = field(default_factory=dict)
+    weaviate_file: bool = False
+    parts: set[int] = field(default_factory=set)
 
 
 def _text_of(n: ast.AST, ctx: _Ctx) -> str | None:
+    if id(n) in ctx.parts:
+        return None  # an operand of `+`, `%` or `.format`: read as part of the whole build, never alone
     if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in ctx.docs:
         return n.value
     if isinstance(n, ast.JoinedStr):
         return _joined_text(n)
+    if (isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Mod))) or _is_format(n):
+        flat = _flatten(n)
+        if flat is not None and flat.strip("\x00"):
+            return flat
+    return None
+
+
+def _is_format(n: ast.AST) -> bool:
+    return isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "format"
+
+
+def _build_parts(tree: ast.AST) -> set[int]:
+    """Ids of the operands of a string build (both sides of `+`, the template of `%`, the receiver of
+    `.format`). Each is read only as part of its build, so `"INSERT INTO audit_" + t` is one computed
+    site, never also a literal `audit_` from its left operand."""
+    ids: set[int] = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add):
+            ids.update((id(n.left), id(n.right)))
+        elif isinstance(n, ast.BinOp) and isinstance(n.op, ast.Mod):
+            ids.add(id(n.left))
+        elif _is_format(n):
+            ids.add(id(n.func.value))
+    return ids
+
+
+def _flatten(n: ast.AST) -> str | None:
+    """Text of a string built with `+`, `%` or `.format`, an unknown piece standing as NUL; None if the
+    expression is not a string build. The unknown piece makes a table name computed, never a constant."""
+    if isinstance(n, ast.Constant):
+        return n.value if isinstance(n.value, str) else None
+    if isinstance(n, ast.JoinedStr):
+        return _joined_text(n)
+    if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add):
+        left, right = _flatten(n.left), _flatten(n.right)
+        if left is None and right is None:
+            return None
+        return (left if left is not None else "\x00") + (right if right is not None else "\x00")
+    if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Mod):
+        return _flatten(n.left)
+    if _is_format(n):
+        return _flatten(n.func.value)
     return None
 
 
@@ -543,8 +678,10 @@ def _analyse_py(path: str, text: str) -> tuple[list[WriteSite], list[Candidate]]
     backend = "duckdb" if "duckdb" in mods else "sqlite" if "sqlite3" in mods else "postgres"
     scopes = _scopes(tree)
     services = _restate_services(tree)
+    wv = "weaviate" in mods or any(isinstance(n, ast.Attribute) and n.attr == "collections"
+                                   for sc in scopes for n in sc.nodes)
     ctx = _Ctx(path, _module_consts(tree), _docstring_ids(tree), backend, services,
-               _restate_reach(scopes, services) if services else {})
+               _restate_reach(scopes, services) if services else {}, wv, _build_parts(tree))
     sites: list[WriteSite] = []
     for sc in scopes:
         for rule in RULES:
@@ -565,7 +702,8 @@ def _line(text: str, offset: int) -> int:
 
 _CANDIDATE_KEYWORDS = re.compile(
     r"\bINSERT\s+INTO\b|\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b|\bCREATE\s+TABLE\b|\bINSERT\s+DATA\b|"
-    r"\bMERGE\s*\(|\bCREATE\s*\(|collections\.(?:create|get)\(|put_object\(|MetadataChangeProposal|\bctx\.set\(")
+    r"\bMERGE\s*\(|\bCREATE\s*\(|collections\.(?:create|get)\(|put_object\(|MetadataChangeProposal|"
+    r"\bctx\.(?:set|clear|clear_all)\(|\b(?:DROP|CLEAR)\s+(?:SILENT\s+)?(?:GRAPH|ALL|DEFAULT|NAMED)\b")
 
 
 def _analyse(root: Path) -> tuple[list[WriteSite], list[Candidate]]:
@@ -575,8 +713,9 @@ def _analyse(root: Path) -> tuple[list[WriteSite], list[Candidate]]:
         if _skipped_by_path(p):
             continue
         if _in_scope(p):
-            text = _read(root, p)
+            text, why = _read_checked(root, p)
             if text is None:
+                cands.append(Candidate(p, why or "unreadable"))  # a skipped file is listed, never dropped
                 continue
             if p.endswith(".py"):
                 s, c = _analyse_py(p, text)
