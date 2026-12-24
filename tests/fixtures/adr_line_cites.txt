@@ -170,7 +170,6 @@ ADR-0051-sustainment-safety-the-mesh-drafts-a-risk-and-refuses-to-accept-it.md	v
 ADR-0054-data-classes-every-write-declares-what-it-is.md	setup/prime_databases.py:535	1
 ADR-0055-archetypes-are-packages-and-an-absence-is-a-declared-fact.md	agent_fleet/presentation_agent/main.py:474	1
 ADR-0055-archetypes-are-packages-and-an-absence-is-a-declared-fact.md	main.py:474	1
-ADR-0056-fracas-phase-1-what-failed-on-this-part-across-programs.md	setup/ontologies/safety_extension.ttl:128	1
 ADR-0060-consumers-read-through-the-mesh-never-the-stores.md	agent_fleet/utils/origin_entitlement.py:129	1
 ADR-0060-consumers-read-through-the-mesh-never-the-stores.md	gateway.py:11676	1
 ADR-0060-consumers-read-through-the-mesh-never-the-stores.md	gateway.py:6703	1
