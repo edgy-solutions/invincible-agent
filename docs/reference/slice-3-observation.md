@@ -56,9 +56,11 @@ is testable without a cluster). Shapes:
 
 - `StepRuntime{id, kind, status, subject?, actor?}` — one runtime step.
 - `WorkflowRuntimeState{workflow_id, current_stage, steps[], participant_bindings{role→id}}`.
-- `ObservationProjection{workflow_id, visible, classification?, domain_stages[], current_stage?,
-  steps[], participants[], redactions[]}` — the redacted view (plus an audit list of *what* was
-  hidden and *why* — never the hidden content).
+- `Observation{observer_view, audit_record}` — the two results, kept apart (§4):
+  - `ObserverView{workflow_id, visible, classification?, domain_stages[], current_stage?, steps[],
+    participants[]}` — what the observer may see. It does not say that anything was withheld.
+  - `AuditRecord{workflow_id, redactions[]}` — *what* was hidden and *why*, never the hidden
+    content. It does not serialise, so a caller must ask for `redactions` by name.
 
 Entry point:
 
@@ -69,7 +71,7 @@ project_observation(
     can_observe_workflow,     # classification clearance to see the workflow at all
     can_view_subject,         # (subject_uri) -> bool  (agent-action clearance; Topaz can_view)
     can_observe_others=False, # explicit other-humans grant (deny-by-default)
-) -> ObservationProjection
+) -> Observation   # (observer_view, audit_record)
 ```
 
 - **Deny-by-default is the constructor default** (`can_observe_others=False`) so a driver that
@@ -83,23 +85,20 @@ project_observation(
 A thin observation handler (`ProcessInterviewerV2`-style, or a new observation service) that:
 maps the runner's runtime state → `WorkflowRuntimeState`; asks Topaz the four questions
 (participant? classification-clear? can_view each subject? other-observers grant?); calls
-`project_observation`; returns the projection to cortex-ui. The **Restate UI stays the operator
+`project_observation`; returns its `observer_view` to cortex-ui. The **Restate UI stays the operator
 view**; cortex-ui is the **domain** view (this projection). The other-observers grant needs a
 git-asserted namespace (like the other grants) — filed as a follow-up.
 
-**Hardening when this driver lands — split the projection into two objects, not one with a
-convention.** "`redactions` is audit-only" (§6) is a *label* until something enforces it, and the
-failure mode is a driver (or a future debug endpoint, or a log projection) handing the audit
-structure to the wrong audience because nothing in the type system distinguishes audit-grade from
-observer-grade output. The core-produced observer surfaces are already clean (pinned by
-`test_suspended_join_on_unseen_approvers_leaks_nothing_observer_facing`), but that is the *core's*
-output; intent doesn't survive a careless driver. So have the core return them as **separate
-objects** — `observer_view` (what may be surfaced) and `audit_record` (the redaction trail, which
-NAMES roles and is countable) — rather than one `ObservationProjection` with a naming convention
-attached. Then a driver has to *choose* the audit record to leak it, instead of leaking it by
-forgetting the convention. This is a pure-core split (red-first, deploy-independent) and it is right
-**under either answer** Decision D gives on the anonymous-count question (§6) — the count, if
-disclosable, is part of `observer_view`; the who/role trail is always `audit_record`.
+**The core returns two objects, not one with a convention.** "`redactions` is audit-only" (§6) was
+only a label while the redactions sat on the same object as the view: a careless driver, debug
+endpoint or log projection could hand the audit structure to the wrong audience, and nothing in the
+types told the two apart. The core therefore returns `observer_view` (what may be surfaced) and
+`audit_record` (the redaction trail, which NAMES roles and is countable) as **separate objects**. A
+driver has to *choose* the audit record to leak it. This holds **under either answer** Decision D
+gives on the anonymous-count question (§6): the count, if disclosable, goes on `observer_view`; the
+who/role trail is always `audit_record`. Pinned by
+`test_the_view_does_not_say_that_anything_was_withheld` and
+`test_the_audit_record_cannot_be_returned_by_accident`.
 
 ## 5. Composed-path seal (spec)
 
