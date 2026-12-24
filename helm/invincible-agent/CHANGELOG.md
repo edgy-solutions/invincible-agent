@@ -2,7 +2,7 @@
 
 ## 0.4.106 — 2026-12-24
 
-**0.4.106 is 0.4.105 (`a6a1d81f`) plus the 54 merges below, `a6a1d81f..e38e53eb`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered the cut on 2026-12-24 to carry the registrar fix (#956): on 0.4.104 the registrar refused every presentation registration, so engine-f could not start on that release.
+**0.4.106 is 0.4.105 (`a6a1d81f`) plus the 56 merges below, `a6a1d81f..78dc9367`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered the cut on 2026-12-24 to carry the registrar fix (#956): on 0.4.104 the registrar refused every presentation registration, so engine-f could not start on that release.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
@@ -37,7 +37,7 @@
 | 29 | #928 | `e42ec2b2` | build-linux | BEHAVIOUR CHANGE: a re-run is held when the method behind the stored answer changed |
 | 30 | #934 | `6ac0bf2d` | build-linux | A step whose exclusion cannot be filled in fails (BEHAVIOUR CHANGE) |
 | 31 | #936 | `c12721c5` | build-linux | An exclusion written without its braces fails the step (BEHAVIOUR CHANGE) |
-| 32 | #921 | `7bd4cd56` | fin | A CDRL names the version of the module that computed a built-in |
+| 32 | #921 | `7bd4cd56` | fin | BEHAVIOUR CHANGE: a CDRL names the version of the module that computed a built-in |
 | 33 | #935 | `aa4cd1ae` | sdk | Registrar /health asks the graph through MeshGraph.store_answers |
 | 34 | #916 | `8a9c3b5d` | Lane 74 | Precedence, page B step 4: a pure function over readable pieces |
 | 35 | #939 | `15b5ffbc` | build-linux | Every cost answer names its method and that method's version |
@@ -60,6 +60,8 @@
 | 52 | #943 | `cfa004d8` | sdk-linux | A verb on a class the caller may not see leaves /resolve's input pool before ranking (behaviour change) |
 | 53 | #942 | `682aeefb` | Lane 1 | Prime: count triples at the service the dataset serves queries at (the 405) |
 | 54 | #958 | `e38e53eb` | fin | ADR-0052 row 5 reads met in part (docs only) |
+| 55 | #954 | `0172aae4` | build-linux | ADR-0067 says what is built, as of today |
+| 56 | #951 | `78dc9367` | build-linux | ADR-0055 cites its code by name, not by line number |
 
 **Cortex:** unchanged from 0.4.105: cortex-ui master at `e8d9aed1` (#85), index `3e8533e0`.
 
@@ -75,15 +77,17 @@
 
 - **Grant sync refuses a run with no approved-grant ledger** (saf, #906). BEHAVIOUR CHANGE. A run without the ledger wrote revoked committed grants back and pruned approvals not yet committed. `policy/sync/grant_sync.py` now exits 5, applying and pruning nothing, when the ledger connection is unset, unless `GRANT_SYNC_LEDGER=absent` declares the committed-policy-only run; the run then says so.
 
-- **Engine O keeps what a caller may not see out of its class reads** (sdk-linux, #922 and #943). BEHAVIOUR CHANGES. An ancestor the caller may not see leaves every class chain: the `/classify_predicate` prompt, the `class_chain` that `/resolve_instance` and `/fill_slots` read, and the most-specific-class step (#922). A verb whose input class the caller may not see leaves `/resolve`'s input pool before ranking, so it is not named, counted or scored, and the next verb above the floor may ground the question instead (#943).
+- **Engine O keeps what a caller may not see out of its class reads** (sdk-linux, #922 and #943). BEHAVIOUR CHANGES. An ancestor the caller may not see leaves every class chain: the `/classify_predicate` prompt, the `class_chain` that `/resolve_instance` and `/fill_slots` read, and the most-specific-class step (#922). A verb whose input class the caller may not see leaves `/resolve`'s input pool before ranking, so it is not named, counted or scored, and the next verb above the floor may ground the question instead (#943). When the authorizer cannot answer, more requests to these routes get a 503: a chain read gets a 503, not a shorter chain (#922), and `/resolve` gets a 503 even when no verb reaches the floor (#943).
 
 - **Engine O's reads go through the SDK** (sdk-linux, #908, #910, #911, #912, #909, #913, #915, #919, #957). The graph adapter moves to `agent_fleet/utils`; Neo4j health, the enumerate provider lookup, the route reads, the ask's two owner checks, the export read (owner only) and engine O's own schema reads go through the SDK's interfaces. `Neo4jGraph.class_edges` answers ahead of the pin and now runs the SDK's own contract check (#957).
 
-- **A re-run is held when the method behind the stored answer changed** (build-linux, #928). BEHAVIOUR CHANGE. With **every cost answer names its method and that method's version** (build-linux, #939), **a built-in names the module that computed it** (fin, #885) and **a CDRL names that module's version** (fin, #921).
+- **A re-run is held when the method behind the stored answer changed** (build-linux, #928). BEHAVIOUR CHANGE. After a hold the person has to ask the question again: the held re-run is stored as a re-run of the original, so the original can no longer be re-run. With **every cost answer names its method and that method's version** (build-linux, #939) and **a built-in names the module that computed it** (fin, #885).
 
-- **A step whose exclusion cannot be filled in fails** (build-linux, #934), and **an exclusion written without its braces fails the step** (build-linux, #936). BEHAVIOUR CHANGES: the step fails where it used to go on.
+- **A CDRL names the version of the module that computed a built-in** (fin, #921). BEHAVIOUR CHANGE to what an export contains: CDRL file content and `cells_sha256` change. A built-in's method carries its module's version and, under a new `module` key, the module's name; the Methods sheet gains a sixth column, `module`, at the end. A built-in that sends no `method_module` stays at `builtin`.
 
-- **A derived episode serves the id CM gives the same fault** (build-linux, #947). BEHAVIOUR CHANGE to a served value. A case opened by an event that carries no episode id now serves a uuid5 over the trigger's `episode` facts in order, instead of an `ep-` key. Origin confirmations move to the new form too.
+- **A step whose exclusion cannot be filled in fails** (build-linux, #934), and **an exclusion written without its braces fails the step** (build-linux, #936). BEHAVIOUR CHANGES: the step fails where it used to go on. A definition that names a person outright also fails if the id starts with one of the run's own words and a dot (`trigger.`, `outputs.`, `case.`, `definition.`, `input.`).
+
+- **A derived episode serves the id CM gives the same fault** (build-linux, #947). BEHAVIOUR CHANGE to a served value. A case opened by an event that carries no episode id now serves a uuid5 over the trigger's `episode` facts in order, instead of an `ep-` key. Origin confirmations move to the new form too. **New refusals:** an event that would open a case, carries no id, and has a value the id cannot be derived from is refused (422 `payload_refused_by_trigger` at the door, 400 from the runner), and no case opens. A repeat that attaches to an open case is not refused.
 
 - **The prime counts triples at the service the dataset serves queries at** (Lane 1, #942). `setup/prime_databases.py` posted its count to `/{ds}/query`, which the deployed dataset refuses (405), so every count read None, no domain was attestable and every prime reloaded all ten domains. It now posts to `/{ds}/sparql`, the service the chart's `JENA_SPARQL_ENDPOINT` names.
 
