@@ -16773,7 +16773,7 @@ async def _ingest_event_body(
 
     try:
         from agent_fleet.restate_analyst.case_routing import (  # noqa: PLC0415
-            CaseRoutingError, check_intake, episode_key, flatten, load_trigger,
+            CaseRoutingError, check_intake, episode_key, flatten, load_trigger, served_episode_id,
         )
         trigger = load_trigger(_registered_kind.seeds_workflow)
     except CaseRoutingError as exc:
@@ -17022,6 +17022,16 @@ async def _ingest_event_body(
                 "ingest_id": ingest_id,
                 "workflow": {"case_id": attached_to, "started": False, "attached": True},
             }
+
+    # A NEW CASE SERVES AN EPISODE ID, so an event no id can be named for is refused here, where its
+    # producer sees it. Only here: a repeat, or an occurrence that attached above, needs no new id.
+    try:
+        served_episode_id(trigger, flatten(facts))
+    except CaseRoutingError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "payload_refused_by_trigger", "message": str(exc)},
+        )
 
     # FIRST ARRIVAL: write the status row BEFORE opening the case -- "no case without its
     # record" -- so a write failure here must refuse rather than open a case nobody has a
