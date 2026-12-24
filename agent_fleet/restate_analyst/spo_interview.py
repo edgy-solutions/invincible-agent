@@ -25,6 +25,7 @@ run by MANY, so it is never bound to the author's grants.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -308,8 +309,8 @@ def set_metadata(
     domain — it scopes the verb question (``authorized_verbs``), it is NOT the author's
     entitlement (Decision A: a definition is authored once, run by many).
 
-    ``participants`` are role names. ``visible`` is what an observer may see of a run; the
-    schema refuses ``domain_stages`` that it does not list."""
+    ``participants`` are role names. ``visible`` is what an observer may see of a run. Nothing
+    checks it against ``domain_stages``: stages it does not list are valid and shown to nobody."""
     if id is not None and id != state.id:
         # An `excludes` names the workflow by id. Renaming under it would leave a bar that binds
         # to nothing, so the rename is refused rather than rewritten behind the author's back.
@@ -385,7 +386,8 @@ def add_human_await(
 
     ``task_kind`` is a pick from ``authorized_task_kinds`` (``{task_kind, accepts}``). With no set
     there is nothing to pick from, so it is refused: a kind nobody declared registers no task row.
-    Every one of ``options`` and ``approves`` must be an answer that kind accepts.
+    Every one of ``options`` and ``approves`` must be an answer that kind accepts, and a step that
+    lists its ``options`` can only be approved by one of them.
 
     ``excludes_steps`` are ids of EARLIER ``human_await`` steps whose actor may not act on this
     one. The author names a step and this function writes the placeholder: a mistyped placeholder
@@ -399,6 +401,9 @@ def add_human_await(
         unknown = [x for x in answers or [] if x not in accepts]
         if unknown:
             raise ValueError(f"{named} {unknown}: not an answer the step's task kind accepts")
+    unoffered = [x for x in approves or [] if options and x not in options]
+    if unoffered:
+        raise ValueError(f"approves {unoffered}: not among the options the step offers")
     excludes = [_actor_of(state, sid) for sid in excludes_steps or []]
     step: dict[str, Any] = {
         "kind": "human_await",
@@ -425,13 +430,27 @@ def add_human_await(
     return step
 
 
+# One dotted segment of a placeholder as the runner reads it (`main._PLACEHOLDER_RE`). Copied,
+# because `main` imports this module; the test binds with the runner's own function, so the two
+# cannot drift apart unseen.
+_BINDABLE_ID = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*|[0-9]+")
+
+
 def _actor_of(state: InterviewState, step_id: str) -> str:
-    """The placeholder for whoever acted on an earlier ``human_await`` step of this workflow."""
+    """The placeholder for whoever acted on an earlier ``human_await`` step of this workflow.
+
+    Refuses an id the runner would not read as part of a placeholder (``part-obsolescence``). The
+    runner leaves such text as it is and reports nothing unbound, so the step would exclude a
+    string that is no person, and whoever took the first step could approve it."""
     if not state.id:
         raise ValueError("name the workflow (its id) before excluding an earlier actor")
     if not any(s.get("id") == step_id and s.get("kind") == "human_await" for s in state.steps):
         raise ValueError(f"{step_id!r} is not an earlier step a person acts on, so it has no actor "
                          "to exclude")
+    for named, value in (("workflow", state.id), ("step", step_id)):
+        if not _BINDABLE_ID.fullmatch(value):
+            raise ValueError(f"the {named} id {value!r} cannot be used in an exclusion: use only "
+                             "letters, digits and underscores, starting with a letter")
     return f"{{outputs.{state.id}.{step_id}.acted_by}}"
 
 

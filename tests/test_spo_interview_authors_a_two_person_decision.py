@@ -10,14 +10,19 @@ can produce them yet. These tests pass the picks a person's answers would become
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
-from agent_fleet.restate_analyst import spo_interview as si
-from agent_fleet.restate_analyst.workflow_definition import load_workflow_definition
+_REPO = Path(__file__).resolve().parent.parent
+for _p in (_REPO, _REPO / "src", _REPO / "agent_fleet" / "restate_analyst"):  # the runner's imports
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
-REPO = Path(__file__).resolve().parent.parent
+from agent_fleet.restate_analyst import spo_interview as si  # noqa: E402
+from agent_fleet.restate_analyst.workflow_definition import load_workflow_definition  # noqa: E402
+
 OPTIONS = ["aftermarket", "alternate", "bridge", "last_time_buy", "redesign"]
 KINDS = [
     {"task_kind": "obsolescence_decision", "accepts": OPTIONS},
@@ -61,6 +66,48 @@ def test_the_two_person_decision_is_authored_and_survives_the_file(tmp_path):
     assert approve.excludes == ("{outputs.obsolescence.decide.acted_by}",)
     assert [p["role"] if isinstance(p, dict) else p.role for p in loaded.participants] == [
         "decider", "approver"]
+    assert list(loaded.domain_stages) == META["domain_stages"]
+    assert list(loaded.observable_state["visible"]) == META["visible"]
+
+
+def test_every_excluded_step_is_kept():
+    second = {**DECIDE, "step_id": "review"}
+    state = _author(META, DECIDE, second, {**APPROVE, "excludes_steps": ["decide", "review"]})
+    assert state.steps[-1]["excludes"] == ["{outputs.obsolescence.decide.acted_by}",
+                                           "{outputs.obsolescence.review.acted_by}"]
+
+
+@pytest.mark.parametrize("workflow,step,binds", [
+    ("obsolescence", "decide", True), ("Wf_2", "_Decide9", True), ("7", "0", True),
+    ("part-obsolescence", "decide", False), ("obsolescence", "decide-it", False),
+    ("part obsolescence", "decide", False), ("obsolescence", "decide it", False),
+    ("wf.2", "decide", False), ("obsolescence", "v1.decide", False),
+    ("2wf", "decide", False), ("obsolescence", "2nd", False),
+    ("obsolescence", "d\u00e9cide", False), ("obsolescence", "decide\n", False),
+])
+def test_an_exclusion_is_written_only_when_the_runner_can_bind_it(workflow, step, binds):
+    """Bound with the RUNNER's own function: an id it does not read leaves the placeholder as text,
+    reports nothing unbound, and the step then excludes a string that is no person."""
+    pytest.importorskip("restate")
+    from agent_fleet.restate_analyst import main
+
+    written = f"{{outputs.{workflow}.{step}.acted_by}}"
+    context = {"outputs": {workflow: {step: {"acted_by": "user:dana"}}}}
+    try:
+        bound = main._bind_placeholders(written, {}, where="excludes", strict=True, context=context)
+    except main.restate.TerminalError:
+        bound = None
+    assert (bound == "user:dana") is binds, "the runner changed which ids it binds"
+
+    picks = ({**META, "workflow_id": workflow}, {**DECIDE, "step_id": step},
+             {**APPROVE, "excludes_steps": [step]})
+    if binds:
+        assert _author(*picks).steps[-1]["excludes"] == [written]
+        return
+    state = _author(*picks[:2])
+    with pytest.raises(ValueError, match="cannot be used in an exclusion"):
+        _author(picks[2], state=state)
+    assert len(state.steps) == 1
 
 
 def test_the_state_survives_the_durable_store_between_turns():
@@ -123,6 +170,15 @@ def test_an_answer_the_kind_does_not_accept_is_refused(change):
     assert state.steps == []
 
 
+def test_an_approval_must_be_one_of_the_options_the_step_offers():
+    state = _author(META)
+    offers = {**DECIDE, "options": ["bridge"], "role": "decider"}
+    with pytest.raises(ValueError, match="not among the options"):
+        _author({**offers, "approves": ["redesign"]}, state=state)
+    assert state.steps == []
+    assert _author({**offers, "approves": ["bridge"]}, state=state).steps[0]["approves"] == ["bridge"]
+
+
 def test_a_pick_with_none_of_the_new_fields_builds_the_step_it_always_did():
     """What the live driver sends today: `SPOPick` has none of the new fields."""
     state = _author({"action": "AddHumanAwait", "audience": AUDIENCES[0]["audience"],
@@ -133,7 +189,7 @@ def test_a_pick_with_none_of_the_new_fields_builds_the_step_it_always_did():
 
 def test_the_model_facing_contract_still_has_none_of_the_new_fields():
     """If this fails, a conversation can reach them, and the driver must pass a real kind set."""
-    source = (REPO / "baml_shared/baml_src/spo_interview_contracts.baml").read_text(encoding="utf-8")
+    source = (_REPO / "baml_shared/baml_src/spo_interview_contracts.baml").read_text(encoding="utf-8")
     pick = source.split("class SPOPick {")[1].split("\n}")[0]
     fields = {line.split()[0] for line in pick.splitlines() if line.split()}
     assert "audience" in fields, "the pick's fields were not read"
