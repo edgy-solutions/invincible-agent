@@ -1,0 +1,15 @@
+{
+ "about": "Reference fingerprints for check 5: sha256 of choices[0].message.content from fresh computations. A reference applies only when the prompt's messages_sha256, the model, the model digest and the request parameters all match.",
+ "references": [
+  {
+   "prompt_id": "question-a",
+   "messages_sha256": "052b4282923ce6045bf03a8a710555a73fcc97d1239b853c23e65e52771c3519",
+   "content_sha256": "a34e00555c889481211c4fc63081f95caf42f1076fbe3bd0fad3873ed946375d",
+   "server": {"type": "ollama", "version": "0.32.14"},
+   "model": "gpt-oss-128k:120b",
+   "model_digest": "790df7171ad99470021d242d19048b1dd3322cf6e7ea3e1f118be82a3cf19111",
+   "request": {"temperature": 0, "reasoning_effort": "low"},
+   "evidence": "host D, 2026-12-16 step 2: 30 calls, each after an unload, each with cached n_tokens = 0 in the server log; 30 of 30 byte-identical. Those requests also carried cache_prompt:false, which D ignores (its log showed restores on repeats without an unload)."
+  }
+ ]
+}

@@ -1,0 +1,30 @@
+# Determinism bench config. The address comes from the environment, never from a committed file.
+server:
+  type: ollama                   # ollama | vllm
+  base_url_env: BENCH_BASE_URL   # exactly one of base_url / base_url_env
+  # base_url: http://model-host.invalid:11434
+  api_key_env: null              # optional: env var holding a bearer token
+model: gpt-oss-128k:120b
+request: {temperature: 0, reasoning_effort: low}   # merged into every chat body; on the native Ollama API every key
+                                 # except reasoning_effort (sent as `think`) goes into `options`
+ollama:                          # Ollama only
+  api: native                    # native = POST /api/chat; openai = POST /v1/chat/completions
+  options:                       # merged into the native `options` after `request`
+    top_p: 1.0                   # nucleus sampling off
+    num_ctx: 131072              # context window; the settings check compares it with the server's -c
+    num_batch: 512               # prompt batch size (the settings check overrides it per call)
+timeout_s: 900
+max_calls: 150                   # may be lowered; above 150 is a config error
+prompts: null                    # null = the package's prompts.json; else a path relative to this file
+references: null                 # null = the package's references.json
+declared:                        # facts the API cannot report
+  prefix_caching: null           # true | false | null (unknown)
+  batch_invariant: null
+  model_digest: null             # used only when the server does not report one (vLLM)
+  parallel_slots: null           # Ollama: the server's parallel-slot setting; the API does not report it
+vllm:
+  cache_salt: auto               # auto | true | false; auto = supported iff server version >= 0.9.0
+checks: [fresh, cache, history, load, reference]   # settings is a sixth, opt-in check (see README)
+# settings: {num_batch: [512, 1024], answer_field: resolved_verb_iri, log_utc_offset_hours: -6}
+require: []                      # checks that must be tested: not_tested / not_testable then exits 2
+                                 # (a certify run sets all five)
