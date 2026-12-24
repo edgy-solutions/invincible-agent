@@ -460,7 +460,7 @@ def _directory_check(object_type: str, object_id: str, relation: str, subject_id
         }) from e
     except Exception as e:  # noqa: BLE001 — fail-closed on any error
         logging.warning("%s check failed %s=%s caller=%s (fail-closed deny): %s",
-                        relation, object_type, object_id, subject_id, failure(e, "TOPAZ_DIRECTORY_URL"))
+                        relation, object_type, object_id, _logged(subject_id), failure(e, "TOPAZ_DIRECTORY_URL"))
         return False
 
 
@@ -503,6 +503,7 @@ def _require_capability(caller, capability: str, what: str) -> str:
 
     The log line is the audit half of the approval-bypass precedent: identity threaded to
     the gate AND written down, so a future reader can tell which service produced an effect.
+    A person is written down as the hash of their account, a service by its name.
     Recording the caller INSIDE the graph write is a schema change — the decision record's
     ``admitted_by`` is the trust authority, not the caller — and is left as its own decision
     rather than smuggled in here.
@@ -510,12 +511,12 @@ def _require_capability(caller, capability: str, what: str) -> str:
     who = getattr(caller, "authz_id", None) or ""
     if not _can_invoke_capability(who, capability):
         logging.warning("effect write REFUSED: %s caller=%s capability=%s",
-                        what, who or "none", capability)
+                        what, _logged(who, "none"), capability)
         raise HTTPException(
             status_code=403,
             detail=f"caller {who or 'none'!r} is not authorized (can_invoke) for {capability!r}",
         )
-    logging.info("effect write allowed: %s caller=%s capability=%s", what, who or "none", capability)
+    logging.info("effect write allowed: %s caller=%s capability=%s", what, _logged(who, "none"), capability)
     return who or "none"
 
 
@@ -554,11 +555,16 @@ except ImportError:  # pragma: no cover - import path differs by runtime
 # A failed read or call: a fixed reason to the caller, type and hash to the log, never its message.
 try:
     from utils.failure_text import (  # type: ignore[no-redef]
-        STORE_ERROR, failure, failure_reason, read_failure, read_reason, sha8)
+        STORE_ERROR, account, failure, failure_reason, read_failure, read_reason, sha8)
 except ImportError:
     from agent_fleet.utils.failure_text import (
-        STORE_ERROR, failure, failure_reason, read_failure, read_reason, sha8)
+        STORE_ERROR, account, failure, failure_reason, read_failure, read_reason, sha8)
 _failure_log = logging.getLogger(__name__)
+
+
+def _logged(who: str, nobody: str = "anonymous") -> str:
+    """The caller, for an ordinary log line: a person's hash, a service's name, or `nobody`."""
+    return account(who) if who else nobody
 
 
 def _jena_ontology_post(url: str, *, data: dict, headers: dict):
@@ -4190,7 +4196,7 @@ async def _resolve_docs_subject(request: ResolveRequest) -> SemanticResolutionRe
               f"runner_up={match.get('runner_up')}) - falling through to class recall")
         return None
     if not _can_view_class(request.user_email, _DOCPAGE_CLASS):
-        print(f"[Engine O] DOCS subject pool: {request.user_email!r} may not see "
+        print(f"[Engine O] DOCS subject pool: caller {_logged(request.user_email)} may not see "
               f"{_DOCPAGE_CLASS} - falling through")
         return None
     if await _preempted_subject_is_unanswerable(_DOCPAGE_CLASS, domains):
@@ -4406,7 +4412,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         _dropped = len(candidates) - len(_visible)
         if _dropped:
             print(f"[Engine O] ontology-visibility gate DROPPED {_dropped} ungated "
-                  f"class(es) BEFORE classification (caller={request.user_email!r})")
+                  f"class(es) BEFORE classification (caller={_logged(request.user_email)})")
         candidates = _visible
 
     # ── Step 1.56: THE PRODUCTIVE-OPTION GATE (ruled 2026-09-04) ──────────────────
@@ -6119,8 +6125,8 @@ async def classes(request: ResolveRequest) -> dict:
         })
     if dropped:
         logging.info(
-            "/classes: %d class(es) hidden from %r by can_view (compartment gate)",
-            dropped, request.user_email or "anonymous",
+            "/classes: %d class(es) hidden from %s by can_view (compartment gate)",
+            dropped, _logged(request.user_email),
         )
     return {"classes": results, "count": len(results), "domain": request.domain}
 
@@ -6293,8 +6299,8 @@ async def operable_subjects(request: OperableSubjectsRequest) -> OperableSubject
         out.append(OperableSubject(uri=uri, label=row.get("label")))
     if dropped:
         logging.info(
-            "/operable_subjects: %d verb-bearing subject(s) hidden from %r by can_view",
-            dropped, request.user_email or "anonymous",
+            "/operable_subjects: %d verb-bearing subject(s) hidden from %s by can_view",
+            dropped, _logged(request.user_email),
         )
     return OperableSubjectsResponse(subjects=out, count=len(out), domain=request.domain)
 
@@ -6915,7 +6921,8 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
     if not await asyncio.to_thread(_directory_check, "capability", decl.capability, "can_invoke",
                                    binding.subject):
         logging.warning("declared query REFUSED: verb=%s capability=%s subject=%s via=%s",
-                        decl.verb, decl.capability, binding.subject, binding.via or "-")
+                        decl.verb, decl.capability, _logged(binding.subject),
+                        _logged(binding.via, "-"))
         raise _declared_query_refused(decl.capability)
     check_documents = ENABLE_AGENTIC_AUTH
     try:
@@ -6938,7 +6945,7 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
             if not await asyncio.to_thread(_directory_check, "document", doc_id, "can_read",
                                            binding.subject):
                 logging.warning("declared query REFUSED: verb=%s subject=%s may not read %s",
-                                decl.verb, binding.subject, doc_id)
+                                decl.verb, _logged(binding.subject), doc_id)
                 raise _declared_query_document_refused()
         rows_by_select = {name: to_projection(s, rows_by_select[name])
                           for name, s in decl.selects.items()}
