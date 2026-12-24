@@ -54,8 +54,6 @@ ADR-0026-persona-entitlement-topaz-authorization.md	src/iagent/auth.py:44-119	1
 ADR-0037-ratified-docs-corpus-help-surface-grounding.md	prime_databases.py:617	1
 ADR-0037-ratified-docs-corpus-help-surface-grounding.md	setup/prime_databases.py:605-661	1
 ADR-0038-telemetry-as-provenance-projection-langfuse-standard.md	agent_fleet/ontology_service/main.py:5109	1
-ADR-0039-workflow-definition-authoring-schema-and-bpmn-export.md	definitions.py:27	1
-ADR-0039-workflow-definition-authoring-schema-and-bpmn-export.md	src/iagent/definitions.py:27	2
 ADR-0040-board-as-generated-index-status-in-headers-markers-in-code.md	tests/test_cross_repo_contracts.py:98	1
 ADR-0040-board-as-generated-index-status-in-headers-markers-in-code.md	tests/test_cross_repo_contracts.py:98,142	1
 ADR-0044-routing-ticket-credentials-minted-per-request.md	arrow.py:358	1
