@@ -444,7 +444,7 @@ PENDING: dict[str, str] = {
     f"{GW}::act_on_human_task::not_authorized_to_act | <_restate_refusal_message>": RELAY,
     f"{GW}::answer_case_signal::not_authorized_to_act | <msg>": RELAY,
     f"{RA}::approve_task::not_authorized_to_act | <_restate_error_message>": RELAY,
-    f"{RA}::_execute_service_task::access denied ({{}}) on service task {{}} -> {{}}; fai": RELAY,
+    f"{RA}::_execute_service_task::access denied ({{}}) on service task {{}}; failing w": RELAY,
     f"{RA}::_register_human_task::access denied ({{}}) registering HumanTask {{}} (aud": RELAY,
     "agent_fleet/restate_analyst/dispatch_driver.py::_mint_dispatch_task::access denied ({}) registering pcn dispatch task": RELAY,
     f"{SPO}::dispatch_spo_step::access denied ({{}}) dispatching {{}} to {{}} — the PE": RELAY,

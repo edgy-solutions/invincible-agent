@@ -18,7 +18,7 @@ import re
 import socket
 from typing import Any
 
-__all__ = ["REASONS", "STORE_ERROR", "failure", "failure_reason", "read_failure", "read_reason", "sha8"]
+__all__ = ["REASONS", "STORE_ERROR", "account", "failure", "failure_as", "failure_reason", "read_failure", "read_reason", "sha8"]
 
 #: A connection that was refused, that got no answer in time, whose host name did not resolve, or
 #: that failed and does not say how; a store that answered with an error; a model call stopped at its
@@ -32,7 +32,7 @@ REASONS = (
 #: Matched by class NAME over the exception's bases, so this module imports no driver.
 _MODEL_LIMIT = frozenset({"BamlAbortError", "BamlTimeoutError"})
 _STORE_ANSWERED = frozenset({"Neo4jError", "HTTPStatusError", "UnexpectedStatusCodeError"})
-_NO_ANSWER_IN_TIME = frozenset({"TimeoutError", "TimeoutException", "WeaviateTimeoutError",
+_NO_ANSWER_IN_TIME = frozenset({"TimeoutError", "TimeoutException", "ReadTimeout", "WeaviateTimeoutError",
                                 "ConnectionAcquisitionTimeoutError"})
 _NOT_CONNECTED = frozenset({"ConnectionError", "NetworkError", "ConnectError", "ServiceUnavailable",
                             "SessionExpired", "WeaviateConnectionError", "WeaviateStartUpError",
@@ -46,11 +46,18 @@ _GRPC = {"UNAVAILABLE": UNREACHABLE, "DEADLINE_EXCEEDED": UNREACHABLE_TIMEOUT}
 #: fixed sentences have no second part of that form, so those carry a hash and no type.
 _CAUGHT = re.compile(r"[^:]+: ([A-Za-z_]\w*): (.*)", re.DOTALL)
 _SETTING = re.compile(r"[A-Z][A-Z0-9_]*")
+#: The whole name, so a caller who types `svc:` and then a sentence has it hashed.
+_SERVICE = re.compile(r"svc:[A-Za-z0-9_.-]+")
 
 
 def sha8(text: str) -> str:
     """The first 8 hex of the text's sha256: enough to match two lines, never the text."""
     return hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest()[:8]
+
+
+def account(who: str) -> str:
+    """A person's account as its hash. A service's identity is not a person's, so it stays."""
+    return repr(who) if _SERVICE.fullmatch(who) else f"sha8={sha8(who)}"
 
 
 def _kind(exc: BaseException, names: set[str]) -> str | None:
@@ -116,6 +123,12 @@ def failure(exc: BaseException, *settings: str) -> str:
     """What a log line may say about `exc`. `settings` NAME where the address is set: one name, or
     each store the read could have failed on."""
     return _line(failure_reason(exc), type(exc).__name__, str(exc), settings)
+
+
+def failure_as(reason: str, exc: BaseException, *settings: str) -> str:
+    """`failure` under a reason the caller took from a fixed list of its own. The type is that of the
+    exception `exc` was raised from, if there is one."""
+    return _line(reason, type(exc.__cause__ or exc).__name__, str(exc), settings)
 
 
 def read_reason(result: Any) -> str:

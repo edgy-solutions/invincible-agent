@@ -49,6 +49,10 @@ try:
 except ImportError:  # pragma: no cover -- import path differs by runtime
     from agent_fleet.restate_analyst import decision_table as _dt
     from agent_fleet.restate_analyst.workflow_definition import _Declared
+try:
+    from utils.failure_text import failure  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover -- import path differs by runtime
+    from agent_fleet.utils.failure_text import failure
 
 #: A child instance's key is ``{case}~{n}``. A case key may not contain it, so no trigger can open
 #: a case whose key is some other case's instance.
@@ -165,7 +169,8 @@ def load_triggers() -> Dict[str, Trigger]:
         raise
     except Exception as exc:  # noqa: BLE001 -- re-raised terminal, with the paths named
         raise CaseRoutingError(
-            f"could not compose triggers from {seed} + {[str(o) for o in overlays]}: {exc}") from exc
+            f"could not compose triggers from {seed} + {[str(o) for o in overlays]}: "
+            f"{failure(exc)}") from exc
     return {r.trigger: r for r in rows}
 
 
@@ -407,7 +412,7 @@ def provenance_block(block: Any) -> ProvenanceBlock:
     try:
         return ProvenanceBlock.model_validate(block)
     except ValueError as exc:
-        raise CaseRoutingError(f"an input revision carries a `provenance` block: {exc}") from exc
+        raise CaseRoutingError(f"an input revision carries a `provenance` block: {failure(exc)}") from exc
 
 
 def first_revision(received_at: Any, provenance: Any) -> ArtifactRevision:
@@ -428,7 +433,7 @@ def next_revision(head: Any, received_at: Any, provenance: Any) -> ArtifactRevis
     try:
         head = head if isinstance(head, ArtifactRevision) else ArtifactRevision.model_validate(head)
     except ValueError as exc:
-        raise CaseRoutingError(f"the chain's head is not an ArtifactRevision: {exc}") from exc
+        raise CaseRoutingError(f"the chain's head is not an ArtifactRevision: {failure(exc)}") from exc
     if _instant(received_at) < _instant(head.received_at):
         raise CaseRoutingError(
             f"a revision received at {received_at!r} would follow rev {head.rev}, received at "
@@ -450,7 +455,7 @@ def newer_revision(current_rev: int, kept: Any) -> Optional[Dict[str, Any]]:
     try:
         rev = ArtifactRevision.model_validate(kept.get("revision"))
     except ValueError as exc:
-        raise CaseRoutingError(f"a kept revision is not an ArtifactRevision: {exc}") from exc
+        raise CaseRoutingError(f"a kept revision is not an ArtifactRevision: {failure(exc)}") from exc
     if rev.rev <= current_rev:
         return None
     return {"revision": rev.model_dump(), "facts": kept["facts"]}

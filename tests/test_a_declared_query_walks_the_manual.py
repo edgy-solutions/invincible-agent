@@ -214,7 +214,7 @@ async def test_E_THE_DECLARED_CAPABILITY_IS_ASKED_AND_A_REFUSAL_POSTS_AND_OFFERS
 
     wire.update(asked=[], posts=[], allow=False)
     registered.clear()
-    with pytest.raises(AssertionError, match="not authorized"):
+    with pytest.raises(AssertionError, match="reason=not_authorized"):
         await _run(_event(), [(DECIDE, "replace_now")])
     assert [cap for cap, _ in wire["asked"]] == [declared], wire["asked"]
     assert wire["posts"] == [] and _offered(registered) == [], (wire, registered)
@@ -467,7 +467,7 @@ async def test_L_A_REFUSED_CAPABILITY_IS_TERMINAL_403_NOT_A_RETRY(registered, wi
     from tests.test_a_case_runs_from_trigger_to_terminal import _refused
     wire["allow"] = False
     msg = await _refused(_drive([_WALK_STEP], from_registry=True, trigger=_WALK_TRIGGER), 403)
-    assert "not authorized" in msg and wire["posts"] == [], (msg, wire["posts"])
+    assert "reason=not_authorized" in msg and wire["posts"] == [], (msg, wire["posts"])
 
 
 def test_M_A_USER_CALLER_IS_ASKED_AS_ITSELF_AND_SENDS_ITS_OWN_TOKEN(wire, monkeypatch):

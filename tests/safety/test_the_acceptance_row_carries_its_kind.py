@@ -239,7 +239,7 @@ _WF = "risk-acceptance-HAZ-1003-medium"
 
 @pytest.mark.parametrize("code", [400, 404, 409, 422])
 def test_a_4xx_from_the_register_is_terminal(monkeypatch, code):
-    _recording_post(monkeypatch, _Resp(code, text='{"detail":"no_entitled_recipients"}'))
+    _recording_post(monkeypatch, _Resp(code, text='{"detail":{"error":"no_entitled_recipients"}}'))
     out = _sync_outcome(lambda: main._register_human_task(_WF, _TASK))
 
     assert isinstance(out, restate.TerminalError), (
@@ -271,7 +271,7 @@ def test_an_auth_denial_from_the_register_is_still_terminal_as_403(monkeypatch, 
 async def test_haz_1003s_measured_422_fails_the_acceptance_terminally(monkeypatch):
     """The incident's shape end to end: the register refuses with a 422, and the acceptance
     fails terminally with that status instead of retrying into a paused invocation."""
-    _recording_post(monkeypatch, _Resp(422, text='{"detail":"no_entitled_recipients"}'))
+    _recording_post(monkeypatch, _Resp(422, text='{"detail":{"error":"no_entitled_recipients"}}'))
     trigger = ar.acceptance_trigger(_HAZ_1003, authz_id=_REQUESTER)
     out = await _outcome(saw.run(_ctx_for(trigger), trigger))
     assert isinstance(out, restate.TerminalError), (

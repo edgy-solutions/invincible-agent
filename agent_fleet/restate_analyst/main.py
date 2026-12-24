@@ -449,6 +449,10 @@ try:  # pragma: no cover - import path differs by runtime
     from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.restate_edge import failures_without_text
+try:  # pragma: no cover - import path differs by runtime
+    from utils.terminal_text import account, said, sha8  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.terminal_text import account, said, sha8
 
 #: Read once, so a bad value stops the engine here rather than a run later.
 PROMPT_CEILING_CHARS = ceiling_from_env("A")
@@ -1769,12 +1773,14 @@ def _execute_service_task(task: dict) -> dict:
         resp = post_engine_run(agent_endpoint, payload=payload, headers=headers,
                                timeout=AGENT_HTTP_TIMEOUT, what=f"service task {task['id']!r}")
     except StepFailAndRelease as exc:
-        raise restate.TerminalError(str(exc), status_code=exc.status_code) from exc
+        raise restate.TerminalError(
+            f"service task {task['id']!r}: status={exc.status_code} {said(exc)}",
+            status_code=exc.status_code) from exc
     if resp.status_code in (401, 403):
         # TERMINAL — fail-and-release, do NOT retry-and-park. Situation C.
         raise restate.TerminalError(
             f"access denied ({resp.status_code}) on service task "
-            f"{task['id']!r} -> {agent_endpoint}; failing workflow (state released)",
+            f"{task['id']!r}; failing workflow (state released)",
             status_code=403,
         )
     resp.raise_for_status()  # other 5xx / network stay RETRYABLE (transient, should retry)
@@ -1905,7 +1911,7 @@ def _register_human_task(workflow_id: str, task: dict, kind: str = "workflow_ack
         # network stay RETRYABLE below (cortex-bff momentarily down SHOULD retry).
         raise restate.TerminalError(
             f"access denied ({resp.status_code}) registering HumanTask {task_id!r} "
-            f"(audience {audience!r}) -> {CORTEX_BFF_URL}; failing workflow (state released)",
+            f"(audience {audience!r}) at CORTEX_BFF_URL; failing workflow (state released)",
             status_code=403,
         )
     # ANY OTHER 4xx IS TERMINAL TOO, through the sibling register's own classifier so the two
@@ -2467,7 +2473,7 @@ async def _run_definition(
         stubs = load_stub_verbs() if _has_spo else {}
         queries = load_query_verbs() if _has_spo else {}
     except WorkflowDefinitionError as exc:
-        raise restate.TerminalError(f"stub verb registry: {exc}", status_code=500) from exc
+        raise restate.TerminalError(f"stub verb registry: {said(exc)}", status_code=500) from exc
     if not from_registry:
         authored = [
             s.id for s in wf.steps
@@ -2816,12 +2822,14 @@ async def _run_definition(
                 for k, v in _decl.params.items()
             }
 
-            def _do_query(decl=_decl, params=_params, ident=identity):
+            def _do_query(decl=_decl, params=_params, ident=identity, step_id=step.id):
                 try:
                     return execute_declared_query(decl, params, ident)
                 except StepFailAndRelease as e:
                     # Denial -> TERMINAL (fail-and-release), never retry-and-park.
-                    raise restate.TerminalError(str(e), status_code=e.status_code)
+                    raise restate.TerminalError(
+                        f"step {step_id!r}: status={e.status_code} {said(e)}",
+                        status_code=e.status_code) from e
             _selects = await ctx.run(f"exec_{step.id}", _do_query)
             result = _render(
                 # An answer journalled before a select was added has no entry for it.
@@ -2850,7 +2858,9 @@ async def _run_definition(
                     )
                 except StepFailAndRelease as e:
                     # Denial -> TERMINAL (fail-and-release), never retry-and-park.
-                    raise restate.TerminalError(str(e), status_code=e.status_code)
+                    raise restate.TerminalError(
+                        f"step {s.id!r}: status={e.status_code} {said(e)}",
+                        status_code=e.status_code) from e
             result = await ctx.run(f"exec_{step.id}", _do_spo)
             outputs[wf.id][step.id] = result
             results.append({
@@ -2871,7 +2881,9 @@ async def _run_definition(
                         extra_payload=extra,
                     )
                 except StepFailAndRelease as e:
-                    raise restate.TerminalError(str(e), status_code=e.status_code)
+                    raise restate.TerminalError(
+                        f"step {s.id!r}: status={e.status_code} {said(e)}",
+                        status_code=e.status_code) from e
             result = await ctx.run(f"exec_{step.id}", _do_dc)
             results.append({
                 "step_id": step.id, "kind": "direct_call",
@@ -2882,14 +2894,15 @@ async def _run_definition(
             # its value. A response without it is a TerminalError naming the field, never a None,
             # which a table reads as "decided nothing". Undeclared, a call disposes nothing.
             if step.outcome_from is not None:
-                said = result.get(step.outcome_from) if isinstance(result, dict) else None
-                if not isinstance(said, str) or not said:
+                chosen = result.get(step.outcome_from) if isinstance(result, dict) else None
+                if not isinstance(chosen, str) or not chosen:
                     raise restate.TerminalError(
                         f"direct_call {step.id!r} declares outcome_from {step.outcome_from!r}, and "
-                        f"its response carries no non-empty string there: {result!r}"[:500],
+                        f"its response carries no non-empty string there: reason=no_outcome "
+                        f"type={type(result).__name__} sha8={sha8(repr(result))}",
                         status_code=502,
                     )
-                results[-1]["disposition"] = said
+                results[-1]["disposition"] = chosen
 
         elif step.kind == "dispatch_fanout":
             # ── THE AUTONOMOUS COUNTERPART OF human_await, and its semantics live HERE ──────────
@@ -2935,8 +2948,9 @@ async def _run_definition(
                 try:
                     if not check_can_invoke(cap, who):
                         raise StepFailAndRelease(
-                            f"caller {who!r} is not authorized (can_invoke) for capability {cap!r} "
-                            f"— failing and releasing.", status_code=403)
+                            f"caller {account(who)} is not authorized (can_invoke) for capability "
+                            f"{cap!r} — failing and releasing.", status_code=403,
+                            reason="not_authorized")
                 except StepFailAndRelease as e:
                     raise restate.TerminalError(str(e), status_code=e.status_code) from e
                 return {"capability": cap, "caller": who, "granted": True}

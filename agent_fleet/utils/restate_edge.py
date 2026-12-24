@@ -10,7 +10,8 @@ invocation, its own control exceptions end the attempt, and everything else is t
 handler it also looks for those classes in what the exception was raised `from`. Each of them passes
 through here as it is. Everything else becomes `Failed`, which is tried again as before.
 
-KNOWN LIMIT: a `TerminalError` keeps the words it was built with.
+A `TerminalError` keeps the words it was built with. `terminal_text.py` is what engine A builds its own
+from.
 
 Use: `Service("Name", invocation_context_managers=[failures_without_text])`. Every Restate service has it;
 `tests/security/test_restate_is_told_a_reason_not_an_exceptions_text.py` holds them to it.

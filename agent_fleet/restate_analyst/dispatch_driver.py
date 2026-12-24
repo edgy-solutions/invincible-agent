@@ -59,6 +59,10 @@ try:  # pragma: no cover - import path differs by runtime
     from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.restate_edge import failures_without_text
+try:  # pragma: no cover - import path differs by runtime
+    from utils.terminal_text import cause_of, refused, said  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.terminal_text import cause_of, refused, said
 
 CORTEX_BFF_URL = os.getenv("CORTEX_BFF_URL", "http://iagent-cortex-bff:8090")
 ENGINE_O_URL = os.getenv("ONTOLOGY_SERVICE_URL", "http://iagent-engine-o:8084")
@@ -152,12 +156,11 @@ def _fail_terminal_on_4xx(resp, what: str) -> None:
     after a live 422 (missing requested_by) proved a non-401/403 4xx would otherwise park —
     [[feedback_hitl_suspend_vs_fail_ruling]] / the fan-out isolation seal's poisoned-item discipline."""
     if 400 <= resp.status_code < 500 and resp.status_code != 429:
-        # The refusal's own words travel with it: a register's 422 names WHY (e.g.
-        # `no_entitled_recipients`), and the failed invocation is where an operator looks.
-        detail = str(getattr(resp, "text", "") or "")[:300]
+        # WHY travels with it: the failed invocation is where an operator looks. It is the register's
+        # own code (`no_entitled_recipients`), never the rest of its reply.
         raise restate.TerminalError(
             f"{what} rejected ({resp.status_code}) — malformed/unprocessable, won't heal on retry; "
-            f"failing TERMINALLY (release), not retry-park; response: {detail!r}",
+            f"failing TERMINALLY (release), not retry-park; {refused(resp)}",
             status_code=resp.status_code,
         )
 
@@ -191,7 +194,8 @@ def _mint_dispatch_task(task: dict) -> dict:
     if not audience:
         # CONFIG error, not transient — a task with no audience can never be actioned. Fail TERMINALLY.
         raise restate.TerminalError(
-            f"pcn dispatch task {task.get('task_key')!r} has no audience — cannot register a HumanTask",
+            f"pcn dispatch task {task.get('task_key')!r} has no audience — cannot register a "
+            "HumanTask: reason=no_audience",
             status_code=400,
         )
     body = {
@@ -247,7 +251,7 @@ def _mint_dispatch_task(task: dict) -> dict:
     if resp.status_code in (401, 403):
         raise restate.TerminalError(
             f"access denied ({resp.status_code}) registering pcn dispatch task {task['task_key']!r} "
-            f"(audience {audience!r}) -> {CORTEX_BFF_URL}; failing (state released)",
+            f"(audience {audience!r}) at CORTEX_BFF_URL; failing (state released)",
             status_code=403,
         )
     _fail_terminal_on_4xx(resp, f"cortex-bff register of pcn dispatch task {task['task_key']!r}")
@@ -293,7 +297,7 @@ def _write_disposition_state(gw: dict) -> dict:
             secret_env="REVIEW_STARTER_CLIENT_SECRET",
         ),
     )
-    _fail_terminal_on_4xx(resp, f"engine-o disposition-state write for {gw['subject_iri']!r}")
+    _fail_terminal_on_4xx(resp, "engine-o disposition-state write")
     resp.raise_for_status()  # 5xx / 429 / network stay RETRYABLE (transient, should retry)
     return resp.json()
 
@@ -422,15 +426,15 @@ def _file_dispatch_failure_triage(*, idempotency_key: str, compartment: str, tas
     except Exception as exc:  # noqa: BLE001 — unreachable reporter is a LOUDER failure, never silent
         raise restate.TerminalError(
             f"dispatch {idempotency_key!r} failed terminally ({cause}) AND the effect-failure could "
-            f"not be routed: {CORTEX_BFF_URL}/triage_tasks unreachable ({exc}). An approval is now "
-            f"settled with no effects and no triage row.",
+            f"not be routed: /triage_tasks unreachable ({said(exc, 'CORTEX_BFF_URL')}). An approval is "
+            f"now settled with no effects and no triage row.",
             status_code=500,
         ) from exc
     if resp.status_code != 200:
         raise restate.TerminalError(
             f"dispatch {idempotency_key!r} failed terminally ({cause}) AND the effect-failure could "
             f"not be routed: /triage_tasks answered {resp.status_code} for audience {audience!r} "
-            f"({resp.text[:200]}). A 403 means the pipeline lacks can_invoke(mesh:fileTriageTask); "
+            f"({refused(resp)}). A 403 means the pipeline lacks can_invoke(mesh:fileTriageTask); "
             f"a 422 means that audience has zero entitled actors. An approval is now settled with "
             f"no effects and no triage row.",
             status_code=500,
@@ -476,6 +480,7 @@ async def dispatch(ctx: ObjectContext, request: dict) -> dict:
     # a triage row for a blip Restate is about to retry successfully would cry wolf.
     try:
         # 1) TASK FIRST — visible-and-recoverable if the second write never lands.
+        step = "mint_task"
         if task:
             minted = await ctx.run("mint_task", lambda t=task: _mint_dispatch_task(t))
             outcome["task_minted"] = True
@@ -489,6 +494,7 @@ async def dispatch(ctx: ObjectContext, request: dict) -> dict:
             await ctx.sleep(timedelta(seconds=_SEAL_PAUSE_AFTER_MINT))
 
         # 2) STATE SECOND — idempotent (delete-then-insert); skipped honestly for an unresolved subject.
+        step = "write_state"
         if gw:
             written = await ctx.run("write_state", lambda g=gw: _write_disposition_state(g))
             outcome["state_written"] = True
@@ -501,7 +507,7 @@ async def dispatch(ctx: ObjectContext, request: dict) -> dict:
             "file_dispatch_failure_triage",
             lambda: _file_dispatch_failure_triage(
                 idempotency_key=key, compartment=request.get("compartment") or "",
-                task=task or {}, cause=str(exc),
+                task=task or {}, cause=cause_of(step, exc),
                 requested_by=request.get("requested_by") or "",
                 acted_by=request.get("acted_by") or "",
             ),

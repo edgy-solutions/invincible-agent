@@ -60,6 +60,10 @@ try:  # pragma: no cover - import path differs by runtime
     from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.restate_edge import failures_without_text
+try:  # pragma: no cover - import path differs by runtime
+    from utils.terminal_text import said  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.terminal_text import said
 
 logger = logging.getLogger(__name__)
 
@@ -593,8 +597,8 @@ async def _run_instance(ctx: WorkflowContext, request: dict) -> dict:
             wf = get_workflow_definition(spec["definition_id"])
         except Exception as exc:  # noqa: BLE001
             raise restate.TerminalError(
-                f"case {case_id} chose {spec['definition_id']!r} and this runtime cannot load it: "
-                f"{type(exc).__name__}: {exc}", status_code=500) from exc
+                f"this case chose {spec['definition_id']!r} and this runtime cannot load it: "
+                f"{said(exc)}", status_code=500) from exc
         # EVERY SINGLE AWAIT DECLARES ITS KIND. `/act` keys the decision's vocabulary and reason
         # on the row's kind; a case runner has no caller to supply one, and a shared default
         # would put every case's answers under one gate (the HAZ-1003 defect, generalised).
