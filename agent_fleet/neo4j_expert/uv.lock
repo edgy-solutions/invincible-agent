@@ -769,8 +769,8 @@ wheels = [
 
 [[package]]
 name = "iagent-mesh"
-version = "0.9.34"
-source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.34#4a797a50e22d5223d6be1e657f1c35845d9b9f11" }
+version = "0.9.35"
+source = { git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.35#6abd5827ef44373059925cf37a72125a896ad4e1" }
 dependencies = [
     { name = "acryl-datahub" },
     { name = "httpx" },
@@ -1333,7 +1333,7 @@ requires-dist = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "hypercorn" },
-    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.34" },
+    { name = "iagent-mesh", git = "https://github.com/edgy-solutions/iagent-mesh-sdk.git?rev=v0.9.35" },
     { name = "langchain-community" },
     { name = "langchain-ollama" },
     { name = "langchain-openai" },

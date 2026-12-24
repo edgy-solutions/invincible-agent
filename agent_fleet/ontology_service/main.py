@@ -2593,15 +2593,8 @@ RETURN DISTINCT
 #: could list it, but because the one thing that could was never asked. Engine-fin registered
 #: the capability and nothing called it: a registration with no caller, which is the shape
 #: this repo has now removed three times.
-_ENUMERATE_PROVIDERS_CYPHER = """
-MATCH (i:OntologyClass {uri: 'http://invincible-agent/mesh#InstanceClass'})-[r]->(o:OntologyClass)
-WHERE r.iri = 'mesh:enumerateInstances' AND r.endpoint_url IS NOT NULL
-RETURN DISTINCT
-  r.endpoint_url   AS endpoint_url,
-  coalesce(r.provider, type(r)) AS provider,
-  r.timeout_s      AS timeout_s,
-  r.domains        AS domains
-"""
+_ENUMERATE_VERB = "mesh:enumerateInstances"
+_ENUMERATE_SUBJECT = "http://invincible-agent/mesh#InstanceClass"
 
 _ENUMERATE_PROVIDERS_CACHE: list[dict] | None = None
 _ENUMERATE_PROVIDERS_CACHE_TS: float = 0.0
@@ -2671,8 +2664,11 @@ def _outcome_truncated(o) -> bool:
     return getattr(o, "truncated", False) is True
 
 
-def _discover_enumerate_providers(refresh: bool = False) -> MeshResult:
+def _discover_enumerate_providers(user_email: str, refresh: bool = False) -> MeshResult:
     """Registered `mesh:enumerateInstances` providers, cached on the resolver TTL.
+
+    Read through `Neo4jGraph.providers_for` as the person `user_email` names, whom the route has
+    already checked. The cache is shared between people: the registry holds nothing scoped to one.
 
     Deliberately the same shape and the same cache discipline as
     `_discover_instance_resolvers` — one registry, one staleness window, and a reader who
@@ -2690,22 +2686,22 @@ def _discover_enumerate_providers(refresh: bool = False) -> MeshResult:
         return MeshResult.unreachable(
             "enumerate-provider discovery: no Neo4j driver is configured"
         )
-    try:
-        with _NEO4J_DRIVER.session() as session:
-            rows = session.run(_ENUMERATE_PROVIDERS_CYPHER).data()
-    except Exception as exc:  # noqa: BLE001
+    read = Neo4jGraph(
+        driver=_NEO4J_DRIVER, providers_subject_uri=_ENUMERATE_SUBJECT,
+    ).providers_for(Initiator(subject=user_email, kind="person"), _ENUMERATE_VERB)
+    if read.outcome in ("failed", "unreachable"):
+        # "<exception type>: <message>", under this lookup's own name rather than the adapter's.
+        reason = (read.detail or "").removeprefix("providers_for: ")
         # **THE LOG ALREADY KNEW AND THE RETURN VALUE COULD NOT SAY.** This printed "no providers
         # this call" and returned `[]`, which the caller rendered as "no provider is registered" —
         # a confident claim about the REGISTRY made from an OUTAGE. The caller is careful about
         # exactly this distinction one level down (it counts an unreachable provider apart from a
         # provider that answered empty); it was handed a `[]` that could not carry it.
-        print(f"[Engine O] enumerate-provider discovery failed ({type(exc).__name__}) — "
+        print(f"[Engine O] enumerate-provider discovery failed ({reason.partition(':')[0]}) — "
               f"the registry could not be READ; this is not an empty registry")
-        return MeshResult.failed(
-            f"enumerate-provider discovery: {type(exc).__name__}: {exc}"
-        )
+        return MeshResult.failed(f"enumerate-provider discovery: {reason}")
     discovered = []
-    for r in rows:
+    for r in read.rows:
         if not r.get("endpoint_url"):
             continue
         raw = r.get("timeout_s")
@@ -3182,13 +3178,13 @@ async def _resolve_instance(
     # PN-8802 is safety#SafetyCriticalItem (engine_safety_sustainment) and pcn#Component
     # (engine_o_sustainment); the first is a subclass of the second, so it is one part seen
     # twice, not two readings. The chain is read from the ontology (same reach as
-    # `_CLASS_CHAIN_CYPHER`) ONLY when more than one class is present. A graph failure leaves
+    # `/find_compatible_verbs`) ONLY when more than one class is present. A graph failure leaves
     # `_chains` empty: nothing narrows and today's `ambiguous_in_domain` stands, with the
     # axis status on it saying the read was unavailable.
     _classes = sorted({c.class_uri for c in candidates if c.class_uri})
     _chains, _axis_status, _axis = {}, "not_needed", None
     if len(_classes) > 1:
-        _chains, _axis_status = await _read_class_chains(_classes)
+        _chains, _axis_status = await _read_class_chains(_classes, caller=user_email)
         candidates, _axis = _ir_narrow_to_most_specific(candidates, _chains, identifier)
 
     # TWO IN-DOMAIN CLAIMS ON ONE NOUN IS AN ASK, NOT A PICK. RULED 2026-09-11.
@@ -3397,13 +3393,30 @@ def _local_name(uri: str) -> str:
     return uri.rsplit("#", 1)[-1].rsplit("/", 1)[-1]
 
 
+#: ENGINE O READING ITS OWN SCHEMA, AS ITSELF (saf's ruling 2, 2026-12-23). The identity is this
+#: engine's own registration identity, fixed here and never taken from a request: these reads fill
+#: answers every caller shares, so a person's name on them would be decorative. What a caller may
+#: SEE is decided where it always was, by the route's own per-class check on what comes back.
+_SCHEMA_READER = Initiator(subject="svc:engine-o", kind="service")
+
+#: The reads made through it, and nothing else. A read of instance data can never be added: the
+#: adapter refuses any name outside the SDK's service-readable list.
+_SCHEMA_READS = ("classes_with_a_verb", "ancestors_batch", "not_offered")
+
+
+def _schema_graph() -> Neo4jGraph:
+    """The one graph that admits `_SCHEMA_READER`. Built over the driver as it is NOW: `lifespan`
+    sets the driver after this module loads."""
+    return Neo4jGraph(driver=_NEO4J_DRIVER, service_reads=_SCHEMA_READS)
+
+
 async def _read_unoffered(where: str, effect: str) -> frozenset:
     """The set of not-offered action IRIs. A failed or missing read is empty (and warned once).
 
     The setting only tidies the model's list, it is not a permission, so a failure offers everything.
     """
     unoffered = (
-        await asyncio.to_thread(_not_offered.read_not_offered, _NEO4J_DRIVER)
+        await asyncio.to_thread(_not_offered.read_not_offered, _schema_graph(), _SCHEMA_READER)
         if _NEO4J_DRIVER else None
     )
     if unoffered is None:
@@ -3414,12 +3427,13 @@ async def _read_unoffered(where: str, effect: str) -> frozenset:
 
 
 async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
-    """Classes the question's top verb declares as input, or ([], trace). NEVER raises.
+    """Classes the question's top verb declares as input, or ([], trace). Raises only the 503 of an
+    authorizer that cannot answer.
 
     `domains` is the BOUND grant (the verified caller's, see `_bound`) and `request.user_email` the
     bound subject; the verb recall and the served lookup are scoped by it, by keyword.
 
-    Degrades to today's behaviour on any failure: a failure here must not fail /resolve.
+    Degrades to today's behaviour on any other failure: it must not fail /resolve.
     """
     # Upper-cased as /search_predicates and /classify_predicate do: the incumbent's domain filter is
     # case-sensitive and the mesh arm's is not, so an un-normalised scope makes the two arms differ.
@@ -3431,6 +3445,13 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
         print(f"[Engine O] input-declared verb recall failed ({type(exc).__name__}) - "
               "keeping the recalled pool")
         return [], {"reason": "verb_recall_failed", "error": type(exc).__name__}
+    if ENABLE_AGENTIC_AUTH:
+        # A row on a class this caller may not see leaves before anything is counted or ranked, so the
+        # reply is the one of a store without it (saf, 2026-12-24).
+        uris = sorted({r.get("input_uri") or "" for r in rows} - {""})
+        may_see = dict(zip(uris, await asyncio.gather(
+            *(asyncio.to_thread(_can_view_class, request.user_email, u) for u in uris))))
+        rows = [r for r in rows if may_see.get(r.get("input_uri") or "", True)]
     # An action that is not offered must not pick the subject either. Dropped BEFORE ranking, with
     # the search limit unchanged: its scores are relative to the rows it returns.
     n_dropped = 0
@@ -3453,14 +3474,7 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
         return [], {"reason": "served_lookup_failed", "error": type(exc).__name__}
     if not served:
         return [], _with_dropped({"reason": "served_lookup_empty"}, n_dropped)
-    if ENABLE_AGENTIC_AUTH:
-        def visible(uri):
-            return _can_view_class(request.user_email, uri)
-    else:
-        def visible(uri):
-            return True
-    classes, trace = _input_declared_classes(
-        rows, served=served, visible=visible, floor=_INPUT_DECLARED_MIN_SCORE)
+    classes, trace = _input_declared_classes(rows, served=served, floor=_INPUT_DECLARED_MIN_SCORE)
     trace = _with_dropped(trace, n_dropped)
     if not classes:
         return [], trace
@@ -3539,26 +3553,10 @@ except ImportError:  # pragma: no cover - import path differs by runtime
 #: The `*0..5` walk mirrors `/find_compatible_verbs` exactly: a class is served when IT or an
 #: ANCESTOR carries a verb, because that is the walk the router will perform next. A filter
 #: with a different reach than the consumer it feeds would drop classes that do route.
-_SERVED_CLASSES_CYPHER = """
-MATCH (c:OntologyClass)-[:subClassOf*0..5]->(anc:OntologyClass)
-MATCH (anc)-[r]->(:OntologyClass)
-WHERE r.iri IS NOT NULL
-  AND coalesce(r.endpoint_url, '') <> ''
-  AND (
-    size($domains) = 0
-    OR coalesce(r.domains, []) = []
-    OR any(d IN r.domains WHERE d IN $domains)
-  )
-RETURN DISTINCT c.uri AS uri
-UNION
-MATCH (c:OntologyClass)-[:subClassOf*1..5]->(m:OntologyClass)
-WHERE m.uri = $referent_root
-RETURN DISTINCT c.uri AS uri
-"""
-
-#: Declared exemption: groundable on purpose, served by no verb. See mesh:ResolvableReferent
-#: in mesh_system.ttl for why the marker is a subClassOf edge rather than an annotation.
-_RESOLVABLE_REFERENT_ROOT = "http://invincible-agent/mesh#ResolvableReferent"
+#:
+#: THE STATEMENT IS `CLASSES_WITH_A_VERB_CYPHER` in `utils/mesh_graph.py`, with the declared
+#: exemption (groundable on purpose, served by no verb: mesh:ResolvableReferent in
+#: mesh_system.ttl) beside it.
 
 #: (domains-key) -> (expiry, frozenset). Verb edges change only at registration, so a short
 #: TTL is ample and keeps a per-request graph walk off the hot path.
@@ -3612,51 +3610,53 @@ async def _served_class_uris(domains: list, include_referents: bool = False) -> 
     if not _NEO4J_DRIVER:
         return frozenset()
 
-    def _run() -> set:
-        with _NEO4J_DRIVER.session() as session:
-            rows = session.run(
-                _SERVED_CLASSES_CYPHER,
-                domains=list(domains or []),
-                # None matches no node, so the UNION contributes nothing -- the reach
-                # changes without a second query to keep in step.
-                referent_root=_RESOLVABLE_REFERENT_ROOT if include_referents else None,
-            )
-            return {str(r["uri"]) for r in rows if r["uri"]}
-
-    try:
-        served = frozenset(await asyncio.to_thread(_run))
-    except Exception as exc:  # noqa: BLE001
-        print(f"[Engine O] productive-option gate: served-class lookup failed "
-              f"({type(exc).__name__}) — NOT filtering this request")
+    read = await asyncio.to_thread(
+        _schema_graph().classes_with_a_verb, _SCHEMA_READER, list(domains or []),
+        include_referents=include_referents)
+    if read.outcome in ("failed", "unreachable"):
+        print(f"[Engine O] productive-option gate: served-class lookup did not answer "
+              f"({read.outcome}) — NOT filtering this request")
         return frozenset()
+    # `empty` is an answer (no class is served in these domains) and is cached like any other.
+    served = frozenset(str(r["uri"]) for r in read.rows if r.get("uri"))
     _SERVED_CACHE[key] = (now + _SERVED_TTL_S, served)
     return served
 
 
-#: One batched walk for a whole response: each distinct class URI -> itself + its ancestors, the
-#: same `*0..5` reach as `_SERVED_CLASSES_CYPHER` and `/find_compatible_verbs`. A different
-#: reach would let a slot admit a subclass the router then cannot route.
-_CLASS_CHAIN_CYPHER = """
-MATCH (c:OntologyClass)
-WHERE c.uri IN $uris
-OPTIONAL MATCH (c)-[:subClassOf*0..5]->(a:OntologyClass)
-RETURN c.uri AS uri, collect(DISTINCT a.uri) AS chain
-"""
+#: The reach of the class-chain read, the same `*0..5` as the served-class walk and
+#: `/find_compatible_verbs`. A different reach would let a slot admit a subclass the router then
+#: cannot route.
+_CLASS_CHAIN_HOPS = 5
 
 
-async def _attach_class_chains(candidates: list) -> list:
-    """Return copies of `candidates` carrying `class_chain` (own class, then ancestors).
+async def _viewable_ancestors(caller: str, uris) -> set[str]:
+    """The classes in `uris` that `caller` may see. A compartmented ancestor of a visible class is
+    still compartmented: it reaches neither a reply nor a prompt (saf's ruling 1, 2026-12-23).
+
+    Each distinct class is asked once. A blank caller is asked as `""`, which holds no grant. An
+    authorizer that cannot answer raises `_can_view_class`'s 503: an outage is not a withholding.
+    """
+    uris = sorted({str(u) for u in uris if u})
+    if not ENABLE_AGENTIC_AUTH:
+        return set(uris)
+    seen = await asyncio.gather(*(asyncio.to_thread(_can_view_class, caller or "", u) for u in uris))
+    return {u for u, ok in zip(uris, seen) if ok}
+
+
+async def _attach_class_chains(candidates: list, *, caller: str) -> list:
+    """Return copies of `candidates` carrying `class_chain` (own class, then the ancestors
+    `caller` may see).
 
     Ruling 3: a slot accepts a subclass of its referent, and `slot_disposition` is pure, so the
-    hierarchy rides on the candidate. ONE query per response, not per candidate. NEVER RAISES
-    and never invents: a graph failure, or a class with no node, leaves that candidate without
-    `class_chain`, and the consumer falls back to exact match.
+    hierarchy rides on the candidate. ONE query per response, not per candidate. A graph failure
+    never raises and nothing is invented: that, or a class with no node, leaves the candidate
+    without `class_chain`, and the consumer falls back to exact match. An authorizer outage is a 503.
     """
     out = [dict(c) if isinstance(c, dict) else c for c in candidates]
     uris = sorted({str(c.get("class_uri")) for c in out if isinstance(c, dict) and c.get("class_uri")})
     if not uris or not _NEO4J_DRIVER:
         return out
-    chains, _status = await _read_class_chains(uris)
+    chains, _status = await _read_class_chains(uris, caller=caller)
     for c in out:
         if not isinstance(c, dict) or not c.get("class_uri"):
             continue
@@ -3666,32 +3666,32 @@ async def _attach_class_chains(candidates: list) -> list:
     return out
 
 
-async def _read_class_chains(uris) -> tuple[dict[str, list[str]], str]:
-    """One batched `_CLASS_CHAIN_CYPHER` read: class -> [itself, then its ancestors].
+async def _read_class_chains(uris, *, caller: str) -> tuple[dict[str, list[str]], str]:
+    """One batched `ancestors_batch` read: class -> [itself, then the ancestors `caller` may see].
 
-    Returns `(chains, "read")`, or `({}, "unavailable")` when there is no driver or the query
-    raises (one line naming the exception type). NEVER RAISES. A class with no node is simply
-    absent from `chains`; nothing is invented.
+    Returns `(chains, "read")`, or `({}, "unavailable")` when there is no driver or the store
+    does not answer (one line saying why). A graph failure NEVER RAISES; an authorizer outage
+    is a 503. A class with no node is simply absent from `chains`; nothing is invented.
+
+    `caller` has no default, so a new site cannot forget it. The class itself always stays: the
+    candidate already names it, and whether it may be shown is decided where it is chosen.
     """
     uris = sorted({str(u) for u in uris if u})
     if not uris or not _NEO4J_DRIVER:
         return {}, "unavailable"
-
-    def _run() -> dict:
-        with _NEO4J_DRIVER.session() as session:
-            rows = session.run(_CLASS_CHAIN_CYPHER, uris=uris)
-            return {str(r["uri"]): [str(u) for u in (r["chain"] or []) if u] for r in rows}
-
-    try:
-        raw = await asyncio.to_thread(_run)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[Engine O] class-chain lookup failed ({type(exc).__name__}) — "
+    read = await asyncio.to_thread(
+        _schema_graph().ancestors_batch, _SCHEMA_READER, uris, max_hops=_CLASS_CHAIN_HOPS)
+    if read.outcome in ("failed", "unreachable"):
+        print(f"[Engine O] class-chain lookup did not answer ({read.outcome}) — "
               f"candidates go out without class_chain")
         return {}, "unavailable"
+    raw = {r["iri"]: list(r["chain"]) for r in read.rows}
+    viewable = await _viewable_ancestors(
+        caller, (u for own, chain in raw.items() for u in chain if u != own))
     chains: dict[str, list[str]] = {}
     for own, chain in raw.items():
         if chain:
-            chains[own] = [own] + [u for u in chain if u != own]
+            chains[own] = [own] + [u for u in chain if u != own and u in viewable]
     return chains, "read"
 
 
@@ -3884,7 +3884,7 @@ async def enumerate_instances(request: EnumerateInstancesRequest):
     relay_mode, relay_headers = _relay_authorization()
     if relay_mode == "expired":
         return _session_expired_response()
-    discovery = _discover_enumerate_providers()
+    discovery = _discover_enumerate_providers(user_email=request.user_email)
     if discovery.outcome in ("failed", "unreachable"):
         # **AN OUTAGE IS NOT AN EMPTY REGISTRY**, and this function already knows the difference —
         # it counts a provider that answered empty apart from one that was unreachable. The same
@@ -5530,7 +5530,8 @@ async def _known_slot(request: FillSlotsRequest, by_name: dict[str, dict]) -> _K
         return None
     name, class_uri = found
     if class_uri != referent:
-        chained = await _attach_class_chains([{"instance_id": name, "class_uri": class_uri}])
+        chained = await _attach_class_chains(
+            [{"instance_id": name, "class_uri": class_uri}], caller=request.user_email)
         if not any(referent in (c.get("class_chain") or []) for c in chained):
             return None
     return _KnownSlot(slots_json=json.dumps({slot: name}),
@@ -5752,7 +5753,7 @@ async def fill_slots(request: FillSlotsRequest):
 
         # Ruling 3: the chain rides on each candidate so the pure consumer can admit a subclass.
         # Attached HERE (once), before the referent compares below, which read it.
-        cands = await _attach_class_chains(cands)
+        cands = await _attach_class_chains(cands, caller=request.user_email)
 
         def _in_referent(c: dict) -> bool:
             # RULED 2026-10-15: a candidate of a SUBCLASS of the referent is the referent's
@@ -6394,7 +6395,7 @@ async def resolve_instance(request: ResolveInstanceRequest) -> dict:
     except _VISIBILITY_OUTAGE as exc:  # NARROWED ON PURPOSE: a defect answers 500, see _VISIBILITY_OUTAGE
         raise HTTPException(
             status_code=503, detail=f"pcn instance visibility check failed: {exc}") from exc
-    return {"candidates": await _attach_class_chains(candidates)}
+    return {"candidates": await _attach_class_chains(candidates, caller=request.user_email)}
 
 
 class NoticePartsRequest(BaseModel):
@@ -7854,7 +7855,11 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         print(f"[Engine O] classify_predicate: subClassOf chain UNAVAILABLE for "
               f"{request.subject_uri!r} ({_chain.detail}) — the LLM is validating against the raw "
               f"input_uri string, which is the ADR-0018 gap, not a subject with no ancestors")
-    ancestor_chain = list(_chain.rows)
+    # An ancestor this caller may not see leaves the chain before the prompt is built from it. The
+    # verb then reads as it does for a subject with no known inheritance.
+    _viewable = await _viewable_ancestors(
+        request.user_email, (a["uri"] for a in _chain.rows if a["hops"] > 0))
+    ancestor_chain = [a for a in _chain.rows if a["hops"] == 0 or a["uri"] in _viewable]
     # Quick-lookup map: ancestor_uri -> hops (0 = subject itself).
     ancestor_hops: dict[str, int] = {a["uri"]: a["hops"] for a in ancestor_chain}
     # Pretty-printed chain like "idp:Table ⊆ idp:Dataset", used when

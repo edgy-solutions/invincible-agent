@@ -9,7 +9,10 @@ deciders: Platform team
 ## Status
 
 **Accepted** for the *architectural decision* (2026-07-09); the composable
-multi-dimensional capability is **designed, not built**.
+multi-dimensional capability is **designed, not built**. **Amended 2026-12-22**: the Rollout
+now describes the built approval path through the decision ledger; the decision is unchanged.
+**Updated 2026-12-24**: the amendment's hazard paragraph notes that the grant sync's CLI now
+refuses a run that cannot read the ledger, unless the deployment declares it has none.
 
 This ADR records **where the approval-policy layer lives and how it composes** —
 the boundaries and invariants that constrain any future build. It does NOT author
@@ -185,9 +188,12 @@ These need real requirements; specifying them now would be premature over-design
 ## Rollout / current state
 
 - **Built (single-dimension):** one git-asserted approver (`task_audience`
-  `can_act`) resolves one access request; approval writes one git-asserted grant
-  through the sealed `grant_sync`; deny-by-default, fail-closed, sealed live
-  (Case-1 HITL, [[project_hitl_grant_dashboard_spec]]).
+  `can_act`) resolves one access request. The approval appends one row to the
+  decision ledger, `access_grant_ledger`, and the directory is written from that
+  record through the sealed `grant_sync`, add-only. It is not a git-asserted
+  grant until it is committed. See **Amendment 2026-12-22** below. It remains
+  deny-by-default and fail-closed, sealed live (Case-1 HITL,
+  [[project_hitl_grant_dashboard_spec]]).
 - **Deferred (composable multi-dimensional):** the join over N approvals, the
   auto-checked attribute dimensions, the composable policy language, the
   per-classification approver-selection — all buildable on the built primitives
@@ -198,6 +204,64 @@ These need real requirements; specifying them now would be premature over-design
   core forbids at classification — the approver-attributed commit is an
   audit-completing REQUIREMENT before classification use, and it applies per-
   approval in the multi-approval case (each approval attributable).
+
+## Amendment 2026-12-22: an approval writes the decision ledger, not a grant in git
+
+**The decision is unchanged.** The single decider, grant as the primitive, fail-closed, and the
+deferred composable layer with its triggers all stand. Only the Rollout's account of the built path
+was wrong: it said an approval "writes one git-asserted grant through the sealed `grant_sync`".
+Since the decision-ledger ruling of 2026-11-15, it does not.
+
+**What the built path does.** `human_tasks.write_grant_and_sync` records the approval as one row
+of `access_grant_ledger` (`human_tasks.record_grant`): subject, asset, requester, approver,
+reason, task id and time. The ledger is append-only and ordered by the server's sequence; a
+revocation is a later row, never an edit. Effective access is committed policy, plus ledger grants,
+minus ledger revocations. The directory is written from that record by `grant_sync.run`, and two
+kinds of caller write it; a third path removes one reader at a time:
+
+- **add-only** (`prune=False`): the approval itself, and the BFF's startup re-apply
+  (`human_tasks.reapply_ledger_grants`, through `human_tasks.apply_ledger_to_directory`),
+  which repairs a failed apply without asking the
+  approver again;
+- **the one pruner** (ruled 2026-11-16): the grant sync's CLI (`grant_sync.main`). It is the only
+  caller that removes `reader` relations because they are missing from its input, and it must be
+  fed the full input: committed policy plus the ledger rows;
+- **the named revocation**: `human_tasks.remove_revoked_reader` removes the one reader a recorded
+  revocation names, and only while that grant's latest act in the ledger is still a revocation. A
+  re-grant that lands during the delete has its reader put back. `POST /access_grants/revoke` calls
+  it, and so does `human_tasks.retry_pending_revocations` at BFF startup. It removes what the
+  ledger says to remove; it never prunes.
+
+**The audit note now has an interim answer.** The Rollout's audit note requires an
+approver-attributed commit before classification use. That commit is ADR-0062 §7's engine-r merge,
+which is not built. Until it is, the ledger row is the record of who approved what.
+`scripts/report_access_grants.py` lists the grants that enforce from the ledger but are not yet
+committed. The requirement in the audit note is not relaxed: a ledger-only grant is still not ready
+for classification use.
+
+**A hazard this amendment names, not fixes.** The pruner's rule, "a pruner fed a partial input
+revokes what it did not see", applies to the pruner itself. `grant_sync.main` reads the ledger only
+when its connection setting is present. A run without that setting prunes against committed policy
+alone, and so revokes every approved grant that is not yet committed. They return at the next BFF
+startup re-apply, the next approval (which applies the whole set) or the next seed run that reads
+the ledger, but are revoked until then. The same run is wrong in the other direction too.
+A revocation is a ledger row (`human_tasks.record_revocation`), and `grant_sync.union_grants` lets
+it outrank a committed grant only when the ledger is read. A run without the ledger, pruning or
+add-only, writes the revoked grant back. Whether a sync must refuse when it cannot read the ledger
+is a behaviour change on the grant path, so it is raised for its own review and not made here.
+
+**Update 2026-12-24: the grant sync's CLI now refuses that run.** The behaviour change above was
+made in its own review. `grant_sync.main` applies nothing and prunes nothing (exit 5) when the
+ledger's connection setting is unset, unless the deployment declares in so many words that it has
+no ledger (`GRANT_SYNC_LEDGER=absent`). It refuses just as it does when the ledger is set and
+cannot be read. It also refuses a declaration that contradicts a configured ledger, and any other
+value of that setting. A deployment that declares its ledger absent has no ledger rows for a run to
+lose or to fail to honour, so committed policy is its whole input. The hazard above described the
+run as it was until this change.
+
+**Multi-approval inherits the ledger.** When the composable layer is built, each approval in an
+N-way join is its own attributable ledger row, the per-approval audit requirement above. The join
+reads those rows; it doesn't introduce a second record.
 
 ## Consequences
 
