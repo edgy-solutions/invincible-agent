@@ -80,6 +80,10 @@ try:
     import steward_correction as _sc  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.restate_analyst import steward_correction as _sc
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_edge import failures_without_text
 # NB: the dispatch imports (_mint_dispatch_task, fan_out_dispatch) retired with
 # _run_inline_LEGACY — the executor owns the register + fan-out now and imports them
 # itself. Left behind they would be dead imports pointing at the path this module no
@@ -188,7 +192,8 @@ def evaluate_submission(batch: ReviewBatch, raw_decision: dict, *, notice_finger
 # ---------------------------------------------------------------------------
 # The durable workflow
 # ---------------------------------------------------------------------------
-grouped_review = Workflow("GroupedReview", **workflow_options())
+grouped_review = Workflow("GroupedReview", **workflow_options(),
+    invocation_context_managers=[failures_without_text])
 
 
 def _compartment_from_request(request: dict) -> str:

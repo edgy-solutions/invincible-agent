@@ -25,6 +25,8 @@ __all__ = ["UncaughtFailure"]
 
 #: `agent_fleet/` in the repo, `/app` in an engine's image: everything of ours is under it.
 _OURS = Path(__file__).resolve().parents[1]
+#: The two files that catch an exception to report it: never the place where it was raised.
+_REPORTERS = {Path(__file__), Path(__file__).with_name("restate_edge.py")}
 
 
 def _raised_at(exc: BaseException) -> str:
@@ -38,8 +40,11 @@ def _raised_at(exc: BaseException) -> str:
     at = "-"
     for frame, line in traceback.walk_tb(exc.__traceback__):
         path = Path(frame.f_code.co_filename)
-        if path.is_relative_to(_OURS) and "site-packages" not in path.parts and path != Path(__file__):
-            at = f"{path.relative_to(_OURS).as_posix()}:{line}:{frame.f_code.co_name}"
+        if "site-packages" in path.parts or path in _REPORTERS:
+            continue
+        for root in (_OURS, _OURS.parent / "src"):  # the supervisor's service lives in `src/`
+            if path.is_relative_to(root):
+                at = f"{path.relative_to(root).as_posix()}:{line}:{frame.f_code.co_name}"
     return at
 
 

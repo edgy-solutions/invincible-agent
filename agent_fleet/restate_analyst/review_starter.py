@@ -97,6 +97,10 @@ except Exception:  # pragma: no cover — telemetry is never load-bearing
         return {}
 
     MAPPING = None
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_edge import failures_without_text
 
 ENGINE_O_URL = os.getenv("ONTOLOGY_SERVICE_URL", "http://iagent-engine-o:8084")
 _HTTP_TIMEOUT = float(os.getenv("AGENT_HTTP_TIMEOUT", "30"))
@@ -275,7 +279,7 @@ def review_state_is_unsourced(doc_needs_review, impacted_parts, review_state_sou
 # ---------------------------------------------------------------------------
 # The durable entry handler
 # ---------------------------------------------------------------------------
-review_starter = Service("ReviewStarter")
+review_starter = Service("ReviewStarter", invocation_context_managers=[failures_without_text])
 
 
 @review_starter.handler()

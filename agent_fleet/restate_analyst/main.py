@@ -445,6 +445,10 @@ try:  # pragma: no cover - import path differs by runtime
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, refusal_body
     from agent_fleet.utils.model_generations import GenerationRecordingClient
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_edge import failures_without_text
 
 #: Read once, so a bad value stops the engine here rather than a run later.
 PROMPT_CEILING_CHARS = ceiling_from_env("A")
@@ -453,7 +457,8 @@ b = CeilingClient(GenerationRecordingClient(b, text_enabled=False), PROMPT_CEILI
 
 # The supervisor waits 1800 s for a specialist: the loop can take many minutes on a slow model host.
 RUN_SETTINGS = RunSettings.from_env(default_limit_s=1800)
-analyst_service = Service("AnalystService", **RUN_SETTINGS.service_options())
+analyst_service = Service("AnalystService", **RUN_SETTINGS.service_options(),
+    invocation_context_managers=[failures_without_text])
 add_cancel_handler(analyst_service)
 
 
@@ -1715,7 +1720,8 @@ try:
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.restate_analyst.spo_step_executor import workflow_options
 
-bpmn_workflow = Workflow("BPMNWorkflowRunner", **workflow_options(AGENT_HTTP_TIMEOUT))
+bpmn_workflow = Workflow("BPMNWorkflowRunner", **workflow_options(AGENT_HTTP_TIMEOUT),
+    invocation_context_managers=[failures_without_text])
 
 
 def _execute_service_task(task: dict) -> dict:
@@ -3371,7 +3377,7 @@ async def approve(ctx: WorkflowSharedContext, request: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Restate Service — ProcessInterviewer (VirtualObject for durable local state)
 # ---------------------------------------------------------------------------
-process_interviewer_service = VirtualObject("ProcessInterviewer")
+process_interviewer_service = VirtualObject("ProcessInterviewer", invocation_context_managers=[failures_without_text])
 
 @process_interviewer_service.handler()
 async def process_message(ctx: ObjectContext, request: dict) -> dict:
@@ -3493,7 +3499,7 @@ async def get_status(ctx: ObjectContext, request: dict) -> dict:
 # authorized sets from Engine O, calls the BAML shell for the next pick, and runs
 # the pick through the enforcement funnel. The LLM only PROPOSES; the funnel
 # DECIDES. Old ProcessInterviewer left in place (staged retirement).
-process_interviewer_v2_service = VirtualObject("ProcessInterviewerV2")
+process_interviewer_v2_service = VirtualObject("ProcessInterviewerV2", invocation_context_managers=[failures_without_text])
 
 _ENGINE_O_URL = os.getenv("ONTOLOGY_SERVICE_URL", "http://iagent-engine-o:8084")
 # Audience-sourcing is a follow-up: the real set is the task_audience grants

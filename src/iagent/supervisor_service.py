@@ -35,6 +35,10 @@ from restate.retry_policy import InvocationRetryPolicy
 from src.iagent import trace_spans as ts
 from src.iagent.answer_admission import AdmissionWithdrawn, get_gate
 from src.iagent.runless import drop_live, live_sink, peek_live, run_answer
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_edge import failures_without_text
 
 # Why an answer has no place at the gate and no run record: the process restarted while it
 # waited (ruled 2026-11-24: refused, and the person is asked to ask again).
@@ -42,7 +46,7 @@ LOST_REASON = "restarted"
 
 logger = logging.getLogger("iagent.supervisor_service")
 
-supervisor_answer = restate.Workflow("SupervisorAnswer")
+supervisor_answer = restate.Workflow("SupervisorAnswer", invocation_context_managers=[failures_without_text])
 
 # The status read has a retry limit. A poll is repeated by its caller, so an old one has no value;
 # it writes nothing, so killing it loses nothing. Without a limit Restate keeps a read the BFF gave
