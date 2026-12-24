@@ -8,8 +8,8 @@ The module imports the SDK and the standard library only, so an engine image tha
 passed in.
 
 **There is no default gate.** The owner declares each label it reads together with the property that
-names an entity and the function that decides who may read it. A label with no gate cannot be
-declared, and a node with no declared label is treated as hidden.
+names an entity and the function that decides who may read it. A node is returned only when every
+label it carries is declared and every one of those gates passes. One undeclared label hides it.
 """
 from __future__ import annotations
 
@@ -274,7 +274,11 @@ class Neo4jRouteReads:
     def _answer(
         self, who: Initiator, op: str, read: Callable[[Any, _Withheld], MeshResult]
     ) -> MeshResult:
-        """Run `read` in one read-only transaction, and record what it gated out.
+        """Run `read` in one read-only transaction, and record how many nodes it gated out.
+
+        Every read that ran is recorded, with a count of 0 when nothing was gated out. If the sink
+        were called only for a hidden node, then during its outage a hidden node would answer
+        `failed` and an absent one `empty`, which would tell the person that the hidden one exists.
 
         `unreachable` means no transaction could be opened. Anything raised after that is `failed`,
         a gate or an audit sink that raises included, so neither can let an answer through. The
@@ -289,9 +293,8 @@ class Neo4jRouteReads:
                   session.begin_transaction() as tx):
                 opened = True
                 result = read(tx, withheld)
-            if withheld.eids:
-                self._audit(RedactionRecord(subject=who.subject, operation=op,
-                                            redacted_count=len(withheld.eids)))
+            self._audit(RedactionRecord(subject=who.subject, operation=op,
+                                        redacted_count=len(withheld.eids)))
             return result
         except Exception as exc:  # noqa: BLE001 (whatever the store, a gate or the sink raises)
             why = f"{op}: {type(exc).__name__}"
@@ -307,8 +310,9 @@ class Neo4jRouteReads:
             label: row["keys"].get(entity.key)
             for label, entity in self._entities.items() if label in row["labels"]
         }
-        if not all(isinstance(uri, str) for uri in names.values()):
-            names = {}  # a gate could not be asked about this node, so it stays hidden
+        if (set(row["labels"]) - set(names)
+                or not all(isinstance(uri, str) for uri in names.values())):
+            names = {}  # a label with no gate, or no identity to ask one about, hides the node
         return _Node(eid=row["eid"], names=names, sort_value=row.get("sort_value"),
                      asked=row.get("asked"))
 
@@ -339,8 +343,8 @@ class Neo4jRouteReads:
     # ── the gate ────────────────────────────────────────────────────────────────────────────
 
     def _gate(self, who: Initiator, nodes: Iterable[_Node], withheld: _Withheld) -> list[_Node]:
-        """The nodes this person may read. A node with several declared labels has to pass the gate
-        of each. One with no `names` is hidden."""
+        """The nodes this person may read. A node with several labels has to pass the gate of each.
+        One with no `names` is hidden."""
         nodes = list(nodes)
         readable: dict[str, set[str]] = {}
         for label, entity in self._entities.items():

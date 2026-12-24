@@ -270,6 +270,19 @@ def test_a_node_with_two_declared_labels_has_to_pass_both_gates(node_gate, seen)
     assert [r.has_neighbour for r in result.rows] == [seen]
 
 
+def test_a_label_with_no_gate_hides_a_node_whose_other_label_passes():
+    """Bob may read every Item. Nobody said who may read a Sealed."""
+    nodes = {"open": (["Item"], {"id": "open", "color": "red"}),
+             "shut": (["Item", "Sealed"], {"id": "shut", "color": "red"})}
+    audit: list = []
+    reads = _reads(_Store(nodes, [("open", "TO", "shut")]), audit=audit)
+    found = reads.find(BOB, label="Item", equals={"color": "red"})
+    assert [i.uri for i in found.rows[0].items] == ["open"]
+    assert reads.has_neighbours(BOB, from_identities=["shut"]).outcome == "empty"
+    assert [r.has_neighbour for r in reads.has_neighbours(BOB, from_identities=["open"]).rows] == [False]
+    assert [count for _, _, count in _counts(audit)] == [1, 1, 1]
+
+
 def test_find_refuses_a_label_that_was_not_declared():
     store = _Store()
     with pytest.raises(ValueError, match="Actor"):
@@ -366,6 +379,29 @@ def test_no_answer_goes_out_when_the_audit_record_cannot_be_written():
     result = _reads(audit=Sink()).find(ALICE, label="Item", equals={"color": "red"})
     assert (result.outcome, list(result.rows)) == ("failed", [])
     assert "hidden" not in result.detail
+
+
+#: A start that is hidden from Alice, one that does not exist, and one with nothing withheld.
+STARTS = {"hidden": "hs", "absent": "never", "nothing withheld": "p1"}
+
+
+@pytest.mark.parametrize("start", STARTS.values(), ids=STARTS)
+@pytest.mark.parametrize("read", [
+    lambda reads, uri: reads.has_neighbours(ALICE, from_identities=[uri]),
+    lambda reads, uri: reads.closure(ALICE, from_identity=uri, relationship="DEPENDS_ON"),
+], ids=["has_neighbours", "closure"])
+def test_a_sink_outage_answers_every_start_alike(read, start):
+    down = _reads(audit=type("Sink", (), {"append": staticmethod(_raise(SECRET))}))
+    result = read(down, start)
+    assert (result.outcome, result.detail.split(": ")[1], list(result.rows)) == (
+        "failed", "RuntimeError", [])
+
+
+def test_every_read_that_ran_is_recorded_once_with_what_it_withheld():
+    audit: list = []
+    for uri in STARTS.values():
+        _reads(audit=audit).has_neighbours(ALICE, from_identities=[uri])
+    assert _counts(audit) == [("alice", "graph.route.has_neighbours", n) for n in (1, 0, 0)]
 
 
 # ── cursors ─────────────────────────────────────────────────────────────────────────────────
