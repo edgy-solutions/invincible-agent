@@ -3618,7 +3618,7 @@ async def _served_class_uris(domains: list, include_referents: bool = False) -> 
         include_referents=include_referents)
     if read.outcome in ("failed", "unreachable"):
         print(f"[Engine O] productive-option gate: served-class lookup did not answer "
-              f"({read.detail}) — NOT filtering this request")
+              f"({read.outcome}) — NOT filtering this request")
         return frozenset()
     # `empty` is an answer (no class is served in these domains) and is cached like any other.
     served = frozenset(str(r["uri"]) for r in read.rows if r.get("uri"))
@@ -3667,7 +3667,7 @@ async def _read_class_chains(uris) -> tuple[dict[str, list[str]], str]:
     read = await asyncio.to_thread(
         _schema_graph().ancestors_batch, _SCHEMA_READER, uris, max_hops=_CLASS_CHAIN_HOPS)
     if read.outcome in ("failed", "unreachable"):
-        print(f"[Engine O] class-chain lookup did not answer ({read.detail}) — "
+        print(f"[Engine O] class-chain lookup did not answer ({read.outcome}) — "
               f"candidates go out without class_chain")
         return {}, "unavailable"
     return {r["iri"]: list(r["chain"]) for r in read.rows}, "read"
