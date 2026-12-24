@@ -126,7 +126,7 @@ together):
 2. **`redactions` is audit-only — enforce it at the driver.** The pure core's `redactions` list
    *names the roles* (`approver_a`, `approver_b`) and is *countable* (one line per hidden leg AND
    per hidden participant). That is fine for an audit trail but is itself an existence oracle if
-   handed to a non-participant observer. The driver contract: **never return `redactions` to a
-   non-participant** — the anonymous count (once designed) is what they get instead. Pinned by
+   handed to an observer. The driver contract: **never return `redactions` to any observer,
+   participant or not** (§4: they are on the audit record) — the anonymous count (once designed) is what they get instead. Pinned by
    `test_suspended_join_on_unseen_approvers_leaks_nothing_observer_facing` (observer-facing
    surfaces carry neither identity nor count; the audit trail deliberately does).

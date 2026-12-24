@@ -267,6 +267,7 @@ def test_the_audit_record_cannot_be_returned_by_accident():
         with pytest.raises(TypeError):
             json.dumps(whole, default=dataclasses.asdict)
         assert "approve" not in repr(whole)
+    assert repr(audit) == "AuditRecord(workflow_id='wf-join')"
 
 
 def test_join_participant_sees_own_leg_not_co_approvers():
@@ -293,3 +294,54 @@ def test_unknown_step_kind_fails_closed():
                                       can_view_subject=_ALLOW_ALL)
     assert "mystery" not in _step_ids(proj)
     assert any("mystery" in r and "fail-closed" in r for r in audit.redactions)
+
+
+# ---------------------------------------------------------------------------
+# Statements the module makes that nothing held (found by saf-linux and rev-d on #931)
+# ---------------------------------------------------------------------------
+
+def test_a_refusal_carries_nothing_but_the_id_that_was_asked_for():
+    """Compared whole, so a field added to the view later is covered without naming it here."""
+    view, _audit = project_observation(DEF, _runtime(), "carol@ex",
+                                       observer_role=None, can_observe_workflow=False,
+                                       can_view_subject=_ALLOW_ALL, can_observe_others=True)
+    assert dataclasses.asdict(view) == {
+        "workflow_id": "wf-1", "visible": False, "classification": None,
+        "domain_stages": [], "current_stage": None, "steps": [], "participants": [],
+    }
+
+
+@pytest.mark.parametrize("key", ["domain_stages", "analyze.status"])
+def test_a_field_listed_as_both_visible_and_internal_is_internal(key):
+    both = DEF.model_copy(update={"observable_state": {
+        "visible": ["domain_stages", "analyze.status", "approve.status"],
+        "internal": [key],
+    }})
+
+    def shown(definition):
+        view, _audit = project_observation(definition, _runtime(), "bob@ex",
+                                           observer_role="approver", can_observe_workflow=True,
+                                           can_view_subject=_ALLOW_ALL, can_observe_others=True)
+        return {"domain_stages": bool(view.domain_stages or view.current_stage),
+                "analyze.status": "analyze" in _step_ids(view)}
+
+    assert shown(DEF)[key], "the field must be shown when it is only listed as visible"
+    assert not shown(both)[key]
+
+
+def test_the_audit_record_names_what_was_withheld_and_never_who_acted():
+    """Every line, compared whole: a line that goes missing is red, and so is one that carries
+    the withheld content (here the actor's identity)."""
+    definition = DEF.model_copy(update={"observable_state": {"visible": ["approve.status"]}})
+    runtime = _runtime()
+    runtime.steps[1].actor = "bob@ex"
+    _view, audit = project_observation(definition, runtime, "carol@ex",
+                                       observer_role=None, can_observe_workflow=True)
+    assert audit.redactions == [
+        "domain_stages/current_stage: not on the declared observable surface",
+        "analyze: not on the declared observable surface (internal)",
+        "approve: another party's action (restricted)",
+        "publish: not on the declared observable surface (internal)",
+        "participant initiator: another party (restricted)",
+        "participant approver: another party (restricted)",
+    ]
