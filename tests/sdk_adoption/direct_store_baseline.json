@@ -1,12 +1,12 @@
 {
   "rule": "direct store-client count per engine and surface may only fall; lower it with --write",
-  "generated_from": "e0884f623306665c04c05a6b89bc208dd4d96efa",
+  "generated_from": "3a3fabb8fd269d11953bbedca5299adea7279ad0",
   "counts": {
     "bff-orchestrator": {
       "graph": {
         "imports": 3,
         "constructions": 3,
-        "calls": 28
+        "calls": 25
       }
     },
     "datahub_wrapper": {
@@ -25,7 +25,7 @@
       "graph": {
         "imports": 1,
         "constructions": 1,
-        "calls": 4
+        "calls": 3
       },
       "vector": {
         "imports": 3,
@@ -49,7 +49,7 @@
       "graph": {
         "imports": 2,
         "constructions": 1,
-        "calls": 13
+        "calls": 10
       },
       "sparql": {
         "imports": 0,

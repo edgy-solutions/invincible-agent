@@ -86,6 +86,8 @@ def test_1_a_ledger_grant_survives_a_seed_tick(seed):
 def test_1_control_without_the_ledger_the_same_tick_revokes_it(seed):
     fake, _c, _mp = seed
     fake.relations.add(_reader("alice", A))
+    # a ledger-less run must now be declared (grant sync refuses an unset ledger)
+    _mp.setenv("GRANT_SYNC_LEDGER", "absent")
     assert gs.main() == 0                                      # no DSN: committed policy only
     assert _reader("alice", A) not in fake.relations           # why the ledger must be read
     assert _reader("carol", C) in fake.relations
@@ -110,6 +112,8 @@ def test_2_an_unreadable_ledger_prunes_nothing_and_exits_5(seed, capsys):
 
 def test_2_control_no_dsn_reads_no_ledger(seed):
     _fake, _c, mp = seed
+    # a ledger-less run must now be declared (grant sync refuses an unset ledger)
+    mp.setenv("GRANT_SYNC_LEDGER", "absent")
     mp.setattr(gs, "read_ledger", lambda dsn: pytest.fail("the ledger was read with no DSN"))
     assert gs.main() == 0
 

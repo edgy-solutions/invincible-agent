@@ -21,7 +21,7 @@ import yaml
 from agent_fleet.finance_agent import measure_verbs, measures
 from agent_fleet.finance_agent import output_rows_check as check
 from agent_fleet.finance_agent.entities import EACMethod
-from agent_fleet.finance_agent.seed import build_seed
+from agent_fleet.finance_agent.seed import PROGRAM_ID, build_seed
 from agent_fleet.utils import output_rows as orows
 from tests.finance.test_a_dataset_series_row_draws_from_the_asset import (
     CUM, EAC, load as load_one, mutated)
@@ -312,7 +312,7 @@ def test_engine_fin_refuses_to_start_on_rows_that_disagree_naming_the_verb(edit,
 # ── 4. every measure key of a built-in row is a numeric field the verb emits ─────────────────────────
 
 STATE = build_seed()
-PROGRAM = "NP-MERIDIAN"
+PROGRAM = PROGRAM_ID
 
 
 def _numeric(value) -> bool:

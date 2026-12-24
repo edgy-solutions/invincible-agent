@@ -52,6 +52,15 @@ REFUSES the whole write before the store is touched; nothing is dropped from the
 the rest fit. A payload key equal to the verb or key property is refused too: identity is set
 from ``identity`` alone, never overridden by the payload riding beside it.
 
+── ``edge_payloads``: THE READ-BACK, LIMITED TO THE FIELDS ASKED FOR ──────────────────────
+SDK v0.9.35 adds ``edge_payloads`` beside ``has_edges``, and it matches through the same
+``_MATCH_FILTER``, so the family discriminator holds for it as well. The query returns the
+edge's properties; the requested fields are chosen here, in Python. A field name is request data,
+so it never reaches the query text. A field the edge does not carry is ABSENT from the row's
+payload, never ``None``. The verb and key properties are never payload: ``write_edge`` refuses
+them as payload keys, and the row carries them as ``verb`` and ``key``. So a request that names
+one gets it back absent.
+
 ── THE ROUTE ────────────────────────────────────────────────────────────────────────────────
 ``driver.session().run(cypher, **params)``. The driver is INJECTED, never built here.
 """
@@ -59,7 +68,7 @@ from ``identity`` alone, never overridden by the payload riding beside it.
 from __future__ import annotations
 
 import re
-from typing import Any, Callable, Mapping, Optional, Union
+from typing import Any, Callable, Mapping, Optional, Sequence, Union
 
 from iagent_mesh.interfaces import EdgeIdentity, EdgeIdentityFilter, Initiator
 from iagent_mesh.results import MeshResult
@@ -115,6 +124,13 @@ RETURN mesh_s.{key} AS subject, mesh_r.{verb_prop} AS verb, mesh_o.{key} AS obje
        mesh_r.{key_prop} AS key
 """
 
+#: ``edge_payloads``: the same match, plus the edge's properties. The requested fields are chosen
+#: in Python (see the module docstring), and rows are sorted there too.
+_PAYLOADS = _MATCH_FILTER + """
+RETURN mesh_s.{key} AS subject, mesh_r.{verb_prop} AS verb, mesh_o.{key} AS object,
+       mesh_r.{key_prop} AS key, properties(mesh_r) AS props
+"""
+
 #: ``write_node``'s own template. UNLIKE every edge template above, ``{label}`` here is NOT one of
 #: the four names fixed at construction — the SDK's ``write_node`` keys a node by a caller-supplied
 #: ``label`` per call (SDK v0.9.6, ``iagent_mesh.interfaces.MeshGraphWriter.write_node``), the same
@@ -168,6 +184,7 @@ class Neo4jGraphWriter:
         self._write_cypher = _WRITE.format(**names)
         self._delete_cypher = _DELETE.format(**names)
         self._has_cypher = _HAS.format(**names)
+        self._payloads_cypher = _PAYLOADS.format(**names)
 
     # ── the three operations ────────────────────────────────────────────────────────────────
 
@@ -221,18 +238,48 @@ class Neo4jGraphWriter:
         if not isinstance(identity_filter, EdgeIdentityFilter):
             return MeshResult.failed(
                 f"identity_filter is {type(identity_filter).__name__}, not EdgeIdentityFilter")
-        if self._driver is None:
-            return MeshResult.unreachable("has_edges: no Neo4j driver is configured")
-        try:
-            with self._driver.session() as session:
-                rows = [dict(r) for r in session.run(
-                    self._has_cypher, **self._filter_params(identity_filter))]
-        except Exception as exc:  # noqa: BLE001 — classified, never swallowed
-            detail = f"has_edges: {type(exc).__name__}: {exc}"
-            if self._is_transport(exc):
-                return MeshResult.unreachable(detail)
-            return MeshResult.failed(detail)
+        rows, failure = self._read("has_edges", self._has_cypher,
+                                   **self._filter_params(identity_filter))
+        if failure is not None:
+            return failure
         return MeshResult.answered(rows) if rows else MeshResult.empty()
+
+    def edge_payloads(
+        self,
+        initiator: Initiator,
+        *,
+        identity_filter: EdgeIdentityFilter,
+        fields: Sequence[str],
+    ) -> MeshResult:
+        """The payload of every edge ``identity_filter`` matches, limited to ``fields`` (SDK
+        v0.9.35: ``MeshGraphWriter.edge_payloads``). One row per edge, ``{"subject", "verb",
+        "object", "key", "payload"}``, sorted by ``(subject, verb, object, key)``.
+
+        A bad ``fields`` is a ``ValueError`` raised before the store is asked: a bare ``str``,
+        an empty list, a name that is not a non-blank string, or a name given twice.
+        """
+        initiator.require_person_or_delegate("graph.edge_payloads")
+        wanted = self._fields(fields)
+        if not isinstance(identity_filter, EdgeIdentityFilter):
+            return MeshResult.failed(
+                f"identity_filter is {type(identity_filter).__name__}, not EdgeIdentityFilter")
+        rows, failure = self._read("edge_payloads", self._payloads_cypher,
+                                   **self._filter_params(identity_filter))
+        if failure is not None:
+            return failure
+        identity_props = (self._verb_prop, self._key_prop)
+        out = []
+        for r in rows:
+            props = r.get("props") or {}
+            out.append({
+                "subject": r["subject"], "verb": r["verb"], "object": r["object"],
+                "key": r["key"],
+                "payload": {f: props[f] for f in wanted
+                            if f in props and f not in identity_props},
+            })
+        out.sort(key=lambda row: tuple("" if row[n] is None else str(row[n])
+                                       for n in ("subject", "verb", "object", "key")))
+        return MeshResult.answered(out) if out else MeshResult.empty()
 
     def write_node(
         self,
@@ -283,6 +330,25 @@ class Neo4jGraphWriter:
         return dict(rel_type=rel_type, subject=f.subject, object=f.object, verb=f.verb,
                     edge_key=f.key)
 
+    @staticmethod
+    def _fields(fields: Any) -> list:
+        if isinstance(fields, (str, bytes)):
+            raise ValueError(  # noqa: TRY004 — the SDK's contract names ValueError
+                f"fields={fields!r} is a bare string, not a sequence of field names")
+        try:
+            names = list(fields)
+        except TypeError:
+            raise ValueError(f"fields is {type(fields).__name__}, not a sequence of field names")
+        if not names:
+            raise ValueError("fields is empty; name at least one payload field")
+        for name in names:
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError(f"field name {name!r} is not a non-blank string")
+        if len(set(names)) != len(names):
+            dupes = sorted({n for n in names if names.count(n) > 1})
+            raise ValueError(f"fields names {dupes!r} more than once")
+        return names
+
     def _payload(self, payload: Any, *, identity_props: tuple = ()) -> tuple[dict, str]:
         if not isinstance(payload, Mapping):
             return {}, f"payload is {type(payload).__name__}, not a mapping"
@@ -308,6 +374,20 @@ class Neo4jGraphWriter:
             kinds = {type(v) for v in value}
             return len(kinds) <= 1 and all(k in _PRIMITIVES for k in kinds)
         return False
+
+    def _read(self, op: str, cypher: str, **params: Any) -> tuple[list, MeshResult | None]:
+        """Run one read; every store outcome becomes a ``MeshResult``, never a driver exception."""
+        if self._driver is None:
+            return [], MeshResult.unreachable(f"{op}: no Neo4j driver is configured")
+        try:
+            with self._driver.session() as session:
+                rows = [dict(r) for r in session.run(cypher, **params)]
+        except Exception as exc:  # noqa: BLE001 — classified, never swallowed
+            detail = f"{op}: {type(exc).__name__}: {exc}"
+            if self._is_transport(exc):
+                return [], MeshResult.unreachable(detail)
+            return [], MeshResult.failed(detail)
+        return rows, None
 
     def _run(self, cypher: str, **params: Any) -> tuple[Any, Optional[MeshWriteResult]]:
         """Execute once; every store outcome becomes a result, never a driver exception."""
