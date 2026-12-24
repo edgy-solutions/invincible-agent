@@ -497,6 +497,14 @@ async def test_a_changed_method_puts_no_figure_on_the_stream_or_in_the_store(h):
     assert h["bundles"][-1]["rendered_output"] is not None
 
 
+@pytest.mark.asyncio
+async def test_a_declared_measure_that_was_only_renamed_still_reruns(h):
+    """`name` is what a declared measure is called. Its version and its hash say what computes it."""
+    h["engine_method"] = {**_METHOD, "name": "renamed"}
+    await h["go"]({"of": _OLD})
+    assert _outcome(h) == "applied" and _renders(h) == 1
+
+
 _MODULE = {"name": "index_series", "version": "1.2.0"}
 
 
