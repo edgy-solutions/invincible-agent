@@ -66,6 +66,23 @@ OPTIONAL MATCH (c)-[:subClassOf*0..$MAXHOPS$]->(a:OntologyClass)
 RETURN c.uri AS uri, collect(DISTINCT a.uri) AS chain
 """
 
+#: `class_edges`' one statement, so nodes and edges come from the same read. Both halves return the
+#: same five columns, a node with at most one of its edges. In the walk every prefix of a path is
+#: itself a matched path, so each path's LAST edge is enough to return every edge on every path.
+#: A null `$ancestors_of` matches nothing, which is what leaves the walk out.
+CLASS_EDGES_CYPHER = """
+MATCH (n:OntologyClass) WHERE n.uri IN $uris
+OPTIONAL MATCH (n)-[r]-(m:OntologyClass)
+RETURN n.uri AS uri, labels(n) AS labels,
+       startNode(r).uri AS source, endNode(r).uri AS target, type(r) AS relationship
+UNION
+MATCH p = (s:OntologyClass {uri: $ancestors_of})-[:subClassOf*0..$MAXHOPS$]->(n:OntologyClass)
+WHERE all(c IN nodes(p) WHERE c:OntologyClass)
+WITH n, last(relationships(p)) AS r
+RETURN n.uri AS uri, labels(n) AS labels,
+       startNode(r).uri AS source, endNode(r).uri AS target, type(r) AS relationship
+"""
+
 #: `not_offered`'s one statement. One registration saying false is enough to leave the action out.
 NOT_OFFERED_CYPHER = (
     "MATCH (:OntologyClass)-[r]->(:OntologyClass) "
@@ -146,14 +163,20 @@ DATA_ASSETS_CYPHER = (
     "MATCH (o:OntologyClass {uri: $uri})-[:HAS_DATA]->(d:DataAsset) RETURN d.urn as urn"
 )
 
+# `type(r)` names an edge registered without a provider.
 PROVIDERS_FOR_CYPHER = """
 MATCH (:OntologyClass)-[r]->(:OntologyClass)
 WHERE r.iri = $verb
 RETURN DISTINCT r.endpoint_url AS endpoint_url,
-                r.provider     AS provider,
+                coalesce(r.provider, type(r)) AS provider,
                 r.timeout_s    AS timeout_s,
                 coalesce(r.domains, []) AS domains
 """
+
+# The same read from ONE class. Its own statement, not an optional predicate on the one above:
+# `$subject_uri IS NULL OR ...` would scan every class where this seeks the one by its uri.
+PROVIDERS_FOR_SUBJECT_CYPHER = PROVIDERS_FOR_CYPHER.replace(
+    "MATCH (:OntologyClass)-[r]->", "MATCH (:OntologyClass {uri: $subject_uri})-[r]->")
 
 
 def build_path_cypher(max_hops: int) -> str:
@@ -202,6 +225,7 @@ class Neo4jGraph:
         persona_registry_cypher: Optional[str] = None,
         domain_registry_cypher: Optional[str] = None,
         service_reads: Sequence[str] = (),
+        providers_subject_uri: str | None = None,
     ) -> None:
         # The schema reads THIS instance lets a service make as itself. Empty by default, so an
         # instance built without it refuses a service everywhere. Only names the SDK lists as
@@ -220,6 +244,10 @@ class Neo4jGraph:
         # can drive `registry` without the flatten-aware import dance.
         self._persona_cypher = persona_registry_cypher
         self._domain_cypher = domain_registry_cypher
+        # The one class `providers_for` reads from. Set here, not on the call: the Protocol's
+        # signature has no place for it. Engine O relays the person's token to every provider
+        # it finds, so it asks for the class its capability is registered on and no other.
+        self._providers_subject_uri = providers_subject_uri
         self._closed = False
 
     # ── identity ────────────────────────────────────────────────────────────────────────────
@@ -354,6 +382,59 @@ class Neo4jGraph:
             own = str(own)
             rest = [str(u) for u in (r.get("chain") or []) if u and str(u) != own]
             rows.append({"iri": own, "chain": [own] + rest})
+        return MeshResult.answered(rows) if rows else MeshResult.empty()
+
+    def class_edges(
+        self,
+        initiator: Initiator,
+        uris: Sequence[str],
+        *,
+        ancestors_of: str | None = None,
+        max_hops: int = 8,
+    ) -> MeshResult:
+        """The class map in one read: the classes asked for, the `subClassOf` walk up from
+        `ancestors_of`, and their edges.
+
+        Rows are `{"kind": "node", "uri", "labels"}` sorted by uri, then `{"kind": "edge",
+        "source", "target", "relationship"}` sorted by those three. A neighbour outside `uris`
+        appears only in an edge. Nothing is ever cut, and what is not a class is never echoed.
+
+        **NO PER-CLASS GATE.** A caller that shows these rows to a person applies its own.
+
+        A bad argument raises `ValueError` before any read. This is iagent-mesh-sdk #41's contract,
+        written ahead of the pin that carries it: `MeshGraph` is runtime-checkable, so an adapter
+        without this method stops satisfying it on the day the pin moves.
+        """
+        self._require_person(initiator, "graph.class_edges")
+        if isinstance(uris, str):
+            # The SDK's contract names ValueError for this too.
+            raise ValueError("class_edges: uris must be a sequence of uris, not one str")  # noqa: TRY004
+        asked = list(uris)
+        if not asked:
+            raise ValueError("class_edges: uris is empty")
+        if any(not isinstance(u, str) or not u.strip() for u in asked):
+            raise ValueError("class_edges: uris holds a blank entry")
+        if ancestors_of is not None and (
+                not isinstance(ancestors_of, str) or not ancestors_of.strip()):
+            raise ValueError("class_edges: ancestors_of is blank")
+        lo, hi = PATH_HOP_BOUNDS
+        if not isinstance(max_hops, int) or isinstance(max_hops, bool) or not lo <= max_hops <= hi:
+            raise ValueError(f"class_edges: max_hops must be an int in [{lo}, {hi}]")
+        read = self._read("class_edges", CLASS_EDGES_CYPHER.replace("$MAXHOPS$", str(max_hops)),
+                          uris=sorted(set(asked)), ancestors_of=ancestors_of)
+        if read.outcome != "answered":
+            return read
+        nodes: dict[str, list[str]] = {}
+        edges: set[tuple[str, str, str]] = set()
+        for r in read.rows:
+            if r.get("uri"):
+                nodes[r["uri"]] = sorted(r.get("labels") or [])
+            edge = (r.get("source"), r.get("target"), r.get("relationship"))
+            if all(edge):
+                edges.add(edge)
+        rows = [{"kind": "node", "uri": u, "labels": nodes[u]} for u in sorted(nodes)]
+        rows += [{"kind": "edge", "source": s, "target": t, "relationship": rel}
+                 for s, t, rel in sorted(edges)]
         return MeshResult.answered(rows) if rows else MeshResult.empty()
 
     def not_offered(self, initiator: Initiator) -> MeshResult:
@@ -504,6 +585,9 @@ class Neo4jGraph:
     def providers_for(self, initiator: Initiator, verb: str) -> MeshResult:
         """Engines registered as providers of `verb`.
 
+        Built with `providers_subject_uri`, only the edges leaving that class; without it, every
+        class counts.
+
         **THREE STATES, OF WHICH ONLY TWO ARE CACHEABLE** — and this implementation holds no cache
         at all, which is the cheapest way to obey that. `registered` and `none-registered` are
         checked answers; `unreachable` is not an answer. Caching it would silence enumeration for a
@@ -511,7 +595,10 @@ class Neo4jGraph:
         registered"*. Any cache layered above this MUST read `outcome` before storing.
         """
         self._admit(initiator, "providers_for")
-        return self._read("providers_for", PROVIDERS_FOR_CYPHER, verb=verb)
+        if self._providers_subject_uri is None:
+            return self._read("providers_for", PROVIDERS_FOR_CYPHER, verb=verb)
+        return self._read("providers_for", PROVIDERS_FOR_SUBJECT_CYPHER,
+                          verb=verb, subject_uri=self._providers_subject_uri)
 
     def data_assets_for(self, initiator: Initiator, iri: str) -> MeshResult:
         """Physical dataset URNs behind an ontology IRI."""
