@@ -273,7 +273,7 @@ def _search_double(monkeypatch, calls: list):
 
     rows = [_row("mro:scoped", ["SUSTAINMENT"], 0.9), _row("mro:agnostic", [], 0.8)]
 
-    async def _search(query, entitled_domains, limit=10, user_email="", verb_iris=None):
+    async def _search(query, entitled_domains, limit=10, user_email="", verb_iris=None, **_k):
         calls.append({"entitled_domains": list(entitled_domains), "user_email": user_email})
         if not entitled_domains:
             return rows

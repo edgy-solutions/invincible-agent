@@ -21,6 +21,7 @@ import sys
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi import HTTPException
@@ -48,6 +49,7 @@ from tests.security.test_a_withheld_ancestor_leaves_every_chain import (  # noqa
 )
 
 OPEN, HIDDEN = "mesh:openVerb", "mesh:hiddenVerb"
+RENDERS = "mesh:rendersAs"  #: a renderer: no endpoint, so not a verb, but the search returns it
 
 
 def _hit(verb, cls, score=0.9, domains=(), endpoint="http://x", out=""):
@@ -112,6 +114,9 @@ def via_mesh(request):
 @pytest.fixture()
 def engine(asked, monkeypatch, via_mesh):  # noqa: F811
     """Engine O over a small Predicate collection: `box.hits`."""
+    # `engine_o` below leaves `weaviate` mocked until this file ends. Then no filter works, every reply
+    # is empty, and two empty replies are equal. A test that needs this store must come before it.
+    assert not isinstance(sys.modules.get("weaviate"), Mock), "weaviate is mocked: move this test up"
     box = SimpleNamespace(hits=[], enums=[], pick="UNKNOWN", unoffered=frozenset(),
                           runs=[], down_at=0)
 
@@ -218,8 +223,6 @@ def test_a_verb_withheld_and_not_offered_reads_as_one_nobody_registered(
     withheld = _classify(verbs, **over)
     enums = [set(e) for e in engine.enums]
     engine.hits, engine.unoffered, engine.enums[:] = [_hit(OPEN, PART)], frozenset(), []
-    if over:  # its text names the parent, so it leaves with it: nothing is left
-        engine.hits = []
     assert withheld == _classify(verbs, **over)
     assert enums == [set(e) for e in engine.enums]
 
@@ -256,13 +259,61 @@ def test_a_store_that_fails_later_is_a_503_that_names_no_verb(engine, rows, capl
     assert HIDDEN not in caplog.text and engine.enums == []
 
 
-@pytest.mark.parametrize("parent_class, offered", [(SECRET, set()), (PART, {HIDDEN, OPEN})],
-                         ids=["parent-withheld", "control"])
-def test_a_follow_on_leaves_with_the_parent_its_text_names(engine, parent_class, offered):
-    engine.hits = [_hit(HIDDEN, parent_class), _hit(OPEN, OTHER), _hit("mesh:third", PART)]
-    _classify((HIDDEN, OPEN, "mesh:third"),
-              verb_compatibility={OPEN: "follow_on"}, follow_on_of={OPEN: HIDDEN})
-    assert set(engine.enums[-1]) == offered | {"mesh:third", "UNKNOWN"}
+@pytest.mark.parametrize("unoffered", [frozenset(), frozenset({HIDDEN})], ids=["offered", "not-offered"])
+@pytest.mark.parametrize("domains", [(), ("ELSEWHERE",)], ids=["in-scope", "another-domain"])
+@pytest.mark.parametrize("names", NAMES_IT)
+@pytest.mark.parametrize("subject, verbs", [
+    (PART, (OPEN, "mesh:third")), (PART, (HIDDEN, OPEN, "mesh:third")), ("UNKNOWN", ()),
+], ids=["parent-not-sent", "parent-sent", "unknown-subject"])
+def test_a_follow_on_does_not_tell_whether_its_parent_is_withheld_or_was_never_registered(
+        engine, rows, subject, verbs, names, domains, unoffered):  # noqa: F811
+    """The caller sends the parent's IRI. If the follow-on left with a withheld parent and stayed with
+    one nobody registered, a guessed IRI would be confirmed. Only the parent differs between the two."""
+    follows = {"subject": subject, "verb_compatibility": {OPEN: "follow_on"}, "follow_on_of": {OPEN: HIDDEN}}
+    others = [_hit(OPEN, OTHER), _hit("mesh:third", PART, 0.7)]
+    engine.hits, engine.unoffered = [_hit(HIDDEN, domains=domains, **names), *others], unoffered
+    withheld, drawer = _classify(verbs, **follows), _untimed(rows)
+    rows.clear()
+    engine.hits, engine.unoffered = others, frozenset()
+    assert withheld == _classify(verbs, **follows) and drawer == _untimed(rows)
+    assert HIDDEN not in withheld.model_dump_json()
+    assert [set(e) for e in engine.enums] == [{"mesh:third", "UNKNOWN"}] * 2
+
+
+@pytest.mark.parametrize("hidden_too", [False, True], ids=["visible", "one-of-two-registrations-visible"])
+@pytest.mark.parametrize("domains", [(), ("ELSEWHERE",)], ids=["in-scope", "another-domain"])
+def test_a_follow_on_is_offered_with_a_parent_the_caller_may_see(engine, domains, hidden_too):
+    engine.hits = [_hit(HIDDEN, PART, domains=domains), _hit(OPEN, OTHER),
+                   *([_hit(HIDDEN, SECRET)] if hidden_too else [])]
+    _classify(verb_compatibility={OPEN: "follow_on"}, follow_on_of={OPEN: HIDDEN})
+    assert OPEN in engine.enums[-1]
+
+
+def test_only_a_follow_on_needs_its_parent(engine):
+    """`follow_on_of` may name a parent for a verb that is compatible in its own right."""
+    engine.hits = [_hit(OPEN, PART)]
+    _classify(verb_compatibility={OPEN: "subject"}, follow_on_of={OPEN: HIDDEN})
+    assert OPEN in engine.enums[-1]
+
+
+def test_a_parent_deep_in_the_listing_is_found(engine):
+    follows = {f"mesh:v{i:02}": "follow_on" for i in range(21)}
+    engine.hits = [*(_hit(v, OTHER, 0.9) for v in follows), _hit(HIDDEN, PART, 0.1)]
+    _classify([*follows, HIDDEN], verb_compatibility=follows, follow_on_of=dict.fromkeys(follows, HIDDEN))
+    assert "mesh:v00" in engine.enums[-1]
+
+
+def test_with_agentic_auth_off_a_follow_on_does_not_need_its_parent(engine, monkeypatch):
+    monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", False)
+    engine.hits = [_hit(OPEN, OTHER)]
+    _classify(verb_compatibility={OPEN: "follow_on"}, follow_on_of={OPEN: HIDDEN})
+    assert OPEN in engine.enums[-1] and len(engine.runs) == 1
+
+
+def test_a_follow_on_still_leaves_with_a_visible_parent_that_is_not_offered(engine):
+    engine.hits, engine.unoffered = [_hit(HIDDEN, PART), _hit(OPEN, OTHER)], frozenset({HIDDEN})
+    reply = _classify(verb_compatibility={OPEN: "follow_on"}, follow_on_of={OPEN: HIDDEN})
+    assert reply.not_offered_verb_iris == sorted([HIDDEN, OPEN]) and engine.enums == []
 
 
 def test_an_input_class_that_is_also_an_ancestor_is_asked_once(engine, asked):  # noqa: F811
@@ -384,16 +435,54 @@ def test_the_listing_and_the_second_search_rank_by_one_embedding(engine, monkeyp
     assert len(calls) == (1 if via_mesh else 2)
 
 
+def test_a_withheld_verb_deep_in_the_listing_takes_no_place(engine):
+    """The listing has a limit that nothing reaches, so rank does not matter in it."""
+    seen = [_hit(f"mesh:v{i:02}", PART, 0.8 - i / 100) for i in range(21)]
+    engine.hits = [_hit(HIDDEN, SECRET, 0.9), _hit("mesh:hiddenToo", SECRET, 0.605), *seen]
+    told = _search(limit=21)
+    engine.hits = seen
+    assert told == _search(limit=21) and len(told.candidates) == 21
+
+
+def test_an_action_not_offered_stays_out_when_the_embedding_fails_once(engine, monkeypatch):
+    """The listing then matches by word only and misses it; the search, embedded again, returns it."""
+    listing = eo._predicate_registrations_sync
+    monkeypatch.setattr(eo, "_predicate_registrations_sync",
+                        lambda *a, **k: [r for r in listing(*a, **k) if r["verb_iri"] != HIDDEN])
+    engine.hits, engine.unoffered = [_hit(HIDDEN, PART), _hit(OPEN, PART, 0.8)], frozenset({HIDDEN})
+    assert _classify().candidate_verb_iris == [OPEN]
+    assert set(engine.enums[-1]) == {OPEN, "UNKNOWN"}
+
+
 def test_a_verb_whose_two_classes_are_visible_is_offered_with_both(engine, asked):  # noqa: F811
     engine.hits = [_hit(OPEN, PART, out=OTHER)]
     assert [(c.verb_iri, c.subject_uri, c.output_uri) for c in _search().candidates] == [(OPEN, PART, OTHER)]
     assert sorted(asked) == sorted([(ANA, PART), (ANA, OTHER)]) and len(engine.runs) == 1
 
 
-def test_a_renderer_on_a_withheld_class_is_not_a_verb(engine, asked):  # noqa: F811
-    engine.hits = [_hit("mesh:rendersAs", SECRET, endpoint=""), _hit(OPEN, PART, 0.8)]
-    assert [c.verb_iri for c in _search().candidates] == [OPEN]
-    assert (ANA, SECRET) not in asked and len(engine.runs) == 1
+@pytest.mark.parametrize("beside", [[], [_hit(HIDDEN, SECRET, 0.95)]], ids=["alone", "beside-a-withheld-verb"])
+@pytest.mark.parametrize("names", NAMES_IT)
+@pytest.mark.parametrize("limit", [1, 2, 10])
+@pytest.mark.parametrize("route", [_search, lambda **k: _classify((), subject="UNKNOWN"), lambda **k: _classify(
+    (OPEN, "mesh:two", RENDERS))], ids=["search", "classify", "classify-compatible"])
+def test_a_renderer_on_a_withheld_class_takes_no_place_and_shifts_no_score(
+        engine, rows, route, limit, names, beside):  # noqa: F811
+    seen = [_hit(OPEN, PART, 0.8), _hit("mesh:two", PART, 0.6)]
+    engine.hits = [_hit(RENDERS, score=0.9, endpoint="", **names), *beside, *seen]
+    told, drawer = route(limit=limit), _untimed(rows)
+    rows.clear()
+    engine.hits = seen
+    assert told == route(limit=limit) and drawer == _untimed(rows)
+    assert engine.enums or told.candidates
+
+
+@pytest.mark.parametrize("beside, runs", [([], 2), ([_hit(HIDDEN, SECRET, 2.0)], 6)],
+                         ids=["alone", "beside-a-withheld-verb"])
+def test_a_renderer_on_a_visible_class_keeps_its_place_and_is_not_a_verb(engine, beside, runs):
+    """As before. The floors that read these scores were measured with renderers among the rows."""
+    engine.hits = [_hit(RENDERS, PART, 1.0, endpoint="", out=OTHER), _hit(OPEN, PART, 0.8), *beside]
+    assert [(c.verb_iri, c.score) for c in _search(limit=2).candidates] == [(OPEN, 0.8)]
+    assert not _search(limit=1).found and len(engine.runs) == runs
 
 
 def test_only_a_search_that_met_a_withheld_verb_is_run_again(engine, asked):  # noqa: F811

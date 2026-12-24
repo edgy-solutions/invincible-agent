@@ -2239,6 +2239,7 @@ def _predicate_hybrid_search_sync(
     verb_iris: list[str] | None = None,
     without: list | None = None,
     vector=(),
+    renderers: bool = False,
 ) -> list[dict]:
     """Blocking Weaviate hybrid search over the Predicate collection.
 
@@ -2260,6 +2261,9 @@ def _predicate_hybrid_search_sync(
 
     ``vector`` is the question's embedding, or None if the gateway failed. Left out, it is
     asked for here.
+
+    ``renderers`` keeps the renderer rows, which took a place and shaped the scores, so that
+    `_without_withheld` can see them.
     """
     if not _WEAVIATE_CLIENT:
         return []
@@ -2359,7 +2363,7 @@ def _predicate_hybrid_search_sync(
             if without is not None:
                 row["id"] = obj.uuid
             # A renderer (a `mesh:rendersAs` row) has no endpoint and is not a routable verb.
-            if row["endpoint"]:
+            if renderers or row["endpoint"]:
                 out.append(row)
         return _predicate_ranked(out)
     except Exception as e:
@@ -2389,6 +2393,7 @@ def _predicate_pool_via_mesh_sync(
     entitled_domains: list[str],
     limit: int,
     user_email: str = "",
+    renderers: bool = False,
 ) -> list[dict]:
     """The same verb-candidate pool, through `WeaviateVectors.nominate`. Blocking; call via a thread.
 
@@ -2493,21 +2498,22 @@ def _predicate_pool_via_mesh_sync(
             row
             for row in (_predicate_row(query, r, r.get("score")) for r in (result.rows or ()))
             # A renderer has no endpoint and is not a routable verb.
-            if row["endpoint"]
+            if renderers or row["endpoint"]
         ]
     )
 
 
 def _predicate_registrations_sync(
     query: str, entitled_domains: list[str], verb_iris: list[str] | None = None, vector=(),
+    renderers: bool = False,
 ) -> list[dict]:
     """Every verb registration in scope that a search for `query`, among `verb_iris` when given, can
-    return, with its `id`. Blocking.
+    return, with its `id`; and every renderer's, with `renderers`. Blocking.
 
     It is that search with a limit nothing reaches: a poor match comes late, it is not left out.
     """
     rows = _predicate_hybrid_search_sync(
-        query, entitled_domains, _COMPAT_RECALL_CEILING, verb_iris, [], vector)
+        query, entitled_domains, _COMPAT_RECALL_CEILING, verb_iris, [], vector, renderers)
     if len(rows) >= _COMPAT_RECALL_CEILING:
         logging.warning("[ontology-service] the Predicate listing is full at %d rows",
                         _COMPAT_RECALL_CEILING)
@@ -2518,7 +2524,7 @@ def _predicate_registrations_sync(
 
 async def predicate_hybrid_search(
     query: str, entitled_domains: list[str], limit: int = 10, user_email: str = "",
-    verb_iris: list[str] | None = None,
+    verb_iris: list[str] | None = None, renderers: bool = False,
 ) -> list[dict]:
     """Async wrapper for the predicate hybrid search — and the second migrated route's FORK.
 
@@ -2546,10 +2552,10 @@ async def predicate_hybrid_search(
     # is where it was reported. The mesh arm serves the unscoped call only.
     if ONTOLOGY_CLASS_POOL_VIA_MESH and not verb_iris:
         return await asyncio.to_thread(
-            _predicate_pool_via_mesh_sync, query, entitled_domains, limit, user_email
+            _predicate_pool_via_mesh_sync, query, entitled_domains, limit, user_email, renderers
         )
     return await asyncio.to_thread(
-        _predicate_hybrid_search_sync, query, entitled_domains, limit, verb_iris
+        _predicate_hybrid_search_sync, query, entitled_domains, limit, verb_iris, renderers=renderers
     )
 
 
@@ -3756,30 +3762,31 @@ def _offerable(rows: list[dict], viewable: set[str], *, route: str) -> list[dict
 async def _without_withheld(
     rows: list[dict], view, *, route: str, query: str, entitled_domains: list[str], limit: int,
     verb_iris: list[str] | None = None,
-) -> tuple[list[dict], set[str]]:
-    """`rows`, the answer of `predicate_hybrid_search` to this question, as if no verb had been
-    registered with a class that `view` withholds; and the verbs that this withheld altogether.
+) -> list[dict]:
+    """The verbs in `rows`, as if nothing had been registered with a class that `view` withholds.
+    `rows` is the answer of `predicate_hybrid_search` to this question, with its renderers.
 
-    Cutting the rows is not enough: a withheld verb would still have taken a place under the limit and
+    Cutting the rows is not enough: a withheld one would still have taken a place under the limit and
     shifted every score, and a short list or a missing top score says that something was there. So when
     `rows` holds one, all of them are listed and the search is run again without them. That run is
     always the incumbent's: `nominate` cannot leave rows out.
+
+    A renderer is never a verb to offer, but it takes a place like one, so its classes are asked too.
+    One on visible classes keeps its place, as before: scores are relative to the rows returned, and
+    the floors that read them were measured with renderers among those rows.
     """
     if len(_offerable(rows, await view(_named_classes(rows)), route=route)) == len(rows):
-        return rows, set()
+        return [r for r in rows if r.get("endpoint")]
     # One embedding for both runs: a gateway that fails in between must not leave a short listing.
     vector = await asyncio.to_thread(_question_vector, query)
     listed = await asyncio.to_thread(
-        _predicate_registrations_sync, query, entitled_domains, verb_iris, vector)
+        _predicate_registrations_sync, query, entitled_domains, verb_iris, vector, True)
     seen = await view(_named_classes(listed))
-    offered = [r for r in listed if _is_offerable(r, seen)]
-    kept = {r["id"] for r in offered}
     rows = await asyncio.to_thread(
         _predicate_hybrid_search_sync, query, entitled_domains, limit, verb_iris,
-        [r["id"] for r in listed if r["id"] not in kept], vector)
+        [r["id"] for r in listed if not _is_offerable(r, seen)], vector)
     # Once more, for a registration that the listing did not hold.
-    rows = _offerable(rows, await view(_named_classes(rows)), route=route)
-    return rows, {r["verb_iri"] for r in listed} - {r["verb_iri"] for r in offered}
+    return _offerable(rows, await view(_named_classes(rows)), route=route)
 
 
 async def _attach_class_chains(candidates: list, *, caller: str) -> list:
@@ -5027,8 +5034,9 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
         entitled_domains=entitled,
         limit=request.limit,
         user_email=request.user_email,
+        renderers=True,
     )
-    hits, _ = await _without_withheld(
+    hits = await _without_withheld(
         hits, _ClassView(request.user_email).viewable, route="search_predicates",
         query=request.query, entitled_domains=entitled, limit=request.limit,
     )
@@ -7841,13 +7849,15 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
     # The "not offered" setting only tidies the model's list, it is not a permission. A failed or
     # missing read therefore offers everything, as before, and must never stop routing.
     _unoffered_all = await _read_unoffered("classify_predicate", "offering every action")
-    # A follow-on's text names its parent ("FOR EACH ROW OF <parent>"), so a hidden parent hides it
-    # too. A verb that is compatible in its own right does not name the parent and stays offered.
-    _parent_of = {v: parent for v, parent in (request.follow_on_of or {}).items()
-                  if parent in _unoffered_all
-                  and (request.verb_compatibility or {}).get(v) == "follow_on"}
+    # A follow-on's text names its parent ("FOR EACH ROW OF <parent>"), so it is offered only with a
+    # parent that is registered, visible to this caller and offered. A verb that is compatible in its
+    # own right does not name the parent and stays offered.
+    _follows = {v: parent for v, parent in (request.follow_on_of or {}).items()
+                if (request.verb_compatibility or {}).get(v) == "follow_on"}
+    _parent_of = {v: parent for v, parent in _follows.items() if parent in _unoffered_all}
+    #: Named by the request, with no registration that this caller may see: withheld or never made.
     _hidden: set[str] = set()
-    _named = (_unoffered_all & compatible) | _parent_of.keys() | set(_parent_of.values())
+    _named = (_unoffered_all & compatible) | _follows.keys() | set(_follows.values())
     if _named and ENABLE_AGENTIC_AUTH:
         # `not_offered_verb_iris` names a verb, so it may hold only one that this caller could be
         # offered. The others go to the search below like a verb nobody registered, and leave there.
@@ -7898,10 +7908,11 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             limit=_limit,
             user_email=request.user_email,
             verb_iris=_only,
+            renderers=True,
         )
         # A verb that names a class this caller may not see is left out here, before anything below
         # can name it: the enum, the reply, the reasons and the audit row.
-        candidates, _withheld = await _without_withheld(
+        candidates = await _without_withheld(
             candidates, _view, route="classify_predicate",
             query=request.query, entitled_domains=entitled, limit=_limit, verb_iris=_only,
         )
@@ -7963,12 +7974,12 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # ``is_default: true`` flag on the registered predicate (ADR-
         # 0019 open item — not authored today, so no skip applies).
 
-    # A follow-on whose text names a parent that was withheld goes too.
-    candidates = [
-        c for c in candidates
-        if (request.verb_compatibility or {}).get(c.get("verb_iri")) != "follow_on"
-        or (request.follow_on_of or {}).get(c.get("verb_iri")) not in _withheld | _hidden
-    ]
+    # A follow-on leaves the same way whether its parent is withheld or was never registered. If only
+    # the first left, a caller could send a guessed IRI as the parent and learn that it exists.
+    # A hidden verb leaves too: the search can return one that the listing missed (its embedding
+    # failed), and it may be one that is not offered.
+    candidates = [c for c in candidates
+                  if not {c.get("verb_iri"), _follows.get(c.get("verb_iri"))} & _hidden]
 
     # Drop what is not offered. On the compatible path the filter above already did; this covers
     # the UNKNOWN-subject path, which has no compatible list.
@@ -8157,11 +8168,11 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # This is the same refusal the `_pick_best_per_verb` comment above already records,
         # reached by a new road.
         _compat = (request.verb_compatibility or {}).get(verb_iri) or "subject"
-        _follows = (request.follow_on_of or {}).get(verb_iri)
-        if _compat == "follow_on" and _follows:
+        _parent = (request.follow_on_of or {}).get(verb_iri)
+        if _compat == "follow_on" and _parent:
             desc_bits.append(
-                f"FOR EACH ROW OF {_follows}: runs once per member that {_follows} returns, "
-                f"with that member as its subject. Choose it only when the question also asks {_follows}."
+                f"FOR EACH ROW OF {_parent}: runs once per member that {_parent} returns, "
+                f"with that member as its subject. Choose it only when the question also asks {_parent}."
             )
         elif _compat == "referent" and input_uri:
             # The verb answers about ITS OWN class and takes the resolved subject as a
