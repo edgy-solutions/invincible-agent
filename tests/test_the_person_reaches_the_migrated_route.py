@@ -601,8 +601,10 @@ EXPECTED_MINTS: dict[str, str] = {
     "_discover_enumerate_providers": FIELD,
 }
 
-#: There are no mints OUTSIDE the chain: the module-level service `_POOL_READ_INITIATOR` went with
-#: the Jena read it attributed (LEG 3 reads the Neo4j node flag, ruling 2026-10-17).
+#: The one mint OUTSIDE the chain, and no person belongs on it: engine-o reading its own schema as
+#: itself, at module level (saf's ruling 2, 2026-12-23). What keeps it from serving a person's read
+#: is sealed in tests/security/test_only_declared_graphs_admit_a_service.py.
+SERVICE_MINTS: dict[str, int] = {"<module>": 1}
 
 
 # -- the terminal: what the identity is FOR ----------------------------------------------------
@@ -673,8 +675,11 @@ def test_the_ENGINE_mints_an_Initiator_only_where_this_file_seals_the_chain() ->
             for node in ast.walk(fn):
                 enclosing.setdefault(id(node), fn.name)
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "Initiator":
+        # `Initiator(...)`, and `Initiator.model_validate(...)` or any other method that makes one.
+        if isinstance(node, ast.Call) and "Initiator" in ast.unparse(node.func).split("."):
             minters.setdefault(enclosing.get(id(node), "<module>"), []).append(node.lineno)
+    services = {name: len(minters.pop(name, [])) for name in SERVICE_MINTS}
+    assert services == SERVICE_MINTS, f"the service mints changed: {services}"
     assert set(minters) == set(EXPECTED_MINTS), (
         f"the set of Initiator mints in {ENGINE_O} changed: { {k: v for k, v in minters.items()} }\n"
         f"  expected exactly: {sorted(set(EXPECTED_MINTS))}\n"
