@@ -22,6 +22,7 @@ Run: uv run --frozen pytest tests/routing/test_a_dead_end_pool_grounds_on_the_in
 """
 from __future__ import annotations
 
+import random
 import sys
 from pathlib import Path
 
@@ -255,13 +256,26 @@ async def test_visibility_gate_holds_for_an_injected_class(rig, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_visibility_denying_both_inputs_empties_the_pool(rig, monkeypatch):
+async def test_visibility_denying_every_input_above_the_floor_empties_the_pool(rig, monkeypatch):
     eo = rig.eo
     monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", True)
-    monkeypatch.setattr(eo, "_can_view_class", lambda email, uri: uri not in (SCI, COMPONENT))
+    monkeypatch.setattr(eo, "_can_view_class", lambda email, uri: uri not in (SCI, COMPONENT, PLATFORM))
     resp = await rig.run(Q4)
     assert rig.baml.offered is None
     assert set(_removed(resp).values()) == REMOVED
+
+
+@pytest.mark.asyncio
+async def test_a_top_verb_with_no_visible_input_leaves_the_answer_it_would_leave_unregistered(rig, monkeypatch):
+    """The next verb above the floor grounds the question, exactly as when nobody registered the first."""
+    eo = rig.eo
+    monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", True)
+    monkeypatch.setattr(eo, "_can_view_class", lambda email, uri: uri not in (SCI, COMPONENT))
+    withheld = await rig.run(Q4)
+    offered = rig.baml.offered
+    rig.rows = [r for r in rig.rows if r["input_uri"] not in (SCI, COMPONENT)]
+    assert (withheld, offered) == (await rig.run(Q4), rig.baml.offered)
+    assert set(offered) == {PLATFORM}
 
 
 # 8
@@ -287,8 +301,8 @@ async def test_verb_recall_failure_does_not_admit_the_dead_ends(rig, exc):
 
 
 # 10
-def _pure(rows, floor=0.80, served=SERVED, visible=lambda u: True):
-    return input_declared_classes(rows, served=served, visible=visible, floor=floor)
+def _pure(rows, floor=0.80, served=SERVED):
+    return input_declared_classes(rows, served=served, floor=floor)
 
 
 def test_pure_floor_boundary():
@@ -313,49 +327,111 @@ def test_pure_drops_none_scores_and_endpointless_rows():
     assert kept == [] and trace["reason"] == "no_verb_above_floor"
 
 
-# The trace lists only classes the caller may see, and says nothing of any other.
-def test_pure_an_unserved_class_the_caller_may_see_is_listed():
+def test_pure_an_unserved_class_is_listed():
     kept, trace = _pure([_verb("v", SCI, 0.9), _verb("v", COMPONENT, 0.9)], served={SCI})
     assert [c["uri"] for c in kept] == [SCI]
     assert trace["dropped"] == [{"uri": COMPONENT, "check": "not_served"}]
 
 
-@pytest.mark.parametrize("served", [{SCI, PLATFORM}, {PLATFORM}], ids=["served", "not-served"])
-@pytest.mark.parametrize("others", [[(COMPONENT, 0.9), (PLATFORM, 0.85)], [(COMPONENT, 0.9)], []],
-                         ids=["listed-and-kept", "listed", "alone"])
-def test_pure_a_class_the_caller_may_not_see_is_not_listed(others, served):
-    others = [_verb("v", *o) for o in others]
-    kept, trace = _pure([_verb("v", SCI, 0.9), *others], served=served, visible=lambda u: u != SCI)
-    assert SCI not in repr((kept, trace))
-    assert (kept, trace) == _pure(others, served=served), "and nothing tells that it was there"
+# A row on a class the caller may not see: the reply is the one of a store without that row.
+@pytest.fixture
+def gated(rig, monkeypatch):
+    """`await gated(rows)`: the whole reply and what the model was offered, for a caller who may not
+    see `gated.hidden`. `gated.unoffered` are the actions registered and not offered."""
+    rig.hidden, rig.unoffered, rig.asked = {SCI}, frozenset(), []
+
+    def _view(email, uri):
+        rig.asked.append((email, uri))
+        return uri not in rig.hidden
+
+    async def _unoffered(*_a):
+        return rig.unoffered
+
+    monkeypatch.setattr(rig.eo, "ENABLE_AGENTIC_AUTH", True)
+    monkeypatch.setattr(rig.eo, "_can_view_class", _view)
+    monkeypatch.setattr(rig.eo, "_read_unoffered", _unoffered)
+
+    async def go(rows):
+        rig.rows, rig.baml.offered = rows, None
+        reply = await rig.run(Q4)
+        return reply.model_dump(), rig.baml.offered
+    go.rig = rig
+    return go
 
 
-def test_pure_a_top_verb_with_no_visible_input_reads_as_an_empty_search():
-    """Not the next verb either: a score above the floor would tell that something was left out."""
-    rows = [_verb("top", SCI, 0.9), _verb("next", PLATFORM, 0.85)]
-    assert _pure(rows, visible=lambda u: u != SCI) == _pure([])
-
-
-def test_pure_a_top_verb_that_declares_no_input_is_still_named():
-    kept, trace = _pure([_verb("top", "", 0.9)])
-    assert kept == [] and trace["verb_iri"] == MESH + "top"
-    assert (trace["reason"], trace["top_score"]) == ("not_served_or_not_visible", 0.9)
+def _without(rows, hidden):
+    return [r for r in rows if r["input_uri"] not in hidden]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("served", [True, False], ids=["served", "not-served"])
-@pytest.mark.parametrize("hidden", [(SCI,), (SCI, COMPONENT)], ids=["one-input", "every-input"])
-async def test_the_reply_never_names_a_class_the_caller_may_not_see(rig, monkeypatch, hidden, served):
-    monkeypatch.setattr(rig.eo, "ENABLE_AGENTIC_AUTH", True)
-    monkeypatch.setattr(rig.eo, "_can_view_class", lambda email, uri: uri not in hidden)
+@pytest.mark.parametrize("rows, top_score, offered", [
+    ([_verb("v", SCI, 0.95), _verb("v", COMPONENT, 0.90)], 0.90, [COMPONENT]),
+    ([_verb("v", SCI, 0.95), _verb("v", COMPONENT, 0.70)], 0.70, None),
+    ([_verb("top", SCI, 0.95), _verb("next", PLATFORM, 0.85)], 0.85, [PLATFORM]),
+    ([_verb("v", SCI, 0.95)], None, None),
+], ids=["it-sets-no-score", "it-passes-no-floor", "it-hides-no-other-verb", "alone"])
+async def test_a_withheld_row_moves_nothing(gated, rows, top_score, offered, served):
     if not served:
-        rig.served_for = lambda _referents: frozenset({PLATFORM, HAZARD})
-    reply = (await rig.run(Q4)).model_dump_json()
-    assert '"input_declared"' in reply, "the control: the reply carries the trace"
-    assert not [uri for uri in hidden if uri in reply]
-    assert not set(hidden) & set(rig.baml.offered or ())
-    if len(hidden) == 2:
-        assert "whatFailedOnThisPart" not in reply and "not_visible" not in reply
+        gated.rig.served_for = lambda _referents: frozenset({COMPONENT, PLATFORM, HAZARD})
+    reply, prompt = await gated(rows)
+    assert (reply, prompt) == await gated(_without(rows, {SCI}))
+    assert reply["provenance"]["input_declared"]["top_score"] == top_score and prompt == offered
+    assert SCI not in repr((reply, prompt))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("others", [[_verb("v", COMPONENT, 0.90)], []], ids=["beside-another", "alone"])
+async def test_a_withheld_row_of_an_action_that_is_not_offered_is_not_counted(gated, others):
+    gated.rig.unoffered = frozenset({MESH + "quiet"})
+    assert await gated([_verb("quiet", SCI, 0.95), *others]) == await gated(others)
+    reply, _ = await gated([_verb("quiet", PLATFORM, 0.95), _verb("v", COMPONENT, 0.90)])
+    assert reply["provenance"]["input_declared"]["not_offered_dropped"] == 1, "the control: a visible one is"
+
+
+@pytest.mark.asyncio
+async def test_a_top_verb_that_declares_no_input_is_still_named(gated):
+    reply, _ = await gated([_verb("top", "", 0.9), _verb("v", COMPONENT, 0.85)])
+    trace = reply["provenance"]["input_declared"]
+    assert (trace["verb_iri"], trace["top_score"]) == (MESH + "top", 0.9)
+    assert gated.rig.asked[-1] == ("bob@example.com", COMPONENT), "the caller is asked about"
+    assert not [uri for _, uri in gated.rig.asked if not uri]
+
+
+@pytest.mark.asyncio
+async def test_on_random_stores_the_reply_is_the_one_without_the_withheld_rows(gated):
+    """The control is inside: with the check answering yes to all, many of the same stores differ."""
+    rng, differ = random.Random(1), 0
+    classes = [SCI, COMPONENT, PLATFORM, HAZARD, WORK_ORDER, ""]
+    for _ in range(300):
+        rows = [_verb(rng.choice("abc"), rng.choice(classes), round(rng.uniform(0.6, 1), 2))
+                for _ in range(rng.randint(0, 6))]
+        hidden = set(rng.sample(classes[:-1], rng.randint(1, 3)))
+        served = frozenset(rng.sample(classes[:-1], 3))
+        gated.rig.served_for = lambda referents, s=served: s | {MESH + "Other"} if referents else s
+        gated.rig.unoffered = frozenset(MESH + v for v in "abc" if rng.random() < 0.2)
+        gated.rig.hidden = hidden
+        told = await gated(rows)
+        alone = await gated(_without(rows, hidden))
+        assert told == alone, rows
+        gated.rig.hidden = set()
+        differ += await gated(rows) != alone
+    assert differ > 100
+
+
+@pytest.mark.asyncio
+async def test_an_authorizer_that_cannot_answer_is_a_503(gated, monkeypatch):
+    real = gated.rig.eo._can_view_class
+
+    def _down(email, uri):
+        if uri == COMPONENT:
+            raise HTTPException(status_code=503, detail="authorization_unavailable")
+        return real(email, uri)
+
+    monkeypatch.setattr(gated.rig.eo, "_can_view_class", _down)
+    with pytest.raises(HTTPException) as refused:
+        await gated([_verb("v", SCI, 0.95), _verb("v", COMPONENT, 0.9)])
+    assert refused.value.status_code == 503
 
 
 # 11
