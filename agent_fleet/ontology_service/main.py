@@ -3427,12 +3427,13 @@ async def _read_unoffered(where: str, effect: str) -> frozenset:
 
 
 async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
-    """Classes the question's top verb declares as input, or ([], trace). NEVER raises.
+    """Classes the question's top verb declares as input, or ([], trace). Raises only the 503 of an
+    authorizer that cannot answer.
 
     `domains` is the BOUND grant (the verified caller's, see `_bound`) and `request.user_email` the
     bound subject; the verb recall and the served lookup are scoped by it, by keyword.
 
-    Degrades to today's behaviour on any failure: a failure here must not fail /resolve.
+    Degrades to today's behaviour on any other failure: it must not fail /resolve.
     """
     # Upper-cased as /search_predicates and /classify_predicate do: the incumbent's domain filter is
     # case-sensitive and the mesh arm's is not, so an un-normalised scope makes the two arms differ.
@@ -3444,6 +3445,13 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
         print(f"[Engine O] input-declared verb recall failed ({type(exc).__name__}) - "
               "keeping the recalled pool")
         return [], {"reason": "verb_recall_failed", "error": type(exc).__name__}
+    if ENABLE_AGENTIC_AUTH:
+        # A row on a class this caller may not see leaves before anything is counted or ranked, so the
+        # reply is the one of a store without it (saf, 2026-12-24).
+        uris = sorted({r.get("input_uri") or "" for r in rows} - {""})
+        may_see = dict(zip(uris, await asyncio.gather(
+            *(asyncio.to_thread(_can_view_class, request.user_email, u) for u in uris))))
+        rows = [r for r in rows if may_see.get(r.get("input_uri") or "", True)]
     # An action that is not offered must not pick the subject either. Dropped BEFORE ranking, with
     # the search limit unchanged: its scores are relative to the rows it returns.
     n_dropped = 0
@@ -3466,14 +3474,7 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
         return [], {"reason": "served_lookup_failed", "error": type(exc).__name__}
     if not served:
         return [], _with_dropped({"reason": "served_lookup_empty"}, n_dropped)
-    if ENABLE_AGENTIC_AUTH:
-        def visible(uri):
-            return _can_view_class(request.user_email, uri)
-    else:
-        def visible(uri):
-            return True
-    classes, trace = _input_declared_classes(
-        rows, served=served, visible=visible, floor=_INPUT_DECLARED_MIN_SCORE)
+    classes, trace = _input_declared_classes(rows, served=served, floor=_INPUT_DECLARED_MIN_SCORE)
     trace = _with_dropped(trace, n_dropped)
     if not classes:
         return [], trace
