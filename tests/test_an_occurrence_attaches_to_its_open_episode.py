@@ -454,7 +454,7 @@ def _intake_journalled_before_the_roll(m):
     async def _run(self, name, fn, **opts):
         out = await real(self, name, fn, **opts)
         if name == "intake":
-            assert out.pop("episode_id") and out.pop("episode_id_source")
+            del out["episode_id"], out["episode_id_source"]
         return out
     m.setattr(_Ctx, "run", _run)
 
@@ -477,6 +477,27 @@ def test_A_CASE_OPENED_BEFORE_THE_ROLL_KEEPS_ITS_ID_AND_STILL_TAKES_REPEATS_AND_
     assert (case["episode_id"], case["episode_id_source"]) == issued, case
     served = case_projection.project_workflow_case(case, {}, [])
     assert (served["episode_id"], served["episode_id_source"]) == issued, served
+
+
+def test_A_CASE_OPENED_BEFORE_THE_ROLL_KEEPS_THE_ID_ITS_EVENT_CARRIED(world, monkeypatch):
+    with monkeypatch.context() as m:
+        _intake_journalled_before_the_roll(m)
+        assert world.post(_facts("E-1", source_episode="OD-EP-9")).status_code == 200
+    case = world.cluster.case("E-1")
+    assert (case["episode_id"], case["episode_id_source"]) == ("OD-EP-9", "event"), case
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before_the_roll", [False, True], ids=["new", "journalled-before-the-roll"])
+async def test_A_TRIGGER_WITH_NO_EPISODE_SERVES_NO_EPISODE_ID(
+        policy, registered, monkeypatch, before_the_roll):
+    if before_the_roll:
+        _intake_journalled_before_the_roll(monkeypatch)
+    c = _Cluster({("E-1~1", "approval_decide"): _answer("ok", "m@x"),
+                  ("E-1~2", "approval_decide"): _answer("ok", "s@x")})
+    await c.start("E-1", "two_step", _facts("E-1"))
+    case = c.case("E-1")
+    assert (case["episode"], case["episode_id"], case["episode_id_source"]) == (None, None, None), case
 
 
 _NO_ID = [
@@ -504,6 +525,18 @@ def test_AN_EVENT_NO_ID_CAN_BE_DERIVED_FOR_IS_REFUSED_AT_THE_DOOR_AND_LEAVES_NOT
     out = world.post(dict(facts, source_episode="OD-EP-9"))
     assert out.status_code == 200, out.text
     assert world.cluster.case("E-1")["episode_id"] == "OD-EP-9"
+
+
+@pytest.mark.parametrize("change, want", [
+    ({"asset_id": "urn:asset:A-7"}, "fa6eb0d2-afe1-55cc-86c0-6eb0144207eb"),
+    ({"fault": {"code": "urn:uuid:5b0f3c1e-0000-4000-8000-000000000001"}},
+     "17cec061-071e-53b8-a02c-e88d5d83a1a2")], ids=["another-urn", "an-identity-that-is-not-first"])
+def test_ONLY_AN_IDENTITY_IN_FIRST_PLACE_IS_ERA_2(world, change, want):
+    """The edges of the refusal above: each value is one step from a refused one, and is served."""
+    out = world.post({**_facts("E-1"), **change})
+    assert out.status_code == 200, out.text
+    case = world.cluster.case("E-1")
+    assert (case["episode_id"], case["episode_id_source"]) == (want, "derived"), case
 
 
 def test_AN_EVENT_THAT_ATTACHES_NEEDS_NO_ID_OF_ITS_OWN(world):
