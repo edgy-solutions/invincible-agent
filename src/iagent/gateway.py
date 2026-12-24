@@ -3875,25 +3875,37 @@ def _resolve_export_answers(artifact_ids: list[str], user_id: str) -> list[dict]
 
 
 def _read_export_records(artifact_ids: list[str], user_id: str) -> list:
-    """The `_ARTIFACT_BY_ID_CYPHER` record of each id, owner-checked: 404 for one that does not
-    resolve (refused, never dropped), 503 when the store is down."""
+    """The record of each id, read through `GatewayArtifacts.get` (the SDK's `MeshArtifacts`): 404
+    for one that does not resolve (refused, never dropped), 503 when the store is down.
+
+    OWNER ONLY: the delegate map passed is empty, so the adapter's seeding-delegate arm admits
+    nobody. An export has never been open to a delegate, and `GET /artifacts/{id}` is."""
+    from iagent_mesh import Initiator
+
+    from .artifact_reads import ANSWER_ARTIFACT_KIND, GatewayArtifacts
+
+    owned = GatewayArtifacts(neo4j_driver, dict)
     records: list = []
     for artifact_id in artifact_ids:
-        try:
-            with neo4j_driver.session() as session:
-                rec = session.run(
-                    _ARTIFACT_BY_ID_CYPHER, artifact_id=artifact_id, user_id=user_id
-                ).single()
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("export answer read failed for %s: %s", artifact_id, exc)
-            raise HTTPException(status_code=503, detail="artifact store unavailable") from exc
+        rows: tuple = ()
+        # `Initiator` refuses a blank subject. Nobody owns an artifact under one, so: not found.
+        if (user_id or "").strip():
+            try:
+                rows = owned.get(
+                    Initiator(subject=user_id, kind="person"),
+                    kind=ANSWER_ARTIFACT_KIND, id=artifact_id,
+                ).rows
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("export answer read failed for %s: %s", artifact_id, exc)
+                raise HTTPException(
+                    status_code=503, detail="artifact store unavailable") from exc
 
-        if not rec or not rec.get("is_owner"):
+        if not rows:
             raise HTTPException(
                 status_code=404,
                 detail={"reason": "answer_not_found", "artifact_id": artifact_id},
             )
-        records.append(rec)
+        records.append(rows[0])
     return records
 
 
@@ -4459,7 +4471,7 @@ async def _export_plan_answers(
 
     The answers whose verb is in the profile's `kinds` are rendered by engine-cost's
     `/answers_export`; the rest are refused by name, as `_refused_entries` shapes them. The
-    rows come from the same `_ARTIFACT_BY_ID_CYPHER` records the board resolved from.
+    rows come from the same `_read_export_records` records the board resolved from.
     """
     from agent_fleet.utils import answer_exports as _ae
     try:
@@ -9218,10 +9230,25 @@ async def _keepalive_wrap(stream, interval_s: float = 10.0):
 #
 # `resolved_intent` is a JSON STRING on the node: Neo4j property values are primitives or
 # arrays, never maps.
-_PRE_RESOLVED_CYPHER = """
-MATCH (a:AnswerArtifact {id: $artifact_id})-[:PRODUCED_FOR]->(:Actor {actor_id: $user_id})
-RETURN a.resolved_intent AS resolved_intent
-"""
+
+
+def _callers_own_answer(artifact_id: str, user_id: str) -> dict | None:
+    """The row of an answer PRODUCED_FOR this caller, or None. Raises when the store does.
+
+    The one spelling of the ownership rule for the two reads below, through
+    `GatewayArtifacts.get` (the SDK's `MeshArtifacts`). It reads the ownership edge in the row's
+    own statement and answers `empty` for a stranger's id and an unknown id alike, before any
+    field is returned. OWNER ONLY: the delegate map is empty, so the adapter's seeding-delegate
+    arm admits nobody here (saf, ruling 4, 2026-12-23)."""
+    from iagent_mesh import Initiator
+
+    from .artifact_reads import ANSWER_ARTIFACT_KIND, GatewayArtifacts
+
+    rows = GatewayArtifacts(neo4j_driver, dict).get(
+        Initiator(subject=user_id, kind="person"), kind=ANSWER_ARTIFACT_KIND, id=artifact_id,
+    ).rows
+    return rows[0] if rows else None
+
 
 # EVERY ARTIFACT IN THIS CHAIN, NEAREST FIRST, ALL OF THEM THE CALLER'S OWN.
 #
@@ -9256,10 +9283,7 @@ def _pre_resolved_from_ask(artifact_id: str, user_id: str) -> dict:
     if not artifact_id or not user_id:
         return {}
     try:
-        with neo4j_driver.session() as session:
-            rec = session.run(
-                _PRE_RESOLVED_CYPHER, artifact_id=artifact_id, user_id=user_id
-            ).single()
+        rec = _callers_own_answer(artifact_id, user_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("pre-resolved lookup failed for %s: %s", artifact_id, exc)
         return {}
@@ -9395,8 +9419,8 @@ def _artifact_is_the_callers(artifact_id: str, user_id: str) -> bool:
     exact turns this check exists to admit — a guard borrowed from a neighbour, deciding on a
     premise that is not the one it was written for.
 
-    IT RUNS THE SAME CYPHER CONSTANT, deliberately. The ownership EDGE is the rule (see
-    `_PRE_RESOLVED_CYPHER`'s comment for why the edge and not the id is what authorizes), and
+    IT MAKES THE SAME READ, `_callers_own_answer`, deliberately. The ownership EDGE is the rule
+    (see the comment above that function for why the edge and not the id authorizes), and
     a second spelling of that rule is a second thing to keep correct. Only the READING
     differs: this one asks whether a row came back at all and ignores what is on it.
 
@@ -9407,10 +9431,7 @@ def _artifact_is_the_callers(artifact_id: str, user_id: str) -> bool:
     if not artifact_id or not user_id:
         return False
     try:
-        with neo4j_driver.session() as session:
-            rec = session.run(
-                _PRE_RESOLVED_CYPHER, artifact_id=artifact_id, user_id=user_id
-            ).single()
+        rec = _callers_own_answer(artifact_id, user_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "artifact ownership check failed for %s: %s — refusing the lineage claim",
@@ -9516,9 +9537,8 @@ def _accumulated_slots(artifact_id: str, user_id: str) -> dict:
 
 
 # The statement lives beside the MeshArtifacts implementation that reads it; it now also returns
-# `seeded_by` (ADR-0041 §8.1). `_resolve_export_answers` still reads it owner-only: an export is a
+# `seeded_by` (ADR-0041 §8.1). `_read_export_records` still reads it owner-only: an export is a
 # disclosure act, and ADR-0047 §5.1's seeding-delegate rule is a READ rule, not an export one.
-from .artifact_reads import ARTIFACT_BY_ID_CYPHER as _ARTIFACT_BY_ID_CYPHER  # noqa: E402
 from . import artifact_reads  # noqa: E402
 
 # ── Origin entitlement (architect ruling, 2026-10-02) ──────────────────────────────
@@ -14256,7 +14276,8 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
 
 
 #: The blocks that name what computed an answer's figures, and the fields that identify it: a declared
-#: row's `method`, and a built-in's `method_module` (ADR-0053 §5). An engine sends one or neither.
+#: row's `method`, and a built-in's `method_module` (ADR-0053 §5). engine-cost sends both keys, but its
+#: `method` is the formula and its inputs and names no version, so only its `method_module` is kept.
 _COMPUTED_BY = {"method": ("measure_id", "name", "version", "module_sha256"),
                 "method_module": ("name", "version")}
 
@@ -16773,7 +16794,7 @@ async def _ingest_event_body(
 
     try:
         from agent_fleet.restate_analyst.case_routing import (  # noqa: PLC0415
-            CaseRoutingError, check_intake, episode_key, flatten, load_trigger,
+            CaseRoutingError, check_intake, episode_key, flatten, load_trigger, served_episode_id,
         )
         trigger = load_trigger(_registered_kind.seeds_workflow)
     except CaseRoutingError as exc:
@@ -17022,6 +17043,16 @@ async def _ingest_event_body(
                 "ingest_id": ingest_id,
                 "workflow": {"case_id": attached_to, "started": False, "attached": True},
             }
+
+    # A NEW CASE SERVES AN EPISODE ID, so an event no id can be named for is refused here, where its
+    # producer sees it. Only here: a repeat, or an occurrence that attached above, needs no new id.
+    try:
+        served_episode_id(trigger, flatten(facts))
+    except CaseRoutingError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "payload_refused_by_trigger", "message": str(exc)},
+        )
 
     # FIRST ARRIVAL: write the status row BEFORE opening the case -- "no case without its
     # record" -- so a write failure here must refuse rather than open a case nobody has a

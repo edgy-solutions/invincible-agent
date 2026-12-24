@@ -162,7 +162,7 @@ def resolve_instance_spy(monkeypatch):
         seen.append({"user_email": user_email, "entitled_domains": entitled_domains})
         return candidates
 
-    async def _chains(candidates):
+    async def _chains(candidates, *, caller):
         return candidates
 
     monkeypatch.setattr(eo, "execute_sparql", _rows)
