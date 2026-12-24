@@ -131,6 +131,16 @@ def test_a_sub_step_is_reached_only_through_its_own_step():
     assert tails(g.into(f"{PROC}__step-002-001", "attaches_to")) == ["warning-002"]
 
 
+@pytest.mark.parametrize("change", [
+    {"doc_id": PROC}, {"doc_id": None}, {"review_status": "rejected"},
+], ids=["a document she may not read", "no document", "rejected"])
+def test_nothing_behind_a_withheld_step_is_served(change):
+    """saf's ruling on this reader (2026-12-24). The sub-step's own document would allow it."""
+    gate = Gate(can_read=lambda s: s == DOC)
+    r = walk("steps", [PROC], reader(change={f"{PROC}__step-002": change}), gate)
+    assert tails(v.step for v in r.steps) == ["step-001", "step-003"]
+
+
 @pytest.mark.parametrize("relation", sorted(pg.EDGES))
 def test_no_statement_follows_a_chain(relation):
     assert "*" not in pg.neighbours_cypher(relation, into=False) + pg.neighbours_cypher(relation, into=True)
