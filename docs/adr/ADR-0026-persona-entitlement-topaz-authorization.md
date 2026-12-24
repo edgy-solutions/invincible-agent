@@ -106,7 +106,7 @@ Enforcement in the request path is staged across small PRs; see
 ### The gap this ADR closes
 
 Today, cortex-bff extracts `persona` and `entitled_domains` from the
-JWT (see `src/iagent/auth.py:44-119`). PingSSO/Keycloak does not emit
+JWT (see `src/iagent/auth.py::get_current_user`). PingSSO/Keycloak does not emit
 these claims in production. The result — confirmed live on a work
 cluster on 2026-06-30 against a canonical catalog-ownership test
 question ("who owns the X dashboard") — is:
