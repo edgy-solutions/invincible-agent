@@ -2361,6 +2361,7 @@ def _predicate_pool_via_mesh_sync(
     entitled_domains: list[str],
     limit: int,
     user_email: str = "",
+    verb_iris: list[str] | None = None,
 ) -> list[dict]:
     """The same verb-candidate pool, through `WeaviateVectors.nominate`. Blocking; call via a thread.
 
@@ -2409,6 +2410,12 @@ def _predicate_pool_via_mesh_sync(
        reports the retrieval one. No Predicate row has ever carried that property, so the behaviour
        is PINNED by an arm rather than aligned by guess — the same treatment the class pilot gave a
        `uri`-less row.
+
+    `verb_iris` GOES INTO THE QUERY, as on the incumbent, with the same ceiling for a limit: the set
+    is applied before the limit, so a rival verb's rows cannot crowd a compatible one out. The
+    reader sends it as `contains_any`, where the incumbent ORs one `equal` per verb. The store
+    expands the first into the second (`getContainsOperands`, weaviate 1.27.0 and main), so it keeps
+    the property that matters on a WORD-tokenized field: it can over-admit and never under-admits.
     """
     if not _WEAVIATE_CLIENT:
         return []
@@ -2440,7 +2447,8 @@ def _predicate_pool_via_mesh_sync(
         collection=_PREDICATE_COLLECTION,
         text=query,
         domains=list(entitled_domains or []),
-        limit=limit,
+        limit=max(limit, _COMPAT_RECALL_CEILING) if verb_iris else limit,
+        metadata_filters={"verb_iri": list(verb_iris)} if verb_iris else {},
         # MODE IS EXPLICIT. SDK 0.9.8's default is `vector_only`; this pool has always been ranked
         # by `hybrid`, so taking the default would change the ranking without changing a line.
         mode="hybrid",
@@ -2492,15 +2500,13 @@ async def predicate_hybrid_search(
     would sit above both sync bodies and re-swallow the 503 they raise, and every arm asserting that
     a substrate failure is not an empty result would still pass.
     """
-    # A COMPAT-SCOPED CALL STAYS ON THE INCUMBENT, WHATEVER THE FLAG SAYS. `verb_iris` puts the
-    # compatible verbs INTO the query so the limit cannot crowd them out (measured 2026-09-30, see
-    # `_predicate_hybrid_search_sync`), and `MeshVectors.nominate` (SDK v0.9.5) has no parameter
-    # that restricts a field to a set. Sending the call to the mesh arm anyway would re-open that
-    # defect with the flag on; forking it here keeps the fix and leaves the gap with the SDK, which
-    # is where it was reported. The mesh arm serves the unscoped call only.
-    if ONTOLOGY_CLASS_POOL_VIA_MESH and not verb_iris:
+    # A COMPAT-SCOPED CALL TAKES THE MESH ARM TOO, since the reader can restrict a field to a set.
+    # The exception is a compat-scoped call that names NOBODY: it is answered today, and the reader
+    # takes a person, so it stays on the incumbent and its reply does not change. An unscoped call
+    # that names nobody is refused by the mesh arm, as before.
+    if ONTOLOGY_CLASS_POOL_VIA_MESH and (not verb_iris or (user_email or "").strip()):
         return await asyncio.to_thread(
-            _predicate_pool_via_mesh_sync, query, entitled_domains, limit, user_email
+            _predicate_pool_via_mesh_sync, query, entitled_domains, limit, user_email, verb_iris
         )
     return await asyncio.to_thread(
         _predicate_hybrid_search_sync, query, entitled_domains, limit, verb_iris
