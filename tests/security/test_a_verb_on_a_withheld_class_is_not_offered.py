@@ -610,8 +610,10 @@ def test_grounding_reads_ten_rows_of_the_callers_domains_after_a_cut_as_before_i
 
 
 def test_grounding_after_a_cut_offers_every_visible_input_of_the_top_verb(engine, resolve):
-    """The second search returns as many rows as the first, and asks the same question."""
-    _, prompt = resolve([_hit(HIDDEN, SECRET), _hit(OPEN, PART, 0.8), _hit(OPEN, OTHER, 0.79)])
+    """The second search returns as many rows as the first, and asks the same question. The top verb's
+    second input is the tenth row, the last one there is room for."""
+    between = [_hit(f"mesh:v{i}", PART, 0.79) for i in range(8)]
+    _, prompt = resolve([_hit(HIDDEN, SECRET), _hit(OPEN, PART, 0.8), *between, _hit(OPEN, OTHER, 0.78)])
     assert set(prompt) == {PART, OTHER}
     assert len(engine.questions) == 3 and set(engine.questions) == {"q"}, "the search, the listing, the search"
 
