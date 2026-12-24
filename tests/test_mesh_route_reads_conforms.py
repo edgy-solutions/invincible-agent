@@ -57,7 +57,7 @@ EDGES = [
 ]
 HIDDEN = {"hidden", "chidden", "n-hidden", "hp", "hs"}
 
-_COLUMNS = r"elementId\(\w\) AS eid, labels\(\w\) AS labels, \w \{\.id, \.uri\} AS keys"
+_COLUMNS = r"elementId\(\w\) AS eid, labels\(\w\) AS labels, \w \{\.id(?:, \.uri)?\} AS keys"
 _FIND = re.compile(rf"MATCH \(n:(\w+)\) (?:WHERE (.+?) )?RETURN {_COLUMNS}, (\S+) AS sort_value")
 _START = re.compile(rf"MATCH \(n:(\w+)\) WHERE n\.(\w+) IN \$uris RETURN n\.(\w+) AS asked, "
                     rf"{_COLUMNS}")
