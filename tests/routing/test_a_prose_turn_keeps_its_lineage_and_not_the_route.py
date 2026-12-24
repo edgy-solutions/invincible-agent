@@ -256,22 +256,46 @@ def _ownership_check_code() -> str:
     return "\n".join(ast.unparse(stmt) for stmt in body)
 
 
-def test_the_ownership_check_REUSES_THE_ROUTE_LOOKUPS_OWN_CYPHER():
-    """The ownership edge is the rule that authorizes (see `_PRE_RESOLVED_CYPHER`'s comment),
-    and a second spelling of it is a second thing to keep correct. One constant, two readings."""
-    code = _ownership_check_code()
-    assert "_PRE_RESOLVED_CYPHER" in code, (
-        "the existence check has grown its own Cypher. The ownership edge must not be spelled "
-        "twice — it is an authorization surface, and the copies will drift."
-    )
-    assert "MERGE" not in code, (
+def test_the_ownership_check_AND_THE_ROUTE_LOOKUP_MAKE_ONE_READ(answers, monkeypatch):
+    """The ownership edge is the rule that authorizes, and a second spelling of it is a second
+    thing to keep correct. One adapter method, `GatewayArtifacts.get`; two readings of it."""
+    from src.iagent import artifact_reads, gateway
+
+    seen = []
+    real = artifact_reads.GatewayArtifacts.get
+
+    def spy(self, initiator, **kw):
+        seen.append((initiator.subject, initiator.kind, kw))
+        return real(self, initiator, **kw)
+
+    monkeypatch.setattr(artifact_reads.GatewayArtifacts, "get", spy)
+    assert gateway._pre_resolved_from_ask("art-1", "sub-owner")
+    assert gateway._artifact_is_the_callers("art-1", "sub-owner") is True
+    one_read = ("sub-owner", "person",
+                {"kind": artifact_reads.ANSWER_ARTIFACT_KIND, "id": "art-1"})
+    assert seen == [one_read, one_read]
+    assert len(answers.asked) == 2, "a site made a read of its own beside the adapter's"
+    assert "MERGE" not in _ownership_check_code(), (
         "an existence CHECK is writing: MERGE creates the node whose existence is in question, "
         "which is the exact fabrication this check was added to prevent"
     )
-    assert "return rec is not None" in code, (
-        "the check no longer decides on whether a row came back. Deciding on the row's CONTENT "
-        "would refuse a real artifact whose ask predates subject capture — a legitimate parent."
-    )
+
+
+def test_the_ownership_check_DECIDES_ON_THE_ROW_AND_NOT_ON_WHAT_IS_ON_IT(answers):
+    """A real answer whose ask predates subject capture is a legitimate parent, though it
+    carries no route."""
+    from src.iagent import gateway
+
+    answers.artifact["resolved_intent"] = None
+    assert gateway._artifact_is_the_callers("art-1", "sub-owner") is True
+    assert gateway._pre_resolved_from_ask("art-1", "sub-owner") == {}
+
+
+def test_the_ownership_check_REFUSES_A_STRANGER_AND_AN_UNKNOWN_ID_ALIKE(answers):
+    from src.iagent import gateway
+
+    assert gateway._artifact_is_the_callers("art-1", "sub-stranger") is False
+    assert gateway._artifact_is_the_callers("art-absent", "sub-stranger") is False
 
 
 def test_the_ownership_check_REFUSES_ON_EVERY_UNCERTAINTY():
