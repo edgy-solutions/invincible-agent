@@ -1,4 +1,4 @@
-"""ENGINE E's LOG AND REPLIES SAY A REASON, NEVER AN EXCEPTION'S TEXT, AND NOTHING THE AGENT READ.
+"""ENGINE E's OWN LOG LINES AND REPLIES SAY A REASON, NEVER AN EXCEPTION'S TEXT, AND NOTHING THE AGENT READ.
 
 saf's rulings of 2026-12-24, on engine O's pattern. A log line about a failure carries a fixed reason,
 the exception's type, the first 8 hex of the sha256 of its message, and the NAME of the setting that
@@ -17,7 +17,9 @@ answers goes to the model, and can go from there into the answer.
 
 KNOWN LIMITS. A line that holds a name bound from an exception is seen only when the name is the
 exception's own. What the Restate library logs for a handler that raised is not engine E's line and
-still holds the message.
+still holds the message. Nor are BAML's lines: that library makes the model calls and prints whole prompts
+and replies to the same log, what the agent read included, unless `BAML_LOG` is `error` or `off`. Nothing
+in this repository sets it.
 
 Run: uv run --frozen --extra agent-fleet python -m pytest tests/security/test_engine_e_logs_a_reason_not_an_exceptions_text.py -q
 """
@@ -229,6 +231,15 @@ def test_the_agents_steps_are_not_printed(engine, printed):
     assert "SECRET-CONTENT" in model.sent[1]  # the agent did read it
     text = printed()
     assert "SECRET-CONTENT" not in text and "SECRET-ANSWER" not in text and "Calling tool" not in text
+
+
+def test_a_step_that_fails_is_not_printed_either(engine, printed):
+    """At the agent library's `ERROR` level a failed step prints what the model asked for."""
+    model = _model([("SECRET-TOOL", {"SECRET-ARGUMENT": "SECRET-VALUE"}), ("final_answer", {"answer": "a"})])
+    with pytest.raises(_Past):
+        engine.run(model, user_query="q")
+    assert "SECRET-TOOL" in model.sent[1]  # the step did fail, and the model was told
+    _is_silent(printed())
 
 
 class _Manuals:
