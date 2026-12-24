@@ -195,7 +195,8 @@ def test_a_sparql_outage_says_how_jena_failed(dead, caplog, capsys, does, reason
     dead.setattr(eo, "_get_local_graph", _boom)
     with pytest.raises(eo.SubstrateUnavailable) as out:
         asyncio.run(eo.execute_sparql("SELECT ?s WHERE { ?s ?p ?o }", domain="MAINTENANCE"))
-    assert out.value.__cause__ is None and not [p for p in PIECES if p in str(out.value)]
+    assert out.value.__cause__ is None and out.value.__suppress_context__ is True
+    assert not [p for p in PIECES if p in str(out.value)]
     match = asyncio.run(eo._match_docs_subject("a page", {}))
     assert match["error"] == reason
     logged = _logged(caplog, capsys)

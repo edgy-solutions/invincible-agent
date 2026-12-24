@@ -30,6 +30,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "routing"))
 sys.path.insert(0, str(ROOT / "tests"))
 from agent_fleet.utils import failure_text as ft  # noqa: E402
+from agent_fleet.utils.mesh_graph import Neo4jGraph  # noqa: E402
+from iagent_mesh import Initiator  # noqa: E402
 from iagent_mesh.results import MeshResult  # noqa: E402
 
 ENGINE = ROOT / "agent_fleet" / "ontology_service"
@@ -112,6 +114,26 @@ def text_sites(source: str, module: str) -> list[int]:
     return sorted(found)
 
 
+def silent_context_raises(source: str) -> list[int]:
+    """Lines in an `except` arm that raise another exception and do not say `from`. The caught one
+    stays behind it, and the web server prints both. Raising the caught one again is not flagged."""
+    found = []
+
+    def walk(node: ast.AST, arm: ast.ExceptHandler | None) -> None:
+        if isinstance(node, ast.ExceptHandler):
+            arm = node
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            arm = None                      # its body runs later, or not at all
+        if isinstance(node, ast.Raise) and arm and node.exc is not None and node.cause is None \
+                and not (isinstance(node.exc, ast.Name) and node.exc.id == arm.name):
+            found.append(node.lineno)
+        for child in ast.iter_child_nodes(node):
+            walk(child, arm)
+
+    walk(ast.parse(source), None)
+    return found
+
+
 #: Where engine O's stores are set. A log line names one, or each store the read could have failed on.
 SETTINGS = {"NEO4J_URI", "JENA_SPARQL_ENDPOINT", "TOPAZ_AUTHORIZER_URL", "TOPAZ_DIRECTORY_URL",
             "LLM_BASE_URL", "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"}
@@ -161,6 +183,20 @@ def test_no_line_can_repeat_a_failures_text(module):
     source = (ENGINE / module).read_text(encoding="utf-8")
     lines = source.splitlines()
     assert not [f"{module}:{n}: {lines[n - 1].strip()}" for n in text_sites(source, module)]
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_a_raise_in_an_except_arm_says_what_it_came_from(module):
+    lines = silent_context_raises((ENGINE / module).read_text(encoding="utf-8"))
+    assert not [f"{module}:{n}" for n in lines]
+
+
+@pytest.mark.parametrize("raised, flagged", [
+    ("raise ValueError('x')", True), ("if True:\n        raise ValueError('x')", True),
+    ("raise other", True), ("raise ValueError('x') from None", False),
+    ("raise ValueError('x') from e", False), ("raise", False), ("raise e", False)])
+def test_control_a_raise_without_from_is_seen(raised, flagged):
+    assert bool(silent_context_raises(ARM + raised)) is flagged
 
 
 def test_a_log_line_names_the_setting_and_never_holds_its_value():
@@ -321,6 +357,36 @@ def test_every_reason_has_a_case():
 def test_the_message_never_decides_the_reason(message):
     assert ft.failure_reason(RuntimeError(message)) == "error"
     assert ft.failure_reason(ServiceUnavailable(message)) == "unreachable"
+
+
+@pytest.mark.parametrize("word", [HOST, "refused", "", None, 503])
+def test_a_word_not_on_the_list_is_not_repeated(word):
+    """An exception may carry its reason. Only one of the seven is taken from it."""
+    exc = RuntimeError("m")
+    exc.failure_reason = word
+    assert ft.failure_reason(exc) == "error"
+    assert ft.failure(exc) == f"reason=error type=RuntimeError sha8={ft.sha8('m')}"
+
+
+def test_the_reasons_are_these_seven():
+    """saf's ruling of 2026-12-24. Another one needs a ruling."""
+    assert ft.REASONS == ("unreachable_refused", "unreachable_timeout", "unreachable_name",
+                          "unreachable", "store_error", "timed_out", "error")
+
+
+def test_a_reader_that_failed_does_not_say_the_store_answered():
+    """`Neo4jGraph` answers `failed` for a Neo4j it could not reach too, so the reply says `error`.
+    It narrows, and this test changes with it, when the adapters give a fixed code for the failure."""
+    class _Down:
+        def execute_query(self, *_, **__):
+            raise ServiceUnavailable(HOST) from ConnectionRefusedError(HOST)
+
+        session = execute_query
+
+    read = Neo4jGraph(driver=_Down()).verbs_for(
+        Initiator(subject="ana@x", kind="person"), "urn:x#A", max_hops=3)
+    assert read.outcome == "failed"
+    assert ft.read_reason(read) == "error" and HOST not in ft.read_failure(read, "NEO4J_URI")
 
 
 def test_a_cycle_in_the_chain_ends():

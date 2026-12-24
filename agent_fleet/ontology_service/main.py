@@ -923,7 +923,7 @@ async def execute_sparql(
         return rows_or_refuse(outcome(attempts, what="execute_sparql"), what="execute_sparql")
     except SubstrateUnavailable as refused:
         refused.failure_reason = jena_reason
-        raise
+        raise refused from None
 
 
 async def _get_active_ontology_classes(domain: str = "MAINTENANCE") -> str:
