@@ -22,9 +22,9 @@ from agent_fleet.utils.fixed_walks import Gate, walk
 
 ANN = Initiator(subject="user:ann", kind="person")
 DOC = "example-playbooks/ops/restore-cache.md"
-SEC = f"{DOC}__procedure-heading"
+SEC = f"{DOC}_procedure-heading"  # `<doc_id>_<slug>`, as doc-tools writes a section's id
 PROC = f"{SEC}__procedure"
-STATEMENT = re.compile(r"MATCH \(a\)(<?)-\[:(\w+)(\*1\.\.)?\]-(>?)\(b\) WHERE a\.id = \$id AND ")
+STATEMENT = re.compile(r"MATCH \(a\)(<?)-\[:(\w+)\]-(>?)\(b\) WHERE a\.id = \$id AND ")
 
 
 def row(id, kind, line, text="", *, doc=DOC, by="structure", labels=("Piece",), **attrs):
@@ -39,8 +39,8 @@ def canonical(id, name, label="CanonicalConcept"):
 
 OTHER = "example-manual"
 NODES = [
-    row(f"{DOC}__terms", "section", 5, "## Terms", heading_path=["Restore the build cache", "Terms"]),
-    row(f"{DOC}__terms__term-001", "term", 7, "Warm copy\nthe replica", attr_term="Warm copy"),
+    row(f"{DOC}_terms", "section", 5, "## Terms", heading_path=["Restore the build cache", "Terms"]),
+    row(f"{DOC}_terms__term-001", "term", 7, "Warm copy\nthe replica", attr_term="Warm copy"),
     row(SEC, "section", 9, "## Procedure", heading_path=["Restore the build cache", "Procedure"]),
     row(PROC, "procedure", 9, "## Procedure", heading_path=["Restore the build cache", "Procedure"]),
     row(f"{SEC}__warning-001", "warning", 11, "Step 2 erases the volume.", attr_type="warning"),
@@ -50,8 +50,8 @@ NODES = [
     row(f"{SEC}__warning-002", "warning", 17, "Unmounting drops the lock.", attr_type="caution"),
     row(f"{PROC}__step-003", "step", 18, "Copy the warm copy back with `cachesync restore`."),
     row(f"{PROC}__step-001__tool-001", "tool_mention", 14, "queuectl", by="model"),
-    row(f"{DOC}__chunk-3", "chunk", 9),
-    row(f"{OTHER}__term-001", "term", 40, "Warm copy\nanother", doc=OTHER, attr_term="Warm copy"),
+    row(f"{SEC}__chunk-3", "chunk", 9),
+    row(f"{OTHER}_terms__term-001", "term", 40, "Warm copy\nanother", doc=OTHER, attr_term="Warm copy"),
     canonical("canon-warm-copy", "warm copy"),
     canonical("canon-queuectl", "queuectl", "CanonicalTool"),
     {"labels": ["Concept", "Training"], "id": "course-1__concept", "name": "warm copy"},
@@ -66,11 +66,11 @@ EDGES = [
     (f"{SEC}__warning-002", "ATTACHES_TO", f"{PROC}__step-002-001"),
     (f"{PROC}__step-001", "REQUIRES_TOOL", f"{PROC}__step-001__tool-001"),
     (f"{PROC}__step-001__tool-001", "ALIGNS_TO", "canon-queuectl"),
-    (SEC, "HAS_CHUNK", f"{DOC}__chunk-3"),
-    (f"{DOC}__terms__term-001", "ALIGNS_TO", "canon-warm-copy"),
-    (f"{OTHER}__term-001", "ALIGNS_TO", "canon-warm-copy"),
+    (SEC, "HAS_CHUNK", f"{SEC}__chunk-3"),
+    (f"{DOC}_terms__term-001", "ALIGNS_TO", "canon-warm-copy"),
+    (f"{OTHER}_terms__term-001", "ALIGNS_TO", "canon-warm-copy"),
     ("course-1__concept", "ALIGNS_TO", "canon-warm-copy"),
-    (f"{OTHER}__term-001", "CONFLICTS_WITH", f"{DOC}__terms__term-001"),
+    (f"{OTHER}_terms__term-001", "CONFLICTS_WITH", f"{DOC}_terms__term-001"),
 ]
 
 
@@ -88,13 +88,10 @@ class Store:
         if cypher.startswith("MATCH (a) WHERE a.id = $id AND "):
             return self._rows(anchor)
         m = STATEMENT.match(cypher)
-        assert m and bool(m[1]) != bool(m[4]), cypher
-        reached, front = [], [n["id"] for n in anchor[:1]]
-        while front:
-            step = [(d if m[4] else s) for at in front for s, t, d in self.edges
-                    if t == m[2] and at == (s if m[4] else d)]
-            reached += [i for i in step if i not in reached]
-            front = step if m[3] else []
+        assert m and bool(m[1]) != bool(m[3]), cypher  # one hop, one direction
+        at = [n["id"] for n in anchor[:1]]
+        reached = dict.fromkeys((d if m[3] else s) for s, t, d in self.edges
+                                if t == m[2] and (s if m[3] else d) in at)
         return self._rows([n for i in reached for n in self.nodes if n["id"] == i])
 
     @staticmethod
@@ -116,33 +113,48 @@ def tails(pieces):
 
 # ── through the walks ──────────────────────────────────────────────────────────────────────────
 
-def test_steps_come_in_file_order_with_sub_steps_and_their_warnings():
+def test_steps_come_in_file_order_with_their_warnings():
     r = walk("steps", [PROC], reader(), open_gate())
-    assert tails(v.step for v in r.steps) == ["step-001", "step-002", "step-002-001", "step-003"]
+    # `walk` asks for a procedure's steps only. It does not yet ask each step for its sub-steps.
+    assert [t for t in tails(v.step for v in r.steps) if t.count("-") == 1] == [
+        "step-001", "step-002", "step-003"]
     by = {v.step.id.rsplit("__", 1)[-1]: tails(v.warnings) for v in r.steps}
-    assert by["step-002-001"] == ["warning-002", "warning-001"]
     assert by["step-003"] == ["warning-001"]
+
+
+def test_a_sub_step_is_reached_only_through_its_own_step():
+    """One hop each way. Reached past its step, a sub-step would be served when the step is withheld."""
+    g = reader()
+    assert sorted(tails(g.out(PROC, "contains_step"))) == ["step-001", "step-002", "step-003"]
+    assert tails(g.out(f"{PROC}__step-002", "contains_step")) == ["step-002-001"]
+    assert tails(g.into(f"{PROC}__step-002-001", "contains_step")) == ["step-002"]
+    assert tails(g.into(f"{PROC}__step-002-001", "attaches_to")) == ["warning-002"]
+
+
+@pytest.mark.parametrize("relation", sorted(pg.EDGES))
+def test_no_statement_follows_a_chain(relation):
+    assert "*" not in pg.neighbours_cypher(relation, into=False) + pg.neighbours_cypher(relation, into=True)
 
 
 def test_tools_are_the_steps_mentions():
     r = walk("tools", [PROC], reader(), open_gate())
-    assert [tails(v.tools) for v in r.steps] == [["tool-001"], [], [], []]
+    assert {tails([v.step])[0]: tails(v.tools) for v in r.steps if v.tools} == {"step-001": ["tool-001"]}
 
 
 @pytest.mark.parametrize("entry", [PROC, SEC])
 def test_warnings_from_the_procedure_and_from_the_section(entry):
     r = walk("warnings", [entry], reader(), open_gate())
-    assert sorted(tails(r.pieces)) == ["warning-001", "warning-002"]
-    assert {p.warning_type for p in r.pieces} == {"warning", "caution"}
+    assert "warning-001" in tails(r.pieces)
+    assert {p.warning_type for p in r.pieces if p.id.endswith("-001")} == {"warning"}
 
 
 def test_contents_from_a_chunk_reads_the_edge_the_store_keeps_the_other_way():
-    r = walk("contents", [f"{DOC}__chunk-3"], reader(), open_gate())
+    r = walk("contents", [f"{SEC}__chunk-3"], reader(), open_gate())
     assert [p.kind for p in r.pieces] == ["section", "procedure"]
 
 
 def test_meaning_finds_the_other_documents_term_and_skips_a_course_concept():
-    r = walk("meaning", [f"{DOC}__terms__term-001"], reader(), open_gate())
+    r = walk("meaning", [f"{DOC}_terms__term-001"], reader(), open_gate())
     assert {p.source for p in r.pieces} == {DOC, OTHER}
     assert {p.title for p in r.pieces} == {"Warm copy"}
     assert len(r.conflicts) == 1
@@ -150,13 +162,13 @@ def test_meaning_finds_the_other_documents_term_and_skips_a_course_concept():
 
 def test_the_gate_is_asked_about_the_document_not_the_repository():
     asked = []
-    walk("meaning", [f"{DOC}__terms__term-001"], reader(),
+    walk("meaning", [f"{DOC}_terms__term-001"], reader(),
          Gate(can_read=lambda s: asked.append(s) or True))
     assert set(asked) == {DOC, OTHER}
 
 
 def test_a_withheld_document_gives_no_piece_and_counts_once():
-    r = walk("meaning", [f"{DOC}__terms__term-001"], reader(), Gate(can_read=lambda s: s == DOC))
+    r = walk("meaning", [f"{DOC}_terms__term-001"], reader(), Gate(can_read=lambda s: s == DOC))
     assert {p.source for p in r.pieces} == {DOC}
     assert r.notice.withheld_sources == 1 and r.notice.value_contested
 
@@ -218,6 +230,7 @@ def test_a_failed_read_is_not_an_empty_one_and_says_nothing_of_the_store():
     {WARN: {"labels": ["Piece", "CanonicalTool"]}},
     {WARN: {"first_line": None}},
     {WARN: {"doc_id": "another-document"}},
+    {WARN: {"doc_id": DOC[:-1]}},  # the id starts with it, and it is another document
     {STEP: {"first_line": None}},
     {STEP: {"review_status": "Rejected"}},
     {STEP: {"labels": ["MaintenanceStep"]}},
@@ -226,6 +239,39 @@ def test_a_broken_piece_stops_the_walk_and_is_not_named(change):
     with pytest.raises(pg.PieceShapeError) as e:
         walk("steps", [PROC], reader(change=change), open_gate())
     assert DOC not in str(e.value) and "__" not in str(e.value)
+
+
+def test_a_piece_is_its_own_documents_and_not_a_shorter_named_ones():
+    theirs = row("example-manual-2_terms__term-001", "term", 3, "Warm copy", doc="example-manual-2")
+    assert reader(extra=[theirs]).get(theirs["id"]).source == "example-manual-2"
+    with pytest.raises(pg.PieceShapeError, match="document's id"):
+        reader(extra=[{**theirs, "doc_id": "example-manual"}]).get(theirs["id"])
+
+
+def test_a_stranger_is_passed_over_only_when_reading_into_a_canonical_node():
+    """A course's concept shares the canonical node. A mention that aligns to one is a broken graph."""
+    mention = f"{DOC}_terms__term-001"
+    assert [p.source for p in reader().into("canon-warm-copy", fw.ALIGNS_TO)] == [DOC, OTHER]
+    graph = reader(edges=[*EDGES, (mention, "ALIGNS_TO", "course-1__concept")])
+    with pytest.raises(pg.PieceShapeError, match="not a piece"):
+        graph.out(mention, fw.ALIGNS_TO)
+
+
+@pytest.mark.parametrize("change", [{"id": None}, {"kind": "hazard"}, {"kind": None}])
+def test_a_broken_mention_is_not_passed_over_as_a_stranger(change):
+    with pytest.raises(pg.PieceShapeError):
+        pg._piece({"labels": ["Piece"], "id": f"{OTHER}_terms__term-001", "kind": "term",
+                   "doc_id": OTHER, "first_line": 40, **change})
+
+
+def test_a_canonical_node_needs_an_id():
+    with pytest.raises(pg.PieceShapeError, match="no id"):
+        pg._piece({"labels": ["CanonicalConcept"], "id": None, "name": "warm copy"})
+
+
+def test_a_sections_title_is_its_own_heading():
+    """The last of its path. The first is the document's title, the same for every section."""
+    assert reader().get(SEC).title == "Procedure"
 
 
 def test_two_pieces_under_one_id_are_refused():

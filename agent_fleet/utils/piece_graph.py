@@ -7,14 +7,20 @@ asks the gate about every piece before anything leaves.
 THE STORE HOLDS NO PIECE TODAY. doc-tools extracts them and writes none
 (`doc-tools/docs/contracts/playbook-structure.md` §12). So the names below come from two places:
 
-* property names are the row names of doc-tools' `md_structure.stamp`, plus `id`, which every node
-  its plugins write already uses;
+* property names are the row names of doc-tools' `md_structure.stamp`, except the id. The row calls
+  it `piece_id`; this reads `id`, as on the nodes its plugins write. The writer has not chosen;
 * edge names are the ones doc-tools' plugins write, where one exists. `PROPOSED` lists the names it
-  has never written. They are this reader's proposal until doc-tools' writer confirms them.
+  has never written, and `CONTAINS_STEP` from a step to its sub-step is a proposal too. They are
+  ruled with the writer's contract change, and THIS IS CHECKED AGAINST THAT BEFORE IT IS WIRED.
 
 A READ THAT CANNOT BE TRUSTED RAISES. A failed read, or a neighbour whose kind cannot be told, is
 never an empty list: a step served without its warning reads exactly like a step that has none. The
 errors name no id, no title and no store text, because the piece may be one the reader may not see.
+
+EVERY EDGE IS ONE HOP. The walk never goes on from a piece the gate withheld. A chain followed inside
+one statement would pass through such a piece unasked, and serve a sub-step without the withheld step
+it belongs to or that step's warning. So a sub-step is reached by asking its own step. `fixed_walks`
+does not do that yet, and shows no sub-step until it does: IT MUST BEFORE THIS IS WIRED.
 
 `source` ON A `Piece` IS THE ROW'S `doc_id`, NOT ITS `source`. The gate asks `can_read` about the
 document's asset (page B §2); the row's `source` is the repository it came from.
@@ -45,14 +51,11 @@ Read = Callable[[str, dict], Sequence[Mapping[str, Any]]]
 class Edge:
     type: str
     forward: bool = True  # False: the store keeps it the other way round
-    deep: bool = False  # follow a chain of them, not one
 
 
 EDGES: dict[str, Edge] = {
     HAS_PROCEDURE: Edge("REQUIRES_PROCEDURE"),
-    # A sub-step is a step whose parent is a step (contract §12). A procedure's steps include them,
-    # so the chain is followed; one hop would drop every sub-step and the warnings on it.
-    CONTAINS_STEP: Edge("CONTAINS_STEP", deep=True),
+    CONTAINS_STEP: Edge("CONTAINS_STEP"),  # to a direct child: a step, or a step's sub-step
     REQUIRES_TOOL: Edge("REQUIRES_TOOL"),
     ALIGNS_TO: Edge("ALIGNS_TO"),
     CHUNK_OF: Edge("HAS_CHUNK", forward=False),  # (section)-[:HAS_CHUNK]->(chunk)
@@ -102,7 +105,7 @@ def get_cypher() -> str:
 def neighbours_cypher(relation: str, *, into: bool) -> str:
     """The statement for one relation. Only names from `EDGES` are written into it."""
     edge = EDGES[relation]
-    rel = f"[:{edge.type}{'*1..' if edge.deep else ''}]"
+    rel = f"[:{edge.type}]"
     arrow = f"-{rel}->" if edge.forward != into else f"<-{rel}-"
     return (
         f"MATCH (a){arrow}(b) WHERE a.id = $id AND ({_IS_OURS.format(n='a')}) {_returning('b')}"
@@ -146,8 +149,9 @@ class Neo4jPieceGraph:
             raise ValueError("unknown relation")
         found = self._pieces(neighbours_cypher(relation, into=into), piece_id)
         # A canonical node is shared with other kinds of document: a training course's concept
-        # aligns to it too, and is not a piece. Everywhere else a stranger means a broken graph.
-        if relation != ALIGNS_TO and None in found:
+        # aligns to it too, and is not a piece. Everywhere else, a mention's own `aligns_to`
+        # included, a stranger means a broken graph.
+        if not (into and relation == ALIGNS_TO) and None in found:
             raise PieceShapeError(f"a {relation} edge leads to something that is not a piece")
         pieces = [p for p in found if p is not None]
         # The walk decides once per id, so a second piece under the same id would ride on the
@@ -183,7 +187,9 @@ def _piece(row: Mapping[str, Any]) -> Piece | None:
     if kind is None:
         raise PieceShapeError("a piece has no known kind")
     doc_id = row.get("doc_id") or None  # none: the walk withholds it ("no source, no read")
-    if doc_id is not None and not pid.startswith(doc_id):
+    # With the separator, or a piece of `manual-2` passes as `manual`'s. It is one underscore:
+    # doc-tools writes a section's id as `<doc_id>_<slug>`.
+    if doc_id is not None and not pid.startswith(f"{doc_id}_"):
         raise PieceShapeError("a piece's id does not start with its document's id")
     line = row.get("first_line")
     if not isinstance(line, int) or isinstance(line, bool):
