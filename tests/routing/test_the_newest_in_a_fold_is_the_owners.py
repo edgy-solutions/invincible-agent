@@ -275,11 +275,13 @@ def _faults(gate, make_store) -> list[str]:
 
 
 def test_every_construction_of_an_adapter_is_a_known_site():
+    """The adapters' own files count too: a factory there would hand out one with its own gates, and
+    its caller would never name the adapter."""
     files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "src", "agent_fleet"],
                            cwd=_REPO, capture_output=True, text=True, check=True).stdout.split("\n")
     found, odd = {}, {}
     for f in files:
-        if not f.endswith(".py") or f in ADAPTERS.values() or not (_REPO / f).is_file():
+        if not f.endswith(".py") or not (_REPO / f).is_file():
             continue
         source = (_REPO / f).read_text(encoding="utf-8")
         if any(a in source for a in ADAPTERS):
@@ -297,6 +299,8 @@ def test_every_construction_of_an_adapter_is_a_known_site():
     ("f = partial(Neo4jRouteReads, a=1)", (0, [1])),
     ("getattr(m, 'Neo4jExplore')(a=1)", (0, [1])),
     ("from m import Neo4jRouteReads", (0, [])),
+    ("class Neo4jRouteReads: pass", (0, [])),
+    ("class Neo4jRouteReads:\n    @classmethod\n    def open(cls): return Neo4jRouteReads(a=1)", (1, [])),
 ])
 def test_the_census_sees_each_way_to_construct_one(source, expected):
     assert _uses(source) == expected
