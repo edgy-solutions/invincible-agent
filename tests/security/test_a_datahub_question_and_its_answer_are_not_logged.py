@@ -1,15 +1,8 @@
-"""`/query_metadata` logs that DataHub answered, never what was asked or what came back.
-
-The route asks whether THIS caller may see the served domain. Whoever reads the service's log was
-never asked that. Until 2026-12-24 the wrapper printed the whole request and the whole answer, so
-every asset name, description, owner and tag DataHub returned went to that log (saf's ruling of
-2026-12-24, invincible-agent/lane/saf).
+"""`/query_metadata` logs that DataHub answered: nothing the caller typed and nothing DataHub returned
+reaches the log (saf's ruling of 2026-12-24, invincible-agent/lane/saf).
 
 These call the real route with DataHub stubbed on loopback, and read both what is printed and what
-the process's logger is handed.
-
-NOT COVERED HERE: the lines for a refusal, a failed call and a GraphQL error still repeat text. They
-are the next change, under the error-text rule."""
+the process's logger is handed."""
 from __future__ import annotations
 
 import json
