@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 import logging
 import re
 import sys
@@ -26,6 +27,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 
 import agent_fleet.utils.mesh_registration as mr
 
@@ -125,7 +127,7 @@ def test_no_readiness_text_repeats_the_message(monkeypatch, tmp_path, caplog, fa
     fails(monkeypatch)
     recorded = mr.registration_status()["last_error"]
     if last_error is None:  # the text hashed is the helper's sentence around the registrar's words
-        assert re.fullmatch(r"engine-x: the registrar refused it \(sha8=[0-9a-f]{8}\)", recorded), recorded
+        assert re.fullmatch(r"engine-x: the registrar did not take it \(status=422 sha8=[0-9a-f]{8}\)", recorded), recorded
     else:
         assert recorded == last_error
     for where, said in _everything_said(monkeypatch, tmp_path, caplog).items():
@@ -145,7 +147,7 @@ def test_a_reason_that_is_not_on_the_list_is_not_repeated():
 def test_every_record_names_a_reason_from_the_list():
     """Read from the source: the reason is one of the module's own names, never a built string."""
     tree = ast.parse(_HELPER.read_text(encoding="utf-8"))
-    listed = {"_NO_ANSWER", "_REFUSED", "_ATTEMPT_FAILED", "_NO_TOKEN", "_NOT_REACHED", "_NOT_TAKEN", "_UNLISTED"}
+    listed = {"_NO_ANSWER", "_REFUSED", "_MALFORMED", "_ATTEMPT_FAILED", "_NO_TOKEN", "_NOT_REACHED", "_NOT_TAKEN", "_UNLISTED"}
     assert {getattr(mr, n) for n in listed} == set(mr._REG_REASONS)
     calls = [c for c in ast.walk(tree)
              if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "_record"]
@@ -154,10 +156,17 @@ def test_every_record_names_a_reason_from_the_list():
     assert len(calls) >= 7 and len(given) >= 3, (len(calls), len(given))
     # `why` is what `_why_unregistered` returned, and every reason it returns is on the list too.
     assert [ast.unparse(a) for a in given if not (isinstance(a, ast.Name) and a.id in listed | {"why"})] == []
-    for status, said in ((422, TEXT), (422, f"mint failed: {TEXT}"), (None, TEXT), (None, ""), (503, TEXT),
-                         (None, f"mint failed: OSError: {TEXT}"), (None, "registrar unreachable: OSError")):
-        why, kind = mr._why_unregistered(status, said)
-        assert why in mr._REG_REASONS and kind in ("", "OSError"), (status, said, why, kind)
+    for status, said, kind in ((422, TEXT, "status=422"), (422, f"mint failed: {TEXT}", "status=422"),
+                               (422, 'registrar rejected 422 (Contract D): {"detail":{"status":"rejected"', ""),
+                               (422, 'registrar rejected 422 (Contract D): {"detail":[{"type":"missing"', ""),
+                               (None, TEXT, ""), (None, "", ""), (503, TEXT, "status=503"),
+                               (None, f"mint failed: OSError: {TEXT}", "OSError"),
+                               (None, "registrar unreachable: OSError", "OSError"),
+                               # The number is the answer's own, and never one read out of the words.
+                               (401, "registrar 503 after 1 attempt(s)", "status=401"),
+                               (None, "registrar 503 after 1 attempt(s)", "")):
+        why, got = mr._why_unregistered(status, said)
+        assert why in mr._REG_REASONS and got == kind, (status, said, why, got)
 
 
 # ── the lines logged while a registration fails ─────────────────────────────────────────────
@@ -190,7 +199,7 @@ def _token() -> str:
 def startup(monkeypatch, caplog):
     """`startup(register, *answers)` registers through the real transport, runs the real retry loop
     until it lands, and returns every line logged. An answer is an exception to raise or a status
-    whose body is TEXT; after the last one the registrar accepts."""
+    whose body is TEXT, or a status and its body; after the last one the registrar accepts."""
     import httpx
 
     def run(register, *answers, mint_fails=0):
@@ -211,7 +220,8 @@ def startup(monkeypatch, caplog):
                 answer = left.pop(0) if left else 200
                 if isinstance(answer, Exception):
                     raise answer
-                return SimpleNamespace(status_code=answer, text=TEXT)
+                status, body = answer if isinstance(answer, tuple) else (answer, TEXT)
+                return SimpleNamespace(status_code=status, text=body)
 
         class _Thread:
             def __init__(self, target, args, **_k):
@@ -239,9 +249,11 @@ def startup(monkeypatch, caplog):
 @pytest.mark.parametrize("answers, mint_fails, why, sdk_lines", [
     ([], 3, r"no token from the login service \(OperationalError sha8=[0-9a-f]{8}\)", 3),
     ([OperationalError(TEXT)] * 3, 0, r"the registrar could not be reached \(OperationalError sha8=[0-9a-f]{8}\)", 3),
-    ([503] * 3, 0, r"the registrar did not take it \(sha8=[0-9a-f]{8}\)", 0),
-    ([422], 0, r"the registrar refused it \(sha8=[0-9a-f]{8}\)", 0),
-], ids=["no-token", "unreachable", "a-503", "a-refusal"])
+    ([503] * 3, 0, r"the registrar did not take it \(status=503 sha8=[0-9a-f]{8}\)", 0),
+    ([401], 0, r"the registrar did not take it \(status=401 sha8=[0-9a-f]{8}\)", 0),
+    ([403], 0, r"the registrar did not take it \(status=403 sha8=[0-9a-f]{8}\)", 0),
+    ([422], 0, r"the registrar did not take it \(status=422 sha8=[0-9a-f]{8}\)", 0),
+], ids=["no-token", "unreachable", "a-503", "a-401", "a-403", "a-422-of-neither-shape"])
 def test_no_line_of_a_failed_registration_repeats_the_message(startup, register, answers, mint_fails, why, sdk_lines):
     said = startup(register, *answers, mint_fails=mint_fails)
     assert said.lines
@@ -261,6 +273,45 @@ def test_no_line_of_a_failed_registration_repeats_the_message(startup, register,
     if register is _engine:
         _clean("the returned reason", said.result.reason)
         assert said.result.succeeded is False and said.result.reason == said.recorded
+
+
+class _Manifest(BaseModel):
+    verb_iri: int
+
+
+def _a_malformed_answer() -> str:
+    """The body FastAPI, the registrar's own framework, sends for a field it does not take. The field
+    holds TEXT, so the body repeats it."""
+    app = FastAPI()
+
+    @app.post("/register")
+    def register(manifest: _Manifest):
+        return {}
+
+    answer = TestClient(app).post("/register", json={"verb_iri": TEXT})
+    assert answer.status_code == 422 and json.dumps(TEXT)[1:-1] in answer.text
+    return answer.text
+
+
+@pytest.mark.parametrize("register", [_engine, _presentation], ids=["an-engine", "a-presentation"])
+def test_a_malformed_registration_and_a_refusal_do_not_share_a_reason(startup, register):
+    refusal = json.dumps({"detail": {"status": "rejected", "missing": [TEXT]}}, separators=(",", ":"))
+    said = {}
+    for case, body in (("malformed", _a_malformed_answer()), ("refused", refusal)):
+        ran = startup(register, (422, body))
+        for line in ran.lines:
+            _clean("a startup line", line)
+        outcome = [x for x in ran.lines if "UNREGISTERED" in x or "NOT registered" in x]
+        assert len(outcome) >= 1 and ran.recorded in outcome[-1], ran.lines
+        said[case] = ran.recorded
+    assert mr._MALFORMED in said["malformed"] and mr._REFUSED not in said["malformed"]
+    assert mr._REFUSED in said["refused"] and mr._MALFORMED not in said["refused"]
+    assert "may be older than this engine" in said["malformed"], "the hint an operator needs"
+
+
+def test_a_text_that_is_not_valid_utf8_is_still_marked():
+    """Raising here would end the retry thread: the mark is made in the retry loop's own `except` arm."""
+    assert mr.failure_mark(ValueError(f"{TEXT} \ud800")).startswith("ValueError sha8=")
 
 
 def test_a_presentations_line_names_the_repair(startup):

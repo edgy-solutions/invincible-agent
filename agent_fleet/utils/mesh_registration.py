@@ -208,18 +208,19 @@ def registration_is_ready() -> bool:
 # when a registration fails print that same value.
 _NO_ANSWER = "no answer"
 _REFUSED = "the registrar refused it"
+_MALFORMED = "the registrar rejected it as malformed; the registrar may be older than this engine"
 _ATTEMPT_FAILED = "an attempt failed"
 _NO_TOKEN = "no token from the login service"
 _NOT_REACHED = "the registrar could not be reached"
 _NOT_TAKEN = "the registrar did not take it"
 _UNLISTED = "failed"
-_REG_REASONS = (_NO_ANSWER, _REFUSED, _ATTEMPT_FAILED, _NO_TOKEN, _NOT_REACHED, _NOT_TAKEN,
+_REG_REASONS = (_NO_ANSWER, _REFUSED, _MALFORMED, _ATTEMPT_FAILED, _NO_TOKEN, _NOT_REACHED, _NOT_TAKEN,
                 _UNLISTED)
 
 
 def failure_mark(cause: BaseException | str, kind: str = "") -> str:
     """The exception's type and the first 8 hex of the sha256 of its text, never the text.
-    A cause that is already text has no type of its own; ``kind`` is the one it reports."""
+    A cause that is already text has no type of its own; ``kind`` is what it reports instead."""
     text = str(cause)
     sha8 = hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest()[:8]
     if isinstance(cause, BaseException):
@@ -227,19 +228,33 @@ def failure_mark(cause: BaseException | str, kind: str = "") -> str:
     return f"{kind} sha8={sha8}".lstrip()
 
 
-#: The two results whose words the SDK transport opens with its own phrase and the exception's
-#: type. Nothing after the type is read.
+#: The results whose words the SDK transport opens with its own phrase and then the exception's type.
+#: Nothing after the type is read.
 _TRANSPORT_SAID = (
     (re.compile(r"mint failed: ([A-Za-z_]\w*)"), _NO_TOKEN),
     (re.compile(r"registrar unreachable: ([A-Za-z_]\w*)"), _NOT_REACHED),
 )
 
 
+#: How a 422 opens: with a list of fields when the registrar could not read the registration (its web
+#: framework answers), with an object when it read it and refused it. Nothing after the bracket is read.
+_REJECTED = (
+    (re.compile(r'registrar rejected 422 \(Contract D\): \{"detail":\s*\['), _MALFORMED),
+    (re.compile(r'registrar rejected 422 \(Contract D\): \{"detail":\s*\{'), _REFUSED),
+)
+
+
 def _why_unregistered(status_code: int | None, said: str) -> tuple[str, str]:
-    """(a reason from the list, the exception's type or "") for a registration the transport
-    reports as not done. A 422's words are the registrar's, so they are not read at all."""
+    """(a reason from the list; the exception's type, `status=<code>` or "") for a registration the
+    transport reports as not done. The code is the answer's own number, never read out of `said`: it
+    tells a refused credential (401, 403), of which no other line says anything, from a registrar in
+    trouble. Of a 422 only its shape is read: the words in it are the registrar's."""
     if status_code == 422:
-        return _REFUSED, ""
+        for opening, reason in _REJECTED:
+            if opening.match(said):
+                return reason, ""
+    if status_code is not None:
+        return _NOT_TAKEN, f"status={int(status_code)}"
     for opening, reason in _TRANSPORT_SAID:
         found = opening.match(said)
         if found:
@@ -249,7 +264,10 @@ def _why_unregistered(status_code: int | None, said: str) -> tuple[str, str]:
 
 class _NoExceptionText(logging.Filter):
     """The SDK transport logs each failed attempt with the exception itself. The attempt keeps
-    its line, with the type and the sha8 in the exception's place."""
+    its line, with the type and the sha8 in the exception's place.
+
+    INTERIM: it goes when the pin moves to an SDK whose `registration_transport` prints a reason,
+    the type and the sha8 in its "(attempt n/m)" lines itself (lane sdk's, saf's ruling)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):
@@ -950,7 +968,21 @@ _REPAIRS = {
 }
 
 
+class _NotRegistered(tuple):
+    """``(reason_class, detail)``, with what the transport answered beside it: the status code as a
+    number and its words. A caller that unpacks the pair sees no difference."""
+    status_code: int | None = None
+    said: str = ""
+
+
 def _classify_gateway_refusal(status_code, reason: str):
+    """`_reason_class`'s pair, carrying the status code and the words it was made from."""
+    outcome = _NotRegistered(_reason_class(status_code, reason))
+    outcome.status_code, outcome.said = status_code, reason or ""
+    return outcome
+
+
+def _reason_class(status_code, reason: str) -> tuple[str, str]:
     """Name the reason CLASS for a failed gateway registration.
 
     Returns ``(reason_class, detail)``. One symptom — rendersAs stays 0 — with
@@ -1195,10 +1227,7 @@ def register_presentation_to_mesh(
         #       network or the credential.
         reason_class, detail = outcome
         refused = reason_class == "gateway-rejected-REFUSED"
-        if reason_class == "gateway-unreachable":  # `_classify_gateway_refusal`'s own sentence
-            why, kind = _why_unregistered(None, detail.partition(" Detail: ")[2])
-        else:  # both of the others are a 422
-            why, kind = _why_unregistered(422, detail)
+        why, kind = _why_unregistered(getattr(outcome, "status_code", None), getattr(outcome, "said", ""))
         recorded = _record(name, _REG_FAILED if refused else _REG_RETRYING, why, cause=detail, kind=kind)
         logger.warning(
             "⚠️  presentation %s was NOT registered — reason class: %s. REPAIR: %s. "
