@@ -8,8 +8,9 @@ The module imports the SDK and the standard library only, so an engine image tha
 passed in.
 
 **There is no default gate.** The owner declares each label it reads together with the property that
-names an entity and the function that decides who may read it. A node is returned only when every
-label it carries is declared and every one of those gates passes. One undeclared label hides it.
+names an entity and the function that decides who may read it, and one gate over the labels
+themselves. A node is returned only when every label it carries is declared, the person may read
+that label, and that label's gate passes the node. One label that fails hides it.
 """
 from __future__ import annotations
 
@@ -37,7 +38,8 @@ from iagent_mesh.results import MeshResult
 
 FIND, CLOSURE, HAS_NEIGHBOURS = ROUTE_READ_OPERATIONS
 
-#: Given the person and some identities of one label, returns the ones the person may read.
+#: Given the person and some identities of one label, returns the ones the person may read. The
+#: label gate has the same shape and is given labels instead.
 Gate = Callable[[Initiator, Sequence[str]], Collection[str]]
 
 #: Names go into the Cypher text, where a parameter cannot stand, so only plain ones are accepted.
@@ -76,10 +78,56 @@ class _Node:
 
 
 @dataclass
-class _Withheld:
-    """The nodes one call gated out. Each counts once, however often the call met it."""
+class Call:
+    """One read by one person: the labels they may read, and the nodes it gated out. A node counts
+    once, however often the read met it."""
 
-    eids: set[str] = field(default_factory=set)
+    labels: frozenset[str]
+    withheld: set[str] = field(default_factory=set)
+
+
+def one_read(
+    driver: Any, audit: Callable[[RedactionRecord], None], who: Initiator, op: str,
+    read: Callable[[Any, Call], MeshResult],
+    *,
+    label_gate: Gate, declared: Collection[str], needs: Collection[str] = (),
+    if_refused: MeshResult | None = None,
+) -> MeshResult:
+    """Ask which declared labels the person may read, run `read` in one read-only transaction, and
+    record how many nodes it gated out.
+
+    The label gate is asked first, about every declared label, so what it is asked never depends on
+    what the store holds. If it raises, the read is `failed` and the store is never asked: during an
+    authorizer outage an identity that exists and one that does not answer the same. The store is
+    also never asked when the person may read no declared label, or not every one the read `needs`.
+    The answer is then `if_refused`, by default `empty`.
+
+    Every read that ended is recorded, with a count of 0 when nothing was gated out. If the sink
+    were called only for a hidden node, then during its outage a hidden node would answer `failed`
+    and an absent one `empty`, which would tell the person that the hidden one exists.
+
+    `unreachable` means no transaction could be opened. Anything else that raises is `failed`, a
+    gate or an audit sink included, so neither can let an answer through. The detail names only the
+    exception's type: its text could quote an identity that was hidden.
+    """
+    if driver is None:
+        return MeshResult.unreachable(f"{op}: no Neo4j driver is configured")
+    ends = MeshResult.failed
+    try:
+        call = Call(labels=frozenset(label_gate(who, sorted(declared))) & frozenset(declared))
+        if call.labels and call.labels.issuperset(needs):
+            ends = MeshResult.unreachable
+            with (driver.session(default_access_mode="READ") as session,
+                  session.begin_transaction() as tx):
+                ends = MeshResult.failed
+                result = read(tx, call)
+        else:
+            result = MeshResult.empty() if if_refused is None else if_refused
+        audit(RedactionRecord(subject=who.subject, operation=op,
+                              redacted_count=len(call.withheld)))
+        return result
+    except Exception as exc:  # noqa: BLE001 (whatever the store, a gate or the sink raises)
+        return ends(f"{op}: {type(exc).__name__}")
 
 
 class Neo4jRouteReads:
@@ -92,6 +140,7 @@ class Neo4jRouteReads:
         *,
         driver: Any,
         entities: Mapping[str, RouteEntity],
+        label_gate: Gate,
         audit: Callable[[RedactionRecord], None],
         cursor_key: bytes,
         result_cap: int,
@@ -99,7 +148,11 @@ class Neo4jRouteReads:
         order_properties: Mapping[str, Sequence[str]],
         closure_depths: Mapping[str, int],
     ) -> None:
-        """`cursor_key` signs cursors. Processes that serve each other's cursors need the same key.
+        """`label_gate` says which of the declared labels the person may read. Every read asks it
+        first, so it has to put a real question to the authorizer the other gates use. One that
+        answers by itself would let an authorizer outage show which identities exist.
+
+        `cursor_key` signs cursors. Processes that serve each other's cursors need the same key.
         A key made at start-up is enough for one process, whose cursors then end with it."""
         if not entities:
             raise ValueError("entities: declare at least one label")
@@ -129,6 +182,7 @@ class Neo4jRouteReads:
         self.CLOSURE_DEPTHS = MappingProxyType(dict(closure_depths))
         self._driver = driver
         self._entities = dict(entities)
+        self._label_gate = label_gate
         self._audit = audit
         self._cursor_key = bytes(cursor_key)
         self._keys = ", ".join(f".{k}" for k in sorted({e.key for e in entities.values()}))
@@ -169,13 +223,13 @@ class Neo4jRouteReads:
             + f"RETURN {self._node('n')}, {f'n.{order_by}' if order_by else 'null'} AS sort_value"
         )
 
-        def read(tx: Any, withheld: _Withheld) -> MeshResult:
-            passed = self._gate(initiator, self._nodes(tx, cypher, equals=wanted), withheld)
+        def read(tx: Any, call: Call) -> MeshResult:
+            passed = self._gate(initiator, self._nodes(tx, cypher, equals=wanted), call)
             uris = dict.fromkeys(n.names[label] for n in _ordered(passed, label, descending))
             return self._page(initiator, FIND, query, offset,
                               [EntityIdentity(uri=u, label=label) for u in uris])
 
-        return self._answer(initiator, FIND, read)
+        return self._answer(initiator, FIND, read, needs=[label])
 
     def closure(
         self,
@@ -197,8 +251,8 @@ class Neo4jRouteReads:
             f"RETURN DISTINCT elementId(n) AS source, {self._node('m')}"
         )
 
-        def read(tx: Any, withheld: _Withheld) -> MeshResult:
-            starts = self._starts(tx, initiator, [from_identity], withheld)
+        def read(tx: Any, call: Call) -> MeshResult:
+            starts = self._starts(tx, initiator, [from_identity], call)
             frontier = {eid: from_identity for eid in starts.get(from_identity, ())}
             seen = set(frontier)  # every node with the start's identity, so it is never a step
             steps: dict[str, ClosureStep] = {}
@@ -215,7 +269,7 @@ class Neo4jRouteReads:
                     via[node.eid] = min(via.get(node.eid, came_from), came_from)
                 seen.update(met)
                 frontier = {}
-                for node in sorted(self._gate(initiator, met.values(), withheld),
+                for node in sorted(self._gate(initiator, met.values(), call),
                                    key=lambda n: (n.uri, via[n.eid])):
                     frontier[node.eid] = node.uri
                     if node.uri not in steps:
@@ -253,14 +307,14 @@ class Neo4jRouteReads:
             f"RETURN DISTINCT elementId(n) AS source, {self._node('m')}"
         )
 
-        def read(tx: Any, withheld: _Withheld) -> MeshResult:
-            starts = self._starts(tx, initiator, asked, withheld)
+        def read(tx: Any, call: Call) -> MeshResult:
+            starts = self._starts(tx, initiator, asked, call)
             if not starts:
                 return MeshResult.empty()
             edges = self._edges(tx, cypher, relationship=relationship, to_label=to_label,
                                 eids=sorted(eid for eids in starts.values() for eid in eids))
             near = {node.eid: node for _, node in edges}
-            readable = {n.eid for n in self._gate(initiator, near.values(), withheld)}
+            readable = {n.eid for n in self._gate(initiator, near.values(), call)}
             with_one = {source for source, node in edges if node.eid in readable}
             return MeshResult.answered([
                 NeighbourCheck(uri=u, has_neighbour=bool(with_one & starts[u]))
@@ -269,36 +323,14 @@ class Neo4jRouteReads:
 
         return self._answer(initiator, HAS_NEIGHBOURS, read)
 
-    # ── the one place a read meets the driver ───────────────────────────────────────────────
+    # ── reading the store ───────────────────────────────────────────────────────────────────
 
     def _answer(
-        self, who: Initiator, op: str, read: Callable[[Any, _Withheld], MeshResult]
+        self, who: Initiator, op: str, read: Callable[[Any, Call], MeshResult],
+        needs: Collection[str] = (),
     ) -> MeshResult:
-        """Run `read` in one read-only transaction, and record how many nodes it gated out.
-
-        Every read that ran is recorded, with a count of 0 when nothing was gated out. If the sink
-        were called only for a hidden node, then during its outage a hidden node would answer
-        `failed` and an absent one `empty`, which would tell the person that the hidden one exists.
-
-        `unreachable` means no transaction could be opened. Anything raised after that is `failed`,
-        a gate or an audit sink that raises included, so neither can let an answer through. The
-        detail names only the exception's type: its text could quote an identity that was hidden.
-        """
-        if self._driver is None:
-            return MeshResult.unreachable(f"{op}: no Neo4j driver is configured")
-        opened = False
-        try:
-            withheld = _Withheld()
-            with (self._driver.session(default_access_mode="READ") as session,
-                  session.begin_transaction() as tx):
-                opened = True
-                result = read(tx, withheld)
-            self._audit(RedactionRecord(subject=who.subject, operation=op,
-                                        redacted_count=len(withheld.eids)))
-            return result
-        except Exception as exc:  # noqa: BLE001 (whatever the store, a gate or the sink raises)
-            why = f"{op}: {type(exc).__name__}"
-            return MeshResult.failed(why) if opened else MeshResult.unreachable(why)
+        return one_read(self._driver, self._audit, who, op, read, label_gate=self._label_gate,
+                        declared=self._entities, needs=needs)
 
     def _node(self, var: str) -> str:
         """The columns that identify the node `var`."""
@@ -324,7 +356,7 @@ class Neo4jRouteReads:
         return [(row["source"], self._read_node(row)) for row in rows]
 
     def _starts(
-        self, tx: Any, who: Initiator, uris: Sequence[str], withheld: _Withheld
+        self, tx: Any, who: Initiator, uris: Sequence[str], call: Call
     ) -> dict[str, set[str]]:
         """The element ids behind each identity in `uris` that exists and may be read. If two nodes
         share an identity, both have to pass."""
@@ -334,7 +366,7 @@ class Neo4jRouteReads:
             for label, entity in self._entities.items()
         )
         nodes = self._nodes(tx, cypher, uris=list(uris))
-        readable = {n.eid for n in self._gate(who, nodes, withheld)}
+        readable = {n.eid for n in self._gate(who, nodes, call)}
         found: dict[str, set[str]] = {}
         for node in nodes:
             found.setdefault(node.asked, set()).add(node.eid)
@@ -342,18 +374,18 @@ class Neo4jRouteReads:
 
     # ── the gate ────────────────────────────────────────────────────────────────────────────
 
-    def _gate(self, who: Initiator, nodes: Iterable[_Node], withheld: _Withheld) -> list[_Node]:
-        """The nodes this person may read. A node with several labels has to pass the gate of each.
+    def _gate(self, who: Initiator, nodes: Iterable[_Node], call: Call) -> list[_Node]:
+        """The nodes this person may read. A node with several labels has to pass for each of them.
         One with no `names` is hidden."""
         nodes = list(nodes)
-        readable: dict[str, set[str]] = {}
+        passed = [n for n in nodes if n.names and call.labels.issuperset(n.names)]
         for label, entity in self._entities.items():
-            uris = sorted({n.names[label] for n in nodes if label in n.names})
+            uris = sorted({n.names[label] for n in passed if label in n.names})
             if uris:
-                readable[label] = set(entity.may_read(who, uris))
-        passed = [n for n in nodes
-                  if n.names and all(uri in readable[label] for label, uri in n.names.items())]
-        withheld.eids |= {n.eid for n in nodes} - {n.eid for n in passed}
+                readable = set(entity.may_read(who, uris))
+                passed = [n for n in passed
+                          if label not in n.names or n.names[label] in readable]
+        call.withheld |= {n.eid for n in nodes} - {n.eid for n in passed}
         return passed
 
     # ── pages and cursors ───────────────────────────────────────────────────────────────────

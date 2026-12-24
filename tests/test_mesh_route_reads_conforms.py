@@ -139,13 +139,17 @@ def _may_read(who, uris):
     return [u for u in uris if who.subject == "bob" or u not in HIDDEN]
 
 
+def _every_label(who, labels):
+    return labels
+
+
 def _reads(store=None, *, audit=None, gate=_may_read, node_gate=None, cursor_key=KEY, **over):
     audit = [] if audit is None else audit
     args = {
         "driver": _Store() if store is None else store,
         "entities": {"Item": RouteEntity("id", gate), "Party": RouteEntity("uri", gate),
                      "Node": RouteEntity("uri", node_gate or gate)},
-        "audit": audit.append, "cursor_key": cursor_key, "result_cap": 2,
+        "label_gate": _every_label, "audit": audit.append, "cursor_key": cursor_key, "result_cap": 2,
         "match_properties": {"Item": ("key", "color", "tag")},
         "order_properties": {"Item": ("rank",)},
         "closure_depths": {"DEPENDS_ON": 3},
@@ -361,6 +365,7 @@ SECRET = RuntimeError("could not check 'hidden'")
     (lambda: _reads(_Store(run_raises=SECRET)), "failed"),
     (lambda: _reads(gate=_raise(SECRET)), "failed"),
     (lambda: _reads(gate=lambda who, uris: True), "failed"),
+    (lambda: _reads(label_gate=lambda who, labels: True), "failed"),
     (_reads, "answered"),
 ])
 def test_what_each_failure_answers(reads, outcome):
@@ -395,6 +400,66 @@ def test_a_sink_outage_answers_every_start_alike(read, start):
     result = read(down, start)
     assert (result.outcome, result.detail.split(": ")[1], list(result.rows)) == (
         "failed", "RuntimeError", [])
+
+
+#: Every read, of something that is there, something hidden from Alice and something absent.
+READS = {
+    **{f"{name}, {start}": (lambda r, u=uri, f=f: f(r, u)) for start, uri in STARTS.items()
+       for name, f in {
+           "has_neighbours": lambda r, u: r.has_neighbours(ALICE, from_identities=[u]),
+           "closure": lambda r, u: r.closure(ALICE, from_identity=u, relationship="DEPENDS_ON"),
+       }.items()},
+    **{f"find, {what}": (lambda r, e=equals: r.find(ALICE, label="Item", equals=e))
+       for what, equals in {"found": {"key": "K1"}, "hidden": {"key": "K2"},
+                            "absent": {"key": "none"}}.items()},
+}
+
+
+@pytest.mark.parametrize("read", READS.values(), ids=READS)
+def test_an_authorizer_outage_answers_every_read_alike_and_the_store_is_never_asked(read):
+    store = _Store()
+    result = read(_reads(store, gate=_raise(SECRET), label_gate=_raise(SECRET)))
+    assert (result.outcome, result.detail.split(": ")[1], list(result.rows)) == (
+        "failed", "RuntimeError", [])
+    assert (store.transactions, store.runs) == (0, [])
+
+
+@pytest.mark.parametrize("name", [n for n in READS if "absent" in n])
+def test_what_is_absent_is_empty_while_the_authorizer_answers(name):
+    """Control for the test above."""
+    assert READS[name](_reads()).outcome == "empty"
+
+
+@pytest.mark.parametrize("read", READS.values(), ids=READS)
+def test_the_label_gate_is_asked_once_about_every_declared_label(read):
+    asked = []
+    read(_reads(label_gate=lambda who, labels: asked.append((who, list(labels))) or labels))
+    assert asked == [(ALICE, ["Item", "Node", "Party"])]
+
+
+@pytest.mark.parametrize("read", READS.values(), ids=READS)
+@pytest.mark.parametrize("may", [[], ["Actor"]], ids=["none", "an undeclared one"])
+def test_a_person_who_may_read_no_declared_label_gets_nothing_and_a_record(read, may):
+    store, audit = _Store(), []
+    result = read(_reads(store, audit=audit, label_gate=lambda who, labels: may))
+    assert (result.outcome, store.transactions) == ("empty", 0)
+    assert [count for _, _, count in _counts(audit)] == [0]
+
+
+def test_find_does_not_ask_the_store_about_a_label_the_person_may_not_read():
+    store = _Store()
+    reads = _reads(store, label_gate=lambda who, labels: ["Party", "Node"])
+    assert reads.find(ALICE, label="Item", equals={"key": "K1"}).outcome == "empty"
+    assert store.transactions == 0
+
+
+@pytest.mark.parametrize("may", [["Party"], ["Node"]])
+def test_a_node_is_hidden_when_one_of_its_labels_may_not_be_read(may):
+    """`both` is a Party and a Node, and its own gates pass it."""
+    audit: list = []
+    reads = _reads(audit=audit, label_gate=lambda who, labels: may)
+    assert reads.has_neighbours(ALICE, from_identities=["both"]).outcome == "empty"
+    assert [count for _, _, count in _counts(audit)] == [1]
 
 
 def test_every_read_that_ran_is_recorded_once_with_what_it_withheld():
