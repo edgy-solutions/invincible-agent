@@ -8,8 +8,8 @@ deciders: Platform team
 
 > ## ⚠ SLICE 2 IS IMPLEMENTED AND NOT LIVE — recorded 2026-08-30
 >
-> **`ProcessInterviewerV2` has no callers.** It is defined (`restate_analyst/main.py:2384`),
-> mounted (`:3259`), and its pure core (`spo_interview.py`) is unit-tested — and **nothing
+> **`ProcessInterviewerV2` has no callers.** It is defined (`restate_analyst/main.py::process_interviewer_v2_service`),
+> mounted (the same file's `app.mount("/restate", …)`), and its pure core (`spo_interview.py`) is unit-tested — and **nothing
 > dispatches to it**. `src/iagent/gateway.py` drives **V1** (`ProcessInterviewer`), the
 > BPMN-era interview whose machinery V2's own docstring says it supersedes. The supersession
 > happened in the code and not on the wire.
