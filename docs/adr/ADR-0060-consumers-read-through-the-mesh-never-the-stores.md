@@ -82,27 +82,27 @@ every consumer.
   (`promotion.ingest_id_for`). That is the same form as the training `Course.id`. A duplicate
   arrival gets a uuid4 row (`ingest_status.py`), and the bytes keep one id.
 - **`artifacts[]`.** `GET /ingest/{id}/status` returns what promotion produced
-  (`_ingest_status_body`, gateway.py:11676). The entries come from
+  (`gateway.py::_ingest_status_body`). The entries come from
   `artifact_reads.CASE_ARTIFACTS_CYPHER` and are filtered by `is_entitled`. As ruled 2026-10-16,
   `[]` means none or none visible, and `null` means unknown.
-- **One artifact by id.** `GET /artifacts/{artifact_id}` (gateway.py:6703) reads through the SDK's
-  `MeshArtifacts.get` and applies the origin rule (`_origin_visible_to_caller`, :6542).
-  `MeshArtifacts.list_by_kind` exists in the SDK (interfaces.py:912), but no route serves it.
+- **One artifact by id.** `GET /artifacts/{artifact_id}` (`gateway.py::get_artifact`) reads through the SDK's
+  `MeshArtifacts.get` and applies the origin rule (`gateway.py::_origin_visible_to_caller`).
+  `MeshArtifacts.list_by_kind` exists in the SDK (`interfaces.py`), but no route serves it.
 - **Verbs.** Every registered engine verb is `mesh:`-prefixed, so by ADR-0005's rule there are
   zero domain verbs. Declared-query verbs (`policy/overlays/*/verbs/*.yaml`, served by engine-o's
   `POST /declared_query`) are hand-written per question. The SDK has no verb descriptor type;
-  `MeshGraph.providers_for(verb)` (:298) and `verbs_for(subject)` (:335) discover verbs, but no
+  `MeshGraph.providers_for(verb)` and `verbs_for(subject)` discover verbs, but no
   type describes a verb.
 - **No persistence descriptor.** A content kind's row (`ContentKindRegistration`, SDK
   `ingest.py`) declares `outputs` (classes), `identity_field`, `parent_link_field`,
   `id_namespaces`, `domain`, `review_shape` and `label`. It does not say which store holds an
   output, which fields a reader may see, or how its instances nest.
 - **The origin rule.** `visible_by_origin(viewer_domains, owner_domain, program, table,
-  is_program_member)` (`agent_fleet/utils/origin_entitlement.py:129`) is THE one rule. It has two
+  is_program_member)` (`agent_fleet/utils/origin_entitlement.py::visible_by_origin`) is THE one rule. It has two
   callers: the BFF's artifact and answer-body reads, and engine-o's notice parts. One seal holds
   them to one rule (`tests/security/test_one_origin_rule_both_callers.py`). It is not in the SDK.
 - **No search applies origin.** `/search_predicates` filters by domain only, and
-  `MeshVectors.nominate` (:774) has no origin parameter. No `/documents` or `/search` route
+  `MeshVectors.nominate` has no origin parameter. No `/documents` or `/search` route
   exists, and there is no list route for `/artifacts`.
 
 ## Decision

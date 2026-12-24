@@ -93,7 +93,11 @@ def pg(monkeypatch):
     return rec
 
 
-def _client(authz_id):
+def _client(authz_id, monkeypatch):
+    # The app's lifespan starts the ingest watchdog, whose first tick runs in a thread. Now and then it landed
+    # after `pg` was in place, and its statements were read as the route's. Off, only the route speaks.
+    monkeypatch.setenv("INGEST_RECEIVED_TIMEOUT_SECONDS", "0")
+    monkeypatch.setenv("INGEST_EXTRACTING_TIMEOUT_SECONDS", "0")
     user = type("U", (), {"authz_id": authz_id, "id": authz_id, "sub": authz_id,
                           "email": authz_id, "persona": None, "entitled_domains": [],
                           "is_authenticated": True})()
@@ -104,13 +108,13 @@ def _client(authz_id):
 
 
 @pytest.fixture
-def alice():
-    yield from _client("alice")
+def alice(monkeypatch):
+    yield from _client("alice", monkeypatch)
 
 
 @pytest.fixture
-def nobody():
-    yield from _client("nobody")
+def nobody(monkeypatch):
+    yield from _client("nobody", monkeypatch)
 
 
 def _ids(resp):
@@ -168,6 +172,10 @@ def test_a_malformed_cursor_is_422_invalid_cursor(alice, pg, cursor):
     assert r.status_code == 422
     assert r.json()["detail"] == {"error": "invalid_cursor"}
     assert pg.log == []
+
+
+def test_the_watchdog_is_off_while_these_tests_read_the_log(alice):
+    assert gateway._start_ingest_watchdog() is None
 
 
 def test_a_caller_with_no_drops_gets_an_empty_page_not_404(nobody, pg):
