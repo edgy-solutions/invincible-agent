@@ -208,7 +208,5 @@ ADR-0063-field-kinds-from-openddil.md	test_no_automated_path_clears_safety_criti
 ADR-0063-field-kinds-from-openddil.md	tests/safety/test_fracas_cards_conform.py:116	1
 ADR-0063-field-kinds-from-openddil.md	tests/safety/test_no_automated_path_clears_safety_critical.py:3-4	1
 ADR-0063-field-kinds-from-openddil.md	values.yaml:671	2
-ADR-0068-the-edge-tier-profiles-a-case-journal-one-owning-tier-per-step.md	human_tasks.py:745	1
-ADR-0068-the-edge-tier-profiles-a-case-journal-one-owning-tier-per-step.md	human_tasks.py:854	1
 README.md	gateway.py:1441-1456	1
 README.md	presentation_agent/main.py:474	1
