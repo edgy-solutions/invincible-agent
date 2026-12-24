@@ -27,7 +27,7 @@ for _p in (REPO, REPO / "src", REPO / "scripts"):
 
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from agent_fleet.finance_agent import measure_verbs, measures  # noqa: E402
-from agent_fleet.finance_agent.seed import build_seed  # noqa: E402
+from agent_fleet.finance_agent.seed import PROGRAM_ID, build_seed  # noqa: E402
 
 SEED_DIR = REPO / "policy" / "measure_verbs"
 SHIPPED = SEED_DIR / "fin_variance_drivers.yaml"
@@ -67,7 +67,7 @@ def test_the_rulings_example_sentence_byte_for_byte():
 # -- end to end ---------------------------------------------------------------------------------
 
 def _envelope(**params):
-    return engine._measure_envelope(VERB, {"program_id": "NP-MERIDIAN", **params},
+    return engine._measure_envelope(VERB, {"program_id": PROGRAM_ID, **params},
                                     caller="alice@example.com")
 
 
@@ -76,7 +76,7 @@ def test_the_ranking_serves_its_total_and_the_envelope_restates_it():
     rows = env["rows"]
     assert len(rows) > 2, "this seal would pass vacuously on a one-row ranking"
     state = build_seed()
-    wps = {w.wp_id for c in state.accounts_of("NP-MERIDIAN") for w in state.packages_of(c.ca_id)}
+    wps = {w.wp_id for c in state.accounts_of(PROGRAM_ID) for w in state.packages_of(c.ca_id)}
     total = measures._variance("cost", *measures._totals_exact(state, wps, None))
     for r in rows:
         assert Decimal(r["variance_total_exact"]) == total

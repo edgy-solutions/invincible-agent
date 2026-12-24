@@ -55,8 +55,9 @@ never guessed, and never emitted empty to look present (an empty list claims "th
   ``failed``, else ``attached`` when its state is ``attached``, else ``running``.
 
 ``episode_id`` / ``episode_id_source``: the SOURCE SYSTEM's id for the episode, as the event
-  carried it at the trigger's declared ``episode_id`` fact (source ``event``); else the platform's
-  ``episode`` key (source ``derived``); ``None`` for both when the case has no episode.
+  carried it at the trigger's declared ``episode_id`` fact (source ``event``); else the id CM's own
+  rule gives the episode's facts (source ``derived``); ``None`` for both when the case has no
+  episode. A case opened before that rule keeps the ``ep-`` key it was served, also ``derived``.
 
 ``predecessor``: the closed case this one follows on its episode; ``None`` when it has none.
 

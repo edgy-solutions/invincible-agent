@@ -3875,25 +3875,37 @@ def _resolve_export_answers(artifact_ids: list[str], user_id: str) -> list[dict]
 
 
 def _read_export_records(artifact_ids: list[str], user_id: str) -> list:
-    """The `_ARTIFACT_BY_ID_CYPHER` record of each id, owner-checked: 404 for one that does not
-    resolve (refused, never dropped), 503 when the store is down."""
+    """The record of each id, read through `GatewayArtifacts.get` (the SDK's `MeshArtifacts`): 404
+    for one that does not resolve (refused, never dropped), 503 when the store is down.
+
+    OWNER ONLY: the delegate map passed is empty, so the adapter's seeding-delegate arm admits
+    nobody. An export has never been open to a delegate, and `GET /artifacts/{id}` is."""
+    from iagent_mesh import Initiator
+
+    from .artifact_reads import ANSWER_ARTIFACT_KIND, GatewayArtifacts
+
+    owned = GatewayArtifacts(neo4j_driver, dict)
     records: list = []
     for artifact_id in artifact_ids:
-        try:
-            with neo4j_driver.session() as session:
-                rec = session.run(
-                    _ARTIFACT_BY_ID_CYPHER, artifact_id=artifact_id, user_id=user_id
-                ).single()
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("export answer read failed for %s: %s", artifact_id, exc)
-            raise HTTPException(status_code=503, detail="artifact store unavailable") from exc
+        rows: tuple = ()
+        # `Initiator` refuses a blank subject. Nobody owns an artifact under one, so: not found.
+        if (user_id or "").strip():
+            try:
+                rows = owned.get(
+                    Initiator(subject=user_id, kind="person"),
+                    kind=ANSWER_ARTIFACT_KIND, id=artifact_id,
+                ).rows
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("export answer read failed for %s: %s", artifact_id, exc)
+                raise HTTPException(
+                    status_code=503, detail="artifact store unavailable") from exc
 
-        if not rec or not rec.get("is_owner"):
+        if not rows:
             raise HTTPException(
                 status_code=404,
                 detail={"reason": "answer_not_found", "artifact_id": artifact_id},
             )
-        records.append(rec)
+        records.append(rows[0])
     return records
 
 
@@ -4459,7 +4471,7 @@ async def _export_plan_answers(
 
     The answers whose verb is in the profile's `kinds` are rendered by engine-cost's
     `/answers_export`; the rest are refused by name, as `_refused_entries` shapes them. The
-    rows come from the same `_ARTIFACT_BY_ID_CYPHER` records the board resolved from.
+    rows come from the same `_read_export_records` records the board resolved from.
     """
     from agent_fleet.utils import answer_exports as _ae
     try:
@@ -9526,9 +9538,8 @@ def _accumulated_slots(artifact_id: str, user_id: str) -> dict:
 
 
 # The statement lives beside the MeshArtifacts implementation that reads it; it now also returns
-# `seeded_by` (ADR-0041 §8.1). `_resolve_export_answers` still reads it owner-only: an export is a
+# `seeded_by` (ADR-0041 §8.1). `_read_export_records` still reads it owner-only: an export is a
 # disclosure act, and ADR-0047 §5.1's seeding-delegate rule is a READ rule, not an export one.
-from .artifact_reads import ARTIFACT_BY_ID_CYPHER as _ARTIFACT_BY_ID_CYPHER  # noqa: E402
 from . import artifact_reads  # noqa: E402
 
 # ── Origin entitlement (architect ruling, 2026-10-02) ──────────────────────────────
@@ -13300,6 +13311,10 @@ async def _stream_direct_outcome(
 
     # ── THE RENDER. Engine F, with the SAME request body the run builds. ────────────────
     _expert = outcome.engine_response or {}
+    # WHAT COMPUTED THESE FIGURES, kept with the answer (ADR-0053 §5): a later re-run compares it. It
+    # is recorded HERE because the render returns only components, so nothing downstream carries it.
+    if _by := _computed_by(_expert):
+        bundle["resolved_intent"] = {**(bundle.get("resolved_intent") or {}), **_by}
 
     # ── THE `review_request` CONSUMER'S CALL SITE (R-076) ───────────────────────────────
     #
@@ -14252,7 +14267,7 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
         "subject": ri["subject_uri"], "instance_id": ri.get("subject_instance_id") or "",
         "settings": settings, "composed": composed, "cell": cell,
         "refused_slots": ri["refused_slots"] if isinstance(ri.get("refused_slots"), list) else [],
-        "stored_method": _method_of(ri, ro), "question_text": rec.get("question_text") or "",
+        "stored_method": _computed_by(ri), "question_text": rec.get("question_text") or "",
         # The caller's authorization identity, the value `orchestrate` hands the normal stream as
         # `user_email`. It travels in the context so the stream generator's own hop table is unchanged.
         "caller": current_user.authz_id,
@@ -14261,23 +14276,33 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
     }
 
 
-def _method_of(resolved_intent, rendered_output) -> dict | None:
-    """The `method` an answer carries (`version`, `module_sha256`), or None when it has none."""
-    for src in (resolved_intent, rendered_output):
-        m = src.get("method") if isinstance(src, dict) else None
-        if isinstance(m, dict) and m:
-            return m
-    return None
+#: The blocks that name what computed an answer's figures, and the fields that identify it: a declared
+#: row's `method`, and a built-in's `method_module` (ADR-0053 §5). engine-cost sends both keys, but its
+#: `method` is the formula and its inputs and names no version, so only its `method_module` is kept.
+_COMPUTED_BY = {"method": ("measure_id", "name", "version", "module_sha256"),
+                "method_module": ("name", "version")}
 
 
-def _rerun_method_changed(stored: dict | None, new: dict | None) -> bool:
-    """A stored answer with no `method` has nothing to compare, so it re-runs unchecked. With
-    one, a missing or different `version` / `module_sha256` on the new run is a change."""
-    if not stored:
-        return False
-    if not isinstance(new, dict):
-        return True
-    return any(stored.get(k) != new.get(k) for k in ("version", "module_sha256"))
+def _computed_by(source) -> dict:
+    """What computed the figures in an engine's response, or in a stored `resolved_intent`. Only the
+    identifying fields: a cost `method` also carries the formula's input VALUES, and those stay with
+    the rendered answer. A block with no version identifies nothing, so it is left out."""
+    found = {}
+    for key, fields in _COMPUTED_BY.items():
+        block = source.get(key) if isinstance(source, dict) else None
+        if isinstance(block, dict) and (block.get("version") or block.get("module_sha256")):
+            found[key] = {f: block[f] for f in fields if f in block}
+    return found
+
+
+def _rerun_method_changed(stored: dict, new: dict) -> bool:
+    """Whether something else computes this measure now. Both are `_computed_by`. A stored answer that
+    names nothing has nothing to compare, so it re-runs unchecked. A declared measure's display `name`
+    may change without its computation changing; a module's `name` is part of which module it is."""
+    def identity(by: dict) -> tuple:
+        m, module = by.get("method") or {}, by.get("method_module") or {}
+        return (m.get("version"), m.get("module_sha256"), module.get("name"), module.get("version"))
+    return bool(stored) and identity(stored) != identity(new)
 
 
 def _rerun_settings(stored: dict, bindings: dict, declared: list) -> dict:
@@ -14451,8 +14476,8 @@ async def _rerun_stream(
         for ev in await _end("failed", "rerun_asked", "the re-run needs a value it was not given"):
             yield ev
         return
-    new_method = (direct.engine_response or {}).get("method") if direct.kind == direct_dispatch.ROUTED else None
-    if direct.kind == direct_dispatch.ROUTED and _rerun_method_changed(ctx["stored_method"], new_method):
+    if direct.kind == direct_dispatch.ROUTED and _rerun_method_changed(
+            ctx["stored_method"], _computed_by(direct.engine_response)):
         # HELD: the engine's result is dropped before any render, so no figure reaches the
         # stream or the store.
         for ev in await _end("measure_refused", "measure_changed",
@@ -14478,8 +14503,6 @@ async def _rerun_stream(
                              kind=direct_dispatch.STAGE_RENDERING):
             yield ev
         return
-    if isinstance(new_method, dict) and new_method:
-        _artifact_bundle["resolved_intent"]["method"] = new_method
     outcome = "applied" if _artifact_bundle["status"] == "complete" else "failed"
     _artifact_bundle["outcome"] = outcome
     yield _sse("stream_end", json.dumps(
@@ -16772,7 +16795,7 @@ async def _ingest_event_body(
 
     try:
         from agent_fleet.restate_analyst.case_routing import (  # noqa: PLC0415
-            CaseRoutingError, check_intake, episode_key, flatten, load_trigger,
+            CaseRoutingError, check_intake, episode_key, flatten, load_trigger, served_episode_id,
         )
         trigger = load_trigger(_registered_kind.seeds_workflow)
     except CaseRoutingError as exc:
@@ -17021,6 +17044,16 @@ async def _ingest_event_body(
                 "ingest_id": ingest_id,
                 "workflow": {"case_id": attached_to, "started": False, "attached": True},
             }
+
+    # A NEW CASE SERVES AN EPISODE ID, so an event no id can be named for is refused here, where its
+    # producer sees it. Only here: a repeat, or an occurrence that attached above, needs no new id.
+    try:
+        served_episode_id(trigger, flatten(facts))
+    except CaseRoutingError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "payload_refused_by_trigger", "message": str(exc)},
+        )
 
     # FIRST ARRIVAL: write the status row BEFORE opening the case -- "no case without its
     # record" -- so a write failure here must refuse rather than open a case nobody has a

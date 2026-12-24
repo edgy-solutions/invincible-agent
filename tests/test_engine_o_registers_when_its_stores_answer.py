@@ -331,3 +331,57 @@ async def test_NEO4J_UNREACHABLE_AT_BOOT_HOLDS_ONLY_THE_NOTICE_PARTS_READ(boot, 
     world["neo4j"] = True
     assert register() is True
     assert world["registered"] == [R, *W, N]
+
+
+# ── the graph's probe is the SDK's ──────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("up, line", [
+    (True, "[ontology-service] Connected to Neo4j at "),
+    (False, "[ontology-service] FAILED to connect to Neo4j: "),
+], ids=["up", "down"])
+@pytest.mark.asyncio
+async def test_THE_BOOT_LINE_SAYS_WHETHER_NEO4J_ANSWERED(boot, capsys, up, line):
+    """The line an operator greps for, one per boot, and the driver's own reason when it is down.
+    A boot that could not reach Neo4j still keeps the driver: the pool reconnects on its own."""
+    _, world = boot
+    world["neo4j"] = up
+    await world["run"]()
+    said = [ln for ln in capsys.readouterr().out.splitlines() if "to Neo4j" in ln]
+    assert len(said) == 1 and said[0].startswith(line), said
+    assert up or said[0].endswith("neo4j refused"), said
+
+
+@pytest.mark.asyncio
+async def test_A_DRIVER_THAT_CANNOT_BE_BUILT_IS_SAID_AND_DOES_NOT_STOP_THE_BOOT(
+        boot, monkeypatch, capsys):
+    """The driver's constructor raises on a URI it cannot parse. The boot goes on, and the read
+    that needs the graph is held."""
+    eo, world = boot
+    monkeypatch.setattr(eo, "_NEO4J_DRIVER", None)
+
+    def refuse(*a, **k):
+        raise ValueError("bad uri")
+    monkeypatch.setattr(eo.GraphDatabase, "driver", refuse)
+    await world["run"]()
+    assert "[ontology-service] FAILED to connect to Neo4j: bad uri" in capsys.readouterr().out
+    assert world["registered"] == [R, *W]
+
+
+def test_THE_GRAPHS_PROBE_IS_ASKED_THROUGH_THE_ADAPTER(monkeypatch):
+    """Both answers come from `MeshGraph.store_answers`, so a second way of asking the graph
+    whether it is up cannot grow back here."""
+    from iagent_mesh.interfaces import MeshResult
+
+    eo = _eo()
+    asked: list = []
+
+    def answer(self):
+        asked.append(self._driver)
+        return MeshResult.answered([{"answers": True}]) if asked[-1] == "up" \
+            else MeshResult.unreachable("store_answers: down")
+    monkeypatch.setattr(eo.Neo4jGraph, "store_answers", answer)
+    monkeypatch.setattr(eo, "_NEO4J_DRIVER", "up")
+    assert eo._neo4j_answers() is True
+    monkeypatch.setattr(eo, "_NEO4J_DRIVER", "down")
+    assert eo._neo4j_answers() is False
+    assert asked == ["up", "down"]

@@ -31,7 +31,7 @@ if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 
 from src.iagent.defs import dynamic_supervisor as ds  # noqa: E402
-from agent_fleet.ontology_service import mesh_graph  # noqa: E402
+from agent_fleet.utils import mesh_graph  # noqa: E402
 
 # The endpoint predicate, whitespace-tolerant, in the form the ruling's precedent uses.
 _PREDICATE = re.compile(r"coalesce\(\s*r\.endpoint_url\s*,\s*''\s*\)\s*<>\s*''")
@@ -66,10 +66,9 @@ def _statements(harness):
     m = harness.MAIN
     legs = m._FIND_COMPAT_VERBS_CYPHER.split("\nUNION ALL\n")
     out = {f"main._FIND_COMPAT_VERBS_CYPHER leg {i + 1}": leg for i, leg in enumerate(legs)}
-    # The served-classes statement has a second, referent-root UNION arm that matches no verb edge.
-    out["main._SERVED_CLASSES_CYPHER"] = m._SERVED_CLASSES_CYPHER.split("\nUNION\n")[0]
     out["main._OPERABLE_SUBJECTS_CYPHER"] = m._OPERABLE_SUBJECTS_CYPHER
     out["mesh_graph.VERBS_FOR_CYPHER"] = mesh_graph.VERBS_FOR_CYPHER
+    # The served-classes statement has a second, referent-root UNION arm that matches no verb edge.
     out["mesh_graph.CLASSES_WITH_A_VERB_CYPHER"] = mesh_graph.CLASSES_WITH_A_VERB_CYPHER.split(
         "\nUNION\n"
     )[0]

@@ -1,25 +1,27 @@
-"""Engine-o's `MeshGraph` implementation — named reads over Neo4j.
+"""The fleet's `MeshGraph` implementation — named reads over Neo4j.
 
-**THIS MODULE IMPORTS NO DRIVER.** The Neo4j driver is INJECTED, the same shape `mesh_vectors.py`
-and `state_sparql.py` already use here — which is why this file can be exercised by a test where
-`main.py` needs a stub harness. The driver stays in `main.py`, the one place engine-o is entitled
-to hold one.
+**THIS MODULE IMPORTS NO DRIVER.** The Neo4j driver is INJECTED, the same shape as `mesh_vectors.py`
+beside it and engine-o's `state_sparql.py` — which is why this file can be exercised by a test where
+engine-o's `main.py` needs a stub harness. Engine-o's driver stays in its `main.py`, the one place
+that engine is entitled to hold one.
 
 **READ-ONLY, AND THAT IS RULED RATHER THAN OMITTED.** The SDK's Protocol says it outright: the
 substrate-read inventory found *zero* Neo4j writes in engine-o — the registrar writes, and state
 writes go through the mesh writer with `DERIVED_FROM`. A write half added "for symmetry" would mint
 a surface whose only caller does not exist. The fleet write census agrees from the other side: of
-88 write sites, none in this engine.
+88 write sites, none in engine-o.
 
 WHAT THE CONTRACT ASKS FOR, and where each part lives:
 
-    identity is an argument         every operation takes `Initiator` and REFUSES `kind="service"`
+    identity is an argument         every operation takes `Initiator` and REFUSES `kind="service"`,
+                                    except a schema read the instance was built to admit
+                                    (`service_reads`, empty by default)
     the return says WHETHER         MeshResult: answered | empty | failed | unreachable
     a refusal is not a zero         a substrate that could not be asked NEVER renders as `empty`
     the caller owns its disposition an operation reports `failed`; degrading open is the CALLER's
                                     decision, written at the call site
 
-**THE CYPHER LIVES HERE AND ALSO IN `main.py`, WHICH IS A DUPLICATE UNTIL THE ROUTES MIGRATE.**
+**SOME OF THE CYPHER HERE IS ALSO IN ENGINE-O'S `main.py`, A DUPLICATE UNTIL THAT ROUTE MIGRATES.**
 Duplicate only where a wrong copy FAILS LOUDLY: `tests/test_mesh_graph_conforms.py` reads
 `main.py`'s constants by AST and asserts they still match these, so drift reds instead of producing
 two engines that answer the same question differently.
@@ -28,7 +30,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional, Sequence
 
-from iagent_mesh.interfaces import Initiator
+from iagent_mesh.interfaces import MESH_GRAPH_SERVICE_READS, Initiator
 from iagent_mesh.results import MeshResult
 
 #: The hop bound for `path`, which the Protocol signature does not carry — so the implementation
@@ -56,8 +58,7 @@ ORDER BY hops ASC
 RETURN scope.uri AS uri, scope.label AS label, hops
 """
 
-#: `ancestors_batch`'s one statement: `main.py`'s `_CLASS_CHAIN_CYPHER` with the hop bound
-#: templated. The conformance test holds the two equal at the route's own bound.
+#: `ancestors_batch`'s one statement, with the hop bound templated.
 ANCESTORS_BATCH_CYPHER = """
 MATCH (c:OntologyClass)
 WHERE c.uri IN $uris
@@ -65,7 +66,24 @@ OPTIONAL MATCH (c)-[:subClassOf*0..$MAXHOPS$]->(a:OntologyClass)
 RETURN c.uri AS uri, collect(DISTINCT a.uri) AS chain
 """
 
-#: `not_offered`'s one statement: `not_offered.py`'s `NOT_OFFERED_CYPHER`, held equal by test.
+#: `class_edges`' one statement, so nodes and edges come from the same read. Both halves return the
+#: same five columns, a node with at most one of its edges. In the walk every prefix of a path is
+#: itself a matched path, so each path's LAST edge is enough to return every edge on every path.
+#: A null `$ancestors_of` matches nothing, which is what leaves the walk out.
+CLASS_EDGES_CYPHER = """
+MATCH (n:OntologyClass) WHERE n.uri IN $uris
+OPTIONAL MATCH (n)-[r]-(m:OntologyClass)
+RETURN n.uri AS uri, labels(n) AS labels,
+       startNode(r).uri AS source, endNode(r).uri AS target, type(r) AS relationship
+UNION
+MATCH p = (s:OntologyClass {uri: $ancestors_of})-[:subClassOf*0..$MAXHOPS$]->(n:OntologyClass)
+WHERE all(c IN nodes(p) WHERE c:OntologyClass)
+WITH n, last(relationships(p)) AS r
+RETURN n.uri AS uri, labels(n) AS labels,
+       startNode(r).uri AS source, endNode(r).uri AS target, type(r) AS relationship
+"""
+
+#: `not_offered`'s one statement. One registration saying false is enough to leave the action out.
 NOT_OFFERED_CYPHER = (
     "MATCH (:OntologyClass)-[r]->(:OntologyClass) "
     "WHERE r.iri IS NOT NULL AND r.offered = false "
@@ -137,21 +155,28 @@ WHERE m.uri = $referent_root
 RETURN DISTINCT c.uri AS uri
 """
 
-#: The declared referent marker, from `main.py`'s `_RESOLVABLE_REFERENT_ROOT`.
+#: The declared referent marker: a class that grounds on purpose and is served by no verb. See
+#: mesh:ResolvableReferent in mesh_system.ttl for why it is a subClassOf edge.
 RESOLVABLE_REFERENT_ROOT = "http://invincible-agent/mesh#ResolvableReferent"
 
 DATA_ASSETS_CYPHER = (
     "MATCH (o:OntologyClass {uri: $uri})-[:HAS_DATA]->(d:DataAsset) RETURN d.urn as urn"
 )
 
+# `type(r)` names an edge registered without a provider.
 PROVIDERS_FOR_CYPHER = """
 MATCH (:OntologyClass)-[r]->(:OntologyClass)
 WHERE r.iri = $verb
 RETURN DISTINCT r.endpoint_url AS endpoint_url,
-                r.provider     AS provider,
+                coalesce(r.provider, type(r)) AS provider,
                 r.timeout_s    AS timeout_s,
                 coalesce(r.domains, []) AS domains
 """
+
+# The same read from ONE class. Its own statement, not an optional predicate on the one above:
+# `$subject_uri IS NULL OR ...` would scan every class where this seeks the one by its uri.
+PROVIDERS_FOR_SUBJECT_CYPHER = PROVIDERS_FOR_CYPHER.replace(
+    "MATCH (:OntologyClass)-[r]->", "MATCH (:OntologyClass {uri: $subject_uri})-[r]->")
 
 
 def build_path_cypher(max_hops: int) -> str:
@@ -199,7 +224,19 @@ class Neo4jGraph:
         report: Optional[Callable[[str], None]] = None,
         persona_registry_cypher: Optional[str] = None,
         domain_registry_cypher: Optional[str] = None,
+        service_reads: Sequence[str] = (),
+        providers_subject_uri: str | None = None,
     ) -> None:
+        # The schema reads THIS instance lets a service make as itself. Empty by default, so an
+        # instance built without it refuses a service everywhere. Only names the SDK lists as
+        # service-readable are accepted; every construction that passes this is declared in
+        # `tests/security/test_only_declared_graphs_admit_a_service.py`.
+        if isinstance(service_reads, str):
+            raise TypeError("service_reads is a sequence of operation names, not one string")
+        unknown = sorted(set(service_reads) - set(MESH_GRAPH_SERVICE_READS))
+        if unknown:
+            raise ValueError(f"service_reads names reads the SDK does not admit a service to: {unknown}")
+        self._service_reads = frozenset(service_reads)
         self._driver = driver
         self._report = report or (lambda _m: None)
         # `registry` reads two views that live in `registry_views.py`. INJECTED rather than
@@ -207,6 +244,10 @@ class Neo4jGraph:
         # can drive `registry` without the flatten-aware import dance.
         self._persona_cypher = persona_registry_cypher
         self._domain_cypher = domain_registry_cypher
+        # The one class `providers_for` reads from. Set here, not on the call: the Protocol's
+        # signature has no place for it. Engine O relays the person's token to every provider
+        # it finds, so it asks for the class its capability is registered on and no other.
+        self._providers_subject_uri = providers_subject_uri
         self._closed = False
 
     # ── identity ────────────────────────────────────────────────────────────────────────────
@@ -225,6 +266,17 @@ class Neo4jGraph:
         ``tests/test_the_person_guard_is_an_allowlist_everywhere.py``.
         """
         initiator.require_person(operation)
+
+    def _admit(self, initiator: Initiator, operation: str) -> None:
+        """The guard of the seven schema reads: a person, or a service where this instance says so.
+
+        A delegate is refused either way. Every other operation calls `_require_person` directly,
+        so no `service_reads` value can open an instance-data read to a service.
+        """
+        if operation in self._service_reads:
+            initiator.require_person_or_service(operation)
+        else:
+            self._require_person(initiator, operation)
 
     # ── the one place a query meets the driver ──────────────────────────────────────────────
 
@@ -295,7 +347,7 @@ class Neo4jGraph:
         answer there is indistinguishable from a considered one, and the ADR still reads as
         satisfied because all the code is present.
         """
-        self._require_person(initiator, "ancestors")
+        self._admit(initiator, "ancestors")
         lo, hi = PATH_HOP_BOUNDS
         if not isinstance(max_hops, int) or isinstance(max_hops, bool) or not lo <= max_hops <= hi:
             return MeshResult.failed(f"ancestors: max_hops must be an int in [{lo}, {hi}]")
@@ -309,9 +361,9 @@ class Neo4jGraph:
 
         Rows are `{"iri", "chain"}`: the class itself first, then its ancestors. An IRI with no
         `OntologyClass` node yields no row and is never echoed. An empty `iris` is a caller bug
-        and raises `ValueError` before any read. No route calls this yet.
+        and raises `ValueError` before any read.
         """
-        self._require_person(initiator, "ancestors_batch")
+        self._admit(initiator, "ancestors_batch")
         asked = [str(i) for i in iris if i]
         if not asked:
             raise ValueError("ancestors_batch: iris is empty")
@@ -332,13 +384,66 @@ class Neo4jGraph:
             rows.append({"iri": own, "chain": [own] + rest})
         return MeshResult.answered(rows) if rows else MeshResult.empty()
 
+    def class_edges(
+        self,
+        initiator: Initiator,
+        uris: Sequence[str],
+        *,
+        ancestors_of: str | None = None,
+        max_hops: int = 8,
+    ) -> MeshResult:
+        """The class map in one read: the classes asked for, the `subClassOf` walk up from
+        `ancestors_of`, and their edges.
+
+        Rows are `{"kind": "node", "uri", "labels"}` sorted by uri, then `{"kind": "edge",
+        "source", "target", "relationship"}` sorted by those three. A neighbour outside `uris`
+        appears only in an edge. Nothing is ever cut, and what is not a class is never echoed.
+
+        **NO PER-CLASS GATE.** A caller that shows these rows to a person applies its own.
+
+        A bad argument raises `ValueError` before any read. This is iagent-mesh-sdk #41's contract,
+        written ahead of the pin that carries it: `MeshGraph` is runtime-checkable, so an adapter
+        without this method stops satisfying it on the day the pin moves.
+        """
+        self._require_person(initiator, "graph.class_edges")
+        if isinstance(uris, str):
+            # The SDK's contract names ValueError for this too.
+            raise ValueError("class_edges: uris must be a sequence of uris, not one str")  # noqa: TRY004
+        asked = list(uris)
+        if not asked:
+            raise ValueError("class_edges: uris is empty")
+        if any(not isinstance(u, str) or not u.strip() for u in asked):
+            raise ValueError("class_edges: uris holds a blank entry")
+        if ancestors_of is not None and (
+                not isinstance(ancestors_of, str) or not ancestors_of.strip()):
+            raise ValueError("class_edges: ancestors_of is blank")
+        lo, hi = PATH_HOP_BOUNDS
+        if not isinstance(max_hops, int) or isinstance(max_hops, bool) or not lo <= max_hops <= hi:
+            raise ValueError(f"class_edges: max_hops must be an int in [{lo}, {hi}]")
+        read = self._read("class_edges", CLASS_EDGES_CYPHER.replace("$MAXHOPS$", str(max_hops)),
+                          uris=sorted(set(asked)), ancestors_of=ancestors_of)
+        if read.outcome != "answered":
+            return read
+        nodes: dict[str, list[str]] = {}
+        edges: set[tuple[str, str, str]] = set()
+        for r in read.rows:
+            if r.get("uri"):
+                nodes[r["uri"]] = sorted(r.get("labels") or [])
+            edge = (r.get("source"), r.get("target"), r.get("relationship"))
+            if all(edge):
+                edges.add(edge)
+        rows = [{"kind": "node", "uri": u, "labels": nodes[u]} for u in sorted(nodes)]
+        rows += [{"kind": "edge", "source": s, "target": t, "relationship": rel}
+                 for s, t, rel in sorted(edges)]
+        return MeshResult.answered(rows) if rows else MeshResult.empty()
+
     def not_offered(self, initiator: Initiator) -> MeshResult:
         """The verb IRIs registered with `offered = false` (SDK 0.9.34). Rows are `{"verb_iri"}`.
 
         `empty` is checked-and-nothing-withheld; `failed` and `unreachable` are unread, and what
-        to do then is the caller's decision. No route calls this yet.
+        to do then is the caller's decision.
         """
-        self._require_person(initiator, "not_offered")
+        self._admit(initiator, "not_offered")
         read = self._read("not_offered", NOT_OFFERED_CYPHER)
         if read.outcome != "answered":
             return read
@@ -351,7 +456,7 @@ class Neo4jGraph:
         A URI that is not a class, or a class with no label, yields no row and is never echoed.
         An empty `uris` raises `ValueError` before any read. No route calls this yet.
         """
-        self._require_person(initiator, "labels_for")
+        self._admit(initiator, "labels_for")
         asked = [str(u) for u in uris if u]
         if not asked:
             raise ValueError("labels_for: uris is empty")
@@ -418,7 +523,7 @@ class Neo4jGraph:
         which the ruling says is the RIGHT thing to do — the wrong default silently stops abstaining,
         and nothing goes red. Doing the correct thing would disable the protection.
         """
-        self._require_person(initiator, "classes_with_a_verb")
+        self._admit(initiator, "classes_with_a_verb")
         scoped = [d.upper() for d in (domains or []) if d]
         return self._read(
             "classes_with_a_verb",
@@ -480,14 +585,20 @@ class Neo4jGraph:
     def providers_for(self, initiator: Initiator, verb: str) -> MeshResult:
         """Engines registered as providers of `verb`.
 
+        Built with `providers_subject_uri`, only the edges leaving that class; without it, every
+        class counts.
+
         **THREE STATES, OF WHICH ONLY TWO ARE CACHEABLE** — and this implementation holds no cache
         at all, which is the cheapest way to obey that. `registered` and `none-registered` are
         checked answers; `unreachable` is not an answer. Caching it would silence enumeration for a
         whole TTL, which is exactly how a failed lookup came to render as *"no provider is
         registered"*. Any cache layered above this MUST read `outcome` before storing.
         """
-        self._require_person(initiator, "providers_for")
-        return self._read("providers_for", PROVIDERS_FOR_CYPHER, verb=verb)
+        self._admit(initiator, "providers_for")
+        if self._providers_subject_uri is None:
+            return self._read("providers_for", PROVIDERS_FOR_CYPHER, verb=verb)
+        return self._read("providers_for", PROVIDERS_FOR_SUBJECT_CYPHER,
+                          verb=verb, subject_uri=self._providers_subject_uri)
 
     def data_assets_for(self, initiator: Initiator, iri: str) -> MeshResult:
         """Physical dataset URNs behind an ontology IRI."""
@@ -501,7 +612,7 @@ class Neo4jGraph:
         caller told which personas exist but not which domains would filter against a set it
         cannot see.
         """
-        self._require_person(initiator, "registry")
+        self._admit(initiator, "registry")
         if not (self._persona_cypher and self._domain_cypher):
             return MeshResult.unreachable(
                 "registry: the persona/domain views were not supplied to this implementation"

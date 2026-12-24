@@ -34,6 +34,8 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import functools
+import importlib.util
 import inspect
 import re
 import subprocess
@@ -1263,9 +1265,20 @@ def _spo_act(mp):
     return lambda: spo.check_can_act("aud", "a@x")
 
 
+@functools.lru_cache(maxsize=None)
+def _executor():
+    """The executor's `main`, by path. Its name is shared by every engine, so the name cannot find it."""
+    name = "restate_analyst_main_for_the_pdp_seal"
+    spec = importlib.util.spec_from_file_location(name, _RA / "main.py")
+    module = importlib.util.module_from_spec(spec)
+    with stub_modules({name: module}):
+        spec.loader.exec_module(module)
+    return module
+
+
 def _main_act(mp):
     _spo_urls(mp, _spo())
-    import main
+    main = _executor()
     return lambda: main._check_can_act("aud", "a@x")
 
 
@@ -1598,11 +1611,23 @@ def _fanout_definition():
 
 def _drive_gate(monkeypatch):
     _spo_urls(monkeypatch, _spo())
-    import main
+    main = _executor()
     ctx = _SdkCtx("gate_")
     asyncio.run(main._run_definition(ctx, "wf-seal", _fanout_definition(),
                                      {"subject": "S-1", "authz_id": "a@x"}))
     return ctx
+
+
+@pytest.mark.parametrize("body", ["ADMIT", "DENY"])
+def test_another_engines_main_is_never_the_one_driven(pdp, monkeypatch, body):
+    """Every engine has a `main.py`, so `import main` binds whichever was imported or put on the path
+    first. With another one already bound, both drivers still reach the executor."""
+    import restate
+    pdp["body"] = {"ADMIT": ADMIT, "DENY": DENY}[body]["check"]
+    with stub_modules({"main": types.ModuleType("main")}):
+        assert _main_act(monkeypatch)() is (body == "ADMIT")
+        with pytest.raises(_Past if body == "ADMIT" else restate.TerminalError):
+            _drive_gate(monkeypatch)
 
 
 def test_the_autonomous_gate_grants(pdp, monkeypatch):

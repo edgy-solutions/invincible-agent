@@ -52,6 +52,7 @@ from iagent_mesh.conformance import (
     ConformanceFailure,
     assert_fixture_discriminates,
     check_graph_writer_contract,
+    check_graph_writer_edge_payloads_contract,
     check_graph_writer_has_edges_contract,
     check_graph_writer_key_only_delete_contract,
     check_graph_writer_write_node_contract,
@@ -971,9 +972,13 @@ def test_no_request_field_is_ever_interpolated_on_any_path():
     writer.write_edge(_PERSON, identity=ident, payload={"note": _HOSTILE})
     writer.delete_edges(_PERSON, identity_filter=filt)
     writer.has_edges(_PERSON, identity_filter=filt)
-    assert len(driver.queries) == 3
+    driver.rows = []  # the write's `{"n": 1}` is not an edge row
+    writer.edge_payloads(_PERSON, identity_filter=filt, fields=[_HOSTILE + "f"])
+    assert len(driver.queries) == 4
     for cypher, params in driver.queries:
         assert _HOSTILE not in cypher and "DETACH" not in cypher, cypher
+        assert all(_HOSTILE + "f" not in repr(v) for v in params.values()), (
+            "a field name reached the store; fields are chosen after the read")
         assert params["rel_type"] == ident.verb, "the type must arrive as a parameter"
     w_params = driver.queries[0][1]
     assert (w_params["subject"], w_params["object"]) == (ident.subject, ident.object)
@@ -1134,8 +1139,9 @@ def _where_line(cypher: str) -> str:
     return line
 
 
-@pytest.mark.parametrize("path", ["delete_edges", "has_edges"])
-def test_the_family_discriminator_is_UNCONDITIONAL_on_both_filter_paths(path):
+@pytest.mark.parametrize("path, extra", [("delete_edges", {}), ("has_edges", {}),
+                                         ("edge_payloads", {"fields": ["endpoint_url"]})])
+def test_the_family_discriminator_is_UNCONDITIONAL_on_both_filter_paths(path, extra):
     """Both identity properties must be PRESENT on every edge a filter path can touch, whatever the
     filter binds. Derived from the writer's own configuration, never restated: a family whose verb
     property is `verb_iri` must be discriminated on `verb_iri`."""
@@ -1143,7 +1149,7 @@ def test_the_family_discriminator_is_UNCONDITIONAL_on_both_filter_paths(path):
                              "verb_property": "verb_iri"}):
         driver = _StubDriver(rows=[])
         writer = _graph(driver, **family)
-        getattr(writer, path)(_PERSON, identity_filter=EdgeIdentityFilter(key="k"))
+        getattr(writer, path)(_PERSON, identity_filter=EdgeIdentityFilter(key="k"), **extra)
         where = _where_line(driver.queries[0][0])
         assert where == (f"WHERE mesh_r.{family['verb_property']} IS NOT NULL "
                          f"AND mesh_r.{family['key_property']} IS NOT NULL"), where
@@ -1159,6 +1165,164 @@ def test_a_derived_type_narrows_only_when_the_verb_is_bound_and_a_fixed_type_alw
     assert [q[1]["rel_type"] for q in derived.queries] == [None, "v"]
     assert fixed.queries[0][1]["rel_type"] == "PARAMETERISED_BY"
 
+# ── edge_payloads (SDK v0.9.35): the read-back, limited to the fields asked for ─────────────────
+
+class _EdgeStore:
+    """A store double that KEEPS what ``write_edge`` sends and answers ``edge_payloads`` from it,
+    applying ``_MATCH_FILTER``'s narrowing from the parameters. It answers in WRITE order, and the
+    SDK arm writes the later-sorting edge first, so the writer's own sort is what puts rows in the
+    SDK's order. (Reverse write order would be sorted order here, and would hide a missing sort.) Endpoints always exist here:
+    the endpoint check is sealed above, against ``_StubDriver``."""
+
+    def __init__(self) -> None:
+        self.edges: list[dict] = []
+        self.queries: list[tuple[str, dict]] = []
+
+    def session(self) -> _EdgeStore:
+        return self
+
+    def __enter__(self) -> _EdgeStore:
+        return self
+
+    def __exit__(self, *exc: Any) -> bool:
+        return False
+
+    def run(self, cypher: str, **params: Any) -> _StubResult:
+        self.queries.append((cypher, params))
+        if "apoc.merge.relationship" in cypher:
+            ident = params["identity"]
+            for e in self.edges:
+                if (e["s"], e["o"], e["type"], e["identity"]) == (
+                        params["subject"], params["object"], params["rel_type"], ident):
+                    e["props"].update(params["props"])
+                    break
+            else:
+                self.edges.append({"s": params["subject"], "o": params["object"],
+                                   "type": params["rel_type"], "identity": dict(ident),
+                                   "props": dict(params["props"])})
+            return _StubResult([{"n": 1}])
+        assert "properties(mesh_r) AS props" in cypher, cypher
+        rows = []
+        for e in self.edges:
+            verb, key = e["props"].get("iri"), e["props"].get("_tool_urn")
+            if verb is None or key is None:
+                continue
+            if params["rel_type"] is not None and e["type"] != params["rel_type"]:
+                continue
+            wanted = {"subject": e["s"], "object": e["o"], "verb": verb, "edge_key": key}
+            if any(params[n] is not None and params[n] != v for n, v in wanted.items()):
+                continue
+            rows.append({"subject": e["s"], "verb": verb, "object": e["o"], "key": key,
+                         "props": dict(e["props"])})
+        return _StubResult(rows)
+
+
+_EP_IDENT = EdgeIdentity(subject="urn:s", verb="mesh:relatesTo", object="urn:z", key="urn:tool:9")
+#: Shares the subject and sorts BEFORE `_EP_IDENT` (object `urn:a` < `urn:z`), and is written
+#: after it: write order and the SDK's order differ, which is what the SDK arm requires.
+_EP_SECOND = EdgeIdentity(subject="urn:s", verb="mesh:relatesTo", object="urn:a", key="urn:tool:9")
+_EP_PAYLOAD = {"endpoint_url": "http://svc/run", "summary": "runs it", "domain": "ops"}
+
+
+def test_the_sdk_edge_payloads_contract_holds_against_the_store_double():
+    store = _EdgeStore()
+    w = _graph(store)
+    check_graph_writer_edge_payloads_contract(
+        call_write_edge=lambda: w.write_edge(_PERSON, identity=_EP_IDENT, payload=_EP_PAYLOAD),
+        written_identity=_EP_IDENT,
+        written_payload=_EP_PAYLOAD,
+        call_write_second_edge=lambda: w.write_edge(_PERSON, identity=_EP_SECOND,
+                                                    payload={"summary": "the other"}),
+        second_identity=_EP_SECOND,
+        call_edge_payloads=lambda f, fields: w.edge_payloads(
+            _PERSON, identity_filter=f, fields=fields),
+        unwritten_filter=EdgeIdentityFilter(key="urn:tool:never"),
+        call_edge_payloads_as_service=lambda: w.edge_payloads(
+            _SERVICE, identity_filter=EdgeIdentityFilter(key="urn:tool:9"), fields=["summary"]),
+    )
+
+
+def test_a_field_the_edge_lacks_is_absent_and_an_unrequested_one_never_appears():
+    driver = _StubDriver(rows=[{"subject": "urn:s", "verb": "mesh:v", "object": "urn:o",
+                                "key": "k", "props": {"summary": "s", "domain": "d"}}])
+    got = _graph(driver).edge_payloads(_PERSON, identity_filter=EdgeIdentityFilter(key="k"),
+                                       fields=["summary", "endpoint_url"])
+    assert got.outcome == "answered"
+    assert list(got.rows) == [{"subject": "urn:s", "verb": "mesh:v", "object": "urn:o", "key": "k",
+                         "payload": {"summary": "s"}}]
+
+
+def test_the_identity_properties_are_never_payload_even_when_asked_for():
+    """`write_edge` refuses the verb and key properties as payload keys, so they are not payload
+    here either; the row already carries them as `verb` and `key`. The CONTROL is the third
+    field, which is asked for in the same call and comes back."""
+    driver = _StubDriver(rows=[{"subject": "urn:s", "verb": "mesh:v", "object": "urn:o",
+                                "key": "k", "props": {"iri": "mesh:v", "_tool_urn": "k",
+                                                      "summary": "s"}}])
+    got = _graph(driver).edge_payloads(_PERSON, identity_filter=EdgeIdentityFilter(key="k"),
+                                       fields=["iri", "_tool_urn", "summary"])
+    assert got.rows[0]["payload"] == {"summary": "s"}
+
+
+def test_a_stored_list_or_bool_comes_back_as_stored():
+    """The registrar's predicate edge carries lists and a bool (see `write_edge`'s payload rule);
+    the read-back returns them with their types, never as strings."""
+    props = {"domains": ["ops", "fin"], "requires_human_approval": True}
+    driver = _StubDriver(rows=[{"subject": "urn:s", "verb": "mesh:v", "object": "urn:o",
+                                "key": "k", "props": props}])
+    got = _graph(driver).edge_payloads(_PERSON, identity_filter=EdgeIdentityFilter(key="k"),
+                                       fields=list(props))
+    assert got.rows[0]["payload"] == props
+
+
+@pytest.mark.parametrize("fields", [[], [""], ["  "], ["a", "a"], "endpoint_url", "abc", [1],
+                                    None],
+                         ids=["empty", "blank", "whitespace", "duplicate", "bare-str",
+                              "bare-str-no-repeated-letter", "not-a-str", "none"])
+def test_a_bad_field_list_is_a_ValueError_before_the_store_is_asked(fields):
+    """`"abc"` is there because `"endpoint_url"` repeats a letter: split into characters, it is
+    refused as a duplicate even when the bare-str check is gone."""
+    driver = _StubDriver(rows=[])
+    with pytest.raises(ValueError):
+        _graph(driver).edge_payloads(_PERSON, identity_filter=EdgeIdentityFilter(key="k"),
+                                     fields=fields)
+    assert driver.queries == [], "the store was asked before the field list was checked"
+
+
+def test_a_good_field_list_does_reach_the_store_the_CONTROL_for_the_refusals_above():
+    driver = _StubDriver(rows=[])
+    got = _graph(driver).edge_payloads(_PERSON, identity_filter=EdgeIdentityFilter(key="k"),
+                                       fields=("a", "b"))
+    assert got.outcome == "empty" and len(driver.queries) == 1
+
+
+def test_edge_payloads_admits_a_delegate_and_refuses_a_filter_that_is_not_one():
+    driver = _StubDriver(rows=[])
+    w = _graph(driver)
+    assert w.edge_payloads(_DELEGATE, identity_filter=EdgeIdentityFilter(key="k"),
+                           fields=["a"]).outcome == "empty"
+    bad = w.edge_payloads(_PERSON, identity_filter={"key": "k"}, fields=["a"])
+    assert bad.outcome == "failed" and "EdgeIdentityFilter" in bad.detail
+    assert len(driver.queries) == 1, "a filter of the wrong type reached the store"
+
+
+@pytest.mark.parametrize("raises, outcome", [
+    (_ServiceUnavailable("down"), "unreachable"),
+    (OSError("reset"), "unreachable"),
+    (RuntimeError("syntax"), "failed"),
+])
+def test_edge_payloads_splits_a_store_it_could_not_ask_from_one_that_failed(raises, outcome):
+    got = _graph(_StubDriver(raises=raises)).edge_payloads(
+        _PERSON, identity_filter=EdgeIdentityFilter(key="k"), fields=["a"])
+    assert got.outcome == outcome
+    assert got.detail.startswith("edge_payloads: "), got.detail
+
+
+def test_edge_payloads_with_no_driver_is_unreachable():
+    w = Neo4jGraphWriter(driver=None, **_FAMILY)
+    got = w.edge_payloads(_PERSON, identity_filter=EdgeIdentityFilter(key="k"), fields=["a"])
+    assert got.outcome == "unreachable" and got.detail.startswith("edge_payloads: ")
+
 
 # ── the gate RAISES, on every operation of both writers ─────────────────────────────────────────
 
@@ -1173,6 +1337,7 @@ def test_a_service_identity_RAISES_and_does_not_return_a_refused_result():
         lambda: graph.write_edge(_SERVICE, identity=_IDENTITY),
         lambda: graph.delete_edges(_SERVICE, identity_filter=f),
         lambda: graph.has_edges(_SERVICE, identity_filter=f),
+        lambda: graph.edge_payloads(_SERVICE, identity_filter=f, fields=["a"]),
         lambda: graph.write_node(_SERVICE, label="OntologyClass", id="urn:a"),
         lambda: vectors.write(_SERVICE, collection="S", id="r", text="t"),
         lambda: vectors.relocate(_SERVICE, collection="S", id="r", vector=[0.1] * _STUB_DIM),
@@ -1274,7 +1439,7 @@ def test_the_scratch_prefix_names_the_lane_and_the_day():
 def _scratch_edge_reader(driver: Any, label: str):
     """``Neo4jGraph.edge()``'s own query with exactly two substitutions, each anchor-counted —
     see the module docstring for why each is a finding and not a fixture choice."""
-    from agent_fleet.ontology_service.mesh_graph import Neo4jGraph
+    from agent_fleet.utils.mesh_graph import Neo4jGraph
 
     src = inspect.getsource(Neo4jGraph.edge)
     (cypher,) = re.findall(r'"""\s*(MATCH.*?)"""', src, re.S)
@@ -1348,6 +1513,24 @@ def test_LIVE_the_sdk_graph_arms_hold_on_the_predicate_family(scratch_graph):
         call_has_edges_not_matching=lambda: w.has_edges(
             _PERSON, identity_filter=EdgeIdentityFilter(key="k-never")),
     )
+    # o1 sorts before o2, so the second write sorts before the first, as the SDK arm requires.
+    ep_first, ep_second = ident("ep", o=o2), ident("ep", o=o1)
+    check_graph_writer_edge_payloads_contract(
+        call_write_edge=lambda: w.write_edge(
+            _PERSON, identity=ep_first,
+            payload={"summary": "s", "domain": "d", "endpoint_url": "u"}),
+        written_identity=ep_first,
+        written_payload={"summary": "s", "domain": "d", "endpoint_url": "u"},
+        call_write_second_edge=lambda: w.write_edge(
+            _PERSON, identity=ep_second, payload={"summary": "t"}),
+        second_identity=ep_second,
+        call_edge_payloads=lambda f, fields: w.edge_payloads(
+            _PERSON, identity_filter=f, fields=fields),
+        unwritten_filter=EdgeIdentityFilter(key="k-never"),
+        call_edge_payloads_as_service=lambda: w.edge_payloads(
+            _SERVICE, identity_filter=EdgeIdentityFilter(key="ep"), fields=["summary"]),
+    )
+    w.delete_edges(_PERSON, identity_filter=EdgeIdentityFilter(key="ep"))
     check_graph_writer_key_only_delete_contract(
         call_write_edge_a=lambda: w.write_edge(_PERSON, identity=ident("shared")),
         call_write_edge_b_same_key_different_triple=lambda: w.write_edge(
@@ -1579,6 +1762,105 @@ def test_a_model_swapped_behind_the_same_name_is_embedded_again():
     assert result.outcome == "written" and swapped.embedded == ["the text"]
     assert writer.embeds_reused == 0
     assert _row(client, "Scratch", "r")[0]["embed_served"] == f"served-b|{_STUB_DIM}"
+
+
+def test_a_swap_is_counted_with_both_identities():
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    swapped = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    writer, result = _write_once(client, swapped)
+    assert result.outcome == "written"
+    assert writer.embeds_after_swap == 1
+    assert writer.swapped_from == f"served-a|{_STUB_DIM}"
+    assert writer.swapped_to == f"served-b|{_STUB_DIM}"
+
+
+def test_no_swap_counts_nothing():
+    """Same identity, a process that observed nothing, and a first write: none is a swap."""
+    client = _StubClient()
+    writer, _ = _write_once(client, _ServingEmbedder())
+    assert writer.embeds_after_swap == 0 and writer.swapped_from is None
+    same = _ServingEmbedder(observed=("served-a", _STUB_DIM))
+    writer, _ = _write_once(client, same)
+    assert writer.embeds_after_swap == 0
+    assert writer.swapped_from is None and writer.swapped_to is None
+    writer, _ = _write_once(client, _ServingEmbedder(fail=True))
+    assert writer.embeds_after_swap == 0
+    assert writer.swapped_from is None and writer.swapped_to is None
+
+
+def test_a_row_with_no_recorded_identity_is_not_counted_as_a_swap():
+    client = _StubClient()
+    _write_once(client, _StubEmbedder())                      # offers no served identity
+    knows = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    writer, _ = _write_once(client, knows)
+    assert writer.embeds_after_swap == 0 and writer.swapped_from is None
+
+
+def test_a_swap_whose_embed_fails_is_not_counted():
+    """The write is reported as written without a vector, and is not a counted re-embed."""
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    down = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM), fail=True)
+    writer = WeaviateVectorsWriter(client=client, embedder=down)
+    result = writer.write(
+        _PERSON, collection="Scratch", id="r", text="the text", vector_required=False)
+    assert result.outcome == "written_without_vector"
+    assert writer.embeds_after_swap == 0
+    assert writer.swapped_from is None and writer.swapped_to is None
+
+
+def test_a_swap_whose_store_fails_is_not_counted(monkeypatch):
+    """The vector was made again, but the row was not written: nothing was re-embedded in it."""
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+
+    def refuse(self, **_kwargs):
+        raise RuntimeError("the store refused the write")
+
+    monkeypatch.setattr(_StubData, "insert", refuse)
+    monkeypatch.setattr(_StubData, "replace", refuse)
+    swapped = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    writer, result = _write_once(client, swapped)
+    assert result.outcome != "written"
+    assert writer.embeds_after_swap == 0
+    assert writer.swapped_from is None and writer.swapped_to is None
+
+
+def test_one_writer_counts_a_swap_once_and_not_the_next_new_row():
+    """A writer that re-embedded one row after a swap, then writes a row never stored before,
+    has re-embedded one row, not two."""
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    swapped = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    writer = WeaviateVectorsWriter(client=client, embedder=swapped)
+    writer.write(_PERSON, collection="Scratch", id="r", text="the text")
+    result = writer.write(_PERSON, collection="Scratch", id="new", text="other text")
+    assert result.outcome == "written"
+    assert writer.embeds_after_swap == 1
+
+
+def test_one_writer_counts_each_row_it_re_embedded_after_a_swap():
+    client = _StubClient()
+    for row in ("r", "s"):
+        WeaviateVectorsWriter(client=client, embedder=_ServingEmbedder()).write(
+            _PERSON, collection="Scratch", id=row, text=f"text of {row}")
+    swapped = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    writer = WeaviateVectorsWriter(client=client, embedder=swapped)
+    for row in ("r", "s"):
+        assert writer.write(
+            _PERSON, collection="Scratch", id=row, text=f"text of {row}").outcome == "written"
+    assert writer.embeds_after_swap == 2
+
+
+def test_a_row_whose_text_changed_is_not_counted_as_a_swap():
+    """Its text, not the swap, is why it is embedded again (the writer's docstring says so)."""
+    client = _StubClient()
+    _write_once(client, _ServingEmbedder())
+    swapped = _ServingEmbedder(serves="served-b", observed=("served-b", _STUB_DIM))
+    writer, result = _write_once(client, swapped, text="another text")
+    assert result.outcome == "written"
+    assert writer.embeds_after_swap == 0 and writer.swapped_from is None
 
 
 def test_a_changed_dimension_behind_the_same_name_is_embedded_again():
