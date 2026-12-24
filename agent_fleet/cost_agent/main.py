@@ -643,6 +643,10 @@ async def measure(fn_name: str, req: MeasureRequest) -> dict[str, Any]:
     try:
         out = fn(STATE, **accepted)
         return {"refused": False, **out, "artifact_id": _artifact_id(fn_name, accepted, out),
+                # The method's name and version, beside the figures it computed (ADR-0053 §5). A copy,
+                # so nothing downstream can edit the table through the answer.
+                **({"method_module": dict(measures.METHOD_MODULE[fn_name])}
+                   if fn_name in measures.METHOD_MODULE else {}),
                 **({"ignored_params": ignored} if ignored else {})}
     except VintageRequired as e:
         # THE SLOT TRAVELS WITH ITS MENU. `available` is a list of values for SOMETHING,
