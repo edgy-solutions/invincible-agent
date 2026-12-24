@@ -64,7 +64,7 @@ def _endpoint() -> str:
 # ── discovery, not configuration ────────────────────────────────────────────
 
 def test_providers_come_from_the_registry():
-    assert "_discover_enumerate_providers()" in _endpoint(), (
+    assert "_discover_enumerate_providers(user_email=request.user_email)" in _endpoint(), (
         "the fan-out is not discovering — it is back to a fixed endpoint"
     )
 
@@ -73,11 +73,12 @@ def test_discovery_matches_the_registered_capability():
     """`mesh:enumerateInstances` on `mesh#InstanceClass` — the edge engine-fin and engine-p
     actually registered. A different predicate or subject finds nobody and the endpoint
     reports `no_provider` forever, which reads as 'nothing can list this'."""
-    i = _EO.index("_ENUMERATE_PROVIDERS_CYPHER = ")
-    cypher = _EO[i:i + 600]
-    assert "mesh:enumerateInstances" in cypher
-    assert "mesh#InstanceClass" in cypher
-    assert "endpoint_url IS NOT NULL" in cypher
+    assert '_ENUMERATE_VERB = "mesh:enumerateInstances"' in _EO
+    assert '_ENUMERATE_SUBJECT = "http://invincible-agent/mesh#InstanceClass"' in _EO
+    i = _EO.index("def _discover_enumerate_providers(")
+    lookup = _EO[i:_EO.index("\ndef ", i)]
+    assert "providers_subject_uri=_ENUMERATE_SUBJECT" in lookup and "_ENUMERATE_VERB)" in lookup
+    assert 'if not r.get("endpoint_url"):' in lookup
 
 
 def test_each_provider_gets_its_OWN_declared_budget():
