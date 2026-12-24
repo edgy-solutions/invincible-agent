@@ -577,3 +577,102 @@ def test_a_whole_constant_name_stays_literal_through_a_build(tmp_path, line, sto
     root = make_repo(tmp_path, {"a.py": f"def f(cur, s, t):\n    {line}\n"})
     sites = sc.derive_sites(root)
     assert [(s.store, s.reason) for s in sites] == [(store, "literal")], sites
+
+
+# ------------------------------------------------------------------ rev-c's review at df0ad0ba
+
+def test_truncate_and_drop_table_are_sql_sites(tmp_path):  # item 1: a write that empties a table
+    root = make_repo(tmp_path, {"t.py": py(
+        "def f(cur, tbl):",
+        '    cur.execute("TRUNCATE answer_projection")',
+        '    cur.execute("TRUNCATE TABLE ONLY task_projection")',
+        '    cur.execute(f"TRUNCATE {tbl}")',
+        '    cur.execute("DROP TABLE IF EXISTS old_rows")',
+        '    cur.execute(f"DROP TABLE {tbl}")',
+        '    note = "truncate the list, for the drop table stakes are high"',
+    )})
+    assert rows(root) == [
+        ("f", 2, "postgres", "postgres:answer_projection", "literal"),
+        ("f", 3, "postgres", "postgres:task_projection", "literal"),
+        ("f", 4, "postgres", None, "computed"),
+        ("f", 5, "postgres", "postgres:old_rows", "literal"),
+        ("f", 6, "postgres", None, "computed"),
+    ]
+
+
+def test_weaviate_collection_delete_is_a_site(tmp_path):  # item 1: a write that empties a collection
+    root = make_repo(tmp_path, {"w.py": py(
+        "COLLECTION = 'Manuals'",
+        "def f(client, name):",
+        '    client.collections.delete("Predicates")',
+        "    client.collections.delete(COLLECTION)",
+        "    client.collections.delete(name)",
+        "    client.collections.delete_all()",
+    )})
+    assert rows(root) == [
+        ("f", 3, "weaviate", "weaviate:Predicates", "literal"),
+        ("f", 4, "weaviate", "weaviate:Manuals", "literal"),
+        ("f", 5, "weaviate", None, "computed"),
+        ("f", 6, "weaviate", None, "clear-all"),
+    ]
+
+
+def test_restate_key_given_by_keyword_is_a_site(tmp_path):  # item 2: ctx.set(name=..., value=...)
+    root = make_repo(tmp_path, {"r.py": py(
+        "import restate",
+        'svc = restate.Service("billing")',
+        "@svc.handler()",
+        "async def h(ctx, k):",
+        '    ctx.set(name="total", value=1)',
+        "    ctx.clear(name=k)",
+    )})
+    assert rows(root) == [
+        ("h", 5, "restate", "restate:billing/total", "literal"),
+        ("h", 6, "restate", "restate:billing/*", "computed-key"),
+    ]
+
+
+def test_clear_all_in_a_helper_two_services_reach_clears_both(tmp_path):  # fault 66
+    root = make_repo(tmp_path, {"r.py": py(
+        "import restate",
+        'a = restate.Service("alpha")',
+        'b = restate.VirtualObject("beta")',
+        "async def wipe(ctx):",
+        "    ctx.clear_all()",
+        "@a.handler()",
+        "async def ha(ctx):",
+        "    await wipe(ctx)",
+        "@b.handler()",
+        "async def hb(ctx):",
+        "    await wipe(ctx)",
+    )})
+    assert rows(root) == [
+        ("wipe", 5, "restate", "restate:alpha/*", "clear-all"),
+        ("wipe", 5, "restate", "restate:beta/*", "clear-all"),
+    ]
+
+
+def test_a_write_through_a_variable_lands_in_every_label_it_carries(tmp_path):  # fault 67 (and 58)
+    root = make_repo(tmp_path, {"n.py": py(
+        "def f(tx):",
+        '    tx.run("MATCH (a:Box:Crate {id: $i}) SET a.x = $x")',
+        '    tx.run("MATCH (a:Box)-[r:HOLDS]->(b:Item) SET r.w = 1")',
+    )})
+    assert rows(root) == [
+        ("f", 2, "neo4j", "neo4j:Box", "literal"),
+        ("f", 2, "neo4j", "neo4j:Crate", "literal"),
+        ("f", 3, "neo4j", "neo4j:rel:HOLDS", "literal"),
+    ]
+
+
+@pytest.mark.parametrize("text", [
+    "DROP GRAPH <http://x/g>",          # fault 63
+    "CLEAR SILENT ALL",                 # fault 63
+    'ctx.clear("k")',                   # fault 64
+    "TRUNCATE answer_projection",       # item 1
+    "DROP TABLE old_rows",              # item 1
+    'client.collections.delete("A")',   # item 1
+])
+def test_an_out_of_scope_write_is_a_candidate(tmp_path, text):  # faults 63, 64 and item 1
+    root = make_repo(tmp_path, {"notes.txt": text + "\n"})
+    assert ("notes.txt", "write-keyword") in {(c.path, c.reason) for c in sc.out_of_scope_candidates(root)}

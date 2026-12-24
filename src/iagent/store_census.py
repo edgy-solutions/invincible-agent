@@ -117,6 +117,8 @@ _PG = [
     r"\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?" + _NAME,
     r"\bCOPY\s+" + _NAME + r"(?=\s*(?:\(|FROM\b|TO\b))",
     r"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?" + _NAME,
+    r"\bTRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?" + _NAME,
+    r"\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?" + _NAME,
 ]
 _PG_RE = [re.compile(r, re.I) for r in _PG]
 _SQLISH_AFTER = re.compile(r"\s*(?:\(|VALUES\b|WHERE\b|SET\b|SELECT\b|;|$|RETURNING\b|ON\s+CONFLICT\b|USING\b|ADD\b|DROP\b)", re.I)
@@ -421,9 +423,12 @@ def rule_weaviate(ctx: "_Ctx", sc: _Scope) -> list[WriteSite]:
                 isinstance(n.optional_vars, ast.Name):
             bound[n.optional_vars.id] = n.context_expr
     for n in sc.nodes:
-        if _is_collections_call(n, "create") and (n.args or _kw(n, "name")):
-            out.append(_site(ctx.path, sc.qual, n.lineno, "weaviate",
-                             _wv_name(n.args[0] if n.args else _kw(n, "name"), ctx)))
+        for verb in ("create", "delete"):  # delete empties a whole collection, as create makes one
+            if _is_collections_call(n, verb) and (n.args or _kw(n, "name")):
+                out.append(_site(ctx.path, sc.qual, n.lineno, "weaviate",
+                                 _wv_name(n.args[0] if n.args else _kw(n, "name"), ctx)))
+        if _is_collections_call(n, "delete_all"):
+            out.append(WriteSite(ctx.path, sc.qual, n.lineno, "weaviate", None, "clear-all"))
         if not isinstance(n, ast.Attribute):
             continue
         if n.attr == "batch":
@@ -560,7 +565,7 @@ def rule_restate(ctx: "_Ctx", sc: _Scope) -> list[WriteSite]:
         if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
                 and n.func.attr in _RESTATE_WRITES
                 and isinstance(n.func.value, ast.Name) and "ctx" in n.func.value.id.lower()
-                and (n.args or n.func.attr == "clear_all")):
+                and (n.args or _kw(n, "name") is not None or n.func.attr == "clear_all")):
             continue
         if not ctx.services:
             out.append(WriteSite(ctx.path, sc.qual, n.lineno, "restate", None, "no-service"))
@@ -572,7 +577,7 @@ def rule_restate(ctx: "_Ctx", sc: _Scope) -> list[WriteSite]:
             for svc in svcs:
                 out.append(WriteSite(ctx.path, sc.qual, n.lineno, "restate", f"restate:{svc}/*", "clear-all"))
             continue
-        key = _const_str(n.args[0], ctx.consts)
+        key = _const_str(n.args[0] if n.args else _kw(n, "name"), ctx.consts)
         for svc in svcs:
             if key:
                 out.append(WriteSite(ctx.path, sc.qual, n.lineno, "restate", f"restate:{svc}/{key}", "literal"))
@@ -702,7 +707,8 @@ def _line(text: str, offset: int) -> int:
 
 _CANDIDATE_KEYWORDS = re.compile(
     r"\bINSERT\s+INTO\b|\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b|\bCREATE\s+TABLE\b|\bINSERT\s+DATA\b|"
-    r"\bMERGE\s*\(|\bCREATE\s*\(|collections\.(?:create|get)\(|put_object\(|MetadataChangeProposal|"
+    r"\bTRUNCATE\s+(?:TABLE\s+)?\w|\bDROP\s+TABLE\b|"
+    r"\bMERGE\s*\(|\bCREATE\s*\(|collections\.(?:create|get|delete|delete_all)\(|put_object\(|MetadataChangeProposal|"
     r"\bctx\.(?:set|clear|clear_all)\(|\b(?:DROP|CLEAR)\s+(?:SILENT\s+)?(?:GRAPH|ALL|DEFAULT|NAMED)\b")
 
 
