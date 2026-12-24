@@ -46,8 +46,10 @@ _GRPC = {"UNAVAILABLE": UNREACHABLE, "DEADLINE_EXCEEDED": UNREACHABLE_TIMEOUT}
 #: fixed sentences have no second part of that form, so those carry a hash and no type.
 _CAUGHT = re.compile(r"[^:]+: ([A-Za-z_]\w*): (.*)", re.DOTALL)
 _SETTING = re.compile(r"[A-Z][A-Z0-9_]*")
+#: The principals that are not a person. A test holds this equal to engine O's `NON_PERSON_PREFIXES`.
+_NOT_A_PERSON = ("svc:", "pipeline:")
 #: The whole name, so a caller who types `svc:` and then a sentence has it hashed.
-_SERVICE = re.compile(r"svc:[A-Za-z0-9_.-]+")
+_SERVICE = re.compile(f"(?:{'|'.join(_NOT_A_PERSON)})[A-Za-z0-9_.-]+")
 
 
 def sha8(text: str) -> str:
@@ -56,7 +58,7 @@ def sha8(text: str) -> str:
 
 
 def account(who: Any) -> str:
-    """A person's account as its hash. A service's identity is not a person's, so it stays.
+    """A person's account as its hash. A service's or a pipeline's identity is not a person's, so it stays.
 
     A value that is not a string is hashed too: a log line never raises inside a refusal."""
     who = str(who)

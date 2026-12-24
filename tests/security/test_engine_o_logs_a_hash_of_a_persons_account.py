@@ -1,7 +1,7 @@
-"""ENGINE O'S ORDINARY LOG LINES NAME A PERSON BY A HASH, AND A SERVICE BY ITS NAME (saf, 2026-12-24).
+"""ENGINE O'S ORDINARY LOG LINES NAME A PERSON BY A HASH, AND A MACHINE BY ITS NAME (saf, 2026-12-24).
 
 One hash joins the lines about one person, and an operator who has the account can compute it. A
-service's identity is not a person's and says which part of the fleet asked, so it stays readable.
+service's or a pipeline's identity is not a person's and says which part of the fleet asked, so it stays readable.
 
 THE ONE EXCEPTION is the delegation audit line, on its own logger (`engine-o.audit.delegation`):
 putting both identities on the record is what it is for.
@@ -10,8 +10,7 @@ The seal reads every log call in engine O; the tests below it drive each line th
 No reply changes: a refusal still names the caller to the caller.
 
 KNOWN LIMITS. The seal knows an account by the names engine O gives it (`ACCOUNT`, `HOLDS_ONE`), so
-one copied into a variable of another name is not seen. A `pipeline:` identity is hashed like a
-person's: `account` lets only `svc:` through.
+one copied into a variable of another name is not seen.
 """
 from __future__ import annotations
 
@@ -24,6 +23,8 @@ import pytest
 from fastapi import HTTPException
 
 from agent_fleet.ontology_service import main as eo
+from agent_fleet.ontology_service.caller_binding import NON_PERSON_PREFIXES
+from agent_fleet.utils import failure_text
 from agent_fleet.utils.failure_text import account, sha8
 from tests.routing.test_engine_o_binds_the_verified_caller import (  # noqa: F401 -- fixtures
     _bearer,
@@ -131,9 +132,22 @@ def log(caplog, capsys):
     ("svc:x ana@x.example", f"sha8={sha8('svc:x ana@x.example')}"),
     ("svc:ana@x.example", f"sha8={sha8('svc:ana@x.example')}"),
     ("svc:a\nana", f"sha8={sha8('svc:a' + chr(10) + 'ana')}"), ("svc:a\n", f"sha8={sha8('svc:a' + chr(10))}"),
+    ("pipeline:nightly", "'pipeline:nightly'"),
+    ("pipeline:x ana@x.example", f"sha8={sha8('pipeline:x ana@x.example')}"),
+    ("Pipeline:x", f"sha8={sha8('Pipeline:x')}"),
 ])
-def test_a_person_is_a_hash_and_a_service_is_named(who, says):
+def test_a_person_is_a_hash_and_a_service_or_a_pipeline_is_named(who, says):
     assert account(who) == eo._logged(who) == says
+
+
+def test_the_hash_is_the_one_an_operator_can_compute():
+    assert sha8(ZQ) == "1128486b"  # printf %s "$ZQ" | sha256sum | cut -c1-8
+
+
+def test_the_helper_names_exactly_the_principals_engine_o_says_are_not_a_person():
+    assert set(failure_text._NOT_A_PERSON) == set(NON_PERSON_PREFIXES)
+    for prefix in NON_PERSON_PREFIXES:
+        assert account(f"{prefix}a-name_1.b") == repr(f"{prefix}a-name_1.b")
 
 
 @pytest.mark.parametrize("who", [None, 7, ["ana@x.example"]])
