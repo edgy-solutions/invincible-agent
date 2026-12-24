@@ -164,6 +164,13 @@ HOPS: list[tuple[str, str, str, str, tuple[str, ...]]] = [
      GATEWAY, "finance_drill_rows_download", "_finance_engine_post", ("current_user.authz_id",)),
     ("26 · onto the wire to engine-fin /measure/{fn} and /drill_rows/download",
      GATEWAY, "_finance_engine_post", "<dict>", (FIELD,)),
+    # Hops 27-28: where 17 and 19 arrive. Engine-o's /enumerate_instances finds its providers
+    # through ``Neo4jGraph.providers_for``, a person's read, once it has refused a caller who is
+    # not one. Hop 28's parameter is REQUIRED (see REQUIRED_IDENTITY).
+    ("27 · into the enumerate-provider lookup",
+     ENGINE_O, "enumerate_instances", "_discover_enumerate_providers", ("request." + FIELD,)),
+    ("28 · into the Initiator the provider lookup mints",
+     ENGINE_O, "_discover_enumerate_providers", "Initiator", (FIELD,)),
 ]
 
 #: Hops whose identity parameter has NO default, so omission is a TypeError at the call, which is
@@ -172,6 +179,7 @@ HOPS: list[tuple[str, str, str, str, tuple[str, ...]]] = [
 REQUIRED_IDENTITY: set[str] = {
     "19 · onto the wire to /enumerate_instances from the BFF",
     "26 · onto the wire to engine-fin /measure/{fn} and /drill_rows/download",
+    "28 · into the Initiator the provider lookup mints",
 }
 
 #: Sites that READ the identity without naming it under :data:`FIELD` -- ``getattr`` with a
@@ -590,10 +598,13 @@ EXPECTED_MINTS: dict[str, str] = {
     "_class_pool_via_mesh_sync": FIELD,
     "_predicate_pool_via_mesh_sync": FIELD,
     "_compat_rows_via_mesh_sync": "on_behalf_of",
+    "_discover_enumerate_providers": FIELD,
 }
 
-#: There are no mints OUTSIDE the chain: the module-level service `_POOL_READ_INITIATOR` went with
-#: the Jena read it attributed (LEG 3 reads the Neo4j node flag, ruling 2026-10-17).
+#: The one mint OUTSIDE the chain, and no person belongs on it: engine-o reading its own schema as
+#: itself, at module level (saf's ruling 2, 2026-12-23). What keeps it from serving a person's read
+#: is sealed in tests/security/test_only_declared_graphs_admit_a_service.py.
+SERVICE_MINTS: dict[str, int] = {"<module>": 1}
 
 
 # -- the terminal: what the identity is FOR ----------------------------------------------------
@@ -664,8 +675,11 @@ def test_the_ENGINE_mints_an_Initiator_only_where_this_file_seals_the_chain() ->
             for node in ast.walk(fn):
                 enclosing.setdefault(id(node), fn.name)
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "Initiator":
+        # `Initiator(...)`, and `Initiator.model_validate(...)` or any other method that makes one.
+        if isinstance(node, ast.Call) and "Initiator" in ast.unparse(node.func).split("."):
             minters.setdefault(enclosing.get(id(node), "<module>"), []).append(node.lineno)
+    services = {name: len(minters.pop(name, [])) for name in SERVICE_MINTS}
+    assert services == SERVICE_MINTS, f"the service mints changed: {services}"
     assert set(minters) == set(EXPECTED_MINTS), (
         f"the set of Initiator mints in {ENGINE_O} changed: { {k: v for k, v in minters.items()} }\n"
         f"  expected exactly: {sorted(set(EXPECTED_MINTS))}\n"

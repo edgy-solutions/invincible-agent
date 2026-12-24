@@ -21,6 +21,7 @@ pl = pytest.importorskip("polars")
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from agent_fleet.finance_agent import measure_verbs, measures  # noqa: E402
 from agent_fleet.finance_agent import output_rows_check as check  # noqa: E402
+from agent_fleet.finance_agent.seed import PROGRAM_ID  # noqa: E402
 from agent_fleet.utils import output_rows as orows  # noqa: E402
 from tests.finance.test_a_contract_declares_its_currency import MONEY, ask, ew  # noqa: E402,F401
 from tests.finance.test_a_declared_dimension_resolves_for_its_programs_members import world_ev  # noqa: E402,F401
@@ -184,7 +185,7 @@ def test_7_no_envelope_over_the_seed_carries_contract_as_a_unit(monkeypatch):
         for fn in sorted(measures.OUTPUT_URI):
             if fn not in check.CURRENCY_ROWS:
                 continue
-            params = {"program_id": "NP-MERIDIAN", **({"method": "CPI"} if fn == "fin_eac_calculation" else {})}
+            params = {"program_id": PROGRAM_ID, **({"method": "CPI"} if fn == "fin_eac_calculation" else {})}
             r = client.post(f"/measure/{fn}", json={"params": params, "user_email": "alice@example.com"})
             assert r.status_code == 200, (fn, r.text[:200])
             body = r.json()
