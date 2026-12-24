@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import logging
 import socket
 import threading
@@ -24,6 +25,7 @@ import pytest
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
+from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from agent_fleet.utils import uncaught
@@ -40,8 +42,8 @@ class _Shape(BaseModel):
     n: int
 
 
-def _app(with_middleware: bool = True, *, inner: bool = True) -> FastAPI:
-    app = FastAPI()
+def _app(with_middleware: bool = True, *, inner: bool = True, lifespan=None) -> FastAPI:
+    app = FastAPI(lifespan=lifespan)
 
     @app.get("/raises/{typed}")
     async def raises(typed: str):
@@ -169,18 +171,38 @@ def test_the_line_says_where_in_our_code(tmp_path, monkeypatch):
     ours.parent.mkdir()
     theirs.parent.mkdir()
     theirs.write_text("def call():\n    raise RuntimeError('secret words')\n", encoding="utf-8")
-    ours.write_text("def reads(call):\n    note = 1\n    call()\n", encoding="utf-8")
+    ours.write_text("def reads(call):\n    note = 1\n    call()\ndef route(call):\n    reads(call)\n", encoding="utf-8")
     monkeypatch.setattr(uncaught, "_OURS", tmp_path)
     a, b = {}, {}
     exec(compile(theirs.read_text(encoding="utf-8"), str(theirs), "exec"), a)
     exec(compile(ours.read_text(encoding="utf-8"), str(ours), "exec"), b)
     with pytest.raises(RuntimeError) as out:
-        b["reads"](a["call"])
+        b["route"](a["call"])               # two frames of ours: the later one is where it was raised
     assert uncaught._raised_at(out.value) == "engine/main.py:3:reads"
     # A group raised here, in no code of ours, still gives the place of the member that has one.
     group = ExceptionGroup("tasks", [ValueError("secret words"), ExceptionGroup("inner", [out.value])])
     assert uncaught._raised_at(group) == "engine/main.py:3:reads"
     assert uncaught._raised_at(ExceptionGroup("tasks", [ValueError("secret words")])) == "-"
+
+
+def test_the_line_is_an_error(ask, caplog):
+    ask(_app(), "/raises/x")
+    assert [r.levelname for r in caplog.records if "no route caught" in r.getMessage()] == ["ERROR"]
+
+
+def test_what_is_not_a_request_is_passed_on():
+    """The engine's startup and shutdown come through here too."""
+    ran = []
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        ran.append("started")
+        yield
+        ran.append("stopped")
+
+    with TestClient(_app(lifespan=lifespan)):
+        assert ran == ["started"]
+    assert ran == ["started", "stopped"]
 
 
 def test_a_cancel_passes_through():
