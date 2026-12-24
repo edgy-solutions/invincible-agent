@@ -336,7 +336,7 @@ async def test_NEO4J_UNREACHABLE_AT_BOOT_HOLDS_ONLY_THE_NOTICE_PARTS_READ(boot, 
 # ── the graph's probe is the SDK's ──────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("up, line", [
-    (True, "[ontology-service] Connected to Neo4j at "),
+    (True, "[ontology-service] Connected to Neo4j (NEO4J_URI)"),
     (False, "[ontology-service] FAILED to connect to Neo4j: "),
 ], ids=["up", "down"])
 @pytest.mark.asyncio
@@ -348,6 +348,8 @@ async def test_THE_BOOT_LINE_SAYS_WHETHER_NEO4J_ANSWERED(boot, capsys, up, line)
     await world["run"]()
     said = [ln for ln in capsys.readouterr().out.splitlines() if "to Neo4j" in ln]
     assert len(said) == 1 and said[0].startswith(line), said
+    # Where the store sits is not said: the line names the setting (saf, 2026-12-24).
+    assert not up or said == [line], said
     assert up or said[0].endswith("neo4j refused"), said
 
 

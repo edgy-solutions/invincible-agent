@@ -1022,7 +1022,7 @@ async def lifespan(app: FastAPI):
         _NEO4J_DRIVER = GraphDatabase.driver(_NEO4J_URI, auth=(_NEO4J_USER, _NEO4J_PASSWORD))
         probe = Neo4jGraph(driver=_NEO4J_DRIVER).store_answers()
         if probe.outcome == "answered":
-            print(f"[ontology-service] Connected to Neo4j at {_NEO4J_URI}")
+            print("[ontology-service] Connected to Neo4j (NEO4J_URI)")
         else:
             print(f"[ontology-service] FAILED to connect to Neo4j: {probe.detail}")
     except Exception as e:
