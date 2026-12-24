@@ -29,6 +29,8 @@ import os
 import time
 from typing import Any, Dict
 
+from .failure_text import failure
+
 __all__ = ["version_payload", "mount_version", "SHA_ENV", "REPO"]
 
 #: Baked by the image build. Absent on any image built before 2026-09-09.
@@ -80,5 +82,5 @@ def mount_version(app: Any, component: str) -> Any:
             return version_payload(component)
 
     except Exception as exc:  # noqa: BLE001
-        print(f"[{component}] /version not mounted ({type(exc).__name__}: {exc})")
+        print(f"[{component}] /version not mounted ({failure(exc)})")
     return app
