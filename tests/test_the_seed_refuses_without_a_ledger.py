@@ -44,61 +44,68 @@ def seed(tmp_path, monkeypatch):
     monkeypatch.setenv("ASSET_GRANTS_FILE", str(f))
     (tmp_path / gs.DOCPAGE_READERS_FILENAME).write_text(
         yaml.safe_dump({"pages": {"urn:x:page": ["carol"]}}), encoding="utf-8")
-    monkeypatch.setattr(gs, "run_page_readers", lambda grants, url, **kw: 0)
+    page_calls = []
+    monkeypatch.setattr(
+        gs, "run_page_readers", lambda grants, url, **kw: page_calls.append(url) or 0)
     monkeypatch.delenv("PROJECTOR_POSTGRES_DSN", raising=False)
     monkeypatch.delenv("GRANT_SYNC_LEDGER", raising=False)
     constructed = []
     ctx = _Ctx(fake)
     monkeypatch.setattr(topaz_sync, "TopazClient", lambda url: constructed.append(url) or ctx)
     monkeypatch.setattr(gs, "read_ledger", lambda dsn: pytest.fail("the ledger was read"))
-    return constructed, monkeypatch
+    return constructed, monkeypatch, page_calls
 
 
 def test_an_unset_ledger_refuses_and_touches_no_directory(seed, capsys):
-    constructed, _mp = seed
+    constructed, _mp, page_calls = seed
     assert gs.main() == gs.EXIT_LEDGER_UNREADABLE == 5
     assert constructed == []
+    assert page_calls == []  # page readers are access too
     assert "no approved-grant ledger is configured" in capsys.readouterr().err
 
 
 def test_a_blank_declaration_refuses_like_an_unset_one(seed, capsys):
-    constructed, mp = seed
+    constructed, mp, page_calls = seed
     mp.setenv("GRANT_SYNC_LEDGER", "  ")
     mp.setenv("PROJECTOR_POSTGRES_DSN", "   ")
     assert gs.main() == 5
     assert constructed == []
+    assert page_calls == []  # page readers are access too
     assert "no approved-grant ledger is configured" in capsys.readouterr().err
 
 
 def test_a_declared_ledgerless_deployment_syncs_committed_policy(seed, capsys):
-    constructed, mp = seed
+    constructed, mp, page_calls = seed
     mp.setenv("GRANT_SYNC_LEDGER", "absent")
     assert gs.main() == 0
     assert constructed != []
+    assert len(page_calls) == 1
     assert "ledger: declared absent" in capsys.readouterr().out
 
 
 def test_absent_with_a_ledger_configured_refuses(seed, capsys):
-    constructed, mp = seed
+    constructed, mp, page_calls = seed
     mp.setenv("GRANT_SYNC_LEDGER", "absent")
     mp.setenv("PROJECTOR_POSTGRES_DSN", DUMMY_DSN)
     assert gs.main() == 5
     assert constructed == []
+    assert page_calls == []  # page readers are access too
     err = capsys.readouterr().err
     assert "GRANT_SYNC_LEDGER=absent but a ledger is configured" in err
     assert DUMMY_DSN not in err
 
 
 def test_an_unknown_declaration_refuses(seed, capsys):
-    constructed, mp = seed
+    constructed, mp, page_calls = seed
     mp.setenv("GRANT_SYNC_LEDGER", "none")
     assert gs.main() == 5
     assert constructed == []
+    assert page_calls == []  # page readers are access too
     assert "unknown GRANT_SYNC_LEDGER value" in capsys.readouterr().err
 
 
 def test_a_configured_ledger_is_unchanged(seed):
-    constructed, mp = seed
+    constructed, mp, page_calls = seed
     mp.setenv("PROJECTOR_POSTGRES_DSN", DUMMY_DSN)
     mp.setattr(gs, "read_ledger", lambda dsn: [])
     assert gs.main() == 0
