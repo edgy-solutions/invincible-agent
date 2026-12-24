@@ -1201,10 +1201,11 @@ def _classify_route(
     # LLM then refuses on substrate grounds even though a compatible registration exists."
     # The widening reached that trap by a new road.
     #
-    # SO THE LABEL TRAVELS. A referent-admitted verb is described as PARAMETERISED BY the
-    # subject and answering about its OWN class — "about the suppliers on this lot; the lot goes
-    # in the slot" — which is the same binding the pool already encodes and the answer path
-    # already honours. It is the LLM that was reasoning on a story nobody had updated.
+    # SO THE LABEL TRAVELS. A referent-admitted verb is described as taking the subject as an
+    # argument — the lot goes in the slot — which is the same binding the pool already encodes
+    # and the answer path already honours. It is the LLM that was reasoning on a story nobody
+    # had updated. Its line names no class (fix 5, 2026-12-17): a clause naming the verb's own
+    # class decided which action won, for a question that never named that class.
     verb_compatibility = {
         v.get("verb_iri"): (v.get("compatibility") or "subject")
         for v in (compatible_verbs or [])
