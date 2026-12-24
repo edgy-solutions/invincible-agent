@@ -55,6 +55,10 @@ try:
     from utils.service_identity import mint_service_token, outbound_auth_headers  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.utils.service_identity import mint_service_token, outbound_auth_headers
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_edge import failures_without_text
 
 CORTEX_BFF_URL = os.getenv("CORTEX_BFF_URL", "http://iagent-cortex-bff:8090")
 ENGINE_O_URL = os.getenv("ONTOLOGY_SERVICE_URL", "http://iagent-engine-o:8084")
@@ -437,7 +441,7 @@ def _file_dispatch_failure_triage(*, idempotency_key: str, compartment: str, tas
 # ---------------------------------------------------------------------------
 # The dispatcher — one VirtualObject per item, keyed by idempotency_key
 # ---------------------------------------------------------------------------
-dispatch_item = VirtualObject("DispatchItem")
+dispatch_item = VirtualObject("DispatchItem", invocation_context_managers=[failures_without_text])
 
 
 @dispatch_item.handler()

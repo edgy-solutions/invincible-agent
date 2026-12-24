@@ -369,6 +369,10 @@ try:  # pragma: no cover - import path differs by runtime
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, refusal_body
     from agent_fleet.utils.model_generations import GenerationRecordingClient, record_agent_model
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_edge import failures_without_text
 
 #: Read once, so a bad value stops the engine here rather than a run later.
 PROMPT_CEILING_CHARS = ceiling_from_env("W")
@@ -376,7 +380,8 @@ b = CeilingClient(GenerationRecordingClient(b, text_enabled=False), PROMPT_CEILI
                   refuse=lambda reason: TerminalError(reason, status_code=REFUSED_PROMPT))
 
 RUN_SETTINGS = RunSettings.from_env(default_limit_s=300)
-service = Service("WeaviateExpertService", **RUN_SETTINGS.service_options())
+service = Service("WeaviateExpertService", **RUN_SETTINGS.service_options(),
+    invocation_context_managers=[failures_without_text])
 add_cancel_handler(service)
 
 # ---------------------------------------------------------------------------

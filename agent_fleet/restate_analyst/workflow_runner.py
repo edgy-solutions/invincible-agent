@@ -56,6 +56,10 @@ try:
     from spo_step_executor import workflow_options  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.restate_analyst.spo_step_executor import workflow_options
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_edge import failures_without_text
 
 logger = logging.getLogger(__name__)
 
@@ -80,10 +84,11 @@ def _case_workflow_retention() -> timedelta:
 CASE_WORKFLOW_RETENTION = _case_workflow_retention()
 
 #: FROZEN CONTRACT SURFACE — task rows name it, and ``/act`` and acks post to it.
-workflow_runner = Workflow("WorkflowRunner", **workflow_options())
+workflow_runner = Workflow("WorkflowRunner", **workflow_options(),
+    invocation_context_managers=[failures_without_text])
 
 #: One open case per episode. Keyed by ``case_routing.episode_key``.
-case_episode = VirtualObject("CaseEpisode")
+case_episode = VirtualObject("CaseEpisode", invocation_context_managers=[failures_without_text])
 
 #: A table cycle with no human in it would spin forever; this bounds the damage. Not a policy
 #: limit -- a case that legitimately loops this often has a different problem.

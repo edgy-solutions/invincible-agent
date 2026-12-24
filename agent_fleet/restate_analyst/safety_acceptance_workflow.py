@@ -45,10 +45,15 @@ try:
     from spo_step_executor import workflow_options  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.restate_analyst.spo_step_executor import workflow_options
+try:  # pragma: no cover - import path differs by runtime
+    from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.restate_edge import failures_without_text
 
 #: FROZEN CONTRACT SURFACE — the gateway calls `/SafetyAcceptance/{key}/run` by hand, the same
 #: way it calls `/GroupedReview/{key}/submit_decision`. Renaming this renames a URL.
-safety_acceptance = Workflow("SafetyAcceptance", **workflow_options())
+safety_acceptance = Workflow("SafetyAcceptance", **workflow_options(),
+    invocation_context_managers=[failures_without_text])
 
 
 def _selection():
