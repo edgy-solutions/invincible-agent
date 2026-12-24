@@ -14256,7 +14256,8 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
 
 
 #: The blocks that name what computed an answer's figures, and the fields that identify it: a declared
-#: row's `method`, and a built-in's `method_module` (ADR-0053 §5). An engine sends one or neither.
+#: row's `method`, and a built-in's `method_module` (ADR-0053 §5). engine-cost sends both keys, but its
+#: `method` is the formula and its inputs and names no version, so only its `method_module` is kept.
 _COMPUTED_BY = {"method": ("measure_id", "name", "version", "module_sha256"),
                 "method_module": ("name", "version")}
 
