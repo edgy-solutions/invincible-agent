@@ -2470,6 +2470,40 @@ def _predicate_pool_via_mesh_sync(
     )
 
 
+def _require_predicate_collection_sync(user_email: str) -> None:
+    """503 unless the Predicate collection is there to search. Blocking; call via a thread.
+
+    ADR-0009: Weaviate is required routing infrastructure, so an absent collection is an outage and
+    never "no predicate matched". Asked through `MeshVectors.collection_present`, on the caller's
+    behalf. A store that raises was an uncaught 500 here; it is the 503 the route documents.
+
+    NOBODY IS NOT ASKED FOR. The reader takes a person, so an unnamed caller goes on to the search,
+    which answers them as it always has: 400 on the mesh arm; on the incumbent, a scope no domain
+    matches. The one thing they no longer learn here is that the collection is missing.
+    """
+    if _WEAVIATE_CLIENT and not (user_email or "").strip():
+        return
+    if _WEAVIATE_CLIENT:
+        result = WeaviateVectors(
+            client=_WEAVIATE_CLIENT, embed=observe_query_embedding,
+            filters=wvc.query.Filter, metadata=wvc.query.MetadataQuery,
+        ).collection_present(Initiator(subject=user_email, kind="person"),
+                             collection=_PREDICATE_COLLECTION)
+        if result.outcome == "answered":
+            return
+        if result.outcome != "empty":
+            logging.error("[ontology-service] the Predicate collection could not be asked for: %s",
+                          result.outcome)
+    raise HTTPException(
+        status_code=503,
+        detail=(
+            "Weaviate Predicate collection is unavailable. Routing "
+            "cannot proceed until doc-tools has synced at least one "
+            "registered engine."
+        ),
+    )
+
+
 async def predicate_hybrid_search(
     query: str, entitled_domains: list[str], limit: int = 10, user_email: str = "",
     verb_iris: list[str] | None = None,
@@ -4857,17 +4891,7 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
     # routing-decision audit log emit at the end of the handler.
     _total_t0 = time.perf_counter()
     _request_id = request.request_id or str(uuid.uuid4())
-    if not _WEAVIATE_CLIENT or not _WEAVIATE_CLIENT.collections.exists(
-        _PREDICATE_COLLECTION
-    ):
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Weaviate Predicate collection is unavailable. Routing "
-                "cannot proceed until doc-tools has synced at least one "
-                "registered engine."
-            ),
-        )
+    await asyncio.to_thread(_require_predicate_collection_sync, user_email=request.user_email)
 
     # Defensive: domains arrive uppercase from the auth layer but a
     # mis-cased POST still scopes correctly.

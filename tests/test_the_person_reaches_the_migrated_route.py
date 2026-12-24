@@ -171,6 +171,13 @@ HOPS: list[tuple[str, str, str, str, tuple[str, ...]]] = [
      ENGINE_O, "enumerate_instances", "_discover_enumerate_providers", ("request." + FIELD,)),
     ("28 · into the Initiator the provider lookup mints",
      ENGINE_O, "_discover_enumerate_providers", "Initiator", (FIELD,)),
+    # Hops 29-30: /search_predicates asks whether the Predicate collection is there, as the caller.
+    # The route hands the question to a thread, so the call that carries the identity is `to_thread`.
+    # Hop 30's parameter is REQUIRED (see REQUIRED_IDENTITY).
+    ("29 · into the question whether the Predicate collection is there",
+     ENGINE_O, "search_predicates", "to_thread", ("request." + FIELD,)),
+    ("30 · into the Initiator that question mints",
+     ENGINE_O, "_require_predicate_collection_sync", "Initiator", (FIELD,)),
 ]
 
 #: Hops whose identity parameter has NO default, so omission is a TypeError at the call, which is
@@ -180,6 +187,7 @@ REQUIRED_IDENTITY: set[str] = {
     "19 · onto the wire to /enumerate_instances from the BFF",
     "26 · onto the wire to engine-fin /measure/{fn} and /drill_rows/download",
     "28 · into the Initiator the provider lookup mints",
+    "30 · into the Initiator that question mints",
 }
 
 #: Sites that READ the identity without naming it under :data:`FIELD` -- ``getattr`` with a
@@ -599,6 +607,7 @@ EXPECTED_MINTS: dict[str, str] = {
     "_predicate_pool_via_mesh_sync": FIELD,
     "_compat_rows_via_mesh_sync": "on_behalf_of",
     "_discover_enumerate_providers": FIELD,
+    "_require_predicate_collection_sync": FIELD,
 }
 
 #: There are no mints OUTSIDE the chain: the module-level service `_POOL_READ_INITIATOR` went with

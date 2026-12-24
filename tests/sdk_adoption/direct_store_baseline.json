@@ -1,6 +1,6 @@
 {
   "rule": "direct store-client count per engine and surface may only fall; lower it with --write",
-  "generated_from": "22b148e8b95d9e978222c5a3b2b620d18fecdbb2",
+  "generated_from": "8a9c3b5d180d22603005098730d7cd166699d358",
   "counts": {
     "bff-orchestrator": {
       "graph": {
@@ -59,7 +59,7 @@
       "vector": {
         "imports": 2,
         "constructions": 0,
-        "calls": 9
+        "calls": 8
       }
     },
     "utils": {
