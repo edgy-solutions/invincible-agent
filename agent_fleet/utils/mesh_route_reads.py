@@ -76,10 +76,38 @@ class _Node:
 
 
 @dataclass
-class _Withheld:
+class Withheld:
     """The nodes one call gated out. Each counts once, however often the call met it."""
 
     eids: set[str] = field(default_factory=set)
+
+
+def one_read(
+    driver: Any, audit: Callable[[RedactionRecord], None], who: Initiator, op: str,
+    read: Callable[[Any, Withheld], MeshResult],
+) -> MeshResult:
+    """Run `read` in one read-only transaction, and record what it gated out.
+
+    `unreachable` means no transaction could be opened. Anything raised after that is `failed`,
+    a gate or an audit sink that raises included, so neither can let an answer through. The
+    detail names only the exception's type: its text could quote an identity that was hidden.
+    """
+    if driver is None:
+        return MeshResult.unreachable(f"{op}: no Neo4j driver is configured")
+    opened = False
+    try:
+        withheld = Withheld()
+        with (driver.session(default_access_mode="READ") as session,
+              session.begin_transaction() as tx):
+            opened = True
+            result = read(tx, withheld)
+        if withheld.eids:
+            audit(RedactionRecord(subject=who.subject, operation=op,
+                                  redacted_count=len(withheld.eids)))
+        return result
+    except Exception as exc:  # noqa: BLE001 (whatever the store, a gate or the sink raises)
+        why = f"{op}: {type(exc).__name__}"
+        return MeshResult.failed(why) if opened else MeshResult.unreachable(why)
 
 
 class Neo4jRouteReads:
@@ -169,7 +197,7 @@ class Neo4jRouteReads:
             + f"RETURN {self._node('n')}, {f'n.{order_by}' if order_by else 'null'} AS sort_value"
         )
 
-        def read(tx: Any, withheld: _Withheld) -> MeshResult:
+        def read(tx: Any, withheld: Withheld) -> MeshResult:
             passed = self._gate(initiator, self._nodes(tx, cypher, equals=wanted), withheld)
             uris = dict.fromkeys(n.names[label] for n in _ordered(passed, label, descending))
             return self._page(initiator, FIND, query, offset,
@@ -197,7 +225,7 @@ class Neo4jRouteReads:
             f"RETURN DISTINCT elementId(n) AS source, {self._node('m')}"
         )
 
-        def read(tx: Any, withheld: _Withheld) -> MeshResult:
+        def read(tx: Any, withheld: Withheld) -> MeshResult:
             starts = self._starts(tx, initiator, [from_identity], withheld)
             frontier = {eid: from_identity for eid in starts.get(from_identity, ())}
             seen = set(frontier)  # every node with the start's identity, so it is never a step
@@ -253,7 +281,7 @@ class Neo4jRouteReads:
             f"RETURN DISTINCT elementId(n) AS source, {self._node('m')}"
         )
 
-        def read(tx: Any, withheld: _Withheld) -> MeshResult:
+        def read(tx: Any, withheld: Withheld) -> MeshResult:
             starts = self._starts(tx, initiator, asked, withheld)
             if not starts:
                 return MeshResult.empty()
@@ -269,33 +297,12 @@ class Neo4jRouteReads:
 
         return self._answer(initiator, HAS_NEIGHBOURS, read)
 
-    # ── the one place a read meets the driver ───────────────────────────────────────────────
+    # ── reading the store ───────────────────────────────────────────────────────────────────
 
     def _answer(
-        self, who: Initiator, op: str, read: Callable[[Any, _Withheld], MeshResult]
+        self, who: Initiator, op: str, read: Callable[[Any, Withheld], MeshResult]
     ) -> MeshResult:
-        """Run `read` in one read-only transaction, and record what it gated out.
-
-        `unreachable` means no transaction could be opened. Anything raised after that is `failed`,
-        a gate or an audit sink that raises included, so neither can let an answer through. The
-        detail names only the exception's type: its text could quote an identity that was hidden.
-        """
-        if self._driver is None:
-            return MeshResult.unreachable(f"{op}: no Neo4j driver is configured")
-        opened = False
-        try:
-            withheld = _Withheld()
-            with (self._driver.session(default_access_mode="READ") as session,
-                  session.begin_transaction() as tx):
-                opened = True
-                result = read(tx, withheld)
-            if withheld.eids:
-                self._audit(RedactionRecord(subject=who.subject, operation=op,
-                                            redacted_count=len(withheld.eids)))
-            return result
-        except Exception as exc:  # noqa: BLE001 (whatever the store, a gate or the sink raises)
-            why = f"{op}: {type(exc).__name__}"
-            return MeshResult.failed(why) if opened else MeshResult.unreachable(why)
+        return one_read(self._driver, self._audit, who, op, read)
 
     def _node(self, var: str) -> str:
         """The columns that identify the node `var`."""
@@ -320,7 +327,7 @@ class Neo4jRouteReads:
         return [(row["source"], self._read_node(row)) for row in rows]
 
     def _starts(
-        self, tx: Any, who: Initiator, uris: Sequence[str], withheld: _Withheld
+        self, tx: Any, who: Initiator, uris: Sequence[str], withheld: Withheld
     ) -> dict[str, set[str]]:
         """The element ids behind each identity in `uris` that exists and may be read. If two nodes
         share an identity, both have to pass."""
@@ -338,7 +345,7 @@ class Neo4jRouteReads:
 
     # ── the gate ────────────────────────────────────────────────────────────────────────────
 
-    def _gate(self, who: Initiator, nodes: Iterable[_Node], withheld: _Withheld) -> list[_Node]:
+    def _gate(self, who: Initiator, nodes: Iterable[_Node], withheld: Withheld) -> list[_Node]:
         """The nodes this person may read. A node with several declared labels has to pass the gate
         of each. One with no `names` is hidden."""
         nodes = list(nodes)
