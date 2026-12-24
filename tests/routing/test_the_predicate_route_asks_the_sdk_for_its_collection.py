@@ -5,11 +5,11 @@ ADR-0009: with no collection there is nothing to route against, and the route sa
 through `MeshVectors.collection_present`, on the caller's behalf, and off the event loop.
 
 For a named caller the two answers that question had are unchanged (there: search; missing, or no
-client: the same 503 and the same words). Two replies change, and each has its test here:
+client: the same 503 and the same words). One reply changes: a store that RAISES was an uncaught
+500 and is now the 503 the route documents.
 
-  * the store RAISES: an uncaught 500 before, now the 503 the route documents;
-  * NOBODY is asking and the collection is missing: 503 before. The reader takes a person, so an
-    unnamed caller now gets what they get when it is there.
+A caller who names NOBODY is asked for directly, as before, because the reader takes a person. No
+reply of theirs changes (saf, 2026-12-24).
 
 Driven through the app with signed tokens, over the real reader; only the driver is a double.
 """
@@ -58,10 +58,11 @@ def ask(client, mesh, monkeypatch):  # noqa: F811
 
         monkeypatch.setattr(eo, "_WEAVIATE_CLIENT", store)
         monkeypatch.setattr(eo, "predicate_hybrid_search", _search)
-        monkeypatch.setattr(eo, "_emit_routing_decision", lambda **_k: None)
+        monkeypatch.setattr(eo, "_emit_routing_decision", lambda **k: _ask.decisions.append(k))
         r = client.post("/search_predicates", headers=headers,
                         json={"query": "q", "entitled_domains": ["SUSTAINMENT"]})
         return r.status_code, r.json(), searched
+    _ask.decisions = []
     return _ask
 
 
@@ -84,23 +85,25 @@ def test_a_store_that_raises_is_that_503_without_its_message(ask, caplog, raised
     assert "could not be asked for" in caplog.text and "SECRET-HOST" not in caplog.text
 
 
-@pytest.mark.parametrize("present", [True, False])
-def test_nobody_is_never_asked_for_and_learns_nothing_of_the_collection(ask, present):
-    store = _Store(present=present)
+def test_a_caller_who_names_nobody_is_searched_for_when_the_collection_is_there(ask):
+    store = _Store()
     status, body, searched = ask(store, _forged())
-    assert (status, body["found"], searched, store.asked) == (200, False, [""], [])
+    assert (status, body["found"], searched) == (200, False, [""])
+    assert store.asked == [eo._PREDICATE_COLLECTION]
 
 
-def test_nobody_still_gets_the_503_when_there_is_no_store_at_all(ask):
-    assert ask(None, _forged()) == (503, {"detail": UNAVAILABLE}, [])
+@pytest.mark.parametrize("via_mesh", [True, False])
+@pytest.mark.parametrize("store", [_Store(present=False), None], ids=["missing", "no-client"])
+def test_a_caller_who_names_nobody_keeps_the_503(ask, monkeypatch, store, via_mesh):
+    """Never a 200 with nothing found, and never a decision row that says nothing matched."""
+    monkeypatch.setattr(eo, "ONTOLOGY_CLASS_POOL_VIA_MESH", via_mesh)
+    assert ask(store, _forged()) == (503, {"detail": UNAVAILABLE}, [])
+    assert ask.decisions == []
 
 
-def test_the_mesh_arm_still_refuses_nobody(client, mesh, monkeypatch):  # noqa: F811
-    """What the unnamed caller meets next, with the real search behind the route."""
-    monkeypatch.setattr(eo, "_WEAVIATE_CLIENT", _Store(present=False))
-    monkeypatch.setattr(eo, "ONTOLOGY_CLASS_POOL_VIA_MESH", True)
-    r = client.post("/search_predicates", headers=_forged(), json={"query": "q"})
-    assert r.status_code == 400
+def test_no_identity_is_minted_for_nobody(ask, monkeypatch):
+    monkeypatch.setattr(eo, "Initiator", lambda **kw: pytest.fail(f"minted {kw}"))
+    ask(_Store(), _forged())
 
 
 def test_the_question_is_not_put_on_the_event_loop(monkeypatch):

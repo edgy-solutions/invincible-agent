@@ -2477,13 +2477,15 @@ def _require_predicate_collection_sync(user_email: str) -> None:
     never "no predicate matched". Asked through `MeshVectors.collection_present`, on the caller's
     behalf. A store that raises was an uncaught 500 here; it is the 503 the route documents.
 
-    NOBODY IS NOT ASKED FOR. The reader takes a person, so an unnamed caller goes on to the search,
-    which answers them as it always has: 400 on the mesh arm; on the incumbent, a scope no domain
-    matches. The one thing they no longer learn here is that the collection is missing.
+    A CALLER WHO NAMES NOBODY IS ASKED FOR DIRECTLY, as before, and their replies do not change.
+    The reader takes a person, and nobody is not one. Letting them past unasked would answer "no
+    predicate matched" over a store with nothing to search (saf, 2026-12-24). The direct call goes
+    when there is a read engine O may make as itself.
     """
     if _WEAVIATE_CLIENT and not (user_email or "").strip():
-        return
-    if _WEAVIATE_CLIENT:
+        if _WEAVIATE_CLIENT.collections.exists(_PREDICATE_COLLECTION):
+            return
+    elif _WEAVIATE_CLIENT:
         result = WeaviateVectors(
             client=_WEAVIATE_CLIENT, embed=observe_query_embedding,
             filters=wvc.query.Filter, metadata=wvc.query.MetadataQuery,
