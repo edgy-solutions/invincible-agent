@@ -76,6 +76,12 @@ def source_label(doc_id: str, page_number=None) -> str:
     return label + (f" · p.{page_number}" if page_number else "")
 
 
+# Before the generated client: BAML prints every prompt and reply to the service log unless this runs first.
+try:
+    from utils import model_library_log  # noqa: F401
+except ImportError:
+    from agent_fleet.utils import model_library_log  # noqa: F401
+
 from baml_client import b
 
 
