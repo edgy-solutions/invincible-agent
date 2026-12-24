@@ -115,7 +115,7 @@ PROVIDER_ADAPTER_EXCLUSIONS: dict[str, dict[str, object]] = {
         "implements": "MeshGraphWriter", "owed": ("delete_node", "has_node")},
     "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
         "implements": "MeshVectorsWriter", "owed": ()},
-    "agent_fleet/ontology_service/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
+    "agent_fleet/utils/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
     "agent_fleet/utils/mesh_vectors.py": {"implements": "MeshVectors", "owed": ()},
     "agent_fleet/utils/mesh_route_reads.py": {"implements": "MeshGraphRouteReads", "owed": ()},
     "agent_fleet/ontology_service/mesh_ontology.py": {"implements": "MeshOntology", "owed": ()},
@@ -123,8 +123,10 @@ PROVIDER_ADAPTER_EXCLUSIONS: dict[str, dict[str, object]] = {
 
 # Ruled 2026-12-16 (architect, via Chris), for the registrar's conversion to the SDK writer: three
 # kinds of direct vector call stay, because no SDK interface offers a read by property, the
-# creation of a collection or a walk over stored vectors. They are still COUNTED -- the
-# registrar's vector cell does not reach zero -- and this names the functions that hold them.
+# creation of a collection or a walk over stored vectors. Ruled 2026-12-22: its catalogue emit
+# stays too, as no SDK interface writes to the catalogue. They are still COUNTED -- the
+# registrar's vector and catalogue cells do not reach zero -- and this names the functions
+# that hold them.
 # test_a_converted_engines_direct_calls_are_only_the_listed_ones fails when a direct call of a
 # listed engine and surface sits anywhere else, and when a listed function holds none, so the
 # list cannot hide a new call or outlive the last one. Adding an entry needs its own ruling;
@@ -140,6 +142,13 @@ LISTED_DIRECT_CALLS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
         },
         "agent_fleet/mesh_registrar/main.py": {
             "_vector_coverage": "vector-count diagnostic",
+        },
+    },
+    # Ruled 2026-12-22 (architect, via Chris): the registrar's catalogue emit, an aspect upsert
+    # on an mlModel, stays direct and is listed until the SDK offers a catalogue writer.
+    ("mesh_registrar", "catalogue"): {
+        "agent_fleet/mesh_registrar/main.py": {
+            "_emit_to_datahub": "aspect upsert: no SDK catalogue writer yet",
         },
     },
 }

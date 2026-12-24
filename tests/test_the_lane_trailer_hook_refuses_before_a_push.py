@@ -112,6 +112,12 @@ def _expected_in(tmp_path: Path, dirname: str, branch: str) -> subprocess.Comple
     ("ia-saf", "lane/saf-seal-frs-knowledge-document", "Lane: ia-saf/lane/saf-seal-frs-knowledge-document"),
     # A registered worktree on another lane's branch is not that lane: the branch's owner is.
     ("ia-74", "lane/01-x", "Lane: ia-01/lane/01-x"),
+    # The two Linux lanes (ruled 2026-12-22): their rows stand ABOVE ia-sdk, whose lane/sdk-*
+    # glob also matches lane/sdk-linux-*; first match wins, so a throwaway worktree derives the
+    # Linux lane. The third row is the control: ia-sdk still owns its own throwaways.
+    ("wkc", "lane/sdk-linux-x", "Lane: ia-sdk-linux/lane/sdk-linux-x"),
+    ("wkc", "lane/build-linux-x", "Lane: ia-build-linux/lane/build-linux-x"),
+    ("wkc", "lane/sdk-x", "Lane: ia-sdk/lane/sdk-x"),
     ("invincible-agent", "master", None),
 ])
 def test_EXPECTED_NAMES_THE_LANE_NOT_THE_WORKTREE(tmp_path: Path, dirname: str, branch: str,

@@ -74,7 +74,7 @@ def test_the_exclusion_list_needs_a_ruling():
             "implements": "MeshGraphWriter", "owed": ("delete_node", "has_node")},
         "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
             "implements": "MeshVectorsWriter", "owed": ()},
-        "agent_fleet/ontology_service/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
+        "agent_fleet/utils/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
         "agent_fleet/utils/mesh_vectors.py": {"implements": "MeshVectors", "owed": ()},
         "agent_fleet/utils/mesh_route_reads.py": {
             "implements": "MeshGraphRouteReads", "owed": ()},
@@ -162,7 +162,7 @@ def test_provider_adapters_are_excluded_from_the_census(tmp_path):
     (writers / "neo4j_graph.py").write_text("import neo4j\n", "utf-8")
     (fleet / "utils" / "mesh_vectors.py").write_text("import weaviate\n", "utf-8")
     (fleet / "ontology_service").mkdir()
-    (fleet / "ontology_service" / "mesh_graph.py").write_text("import neo4j\n", "utf-8")
+    (fleet / "utils" / "mesh_graph.py").write_text("import neo4j\n", "utf-8")
     (fleet / "ontology_service" / "mesh_ontology.py").write_text(
         "requests.post(_JENA_ENDPOINT)\n", "utf-8")
     (writers / "other.py").write_text("import neo4j\n", "utf-8")
@@ -295,7 +295,8 @@ def test_the_baseline_carries_every_kind():
 
 def test_the_listed_direct_calls_need_a_ruling():
     """Ruled 2026-12-16: the registrar keeps three kinds of direct vector call -- collection
-    creation, the two property-filtered sweeps and the vector-count diagnostic. A new entry
+    creation, the two property-filtered sweeps and the vector-count diagnostic. Ruled
+    2026-12-22: and its catalogue emit, until the SDK offers a catalogue writer. A new entry
     must change this literal copy too, so it is deliberate and reviewed."""
     assert LISTED_DIRECT_CALLS == {
         ("mesh_registrar", "vector"): {
@@ -307,6 +308,11 @@ def test_the_listed_direct_calls_need_a_ruling():
             },
             "agent_fleet/mesh_registrar/main.py": {
                 "_vector_coverage": "vector-count diagnostic",
+            },
+        },
+        ("mesh_registrar", "catalogue"): {
+            "agent_fleet/mesh_registrar/main.py": {
+                "_emit_to_datahub": "aspect upsert: no SDK catalogue writer yet",
             },
         },
     }

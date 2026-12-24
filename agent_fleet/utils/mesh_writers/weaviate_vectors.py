@@ -100,6 +100,13 @@ this process last observed. Two cases reuse on the key alone, and both are delib
 
 ⚠ So a model swapped behind an unchanged name is caught from this process's first real embed
 onward, never before it, and never for a row with no recorded identity.
+
+The writer counts, in ``embeds_after_swap``, each write that embedded again because the recorded
+served identity differs from the observed one, and stored the new vector. ``swapped_from`` and
+``swapped_to`` keep the two identities of the last one. A write that could not embed is not
+counted: it is reported as written without a vector. Nor is a row whose text changed: it is
+embedded again because of its text, whatever model it was made under, so it is not counted
+as a swap.
 """
 
 from __future__ import annotations
@@ -337,6 +344,13 @@ class WeaviateVectorsWriter:
                 raise ValueError(f"text property for collection {name!r} is empty")
         #: How many writes through THIS writer reused a stored vector and did not embed.
         self.embeds_reused = 0
+        #: How many writes through THIS writer embedded again because the row's recorded served
+        #: identity differs from the one this process observed, and stored the new vector.
+        self.embeds_after_swap = 0
+        #: The recorded and the newly stored served identity of the last such write.
+        self.swapped_from: str | None = None
+        self.swapped_to: str | None = None
+        self._swap_miss: str | None = None
 
     def _text_property(self, collection: str) -> str:
         return self._text_properties.get(collection, _DEFAULT_TEXT_PROPERTY)
@@ -401,6 +415,7 @@ class WeaviateVectorsWriter:
         recorded = properties.get(_EMBED_SERVED_PROPERTY) or None
         observed = self._served_now()
         if recorded is not None and observed is not None and recorded != observed:
+            self._swap_miss = recorded
             return None
         return (list(stored), recorded)
 
@@ -487,6 +502,7 @@ class WeaviateVectorsWriter:
         # EMBED REUSE. The key is computed without calling the embedder, and the stored object is
         # read BEFORE the embedder is asked for anything: a write that needs no embedding must
         # complete while the embed endpoint is down.
+        self._swap_miss = None
         embed_key = self._embed_key_for(text)
         if embed_key is not None:
             reused = self._reusable_vector(collection, _row_uuid(collection, id), embed_key)
@@ -548,10 +564,15 @@ class WeaviateVectorsWriter:
         served = self._served_now()
         if served is not None and not served.endswith(f"|{len(vector)}"):
             served = None
-        return self._store(
+        result = self._store(
             collection=collection, id=id, text=text, payload=payload, domains=domains,
             embedding=vector, embed_key=embed_key, embed_served=served, degraded_detail=None,
         )
+        if result.outcome == "written" and self._swap_miss is not None:
+            self.embeds_after_swap += 1
+            self.swapped_from = self._swap_miss
+            self.swapped_to = served
+        return result
 
     def relocate(
         self, initiator: Initiator, *, collection: str, id: str, vector: Sequence[float]
