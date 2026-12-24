@@ -181,8 +181,8 @@ added).**
 - **Idempotence.** The case key is derived from the episode `(/asset_id, /hazard, /opened_at)`
   (`openddil:...ADR-0052...md`), so a repeat of one episode lands on the same case and opens no
   second task. Where that key sits on the ledger entry is Lane 1's (Q4).
-- **Refusals, named.** `unknown_hazard` and `hazard_closed` (`agent_fleet/safety_agent/measures.py::assess_deferral_risk`)
-  create no task. A finding with no resolvable part is `no_asset_part_join` (new).
+- **Refusals, named.** `unknown_hazard` (`agent_fleet/safety_agent/measures.py::assess_deferral_risk`)
+  and `hazard_closed` (`agent_fleet/safety_agent/measures.py::draft_risk_assessment`) create no task. A finding with no resolvable part is `no_asset_part_join` (new).
 - **`safety_critical`.** Agreed with F5: a finding may only trigger the promotion for a part the
   rule already names, written as a literal `= true` under a condition (the #128 seal), and never
   `false`. The first slice (§5) sets nothing.
