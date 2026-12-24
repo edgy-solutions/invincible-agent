@@ -123,6 +123,24 @@ def test_agent_step_visible_when_can_view_subject():
     assert "analyze" in _step_ids(proj)
 
 
+@pytest.mark.parametrize("empty", [None, ""])
+@pytest.mark.parametrize("kind", ["spo_operation", "direct_call"])
+def test_an_agent_step_with_no_subject_is_shown_and_carries_no_class(kind, empty):
+    """There is no class to ask about, so it is shown without a can_view call (saf, 2026-12-24).
+    That holds only while its view carries no class some other way. The definition's own step
+    does name one, and the view is compared whole, so a class shown from anywhere is red."""
+    assert next(s for s in DEF.steps if s.id == "analyze").subject == "mesh#AgentTask"
+    runtime, asked = _runtime(), []
+    runtime.steps[0] = StepRuntime(id="analyze", kind=kind, status="done", subject=empty)
+    view, _audit = project_observation(DEF, runtime, "bob@ex",
+                                       observer_role="approver", can_observe_workflow=True,
+                                       can_view_subject=lambda s: asked.append(s) or False)
+    assert [s for s in view.steps if s["id"] == "analyze"] == [
+        {"id": "analyze", "kind": kind, "status": "done", "subject": empty}]
+    assert asked == []
+    assert "AgentTask" not in json.dumps(dataclasses.asdict(view))
+
+
 # ---------------------------------------------------------------------------
 # Other-humans, restricted (existence-oracle) — the sharpest tier
 # ---------------------------------------------------------------------------

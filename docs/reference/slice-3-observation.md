@@ -39,7 +39,7 @@ a `visible` field is still gated by the audience tier.
 | Element | Tier | Rule |
 |---|---|---|
 | The workflow's `domain_stages` + `current_stage` | self / cleared | visible if the observer is a **participant** OR is **classification-cleared** to observe the workflow at all; else the whole projection is a deny (see existence-oracle). |
-| An **agent-action** step (`spo_operation` / `direct_call` / service) | agent-actions, clearance-bounded | visible **iff** the observer may `can_view` the step's **subject/compartment** (the same sealed ontology-visibility gate). An agent action over a subject you can't see is redacted. |
+| An **agent-action** step (`spo_operation` / `direct_call` / service) | agent-actions, clearance-bounded | visible **iff** the observer may `can_view` the step's **subject/compartment** (the same sealed ontology-visibility gate). An agent action over a subject you can't see is redacted. A step with no subject has no class to ask about, so the declared surface alone decides it, and its view must then carry no class in any other field. |
 | A **human-action** step (`human_await`) performed by **self** | self-participation | always visible to that participant. |
 | A **human-action** step performed by **another human** | other-humans, restricted | **deny by default** — redacted ENTIRELY (not just the actor blanked), because the *existence* of another party's action on a compartmented workflow is itself intelligence (existence-oracle). Revealed only under an **explicit** other-observers grant. |
 | Another party's **participation** (that role X is bound to human Y) | other-humans, restricted | same deny-by-default; self sees its own binding, others need the grant. |
