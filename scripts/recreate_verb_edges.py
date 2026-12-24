@@ -46,7 +46,7 @@ EDGES = [
             "iri": "mesh:queryKnowledgeGraph",
             "namespace_authority": "platform",
             "openapi_schema": "{}",
-            "owner_persona": "AUDITOR",
+            "owner_persona": "",  # the caller's persona, as engine E registers
             "requires_human_approval": False,
             "sdk_version": "0.0.0",
             "synonyms": ["query graph", "graph lookup", "cypher query", "find in graph", "knowledge graph search"],
