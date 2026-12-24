@@ -52,7 +52,6 @@ ADR-0025-instance-plane-access-control-as-provenance.md	topaz-configmap.yaml:62	
 ADR-0025-instance-plane-access-control-as-provenance.md	topaz-configmap.yaml:66	1
 ADR-0025-instance-plane-access-control-as-provenance.md	topaz-configmap.yaml:78-87	4
 ADR-0026-persona-entitlement-topaz-authorization.md	src/iagent/auth.py:44-119	1
-ADR-0029-process-workflow-model-spo-steps-restate.md	restate_analyst/main.py:2384	1
 ADR-0037-ratified-docs-corpus-help-surface-grounding.md	prime_databases.py:617	1
 ADR-0037-ratified-docs-corpus-help-surface-grounding.md	setup/prime_databases.py:605-661	1
 ADR-0038-telemetry-as-provenance-projection-langfuse-standard.md	agent_fleet/ontology_service/main.py:5109	1
