@@ -242,6 +242,7 @@ def test_an_answer_that_cannot_be_read(datahub, monkeypatch, capfd, caplog):
 
 @pytest.mark.parametrize("who, printed", [
     (ACCOUNT, f"sha8={sha8(ACCOUNT)}"), ("svc:engine-a", "'svc:engine-a'"),
+    ("pipeline:nightly", "'pipeline:nightly'"),
     ("svc:engine-a zq-typed", f"sha8={sha8('svc:engine-a zq-typed')}")])
 def test_a_refused_caller_is_a_hash_and_the_question_is_gone(datahub, monkeypatch, capfd, caplog, who, printed):
     async def refused(*_a, **_k):
