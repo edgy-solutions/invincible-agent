@@ -12,8 +12,8 @@ same rule. A result's `.detail` may be read only by those calls. `logging.except
 print the message, so neither is allowed. The settings a log line names must be string literals out of
 `SETTINGS`, so no variable that holds an address can be printed there.
 
-KNOWN LIMIT: an exception nobody catches is printed by the web server with its message. The seal
-cannot see that. The catch-all handler that closes it is a separate change.
+An exception that no route catches is not in the source to be read here. The middleware that logs it is
+held by `test_engine_o_logs_an_uncaught_failure_without_its_text.py`.
 
 Run: uv run --frozen --extra agent-fleet python -m pytest tests/security/test_engine_o_says_a_reason_not_an_exceptions_text.py -q
 """
