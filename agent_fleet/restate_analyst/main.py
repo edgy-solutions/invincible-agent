@@ -2604,6 +2604,15 @@ async def _run_definition(
                 raise restate.TerminalError(
                     f"step {step.id} excludes {step.excludes} bound to {_excluded}; an "
                     "exclusion that names nobody cannot refuse anybody", status_code=422)
+            # A BRACE LEFT AFTER BINDING is a placeholder the grammar does not read (a step id with a
+            # hyphen). `strict` cannot see it: nothing was looked up, so nothing was missing. The
+            # text names no person, so whoever took the excluded step could take this one too.
+            _unread = [x for x in _excluded if "{" in x or "}" in x]
+            if _unread:
+                raise restate.TerminalError(
+                    f"step {step.id} excludes {_unread}: not a placeholder this runner can fill in, "
+                    "so it would exclude nobody. An id inside one may hold only letters, digits "
+                    "and underscores", status_code=422)
             # AUTHORITY GATE INPUT — journal the audience under the promise this step
             # awaits, so `approve` can check `can_act` against the DEFINITION's audience
             # rather than one the approver's request supplied. See `_audience_key`.
