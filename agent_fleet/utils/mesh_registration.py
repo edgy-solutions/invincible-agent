@@ -40,6 +40,7 @@ import json
 import logging
 import os
 import random
+import re
 import threading
 import time
 
@@ -203,41 +204,85 @@ def registration_is_ready() -> bool:
 # `/readyz` answers without a credential, and the same words go to the log and the termination
 # message. So `last_error` is built here from fixed parts: the component, one reason out of this
 # list, the exception's type and the sha8 of its text. The text itself (a driver, a login service
-# or the registrar wrote it, and it can name a host) is never kept.
+# or the registrar wrote it, and it can name a host) is never kept. The lines this module logs
+# when a registration fails print that same value.
 _NO_ANSWER = "no answer"
 _REFUSED = "the registrar refused it"
 _ATTEMPT_FAILED = "an attempt failed"
+_NO_TOKEN = "no token from the login service"
+_NOT_REACHED = "the registrar could not be reached"
+_NOT_TAKEN = "the registrar did not take it"
 _UNLISTED = "failed"
-_REG_REASONS = (_NO_ANSWER, _REFUSED, _ATTEMPT_FAILED, _UNLISTED)
+_REG_REASONS = (_NO_ANSWER, _REFUSED, _ATTEMPT_FAILED, _NO_TOKEN, _NOT_REACHED, _NOT_TAKEN,
+                _UNLISTED)
 
 
-def failure_mark(cause: BaseException | str) -> str:
+def failure_mark(cause: BaseException | str, kind: str = "") -> str:
     """The exception's type and the first 8 hex of the sha256 of its text, never the text.
-    A cause that is already text has no type to give."""
+    A cause that is already text has no type of its own; ``kind`` is the one it reports."""
     text = str(cause)
     sha8 = hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest()[:8]
-    kind = f"{type(cause).__name__} " if isinstance(cause, BaseException) else ""
-    return f"{kind}sha8={sha8}"
+    if isinstance(cause, BaseException):
+        kind = type(cause).__name__
+    return f"{kind} sha8={sha8}".lstrip()
+
+
+#: The two results whose words the SDK transport opens with its own phrase and the exception's
+#: type. Nothing after the type is read.
+_TRANSPORT_SAID = (
+    (re.compile(r"mint failed: ([A-Za-z_]\w*)"), _NO_TOKEN),
+    (re.compile(r"registrar unreachable: ([A-Za-z_]\w*)"), _NOT_REACHED),
+)
+
+
+def _why_unregistered(status_code: int | None, said: str) -> tuple[str, str]:
+    """(a reason from the list, the exception's type or "") for a registration the transport
+    reports as not done. A 422's words are the registrar's, so they are not read at all."""
+    if status_code == 422:
+        return _REFUSED, ""
+    for opening, reason in _TRANSPORT_SAID:
+        found = opening.match(said)
+        if found:
+            return reason, found[1]
+    return _NOT_TAKEN, ""
+
+
+class _NoExceptionText(logging.Filter):
+    """The SDK transport logs each failed attempt with the exception itself. The attempt keeps
+    its line, with the type and the sha8 in the exception's place."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                failure_mark(a) if isinstance(a, BaseException) else a for a in record.args)
+        return True
+
+
+logging.getLogger("iagent_mesh.registration").addFilter(_NoExceptionText())
 
 
 def _record(component: str, status: str, reason: str | None = None, *,
-            stores: Iterable[str] = (), cause: BaseException | str | None = None) -> None:
+            stores: Iterable[str] = (), cause: BaseException | str | None = None,
+            kind: str = "") -> str:
     """Record one component's status and, given a ``reason`` out of ``_REG_REASONS``, why. A
     reason that is not in the list is recorded as "failed" and not repeated. ``stores`` are names
-    written in our own source."""
+    written in our own source. Returns what was recorded as the reason, for the log line."""
+    recorded = ""
     with _REG_LOCK:
         _REG_STATE["components"][component] = status
         if reason is not None:
             said = reason if reason in _REG_REASONS else _UNLISTED
             named = ", ".join(stores)
-            _REG_STATE["last_error"] = (
+            recorded = (
                 f"{component}: {said}" + (f" from {named}" if named else "")
-                + (f" ({failure_mark(cause)})" if cause is not None else ""))
+                + (f" ({failure_mark(cause, kind)})" if cause is not None else ""))
+            _REG_STATE["last_error"] = recorded
         vals = list(_REG_STATE["components"].values())
         _REG_STATE["status"] = _REG_OK if all(v == _REG_OK for v in vals) else (
             _REG_FAILED if _REG_FAILED in vals else
             _REG_RETRYING if _REG_RETRYING in vals else _REG_PENDING
         )
+    return recorded
 
 
 # ── THE DEADLINE ─────────────────────────────────────────────────────────────────────────────
@@ -306,7 +351,8 @@ def check_registration_deadline(
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(reason)
     except Exception as exc:  # noqa: BLE001 -- the message is a courtesy, the exit is the point
-        logger.error("could not write the termination message to %s: %s", path, exc)
+        logger.error("could not write the termination message to %s (%s)", path,
+                     failure_mark(exc))
     exit_fn(1)
     return True
 
@@ -616,11 +662,13 @@ def _emit_to_registrar(
     # Running unregistered is safe by a ROUTING-LAYER FACT, not optimism: routing is
     # conjunctive, so a verb that never registered simply never routes. The engine is degraded
     # and VISIBLE, never corrupt.
+    why, kind = _why_unregistered(result.status_code, result.reason)
+    recorded = _record(urn or name, _REG_RETRYING, why, cause=result.reason, kind=kind)
     logger.error(
-        "❌ %s — engine keeps serving but its verbs will NOT route until a successful "
-        "re-registration. This is a named alarm; see "
+        "❌ mesh registration: UNREGISTERED (%s) — engine keeps serving but its verbs will NOT "
+        "route until a successful re-registration. This is a named alarm; see "
         "tests/routing/test_resolve_instance_probes.py for the postcondition test.",
-        result.announcement(urn or name),
+        recorded,
     )
     # AND KEEP TRYING. The bounded retry inside `register_with_mesh` has already given up;
     # this one outlives startup, so a dependency that boots late costs minutes of Not Ready
@@ -638,7 +686,7 @@ def _emit_to_registrar(
     # 2026-10-01: after the 03:33Z roll every engine logged UNREGISTERED here, and engine-docs
     # still printed `registered 1/1 verbs`. The retry above may land it later; the caller learns
     # that from `registration_status()`, which the retry updates.
-    return RegistrationResult(verb, False, result.reason or "unregistered")
+    return RegistrationResult(verb, False, recorded)
 
 
 class RegistrationResult:
@@ -894,6 +942,14 @@ def _expand_mesh_iri(iri: str) -> str:
 _STALE_REGISTRAR_FIELDS = ("verb_iri", "input_uri", "output_uri", "endpoint_url")
 
 
+#: What to do about each class, for the line that reports it.
+_REPAIRS = {
+    "gateway-rejected-STALE-IMAGE": "ship the registrar image",
+    "gateway-rejected-REFUSED": "fix the registration",
+    "gateway-unreachable": "network or mint",
+}
+
+
 def _classify_gateway_refusal(status_code, reason: str):
     """Name the reason CLASS for a failed gateway registration.
 
@@ -998,7 +1054,7 @@ def _emit_presentation_to_registrar(
             registrar_url, manifest, component=name, mint=mint, timeout=30.0,
         )
     except Exception as exc:  # noqa: BLE001
-        return ("gateway-unreachable", f"{type(exc).__name__}: {exc}")
+        return _classify_gateway_refusal(None, f"registrar unreachable: {type(exc).__name__}: {exc}")
 
     if getattr(result, "registered", False):
         return True
@@ -1137,12 +1193,19 @@ def register_presentation_to_mesh(
         #       REPAIR: fix the registration.
         #   gateway-unreachable          : transport/mint failure. REPAIR: the
         #       network or the credential.
+        reason_class, detail = outcome
+        refused = reason_class == "gateway-rejected-REFUSED"
+        if reason_class == "gateway-unreachable":  # `_classify_gateway_refusal`'s own sentence
+            why, kind = _why_unregistered(None, detail.partition(" Detail: ")[2])
+        else:  # both of the others are a 422
+            why, kind = _why_unregistered(422, detail)
+        recorded = _record(name, _REG_FAILED if refused else _REG_RETRYING, why, cause=detail, kind=kind)
         logger.warning(
-            "⚠️  presentation %s was NOT registered — reason class: %s. "
+            "⚠️  presentation %s was NOT registered — reason class: %s. REPAIR: %s. "
             "No rendersAs row reaches Weaviate, so this presentation stays "
             "undiscoverable via /search_predicates until the gateway accepts it. "
-            "Detail: %s",
-            name, outcome[0], outcome[1],
+            "Recorded: %s",
+            name, reason_class, _REPAIRS[reason_class], recorded,
         )
         # THE RETRY WAITS ON THE GRAPH WRITE, NOT ON A LOG LINE. Per ADR-0006 §Addendum the
         # gateway is SOLE WRITER of the rendersAs row, so only a gateway acceptance is the
@@ -1156,9 +1219,7 @@ def register_presentation_to_mesh(
         # gateway rejected THIS manifest; no amount of waiting makes it acceptable, so a
         # retry loop there is a busy loop that hides a real defect behind a permanent
         # "retrying".
-        if outcome[0] == "gateway-rejected-REFUSED":
-            _record(name, _REG_FAILED, _REFUSED, cause=outcome[1])
-        else:
+        if not refused:
             def attempt_once():
                 return _emit_presentation_to_registrar(
                     registrar_url=registrar_url,

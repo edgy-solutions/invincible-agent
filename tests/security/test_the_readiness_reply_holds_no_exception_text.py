@@ -4,7 +4,8 @@ exception's message.
 Ruled by saf on 2026-12-24, for every engine that mounts it: `last_error` records the component, a
 reason from a closed list, the exception's type and the sha8 of its text, and never the text. The same
 holds for the 503 body, the line the deadline logs and the termination message, which are all built
-from it. Engine LG adds its checkpointer to that body and to `/health`, so it is held here too.
+from it, and for every line logged while a registration fails, the SDK transport's own included.
+Engine LG adds its checkpointer to that body and to `/health`, so it is held here too.
 
 Each failure below names a host and an account. The names of silent stores stay: they are written in
 our own source.
@@ -144,14 +145,142 @@ def test_a_reason_that_is_not_on_the_list_is_not_repeated():
 def test_every_record_names_a_reason_from_the_list():
     """Read from the source: the reason is one of the module's own names, never a built string."""
     tree = ast.parse(_HELPER.read_text(encoding="utf-8"))
-    listed = {n for n in ("_NO_ANSWER", "_REFUSED", "_ATTEMPT_FAILED", "_UNLISTED")}
+    listed = {"_NO_ANSWER", "_REFUSED", "_ATTEMPT_FAILED", "_NO_TOKEN", "_NOT_REACHED", "_NOT_TAKEN", "_UNLISTED"}
     assert {getattr(mr, n) for n in listed} == set(mr._REG_REASONS)
     calls = [c for c in ast.walk(tree)
              if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "_record"]
     given = [c.args[2] for c in calls if len(c.args) > 2] + [
         k.value for c in calls for k in c.keywords if k.arg == "reason"]
     assert len(calls) >= 7 and len(given) >= 3, (len(calls), len(given))
-    assert [ast.unparse(a) for a in given if not (isinstance(a, ast.Name) and a.id in listed)] == []
+    # `why` is what `_why_unregistered` returned, and every reason it returns is on the list too.
+    assert [ast.unparse(a) for a in given if not (isinstance(a, ast.Name) and a.id in listed | {"why"})] == []
+    for status, said in ((422, TEXT), (422, f"mint failed: {TEXT}"), (None, TEXT), (None, ""), (503, TEXT),
+                         (None, f"mint failed: OSError: {TEXT}"), (None, "registrar unreachable: OSError")):
+        why, kind = mr._why_unregistered(status, said)
+        assert why in mr._REG_REASONS and kind in ("", "OSError"), (status, said, why, kind)
+
+
+# ── the lines logged while a registration fails ─────────────────────────────────────────────
+# The SDK's own transport runs here, over a stand-in for the HTTP client, and so does the retry loop.
+
+def _engine():
+    return mr.register_engine_to_mesh(
+        name="engine-x", description="d", verb="mesh:probe", input_uri="mesh:A", output_uri="mesh:B",
+        endpoint_url="http://engine-x.test", capability="none", capability_reason="a test's verb",
+        mint=_token)
+
+
+def _presentation():
+    return mr.register_presentation_to_mesh(
+        name="engine-x", description="d", subject_uri="mesh:OwnershipFact",
+        object_uri="mesh:KnowledgeDocument", archetype="KNOWLEDGE_DOCUMENT", mint=_token)
+
+
+_MINT = {"fails": 0}
+
+
+def _token() -> str:
+    if _MINT["fails"]:
+        _MINT["fails"] -= 1
+        raise OperationalError(TEXT)
+    return "a-token"
+
+
+@pytest.fixture
+def startup(monkeypatch, caplog):
+    """`startup(register, *answers)` registers through the real transport, runs the real retry loop
+    until it lands, and returns every line logged. An answer is an exception to raise or a status
+    whose body is TEXT; after the last one the registrar accepts."""
+    import httpx
+
+    def run(register, *answers, mint_fails=0):
+        left, retries = list(answers), []
+        _MINT["fails"] = mint_fails
+
+        class _Client:
+            def __init__(self, **_k):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return None
+
+            def post(self, *_a, **_k):
+                answer = left.pop(0) if left else 200
+                if isinstance(answer, Exception):
+                    raise answer
+                return SimpleNamespace(status_code=answer, text=TEXT)
+
+        class _Thread:
+            def __init__(self, target, args, **_k):
+                self.start = lambda: retries.append((target, args))
+
+        monkeypatch.setattr(httpx, "Client", _Client)
+        monkeypatch.setattr(mr, "threading", SimpleNamespace(Thread=_Thread))
+        monkeypatch.setattr(mr.time, "sleep", lambda s: None)
+        monkeypatch.setenv("MESH_REGISTRAR_SDK_MAX_ATTEMPTS", "2")
+        monkeypatch.setenv("MESH_REGISTER_ON_STARTUP", "true")
+        monkeypatch.setenv("MESH_REGISTRAR_URL", "http://registrar.test")
+        with caplog.at_level(logging.DEBUG):
+            result = register()
+            recorded = mr.registration_status()["last_error"]
+            for target, args in retries:
+                assert target is mr._retry_forever
+                target(*args)
+        lines = [r.getMessage() for r in caplog.records]
+        return SimpleNamespace(result=result, recorded=recorded, lines=lines, retried=len(retries))
+
+    return run
+
+
+@pytest.mark.parametrize("register", [_engine, _presentation], ids=["an-engine", "a-presentation"])
+@pytest.mark.parametrize("answers, mint_fails, why, sdk_lines", [
+    ([], 3, r"no token from the login service \(OperationalError sha8=[0-9a-f]{8}\)", 3),
+    ([OperationalError(TEXT)] * 3, 0, r"the registrar could not be reached \(OperationalError sha8=[0-9a-f]{8}\)", 3),
+    ([503] * 3, 0, r"the registrar did not take it \(sha8=[0-9a-f]{8}\)", 0),
+    ([422], 0, r"the registrar refused it \(sha8=[0-9a-f]{8}\)", 0),
+], ids=["no-token", "unreachable", "a-503", "a-refusal"])
+def test_no_line_of_a_failed_registration_repeats_the_message(startup, register, answers, mint_fails, why, sdk_lines):
+    said = startup(register, *answers, mint_fails=mint_fails)
+    assert said.lines
+    for line in said.lines:
+        _clean("a startup line", line)
+    # The line that reports the failure prints the value `/readyz` gives, and that value says why.
+    name = "engine-x" if register is _presentation else re.escape("urn:li:mlModel:(urn:li:dataPlatform:mesh,engine-x,PROD)")
+    assert re.fullmatch(f"{name}: {why}", said.recorded), said.recorded
+    outcome = [line for line in said.lines if "UNREGISTERED" in line or "NOT registered" in line]
+    assert len(outcome) == 1 and said.recorded in outcome[0], said.lines
+    # The SDK's line for each attempt is still there, with the type and the hash of the exception itself.
+    attempts = [line for line in said.lines if "(attempt " in line and "OperationalError" in line]
+    assert len(attempts) == sdk_lines and all(line.endswith(f"OperationalError sha8={TEXT_SHA8}") for line in attempts), said.lines
+    # The retries are what they were: a presentation refused for good is not retried, all else is.
+    assert said.retried == (0 if (register is _presentation and answers == [422]) else 1)
+    assert any("RECOVERED" in line for line in said.lines) is bool(said.retried)
+    if register is _engine:
+        _clean("the returned reason", said.result.reason)
+        assert said.result.succeeded is False and said.result.reason == said.recorded
+
+
+def test_a_presentations_line_names_the_repair(startup):
+    line = next(x for x in startup(_presentation, 422).lines if "NOT registered" in x)
+    assert "gateway-rejected-REFUSED. REPAIR: fix the registration." in line, line
+
+
+def test_a_termination_message_that_cannot_be_written_is_logged_without_the_error(monkeypatch, caplog, tmp_path):
+    mr._record("engine-x", mr._REG_RETRYING, mr._NO_ANSWER)
+    monkeypatch.setattr(mr, "_STARTED_AT", mr.time.monotonic() - 901.0)
+
+    def refuse(*_a, **_k):
+        raise OperationalError(TEXT)
+
+    monkeypatch.setattr(mr, "open", refuse, raising=False)
+    with caplog.at_level(logging.ERROR, logger=mr.logger.name):
+        assert mr.check_registration_deadline(exit_fn=lambda code: None, termination_log=str(tmp_path / "t"))
+    line = next(r.getMessage() for r in caplog.records if "could not write" in r.getMessage())
+    _clean("the line", line)
+    assert line.endswith(f"(OperationalError sha8={TEXT_SHA8})"), line
 
 
 def test_every_engine_answers_readyz_through_the_helper():
