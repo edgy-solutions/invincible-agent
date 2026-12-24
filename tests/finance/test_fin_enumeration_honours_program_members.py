@@ -18,12 +18,13 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from agent_fleet.finance_agent import main as engine  # noqa: E402
+from agent_fleet.finance_agent.seed import PROGRAM_ID  # noqa: E402
 _SYNC = REPO / "policy" / "sync"
 if str(_SYNC) not in sys.path:
     sys.path.insert(0, str(_SYNC))
 from program_member_sync import load_programs  # noqa: E402
 
-PROGRAM = "NP-MERIDIAN"
+PROGRAM = PROGRAM_ID
 ALICE = "alice@example.com"
 CAROL = "carol@example.com"
 
@@ -172,5 +173,7 @@ def test_8_policy_seal():
         assert p.program_id in by_key, (
             f"{p.program_id} is not in policy/program_members.yaml: without it the finance "
             "canvas menu is empty for everyone")
-    assert ALICE in by_key[PROGRAM].grant_to, (
+    # A policy seal: it names the program the policy file names, typed, so that renaming the
+    # seed and the policy together stays red.
+    assert ALICE in by_key["NP-MERIDIAN"].grant_to, (
         "without alice in NP-MERIDIAN the finance canvas menu is empty for everyone")

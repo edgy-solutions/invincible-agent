@@ -36,6 +36,7 @@ protocols:
   Embedder: mesh-access
   MeshArtifacts: mesh-access
   MeshCatalogue: mesh-access
+  MeshCatalogueWriter: mesh-access
   MeshData: mesh-access
   MeshGraph: mesh-access
   MeshGraphExplore: mesh-access

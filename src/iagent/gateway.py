@@ -9230,10 +9230,25 @@ async def _keepalive_wrap(stream, interval_s: float = 10.0):
 #
 # `resolved_intent` is a JSON STRING on the node: Neo4j property values are primitives or
 # arrays, never maps.
-_PRE_RESOLVED_CYPHER = """
-MATCH (a:AnswerArtifact {id: $artifact_id})-[:PRODUCED_FOR]->(:Actor {actor_id: $user_id})
-RETURN a.resolved_intent AS resolved_intent
-"""
+
+
+def _callers_own_answer(artifact_id: str, user_id: str) -> dict | None:
+    """The row of an answer PRODUCED_FOR this caller, or None. Raises when the store does.
+
+    The one spelling of the ownership rule for the two reads below, through
+    `GatewayArtifacts.get` (the SDK's `MeshArtifacts`). It reads the ownership edge in the row's
+    own statement and answers `empty` for a stranger's id and an unknown id alike, before any
+    field is returned. OWNER ONLY: the delegate map is empty, so the adapter's seeding-delegate
+    arm admits nobody here (saf, ruling 4, 2026-12-23)."""
+    from iagent_mesh import Initiator
+
+    from .artifact_reads import ANSWER_ARTIFACT_KIND, GatewayArtifacts
+
+    rows = GatewayArtifacts(neo4j_driver, dict).get(
+        Initiator(subject=user_id, kind="person"), kind=ANSWER_ARTIFACT_KIND, id=artifact_id,
+    ).rows
+    return rows[0] if rows else None
+
 
 # EVERY ARTIFACT IN THIS CHAIN, NEAREST FIRST, ALL OF THEM THE CALLER'S OWN.
 #
@@ -9268,10 +9283,7 @@ def _pre_resolved_from_ask(artifact_id: str, user_id: str) -> dict:
     if not artifact_id or not user_id:
         return {}
     try:
-        with neo4j_driver.session() as session:
-            rec = session.run(
-                _PRE_RESOLVED_CYPHER, artifact_id=artifact_id, user_id=user_id
-            ).single()
+        rec = _callers_own_answer(artifact_id, user_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("pre-resolved lookup failed for %s: %s", artifact_id, exc)
         return {}
@@ -9407,8 +9419,8 @@ def _artifact_is_the_callers(artifact_id: str, user_id: str) -> bool:
     exact turns this check exists to admit — a guard borrowed from a neighbour, deciding on a
     premise that is not the one it was written for.
 
-    IT RUNS THE SAME CYPHER CONSTANT, deliberately. The ownership EDGE is the rule (see
-    `_PRE_RESOLVED_CYPHER`'s comment for why the edge and not the id is what authorizes), and
+    IT MAKES THE SAME READ, `_callers_own_answer`, deliberately. The ownership EDGE is the rule
+    (see the comment above that function for why the edge and not the id authorizes), and
     a second spelling of that rule is a second thing to keep correct. Only the READING
     differs: this one asks whether a row came back at all and ignores what is on it.
 
@@ -9419,10 +9431,7 @@ def _artifact_is_the_callers(artifact_id: str, user_id: str) -> bool:
     if not artifact_id or not user_id:
         return False
     try:
-        with neo4j_driver.session() as session:
-            rec = session.run(
-                _PRE_RESOLVED_CYPHER, artifact_id=artifact_id, user_id=user_id
-            ).single()
+        rec = _callers_own_answer(artifact_id, user_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "artifact ownership check failed for %s: %s — refusing the lineage claim",
@@ -13301,6 +13310,10 @@ async def _stream_direct_outcome(
 
     # ── THE RENDER. Engine F, with the SAME request body the run builds. ────────────────
     _expert = outcome.engine_response or {}
+    # WHAT COMPUTED THESE FIGURES, kept with the answer (ADR-0053 §5): a later re-run compares it. It
+    # is recorded HERE because the render returns only components, so nothing downstream carries it.
+    if _by := _computed_by(_expert):
+        bundle["resolved_intent"] = {**(bundle.get("resolved_intent") or {}), **_by}
 
     # ── THE `review_request` CONSUMER'S CALL SITE (R-076) ───────────────────────────────
     #
@@ -14253,7 +14266,7 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
         "subject": ri["subject_uri"], "instance_id": ri.get("subject_instance_id") or "",
         "settings": settings, "composed": composed, "cell": cell,
         "refused_slots": ri["refused_slots"] if isinstance(ri.get("refused_slots"), list) else [],
-        "stored_method": _method_of(ri, ro), "question_text": rec.get("question_text") or "",
+        "stored_method": _computed_by(ri), "question_text": rec.get("question_text") or "",
         # The caller's authorization identity, the value `orchestrate` hands the normal stream as
         # `user_email`. It travels in the context so the stream generator's own hop table is unchanged.
         "caller": current_user.authz_id,
@@ -14262,23 +14275,32 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
     }
 
 
-def _method_of(resolved_intent, rendered_output) -> dict | None:
-    """The `method` an answer carries (`version`, `module_sha256`), or None when it has none."""
-    for src in (resolved_intent, rendered_output):
-        m = src.get("method") if isinstance(src, dict) else None
-        if isinstance(m, dict) and m:
-            return m
-    return None
+#: The blocks that name what computed an answer's figures, and the fields that identify it: a declared
+#: row's `method`, and a built-in's `method_module` (ADR-0053 §5). An engine sends one or neither.
+_COMPUTED_BY = {"method": ("measure_id", "name", "version", "module_sha256"),
+                "method_module": ("name", "version")}
 
 
-def _rerun_method_changed(stored: dict | None, new: dict | None) -> bool:
-    """A stored answer with no `method` has nothing to compare, so it re-runs unchecked. With
-    one, a missing or different `version` / `module_sha256` on the new run is a change."""
-    if not stored:
-        return False
-    if not isinstance(new, dict):
-        return True
-    return any(stored.get(k) != new.get(k) for k in ("version", "module_sha256"))
+def _computed_by(source) -> dict:
+    """What computed the figures in an engine's response, or in a stored `resolved_intent`. Only the
+    identifying fields: a cost `method` also carries the formula's input VALUES, and those stay with
+    the rendered answer. A block with no version identifies nothing, so it is left out."""
+    found = {}
+    for key, fields in _COMPUTED_BY.items():
+        block = source.get(key) if isinstance(source, dict) else None
+        if isinstance(block, dict) and (block.get("version") or block.get("module_sha256")):
+            found[key] = {f: block[f] for f in fields if f in block}
+    return found
+
+
+def _rerun_method_changed(stored: dict, new: dict) -> bool:
+    """Whether something else computes this measure now. Both are `_computed_by`. A stored answer that
+    names nothing has nothing to compare, so it re-runs unchecked. A declared measure's display `name`
+    may change without its computation changing; a module's `name` is part of which module it is."""
+    def identity(by: dict) -> tuple:
+        m, module = by.get("method") or {}, by.get("method_module") or {}
+        return (m.get("version"), m.get("module_sha256"), module.get("name"), module.get("version"))
+    return bool(stored) and identity(stored) != identity(new)
 
 
 def _rerun_settings(stored: dict, bindings: dict, declared: list) -> dict:
@@ -14452,8 +14474,8 @@ async def _rerun_stream(
         for ev in await _end("failed", "rerun_asked", "the re-run needs a value it was not given"):
             yield ev
         return
-    new_method = (direct.engine_response or {}).get("method") if direct.kind == direct_dispatch.ROUTED else None
-    if direct.kind == direct_dispatch.ROUTED and _rerun_method_changed(ctx["stored_method"], new_method):
+    if direct.kind == direct_dispatch.ROUTED and _rerun_method_changed(
+            ctx["stored_method"], _computed_by(direct.engine_response)):
         # HELD: the engine's result is dropped before any render, so no figure reaches the
         # stream or the store.
         for ev in await _end("measure_refused", "measure_changed",
@@ -14479,8 +14501,6 @@ async def _rerun_stream(
                              kind=direct_dispatch.STAGE_RENDERING):
             yield ev
         return
-    if isinstance(new_method, dict) and new_method:
-        _artifact_bundle["resolved_intent"]["method"] = new_method
     outcome = "applied" if _artifact_bundle["status"] == "complete" else "failed"
     _artifact_bundle["outcome"] = outcome
     yield _sse("stream_end", json.dumps(

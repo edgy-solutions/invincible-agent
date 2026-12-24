@@ -1,5 +1,15 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.106 — not yet cut
+
+**Opened after the 0.4.105 cut (`99b0133b`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.105 section. `Chart.yaml` stays at 0.4.105 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
+
+**Landed since 0.4.105, in the order they land.** Each merges at a head that carries its reviewer's approval.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+| | #930 | at merge | sdk | Pin iagent-mesh v0.9.35 across the fleet (`meshSdkVersion: "v0.9.35"`) |
+
 ## 0.4.105 — 2026-12-23
 
 **0.4.105 is 0.4.104 (`acceab4e`) plus the 12 merges below, `acceab4e..8a083a20`, in the order they landed.** Each merged at a head that carried gov's approval, except #877, which changes only this file and merged on gov's read. The architect set the order, via Chris.
