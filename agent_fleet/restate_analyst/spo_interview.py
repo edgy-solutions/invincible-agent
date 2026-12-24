@@ -25,7 +25,6 @@ run by MANY, so it is never bound to the author's grants.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -36,6 +35,11 @@ try:  # same lazy-import dance as spo_step_executor / _run_definition
     from workflow_definition import WorkflowDefinition  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.restate_analyst.workflow_definition import WorkflowDefinition
+
+try:  # pragma: no cover - import path differs by runtime
+    from workflow_placeholders import SEGMENT_RE  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.restate_analyst.workflow_placeholders import SEGMENT_RE
 
 # Module-level, not function-local: engine-a's image flattens agent_fleet/utils -> /app/utils.
 try:  # pragma: no cover - import path differs by runtime
@@ -242,6 +246,17 @@ class InterviewState:
     domain_stages: list[str] = field(default_factory=list)
     steps: list[dict] = field(default_factory=list)
     observable_state: Optional[dict] = None
+    #: Ids the author gave to a second step, which got another id instead. Not part of the
+    #: definition: an exclusion that names one of them could mean either step.
+    repeated_step_ids: list[str] = field(default_factory=list)
+
+    def stored(self) -> dict:
+        """What the driver keeps between turns: the definition so far, and what the author said
+        that the definition cannot hold."""
+        d = self._assemble()
+        if self.repeated_step_ids:
+            d["repeated_step_ids"] = list(self.repeated_step_ids)
+        return d
 
     def _assemble(self) -> dict:
         d: dict[str, Any] = {"id": self.id, "name": self.name, "steps": list(self.steps)}
@@ -285,10 +300,13 @@ def try_finalize(state: InterviewState) -> tuple[Optional[WorkflowDefinition], l
 
 
 def _fresh_step_id(state: InterviewState, prefix: str, explicit: Optional[str]) -> str:
-    """A stable, unique step id. Honors an explicit id if free; else ``<prefix>_<n>``."""
+    """A stable, unique step id. Honors an explicit id if free; else ``<prefix>_<n>``, and an
+    explicit id that was taken is remembered as repeated."""
     existing = {str(s.get("id")) for s in state.steps}
     if explicit and explicit not in existing:
         return explicit
+    if explicit and explicit not in state.repeated_step_ids:
+        state.repeated_step_ids.append(explicit)
     n = 1
     while f"{prefix}_{n}" in existing:
         n += 1
@@ -405,6 +423,8 @@ def add_human_await(
     if unoffered:
         raise ValueError(f"approves {unoffered}: not among the options the step offers")
     excludes = [_actor_of(state, sid) for sid in excludes_steps or []]
+    if step_id in (excludes_steps or []):
+        raise ValueError(_ambiguous(step_id))
     step: dict[str, Any] = {
         "kind": "human_await",
         "id": _fresh_step_id(state, "approve", step_id),
@@ -430,10 +450,9 @@ def add_human_await(
     return step
 
 
-# One dotted segment of a placeholder as the runner reads it (`main._PLACEHOLDER_RE`). Copied,
-# because `main` imports this module; the test binds with the runner's own function, so the two
-# cannot drift apart unseen.
-_BINDABLE_ID = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*|[0-9]+")
+def _ambiguous(step_id: str) -> str:
+    return (f"two steps were given the id {step_id!r}, so excluding it could mean either one: "
+            "give each step its own id")
 
 
 def _actor_of(state: InterviewState, step_id: str) -> str:
@@ -441,16 +460,22 @@ def _actor_of(state: InterviewState, step_id: str) -> str:
 
     Refuses an id the runner would not read as part of a placeholder (``part-obsolescence``). The
     runner leaves such text as it is and reports nothing unbound, so the step would exclude a
-    string that is no person, and whoever took the first step could approve it."""
+    string that is no person, and whoever took the first step could approve it.
+
+    Refuses an id the author gave to two steps. Only the first kept it, so the exclusion would
+    let whoever acted on the second one through."""
     if not state.id:
         raise ValueError("name the workflow (its id) before excluding an earlier actor")
     if not any(s.get("id") == step_id and s.get("kind") == "human_await" for s in state.steps):
         raise ValueError(f"{step_id!r} is not an earlier step a person acts on, so it has no actor "
                          "to exclude")
+    if step_id in state.repeated_step_ids:
+        raise ValueError(_ambiguous(step_id))
     for named, value in (("workflow", state.id), ("step", step_id)):
-        if not _BINDABLE_ID.fullmatch(value):
+        if not SEGMENT_RE.fullmatch(value):
             raise ValueError(f"the {named} id {value!r} cannot be used in an exclusion: use only "
-                             "letters, digits and underscores, starting with a letter")
+                             "the letters a to z, digits and underscores, and do not start with a "
+                             "digit unless it is all digits")
     return f"{{outputs.{state.id}.{step_id}.acted_by}}"
 
 

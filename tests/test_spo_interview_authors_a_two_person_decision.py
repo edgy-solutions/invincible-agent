@@ -9,6 +9,8 @@ can produce them yet. These tests pass the picks a person's answers would become
 """
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -110,12 +112,118 @@ def test_an_exclusion_is_written_only_when_the_runner_can_bind_it(workflow, step
     assert len(state.steps) == 1
 
 
-def test_the_state_survives_the_durable_store_between_turns():
-    """The driver keeps the state as JSON, so nothing in it may change on the way through."""
+def test_the_runner_and_the_interview_read_ids_with_one_definition():
+    """Not a copy that agrees today: the runner's patterns are built from the segment the
+    interview checks, and neither file compiles its own."""
+    pytest.importorskip("restate")
+    from agent_fleet.restate_analyst import main, workflow_placeholders as grammar
+
+    assert main._PLACEHOLDER_RE is grammar.PLACEHOLDER_RE
+    assert main._NULL_SAFE_RE is grammar.NULL_SAFE_RE
+    assert si.SEGMENT_RE is grammar.SEGMENT_RE
+    for pattern in (grammar.PLACEHOLDER_RE, grammar.NULL_SAFE_RE):
+        assert grammar.SEGMENT_RE.pattern in pattern.pattern
+    # What a run in flight was bound with. A change here changes what the runner binds.
+    assert grammar.PLACEHOLDER_RE.pattern == (
+        r"\{([a-zA-Z_][a-zA-Z0-9_]*(?:\.(?:[a-zA-Z_][a-zA-Z0-9_]*|[0-9]+))*)\}")
+    assert grammar.NULL_SAFE_RE.pattern == (
+        r"\{([a-zA-Z_][a-zA-Z0-9_]*(?:\??\.(?:[a-zA-Z_][a-zA-Z0-9_]*|[0-9]+))*)\}")
+
+
+SECOND_DECIDE = {**DECIDE, "audience": "obsolescence_approval:SUSTAINMENT"}
+
+
+def test_an_id_given_to_two_steps_cannot_be_excluded():
+    """The second step quietly gets another id. An exclusion naming the shared one would cover the
+    first person only, and whoever acted on the second step could approve."""
+    state = _author(META, DECIDE, SECOND_DECIDE)
+    assert [s["id"] for s in state.steps] == ["decide", "approve_1"]
+    with pytest.raises(ValueError, match="two steps were given the id 'decide'"):
+        _author(APPROVE, state=state)
+    assert len(state.steps) == 2
+    # The id the second step really got names one step, so it can be excluded.
+    _author({**APPROVE, "excludes_steps": ["approve_1"]}, state=state)
+    assert state.steps[-1]["excludes"] == ["{outputs.obsolescence.approve_1.acted_by}"]
+
+
+def test_a_step_cannot_take_the_id_it_excludes():
     state = _author(META, DECIDE)
-    again = si.InterviewState(**json.loads(json.dumps(vars(state))))
-    assert again == state
-    assert si.try_finalize(_author(APPROVE, state=again))[1] == []
+    with pytest.raises(ValueError, match="two steps were given the id 'decide'"):
+        _author({**APPROVE, "step_id": "decide"}, state=state)
+    # The refused step was not added, so the id is still one step's and can be excluded.
+    assert state.repeated_step_ids == []
+    assert _author(APPROVE, state=state).steps[-1]["excludes"] == [
+        "{outputs.obsolescence.decide.acted_by}"]
+
+
+def test_any_kind_of_step_can_repeat_an_id():
+    state = _author(META, DECIDE)
+    si.add_direct_call(state, endpoint="http://x/y", capability="mesh:x", step_id="decide")
+    with pytest.raises(ValueError, match="two steps were given the id 'decide'"):
+        _author(APPROVE, state=state)
+
+
+def test_a_repeated_id_is_not_part_of_the_definition():
+    state = _author(META, DECIDE, SECOND_DECIDE)
+    definition, gaps = si.try_finalize(state)
+    assert gaps == [] and "repeated" not in si.emit_definition_yaml(definition)
+    # A conversation that repeated nothing is stored exactly as it was before this field.
+    assert _author(META, DECIDE).stored() == _author(META, DECIDE)._assemble()
+
+
+@pytest.mark.parametrize("picks", [(META, DECIDE), (META, DECIDE, SECOND_DECIDE)])
+def test_the_state_survives_the_durable_store_between_turns(picks):
+    """The driver keeps the state as JSON, so nothing in it may change on the way through."""
+    state = _author(*picks)
+    assert si.InterviewState(**json.loads(json.dumps(state.stored()))) == state
+
+
+def test_the_driver_remembers_a_repeated_id_from_one_turn_to_the_next(monkeypatch):
+    """Through the driver itself, which stores the state after each turn and reads back only the
+    fields it lists. No conversation can name an exclusion yet, so the model's reply is planted."""
+    pytest.importorskip("restate")
+    from agent_fleet.restate_analyst import main
+
+    assert set(main._ISTATE_FIELDS) == {f.name for f in dataclasses.fields(si.InterviewState)}
+    human = {"action": "AddHumanAwait", "audience": "promotion:DATA_ENGINEERING"}
+    replies = [{"action": "SetMetadata", "workflow_id": "wf", "workflow_name": "W"},
+               {**human, "step_id": "decide"}, {**human, "step_id": "decide"},
+               {**human, "step_id": "approve", "excludes_steps": ["decide"]}]
+
+    class _Turn:
+        def __init__(self, pick):
+            self.pick = pick
+
+        def model_dump(self):
+            return {"agent_reply": "", "pick": self.pick}
+
+    class _Model:
+        async def InterviewSPOWorkflow(self, **_kwargs):
+            return _Turn(replies.pop(0))
+
+    class _Ctx:
+        store: dict = {}
+
+        async def get(self, key):
+            return json.loads(self.store[key]) if key in self.store else None
+
+        def set(self, key, value):
+            self.store[key] = json.dumps(value)
+
+        async def run(self, _name, action):
+            return await action()
+
+    monkeypatch.setattr(main, "b", _Model())
+    import spo_interview as drivers_copy  # the name the driver imports it by, on each turn
+
+    monkeypatch.setattr(drivers_copy, "authorized_operation_subjects", lambda *a, **k: [])
+    monkeypatch.setattr(drivers_copy, "authorized_verbs", lambda *a, **k: [])
+
+    ctx = _Ctx()
+    turns = [asyncio.run(main.spo_turn(ctx, {"user_query": "x"})) for _ in range(4)]
+    assert [t["refusal"] for t in turns[:3]] == [None, None, None]
+    assert "two steps were given the id 'decide'" in (turns[3]["refusal"] or "")
+    assert [s["id"] for s in turns[3]["partial_definition"]["steps"]] == ["decide", "approve_1"]
 
 
 @pytest.mark.parametrize("excluded", ["approve", "nobody"])
