@@ -215,15 +215,20 @@ of `access_grant_ledger` (`human_tasks.record_grant`): subject, asset, requester
 reason, task id and time. The ledger is append-only and ordered by the server's sequence; a
 revocation is a later row, never an edit. Effective access is committed policy, plus ledger grants,
 minus ledger revocations. The directory is written from that record by `grant_sync.run`, and two
-kinds of caller write it:
+kinds of caller write it; a third path removes one reader at a time:
 
 - **add-only** (`prune=False`): the approval itself, and the BFF's startup re-apply
   (`human_tasks.reapply_ledger_grants`, through `human_tasks.apply_ledger_to_directory`),
   which repairs a failed apply without asking the
   approver again;
 - **the one pruner** (ruled 2026-11-16): the grant sync's CLI (`grant_sync.main`). It is the only
-  caller that removes `reader` relations, and it must be fed the full input: committed policy plus
-  the ledger rows.
+  caller that removes `reader` relations because they are missing from its input, and it must be
+  fed the full input: committed policy plus the ledger rows;
+- **the named revocation**: `human_tasks.remove_revoked_reader` removes the one reader a recorded
+  revocation names, and only while that grant's latest act in the ledger is still a revocation. A
+  re-grant that lands during the delete has its reader put back. `POST /access_grants/revoke` calls
+  it, and so does `human_tasks.retry_pending_revocations` at BFF startup. It removes what the
+  ledger says to remove; it never prunes.
 
 **The audit note now has an interim answer.** The Rollout's audit note requires an
 approver-attributed commit before classification use. That commit is ADR-0062 §7's engine-r merge,
@@ -236,7 +241,8 @@ for classification use.
 revokes what it did not see", applies to the pruner itself. `grant_sync.main` reads the ledger only
 when its connection setting is present. A run without that setting prunes against committed policy
 alone, and so revokes every approved grant that is not yet committed. They return at the next BFF
-startup re-apply, but are revoked until then. The same run is wrong in the other direction too.
+startup re-apply, the next approval (which applies the whole set) or the next seed run that reads
+the ledger, but are revoked until then. The same run is wrong in the other direction too.
 A revocation is a ledger row (`human_tasks.record_revocation`), and `grant_sync.union_grants` lets
 it outrank a committed grant only when the ledger is read. A run without the ledger, pruning or
 add-only, writes the revoked grant back. Whether a sync must refuse when it cannot read the ledger
