@@ -72,11 +72,22 @@ def test_the_profile_has_a_built_in_source_with_a_module():
 
 def test_a_built_in_row_names_its_modules_version(profiles, tmp_path):
     path, env = _build(profiles, tmp_path)
-    fn, measure_id, name, version, sha = _methods(path)[BUILTIN]
+    fn, measure_id, name, version, sha, module = _methods(path)[BUILTIN]
     assert (fn, measure_id, name, sha) == (BUILTIN, None, _verb_name(BUILTIN), None)
     assert version == index_series.VERSION != "builtin"
+    assert module == MODULE
     assert _source(env, BUILTIN)["method"] == {
         "fn": BUILTIN, "name": _verb_name(BUILTIN), "version": index_series.VERSION, "module": MODULE}
+
+
+def test_the_methods_sheet_says_whose_version_it_is(profiles, tmp_path):
+    """`module` is a sixth column at the end, so no existing cell moves; a declared row leaves it empty."""
+    path, _ = _build(profiles, tmp_path)
+    wb = openpyxl.load_workbook(path)
+    assert [c.value for c in wb["Methods"][1]] == ["fn", "measure_id", "name", "version", "module_sha256", "module"]
+    rows = _methods(path)
+    assert "fin_tcpi" in engine.DECLARED and rows["fin_tcpi"][5] is None
+    assert rows[BUILTIN][5] == MODULE
 
 
 def test_the_file_names_the_module_its_answer_names(profiles):
