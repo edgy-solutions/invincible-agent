@@ -450,9 +450,9 @@ try:  # pragma: no cover - import path differs by runtime
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.restate_edge import failures_without_text
 try:  # pragma: no cover - import path differs by runtime
-    from utils.terminal_text import account, said, sha8  # type: ignore[no-redef]
+    from utils.terminal_text import INVALID_AFTER_WAKE, account, got, said, sha8  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
-    from agent_fleet.utils.terminal_text import account, said, sha8
+    from agent_fleet.utils.terminal_text import INVALID_AFTER_WAKE, account, got, said, sha8
 
 #: Read once, so a bad value stops the engine here rather than a run later.
 PROMPT_CEILING_CHARS = ceiling_from_env("A")
@@ -2317,7 +2317,8 @@ async def _run_grouped_human_await(
         # submit_decision only ever resolves ACCEPTED decisions, so reaching here is a
         # broken invariant, not a user refusal — fail terminally (release), don't park.
         raise restate.TerminalError(
-            f"grouped decision failed validation after wake: {submission.reason}", status_code=400,
+            f"step {step.id!r}: reason={INVALID_AFTER_WAKE} type={submission.refused_as} "
+            f"sha8={sha8(submission.reason)}", status_code=400,
         )
 
     acted_by_h = (raw_decision or {}).get("acted_by") or approver
@@ -2625,13 +2626,14 @@ async def _run_definition(
                                             strict=True, context=context)
                          for x in step.excludes]
             if not all(isinstance(x, str) and x.strip() for x in _excluded):
+                _named = [account(x) if isinstance(x, str) and x.strip() else got(x) for x in _excluded]
                 raise restate.TerminalError(
-                    f"step {step.id} excludes {step.excludes} bound to {_excluded}; an "
+                    f"step {step.id} excludes {step.excludes} bound to {_named}; an "
                     "exclusion that names nobody cannot refuse anybody", status_code=422)
             # A BRACE LEFT AFTER BINDING is a placeholder the grammar does not read (a step id with a
             # hyphen). `strict` cannot see it: nothing was looked up, so nothing was missing. The
             # text names no person, so whoever took the excluded step could take this one too.
-            _unread = [x for x in _excluded if "{" in x or "}" in x]
+            _unread = [t for t, x in zip(step.excludes, _excluded, strict=True) if "{" in x or "}" in x]
             if _unread:
                 raise restate.TerminalError(
                     f"step {step.id} excludes {_unread}: not a placeholder this runner can fill in, "
@@ -3290,10 +3292,12 @@ async def _approve_impl(ctx: WorkflowSharedContext, request: dict) -> dict:
     acted_via: Optional[str] = None
     if acted_via_raw is not None:
         acted_via = str(acted_via_raw).strip()
-        if not acted_via or acted_via.casefold() == str(acted_by_raw or "").strip().casefold():
+        acted_by = str(acted_by_raw or "").strip()
+        if not acted_via or acted_via.casefold() == acted_by.casefold():
             raise restate.TerminalError(
-                f"acted_via {acted_via_raw!r} must be a non-blank string that differs "
-                f"(casefolded) from acted_by {acted_by_raw!r} — a delegate cannot act via "
+                f"acted_via ({account(acted_via) if acted_via else 'a blank string'}) must be a "
+                "non-blank string that differs (casefolded) from acted_by "
+                f"({account(acted_by) if acted_by else 'absent'}) — a delegate cannot act via "
                 "itself",
                 status_code=400,
             )
@@ -3351,13 +3355,13 @@ async def _authorize_resolution(ctx, promise_name: str, acted_by_raw, acted_via:
     excluded_cf = {str(x).casefold() for x in excluded}
     if acted_by.casefold() in excluded_cf:
         raise restate.TerminalError(
-            f"caller {acted_by!r} is excluded from deciding promise {promise_name!r} by the "
+            f"caller {account(acted_by)} is excluded from deciding promise {promise_name!r} by the "
             "definition (for example, an artifact's own dropper may not confirm its origin)",
             status_code=403,
         )
     if acted_via and str(acted_via).casefold() in excluded_cf:
         raise restate.TerminalError(
-            f"caller {acted_via!r}, acting via on behalf of {acted_by!r} (R-089), is excluded "
+            f"caller {account(acted_via)}, acting via on behalf of {account(acted_by)} (R-089), is excluded "
             f"from deciding promise {promise_name!r} by the definition -- a delegate that "
             "seeded an artifact may not confirm it by speaking for someone else",
             status_code=403,
@@ -3376,7 +3380,7 @@ async def _authorize_resolution(ctx, promise_name: str, acted_by_raw, acted_via:
         )
     if not _check_can_act(audience, acted_by):
         raise restate.TerminalError(
-            f"caller {acted_by!r} is not authorized (can_act) for audience {audience!r}",
+            f"caller {account(acted_by)} is not authorized (can_act) for audience {audience!r}",
             status_code=403,
         )
     return acted_by

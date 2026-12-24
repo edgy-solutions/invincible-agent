@@ -27,16 +27,17 @@ from .artifact_provenance import (
 from .failure_text import REASONS as FAILURE_REASONS
 from .failure_text import account, failure_as, failure_reason, sha8
 
-__all__ = ["REASONS", "STEP_REASONS", "account", "cause_of", "refused", "said", "sha8"]
+__all__ = ["REASONS", "STEP_REASONS", "account", "cause_of", "got", "refused", "said", "sha8", "unlisted"]
 
 #: Why a step was refused. `StepFailAndRelease` carries one; `cause_of` reads one from a status code.
 STEP_REASONS = (
     ACCESS_DENIED, NOT_AUTHORIZED, NOT_ELIGIBLE, REQUEST_REFUSED, UNUSABLE_ENDPOINT, NO_ENDPOINT,
     NO_CREDENTIAL, NO_SUBJECT, NO_IDENTITY, NO_AUDIENCE, NO_OUTCOME, AUTHORIZER_UNAVAILABLE,
-    STEP_TIMED_OUT,
+    STEP_TIMED_OUT, INVALID_AFTER_WAKE,
 ) = ("access_denied", "not_authorized", "not_eligible", "request_refused", "unusable_endpoint",
      "no_endpoint", "no_credential", "no_subject", "no_identity", "no_audience", "no_outcome",
-     "authorizer_unavailable", "timed_out_not_started_again")
+     "authorizer_unavailable", "timed_out_not_started_again",
+     "grouped_decision_invalid_after_wake")
 
 #: What cortex-bff's register calls its two refusals that an operator can act on.
 _REGISTER_REASONS = ("no_entitled_recipients", "no_requester")
@@ -67,6 +68,17 @@ def refused(resp: Any) -> str:
         code = None
     reason = code if code in _REGISTER_REASONS else REQUEST_REFUSED
     return f"reason={reason} status={resp.status_code} sha8={sha8(text)}"
+
+
+def got(value: Any) -> str:
+    """What was given where a non-blank string was needed: its type, never the value."""
+    return "a blank string" if isinstance(value, str) and not value.strip() else type(value).__name__
+
+
+def unlisted(value: Any) -> str:
+    """A value that is not on the list it should be from: its type, its length and its hash."""
+    text = str(value)
+    return f"a value ({type(value).__name__}, length {len(text)}, sha8={sha8(text)})"
 
 
 def cause_of(step: str, exc: Any) -> str:

@@ -51,8 +51,10 @@ except ImportError:  # pragma: no cover -- import path differs by runtime
     from agent_fleet.restate_analyst.workflow_definition import _Declared
 try:
     from utils.failure_text import failure  # type: ignore[no-redef]
+    from utils.terminal_text import got  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover -- import path differs by runtime
     from agent_fleet.utils.failure_text import failure
+    from agent_fleet.utils.terminal_text import got
 
 #: A child instance's key is ``{case}~{n}``. A case key may not contain it, so no trigger can open
 #: a case whose key is some other case's instance.
@@ -450,8 +452,11 @@ def newer_revision(current_rev: int, kept: Any) -> Optional[Dict[str, Any]]:
     if kept is None:
         return None
     if not isinstance(kept, dict) or not isinstance(kept.get("facts"), dict):
+        wrong = type(kept).__name__ if not isinstance(kept, dict) else ", ".join(
+            f"`{k}` {type(kept[k]).__name__ if k in kept else 'missing'}"
+            for k in ("revision", "facts") if not isinstance(kept.get(k), dict))
         raise CaseRoutingError(
-            f"a kept revision carries an ArtifactRevision and the event's `facts`; got {kept!r}")
+            f"a kept revision carries an ArtifactRevision and the event's `facts`; got {wrong}")
     try:
         rev = ArtifactRevision.model_validate(kept.get("revision"))
     except ValueError as exc:
@@ -471,5 +476,5 @@ def refresh_url(spec: RefreshSpec, key: str, identity_value: Any) -> str:
         raise CaseRoutingError(str(exc)) from exc
     value = "" if identity_value is None else str(identity_value)
     if not value.strip():
-        raise CaseRoutingError(f"a pull needs the event's {key!r}; got {identity_value!r}")
+        raise CaseRoutingError(f"a pull needs the event's {key!r}; got {got(identity_value)}")
     return spec.url_template.replace("{" + key + "}", value)

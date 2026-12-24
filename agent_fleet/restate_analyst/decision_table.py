@@ -28,8 +28,10 @@ from typing import Any, Dict, Mapping, NamedTuple
 
 try:
     from utils.failure_text import failure  # type: ignore[no-redef]
+    from utils.terminal_text import unlisted  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover -- import path differs by runtime
     from agent_fleet.utils.failure_text import failure
+    from agent_fleet.utils.terminal_text import unlisted
 
 
 class DecisionError(Exception):
@@ -185,8 +187,9 @@ def decide(table: Mapping[str, Any], facts: Mapping[str, Any]) -> Decision:
                 "absent fact is not a wildcard -- the producer did not say.")
         if facts[attr] not in declared:
             raise DecisionError(
-                f"{name}: {attr}={facts[attr]!r} is not in the declared domain {declared}. No "
-                "row is chosen -- a value with no row is a policy gap and must not take a default.")
+                f"{name}: {attr!r} is {unlisted(facts[attr])}, which is not in the declared domain "
+                f"{declared}. No row is chosen -- a value with no row is a policy gap and must not "
+                "take a default.")
         inp[attr] = facts[attr]
 
     hits = [

@@ -205,7 +205,7 @@ def test_THE_TRIGGER_IS_DECLARED_AND_ONLY_A_DISCREPANCY_OPENS_A_PROPOSAL():
     flat = R.flatten(_event())
     R.check_intake(t, flat, "EV-1", facts=_event())
     assert R.select(t, flat)["then"] == "maint_fault_propose"
-    with pytest.raises(R.CaseRoutingError, match="lifecycle_transition"):
+    with pytest.raises(R.CaseRoutingError, match="'kind' is a value .* not in the declared domain"):
         R.select(t, R.flatten(_event(kind="lifecycle_transition")))
 
 

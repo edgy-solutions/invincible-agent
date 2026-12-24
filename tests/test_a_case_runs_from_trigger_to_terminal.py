@@ -415,7 +415,9 @@ async def test_A_TERMINAL_AT_SELECTION_IS_REFUSED(policy, registered):
 async def test_AN_OUTCOME_OUTSIDE_THE_CHAINING_DOMAIN_FAILS_THE_CASE(policy, registered):
     c = _Cluster({("E-1~1", "approval_decide"): _answer("weird")})
     msg = await _refused(c.start("E-1", "fault", _facts()), 422)
-    assert "weird" in msg and c.case("E-1")["state"] == "failed"
+    # The value itself is not repeated: the message says it is off the declared list.
+    assert "'outcome' is a value (str, length 5, " in msg and "weird" not in msg
+    assert "not in the declared domain" in msg and c.case("E-1")["state"] == "failed"
 
 
 @pytest.mark.asyncio
