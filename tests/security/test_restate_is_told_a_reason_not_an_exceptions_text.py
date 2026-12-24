@@ -145,7 +145,15 @@ async def _raises_during(ctx):
         raise DriverError(TEXT)
 
 
-@pytest.mark.parametrize("body", [_raises, _raises_from, _raises_during])
+async def _raises_during_a_terminal(ctx):
+    """What is raised decides. The terminal one was being handled, so the library tries again."""
+    try:
+        raise restate.TerminalError(TEXT)
+    except restate.TerminalError:
+        raise DriverError(TEXT)
+
+
+@pytest.mark.parametrize("body", [_raises, _raises_from, _raises_during, _raises_during_a_terminal])
 def test_a_failed_handler_is_tried_again_and_its_text_is_held_back(told, body):
     before, after, wire, logged = told(body)
     assert ERROR in before and OUTPUT not in before, "the control: the library asks for another try"
