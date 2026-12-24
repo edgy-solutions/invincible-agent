@@ -314,9 +314,37 @@ def test_a_text_that_is_not_valid_utf8_is_still_marked():
     assert mr.failure_mark(ValueError(f"{TEXT} \ud800")).startswith("ValueError sha8=")
 
 
-def test_a_presentations_line_names_the_repair(startup):
-    line = next(x for x in startup(_presentation, 422).lines if "NOT registered" in x)
-    assert "gateway-rejected-REFUSED. REPAIR: fix the registration." in line, line
+@pytest.mark.parametrize("answer, repair", [
+    (422, "gateway-rejected-REFUSED. REPAIR: fix the registration."),
+    ((422, f"output_uri required {TEXT}"), "gateway-rejected-STALE-IMAGE. REPAIR: ship the registrar image."),
+    (503, "gateway-unreachable. REPAIR: network or mint."),
+], ids=["refused", "stale-image", "unreachable"])
+def test_a_presentations_line_names_the_repair(startup, answer, repair):
+    answers = [answer] * (2 if answer == 503 else 1)
+    line = next(x for x in startup(_presentation, *answers).lines if "NOT registered" in x)
+    assert repair in line, line
+    _clean("a startup line", line)
+
+
+def test_a_presentation_whose_transport_raises_is_named_by_type(startup, monkeypatch):
+    """The transport reports its failures and does not raise them. If it does, our helper puts the
+    exception's own text behind its type, and only the type is read back."""
+    from iagent_mesh import registration_transport
+
+    real, turns = registration_transport.register_with_mesh, iter([ValueError(TEXT)])
+
+    def raises_once(*a, **k):
+        for error in turns:
+            raise error
+        return real(*a, **k)
+
+    monkeypatch.setattr(registration_transport, "register_with_mesh", raises_once)
+    said = startup(_presentation)
+    for line in said.lines:
+        _clean("a startup line", line)
+    assert re.fullmatch(r"engine-x: the registrar could not be reached \(ValueError sha8=[0-9a-f]{8}\)",
+                        said.recorded), said.recorded
+    assert any(said.recorded in x for x in said.lines) and any("RECOVERED" in x for x in said.lines)
 
 
 def test_a_termination_message_that_cannot_be_written_is_logged_without_the_error(monkeypatch, caplog, tmp_path):
