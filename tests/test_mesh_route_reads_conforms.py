@@ -294,6 +294,13 @@ def test_a_node_with_two_shortest_paths_names_the_first_predecessor_by_identity(
     assert _walk(nodes, pairs) == _walk(nodes, pairs[::-1]) == want
 
 
+def test_two_nodes_with_one_identity_are_listed_once_at_the_nearest_hop():
+    nodes = {"s": (["Node"], {"uri": "s"}), "near": (["Node"], {"uri": "z"}),
+             "a": (["Node"], {"uri": "a"}), "far": (["Node"], {"uri": "z"})}
+    pairs = [("s", "near"), ("s", "a"), ("a", "far")]
+    assert _walk(nodes, pairs) == [("a", 1, "s"), ("z", 1, "s")]
+
+
 def test_a_walk_that_comes_back_to_the_start_does_not_list_it():
     nodes = {n: (["Node"], {"uri": n}) for n in "sa"}
     assert _walk(nodes, [("s", "a"), ("a", "s")]) == [("a", 1, "s")]
