@@ -12,6 +12,9 @@ same rule. A result's `.detail` may be read only by those calls. `logging.except
 the calls that hand out a traceback (`TRACEBACKS`) give the message, so none is allowed. The settings a log line names must be string literals out of
 `SETTINGS`, so no variable that holds an address can be printed there.
 
+IT READS ENGINE O'S OWN FOLDER ONLY. A shared helper that writes to engine O's log is held by a behaviour
+test: `tests/routing/test_a_failed_read_or_call_answers_a_reason.py` has the one for `mesh_vectors.py`.
+
 An exception that no route catches is not in the source to be read here. The middleware that logs it is
 held by `test_engine_o_logs_an_uncaught_failure_without_its_text.py`.
 
