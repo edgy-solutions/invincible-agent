@@ -76,6 +76,24 @@ def test_a_vector_store_failure_is_told_without_its_text(monkeypatch):
     assert MARK.fullmatch(reply.json()["predicate_vector_coverage_error"])[1] == "_StoreDown"
 
 
+class ServiceUnavailable(Exception):
+    """Named as the Neo4j driver names it: the reason is read from an exception's type."""
+
+
+@pytest.mark.parametrize("built_by, field", [
+    ("_get_neo4j_driver", "neo4j_error"),
+    ("_get_weaviate_client", "predicate_vector_coverage_error"),
+])
+def test_a_store_that_is_down_reads_as_unreachable(monkeypatch, built_by, field):
+    def down():
+        raise ServiceUnavailable(TEXT)
+
+    monkeypatch.setattr(mr, "_get_neo4j_driver", lambda: _Driver())
+    monkeypatch.setattr(mr, built_by, down)
+    said = TestClient(mr.app).get("/health").json()[field]
+    assert said.startswith("reason=unreachable type=ServiceUnavailable sha8="), said
+
+
 # ── the 422 ──────────────────────────────────────────────────────────────────────────────────
 
 def _manifest(**over) -> dict:
@@ -101,6 +119,31 @@ def test_a_malformed_field_is_logged_by_name_and_its_value_is_not(client, caplog
     assert said == "Refused a malformed request (422). Fields: timeout_s, id_namespaces, offered"
     assert {e["loc"][1] for e in body["detail"]} == {"timeout_s", "id_namespaces", "offered"}, (
         "the reply is FastAPI's own, field by field, as before")
+
+
+def _plain_register(manifest: mr.RegistrationManifest) -> None:
+    raise AssertionError("every body in this file is refused")
+
+
+_plain_register.__annotations__ = {"manifest": mr.RegistrationManifest, "return": None}
+
+
+@pytest.mark.parametrize("request_", [
+    {"json": _manifest(offered=VALUE, timeout_s=TEXT)},
+    {"json": _manifest(endpoint_url="", description=TEXT)},
+    {"content": f'{{"name": "{TEXT}', "headers": {"content-type": "application/json"}},
+], ids=["two fields", "a rule over the whole manifest", "not JSON"])
+def test_the_reply_is_fastapis_own_and_nothing_is_printed(client, capsys, request_):
+    """The same body to an app without the registrar's handler gets the same reply. `caplog` does
+    not see a `print`; the container's log does."""
+    plain = FastAPI()
+    plain.post("/v1/register")(_plain_register)
+    reply = client.post("/v1/register", **request_)
+    printed = capsys.readouterr()
+    expected = TestClient(plain).post("/v1/register", **request_)
+    assert expected.status_code == 422
+    assert (reply.status_code, reply.json()) == (expected.status_code, expected.json())
+    assert _without_the_text(printed.out + printed.err), printed
 
 
 def test_a_field_refused_twice_is_named_once(client, caplog):
