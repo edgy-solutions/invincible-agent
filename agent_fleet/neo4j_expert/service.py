@@ -48,7 +48,7 @@ except ImportError:
     MAPPING = None
 
 from restate import Context, Service, TerminalError
-from smolagents import CodeAgent, ToolCallingAgent
+from smolagents import CodeAgent, LogLevel, ToolCallingAgent
 
 # ---------------------------------------------------------------------------
 # Fleet-standard utilities — memoized Weaviate client + shared mem0 singleton.
@@ -130,7 +130,7 @@ def _can_read_document(caller_email: str, source_id: str) -> bool:
     except httpx.HTTPError:  # unreachable, a non-2xx or a malformed answer: the outage class, never a "no"
         raise
     except Exception as e:  # noqa: BLE001 — fail-closed on ANY failure
-        print(f"[Engine E] can_read check FAILED (fail-closed deny) src={source_id!r}: {e}")
+        print(f"[Engine E] can_read check FAILED (fail-closed deny) src={source_id!r}: {failure(e, 'TOPAZ_DIRECTORY_URL')}")
         return False
 
 # Initialize runtime BAML configuration logic
@@ -155,6 +155,12 @@ try:  # pragma: no cover - import path differs by runtime
     from utils.pdp_answer import check_answer  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.pdp_answer import check_answer
+
+# A log line says what kind of failure it was, never the exception's own text (saf, 2026-12-24).
+try:  # pragma: no cover - import path differs by runtime
+    from utils.failure_text import failure  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.failure_text import failure
 
 try:
     from tools import execute_cypher as _module_execute_cypher, get_neo4j_driver, read_rows
@@ -220,7 +226,7 @@ def fetch_dynamic_schema_from_neo4j(domain_label: str, instance_id=None, class_u
     try:
         return graph_schema.for_question(_read_schema, domain_label, instance_id, class_uri)
     except Exception as e:  # noqa: BLE001
-        logger.warning("the graph schema could not be read: %s", e, exc_info=True)
+        logger.warning("the graph schema could not be read: %s", failure(e, "NEO4J_URI"))
         return ""
 
 def fetch_weaviate_schema(weaviate_client, collection_name: str) -> str:
@@ -429,7 +435,7 @@ get_graph_schema returns. Do not guess.
                 "matched_for": search_query,
             })
         except Exception as collect_err:
-            print(f"Source-collection failed in Engine E (non-fatal): {collect_err}")
+            print(f"Source-collection failed in Engine E (non-fatal): {failure(collect_err)}")
 
     def _walk_for_uris(obj):
         """Yield URI/IRI-like string values found anywhere in a parsed
@@ -772,7 +778,7 @@ get_graph_schema returns. Do not guess.
                         return_metadata=metadata_query,
                     )
                 except Exception as embed_err:
-                    print(f"embed_query failed in Engine E; BM25 fallback: {embed_err}")
+                    print(f"embed_query failed in Engine E; BM25 fallback: {failure(embed_err, 'LLM_BASE_URL', 'WEAVIATE_HTTP_HOST')}")
                     response = collection.query.bm25(
                         query=semantic_query,
                         limit=3,
@@ -908,6 +914,10 @@ get_graph_schema returns. Do not guess.
                     model=model,
                     add_base_tools=False,
                     step_callbacks=[_on_action_step],
+                    # By default the agent prints every tool call and all a tool returned: the
+                    # question's words and the content read as the caller. The steps stay in memory
+                    # for the caller's own trace.
+                    verbosity_level=LogLevel.OFF,
                 )
 
                 # Tool-calling guidance (replaces the CodeAgent <code>-tag reminder,
@@ -973,9 +983,7 @@ paths and titles in your final_answer so the downstream formatter can render the
 
                 return str(result), formatted_trace
             except Exception as e:
-                import traceback
-                error_trace = traceback.format_exc()
-                print(f"ERROR in run_smolagent: {error_trace}")
+                print(f"[Engine E] the agent run failed: {failure(e)}")
                 raise e
         # ── EMIT DSL CALIBRATION RECORD (content-free; classified; need-to-know) ──
         # The op-sequence IS the realized intent (deny-by-construction leaves no
@@ -1014,7 +1022,7 @@ paths and titles in your final_answer so the downstream formatter can render the
                 # calibration sink in a real deployment, not the app log.
                 print("[Engine E CALIB] " + json.dumps(calib_record, default=str))
             except Exception as _calib_err:  # noqa: BLE001 — calibration must never break delivery
-                print(f"[Engine E CALIB] emit skipped: {_calib_err}")
+                print(f"[Engine E CALIB] emit skipped: {failure(_calib_err)}")
 
         # Standard 120s timeout from the orchestrator allows for extended searching
         refused_prompt = None
@@ -1165,8 +1173,7 @@ paths and titles in your final_answer so the downstream formatter can render the
                     "save-memory mem0.add failed for user_id=%s "
                     "(non-fatal, Engine E answer already generated): %s",
                     user_id,
-                    e,
-                    exc_info=True,
+                    failure(e),
                 )
                 return "skipped-error"
             return "saved"

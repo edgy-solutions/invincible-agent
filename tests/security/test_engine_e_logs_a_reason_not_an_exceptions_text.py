@@ -1,0 +1,237 @@
+"""ENGINE E's LOG SAYS A REASON, NEVER AN EXCEPTION'S TEXT, AND NOTHING THE AGENT READ.
+
+saf's rulings of 2026-12-24, on engine O's pattern. A log line about a failure carries a fixed reason,
+the exception's type, the first 8 hex of the sha256 of its message, and the NAME of the setting that
+holds the address. An identifier a caller typed is a hash too. The agent library prints every tool
+call and everything a tool returned unless it is told not to: that is content read as the caller, so
+engine E runs it silent.
+
+THE SEAL reads the syntax tree. In an `except ... as e` arm of engine E, no `print` or `logger` call
+may use `e` except inside `failure(...)`, and nothing may ask for a traceback.
+
+KNOWN LIMITS. Replies and tool results that repeat an exception's text are not covered: they are in
+`REPLIES_THAT_REPEAT` below, counted, so that a new one is seen. A line that holds a name bound from an
+exception is seen only when the name is the exception's own. What the Restate library logs for a
+handler that raised is not engine E's line and still holds the message.
+
+Run: uv run --frozen --extra agent-fleet python -m pytest tests/security/test_engine_e_logs_a_reason_not_an_exceptions_text.py -q
+"""
+from __future__ import annotations
+
+import ast
+import asyncio
+import logging
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from agent_fleet.utils.failure_text import sha8  # noqa: E402
+from tests.test_engine_e_sends_a_bounded_prompt import (  # noqa: E402, F401
+    ANSWER, FETCH, _model, _Past, engine)
+
+ENGINE = ROOT / "agent_fleet" / "neo4j_expert"
+MODULES = sorted(p.name for p in ENGINE.glob("*.py"))
+LOGGERS = {"logger", "logging", "_failure_log"}
+#: What a log line may name as the place an address is set.
+SETTINGS = {"NEO4J_URI", "TOPAZ_DIRECTORY_URL", "RESTATE_INGRESS_URL", "LLM_BASE_URL", "WEAVIATE_HTTP_HOST"}
+#: Replies and tool results that still repeat an exception's text, per module. Not a log line, so not
+#: ruled yet. The count may fall and not rise.
+REPLIES_THAT_REPEAT = {"main.py": 2, "service.py": 6, "tools.py": 1}
+
+SECRET = "SECRET-HOST.invalid:7687 said the caller typed SECRET-NAME"
+
+
+def _is_log(call: ast.Call) -> bool:
+    f = call.func
+    if isinstance(f, ast.Name):
+        return f.id == "print"
+    return isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in LOGGERS
+
+
+def _bare_uses(node: ast.AST, var: str) -> bool:
+    """Whether `node` uses `var` outside a `failure(...)` call or `type(...)`."""
+    if isinstance(node, ast.Call) and getattr(node.func, "id", "") in {"failure", "type", "isinstance"}:
+        return False
+    if isinstance(node, ast.Name) and node.id == var:
+        return True
+    return any(_bare_uses(c, var) for c in ast.iter_child_nodes(node))
+
+
+def _arms(tree: ast.AST):
+    return [n for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler)]
+
+
+def log_sites(source: str) -> list[int]:
+    """Lines of a log call that can repeat an exception's text."""
+    tree, found = ast.parse(source), set()
+    for arm in _arms(tree):
+        for call in (n for n in ast.walk(arm) if isinstance(n, ast.Call) and _is_log(n)):
+            if arm.name and any(_bare_uses(a, arm.name) for a in [*call.args, *(k.value for k in call.keywords)]):
+                found.add(call.lineno)
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Import, ast.ImportFrom)) and "traceback" in [
+                getattr(n, "module", None), *(a.name for a in n.names)]:
+            found.add(n.lineno)
+        if isinstance(n, ast.Call) and _is_log(n) and (
+                any(k.arg == "exc_info" for k in n.keywords)
+                or (isinstance(n.func, ast.Attribute) and n.func.attr == "exception")):
+            found.add(n.lineno)
+    return sorted(found)
+
+
+def reply_sites(source: str) -> list[int]:
+    """Lines of a `return` in an except arm that repeats the exception's text."""
+    return sorted({r.lineno for arm in _arms(ast.parse(source)) if arm.name
+                   for r in ast.walk(arm) if isinstance(r, ast.Return) and r.value is not None
+                   and _bare_uses(r.value, arm.name)})
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_no_log_line_can_repeat_an_exceptions_text(module):
+    assert log_sites((ENGINE / module).read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_the_replies_that_repeat_one_are_the_known_ones(module):
+    assert len(reply_sites((ENGINE / module).read_text(encoding="utf-8"))) == REPLIES_THAT_REPEAT.get(module, 0)
+
+
+ARM = "try:\n    f()\nexcept Exception as e:\n    "
+
+
+@pytest.mark.parametrize("planted", [
+    'print(f"x {e}")', 'print("x", str(e))', 'logger.warning("x %s", e)', 'logger.warning("x", exc_info=True)',
+    'logger.exception("x")', 'print(f"x {e!r}")', 'print("x " + repr(e.args))', "import traceback",
+    "from traceback import format_exc", 'print(failure(e), e)',
+])
+def test_control_a_planted_line_is_seen(planted):
+    assert log_sites(ARM + planted + "\n") == [4]
+
+
+def test_control_the_allowed_forms_are_not_seen():
+    assert log_sites(ARM + 'print(f"x {failure(e)} {type(e).__name__}")\n    raise\n') == []
+
+
+def test_control_a_reply_is_seen():
+    assert reply_sites(ARM + 'return {"summary": str(e)}\n') == [4]
+
+
+def test_the_settings_named_are_literals_the_fleet_reads():
+    named = set()
+    for module in MODULES:
+        for n in ast.walk(ast.parse((ENGINE / module).read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "failure":
+                assert all(isinstance(a, ast.Constant) for a in n.args[1:]), (module, n.lineno)
+                named |= {a.value for a in n.args[1:]}
+    assert named == SETTINGS
+
+
+# ── what the lines say ──────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def printed(capfd, caplog):
+    """Everything the process wrote: stdout, stderr and the log records."""
+    caplog.set_level(logging.DEBUG)
+
+    def read() -> str:
+        out, err = capfd.readouterr()
+        return out + err + caplog.text
+    return read
+
+
+def _is_silent(text: str) -> None:
+    assert "SECRET" not in text and "Traceback" not in text
+
+
+def test_the_agents_steps_are_not_printed(engine, printed):
+    engine.content["text"] = "SECRET-CONTENT"
+    model = _model([FETCH, ("final_answer", {"answer": "SECRET-ANSWER"})])
+    with pytest.raises(_Past):
+        engine.run(model, user_query="q")
+    assert "SECRET-CONTENT" in model.sent[1]  # the agent did read it
+    text = printed()
+    assert "SECRET-CONTENT" not in text and "SECRET-ANSWER" not in text and "Calling tool" not in text
+
+
+def test_a_failed_schema_read_says_its_reason(engine, printed):
+    def down(*_a):
+        raise RuntimeError(SECRET)
+    engine.driver.answer = down
+    with pytest.raises(_Past):
+        engine.run(_model([ANSWER]))
+    text = printed()
+    assert f"the graph schema could not be read: reason=error type=RuntimeError sha8={sha8(SECRET)} setting=NEO4J_URI" in text
+    _is_silent(text)
+
+
+def test_a_failed_agent_run_says_its_reason(engine, printed, monkeypatch):
+    def no_agent(*_a, **_k):
+        raise RuntimeError(SECRET)
+    monkeypatch.setattr(engine.e, "ToolCallingAgent", no_agent)
+    with pytest.raises(RuntimeError):
+        engine.run(_model([ANSWER]))
+    text = printed()
+    assert f"[Engine E] the agent run failed: reason=error type=RuntimeError sha8={sha8(SECRET)}" in text
+    _is_silent(text)
+
+
+def test_a_failed_read_check_says_its_reason_and_denies(engine, printed, monkeypatch):
+    def broken(*_a, **_k):
+        raise ValueError(SECRET)
+    monkeypatch.setattr(engine.e.httpx, "post", broken)
+    assert engine.e._can_read_document("a@x", "doc-1") is False
+    text = printed()
+    assert f"src='doc-1': reason=error type=ValueError sha8={sha8(SECRET)} setting=TOPAZ_DIRECTORY_URL" in text
+    _is_silent(text)
+
+
+@pytest.fixture
+def main(engine, monkeypatch):
+    import agent_fleet.neo4j_expert.main as m
+    return m
+
+
+def _call(app, method, path, **kw):
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://e") as c:
+            return await c.request(method, path, **kw)
+    return asyncio.run(go())
+
+
+class _Down:
+    def session(self):
+        raise ConnectionRefusedError(SECRET)
+
+
+@pytest.mark.parametrize("path, typed, looked_up", [
+    ("/resolve_instance", "SECRET-NAME", "SECRET-NAME"),
+    ("/resolve_dmc", "DMC-SECRET", "SECRET-CANONICAL"),
+])
+def test_a_failed_lookup_says_its_reason_and_a_hash_of_the_name(main, printed, monkeypatch, path, typed, looked_up):
+    from agent_fleet.neo4j_expert import tools
+    monkeypatch.setattr(tools, "get_neo4j_driver", lambda: _Down())
+    monkeypatch.setitem(sys.modules, "tools", tools)
+    monkeypatch.setattr(main, "canonicalize_dmc", lambda _v: looked_up)
+    said = _call(main.app, "POST", path, json={"identifier": typed})
+    assert said.status_code == 200 and said.json()["candidates"] == []
+    text = printed()
+    assert (f"sha8={sha8(looked_up)}: reason=unreachable_refused type=ConnectionRefusedError "
+            f"sha8={sha8(SECRET)} setting=NEO4J_URI") in text
+    _is_silent(text)
+
+
+@pytest.mark.parametrize("raised, reason, status", [
+    (httpx.ConnectError(SECRET), "unreachable", 502), (RuntimeError(SECRET), "error", 500)])
+def test_a_failed_proxy_call_says_its_reason(main, printed, monkeypatch, raised, reason, status):
+    async def down(*_a, **_k):
+        raise raised
+    monkeypatch.setattr(main, "run_engine", down)
+    said = _call(main.app, "POST", "/query_graph", json={"user_query": "q"})
+    assert said.status_code == status
+    text = printed()
+    assert f"reason={reason} type={type(raised).__name__} sha8={sha8(SECRET)} setting=RESTATE_INGRESS_URL" in text
+    _is_silent(text)
