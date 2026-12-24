@@ -39,7 +39,7 @@ from iagent_mesh.interfaces import (  # noqa: E402
     ServiceIdentityRefused,
 )
 
-from agent_fleet.ontology_service.mesh_graph import Neo4jGraph  # noqa: E402
+from agent_fleet.utils.mesh_graph import Neo4jGraph  # noqa: E402
 from agent_fleet.utils.mesh_vectors import WeaviateVectors  # noqa: E402
 
 # -- the population, derived from the type and never typed -----------------------------------
@@ -68,7 +68,7 @@ FLEET_GUARDS = {
 
 _GUARD_SOURCES = {
     "mesh_vectors.WeaviateVectors": _REPO / "agent_fleet" / "utils" / "mesh_vectors.py",
-    "mesh_graph.Neo4jGraph": _REPO / "agent_fleet" / "ontology_service" / "mesh_graph.py",
+    "mesh_graph.Neo4jGraph": _REPO / "agent_fleet" / "utils" / "mesh_graph.py",
 }
 
 _SEARCH_ROOTS = ("agent_fleet", "src")
@@ -322,7 +322,7 @@ def test_no_shipped_code_compares_a_kind_or_reads_an_Initiators_kind() -> None:
     day it is written, because the population is derived from the annotation, not remembered.
     The walk's reach is asserted too, so an empty result is not an empty walk."""
     trees = list(_shipped_trees())
-    assert any(rel == "agent_fleet/ontology_service/mesh_graph.py" for rel, _ in trees), (
+    assert any(rel == "agent_fleet/utils/mesh_graph.py" for rel, _ in trees), (
         "the walk no longer reaches the module that held a copy"
     )
     failure = _kind_census_failure(

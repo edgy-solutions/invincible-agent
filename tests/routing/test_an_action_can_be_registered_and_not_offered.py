@@ -398,7 +398,7 @@ def test_find_compatible_verbs_never_mentions_the_setting(ontology_main):
     # statement (module functions included) and every statement in the class body (static
     # methods and helpers included). Read from the syntax tree, so nothing is skipped by kind.
     import ast
-    src = (_REPO / "agent_fleet" / "ontology_service" / "mesh_graph.py").read_text(encoding="utf-8")
+    src = (_REPO / "agent_fleet" / "utils" / "mesh_graph.py").read_text(encoding="utf-8")
 
     def _name(node):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):

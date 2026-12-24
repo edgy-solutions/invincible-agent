@@ -12,8 +12,8 @@ text at test time (nothing is copied here) and checks each against the code:
   grouped question, and (control) refuses `not_additive` once `bcwp`'s `additive_over` is cut;
 - the selection file loads through the real loader;
 - every quoted refusal's fragments are inside a definition the comment beside it names (a function, a class, a
-  module constant or a template `define`), no cite names a line number, in a comment or in prose, and every
-  prose `path::Name` names one definition;
+  module constant or a template `define`), no cite names a line number, in a comment or in prose, every
+  prose `path::Name` names one definition, and a prose cite in any other form (no backticks) is refused;
 - the two numbers equal `grouping.MAX_GROUPS` and `grouping.MAX_GROUP_BY`.
 """
 
@@ -360,6 +360,17 @@ def prose_name_problems(text: str, read=_repo_file) -> list[str]:
     return bad
 
 
+# Marks or spaces between the path and the `::` do not hide a cite.
+_NAMES_CODE = re.compile(r"\.(?:py|tpl)[`*\s]*::")
+
+
+def unread_prose_cites(text: str) -> list[int]:
+    """Guide lines holding a `path::Name` that neither resolver reads: it is not a comment cite, and not alone
+    in backticks. Refused, not resolved: without the backticks nothing marks where the name ends."""
+    return [n for n, line in enumerate(text.splitlines(), 1)
+            if _NAMES_CODE.search(_PROSE_NAME.sub("", _COMMENT.sub("", line)))]
+
+
 def line_cites(text: str) -> list[int]:
     """Guide lines holding a cite by line number (the old form), or prose that places a file's code by line."""
     return [n for n, line in enumerate(text.splitlines(), 1) if _LINE_CITE.search(line) or _PROSE_LINE.search(line)]
@@ -398,6 +409,7 @@ def test_every_prose_cite_names_one_definition():
     text = guide_text()
     assert len(_PROSE_NAME.findall(text)) >= 4, "the prose cites by name were not found: a regex that matches nothing"
     assert prose_name_problems(text) == []
+    assert unread_prose_cites(text) == [], "write a prose cite as `path::Name`, alone in backticks, so it is resolved"
 
 
 def test_a_prose_cite_by_line_or_by_a_missing_name_is_refused():
@@ -411,6 +423,35 @@ def test_a_prose_cite_by_line_or_by_a_missing_name_is_refused():
     # a name that is gone
     assert prose_name_problems(text.replace(prose, "`agent_fleet/finance_agent/grouping.py::no_such_name`")) == [
         f"guide line {at}: no_such_name is defined 0 times in agent_fleet/finance_agent/grouping.py"]
+
+
+@pytest.mark.parametrize("name", ["check_additive", "no_such_name"])
+def test_a_prose_cite_outside_backticks_is_refused_whether_or_not_its_name_exists(name):
+    text = guide_text()
+    path = "agent_fleet/finance_agent/grouping.py"
+    prose = f"`{path}::check_additive`"
+    assert text.count(prose) == 1
+    at = text[:text.index(prose)].count("\n") + 1
+    comment = f"<!-- {path}::check_additive -->"
+    for unread in (f"{path}::{name}", f"({path}::{name}).", f"`see {path}::{name}`", f"`{path}::{name}()`",
+                   f"`{path}`::`{name}`", f"`{path}`::{name}", f"**{path}**::{name}", f"{path} :: {name}",
+                   f"`{path} ::{name}`", f"helm/x/_helpers.tpl::{name}", f"<!-- see {path}::{name} -->",
+                   # a good cite or a comment on the line does not exempt the rest of it
+                   f"{prose} and {path}::{name}", f"{comment} {path}::{name} {comment}"):
+        planted = text.replace(prose, unread)
+        assert prose_name_problems(planted) == [], "the resolver reads this form now: it need not be refused"
+        assert unread_prose_cites(planted) == [at], unread
+    # the backticked form is the resolver's alone, so one cite is never reported by both
+    backticked = text.replace(prose, f"`{path}::{name}`")
+    assert unread_prose_cites(backticked) == []
+    assert len(prose_name_problems(backticked)) == (name == "no_such_name")
+
+
+def test_a_comment_cite_is_left_to_its_own_resolver():
+    n, _fragments, path, _names = real_quote("grouping.py", "check_values")
+    renamed = with_comment(guide_text(), n, f"{path}::no_such_name")
+    assert unread_prose_cites(renamed) == []
+    assert cite_problems(renamed) != []
 
 
 # controls: each edits the REAL guide text (or feeds the real checker synthetic source) and must be refused by name

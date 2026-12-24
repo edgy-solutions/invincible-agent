@@ -31,7 +31,7 @@ if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 
 from src.iagent.defs import dynamic_supervisor as ds  # noqa: E402
-from agent_fleet.ontology_service import mesh_graph  # noqa: E402
+from agent_fleet.utils import mesh_graph  # noqa: E402
 
 # The endpoint predicate, whitespace-tolerant, in the form the ruling's precedent uses.
 _PREDICATE = re.compile(r"coalesce\(\s*r\.endpoint_url\s*,\s*''\s*\)\s*<>\s*''")

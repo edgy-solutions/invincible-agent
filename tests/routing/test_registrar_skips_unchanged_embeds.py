@@ -494,3 +494,38 @@ def test_u_an_edge_count_the_graph_cannot_answer_raises_the_named_refusal(monkey
     assert refused.value.what == "edge count failed"
     assert refused.value.outcome == "unreachable"
     assert refused.value.detail == "the graph is away"
+
+
+def _serve(monkeypatch, identity):
+    """Make ``identity`` what this process last observed, under both names the registrar imports."""
+    import importlib
+
+    for name in ("agent_fleet.utils.embed", "utils.embed"):
+        try:
+            mod = importlib.import_module(name)
+        except ImportError:
+            continue
+        monkeypatch.setattr(mod, "last_served_identity", lambda: identity)
+
+
+def _stored_under(identity):
+    return Obj({"embed_key": _key(), "embed_served": identity}, {VECTOR_SPACE: [1.0, 2.0]})
+
+
+def test_v_a_registration_after_a_swap_logs_one_line_with_the_count(embed, monkeypatch, caplog):
+    """The row was made under served-a; the process now observes served-b."""
+    _serve(monkeypatch, ("served-b", 2))
+    with caplog.at_level("WARNING"):
+        _run(Coll(_stored_under("served-a|2")))
+    lines = [r.getMessage() for r in caplog.records if "now serves" in r.getMessage()]
+    assert len(embed) == 1 and len(lines) == 1
+    # The served model now, then the one the rows were made under: the order is the meaning.
+    assert "served-b|2, not served-a|2" in lines[0] and "re-embedded 1" in lines[0]
+
+
+def test_v_control_no_swap_logs_no_line(embed, monkeypatch, caplog):
+    """The same registration with the same served identity reuses the vector and says nothing."""
+    _serve(monkeypatch, ("served-a", 2))
+    with caplog.at_level("WARNING"):
+        _run(Coll(_stored_under("served-a|2")))
+    assert embed == [] and not [r for r in caplog.records if "now serves" in r.getMessage()]
