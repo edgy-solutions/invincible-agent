@@ -70,12 +70,13 @@ for case in ("good", "refused", "unread"):
         asyncio.run(ask(f"{PROMPT}-{case}")); said[case] = "answered"
     except Exception as exc:
         said[case] = type(exc).__name__
-import ctypes
+import subprocess
 from baml_py.logging import get_log_level
-in_force = ctypes.CDLL(None).getenv  # `os.environ` does not see a `putenv`
-in_force.restype = ctypes.c_char_p
+# What a program started from here inherits. `os.environ` does not see a `putenv`.
+in_force = subprocess.run([sys.executable, "-c", "import os; print(os.environ.get('BAML_LOG', ''))"],
+                          capture_output=True, text=True, check=True).stdout.strip()
 print("RESULT " + json.dumps({"said": said, "seen": seen, "level": get_log_level(), "started": globals().get("started"),
-                              "in_force": (in_force(b"BAML_LOG") or b"").decode()}), flush=True)
+                              "in_force": in_force}), flush=True)
 os._exit(0)  # a started engine keeps threads that ask for its stores again
 '''
 
