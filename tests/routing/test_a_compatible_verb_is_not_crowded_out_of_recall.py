@@ -20,8 +20,10 @@ WORD-tokenized `verb_iri` is token CONTAINMENT, as measured live (`equal("explai
 """
 from __future__ import annotations
 
+import asyncio
 import re
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -52,6 +54,8 @@ def _admits(props: dict, f) -> bool:
         return any(_admits(props, g) for g in f[1])
     if tag == "all_of":
         return all(_admits(props, g) for g in f[1])
+    if tag == "contains_any" and f[1] == "verb_iri":  # one `equal` per value, ORed by the store
+        return any(_admits(props, ("equal", f[1], v)) for v in f[2])
     if tag == "contains_any":
         return bool(set(props.get(f[1]) or []) & set(f[2]))
     if tag == "equal" and f[1] == "domains":  # the stub drops `length=True`; 0 means "empty"
@@ -121,18 +125,44 @@ def _verbs(hits):
     return [h["verb_iri"] for h in hits]
 
 
+@pytest.fixture(params=["incumbent", "mesh"])
+def search(request, ontology_main, client, monkeypatch):
+    """`search(q, domains, limit, verb_iris=...)` through the FORK, on each arm in turn. The two
+    embed through different functions, so `entered` says which one really ran."""
+    entered = []
+
+    def _observe(text, *_a, **_k):
+        entered.append("mesh")
+        return types.SimpleNamespace(vector=(0.0,), served="m", requested="m", dimension=1)
+
+    def _embed(text, *_a, **_k):
+        entered.append("incumbent")
+        return [0.0]
+
+    monkeypatch.setattr(ontology_main, "observe_query_embedding", _observe)
+    monkeypatch.setattr(ontology_main, "embed_query", _embed)
+    monkeypatch.setattr(ontology_main, "ONTOLOGY_CLASS_POOL_VIA_MESH", request.param == "mesh")
+
+    def _search(q, domains, limit, verb_iris=None):
+        hits = asyncio.run(ontology_main.predicate_hybrid_search(
+            q, domains, limit, user_email="a@x", verb_iris=verb_iris))
+        assert entered == [request.param] * len(entered) and entered
+        return hits
+    return _search
+
+
 # --------------------------------------------------------------------------------------------
 # The recall
 # --------------------------------------------------------------------------------------------
-def test_CONTROL_the_fake_reproduces_the_MEASURED_window(ontology_main, client):
+def test_CONTROL_the_fake_reproduces_the_MEASURED_window(ontology_main, client, search):
     """Without the compat set, the window at 25 is exactly what rev 159 served: 25 rendersAs
     rows and no explain. Only the compat set differs between this arm and the next."""
-    hits = ontology_main._predicate_hybrid_search_sync(CANVAS_Q, ["DOCS"], 25)
+    hits = search(CANVAS_Q, ["DOCS"], 25)
     assert _verbs(hits) == ["mesh:rendersAs"] * 25
 
 
-def test_the_compat_set_is_applied_BEFORE_the_limit(ontology_main, client):
-    hits = ontology_main._predicate_hybrid_search_sync(
+def test_the_compat_set_is_applied_BEFORE_the_limit(ontology_main, client, search):
+    hits = search(
         CANVAS_Q, ["DOCS"], 25, verb_iris=[STALE_EXPLAIN, EXPLAIN])
     assert EXPLAIN in _verbs(hits), (
         "a verb Neo4j called compatible was crowded out of recall by rows of a verb it did not "
@@ -141,30 +171,30 @@ def test_the_compat_set_is_applied_BEFORE_the_limit(ontology_main, client):
 
 
 def test_a_compatible_verb_with_MORE_ROWS_than_the_window_does_not_truncate_its_neighbour(
-        ontology_main, client):
+        ontology_main, client, search):
     """rendersAs is compatible here too, and holds 35 admitted rows, more than the 25 the caller
     asked for. Filtering alone would leave the same crowding inside the compat set: the limit
     has to be a ceiling once the graph has bounded the set."""
-    hits = ontology_main._predicate_hybrid_search_sync(
+    hits = search(
         CANVAS_Q, ["DOCS"], 25, verb_iris=["mesh:rendersAs", EXPLAIN])
     assert EXPLAIN in _verbs(hits)
     assert _verbs(hits).count("mesh:rendersAs") == 35
     assert client.query.calls[-1]["limit"] == ontology_main._COMPAT_RECALL_CEILING
 
 
-def test_the_compat_filter_KEEPS_the_domain_scope(ontology_main, client):
+def test_the_compat_filter_KEEPS_the_domain_scope(ontology_main, client, search):
     """The compat filter is AND-ed with the caller's domain filter, never substituted for it.
     A compatible verb registered only in a domain the caller lacks stays out."""
-    hits = ontology_main._predicate_hybrid_search_sync(
+    hits = search(
         CANVAS_Q, ["DOCS"], 25, verb_iris=["mesh:canvasForCost", EXPLAIN])
     assert _verbs(hits) == [EXPLAIN]
     f = client.query.calls[-1]["filters"]
     assert f[0] == "all_of" and f[1][0][0] == "any_of", f
 
 
-def test_an_UNCONSTRAINED_caller_is_unchanged(ontology_main, client):
+def test_an_UNCONSTRAINED_caller_is_unchanged(ontology_main, client, search):
     """No compat set: the domain filter alone, and the caller's own limit."""
-    ontology_main._predicate_hybrid_search_sync(CANVAS_Q, ["DOCS"], 25)
+    search(CANVAS_Q, ["DOCS"], 25)
     call = client.query.calls[-1]
     assert call["limit"] == 25
     assert call["filters"][0] == "any_of"

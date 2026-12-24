@@ -347,7 +347,7 @@ def _mesh_rows(objs):
 
 def _pool(main, monkeypatch, *, on, domains=("MAINTENANCE",), query=_QUERY, limit=10,
           user_email="person@example.com", objs=None, exists=True, boom=False,
-          embed_fails=False):
+          embed_fails=False, verb_iris=None):
     """One arm's pool, through the FORK, so the flag is what selects the path under test."""
     client = _Client(_scripted() if objs is None else objs, exists=exists, boom=boom)
     counts = _wire(main, monkeypatch, client, embed_fails=embed_fails)
@@ -358,6 +358,7 @@ def _pool(main, monkeypatch, *, on, domains=("MAINTENANCE",), query=_QUERY, limi
             entitled_domains=list(domains),
             limit=limit,
             user_email=user_email,
+            verb_iris=verb_iris,
         )
     )
     return rows, counts, client
@@ -438,6 +439,46 @@ def test_the_two_arms_also_send_the_SAME_QUERY(main, monkeypatch, domains, label
         f"{label}: the arms issued different queries.\n"
         f"  off: {_shape(off_client.calls)}\n  on:  {_shape(on_client.calls)}"
     )
+
+
+# ── the compat-scoped call: the graph's verbs go into the query on both arms ─────────────────
+
+
+def test_a_COMPAT_SCOPED_call_returns_the_same_rows_and_asks_the_same_question(main, monkeypatch):
+    """Same rows, limit, domain scope, vector and score on both arms. ONE difference in what is
+    sent, pinned here: the incumbent ORs an `equal` per verb, the reader sends the set as one
+    `contains_any`, which the store expands into that same OR."""
+    verbs = ["mesh:penalised", "mesh:plain"]
+    off_rows, off_counts, off = _pool(main, monkeypatch, on=False, verb_iris=verbs)
+    on_rows, on_counts, on = _pool(main, monkeypatch, on=True, verb_iris=verbs)
+
+    assert off_rows == on_rows and off_rows
+    assert off_counts["embed_query"] == on_counts["observe_query_embedding"] == 1
+    assert off_counts["observe_query_embedding"] == on_counts["embed_query"] == 0
+    (was,), (now,) = off.calls, on.calls
+    assert was["limit"] == now["limit"] == main._COMPAT_RECALL_CEILING
+    assert (was["kind"], was["query"]) == (now["kind"], now["query"])
+    assert was["filters"][0] == now["filters"][0] == "all_of"
+    assert was["filters"][1][0] == now["filters"][1][0]
+    assert was["filters"][1][1] == ("any_of", [("equal", "verb_iri", v) for v in verbs])
+    assert now["filters"][1][1] == ("contains_any", "verb_iri", verbs)
+
+
+@pytest.mark.parametrize("nobody", ["", "  "])
+def test_a_COMPAT_SCOPED_call_that_names_NOBODY_is_answered_as_before(main, monkeypatch, nobody):
+    """The reader takes a person. This call was served by the incumbent whatever the flag said, and
+    it still is: refusing it would be a new 400 on `/classify_predicate`."""
+    on_rows, counts, _ = _pool(main, monkeypatch, on=True, verb_iris=["mesh:plain"], user_email=nobody)
+    off_rows, _, _ = _pool(main, monkeypatch, on=False, verb_iris=["mesh:plain"], user_email=nobody)
+    assert on_rows == off_rows and on_rows
+    assert counts == {"embed_query": 1, "observe_query_embedding": 0}
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_a_COMPAT_SCOPED_call_over_a_store_that_fails_is_a_503(main, monkeypatch, on):
+    with pytest.raises(main.HTTPException) as e:
+        _pool(main, monkeypatch, on=on, verb_iris=["mesh:plain"], boom=True)
+    assert e.value.status_code == 503
 
 
 # ── the difference no caller can reach, and the two lines that make it unreachable ───────────
