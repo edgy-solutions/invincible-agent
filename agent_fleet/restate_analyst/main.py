@@ -2597,6 +2597,18 @@ async def _run_definition(
             # is resolvable yet, so there is no moment at which an audience stands without the
             # exclusion its definition declared. Bound STRICTLY -- a missing subject would refuse
             # nobody. Only written when declared: a journal without the key replays unchanged.
+            # A PATH WRITTEN WITHOUT ITS BRACES binds to itself and names nobody, so whoever took the
+            # excluded step could take this one too. Read off the DECLARED text: what a well-formed
+            # placeholder brings back is a person's id, whatever it looks like. The roots are LISTED
+            # because a run need not hold them all (`input` is absent without a case input).
+            # `inputs` is no root, but it is an easy one to write by mistake.
+            _roots = {"trigger", "outputs", "case", "definition", "input", "inputs", *context}
+            _bare = [x for x in step.excludes
+                     if x.strip().startswith(tuple(f"{root}." for root in _roots))]
+            if _bare:
+                raise restate.TerminalError(
+                    f"step {step.id} excludes {_bare}: a path without braces is read as a person's "
+                    "id, so it would exclude nobody. Write it as {path}", status_code=422)
             _excluded = [_bind_placeholders(x, bindings, where=f"step {step.id} excludes",
                                             strict=True, context=context)
                          for x in step.excludes]
