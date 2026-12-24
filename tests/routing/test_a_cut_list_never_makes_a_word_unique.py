@@ -104,7 +104,7 @@ def _eo(monkeypatch):
     monkeypatch.setattr(main, "_held_domains_of", lambda u: frozenset(), raising=False)
     monkeypatch.setattr(main, "_relay_authorization", lambda: ("anonymous", {}))
 
-    async def _no_chains(uris):
+    async def _no_chains(uris, *, caller):
         return {}, "unavailable"
 
     monkeypatch.setattr(main, "_read_class_chains", _no_chains)
