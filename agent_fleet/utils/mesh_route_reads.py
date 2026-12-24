@@ -195,28 +195,37 @@ class Neo4jRouteReads:
         *,
         label: str,
         equals: Mapping[str, object] = MappingProxyType({}),
+        absent: Sequence[str] = (),
         order_by: str | None = None,
         descending: bool = False,
         cursor: str | None = None,
     ) -> MeshResult:
         """See the SDK. A `label` that was not declared raises `ValueError`: it has no gate, and
-        `empty` would hide the mistake.
+        `empty` would hide the mistake. `absent` is in the SDK from 0.9.35; the pin is still 0.9.34.
 
         Every match is read and gated before the first page is cut, so match on something narrow.
         """
         initiator.require_person(FIND)
         if label not in self._entities:
             raise ValueError(f"{label!r} is not a label find may read")
-        for name in equals:
+        if isinstance(absent, str):
+            raise ValueError(  # noqa: TRY004 (the SDK's error for a bad argument)
+                "absent is one string; pass a sequence of property names")
+        both = sorted(set(equals) & set(absent))
+        if both:
+            raise ValueError(f"{both} cannot be both equal to a value and absent")
+        for name in (*equals, *absent):
             if name not in self.MATCH_PROPERTIES.get(label, ()):
                 raise ValueError(f"{name!r} is not a property of {label!r} that find may match on")
         if order_by is not None and order_by not in self.ORDER_PROPERTIES.get(label, ()):
             raise ValueError(f"{order_by!r} is not a property of {label!r} that find may order by")
         wanted = dict(equals)
-        query = [label, wanted, order_by, bool(descending)]
+        missing = sorted(set(absent))
+        query = [label, wanted, missing, order_by, bool(descending)]
         offset = self._resume(initiator, FIND, query, cursor)
 
-        where = " AND ".join(f"n.{name} = $equals.{name}" for name in sorted(wanted))
+        where = " AND ".join([*(f"n.{name} = $equals.{name}" for name in sorted(wanted)),
+                              *(f"n.{name} IS NULL" for name in missing)])
         cypher = (
             f"MATCH (n:{label}) "
             + (f"WHERE {where} " if where else "")
