@@ -681,10 +681,13 @@ synthetic fourteenth package:
 - **Up to four test files:** the tuple mirror, two lists of undeclared archetypes, and
   `advertise.test.ts` if `servedClass` is set.
 - **Only the dispatch case is unforced.** `tsc` or `ArchetypeGlyph.test.ts` forces each of the
-  other edits. Without the dispatch case, the full suite stays green.
+  other edits, once the edit before it is made. Without the dispatch case, the full suite stays
+  green.
 
 This is recorded as a measurement, not a ruling. The indicator has fired, and four is its reading
-today. Three of the four edits are caught by a seal; the dispatch case is not. Whether that is
+today. The other three edits are forced only once the dispatch case exists: each seal fires on
+the edit before it, in a chain that starts there. A package with none of the four outside edits
+leaves `tsc` and the full suite green (`cortex-ui` #87, rev-e's subset table). Whether that is
 accepted or closed is the architect's to rule. The contributor route for these edits is
 `cortex-ui`'s `docs/runbooks/adding-an-archetype-package.md` (cortex-ui #87).
 
