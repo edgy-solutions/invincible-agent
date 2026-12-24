@@ -4,7 +4,8 @@
 instance refuses a service everywhere. What is held here:
 
   S1  every construction that passes `service_reads` is in DECLARED, and the constructions are
-      found in the source rather than listed from memory;
+      found in the source rather than listed from memory; each is made in a function that takes
+      no arguments, so no call can vary the identity or the reads;
   S2  engine O's service identity is one module-level constant, never built from a request;
   S3  the reads it makes match class nodes only, so an instance's IRI cannot come back;
   S4  an outage of the not-offered read still offers every action, and a REFUSAL is not an outage;
@@ -182,6 +183,38 @@ def test_S1_the_scan_sees_an_alias_a_subclass_and_a_patched_check(planted):
 ])
 def test_S1_the_scan_ignores_a_graph_that_admits_nobody(innocent):
     assert _grants_in(innocent) == []
+
+
+def _parameters(source: str, function: str) -> list[list[str]]:
+    """The parameters of every function of that name, wherever it is defined."""
+    every = (ast.FunctionDef, ast.AsyncFunctionDef)
+    return [[a.arg for a in ast.walk(node.args) if isinstance(a, ast.arg)]
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, every) and node.name == function]
+
+
+def test_S1_a_declared_constructor_takes_no_arguments():
+    for rel, function in DECLARED:
+        source = (_REPO / rel).read_text(encoding="utf-8")
+        assert _parameters(source, function) == [[]], f"{function} must be one function of no arguments"
+
+
+@pytest.mark.parametrize("planted", [
+    "reads", "reads=_SCHEMA_READS", "*reads", "*, reads=_SCHEMA_READS", "reads, /", "**options",
+])
+def test_S1_a_parameter_on_the_constructor_is_seen(planted):
+    source = (_REPO / _ENGINE_O).read_text(encoding="utf-8")
+    changed = source.replace("def _schema_graph()", f"def _schema_graph({planted})")
+    assert changed != source
+    assert _parameters(changed, "_schema_graph") != [[]]
+
+
+@pytest.mark.parametrize("function", ["_schema_graph", "_another_graph"])
+def test_S1_a_second_construction_in_engine_o_is_seen(function):
+    source = (_REPO / _ENGINE_O).read_text(encoding="utf-8")
+    assert _grants_in(source) == ["_schema_graph"]
+    again = f"def {function}():\n    return Neo4jGraph(driver=None, service_reads=_SCHEMA_READS)\n"
+    assert _grants_in(source + "\n\n" + again) == ["_schema_graph", function]
 
 
 def test_S1_the_adapter_makes_no_graph_of_its_own():
