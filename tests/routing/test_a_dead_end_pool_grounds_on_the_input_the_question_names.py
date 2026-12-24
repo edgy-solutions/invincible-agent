@@ -158,16 +158,21 @@ def rig(monkeypatch):
         r.served_calls.append(include_referents)
         return r.served_for(include_referents)
 
-    async def _verbs(query, entitled_domains, limit=10, user_email="", verb_iris=None):
+    async def _verbs(query, entitled_domains, limit=10, user_email="", verb_iris=None, renderers=False):
         r.verb_calls.append(query)
         if r.verb_exc is not None:
             raise r.verb_exc
         return r.rows
 
+    def _store(query, domains, limit, verb_iris=None, without=None, vector=(), renderers=False):
+        return [{**row, "id": i} for i, row in enumerate(r.rows) if i not in (without or ())]
+
     monkeypatch.setattr(eo, "_resolve_docs_subject", _docs)
     monkeypatch.setattr(eo, "class_pool_with_mode", _pool)
     monkeypatch.setattr(eo, "_served_class_uris", _served)
     monkeypatch.setattr(eo, "predicate_hybrid_search", _verbs)
+    monkeypatch.setattr(eo, "_predicate_hybrid_search_sync", _store)
+    monkeypatch.setattr(eo, "_question_vector", lambda _q: None)
     monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", False)
     monkeypatch.setattr(eo, "_can_view_class", lambda email, uri: True)
     monkeypatch.setattr(eo, "_NEO4J_DRIVER", None)
@@ -255,13 +260,26 @@ async def test_visibility_gate_holds_for_an_injected_class(rig, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_visibility_denying_both_inputs_empties_the_pool(rig, monkeypatch):
+async def test_visibility_denying_every_input_above_the_floor_empties_the_pool(rig, monkeypatch):
     eo = rig.eo
     monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", True)
-    monkeypatch.setattr(eo, "_can_view_class", lambda email, uri: uri not in (SCI, COMPONENT))
+    monkeypatch.setattr(eo, "_can_view_class", lambda email, uri: uri not in (SCI, COMPONENT, PLATFORM))
     resp = await rig.run(Q4)
     assert rig.baml.offered is None
     assert set(_removed(resp).values()) == REMOVED
+
+
+@pytest.mark.asyncio
+async def test_a_top_verb_with_no_visible_input_leaves_the_answer_it_would_leave_unregistered(rig, monkeypatch):
+    """The next verb above the floor grounds the question, exactly as when nobody registered the first."""
+    eo = rig.eo
+    monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", True)
+    monkeypatch.setattr(eo, "_can_view_class", lambda email, uri: uri not in (SCI, COMPONENT))
+    withheld = await rig.run(Q4)
+    offered = rig.baml.offered
+    rig.rows = [r for r in rig.rows if r["input_uri"] not in (SCI, COMPONENT)]
+    assert (withheld, offered) == (await rig.run(Q4), rig.baml.offered)
+    assert set(offered) == {PLATFORM}
 
 
 # 8

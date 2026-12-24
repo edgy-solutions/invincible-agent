@@ -145,15 +145,20 @@ def rig(monkeypatch):
     async def _served(domains, include_referents=False):
         return r.served_for(include_referents)
 
-    async def _verbs(query, entitled_domains, limit=10, user_email="", verb_iris=None):
+    async def _verbs(query, entitled_domains, limit=10, user_email="", verb_iris=None, renderers=False):
         if r.verb_exc is not None:
             raise r.verb_exc
         return r.rows
+
+    def _store(query, domains, limit, verb_iris=None, without=None, vector=(), renderers=False):
+        return [{**row, "id": i} for i, row in enumerate(r.rows) if i not in (without or ())]
 
     monkeypatch.setattr(eo, "_resolve_docs_subject", _docs)
     monkeypatch.setattr(eo, "class_pool_with_mode", _pool)
     monkeypatch.setattr(eo, "_served_class_uris", _served)
     monkeypatch.setattr(eo, "predicate_hybrid_search", _verbs)
+    monkeypatch.setattr(eo, "_predicate_hybrid_search_sync", _store)
+    monkeypatch.setattr(eo, "_question_vector", lambda _q: None)
     monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", False)
     monkeypatch.setattr(eo, "_can_view_class", lambda email, uri: True)
     monkeypatch.setattr(eo, "_NEO4J_DRIVER", None)

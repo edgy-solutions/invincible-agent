@@ -3,7 +3,7 @@
 A verb's description, its `input_uri` and its `output_uri` name classes. Engine O offers verbs on three
 routes (`/find_compatible_verbs`, `/classify_predicate`, `/search_predicates`) and checked them
 on none, so a compartmented class reached the model's list and the reply through any verb that works on
-it or returns it. Checking the subject's class does not help: the caller can see the subject.
+it or returns it. `/resolve` reads the same search when no recalled class is served. Checking the subject's class does not help: the caller can see the subject.
 
 A registration is offered only when both classes are viewable, and a follow-on only when its row class
 is too. The cut is per registration, so a verb also registered on visible classes stays, on those. The
@@ -521,6 +521,113 @@ def test_the_log_counts_what_was_withheld_and_names_nothing(engine, caplog):
         _search()
     assert "search_predicates: 1 registration(s) not offered, class withheld" in caplog.text
     assert HIDDEN not in caplog.text and SECRET not in caplog.text
+
+
+# -- /resolve, when it grounds on the class that the question's top verb takes ----------------------
+
+DEAD_END = "http://x#NothingTakesThis"
+
+
+@pytest.fixture()
+def resolve(engine, monkeypatch):
+    """`/resolve` with one recalled class that no verb takes, so it reads the verb search."""
+    async def _docs(_request):
+        return None
+
+    async def _pool(**_k):
+        return [{"uri": DEAD_END, "label": "l", "description": "d", "score": None}], "hybrid"
+
+    async def _served(_domains, include_referents=False):
+        return engine.served
+
+    class _Types:
+        def __init__(self):
+            offered = engine.prompt = {}
+
+            def add_value(uri):
+                return SimpleNamespace(description=lambda text: offered.__setitem__(uri, text))
+            self.OntologyClass = SimpleNamespace(add_value=add_value)
+
+    class _B:
+        async def ClassifyDomainIntent(self, **_kw):
+            return SimpleNamespace(resolved_uri=next(iter(engine.prompt)), confidence_score=0.9,
+                                   reasoning="", instance_identifier=None)
+
+    engine.served, engine.prompt = frozenset({PART, OTHER, SECRET}), {}
+    for name, value in (("_resolve_docs_subject", _docs), ("class_pool_with_mode", _pool),
+                        ("_served_class_uris", _served), ("_NEO4J_DRIVER", None),
+                        ("TypeBuilder", _Types), ("b", _B())):
+        monkeypatch.setattr(eo, name, value)
+
+    def _run(hits):
+        """The reply and the prompt, over a store that holds `hits`."""
+        engine.hits, engine.prompt = hits, {}
+        reply = asyncio.run(eo.resolve(eo.ResolveRequest(
+            query="q", domain="D", domains=["D"], user_email=ANA)))
+        return reply, dict(engine.prompt)
+    return _run
+
+
+@pytest.mark.parametrize("served", [True, False], ids=["served", "not-served"])
+@pytest.mark.parametrize("unoffered", [frozenset(), frozenset({HIDDEN})], ids=["offered", "not-offered"])
+@pytest.mark.parametrize("endpoint", ["http://x", ""], ids=["verb", "renderer"])
+@pytest.mark.parametrize("names", NAMES_IT)
+@pytest.mark.parametrize("others", [[(OPEN, PART, 0.8), ("mesh:two", OTHER, 0.6)], [(OPEN, PART, 0.8)], []],
+                         ids=["two-others", "one-other", "alone"])
+@pytest.mark.parametrize("score", [0.95, 0.7], ids=["on-top", "below"])
+def test_the_grounding_is_the_one_without_the_withheld_verb(
+        engine, resolve, names, endpoint, others, score, unoffered, served):
+    engine.unoffered = unoffered
+    if not served:
+        engine.served -= {SECRET}
+    others = [_hit(*o) for o in others]
+    told, prompt = resolve([_hit(HIDDEN, score=score, endpoint=endpoint, **names), *others])
+    assert (told, prompt) == resolve(others)
+    assert told.resolved_uri == (PART if others else "UNKNOWN"), "the control: a visible verb still grounds"
+    assert SECRET not in told.model_dump_json() and HIDDEN not in told.model_dump_json()
+
+
+def test_a_top_verb_grounds_on_its_visible_input_only(resolve):
+    reply, prompt = resolve([_hit(OPEN, PART, 0.9), _hit(OPEN, SECRET, 0.95)])
+    assert set(prompt) == {PART} and reply.resolved_uri == PART
+    assert reply.provenance["input_declared"]["dropped"] == []
+
+
+@pytest.mark.parametrize("score, grounds", [(0.79, "UNKNOWN"), (0.81, PART)])
+def test_a_visible_renderer_still_sets_the_scale_for_the_floor(resolve, score, grounds):
+    reply, _ = resolve([_hit(RENDERS, OTHER, 1.0, endpoint=""), _hit(OPEN, PART, score)])
+    assert reply.resolved_uri == grounds
+
+
+def test_grounding_reads_ten_rows_of_the_callers_domains_after_a_cut_as_before_it(resolve):
+    """The second input is the eleventh visible row, and the top verb is one of another domain."""
+    ten = [_hit(OPEN, PART, 0.99), *(_hit(f"mesh:v{i}", PART, 0.98 - i / 100) for i in range(9))]
+    others = [_hit("mesh:far", OTHER, 1.0, domains=["ELSEWHERE"]), *ten, _hit(OPEN, OTHER, 0.85)]
+    told, prompt = resolve([_hit(HIDDEN, SECRET, 0.995), *others])
+    assert set(prompt) == {PART}
+    assert (told, prompt) == resolve(others)
+
+
+def test_grounding_asks_about_a_class_once_and_for_the_caller(resolve, asked):  # noqa: F811
+    resolve([_hit(OPEN, PART, 0.9), _hit("mesh:two", PART, 0.8), _hit(HIDDEN, SECRET)])
+    pool = [a for a in asked if a[1] != DEAD_END]
+    assert sorted(pool) == sorted([(ANA, PART), (ANA, SECRET)])
+
+
+def test_an_outage_while_grounding_is_a_503(resolve, monkeypatch):
+    monkeypatch.setattr(eo, "_can_view_class", lambda who, uri: uri == DEAD_END or _outage(who, uri))
+    with pytest.raises(HTTPException) as refused:
+        resolve([_hit(OPEN, PART)])
+    assert refused.value.status_code == 503
+
+
+@pytest.mark.parametrize("down_at", [2, 3], ids=["the-listing", "the-second-search"])
+def test_a_store_that_fails_while_grounding_admits_no_class(engine, resolve, via_mesh, down_at, caplog):
+    engine.down_at = down_at
+    reply, prompt = resolve([_hit(HIDDEN, SECRET), _hit(OPEN, PART, 0.8)])
+    assert reply.resolved_uri == "UNKNOWN" and prompt == {}
+    assert reply.provenance["input_declared"] == {"reason": "verb_recall_failed", "error": "HTTPException"}
+    assert HIDDEN not in caplog.text
 
 
 # -- /find_compatible_verbs -------------------------------------------------------------------

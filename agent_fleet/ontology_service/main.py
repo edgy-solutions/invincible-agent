@@ -3466,19 +3466,29 @@ async def _read_unoffered(where: str, effect: str) -> frozenset:
 
 
 async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
-    """Classes the question's top verb declares as input, or ([], trace). NEVER raises.
+    """Classes the question's top verb declares as input, or ([], trace). Raises only the 503 of an
+    authorizer that cannot answer.
 
     `domains` is the BOUND grant (the verified caller's, see `_bound`) and `request.user_email` the
     bound subject; the verb recall and the served lookup are scoped by it, by keyword.
 
-    Degrades to today's behaviour on any failure: a failure here must not fail /resolve.
+    Degrades to today's behaviour on any other failure: it must not fail /resolve.
     """
     # Upper-cased as /search_predicates and /classify_predicate do: the incumbent's domain filter is
     # case-sensitive and the mesh arm's is not, so an un-normalised scope makes the two arms differ.
     entitled = [str(d).upper() for d in domains]
+    view = _ClassView(request.user_email)
     try:
         rows = await predicate_hybrid_search(
-            request.query, entitled_domains=entitled, limit=10, user_email=request.user_email)
+            request.query, entitled_domains=entitled, limit=10, user_email=request.user_email,
+            renderers=True)
+        # A verb that names a class this caller may not see leaves before anything below: it must not
+        # be the top verb, and the trace, the reply and the prompt must not name it.
+        rows = await _without_withheld(
+            rows, view.viewable, route="resolve", query=request.query, entitled_domains=entitled, limit=10)
+        viewable = await view.viewable(r.get("input_uri") for r in rows)
+    except _AuthorizerOutage:
+        raise
     except Exception as exc:
         print(f"[Engine O] input-declared verb recall failed ({type(exc).__name__}) - "
               "keeping the recalled pool")
@@ -3505,14 +3515,8 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
         return [], {"reason": "served_lookup_failed", "error": type(exc).__name__}
     if not served:
         return [], _with_dropped({"reason": "served_lookup_empty"}, n_dropped)
-    if ENABLE_AGENTIC_AUTH:
-        def visible(uri):
-            return _can_view_class(request.user_email, uri)
-    else:
-        def visible(uri):
-            return True
     classes, trace = _input_declared_classes(
-        rows, served=served, visible=visible, floor=_INPUT_DECLARED_MIN_SCORE)
+        rows, served=served, visible=viewable.__contains__, floor=_INPUT_DECLARED_MIN_SCORE)
     trace = _with_dropped(trace, n_dropped)
     if not classes:
         return [], trace
