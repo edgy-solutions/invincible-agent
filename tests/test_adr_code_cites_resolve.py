@@ -20,6 +20,7 @@ WHAT THIS DOES NOT CHECK, so a green is not read as more than it is:
     the text, which is the reason for the LINE rule;
   * a path not rooted here (`restate_analyst/main.py`, a bare `gateway.py`), a sibling repo's path,
     and TypeScript paths, which are cortex-ui's. Their line numbers are still refused;
+  * a path of another type (`.js`, `.md`, a Dockerfile), or written `{a,b}.py` or `./a.py`;
   * a line number written apart from its path ("at `:396`", "line 40");
   * links to other documents, which `test_citation_paths.py` holds for the whole repo.
 """
@@ -27,6 +28,7 @@ from __future__ import annotations
 
 import ast
 import collections
+import functools
 import pathlib
 import re
 import subprocess
@@ -41,9 +43,10 @@ EXT = r"(?:py|baml|sh|tpl|sql|ttl|toml|ya?ml|tsx?|json)"
 CITE = re.compile(
     r"(?<![\w./\-])"
     r"(?P<path>(?:\.\./)*(?:[\w.\-]+/)*[\w.\-]+\." + EXT + r")\b"
-    r"(?:::(?P<name>[A-Za-z_][\w.]*)"
-    r"|:(?P<line>~?\d+(?:[-–]\d+)?(?:[,/]\s?\d+(?:[-–]\d+)?)*)"
-    r"|#(?P<anchor>L\d+(?:-L?\d+)?))?"
+    # The marks around a path may close before the `::` or the `:12`, and still be one cite.
+    r"(?:[`*\s]*::[`*\s]*(?P<name>[A-Za-z_]\w*(?:(?:\.|::)[A-Za-z_]\w*)*)"
+    r"|[`*]*:(?P<line>[~L]?\d+(?:[-–]L?\d+)?(?:[,/]\s?L?\d+(?:[-–]L?\d+)?)*)"
+    r"|[`*]*#(?P<anchor>L\d+(?:-L?\d+)?))?"
 )
 
 # Paths an ADR cites and this tree does not hold. Accepted ADR text is a record of what was decided
@@ -79,6 +82,7 @@ SIBLING_NAMES = {
 Cite = collections.namedtuple("Cite", "adr lineno text path name line")
 
 
+@functools.cache
 def _tracked() -> frozenset[str]:
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
     return frozenset(p for p in out.decode("utf-8").split("\0") if p)
@@ -100,7 +104,8 @@ def _cites(text: str, adr: str) -> list[Cite]:
                 if not path:
                     continue
                 path = "/".join([*parts, path])
-            found.append(Cite(adr, n, m[0], path, m["name"], m["line"] or m["anchor"]))
+            name = m["name"] and m["name"].replace("::", ".")
+            found.append(Cite(adr, n, m[0], path, name, m["line"] or m["anchor"]))
     return found
 
 
@@ -132,7 +137,7 @@ def _defines(source: str, suffix: str, name: str) -> bool:
         last = re.escape(name.rsplit(".", 1)[-1])
         return bool(re.search(
             rf"^\s*(?:(?:function|class|enum|test|client|template_string|def)\s+{last}\b"
-            rf"|{last}\s*(?:\(\)|=|:)|\{{\{{-?\s*define\s+\"{last}\")", source, re.M))
+            rf"|{last}\s*(?:\(\)|=|:)|\{{\{{-?\s*define\s+\"{re.escape(name)}\")", source, re.M))
     scope: list[ast.stmt] = ast.parse(source).body
     for part in name.split("."):
         for node in _statements(scope):
@@ -178,13 +183,13 @@ def _line_cites(cites: list[Cite]) -> collections.Counter:
     return collections.Counter((c.adr, c.text) for c in cites if c.line)
 
 
-def _read_baseline() -> collections.Counter:
+def _read_baseline(text: str | None = None) -> collections.Counter:
     counts: collections.Counter = collections.Counter()
-    for row in BASELINE.read_text(encoding="utf-8").splitlines():
+    for row in (text or BASELINE.read_text(encoding="utf-8")).splitlines():
         if row and not row.startswith("#"):
-            adr, text, n = row.split("\t")
-            assert (adr, text) not in counts, f"{BASELINE.name} lists {adr} {text} twice"
-            counts[(adr, text)] = int(n)
+            adr, cite, n = row.split("\t")
+            assert (adr, cite) not in counts, f"{BASELINE.name} lists {adr} {cite} twice"
+            counts[(adr, cite)] = int(n)
     return counts
 
 
@@ -285,6 +290,23 @@ def test_control_names(name, ok):
     assert bool(faults) is not ok
 
 
+@pytest.mark.parametrize("form", [
+    "`mod.py::{}`", "`mod.py`::{}", "`mod.py`::`{}`", "**mod.py**::{}", "`mod.py :: {}`",
+    "`mod.py` :: `{}`", "it is in mod.py::{}.", "(`mod.py::{}`)", "`mod.py::{}()`",
+])
+def test_control_a_name_is_read_in_every_form(form):
+    def faults(name):
+        return _name_faults(_cites(form.format(name), "A"), TREE, lambda f: SOURCE)
+    assert not faults("Box") and not faults("Box.open") and not faults("Box::open")
+    assert faults("Gone") and faults("Box.gone") and faults("Box::gone")
+
+
+def test_control_one_of_several_files_with_the_path_is_enough():
+    tree = frozenset({"src/a/mod.py", "src/b/mod.py"})
+    assert not _name_faults(_cites("`mod.py::Box`", "A"), tree, lambda f: SOURCE if "/b/" in f else "")
+    assert _name_faults(_cites("`mod.py::Box`", "A"), tree, lambda f: "")
+
+
 def test_control_a_name_in_a_missing_file_is_a_fault():
     assert _name_faults(_cites("`gone.py::Box`", "A"), TREE, lambda f: SOURCE)
 
@@ -294,12 +316,15 @@ def test_control_names_in_other_languages():
     assert not _defines("// calls Extract here\nfunction Other() -> Y {", ".baml", "Extract")
     assert _defines("roll_one() {\n", ".sh", "roll_one")
     assert not _defines("roll_one arg\n", ".sh", "roll_one")
+    assert _defines('{{- define "iagent.labels" -}}', ".tpl", "iagent.labels")
+    assert not _defines('{{- include "iagent.labels" . }}', ".tpl", "iagent.labels")
 
 
 @pytest.mark.parametrize("text, line", [
     ("`a/b.py:12`", "12"), ("`b.py:12-40`", "12-40"), ("`b.py:12–40`", "12–40"),
     ("`b.py:12, 40`", "12, 40"), ("`b.py:~12`", "~12"), ("`x.tsx:9`", "9"),
-    ("[b](../../a/b.py#L12)", "L12"),
+    ("[b](../../a/b.py#L12)", "L12"), ("`b.py:L12`", "L12"), ("`b.py:L12-L15`", "L12-L15"),
+    ("`b.py`:12", "12"), ("**b.py**:12", "12"), ("`b.py`#L12", "L12"),
     ("`b.py`: 12 rows", None), ("`b.py::Name`", None),
 ])
 def test_control_line_cites_are_seen(text, line):
@@ -310,3 +335,8 @@ def test_control_a_second_use_of_a_grandfathered_cite_is_new():
     held = collections.Counter({("A", "b.py:12"): 1})
     assert _line_cites(_cites("`b.py:12` and `b.py:12`", "A")) - held
     assert not _line_cites(_cites("`b.py:12`", "A")) - held
+
+
+def test_control_a_baseline_row_written_twice_is_refused():
+    with pytest.raises(AssertionError, match="twice"):
+        _read_baseline("A\tb.py:12\t1\nA\tb.py:12\t1\n")
