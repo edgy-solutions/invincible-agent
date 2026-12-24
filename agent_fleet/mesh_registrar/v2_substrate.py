@@ -741,7 +741,7 @@ def upsert_weaviate_predicate_row(
     input_uri: str,
     output_uri: str,
     description: str,
-    endpoint_url: str,
+    endpoint_url: str | None,
     owner_persona: str,
     domains: list[str],
     cost_class: str,
@@ -781,7 +781,6 @@ def upsert_weaviate_predicate_row(
         "verb_local": verb_local,
         "input_uri": input_uri,
         "output_uri": output_uri,
-        "endpoint_url": endpoint_url,
         "owner_persona": owner_persona,
         "cost_class": cost_class,
         "requires_human_approval": bool(requires_human_approval),
@@ -806,6 +805,10 @@ def upsert_weaviate_predicate_row(
         # the declaration clears the stored value instead of leaving a stale one.
         "expected_fields": tuple(expected_fields or []),
     }
+    # A presentation has no endpoint, and its manifest may not carry one, so this is None for it.
+    # The row then has no such property, as the edge already does. The writer refuses None.
+    if endpoint_url is not None:
+        payload["endpoint_url"] = endpoint_url
     # Whether a presentation RECOMPUTES its value. Written only when DECLARED: each write
     # replaces the whole row, so an omitted key is absent, and absent is the value that means
     # "not declared". Stamping False here would be the registrar answering a question the

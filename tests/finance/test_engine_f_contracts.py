@@ -34,7 +34,7 @@ if str(REPO) not in sys.path:
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from agent_fleet.finance_agent import lookups, measure_verbs, measures, slots  # noqa: E402
 from agent_fleet.finance_agent.entities import MethodRequired  # noqa: E402
-from agent_fleet.finance_agent.seed import build_seed, check_consistency  # noqa: E402
+from agent_fleet.finance_agent.seed import PROGRAM_ID, build_seed, check_consistency  # noqa: E402
 
 FIN = "http://invincible-agent/fin#"
 STATE = build_seed()
@@ -105,7 +105,7 @@ def test_the_index_series_actually_moves():
     must RISE across the window. One moving series could be read as the whole program
     drifting; two opposing ones can only be two packages behaving differently.
     """
-    rows = measures.fin_performance_indices(STATE, program_id="NP-MERIDIAN")
+    rows = measures.fin_performance_indices(STATE, program_id=PROGRAM_ID)
     assert len(rows) >= 4
     cpis = [r["cum_cpi"] for r in rows]
     spis = [r["cum_spi"] for r in rows]
@@ -301,7 +301,7 @@ def test_a_bare_eac_is_refused_and_the_refusal_names_the_choice():
     """ADR-0045: a bare 'what's the EAC' is REFUSED, with the refusal naming the choice.
     Refusing without naming the alternative is a dead end wearing a gate's clothes."""
     with pytest.raises(MethodRequired) as exc:
-        measures.fin_eac_calculation(STATE, program_id="NP-MERIDIAN", method=None)
+        measures.fin_eac_calculation(STATE, program_id=PROGRAM_ID, method=None)
     message = str(exc.value)
     for name in measures.EAC_METHODS:
         assert name in message
@@ -313,7 +313,7 @@ def test_the_three_eac_methods_disagree_materially():
     on this seed, the refusal would be pedantry rather than honesty — so the seed is
     required to keep them apart by a margin that changes a decision."""
     eacs = {
-        m: measures.fin_eac_calculation(STATE, program_id="NP-MERIDIAN", method=m)[0]["eac"]
+        m: measures.fin_eac_calculation(STATE, program_id=PROGRAM_ID, method=m)[0]["eac"]
         for m in measures.EAC_METHODS
     }
     bac = STATE.programs[0].bac
@@ -331,7 +331,7 @@ def test_the_route_refuses_a_missing_mandatory_slot_before_calling_the_verb(memb
     from fastapi.testclient import TestClient
     with TestClient(engine.app) as client:
         r = client.post("/measure/fin_eac_calculation",
-                        json={"params": {"program_id": "NP-MERIDIAN"}, "user_email": CALLER})
+                        json={"params": {"program_id": PROGRAM_ID}, "user_email": CALLER})
         assert r.status_code == 422
         detail = r.json()["detail"]
         assert detail["needs_slots"] == ["method"]
@@ -357,9 +357,9 @@ def test_variance_drivers_sum_to_the_variance_they_explain():
     """FAVOURABLE CONTRIBUTORS ARE RANKED TOO. Ranking only the unfavourable rows produces
     magnitudes summing to MORE than the variance they claim to explain, and the first reader
     who adds them up finds the numbers do not work."""
-    total = measures.fin_variance_analysis(STATE, program_id="NP-MERIDIAN")[0]["variance"]
+    total = measures.fin_variance_analysis(STATE, program_id=PROGRAM_ID)[0]["variance"]
     drivers = measures.fin_variance_drivers(
-        STATE, program_id="NP-MERIDIAN", level="work_package", top_n=99)
+        STATE, program_id=PROGRAM_ID, level="work_package", top_n=99)
     assert drivers, "a program with a variance has contributors"
     assert abs(sum(d["contribution"] for d in drivers) - total) < 1e-6
     assert any(d["favourable"] for d in drivers), "the seed's favourable tail must be ranked"
@@ -368,7 +368,7 @@ def test_variance_drivers_sum_to_the_variance_they_explain():
 def test_the_decomposition_accounts_for_everything_it_drops():
     """A tree whose material children do not sum to the parent must say so. Contributors
     that silently do not add up is the arithmetic lie this engine is most able to tell."""
-    root = measures.fin_variance_analysis(STATE, program_id="NP-MERIDIAN")[0]
+    root = measures.fin_variance_analysis(STATE, program_id=PROGRAM_ID)[0]
     kids = sum(c["variance"] for c in root.get("contributors", []))
     assert abs(kids + root.get("residual", 0.0) - root["variance"]) < 1e-6
 
@@ -377,7 +377,7 @@ def test_the_funding_grid_shows_all_three_states_and_the_ladder_holds():
     """SHORTFALL_GRID is REUSED, not re-minted (ADR-0045 Decision 3), so the cells must
     carry the grid's own vocabulary — a finance-specific state string would leave the card
     with no colour and the fix in another repository."""
-    rows = measures.fin_funding_status(STATE, program_id="NP-MERIDIAN", window=["FY26-06"])
+    rows = measures.fin_funding_status(STATE, program_id=PROGRAM_ID, window=["FY26-06"])
     assert {r["state"] for r in rows} == {"short", "pledged-not-firm", "met"}
     for r in rows:
         assert r["expended"] <= r["obligated"] <= r["authorized"], "the ladder is an invariant"
@@ -430,7 +430,7 @@ def test_indices_rows_never_name_a_field_value_unit():
 
     # The amounts beside the ratios still have a unit and it must still be stated. That was
     # always true independently of the lift, so it survives the retirement.
-    rows = measures.fin_performance_indices(STATE, program_id="NP-MERIDIAN")
+    rows = measures.fin_performance_indices(STATE, program_id=PROGRAM_ID)
     assert rows, "the seed must produce a series for this seal to mean anything"
     for row in rows:
         assert row.get("amount_unit"), (
@@ -444,7 +444,7 @@ def test_performance_indices_carry_no_currency(member):
     from fastapi.testclient import TestClient
     with TestClient(engine.app) as client:
         body = client.post("/measure/fin_performance_indices",
-                           json={"params": {"program_id": "NP-MERIDIAN"}, "user_email": CALLER}).json()
+                           json={"params": {"program_id": PROGRAM_ID}, "user_email": CALLER}).json()
     assert "value_unit" not in body
 
 
@@ -456,7 +456,7 @@ def test_every_response_discloses_that_the_data_is_notional(member):
         for fn in measures.OUTPUT_URI:
             if fn in lookups.LOOKUP_FNS | {"fin_drill_rows"}:
                 continue  # (fin_drill_rows: a page of rows, no program, its own seals) asset-only lookups (ruled 2026-11-25): the asset's own banner, never the seed's
-            params = {"program_id": "NP-MERIDIAN"}
+            params = {"program_id": PROGRAM_ID}
             if fn == "fin_eac_calculation":
                 params["method"] = "CPI"
             body = client.post(f"/measure/{fn}", json={"params": params, "user_email": CALLER}).json()
@@ -660,7 +660,7 @@ def test_every_declared_series_key_exists_as_a_row_field():
     """
     from agent_fleet.finance_agent import measures as _m
     for fn_name, decl in _m.SERIES.items():
-        rows = getattr(_m, fn_name)(STATE, program_id="NP-MERIDIAN")
+        rows = getattr(_m, fn_name)(STATE, program_id=PROGRAM_ID)
         assert rows, f"{fn_name}: no rows — the check would be vacuous"
         for spec in decl:
             key = spec["key"]
@@ -690,14 +690,14 @@ def test_favourable_follows_the_CONVENTION_and_not_the_sign():
     from agent_fleet.finance_agent import measures as _m
 
     def verdicts():
-        tree = _m.fin_variance_analysis(STATE, program_id="NP-MERIDIAN")[0]
+        tree = _m.fin_variance_analysis(STATE, program_id=PROGRAM_ID)[0]
         out, stack = [], [tree]
         while stack:
             n = stack.pop()
             out.append((n["entity_name"], n["variance"] > 0, n.get("favourable")))
             stack.extend(n.get("contributors") or [])
         drivers = [(r["entity_name"], r["contribution"] > 0, r["favourable"])
-                   for r in _m.fin_variance_drivers(STATE, program_id="NP-MERIDIAN")]
+                   for r in _m.fin_variance_drivers(STATE, program_id=PROGRAM_ID)]
         return out + drivers
 
     baseline = verdicts()

@@ -357,7 +357,7 @@ class _Store:
 
 def _chains(store, monkeypatch):
     monkeypatch.setattr(m, "_NEO4J_DRIVER", store)
-    return asyncio.run(m._read_class_chains([CLASS_X, INSTANCE]))
+    return asyncio.run(m._read_class_chains([CLASS_X, INSTANCE], caller="ana@x"))
 
 
 def test_S3_an_instance_that_ends_like_a_class_is_not_returned(monkeypatch):
@@ -393,7 +393,7 @@ def test_S3_every_statement_the_reader_sends_matches_classes_only(monkeypatch):
     monkeypatch.setattr(m, "_NEO4J_DRIVER", store)
     monkeypatch.setattr(m, "_SERVED_CACHE", {})
     asyncio.run(m._served_class_uris(["D"], include_referents=True))
-    asyncio.run(m._read_class_chains([CLASS_X]))
+    asyncio.run(m._read_class_chains([CLASS_X], caller="ana@x"))
     asyncio.run(m._read_unoffered("test", "offering"))
     asyncio.run(m._get_subject_ancestor_chain(CLASS_X))
     asyncio.run(m._read_class_labels([CLASS_X]))
@@ -524,9 +524,9 @@ def test_the_served_classes_are_asked_for_in_the_callers_domains(store):
 
 def test_the_class_chain_says_when_it_was_not_read(store):
     store(raises=RuntimeError("down"))
-    assert asyncio.run(m._read_class_chains([CLASS_X])) == ({}, "unavailable")
+    assert asyncio.run(m._read_class_chains([CLASS_X], caller="ana@x")) == ({}, "unavailable")
     store(rows=[])
-    assert asyncio.run(m._read_class_chains([CLASS_X])) == ({}, "read")
+    assert asyncio.run(m._read_class_chains([CLASS_X], caller="ana@x")) == ({}, "read")
 
 
 def test_S4_an_outage_offers_every_action_and_a_refusal_is_not_an_outage(store):
