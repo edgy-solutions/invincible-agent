@@ -1,6 +1,5 @@
 # Line-number cites in docs/adr from before tests/test_adr_code_cites_resolve.py.
 # ADR file, cite, count, separated by tabs. Rows are lowered or deleted, never added.
-ADR-0002-mem0-monkeypatches.md	mem0/utils/scoring.py:102	1
 ADR-0004-predicate-graph-routing.md	dynamic_supervisor.py:144-152	2
 ADR-0004-predicate-graph-routing.md	ontology_service/main.py:106	1
 ADR-0004-predicate-graph-routing.md	ontology_service/main.py:106-150	1
