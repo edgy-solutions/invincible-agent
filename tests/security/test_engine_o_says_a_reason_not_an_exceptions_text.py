@@ -8,12 +8,16 @@ address. The message goes to neither, and the setting's value to neither.
 THE SEAL reads the syntax tree of every engine O module. In an `except ... as e` arm, `e` may be used
 only inside a call that cannot repeat its text (`ALLOWED`), in `raise ... from e`, or to build one of
 the CARRIERS: results and exceptions that move inside the engine and whose own reader is held to the
-same rule. A result's `.detail` may be read only by those calls. `logging.exception` and `exc_info`
-print the message, so neither is allowed. The settings a log line names must be string literals out of
+same rule. A result's `.detail` may be read only by those calls. `logging.exception`, `exc_info` and
+the calls that hand out a traceback (`TRACEBACKS`) give the message, so none is allowed. The settings a log line names must be string literals out of
 `SETTINGS`, so no variable that holds an address can be printed there.
 
 An exception that no route catches is not in the source to be read here. The middleware that logs it is
 held by `test_engine_o_logs_an_uncaught_failure_without_its_text.py`.
+
+KNOWN LIMITS, each for a change of its own. The seal does not see: a result printed whole
+(`f"{read}"`), `getattr(read, "detail")`, `asdict(read)`, an `except*` arm, or a store's `resp.text`
+put in a reply. Engine O has none of these.
 
 Run: uv run --frozen --extra agent-fleet python -m pytest tests/security/test_engine_o_says_a_reason_not_an_exceptions_text.py -q
 """
@@ -48,6 +52,8 @@ DETAIL_CARRIERS = {("read_outcome.py", "rows_or_refuse")}
 #: THE ONE REPLY that repeats an exception's text: what is wrong with the caller's own parameters,
 #: which the caller needs to correct the request. Held below to say nothing read from a store or file.
 PARAMETER_REPLY = "build_selects"
+#: Calls that print or return a traceback, and with it the message, whatever module they are read from.
+TRACEBACKS = {"print_exc", "format_exc", "print_exception", "format_exception", "exc_info"}
 #: What a handler may read off an exception by attribute: none of these is its message.
 #: `call` and `top_uri` are what `_SubjectCallReady` carries, a signal and not a failure.
 SAFE_ATTRIBUTES = {"raw_output", "status_code", "call", "top_uri"}
@@ -108,7 +114,7 @@ def text_sites(source: str, module: str) -> list[int]:
                         found.update(_uses(stmt, arm.name, module))
         if isinstance(node, ast.Call):
             on_a_logger = isinstance(node.func, ast.Attribute) and "log" in ast.unparse(node.func.value).lower()
-            if (_name(node) == "exception" and on_a_logger) or any(
+            if (_name(node) == "exception" and on_a_logger) or _name(node) in TRACEBACKS or any(
                     k.arg == "exc_info" for k in node.keywords):
                 found.add(node.lineno)
     return sorted(found)
@@ -243,6 +249,10 @@ PLANTED = [
     pytest.param(ARM + "e.failure_reason = str(e)", id="put-on-the-exception"),
     pytest.param(ARM + "logging.exception('failed')", id="log-exception"),
     pytest.param(ARM + "logging.error('failed', exc_info=True)", id="exc-info"),
+    *[pytest.param(ARM + f"{call}", id=call) for call in (
+        "traceback.print_exc()", "print(traceback.format_exc())", "traceback.print_exception(*seen)",
+        "print(traceback.format_exception(*seen))", "print(sys.exc_info()[1])", "print(format_exc())",
+        "logger.exception('failed')")],
     pytest.param("return_ = {'detail': read.detail}", id="a-results-detail"),
     pytest.param("logging.error('failed: %s', read.detail)", id="a-results-detail-logged"),
     pytest.param("try:\n    x = shape_selects()\nexcept DeclaredQueryError as e:\n    "
@@ -393,6 +403,11 @@ def test_a_cycle_in_the_chain_ends():
     one, two = ServiceUnavailable(HOST), ServiceUnavailable(HOST)
     one.__cause__, two.__cause__ = two, one
     assert ft.failure_reason(one) == "unreachable"
+
+
+def test_the_hash_is_eight_characters():
+    """Against a literal: every other test compares with `sha8` itself."""
+    assert ft.sha8("abc") == "ba7816bf"
 
 
 def test_a_log_line_carries_kind_type_hash_and_the_settings_name():
