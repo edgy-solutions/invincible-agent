@@ -60,13 +60,6 @@ ADR-0039-workflow-definition-authoring-schema-and-bpmn-export.md	definitions.py:
 ADR-0039-workflow-definition-authoring-schema-and-bpmn-export.md	src/iagent/definitions.py:27	2
 ADR-0040-board-as-generated-index-status-in-headers-markers-in-code.md	tests/test_cross_repo_contracts.py:98	1
 ADR-0040-board-as-generated-index-status-in-headers-markers-in-code.md	tests/test_cross_repo_contracts.py:98,142	1
-ADR-0044-routing-ticket-credentials-minted-per-request.md	arrow.py:358	1
-ADR-0044-routing-ticket-credentials-minted-per-request.md	arrow.py:364	1
-ADR-0044-routing-ticket-credentials-minted-per-request.md	dag_tools/domain_broker/main.py:700-735	1
-ADR-0044-routing-ticket-credentials-minted-per-request.md	domain_broker/main.py:90	1
-ADR-0044-routing-ticket-credentials-minted-per-request.md	main.py:37	1
-ADR-0044-routing-ticket-credentials-minted-per-request.md	main.py:680	1
-ADR-0044-routing-ticket-credentials-minted-per-request.md	sql.py:374	1
 ADR-0046-langgraph-graphs-as-registered-mesh-verbs.md	agent_fleet/finance_agent/slots.py:1-12	1
 ADR-0046-langgraph-graphs-as-registered-mesh-verbs.md	agent_fleet/langgraph_support/main.py:11-13	1
 ADR-0046-langgraph-graphs-as-registered-mesh-verbs.md	agent_fleet/restate_analyst/main.py:2	1
