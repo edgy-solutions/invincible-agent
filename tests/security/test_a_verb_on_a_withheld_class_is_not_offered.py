@@ -91,7 +91,8 @@ class _Store:
         self.query = self
         self.collections = SimpleNamespace(exists=lambda _n: True, get=lambda _n: self)
 
-    def hybrid(self, *, limit, filters, vector=None, **_k):
+    def hybrid(self, *, limit, filters, vector=None, **kw):
+        self.box.questions.append(kw.get("query"))
         self.box.runs.append("bm25" if vector is None else "hybrid")
         if len(self.box.runs) == self.box.down_at:
             raise ConnectionError(f"http://store/{HIDDEN}")
@@ -118,7 +119,7 @@ def engine(asked, monkeypatch, via_mesh):  # noqa: F811
     # is empty, and two empty replies are equal. A test that needs this store must come before it.
     assert not isinstance(sys.modules.get("weaviate"), Mock), "weaviate is mocked: move this test up"
     box = SimpleNamespace(hits=[], enums=[], pick="UNKNOWN", unoffered=frozenset(),
-                          runs=[], down_at=0)
+                          runs=[], questions=[], down_at=0)
 
     class _Recorder(_crowd._Enum):
         def __init__(self):
@@ -606,6 +607,13 @@ def test_grounding_reads_ten_rows_of_the_callers_domains_after_a_cut_as_before_i
     told, prompt = resolve([_hit(HIDDEN, SECRET, 0.995), *others])
     assert set(prompt) == {PART}
     assert (told, prompt) == resolve(others)
+
+
+def test_grounding_after_a_cut_offers_every_visible_input_of_the_top_verb(engine, resolve):
+    """The second search returns as many rows as the first, and asks the same question."""
+    _, prompt = resolve([_hit(HIDDEN, SECRET), _hit(OPEN, PART, 0.8), _hit(OPEN, OTHER, 0.79)])
+    assert set(prompt) == {PART, OTHER}
+    assert len(engine.questions) == 3 and set(engine.questions) == {"q"}, "the search, the listing, the search"
 
 
 def test_grounding_asks_about_a_class_once_and_for_the_caller(resolve, asked):  # noqa: F811
