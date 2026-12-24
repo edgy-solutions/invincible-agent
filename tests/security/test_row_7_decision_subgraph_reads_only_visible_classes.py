@@ -50,11 +50,16 @@ def _without(graph, *gone):
 
 
 
-class _Session:
-    """Answers the route's two Cypher reads from a small graph model."""
+class _Driver:
+    """Answers the one statement the adapter sends, from a small graph model: each captured class
+    with its edges, and each ancestor of the subject with the edge that led to it."""
 
     def __init__(self, graph):
         self.g = graph
+        self.reads = 0
+
+    def session(self):
+        return self
 
     def __enter__(self):
         return self
@@ -62,62 +67,18 @@ class _Session:
     def __exit__(self, *a):
         return False
 
-    def run(self, cypher, **kw):
-        if "uris" in kw:
-            return self._neighbourhood(kw["uris"])
-        return self._chain(kw["subject"])
-
-    def _neighbourhood(self, uris):
-        out = []
-        for u in uris:
-            if u not in self.g["nodes"]:
-                continue
-            touching = [e for e in self.g["edges"] if u in (e[0], e[1])]
-            if not touching:
-                out.append({"uri": u, "labels": self.g["nodes"][u], "rel_type": None,
-                            "neighbor_uri": None, "outgoing": None})
-            for s, t, ty in touching:
-                out.append({"uri": u, "labels": self.g["nodes"][u], "rel_type": ty,
-                            "neighbor_uri": t if s == u else s, "outgoing": s == u})
-        return out
-
-    def _chain(self, subject):
-        if subject not in self.g["nodes"]:
-            return []
-        paths = []
-
-        def walk(nodes, edges):
-            paths.append((nodes, edges))
-            for s, t, ty in self.g["edges"]:
-                if ty == "subClassOf" and s == nodes[-1] and len(edges) < 8:
-                    walk(nodes + [t], edges + [(s, t)])
-
-        walk([subject], [])
-        return [{"nodes": [{"uri": n, "labels": self.g["nodes"][n]} for n in ns],
-                 "edges": [{"source": s, "target": t} for s, t in es]} for ns, es in paths]
-
-
-class _Driver:
-    def __init__(self, graph):
-        self.graph = graph
-
-    def session(self):
-        s = _Session(self.graph)
-        orig = s.run
-
-        def run(cypher, **kw):
-            res = orig(cypher, **kw)
-            return [_RowGetter(r) for r in res]
-        s.run = run
-        return s
-
-
-class _RowGetter:
-    def __init__(self, d):
-        self.d = d
-
-    def get(self, k, default=None):
-        return self.d.get(k, default)
+    def run(self, cypher, *, uris, ancestors_of):
+        self.reads += 1
+        none = (None, None, None)
+        found = [(u, e) for u in uris
+                 for e in [e for e in self.g["edges"] if u in e[:2]] or [none]]
+        walk = [(ancestors_of, none)]
+        for _hop in range(9):
+            found += walk
+            walk = [(e[1], e) for u, _ in walk for e in self.g["edges"]
+                    if e[0] == u and e[2] == "subClassOf"]
+        return [{"uri": u, "labels": self.g["nodes"][u], "source": e[0], "target": e[1],
+                 "relationship": e[2]} for u, e in found if u in self.g["nodes"]]
 
 
 class Pdp:
@@ -159,6 +120,15 @@ def _call(monkeypatch, graph, *, uris=(A, B), subject=A, user="emp-1"):
     req = gw.DecisionSubgraphRequest(class_uris=list(uris), subject_uri=subject)
     me = SimpleNamespace(id="u1", email="someone@example.com", authz_id=user)
     return asyncio.run(gw.decision_subgraph(req, current_user=me))
+
+
+def test_the_whole_map_is_one_read(monkeypatch, pdp):
+    driver = _Driver(GRAPH)
+    monkeypatch.setattr(gw, "neo4j_driver", driver)
+    req = gw.DecisionSubgraphRequest(class_uris=[A, " ", ""], subject_uri=A)
+    r = asyncio.run(gw.decision_subgraph(req, current_user=SimpleNamespace(authz_id="emp-1")))
+    assert r.ancestor_chain == [A, P1, P2, P3]
+    assert driver.reads == 1
 
 
 def _dump(resp):
@@ -263,7 +233,7 @@ def test_a_malformed_answer_is_503(monkeypatch, pdp, body):
 
 
 # 9
-def test_a_neo4j_failure_is_couldnt_check_without_the_exception_text(monkeypatch, pdp):
+def test_a_neo4j_failure_is_couldnt_check_without_the_exception_text(monkeypatch, pdp, caplog):
     class Boom:
         def session(self):
             raise RuntimeError("secret-host-7 refused bolt://10.1.2.3")
@@ -273,7 +243,9 @@ def test_a_neo4j_failure_is_couldnt_check_without_the_exception_text(monkeypatch
     me = SimpleNamespace(id="u1", authz_id="emp-1")
     r = asyncio.run(gw.decision_subgraph(req, current_user=me))
     assert r.available is False and r.reason == "live graph read failed"
-    assert "secret-host-7" not in r.model_dump_json() and "10.1.2.3" not in r.model_dump_json()
+    said = r.model_dump_json() + caplog.text
+    assert "live read failed" in said
+    assert "secret-host-7" not in said and "10.1.2.3" not in said
     assert pdp.calls == []
 
 
