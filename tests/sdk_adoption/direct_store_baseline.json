@@ -49,7 +49,7 @@
       "graph": {
         "imports": 2,
         "constructions": 1,
-        "calls": 16
+        "calls": 14
       },
       "sparql": {
         "imports": 0,
