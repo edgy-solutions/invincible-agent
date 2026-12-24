@@ -13,13 +13,15 @@ a surface whose only caller does not exist. The fleet write census agrees from t
 
 WHAT THE CONTRACT ASKS FOR, and where each part lives:
 
-    identity is an argument         every operation takes `Initiator` and REFUSES `kind="service"`
+    identity is an argument         every operation takes `Initiator` and REFUSES `kind="service"`,
+                                    except a schema read the instance was built to admit
+                                    (`service_reads`, empty by default)
     the return says WHETHER         MeshResult: answered | empty | failed | unreachable
     a refusal is not a zero         a substrate that could not be asked NEVER renders as `empty`
     the caller owns its disposition an operation reports `failed`; degrading open is the CALLER's
                                     decision, written at the call site
 
-**THE CYPHER LIVES HERE AND ALSO IN ENGINE-O'S `main.py`, WHICH IS A DUPLICATE UNTIL THE ROUTES MIGRATE.**
+**SOME OF THE CYPHER HERE IS ALSO IN ENGINE-O'S `main.py`, A DUPLICATE UNTIL THAT ROUTE MIGRATES.**
 Duplicate only where a wrong copy FAILS LOUDLY: `tests/test_mesh_graph_conforms.py` reads
 `main.py`'s constants by AST and asserts they still match these, so drift reds instead of producing
 two engines that answer the same question differently.
@@ -28,7 +30,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional, Sequence
 
-from iagent_mesh.interfaces import Initiator
+from iagent_mesh.interfaces import MESH_GRAPH_SERVICE_READS, Initiator
 from iagent_mesh.results import MeshResult
 
 #: The hop bound for `path`, which the Protocol signature does not carry — so the implementation
@@ -56,8 +58,7 @@ ORDER BY hops ASC
 RETURN scope.uri AS uri, scope.label AS label, hops
 """
 
-#: `ancestors_batch`'s one statement: `main.py`'s `_CLASS_CHAIN_CYPHER` with the hop bound
-#: templated. The conformance test holds the two equal at the route's own bound.
+#: `ancestors_batch`'s one statement, with the hop bound templated.
 ANCESTORS_BATCH_CYPHER = """
 MATCH (c:OntologyClass)
 WHERE c.uri IN $uris
@@ -82,7 +83,7 @@ RETURN n.uri AS uri, labels(n) AS labels,
        startNode(r).uri AS source, endNode(r).uri AS target, type(r) AS relationship
 """
 
-#: `not_offered`'s one statement: `not_offered.py`'s `NOT_OFFERED_CYPHER`, held equal by test.
+#: `not_offered`'s one statement. One registration saying false is enough to leave the action out.
 NOT_OFFERED_CYPHER = (
     "MATCH (:OntologyClass)-[r]->(:OntologyClass) "
     "WHERE r.iri IS NOT NULL AND r.offered = false "
@@ -154,7 +155,8 @@ WHERE m.uri = $referent_root
 RETURN DISTINCT c.uri AS uri
 """
 
-#: The declared referent marker, from `main.py`'s `_RESOLVABLE_REFERENT_ROOT`.
+#: The declared referent marker: a class that grounds on purpose and is served by no verb. See
+#: mesh:ResolvableReferent in mesh_system.ttl for why it is a subClassOf edge.
 RESOLVABLE_REFERENT_ROOT = "http://invincible-agent/mesh#ResolvableReferent"
 
 DATA_ASSETS_CYPHER = (
@@ -222,8 +224,19 @@ class Neo4jGraph:
         report: Optional[Callable[[str], None]] = None,
         persona_registry_cypher: Optional[str] = None,
         domain_registry_cypher: Optional[str] = None,
+        service_reads: Sequence[str] = (),
         providers_subject_uri: str | None = None,
     ) -> None:
+        # The schema reads THIS instance lets a service make as itself. Empty by default, so an
+        # instance built without it refuses a service everywhere. Only names the SDK lists as
+        # service-readable are accepted; every construction that passes this is declared in
+        # `tests/security/test_only_declared_graphs_admit_a_service.py`.
+        if isinstance(service_reads, str):
+            raise TypeError("service_reads is a sequence of operation names, not one string")
+        unknown = sorted(set(service_reads) - set(MESH_GRAPH_SERVICE_READS))
+        if unknown:
+            raise ValueError(f"service_reads names reads the SDK does not admit a service to: {unknown}")
+        self._service_reads = frozenset(service_reads)
         self._driver = driver
         self._report = report or (lambda _m: None)
         # `registry` reads two views that live in `registry_views.py`. INJECTED rather than
@@ -253,6 +266,17 @@ class Neo4jGraph:
         ``tests/test_the_person_guard_is_an_allowlist_everywhere.py``.
         """
         initiator.require_person(operation)
+
+    def _admit(self, initiator: Initiator, operation: str) -> None:
+        """The guard of the seven schema reads: a person, or a service where this instance says so.
+
+        A delegate is refused either way. Every other operation calls `_require_person` directly,
+        so no `service_reads` value can open an instance-data read to a service.
+        """
+        if operation in self._service_reads:
+            initiator.require_person_or_service(operation)
+        else:
+            self._require_person(initiator, operation)
 
     # ── the one place a query meets the driver ──────────────────────────────────────────────
 
@@ -323,7 +347,7 @@ class Neo4jGraph:
         answer there is indistinguishable from a considered one, and the ADR still reads as
         satisfied because all the code is present.
         """
-        self._require_person(initiator, "ancestors")
+        self._admit(initiator, "ancestors")
         lo, hi = PATH_HOP_BOUNDS
         if not isinstance(max_hops, int) or isinstance(max_hops, bool) or not lo <= max_hops <= hi:
             return MeshResult.failed(f"ancestors: max_hops must be an int in [{lo}, {hi}]")
@@ -337,9 +361,9 @@ class Neo4jGraph:
 
         Rows are `{"iri", "chain"}`: the class itself first, then its ancestors. An IRI with no
         `OntologyClass` node yields no row and is never echoed. An empty `iris` is a caller bug
-        and raises `ValueError` before any read. No route calls this yet.
+        and raises `ValueError` before any read.
         """
-        self._require_person(initiator, "ancestors_batch")
+        self._admit(initiator, "ancestors_batch")
         asked = [str(i) for i in iris if i]
         if not asked:
             raise ValueError("ancestors_batch: iris is empty")
@@ -431,9 +455,9 @@ class Neo4jGraph:
         """The verb IRIs registered with `offered = false` (SDK 0.9.34). Rows are `{"verb_iri"}`.
 
         `empty` is checked-and-nothing-withheld; `failed` and `unreachable` are unread, and what
-        to do then is the caller's decision. No route calls this yet.
+        to do then is the caller's decision.
         """
-        self._require_person(initiator, "not_offered")
+        self._admit(initiator, "not_offered")
         read = self._read("not_offered", NOT_OFFERED_CYPHER)
         if read.outcome != "answered":
             return read
@@ -446,7 +470,7 @@ class Neo4jGraph:
         A URI that is not a class, or a class with no label, yields no row and is never echoed.
         An empty `uris` raises `ValueError` before any read. No route calls this yet.
         """
-        self._require_person(initiator, "labels_for")
+        self._admit(initiator, "labels_for")
         asked = [str(u) for u in uris if u]
         if not asked:
             raise ValueError("labels_for: uris is empty")
@@ -513,7 +537,7 @@ class Neo4jGraph:
         which the ruling says is the RIGHT thing to do — the wrong default silently stops abstaining,
         and nothing goes red. Doing the correct thing would disable the protection.
         """
-        self._require_person(initiator, "classes_with_a_verb")
+        self._admit(initiator, "classes_with_a_verb")
         scoped = [d.upper() for d in (domains or []) if d]
         return self._read(
             "classes_with_a_verb",
@@ -584,7 +608,7 @@ class Neo4jGraph:
         whole TTL, which is exactly how a failed lookup came to render as *"no provider is
         registered"*. Any cache layered above this MUST read `outcome` before storing.
         """
-        self._require_person(initiator, "providers_for")
+        self._admit(initiator, "providers_for")
         if self._providers_subject_uri is None:
             return self._read("providers_for", PROVIDERS_FOR_CYPHER, verb=verb)
         return self._read("providers_for", PROVIDERS_FOR_SUBJECT_CYPHER,
@@ -602,7 +626,7 @@ class Neo4jGraph:
         caller told which personas exist but not which domains would filter against a set it
         cannot see.
         """
-        self._require_person(initiator, "registry")
+        self._admit(initiator, "registry")
         if not (self._persona_cypher and self._domain_cypher):
             return MeshResult.unreachable(
                 "registry: the persona/domain views were not supplied to this implementation"

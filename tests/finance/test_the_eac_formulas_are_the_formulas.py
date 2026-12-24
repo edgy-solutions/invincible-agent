@@ -44,10 +44,10 @@ from __future__ import annotations
 import pytest
 
 from agent_fleet.finance_agent import measures as m
-from agent_fleet.finance_agent.seed import build_seed
+from agent_fleet.finance_agent.seed import PROGRAM_ID, build_seed
 
 STATE = build_seed()
-PROGRAM = "NP-MERIDIAN"
+PROGRAM = PROGRAM_ID
 METHODS = ("REMAINING_AT_BUDGET", "CPI", "CPI_SPI")
 
 

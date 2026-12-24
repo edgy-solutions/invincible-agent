@@ -3314,11 +3314,17 @@ class CdrlExportRequest(BaseModel):
 def _cdrl_source(fn: str, params: dict[str, Any], *, caller: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """One source of a CDRL: `_measure_envelope` (THE function `/measure/{fn}` serves) and the
     method identity beside it. A declared measure's envelope carries `method`; a built-in's does
-    not, so its identity is its verb's name at version `builtin`."""
+    not, so its identity is its verb's name, at the version of the module that computed it
+    (ADR-0053 §5), with that module named. Both are read from the envelope's `method_module`, the
+    answer as served, so the file cannot name a module the answer did not. A built-in that computes
+    with no module sends none, and stays at version `builtin`."""
     envelope = _measure_envelope(fn, params, caller=caller)
     if fn in DECLARED:
         return envelope, dict(envelope["method"])
-    return envelope, {"fn": fn, "name": BY_FN[fn]["verb"].split(":", 1)[-1], "version": "builtin"}
+    name = BY_FN[fn]["verb"].split(":", 1)[-1]
+    if (mm := envelope.get("method_module")) is None:
+        return envelope, {"fn": fn, "name": name, "version": "builtin"}
+    return envelope, {"fn": fn, "name": name, "version": mm["version"], "module": mm["name"]}
 
 
 def _cdrl_may_export(profile_name: str, caller: str) -> bool:

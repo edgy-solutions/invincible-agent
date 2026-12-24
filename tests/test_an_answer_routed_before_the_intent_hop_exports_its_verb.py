@@ -41,6 +41,7 @@ def _routing(iri, about=None):
 class _Rec:
     def __init__(self, row): self._row = row
     def get(self, k, d=None): return self._row.get(k, d)
+    def data(self): return dict(self._row)
     def __getitem__(self, k): return self._row[k]
     def single(self): return self
 
