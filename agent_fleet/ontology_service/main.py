@@ -999,11 +999,8 @@ def _jena_answers() -> bool:
 
 
 def _neo4j_answers() -> bool:
-    """The graph ITSELF answers: the driver exists and its connectivity check passes."""
-    if _NEO4J_DRIVER is None:
-        return False
-    _NEO4J_DRIVER.verify_connectivity()
-    return True
+    """The graph ITSELF answers, asked through `MeshGraph.store_answers`. No driver is no answer."""
+    return Neo4jGraph(driver=_NEO4J_DRIVER).store_answers().outcome == "answered"
 
 
 # ---------------------------------------------------------------------------
@@ -1019,11 +1016,15 @@ async def lifespan(app: FastAPI):
     # the pod's life. It reads `_WEAVIATE_CLIENT` is None until the first answer, as it always did.
     mr.when_stores_answer("engine-o:weaviate", {"weaviate": _weaviate_answers}, lambda: None)
 
-    # Initialize Neo4j
+    # Initialize Neo4j. The `try` is for the driver's constructor, which raises on a bad URI;
+    # `store_answers` never raises, and a graph that is down is its `unreachable`.
     try:
         _NEO4J_DRIVER = GraphDatabase.driver(_NEO4J_URI, auth=(_NEO4J_USER, _NEO4J_PASSWORD))
-        _NEO4J_DRIVER.verify_connectivity()
-        print(f"[ontology-service] Connected to Neo4j at {_NEO4J_URI}")
+        probe = Neo4jGraph(driver=_NEO4J_DRIVER).store_answers()
+        if probe.outcome == "answered":
+            print(f"[ontology-service] Connected to Neo4j at {_NEO4J_URI}")
+        else:
+            print(f"[ontology-service] FAILED to connect to Neo4j: {probe.detail}")
     except Exception as e:
         print(f"[ontology-service] FAILED to connect to Neo4j: {e}")
 

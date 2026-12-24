@@ -293,7 +293,8 @@ def test_the_baseline_carries_every_kind():
 
 def test_the_listed_direct_calls_need_a_ruling():
     """Ruled 2026-12-16: the registrar keeps three kinds of direct vector call -- collection
-    creation, the two property-filtered sweeps and the vector-count diagnostic. A new entry
+    creation, the two property-filtered sweeps and the vector-count diagnostic. Ruled
+    2026-12-22: and its catalogue emit, until the SDK offers a catalogue writer. A new entry
     must change this literal copy too, so it is deliberate and reviewed."""
     assert LISTED_DIRECT_CALLS == {
         ("mesh_registrar", "vector"): {
@@ -305,6 +306,11 @@ def test_the_listed_direct_calls_need_a_ruling():
             },
             "agent_fleet/mesh_registrar/main.py": {
                 "_vector_coverage": "vector-count diagnostic",
+            },
+        },
+        ("mesh_registrar", "catalogue"): {
+            "agent_fleet/mesh_registrar/main.py": {
+                "_emit_to_datahub": "aspect upsert: no SDK catalogue writer yet",
             },
         },
     }
