@@ -3421,7 +3421,7 @@ async def _read_class_labels(uris: list[str]) -> dict[str, str]:
     """
     read = await asyncio.to_thread(_schema_graph().labels_for, _SCHEMA_READER, uris)
     if read.outcome in ("failed", "unreachable"):
-        print(f"[Engine O] input-declared label read did not answer ({read.detail})")
+        print(f"[Engine O] input-declared label read did not answer ({read.outcome})")
     return {r["uri"]: r["label"] for r in read.rows}
 
 
@@ -7812,7 +7812,7 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # WITHOUT the subClassOf evidence ADR-0018's amendment added — so it says so, once, loudly,
         # instead of looking identical to a subject that genuinely has no parents.
         print(f"[Engine O] classify_predicate: subClassOf chain UNAVAILABLE for "
-              f"{request.subject_uri!r} ({_chain.detail}) — the LLM is validating against the raw "
+              f"{request.subject_uri!r} ({_chain.outcome}) — the LLM is validating against the raw "
               f"input_uri string, which is the ADR-0018 gap, not a subject with no ancestors")
     ancestor_chain = list(_chain.rows)
     # Quick-lookup map: ancestor_uri -> hops (0 = subject itself).
