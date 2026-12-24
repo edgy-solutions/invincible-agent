@@ -85,25 +85,44 @@ def test_a_store_that_raises_is_that_503_without_its_message(ask, caplog, raised
     assert "could not be asked for" in caplog.text and "SECRET-HOST" not in caplog.text
 
 
-def test_a_caller_who_names_nobody_is_searched_for_when_the_collection_is_there(ask):
+@pytest.fixture(params=["no-name", "signed-spaces", "bound-spaces", "bound-tab"])
+def nobody(request, monkeypatch):
+    """Headers of a caller who names nobody: by a token that does not verify, by a signed name that
+    is only spaces, and by such a name reaching the route's body past the binding, which strips it
+    today. Counted as a name, it would make an `Initiator` whose subject is blank."""
+    if request.param == "no-name":
+        return _forged()
+    if request.param == "signed-spaces":
+        return _bearer("  ")
+    real, blank = eo._bound, {"bound-spaces": "  ", "bound-tab": "\t "}[request.param]
+
+    async def _bound(req, **kw):
+        req, binding = await real(req, **kw)
+        return req.model_copy(update={"user_email": blank}), binding
+    monkeypatch.setattr(eo, "_bound", _bound)
+    return _forged()
+
+
+def test_a_caller_who_names_nobody_is_searched_for_when_the_collection_is_there(ask, nobody):
     store = _Store()
-    status, body, searched = ask(store, _forged())
-    assert (status, body["found"], searched) == (200, False, [""])
+    status, body, searched = ask(store, nobody)
+    assert (status, body["found"], [who.strip() for who in searched]) == (200, False, [""])
     assert store.asked == [eo._PREDICATE_COLLECTION]
 
 
 @pytest.mark.parametrize("via_mesh", [True, False])
 @pytest.mark.parametrize("store", [_Store(present=False), None], ids=["missing", "no-client"])
-def test_a_caller_who_names_nobody_keeps_the_503(ask, monkeypatch, store, via_mesh):
+def test_a_caller_who_names_nobody_keeps_the_503(ask, monkeypatch, nobody, store, via_mesh):
     """Never a 200 with nothing found, and never a decision row that says nothing matched."""
     monkeypatch.setattr(eo, "ONTOLOGY_CLASS_POOL_VIA_MESH", via_mesh)
-    assert ask(store, _forged()) == (503, {"detail": UNAVAILABLE}, [])
+    monkeypatch.setattr(eo, "Initiator", lambda **kw: pytest.fail(f"minted {kw}"))
+    assert ask(store, nobody) == (503, {"detail": UNAVAILABLE}, [])
     assert ask.decisions == []
 
 
-def test_no_identity_is_minted_for_nobody(ask, monkeypatch):
+def test_no_identity_is_minted_for_nobody(ask, monkeypatch, nobody):
     monkeypatch.setattr(eo, "Initiator", lambda **kw: pytest.fail(f"minted {kw}"))
-    ask(_Store(), _forged())
+    assert ask(_Store(), nobody)[0] == 200
 
 
 def test_the_question_is_not_put_on_the_event_loop(monkeypatch):
