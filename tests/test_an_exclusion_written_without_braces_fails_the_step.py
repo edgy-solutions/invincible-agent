@@ -39,6 +39,9 @@ def _run(excludes, trigger=None, decided_by=DANA):
     "outputs.obsolescence.decide.acted_by",
     "outputs.part-obsolescence.decide.acted_by",
     "trigger.dropped_by.authz_id",
+    "case.approval_chain",
+    "definition.id",
+    "input.revision",    # this run has no case input, so its context holds no `input`
     "inputs.dropped_by",
     " outputs.obsolescence.decide.acted_by ",
 ])

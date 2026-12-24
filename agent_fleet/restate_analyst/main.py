@@ -2611,10 +2611,12 @@ async def _run_definition(
             # nobody. Only written when declared: a journal without the key replays unchanged.
             # A PATH WRITTEN WITHOUT ITS BRACES binds to itself and names nobody, so whoever took the
             # excluded step could take this one too. Read off the DECLARED text: what a well-formed
-            # placeholder brings back is a person's id, whatever it looks like. `inputs` is no root
-            # of a run's context, but it is an easy one to write by mistake.
+            # placeholder brings back is a person's id, whatever it looks like. The roots are LISTED
+            # because a run need not hold them all (`input` is absent without a case input).
+            # `inputs` is no root, but it is an easy one to write by mistake.
+            _roots = {"trigger", "outputs", "case", "definition", "input", "inputs", *context}
             _bare = [x for x in step.excludes
-                     if x.strip().startswith(tuple(f"{root}." for root in (*context, "inputs")))]
+                     if x.strip().startswith(tuple(f"{root}." for root in _roots))]
             if _bare:
                 raise restate.TerminalError(
                     f"step {step.id} excludes {_bare}: a path without braces is read as a person's "
