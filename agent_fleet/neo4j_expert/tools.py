@@ -3,6 +3,11 @@ import json
 from neo4j import GraphDatabase, unit_of_work
 from smolagents import tool
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.failure_text import failure, failure_reason
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.failure_text import failure, failure_reason
+
 def get_neo4j_driver():
     """Returns a Neo4j driver configured from the environment."""
     uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
@@ -61,4 +66,5 @@ def execute_cypher(query: str) -> str:
             records = [dict(record) for record in result]
             return json.dumps(records, default=str)
     except Exception as e:
-        return f"Neo4j Query Error: {str(e)}"
+        print(f"[Engine E] execute_cypher failed: {failure(e, 'NEO4J_URI')}")
+        return f"Neo4j Query Error: {failure_reason(e)}"

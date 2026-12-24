@@ -1,4 +1,4 @@
-"""ENGINE E's LOG SAYS A REASON, NEVER AN EXCEPTION'S TEXT, AND NOTHING THE AGENT READ.
+"""ENGINE E's LOG AND REPLIES SAY A REASON, NEVER AN EXCEPTION'S TEXT, AND NOTHING THE AGENT READ.
 
 saf's rulings of 2026-12-24, on engine O's pattern. A log line about a failure carries a fixed reason,
 the exception's type, the first 8 hex of the sha256 of its message, and the NAME of the setting that
@@ -11,10 +11,13 @@ THE SEAL reads the syntax tree. In an `except ... as e` arm of engine E, no `pri
 may use `e` except inside `failure(...)`, and nothing may ask for a traceback. No log call may use one of
 `PRIVATE` except inside `sha8(...)`.
 
-KNOWN LIMITS. Replies and tool results that repeat an exception's text are not covered: they are in
-`REPLIES_THAT_REPEAT` below, counted, so that a new one is seen. A line that holds a name bound from an
-exception is seen only when the name is the exception's own. What the Restate library logs for a
-handler that raised is not engine E's line and still holds the message.
+A REPLY OR A TOOL'S ANSWER is held to the same: in such an arm `e` reaches a reply, a variable or a new
+exception's words only through `failure_reason(...)`, which gives one of a closed list. What a tool
+answers goes to the model, and can go from there into the answer.
+
+KNOWN LIMITS. A line that holds a name bound from an exception is seen only when the name is the
+exception's own. What the Restate library logs for a handler that raised is not engine E's line and
+still holds the message.
 
 Run: uv run --frozen --extra agent-fleet python -m pytest tests/security/test_engine_e_logs_a_reason_not_an_exceptions_text.py -q
 """
@@ -42,9 +45,8 @@ MODULES = sorted(p.name for p in ENGINE.glob("*.py"))
 LOGGERS = {"logger", "logging", "_failure_log"}
 #: What a log line may name as the place an address is set.
 SETTINGS = {"NEO4J_URI", "TOPAZ_DIRECTORY_URL", "RESTATE_INGRESS_URL", "LLM_BASE_URL", "WEAVIATE_HTTP_HOST"}
-#: Replies and tool results that still repeat an exception's text, per module. Not a log line, so not
-#: ruled yet. The count may fall and not rise.
-REPLIES_THAT_REPEAT = {"main.py": 2, "service.py": 6, "tools.py": 1}
+#: Exceptions whose words are written in this repository, so a reply may give them.
+OUR_WORDS = {"RunGivenUp"}
 
 #: Names that hold the caller's account, the caller's words, or a node's identity.
 PRIVATE = {"caller_email", "user_id", "user_email", "user_query", "semantic_query", "query", "question",
@@ -63,7 +65,7 @@ def _is_log(call: ast.Call) -> bool:
 
 def _bare_uses(node: ast.AST, var: str) -> bool:
     """Whether `node` uses `var` outside a `failure(...)` call or `type(...)`."""
-    if isinstance(node, ast.Call) and getattr(node.func, "id", "") in {"failure", "type", "isinstance"}:
+    if isinstance(node, ast.Call) and getattr(node.func, "id", "") in {"failure", "failure_reason", "type", "isinstance"}:
         return False
     if isinstance(node, ast.Name) and node.id == var:
         return True
@@ -105,11 +107,29 @@ def private_sites(source: str) -> list[int]:
                    if isinstance(n, ast.Call) and _is_log(n) and any(map(bare, ast.iter_child_nodes(n)))})
 
 
+def _only_our_refusal(arm: ast.ExceptHandler) -> bool:
+    """An arm that raises everything again but the prompt ceiling's refusal, whose sentence
+    `utils/prompt_ceiling.py` writes. The guard must be the arm's first statement."""
+    return ast.unparse(arm.body[0]) == f"if {arm.name}.status_code != REFUSED_PROMPT:\n    raise"
+
+
 def reply_sites(source: str) -> list[int]:
-    """Lines of a `return` in an except arm that repeats the exception's text."""
-    return sorted({r.lineno for arm in _arms(ast.parse(source)) if arm.name
-                   for r in ast.walk(arm) if isinstance(r, ast.Return) and r.value is not None
-                   and _bare_uses(r.value, arm.name)})
+    """Lines of an except arm that use the exception anywhere its text could leave by: a reply, a
+    tool's answer, a variable, a new exception's words. `raise e` and `raise ... from e` are free."""
+    found = set()
+    for arm in _arms(ast.parse(source)):
+        if not arm.name or getattr(arm.type, "id", "") in OUR_WORDS or _only_our_refusal(arm):
+            continue
+        for n in ast.walk(arm):
+            if isinstance(n, ast.Raise):
+                said = [] if isinstance(n.exc, ast.Name) or n.exc is None else [n.exc]
+            elif isinstance(n, (ast.Return, ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Expr)) and n.value is not None:
+                said = [n.value]
+            else:
+                continue
+            if any(_bare_uses(x, arm.name) for x in said):
+                found.add(n.lineno)
+    return sorted(found)
 
 
 @pytest.mark.parametrize("module", MODULES)
@@ -132,8 +152,8 @@ def test_control_a_private_name_is_seen(planted, seen):
 
 
 @pytest.mark.parametrize("module", MODULES)
-def test_the_replies_that_repeat_one_are_the_known_ones(module):
-    assert len(reply_sites((ENGINE / module).read_text(encoding="utf-8"))) == REPLIES_THAT_REPEAT.get(module, 0)
+def test_no_reply_can_repeat_an_exceptions_text(module):
+    assert reply_sites((ENGINE / module).read_text(encoding="utf-8")) == []
 
 
 ARM = "try:\n    f()\nexcept Exception as e:\n    "
@@ -154,6 +174,24 @@ def test_control_the_allowed_forms_are_not_seen():
 
 def test_control_a_reply_is_seen():
     assert reply_sites(ARM + 'return {"summary": str(e)}\n') == [4]
+
+
+@pytest.mark.parametrize("guard, seen", [
+    ("if e.status_code != REFUSED_PROMPT:\n        raise", []),
+    ("if e.status_code == REFUSED_PROMPT:\n        raise", [6]),
+    ("if e.status_code != REFUSED_PROMPT:\n        pass", [6]),
+])
+def test_control_only_the_prompt_ceilings_refusal_is_free(guard, seen):
+    assert reply_sites(ARM + guard + "\n    return refusal_body(e.message)\n") == seen
+
+
+def test_the_refused_prompt_status_is_only_ever_raised_with_the_ceilings_own_sentence():
+    raised = [ast.unparse(n.args[0]) for module in MODULES
+              for n in ast.walk(ast.parse((ENGINE / module).read_text(encoding="utf-8")))
+              if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "TerminalError"
+              and any(k.arg == "status_code" and ast.unparse(k.value) in {"REFUSED_PROMPT", "413"}
+                      for k in n.keywords)]
+    assert sorted(raised) == ["ceiling.refusal", "reason"]
 
 
 def test_the_settings_named_are_literals_the_fleet_reads():
@@ -344,6 +382,78 @@ def test_a_failed_proxy_call_says_its_reason(main, printed, monkeypatch, raised,
     monkeypatch.setattr(main, "run_engine", down)
     said = _call(main.app, "POST", "/query_graph", json={"user_query": "q"})
     assert said.status_code == status
+    words = "Failed to connect to Restate Server" if status == 502 else "The call to Restate failed"
+    assert said.json() == {"status": "FAILED", "summary": f"{words}. Reason: {reason}"}
     text = printed()
     assert f"reason={reason} type={type(raised).__name__} sha8={sha8(SECRET)} setting=RESTATE_INGRESS_URL" in text
     _is_silent(text)
+
+
+def test_a_run_that_was_given_up_still_says_our_own_words(main, monkeypatch):
+    async def gave_up(*_a, **_k):
+        raise main.RunGivenUp(504, "the run did not answer within 5 s and was stopped")
+    monkeypatch.setattr(main, "run_engine", gave_up)
+    said = _call(main.app, "POST", "/query_graph", json={"user_query": "q"})
+    assert (said.status_code, said.json()["summary"]) == (504, "the run did not answer within 5 s and was stopped")
+
+
+def test_a_failed_tool_tells_the_model_a_reason_and_the_log_a_hash(engine, printed, monkeypatch):
+    """The real loop: what a tool answers is in the next prompt."""
+    class Dead:
+        collections = property(lambda _s: (_ for _ in ()).throw(ConnectionRefusedError(SECRET)))
+
+    monkeypatch.setattr(engine.e, "get_weaviate_client", Dead)
+    engine.driver.answer = lambda *_a: (_ for _ in ()).throw(ConnectionRefusedError(SECRET))
+    calls = [("get_graph_schema", {"label": "Part"}), ("find_nodes", {"label": "Part"}),
+             ("traverse", {"from_uri": "u"}), ("count_accessible", {"label": "Part"}),
+             ("search_manual_text", {"semantic_query": "w"})]
+    model = _model([*calls, ANSWER])
+    with pytest.raises(_Past):
+        engine.run(model)
+    text, last = printed(), model.sent[-1]
+    for words in ("get_graph_schema error", "find_nodes error", "traverse error", "count_accessible error",
+                  "Error executing semantic search"):
+        assert f"{words}: unreachable_refused" in last, words
+    assert "SECRET" not in "".join(model.sent)
+    for tool, _args in calls:
+        setting = "WEAVIATE_HTTP_HOST" if tool == "search_manual_text" else "NEO4J_URI"
+        assert (f"[Engine E] {tool} failed: reason=unreachable_refused type=ConnectionRefusedError "
+                f"sha8={sha8(SECRET)} setting={setting}") in text, tool
+    _is_silent(text)
+
+
+def test_a_failed_step_is_a_reason_in_the_trace_the_caller_gets(engine, printed):
+    """The model's own mistake goes back to the model whole, as before. The trace has the reason."""
+    model = _model([("SECRET_TOOL", {}), ANSWER])
+    with pytest.raises(_Past):
+        engine.run(model)
+    _answer, trace = engine.ctx.values["run-smolagent"]
+    assert "Error: the step failed. Reason: error\n" in trace and "SECRET" not in trace
+    assert "SECRET_TOOL" in model.sent[-1]
+    text = printed()
+    assert "[Engine E] a step of the agent failed: reason=error type=AgentToolExecutionError sha8=" in text
+    _is_silent(text)
+
+
+def test_the_two_reads_outside_the_loop_say_a_reason(printed, monkeypatch, caplog):
+    from agent_fleet.neo4j_expert import service, tools
+
+    def down(*_a, **_k):
+        raise ConnectionRefusedError(SECRET)
+    monkeypatch.setattr(tools, "get_neo4j_driver", down)
+    fields = service.fetch_weaviate_schema(types.SimpleNamespace(collections=types.SimpleNamespace(get=down)), "C")
+    assert fields == "Could not fetch Weaviate schema: unreachable_refused"
+    assert tools.execute_cypher(query="MATCH (n) RETURN n") == "Neo4j Query Error: unreachable_refused"
+    text = printed()
+    for setting in ("WEAVIATE_HTTP_HOST", "NEO4J_URI"):
+        assert f"type=ConnectionRefusedError sha8={sha8(SECRET)} setting={setting}" in text
+    _is_silent(text)
+
+
+@pytest.mark.parametrize("planted, seen", [
+    ('return {"error": f"x {e}"}', [4]), ("said = str(e)", [4]), ('said += f"{e}"', [4]), ("errors.append(e)", [4]),
+    ('raise ValueError(f"x {e}") from None', [4]), ('raise ValueError(f"x {failure_reason(e)}") from e', []),
+    ("raise e", []), ("return failure_reason(e)", []), ("seen.append(type(e).__name__)", []),
+])
+def test_control_a_planted_reply_is_seen(planted, seen):
+    assert reply_sites(ARM + planted + "\n") == seen

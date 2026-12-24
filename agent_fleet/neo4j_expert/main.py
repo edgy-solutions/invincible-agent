@@ -45,11 +45,11 @@ try:
 except ImportError:
     from agent_fleet.utils.dmc_canonicalizer import canonicalize_dmc
 
-# A log line says what kind of failure it was, never the exception's own text (saf, 2026-12-24).
+# A reply or a log line says what kind of failure it was, never the exception's text (saf, 2026-12-24).
 try:
-    from utils.failure_text import failure, sha8
+    from utils.failure_text import failure, failure_reason, sha8
 except ImportError:
-    from agent_fleet.utils.failure_text import failure, sha8
+    from agent_fleet.utils.failure_text import failure, failure_reason, sha8
 
 try:
     # Standalone microservice mode (Workspace Root)
@@ -456,13 +456,13 @@ async def query_graph_proxy(request: Request) -> JSONResponse:
         print(f"[Engine E] could not connect to Restate: {failure(exc, 'RESTATE_INGRESS_URL')}")
         return JSONResponse(
             status_code=502,
-            content={"status": "FAILED", "summary": f"Failed to connect to Restate Server at {RESTATE_INGRESS_URL}"}
+            content={"status": "FAILED", "summary": f"Failed to connect to Restate Server. Reason: {failure_reason(exc)}"}
         )
     except Exception as exc:
         print(f"[Engine E] the proxy to Restate failed: {failure(exc, 'RESTATE_INGRESS_URL')}")
         return JSONResponse(
             status_code=500,
-            content={"status": "FAILED", "summary": str(exc)}
+            content={"status": "FAILED", "summary": f"The call to Restate failed. Reason: {failure_reason(exc)}"}
         )
 
 # Telemetry census: /health reports spans the leaf lost. telemetry.py sits at /app in the
