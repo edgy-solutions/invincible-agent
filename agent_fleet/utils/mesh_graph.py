@@ -65,6 +65,23 @@ OPTIONAL MATCH (c)-[:subClassOf*0..$MAXHOPS$]->(a:OntologyClass)
 RETURN c.uri AS uri, collect(DISTINCT a.uri) AS chain
 """
 
+#: `class_edges`' one statement, so nodes and edges come from the same read. Both halves return the
+#: same five columns, a node with at most one of its edges. In the walk every prefix of a path is
+#: itself a matched path, so each path's LAST edge is enough to return every edge on every path.
+#: A null `$ancestors_of` matches nothing, which is what leaves the walk out.
+CLASS_EDGES_CYPHER = """
+MATCH (n:OntologyClass) WHERE n.uri IN $uris
+OPTIONAL MATCH (n)-[r]-(m:OntologyClass)
+RETURN n.uri AS uri, labels(n) AS labels,
+       startNode(r).uri AS source, endNode(r).uri AS target, type(r) AS relationship
+UNION
+MATCH p = (s:OntologyClass {uri: $ancestors_of})-[:subClassOf*0..$MAXHOPS$]->(n:OntologyClass)
+WHERE all(c IN nodes(p) WHERE c:OntologyClass)
+WITH n, last(relationships(p)) AS r
+RETURN n.uri AS uri, labels(n) AS labels,
+       startNode(r).uri AS source, endNode(r).uri AS target, type(r) AS relationship
+"""
+
 #: `not_offered`'s one statement: `not_offered.py`'s `NOT_OFFERED_CYPHER`, held equal by test.
 NOT_OFFERED_CYPHER = (
     "MATCH (:OntologyClass)-[r]->(:OntologyClass) "
@@ -330,6 +347,59 @@ class Neo4jGraph:
             own = str(own)
             rest = [str(u) for u in (r.get("chain") or []) if u and str(u) != own]
             rows.append({"iri": own, "chain": [own] + rest})
+        return MeshResult.answered(rows) if rows else MeshResult.empty()
+
+    def class_edges(
+        self,
+        initiator: Initiator,
+        uris: Sequence[str],
+        *,
+        ancestors_of: str | None = None,
+        max_hops: int = 8,
+    ) -> MeshResult:
+        """The class map in one read: the classes asked for, the `subClassOf` walk up from
+        `ancestors_of`, and their edges.
+
+        Rows are `{"kind": "node", "uri", "labels"}` sorted by uri, then `{"kind": "edge",
+        "source", "target", "relationship"}` sorted by those three. A neighbour outside `uris`
+        appears only in an edge. Nothing is ever cut, and what is not a class is never echoed.
+
+        **NO PER-CLASS GATE.** A caller that shows these rows to a person applies its own.
+
+        A bad argument raises `ValueError` before any read. This is iagent-mesh-sdk #41's contract,
+        written ahead of the pin that carries it: `MeshGraph` is runtime-checkable, so an adapter
+        without this method stops satisfying it on the day the pin moves.
+        """
+        self._require_person(initiator, "graph.class_edges")
+        if isinstance(uris, str):
+            # The SDK's contract names ValueError for this too.
+            raise ValueError("class_edges: uris must be a sequence of uris, not one str")  # noqa: TRY004
+        asked = list(uris)
+        if not asked:
+            raise ValueError("class_edges: uris is empty")
+        if any(not isinstance(u, str) or not u.strip() for u in asked):
+            raise ValueError("class_edges: uris holds a blank entry")
+        if ancestors_of is not None and (
+                not isinstance(ancestors_of, str) or not ancestors_of.strip()):
+            raise ValueError("class_edges: ancestors_of is blank")
+        lo, hi = PATH_HOP_BOUNDS
+        if not isinstance(max_hops, int) or isinstance(max_hops, bool) or not lo <= max_hops <= hi:
+            raise ValueError(f"class_edges: max_hops must be an int in [{lo}, {hi}]")
+        read = self._read("class_edges", CLASS_EDGES_CYPHER.replace("$MAXHOPS$", str(max_hops)),
+                          uris=sorted(set(asked)), ancestors_of=ancestors_of)
+        if read.outcome != "answered":
+            return read
+        nodes: dict[str, list[str]] = {}
+        edges: set[tuple[str, str, str]] = set()
+        for r in read.rows:
+            if r.get("uri"):
+                nodes[r["uri"]] = sorted(r.get("labels") or [])
+            edge = (r.get("source"), r.get("target"), r.get("relationship"))
+            if all(edge):
+                edges.add(edge)
+        rows = [{"kind": "node", "uri": u, "labels": nodes[u]} for u in sorted(nodes)]
+        rows += [{"kind": "edge", "source": s, "target": t, "relationship": rel}
+                 for s, t, rel in sorted(edges)]
         return MeshResult.answered(rows) if rows else MeshResult.empty()
 
     def not_offered(self, initiator: Initiator) -> MeshResult:
