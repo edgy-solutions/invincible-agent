@@ -9218,10 +9218,25 @@ async def _keepalive_wrap(stream, interval_s: float = 10.0):
 #
 # `resolved_intent` is a JSON STRING on the node: Neo4j property values are primitives or
 # arrays, never maps.
-_PRE_RESOLVED_CYPHER = """
-MATCH (a:AnswerArtifact {id: $artifact_id})-[:PRODUCED_FOR]->(:Actor {actor_id: $user_id})
-RETURN a.resolved_intent AS resolved_intent
-"""
+
+
+def _callers_own_answer(artifact_id: str, user_id: str) -> dict | None:
+    """The row of an answer PRODUCED_FOR this caller, or None. Raises when the store does.
+
+    The one spelling of the ownership rule for the two reads below, through
+    `GatewayArtifacts.get` (the SDK's `MeshArtifacts`). It reads the ownership edge in the row's
+    own statement and answers `empty` for a stranger's id and an unknown id alike, before any
+    field is returned. OWNER ONLY: the delegate map is empty, so the adapter's seeding-delegate
+    arm admits nobody here (saf, ruling 4, 2026-12-23)."""
+    from iagent_mesh import Initiator
+
+    from .artifact_reads import ANSWER_ARTIFACT_KIND, GatewayArtifacts
+
+    rows = GatewayArtifacts(neo4j_driver, dict).get(
+        Initiator(subject=user_id, kind="person"), kind=ANSWER_ARTIFACT_KIND, id=artifact_id,
+    ).rows
+    return rows[0] if rows else None
+
 
 # EVERY ARTIFACT IN THIS CHAIN, NEAREST FIRST, ALL OF THEM THE CALLER'S OWN.
 #
@@ -9256,10 +9271,7 @@ def _pre_resolved_from_ask(artifact_id: str, user_id: str) -> dict:
     if not artifact_id or not user_id:
         return {}
     try:
-        with neo4j_driver.session() as session:
-            rec = session.run(
-                _PRE_RESOLVED_CYPHER, artifact_id=artifact_id, user_id=user_id
-            ).single()
+        rec = _callers_own_answer(artifact_id, user_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("pre-resolved lookup failed for %s: %s", artifact_id, exc)
         return {}
@@ -9395,8 +9407,8 @@ def _artifact_is_the_callers(artifact_id: str, user_id: str) -> bool:
     exact turns this check exists to admit — a guard borrowed from a neighbour, deciding on a
     premise that is not the one it was written for.
 
-    IT RUNS THE SAME CYPHER CONSTANT, deliberately. The ownership EDGE is the rule (see
-    `_PRE_RESOLVED_CYPHER`'s comment for why the edge and not the id is what authorizes), and
+    IT MAKES THE SAME READ, `_callers_own_answer`, deliberately. The ownership EDGE is the rule
+    (see the comment above that function for why the edge and not the id authorizes), and
     a second spelling of that rule is a second thing to keep correct. Only the READING
     differs: this one asks whether a row came back at all and ignores what is on it.
 
@@ -9407,10 +9419,7 @@ def _artifact_is_the_callers(artifact_id: str, user_id: str) -> bool:
     if not artifact_id or not user_id:
         return False
     try:
-        with neo4j_driver.session() as session:
-            rec = session.run(
-                _PRE_RESOLVED_CYPHER, artifact_id=artifact_id, user_id=user_id
-            ).single()
+        rec = _callers_own_answer(artifact_id, user_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "artifact ownership check failed for %s: %s — refusing the lineage claim",
