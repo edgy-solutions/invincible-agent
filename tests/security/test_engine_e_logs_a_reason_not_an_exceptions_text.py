@@ -433,6 +433,53 @@ def test_a_failed_tool_tells_the_model_a_reason_and_the_log_a_hash(engine, print
     _is_silent(text)
 
 
+#: One call of each tool the agent has.
+EVERY_TOOL = [("get_graph_schema", {"label": "Part"}), ("find_nodes", {"label": "Part"}),
+              ("traverse", {"from_uri": "u"}), ("fetch_content", {"uris": ["u-1"]}),
+              ("count_accessible", {"label": "Part"}), ("search_manual_text", {"semantic_query": "w"})]
+
+
+@pytest.mark.parametrize("fails", ["the-stores", "the-read-check"])
+def test_no_tool_leaves_an_exceptions_text_in_the_agents_memory(engine, printed, monkeypatch, fails):
+    """The agent library writes what a tool RAISES into the step the model reads next, and the model can
+    repeat it in the answer. So every tool answers with a reason and none raises (saf, 2026-12-24)."""
+    asked = []
+
+    def dead(*_a, **_k):
+        asked.append(1)
+        raise ValueError(SECRET)  # not a connection's own type: no arm may count on one
+
+    if fails == "the-stores":
+        engine.driver.answer = dead
+        monkeypatch.setattr(engine.e, "get_weaviate_client",
+                            lambda: types.SimpleNamespace(collections=types.SimpleNamespace(get=dead)))
+    else:
+        rows, graph = [{"uri": "u-1", "label": "l"}], engine.driver.answer
+        engine.driver.answer = lambda cypher, params: (
+            rows if "RETURN n.uri AS uri" in cypher else graph(cypher, params))
+        monkeypatch.setattr(engine.e, "get_weaviate_client", _Manuals)
+        monkeypatch.setattr(engine.e, "embed_query", lambda _q: [0.0])
+        monkeypatch.setattr(engine.e, "ENABLE_AGENTIC_AUTH", True)
+        monkeypatch.setattr(engine.e.httpx, "post", dead)
+    model, offered = _model([*EVERY_TOOL, ANSWER]), set()
+    inner = model.generate
+
+    def generate(messages, tools_to_call_from=None, **k):
+        offered.update(t.name for t in tools_to_call_from or [])
+        return inner(messages, tools_to_call_from, **k)
+
+    model.generate = generate
+    with pytest.raises(_Past):
+        engine.run(model)
+    assert offered == {name for name, _args in EVERY_TOOL} | {"final_answer"}, "a tool this test does not call"
+    assert len(model.sent) == len(EVERY_TOOL) + 1 and len(asked) >= 3
+    # `sent[-1]` is the whole memory: every call and what each one left in it.
+    assert all(name in model.sent[-1] for name, _args in EVERY_TOOL)
+    assert "SECRET" not in "".join(model.sent)
+    assert "Error executing tool" not in model.sent[-1], "a tool raised"
+    _is_silent(printed())
+
+
 def test_a_failed_step_is_a_reason_in_the_trace_the_caller_gets(engine, printed):
     """The model's own mistake goes back to the model whole, as before. The trace has the reason."""
     model = _model([("SECRET_TOOL", {}), ANSWER])
