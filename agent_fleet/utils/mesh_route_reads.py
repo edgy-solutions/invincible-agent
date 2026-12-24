@@ -201,7 +201,7 @@ class Neo4jRouteReads:
         cursor: str | None = None,
     ) -> MeshResult:
         """See the SDK. A `label` that was not declared raises `ValueError`: it has no gate, and
-        `empty` would hide the mistake. `absent` is in the SDK from 0.9.35; the pin is still 0.9.34.
+        `empty` would hide the mistake.
 
         Every match is read and gated before the first page is cut, so match on something narrow.
         """

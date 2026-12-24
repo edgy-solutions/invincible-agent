@@ -189,11 +189,11 @@ def test_the_COMPARISON_verb_agrees_with_this_module_on_every_method():
     from decimal import Decimal
 
     from agent_fleet.finance_agent import measures as engine
-    from agent_fleet.finance_agent.seed import build_seed
+    from agent_fleet.finance_agent.seed import PROGRAM_ID, build_seed
 
     state = build_seed()
     compared = {r["method_label"]: r for r in engine.fin_eac_comparison(state,
-                                                                  program_id="NP-MERIDIAN")}
+                                                                  program_id=PROGRAM_ID)}
     assert set(compared) == set(M.FORMULA), (
         f"the comparison verb reports {sorted(compared)}, the module declares "
         f"{sorted(M.FORMULA)} — a method in one and not the other is invisible to both"
@@ -202,7 +202,7 @@ def test_the_COMPARISON_verb_agrees_with_this_module_on_every_method():
     for method, row in compared.items():
         if row.get("eac") is None:
             continue
-        direct = engine.fin_eac_calculation(state, program_id="NP-MERIDIAN", method=method)
+        direct = engine.fin_eac_calculation(state, program_id=PROGRAM_ID, method=method)
         assert abs(Decimal(str(row["eac"])) - Decimal(str(direct[0]["eac"]))) < Decimal("0.01"), (
             f"{method}: the comparison verb says {row['eac']} and the calculation verb says "
             f"{direct[0]['eac']} — two implementations of one formula have drifted"
@@ -263,15 +263,15 @@ def test_the_COMPARISON_verb_keeps_an_undefined_methods_ROW_with_its_reason():
     """
     from agent_fleet.finance_agent import measures as engine
     from agent_fleet.finance_agent.entities import periods_in
-    from agent_fleet.finance_agent.seed import build_seed
+    from agent_fleet.finance_agent.seed import PROGRAM_ID, build_seed
 
     state = build_seed()
     wps = {w.wp_id for w in state.work_packages
-           if w.ca_id in {c.ca_id for c in state.accounts_of("NP-MERIDIAN")}}
+           if w.ca_id in {c.ca_id for c in state.accounts_of(PROGRAM_ID)}}
     empty = [p for p in periods_in(None) if engine._totals(state, wps, [p]) == (0, 0, 0)]
     assert len(empty) >= 2, "the seed no longer has unreported periods; this path is unreachable"
 
-    rows = engine.fin_eac_comparison(state, program_id="NP-MERIDIAN", window=empty[:2])
+    rows = engine.fin_eac_comparison(state, program_id=PROGRAM_ID, window=empty[:2])
     assert len(rows) == len(M.FORMULA), "a method was DROPPED rather than explained"
 
     by_method = {r["method_label"]: r for r in rows}

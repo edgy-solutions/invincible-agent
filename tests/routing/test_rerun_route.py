@@ -76,6 +76,7 @@ def h(monkeypatch):
     r = {"posts": [], "bundles": [], "launch": [], "reserve": [], "verify": [], "dispatch": [],
          "stream_reached": [], "cells_offered": ["CELL_B"], "owner": True, "newest": True,
          "stored_method": _METHOD, "stored_settings": dict(_STORED), "engine_method": _METHOD,
+         "stored_blocks": {}, "engine_blocks": {},
          "verbs": None, "hold": 0.0, "dispatch_raises": None, "override": None,
          "t_dispatch": None, "composed": True,
          "stored_components": [{"archetype": "CHART_WIDGET"}]}
@@ -123,6 +124,7 @@ def h(monkeypatch):
         body = dict(r["engine_body"]) if r.get("engine_body") else {"data": [1]}
         if r["engine_method"] is not None:
             body["method"] = r["engine_method"]
+        body.update(r["engine_blocks"])
         return _Resp(body)
     real = dd.dispatch_pre_resolved
 
@@ -143,13 +145,15 @@ def h(monkeypatch):
     async def _rec(_id, _user):
         if _id != _OLD:
             raise HTTPException(status_code=404, detail="x")
+        # `method` is stored in `resolved_intent`. The rendered output is what the render returned,
+        # which is components and nothing else.
         ro = {"components": r["stored_components"]}
-        if r["stored_method"]:
-            ro["method"] = r["stored_method"]
         return {"id": _OLD, "is_owner": r["owner"], "question_text": "q",
                 "rendered_output": ro,
                 "resolved_intent": json.dumps({"verb_iri": _V, "subject_uri": _SUBJ,
-                                               "settings": r["stored_settings"]})}
+                                               "settings": r["stored_settings"],
+                                               **({"method": r["stored_method"]} if r["stored_method"] else {}),
+                                               **r["stored_blocks"]})}
     monkeypatch.setattr(gw, "_entitled_artifact_rec", _rec)
     monkeypatch.setattr(gw, "_answer_is_newest", lambda _id, _user: r["newest"])
     monkeypatch.setattr(gw, "_rerun_newest_id", lambda _id, _user: _NEW)
@@ -491,6 +495,83 @@ async def test_a_changed_method_puts_no_figure_on_the_stream_or_in_the_store(h):
     blob = await h["go"]({"of": _OLD})
     assert _outcome(h) == "applied" and "final_payload" in blob and _renders(h) == 1
     assert h["bundles"][-1]["rendered_output"] is not None
+
+
+@pytest.mark.asyncio
+async def test_a_declared_measure_that_was_only_renamed_still_reruns(h):
+    """`name` is what a declared measure is called. Its version and its hash say what computes it."""
+    h["engine_method"] = {**_METHOD, "name": "renamed"}
+    await h["go"]({"of": _OLD})
+    assert _outcome(h) == "applied" and _renders(h) == 1
+
+
+_MODULE = {"name": "index_series", "version": "1.2.0"}
+
+
+def _a_built_in(h, stored, served):
+    """A built-in sends no `method`; it names its module in `method_module`."""
+    h["stored_method"] = h["engine_method"] = None
+    h["stored_blocks"] = {"method_module": stored} if stored else {}
+    h["engine_blocks"] = {"method_module": served} if served else {}
+    h["posts"], h["bundles"] = [], []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("served", [{**_MODULE, "version": "1.3.0"}, {**_MODULE, "name": "other"}, None])
+async def test_a_built_in_whose_module_changed_is_held(h, served):
+    _a_built_in(h, _MODULE, served)
+    blob = await h["go"]({"of": _OLD})
+    assert _outcome(h) == "measure_refused" and "final_payload" not in blob and _renders(h) == 0
+    # THE CONTROL: the same module applies, and the new answer names it for the next re-run.
+    _a_built_in(h, _MODULE, dict(_MODULE))
+    await h["go"]({"of": _OLD})
+    assert _outcome(h) == "applied"
+    assert h["bundles"][-1]["resolved_intent"]["method_module"] == _MODULE
+
+
+@pytest.mark.asyncio
+async def test_a_built_in_answered_before_its_module_was_kept_reruns_unchecked(h):
+    _a_built_in(h, None, _MODULE)
+    await h["go"]({"of": _OLD})
+    assert _outcome(h) == "applied"
+
+
+@pytest.mark.asyncio
+async def test_a_measure_that_moved_from_built_in_to_declared_is_a_change(h):
+    _a_built_in(h, _MODULE, None)
+    h["engine_method"] = _METHOD
+    await h["go"]({"of": _OLD})
+    assert _outcome(h) == "measure_refused"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("block", ["method", "method_module"])
+async def test_a_first_answer_keeps_what_the_rerun_compares(h, monkeypatch, block):
+    """END TO END OVER ONE RECORD: what the first answer stored is what the re-run reads. The two
+    were tested apart, and the fixture's stored `method` sat where nothing writes one."""
+    served = _METHOD if block == "method" else _MODULE
+    _a_built_in(h, None, None)
+    h["engine_blocks"] = {block: dict(served)}
+    monkeypatch.setattr(gw, "_pre_resolved_from_ask", lambda *a, **k: {})
+    req = gw.InterviewRequest(message="label", session_id="s-pick",
+                              askable_pick={"verb": _V, "bindings": {"period": "FY26-Q3"}})
+    _ = [e async for e in gw._generate_dagster_stream_inner(req)]
+    first = h["bundles"][-1]
+    assert block not in first["rendered_output"], "the render carried it after all"
+    h["stored_blocks"] = {k: v for k, v in first["resolved_intent"].items() if k in gw._COMPUTED_BY}
+    assert h["stored_blocks"] == {block: served}
+
+    h["engine_blocks"] = {block: {**served, "version": "bumped"}}
+    await h["go"]({"of": _OLD})
+    assert _outcome(h) == "measure_refused"
+
+
+def test_only_what_identifies_the_method_is_kept():
+    """A cost `method` states the formula's inputs with their values. Those stay with the answer."""
+    cost = {"formula": "a / b", "inputs": [{"name": "a", "value": 12.5}]}
+    assert gw._computed_by({"method": cost}) == {}
+    assert gw._computed_by({"method": {**cost, "version": "3"}}) == {"method": {"version": "3"}}
+    assert gw._computed_by(None) == gw._computed_by({"method": "x"}) == {}
 
 
 @pytest.mark.asyncio

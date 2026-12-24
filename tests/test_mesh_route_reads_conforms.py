@@ -203,8 +203,7 @@ def test_the_sdks_check_fails_when_the_gate_admits_everyone():
 def test_it_is_a_MeshGraphRouteReads_with_the_sdks_signatures():
     def shape(owner, name):
         params = inspect.signature(getattr(owner, name)).parameters.values()
-        # `absent` reaches the SDK's `find` in 0.9.35; until the pin moves, ours has one name more
-        return [(p.name, p.kind, p.default) for p in params if p.name != "absent"]
+        return [(p.name, p.kind, p.default) for p in params]
 
     assert isinstance(_reads(), MeshGraphRouteReads)
     for name in ("find", "closure", "has_neighbours"):
@@ -556,7 +555,7 @@ def test_one_string_is_not_a_batch_of_starts():
         _reads().has_neighbours(ALICE, from_identities="p1")
 
 
-# ── `absent`, which the SDK's conformance checks from 0.9.35 ─────────────────────────────────
+# ── `absent` ────────────────────────────────────────────────────────────────────────────────
 
 def _absent_store():
     return _Store(nodes={
