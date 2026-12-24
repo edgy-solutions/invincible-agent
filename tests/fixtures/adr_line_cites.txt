@@ -32,11 +32,6 @@ ADR-0016-mem0-fact-vs-inference-boundary.md	neo4j_expert/service.py:413	2
 ADR-0016-mem0-fact-vs-inference-boundary.md	restate_analyst/main.py:431	1
 ADR-0016-mem0-fact-vs-inference-boundary.md	restate_analyst/main.py:699-720	1
 ADR-0016-mem0-fact-vs-inference-boundary.md	restate_analyst/main.py:704	1
-ADR-0021-deterministic-content-kind-selection-at-ingest.md	document_parser.py:55	1
-ADR-0021-deterministic-content-kind-selection-at-ingest.md	document_parser.py:82	1
-ADR-0021-deterministic-content-kind-selection-at-ingest.md	manufacturing.py:375	1
-ADR-0021-deterministic-content-kind-selection-at-ingest.md	semantic_assets.py:88–158	1
-ADR-0021-deterministic-content-kind-selection-at-ingest.md	semantic_assets.py:88–93	1
 ADR-0025-instance-plane-access-control-as-provenance.md	agent_fleet/core/authz.py:11	2
 ADR-0025-instance-plane-access-control-as-provenance.md	agent_fleet/core/authz.py:13-113	2
 ADR-0025-instance-plane-access-control-as-provenance.md	agent_fleet/core/authz.py:9	1
