@@ -15,6 +15,10 @@ for an unknown aspect, a wrong entry count, an unknown entry id, or a READABLE e
 kind. Step 3's route answers every one of them with the same refusal, which names no kind and no
 id. A withheld entry raises nothing; it walks to nothing and is counted in the notice.
 
+A sub-step is a step whose parent is a step (doc-tools' playbook structure contract). The walk
+reaches it one hop at a time, through its admitted parent, so nothing under a withheld step is
+reached; the reader behind ``PieceGraph`` must answer one hop, never a chain (saf, #925).
+
 A raise from ``can_read`` or from the ledger lookup withholds the piece and counts its source
 (fail closed). A raise from ``notice_class`` counts the source: "nothing" must be declared.
 
@@ -42,7 +46,7 @@ _CANONICAL = frozenset({"canonical_tool", "canonical_term"})
 
 # The contract's relations. The store's edge names are step 3's to map; nothing here names one.
 HAS_PROCEDURE = "has_procedure"  # section -> procedure
-CONTAINS_STEP = "contains_step"  # procedure -> step
+CONTAINS_STEP = "contains_step"  # procedure -> step, step -> sub-step; one hop each
 REQUIRES_TOOL = "requires_tool"  # step -> tool_mention
 ATTACHES_TO = "attaches_to"  # warning -> step | procedure | section
 ALIGNS_TO = "aligns_to"  # mention -> canonical
@@ -111,9 +115,16 @@ class PartialNotice:
 
 @dataclass(frozen=True)
 class StepView:
+    """One step, in file order: a sub-step comes right after its parent and names it.
+
+    ``warnings`` are every warning that governs the step: its own first, then its parent
+    step's (and so on up), then its procedure's, then its section's.
+    """
+
     step: Piece
     warnings: tuple[Piece, ...]
     tools: tuple[Piece, ...] = ()
+    parent: str | None = None  # the parent step's id for a sub-step; None for a step
 
 
 @dataclass(frozen=True)
@@ -218,9 +229,13 @@ class _Walker:
 
     # -- helpers -----------------------------------------------------------------------------
 
-    def warnings_for_step(self, step: Piece) -> list[Piece]:
+    def warnings_for_step(self, step: Piece, ancestors: Sequence[Piece] = ()) -> list[Piece]:
+        """``ancestors``: a sub-step's parent step first, then that step's parent, and so on."""
         groups: list[list[Piece]] = [self.into(step, ATTACHES_TO, "warning")]
-        for proc in self.into(step, CONTAINS_STEP, "procedure"):
+        for above in ancestors:
+            groups.append(self.into(above, ATTACHES_TO, "warning"))
+        top = ancestors[-1] if ancestors else step
+        for proc in self.into(top, CONTAINS_STEP, "procedure"):
             groups.append(self.into(proc, ATTACHES_TO, "warning"))
             for section in self.into(proc, HAS_PROCEDURE, "section"):
                 groups.append(self.into(section, ATTACHES_TO, "warning"))
@@ -233,11 +248,28 @@ class _Walker:
                     out.append(w)
         return out
 
+    # Sub-steps are reached one hop at a time, each through ``out``, so a withheld step is never
+    # traversed and nothing under it is reached (saf's ruling on #925). ``seen`` walks a cycle once.
+
     def _step_views(self, proc: Piece, with_tools: bool) -> list[StepView]:
-        views = []
-        for step in _by_position(self.out(proc, CONTAINS_STEP, "step")):
+        views: list[StepView] = []
+        self._add_steps(proc, (), with_tools, views, set())
+        return views
+
+    def _add_steps(
+        self,
+        parent: Piece,
+        ancestors: tuple[Piece, ...],
+        with_tools: bool,
+        views: list[StepView],
+        seen: set[str],
+    ) -> None:
+        for step in _by_position(self.out(parent, CONTAINS_STEP, "step")):
+            if step.id in seen:
+                continue
+            seen.add(step.id)
             self.serve(step)
-            warnings = self.warnings_for_step(step)
+            warnings = self.warnings_for_step(step, ancestors)
             for w in warnings:
                 self.serve(w)
             tools: list[Piece] = []
@@ -245,8 +277,9 @@ class _Walker:
                 tools = _by_position(self.out(step, REQUIRES_TOOL, "tool_mention"))
                 for t in tools:
                     self.serve(t)
-            views.append(StepView(step, tuple(warnings), tuple(tools)))
-        return views
+            parent_id = ancestors[0].id if ancestors else None
+            views.append(StepView(step, tuple(warnings), tuple(tools), parent_id))
+            self._add_steps(step, (step, *ancestors), with_tools, views, seen)
 
     def _warnings_on(self, piece: Piece) -> None:
         for w in _by_position(self.into(piece, ATTACHES_TO, "warning")):
@@ -254,8 +287,15 @@ class _Walker:
 
     def _procedure_warnings(self, proc: Piece) -> None:
         self._warnings_on(proc)
-        for step in _by_position(self.out(proc, CONTAINS_STEP, "step")):
+        self._step_warnings(proc, set())
+
+    def _step_warnings(self, parent: Piece, seen: set[str]) -> None:
+        for step in _by_position(self.out(parent, CONTAINS_STEP, "step")):
+            if step.id in seen:
+                continue
+            seen.add(step.id)
             self._warnings_on(step)
+            self._step_warnings(step, seen)
 
     def warnings(self, entry: Piece) -> None:
         if entry.kind == "procedure":
