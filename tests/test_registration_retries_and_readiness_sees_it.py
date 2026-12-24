@@ -74,7 +74,7 @@ def test_an_engine_with_nothing_to_register_is_ready(mr):
 
 def test_a_failing_registration_makes_the_engine_NOT_ready(mr):
     """THE FOUR-HOUR SILENCE. This is the signal that did not exist."""
-    mr._record("engine-x", mr._REG_RETRYING, "keycloak refused")
+    mr._record("engine-x", mr._REG_RETRYING, mr._ATTEMPT_FAILED)
     assert mr.registration_is_ready() is False
     assert mr.registration_status()["status"] == mr._REG_RETRYING
 
@@ -82,7 +82,7 @@ def test_a_failing_registration_makes_the_engine_NOT_ready(mr):
 def test_recovery_makes_it_ready_again_without_a_restart(mr):
     """The point of a retry that outlives startup: the pod rejoins endpoints on its own when
     the dependency arrives, rather than waiting for someone to notice and roll it."""
-    mr._record("engine-x", mr._REG_RETRYING, "keycloak refused")
+    mr._record("engine-x", mr._REG_RETRYING, mr._ATTEMPT_FAILED)
     mr._record("engine-x", mr._REG_OK)
     assert mr.registration_is_ready() is True
     assert mr.registration_status()["status"] == mr._REG_OK
@@ -95,7 +95,7 @@ def test_ONE_failed_component_is_enough_to_be_not_ready(mr):
     missing, which is exactly the silent-narrowing shape this repo keeps finding.
     """
     mr._record("engine-x", mr._REG_OK)
-    mr._record("engine-y", mr._REG_RETRYING, "still refused")
+    mr._record("engine-y", mr._REG_RETRYING, mr._ATTEMPT_FAILED)
     assert mr.registration_is_ready() is False
 
 

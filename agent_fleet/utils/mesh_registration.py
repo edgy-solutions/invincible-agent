@@ -35,6 +35,7 @@ Usage from an engine's FastAPI lifespan::
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -198,11 +199,40 @@ def registration_is_ready() -> bool:
         return all(v == _REG_OK for v in _REG_STATE["components"].values())
 
 
-def _record(component: str, status: str, error: str | None = None) -> None:
+# ── WHAT `last_error` MAY SAY (saf's ruling, 2026-12-24) ────────────────────────────────────
+# `/readyz` answers without a credential, and the same words go to the log and the termination
+# message. So `last_error` is built here from fixed parts: the component, one reason out of this
+# list, the exception's type and the sha8 of its text. The text itself (a driver, a login service
+# or the registrar wrote it, and it can name a host) is never kept.
+_NO_ANSWER = "no answer"
+_REFUSED = "the registrar refused it"
+_ATTEMPT_FAILED = "an attempt failed"
+_UNLISTED = "failed"
+_REG_REASONS = (_NO_ANSWER, _REFUSED, _ATTEMPT_FAILED, _UNLISTED)
+
+
+def failure_mark(cause: BaseException | str) -> str:
+    """The exception's type and the first 8 hex of the sha256 of its text, never the text.
+    A cause that is already text has no type to give."""
+    text = str(cause)
+    sha8 = hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest()[:8]
+    kind = f"{type(cause).__name__} " if isinstance(cause, BaseException) else ""
+    return f"{kind}sha8={sha8}"
+
+
+def _record(component: str, status: str, reason: str | None = None, *,
+            stores: Iterable[str] = (), cause: BaseException | str | None = None) -> None:
+    """Record one component's status and, given a ``reason`` out of ``_REG_REASONS``, why. A
+    reason that is not in the list is recorded as "failed" and not repeated. ``stores`` are names
+    written in our own source."""
     with _REG_LOCK:
         _REG_STATE["components"][component] = status
-        if error is not None:
-            _REG_STATE["last_error"] = error
+        if reason is not None:
+            said = reason if reason in _REG_REASONS else _UNLISTED
+            named = ", ".join(stores)
+            _REG_STATE["last_error"] = (
+                f"{component}: {said}" + (f" from {named}" if named else "")
+                + (f" ({failure_mark(cause)})" if cause is not None else ""))
         vals = list(_REG_STATE["components"].values())
         _REG_STATE["status"] = _REG_OK if all(v == _REG_OK for v in vals) else (
             _REG_FAILED if _REG_FAILED in vals else
@@ -353,7 +383,7 @@ def _retry_forever(component: str, attempt_once) -> None:
                 )
                 return
         except Exception as exc:  # noqa: BLE001 -- a retry loop must not die on one attempt
-            _record(component, _REG_RETRYING, str(exc))
+            _record(component, _REG_RETRYING, _ATTEMPT_FAILED, cause=exc)
         delay = min(delay * 2, _RETRY_MAX_S)
 
 
@@ -392,7 +422,7 @@ def when_stores_answer(gate: str, stores: dict, then) -> bool:
     def attempt_once() -> bool:
         silent[:] = _no_answer(stores)
         if silent:
-            _record(gate, _REG_RETRYING, f"{gate}: no answer from {', '.join(silent)}")
+            _record(gate, _REG_RETRYING, _NO_ANSWER, stores=silent)
             return False
         then()
         return True
@@ -1127,7 +1157,7 @@ def register_presentation_to_mesh(
         # retry loop there is a busy loop that hides a real defect behind a permanent
         # "retrying".
         if outcome[0] == "gateway-rejected-REFUSED":
-            _record(name, _REG_FAILED, outcome[1])
+            _record(name, _REG_FAILED, _REFUSED, cause=outcome[1])
         else:
             def attempt_once():
                 return _emit_presentation_to_registrar(
