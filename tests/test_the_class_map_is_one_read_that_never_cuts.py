@@ -1,8 +1,9 @@
-"""`Neo4jGraph.class_edges`: iagent-mesh-sdk #41's contract, held here until the pin carries it.
+"""`Neo4jGraph.class_edges` keeps iagent-mesh-sdk #41's contract.
 
-The SDK's own check (`check_mesh_graph_class_edges_contract`) ships with the release that adds the
-method. No Neo4j runs here. The store below answers from a small graph and takes only the hop bound
-from the text it is sent, so the tests that use it hold what the adapter does with rows.
+`test_the_sdks_own_contract_check_passes_on_the_adapter` runs the SDK's own check over the adapter;
+the other tests hold parts of the contract one at a time. No Neo4j runs here. The store below
+answers from a small graph and takes only the hop bound from the text it is sent, so the tests that
+use it hold what the adapter does with rows.
 `test_the_statement_holds_the_clauses_the_contract_rests_on` holds the statement itself.
 """
 from __future__ import annotations
@@ -11,6 +12,10 @@ import re
 
 import pytest
 from iagent_mesh import DelegateIdentityRefused, Initiator, ServiceIdentityRefused
+from iagent_mesh.conformance import (
+    ClassEdgesFixture,
+    check_mesh_graph_class_edges_contract,
+)
 
 from agent_fleet.utils.mesh_graph import CLASS_EDGES_CYPHER, Neo4jGraph
 
@@ -21,6 +26,8 @@ CLASS = ["OntologyClass"]
 NODES = {
     "ex:child": ["Zed", "OntologyClass", "Alpha"], "ex:mum": CLASS, "ex:dad": CLASS,
     "ex:root": CLASS, "ex:alone": CLASS, "ex:tool": CLASS, "ex:far": CLASS, "ex:item": ["Item"],
+    # for the SDK's check, which wants a subject whose only edges are to its two parents
+    "ex:heir": CLASS, "ex:bench": CLASS, "ex:lathe": CLASS, "ex:crate": CLASS, "ex:loose": ["Item"],
     **{f"ex:c{i}": CLASS for i in range(11)},
 }
 EDGES = [
@@ -29,6 +36,8 @@ EDGES = [
     ("ex:mum", "ex:far", "uses"),
     ("ex:tool", "ex:child", "readsFrom"),
     ("ex:child", "ex:item", "hasInstance"),
+    ("ex:heir", "ex:mum", SUB), ("ex:heir", "ex:dad", SUB),
+    ("ex:lathe", "ex:bench", "readsFrom"), ("ex:crate", "ex:item", "hasInstance"),
     *[(f"ex:c{i}", f"ex:c{i + 1}", SUB) for i in range(10)],
 ]
 
@@ -80,6 +89,30 @@ def _split(out):
     assert rows == nodes + edges, "node rows come first"
     return ([n["uri"] for n in nodes],
             [(e["source"], e["target"], e["relationship"]) for e in edges])
+
+
+def test_the_sdks_own_contract_check_passes_on_the_adapter():
+    check_mesh_graph_class_edges_contract(
+        graph=Neo4jGraph(driver=_Store()),
+        fixture=ClassEdgesFixture(
+            person=ME,
+            lone_class="ex:alone",
+            subject="ex:heir",
+            parents=("ex:mum", "ex:dad"),
+            walk_nodes=("ex:heir", "ex:mum", "ex:dad", "ex:root"),
+            walk_edges=(("ex:heir", "ex:mum", SUB), ("ex:heir", "ex:dad", SUB),
+                        ("ex:mum", "ex:root", SUB), ("ex:dad", "ex:root", SUB)),
+            linked_class="ex:bench",
+            incoming_neighbour="ex:lathe",
+            incoming_edge=("ex:lathe", "ex:bench", "readsFrom"),
+            instance_uri="ex:loose",
+            mixed_class="ex:crate",
+            instance_neighbour="ex:item",
+            chain=tuple(f"ex:c{i}" for i in range(11)),
+            chain_max_hops=8,
+            leaving_edge=("ex:mum", "ex:far", "uses"),
+        ),
+    )
 
 
 def test_a_class_with_no_edges_still_gets_its_node_row():
