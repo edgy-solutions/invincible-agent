@@ -313,6 +313,38 @@ def test_pure_drops_none_scores_and_endpointless_rows():
     assert kept == [] and trace["reason"] == "no_verb_above_floor"
 
 
+# The trace lists only classes the caller may see, and says nothing of any other.
+def test_pure_an_unserved_class_the_caller_may_see_is_listed():
+    kept, trace = _pure([_verb("v", SCI, 0.9), _verb("v", COMPONENT, 0.9)], served={SCI})
+    assert [c["uri"] for c in kept] == [SCI]
+    assert trace["dropped"] == [{"uri": COMPONENT, "check": "not_served"}]
+
+
+@pytest.mark.parametrize("served", [{SCI, PLATFORM}, {PLATFORM}], ids=["served", "not-served"])
+@pytest.mark.parametrize("others", [[(COMPONENT, 0.9), (PLATFORM, 0.85)], [(COMPONENT, 0.9)], []],
+                         ids=["listed-and-kept", "listed", "alone"])
+def test_pure_a_class_the_caller_may_not_see_is_not_listed(others, served):
+    others = [_verb("v", *o) for o in others]
+    kept, trace = _pure([_verb("v", SCI, 0.9), *others], served=served, visible=lambda u: u != SCI)
+    assert SCI not in repr((kept, trace))
+    if others:
+        assert (kept, trace) == _pure(others, served=served), "and nothing counts it"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("served", [True, False], ids=["served", "not-served"])
+@pytest.mark.parametrize("hidden", [(SCI,), (SCI, COMPONENT)], ids=["one-input", "every-input"])
+async def test_the_reply_never_names_a_class_the_caller_may_not_see(rig, monkeypatch, hidden, served):
+    monkeypatch.setattr(rig.eo, "ENABLE_AGENTIC_AUTH", True)
+    monkeypatch.setattr(rig.eo, "_can_view_class", lambda email, uri: uri not in hidden)
+    if not served:
+        rig.served_for = lambda _referents: frozenset({PLATFORM, HAZARD})
+    reply = (await rig.run(Q4)).model_dump_json()
+    assert '"input_declared"' in reply, "the control: the reply carries the trace"
+    assert not [uri for uri in hidden if uri in reply]
+    assert not set(hidden) & set(rig.baml.offered or ())
+
+
 # 11
 @pytest.mark.asyncio
 async def test_injected_classes_carry_label_description_and_the_trace(rig):

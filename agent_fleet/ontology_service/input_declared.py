@@ -60,11 +60,12 @@ def input_declared_classes(verb_rows, *, served, visible, floor):
         if not uri or uri in seen:
             continue
         seen.add(uri)
+        # The trace reaches the reply, so it lists only classes the caller may see. Asked first: an
+        # unserved class is listed too, and only if it passes.
+        if not visible(uri):
+            continue
         if uri not in served:
             dropped.append({"uri": uri, "check": "not_served"})
-            continue
-        if not visible(uri):
-            dropped.append({"uri": uri, "check": "not_visible"})
             continue
         classes.append({
             "uri": uri,
