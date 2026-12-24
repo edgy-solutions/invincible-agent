@@ -1274,7 +1274,7 @@ def test_the_scratch_prefix_names_the_lane_and_the_day():
 def _scratch_edge_reader(driver: Any, label: str):
     """``Neo4jGraph.edge()``'s own query with exactly two substitutions, each anchor-counted —
     see the module docstring for why each is a finding and not a fixture choice."""
-    from agent_fleet.ontology_service.mesh_graph import Neo4jGraph
+    from agent_fleet.utils.mesh_graph import Neo4jGraph
 
     src = inspect.getsource(Neo4jGraph.edge)
     (cypher,) = re.findall(r'"""\s*(MATCH.*?)"""', src, re.S)

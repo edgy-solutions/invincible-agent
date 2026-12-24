@@ -1,15 +1,15 @@
-"""Engine-o's `MeshGraph` implementation — named reads over Neo4j.
+"""The fleet's `MeshGraph` implementation — named reads over Neo4j.
 
-**THIS MODULE IMPORTS NO DRIVER.** The Neo4j driver is INJECTED, the same shape `mesh_vectors.py`
-and `state_sparql.py` already use here — which is why this file can be exercised by a test where
-`main.py` needs a stub harness. The driver stays in `main.py`, the one place engine-o is entitled
-to hold one.
+**THIS MODULE IMPORTS NO DRIVER.** The Neo4j driver is INJECTED, the same shape as `mesh_vectors.py`
+beside it and engine-o's `state_sparql.py` — which is why this file can be exercised by a test where
+engine-o's `main.py` needs a stub harness. Engine-o's driver stays in its `main.py`, the one place
+that engine is entitled to hold one.
 
 **READ-ONLY, AND THAT IS RULED RATHER THAN OMITTED.** The SDK's Protocol says it outright: the
 substrate-read inventory found *zero* Neo4j writes in engine-o — the registrar writes, and state
 writes go through the mesh writer with `DERIVED_FROM`. A write half added "for symmetry" would mint
 a surface whose only caller does not exist. The fleet write census agrees from the other side: of
-88 write sites, none in this engine.
+88 write sites, none in engine-o.
 
 WHAT THE CONTRACT ASKS FOR, and where each part lives:
 
@@ -19,7 +19,7 @@ WHAT THE CONTRACT ASKS FOR, and where each part lives:
     the caller owns its disposition an operation reports `failed`; degrading open is the CALLER's
                                     decision, written at the call site
 
-**THE CYPHER LIVES HERE AND ALSO IN `main.py`, WHICH IS A DUPLICATE UNTIL THE ROUTES MIGRATE.**
+**THE CYPHER LIVES HERE AND ALSO IN ENGINE-O'S `main.py`, WHICH IS A DUPLICATE UNTIL THE ROUTES MIGRATE.**
 Duplicate only where a wrong copy FAILS LOUDLY: `tests/test_mesh_graph_conforms.py` reads
 `main.py`'s constants by AST and asserts they still match these, so drift reds instead of producing
 two engines that answer the same question differently.

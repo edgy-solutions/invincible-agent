@@ -74,7 +74,7 @@ def test_the_exclusion_list_needs_a_ruling():
             "implements": "MeshGraphWriter", "owed": ("delete_node", "has_node")},
         "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
             "implements": "MeshVectorsWriter", "owed": ()},
-        "agent_fleet/ontology_service/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
+        "agent_fleet/utils/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
         "agent_fleet/utils/mesh_vectors.py": {"implements": "MeshVectors", "owed": ()},
         "agent_fleet/ontology_service/mesh_ontology.py": {
             "implements": "MeshOntology", "owed": ()},
@@ -160,7 +160,7 @@ def test_provider_adapters_are_excluded_from_the_census(tmp_path):
     (writers / "neo4j_graph.py").write_text("import neo4j\n", "utf-8")
     (fleet / "utils" / "mesh_vectors.py").write_text("import weaviate\n", "utf-8")
     (fleet / "ontology_service").mkdir()
-    (fleet / "ontology_service" / "mesh_graph.py").write_text("import neo4j\n", "utf-8")
+    (fleet / "utils" / "mesh_graph.py").write_text("import neo4j\n", "utf-8")
     (fleet / "ontology_service" / "mesh_ontology.py").write_text(
         "requests.post(_JENA_ENDPOINT)\n", "utf-8")
     (writers / "other.py").write_text("import neo4j\n", "utf-8")

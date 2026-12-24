@@ -29,7 +29,7 @@ from iagent_mesh.interfaces import (  # noqa: E402
     ServiceIdentityRefused,
 )
 
-from agent_fleet.ontology_service.mesh_graph import Neo4jGraph  # noqa: E402
+from agent_fleet.utils.mesh_graph import Neo4jGraph  # noqa: E402
 from agent_fleet.utils.mesh_vectors import _NOT_ASKED as _NOT_ASKED_NAMES  # noqa: E402
 from agent_fleet.utils.mesh_vectors import WeaviateVectors  # noqa: E402
 

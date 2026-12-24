@@ -546,11 +546,11 @@ except ImportError:  # pragma: no cover - import path differs by runtime
 # `Neo4jGraph` — the SDK's `MeshGraph` over this same Neo4j, for LEG 1 of `/find_compatible_verbs`
 # when `COMPATIBLE_VERBS_VIA_MESH` is on. Same flatten-aware shape.
 try:
-    from mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS  # type: ignore[no-redef]
-    from mesh_graph import Neo4jGraph  # type: ignore[no-redef]
+    from utils.mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS  # type: ignore[no-redef]
+    from utils.mesh_graph import Neo4jGraph  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
-    from agent_fleet.ontology_service.mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS
-    from agent_fleet.ontology_service.mesh_graph import Neo4jGraph
+    from agent_fleet.utils.mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS
+    from agent_fleet.utils.mesh_graph import Neo4jGraph
 
 
 def _jena_ontology_post(url: str, *, data: dict, headers: dict):
