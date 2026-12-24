@@ -66,10 +66,9 @@ def _statements(harness):
     m = harness.MAIN
     legs = m._FIND_COMPAT_VERBS_CYPHER.split("\nUNION ALL\n")
     out = {f"main._FIND_COMPAT_VERBS_CYPHER leg {i + 1}": leg for i, leg in enumerate(legs)}
-    # The served-classes statement has a second, referent-root UNION arm that matches no verb edge.
-    out["main._SERVED_CLASSES_CYPHER"] = m._SERVED_CLASSES_CYPHER.split("\nUNION\n")[0]
     out["main._OPERABLE_SUBJECTS_CYPHER"] = m._OPERABLE_SUBJECTS_CYPHER
     out["mesh_graph.VERBS_FOR_CYPHER"] = mesh_graph.VERBS_FOR_CYPHER
+    # The served-classes statement has a second, referent-root UNION arm that matches no verb edge.
     out["mesh_graph.CLASSES_WITH_A_VERB_CYPHER"] = mesh_graph.CLASSES_WITH_A_VERB_CYPHER.split(
         "\nUNION\n"
     )[0]

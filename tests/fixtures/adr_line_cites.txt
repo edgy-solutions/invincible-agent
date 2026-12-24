@@ -119,8 +119,6 @@ ADR-0050-canvas-templates-are-ratified-yaml-a-panel-is-a-pre-resolved-step.md	te
 ADR-0050-canvas-templates-are-ratified-yaml-a-panel-is-a-pre-resolved-step.md	useStageStore.ts:219	2
 ADR-0050-canvas-templates-are-ratified-yaml-a-panel-is-a-pre-resolved-step.md	useStageStore.ts:345-355	1
 ADR-0050-canvas-templates-are-ratified-yaml-a-panel-is-a-pre-resolved-step.md	useStageStore.ts:35-39	1
-ADR-0055-archetypes-are-packages-and-an-absence-is-a-declared-fact.md	agent_fleet/presentation_agent/main.py:474	1
-ADR-0055-archetypes-are-packages-and-an-absence-is-a-declared-fact.md	main.py:474	1
 ADR-0056-fracas-phase-1-what-failed-on-this-part-across-programs.md	setup/ontologies/safety_extension.ttl:128	1
 ADR-0063-field-kinds-from-openddil.md	agent_fleet/restate_analyst/workflow_runner.py:284,299	1
 ADR-0063-field-kinds-from-openddil.md	agent_fleet/safety_agent/entities.py:110	1
