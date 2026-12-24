@@ -125,6 +125,11 @@ against ADR-0056. It is not written here.
     `scripts/generate_vocabulary_skos.py` writes the SKOS export. It has no `skos:exactMatch` row yet.
   - **Alias rows exist as sample data only.** They are in `policy/overlays/sample/product_structure/where_used.yaml`,
     read by `agent_fleet/ontology_service/where_used.py`. They are in a file, not in the graph as item 1 asks.
-  - **Not built.** There is no binding row and no `graph_mapping`, and the episode id is not yet aligned.
+  - **Built, for the era-1 episode id (§5; 2026-12-24).** A case whose event carries no episode id serves CM's uuid5
+    over the trigger's `episode` facts, with no trigger name in the seed
+    (`agent_fleet/restate_analyst/case_routing.py::derived_episode_id`). An era-2 id is refused by name, and an `ep-`
+    key already issued stays.
+  - **Not built.** There is no binding row and no `graph_mapping`. The open-episode rule (ruling 2) and the derived
+    occurrence id are not built either; the first comes with era 2.
 - It decides nothing that ADR-0056 leaves to openddil, such as era 2's seed string and who mints which identity.
 - It does not move any id already issued.
