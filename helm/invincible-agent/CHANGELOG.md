@@ -2,7 +2,7 @@
 
 ## 0.4.106 — 2026-12-24
 
-**0.4.106 is 0.4.105 (`a6a1d81f`) plus the 53 merges below, `a6a1d81f..682aeefb`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered the cut on 2026-12-24 to carry the registrar fix (#956): on 0.4.104 the registrar refused every presentation registration, so engine-f could not start on that release.
+**0.4.106 is 0.4.105 (`a6a1d81f`) plus the 54 merges below, `a6a1d81f..e38e53eb`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered the cut on 2026-12-24 to carry the registrar fix (#956): on 0.4.104 the registrar refused every presentation registration, so engine-f could not start on that release.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
@@ -59,6 +59,7 @@
 | 51 | #957 | `8db8fe31` | sdk-linux | Class map: run the SDK's own class_edges check on Neo4jGraph |
 | 52 | #943 | `cfa004d8` | sdk-linux | A verb on a class the caller may not see leaves /resolve's input pool before ranking (behaviour change) |
 | 53 | #942 | `682aeefb` | Lane 1 | Prime: count triples at the service the dataset serves queries at (the 405) |
+| 54 | #958 | `e38e53eb` | fin | ADR-0052 row 5 reads met in part (docs only) |
 
 **Cortex:** unchanged from 0.4.105: cortex-ui master at `e8d9aed1` (#85), index `3e8533e0`.
 
