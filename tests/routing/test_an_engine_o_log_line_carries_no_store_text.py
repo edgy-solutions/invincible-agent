@@ -35,7 +35,7 @@ async def _served(mod):
 
 
 async def _chains(mod):
-    assert await mod._read_class_chains(["urn:x#A"]) == ({}, "unavailable")
+    assert await mod._read_class_chains(["urn:x#A"], caller="ana@x") == ({}, "unavailable")
 
 
 #: (the read, the words its line opens with)
