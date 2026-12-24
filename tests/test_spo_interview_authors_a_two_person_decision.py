@@ -9,6 +9,7 @@ can produce them yet. These tests pass the picks a person's answers would become
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import dataclasses
 import json
@@ -112,15 +113,39 @@ def test_an_exclusion_is_written_only_when_the_runner_can_bind_it(workflow, step
     assert len(state.steps) == 1
 
 
-def test_the_runner_and_the_interview_read_ids_with_one_definition():
-    """Not a copy that agrees today: the runner's patterns are built from the segment the
-    interview checks, and neither file compiles its own."""
-    pytest.importorskip("restate")
-    from agent_fleet.restate_analyst import main, workflow_placeholders as grammar
+def _where_names_come_from(path):
+    """{name: {where it is bound}} for a file's module level, `try` blocks included."""
+    found, todo = {}, list(ast.parse(path.read_text(encoding="utf-8")).body)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.ImportFrom):
+            for a in node.names:
+                found.setdefault(a.asname or a.name, set()).add(f"{node.module}.{a.name}")
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for t in getattr(node, "targets", None) or [node.target]:
+                for n in (x for x in ast.walk(t) if isinstance(x, ast.Name)):
+                    found.setdefault(n.id, set()).add("its own assignment")
+        elif isinstance(node, (ast.Try, ast.If)):
+            todo += node.body + node.orelse
+            for handler in getattr(node, "handlers", []):
+                todo += handler.body
+    return found
 
-    assert main._PLACEHOLDER_RE is grammar.PLACEHOLDER_RE
-    assert main._NULL_SAFE_RE is grammar.NULL_SAFE_RE
-    assert si.SEGMENT_RE is grammar.SEGMENT_RE
+
+def test_the_runner_and_the_interview_read_ids_with_one_definition():
+    """Not a copy that agrees today: each file only imports its pattern from the grammar module.
+    Read from the source. Comparing the objects fails when a run has loaded that module under
+    both of its names, and passes for an equal copy, because `re` caches what it compiles."""
+    from agent_fleet.restate_analyst import workflow_placeholders as grammar
+
+    engine = _REPO / "agent_fleet" / "restate_analyst"
+    runner = _where_names_come_from(engine / "main.py")
+    interview = _where_names_come_from(engine / "spo_interview.py")
+    for names, local, shared in ((runner, "_PLACEHOLDER_RE", "PLACEHOLDER_RE"),
+                                 (runner, "_NULL_SAFE_RE", "NULL_SAFE_RE"),
+                                 (interview, "SEGMENT_RE", "SEGMENT_RE")):
+        assert names[local] == {f"workflow_placeholders.{shared}",
+                                f"agent_fleet.restate_analyst.workflow_placeholders.{shared}"}
     for pattern in (grammar.PLACEHOLDER_RE, grammar.NULL_SAFE_RE):
         assert grammar.SEGMENT_RE.pattern in pattern.pattern
     # What a run in flight was bound with. A change here changes what the runner binds.
