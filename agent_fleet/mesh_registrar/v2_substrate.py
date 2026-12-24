@@ -48,6 +48,11 @@ except ImportError:  # pragma: no cover - container layout
         WeaviateVectorsWriter,
     )
 
+try:
+    from agent_fleet.utils.failure_text import failure, read_failure, read_reason
+except ImportError:  # pragma: no cover - container layout
+    from utils.failure_text import failure, read_failure, read_reason  # type: ignore[no-redef]
+
 logger = logging.getLogger(__name__)
 
 
@@ -217,6 +222,7 @@ class RegistrarStoreRefused(RuntimeError):
         self.outcome = outcome
         self.detail = detail
         self.context = dict(context or {})
+        self.failure_reason = read_reason(self)  # what a line about this may say: see `failure_text`
         super().__init__(f"{what}: {outcome}: {detail} {self.context}")
 
 
@@ -642,7 +648,8 @@ def _ensure_predicate_collection(weaviate_client: Any) -> None:
                 if name not in names:
                     coll.config.add_property(declare(wvc))
         except Exception as e:
-            print(f"[mesh_registrar v2] embed property check skipped: {e}")
+            print("[mesh_registrar v2] embed property check skipped: "
+                  f"{failure(e, 'WEAVIATE_HTTP_HOST', 'WEAVIATE_GRPC_HOST')}")
         return
     weaviate_client.collections.create(
         name=_PREDICATE_COLLECTION,
@@ -849,7 +856,7 @@ def upsert_weaviate_predicate_row(
     if result.outcome == "written_without_vector":
         print(f"[mesh_registrar v2] embed_document failed for Predicate row "
               f"{verb_iri}|{input_uri}; writing without vector "
-              f"(BM25-only until backfill): {result.detail}")
+              f"(BM25-only until backfill): {read_failure(result, 'LLM_BASE_URL')}")
     # Exceptions PROPAGATE (module docstring): the saga MUST know if Weaviate did not accept the
     # write, because the conjunctive-read invariant is only safe if both stores agree.
     _raise_unless_applied(
