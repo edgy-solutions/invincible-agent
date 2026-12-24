@@ -556,8 +556,10 @@ get_graph_schema returns. Do not guess.
 
         def _calib(**event) -> None:
             # An allow-list, so that a later edit cannot put a node's identity or the question in.
-            # `error` is counted into `tool_errors` below and not printed.
-            _ALLOWED = {"op", "requested_n", "granted_n", "denied_n", "kept_n", "dropped_n", "error"}
+            # `op` is a tool's name written here; every other value is a count or a yes/no.
+            # The test reads each call and holds it to that.
+            _ALLOWED = {"op", "requested_n", "granted_n", "denied_n", "kept_n", "dropped_n",
+                        "result_n", "accessible_count", "name_filter", "error"}
             calib_events.append({k: v for k, v in event.items() if k in _ALLOWED})
 
         @tool
@@ -575,7 +577,7 @@ get_graph_schema returns. Do not guess.
                 return f"Invalid label {label!r} — use one node type like 'Procedure'."
             try:
                 hop = graph_schema.read_one_hop(_run_read, domain_label, label)
-                _calib(op="get_graph_schema")
+                _calib(op="get_graph_schema", result_n=len(hop.edges))
                 return graph_schema.compact(hop)
             except Exception as e:  # noqa: BLE001
                 _calib(op="get_graph_schema", error=True)
@@ -606,7 +608,7 @@ get_graph_schema returns. Do not guess.
             )
             try:
                 rows = _run_read(cypher, {"name": name_contains} if name_contains else {})
-                _calib(op="find_nodes")
+                _calib(op="find_nodes", name_filter=bool(name_contains), result_n=len(rows))
                 return rows
             except Exception as e:  # noqa: BLE001
                 _calib(op="find_nodes", error=True)
@@ -639,7 +641,7 @@ get_graph_schema returns. Do not guess.
             )
             try:
                 rows = _run_read(cypher, {"uri": from_uri})
-                _calib(op="traverse")
+                _calib(op="traverse", result_n=len(rows))
                 return rows
             except Exception as e:  # noqa: BLE001
                 _calib(op="traverse", error=True)
@@ -718,7 +720,7 @@ get_graph_schema returns. Do not guess.
                 n = sum(1 for r in rows if _may_read(r.get("uri")))
             else:
                 n = len(rows)
-            _calib(op="count_accessible")
+            _calib(op="count_accessible", accessible_count=n)
             return {"label": label, "accessible_count": n}
 
         @tool
@@ -994,7 +996,7 @@ paths and titles in your final_answer so the downstream formatter can render the
                     "domain": domain_label,
                     "intent": sha8(str(user_query or "")),
                     "auth_enabled": ENABLE_AGENTIC_AUTH,
-                    "ops": [{k: v for k, v in e.items() if k != "error"} for e in calib_events],
+                    "ops": calib_events,
                     "n_ops": len(calib_events),
                     "n_steps": n_steps,
                     "reached_final": reached_final,

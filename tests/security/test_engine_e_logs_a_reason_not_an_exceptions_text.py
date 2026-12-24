@@ -236,8 +236,9 @@ def test_the_calibration_record_holds_counts_and_hashes_only(engine, printed, mo
     assert records == [{
         "engine": "E", "caller": sha8("SECRET@x"), "domain": "M", "intent": sha8("SECRET-QUESTION"),
         "auth_enabled": True,
-        "ops": [{"op": "find_nodes"}, {"op": "find_nodes"}, {"op": "traverse"}, {"op": "get_graph_schema"},
-                {"op": "count_accessible"},
+        "ops": [{"op": "find_nodes", "name_filter": True, "result_n": 1}, {"op": "find_nodes", "error": True},
+                {"op": "traverse", "result_n": 1}, {"op": "get_graph_schema", "result_n": 0},
+                {"op": "count_accessible", "accessible_count": 0},
                 {"op": "fetch_content", "requested_n": 2, "granted_n": 1, "denied_n": 1},
                 {"op": "search_manual_text", "kept_n": 0, "dropped_n": 1}],
         "n_ops": 7, "n_steps": 8, "reached_final": True, "tool_errors": 1, "step_errors": 0, "struggle": 1}]
@@ -247,6 +248,25 @@ def test_the_calibration_record_holds_counts_and_hashes_only(engine, printed, mo
     # The agent did get the refused node named, as before: only the log lost it.
     assert "SECRET-REFUSED" in "".join(model.sent)
     _is_silent(text)
+
+
+#: The names of engine E's own lookups. A failed call is recorded by one of these and nothing else.
+LOOKUPS = {"get_graph_schema", "find_nodes", "traverse", "fetch_content", "count_accessible", "search_manual_text"}
+#: Every value the calibration record may be given, as written: counts and yes/no values.
+COUNTS = {"len(hop.edges)", "len(rows)", "len(uris)", "len(granted)", "len(denied)", "len(results)",
+          "dropped", "n", "bool(name_contains)", "True"}
+
+
+def test_every_calibration_call_gives_a_lookups_name_and_counts():
+    """The run above reaches one failing call. This reads them all."""
+    tree = ast.parse((ENGINE / "service.py").read_text(encoding="utf-8"))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "_calib"]
+    assert len(calls) == 16
+    for call in calls:
+        given = {k.arg: k.value for k in call.keywords}
+        assert not call.args and None not in given, f"line {call.lineno}: name every field"
+        assert ast.literal_eval(given.pop("op")) in LOOKUPS, f"line {call.lineno}"
+        assert {ast.unparse(v) for v in given.values()} <= COUNTS, f"line {call.lineno}: not a count or a yes/no"
 
 
 def test_a_failed_schema_read_says_its_reason(engine, printed):
