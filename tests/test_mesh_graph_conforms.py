@@ -34,7 +34,7 @@ from iagent_mesh.conformance import (  # noqa: E402
 from iagent_mesh.interfaces import Initiator, MeshGraph, ServiceIdentityRefused  # noqa: E402
 from iagent_mesh.results import MeshResult  # noqa: E402
 
-from agent_fleet.ontology_service.mesh_graph import (  # noqa: E402
+from agent_fleet.utils.mesh_graph import (  # noqa: E402
     ANCESTORS_BATCH_CYPHER,
     ANCESTORS_CYPHER,
     CLASSES_WITH_A_VERB_CYPHER,
@@ -451,7 +451,7 @@ def test_the_cost_classes_are_the_ones_the_retired_route_declared():
 def test_THIS_MODULE_IMPORTS_NO_DRIVER():
     """The injected-driver rule, asserted rather than trusted: the module's value is that a test
     can exercise it where `main.py` cannot be imported, and one `import neo4j` ends that."""
-    src = (_REPO / "agent_fleet" / "ontology_service" / "mesh_graph.py").read_text(encoding="utf-8")
+    src = (_REPO / "agent_fleet" / "utils" / "mesh_graph.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
     imported = set()
     for node in ast.walk(tree):

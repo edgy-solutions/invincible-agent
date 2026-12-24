@@ -54,7 +54,7 @@ def eo(monkeypatch):
         return None, {"instance_match": "empty"}
 
     monkeypatch.setattr(mod, "_resolve_instance", _fanout)
-    monkeypatch.setattr(mod, "_discover_enumerate_providers", lambda refresh=False: SimpleNamespace(
+    monkeypatch.setattr(mod, "_discover_enumerate_providers", lambda user_email, refresh=False: SimpleNamespace(
         outcome="ok", detail=None,
         rows=[{"provider": "engine_cost_production_cost", "endpoint_url": "http://cost/enumerate"}]))
 

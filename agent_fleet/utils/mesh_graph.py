@@ -1,15 +1,15 @@
-"""Engine-o's `MeshGraph` implementation — named reads over Neo4j.
+"""The fleet's `MeshGraph` implementation — named reads over Neo4j.
 
-**THIS MODULE IMPORTS NO DRIVER.** The Neo4j driver is INJECTED, the same shape `mesh_vectors.py`
-and `state_sparql.py` already use here — which is why this file can be exercised by a test where
-`main.py` needs a stub harness. The driver stays in `main.py`, the one place engine-o is entitled
-to hold one.
+**THIS MODULE IMPORTS NO DRIVER.** The Neo4j driver is INJECTED, the same shape as `mesh_vectors.py`
+beside it and engine-o's `state_sparql.py` — which is why this file can be exercised by a test where
+engine-o's `main.py` needs a stub harness. Engine-o's driver stays in its `main.py`, the one place
+that engine is entitled to hold one.
 
 **READ-ONLY, AND THAT IS RULED RATHER THAN OMITTED.** The SDK's Protocol says it outright: the
 substrate-read inventory found *zero* Neo4j writes in engine-o — the registrar writes, and state
 writes go through the mesh writer with `DERIVED_FROM`. A write half added "for symmetry" would mint
 a surface whose only caller does not exist. The fleet write census agrees from the other side: of
-88 write sites, none in this engine.
+88 write sites, none in engine-o.
 
 WHAT THE CONTRACT ASKS FOR, and where each part lives:
 
@@ -19,7 +19,7 @@ WHAT THE CONTRACT ASKS FOR, and where each part lives:
     the caller owns its disposition an operation reports `failed`; degrading open is the CALLER's
                                     decision, written at the call site
 
-**THE CYPHER LIVES HERE AND ALSO IN `main.py`, WHICH IS A DUPLICATE UNTIL THE ROUTES MIGRATE.**
+**THE CYPHER LIVES HERE AND ALSO IN ENGINE-O'S `main.py`, WHICH IS A DUPLICATE UNTIL THE ROUTES MIGRATE.**
 Duplicate only where a wrong copy FAILS LOUDLY: `tests/test_mesh_graph_conforms.py` reads
 `main.py`'s constants by AST and asserts they still match these, so drift reds instead of producing
 two engines that answer the same question differently.
@@ -144,14 +144,20 @@ DATA_ASSETS_CYPHER = (
     "MATCH (o:OntologyClass {uri: $uri})-[:HAS_DATA]->(d:DataAsset) RETURN d.urn as urn"
 )
 
+# `type(r)` names an edge registered without a provider.
 PROVIDERS_FOR_CYPHER = """
 MATCH (:OntologyClass)-[r]->(:OntologyClass)
 WHERE r.iri = $verb
 RETURN DISTINCT r.endpoint_url AS endpoint_url,
-                r.provider     AS provider,
+                coalesce(r.provider, type(r)) AS provider,
                 r.timeout_s    AS timeout_s,
                 coalesce(r.domains, []) AS domains
 """
+
+# The same read from ONE class. Its own statement, not an optional predicate on the one above:
+# `$subject_uri IS NULL OR ...` would scan every class where this seeks the one by its uri.
+PROVIDERS_FOR_SUBJECT_CYPHER = PROVIDERS_FOR_CYPHER.replace(
+    "MATCH (:OntologyClass)-[r]->", "MATCH (:OntologyClass {uri: $subject_uri})-[r]->")
 
 
 def build_path_cypher(max_hops: int) -> str:
@@ -199,6 +205,7 @@ class Neo4jGraph:
         report: Optional[Callable[[str], None]] = None,
         persona_registry_cypher: Optional[str] = None,
         domain_registry_cypher: Optional[str] = None,
+        providers_subject_uri: str | None = None,
     ) -> None:
         self._driver = driver
         self._report = report or (lambda _m: None)
@@ -207,6 +214,10 @@ class Neo4jGraph:
         # can drive `registry` without the flatten-aware import dance.
         self._persona_cypher = persona_registry_cypher
         self._domain_cypher = domain_registry_cypher
+        # The one class `providers_for` reads from. Set here, not on the call: the Protocol's
+        # signature has no place for it. Engine O relays the person's token to every provider
+        # it finds, so it asks for the class its capability is registered on and no other.
+        self._providers_subject_uri = providers_subject_uri
         self._closed = False
 
     # ── identity ────────────────────────────────────────────────────────────────────────────
@@ -480,6 +491,9 @@ class Neo4jGraph:
     def providers_for(self, initiator: Initiator, verb: str) -> MeshResult:
         """Engines registered as providers of `verb`.
 
+        Built with `providers_subject_uri`, only the edges leaving that class; without it, every
+        class counts.
+
         **THREE STATES, OF WHICH ONLY TWO ARE CACHEABLE** — and this implementation holds no cache
         at all, which is the cheapest way to obey that. `registered` and `none-registered` are
         checked answers; `unreachable` is not an answer. Caching it would silence enumeration for a
@@ -487,7 +501,10 @@ class Neo4jGraph:
         registered"*. Any cache layered above this MUST read `outcome` before storing.
         """
         self._require_person(initiator, "providers_for")
-        return self._read("providers_for", PROVIDERS_FOR_CYPHER, verb=verb)
+        if self._providers_subject_uri is None:
+            return self._read("providers_for", PROVIDERS_FOR_CYPHER, verb=verb)
+        return self._read("providers_for", PROVIDERS_FOR_SUBJECT_CYPHER,
+                          verb=verb, subject_uri=self._providers_subject_uri)
 
     def data_assets_for(self, initiator: Initiator, iri: str) -> MeshResult:
         """Physical dataset URNs behind an ontology IRI."""

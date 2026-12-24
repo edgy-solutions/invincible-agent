@@ -546,11 +546,11 @@ except ImportError:  # pragma: no cover - import path differs by runtime
 # `Neo4jGraph` — the SDK's `MeshGraph` over this same Neo4j, for LEG 1 of `/find_compatible_verbs`
 # when `COMPATIBLE_VERBS_VIA_MESH` is on. Same flatten-aware shape.
 try:
-    from mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS  # type: ignore[no-redef]
-    from mesh_graph import Neo4jGraph  # type: ignore[no-redef]
+    from utils.mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS  # type: ignore[no-redef]
+    from utils.mesh_graph import Neo4jGraph  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
-    from agent_fleet.ontology_service.mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS
-    from agent_fleet.ontology_service.mesh_graph import Neo4jGraph
+    from agent_fleet.utils.mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS
+    from agent_fleet.utils.mesh_graph import Neo4jGraph
 
 
 def _jena_ontology_post(url: str, *, data: dict, headers: dict):
@@ -999,11 +999,8 @@ def _jena_answers() -> bool:
 
 
 def _neo4j_answers() -> bool:
-    """The graph ITSELF answers: the driver exists and its connectivity check passes."""
-    if _NEO4J_DRIVER is None:
-        return False
-    _NEO4J_DRIVER.verify_connectivity()
-    return True
+    """The graph ITSELF answers, asked through `MeshGraph.store_answers`. No driver is no answer."""
+    return Neo4jGraph(driver=_NEO4J_DRIVER).store_answers().outcome == "answered"
 
 
 # ---------------------------------------------------------------------------
@@ -1019,11 +1016,15 @@ async def lifespan(app: FastAPI):
     # the pod's life. It reads `_WEAVIATE_CLIENT` is None until the first answer, as it always did.
     mr.when_stores_answer("engine-o:weaviate", {"weaviate": _weaviate_answers}, lambda: None)
 
-    # Initialize Neo4j
+    # Initialize Neo4j. The `try` is for the driver's constructor, which raises on a bad URI;
+    # `store_answers` never raises, and a graph that is down is its `unreachable`.
     try:
         _NEO4J_DRIVER = GraphDatabase.driver(_NEO4J_URI, auth=(_NEO4J_USER, _NEO4J_PASSWORD))
-        _NEO4J_DRIVER.verify_connectivity()
-        print(f"[ontology-service] Connected to Neo4j at {_NEO4J_URI}")
+        probe = Neo4jGraph(driver=_NEO4J_DRIVER).store_answers()
+        if probe.outcome == "answered":
+            print(f"[ontology-service] Connected to Neo4j at {_NEO4J_URI}")
+        else:
+            print(f"[ontology-service] FAILED to connect to Neo4j: {probe.detail}")
     except Exception as e:
         print(f"[ontology-service] FAILED to connect to Neo4j: {e}")
 
@@ -2592,15 +2593,8 @@ RETURN DISTINCT
 #: could list it, but because the one thing that could was never asked. Engine-fin registered
 #: the capability and nothing called it: a registration with no caller, which is the shape
 #: this repo has now removed three times.
-_ENUMERATE_PROVIDERS_CYPHER = """
-MATCH (i:OntologyClass {uri: 'http://invincible-agent/mesh#InstanceClass'})-[r]->(o:OntologyClass)
-WHERE r.iri = 'mesh:enumerateInstances' AND r.endpoint_url IS NOT NULL
-RETURN DISTINCT
-  r.endpoint_url   AS endpoint_url,
-  coalesce(r.provider, type(r)) AS provider,
-  r.timeout_s      AS timeout_s,
-  r.domains        AS domains
-"""
+_ENUMERATE_VERB = "mesh:enumerateInstances"
+_ENUMERATE_SUBJECT = "http://invincible-agent/mesh#InstanceClass"
 
 _ENUMERATE_PROVIDERS_CACHE: list[dict] | None = None
 _ENUMERATE_PROVIDERS_CACHE_TS: float = 0.0
@@ -2670,8 +2664,11 @@ def _outcome_truncated(o) -> bool:
     return getattr(o, "truncated", False) is True
 
 
-def _discover_enumerate_providers(refresh: bool = False) -> MeshResult:
+def _discover_enumerate_providers(user_email: str, refresh: bool = False) -> MeshResult:
     """Registered `mesh:enumerateInstances` providers, cached on the resolver TTL.
+
+    Read through `Neo4jGraph.providers_for` as the person `user_email` names, whom the route has
+    already checked. The cache is shared between people: the registry holds nothing scoped to one.
 
     Deliberately the same shape and the same cache discipline as
     `_discover_instance_resolvers` — one registry, one staleness window, and a reader who
@@ -2689,22 +2686,22 @@ def _discover_enumerate_providers(refresh: bool = False) -> MeshResult:
         return MeshResult.unreachable(
             "enumerate-provider discovery: no Neo4j driver is configured"
         )
-    try:
-        with _NEO4J_DRIVER.session() as session:
-            rows = session.run(_ENUMERATE_PROVIDERS_CYPHER).data()
-    except Exception as exc:  # noqa: BLE001
+    read = Neo4jGraph(
+        driver=_NEO4J_DRIVER, providers_subject_uri=_ENUMERATE_SUBJECT,
+    ).providers_for(Initiator(subject=user_email, kind="person"), _ENUMERATE_VERB)
+    if read.outcome in ("failed", "unreachable"):
+        # "<exception type>: <message>", under this lookup's own name rather than the adapter's.
+        reason = (read.detail or "").removeprefix("providers_for: ")
         # **THE LOG ALREADY KNEW AND THE RETURN VALUE COULD NOT SAY.** This printed "no providers
         # this call" and returned `[]`, which the caller rendered as "no provider is registered" —
         # a confident claim about the REGISTRY made from an OUTAGE. The caller is careful about
         # exactly this distinction one level down (it counts an unreachable provider apart from a
         # provider that answered empty); it was handed a `[]` that could not carry it.
-        print(f"[Engine O] enumerate-provider discovery failed ({type(exc).__name__}) — "
+        print(f"[Engine O] enumerate-provider discovery failed ({reason.partition(':')[0]}) — "
               f"the registry could not be READ; this is not an empty registry")
-        return MeshResult.failed(
-            f"enumerate-provider discovery: {type(exc).__name__}: {exc}"
-        )
+        return MeshResult.failed(f"enumerate-provider discovery: {reason}")
     discovered = []
-    for r in rows:
+    for r in read.rows:
         if not r.get("endpoint_url"):
             continue
         raw = r.get("timeout_s")
@@ -3883,7 +3880,7 @@ async def enumerate_instances(request: EnumerateInstancesRequest):
     relay_mode, relay_headers = _relay_authorization()
     if relay_mode == "expired":
         return _session_expired_response()
-    discovery = _discover_enumerate_providers()
+    discovery = _discover_enumerate_providers(user_email=request.user_email)
     if discovery.outcome in ("failed", "unreachable"):
         # **AN OUTAGE IS NOT AN EMPTY REGISTRY**, and this function already knows the difference —
         # it counts a provider that answered empty apart from one that was unreachable. The same
