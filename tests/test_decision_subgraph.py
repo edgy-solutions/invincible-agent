@@ -84,6 +84,12 @@ def test_context_nodes_are_neighbors_outside_the_captured_set():
     assert _live(out) == ["Dashboard", "Dataset"]
 
 
+def test_a_neighbor_reached_by_two_edges_is_one_context_node():
+    out = _layer([("A", "N", "uses"), ("N", "A", "feeds"), ("A", "N", "readsFrom")], {"A"})
+    assert _context(out) == ["N"]
+    assert len(_edges(out)) == 3
+
+
 def test_node_with_no_relationships_still_present():
     out = _layer([], {"Lonely"}, alone=["Lonely"])
     assert (_live(out), _edges(out), _context(out)) == (["Lonely"], [], [])
@@ -107,6 +113,7 @@ def test_couldnt_check_on_live_read_failure(monkeypatch):
         def session(self): return _BoomSession()
 
     monkeypatch.setattr(gw, "neo4j_driver", _BoomDriver())
+    monkeypatch.setattr(gw, "_can_view_ontology_class", lambda _who, _iri: True)
 
     req = gw.DecisionSubgraphRequest(class_uris=["idp#Dashboard"])
     resp = asyncio.run(gw.decision_subgraph(req, current_user=ME))
@@ -119,19 +126,26 @@ def test_couldnt_check_on_live_read_failure(monkeypatch):
     assert "failed" in resp.reason.lower()
 
 
-@pytest.mark.parametrize("authz_id", ["", "  "])
-def test_a_caller_with_no_identity_is_couldnt_check_and_the_store_is_not_asked(
-        monkeypatch, authz_id):
-    import asyncio
-    import iagent.gateway as gw
+def test_the_read_that_takes_no_identity_has_one_caller():
+    """`class_edges_for_nobody` refuses nobody, so each caller must gate every class itself. A new
+    one goes to saf first. (`class_edges` is the other: it refuses all but a person, then calls it.)"""
+    import ast
 
-    monkeypatch.setattr(gw, "neo4j_driver", None)
-    monkeypatch.setattr(gw, "_can_view_ontology_class", None)
-    resp = asyncio.run(gw.decision_subgraph(
-        gw.DecisionSubgraphRequest(class_uris=["A"]),
-        current_user=SimpleNamespace(authz_id=authz_id)))
-    assert resp.model_dump() == gw.DecisionSubgraphResponse(
-        available=False, reason="the caller has no identity").model_dump()
+    root = _SRC.parent
+    found = []
+    for path in [*(root / "src").rglob("*.py"), *(root / "agent_fleet").rglob("*.py")]:
+        if ".venv" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "class_edges_for_nobody" not in text:
+            continue
+        for fn in ast.walk(ast.parse(text)):
+            if isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+                found += [(path.relative_to(root).as_posix(), fn.name) for n in ast.walk(fn)
+                          if (isinstance(n, ast.Attribute) and n.attr == "class_edges_for_nobody")
+                          or (isinstance(n, ast.Constant) and n.value == "class_edges_for_nobody")]
+    assert sorted(found) == [("agent_fleet/utils/mesh_graph.py", "class_edges"),
+                             ("src/iagent/gateway.py", "decision_subgraph")]
 
 
 # ---------------------------------------------------------------------------
@@ -179,6 +193,13 @@ def test_the_walk_stops_at_eight_hops():
     ladder = [(f"c{i}", f"c{i + 1}", SUB) for i in range(9)]
     out = _layer(ladder, {"c0", "c9"}, "c0")
     assert out["ancestor_chain"] == [f"c{i}" for i in range(9)]
+
+
+def test_two_walks_that_share_an_edge_both_take_it():
+    """C to D is on both walks. An edge is used once per walk, not once per request."""
+    out = _layer([("A", "B", SUB), ("B", "C", SUB), ("C", "D", SUB),
+                  ("A", "X", SUB), ("X", "Y", SUB), ("Y", "C", SUB)], {"A"}, "A")
+    assert out["ancestor_chain"] == ["A", "X", "Y", "C", "D"]
 
 
 def test_a_cycle_ends():

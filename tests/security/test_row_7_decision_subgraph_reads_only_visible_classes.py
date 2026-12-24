@@ -57,6 +57,7 @@ class _Driver:
     def __init__(self, graph):
         self.g = graph
         self.reads = 0
+        self.sent = []
 
     def session(self):
         return self
@@ -69,6 +70,7 @@ class _Driver:
 
     def run(self, cypher, *, uris, ancestors_of):
         self.reads += 1
+        self.sent.append(cypher)
         none = (None, None, None)
         found = [(u, e) for u in uris
                  for e in [e for e in self.g["edges"] if u in e[:2]] or [none]]
@@ -129,6 +131,7 @@ def test_the_whole_map_is_one_read(monkeypatch, pdp):
     r = asyncio.run(gw.decision_subgraph(req, current_user=SimpleNamespace(authz_id="emp-1")))
     assert r.ancestor_chain == [A, P1, P2, P3]
     assert driver.reads == 1
+    assert "[:subClassOf*0..8]" in driver.sent[0], "the map asks for eight hops"
 
 
 def _dump(resp):
@@ -222,6 +225,52 @@ def test_an_unreachable_authorizer_is_503_not_couldnt_check(monkeypatch, pdp):
     assert raised.value.detail["error"] == "authorization_unavailable"
 
 
+# 7b
+@pytest.mark.parametrize("user", ["emp-1", ""])
+@pytest.mark.parametrize("uris, subject", [((A,), A), (("urn:nowhere",), ""), ((B,), "urn:nowhere")])
+def test_in_an_outage_no_class_tells_itself_apart_and_the_store_is_not_read(
+        monkeypatch, pdp, uris, subject, user):
+    """saf, 2026-12-24. Asked after the read, only a class that is in the graph would be 503."""
+    pdp.outage = True
+    driver = _Driver(GRAPH)
+    monkeypatch.setattr(gw, "neo4j_driver", driver)
+    req = gw.DecisionSubgraphRequest(class_uris=list(uris), subject_uri=subject)
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(gw.decision_subgraph(req, current_user=SimpleNamespace(authz_id=user)))
+    assert raised.value.status_code == 503
+    assert driver.reads == 0
+
+
+# 7c, the control for 7b
+def test_with_the_authorizer_up_withheld_and_absent_are_the_same_empty_map(monkeypatch, pdp):
+    pdp.hidden = {A}
+    withheld = _call(monkeypatch, GRAPH, uris=(A,), subject=A)
+    absent = _call(monkeypatch, GRAPH, uris=("urn:nowhere",), subject="urn:nowhere")
+    assert _dump(withheld) == _dump(absent) == _dump(gw.DecisionSubgraphResponse(available=True))
+
+
+# 7d
+def test_a_captured_id_and_the_subject_are_each_asked_before_the_read(monkeypatch, pdp):
+    seen = []
+
+    class Watching(_Driver):
+        def run(self, cypher, **kw):
+            seen.extend(pdp.asked())
+            return super().run(cypher, **kw)
+
+    monkeypatch.setattr(gw, "neo4j_driver", Watching(GRAPH))
+    req = gw.DecisionSubgraphRequest(class_uris=[B, "urn:nowhere"], subject_uri=A)
+    asyncio.run(gw.decision_subgraph(req, current_user=SimpleNamespace(authz_id="emp-1")))
+    assert seen == [A, B, "urn:nowhere"]
+
+
+# 7e
+def test_every_captured_class_gone_is_an_empty_map_not_couldnt_check(monkeypatch, pdp):
+    """The read answers `empty`. That is an answer: the frontend draws every class as a ghost."""
+    r = _call(monkeypatch, _without(GRAPH, A, B), uris=(A, B), subject=A)
+    assert _dump(r) == _dump(gw.DecisionSubgraphResponse(available=True))
+
+
 # 8
 @pytest.mark.parametrize("body", [{"decisions": [{"decision": "allowed", "is": "false"}]},
                                   {"decisions": "allowed"}, {"decisions": [1]}])
@@ -246,7 +295,7 @@ def test_a_neo4j_failure_is_couldnt_check_without_the_exception_text(monkeypatch
     said = r.model_dump_json() + caplog.text
     assert "live read failed" in said
     assert "secret-host-7" not in said and "10.1.2.3" not in said
-    assert pdp.calls == []
+    assert pdp.asked() == [A], "only the ids the caller sent, asked before the read"
 
 
 # 10
@@ -322,3 +371,30 @@ def test_an_empty_iri_is_a_no_and_a_defect_is_a_no(monkeypatch, pdp):
     assert gw._can_view_ontology_class("emp-1", "") is False
     pdp.body = {"decisions": []}
     assert gw._can_view_ontology_class("emp-1", A) is False
+
+
+# 14
+@pytest.mark.parametrize("nobody", ["", "  ", None])
+def test_an_anonymous_caller_gets_what_the_gate_shows_someone_with_no_grants(
+        monkeypatch, pdp, nobody):
+    """saf's gate ruling 1. N, B and P2 are compartmented; A and P1 are unassigned and releasable.
+    The same decision as master: the route's own gate, asked for the empty subject."""
+    pdp.hidden = {N, B, P2}
+    monkeypatch.setattr("iagent_mesh.Initiator", None)  # built for nobody: a TypeError
+    r = _call(monkeypatch, GRAPH, user=nobody)
+    assert _dump(r) == {
+        "available": True, "reason": "",
+        "live_nodes": [{"uri": A, "labels": ["OntologyClass"]},
+                       {"uri": P1, "labels": ["OntologyClass"]}],
+        "live_edges": [{"source": A, "target": P1, "type": "subClassOf"}],
+        "context_nodes": [{"uri": P1}], "ancestor_chain": [A, P1]}
+    assert {kw["json"]["resource_context"]["user_id"] for _u, kw in pdp.calls} == {""}
+    assert set(pdp.asked()) == {A, B, N, P1, P2}
+
+
+# 14b
+def test_an_anonymous_caller_is_told_the_same_when_the_store_is_down(monkeypatch, pdp):
+    monkeypatch.setattr(gw, "neo4j_driver", None)
+    req = gw.DecisionSubgraphRequest(class_uris=[A], subject_uri=A)
+    r = asyncio.run(gw.decision_subgraph(req, current_user=SimpleNamespace(authz_id="")))
+    assert (r.available, r.reason) == (False, "live graph read failed")

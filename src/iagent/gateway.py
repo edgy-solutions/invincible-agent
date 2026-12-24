@@ -15343,26 +15343,42 @@ async def decision_subgraph(
         # succeed (available=true; there's just no neighborhood).
         return DecisionSubgraphResponse(available=True)
 
-    caller = (current_user.authz_id or "").strip()
-    if not caller:
-        # `Initiator` refuses a blank subject: there is nobody to read as.
-        return DecisionSubgraphResponse(available=False, reason="the caller has no identity")
-
     from iagent_mesh import Initiator
     from starlette.concurrency import run_in_threadpool
 
     from agent_fleet.utils.mesh_graph import Neo4jGraph
 
+    caller = (current_user.authz_id or "").strip()
+    subject = req.subject_uri if req.subject_uri.strip() else None
+
+    # One memo per request: each iri is asked once. An authorizer that cannot answer raises 503,
+    # not a couldn't-check.
+    memo: dict[str, bool] = {}
+
+    def _viewable(iri: str) -> bool:
+        if iri not in memo:
+            memo[iri] = _can_view_ontology_class(caller, iri)
+        return memo[iri]
+
+    def _ask_about_the_ids_sent() -> None:
+        for iri in sorted(captured | ({subject} if subject else set())):
+            _viewable(iri)
+
+    # BEFORE the store is read: in an outage a withheld class and one that is not in the graph
+    # must both answer 503. Asked after the read, only a class that exists would.
+    await run_in_threadpool(_ask_about_the_ids_sent)
+
     # Bounded: the captured classes with their 1-hop edges, and the FULL subClassOf walk up from
     # the subject. The walk is what undoes the projection's one-ancestor cap: the map draws the
     # structure, and the intermediate classes ARE the structure.
-    read = await run_in_threadpool(
-        Neo4jGraph(driver=neo4j_driver).class_edges,
-        Initiator(subject=caller, kind="person"),
-        sorted(captured),
-        ancestors_of=req.subject_uri if req.subject_uri.strip() else None,
-        max_hops=_DECISION_CHAIN_HOPS,
-    )
+    graph = Neo4jGraph(driver=neo4j_driver)
+    wanted = {"ancestors_of": subject, "max_hops": _DECISION_CHAIN_HOPS}
+    if caller:
+        read = await run_in_threadpool(
+            graph.class_edges, Initiator(subject=caller, kind="person"), sorted(captured), **wanted)
+    else:
+        # An anonymous caller: no `Initiator` for nobody. `_viewable` asks with no grants.
+        read = await run_in_threadpool(graph.class_edges_for_nobody, sorted(captured), **wanted)
     if not read.answered_ok:
         # COULDN'T-CHECK. Do NOT fabricate a base layer. Report the live
         # read failed so the frontend labels the map "captured-only,
@@ -15370,15 +15386,6 @@ async def decision_subgraph(
         # structure as current. `read.detail` holds the store's own text: neither echoed nor logged.
         logger.error("decision_subgraph live read failed (%s)", read.outcome)
         return DecisionSubgraphResponse(available=False, reason="live graph read failed")
-
-    # An authorizer that cannot answer raises 503, not a couldn't-check. One memo per request:
-    # each iri is asked once.
-    memo: dict[str, bool] = {}
-
-    def _viewable(iri: str) -> bool:
-        if iri not in memo:
-            memo[iri] = _can_view_ontology_class(caller, iri)
-        return memo[iri]
 
     layer = await run_in_threadpool(
         _decision_layer, read.rows, captured, req.subject_uri, _viewable)
