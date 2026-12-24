@@ -122,12 +122,17 @@ class _Store:
         return rows
 
     def _find(self, label, where, sort, equals):
-        names = re.findall(r"n\.(\w+) = \$equals\.\1(?: AND |$)", where or "")
+        names, absent = [], []
+        for term in where.split(" AND ") if where else []:
+            m = re.fullmatch(r"n\.(\w+) (?:= \$equals\.(\w+)|IS NULL)", term)
+            assert m[2] in (None, m[1]), term
+            (names if m[2] else absent).append(m[1])
         assert sorted(names) == sorted(equals)
         prop = None if sort == "null" else sort.removeprefix("n.")
         return [_row(n, self.nodes, sort_value=props.get(prop))
                 for n, (labels, props) in self.nodes.items()
-                if label in labels and all(props.get(k) == v for k, v in equals.items())]
+                if label in labels and all(props.get(k) == v for k, v in equals.items())
+                and all(props.get(k) is None for k in absent)]
 
     def _near(self, eids, relationship, to_label):
         return [_row(b, self.nodes, source=f"eid:{a}") for a, rel, b in self.edges
@@ -548,3 +553,43 @@ def test_a_start_asked_about_twice_is_answered_once_at_its_first_position():
 def test_one_string_is_not_a_batch_of_starts():
     with pytest.raises(ValueError, match="one string"):
         _reads().has_neighbours(ALICE, from_identities="p1")
+
+
+# ── `absent` ────────────────────────────────────────────────────────────────────────────────
+
+def _absent_store():
+    return _Store(nodes={
+        "with": (["Item"], {"id": "with", "color": "red", "tag": "t"}),
+        "without": (["Item"], {"id": "without", "color": "red"}),
+        "other": (["Item"], {"id": "other", "color": "blue"}),
+        "hidden": (["Item"], {"id": "hidden", "color": "red"}),
+    })
+
+
+def test_absent_keeps_only_the_nodes_without_the_property():
+    reads = _reads(_absent_store(), result_cap=5)
+    found = reads.find(ALICE, label="Item", equals={"color": "red"}, absent=["tag"])
+    assert [i.uri for i in found.rows[0].items] == ["without"]
+    alone = reads.find(ALICE, label="Item", absent=("tag", "tag"))
+    assert [i.uri for i in alone.rows[0].items] == ["other", "without"]
+
+
+@pytest.mark.parametrize("equals, absent, says", [
+    ({}, "tag", "one string"),
+    ({"tag": "t"}, ["tag"], "both"),
+    ({}, ["secret"], "match on"),
+    ({}, [""], "match on"),
+])
+def test_a_bad_absent_is_refused_before_the_store_is_asked(equals, absent, says):
+    store = _absent_store()
+    with pytest.raises(ValueError, match=says):
+        _reads(store).find(ALICE, label="Item", equals=equals, absent=absent)
+    assert store.runs == []
+
+
+def test_a_cursor_does_not_move_between_two_absents():
+    reads = _reads(_absent_store(), result_cap=1)
+    cursor = reads.find(ALICE, label="Item", absent=["tag"]).rows[0].next_cursor
+    assert reads.find(ALICE, label="Item", absent=["tag"], cursor=cursor).answered_ok
+    with pytest.raises(CursorRefused):
+        reads.find(ALICE, label="Item", cursor=cursor)
