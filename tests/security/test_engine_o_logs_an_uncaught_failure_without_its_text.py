@@ -164,8 +164,9 @@ def test_control_starlettes_own_middleware_already_ends_a_cut_reply_as_whole(ask
 
 
 def test_the_line_says_where_in_our_code(tmp_path, monkeypatch):
-    """The last frame of ours, not the library's below it, and never the source line."""
-    ours, theirs = tmp_path / "engine.py", tmp_path / "site-packages" / "driver.py"
+    """The last frame of ours, not the library's below it; its path from our root; no source line."""
+    ours, theirs = tmp_path / "engine" / "main.py", tmp_path / "site-packages" / "driver.py"
+    ours.parent.mkdir()
     theirs.parent.mkdir()
     theirs.write_text("def call():\n    raise RuntimeError('secret words')\n", encoding="utf-8")
     ours.write_text("def reads(call):\n    note = 1\n    call()\n", encoding="utf-8")
@@ -175,7 +176,11 @@ def test_the_line_says_where_in_our_code(tmp_path, monkeypatch):
     exec(compile(ours.read_text(encoding="utf-8"), str(ours), "exec"), b)
     with pytest.raises(RuntimeError) as out:
         b["reads"](a["call"])
-    assert uncaught._raised_at(out.value) == "engine.py:3:reads"
+    assert uncaught._raised_at(out.value) == "engine/main.py:3:reads"
+    # A group raised here, in no code of ours, still gives the place of the member that has one.
+    group = ExceptionGroup("tasks", [ValueError("secret words"), ExceptionGroup("inner", [out.value])])
+    assert uncaught._raised_at(group) == "engine/main.py:3:reads"
+    assert uncaught._raised_at(ExceptionGroup("tasks", [ValueError("secret words")])) == "-"
 
 
 def test_a_cancel_passes_through():

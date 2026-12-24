@@ -28,12 +28,18 @@ _OURS = Path(__file__).resolve().parents[1]
 
 
 def _raised_at(exc: BaseException) -> str:
-    """`file.py:line:function` of the last frame in our own code. A frame's source line is not read."""
+    """`folder/file.py:line:function` of the last frame in our own code, the path taken from our own
+    root and never the absolute one. A frame's source line is not read. For a group it is the first
+    member's that has one: the group's own frames only say where the tasks were awaited."""
+    if isinstance(exc, BaseExceptionGroup):
+        for member in exc.exceptions:
+            if (at := _raised_at(member)) != "-":
+                return at
     at = "-"
     for frame, line in traceback.walk_tb(exc.__traceback__):
         path = Path(frame.f_code.co_filename)
         if path.is_relative_to(_OURS) and "site-packages" not in path.parts and path != Path(__file__):
-            at = f"{path.name}:{line}:{frame.f_code.co_name}"
+            at = f"{path.relative_to(_OURS).as_posix()}:{line}:{frame.f_code.co_name}"
     return at
 
 
