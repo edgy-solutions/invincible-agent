@@ -1938,26 +1938,14 @@ def _expire_human_task(workflow_id: str, task: dict) -> Optional[dict]:
     return resp.json()
 
 
-# A placeholder is a bare name (a top-level TRIGGER scalar, the original form) or a DOTTED PATH
-# into the run's context (`trigger.fault.item`, `outputs.<definition>.<step>.chosen`). The dotted
-# form used to fall outside this pattern and pass through LITERALLY, with no error, strict or not --
-# an audience declared as `maint:{trigger.owning_tier}` would have registered the braces.
-#
-# A SEGMENT AFTER THE FIRST MAY ALSO BE PURELY NUMERIC (`[0-9]+`) -- `_resolve_path` reads it as a
-# LIST INDEX, never a dict key by coincidence of spelling, so a declared query's `values` select
-# (a list, in order) can be cited per-element (`remove_install.dmc.0`) without the runner computing
-# an index. The FIRST segment stays a name: a run's context is keyed by name at the top, never by
-# position.
-_PLACEHOLDER_RE = re.compile(
-    r"\{([a-zA-Z_][a-zA-Z0-9_]*(?:\.(?:[a-zA-Z_][a-zA-Z0-9_]*|[0-9]+))*)\}")
-
-# A NULL-SAFE STEP, ``?.``, IN A WHOLE PLACEHOLDER ONLY: ``{trigger.picture.nearest_spare?.site}``
-# is None where ``nearest_spare`` is PRESENT AND None, so a definition can copy a field per part out
-# of a row that may be null (ruled 2026-10-03, the resupply option's parts) without computing.
-# ABSENT IS STILL REFUSED: only a producer's stated None short-circuits, never a producer that did
-# not say. In an interpolated string it is refused, never passed through as literal braces.
-_NULL_SAFE_RE = re.compile(
-    r"\{([a-zA-Z_][a-zA-Z0-9_]*(?:\??\.(?:[a-zA-Z_][a-zA-Z0-9_]*|[0-9]+))*)\}")
+# The placeholder grammar is shared with the interview, which must refuse an id this file could
+# not bind. What each pattern accepts, and why, is written beside them.
+try:  # pragma: no cover - import path differs by runtime
+    from workflow_placeholders import NULL_SAFE_RE as _NULL_SAFE_RE  # type: ignore[no-redef]
+    from workflow_placeholders import PLACEHOLDER_RE as _PLACEHOLDER_RE
+except ImportError:  # pragma: no cover
+    from agent_fleet.restate_analyst.workflow_placeholders import NULL_SAFE_RE as _NULL_SAFE_RE
+    from agent_fleet.restate_analyst.workflow_placeholders import PLACEHOLDER_RE as _PLACEHOLDER_RE
 
 _SCALAR = (str, int, float, bool)
 
@@ -3493,7 +3481,7 @@ _ENGINE_O_URL = os.getenv("ONTOLOGY_SERVICE_URL", "http://iagent-engine-o:8084")
 _DEFAULT_AUDIENCES = [{"audience": "promotion:DATA_ENGINEERING"}]
 
 _ISTATE_FIELDS = ("id", "name", "classification", "participants", "domain_stages",
-                  "steps", "observable_state")
+                  "steps", "observable_state", "repeated_step_ids")
 
 
 def _norm_set(items, key: str) -> list[dict]:
@@ -3625,7 +3613,7 @@ async def spo_turn(ctx: ObjectContext, request: dict) -> dict:
 
     # 5. Persist durable state for the next turn.
     reply_suffix = f" (refused: {refusal})" if refusal else ""
-    ctx.set("state", state._assemble())
+    ctx.set("state", state.stored())
     ctx.set("history", f"{chat_history}\nUser: {user_msg}\nAgent: {agent_reply}{reply_suffix}")
     ctx.set("focused_subject", focused_subject)
 
