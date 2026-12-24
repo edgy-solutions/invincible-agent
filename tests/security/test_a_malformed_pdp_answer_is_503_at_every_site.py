@@ -79,16 +79,20 @@ _CAUGHT_BY = {DECODING: {DECODING, "MalformedPdpAnswer", "RequestError", "HTTPEr
               "PromotionRefused": {"PromotionRefused", "RuntimeError"},
               # a subclass of HTTPException: a bare `except HTTPException` catches it, and a narrow
               # `except GraphSourceUnavailable` is its own arm
-              "GraphSourceUnavailable": {"GraphSourceUnavailable", "HTTPException"}}
+              "GraphSourceUnavailable": {"GraphSourceUnavailable", "HTTPException"},
+              # engine O's class check, so that a step which skips a graph failure can let it through
+              "_AuthorizerOutage": {"_AuthorizerOutage", "HTTPException"}}
 # The classes a translation may land on. Anything else is undecided, and undecided fails.
 TRANSLATIONS = {"HTTPException", "TerminalError", "StepFailAndRelease", "AuthorizationUnavailable",
                 "PromotionRefused", "ProgramAuthorizationUnavailable", "_AuthorizerUnavailable",
-                "GraphSourceUnavailable"}
+                "GraphSourceUnavailable", "_AuthorizerOutage"}
 # The ones that carry a status, and must name it: an unnamed TerminalError is a 500. Where a positional
 # status is the class's own signature, the position.
 _CARRIES_STATUS = {"HTTPException": 0, "TerminalError": 1, "StepFailAndRelease": None, "PromotionRefused": None,
                    # always a 503: its __init__ fixes the status
-                   "GraphSourceUnavailable": None}
+                   "GraphSourceUnavailable": None,
+                   # no __init__ of its own: the signature is HTTPException's
+                   "_AuthorizerOutage": 0}
 # What a handler may RETURN and still have answered: `_decide`'s refusal, safety's JSONResponse.
 _RETURNED_ANSWERS = {"HTTPException": 0, "JSONResponse": None}
 # A function that builds what a site raises, read by hand: name -> the class. `_picker_unavailable`
@@ -101,7 +105,7 @@ FACTORIES = {"_picker_unavailable": "HTTPException",
 # ProgramAuthorizationUnavailable is one too: safety's dispatch reaches its measures by `getattr`, which
 # no walk can follow, so `test_the_safety_dispatch_answers_503` reads the arm instead.
 ANSWERS = {"HTTPException", "TerminalError", "PromotionRefused", "ProgramAuthorizationUnavailable",
-           "GraphSourceUnavailable"}
+           "GraphSourceUnavailable", "_AuthorizerOutage"}
 # What runs a function it is handed, on the spot and inside the caller's try: a value given to one of
 # these is a call. `ctx.run` also decides what a raise means: only a TerminalError is terminal, so any
 # other class leaving it is retried rather than answered.
@@ -676,6 +680,26 @@ def route():
     except GraphSourceUnavailable:
         pass
 """, "swallowed"),
+    "an _AuthorizerOutage a broad arm swallows": ("""
+def view():
+    try:
+        return check_answer(r)
+    except httpx.HTTPError as exc:
+        raise _AuthorizerOutage(status_code=503)
+
+def route():
+    try:
+        return view()
+    except Exception:
+        pass
+""", "swallowed"),
+    "an _AuthorizerOutage that is not a 503": ("""
+def view():
+    try:
+        return check_answer(r)
+    except httpx.HTTPError as exc:
+        raise _AuthorizerOutage(status_code=403)
+""", "not a 503"),
     "a non-503 translation": ("""
 def gate():
     try:

@@ -3644,18 +3644,59 @@ RETURN c.uri AS uri, collect(DISTINCT a.uri) AS chain
 """
 
 
+class _AuthorizerOutage(HTTPException):
+    """The authorizer could not say whether a class may be seen. A step that carries on after a graph
+    failure must let this one through: an outage is not a withholding."""
+
+
+class _ClassView:
+    """Which classes one caller may see. Make one per request: each distinct class is asked once for as
+    long as it is kept.
+
+    A blank caller is asked as `""`, which holds no grant. An authorizer that cannot answer raises
+    `_can_view_class`'s 503, as an `_AuthorizerOutage`.
+    """
+
+    def __init__(self, caller: str):
+        self._caller = caller or ""
+        self._answers: dict[str, bool] = {}
+
+    async def viewable(self, uris) -> set[str]:
+        wanted = {str(u) for u in uris if u}
+        if not ENABLE_AGENTIC_AUTH:
+            return wanted
+        new = sorted(wanted - self._answers.keys())
+        try:
+            seen = await asyncio.gather(
+                *(asyncio.to_thread(_can_view_class, self._caller, u) for u in new))
+        except HTTPException as exc:
+            raise _AuthorizerOutage(status_code=exc.status_code, detail=exc.detail) from exc
+        self._answers.update(zip(new, seen))
+        return {u for u in wanted if self._answers[u]}
+
+
 async def _viewable_ancestors(caller: str, uris) -> set[str]:
     """The classes in `uris` that `caller` may see. A compartmented ancestor of a visible class is
-    still compartmented: it reaches neither a reply nor a prompt (saf's ruling 1, 2026-12-23).
+    still compartmented: it reaches neither a reply nor a prompt (saf's ruling 1, 2026-12-23)."""
+    return await _ClassView(caller).viewable(uris)
 
-    Each distinct class is asked once. A blank caller is asked as `""`, which holds no grant. An
-    authorizer that cannot answer raises `_can_view_class`'s 503: an outage is not a withholding.
+
+def _input_classes(rows: list[dict]) -> list:
+    return [r.get("input_uri") for r in rows]
+
+
+def _offerable(rows: list[dict], viewable: set[str], *, route: str) -> list[dict]:
+    """The verb registrations in `rows` whose input class is in `viewable` (saf, 2026-12-24).
+
+    A verb's text and its `input_uri` name the class it works on, so a verb on a compartmented class is
+    not offered. The cut is per registration: a verb also registered on a visible class stays, on that
+    class. The reply does not say that anything was withheld. It reads as a verb nobody registered.
     """
-    uris = sorted({str(u) for u in uris if u})
-    if not ENABLE_AGENTIC_AUTH:
-        return set(uris)
-    seen = await asyncio.gather(*(asyncio.to_thread(_can_view_class, caller or "", u) for u in uris))
-    return {u for u, ok in zip(uris, seen) if ok}
+    kept = [r for r in rows if not r.get("input_uri") or str(r["input_uri"]) in viewable]
+    if len(kept) < len(rows):
+        logging.getLogger(__name__).info(
+            "%s: %d registration(s) not offered, input class withheld", route, len(rows) - len(kept))
+    return kept
 
 
 async def _attach_class_chains(candidates: list, *, caller: str) -> list:
@@ -4905,6 +4946,8 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
         user_email=request.user_email,
     )
     _search_ms = int((time.perf_counter() - _search_t0) * 1000)
+    _seen = await _ClassView(request.user_email).viewable(_input_classes(hits))
+    hits = _offerable(hits, _seen, route="search_predicates")
 
     if not hits:
         _emit_routing_decision(
@@ -7320,6 +7363,7 @@ async def find_compatible_verbs(
         raise HTTPException(status_code=503, detail="Neo4j driver not initialized.")
 
     max_hops = max(0, min(10, int(request.max_hops or 5)))
+    view = _ClassView(request.on_behalf_of)  # one for the request: the follow-on walks share it
     async def _walk(subject_uri: str) -> tuple[list[CompatibleVerb], str]:
         """Today's rows, dedupe and entitled-domain filter, for one subject class."""
         if COMPATIBLE_VERBS_VIA_MESH:
@@ -7346,6 +7390,9 @@ async def find_compatible_verbs(
                     status_code=500,
                     detail=f"Neo4j compatibility query failed: {exc}",
                 ) from exc
+
+        # Before the dedupe: a withheld registration must not displace one the caller may see.
+        rows = _offerable(rows, await view.viewable(_input_classes(rows)), route="find_compatible_verbs")
 
         # ── DEDUPE THE TWO LEGS, SUBJECT WINNING ────────────────────────────────────────────
         #
@@ -7426,6 +7473,8 @@ async def find_compatible_verbs(
                     _walks[_k[1]] = [w.model_dump() for w in (await _walk(_k[1]))[0]]
             _offered = offer_follow_ons(_s, _rows, lambda k: _walks[k])
             _more = [CompatibleVerb(**o) for o in _offered]
+        except _AuthorizerOutage:
+            raise
         except Exception as exc:  # never a 500 and never a partial follow-on list
             logging.getLogger(__name__).warning("follow-on offers skipped: %s", exc)
         else:
@@ -7792,6 +7841,28 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # ``is_default: true`` flag on the registered predicate (ADR-
         # 0019 open item — not authored today, so no skip applies).
 
+    # A verb on a class this caller may not see leaves before anything below can name it: the enum,
+    # the reply, the reasons and the audit row. A follow-on whose text names a parent that left goes too.
+    _classes = _ClassView(request.user_email)
+
+    async def _view(uris) -> set[str]:
+        try:
+            return await _classes.viewable(uris)
+        except _AuthorizerOutage:
+            # An outage is an exit too: one row, then the 503.
+            _audit(cands=[], picked=None, fallback_reason="authorizer_unavailable",
+                   confidence=None, reasoning="_AuthorizerOutage")
+            raise
+
+    _recalled = {c.get("verb_iri") for c in candidates}
+    candidates = _offerable(candidates, await _view(_input_classes(candidates)), route="classify_predicate")
+    _withheld = _recalled - {c.get("verb_iri") for c in candidates}
+    candidates = [
+        c for c in candidates
+        if (request.verb_compatibility or {}).get(c.get("verb_iri")) != "follow_on"
+        or (request.follow_on_of or {}).get(c.get("verb_iri")) not in _withheld
+    ]
+
     # Drop what is not offered. On the compatible path the filter above already did; this covers
     # the UNKNOWN-subject path, which has no compatible list.
     if not compatible:
@@ -7877,8 +7948,7 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
               f"input_uri string, which is the ADR-0018 gap, not a subject with no ancestors")
     # An ancestor this caller may not see leaves the chain before the prompt is built from it. The
     # verb then reads as it does for a subject with no known inheritance.
-    _viewable = await _viewable_ancestors(
-        request.user_email, (a["uri"] for a in _chain.rows if a["hops"] > 0))
+    _viewable = await _view(a["uri"] for a in _chain.rows if a["hops"] > 0)
     ancestor_chain = [a for a in _chain.rows if a["hops"] == 0 or a["uri"] in _viewable]
     # Quick-lookup map: ancestor_uri -> hops (0 = subject itself).
     ancestor_hops: dict[str, int] = {a["uri"]: a["hops"] for a in ancestor_chain}
