@@ -419,6 +419,27 @@ async def test_on_random_stores_the_reply_is_the_one_without_the_withheld_rows(g
     assert differ > 100
 
 
+# KNOWN LIMIT (saf, 2026-12-24): withheld rows can fill the search's places, and a visible match is then
+# lost. The caller gets a worse answer and learns nothing: it is the answer of a store that holds only
+# the visible rows that came back.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("above, below, offered, unlimited", [
+    ([_verb(f"h{i}", SCI, 0.99) for i in range(10)], [_verb("v", COMPONENT, 0.90)], None, [COMPONENT]),
+    ([_verb("v", COMPONENT, 0.99), *(_verb(f"h{i}", SCI, 0.95) for i in range(9))], [_verb("v", PLATFORM, 0.90)],
+     [COMPONENT], [COMPONENT, PLATFORM]),
+], ids=["the-only-match", "one-class-of-two"])
+async def test_known_limit_a_full_search_loses_a_match_and_tells_nothing(
+        gated, monkeypatch, above, below, offered, unlimited):
+    async def _search(query, entitled_domains=None, limit=10, **_kw):
+        return sorted(gated.rig.rows, key=lambda r: -r["score"])[:limit]
+
+    monkeypatch.setattr(gated.rig.eo, "predicate_hybrid_search", _search)
+    reply, prompt = await gated(above + below)
+    assert (reply, prompt) == await gated(_without(above, {SCI}))
+    assert SCI not in repr((reply, prompt)) and prompt == offered
+    assert (await gated(_without(above + below, {SCI})))[1] == unlimited, "the match that was lost"
+
+
 @pytest.mark.asyncio
 async def test_an_authorizer_that_cannot_answer_is_a_503(gated, monkeypatch):
     real = gated.rig.eo._can_view_class
