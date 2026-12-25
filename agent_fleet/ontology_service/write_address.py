@@ -15,7 +15,8 @@ INTERNAL = "http://internal/"
 # The SDK's pattern reads any Unicode space as a space. With `re.ASCII` it holds to what the grammar for
 # an address forbids, and a part number that was ingested with a no-break space stays writable.
 _ADDRESS = re.compile(_SDK_IRI, re.ASCII)
-# The grammar also forbids every control character. A lone surrogate cannot be sent at all.
+# The grammar also forbids the control characters below the space. DEL is refused with them, and a lone
+# surrogate cannot be sent at all.
 _NEVER = re.compile(r"[\x00-\x20\x7f\ud800-\udfff]")
 _DOMAIN = re.compile(r"[A-Za-z0-9_]+")
 

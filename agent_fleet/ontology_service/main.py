@@ -6630,10 +6630,12 @@ def _decisions_graph(domain: str) -> str:
     different reproducibility into one graph is what the collision incident wrote in blood.
     Separate graph, separate lifecycle, separate blast radius.
 
-    A domain that is not a plain name is refused with 400 before the graph's name is built."""
-    if domain and not is_domain_name(domain):
+    Spaces around a domain are trimmed. What is left must be a plain name, or the write is refused
+    with 400 before the graph's name is built."""
+    domain = (domain or "SUSTAINMENT").strip()
+    if not is_domain_name(domain):
         raise _malformed_write_field("domain", domain, "domain must be letters, digits and underscores only")
-    return f"http://internal/{(domain or 'SUSTAINMENT').strip().upper()}_DECISIONS"
+    return f"http://internal/{domain.upper()}_DECISIONS"
 
 
 @app.post("/write_decision_record")

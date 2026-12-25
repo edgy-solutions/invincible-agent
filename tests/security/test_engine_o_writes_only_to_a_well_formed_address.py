@@ -108,7 +108,7 @@ def test_a_malformed_address_is_refused_before_the_store_is_asked(store, caplog,
 
 
 @pytest.mark.parametrize("domain", [
-    "X> { } } zzplanted", "X>zzplanted", "zzplanted}", "X zzplanted", " zzplanted", "zzplanted\n", "   ",
+    "X> { } } zzplanted", "X>zzplanted", "zzplanted}", "X zzplanted", "X\nzzplanted", " zzplanted> ", "   ",
     "X/zzplanted", "X#zzplanted", "X-zzplanted", "zzplantéd",
 ])
 def test_a_malformed_domain_is_refused_before_the_store_is_asked(store, caplog, domain):
@@ -119,6 +119,11 @@ def test_a_malformed_domain_is_refused_before_the_store_is_asked(store, caplog, 
     assert "zzplant" not in caplog.text
     (line,) = [r.getMessage() for r in caplog.records if "write refused" in r.getMessage()]
     assert re.fullmatch(r"write refused: reason=malformed_field field=domain sha8=[0-9a-f]{8}", line)
+
+
+def test_a_domain_name_is_matched_whole():
+    # The route trims first. The check itself takes no line end.
+    assert write_address.is_domain_name("LINE_2") and not write_address.is_domain_name("LINE_2\n")
 
 
 def test_a_lone_surrogate_is_refused_too():
@@ -168,6 +173,7 @@ def test_a_part_that_engine_o_resolved_can_still_be_written(store, asked, addres
 @pytest.mark.parametrize("sent, graph", [
     ({}, "SUSTAINMENT"), ({"domain": ""}, "SUSTAINMENT"), ({"domain": "SUSTAINMENT"}, "SUSTAINMENT"),
     ({"domain": "sustainment"}, "SUSTAINMENT"), ({"domain": "Line_2"}, "LINE_2"),
+    ({"domain": " SUSTAINMENT "}, "SUSTAINMENT"), ({"domain": "\tline_2\n"}, "LINE_2"),
 ])
 def test_a_plain_domain_still_picks_its_graph(store, sent, graph):
     reply = _write_record(**sent)
@@ -175,7 +181,13 @@ def test_a_plain_domain_still_picks_its_graph(store, sent, graph):
     assert len(store) == 2 and all(f"GRAPH <http://internal/{graph}_DECISIONS>" in text for text in store)
 
 
-def test_the_pattern_is_the_sdk_writers_own():
+def test_the_pattern_is_the_sdk_writers_own_and_differs_from_it_in_one_place():
+    """The text of the rule is the SDK's. It is compiled with `re.ASCII` here, so a no-break space, which
+    the ingest keeps in a part's address, is accepted; the SDK's own compile refuses it. When the SDK
+    accepts it too, this test fails: drop the flag then, and this second half with it."""
     from iagent_mesh.writers import jena
 
     assert write_address._ADDRESS.pattern == jena._IRI
+    address = _PART + "AB\u00a0123"
+    assert write_address.is_internal_address(address)
+    assert re.fullmatch(jena._IRI, f"<{address}>") is None
