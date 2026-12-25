@@ -14,9 +14,7 @@ may use `e` except inside `failure(...)`, and nothing may ask for a traceback. N
 KNOWN LIMITS. Replies and tool results that repeat an exception's text are not covered: they are in
 `REPLIES_THAT_REPEAT` below, counted, so that a new one is seen. A line that holds a name bound from an
 exception is seen only when the name is the exception's own. What the Restate library logs for a
-handler that raised is not engine E's line and still holds the message. Nor are BAML's lines: that
-library makes the model calls and prints whole prompts and replies to the same log, what the agent read
-included, unless `BAML_LOG` is `error` or `off`. Nothing in this repository sets it.
+handler that raised is not engine E's line and still holds the message.
 
 Run: uv run --frozen --extra agent-fleet python -m pytest tests/security/test_engine_e_logs_a_reason_not_an_exceptions_text.py -q
 """
