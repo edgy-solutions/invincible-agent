@@ -340,7 +340,8 @@ async def test_THE_APPROVAL_CHAIN_CROSSES_INSTANCES(policy, registered):
 @pytest.mark.asyncio
 async def test_AN_UNDECLARED_TRIGGER_IS_REFUSED(policy, registered):
     msg = await _refused(_Cluster().start("E-1", "no_such", _facts()), 400)
-    assert "no_such" in msg and registered == []
+    assert msg.startswith("no trigger named by a value (str, length 7, sha8=") and registered == []
+    assert "no_such" not in msg and "'two_step'" in msg
 
 
 @pytest.mark.asyncio

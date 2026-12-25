@@ -51,10 +51,10 @@ except ImportError:  # pragma: no cover -- import path differs by runtime
     from agent_fleet.restate_analyst.workflow_definition import _Declared
 try:
     from utils.failure_text import failure  # type: ignore[no-redef]
-    from utils.terminal_text import got  # type: ignore[no-redef]
+    from utils.terminal_text import got, unlisted  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover -- import path differs by runtime
     from agent_fleet.utils.failure_text import failure
-    from agent_fleet.utils.terminal_text import got
+    from agent_fleet.utils.terminal_text import got, unlisted
 
 #: A child instance's key is ``{case}~{n}``. A case key may not contain it, so no trigger can open
 #: a case whose key is some other case's instance.
@@ -180,8 +180,8 @@ def load_trigger(name: str) -> Trigger:
     triggers = load_triggers()
     if name not in triggers:
         raise CaseRoutingError(
-            f"no trigger {name!r} is declared (have: {sorted(triggers)}). A case opens only on a "
-            "declared trigger -- the route is never the caller's.")
+            f"no trigger named by {unlisted(name)} is declared (have: {sorted(triggers)}). "
+            "A case opens only on a declared trigger -- the route is never the caller's.")
     return triggers[name]
 
 

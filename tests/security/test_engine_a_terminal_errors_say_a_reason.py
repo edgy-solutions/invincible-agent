@@ -133,7 +133,7 @@ PRINTS = {
         "str(exc)",
     },
     ("case_routing.py", "load_trigger"): {
-        "name | sorted(triggers)",
+        "unlisted(name) | sorted(triggers)",
     },
     ("case_routing.py", "check_intake"): {
         "case_key | CHILD_SEP",
@@ -903,6 +903,21 @@ async def test_a_signal_nobody_awaits_and_an_answer_off_its_list():
     _says(await _refused(signal(ctx, {"signal": PLANTED, "status": "released"}), 403), off_list)
     _says(await _refused(signal(ctx, {"signal": "ack", "status": PLANTED}), 400),
           r"^signal 'ack' accepts \['released'\], not " + off_list)
+
+
+@pytest.mark.asyncio
+async def test_a_case_asked_to_open_on_a_trigger_nobody_declared(caplog):
+    caplog.set_level("DEBUG")
+    ctx = _Shared({})
+
+    async def _run(_name, action, **_kw):
+        return action()
+
+    ctx.run = _run
+    refused = await _refused(wr._run_case(ctx, {"trigger": PLANTED, "facts": {}}), 400)
+    _says(refused, rf"^no trigger named by a value \(str, length {len(PLANTED)}, sha8={tt.sha8(PLANTED)}\)",
+          r" is declared \(have: \['.*A case opens only on a declared trigger -- the route is never the caller's\.$")
+    assert PLANTED not in caplog.text
 
 
 def test_a_fact_outside_the_tables_domain_is_a_hash_and_one_inside_is_named():
