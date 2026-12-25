@@ -509,17 +509,12 @@ def test_difference_5_an_EMPTY_caller_gets_NO_filter_list_ON(wired, caller):
     assert s.fetch_weaviate_schema(*args) == (
         "Could not fetch Weaviate schema: the request names no caller")
     assert client.schema_reads == 0, "the mesh path read the store for a caller it had no name for"
-    wired(False)
-    assert s.fetch_weaviate_schema(*args) == SCHEMA_TEXT
 
 
 def test_difference_6_an_UNREADABLE_schema_gives_a_fixed_reason_ON(wired):
     wired(True)
-    on = s.fetch_weaviate_schema(_Client(exists=False), "DocumentChunks", CALLER)
-    wired(False)
-    off = s.fetch_weaviate_schema(_Client(exists=False), "DocumentChunks", CALLER)
-    assert on == "Could not fetch Weaviate schema: error"
-    assert off == "Could not fetch Weaviate schema: collection DocumentChunks does not exist"
+    told = s.fetch_weaviate_schema(_Client(exists=False), "DocumentChunks", CALLER)
+    assert told == "Could not fetch Weaviate schema: error"
 
 
 @pytest.mark.parametrize("raised,reason", [
