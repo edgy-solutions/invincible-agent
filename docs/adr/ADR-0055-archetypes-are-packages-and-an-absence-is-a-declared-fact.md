@@ -38,7 +38,7 @@ an edit, none is an addition, and the result is that **a contribution cannot be 
 does not already know all six.** The bottleneck is not review capacity; it is that the work has no
 shape a contributor can hand over.
 
-The backend half shows it plainly. `agent_fleet/presentation_agent/main.py:474`:
+The backend half shows it plainly. `agent_fleet/presentation_agent/main.py::_PROJECTED_ARCHETYPES`:
 
 ```python
 #: output_uri -> (archetype, payload key, extra passthrough fields)
@@ -177,7 +177,7 @@ registration**, not at the card.
 **Measured 2026-09-18: `policy/archetypes/` does not exist.** This is an addition, not a move, and
 saying so matters because "make it a row" reads as relocation.
 
-The row carries what the tuple at `main.py:474` carries — archetype, payload key, passthrough
+The row carries what the tuple at `presentation_agent/main.py::_PROJECTED_ARCHETYPES` carries — archetype, payload key, passthrough
 fields — as **data the presentation agent reads**. That is `iagent:ADR-0054` §2's declaration-per
 -store at this layer.
 
@@ -328,6 +328,8 @@ does each step is the architect's to say, the same way the reviewer role was.
    neither is available until it lands.
 2. **Extract the library** from `CONTRIBUTION_RANKING`, `ELICITATION` and `COMPETING_MEASURES` —
    **three packages, not four** (§4). **Zero visual change, with the parity seal as the proof.**
+   *Amended 2026-12-22: **two packages**. ELICITATION stays outside the library; see that
+   amendment. Step 2 is complete.*
 3. **Stand up the cross-repo seals** with their pin, their floor and their asserted sha (§6),
    because a contributed package's gate is a cross-repo gate from its first day.
 4. **Build `SOURCE_LEDGER` as the first NEW package through the extension point** — the first
@@ -335,7 +337,8 @@ does each step is the architect's to say, the same way the reviewer role was.
    `SOURCE_LEDGER`, not `BRIEF`** (settled 2026-09-18): it has **two consumers on day one**, one of
    them a cost review, and a structure named for a brief would have shipped carrying the wrong
    noun. **Gated on the first ARTIFACT carrying the payload, not on the payload being landed** —
-   see the third amendment.
+   see the third amendment. *Amended 2026-12-22 (second): the gate is a card that draws, not a
+   captured artifact.*
 5. **Write the contributor runbook FROM that build**, the way `adding-an-engine.md` was written
    from engine-docs and then used to build the next one.
 6. **The first team outside this one ships the next package.** That is the measurement that
@@ -585,6 +588,108 @@ and is not a judgment about that one card:
 A `noAbsence` package later turns out to have a reader-relevant branch, and no capture had shown
 it varying. The population was too small to be a population. The fix is captures, not a weaker
 seal.
+
+## AMENDMENT 2026-12-22 — ELICITATION is a question card and stays outside the library; step 2 is complete at two packages
+
+**Source.** The architect ruled this on 2026-12-22, relayed by Chris, on cortex's ADR inventory of
+the same day. The inventory gave ELICITATION the verdict NEEDS AMENDMENT and offered two options:
+(a) `defineArchetype` gains a host prop, or (b) ELICITATION is recorded as outside the library.
+The architect chose **(b)**. Text drafted by cortex and landed here, because the ADR originates in
+this repository.
+
+### RULED: ELICITATION is not an instance of the library
+
+§8 step 2 named three packages: `CONTRIBUTION_RANKING`, `ELICITATION` and `COMPETING_MEASURES`.
+Two were built as packages. The third is not one, for a reason that has the same shape as §4.
+
+**A package's card is a function of its payload.** The interpreter hands it exactly
+`{[row.payload_key]: …, ...pick(component, reads)}`. `defineArchetype` checks that every `reads`
+field is a `row.passthrough` field. The parity seal works because the payload is the card's whole
+input.
+
+**ELICITATION's card is not a function of its payload.** It is a question, not an answer:
+- It needs `answeringArtifactId`, the id of the artifact it answers. The host supplies that id
+  from the artifact the component arrived on. It is not a payload field, and no row could declare
+  it.
+- It sends: answering it issues a message through the interview transport.
+- It deliberately draws no card chrome. That keeps a request for input from sitting in the answer
+  rail looking like an answer.
+
+So the package contract cannot carry it without a host-supplied input. Option (a), a host prop on
+`defineArchetype`, would make the contract say two things: "a card is its payload" and "a card is
+its payload plus whatever the host passes". That is §4's "one sentence doing two jobs" again.
+
+> **ELICITATION is a QUESTION SURFACE. It sits beside the library, with `AttemptFailed` and
+> `UnreadFields`.** It is not an artifact-level surface: it does have a payload, a contract and
+> fixtures, and those stay where they are. It is outside the library because its card needs the
+> host, not because it lacks a payload.
+
+**Consequences:**
+- **Step 2 is complete.** The library was extracted from `CONTRIBUTION_RANKING` and
+  `COMPETING_MEASURES`. "Three packages, not four" in §4 and §8 now reads **two packages, not
+  four**: `AttemptFailed` is out by §4, and `ELICITATION` is out by this amendment.
+- ELICITATION keeps its contract (`Elicitation.contract.ts`), its fixtures, and its raw-section
+  declaration (the `CONTRACTS` row in cortex's `archetypeContracts.ts`). The 2026-09-18 fixtures
+  it gained in step 1 still seal it. Only the package form does not apply.
+- **No second class is written now.** §4's rule stands: a second, smaller class is written "with a
+  case, not in advance". ELICITATION is one case. The class gets written on the day a second
+  question surface wants packaging. `AttemptFailed` is under the same rule, and this amendment
+  does not pre-empt it.
+
+### Indicator we got this wrong
+
+A second card turns up that needs host state (an artifact id, the transport, the interview), and
+someone packages it anyway by passing that state through a payload field the producer never sends.
+That is the host prop arriving by the back door. The fix is the second class, not the workaround.
+
+## AMENDMENT 2026-12-22 (second) — step 4's gate is a card that draws, not a captured artifact
+
+**Source.** The architect ruled this on 2026-12-22, relayed by Chris, on `cortex-ui` #86 (step 4).
+
+§8 step 4 said SOURCE_LEDGER was "Gated on the first ARTIFACT carrying the payload, not on the
+payload being landed". **Ruled: a card that draws meets the gate.** A captured artifact is not
+required first.
+
+**In place of the capture, a seal goes red when one lands.** The package carries an arrival arm,
+as the 2026-10-08 amendment requires of any package with no capture. The parity test reads every
+`fixtures/captures/*.json`, and it fails when one carries a SOURCE_LEDGER `projected[]` entry that
+the package's named capture list does not name. So the first real payload joins the parity
+population instead of slipping past it.
+
+### Recorded with it: packaging an undeclared archetype changes what a live card draws
+
+SOURCE_LEDGER had no declaration before step 4, so the 2026-10-07 raw-section ruling gave it no raw
+section. As a package it is declared. A live ledger therefore now draws one collapsed raw section.
+It holds the envelope keys that the projector adds and the card does not read: `subject_concept`,
+plus `state_ref` and `state_version` when present.
+
+That is the ruling working as written, not a re-layout. But the Non-goals' "zero visual change"
+was written for extracting cards that were already declared, and a package built from an
+undeclared card does not meet it. So cortex flags such a PR as a behaviour change, and it merges on
+Chris's word.
+
+## MEASURED 2026-12-24 — the first indicator reads four, not zero
+
+The first of the Indicators below is "a contributed package needs a maintainer edit outside its own
+directory". Cortex measured it on `cortex-ui` master `3d03944b`, and rev-e checked the count with a
+synthetic fourteenth package:
+- **Four source edits** outside the package:
+  - the `SemanticInterpreter.tsx` dispatch case;
+  - `answerDisplay.ts`: the union, the display list and the label;
+  - `fallbackDisclosure.ts`: `CLAIMS_AN_ANSWER`;
+  - `ArchetypeGlyph.tsx`.
+- **Up to four test files:** the tuple mirror, two lists of undeclared archetypes, and
+  `advertise.test.ts` if `servedClass` is set.
+- **Only the dispatch case is unforced.** `tsc` or `ArchetypeGlyph.test.ts` forces each of the
+  other edits, once the edit before it is made. Without the dispatch case, the full suite stays
+  green.
+
+This is recorded as a measurement, not a ruling. The indicator has fired, and four is its reading
+today. The other three edits are forced only once the dispatch case exists: each seal fires on
+the edit before it, in a chain that starts there. A package with none of the four outside edits
+leaves `tsc` and the full suite green (`cortex-ui` #87, rev-e's subset table). Whether that is
+accepted or closed is the architect's to rule. The contributor route for these edits is
+`cortex-ui`'s `docs/runbooks/adding-an-archetype-package.md` (cortex-ui #87).
 
 ## Non-goals
 

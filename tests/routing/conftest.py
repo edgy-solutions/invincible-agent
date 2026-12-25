@@ -38,6 +38,8 @@ only "expected" counts as present.
 from __future__ import annotations
 
 import os
+import re
+import types
 
 import pytest
 
@@ -206,3 +208,52 @@ def _name_the_test_that_stalls(request):
         yield
     finally:
         faulthandler.cancel_dump_traceback_later()
+
+
+class AnswerStore:
+    """One answer, `art-1`, PRODUCED_FOR `sub-owner` and seeded by `delegate-d`, behind the neo4j
+    driver's calls. It reads the statement it is given: an edge required in the MATCH drops the
+    row for anyone else, and `is_owner` is whatever expression the statement returns under that
+    name, so a statement that stopped asking the edge answers a stranger."""
+
+    def __init__(self):
+        self.down, self.asked = False, []
+        self.artifact = {
+            "id": "art-1", "status": "complete", "summary": "the owner's own words",
+            "seeded_by": "delegate-d",
+            "resolved_intent": (
+                '{"subject_uri": "https://edgysolutions.com/mesh#Capability", '
+                '"subject_instance_id": "C8", '
+                '"verb_iri": "https://edgysolutions.com/mesh#planCapabilityPath"}'),
+        }
+
+    def session(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def run(self, cypher, *, artifact_id, user_id):
+        if self.down:
+            raise RuntimeError("store is down")
+        self.asked.append((cypher, artifact_id, user_id))
+        owner, row = user_id == "sub-owner", None
+        optional = re.search(r"OPTIONAL MATCH \(a\)-\[:PRODUCED_FOR\]->", cypher)
+        if artifact_id == self.artifact["id"] and (optional or owner):
+            row = dict(self.artifact)
+            said = re.search(r"(\S[^,\n]*?)\s+AS is_owner", cypher)
+            if said:
+                row["is_owner"] = {"owner IS NOT NULL": owner, "true": True}[said[1]]
+        return types.SimpleNamespace(single=lambda: row)
+
+
+@pytest.fixture
+def answers(monkeypatch):
+    from src.iagent import gateway
+
+    store = AnswerStore()
+    monkeypatch.setattr(gateway, "neo4j_driver", store)
+    return store
