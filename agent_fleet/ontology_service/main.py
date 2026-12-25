@@ -1694,6 +1694,11 @@ class SearchPredicatesResponse(BaseModel):
     reason: str | None = None
 
 
+#: What `class_scan_scope_domains` returns for a caller that sent only blank domain names. It is
+#: a list with one blank name, so it stays apart from `[]`, a caller that sent no scope at all.
+_BLANK_SCOPE = ("",)
+
+
 def class_scan_scope_domains(
     domains: list[str] | None, domain: str | None
 ) -> list[str]:
@@ -1720,14 +1725,17 @@ def class_scan_scope_domains(
     `["MESH"]`, and passing that through would NARROW a whole-index read to MESH alone — a
     regression wearing the fix's clothes. Empty in, empty out: the caller who scoped to nothing
     is asking for everything, and MESH is already inside everything.
+
+    ⚠ A BLANK SCOPE IS NOT A MISSING ONE (saf, 2026-12-25: a blank domain never widens a read).
+    A caller that sent only blank names gets `_BLANK_SCOPE` back, which both searches answer as
+    no match. It is never stripped into `[]`, because `[]` reads the whole index.
     """
-    scope: list[str] = []
-    if domains:
-        scope = [d.upper() for d in domains if d]
-    elif domain:
-        scope = [domain.upper()]
-    if not scope:
+    sent = list(domains) if domains else [] if domain is None else [domain]
+    if not sent:
         return []
+    scope = [d.strip().upper() for d in sent if d and d.strip()]
+    if not scope:
+        return list(_BLANK_SCOPE)
     return [d.upper() for d in cold_start_fallback_domains(scope, None)]
 
 
@@ -1765,8 +1773,8 @@ def _weaviate_hybrid_search_sync(
     the listed domains — entitlement-list scoping where the candidate
     pool spans every domain the user IS entitled to, and the LLM picks
     the best across the union (query-driven). When `domains` is empty
-    or None, falls back to `domain` for backward compat. When BOTH are
-    empty, no filter is applied.
+    or None, falls back to `domain` for backward compat. When NEITHER is
+    given, no filter is applied. Only blank names given: no search, no rows.
 
     If the OntologyClass collection has no vectors stored (e.g. the
     ingest pipeline hasn't been re-run since this change), Weaviate's
@@ -1776,17 +1784,19 @@ def _weaviate_hybrid_search_sync(
     """
     if not _WEAVIATE_CLIENT:
         return [], None
+    # Resolve which domains the filter spans. List supersedes
+    # single-string per the routing_domain lock fix (2026-06-28), and MESH rides along
+    # whenever the caller scoped at all — see `class_scan_scope_domains`, which is where
+    # that rule lives so a seal can call it instead of mirroring it.
+    scope_domains: list[str] = class_scan_scope_domains(domains, domain)
+    if scope_domains == list(_BLANK_SCOPE):
+        logging.warning("[Engine O] class pool: not searched, reason=blank_domains")
+        return [], None
     if not _WEAVIATE_CLIENT.collections.exists("OntologyClass"):
         return [], None
     mode = "hybrid"
     try:
         collection = _WEAVIATE_CLIENT.collections.get("OntologyClass")
-        # Resolve which domains the filter spans. List supersedes
-        # single-string per the routing_domain lock fix (2026-06-28), and MESH rides along
-        # whenever the caller scoped at all — see `class_scan_scope_domains`, which is where
-        # that rule lives so a seal can call it instead of mirroring it.
-        scope_domains: list[str] = class_scan_scope_domains(domains, domain)
-
         if len(scope_domains) == 0:
             filters = None
         elif len(scope_domains) == 1:
@@ -4974,8 +4984,10 @@ async def classify_legacy_table(request: LegacyTableDossier) -> TableClassificat
     query_text = f"{request.table_name} {request.dba_comments}"
     candidates = await weaviate_hybrid_search(query=query_text, domain=request.domain, limit=15)
     
-    # 1.5. COLD START FALLBACK -> If Weaviate is empty, read the RDF graph
-    if not candidates:
+    # 1.5. COLD START FALLBACK -> If Weaviate is empty, read the RDF graph. Not for a blank domain:
+    # that pool is empty because the scope matches nothing, and the graph read would replace the
+    # blank name with MAINTENANCE.
+    if not candidates and request.domain.strip():
         print("="*60)
         print(f"⚠️ [WARNING] WEAVIATE COLD START DETECTED: {request.domain}")
         print("⚠️ No vectors found. Falling back to raw SPARQL/RDF Graph.")
