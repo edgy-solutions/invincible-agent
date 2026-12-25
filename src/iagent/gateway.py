@@ -15288,121 +15288,60 @@ class DecisionSubgraphResponse(BaseModel):
     ancestor_chain: list[str] = Field(default_factory=list)
 
 
-def _parse_decision_subgraph(
-    records: list[dict], captured_uris: set[str]
+#: How far up the map walks from the subject.
+_DECISION_CHAIN_HOPS = 8
+
+
+def _decision_layer(
+    rows: tuple[dict, ...], captured: set[str], subject: str, can_view
 ) -> dict:
-    """PURE: fold flat (node, relationship, neighbor) rows into the base-
-    layer shape. One row per (captured node × its relationship); a node
-    with no relationships still appears (OPTIONAL MATCH → null rel).
+    """PURE: the base layer from the rows of `MeshGraph.class_edges`, which gates nothing. A class
+    `can_view(iri)` refuses is left out as if it were not in the graph: its node, its edges and the
+    chain above it. No count, no marker.
 
-    Returns {live_nodes, live_edges, context_nodes}. Bounded to 1 hop:
-    context_nodes are the immediate neighbors NOT in the captured set
-    (drawn dim). Edges are de-duped by (source, target, type). The diff
-    (matched/diverged) is the frontend's job — this only reports what the
-    live graph actually holds, faithfully.
-    """
-    live_uris: dict[str, list[str]] = {}
-    edges: dict[tuple[str, str, str], None] = {}
-    context: dict[str, None] = {}
+    `live_nodes` are the captured classes that exist now, then the subject's ancestors, every one a
+    real node. `context_nodes` are the 1-hop neighbours outside the captured set (drawn dim).
+    `ancestor_chain` is the longest walk up from the subject, subject first; between equally long
+    walks it is the first by uri. The diff against the capture is the frontend's job."""
+    labels = {r["uri"]: r["labels"] for r in rows if r["kind"] == "node"}
+    edges = [(r["source"], r["target"], r["relationship"]) for r in rows if r["kind"] == "edge"]
 
-    for row in records:
-        uri = row.get("uri")
-        if not uri:
-            continue
-        live_uris.setdefault(uri, row.get("labels") or [])
+    near = [e for e in edges
+            if (e[0] in captured or e[1] in captured) and can_view(e[0]) and can_view(e[1])]
+    nodes = [u for u in labels if u in captured and can_view(u)]
 
-        rel_type = row.get("rel_type")
-        neighbor = row.get("neighbor_uri")
-        if not rel_type or not neighbor:
-            continue
-        # Orient the edge by direction so the drawn arrow matches the graph.
-        if row.get("outgoing"):
-            src, tgt = uri, neighbor
-        else:
-            src, tgt = neighbor, uri
-        edges[(src, tgt, rel_type)] = None
-        # A neighbor outside the captured set is 1-hop context (dim).
-        if neighbor not in captured_uris:
-            context[neighbor] = None
+    parents: dict[str, list[str]] = {}
+    for source, target, relationship in edges:
+        if relationship == "subClassOf":
+            parents.setdefault(source, []).append(target)
+    spine: list[str] = []
+    chain: dict[tuple[str, str, str], None] = {}
 
-    return {
-        "live_nodes": [{"uri": u, "labels": lbls} for u, lbls in live_uris.items()],
-        "live_edges": [
-            {"source": s, "target": t, "type": ty} for (s, t, ty) in edges
-        ],
-        "context_nodes": [{"uri": u} for u in context],
-    }
+    def walk(path: list[str], used: frozenset) -> None:
+        nonlocal spine
+        nodes.append(path[-1])
+        if len(path) > len(spine):
+            spine = path
+        if len(used) == _DECISION_CHAIN_HOPS:
+            return
+        for parent in parents.get(path[-1], ()):
+            edge = (path[-1], parent, "subClassOf")
+            # An edge is walked once per path, as Neo4j walks it, so a cycle ends.
+            if edge not in used and can_view(parent):
+                chain[edge] = None
+                walk([*path, parent], used | {edge})
 
-
-def _parse_ancestor_chain(path_rows: list[dict]) -> dict:
-    """PURE: fold subClassOf-path rows into the ordered ancestor spine +
-    its nodes/edges. Each row is one path from the subject:
-    {nodes: [{uri, labels}, ...], edges: [{source, target}, ...]}, ordered
-    subject→…→ancestor. Multiple rows = a branching hierarchy.
-
-    Returns {chain_nodes, chain_edges, ordered_chain}. `ordered_chain` is
-    the LONGEST path's uris in order (subject first) — the spine the map
-    draws vertically. nodes/edges are the union across all paths (a class
-    with two parents contributes both edges). This is what makes the
-    intermediate hops REAL nodes instead of a "+N hops" badge."""
-    nodes: dict[str, list[str]] = {}
-    edges: dict[tuple[str, str], None] = {}
-    ordered: list[str] = []
-
-    for row in path_rows:
-        row_nodes = row.get("nodes") or []
-        for n in row_nodes:
-            uri = n.get("uri")
-            if uri:
-                nodes.setdefault(uri, n.get("labels") or [])
-        for e in (row.get("edges") or []):
-            s, t = e.get("source"), e.get("target")
-            if s and t:
-                edges[(s, t)] = None
-        # Track the longest path as the canonical ordered spine.
-        row_uris = [n.get("uri") for n in row_nodes if n.get("uri")]
-        if len(row_uris) > len(ordered):
-            ordered = row_uris
+    if subject in labels and can_view(subject):
+        walk([subject], frozenset())
 
     return {
-        "chain_nodes": [{"uri": u, "labels": lbls} for u, lbls in nodes.items()],
-        "chain_edges": [
-            {"source": s, "target": t, "type": "subClassOf"} for (s, t) in edges
-        ],
-        "ordered_chain": ordered,
+        "live_nodes": [{"uri": u, "labels": labels[u]} for u in dict.fromkeys(nodes)],
+        "live_edges": [{"source": s, "target": t, "type": rel}
+                       for s, t, rel in dict.fromkeys([*near, *chain])],
+        "context_nodes": [{"uri": u} for u in dict.fromkeys(
+            u for e in near for u in e[:2] if u not in captured)],
+        "ancestor_chain": spine,
     }
-
-
-def _filter_decision_subgraph_rows(
-    records: list[dict], chain_rows: list[dict], can_view
-) -> tuple[list[dict], list[dict]]:
-    """PURE: leave out every class `can_view(iri)` refuses, as if it were not in the graph. A row
-    whose node is withheld is dropped; a kept row whose neighbour is withheld loses its edge
-    (the node stays); a chain path is cut at its first withheld node, and a path whose subject is
-    withheld contributes nothing. No count, no marker."""
-    kept: list[dict] = []
-    for row in records:
-        uri = row.get("uri")
-        if uri and not can_view(uri):
-            continue
-        neighbor = row.get("neighbor_uri")
-        if neighbor and not can_view(neighbor):
-            row = {**row, "rel_type": None, "neighbor_uri": None}
-        kept.append(row)
-    chains: list[dict] = []
-    for row in chain_rows:
-        nodes = row.get("nodes") or []
-        edges = row.get("edges") or []
-        k = len(nodes)
-        for i, n in enumerate(nodes):
-            uri = n.get("uri")
-            if uri and not can_view(uri):
-                k = i
-                break
-        if k == 0:
-            continue
-        chains.append({**row, "nodes": nodes[:k], "edges": edges[:max(k - 1, 0)]})
-    return kept, chains
 
 
 @app.post("/decision_subgraph", response_model=DecisionSubgraphResponse)
@@ -15414,103 +15353,59 @@ async def decision_subgraph(
     the decision's neighborhood. See the section header for the honesty
     contract (three states; couldn't-check must not degrade to captured-
     as-current)."""
-    captured = {u for u in req.class_uris if u}
+    captured = {u for u in req.class_uris if u.strip()}
     if not captured:
         # Nothing to diff against — honestly empty, but the read DID
         # succeed (available=true; there's just no neighborhood).
         return DecisionSubgraphResponse(available=True)
 
-    # Bounded: only the captured class nodes and their 1-hop OntologyClass
-    # neighbors (subClassOf + verb edges). No unbounded expansion.
-    cypher = """
-    MATCH (n:OntologyClass)
-    WHERE n.uri IN $uris
-    OPTIONAL MATCH (n)-[r]-(m:OntologyClass)
-    RETURN n.uri AS uri,
-           labels(n) AS labels,
-           type(r) AS rel_type,
-           m.uri AS neighbor_uri,
-           (startNode(r).uri = n.uri) AS outgoing
-    """
-    # The FULL subClassOf ancestor walk from the subject (variable-length,
-    # bounded *0..8). This is the fix for the projection's one-ancestor
-    # cap: the map needs every intermediate class as a real node, because
-    # for a spatial render of the structure the intermediate hops ARE the
-    # structure. `subClassOf` is the substrate's relationship type (same as
-    # the compat-walk's [:subClassOf*0..N]).
-    chain_cypher = """
-    MATCH p = (s:OntologyClass {uri: $subject})-[:subClassOf*0..8]->(a:OntologyClass)
-    RETURN [n IN nodes(p) | {uri: n.uri, labels: labels(n)}] AS nodes,
-           [r IN relationships(p) | {source: startNode(r).uri, target: endNode(r).uri}] AS edges
-    """
-    try:
-        with neo4j_driver.session() as session:
-            result = session.run(cypher, uris=list(captured))
-            records = [
-                {
-                    "uri": rec.get("uri"),
-                    "labels": rec.get("labels"),
-                    "rel_type": rec.get("rel_type"),
-                    "neighbor_uri": rec.get("neighbor_uri"),
-                    "outgoing": rec.get("outgoing"),
-                }
-                for rec in result
-            ]
-            chain_rows: list[dict] = []
-            if req.subject_uri:
-                chain_result = session.run(chain_cypher, subject=req.subject_uri)
-                chain_rows = [
-                    {"nodes": rec.get("nodes"), "edges": rec.get("edges")}
-                    for rec in chain_result
-                ]
-    except Exception as exc:  # noqa: BLE001
-        # COULDN'T-CHECK. Do NOT fabricate a base layer. Report the live
-        # read failed so the frontend labels the map "captured-only,
-        # cannot verify what changed" rather than presenting historical
-        # structure as current. The exception text is never echoed.
-        logger.error("decision_subgraph live read failed (%s)", type(exc).__name__)
-        return DecisionSubgraphResponse(
-            available=False,
-            reason="live graph read failed",
-        )
-
-    # The class gate runs OUTSIDE the broad try: an authorizer that cannot answer is a 503, not
-    # a couldn't-check. One memo per request: each iri is asked once.
+    from iagent_mesh import Initiator
     from starlette.concurrency import run_in_threadpool
-    subject = (current_user.authz_id or "").strip()
+
+    from agent_fleet.utils.mesh_graph import Neo4jGraph
+
+    caller = (current_user.authz_id or "").strip()
+    subject = req.subject_uri if req.subject_uri.strip() else None
+
+    # One memo per request: each iri is asked once. An authorizer that cannot answer raises 503,
+    # not a couldn't-check.
     memo: dict[str, bool] = {}
 
     def _viewable(iri: str) -> bool:
         if iri not in memo:
-            memo[iri] = _can_view_ontology_class(subject, iri)
+            memo[iri] = _can_view_ontology_class(caller, iri)
         return memo[iri]
 
-    records, chain_rows = await run_in_threadpool(
-        _filter_decision_subgraph_rows, records, chain_rows, _viewable
-    )
-    parsed = _parse_decision_subgraph(records, captured)
-    chain = _parse_ancestor_chain(chain_rows)
+    def _ask_about_the_ids_sent() -> None:
+        for iri in sorted(captured | ({subject} if subject else set())):
+            _viewable(iri)
 
-    # Merge the ancestor spine into the live layer — the intermediate
-    # ancestors become REAL live nodes/edges (not a badge). De-dupe
-    # against the 1-hop nodes/edges already present.
-    seen_nodes = {n["uri"] for n in parsed["live_nodes"]}
-    for n in chain["chain_nodes"]:
-        if n["uri"] not in seen_nodes:
-            parsed["live_nodes"].append(n)
-            seen_nodes.add(n["uri"])
-    seen_edges = {(e["source"], e["target"], e["type"]) for e in parsed["live_edges"]}
-    for e in chain["chain_edges"]:
-        key = (e["source"], e["target"], e["type"])
-        if key not in seen_edges:
-            parsed["live_edges"].append(e)
-            seen_edges.add(key)
+    # BEFORE the store is read: in an outage a withheld class and one that is not in the graph
+    # must both answer 503. Asked after the read, only a class that exists would.
+    await run_in_threadpool(_ask_about_the_ids_sent)
 
-    return DecisionSubgraphResponse(
-        available=True,
-        ancestor_chain=chain["ordered_chain"],
-        **parsed,
-    )
+    # Bounded: the captured classes with their 1-hop edges, and the FULL subClassOf walk up from
+    # the subject. The walk is what undoes the projection's one-ancestor cap: the map draws the
+    # structure, and the intermediate classes ARE the structure.
+    graph = Neo4jGraph(driver=neo4j_driver)
+    wanted = {"ancestors_of": subject, "max_hops": _DECISION_CHAIN_HOPS}
+    if caller:
+        read = await run_in_threadpool(
+            graph.class_edges, Initiator(subject=caller, kind="person"), sorted(captured), **wanted)
+    else:
+        # An anonymous caller: no `Initiator` for nobody. `_viewable` asks with no grants.
+        read = await run_in_threadpool(graph.class_edges_for_nobody, sorted(captured), **wanted)
+    if not read.answered_ok:
+        # COULDN'T-CHECK. Do NOT fabricate a base layer. Report the live
+        # read failed so the frontend labels the map "captured-only,
+        # cannot verify what changed" rather than presenting historical
+        # structure as current. `read.detail` holds the store's own text: neither echoed nor logged.
+        logger.error("decision_subgraph live read failed (%s)", read.outcome)
+        return DecisionSubgraphResponse(available=False, reason="live graph read failed")
+
+    layer = await run_in_threadpool(
+        _decision_layer, read.rows, captured, req.subject_uri, _viewable)
+    return DecisionSubgraphResponse(available=True, **layer)
 
 
 # ══════════════════════════════════════════════════════════
