@@ -1632,6 +1632,10 @@ class LegacyTableDossier(BaseModel):
     orm_class_name: str = "None provided"
     sample_data: str = "None provided"
     domain: str = "DATA_ENGINEERING"
+    #: What started a service's run: "drop" (a person's drop, named in `on_behalf_of`) or "pipeline"
+    #: (nobody). A person calling on their own token leaves both out.
+    run: str | None = Field(default=None, pattern="^(drop|pipeline)$")
+    on_behalf_of: str = ""
 
 class TableClassificationResponse(BaseModel):
     resolved_uri: str | None
@@ -1640,6 +1644,8 @@ class TableClassificationResponse(BaseModel):
     #: A reply that carries it never seeds a workflow step.
     confidence_unread: bool = False
     reasoning: str
+    #: Which rule held the run: "delegated", "pipeline" or "own" (`_legacy_table_path`).
+    path: str
 
 
 # ---------------------------------------------------------------------------
@@ -5056,40 +5062,185 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
 # ---------------------------------------------------------------------------
 # POST /classify_legacy_table
 # ---------------------------------------------------------------------------
+# A refusal of `/classify_legacy_table` is about the caller and what it sent, never about what a domain
+# holds, and it repeats nothing the caller sent. The policy refusals (403) name their rail where they
+# are raised; these are the others.
+def _legacy_table_refusal(status: int, error: str, reason: str, message: str) -> HTTPException:
+    return HTTPException(status_code=status, detail={"error": error, "reason": reason, "message": message})
+
+
+#: Every reason a verified caller's run is refused for. The record repeats a word on this list, and no other.
+_LEGACY_TABLE_REFUSALS = frozenset({
+    "no_person_named", "person_without_drop", "person_calls_as_themself", "run_not_stated", "blank_domain",
+    "no_delegation", "no_grant", "delegates_unreadable", "service_domains_unreadable", "grant_lookup_failed"})
+
+
+def _legacy_table_reason(refused: HTTPException) -> str:
+    said = refused.detail.get("reason")
+    return said if said in _LEGACY_TABLE_REFUSALS else "unlisted"
+
+
+def _legacy_table_path(request: LegacyTableDossier, binding) -> str:
+    """Which rule holds this run: "delegated" (a person's drop), "pipeline" (a service's run with no
+    person behind it) or "own" (a person on their own token). The run says which; it is never guessed,
+    and a drop that cannot be held to its person is refused, never run as the pipeline."""
+    if not binding.subject:
+        raise HTTPException(status_code=401, detail={
+            "error": "unauthenticated",
+            "message": "a table is classified only for a verified caller",
+        })
+    named = bool(request.on_behalf_of.strip())
+    if request.run == "drop" and not named:
+        raise _legacy_table_refusal(400, "run_not_stated", "no_person_named",
+                                    "A drop's run names the person who dropped the file.")
+    if request.run != "drop" and named:
+        raise _legacy_table_refusal(400, "run_not_stated", "person_without_drop",
+                                    "Only a drop's run names a person.")
+    if binding.kind == _caller_binding.PERSON and not binding.via:
+        if request.run:
+            raise _legacy_table_refusal(400, "run_not_stated", "person_calls_as_themself",
+                                        "A person's own call states no run.")
+        return "own"
+    if request.run == "drop":
+        if binding.delegates_unread:
+            raise _legacy_table_refusal(503, "authorization_unavailable", "delegates_unreadable",
+                                        "the delegation rows could not be read")
+        if binding.delegation != "delegated":
+            raise HTTPException(status_code=403, detail={
+                "error": "not_entitled",
+                "reason": "no_delegation",
+                "message": "No delegation lets this service classify for the person it named.",
+                "refusal": {
+                    "policy_id": "gateway_delegates",
+                    "missing_binding": "a row naming this service and route on door engine-o",
+                    "candidates": [],
+                },
+            })
+        return "delegated"
+    if request.run == "pipeline":
+        return "pipeline"
+    raise _legacy_table_refusal(400, "run_not_stated", "run_not_stated",
+                                "The run says whether a person's drop started it (`drop`) or nobody (`pipeline`).")
+
+
+def _legacy_table_domain(asked: str, path: str, binding) -> str:
+    """The one domain this run may read, or a refusal that says why. A drop is held to the person's
+    grant and a pipeline to the service's row in the policy file: one or the other, never both."""
+    if not asked.strip():  # its own reason: a blank name is no question about a grant
+        raise _legacy_table_refusal(400, "blank_domain", "blank_domain",
+                                    "The request names a blank domain. Name the domain to classify in.")
+    if path == "pipeline":
+        try:
+            held = _caller_binding.read_service_domains(binding.subject)
+        except Exception as exc:  # noqa: BLE001 -- fail closed; no path and no content on the log
+            _bind_log.warning("service classify domains not read: %s",
+                              failure(exc, "ENGINE_O_SERVICE_DOMAINS_FILE"))
+            raise _legacy_table_refusal(503, "authorization_unavailable", "service_domains_unreadable",
+                                        "the service's domains could not be read") from None
+        name = asked.strip().upper()
+        if name in held:
+            return name
+        raise HTTPException(status_code=403, detail={
+            "error": "not_entitled",
+            "reason": "no_grant",
+            "message": "The service may not classify in the domain it named.",
+            "refusal": {
+                "policy_id": "service_classify_domains",
+                "missing_binding": "the named domain in this service's row",
+                "candidates": [],
+            },
+        })
+    # `entitled_domains` answers "none" when no directory is configured; here that is no answer at all.
+    unset = not os.getenv("TOPAZ_DIRECTORY_URL", "").strip()
+    if unset:
+        _bind_log.warning("grant lookup not made: no address setting=TOPAZ_DIRECTORY_URL")
+    if unset or binding.lookup_failed:
+        raise _legacy_table_refusal(503, "authorization_unavailable", "grant_lookup_failed",
+                                    "the directory could not be asked which domains are held")
+    if binding.grants[0] == _caller_binding.NO_GRANT:
+        raise HTTPException(status_code=403, detail={
+            "error": "not_entitled",
+            "reason": "no_grant",
+            "message": "The person holds no grant for the domain named. They can request one.",
+            "refusal": {
+                "policy_id": "groups",
+                "missing_binding": "a grant for the named domain",
+                "candidates": [],
+            },
+        })
+    return binding.grants[0]
+
+
+def _record_legacy_table(request: LegacyTableDossier, binding, outcome: str) -> None:
+    """One line per run of a verified caller, let in or refused: the path the run stated, the service,
+    the person, and what came of it. `person` is %r: on a refused drop it is an unverified statement,
+    and quoting it means no value can end the line. The domain is a hash of what was asked."""
+    own = binding.kind == _caller_binding.PERSON and not binding.via
+    _delegation_audit_logger.info(
+        "legacy table route=classify_legacy_table path=%s service=%s person=%r outcome=%s domain_sha8=%s",
+        "own" if own else {"drop": "delegated", "pipeline": "pipeline"}.get(request.run, ""),
+        "" if own else binding.via or binding.subject,
+        binding.subject if own else request.on_behalf_of.strip(), outcome,
+        sha8(request.domain.strip().upper()))
+
+
 @app.post("/classify_legacy_table", response_model=TableClassificationResponse)
 async def classify_legacy_table(request: LegacyTableDossier) -> TableClassificationResponse:
     """
     Ingests a Rich Context Dossier from Dagster and semantically maps 
     the legacy table to an IOF Ontology URI using Late Binding.
+
+    A run started by a person's drop is held to that person's domains and classes, through a declared
+    delegation. A run with nobody behind it is held to the service's row in
+    `policy/service_classify_domains.yaml` and to the classes the service itself may see. The run says
+    which it is (the architect, 2026-12-25). A run outside its domains is refused with a reason,
+    before any read. An answer of "no class" is about the 15 classes nearest to the table: withheld
+    classes count toward the 15, so "no class" does not mean that no class matches.
     """
+    _, binding = await _bound(request, route="classify_legacy_table", email_field=None,
+                              grant_field=None, asked=[request.domain], delegate_field="on_behalf_of")
+    try:
+        path = _legacy_table_path(request, binding)
+        domain = _legacy_table_domain(request.domain, path, binding)
+    except HTTPException as refused:
+        if binding.subject:  # nobody to name on a 401
+            _record_legacy_table(request, binding, _legacy_table_reason(refused))
+        raise
+    _record_legacy_table(request, binding, "accepted")
+
     # 1. Search for candidates in Weaviate using the table name/metadata
     query_text = f"{request.table_name} {request.dba_comments}"
-    candidates = await weaviate_hybrid_search(query=query_text, domain=request.domain, limit=15)
-    
-    # 1.5. COLD START FALLBACK -> If Weaviate is empty, read the RDF graph. Not for a blank domain:
-    # that pool is empty because the scope matches nothing, and the graph read would replace the
-    # blank name with MAINTENANCE.
-    if not candidates and request.domain.strip():
+    candidates = await weaviate_hybrid_search(query=query_text, domain=domain, limit=15)
+
+    # 1.5. COLD START FALLBACK -> If Weaviate is empty, read the RDF graph.
+    if not candidates:
         print("="*60)
         print(f"⚠️ [WARNING] WEAVIATE COLD START DETECTED: {request.domain}")
         print("⚠️ No vectors found. Falling back to raw SPARQL/RDF Graph.")
         print("⚠️ Action Required: doc-tools pipeline must sync ontologies into Weaviate.")
         print("="*60)
         
-        rows = await execute_sparql(_SPARQL_MAINTENANCE_CLASSES, domain=request.domain)
+        rows = await execute_sparql(_SPARQL_MAINTENANCE_CLASSES, domain=domain)
         for row in rows:
             candidates.append({
                 "uri": row.get("cls"),
                 "label": row.get("label"),
                 "description": row.get("definition") or ""
             })
-            
+
+    # 1.55. Whichever read answered, only classes the caller may see reach the model. An authorizer
+    # that cannot answer is `_can_view_class`'s 503, never a no.
+    # With ENABLE_AGENTIC_AUTH off every named class stays.
+    may_see = await _viewable_ancestors(binding.subject, [c.get("uri") for c in candidates])
+    candidates = [c for c in candidates if c.get("uri") in may_see]
+
     # 1.6. Ultimate Fallback
     if not candidates:
         return TableClassificationResponse(
             resolved_uri=None,
             confidence_score=0.0,
-            reasoning=f"No active ontology classes found in Weaviate OR the RDF graph for domain {request.domain}."
+            reasoning=f"No active ontology classes found in Weaviate OR the RDF graph for domain {request.domain}.",
+            path=path,
         )
 
     # 2. Build BAML TypeBuilder
@@ -5120,7 +5271,8 @@ async def classify_legacy_table(request: LegacyTableDossier) -> TableClassificat
         resolved_uri=str(result.resolved_uri) if result.resolved_uri else None,
         confidence_score=result.confidence_score,
         confidence_unread=_confidence_unread(result),
-        reasoning=result.reasoning
+        reasoning=result.reasoning,
+        path=path,
     )
 
 

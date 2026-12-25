@@ -15,6 +15,8 @@
 
 - **Keycloak hostname v2 only (#946).** Keycloak 26 logs and ignores the hostname v1 options (`KC_HOSTNAME_STRICT_BACKCHANNEL`, `_URL`, `_ADMIN_URL`, `_PATH`, `_PORT`, `_STRICT_HTTPS`). A comment above `keycloak.env` in `values-sandbox.yaml` now says the chart declares v2 only, and that back-channel behaviour is `KC_HOSTNAME_BACKCHANNEL_DYNAMIC`. A new seal, `tests/security/test_keycloak_declares_no_hostname_v1_option.py`, refuses a v1 key under `keycloak.env` in any committed values file, and a `KC_` v1 env entry in any template. Rendered effect: none, because the values edit is a comment.
 
+- **The legacy-table route reads its own policy file, and one more delegate row.** The new `files/policy/service_classify_domains.yaml` says in which domains a service may classify a legacy table when no person is behind the run. It is a second key of engine O's delegates ConfigMap, mounted beside `gateway_delegates.yaml`; `ENGINE_O_SERVICE_DOMAINS_FILE` names it, and the pod's checksum annotation covers it. A render without the file fails. `files/policy/gateway_delegates.yaml` gains a row for `svc:doc-tools` on `classify_legacy_table`. **Before the roll:** the file names every domain the pipeline sends, and doc-tools sends `run`.
+
 ## 0.4.106 — 2026-12-24
 
 **0.4.106 is 0.4.105 (`a6a1d81f`) plus the 56 merges below, `a6a1d81f..78dc9367`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered the cut on 2026-12-24 to carry the registrar fix (#956): on 0.4.104 the registrar refused every presentation registration, so engine-f could not start on that release.

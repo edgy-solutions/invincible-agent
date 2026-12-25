@@ -46,9 +46,11 @@ ALLOWED = {"failure", "failure_reason", "read_failure", "read_reason", "type", "
 CARRIERS = {
     ("main.py", "failed"), ("mesh_ontology.py", "failed"), ("mesh_ontology.py", "unreachable"),
     ("mesh_ontology.py", "_Unreachable"), ("where_used.py", "DatasetRefused"),
+    ("main.py", "_legacy_table_reason"),
 }
-#: `rows_or_refuse` moves a result's detail into the exception its callers catch.
-DETAIL_CARRIERS = {("read_outcome.py", "rows_or_refuse")}
+#: `rows_or_refuse` moves a result's detail into the exception its callers catch. `_legacy_table_reason`
+#: reads a refusal of our own and returns a word on its fixed list, whatever the refusal holds.
+DETAIL_CARRIERS = {("read_outcome.py", "rows_or_refuse"), ("main.py", "_legacy_table_reason")}
 #: THE ONE REPLY that repeats an exception's text: what is wrong with the caller's own parameters,
 #: which the caller needs to correct the request. Held below to say nothing read from a store or file.
 PARAMETER_REPLY = "build_selects"
@@ -142,10 +144,11 @@ def silent_context_raises(source: str) -> list[int]:
 
 #: Where engine O's stores are set. A log line names one, or each store the read could have failed on.
 SETTINGS = {"NEO4J_URI", "JENA_SPARQL_ENDPOINT", "TOPAZ_AUTHORIZER_URL", "TOPAZ_DIRECTORY_URL",
-            "LLM_BASE_URL", "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"}
+            "LLM_BASE_URL", "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST",
+            # Policy files: the setting that says where each one is.
+            "ENGINE_O_DELEGATES_FILE", "ENGINE_O_SERVICE_DOMAINS_FILE"}
 #: THE LOG LINES THAT NAME NO SETTING, by the function they are in, with why.
 NO_SETTING = {
-    ("caller_binding.py", "load_delegates"): "a file, and the line names it",
     ("main.py", "_load_domain_consumption_for_notice_parts"): "a file, and the line names it",
     ("main.py", "where_used_route"): "a file",
     ("main.py", "declared_query_route"): "a file, and rows that do not fit their declared shape",
@@ -221,7 +224,7 @@ def test_every_setting_named_is_one_the_fleet_reads():
         "agent_fleet/ontology_service/substrate_posture.py", "agent_fleet/utils/weaviate_utils.py",
         "agent_fleet/utils/embed.py")) + "".join(
         line for line in (ENGINE / "main.py").read_text(encoding="utf-8").splitlines(True)
-        if "os.getenv(" in line)
+        if "os.getenv(" in line) + (ENGINE / "caller_binding.py").read_text(encoding="utf-8")
     assert not [s for s in SETTINGS if s not in read]
 
 

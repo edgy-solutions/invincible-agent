@@ -70,3 +70,12 @@ gateway_delegates:
       when it holds no token of theirs. Engine O checks that person's capability and documents and
       none of the runner's. Without this row the query is checked as the runner, which holds no
       grants, and is refused.
+  - service: svc:doc-tools
+    door: engine-o
+    routes: [classify_legacy_table]
+    granted_by: seed
+    ratified_by: owner
+    reason: >-
+      doc-tools classifies the tables in a file a person dropped, and names that person. Engine O holds
+      the run to that person's domains and classes and none of the service's. Without this row the run
+      is refused. A run with nobody behind it uses service_classify_domains.yaml.
