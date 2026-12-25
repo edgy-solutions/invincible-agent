@@ -502,7 +502,7 @@ def test_the_mesh_filter_list_is_read_through_FIELDS_as_the_caller(wired, monkey
 
 
 @pytest.mark.parametrize("caller", ["", "   ", None], ids=_BLANK_IDS_SCHEMA)
-def test_difference_5_an_EMPTY_caller_gets_NO_filter_list_ON_and_the_list_OFF(wired, caller):
+def test_difference_5_an_EMPTY_caller_gets_NO_filter_list_ON(wired, caller):
     wired(True)
     client = _Client()
     args = (client, "DocumentChunks") if caller is None else (client, "DocumentChunks", caller)
@@ -513,7 +513,7 @@ def test_difference_5_an_EMPTY_caller_gets_NO_filter_list_ON_and_the_list_OFF(wi
     assert s.fetch_weaviate_schema(*args) == SCHEMA_TEXT
 
 
-def test_difference_6_an_UNREADABLE_schema_gives_a_fixed_reason_ON_and_the_drivers_text_OFF(wired):
+def test_difference_6_an_UNREADABLE_schema_gives_a_fixed_reason_ON(wired):
     wired(True)
     on = s.fetch_weaviate_schema(_Client(exists=False), "DocumentChunks", CALLER)
     wired(False)

@@ -189,8 +189,8 @@ def _can_read_document(caller_email: str, source_id: str) -> bool:
 #      `empty`). OFF, the driver raises and the tool returns its error string.
 #   5. The filter list in the prompt (`fetch_weaviate_schema`) follows the same flag. ON, it is
 #      read through `MeshVectors.fields`, on the caller's behalf: an EMPTY caller gets no list
-#      (the text says no caller was named), where OFF reads it for anyone. On the ON path that
-#      caller's every search is refused anyway (difference 1).
+#      (the text says no caller was named). On the ON path that caller's every search is
+#      refused anyway (difference 1).
 #   6. ON, a schema that cannot be read gives one fixed reason (`error` or `unreachable`), and the
 #      log line gives the kind of failure and a hash. The text's opening is the same on both.
 #      A collection that is read lists the same lines on both paths.
