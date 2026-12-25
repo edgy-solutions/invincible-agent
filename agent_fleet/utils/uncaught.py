@@ -23,8 +23,12 @@ except ImportError:
 
 __all__ = ["UncaughtFailure"]
 
-#: `agent_fleet/` in the repo, `/app` in an engine's image: everything of ours is under it.
-_OURS = Path(__file__).resolve().parents[1]
+#: `agent_fleet/` in the repo, `/app` in an engine's image: an engine's code is all under it. The
+#: gateway's, the supervisor's and the projector's is under `src/` beside it.
+_HERE = Path(__file__).resolve()
+_OURS = (_HERE.parents[1], _HERE.parents[1].parent / "src")
+#: These two catch what another place raised.
+_CATCHERS = (_HERE, _HERE.with_name("process_log.py"))
 
 
 def _raised_at(exc: BaseException) -> str:
@@ -38,8 +42,9 @@ def _raised_at(exc: BaseException) -> str:
     at = "-"
     for frame, line in traceback.walk_tb(exc.__traceback__):
         path = Path(frame.f_code.co_filename)
-        if path.is_relative_to(_OURS) and "site-packages" not in path.parts and path != Path(__file__):
-            at = f"{path.relative_to(_OURS).as_posix()}:{line}:{frame.f_code.co_name}"
+        root = next((r for r in _OURS if path.is_relative_to(r)), None)
+        if root and "site-packages" not in path.parts and path not in _CATCHERS:
+            at = f"{path.relative_to(root).as_posix()}:{line}:{frame.f_code.co_name}"
     return at
 
 

@@ -1452,6 +1452,12 @@ async def _telemetry_join(request: Request, call_next):
 # LAST, so it is outermost: an exception no route caught is logged without its message.
 app.add_middleware(UncaughtFailure, log=_failure_log, engine="Engine O")
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
+
 
 # ---------------------------------------------------------------------------
 # Request / Response models

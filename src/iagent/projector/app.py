@@ -93,6 +93,8 @@ def create_app(loop: Optional[ApplyLoop] = None) -> FastAPI:
         title="iagent-projector",
         dependencies=[Depends(_transport_auth("projector"))],
     )
+    from agent_fleet.utils.process_log import ProcessLog
+    app.add_middleware(ProcessLog)  # last, so outermost
 
     @app.get("/health")
     def health():

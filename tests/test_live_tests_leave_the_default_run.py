@@ -65,6 +65,7 @@ NOT_LIVE = {
     "tests/routing/test_adr0019_engine_o_contract_a.py": "every dependency stubbed, Engine O in-process (its own header says so)",
     "tests/routing/test_no_legacy_dns_references.py": "text scan of the repo; names helm and kubectl only as strings",
     "tests/test_networkpolicy_flows_survive.py": "helm template on the local chart (local rendering), no cluster",
+    "tests/security/test_a_process_logs_no_exception_text_and_no_path.py": "starts its own small app on a free port of 127.0.0.1 and asks only that",
     "tests/test_roll_lock.py": "runs roll-lock.sh against a stub kubectl in a temp dir",
     "tests/security/test_every_engine_o_caller_is_classified.py": "AST scan of call sites; the requests.post forms are synthetic sources",
     "tests/test_extraction_review_sensor.py": "httpx.post is monkeypatched by hand; no network",
