@@ -1,9 +1,8 @@
 """A VERB THAT NAMES A CLASS THE CALLER MAY NOT SEE IS NOT OFFERED TO THAT CALLER (saf, 2026-12-24).
 
-A verb's description, its `input_uri` and its `output_uri` name classes. Engine O offers verbs on three
-routes (`/find_compatible_verbs`, `/classify_predicate`, `/search_predicates`) and checked them
-on none, so a compartmented class reached the model's list and the reply through any verb that works on
-it or returns it. `/resolve` reads the same search when no recalled class is served. Checking the subject's class does not help: the caller can see the subject.
+A verb's description, its `input_uri` and its `output_uri` name classes. Engine O offers verbs on
+`/find_compatible_verbs`, `/classify_predicate` and `/search_predicates`, and `/resolve` reads the same
+search when no recalled class is served. The rule is the same on all four.
 
 A registration is offered only when both classes are viewable, and a follow-on only when its row class
 is too. The cut is per registration, so a verb also registered on visible classes stays, on those. The
@@ -239,7 +238,7 @@ def test_a_withheld_verb_is_not_named_among_the_actions_not_offered(engine):
 @pytest.mark.parametrize("verbs", [(HIDDEN,), (HIDDEN, OPEN)])
 def test_a_verb_withheld_and_not_offered_reads_as_one_nobody_registered(
         engine, verbs, over, domains, names):
-    """The caller sends the IRI, so naming it back would confirm that the verb exists."""
+    """The reply is the one for a verb nobody registered, though the caller sent the IRI."""
     engine.hits = [_hit(HIDDEN, domains=domains, **names), _hit(OPEN, PART)]
     engine.unoffered = frozenset({HIDDEN})
     withheld = _classify(verbs, **over)
@@ -289,8 +288,8 @@ def test_a_store_that_fails_later_is_a_503_that_names_no_verb(engine, rows, capl
 ], ids=["parent-not-sent", "parent-sent", "unknown-subject"])
 def test_a_follow_on_does_not_tell_whether_its_parent_is_withheld_or_was_never_registered(
         engine, rows, subject, verbs, names, domains, unoffered):  # noqa: F811
-    """The caller sends the parent's IRI. If the follow-on left with a withheld parent and stayed with
-    one nobody registered, a guessed IRI would be confirmed. Only the parent differs between the two."""
+    """The follow-on leaves in both cases, and the replies are equal. Only the parent differs between
+    the two."""
     follows = {"subject": subject, "verb_compatibility": {OPEN: "follow_on"}, "follow_on_of": {OPEN: HIDDEN}}
     others = [_hit(OPEN, OTHER), _hit("mesh:third", PART, 0.7)]
     engine.hits, engine.unoffered = [_hit(HIDDEN, domains=domains, **names), *others], unoffered
@@ -565,7 +564,7 @@ def by_mesh(monkeypatch):
 @OPEN_ROUTES
 @pytest.mark.parametrize("beside", [[], [_hit(HIDDEN, SECRET)]], ids=["nothing-withheld", "one-withheld"])
 def test_with_agentic_auth_on_one_arm_serves_every_search(engine, by_mesh, route, beside):
-    """The two switches and a sent verb list choose the arm, and nothing else (saf, 2026-12-25)."""
+    """With agentic auth on, the arm does not depend on which rows were withheld (saf, 2026-12-25)."""
     engine.hits = [_hit(OPEN, PART, 0.8), *beside]
     route()
     assert engine.runs == ["hybrid", "hybrid"] and by_mesh == []

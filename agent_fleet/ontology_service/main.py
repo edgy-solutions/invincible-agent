@@ -8063,8 +8063,8 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # ``is_default: true`` flag on the registered predicate (ADR-
         # 0019 open item — not authored today, so no skip applies).
 
-    # A follow-on leaves the same way whether its parent is withheld or was never registered. If only
-    # the first left, a caller could send a guessed IRI as the parent and learn that it exists.
+    # A follow-on leaves the same way whether its parent is withheld or was never registered: the
+    # reply is the same in both cases.
     # A hidden verb leaves too: the search can return one that the listing missed (its embedding
     # failed), and it may be one that is not offered.
     candidates = [c for c in candidates
