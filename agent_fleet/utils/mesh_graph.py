@@ -464,6 +464,20 @@ class Neo4jGraph:
         without this method stops satisfying it on the day the pin moves.
         """
         self._require_person(initiator, "graph.class_edges")
+        return self.class_edges_for_nobody(uris, ancestors_of=ancestors_of, max_hops=max_hops)
+
+    def class_edges_for_nobody(
+        self, uris: Sequence[str], *, ancestors_of: str | None = None, max_hops: int = 8,
+    ) -> MeshResult:
+        """`class_edges` for a caller who has no identity: the fleet's own read, for a route that
+        answers an anonymous caller.
+
+        saf's gate ruling 1: no `Initiator` is ever built for nobody, and there is no sentinel
+        subject. The read runs as the fleet, and the ROUTE asks `can_view` with no grants about
+        every class before it leaves. The SDK admits no service to `class_edges`, so this takes no
+        identity and is not part of `MeshGraph`. Its callers are a closed list, held by
+        `tests/test_decision_subgraph.py`.
+        """
         if isinstance(uris, str):
             # The SDK's contract names ValueError for this too.
             raise ValueError("class_edges: uris must be a sequence of uris, not one str")  # noqa: TRY004
