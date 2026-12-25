@@ -106,6 +106,13 @@ def _now() -> float:
     return time.monotonic()
 
 
+def _told(exc: Exception) -> str:
+    """`failure(exc)`; first our own sentence, when the read-back found a store without the write."""
+    if isinstance(exc, substrate.RegistrationNotReadBack):
+        return f"{substrate.NOT_READ_BACK[exc.store]}: {failure(exc)}"
+    return failure(exc)
+
+
 def _retry_step(
     *,
     name: str,
@@ -136,7 +143,7 @@ def _retry_step(
             logger.warning(
                 "saga step %r attempt %d failed (%s); retrying in %.2fs "
                 "(remaining budget %.2fs)",
-                name, attempts, failure(exc), sleep_for, remaining,
+                name, attempts, _told(exc), sleep_for, remaining,
             )
             time.sleep(sleep_for)
             backoff = min(backoff * 2, REGISTER_SAGA_STEP_MAX_BACKOFF_S)
@@ -144,7 +151,7 @@ def _retry_step(
     assert last_exc is not None
     logger.error(
         "saga step %r EXHAUSTED retries after %d attempts: %s",
-        name, attempts, failure(last_exc),
+        name, attempts, _told(last_exc),
     )
     raise last_exc
 
@@ -413,7 +420,7 @@ def run_registration_saga(
             http_code=503,
             reason=(
                 f"Read-back probe failed after both writes claimed "
-                f"success: {failure(exc)}. Both stores "
+                f"success: {_told(exc)}. Both stores "
                 f"compensated; caller can retry."
             ),
             neo4j_written=False,

@@ -7,8 +7,9 @@ reply, the stored step result, the log and stdout.
 
 THE SEAL reads the syntax tree of every module in `agent_fleet/mesh_registrar/`. An exception caught
 `as e`, or a name that is assigned it, also by way of another name or at module level, may be read
-only inside `failure(...)` or `type(...)`, in a plain `raise e`, in `raise ... from e`, or to assign it
-to a name. Any `.exception(...)` call, `exc_info` and the calls that hand out a traceback are not
+only inside `failure(...)`, `type(...)` or `isinstance(...)`, in a plain `raise e`, in
+`raise ... from e`, or to assign it to a name. `_told(...)` is allowed too, and its own parameter is
+followed in the same way: it may also look its `store` up in our table of sentences. Any `.exception(...)` call, `exc_info` and the calls that hand out a traceback are not
 allowed.
 
 WHAT THE SEAL DOES NOT FOLLOW: an exception's text put on an attribute or in a container and read
@@ -22,6 +23,7 @@ import asyncio
 import logging
 import re
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,6 +40,7 @@ HOST, VALUE = "store.planted.example", "planted-value-7f3a"
 TEXT = f"could not reach {HOST}:7687 as {VALUE}"
 MARK = re.compile(r"reason=[a-z_]+ type=_StoreDown sha8=[0-9a-f]{8}")
 TOLD = re.compile(MARK.pattern + r"\. ")  # a reply's sentence ends at the hash: no setting is named there
+PROBE = substrate.probe_both_stores  # the real one: the `steps` fixture replaces it
 MANIFEST = {"name": "engine_x", "verb_iri": "mesh:x", "input_uri": "mesh:In", "output_uri": "mesh:Out",
             "endpoint_url": "http://engine-x:8000/x", "owner_persona": "AUDITOR"}
 
@@ -111,6 +114,39 @@ def test_a_failed_step_is_told_without_its_text(steps, register, step, words):
     assert re.search(rf"EXHAUSTED retries after [1-9]\d* attempts: {MARK.pattern}", said)
 
 
+LACKS = [
+    ("graph", "the graph store has no edge for the new verb"),
+    ("vector", "the vector store has no Predicate row for the new verb"),
+]
+
+
+@pytest.fixture()
+def lacking(steps, monkeypatch):
+    """The real read-back, over two stores of which one does not hold the write."""
+    def without(store):
+        found = SimpleNamespace(single=lambda: None if store == "graph" else {"provider": "x"})
+        driver = SimpleNamespace(session=lambda: nullcontext(SimpleNamespace(run=lambda *_a, **_k: found)))
+        monkeypatch.setattr(substrate, "_predicate_row_exists", lambda *_a: store != "vector")
+        monkeypatch.setattr(substrate, "probe_both_stores", lambda **kw: PROBE(**{**kw, "driver": driver}))
+    return without
+
+
+@pytest.mark.parametrize("store, sentence", LACKS, ids=[s for s, _ in LACKS])
+def test_a_read_back_that_disagrees_names_the_store_that_lacks_the_write(lacking, register, monkeypatch, store, sentence):
+    """In the reply, the stored result and both log lines; the verb, the classes and the ids are hashed."""
+    lacking(store)
+    told = rf"{sentence}: reason=error type=RegistrationNotReadBack sha8=[0-9a-f]{{8}}"
+    whole = (rf"Read-back probe failed after both writes claimed success: {told}\. "
+             r"Both stores compensated; caller can retry\.")
+    reply, said = register()
+    assert reply.status_code == 503
+    assert re.fullmatch(whole, reply.json()["detail"]["reason"]), reply.text
+    assert re.search(rf"'probe_both_stores' attempt 1 failed \({told}\); retrying in", said), said
+    assert re.search(rf"'probe_both_stores' EXHAUSTED retries after [1-9]\d* attempts: {told}$", said, re.M), said
+    _, stored = _through_restate(monkeypatch)
+    assert re.fullmatch(whole, stored["reason"]), stored
+
+
 def test_a_saga_that_crashes_is_told_without_its_text(steps, register, monkeypatch):
     monkeypatch.setattr(mr, "_run_saga", _raise)
     reply, said = register()
@@ -178,11 +214,9 @@ class _Journal:
         return self.stored[name]
 
 
-@pytest.mark.parametrize("step, words", FAILS, ids=[s for s, _ in FAILS])
-def test_the_step_restate_stores_holds_no_text(steps, monkeypatch, step, words):
-    """The saga's failure is the RESULT of a step that succeeded, so Restate keeps it."""
+def _through_restate(monkeypatch):
+    """One registration through the Restate handler: every stored step, and the saga's."""
     monkeypatch.setitem(sys.modules, "main", mr)  # the image's flat layout, and the handler's first try
-    steps(step)
     request = {k: MANIFEST[k] for k in ("verb_iri", "input_uri", "output_uri", "endpoint_url")}
     request["tool_urn"] = "urn:x"
     journal = _Journal(v2_restate._make_registration_key("mesh:x", "urn:x"))
@@ -190,8 +224,16 @@ def test_the_step_restate_stores_holds_no_text(steps, monkeypatch, step, words):
     returned = asyncio.run(handler(journal, request))
     stored = journal.stored[v2_restate.SAGA_STEP_NAME]
     assert stored == returned and stored["http_code"] == 503
+    return journal.stored, stored
+
+
+@pytest.mark.parametrize("step, words", FAILS, ids=[s for s, _ in FAILS])
+def test_the_step_restate_stores_holds_no_text(steps, monkeypatch, step, words):
+    """The saga's failure is the RESULT of a step that succeeded, so Restate keeps it."""
+    steps(step)
+    kept, stored = _through_restate(monkeypatch)
     assert stored["reason"].startswith(words) and TOLD.match(stored["reason"], len(words))
-    _clean(repr(journal.stored))
+    _clean(repr(kept))
 
 
 # ── the substrate's own lines ────────────────────────────────────────────────────────────────
@@ -229,18 +271,26 @@ def test_a_store_that_did_not_answer_keeps_that_reason(outcome, reason):
 # ── the seal ─────────────────────────────────────────────────────────────────────────────────
 
 MODULES = sorted((ROOT / "agent_fleet" / "mesh_registrar").glob("*.py"))
-ALLOWED = {"failure", "type"}
+TELLER = "_told"
+ALLOWED = {"failure", "type", "isinstance", TELLER}
 TRACEBACKS = {"print_exc", "format_exc", "print_exception", "format_exception", "exc_info"}
 
 
+def _tail(node: ast.AST) -> str:
+    return node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", "")
+
+
 def _called(node: ast.Call) -> str:
-    return node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+    return _tail(node.func)
 
 
 def _reads(node: ast.AST, names: set[str]):
     """Lines under `node` that read one of `names` where its text could come out."""
     if isinstance(node, ast.Call) and _called(node) in ALLOWED:
         return
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Attribute) and node.slice.attr == "store" \
+            and isinstance(node.slice.value, ast.Name) and _tail(node.value) == "NOT_READ_BACK":
+        return  # a key into our own sentences
     if isinstance(node, ast.Raise):
         if node.exc is not None and not isinstance(node.exc, ast.Name):
             yield from _reads(node.exc, names)
@@ -283,6 +333,9 @@ def text_sites(source: str) -> list[int]:
         tree = ast.parse(source)
         for scope in [n for n in ast.walk(tree) if isinstance(n, kind)]:
             nodes = list(_own(scope))
+            if getattr(scope, "name", "") == TELLER:
+                given = _names_given(nodes, {a.arg for a in ast.walk(scope.args) if isinstance(a, ast.arg)})
+                found.update(line for stmt in scope.body for line in _reads(stmt, given))
             for arm in [n for n in nodes if isinstance(n, ast.ExceptHandler) and n.name]:
                 found.update(line for stmt in arm.body for line in _reads(stmt, {arm.name}))
                 held = _names_given(list(ast.walk(arm)), {arm.name}) - {arm.name}
@@ -335,6 +388,14 @@ def test_control_a_planted_line_is_seen(planted):
 def test_control_a_name_kept_at_import_is_seen(read):
     assert text_sites(AT_IMPORT + read)
     assert not text_sites(AT_IMPORT + read.replace("print", "failure").replace("str", "failure"))
+
+
+@pytest.mark.parametrize("line, seen", [
+    ("return failure(x)", False), ("return f'{ours.NOT_READ_BACK[x.store]}: {failure(x)}'", False),
+    ("return str(x)", True), ("return f'{x.store}'", True), ("y = x\n  return f'{y}'", True),
+    ("return OTHER[x.store]", True)])
+def test_control_the_seal_reads_the_function_that_tells(line, seen):
+    assert bool(text_sites(f"def {TELLER}(x):\n  {line}")) is seen
 
 
 @pytest.mark.parametrize("fine", [

@@ -226,6 +226,24 @@ class RegistrarStoreRefused(RuntimeError):
         super().__init__(f"{what}: {outcome}: {detail} {self.context}")
 
 
+#: What a line says when the read-back finds a store without the write, by store.
+NOT_READ_BACK = {
+    "graph": "the graph store has no edge for the new verb",
+    "vector": "the vector store has no Predicate row for the new verb",
+}
+
+
+class RegistrationNotReadBack(RuntimeError):
+    """The read-back was answered, and one store does not hold the write.
+
+    ``store`` is a key of `NOT_READ_BACK`: a line names the store from it, never from the message.
+    """
+
+    def __init__(self, message: str, *, store: str):
+        self.store = store
+        super().__init__(message)
+
+
 def _raise_unless_applied(what: str, result: MeshWriteResult, **context: Any) -> None:
     """Exceptions PROPAGATE here (module docstring) — a write result is turned back into one."""
     if not result.applied:
@@ -1269,11 +1287,12 @@ def probe_both_stores(
             tool_urn=tool_urn,
         ).single()
     if n_rec is None:
-        raise RuntimeError(
+        raise RegistrationNotReadBack(
             f"probe_both_stores: Neo4j has no edge for "
             f"({input_uri})-[{verb_iri} tool_urn={tool_urn}]->({output_uri}). "
             f"The merge claimed success but the read-back disagrees — saga "
-            f"will compensate."
+            f"will compensate.",
+            store="graph",
         )
 
     # Weaviate side.
@@ -1289,11 +1308,12 @@ def probe_both_stores(
     )
     # Read through the writer's `has`: the row's existing key is the id (`_predicate_row_id`).
     if not _predicate_row_exists(weaviate_client, str(deterministic_uuid)):
-        raise RuntimeError(
+        raise RegistrationNotReadBack(
             f"probe_both_stores: Weaviate has no Predicate row for "
             f"verb_iri={verb_iri!r} input_uri={input_uri!r} "
             f"(uuid={deterministic_uuid}). The upsert claimed success "
-            f"but the read-back disagrees — saga will compensate."
+            f"but the read-back disagrees — saga will compensate.",
+            store="vector",
         )
 
     return {
