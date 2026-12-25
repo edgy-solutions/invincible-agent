@@ -23,7 +23,6 @@ import asyncio
 import logging
 import re
 import sys
-from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -129,7 +128,11 @@ LACKS = "reason=error type=RegistrationNotReadBack sha8=[0-9a-f]{8}"
 READ_BACK = {  # the store, what its read does, and what every line says
     "graph lacks it": ("graph", "empty", f"the graph store has no edge for the new verb: {LACKS}"),
     "vector lacks it": ("vector", "empty", f"the vector store has no Predicate row for the new verb: {LACKS}"),
-    "graph is silent": ("graph", SILENT, f"the graph store could not be read back: {re.escape(v2_saga.failure(SILENT))}"),
+    "graph is silent": ("graph", "unreachable", "the graph store could not be read back: "
+                        "reason=unreachable type=RegistrarStoreRefused sha8=[0-9a-f]{8}"),
+    "graph refuses": ("graph", "failed", "the graph store could not be read back: "
+                      "reason=error type=RegistrarStoreRefused sha8=[0-9a-f]{8}"),
+    "graph raises": ("graph", SILENT, f"the graph store could not be read back: {re.escape(v2_saga.failure(SILENT))}"),
     "graph answers an error": ("graph", REFUSED,
                                f"the graph store could not be read back: {re.escape(v2_saga.failure(REFUSED))}"),
     "vector raises": ("vector", SILENT, f"the vector store could not be read back: {re.escape(v2_saga.failure(SILENT))}"),
@@ -151,17 +154,17 @@ def read_back(steps, monkeypatch):
                 raise how
             return how
 
-        def single():
-            row = read("graph", {"provider": "x"})
-            return None if row == "empty" else row
+        def edge_payloads(*_a, **_k):
+            return SimpleNamespace(outcome=read("graph", "answered"), detail=TEXT,
+                                   rows=[{"payload": {"provider": "x"}}])
 
-        found = SimpleNamespace(single=single)
-        driver = SimpleNamespace(session=lambda: nullcontext(SimpleNamespace(run=lambda *_a, **_k: found)))
+        edges = SimpleNamespace(edge_payloads=edge_payloads)
         writer = SimpleNamespace(
             has=lambda *_a, **_k: SimpleNamespace(outcome=read("vector", "answered"), detail=TEXT))
         monkeypatch.setattr(substrate, "registrar_initiator", object)
         monkeypatch.setattr(substrate, "_predicate_writer", lambda _c: writer)
-        monkeypatch.setattr(substrate, "probe_both_stores", lambda **kw: PROBE(**{**kw, "driver": driver}))
+        monkeypatch.setattr(substrate, "_writer", lambda _driver, _family: edges)
+        monkeypatch.setattr(substrate, "probe_both_stores", PROBE)
     return failing
 
 
@@ -418,6 +421,7 @@ PLANTED = {
     "exc_info": "logger.error('failed', exc_info=True)",
     "in a new exception": "raise RuntimeError(f'failed: {e}') from e",
     "a second local": "a = e\n  b = a\n  print(b)",
+    "a third local": "a = e\n  b = a\n  c = b\n  print(c)",
     "another logger's exception": "audit.exception('failed')",
 }
 AT_IMPORT = "why = None\ntry:\n  g()\nexcept Exception as e:\n  why = e\n"

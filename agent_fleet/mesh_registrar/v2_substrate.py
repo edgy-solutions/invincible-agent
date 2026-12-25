@@ -1264,13 +1264,10 @@ def evict_undeployed_frontend_versions(
 # Read-back probe — the gateway's own postcondition test
 # ---------------------------------------------------------------------------
 
-_PROBE_NEO4J_CYPHER = """
-MATCH (s:OntologyClass {uri: $input_uri})-[r]->(o:OntologyClass {uri: $output_uri})
-WHERE r.iri = $verb_iri AND r._tool_urn = $tool_urn
-RETURN r.endpoint_url AS endpoint_url, r.provider AS provider,
-       r.timeout_s AS timeout_s
-LIMIT 1
-"""
+#: What the Neo4j half reads back off the edge it wrote, and reports in the saga's `probe`. Every
+#: name is always a key of the report: a field the edge does not carry reads `None`, as the probe's
+#: own Cypher used to return it, though `edge_payloads` leaves it out of the payload.
+_PROBE_EDGE_FIELDS = ("endpoint_url", "provider", "timeout_s")
 
 
 def probe_both_stores(
@@ -1291,17 +1288,28 @@ def probe_both_stores(
     store is missing the row — that's the "saga claims success but the
     substrate disagrees" failure mode the read-back probe exists to
     catch BEFORE returning 200 to the caller.
+
+    THE NEO4J HALF READS THROUGH THE WRITER THAT WROTE THE EDGE: `edge_payloads` on the
+    predicate-edge family, under the edge's whole identity `(subject, verb, object, key)`, as the
+    registrar's delegate (`registrar_initiator`), as the Weaviate half reads. It matches the
+    relationship type the write creates and the compensation deletes. A read that could not be
+    asked (`unreachable`, `failed`) RAISES, as the driver's own exception used to, and the saga's
+    step retries it; only `empty` is "the read-back disagrees".
     """
     # Neo4j side
-    with _reading_back("graph"), driver.session() as session:
-        n_rec = session.run(
-            _PROBE_NEO4J_CYPHER,
-            input_uri=input_uri,
-            output_uri=output_uri,
-            verb_iri=verb_iri,
-            tool_urn=tool_urn,
-        ).single()
-    if n_rec is None:
+    who = registrar_initiator()
+    scope = EdgeIdentityFilter(subject=input_uri, verb=verb_iri, object=output_uri, key=tool_urn)
+    with _reading_back("graph"):
+        read = _writer(driver, PREDICATE_EDGE_FAMILY).edge_payloads(
+            who, identity_filter=scope, fields=list(_PROBE_EDGE_FIELDS),
+        )
+        if read.outcome not in ("answered", "empty"):
+            raise RegistrarStoreRefused(
+                "probe_both_stores(neo4j read-back)", outcome=read.outcome, detail=read.detail,
+                context={"verb_iri": verb_iri, "tool_urn": tool_urn},
+            )
+    rows = list(read.rows) if read.outcome == "answered" else []
+    if not rows:
         raise RegistrationNotReadBack(
             f"probe_both_stores: Neo4j has no edge for "
             f"({input_uri})-[{verb_iri} tool_urn={tool_urn}]->({output_uri}). "
@@ -1333,7 +1341,8 @@ def probe_both_stores(
             store="vector",
         )
 
+    payload = rows[0]["payload"]
     return {
-        "neo4j": dict(n_rec),
+        "neo4j": {f: payload.get(f) for f in _PROBE_EDGE_FIELDS},
         "weaviate_uuid": str(deterministic_uuid),
     }
