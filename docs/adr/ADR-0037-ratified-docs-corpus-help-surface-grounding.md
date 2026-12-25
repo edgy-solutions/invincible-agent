@@ -358,9 +358,9 @@ This is the **help/explanation** surface (docs that describe the system). It is 
 
 ## Open questions
 
-1. ~~**`internal/DOCS` graph class**~~ — **RESOLVED 2026-08-15 by a read of `setup/prime_databases.py:605-661`. The question contained a false premise and the answer is the opposite of what it assumed.**
+1. ~~**`internal/DOCS` graph class**~~ — **RESOLVED 2026-08-15 by a read of `setup/prime_databases.py::clear_ontology_graphs`. The question contained a false premise and the answer is the opposite of what it assumed.**
 
-   **"Manifest-class, never prime-wiped" is not a state this system has** — the CRITICAL INVARIANT at `prime_databases.py:617` makes the two mutually exclusive:
+   **"Manifest-class, never prime-wiped" is not a state this system has** — the CRITICAL INVARIANT in that function's docstring makes the two mutually exclusive:
 
    > *drop ONLY graphs the manifest can REPRODUCE — the per-domain vocabulary graphs `http://internal/{DOMAIN}` for each distinct domain in `CANONICAL_TTL_MANIFEST`. Do NOT glob `http://internal/*`.*
 

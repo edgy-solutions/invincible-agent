@@ -122,6 +122,12 @@ try:
 except IndexError:
     pass  # Running in CNB container — baml_client is already in /workspace/
 
+# Before the generated client: BAML prints every prompt and reply to the service log unless this runs first.
+try:
+    from utils import model_library_log  # noqa: F401
+except ImportError:
+    from agent_fleet.utils import model_library_log  # noqa: F401
+
 from baml_client.types import AgentResponse, AgentStatus, AgentTask, BPMNInterviewState, TopologyUI  # noqa: E402
 from baml_client import b  # noqa: E402
 

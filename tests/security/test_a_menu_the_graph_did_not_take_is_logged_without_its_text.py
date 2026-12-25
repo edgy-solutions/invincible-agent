@@ -98,7 +98,7 @@ def test_a_registrar_that_cannot_be_reached_is_named_by_type(register):
 
 def test_a_call_that_raises_is_named_by_type(register, monkeypatch):
     monkeypatch.setenv("MESH_REGISTRAR_SDK_MAX_ATTEMPTS", TEXT)  # the transport itself raises on it
-    whole = f"ValueError: invalid literal for int() with base 10: {TEXT!r}"
+    whole = _whole(None, f"registrar unreachable: ValueError: invalid literal for int() with base 10: {TEXT!r}")
     assert _failure(register((200, ""))) == {
         "subject_uri": SUBJECT, "reason_class": "gateway-unreachable",
         "detail": f"type=ValueError sha8={sha8(whole)}"}
@@ -108,6 +108,12 @@ def test_another_status_has_no_type(register):
     whole = _whole(503, "registrar 503 after 1 attempt(s)")
     assert _failure(register((503, TEXT))) == {
         "subject_uri": SUBJECT, "reason_class": "gateway-unreachable", "detail": f"sha8={sha8(whole)}"}
+
+
+@pytest.mark.parametrize("detail", [f"svc_probe: {TEXT}", f"ValueError: {TEXT}", "svc_probe"])
+def test_a_detail_without_the_prefix_has_no_type(detail):
+    assert gateway._registration_failure("gateway-unreachable", detail) == {
+        "reason_class": "gateway-unreachable", "detail": f"sha8={sha8(detail)}"}
 
 
 def test_the_control_a_menu_that_lands_logs_no_failure(register):
