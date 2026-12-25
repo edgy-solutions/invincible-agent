@@ -1,8 +1,9 @@
 """The Neo4j reader behind `fixed_walks.PieceGraph`: pieces and their edges, read and not judged.
 
-Page B (`docs/architecture/manuals-and-playbooks-read-side.md` §5, step 3). NOTHING CALLS THIS YET:
-no route, no engine wiring. It reads UNGATED pieces, so its only caller is `fixed_walks.walk`, which
-asks the gate about every piece before anything leaves.
+Page B (`docs/architecture/manuals-and-playbooks-read-side.md` §5, step 3). Engine E's
+`manual_walks.py` is the one module that builds it, behind a switch that is off. It reads UNGATED
+pieces, so its only caller is `fixed_walks.walk`, which asks the gate about every piece before
+anything leaves.
 
 THE STORE HOLDS NO PIECE TODAY. doc-tools extracts them and writes none
 (`doc-tools/docs/contracts/playbook-structure.md` §12). So the names below come from two places:
@@ -11,7 +12,7 @@ THE STORE HOLDS NO PIECE TODAY. doc-tools extracts them and writes none
   it `piece_id`; this reads `id`, as on the nodes its plugins write. The writer has not chosen;
 * edge names are the ones doc-tools' plugins write, where one exists. `PROPOSED` lists the names it
   has never written, and `CONTAINS_STEP` from a step to its sub-step is a proposal too. They are
-  ruled with the writer's contract change, and THIS IS CHECKED AGAINST THAT BEFORE IT IS WIRED.
+  ruled with the writer's contract change, and THIS IS CHECKED AGAINST THAT BEFORE IT IS SWITCHED ON.
 
 A READ THAT CANNOT BE TRUSTED RAISES. A failed read, or a neighbour whose kind cannot be told, is
 never an empty list: a step served without its warning reads exactly like a step that has none. The
@@ -19,8 +20,8 @@ errors name no id, no title and no store text, because the piece may be one the 
 
 EVERY EDGE IS ONE HOP. The walk never goes on from a piece the gate withheld. A chain followed inside
 one statement would pass through such a piece unasked, and serve a sub-step without the withheld step
-it belongs to or that step's warning. So a sub-step is reached by asking its own step. `fixed_walks`
-does not do that yet, and shows no sub-step until it does: IT MUST BEFORE THIS IS WIRED.
+it belongs to or that step's warning. So a sub-step is reached by asking its own step. Until
+`fixed_walks` does that, no sub-step is shown, and `manual_walks.py` stays off whatever it is set to.
 
 `source` ON A `Piece` IS THE ROW'S `doc_id`, NOT ITS `source`. The gate asks `can_read` about the
 document's asset (page B §2); the row's `source` is the repository it came from.

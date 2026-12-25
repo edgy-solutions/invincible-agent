@@ -339,8 +339,8 @@ def test_the_proposed_names_are_the_ones_the_module_uses():
     assert pg.PROPOSED < used
 
 
-def test_nothing_calls_the_reader_yet():
-    """Page B step 3 wires it in engine E, with the gate and the ledger, in its own PR."""
+def test_only_engine_es_gated_walk_builds_the_reader():
+    """It reads ungated pieces. A second caller is a second gate to check: see manual_walks.py."""
     root = pathlib.Path(pg.__file__).resolve().parents[2]
     users = []
     for top in ("agent_fleet", "src"):
@@ -351,4 +351,4 @@ def test_nothing_calls_the_reader_yet():
             for node in ast.walk(ast.parse(text)):
                 if isinstance(node, (ast.Import, ast.ImportFrom)) and "piece_graph" in ast.dump(node):
                     users.append(path.relative_to(root).as_posix())
-    assert users == []
+    assert set(users) == {"agent_fleet/neo4j_expert/manual_walks.py"}

@@ -613,6 +613,19 @@ services:
         class: delegates
         justification: "verbatim proxy; per-node can_read gate lives one hop down in service.py fetch_content (ENABLE_AGENTIC_AUTH)"
       - method: POST
+        path: /manual_walk
+        identity: "user_email from the body, not bound to the verified caller (blank is a 400)"
+        gate: can_read
+        exposes: gated-content
+        consumers: [none-found]
+        class: gated
+        justification: >-
+          OFF by default (MANUAL_WALKS_ENABLED): a 404 that asks neither the store nor the
+          authorizer. On, manual_walks.py asks can_read for every piece's document and does not
+          follow ENABLE_AGENTIC_AUTH. An authorizer outage is a 503. An entry that is absent,
+          withheld or of the wrong kind gets one and the same 404. Binding user_email to the
+          verified caller is a condition of switching it on.
+      - method: POST
         path: /resolve_dmc
         identity: none
         gate: none
