@@ -7338,15 +7338,15 @@ RETURN DISTINCT
     'universal'                   AS compatibility
 """
 
-# THE THREE LEGS, SPLIT WHERE THE STATEMENT JOINS THEM. With `COMPATIBLE_VERBS_VIA_MESH` on, LEG 1
-# is read through `MeshGraph.verbs_for` (whose statement the conformance test holds equal to
-# `_COMPAT_LEGS[0]`) and LEGs 2 and 3 run as written here. Split rather than re-declared, so the
-# flag-off statement above stays the only text either path runs.
+# THE THREE LEGS, SPLIT WHERE THE STATEMENT JOINS THEM. With `COMPATIBLE_VERBS_VIA_MESH` on, all
+# three are read through `MeshGraph.verbs_for`, in one statement. The conformance test holds the
+# adapter's legs equal to these, comments stripped, but for LEG 3's `hops`: the adapter returns
+# `None` there and `_compat_rows_via_mesh_sync` maps it to `UNREACHABLE`, which is what the text
+# above writes on that line. This module runs the text above only with the switch off.
 _COMPAT_LEGS = _FIND_COMPAT_VERBS_CYPHER.split("\nUNION ALL\n")
-_COMPAT_LEGS_AFTER_COVERAGE = "\nUNION ALL\n".join(_COMPAT_LEGS[1:])
 
-#: `/find_compatible_verbs` through the mesh interfaces: LEG 1 via `MeshGraph.verbs_for` as the
-#: person the request names in `on_behalf_of`. ON by default: every
+#: `/find_compatible_verbs` through the mesh interfaces: all three legs via `MeshGraph.verbs_for`
+#: as the person the request names in `on_behalf_of`. ON by default: every
 #: caller of the route now hands the person down (the seal derives the callers and holds each to
 #: it), so the 400 for a request with no person is reached only by a caller that is itself wrong.
 #: LEG 3 reads the node flag on both paths (ruling 2026-10-17), so the pool gains `mesh:explain`
@@ -7361,8 +7361,8 @@ COMPATIBLE_VERBS_VIA_MESH = os.getenv(
 def _compat_rows_via_mesh_sync(
     subject_uri: str, max_hops: int, on_behalf_of: str
 ) -> tuple[list[dict], str]:
-    """The flag-on rows: LEG 1 from `Neo4jGraph.verbs_for`, LEGs 2 and 3 from the incumbent
-    statement, every read as the person. Blocking; call via a thread.
+    """The flag-on rows: all three legs from `Neo4jGraph.verbs_for`, one read, as the person.
+    Blocking; call via a thread.
 
     THREE PLACES THIS DIFFERS FROM THE FLAG-OFF ROUTE, each a refusal or a 5xx, never a
     different list:
@@ -7372,8 +7372,14 @@ def _compat_rows_via_mesh_sync(
        provenance nobody can be asked about. The incumbent route takes no identity at all.
     2. **The hop bound.** `verbs_for` walks `_VERBS_FOR_HOP_BOUNDS`; the incumbent clamps to
        0..10. A `max_hops` outside the bound is a 400 naming it, not a quiet clamp.
-    3. **The 503.** `failed` and `unreachable` from `verbs_for`, or a raise from the LEG 2/3
-       statement, is a 503, not the incumbent's 500. Both are 5xx to every caller.
+    3. **The 503.** `failed` and `unreachable` from `verbs_for` is a 503, not the incumbent's
+       500. Both are 5xx to every caller.
+
+    ONE PLACE IT IS MADE THE SAME. `verbs_for` reports a LEG 3 row's `hops` as `None`: the verb was
+    admitted by the referent's flag and never walked to. The incumbent statement writes
+    `UNREACHABLE` on that row and everything after this function ranks against it, so the `None`
+    becomes `UNREACHABLE` HERE, for `'universal'` rows only. Left unmapped, the response model's
+    `int(hops or 0)` would read it as distance ZERO, the closest possible verb.
     """
     person = (on_behalf_of or "").strip()
     if not person:
@@ -7395,33 +7401,18 @@ def _compat_rows_via_mesh_sync(
             ),
         )
     initiator = Initiator(subject=person, kind="person")
-    coverage = Neo4jGraph(driver=_NEO4J_DRIVER).verbs_for(initiator, subject_uri, max_hops=max_hops)
-    if coverage.outcome in ("failed", "unreachable"):
-        _failure_log.error("[Engine O] verbs_for did not answer: Neo4jGraph %s", read_failure(coverage, "NEO4J_URI"))
+    answer = Neo4jGraph(driver=_NEO4J_DRIVER).verbs_for(initiator, subject_uri, max_hops=max_hops)
+    if answer.outcome in ("failed", "unreachable"):
+        _failure_log.error("[Engine O] verbs_for did not answer: Neo4jGraph %s", read_failure(answer, "NEO4J_URI"))
         raise HTTPException(
             status_code=503,
-            detail=f"MeshGraph.verbs_for did not answer: {read_reason(coverage)}",
+            detail=f"MeshGraph.verbs_for did not answer: {read_reason(answer)}",
         )
-    cypher = (
-        _COMPAT_LEGS_AFTER_COVERAGE
-        .replace("$MAXHOPS$", str(max_hops))
-        .replace("$UNREACHABLE$", str(UNREACHABLE))
-    )
-    try:
-        with _NEO4J_DRIVER.session() as session:
-            rest = [
-                dict(r)
-                for r in session.run(
-                    cypher, subject_uri=subject_uri
-                )
-            ]
-    except Exception as exc:  # noqa: BLE001 - the substrate's failure, whatever shape it takes
-        _failure_log.error("[Engine O] Neo4j compatibility query (LEGs 2 and 3) failed: %s", failure(exc, "NEO4J_URI"))
-        raise HTTPException(
-            status_code=503, detail=f"Neo4j compatibility query (LEGs 2 and 3) failed: {failure_reason(exc)}"
-        ) from exc
-    executed = "// LEG 1: MeshGraph.verbs_for, as the person\nUNION ALL\n" + cypher
-    return [dict(r) for r in (coverage.rows or [])] + rest, executed
+    rows = [dict(r) for r in (answer.rows or [])]
+    for row in rows:
+        if row.get("compatibility") == "universal" and row.get("hops") is None:
+            row["hops"] = UNREACHABLE
+    return rows, "// LEGs 1, 2 and 3: MeshGraph.verbs_for, as the person, one statement"
 
 
 @app.post("/find_compatible_verbs", response_model=FindCompatibleVerbsResponse)
