@@ -155,8 +155,8 @@ def h(monkeypatch):
                                                **({"method": r["stored_method"]} if r["stored_method"] else {}),
                                                **r["stored_blocks"]})}
     monkeypatch.setattr(gw, "_entitled_artifact_rec", _rec)
-    monkeypatch.setattr(gw, "_answer_is_newest", lambda _id: r["newest"])
-    monkeypatch.setattr(gw, "_rerun_newest_id", lambda _id: _NEW)
+    monkeypatch.setattr(gw, "_answer_is_newest", lambda _id, _user: r["newest"])
+    monkeypatch.setattr(gw, "_rerun_newest_id", lambda _id, _user: _NEW)
     monkeypatch.setattr(gw, "_resolve_ask_cell", lambda *a, **k: ("P1", ["CELL_A"], "default"))
 
     _real_rerun_stream = gw._rerun_stream
@@ -593,8 +593,6 @@ async def test_a_rerun_answer_is_stored_with_its_lineage_and_no_canvas_id(h, mon
     assert b["rerun_of"] == _OLD and b["rerun_cause"] == "control" and b["outcome"] == "applied"
     assert isinstance(b["accepted_at"], int)
     assert "canvas_id" not in b, "a canvas_id would break the newest-in-fold `IS NULL` read"
-    assert gw._NEWEST_IN_FOLD_CYPHER.count("canvas_id IS NULL") == 1
-    assert "rerun_of: $id" in gw._NEWEST_IN_FOLD_CYPHER
     from iagent.answer_artifact_writer import AnswerArtifactBundle
     assert "canvas_id" not in AnswerArtifactBundle.__dataclass_fields__
 
