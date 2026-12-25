@@ -13649,6 +13649,20 @@ async def _dispatch_answer_artifact(bundle: dict) -> None:
 # ══════════════════════════════════════════════════════════
 
 
+#: The exception's type, where it follows ``Detail: registrar unreachable: ``. Any other detail gives no type.
+_TYPE_OF_A_FAILED_CALL = re.compile(r"Detail: registrar unreachable: ([A-Za-z_]\w*)(?:: |$)")
+
+
+def _registration_failure(reason_class: str, detail: str) -> dict:
+    """What the log says of a capability the graph did not take: the class, the type if a call failed,
+    and the sha8 of the detail. The detail repeats the registrar's or the transport's own text."""
+    from agent_fleet.utils.failure_text import sha8
+    # Only a failed call has a type. A refusal's words are the registrar's, so none is read from them.
+    kind = _TYPE_OF_A_FAILED_CALL.search(detail) if reason_class == "gateway-unreachable" else None
+    said = f"type={kind[1]} " if kind else ""
+    return {"reason_class": reason_class, "detail": f"{said}sha8={sha8(detail)}"}
+
+
 def _emit_menu_to_registrar(registrar_url: str, frontend_id: str, frontend_version: str | None,
                           admitted: list[dict]) -> tuple[int, list]:
     """Emit each admitted capability to the registrar (SYNC HTTP: run it off the event loop).
@@ -13712,7 +13726,7 @@ def _emit_menu_to_registrar(registrar_url: str, frontend_id: str, frontend_versi
             _graph_registered += 1
         else:
             _graph_failed.append({"subject_uri": _c.get("subject_uri"),
-                                  "reason_class": _outcome[0], "detail": _outcome[1][:200]})
+                                  **_registration_failure(*_outcome)})
     return _graph_registered, _graph_failed
 
 
