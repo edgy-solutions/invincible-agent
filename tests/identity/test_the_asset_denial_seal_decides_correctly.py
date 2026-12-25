@@ -5,6 +5,7 @@ REAL `_project_access_denied` (the gateway's projection) and central-gateway's t
 the format string in the pinned dag-tools' own source, and checks that:
   - every config row passes the rail preflight read from the real `policy/` files (and that the
     preflight is not vacuous: a swapped pair is refused);
+  - the installed dag-tools is the version of the central-gateway image that the chart deploys;
   - the seal's Python names no value the config holds (a read of the config, with a positive
     control proving the scan can find one);
   - `orchestrate` with no `extra_body` sends exactly {"message", "session_id"}.
@@ -13,7 +14,9 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import copy
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -58,6 +61,32 @@ def _ticket_format() -> str:
 
 
 TICKET_FORMAT = _ticket_format()
+CHART = os.path.join(ROOT, "helm", "invincible-agent")
+
+
+def _values(name: str) -> dict:
+    with open(os.path.join(CHART, name), encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
+def _other_gateway(installed: str, base: dict, overlay: dict) -> str | None:
+    """Why the deployed central-gateway is not the installed dag-tools, or None if it is.
+
+    The chart deploys the image by the digest in `global.imageDigests`, so `centralGateway.image.tag` says
+    nothing. The version is the digest's row in `global.imageDigestTags`; the release job checks that pair."""
+    layers = (base, overlay)
+    image: dict = {}
+    for layer in layers:
+        image |= (layer.get("centralGateway") or {}).get("image") or {}
+    if image.get("digest"):
+        return "centralGateway.image names its own digest, and no row records that digest's version"
+    key = f"{image.get('registry') or base['global']['imageRegistry']}/{image['repository']}"
+    version = None
+    for layer in layers:
+        rows = layer.get("global") or {}
+        if key in (rows.get("imageDigests") or {}):   # a new digest needs its own row
+            version = (rows.get("imageDigestTags") or {}).get(key)
+    return None if version == installed else f"the chart deploys {key} {version}, and dag-tools {installed} is installed"
 
 
 def sha8(text: str) -> str:
@@ -294,6 +323,54 @@ def test_the_seals_source_holds_no_value_the_config_holds():
     # positive control: the same scan DOES find a config value when one is present
     assert _leaks(source + "\n# " + CASE["denied_subject"], config) == [CASE["denied_subject"]]
     assert _leaks(source, config) == []
+
+
+# ---------------------------------------------------------------- the format is the deployed gateway's
+
+INSTALLED = importlib.metadata.version("edgy-dag-tools")
+GATEWAY = "ghcr.io/edgy-solutions/dag-tools/central-gateway"
+
+
+@pytest.mark.parametrize("overlay", [None, "values-sandbox.yaml"])
+def test_the_chart_deploys_the_gateway_whose_format_the_tests_read(overlay):
+    assert _other_gateway(INSTALLED, _values("values.yaml"), _values(overlay) if overlay else {}) is None
+
+
+def _base_moved(base, overlay):
+    base["global"]["imageDigestTags"][GATEWAY] = "0.0.1"
+
+
+def _base_row_gone(base, overlay):
+    del base["global"]["imageDigestTags"][GATEWAY]
+
+
+def _own_digest(base, overlay):
+    overlay["centralGateway"] = {"image": {"digest": "sha256:planted"}}
+
+
+def _overlay_digest_without_a_row(base, overlay):
+    overlay["global"] = {"imageDigests": {GATEWAY: "sha256:planted"}}
+
+
+def _overlay_moved(base, overlay):
+    overlay["global"] = {"imageDigests": {GATEWAY: "sha256:planted"}, "imageDigestTags": {GATEWAY: "0.0.1"}}
+
+
+def _another_image(base, overlay):
+    overlay["centralGateway"] = {"image": {"repository": "planted/central-gateway"}}
+
+
+@pytest.mark.parametrize("plant", [_base_moved, _base_row_gone, _own_digest, _overlay_digest_without_a_row,
+                                   _overlay_moved, _another_image])
+def test_a_gateway_of_another_version_is_seen(plant):
+    base, overlay = copy.deepcopy(_values("values.yaml")), {}
+    assert _other_gateway(INSTALLED, base, overlay) is None
+    plant(base, overlay)
+    assert _other_gateway(INSTALLED, base, overlay)
+
+
+def test_a_newer_dag_tools_alone_is_seen():
+    assert _other_gateway("0.0.1", _values("values.yaml"), {})
 
 
 # ---------------------------------------------------------------- orchestrate's body
