@@ -75,13 +75,15 @@ def _no_case_summary_wire(monkeypatch):
 
 @pytest.fixture(scope="session", autouse=True)
 def _the_process_before_any_app():
-    access = logging.getLogger("uvicorn.access")
-    before = (logging.getLogRecordFactory(), sys.excepthook, threading.excepthook, list(access.filters))
+    server = {name: logging.getLogger(name) for name in ("uvicorn.access", "uvicorn.error")}
+    before = (logging.getLogRecordFactory(), sys.excepthook, threading.excepthook)
+    filters = {name: list(log.filters) for name, log in server.items()}
 
     def put_back():
         logging.setLogRecordFactory(before[0])
         sys.excepthook, threading.excepthook = before[1:3]
-        access.filters[:] = before[3]
+        for name, log in server.items():
+            log.filters[:] = filters[name]
     return put_back
 
 

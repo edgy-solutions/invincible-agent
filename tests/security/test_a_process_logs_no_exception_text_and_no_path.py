@@ -38,7 +38,7 @@ APP = '''
 import asyncio, logging, os, sys, threading
 sys.path.insert(0, os.environ["ZQ_REPO"])
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket
 from fastapi.responses import PlainTextResponse
 from agent_fleet.utils.process_log import ProcessLog
 
@@ -69,6 +69,21 @@ async def part(part: str):
     return part
 
 
+@app.get("/numbers/{number:int}")
+async def number(number: int):
+    return "ok"
+
+
+@app.websocket("/live/{part}")
+async def live(ws: WebSocket, part: str, who: str):
+    if who == "zq-status":
+        await ws.send_denial_response(PlainTextResponse("no", status_code=418))
+        return
+    if who == "zq-query":
+        await ws.accept()
+    await ws.close()
+
+
 @app.get("/fails/{part}")
 async def fails(part: str):
     fail(part)
@@ -94,6 +109,17 @@ async def mounted(scope, receive, send):
 
 app.mount("/mounted", mounted)
 
+inner = FastAPI()
+
+
+@inner.get("/in/{part}")
+@app.get("/second/{part}")
+@app.get("/first/{part}")
+async def shared(part: str):
+    return "ok"
+
+app.mount("/sub", inner)
+
 
 @app.middleware("http")
 async def early(request, call_next):
@@ -112,7 +138,7 @@ if __name__ == "__main__":
 COMMAND = {
     "uvicorn, command line": ["-m", "uvicorn", "zq_app:app", "--host", "127.0.0.1", "--port", "{port}"],
     "uvicorn, h11": ["-m", "uvicorn", "zq_app:app", "--host", "127.0.0.1", "--port", "{port}",
-                     "--http", "h11"],
+                     "--http", "h11", "--ws", "wsproto"],
     "uvicorn, from code": ["zq_app.py"],
     "hypercorn": ["-m", "hypercorn", "zq_app:app", "--bind", "127.0.0.1:{port}"],
 }
@@ -154,6 +180,15 @@ class Served:
         except urllib.error.HTTPError as exc:
             return exc.code
 
+    def upgrade(self, path: str) -> int:
+        """Ask for a WebSocket, and give the status of the answer."""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=20) as s:
+            s.sendall((f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\n"
+                       "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+                       "Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==\r\n\r\n").encode())
+            with s.makefile("rb") as answer:
+                return int(answer.readline().split()[1])
+
     def end(self) -> str:
         self.process.terminate()
         self.process.wait(timeout=30)
@@ -185,6 +220,11 @@ ASKED = [  # path, method, status, what the line has in place of the path
     ("/parts/zq-part?who=zq-query", "POST", 405, "POST /parts/{part}"),
     ("/parts/zq-part?who=zq-early", "GET", 403, "GET /parts/{part}"),
     ("/mounted/zq-part?who=zq-query", "GET", 200, "GET /mounted"),
+    # One function serves both, and a third route inside the app mounted at /sub.
+    ("/first/zq-part", "GET", 200, "GET /first/{part}"),
+    ("/second/zq-part", "GET", 200, "GET /second/{part}"),
+    ("/sub/in/zq-part?who=zq-query", "GET", 200, "GET /sub"),
+    ("/sub/none/zq-part?who=zq-query", "GET", 404, "GET /sub"),
     ("/zq-part?who=zq-query", "GET", 404, "GET unmatched"),
     ("/zq-part?who=zq-early", "GET", 403, "GET unmatched"),
     ("/parts/zq-part", "PROPFIND", 405, "other /parts/{part}"),
@@ -203,6 +243,47 @@ def test_a_request_line_has_the_routes_template(serve, server):
     assert lines == [(f"{shown} HTTP/1.1", str(status)) for _, _, status, shown in ASKED], said
 
 
+ATTEMPTS = [  # path, the answer's status, what the line has after the client
+    ("/live/zq-part?who=zq-query", 101, '"WebSocket /live/{part}" [accepted]'),
+    ("/live/zq-part?who=zq-close", 403, '"WebSocket /live/{part}" 403'),
+    ("/live/zq-part?who=zq-status", 418, '"WebSocket /live/{part}" 418'),
+    ("/zq-part?who=zq-query", 403, '"WebSocket unmatched" 403'),
+]
+
+
+@pytest.mark.parametrize("server", UVICORN)
+def test_a_websocket_attempts_line_has_the_routes_template(serve, server):
+    served = serve(server).up()
+    for path, status, _ in ATTEMPTS:
+        assert served.upgrade(path) == status, path
+    said = served.end()
+    assert "zq-" not in said, said
+    assert re.findall(r'127\.0\.0\.1:\d+ - ("WebSocket .*)', said) == [shown for _, _, shown in ATTEMPTS], said
+
+
+@pytest.mark.parametrize("server", UVICORN)
+def test_CONTROL_without_it_the_same_attempts_show_the_path(serve, server):
+    served = serve(server, "without").up()
+    for path, status, _ in ATTEMPTS:
+        assert served.upgrade(path) == status, path
+    said = served.end()
+    for path, _, shown in ATTEMPTS:
+        assert f'"WebSocket {path}" {shown.split()[-1]}' in said, said
+
+
+#: More digits than Python turns into a number, so matching the path to its route raises.
+LONG = "/numbers/" + "7" * 5000
+
+
+@pytest.mark.parametrize("server", UVICORN)
+def test_a_request_whose_line_cannot_have_a_template_is_answered_as_before(serve, server):
+    served = serve(server).up()
+    assert served.get(f"{LONG}?who=zq-early") == 403
+    said = served.end()
+    assert "777" not in said and "zq-" not in said and "Traceback" not in said, said
+    assert '"GET (a path that could not be matched: type=ValueError) HTTP/1.1" 403' in said, said
+
+
 @pytest.mark.parametrize("server", UVICORN)
 def test_CONTROL_without_it_the_same_requests_show_the_path(serve, server):
     served = serve(server, "without").up()
@@ -212,10 +293,23 @@ def test_CONTROL_without_it_the_same_requests_show_the_path(serve, server):
     assert "/parts/zq-part?who=zq-query" in said and "zq-inner-zq-part" in said
 
 
-def test_a_record_in_a_form_it_does_not_know_shows_nothing_of_it():
-    record = logging.LogRecord("uvicorn.access", 20, "x", 1, "%s asked %s", ("me", "/zq-part"), None)
+@pytest.mark.parametrize(("name", "words", "values", "said"), [
+    ("uvicorn.access", "%s asked %s", ("me", "/zq-part"), "a request, logged in a form"),
+    ("uvicorn.error", '%s - "WebSocket %s" %s %s', ("me", "/zq-part", 1, 2), "a request, logged in a form"),
+    ("uvicorn.error", 'me - "WebSocket /zq-part" 403', None, "a request, logged in a form"),
+    ("uvicorn.access", "%s %s %s %s %s", ("me", ["zq"], "/zq-part", "1.1", 200),
+     "a request's log line could not be built: type=TypeError"),
+])
+def test_a_record_in_a_form_it_does_not_know_shows_nothing_of_it(name, words, values, said):
+    record = logging.LogRecord(name, 20, "x", 1, words, values, None)
     assert process_log._RequestLine().filter(record) is True
-    assert "zq" not in record.getMessage()
+    assert record.getMessage().startswith(said) and "zq" not in record.getMessage()
+
+
+def test_the_servers_other_lines_stay():
+    record = logging.LogRecord("uvicorn.error", 20, "x", 1, "Started server process [%d]", (7,), None)
+    assert process_log._RequestLine().filter(record) is True
+    assert record.getMessage() == "Started server process [7]"
 
 
 # ── A FAILURE ───────────────────────────────────────────────────────────────────────────────────
@@ -293,6 +387,66 @@ def test_the_words_and_the_values_of_a_line_stay_and_an_exception_among_them_doe
     assert said[4] == "nothing raised: zq-kept"
     assert said[5].startswith(f"50%% of it {short} at="), "without values, logging changes no word"
     assert "zq-text" not in caplog.text and "Traceback" not in caplog.text
+
+
+class _Raises:
+    def __init__(self, kind: type[Exception]) -> None:
+        self.kind = kind
+
+    def __str__(self) -> str:
+        raise self.kind("zq-text")
+
+
+class _SaysNothing(Exception):
+    def __str__(self) -> str:
+        return None  # type: ignore[return-value]  # noqa: PLE0307 - what is tested
+
+
+class _CannotSay(Exception):
+    def __str__(self) -> str:
+        raise RuntimeError("zq-text")
+
+
+#: What is logged, with what values, and which exception with it.
+CANNOT_BE_BUILT = {
+    "a value, RuntimeError": ("read %s", (_Raises(RuntimeError),), ValueError("zq-text")),
+    "a value, AttributeError": ("read %s", (_Raises(AttributeError),), ValueError("zq-text")),
+    "a value, KeyError": ("read %s", (_Raises(KeyError),), ValueError("zq-text")),
+    "the message, RuntimeError": (_Raises(RuntimeError), (), ValueError("zq-text")),
+    "the message, TypeError": (_Raises(TypeError), (), ValueError("zq-text")),
+    "the exception raises": ("read %s", ("zq-value",), _CannotSay("zq-text")),
+    "the exception says None": ("read %s", ("zq-value",), _SaysNothing("zq-text")),
+    "an exception among the values": ("read %s", (_CannotSay("zq-text"),), ValueError("zq-text")),
+}
+
+
+@pytest.mark.parametrize("name", CANNOT_BE_BUILT)
+def test_a_log_call_never_raises_into_the_code_that_logs(lines, caplog, name):
+    words, values, exc = CANNOT_BE_BUILT[name]
+    exc = _raised(exc)
+    logging.getLogger("zq").error(words, *values, exc_info=exc)
+    if name == "a value, KeyError":  # taken for a value that does not fit the words
+        assert lines()[0].startswith("read %s reason=error type=ValueError")
+    else:
+        assert lines() == [f"a log line that could not be built: type={type(exc).__name__}"]
+    assert "zq-text" not in caplog.text and "Traceback" not in caplog.text
+
+
+@pytest.mark.parametrize("exc", [_CannotSay("zq-text"), _SaysNothing("zq-text")])
+def test_a_failure_that_cannot_be_described_still_ends_a_start_a_thread_and_a_process(exc, lines, capsys):
+    """uvicorn takes an app that raises and does not say its start failed for one with no start, and
+    then serves it."""
+    async def _fails(scope, receive, send):
+        await send({"type": "lifespan.startup.failed", "message": "zq-text"})
+        raise exc
+    said = f"it could not be described: type={type(exc).__name__}"
+    sent, raised = _lifespan(_fails)
+    sys.excepthook(type(exc), exc, None)
+    threading.excepthook(threading.ExceptHookArgs((type(exc), exc, None, None)))
+    assert raised is exc
+    assert sent == [{"type": "lifespan.startup.failed", "message": f"the application did not start: {said}"}]
+    assert capsys.readouterr().err == f"ERROR: an exception ended the process: {said}\n"
+    assert lines()[-1] == f"an exception ended a thread: {said}"
 
 
 def test_a_failure_says_where_in_our_own_code_it_was_raised(monkeypatch):
