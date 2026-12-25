@@ -47,19 +47,20 @@ what does a caller who cannot invoke every panel get?**
 **The seed fires PHRASES, not verbs. This is not an oversight; it is a ruling with a test behind it.**
 
 The five asks are natural-language strings in a Python list —
-[`src/iagent/gateway.py:1441-1456`](../../src/iagent/gateway.py), `PORTFOLIO_CANVAS_QUESTIONS`, each
+[`src/iagent/gateway.py::PORTFOLIO_CANVAS_QUESTIONS`](../../src/iagent/gateway.py), each
 row `{slot, measure, question}` where `question` is a sentence — and the loop posts each one as
 `{"message": spec["question"]}` to the gateway's own `/interview/stream` over localhost
-([`gateway.py:1497-1519`](../../src/iagent/gateway.py)). The `measure` key is a **label in a
+([`src/iagent/gateway.py::seed_portfolio_canvas`](../../src/iagent/gateway.py)). The `measure` key is a **label in a
 comment's role**: nothing dispatches on it. Every panel on today's board is drawn by whatever the
 classifier picked for a sentence.
 
 The outer hop is a phrase too. `mesh:seedPortfolioCanvas` is registered with six `verb_synonyms`
-([`gateway.py:184-193`](../../src/iagent/gateway.py)) — *"make me a portfolio canvas"*, *"set up my
+([`src/iagent/gateway.py::lifespan`](../../src/iagent/gateway.py)) — *"make me a portfolio canvas"*, *"set up my
 planning board"* — so the canvas is reached by classification and then draws itself by
 classification.
 
-And it is deliberate. [`gateway.py:1414-1422`](../../src/iagent/gateway.py) carries **RULING (a): IT
+And it is deliberate. The comment above
+[`src/iagent/gateway.py::PORTFOLIO_CANVAS_QUESTIONS`](../../src/iagent/gateway.py) carries **RULING (a): IT
 ASKS QUESTIONS. IT DOES NOT INVOKE VERBS**, whose reason is governance, not convenience:
 
 > *"a seeded card must carry a DECISION PATH or it is not an artifact. A browser-invisible measure
@@ -67,47 +68,49 @@ ASKS QUESTIONS. IT DOES NOT INVOKE VERBS**, whose reason is governance, not conv
 > bypass wearing a shortcut's clothes."*
 
 It is sealed:
-[`tests/planning/test_seed_portfolio_canvas.py:121`](../../tests/planning/test_seed_portfolio_canvas.py)
+[`tests/planning/test_seed_portfolio_canvas.py`](../../tests/planning/test_seed_portfolio_canvas.py)
 — `test_RULING_A_the_seeder_asks_questions_it_does_not_invoke_verbs`.
 
 **§2 must therefore amend a ruling rather than fill a gap, and it must not amend it by ignoring it.**
 
 ### The rest of the path, read end to end
 
-- **The seed returns ids, never a board.** `/canvas/seed` ([`gateway.py:1582-1683`](../../src/iagent/gateway.py))
+- **The seed returns ids, never a board.** `/canvas/seed` ([`src/iagent/gateway.py::canvas_seed`](../../src/iagent/gateway.py))
   is a thin alias over `/seed/portfolio_canvas` and returns `{"artifact_ids": [...]}` slot-ordered.
   The reason is stated in-file: writing the canvas server-side *"would duplicate stageConstants'
   coordinates into Python, and the first divergence would be invisible."*
-- **A partial seed REFUSES the whole board today** ([`gateway.py:1633-1651`](../../src/iagent/gateway.py)),
+- **A partial seed REFUSES the whole board today** ([`src/iagent/gateway.py::canvas_seed`](../../src/iagent/gateway.py)),
   and the refusal is reasoned across three named options (compact / holes / refuse). The receiver
   cannot place a null: cortex does `for (const id of artifactIds) addItemAuto(...)`.
 - **The recognizer places nothing.** `canvasSeedFromArtifact` in cortex-ui
-  (`src/lib/canvasSeedFromAnswer.ts:40-42`) returns `{ ids: string[]; name?: string } | null` and
+  (`src/lib/canvasSeedFromAnswer.ts`) returns `{ ids: string[]; name?: string } | null` and
   says so in its own header: *"It computes no placement — the template applies inside `addItemAuto`,
   so a seeded canvas stays the same object a user builds by hand."*
 - **The client's template is a FUNCTION, and its geometry is proportional.**
   `portfolioPlanningTemplate(vp, rowContentH?, anchorContentH?): CardSlot[]`
-  (cortex-ui `src/lib/stageConstants.ts:95`), realized from measured content heights, with the
-  registry `TEMPLATES: Record<string, builder>` at `stageConstants.ts:170-175` holding exactly one
+  (cortex-ui `src/lib/stageConstants.ts`), realized from measured content heights, with the
+  registry `TEMPLATES: Record<string, builder>` in the same file holding exactly one
   row. The file states the reason coordinates cannot be authored elsewhere:
   *"THE TEMPLATE IS PROPORTIONAL, NOT ABSOLUTE … World units still exist — the canvas is one
   coordinate space and a seeded card must stay byte-identical to a dragged one — but their absolute
   size cancels out."*
 - **`arranged` is the re-fit invariant, and it is sealed.** `CustomCanvas.arranged`
-  (cortex-ui `src/store/useStageStore.ts:62-74`) is *"TRUE once a HUMAN has placed, moved or resized
+  (cortex-ui `src/store/useStageStore.ts`) is *"TRUE once a HUMAN has placed, moved or resized
   a card here … Never by seeding or auto-placement, which are the template speaking rather than a
-  person."* The rule is one line — `setViewport`, `useStageStore.ts:219`:
+  person."* The rule is one line — `setViewport`, in the same file:
   `if (c.arranged || !c.use) return c;` — so a board is re-fitted **iff** it is unarranged and has a
-  type. Sealed by `src/lib/canvasTemplate.test.ts:425-489`, including a `JSON.stringify` byte-compare
+  type. Sealed by `src/lib/canvasTemplate.test.ts`
+  ("re-fitting a template to a differently-shaped pane"), including a `JSON.stringify` byte-compare
   for the arranged case and an explicit *"SEEDING does not count as arranging"*.
 - **A seeded board is already indistinguishable from a hand-built one**
-  (`useStageStore.ts:345-355`, sealed at `canvasTemplate.test.ts:217-235`), except for
+  (`seedPortfolioCanvas` in `src/store/useStageStore.ts`, sealed in `src/lib/canvasTemplate.test.ts` by
+  "a SEEDED canvas is byte-identical to a hand-built one"), except for
   `seededFrom`, which exists purely for idempotency.
 
 ### Six premise corrections from the read — each changes what gets built
 
 **1. ADR-0039's mechanism is DECIDED AND UNBUILT.** There is no `*.schema.json` anywhere in the repo
-and no `model_json_schema()` call outside prose. `policy/sync/validate_policy.py:121` validates six
+and no `model_json_schema()` call outside prose. `policy/sync/validate_policy.py::validate` validates six
 data files plus two optional ones and **does not touch `policy/workflows/*.yaml` at all**. So §1
 cannot "inherit a running mechanism"; it is the mechanism's **first instance**, and it must be built
 as the generator workflow definitions will later share — not as a second one. The `--check`
@@ -117,33 +120,33 @@ seal cannot pass vacuously.**
 
 **2. "Fails at merge" is not true of this repo yet.** `validate_policy.py` runs in the private policy
 repo's PR gate and again fail-closed in
-[`helm/invincible-agent/templates/topaz-seed-cronjob.yaml:249`](../../helm/invincible-agent/templates/topaz-seed-cronjob.yaml).
+[`helm/invincible-agent/templates/topaz-seed-cronjob.yaml`](../../helm/invincible-agent/templates/topaz-seed-cronjob.yaml).
 This repo's `.github/workflows/` holds `build-containers.yml`, `release-helm-charts.yml` and
 `suite-order-independence.yml` — **no job runs `validate_policy`.** Since `policy/canvases/` lives
 here, §1's merge gate is a **new CI job in this repo**, and calling it "alongside `validate_policy`"
 describes a rail that does not exist on this side yet. Say it, or the first builder discovers it.
 
 **3. There is no single `ruleset_ref` pattern — there are three, and they disagree.**
-`policy_rules_loader.py:79-86` mints `<label>@<sha256[:12]>` over canonicalized JSON **without a
-separators pin**; `agent_fleet/utils/trust_table.py:260-262` mints `trust@<sha1[:12]>` over **raw file
-bytes**; `agent_fleet/cost_agent/export.py:58-70` mints `sha256:<full>` over canonical JSON **with**
+`agent_fleet/restate_analyst/policy_rules_loader.py::load_disposition_rules` mints `<label>@<sha256[:12]>` over canonicalized JSON **without a
+separators pin**; `agent_fleet/utils/trust_table.py::table_ref` mints `trust@<sha1[:12]>` over **raw file
+bytes**; `agent_fleet/cost_agent/export.py::content_hash` mints `sha256:<full>` over canonical JSON **with**
 `separators=(",",":")` pinned. §1 must pick one deliberately rather than say "follow the pattern".
 
 **4. The load-bearing property of `ruleset_ref` is CONTENT-ONLY hashing, and it was hard-won.**
-`policy_rules_loader.py:39-50`: the hash covers the rule subgraph, not the file and not the graph, so
+The docstring of `load_disposition_rules` says it: the hash covers the rule subgraph, not the file and not the graph, so
 co-tenant vocabulary cannot perturb it — *"a `ruleset_ref` provenance claim means 'THESE RULES,' not
 'this graph state'."* `template_ref` inherits that property, and inherits its cost with it.
 
-**5. `derived_from` is SINGULAR today.** `src/iagent/answer_artifact_writer.py:135` declares
-`derived_from_artifact_id: Optional[str]`, one `MERGE (a)-[:DERIVED_FROM]->(parent)` at `:657`, and
+**5. `derived_from` is SINGULAR today.** `src/iagent/answer_artifact_writer.py::AnswerArtifactBundle` declares
+`derived_from_artifact_id: Optional[str]`, one `MERGE (a)-[:DERIVED_FROM]->(parent)` in `_tx_merge`, and
 the projector collapses with `[(a)-[:DERIVED_FROM]->(d) | d.id][0]`
-(`src/iagent/projector/apply_loop.py:452`). §6 wants a canvas artifact with **N** parents. That edge
+(`src/iagent/projector/apply_loop.py::ApplyLoop`, in `_poll_neo4j`). §6 wants a canvas artifact with **N** parents. That edge
 must become multi-valued and the projector's `[0]` must go; it is a prerequisite, not a detail.
 
 **6. The verb that exists today is already a per-template verb.** It is named
 `mesh:seedPortfolioCanvas`, and the string is load-bearing in at least one place beyond registration:
 `_CALLER_IDENTITY_VERBS = frozenset({"seedPortfolioCanvas"})`
-([`src/iagent/defs/dynamic_supervisor.py:1373`](../../src/iagent/defs/dynamic_supervisor.py)) — the
+([`src/iagent/defs/dynamic_supervisor.py`](../../src/iagent/defs/dynamic_supervisor.py)) — the
 allow-list deciding which verbs dispatch under the caller's own identity rather than the service's.
 **§4's refusal is retroactive.** It names a thing in the tree, and the conversion has a cost that §4
 states rather than discovers.
@@ -196,15 +199,17 @@ verb, so it is already resolved and does not invoke the NL-resolution half.
 **The router's winner is a sample of a distribution, and the distribution moves under the substrate.**
 The evidence is in the seeder's own comments, put there by the people who paid for it:
 
-- **The winner moved with no change to the phrase.** [`gateway.py:1436-1440`](../../src/iagent/gateway.py):
+- **The winner moved with no change to the phrase.** The comment above
+  [`src/iagent/gateway.py::PORTFOLIO_CANVAS_QUESTIONS`](../../src/iagent/gateway.py):
   *"subject resolution SHIFTS when the ontology or verb set changes — 'where are we over budget' moved
   Portfolio 0.86 → Site 0.75 across a single prime. Re-verify after any prime before trusting this
   list."* A template that routes phrases is pinned to a substrate state, and nothing announces when
   that state changes. The list is defended by a test that exists only because it rots:
   `test_every_phrasing_is_from_the_resolver_verified_set`
-  ([`tests/planning/test_seed_portfolio_canvas.py:86-91`](../../tests/planning/test_seed_portfolio_canvas.py)).
+  ([`tests/planning/test_seed_portfolio_canvas.py`](../../tests/planning/test_seed_portfolio_canvas.py)).
 - **A phrase was rewritten to match a default, and the card it drew was correct and off-question.**
-  [`gateway.py:1447-1456`](../../src/iagent/gateway.py), measured 2026-08-28: the by-initiative
+  A comment in
+  [`src/iagent/gateway.py::PORTFOLIO_CANVAS_QUESTIONS`](../../src/iagent/gateway.py), measured 2026-08-28: the by-initiative
   phrasing returned **eleven organisations**, because the slot was never carried to dispatch and the
   verb ran on its default. The card rendered cleanly, with clean provenance, and **no disclosure
   surface** — the strip renders routing, not verb params. The fix was to change the *question* so the
@@ -282,9 +287,9 @@ The rules:
    not a second one — ADR-0033's *"one elicitation surface, not two"* applies to templates the same
    way it applies to goal-shaped abstains.
 3. **A slot no provider can enumerate falls to RESPEAK.** There is no menu, so the answer is words
-   (`src/iagent_pure/slot_disposition.py:583`), carried as a spoken value and resolved rather than
+   (`src/iagent_pure/slot_disposition.py::RESPEAK`), carried as a spoken value and resolved rather than
    bound — the existing separation between `bound_slots` and a respeak answer
-   ([`gateway.py:2224-2231`](../../src/iagent/gateway.py)) is what keeps an unvalidated string out of
+   ([`src/iagent/gateway.py::InterviewRequest`](../../src/iagent/gateway.py)) is what keeps an unvalidated string out of
    the bound set, and it is inherited unchanged. **A template is not a licence to bind an unoffered
    value.**
 4. **A slot the initiator has no entitlement to see refuses the TEMPLATE, not the panel.** This is the
@@ -329,7 +334,7 @@ ADR buys is lost with it:
   is diffable as a deploy. `template_ref` has nothing to hash.
 - **The registry count multiplies.** Adding a board costs a mesh registration, `verb_synonyms` a
   classifier must discriminate between, an entitlement grant, an admission row, and — measured — an
-  entry in `_CALLER_IDENTITY_VERBS` ([`dynamic_supervisor.py:1373`](../../src/iagent/defs/dynamic_supervisor.py)),
+  entry in `_CALLER_IDENTITY_VERBS` ([`src/iagent/defs/dynamic_supervisor.py`](../../src/iagent/defs/dynamic_supervisor.py)),
   a frozenset keyed on a literal verb string. That is the four-name-registries hazard, once per board.
 - **The classifier is asked to discriminate between boards.** Six synonyms for one canvas already
   exist; N canvases means N synonym sets competing in the same space, and §2's own measurement says
@@ -356,7 +361,7 @@ each, and the reason is structural rather than a promise:
 | **no slots to declare** | every inner step is a **real registered verb with declared slots**; the filler has exactly the same surface it has for a typed question |
 | **no arity** | each panel's verb carries its own arity; the seed verb's own arity is one `template_id` |
 | **no subject** | each panel's verb declares its own `input_uri`; grounding discriminates per panel |
-| **one output type for all** | each panel produces its verb's fixed output class (ADR-0030); the seed verb's own output is the existing `mesh:CanvasSeedResult` ([`setup/ontologies/mesh_system.ttl:329`](../../setup/ontologies/mesh_system.ttl)) |
+| **one output type for all** | each panel produces its verb's fixed output class (ADR-0030); the seed verb's own output is the existing `mesh:CanvasSeedResult` ([`setup/ontologies/mesh_system.ttl`](../../setup/ontologies/mesh_system.ttl)) |
 | **one grant covers everything anyone ever plugs in** | **this is the sharp one, and it is the one §5 answers.** Entitlement is evaluated **per inner verb, under the initiator's grants** — never once, per runner. A grant on `seedCanvas` grants the ability to *ask for a board*; it grants **nothing** about what lands on it |
 
 Two further differences of kind: **the template set is closed and reviewed** — a template enters by PR
@@ -399,7 +404,7 @@ shorter board is refused in every classification.
 
 ### Where this collides with today's behaviour, and how it is reconciled
 
-Today a partial seed **refuses the whole board** ([`gateway.py:1633-1651`](../../src/iagent/gateway.py)),
+Today a partial seed **refuses the whole board** ([`src/iagent/gateway.py::canvas_seed`](../../src/iagent/gateway.py)),
 reasoned across compact / holes / refuse, and the refusal is right for the case it was written for. It
 is not the same case. ADR-0049 Ruling 4's three states settle it:
 
@@ -433,13 +438,13 @@ empty board). **All three run; the discrimination is the assertion.**
    hand-built one.
 4. **A template change mints a new `template_ref`. Boards seeded under the old one are NEVER
    rewritten.** A board is a record of an act — the `CANVAS_SEED` contract already says so
-   (`recomputes: false`, cortex-ui `src/components/registry/CanvasSeed.contract.ts:55`) — and
+   (`recomputes: false`, cortex-ui `src/components/registry/CanvasSeed.contract.ts`) — and
    retro-fitting a board to a template edited afterwards would make *"which template drew this?"*
    unanswerable, which is the entire reason the ref exists.
 
 **Prerequisite, from premise correction 5:** `derived_from_artifact_id` is singular
-(`answer_artifact_writer.py:135`) and the projector takes `[0]`
-(`projector/apply_loop.py:452`). §6.2 requires a multi-valued edge and a projector that does not
+(`src/iagent/answer_artifact_writer.py::AnswerArtifactBundle`) and the projector takes `[0]`
+(`src/iagent/projector/apply_loop.py::ApplyLoop`). §6.2 requires a multi-valued edge and a projector that does not
 collapse it. **A canvas artifact written against today's edge would silently record one panel and
 lose the rest** — and it would look fine, because one parent is a valid answer to a query for one
 parent.
@@ -450,8 +455,8 @@ parent.
 
 **Cortex's invariant holds unchanged, and this ADR exists partly to say so:** a board a human has
 arranged is byte-identical across round trips; a board still wearing its template's arrangement
-re-fits to the pane. One line, `useStageStore.ts:219` — `if (c.arranged || !c.use) return c;` — sealed
-at `canvasTemplate.test.ts:425-489`, including *"SEEDING does not count as arranging"*. **The fold and
+re-fits to the pane. One line, in `src/store/useStageStore.ts` — `if (c.arranged || !c.use) return c;` — sealed
+in `src/lib/canvasTemplate.test.ts`, including *"SEEDING does not count as arranging"*. **The fold and
 full-screen work is not reopened by this ADR.**
 
 ### The read narrows what "the template declares positions" can mean
@@ -459,27 +464,28 @@ full-screen work is not reopened by this ADR.**
 The dispatch for this ADR says the template declares positions. **The read overrides it**, on two
 independent grounds:
 
-- **The existing division is explicitly ruled.** [`gateway.py:1421-1428`](../../src/iagent/gateway.py):
+- **The existing division is explicitly ruled.** The comment above
+  [`src/iagent/gateway.py::PORTFOLIO_CANVAS_QUESTIONS`](../../src/iagent/gateway.py):
   *"A template that chose which measure went where would be reaching into the seeder's job; a seeder
   that computed coordinates would be reaching into the template's."* Order lives server-side;
   coordinates live client-side. Putting coordinates in the YAML re-imports the duplication that ruling
   removed, and the in-file reason — *"the first divergence would be invisible"* — is unchanged.
 - **The client's coordinates are not authorable.** They are derived at render time from the viewport
-  aspect and from **measured content heights** (`stageConstants.ts:21-34`, 95, 137-143). There is no
+  aspect and from **measured content heights** (`portfolioPlanningTemplate` in cortex-ui `src/lib/stageConstants.ts`). There is no
   set of numbers a YAML could carry that would survive a different pane.
 
 **Ruling: a panel's `layout` declares its SLOT ROLE and ordinal — `anchor`, and the pairs beneath it —
 never pixels.** The geometry that realizes a role stays in cortex's `TEMPLATES` builder, keyed by
-`template_id`. `ORDER IS THE DECLARATION` (`gateway.py:1421-1428`, and the projector comment at
-`agent_fleet/presentation_agent/main.py:552-571`) is preserved verbatim: position 0 is the anchor, the
+`template_id`. `ORDER IS THE DECLARATION` (the same comment, and the one in
+`agent_fleet/presentation_agent/main.py::_PROJECTED_ARCHETYPES`) is preserved verbatim: position 0 is the anchor, the
 client never sorts, the projection never reorders or dedupes. ADR-0042's *arrangement is UI-master*
 survives intact, and so does the hand-built/seeded identity.
 
 **The registry consequence, named because it is the recurring defect:** cortex's `CanvasUse` is a
-closed union (`useStageStore.ts:35-39`) and `TEMPLATES` has one row. A second `template_id` must be
+closed union (in `src/store/useStageStore.ts`) and `TEMPLATES` has one row. A second `template_id` must be
 admitted **on both sides** — the ratified YAML here and the builder there — and the frontend row must
 land **before** the backend advertises it, which is the ordering trap already written into the
-archetype registries by name (`agent_fleet/presentation_agent/capability_admission.py:108-115`).
+archetype registries by name (`agent_fleet/presentation_agent/capability_admission.py::KNOWN_ARCHETYPES`).
 Whether that second registry should exist at all is §9.2.
 
 ---
@@ -533,7 +539,8 @@ was asked a question for nothing. *Not decided here*, because the pre-check's ow
 advisory-only and this would be its first real consumer.
 
 **5. Does `seedCanvas` stay sequential?** Today's seed is sequential by construction and measured at
-**17.7 minutes for five panels** ([`gateway.py:1424-1428`](../../src/iagent/gateway.py)); the reason
+**17.7 minutes for five panels** (the docstring of [`src/iagent/gateway.py::canvas_seed`](../../src/iagent/gateway.py)); the reason
+(the comment above `PORTFOLIO_CANVAS_QUESTIONS` in the same file)
 was `max_concurrent_runs: 2` plus a reaper gap that deadlocked the queue twice in one day. Declared
 panels make a dependency graph *expressible* for the first time, which is the argument for
 parallelism — but **nothing about the run queue has changed**, and the constraint that ruled
@@ -619,7 +626,7 @@ nobody wrote.
 3. **~~Two seeds of the same template under the same identity produce identical PANEL SETS.~~ RENAMED: the CURATED FIVE are stable across a prime.** *(Falsified in both scopings and re-scoped 2026-09-11 — see the block at the end.)*
    *Scope, stated precisely because the loose version is unpassable:* identical **(verb, declared
    slots, slot role, ordinal)** per panel. **Not** identical artifact ids — those are minted per run
-   (`uuid4`, [`gateway.py:1500-1507`](../../src/iagent/gateway.py)) — and not identical rendered
+   (`uuid4`, [`src/iagent/gateway.py::seed_portfolio_canvas`](../../src/iagent/gateway.py)) — and not identical rendered
    content, which is state-dependent by design (ADR-0042).
    **⛔ AMENDED 2026-09-09 — THE ARM SPANS A PRIME: `seed → PRIME → seed`.**
 
@@ -668,7 +675,7 @@ passes.**
 The success condition, stated in the terms the seals can actually check: **the same panel set, in the
 same slot order, with the same slot roles, producing a board structurally identical to today's** —
 `CustomCanvas` equal modulo `id`, `name`, `seededFrom` and the artifact ids, which is precisely the
-comparison cortex already makes at `canvasTemplate.test.ts:217-235`. Any panel that differs is
+comparison cortex already makes in `src/lib/canvasTemplate.test.ts`. Any panel that differs is
 **documented with its reason** rather than quietly accepted; the expected differences are known in
 advance and are the interesting output of the slice:
 
@@ -676,8 +683,8 @@ advance and are the interesting output of the slice:
   state what the verb actually does. If declaring them changes the card, that is the slot carry
   landing, and it is a *correction*, not a regression — record it as such.
 - `mesh:seedPortfolioCanvas` → `seedCanvas`, including
-  `_CALLER_IDENTITY_VERBS` ([`dynamic_supervisor.py:1373`](../../src/iagent/defs/dynamic_supervisor.py)),
-  the registration and its `verb_synonyms` ([`gateway.py:180-197`](../../src/iagent/gateway.py)).
+  `_CALLER_IDENTITY_VERBS` ([`src/iagent/defs/dynamic_supervisor.py`](../../src/iagent/defs/dynamic_supervisor.py)),
+  the registration and its `verb_synonyms` ([`src/iagent/gateway.py::lifespan`](../../src/iagent/gateway.py)).
 - **The named hole may be declared and not yet rendered.** cortex has no hole component (§5). Slice 1
   may land the backend disposition with the client falling back to today's refusal, **provided the gap
   is a named board item and not a silent narrowing** — a board that quietly comes back shorter is the
@@ -733,18 +740,20 @@ board for someone entitled to less, and no board at all for someone entitled to 
 ## Verification note
 
 Every claim about current behaviour was read on 2026-09-05 and is cited above. In this repo:
-`src/iagent/gateway.py` (registration 180-197; questions 1441-1456; seed route 1471-1571; alias and
-partial-seed refusal 1582-1683; RESPEAK carriage 2224-2231), `src/iagent/defs/dynamic_supervisor.py:1373`,
-`src/iagent/answer_artifact_writer.py:135,651-660`, `src/iagent/projector/apply_loop.py:452`,
-`agent_fleet/presentation_agent/main.py:552-571`, `agent_fleet/presentation_agent/capability_admission.py:108-115`,
-`agent_fleet/restate_analyst/policy_rules_loader.py:32-88`, `agent_fleet/utils/trust_table.py:260-262`,
-`agent_fleet/cost_agent/export.py:58-70`, `policy/sync/validate_policy.py:62-121`,
-`helm/invincible-agent/templates/topaz-seed-cronjob.yaml:249`, `setup/ontologies/mesh_system.ttl:329`,
+`src/iagent/gateway.py` (the registration in `lifespan`; `PORTFOLIO_CANVAS_QUESTIONS`; the seed route
+`seed_portfolio_canvas`; the alias and partial-seed refusal in `canvas_seed`; RESPEAK carriage on
+`InterviewRequest`), `_CALLER_IDENTITY_VERBS` in `src/iagent/defs/dynamic_supervisor.py`,
+`src/iagent/answer_artifact_writer.py::AnswerArtifactBundle` and the writer's `_tx_merge`,
+`src/iagent/projector/apply_loop.py::ApplyLoop`,
+`agent_fleet/presentation_agent/main.py::_PROJECTED_ARCHETYPES`,
+`agent_fleet/presentation_agent/capability_admission.py::KNOWN_ARCHETYPES`,
+`agent_fleet/restate_analyst/policy_rules_loader.py::load_disposition_rules`, `agent_fleet/utils/trust_table.py::table_ref`,
+`agent_fleet/cost_agent/export.py::content_hash` and its `_canonical`, `policy/sync/validate_policy.py::DATA_FILES` and its `validate`,
+`helm/invincible-agent/templates/topaz-seed-cronjob.yaml`, `mesh:CanvasSeedResult` in `setup/ontologies/mesh_system.ttl`,
 `tests/planning/test_seed_portfolio_canvas.py`, `tests/test_board_drift.py`,
 `docs/plans/slots-are-extracted-then-dropped-at-dispatch.md`. In the sibling repo `cortex-ui`:
-`src/lib/canvasSeedFromAnswer.ts:11-12,40-55`, `src/lib/stageConstants.ts:21-34,95,137-158,170-193`,
-`src/store/useStageStore.ts:35-39,57-90,196-239,266-384`, `src/lib/canvasTemplate.test.ts:217-235,425-489`,
-`src/components/registry/CanvasSeed.contract.ts:39-75`, `src/api/client.ts:430-435`.
+`src/lib/canvasSeedFromAnswer.ts`, `src/lib/stageConstants.ts`, `src/store/useStageStore.ts`, `src/lib/canvasTemplate.test.ts`, `src/components/registry/CanvasSeed.contract.ts`, and
+`requestPortfolioCanvasSeed` in `src/api/client.ts`.
 
 **Unverified, and named so it is not inherited as fact:** the `/resolve`-contends-under-fan-out claim
 in this ADR's dispatch (§2 declines to rest on it); whether `bpmn_catalog`-style parallelism limits
