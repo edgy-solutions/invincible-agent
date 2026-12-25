@@ -39,7 +39,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from iagent_mesh import Initiator
+from iagent_mesh import Initiator, MeshResult
 from tests.conftest import stub_modules
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -476,6 +476,19 @@ def test_FLAG_ON_A_STORE_FAILURE_ON_ANY_LEG_IS_A_503(engine_o, monkeypatch, leg)
     assert r.status_code == 503, r.text
     assert r.json()["detail"] == "MeshGraph.verbs_for did not answer: error", r.text
     assert "store down" not in r.text, "the store's own message goes to no caller"
+
+
+def test_FLAG_ON_A_STORE_THAT_COULD_NOT_BE_ASKED_IS_A_503_AND_NOT_NO_VERBS(engine_o, monkeypatch):
+    """`unreachable` carries no rows, so read as an answer it would say the class has no verbs."""
+    s = _Stage(engine_o, monkeypatch, flag=True)
+    monkeypatch.setattr(
+        engine_o.Neo4jGraph, "verbs_for",
+        lambda self, *a, **k: MeshResult.unreachable("verbs_for: planted words"),
+    )
+    r = s.ask(on_behalf_of=PERSON)
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"].startswith("MeshGraph.verbs_for did not answer: "), r.text
+    assert "planted words" not in r.text
 
 
 # ── the caller sends the person only when it has one ─────────────────────────────────────────
