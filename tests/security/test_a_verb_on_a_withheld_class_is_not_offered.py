@@ -382,7 +382,7 @@ def test_the_reply_is_the_one_without_the_withheld_verbs(engine, rows, route, li
     """Places under the limit and scores included. The search is not told which rows are withheld until
     it has met one, so the withheld verbs rank first, in the middle and past the limit."""
     seen = [_hit(OPEN, PART, 0.8), _hit("mesh:near", NEAR, 0.7), _hit("mesh:top", TOP, 0.5),
-            _hit("mesh:none", "", 0.4)]
+            _hit("mesh:other", OTHER, 0.4)]
     withheld = [_hit(v, score=n, **names) for v, n in ((HIDDEN, 0.9), (OPEN, 0.85), ("mesh:hiddenToo", 0.6))]
     engine.hits = withheld + seen
     told = route(limit=limit)
@@ -437,7 +437,7 @@ def test_the_listing_and_the_second_search_rank_by_one_embedding(engine, monkeyp
 
 
 def test_a_withheld_verb_deep_in_the_listing_takes_no_place(engine):
-    """The listing has a limit that nothing reaches, so rank does not matter in it."""
+    """Below its limit the listing holds every row in scope, so rank does not matter in it."""
     seen = [_hit(f"mesh:v{i:02}", PART, 0.8 - i / 100) for i in range(21)]
     engine.hits = [_hit(HIDDEN, SECRET, 0.9), _hit("mesh:hiddenToo", SECRET, 0.605), *seen]
     told = _search(limit=21)
@@ -510,10 +510,57 @@ def test_a_search_during_an_outage_is_a_503(engine, monkeypatch):
     assert refused.value.status_code == 503
 
 
-def test_a_registration_with_no_class_names_nothing_and_stays(engine, asked):  # noqa: F811
-    engine.hits = [_hit(OPEN, "")]
+@pytest.mark.parametrize("blank", ["", None])
+@pytest.mark.parametrize("route", [_search, lambda: _classify((), subject="UNKNOWN")], ids=["search", "classify"])
+def test_a_registration_that_names_no_input_class_is_not_offered(engine, rows, route, blank):  # noqa: F811
+    """It cannot be checked (saf, 2026-12-25). It leaves as a withheld one does: no place, no score."""
+    engine.hits = [_hit(HIDDEN, blank), _hit(OPEN, PART, 0.8)]
+    told, drawer = route(), _untimed(rows)
+    rows.clear()
+    del engine.hits[0]
+    assert told == route() and drawer == _untimed(rows)
+    engine.hits = [_hit(HIDDEN, blank)]
+    assert not _search().found
+
+
+@pytest.mark.parametrize("blank", ["", None])
+def test_a_registration_that_names_no_output_class_stays(engine, asked, blank):  # noqa: F811
+    engine.hits = [_hit(OPEN, PART, out=blank)]
     assert [c.verb_iri for c in _search().candidates] == [OPEN]
-    assert asked == []
+    assert asked == [(ANA, PART)] and len(engine.runs) == 1
+
+
+def test_with_the_flag_off_a_registration_with_no_input_class_stays(engine, monkeypatch):
+    monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", False)
+    engine.hits = [_hit(OPEN, "")]
+    assert [c.verb_iri for c in _search().candidates] == [OPEN] and len(engine.runs) == 1
+
+
+@pytest.mark.parametrize("beyond, told_of", [(5, {OPEN}), (1100, set())], ids=["short", "empty"])
+@pytest.mark.parametrize("route", [_search, lambda **k: _classify((), subject="UNKNOWN", **k), lambda **k: _classify(
+    (OPEN, HIDDEN), **k)], ids=["search", "classify", "classify-compatible"])
+def test_past_the_listings_limit_the_reply_may_be_short_and_holds_nothing_withheld(
+        engine, rows, caplog, route, beyond, told_of):  # noqa: F811
+    """More withheld registrations than the listing holds, all ranked first. The second search cannot
+    leave out the ones past the limit, so they take places and the last check cuts them. The caller
+    gets fewer verbs than the store holds for them, or none. The log says so, by count."""
+    limit = eo._COMPAT_RECALL_CEILING
+    engine.hits = [*(_hit(HIDDEN, f"mesh:c{i}", 0.9, out=SECRET) for i in range(limit + beyond)),
+                   *(_hit(OPEN, f"mesh:d{i}", 0.5) for i in range(10))]
+    with caplog.at_level(logging.WARNING):
+        told = route(limit=10)
+    everything = repr(told) + repr(rows) + repr(engine.enums)
+    assert SECRET not in everything
+    assert set(getattr(told, "candidate_verb_iris", None)
+               or [c.verb_iri for c in getattr(told, "candidates", [])]) == told_of
+    assert len(engine.runs) == 3, "the search, the listing, the search without the listed ones"
+    assert [r.getMessage() for r in caplog.records if "listing" in r.getMessage()] == [
+        f"[ontology-service] the Predicate listing is full: {limit} row(s) at a limit of {limit}"]
+    if told_of:
+        assert HIDDEN not in everything
+    else:  # an empty reply repeats the verbs the request named, whatever the store holds
+        engine.hits = []
+        assert told == route(limit=10)
 
 
 def test_the_log_counts_what_was_withheld_and_names_nothing(engine, caplog):

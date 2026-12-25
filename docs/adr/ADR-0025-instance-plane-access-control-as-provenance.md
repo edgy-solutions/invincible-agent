@@ -597,58 +597,58 @@ attribution (§2) is part of the normalization build.
 
 The access-control survey (commissioned 2026-06-27 against master @
 `5a4547f`) is the audit of current state this ADR honors. The
-load-bearing facts, cited by file:line rather than paraphrased:
+load-bearing facts, cited by file and name rather than paraphrased:
 
 - **Authentication is real and uniform.** Every cortex-bff user route
   is gated by `get_current_user` at
-  `src/iagent/auth.py:44-119`. JWT signature is verified against
+  `src/iagent/auth.py::get_current_user`. JWT signature is verified against
   PingSSO/Keycloak JWKS (RS256); the resulting `User` object carries
   `id`, `email`, `roles`, `persona`, `entitled_domains`. No
   user-facing route bypasses this gate.
 - **Authorization in the grounding path is NOT enforced today.** The
-  per-engine `require_topaz_auth` decorator at
-  `agent_fleet/core/authz.py:13-113` short-circuits to a no-op
+  per-engine `require_topaz_auth` decorator in
+  `agent_fleet/core/authz.py` short-circuits to a no-op
   whenever `ENABLE_AGENTIC_AUTH` is unset:
-  `agent_fleet/core/authz.py:9`'s default is `"false"`, and no
+  its default there is `"false"`, and no
   cluster value sets it true. Even when enabled, the decorator is a
   request-time gate at the engine *entrypoint* — it does not
   authorize per-source-retrieval at the *instance plane*.
 - **The decorator was removed from Engine DA** specifically because
   it was written for FastAPI and broke under Restate's handler-arg
-  inspection. The comment at `agent_fleet/data_analyst/main.py:94-104`
+  inspection. The comment at `agent_fleet/data_analyst/main.py::analyze_data`
   explains: "The central-gateway already enforces authz on the data
   path; engine-side authz can be re-added once the decorator is
   rewritten to be Restate-compatible." Engine DA's data path
   authorization is therefore handled OUTSIDE iagent, by an
   external `central-gateway` service in dag-tools.
-- **The Zanzibar directory is unseeded.** The Topaz manifest at
-  `helm/invincible-agent/templates/topaz-configmap.yaml:49-59` declares
+- **The Zanzibar directory is unseeded.** The Topaz manifest (`manifest.yaml` in
+  `helm/invincible-agent/templates/topaz-configmap.yaml`) declares
   a `dataset` type with `owner`/`reader` relations and a `can_read`
   permission, but no code in iagent or any banked-known-component
   populates that directory from DataHub (the natural source of
   resource ownership/reader relations). With the Rego policy's
-  `default allowed = false` at `topaz-configmap.yaml:66`, every
+  `default allowed = false` in `topaz-configmap.yaml`'s `data_broker.rego`, every
   Topaz check against the empty directory would deny.
 - **The Rego policy is shaped for the external gateway, not iagent.**
-  The package path at `topaz-configmap.yaml:62` is
+  The package path of `data_broker.rego` in `topaz-configmap.yaml` is
   `data_mesh.GET.api.v1.assets.__asset_key.authorize` — shaped to
-  match `central-gateway`'s REST path. `agent_fleet/core/authz.py:11`'s
+  match `central-gateway`'s REST path. `agent_fleet/core/authz.py`'s
   `TOPAZ_POLICY_PATH` defaults to `invincible_agent.authz`. **The
   two are different.** Even if iagent enabled the decorator and the
   directory were seeded, the policy path lookup would fail.
-- **The PingSSO claim gap is confirmed by code inspection.** At
-  `src/iagent/auth.py:71-72`, persona falls back to `"MECHANIC"`
-  when the JWT lacks the configured claim. At
-  `src/iagent/auth.py:77-80`, `entitled_domains` falls back to `[]`
+- **The PingSSO claim gap is confirmed by code inspection.** In
+  `src/iagent/auth.py::get_current_user`, persona falls back to `"MECHANIC"`
+  when the JWT lacks the configured claim. In
+  the same function, `entitled_domains` falls back to `[]`
   when the JWT lacks the configured claim. Per `[[pingsso-claim-gap]]`,
   the sandbox Keycloak workaround does NOT extend to production.
 - **Caller vs answerer persona split is enforced at one site.**
-  `src/iagent/defs/dynamic_supervisor.py:1009` is the persona-split
+  `src/iagent/defs/dynamic_supervisor.py::execute_subtask` is the persona-split
   application; engines accept a single `persona` field with no
   audit of whether the value came from the caller (PRODUCED_FOR
   side) or the answerer (verb edge's `owner_persona`).
-- **The mock Rego anticipates CLS/RLS.** The example policies at
-  `topaz-configmap.yaml:78-87` model column-level redaction
+- **The mock Rego anticipates CLS/RLS.** The example policies in
+  `topaz-configmap.yaml`'s `data_broker.rego` model column-level redaction
   (`allowed_columns`) and row-level filtering (`row_filters`) keyed
   by user role. The shape is there; the decision-capture surface
   is not.
@@ -769,8 +769,8 @@ The captured shape (see Capture B below for the field definition):
   level, a contract id); the audit question is "what was
   consulted," not "what was the asker's clearance."
 - `filters_applied` — the column-level redaction set and the
-  row-filter expression Topaz returned (mirrors the mock Rego at
-  `topaz-configmap.yaml:78-87`'s `allowed_columns` /
+  row-filter expression Topaz returned (mirrors the mock Rego
+  in `topaz-configmap.yaml`, its `allowed_columns` /
   `row_filters` shape).
 - `decided_at` — epoch milliseconds of the decision moment.
   Required because environment attributes (time-of-day) and
@@ -885,8 +885,8 @@ specifically, because:
 - **Policy authoring.** The Rego policies must express the
   attribute-based decisions and return the
   `outcome`/`policy_version`/`attributes_considered`/`filters_applied`
-  shape the substrate records. The mock at
-  `topaz-configmap.yaml:78-87` is a sketch, not the production
+  shape the substrate records. The mock in
+  `topaz-configmap.yaml`'s `data_broker.rego` is a sketch, not the production
   shape.
 - **Zanzibar directory population.** The directory must be
   seeded from DataHub (the natural source of resource
@@ -907,11 +907,11 @@ this ADR** so they don't accidentally get built in this session:
   from DataHub. The directory stays empty; with `default
   allowed = false`, every Topaz check would deny. The
   enforcement session adds the sync.
-- **Policy package path reconciliation.** The Rego policy at
-  `topaz-configmap.yaml:61-87` uses package
+- **Policy package path reconciliation.** The Rego policy `data_broker.rego` in
+  `topaz-configmap.yaml` uses package
   `data_mesh.GET.api.v1.assets.__asset_key.authorize`, shaped
   for `central-gateway`'s REST path. `TOPAZ_POLICY_PATH` in
-  `agent_fleet/core/authz.py:11` defaults to
+  `agent_fleet/core/authz.py` defaults to
   `invincible_agent.authz`. The two are different. The
   enforcement session reconciles this (likely by introducing a
   second policy bundle scoped to instance-plane decisions, with
@@ -927,8 +927,8 @@ this ADR** so they don't accidentally get built in this session:
   mappers) does not extend to production. The enforcement
   session coordinates with PingSSO/identity-team to land real
   claims.
-- **`ENABLE_AGENTIC_AUTH` flip.** The dormant decorator at
-  `agent_fleet/core/authz.py:13-113` stays dormant. The
+- **`ENABLE_AGENTIC_AUTH` flip.** The dormant decorator in
+  `agent_fleet/core/authz.py` stays dormant. The
   enforcement session decides whether to flip it as-is, rewrite
   it Restate-compatibly first, or move enforcement out of
   central-gateway into each engine.
@@ -1014,8 +1014,8 @@ unrecoverable later.
 
 #### Capture A — `entitlement_source` fidelity flag on `produced_for`
 
-**Where the evidence is captured.** At
-`src/iagent/auth.py:71-80`, the JWT claim-read logic falls back
+**Where the evidence is captured.** In
+`src/iagent/auth.py::get_current_user`, the JWT claim-read logic falls back
 to `MECHANIC`/`[]` when the persona/entitlements claims are
 absent. The fact of whether the claims were present is available
 **at that moment** (the JWT was just read); after that moment,
@@ -1119,7 +1119,7 @@ Field-by-field rationale:
   question is "what was consulted," not "what was the asker's
   clearance" (values may be sensitive).
 - **filters_applied**: mirrors the mock Rego's `allowed_columns`
-  / `row_filters` shape at `topaz-configmap.yaml:78-87`.
+  / `row_filters` shape in `topaz-configmap.yaml`'s `data_broker.rego`.
 - **decided_at**: required because environment attributes
   (time-of-day) and policy version are time-bound.
 
