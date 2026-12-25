@@ -10,9 +10,12 @@ ENABLE_AGENTIC_AUTH says (page B, U4). An authorizer outage is a 503, never a sh
 
 ONE REFUSAL. An entry that is not there, is withheld, or is of the wrong kind gets the same 404, as
 does an unknown aspect: two different answers would tell a caller which ids exist (saf, on #925).
-Asking about a missing entry costs an authorizer question too, or an outage would tell them apart.
-So "difference" with one withheld entry is refused whole, and not shown in part. How LONG each
-refusal takes is not made equal.
+So every entry is settled before anything around one is read: each costs one read and one authorizer
+question, there or not, and nothing is walked unless all of them may be shown. "difference" with one
+withheld entry is refused whole, and not shown in part.
+
+EACH WALK SAYS HOW LONG IT TOOK, in one `[Engine E WALK]` log line: the whole of it, the store's part
+and the authorizer's part. It names no person, piece or document, and a refusal does not say why.
 
 THE NOTICE IS FOR THE READER and never goes into a model's input (page B §4). It is its own key.
 
@@ -22,13 +25,15 @@ BEFORE THE SWITCH GOES ON:
   2. The writer's names are ruled and checked against `piece_graph.EDGES`. No store holds a piece yet.
   3. The review ledger is read here. Until then a piece that needs review is withheld (see
      `_ledger_status`).
-  4. `user_email` is bound to the verified caller. It is taken from the body, as engine E's other
-     reads take it, so the gate is only as good as whoever is allowed to call this service.
+  4. The person the walk reads for is the verified caller.
 Pieces come in file order. Precedence between documents is page B's step 4 and is not applied.
 """
 from __future__ import annotations
 
+import json
 import os
+import time
+from contextlib import contextmanager
 
 import httpx
 from fastapi import HTTPException
@@ -39,13 +44,13 @@ try:
     from service import _can_read_document
     from tools import get_neo4j_driver, read_rows
     from utils.failure_text import failure
-    from utils.fixed_walks import Gate, Piece, StepView, WalkResult, walk
+    from utils.fixed_walks import ASPECTS, Gate, Piece, StepView, WalkResult, walk
     from utils.piece_graph import NOT_REQUIRED, Neo4jPieceGraph, PieceReadFailed, PieceShapeError
 except ImportError:
     from agent_fleet.neo4j_expert.service import _can_read_document
     from agent_fleet.neo4j_expert.tools import get_neo4j_driver, read_rows
     from agent_fleet.utils.failure_text import failure
-    from agent_fleet.utils.fixed_walks import Gate, Piece, StepView, WalkResult, walk
+    from agent_fleet.utils.fixed_walks import ASPECTS, Gate, Piece, StepView, WalkResult, walk
     from agent_fleet.utils.piece_graph import (
         NOT_REQUIRED, Neo4jPieceGraph, PieceReadFailed, PieceShapeError)
 
@@ -81,25 +86,67 @@ class ManualWalkRequest(BaseModel):
     user_email: str = ""
 
 
-class _AskingGraph(Neo4jPieceGraph):
-    """The reader, except that an entry with no document to ask about costs a question all the same.
+class _EntriesFirst(Neo4jPieceGraph):
+    """The reader, which reads and asks about EVERY entry before it answers for one.
 
-    A broken entry is a missing one: its shape is not the caller's to learn before the gate answers.
+    Until `opened` it shows nothing around an entry, so a walk over it settles the entries by the
+    walk's own rules (there, readable, reviewed, of the right kind) and reads no further.
     """
 
-    def __init__(self, *, may_read, **reader) -> None:
+    def __init__(self, *, entry_ids: list[str], ask, **reader) -> None:
         super().__init__(**reader)
-        self._may_read = may_read
+        self._entry_ids, self._ask = entry_ids, ask
+        self._entries: dict[str, Piece | None] = {}
+        self.opened = False
 
     def get(self, piece_id: str) -> Piece | None:
+        if not self._entries:
+            self._entries = {i: self._entry(i) for i in self._entry_ids}
+        return self._entries[piece_id]
+
+    def _entry(self, piece_id: str) -> Piece | None:
+        """A broken entry is a missing one: its shape is not the caller's to learn."""
         try:
             piece = super().get(piece_id)
         except PieceShapeError as exc:
             print(f"[Engine E] a manual walk's entry is not a piece: {failure(exc)}")
             piece = None
-        if piece is None or piece.source is None:
-            self._may_read(piece_id)  # for the outage only: what it answers is not used
+        # With no document to ask about, the id is asked about: for the outage only, and not used.
+        self._ask(piece_id if piece is None or piece.source is None else piece.source)
         return piece
+
+    def _neighbours(self, piece_id: str, relation: str, *, into: bool) -> list[Piece]:
+        return super()._neighbours(piece_id, relation, into=into) if self.opened else []
+
+
+class _Times:
+    """Where one walk's time went. Counts and milliseconds only."""
+
+    def __init__(self) -> None:
+        self._began = time.perf_counter()
+        self._spent = {"store": 0.0, "authorizer": 0.0}
+        self._calls = {"store": 0, "authorizer": 0}
+
+    @contextmanager
+    def on(self, part: str):
+        began = time.perf_counter()
+        try:
+            yield
+        finally:
+            self._spent[part] += time.perf_counter() - began
+            self._calls[part] += 1
+
+    def say(self, aspect: str, outcome: str, pieces: int) -> None:
+        print("[Engine E WALK] " + json.dumps({
+            "aspect": aspect if aspect in ASPECTS else "unknown",
+            "outcome": outcome,
+            "elapsed_ms": round((time.perf_counter() - self._began) * 1000),
+            "store_ms": round(self._spent["store"] * 1000),
+            "store_reads": self._calls["store"],
+            "authorizer_ms": round(self._spent["authorizer"] * 1000),
+            "authorizer_questions": self._calls["authorizer"],
+            "pieces": pieces,
+        }), flush=True)
 
 
 def _ledger_status(piece: Piece) -> None:
@@ -144,31 +191,57 @@ def manual_walk(request: ManualWalkRequest) -> dict:
     if not caller:
         raise HTTPException(status_code=400, detail=CALLER_REQUIRED)
 
+    times, outcome, pieces = _Times(), "failed", 0
+    try:
+        result = _walked(request, caller, times)
+        reply = _reply(result)
+        outcome, pieces = "served", len(result.pieces)
+        return reply
+    except HTTPException as exc:
+        outcome = {REFUSED: "refused", AUTHORIZER_OUT: "authorizer_out", STORE_OUT: "store_out"}[exc.detail]
+        raise
+    finally:
+        times.say(request.aspect, outcome, pieces)
+
+
+def _walked(request: ManualWalkRequest, caller: str, times: _Times) -> WalkResult:
     # `walk` reads a raise from the gate as a no. So the outage is latched here and answered below.
     pdp_unavailable: list = []
+    answers: dict[str, bool] = {}
 
     def _may_read(source: str) -> bool:
         if pdp_unavailable:
             return False
         try:
-            return _can_read_document(caller, source)
+            with times.on("authorizer"):
+                answers[source] = _can_read_document(caller, source)
+            return answers[source]
         except httpx.HTTPError as e:
             pdp_unavailable.append(type(e).__name__)
             return False
+
+    def _answered(source: str) -> bool:
+        """What the entries' questions brought back is not asked again."""
+        return answers[source] if source in answers else _may_read(source)
 
     driver = None
 
     def _read(cypher: str, params: dict) -> list:
         nonlocal driver
-        driver = driver or get_neo4j_driver()
-        return read_rows(driver, cypher, params, _READ_S)
+        with times.on("store"):
+            driver = driver or get_neo4j_driver()
+            return read_rows(driver, cypher, params, _READ_S)
 
+    ids = request.entry_ids
     result = None
     try:
-        graph = _AskingGraph(
-            may_read=_may_read, read=_read, initiator=Initiator(subject=caller, kind="person"))
-        result = walk(request.aspect, request.entry_ids, graph,
-                      Gate(can_read=_may_read, ledger_status=_ledger_status))
+        graph = _EntriesFirst(entry_ids=ids, ask=_may_read, read=_read,
+                              initiator=Initiator(subject=caller, kind="person"))
+        gate = Gate(can_read=_answered, ledger_status=_ledger_status)
+        settled = walk(request.aspect, ids, graph, gate)
+        if len(settled.entries) == len(ids) and not pdp_unavailable:
+            graph.opened = True
+            result = walk(request.aspect, ids, graph, gate)
     except ValueError:
         pass  # an aspect or an entry `walk` does not take: refused below, in the one form
     except (PieceReadFailed, PieceShapeError) as exc:
@@ -179,6 +252,6 @@ def manual_walk(request: ManualWalkRequest) -> dict:
             driver.close()
     if pdp_unavailable:
         raise HTTPException(status_code=503, detail=AUTHORIZER_OUT)
-    if result is None or len(result.entries) != len(request.entry_ids):
+    if result is None:
         raise HTTPException(status_code=404, detail=REFUSED)
-    return _reply(result)
+    return result

@@ -539,7 +539,7 @@ LATCHED = {
     "agent_fleet/neo4j_expert/service.py::query_graph._may_read",
     # No agent loop here: `fixed_walks.walk` reads a raise from the gate as a no, so the route
     # latches the outage and answers an HTTP 503 once the walk is back.
-    "agent_fleet/neo4j_expert/manual_walks.py::manual_walk._may_read",
+    "agent_fleet/neo4j_expert/manual_walks.py::_walked._may_read",
 }
 # The first two omit a rail's answer from the 409's listing of options, and the door answers 503 below:
 # `cost_recipients is None` for cost's scopes, `_plan_may_export` unwrapped for plan's. A listing, never

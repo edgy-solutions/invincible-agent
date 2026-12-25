@@ -12,6 +12,7 @@ Run: uv run --frozen --extra agent-fleet python -m pytest tests/test_engine_e_ma
 from __future__ import annotations
 
 import ast
+import json
 import types
 from pathlib import Path
 
@@ -235,6 +236,125 @@ def test_a_request_that_names_nobody_reads_nothing(engine, who):
     r = engine.ask("steps", PROC, who=who)
     assert (r.status_code, r.json()) == (400, {"detail": mw.CALLER_REQUIRED})
     assert engine.store.asked == engine.topaz.asked == []
+
+
+FIRST = {  # what "difference" can be handed first, none of which may be shown
+    "missing": ("nowhere", {}),
+    "withheld": (THEIRS, {}),
+    "rejected": (THEIRS, {THEIRS: {"review_status": "rejected"}}),
+    "not reviewed": (THEIRS, {THEIRS: {"found_by": "model"}}),
+    "of the wrong kind": (SEC, {}),
+    "broken": (THEIRS, {THEIRS: {"kind": None}}),
+}
+READABLE = {"rejected", "not reviewed"}  # so that the review is what refuses them, and not the gate
+
+
+@pytest.mark.parametrize("first", FIRST)
+@pytest.mark.parametrize("second", ["an id the authorizer refuses", "a readable term", "a broken neighbour",
+                                    "an outage from the second question on"])
+def test_the_second_entry_cannot_say_whether_the_first_is_there(engine, first, second):
+    """`walk` stops at a missing entry and goes on past a withheld one, so both are settled first."""
+    first_id, change = FIRST[first]
+    store = Store(change=change)
+    engine.topaz.may = {DOC, OTHER} if first in READABLE else {DOC}
+    second_id, status = (TERM, 404)
+    if second == "an id the authorizer refuses":
+        second_id, status = "x y", 503
+        engine.topaz.out = lambda document: 400 if " " in document else None
+    elif second == "an outage from the second question on":
+        status = 503
+        engine.topaz.out = lambda _document: "unreachable" if len(engine.topaz.asked) > 1 else None
+
+    def held(cypher, params):
+        if second == "a broken neighbour" and params["id"] == TERM and "(b)" in cypher:
+            return [{"labels": ["Piece"], "id": None}]
+        return store(cypher, params)
+
+    engine.store = held
+    r = engine.ask("difference", first_id, second_id)
+    assert (r.status_code, r.json()) == (
+        status, {"detail": mw.AUTHORIZER_OUT if status == 503 else mw.REFUSED})
+    assert len(engine.topaz.asked) == 2
+    assert [params["id"] for _c, params in store.asked] == [first_id, second_id]  # and nothing around them
+
+
+# ── how long it took ───────────────────────────────────────────────────────────────────────────
+
+def said(capfd):
+    lines = [x for x in "".join(capfd.readouterr()).splitlines() if x.startswith("[Engine E WALK] ")]
+    assert len(lines) == 1, lines
+    return json.loads(lines[0].removeprefix("[Engine E WALK] "))
+
+
+def test_a_walk_says_how_long_it_took_and_where(engine, capfd, monkeypatch):
+    """The clock moves only at the two edges: 20 ms a read and 3 ms a question."""
+    now = [100.0]
+    monkeypatch.setattr(mw, "time", types.SimpleNamespace(perf_counter=lambda: now[0]))
+    store, post = engine.store, engine.topaz.post
+
+    def read(cypher, params):
+        now[0] += 0.020
+        return store(cypher, params)
+
+    def ask(*a, **kw):
+        now[0] += 0.003
+        return post(*a, **kw)
+
+    engine.store = read
+    monkeypatch.setattr(service.httpx, "post", ask)
+    r = engine.ask("meaning", TERM)
+    line = said(capfd)
+    reads, questions = len(store.asked), len(engine.topaz.asked)
+    assert reads > 1 and questions == 2
+    assert line == {
+        "aspect": "meaning", "outcome": "served", "elapsed_ms": 20 * reads + 3 * questions,
+        "store_ms": 20 * reads, "store_reads": reads,
+        "authorizer_ms": 3 * questions, "authorizer_questions": questions,
+        "pieces": len(r.json()["pieces"])}
+
+
+@pytest.mark.parametrize("case", [c for c in REFUSALS if c not in BEFORE_ANY_READ])
+def test_the_time_line_of_a_refusal_does_not_say_why(engine, capfd, case):
+    aspect, ids, held = REFUSALS[case]
+    engine.store, engine.topaz.may = Store(**held), {DOC}
+    engine.ask(aspect, *ids)
+    line = said(capfd)
+    assert {k: v for k, v in line.items() if not k.endswith("_ms")} == {
+        "aspect": aspect, "outcome": "refused", "store_reads": len(ids),
+        "authorizer_questions": len(ids), "pieces": 0}
+
+
+@pytest.mark.parametrize("ask, down, outcome", [
+    (("SECRET-ASPECT", TERM), None, "refused"),
+    (("steps", PROC), "topaz", "authorizer_out"),
+    (("steps", PROC), "store", "store_out"),
+    (("steps", PROC), "a defect", "failed"),
+])
+def test_a_walk_that_gives_no_answer_still_says_how_long_it_took(engine, capfd, monkeypatch, ask, down, outcome):
+    def broken(*_a):
+        raise ConnectionError("SECRET-HOST")
+
+    if down == "topaz":
+        engine.topaz.out = "unreachable"
+    elif down == "store":
+        engine.store = broken
+    elif down == "a defect":
+        monkeypatch.setattr(mw, "_reply", broken)
+    if down == "a defect":
+        with pytest.raises(ConnectionError):
+            engine.ask(*ask)
+    else:
+        engine.ask(*ask)
+    line = said(capfd)
+    assert line["outcome"] == outcome and line["pieces"] == 0
+    assert line["aspect"] == ("steps" if down else "unknown")
+    assert not [v for v in line.values() if isinstance(v, str) and v not in ("unknown", "steps", outcome)]
+
+
+def test_with_the_switch_off_there_is_no_walk_to_time(engine, capfd, monkeypatch):
+    monkeypatch.setattr(mw, "MANUAL_WALKS_ENABLED", False)
+    engine.ask("steps", PROC)
+    assert "WALK" not in "".join(capfd.readouterr())
 
 
 # ── the store ──────────────────────────────────────────────────────────────────────────────────
