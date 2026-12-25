@@ -35,9 +35,11 @@ from iagent_mesh.interfaces import Initiator
 
 try:
     from utils.embed import embed_query, observe_query_embedding
+    from utils.failure_text import failure
     from utils.mesh_vectors import WeaviateVectors
 except ImportError:
     from agent_fleet.utils.embed import embed_query, observe_query_embedding
+    from agent_fleet.utils.failure_text import failure
     from agent_fleet.utils.mesh_vectors import WeaviateVectors
 
 _VIA_MESH_RAW = os.getenv("MANUAL_SEARCH_VIA_MESH")
@@ -80,7 +82,8 @@ def _direct(client, collection_name: str, domain_label: str, query: str, metadat
         response = collection.query.near_vector(
             near_vector=embed_query(query), limit=LIMIT, filters=final_filter, return_metadata=asked)
     except Exception as embed_err:
-        print(f"embed_query failed in Engine E; BM25 fallback: {embed_err}")
+        print("embed_query failed in Engine E; BM25 fallback: "
+              f"{failure(embed_err, 'LLM_BASE_URL', 'WEAVIATE_HTTP_HOST')}")
         response = collection.query.bm25(
             query=query, limit=LIMIT, filters=final_filter, return_metadata=asked)
     return list(response.objects)

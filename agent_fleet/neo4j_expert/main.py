@@ -45,6 +45,12 @@ try:
 except ImportError:
     from agent_fleet.utils.dmc_canonicalizer import canonicalize_dmc
 
+# A log line says what kind of failure it was, never the exception's own text (saf, 2026-12-24).
+try:
+    from utils.failure_text import failure, sha8
+except ImportError:
+    from agent_fleet.utils.failure_text import failure, sha8
+
 try:
     # Standalone microservice mode (Workspace Root)
     from service import RUN_SETTINGS, service as expert_service
@@ -447,13 +453,13 @@ async def query_graph_proxy(request: Request) -> JSONResponse:
     except RunGivenUp as exc:
         return JSONResponse(status_code=exc.status, content={"status": "FAILED", "summary": str(exc)})
     except httpx.ConnectError as exc:
-        print(f"DEBUG: Failed to connect to Restate Server at {RESTATE_INGRESS_URL}: {exc}")
+        print(f"[Engine E] could not connect to Restate: {failure(exc, 'RESTATE_INGRESS_URL')}")
         return JSONResponse(
             status_code=502,
             content={"status": "FAILED", "summary": f"Failed to connect to Restate Server at {RESTATE_INGRESS_URL}"}
         )
     except Exception as exc:
-        print(f"DEBUG: Unexpected error in proxy: {exc}")
+        print(f"[Engine E] the proxy to Restate failed: {failure(exc, 'RESTATE_INGRESS_URL')}")
         return JSONResponse(
             status_code=500,
             content={"status": "FAILED", "summary": str(exc)}
@@ -633,8 +639,8 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
             ))
     except Exception as exc:  # noqa: BLE001 — empty answer is first-class, but we LOG it
         print(
-            f"[Engine E] /resolve_instance Cypher FAILED for identifier="
-            f"{request.identifier!r}: {type(exc).__name__}: {exc}"
+            f"[Engine E] /resolve_instance Cypher FAILED for identifier "
+            f"sha8={sha8(request.identifier)}: {failure(exc, 'NEO4J_URI')}"
         )
         return ResolveInstanceResponse(candidates=[])
 
@@ -746,8 +752,8 @@ async def resolve_dmc(request: ResolveInstanceRequest) -> ResolveInstanceRespons
             records = list(session.run(_DMC_CYPHER, canonical=canonical))
     except Exception as exc:  # noqa: BLE001 — LOG, return empty
         print(
-            f"[Engine E] /resolve_dmc Cypher FAILED for canonical="
-            f"{canonical!r}: {type(exc).__name__}: {exc}"
+            f"[Engine E] /resolve_dmc Cypher FAILED for canonical "
+            f"sha8={sha8(canonical)}: {failure(exc, 'NEO4J_URI')}"
         )
         return ResolveInstanceResponse(candidates=[])
 
