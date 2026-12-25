@@ -129,7 +129,7 @@ describes a rail that does not exist on this side yet. Say it, or the first buil
 **3. There is no single `ruleset_ref` pattern — there are three, and they disagree.**
 `agent_fleet/restate_analyst/policy_rules_loader.py::load_disposition_rules` mints `<label>@<sha256[:12]>` over canonicalized JSON **without a
 separators pin**; `agent_fleet/utils/trust_table.py::table_ref` mints `trust@<sha1[:12]>` over **raw file
-bytes**; `agent_fleet/cost_agent/export.py::_canonical` mints `sha256:<full>` over canonical JSON **with**
+bytes**; `agent_fleet/cost_agent/export.py::content_hash` mints `sha256:<full>` over canonical JSON **with**
 `separators=(",",":")` pinned. §1 must pick one deliberately rather than say "follow the pattern".
 
 **4. The load-bearing property of `ruleset_ref` is CONTENT-ONLY hashing, and it was hard-won.**
@@ -539,7 +539,8 @@ was asked a question for nothing. *Not decided here*, because the pre-check's ow
 advisory-only and this would be its first real consumer.
 
 **5. Does `seedCanvas` stay sequential?** Today's seed is sequential by construction and measured at
-**17.7 minutes for five panels** (the comment above [`src/iagent/gateway.py::PORTFOLIO_CANVAS_QUESTIONS`](../../src/iagent/gateway.py)); the reason
+**17.7 minutes for five panels** (the docstring of [`src/iagent/gateway.py::canvas_seed`](../../src/iagent/gateway.py)); the reason
+(the comment above `PORTFOLIO_CANVAS_QUESTIONS` in the same file)
 was `max_concurrent_runs: 2` plus a reaper gap that deadlocked the queue twice in one day. Declared
 panels make a dependency graph *expressible* for the first time, which is the argument for
 parallelism — but **nothing about the run queue has changed**, and the constraint that ruled
@@ -747,7 +748,7 @@ Every claim about current behaviour was read on 2026-09-05 and is cited above. I
 `agent_fleet/presentation_agent/main.py::_PROJECTED_ARCHETYPES`,
 `agent_fleet/presentation_agent/capability_admission.py::KNOWN_ARCHETYPES`,
 `agent_fleet/restate_analyst/policy_rules_loader.py::load_disposition_rules`, `agent_fleet/utils/trust_table.py::table_ref`,
-`agent_fleet/cost_agent/export.py::_canonical`, `policy/sync/validate_policy.py::DATA_FILES` and its `validate`,
+`agent_fleet/cost_agent/export.py::content_hash` and its `_canonical`, `policy/sync/validate_policy.py::DATA_FILES` and its `validate`,
 `helm/invincible-agent/templates/topaz-seed-cronjob.yaml`, `mesh:CanvasSeedResult` in `setup/ontologies/mesh_system.ttl`,
 `tests/planning/test_seed_portfolio_canvas.py`, `tests/test_board_drift.py`,
 `docs/plans/slots-are-extracted-then-dropped-at-dispatch.md`. In the sibling repo `cortex-ui`:
