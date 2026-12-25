@@ -7,14 +7,12 @@ set a log level. This seal reads each of them, and the rendered chart.
 It holds a short list of accepted ways to give a level, and refuses everything else:
 - a literal: `info`, `warning`, `error` or `critical` in any case, the `logging` name of one, or a number
   from 20 up;
-- an environment setting whose default is one of those literals;
-- an environment setting or chart value without a default, if its own name says it is a log level: the
-  seal reads that name wherever a launch file sets it.
+- an environment setting or chart value whose own name says it is a log level, because the seal reads that
+  name wherever a launch file sets it; a default given with it is one of those literals.
 
 It also keeps hypercorn's own access log off, which no service of ours turns on today.
 
-What it cannot see: a level given at install time, with `--set` or a values file kept elsewhere, and what
-is given to a setting that has an accepted default and a name that does not say it is a log level.
+What it cannot see: a level given at install time, with `--set` or a values file kept elsewhere.
 """
 from __future__ import annotations
 
@@ -35,13 +33,13 @@ _REFUSED = "a log level this seal cannot read, or one below info"
 # Any name that says it is a log level (`--log-level`, `LOG_LEVEL`, `UVICORN_LOG_LEVEL`, `logLevel`).
 _MENTION = re.compile(r"\w*log[-_]?level\w*", re.IGNORECASE)
 # What may follow it: the marks between a name and its value, and then an accepted value. That is a
-# literal, a shell setting, or a chart value.
+# literal, or a shell setting or chart value whose own name says it is a log level.
 _DEFAULT = rf":?-[\"']?{_LEVEL}[\"']?\}}"
 _PIPES = rf"(?:\s*\|\s*(?:quote|lower|upper|default\s+[\"']?{_LEVEL}[\"']?))*\s*-?\}}\}}"
 _ACCEPTED = re.compile(
     r"(?:[\s\"'=:,\[\\]|-\s|\bvalue:)*"
     rf"(?:{_LEVEL}"
-    rf"|\$\{{\w+{_DEFAULT}"
+    rf"|\$\{{\w*log_?level\w*{_DEFAULT}"
     r"|\$(?:\w*log_?level\w*|\{\w*log_?level\w*\}|\(\w*log_?level\w*\))(?!\w)"
     rf"|\{{\{{-?\s*\.Values\.[\w.]*log_?level{_PIPES})", re.IGNORECASE)
 # A logging config file can set any level, so no launch file may name one. Hypercorn's own config file
@@ -227,17 +225,20 @@ def test_the_rendered_chart_starts_nothing_at_a_low_level(values):
     'value: {{ .Values.x.logLevel | default "debug" }}',
     "web: uvicorn app:app --log-level ${LOG_LEVEL:-debug}",
     "web: uvicorn app:app --log-level ${LEVEL:-debug}",
-    "web: uvicorn app:app --log-level=${LEVEL-trace}",
-    'web: uvicorn app:app --log-level "${LEVEL:="debug"}"',
+    "web: uvicorn app:app --log-level=${LOG_LEVEL-trace}",
+    'web: uvicorn app:app --log-level "${LOG_LEVEL:="debug"}"',
     "environment:\n  - LOG_LEVEL=${E2E_LEVEL:-debug}",
+    "environment:\n  - LEVEL=debug\n  - LOG_LEVEL=${LEVEL:-info}",
+    "web: uvicorn app:app --log-level ${LEVEL:-info}",
+    "web: uvicorn app:app --log-level ${LEVEL-warning}",
     "web: uvicorn app:app --log-level $LEVEL",
     "ARG LEVEL=debug\nENV LOG_LEVEL=${LEVEL}",
     "args: [--log-level, $(LEVEL)]",
     "web: uvicorn app:app --log-level ${LEVEL:-$OTHER}",
-    "web: uvicorn app:app --log-level ${LEVEL:-${OTHER}}",
+    "web: uvicorn app:app --log-level ${LOG_LEVEL:-${OTHER}}",
     "web: uvicorn app:app --log-level ${LEVEL}",
     "web: uvicorn app:app --log-level ${LOG_LEVEL:-$OTHER}",
-    "web: uvicorn app:app --log-level ${LEVEL:+info}",
+    "web: uvicorn app:app --log-level ${LOG_LEVEL:+info}",
     "web: uvicorn app:app --log-level `cat level`",
     "web: uvicorn app:app --log-level $(cat level)",
     "echo ${LOG_LEVEL:-debug}",
@@ -268,11 +269,11 @@ def test_each_way_to_set_a_level_that_is_not_accepted_is_refused(text):
     "# LOG_LEVEL: debug",
     "LOG_LEVEL: info\ntrace: on",
     "logLevel: {{ .Values.x.logLevel | quote }}",
-    "web: uvicorn app:app --log-level ${LEVEL:-info}",
+    "web: uvicorn app:app --log-level ${LOG_LEVEL:-info}",
     "web: uvicorn app:app --log-level ${LOG_LEVEL}",
     "web: uvicorn app:app --log-level $LOG_LEVEL --port 8000",
     "args: [--log-level, $(LOG_LEVEL)]",
-    "web: uvicorn app:app --log-level ${LEVEL-warning}",
+    "environment:\n  - LOG_LEVEL=info\n  - BAML_LOG_LEVEL=${LOG_LEVEL-warning}",
     "ENV LOG_LEVEL=${UVICORN_LOG_LEVEL:-error}\nENV OTHER=1",
     'value: {{ .Values.x.logLevel | default "info" | quote }}',
     "env:\n  - name: LOG_LEVEL\n    value: {{ .Values.x.logLevel }}",
