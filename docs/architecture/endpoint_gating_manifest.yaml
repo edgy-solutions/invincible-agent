@@ -171,12 +171,12 @@ services:
         justification: "FINDING: returns a resolved class IRI; candidate pool from weaviate_hybrid_search is NOT run through the _can_view_class filter /resolve applies; no identity field"
       - method: POST
         path: /classify_predicate
-        identity: "entitled_domains (scope)"
-        gate: domain-scope
+        identity: "verified caller (bound); entitled_domains only narrows the caller's own grant"
+        gate: "domain-scope + can_view on each candidate's input and output class (flag-gated)"
         exposes: gated-content
         consumers: [dynamic_supervisor.py]
         class: gated
-        justification: "domain-scope filter via predicate_hybrid_search; SECONDARY GAP: not per-IRI can_view, so leaks per-IRI existence within an entitled domain"
+        justification: "domain-scope filter, then each candidate's input and output class through _can_view_class for the verified caller, before the model is asked; an authorizer that cannot answer is a 503"
       - method: POST
         path: /find_compatible_verbs
         identity: "entitled_domains (scope)"
@@ -301,7 +301,7 @@ services:
           mesh:whichPartsDoesThisNoticeAffect (notice_parts.py), declared 2026-10-08 with the
           route. READ session only; changes no state. Refuses before the graph is read unless
           SUSTAINMENT is among the caller's entitled_domains, so an empty scope never reads as
-          "no parts". SECONDARY GAP, the same as /classify_predicate's: domain-scope, not per-IRI
+          "no parts". SECONDARY GAP: domain-scope, not per-IRI
           can_view, so within SUSTAINMENT it answers for any notice id it is handed.
       - method: POST
         path: /policy_rules
