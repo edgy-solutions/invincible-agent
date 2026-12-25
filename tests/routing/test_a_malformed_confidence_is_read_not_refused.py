@@ -131,7 +131,9 @@ _FLOAT_CALLS = [c for c in CALLS if c != "ClassifyPredicate"]
 _READ_CASES = [(c, w, r) for c in _FLOAT_CALLS for w, r in READ] + [("ClassifyPredicate", w, r) for w, r in READ_FIT]
 _UNREAD_CASES = [(c, w, rc.UNREADABLE) for c in _FLOAT_CALLS for w in UNREAD] + [
     ("ClassifyPredicate", w, rc.FIT_UNREADABLE) for w in UNREAD_FIT]
-_UNREAD_LINE, _READ_LINE = "could not be read", "was not a number; read as"
+#: What every reader line of each kind says, whatever its reason: a fit's lines name their own
+#: reason (test_confidence_is_a_whole_number pins those), and a confidence's lines do not.
+_UNREAD_LINE, _READ_LINE = "and the reply is marked", "; read as"
 
 
 def _lines(caplog, text):

@@ -15,6 +15,7 @@ are unchanged. Three things are held here:
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -138,6 +139,8 @@ async def test_a_fit_of_thirty_nine_falls_back(ontology_main, monkeypatch):
 
 _KEY = {"bare": "fit_percent: %s", "single quotes": "'fit_percent': %s",
         "line break": '"fit_percent":\n  %s'}
+#: Every spelling, the usual one included, for the logged reason below.
+_SPELLINGS = {"double quotes": '"fit_percent": %s', **_KEY}
 
 
 def _say(server, key: str, value: str):
@@ -146,7 +149,7 @@ def _say(server, key: str, value: str):
     from tests.routing.test_a_malformed_confidence_is_read_not_refused import VERB as stub_verb
     from tests.routing.test_a_malformed_confidence_is_read_not_refused import baml_py, eo
     server.said = "{\n  " + ",\n  ".join(
-        [f'"resolved_verb_iri": "{stub_verb}"', _KEY[key] % value, '"reasoning": "x, y"']) + "\n}"
+        [f'"resolved_verb_iri": "{stub_verb}"', _SPELLINGS[key] % value, '"reasoning": "x, y"']) + "\n}"
     registry = baml_py.ClientRegistry()
     registry.add_llm_client("Stub", "openai-generic", {
         "base_url": f"http://127.0.0.1:{server.port}/v1", "model": "stub"})
@@ -177,6 +180,55 @@ def test_control_a_whole_number_under_any_key_spelling_is_untouched(server, key)
     score, out = _say(server, key, "90")
     assert score == 90
     assert rc.confidence_unread(out) is False
+
+
+# ---- the reason each fit is logged under (rev-c, 2026-12-23) --------------------------------------
+# Perf counts the replies by the reason the reader logs. A bare decimal and a bare 101 used to log
+# the sentences for a confidence in [0, 1], so they were counted as "other" and the out-of-range
+# reason was never logged at all.
+
+_GENERIC = ("the model's confidence could not be read", "the model's confidence was not a number")
+
+
+def _said(caplog, call):
+    """The reader's warnings about `call`, as logged."""
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith(f"{call}: ")]
+
+
+@pytest.mark.parametrize("key", list(_SPELLINGS))
+@pytest.mark.parametrize("value, reason, marked", [
+    ("0.9", "its fit_percent is not written as a whole number", True),
+    ("0. nine", "its fit_percent is not written as a whole number", True),
+    ("101", "its fit_percent is outside 0..100", True),
+    ("-5", "its fit_percent is outside 0..100", True),
+    ("high", "its fit_percent could not be read", True),
+    ("ninety", "its fit_percent was written in words; read as 90", False),
+])
+def test_each_fit_logs_its_own_reason_under_every_key_spelling(server, caplog, key, value, reason, marked):
+    with caplog.at_level(logging.WARNING):
+        score, out = _say(server, key, value)
+    said = _said(caplog, "ClassifyPredicate")
+    assert said == [f"ClassifyPredicate: {reason}" + (
+        f"; it stands at {rc.FIT_UNREADABLE}, and the reply is marked {rc.MARK} and never seeds a step"
+        if marked else "")]
+    assert not any(g in s for g in _GENERIC for s in said)
+    assert rc.confidence_unread(out) is marked
+    assert score == (rc.FIT_UNREADABLE if marked else 90)
+
+
+@pytest.mark.parametrize("key", list(_SPELLINGS))
+def test_control_a_whole_number_logs_nothing_under_any_key_spelling(server, caplog, key):
+    with caplog.at_level(logging.WARNING):
+        score, _ = _say(server, key, "90")
+    assert score == 90
+    assert _said(caplog, "ClassifyPredicate") == []
+
+
+def test_control_a_confidence_in_words_on_another_class_still_logs_the_confidence_sentence(ask, caplog):
+    with caplog.at_level(logging.WARNING):
+        ask("ClassifyDomainIntent", "0. nine")
+    said = _said(caplog, "ClassifyDomainIntent")
+    assert said == ["ClassifyDomainIntent: the model's confidence was not a number; read as 0.9"]
 
 
 # ---- a fit the reply's text does not show ---------------------------------------------------------

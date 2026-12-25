@@ -128,6 +128,26 @@ def _said(field: re.Match) -> str:
     return field.group(2).strip().strip('"').strip()
 
 
+def _fit_said(field: re.Match) -> str:
+    """What the model wrote as the fit, without its quotes."""
+    return field.group(2).strip().strip("\"'").strip()
+
+
+def _fit_why(said: str) -> str:
+    """Why a fit the model wrote cannot stand, as the log says it. Perf counts the replies by these
+    sentences, so each kind of fit has its own: a number beyond 0..100, a number that is not a whole
+    number (`0.9`, `90.5`, `0. nine`, `90%`), and anything else."""
+    try:
+        value = float(re.sub(r"\s+", "", said).rstrip("%"))
+    except ValueError:
+        value = read(said)
+    if value is not None and math.isfinite(value) and not 0 <= value <= 100:
+        return "its fit_percent is outside 0..100"
+    if value is not None and math.isfinite(value):
+        return "its fit_percent is not written as a whole number"
+    return "its fit_percent could not be read"
+
+
 def _is_number(said: str) -> bool:
     try:
         return math.isfinite(float(said.rstrip("%.")))
@@ -149,7 +169,7 @@ def rewrite(reply: str) -> tuple[str, bool] | None:
     confidence field. The LAST field counts: a model may think aloud before its reply."""
     found = _last(_FIT, reply)
     if found is not None:
-        said = found.group(2).strip().strip("\"'").strip()
+        said = _fit_said(found)
         if _whole_percent(said):
             return None
         value = read_percent(said)
@@ -234,7 +254,11 @@ class ReadableConfidenceClient:
             raw = getattr(exc, "raw_output", None)
             again = self._each(name, raw, opts)
             if again is None:
-                again = self._again(name, raw, opts)
+                # The parser raises on a fit written in words (`ninety`, `high`), so a fit reply
+                # reaches the reader here as well as through `_fit`.
+                found = _last(_FIT, raw) if isinstance(raw, str) else None
+                again = self._again(name, raw, opts,
+                                    fit_why=None if found is None else _fit_why(_fit_said(found)))
             if again is None:
                 raise
             return again
@@ -315,10 +339,11 @@ class ReadableConfidenceClient:
         parse once made readable, or whose value is outside 0..100 stands at `FIT_UNREADABLE` and
         carries the mark. With no reply text at all there is nothing to read, and the parse stands
         when it is in range."""
-        if isinstance(reply, str) and _last(_FIT, reply) is None:
+        found = _last(_FIT, reply) if isinstance(reply, str) else None
+        if isinstance(reply, str) and found is None:
             return self._unread_fit(name, result, "its fit_percent was not found in the reply's text")
-        if isinstance(reply, str) and rewrite(reply) is not None:
-            again = self._again(name, reply, opts)
+        if found is not None and rewrite(reply) is not None:
+            again = self._again(name, reply, opts, fit_why=_fit_why(_fit_said(found)))
             if again is not None:
                 return again
             return self._unread_fit(name, result, "it does not parse with its fit_percent made readable")
@@ -334,8 +359,10 @@ class ReadableConfidenceClient:
                      name, why, FIT_UNREADABLE, MARK)
         return _mark(result)
 
-    def _again(self, name, reply, opts):
-        """The reply parsed with its confidence made readable, or None: today's outcome stands."""
+    def _again(self, name, reply, opts, *, fit_why=None):
+        """The reply parsed with its confidence made readable, or None: today's outcome stands.
+        `fit_why` is given for a `fit_percent` reply: the log then says what was wrong with the fit,
+        in `_fit_why`'s words, and not the sentences for a confidence in [0, 1]."""
         out = rewrite(reply) if isinstance(reply, str) else None
         if out is None:
             return None
@@ -346,6 +373,12 @@ class ReadableConfidenceClient:
             _log.warning("%s: the reply does not parse with its confidence made readable (%s)",
                          name, type(exc).__name__)
             return None
+        if unread and fit_why is not None:
+            return self._unread_fit(name, parsed, fit_why)
+        if fit_why is not None:
+            _log.warning("%s: its fit_percent was written in words; read as %s", name,
+                         _confidence(parsed))
+            return parsed
         if unread:
             _log.warning("%s: the model's confidence could not be read; it stands at %s, and the "
                          "reply is marked %s and never seeds a step", name, _confidence(parsed), MARK)
