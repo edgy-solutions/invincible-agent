@@ -90,7 +90,7 @@ NOT_OFFERED_CYPHER = (
     "RETURN DISTINCT r.iri AS verb_iri"
 )
 
-#: `labels_for`'s one statement: the input-declared label read in `main.py`, held equal by test.
+#: `labels_for`'s one statement.
 LABELS_FOR_CYPHER = (
     "MATCH (c:OntologyClass) WHERE c.uri IN $uris RETURN c.uri AS uri, c.label AS label"
 )
@@ -468,7 +468,7 @@ class Neo4jGraph:
         """Labels of `OntologyClass` nodes (SDK 0.9.34). Rows are `{"uri", "label"}`.
 
         A URI that is not a class, or a class with no label, yields no row and is never echoed.
-        An empty `uris` raises `ValueError` before any read. No route calls this yet.
+        An empty `uris` raises `ValueError` before any read.
         """
         self._admit(initiator, "labels_for")
         asked = [str(u) for u in uris if u]

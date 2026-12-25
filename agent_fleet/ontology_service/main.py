@@ -3468,13 +3468,24 @@ _SCHEMA_READER = Initiator(subject="svc:engine-o", kind="service")
 
 #: The reads made through it, and nothing else. A read of instance data can never be added: the
 #: adapter refuses any name outside the SDK's service-readable list.
-_SCHEMA_READS = ("classes_with_a_verb", "ancestors_batch", "not_offered")
+_SCHEMA_READS = ("classes_with_a_verb", "ancestors", "ancestors_batch", "not_offered", "labels_for")
 
 
 def _schema_graph() -> Neo4jGraph:
     """The one graph that admits `_SCHEMA_READER`. Built over the driver as it is NOW: `lifespan`
     sets the driver after this module loads."""
     return Neo4jGraph(driver=_NEO4J_DRIVER, service_reads=_SCHEMA_READS)
+
+
+async def _read_class_labels(uris: list[str]) -> dict[str, str]:
+    """The label of each class in `uris` that has one. The caller asks only for classes it may show.
+
+    A label is only wording: an outage is said once and answers {}, and the caller uses the local name.
+    """
+    read = await asyncio.to_thread(_schema_graph().labels_for, _SCHEMA_READER, uris)
+    if read.outcome in ("failed", "unreachable"):
+        print(f"[Engine O] input-declared label read did not answer ({read.outcome})")
+    return {r["uri"]: r["label"] for r in read.rows}
 
 
 async def _read_unoffered(where: str, effect: str) -> frozenset:
@@ -3568,17 +3579,8 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
     trace = _with_dropped(trace, n_dropped)
     if not classes:
         return [], trace
-    labels: dict = {}
-    if _NEO4J_DRIVER is not None:
-        def _read():
-            with _NEO4J_DRIVER.session() as session:
-                return [(r["uri"], r["label"]) for r in session.run(
-                    "MATCH (c:OntologyClass) WHERE c.uri IN $uris RETURN c.uri AS uri, c.label AS label",
-                    uris=[c["uri"] for c in classes])]
-        try:
-            labels = {u: l for u, l in await asyncio.to_thread(_read) if l}
-        except Exception as exc:
-            print(f"[Engine O] input-declared label read failed ({type(exc).__name__})")
+    # `classes` is what `visible` let through, so only labels this caller may see are asked for.
+    labels = await _read_class_labels([c["uri"] for c in classes])
     for c in classes:
         c["label"] = labels.get(c["uri"]) or _local_name(c["uri"])
         c["description"] = f"Declared input of {c['via_verb']}. {c['verb_description']}".strip()
@@ -7640,15 +7642,6 @@ class ClassifyPredicateResponse(BaseModel):
     not_offered_verb_iris: list[str] = Field(default_factory=list)
 
 
-_SUBJECT_ANCESTOR_CHAIN_CYPHER = """
-MATCH (start:OntologyClass {uri: $subject_uri})
-MATCH path = (start)-[:subClassOf*0..$MAXHOPS$]->(scope:OntologyClass)
-WITH scope, length(path) AS hops
-ORDER BY hops ASC
-RETURN scope.uri AS uri, scope.label AS label, hops
-"""
-
-
 async def _get_subject_ancestor_chain(subject_uri: str, max_hops: int = 5) -> MeshResult:
     """Walk the subClassOf chain from ``subject_uri`` up to ``max_hops``.
 
@@ -7678,19 +7671,8 @@ async def _get_subject_ancestor_chain(subject_uri: str, max_hops: int = 5) -> Me
     """
     if not subject_uri or subject_uri == "UNKNOWN":
         return MeshResult.empty()
-    if not _NEO4J_DRIVER:
-        return MeshResult.unreachable("ancestor chain: no Neo4j driver is configured")
-    cypher = _SUBJECT_ANCESTOR_CHAIN_CYPHER.replace("$MAXHOPS$", str(max_hops))
-
-    def _run() -> list[dict]:
-        with _NEO4J_DRIVER.session() as session:
-            return [dict(r) for r in session.run(cypher, subject_uri=subject_uri)]
-
-    try:
-        rows = await asyncio.to_thread(_run)
-    except Exception as exc:  # noqa: BLE001
-        return MeshResult.failed(f"ancestor chain: {type(exc).__name__}: {exc}")
-    return MeshResult.answered(rows) if rows else MeshResult.empty()
+    return await asyncio.to_thread(
+        _schema_graph().ancestors, _SCHEMA_READER, subject_uri, max_hops=max_hops)
 
 
 @app.post("/classify_predicate", response_model=ClassifyPredicateResponse)
