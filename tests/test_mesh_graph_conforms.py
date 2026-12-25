@@ -35,11 +35,8 @@ from iagent_mesh.interfaces import Initiator, MeshGraph, ServiceIdentityRefused 
 from iagent_mesh.results import MeshResult  # noqa: E402
 
 from agent_fleet.utils.mesh_graph import (  # noqa: E402
-    ANCESTORS_BATCH_CYPHER,
     ANCESTORS_CYPHER,
-    CLASSES_WITH_A_VERB_CYPHER,
     LABELS_FOR_CYPHER,
-    NOT_OFFERED_CYPHER,
     OPERABLE_SUBJECTS_CYPHER,
     PATH_HOP_BOUNDS,
     PATH_MAX_HOPS,
@@ -414,7 +411,6 @@ def _norm(q: str) -> str:
     [
         (ANCESTORS_CYPHER, "_SUBJECT_ANCESTOR_CHAIN_CYPHER"),
         (OPERABLE_SUBJECTS_CYPHER, "_OPERABLE_SUBJECTS_CYPHER"),
-        (CLASSES_WITH_A_VERB_CYPHER, "_SERVED_CLASSES_CYPHER"),
     ],
 )
 def test_THE_DUPLICATED_CYPHER_STILL_AGREES_WITH_MAIN(here, there):
@@ -540,18 +536,9 @@ def test_the_three_new_reads_tell_unread_from_empty(call):
     assert call(_graph(rows=[])).outcome == "empty"
 
 
-def test_THE_THREE_NEW_STATEMENTS_AGREE_WITH_THE_READS_THEY_WILL_REPLACE():
-    """No route calls the new methods yet; each still runs its own copy. Drift reds here."""
+def test_THE_LABELS_STATEMENT_AGREES_WITH_THE_READ_IT_WILL_REPLACE():
+    """No route calls `labels_for` yet; the route still runs its own copy. Drift reds here."""
     main_src = _MAIN.read_text(encoding="utf-8", errors="replace")
-    chain = _const(main_src, "_CLASS_CHAIN_CYPHER")
-    assert chain is not None, "_CLASS_CHAIN_CYPHER is gone from main.py; re-point or drop this arm"
-    assert _norm(ANCESTORS_BATCH_CYPHER.replace("$MAXHOPS$", "5")) == _norm(chain)
-
-    not_offered_src = (_MAIN.parent / "not_offered.py").read_text(encoding="utf-8")
-    theirs = _const(not_offered_src, "NOT_OFFERED_CYPHER")
-    assert theirs is not None, "NOT_OFFERED_CYPHER is gone from not_offered.py"
-    assert _norm(NOT_OFFERED_CYPHER) == _norm(theirs)
-
     assert f'"{LABELS_FOR_CYPHER}"' in main_src, (
         "the input-declared label read in main.py no longer carries this statement"
     )
