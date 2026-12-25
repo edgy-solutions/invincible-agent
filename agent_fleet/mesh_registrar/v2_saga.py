@@ -107,9 +107,10 @@ def _now() -> float:
 
 
 def _told(exc: Exception) -> str:
-    """`failure(exc)`; first our own sentence, when the read-back found a store without the write."""
+    """`failure(exc)`; first our own sentence naming the store, when the read-back failed."""
     if isinstance(exc, substrate.RegistrationNotReadBack):
-        return f"{substrate.NOT_READ_BACK[exc.store]}: {failure(exc)}"
+        words = substrate.NOT_READ_BACK[exc.store, exc.answered]
+        return f"{words}: {failure(exc if exc.answered else exc.__cause__)}"
     return failure(exc)
 
 

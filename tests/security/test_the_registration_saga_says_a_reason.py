@@ -9,7 +9,7 @@ THE SEAL reads the syntax tree of every module in `agent_fleet/mesh_registrar/`.
 `as e`, or a name that is assigned it, also by way of another name or at module level, may be read
 only inside `failure(...)`, `type(...)` or `isinstance(...)`, in a plain `raise e`, in
 `raise ... from e`, or to assign it to a name. `_told(...)` is allowed too, and its own parameter is
-followed in the same way: it may also look its `store` up in our table of sentences. Any `.exception(...)` call, `exc_info` and the calls that hand out a traceback are not
+followed in the same way: it may also look up `store` and `answered` in our table of sentences. Any `.exception(...)` call, `exc_info` and the calls that hand out a traceback are not
 allowed.
 
 WHAT THE SEAL DOES NOT FOLLOW: an exception's text put on an attribute or in a container and read
@@ -114,28 +114,54 @@ def test_a_failed_step_is_told_without_its_text(steps, register, step, words):
     assert re.search(rf"EXHAUSTED retries after [1-9]\d* attempts: {MARK.pattern}", said)
 
 
-LACKS = [
-    ("graph", "the graph store has no edge for the new verb"),
-    ("vector", "the vector store has no Predicate row for the new verb"),
-]
+class ServiceUnavailable(Exception):
+    """Named as the graph driver's own: the reason is read from the name."""
+
+
+SILENT = ServiceUnavailable(TEXT)
+LACKS = "reason=error type=RegistrationNotReadBack sha8=[0-9a-f]{8}"
+READ_BACK = {  # the store, what its read does, and what every line says
+    "graph lacks it": ("graph", "empty", f"the graph store has no edge for the new verb: {LACKS}"),
+    "vector lacks it": ("vector", "empty", f"the vector store has no Predicate row for the new verb: {LACKS}"),
+    "graph raises": ("graph", SILENT, "the graph store gave the read-back no usable answer: "
+                     + re.escape(v2_saga.failure(SILENT))),
+    "vector raises": ("vector", SILENT, "the vector store gave the read-back no usable answer: "
+                      + re.escape(v2_saga.failure(SILENT))),
+    "vector could not be asked": ("vector", "unreachable", "the vector store gave the read-back no usable answer: "
+                                  "reason=unreachable type=RegistrarStoreRefused sha8=[0-9a-f]{8}"),
+}
 
 
 @pytest.fixture()
-def lacking(steps, monkeypatch):
-    """The real read-back, over two stores of which one does not hold the write."""
-    def without(store):
-        found = SimpleNamespace(single=lambda: None if store == "graph" else {"provider": "x"})
+def read_back(steps, monkeypatch):
+    """The real read-back, over two stand-in stores of which one fails."""
+    def failing(store, how):
+        def read(which, fine):
+            if which != store:
+                return fine
+            if isinstance(how, Exception):
+                raise how
+            return how
+
+        def single():
+            row = read("graph", {"provider": "x"})
+            return None if row == "empty" else row
+
+        found = SimpleNamespace(single=single)
         driver = SimpleNamespace(session=lambda: nullcontext(SimpleNamespace(run=lambda *_a, **_k: found)))
-        monkeypatch.setattr(substrate, "_predicate_row_exists", lambda *_a: store != "vector")
+        writer = SimpleNamespace(
+            has=lambda *_a, **_k: SimpleNamespace(outcome=read("vector", "answered"), detail=TEXT))
+        monkeypatch.setattr(substrate, "registrar_initiator", object)
+        monkeypatch.setattr(substrate, "_predicate_writer", lambda _c: writer)
         monkeypatch.setattr(substrate, "probe_both_stores", lambda **kw: PROBE(**{**kw, "driver": driver}))
-    return without
+    return failing
 
 
-@pytest.mark.parametrize("store, sentence", LACKS, ids=[s for s, _ in LACKS])
-def test_a_read_back_that_disagrees_names_the_store_that_lacks_the_write(lacking, register, monkeypatch, store, sentence):
-    """In the reply, the stored result and both log lines; the verb, the classes and the ids are hashed."""
-    lacking(store)
-    told = rf"{sentence}: reason=error type=RegistrationNotReadBack sha8=[0-9a-f]{{8}}"
+@pytest.mark.parametrize("store, how, told", READ_BACK.values(), ids=READ_BACK)
+def test_a_read_back_that_fails_names_its_store(read_back, register, monkeypatch, store, how, told):
+    """In the reply, the stored result and both log lines; the verb, the classes and the ids are hashed.
+    A store that did not answer keeps its client's own reason and type."""
+    read_back(store, how)
     whole = (rf"Read-back probe failed after both writes claimed success: {told}\. "
              r"Both stores compensated; caller can retry\.")
     reply, said = register()
@@ -143,6 +169,7 @@ def test_a_read_back_that_disagrees_names_the_store_that_lacks_the_write(lacking
     assert re.fullmatch(whole, reply.json()["detail"]["reason"]), reply.text
     assert re.search(rf"'probe_both_stores' attempt 1 failed \({told}\); retrying in", said), said
     assert re.search(rf"'probe_both_stores' EXHAUSTED retries after [1-9]\d* attempts: {told}$", said, re.M), said
+    _clean(reply.text + said)
     _, stored = _through_restate(monkeypatch)
     assert re.fullmatch(whole, stored["reason"]), stored
 
@@ -288,8 +315,8 @@ def _reads(node: ast.AST, names: set[str]):
     """Lines under `node` that read one of `names` where its text could come out."""
     if isinstance(node, ast.Call) and _called(node) in ALLOWED:
         return
-    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Attribute) and node.slice.attr == "store" \
-            and isinstance(node.slice.value, ast.Name) and _tail(node.value) == "NOT_READ_BACK":
+    if isinstance(node, ast.Subscript) and _tail(node.value) == "NOT_READ_BACK" \
+            and [_tail(key) for key in getattr(node.slice, "elts", ())] == ["store", "answered"]:
         return  # a key into our own sentences
     if isinstance(node, ast.Raise):
         if node.exc is not None and not isinstance(node.exc, ast.Name):
@@ -391,9 +418,9 @@ def test_control_a_name_kept_at_import_is_seen(read):
 
 
 @pytest.mark.parametrize("line, seen", [
-    ("return failure(x)", False), ("return f'{ours.NOT_READ_BACK[x.store]}: {failure(x)}'", False),
+    ("return failure(x)", False), ("return f'{ours.NOT_READ_BACK[x.store, x.answered]}: {failure(x)}'", False),
     ("return str(x)", True), ("return f'{x.store}'", True), ("y = x\n  return f'{y}'", True),
-    ("return OTHER[x.store]", True)])
+    ("return OTHER[x.store, x.answered]", True), ("return NOT_READ_BACK[x.args]", True)])
 def test_control_the_seal_reads_the_function_that_tells(line, seen):
     assert bool(text_sites(f"def {TELLER}(x):\n  {line}")) is seen
 

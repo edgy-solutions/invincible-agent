@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from uuid import UUID
@@ -226,22 +227,36 @@ class RegistrarStoreRefused(RuntimeError):
         super().__init__(f"{what}: {outcome}: {detail} {self.context}")
 
 
-#: What a line says when the read-back finds a store without the write, by store.
+#: What a line says when the read-back fails: by store, and by whether that store answered.
 NOT_READ_BACK = {
-    "graph": "the graph store has no edge for the new verb",
-    "vector": "the vector store has no Predicate row for the new verb",
+    ("graph", True): "the graph store has no edge for the new verb",
+    ("vector", True): "the vector store has no Predicate row for the new verb",
+    ("graph", False): "the graph store gave the read-back no usable answer",
+    ("vector", False): "the vector store gave the read-back no usable answer",
 }
 
 
 class RegistrationNotReadBack(RuntimeError):
-    """The read-back was answered, and one store does not hold the write.
+    """One store does not hold the write, or did not say whether it does.
 
-    ``store`` is a key of `NOT_READ_BACK`: a line names the store from it, never from the message.
+    A line names the store from ``store`` and ``answered`` (the key of `NOT_READ_BACK`), never from
+    the message. When the store did not say, the client's own exception is the ``__cause__``, and a
+    line gives that one's reason, type and hash.
     """
 
-    def __init__(self, message: str, *, store: str):
+    def __init__(self, message: str, *, store: str, answered: bool = True):
         self.store = store
+        self.answered = answered
         super().__init__(message)
+
+
+@contextmanager
+def _reading_back(store: str):
+    """The caller says which store it reads; whatever the read raises goes on with that name."""
+    try:
+        yield
+    except Exception as exc:
+        raise RegistrationNotReadBack("the read-back failed", store=store, answered=False) from exc
 
 
 def _raise_unless_applied(what: str, result: MeshWriteResult, **context: Any) -> None:
@@ -1278,7 +1293,7 @@ def probe_both_stores(
     catch BEFORE returning 200 to the caller.
     """
     # Neo4j side
-    with driver.session() as session:
+    with _reading_back("graph"), driver.session() as session:
         n_rec = session.run(
             _PROBE_NEO4J_CYPHER,
             input_uri=input_uri,
@@ -1307,7 +1322,9 @@ def probe_both_stores(
         frontend_version or "",
     )
     # Read through the writer's `has`: the row's existing key is the id (`_predicate_row_id`).
-    if not _predicate_row_exists(weaviate_client, str(deterministic_uuid)):
+    with _reading_back("vector"):
+        there = _predicate_row_exists(weaviate_client, str(deterministic_uuid))
+    if not there:
         raise RegistrationNotReadBack(
             f"probe_both_stores: Weaviate has no Predicate row for "
             f"verb_iri={verb_iri!r} input_uri={input_uri!r} "
