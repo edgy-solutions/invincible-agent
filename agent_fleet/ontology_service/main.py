@@ -50,6 +50,12 @@ try:
 except IndexError:
     pass  # Running in CNB container — baml_client is already in /workspace/
 
+# Before the generated client: BAML prints every prompt and reply to the service log unless this runs first.
+try:
+    from utils import model_library_log  # noqa: F401
+except ImportError:
+    from agent_fleet.utils import model_library_log  # noqa: F401
+
 from baml_client import b  # noqa: E402  — BAML async client
 from baml_py import AbortController  # noqa: E402
 from baml_py.errors import BamlAbortError, BamlValidationError  # noqa: E402
@@ -1709,6 +1715,11 @@ class SearchPredicatesResponse(BaseModel):
     reason: str | None = None
 
 
+#: What `class_scan_scope_domains` returns for a caller that sent only blank domain names. It is
+#: a list with one blank name, so it stays apart from `[]`, a caller that sent no scope at all.
+_BLANK_SCOPE = ("",)
+
+
 def class_scan_scope_domains(
     domains: list[str] | None, domain: str | None
 ) -> list[str]:
@@ -1735,14 +1746,17 @@ def class_scan_scope_domains(
     `["MESH"]`, and passing that through would NARROW a whole-index read to MESH alone — a
     regression wearing the fix's clothes. Empty in, empty out: the caller who scoped to nothing
     is asking for everything, and MESH is already inside everything.
+
+    ⚠ A BLANK SCOPE IS NOT A MISSING ONE (saf, 2026-12-25: a blank domain never widens a read).
+    A caller that sent only blank names gets `_BLANK_SCOPE` back, which both searches answer as
+    no match. It is never stripped into `[]`, because `[]` reads the whole index.
     """
-    scope: list[str] = []
-    if domains:
-        scope = [d.upper() for d in domains if d]
-    elif domain:
-        scope = [domain.upper()]
-    if not scope:
+    sent = list(domains) if domains else [] if domain is None else [domain]
+    if not sent:
         return []
+    scope = [d.strip().upper() for d in sent if d and d.strip()]
+    if not scope:
+        return list(_BLANK_SCOPE)
     return [d.upper() for d in cold_start_fallback_domains(scope, None)]
 
 
@@ -1780,8 +1794,8 @@ def _weaviate_hybrid_search_sync(
     the listed domains — entitlement-list scoping where the candidate
     pool spans every domain the user IS entitled to, and the LLM picks
     the best across the union (query-driven). When `domains` is empty
-    or None, falls back to `domain` for backward compat. When BOTH are
-    empty, no filter is applied.
+    or None, falls back to `domain` for backward compat. When NEITHER is
+    given, no filter is applied. Only blank names given: no search, no rows.
 
     If the OntologyClass collection has no vectors stored (e.g. the
     ingest pipeline hasn't been re-run since this change), Weaviate's
@@ -1791,17 +1805,19 @@ def _weaviate_hybrid_search_sync(
     """
     if not _WEAVIATE_CLIENT:
         return [], None
+    # Resolve which domains the filter spans. List supersedes
+    # single-string per the routing_domain lock fix (2026-06-28), and MESH rides along
+    # whenever the caller scoped at all — see `class_scan_scope_domains`, which is where
+    # that rule lives so a seal can call it instead of mirroring it.
+    scope_domains: list[str] = class_scan_scope_domains(domains, domain)
+    if scope_domains == list(_BLANK_SCOPE):
+        logging.warning("[Engine O] class pool: not searched, reason=blank_domains")
+        return [], None
     if not _WEAVIATE_CLIENT.collections.exists("OntologyClass"):
         return [], None
     mode = "hybrid"
     try:
         collection = _WEAVIATE_CLIENT.collections.get("OntologyClass")
-        # Resolve which domains the filter spans. List supersedes
-        # single-string per the routing_domain lock fix (2026-06-28), and MESH rides along
-        # whenever the caller scoped at all — see `class_scan_scope_domains`, which is where
-        # that rule lives so a seal can call it instead of mirroring it.
-        scope_domains: list[str] = class_scan_scope_domains(domains, domain)
-
         if len(scope_domains) == 0:
             filters = None
         elif len(scope_domains) == 1:
@@ -2483,6 +2499,42 @@ def _predicate_pool_via_mesh_sync(
             # A renderer has no endpoint and is not a routable verb.
             if row["endpoint"]
         ]
+    )
+
+
+def _require_predicate_collection_sync(user_email: str) -> None:
+    """503 unless the Predicate collection is there to search. Blocking; call via a thread.
+
+    ADR-0009: Weaviate is required routing infrastructure, so an absent collection is an outage and
+    never "no predicate matched". Asked through `MeshVectors.collection_present`, on the caller's
+    behalf. A store that raises was an uncaught 500 here; it is the 503 the route documents.
+
+    A CALLER WHO NAMES NOBODY IS ASKED FOR DIRECTLY, as before, and their replies do not change.
+    The reader takes a person, and nobody is not one. Letting them past unasked would answer "no
+    predicate matched" over a store with nothing to search (saf, 2026-12-24). The direct call goes
+    when there is a read engine O may make as itself.
+    """
+    if _WEAVIATE_CLIENT and not (user_email or "").strip():
+        if _WEAVIATE_CLIENT.collections.exists(_PREDICATE_COLLECTION):
+            return
+    elif _WEAVIATE_CLIENT:
+        result = WeaviateVectors(
+            client=_WEAVIATE_CLIENT, embed=observe_query_embedding,
+            filters=wvc.query.Filter, metadata=wvc.query.MetadataQuery,
+        ).collection_present(Initiator(subject=user_email, kind="person"),
+                             collection=_PREDICATE_COLLECTION)
+        if result.outcome == "answered":
+            return
+        if result.outcome != "empty":
+            logging.error("[ontology-service] the Predicate collection could not be asked for: %s",
+                          result.outcome)
+    raise HTTPException(
+        status_code=503,
+        detail=(
+            "Weaviate Predicate collection is unavailable. Routing "
+            "cannot proceed until doc-tools has synced at least one "
+            "registered engine."
+        ),
     )
 
 
@@ -3441,13 +3493,39 @@ async def _read_unoffered(where: str, effect: str) -> frozenset:
     return frozenset(unoffered)
 
 
+async def _classes_visible_to(subject: str, rows: list[dict], *fields: str) -> dict[str, bool]:
+    """`{class: may this caller see it}` for every class the verb rows name in `fields`.
+
+    Each class is asked once, of `_can_view_class`, the check `/resolve` applies. Raises its 503: an
+    authorizer that cannot answer is never a no. A blank field has no entry.
+    """
+    uris = sorted({r.get(f) or "" for r in rows for f in fields} - {""})
+    return dict(zip(uris, await asyncio.gather(
+        *(asyncio.to_thread(_can_view_class, subject, u) for u in uris))))
+
+
+async def _rows_on_visible_classes(subject: str, rows: list[dict], where: str) -> list[dict]:
+    """The verb rows this caller may be shown, in order: a row stays only if the caller may see every
+    class it names, input and output (saf, 2026-12-25). One that names no input class cannot be
+    checked and does not stay. Raises `_can_view_class`'s 503.
+    """
+    may_see = await _classes_visible_to(subject, rows, "input_uri", "output_uri")
+    kept = [r for r in rows if may_see.get(r.get("input_uri") or "", False)
+            and may_see.get(r.get("output_uri") or "", True)]
+    if len(kept) < len(rows):
+        logging.getLogger(__name__).info(
+            "%s: %d of %d row(s) withheld by the class view check", where, len(rows) - len(kept), len(rows))
+    return kept
+
+
 async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
-    """Classes the question's top verb declares as input, or ([], trace). NEVER raises.
+    """Classes the question's top verb declares as input, or ([], trace). Raises only the 503 of an
+    authorizer that cannot answer.
 
     `domains` is the BOUND grant (the verified caller's, see `_bound`) and `request.user_email` the
     bound subject; the verb recall and the served lookup are scoped by it, by keyword.
 
-    Degrades to today's behaviour on any failure: a failure here must not fail /resolve.
+    Degrades to today's behaviour on any other failure: it must not fail /resolve.
     """
     # Upper-cased as /search_predicates and /classify_predicate do: the incumbent's domain filter is
     # case-sensitive and the mesh arm's is not, so an un-normalised scope makes the two arms differ.
@@ -3459,6 +3537,11 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
         print(f"[Engine O] input-declared verb recall failed ({type(exc).__name__}) - "
               "keeping the recalled pool")
         return [], {"reason": "verb_recall_failed", "error": type(exc).__name__}
+    if ENABLE_AGENTIC_AUTH:
+        # A row on a class this caller may not see leaves before anything is counted or ranked, so the
+        # reply is the one of a store without it (saf, 2026-12-24).
+        may_see = await _classes_visible_to(request.user_email, rows, "input_uri")
+        rows = [r for r in rows if may_see.get(r.get("input_uri") or "", True)]
     # An action that is not offered must not pick the subject either. Dropped BEFORE ranking, with
     # the search limit unchanged: its scores are relative to the rows it returns.
     n_dropped = 0
@@ -3481,14 +3564,7 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
         return [], {"reason": "served_lookup_failed", "error": type(exc).__name__}
     if not served:
         return [], _with_dropped({"reason": "served_lookup_empty"}, n_dropped)
-    if ENABLE_AGENTIC_AUTH:
-        def visible(uri):
-            return _can_view_class(request.user_email, uri)
-    else:
-        def visible(uri):
-            return True
-    classes, trace = _input_declared_classes(
-        rows, served=served, visible=visible, floor=_INPUT_DECLARED_MIN_SCORE)
+    classes, trace = _input_declared_classes(rows, served=served, floor=_INPUT_DECLARED_MIN_SCORE)
     trace = _with_dropped(trace, n_dropped)
     if not classes:
         return [], trace
@@ -3538,6 +3614,11 @@ try:
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.ontology_service.state_sparql import build_item_state_update as _build_state_update, build_instances_by_property_query as _build_parts_query
     from agent_fleet.ontology_service.state_sparql import sparql_lit as _sparql_lit
+
+try:
+    from write_address import is_domain_name, is_internal_address, value_sha8  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.ontology_service.write_address import is_domain_name, is_internal_address, value_sha8
 
 try:
     from policy_rules_sparql import build_rules_construct, build_graph_probe_ask  # type: ignore[no-redef]
@@ -4869,6 +4950,8 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
         matches no domain. An empty list is unscoped here but is never what arrives.
       * Domain-agnostic predicates (``r.domains == []``) are always kept.
       * Domain-scoped predicates require at least one shared entry.
+      * With ENABLE_AGENTIC_AUTH on, a predicate is returned only when the caller may see every
+        class it names, input and output (`_can_view_class`). An authorizer that cannot answer is a 503.
 
     This endpoint is exclusively NL-driven.
     """
@@ -4877,17 +4960,7 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
     # routing-decision audit log emit at the end of the handler.
     _total_t0 = time.perf_counter()
     _request_id = request.request_id or str(uuid.uuid4())
-    if not _WEAVIATE_CLIENT or not _WEAVIATE_CLIENT.collections.exists(
-        _PREDICATE_COLLECTION
-    ):
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Weaviate Predicate collection is unavailable. Routing "
-                "cannot proceed until doc-tools has synced at least one "
-                "registered engine."
-            ),
-        )
+    await asyncio.to_thread(_require_predicate_collection_sync, user_email=request.user_email)
 
     # Defensive: domains arrive uppercase from the auth layer but a
     # mis-cased POST still scopes correctly.
@@ -4901,6 +4974,9 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
         user_email=request.user_email,
     )
     _search_ms = int((time.perf_counter() - _search_t0) * 1000)
+    if hits and ENABLE_AGENTIC_AUTH:
+        # Whatever a row's domains, its classes decide.
+        hits = await _rows_on_visible_classes(request.user_email, hits, "search_predicates")
 
     if not hits:
         _emit_routing_decision(
@@ -4990,8 +5066,10 @@ async def classify_legacy_table(request: LegacyTableDossier) -> TableClassificat
     query_text = f"{request.table_name} {request.dba_comments}"
     candidates = await weaviate_hybrid_search(query=query_text, domain=request.domain, limit=15)
     
-    # 1.5. COLD START FALLBACK -> If Weaviate is empty, read the RDF graph
-    if not candidates:
+    # 1.5. COLD START FALLBACK -> If Weaviate is empty, read the RDF graph. Not for a blank domain:
+    # that pool is empty because the scope matches nothing, and the graph read would replace the
+    # blank name with MAINTENANCE.
+    if not candidates and request.domain.strip():
         print("="*60)
         print(f"⚠️ [WARNING] WEAVIATE COLD START DETECTED: {request.domain}")
         print("⚠️ No vectors found. Falling back to raw SPARQL/RDF Graph.")
@@ -6560,6 +6638,13 @@ async def _execute_sparql_update(update: str) -> None:
         resp.raise_for_status()
 
 
+def _malformed_write_field(field: str, value: str, detail: str) -> HTTPException:
+    """The 400 for a write whose address or domain has the wrong form. Neither the reply nor the log line
+    holds the value."""
+    logging.warning("write refused: reason=malformed_field field=%s sha8=%s", field, value_sha8(value))
+    return HTTPException(status_code=400, detail=detail)
+
+
 class WriteItemStateRequest(BaseModel):
     subject_iri: str
     disposition_state: str
@@ -6589,8 +6674,8 @@ async def write_item_state(
     IRI; values are escaped."""
     _require_capability(caller, CAP_WRITE_ITEM_STATE, "write_item_state")
     s = request.subject_iri
-    if not s.startswith("http://internal/"):
-        raise HTTPException(status_code=400, detail="subject_iri must be an internal component/notice IRI")
+    if not is_internal_address(s):
+        raise _malformed_write_field("subject_iri", s, "subject_iri must be an internal component/notice IRI")
     # Only the provenance fields the caller actually SENT are stamped (absent = unchanged).
     _prov = {k: getattr(request, k) for k in request.model_fields_set
              if k in ("obtained_via", "corrected_by", "extracted_value", "corrected_value", "evidence")}
@@ -6642,8 +6727,14 @@ def _decisions_graph(domain: str) -> str:
     NEVER a vocabulary graph and NEVER prime: decision records are non-reproducible runtime
     output with a different reproducibility class than the ontologies, and mixing producers of
     different reproducibility into one graph is what the collision incident wrote in blood.
-    Separate graph, separate lifecycle, separate blast radius."""
-    return f"http://internal/{(domain or 'SUSTAINMENT').strip().upper()}_DECISIONS"
+    Separate graph, separate lifecycle, separate blast radius.
+
+    Spaces around a domain are trimmed. What is left must be a plain name, or the write is refused
+    with 400 before the graph's name is built."""
+    domain = (domain or "SUSTAINMENT").strip()
+    if not is_domain_name(domain):
+        raise _malformed_write_field("domain", domain, "domain must be letters, digits and underscores only")
+    return f"http://internal/{domain.upper()}_DECISIONS"
 
 
 @app.post("/write_decision_record")

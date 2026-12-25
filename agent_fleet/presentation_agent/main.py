@@ -47,6 +47,12 @@ PRESENTATION_PATH_NO_MODEL_REFUSED = "no-model-refused"
 # `error`, which is an agent-loop fault rather than a declared non-answer.
 DECLARED_NON_ANSWER_STATUSES = frozenset({"ungrounded", "engine_unreachable"})
 
+# Before the generated client: BAML prints every prompt and reply to the service log unless this runs first.
+try:
+    from utils import model_library_log  # noqa: F401
+except ImportError:
+    from agent_fleet.utils import model_library_log  # noqa: F401
+
 from baml_client import b
 
 # Initialize runtime BAML configuration logic

@@ -45,6 +45,12 @@ except ImportError:
             return func
         return decorator
 
+# Before the generated client: BAML prints every prompt and reply to the service log unless this runs first.
+try:
+    from utils import model_library_log  # noqa: F401
+except ImportError:
+    from agent_fleet.utils import model_library_log  # noqa: F401
+
 from baml_client.types import AgentResponse, AgentStatus, AgentTask  # noqa: E402
 
 # ---------------------------------------------------------------------------
