@@ -565,8 +565,7 @@ def by_mesh(monkeypatch):
 @OPEN_ROUTES
 @pytest.mark.parametrize("beside", [[], [_hit(HIDDEN, SECRET)]], ids=["nothing-withheld", "one-withheld"])
 def test_with_agentic_auth_on_one_arm_serves_every_search(engine, by_mesh, route, beside):
-    """The arm is never chosen by what was withheld (saf, 2026-12-25). Where the arms differ, that
-    choice would show in the reply."""
+    """The two switches and a sent verb list choose the arm, and nothing else (saf, 2026-12-25)."""
     engine.hits = [_hit(OPEN, PART, 0.8), *beside]
     route()
     assert engine.runs == ["hybrid", "hybrid"] and by_mesh == []
