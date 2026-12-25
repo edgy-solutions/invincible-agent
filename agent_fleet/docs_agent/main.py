@@ -374,6 +374,12 @@ async def _telemetry_join(request, call_next):
             parent_span_id=request.headers.get("X-Parent-Span-Id") or None):
         return await call_next(request)
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
+
 
 @app.get("/health", tags=["ops"])
 def health() -> Dict[str, Any]:

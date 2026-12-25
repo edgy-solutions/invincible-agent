@@ -206,6 +206,12 @@ app = FastAPI(
     **_docs_kwargs(),  # /docs,/redoc,/openapi.json OFF in deployment (Starlette-bypass class)
     dependencies=[Depends(_transport_auth("engine-da"))], lifespan=lifespan)
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
+
 # Readiness waits for registration, with a deadline and a loud failure (see utils.mesh_registration).
 try:  # pragma: no cover - import path differs by runtime
     from utils.mesh_registration import mount_readiness as _mount_readiness

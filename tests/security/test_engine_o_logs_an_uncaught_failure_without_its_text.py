@@ -172,7 +172,7 @@ def test_the_line_says_where_in_our_code(tmp_path, monkeypatch):
     theirs.parent.mkdir()
     theirs.write_text("def call():\n    raise RuntimeError('secret words')\n", encoding="utf-8")
     ours.write_text("def reads(call):\n    note = 1\n    call()\ndef route(call):\n    reads(call)\n", encoding="utf-8")
-    monkeypatch.setattr(uncaught, "_OURS", tmp_path)
+    monkeypatch.setattr(uncaught, "_OURS", (tmp_path,))
     a, b = {}, {}
     exec(compile(theirs.read_text(encoding="utf-8"), str(theirs), "exec"), a)
     exec(compile(ours.read_text(encoding="utf-8"), str(ours), "exec"), b)
@@ -213,13 +213,15 @@ def test_a_cancel_passes_through():
         asyncio.run(UncaughtFailure(app, logging.getLogger("x"), "E")({"type": "http"}, None, None))
 
 
-def test_engine_o_carries_it_outermost():
-    """Read from the source, so that a later `add_middleware` or `@app.middleware` turns this red."""
+def test_engine_o_carries_it_outside_every_other_but_the_process_log():
+    """Read from the source, so that a later `add_middleware` or `@app.middleware` turns this red.
+    `ProcessLog` raises nothing of its own and answers nothing, so it is the one that may be outside."""
     tree = ast.parse((ROOT / "agent_fleet/ontology_service/main.py").read_text(encoding="utf-8"))
     added = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
              and ast.unparse(n.func) in ("app.add_middleware", "app.middleware")]
-    last = max(added, key=lambda n: n.lineno)
-    assert ast.unparse(last) == "app.add_middleware(UncaughtFailure, log=_failure_log, engine='Engine O')"
+    last = [ast.unparse(n) for n in sorted(added, key=lambda n: n.lineno)[-2:]]
+    assert last == ["app.add_middleware(UncaughtFailure, log=_failure_log, engine='Engine O')",
+                    "app.add_middleware(ProcessLog)"]
 
 
 def test_the_middleware_itself_is_under_the_seal():

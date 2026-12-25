@@ -403,6 +403,12 @@ async def _telemetry_join(request: Request, call_next):
     ), name="engine-w " + request.url.path):
         return await call_next(request)
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
+
 # Restate App Binding
 app.mount("/restate", restate.app(services=[expert_service]))
 

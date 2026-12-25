@@ -31,6 +31,7 @@ import importlib.machinery
 import logging
 import os
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -70,6 +71,28 @@ def _no_case_summary_wire(monkeypatch):
             monkeypatch.setattr(mod, "_write_case_summary",
                                 lambda case_id, summary: {"written": True})
     yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _the_process_before_any_app():
+    access = logging.getLogger("uvicorn.access")
+    before = (logging.getLogRecordFactory(), sys.excepthook, threading.excepthook, list(access.filters))
+
+    def put_back():
+        logging.setLogRecordFactory(before[0])
+        sys.excepthook, threading.excepthook = before[1:3]
+        access.filters[:] = before[3]
+    return put_back
+
+
+@pytest.fixture(autouse=True)
+def _what_a_started_app_installs_is_in_no_other_test(_the_process_before_any_app):
+    """An app that starts replaces the process's log-record factory and its exception hooks
+    (`utils/process_log.py`). In production that is for good. Here each test starts and ends without
+    them, also when a module-wide fixture started the app."""
+    _the_process_before_any_app()
+    yield
+    _the_process_before_any_app()
 
 
 @pytest.fixture(autouse=True)
