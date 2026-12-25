@@ -3621,9 +3621,11 @@ except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.ontology_service.write_address import is_domain_name, is_internal_address, value_sha8
 
 try:
-    from policy_rules_sparql import build_rules_construct, build_graph_probe_ask  # type: ignore[no-redef]
+    from policy_rules_sparql import build_rules_construct, build_graph_probe_ask, names_a_graph  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
-    from agent_fleet.ontology_service.policy_rules_sparql import build_rules_construct, build_graph_probe_ask
+    from agent_fleet.ontology_service.policy_rules_sparql import (
+        build_graph_probe_ask, build_rules_construct, names_a_graph,
+    )
 
 
 #: EVERY OPTION IN THE POOL MUST BE PRODUCTIVE — menu integrity, applied to grounding.
@@ -6902,7 +6904,12 @@ async def policy_rules(request: PolicyRulesRequest) -> dict:
     """Return the rule subgraph of a named graph as Turtle, plus whether the graph holds any triples.
     engine-o interprets NOTHING: the consumer (restate_analyst's loader+validator) parses the Turtle,
     loads the ruleset, and decides not_found / empty / invalid / ok. Turtle preserves RDF term types so
-    boolean rule conditions survive (a SELECT would not)."""
+    boolean rule conditions survive (a SELECT would not). A name with no letter or digit in it names no
+    graph: the reply is an empty graph's, and no store is asked."""
+    if not names_a_graph(request.graph):
+        print("[Engine O] policy_rules: not read, reason=blank_graph")
+        return {"turtle": "", "graph_nonempty": False,
+                "graph": request.graph, "ruleset_label": request.ruleset_label}
     construct = build_rules_construct(request.graph, rule_type_iri=_RULE_TYPE_IRI, change_class_pred=_CHANGE_CLASS_PRED)
     turtle = await _run_construct_turtle(construct)
     graph_nonempty = await _run_ask(build_graph_probe_ask(request.graph))
