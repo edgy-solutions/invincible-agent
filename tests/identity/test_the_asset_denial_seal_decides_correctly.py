@@ -20,6 +20,7 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+import shlex
 
 import httpx
 import pytest
@@ -246,9 +247,14 @@ def test_no_events_and_no_rows_is_not_a_seal():
 
 # ---------------------------------------------------------------- a run of the whole script
 
+UNREAD = "INCONCLUSIVE: gateway log command exited 3"
+
+
 @pytest.mark.parametrize(("log", "code", "said"), [
     ("tickets", 0, "SEALED: sealed"), ("breach", 1, "BREACH: rows_reached_denied_subject"),
     ("another", 2, "INCONCLUSIVE: control_failed"),
+    # The command prints the control's ticket each time, so only its exit code says a log was not read.
+    ("unread for the control", 2, UNREAD), ("unread for the denied", 2, UNREAD),
 ])
 def test_each_leg_is_judged_by_its_own_subject(monkeypatch, tmp_path, capsys, log, code, said):
     """`main` with a planted transport: the control's ticket names the allowed subject, never the denied one."""
@@ -271,14 +277,21 @@ def test_each_leg_is_judged_by_its_own_subject(monkeypatch, tmp_path, capsys, lo
 
     client = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handler)))
-    lines = [f"subject_gauge {ALLOWED}"] if log == "another" else [ticket(ALLOWED)]
-    monkeypatch.setattr(seal, "_gateway_lines", lambda cmd, since: lines)
+    printed = tmp_path / "gateway.log"
+    printed.write_text(f"subject_gauge {ALLOWED}" if log == "another" else ticket(ALLOWED), encoding="utf-8")
+    reads = seal._gateway_lines
+
+    def _read(cmd, since):
+        ends = 3 if log == f"unread for the {'control' if len(asked) == 1 else 'denied'}" else 0
+        return reads(f"{cmd}; exit {ends}", since)
+    monkeypatch.setattr(seal, "_gateway_lines", _read)
     monkeypatch.syspath_prepend(E2E)
     got = asyncio.run(seal.main(["--allowed-token-file", str(tmp_path / "allowed"),
-                                 "--denied-token-file", str(tmp_path / "denied")]))
+                                 "--denied-token-file", str(tmp_path / "denied"),
+                                 "--gateway-log-cmd", f"cat {shlex.quote(str(printed))}"]))
     out = capsys.readouterr().out
     assert (got, out.strip().splitlines()[-1]) == (code, said), out
-    assert asked == ([ALLOWED] if log == "another" else [ALLOWED, DENIED])
+    assert asked == ([ALLOWED] if log in ("another", "unread for the control") else [ALLOWED, DENIED])
 
 
 def test_the_runbook_and_the_seal_read_the_ticket_gateways_log():
