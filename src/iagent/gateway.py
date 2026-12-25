@@ -3875,25 +3875,37 @@ def _resolve_export_answers(artifact_ids: list[str], user_id: str) -> list[dict]
 
 
 def _read_export_records(artifact_ids: list[str], user_id: str) -> list:
-    """The `_ARTIFACT_BY_ID_CYPHER` record of each id, owner-checked: 404 for one that does not
-    resolve (refused, never dropped), 503 when the store is down."""
+    """The record of each id, read through `GatewayArtifacts.get` (the SDK's `MeshArtifacts`): 404
+    for one that does not resolve (refused, never dropped), 503 when the store is down.
+
+    OWNER ONLY: the delegate map passed is empty, so the adapter's seeding-delegate arm admits
+    nobody. An export has never been open to a delegate, and `GET /artifacts/{id}` is."""
+    from iagent_mesh import Initiator
+
+    from .artifact_reads import ANSWER_ARTIFACT_KIND, GatewayArtifacts
+
+    owned = GatewayArtifacts(neo4j_driver, dict)
     records: list = []
     for artifact_id in artifact_ids:
-        try:
-            with neo4j_driver.session() as session:
-                rec = session.run(
-                    _ARTIFACT_BY_ID_CYPHER, artifact_id=artifact_id, user_id=user_id
-                ).single()
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("export answer read failed for %s: %s", artifact_id, exc)
-            raise HTTPException(status_code=503, detail="artifact store unavailable") from exc
+        rows: tuple = ()
+        # `Initiator` refuses a blank subject. Nobody owns an artifact under one, so: not found.
+        if (user_id or "").strip():
+            try:
+                rows = owned.get(
+                    Initiator(subject=user_id, kind="person"),
+                    kind=ANSWER_ARTIFACT_KIND, id=artifact_id,
+                ).rows
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("export answer read failed for %s: %s", artifact_id, exc)
+                raise HTTPException(
+                    status_code=503, detail="artifact store unavailable") from exc
 
-        if not rec or not rec.get("is_owner"):
+        if not rows:
             raise HTTPException(
                 status_code=404,
                 detail={"reason": "answer_not_found", "artifact_id": artifact_id},
             )
-        records.append(rec)
+        records.append(rows[0])
     return records
 
 
@@ -4459,7 +4471,7 @@ async def _export_plan_answers(
 
     The answers whose verb is in the profile's `kinds` are rendered by engine-cost's
     `/answers_export`; the rest are refused by name, as `_refused_entries` shapes them. The
-    rows come from the same `_ARTIFACT_BY_ID_CYPHER` records the board resolved from.
+    rows come from the same `_read_export_records` records the board resolved from.
     """
     from agent_fleet.utils import answer_exports as _ae
     try:
@@ -9218,10 +9230,25 @@ async def _keepalive_wrap(stream, interval_s: float = 10.0):
 #
 # `resolved_intent` is a JSON STRING on the node: Neo4j property values are primitives or
 # arrays, never maps.
-_PRE_RESOLVED_CYPHER = """
-MATCH (a:AnswerArtifact {id: $artifact_id})-[:PRODUCED_FOR]->(:Actor {actor_id: $user_id})
-RETURN a.resolved_intent AS resolved_intent
-"""
+
+
+def _callers_own_answer(artifact_id: str, user_id: str) -> dict | None:
+    """The row of an answer PRODUCED_FOR this caller, or None. Raises when the store does.
+
+    The one spelling of the ownership rule for the two reads below, through
+    `GatewayArtifacts.get` (the SDK's `MeshArtifacts`). It reads the ownership edge in the row's
+    own statement and answers `empty` for a stranger's id and an unknown id alike, before any
+    field is returned. OWNER ONLY: the delegate map is empty, so the adapter's seeding-delegate
+    arm admits nobody here (saf, ruling 4, 2026-12-23)."""
+    from iagent_mesh import Initiator
+
+    from .artifact_reads import ANSWER_ARTIFACT_KIND, GatewayArtifacts
+
+    rows = GatewayArtifacts(neo4j_driver, dict).get(
+        Initiator(subject=user_id, kind="person"), kind=ANSWER_ARTIFACT_KIND, id=artifact_id,
+    ).rows
+    return rows[0] if rows else None
+
 
 # EVERY ARTIFACT IN THIS CHAIN, NEAREST FIRST, ALL OF THEM THE CALLER'S OWN.
 #
@@ -9256,10 +9283,7 @@ def _pre_resolved_from_ask(artifact_id: str, user_id: str) -> dict:
     if not artifact_id or not user_id:
         return {}
     try:
-        with neo4j_driver.session() as session:
-            rec = session.run(
-                _PRE_RESOLVED_CYPHER, artifact_id=artifact_id, user_id=user_id
-            ).single()
+        rec = _callers_own_answer(artifact_id, user_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("pre-resolved lookup failed for %s: %s", artifact_id, exc)
         return {}
@@ -9395,8 +9419,8 @@ def _artifact_is_the_callers(artifact_id: str, user_id: str) -> bool:
     exact turns this check exists to admit — a guard borrowed from a neighbour, deciding on a
     premise that is not the one it was written for.
 
-    IT RUNS THE SAME CYPHER CONSTANT, deliberately. The ownership EDGE is the rule (see
-    `_PRE_RESOLVED_CYPHER`'s comment for why the edge and not the id is what authorizes), and
+    IT MAKES THE SAME READ, `_callers_own_answer`, deliberately. The ownership EDGE is the rule
+    (see the comment above that function for why the edge and not the id authorizes), and
     a second spelling of that rule is a second thing to keep correct. Only the READING
     differs: this one asks whether a row came back at all and ignores what is on it.
 
@@ -9407,10 +9431,7 @@ def _artifact_is_the_callers(artifact_id: str, user_id: str) -> bool:
     if not artifact_id or not user_id:
         return False
     try:
-        with neo4j_driver.session() as session:
-            rec = session.run(
-                _PRE_RESOLVED_CYPHER, artifact_id=artifact_id, user_id=user_id
-            ).single()
+        rec = _callers_own_answer(artifact_id, user_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "artifact ownership check failed for %s: %s — refusing the lineage claim",
@@ -9516,9 +9537,8 @@ def _accumulated_slots(artifact_id: str, user_id: str) -> dict:
 
 
 # The statement lives beside the MeshArtifacts implementation that reads it; it now also returns
-# `seeded_by` (ADR-0041 §8.1). `_resolve_export_answers` still reads it owner-only: an export is a
+# `seeded_by` (ADR-0041 §8.1). `_read_export_records` still reads it owner-only: an export is a
 # disclosure act, and ADR-0047 §5.1's seeding-delegate rule is a READ rule, not an export one.
-from .artifact_reads import ARTIFACT_BY_ID_CYPHER as _ARTIFACT_BY_ID_CYPHER  # noqa: E402
 from . import artifact_reads  # noqa: E402
 
 # ── Origin entitlement (architect ruling, 2026-10-02) ──────────────────────────────
@@ -9811,18 +9831,11 @@ async def list_answers(
         raise HTTPException(status_code=503, detail="answer store unavailable")
 
 
-_NEWEST_IN_FOLD_CYPHER = """
-OPTIONAL MATCH (r:AnswerArtifact {rerun_of: $id})
-WHERE r.canvas_id IS NULL
-RETURN count(r) = 0 AS newest
-"""
+def _answer_is_newest(answer_id: str, user_id: str) -> bool:
+    """True when this person owns no re-run of the answer without a canvas_id. Sync Neo4j read."""
+    from .answer_fold import newest_rerun
 
-
-def _answer_is_newest(answer_id: str) -> bool:
-    """True when no AnswerArtifact re-runs this id without a canvas_id. Sync Neo4j read."""
-    with neo4j_driver.session() as session:
-        row = session.run(_NEWEST_IN_FOLD_CYPHER, id=answer_id).single()
-    return bool(row and row["newest"])
+    return newest_rerun(neo4j_driver, user_id, answer_id) is None
 
 
 async def _answer_controls(answer_id: str, rec: dict, resolved_intent: dict,
@@ -9846,7 +9859,7 @@ async def _answer_controls(answer_id: str, rec: dict, resolved_intent: dict,
         if not token:
             return None
         try:
-            if not await run_in_threadpool(_answer_is_newest, answer_id):
+            if not await run_in_threadpool(_answer_is_newest, answer_id, current_user.id):
                 return None
         except Exception:  # noqa: BLE001
             logger.warning("answer controls: the newest check failed for %s; controls omitted", answer_id)
@@ -13290,6 +13303,10 @@ async def _stream_direct_outcome(
 
     # ── THE RENDER. Engine F, with the SAME request body the run builds. ────────────────
     _expert = outcome.engine_response or {}
+    # WHAT COMPUTED THESE FIGURES, kept with the answer (ADR-0053 §5): a later re-run compares it. It
+    # is recorded HERE because the render returns only components, so nothing downstream carries it.
+    if _by := _computed_by(_expert):
+        bundle["resolved_intent"] = {**(bundle.get("resolved_intent") or {}), **_by}
 
     # ── THE `review_request` CONSUMER'S CALL SITE (R-076) ───────────────────────────────
     #
@@ -14124,11 +14141,6 @@ def _resolve_ask_cell(active_persona, active_domains, current_user, *, session_i
 _RERUN_FIELDS = ("of", "bindings", "filters")
 _RERUN_NOT_OFFERED = "this measure is not offered to you now"
 _RERUN_NO_SUCH_ANSWER = "no artifact {id!r} for you"   # `_set_archive`'s text, byte for byte
-_RERUN_NEWEST_CYPHER = """
-MATCH (r:AnswerArtifact {rerun_of: $id})
-WHERE r.canvas_id IS NULL
-RETURN r.id AS id ORDER BY r.accepted_at DESC LIMIT 1
-"""
 
 
 class _RerunValueRefused(Exception):
@@ -14141,16 +14153,12 @@ def _rerun_refusal(status_code: int, cause: str, message: str, **extra) -> HTTPE
                          detail={"cause": cause, "message": message, **extra})
 
 
-def _rerun_newest_id(answer_id: str) -> str:
-    """The newest answer id in the fold of `answer_id` (no canvas): walk the rerun_of chain."""
-    cur = answer_id
-    with neo4j_driver.session() as session:
-        for _ in range(200):
-            row = session.run(_RERUN_NEWEST_CYPHER, id=cur).single()
-            if not row or not row["id"]:
-                break
-            cur = row["id"]
-    return cur
+def _rerun_newest_id(answer_id: str, user_id: str) -> str:
+    """The newest answer id in the fold of `answer_id` (no canvas) that this person's chain of
+    re-runs reaches."""
+    from .answer_fold import newest_in_fold
+
+    return newest_in_fold(neo4j_driver, user_id, answer_id)
 
 
 def _rerun_cell(verb: str, current_user) -> tuple[bool, tuple[str, list[str]] | None]:
@@ -14210,8 +14218,8 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
         raise
     if not rec.get("is_owner"):
         raise HTTPException(status_code=404, detail=_RERUN_NO_SUCH_ANSWER.format(id=of))
-    if not await run_in_threadpool(_answer_is_newest, of):
-        newest = await run_in_threadpool(_rerun_newest_id, of)
+    if not await run_in_threadpool(_answer_is_newest, of, current_user.id):
+        newest = await run_in_threadpool(_rerun_newest_id, of, current_user.id)
         raise _rerun_refusal(409, "rerun_not_newest", "only the newest answer is re-run",
                              newest=newest)
     ri = _parse_json(rec.get("resolved_intent")) or {}
@@ -14242,7 +14250,7 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
         "subject": ri["subject_uri"], "instance_id": ri.get("subject_instance_id") or "",
         "settings": settings, "composed": composed, "cell": cell,
         "refused_slots": ri["refused_slots"] if isinstance(ri.get("refused_slots"), list) else [],
-        "stored_method": _method_of(ri, ro), "question_text": rec.get("question_text") or "",
+        "stored_method": _computed_by(ri), "question_text": rec.get("question_text") or "",
         # The caller's authorization identity, the value `orchestrate` hands the normal stream as
         # `user_email`. It travels in the context so the stream generator's own hop table is unchanged.
         "caller": current_user.authz_id,
@@ -14251,23 +14259,33 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
     }
 
 
-def _method_of(resolved_intent, rendered_output) -> dict | None:
-    """The `method` an answer carries (`version`, `module_sha256`), or None when it has none."""
-    for src in (resolved_intent, rendered_output):
-        m = src.get("method") if isinstance(src, dict) else None
-        if isinstance(m, dict) and m:
-            return m
-    return None
+#: The blocks that name what computed an answer's figures, and the fields that identify it: a declared
+#: row's `method`, and a built-in's `method_module` (ADR-0053 §5). engine-cost sends both keys, but its
+#: `method` is the formula and its inputs and names no version, so only its `method_module` is kept.
+_COMPUTED_BY = {"method": ("measure_id", "name", "version", "module_sha256"),
+                "method_module": ("name", "version")}
 
 
-def _rerun_method_changed(stored: dict | None, new: dict | None) -> bool:
-    """A stored answer with no `method` has nothing to compare, so it re-runs unchecked. With
-    one, a missing or different `version` / `module_sha256` on the new run is a change."""
-    if not stored:
-        return False
-    if not isinstance(new, dict):
-        return True
-    return any(stored.get(k) != new.get(k) for k in ("version", "module_sha256"))
+def _computed_by(source) -> dict:
+    """What computed the figures in an engine's response, or in a stored `resolved_intent`. Only the
+    identifying fields: a cost `method` also carries the formula's input VALUES, and those stay with
+    the rendered answer. A block with no version identifies nothing, so it is left out."""
+    found = {}
+    for key, fields in _COMPUTED_BY.items():
+        block = source.get(key) if isinstance(source, dict) else None
+        if isinstance(block, dict) and (block.get("version") or block.get("module_sha256")):
+            found[key] = {f: block[f] for f in fields if f in block}
+    return found
+
+
+def _rerun_method_changed(stored: dict, new: dict) -> bool:
+    """Whether something else computes this measure now. Both are `_computed_by`. A stored answer that
+    names nothing has nothing to compare, so it re-runs unchecked. A declared measure's display `name`
+    may change without its computation changing; a module's `name` is part of which module it is."""
+    def identity(by: dict) -> tuple:
+        m, module = by.get("method") or {}, by.get("method_module") or {}
+        return (m.get("version"), m.get("module_sha256"), module.get("name"), module.get("version"))
+    return bool(stored) and identity(stored) != identity(new)
 
 
 def _rerun_settings(stored: dict, bindings: dict, declared: list) -> dict:
@@ -14441,8 +14459,8 @@ async def _rerun_stream(
         for ev in await _end("failed", "rerun_asked", "the re-run needs a value it was not given"):
             yield ev
         return
-    new_method = (direct.engine_response or {}).get("method") if direct.kind == direct_dispatch.ROUTED else None
-    if direct.kind == direct_dispatch.ROUTED and _rerun_method_changed(ctx["stored_method"], new_method):
+    if direct.kind == direct_dispatch.ROUTED and _rerun_method_changed(
+            ctx["stored_method"], _computed_by(direct.engine_response)):
         # HELD: the engine's result is dropped before any render, so no figure reaches the
         # stream or the store.
         for ev in await _end("measure_refused", "measure_changed",
@@ -14468,8 +14486,6 @@ async def _rerun_stream(
                              kind=direct_dispatch.STAGE_RENDERING):
             yield ev
         return
-    if isinstance(new_method, dict) and new_method:
-        _artifact_bundle["resolved_intent"]["method"] = new_method
     outcome = "applied" if _artifact_bundle["status"] == "complete" else "failed"
     _artifact_bundle["outcome"] = outcome
     yield _sse("stream_end", json.dumps(
@@ -15272,121 +15288,60 @@ class DecisionSubgraphResponse(BaseModel):
     ancestor_chain: list[str] = Field(default_factory=list)
 
 
-def _parse_decision_subgraph(
-    records: list[dict], captured_uris: set[str]
+#: How far up the map walks from the subject.
+_DECISION_CHAIN_HOPS = 8
+
+
+def _decision_layer(
+    rows: tuple[dict, ...], captured: set[str], subject: str, can_view
 ) -> dict:
-    """PURE: fold flat (node, relationship, neighbor) rows into the base-
-    layer shape. One row per (captured node × its relationship); a node
-    with no relationships still appears (OPTIONAL MATCH → null rel).
+    """PURE: the base layer from the rows of `MeshGraph.class_edges`, which gates nothing. A class
+    `can_view(iri)` refuses is left out as if it were not in the graph: its node, its edges and the
+    chain above it. No count, no marker.
 
-    Returns {live_nodes, live_edges, context_nodes}. Bounded to 1 hop:
-    context_nodes are the immediate neighbors NOT in the captured set
-    (drawn dim). Edges are de-duped by (source, target, type). The diff
-    (matched/diverged) is the frontend's job — this only reports what the
-    live graph actually holds, faithfully.
-    """
-    live_uris: dict[str, list[str]] = {}
-    edges: dict[tuple[str, str, str], None] = {}
-    context: dict[str, None] = {}
+    `live_nodes` are the captured classes that exist now, then the subject's ancestors, every one a
+    real node. `context_nodes` are the 1-hop neighbours outside the captured set (drawn dim).
+    `ancestor_chain` is the longest walk up from the subject, subject first; between equally long
+    walks it is the first by uri. The diff against the capture is the frontend's job."""
+    labels = {r["uri"]: r["labels"] for r in rows if r["kind"] == "node"}
+    edges = [(r["source"], r["target"], r["relationship"]) for r in rows if r["kind"] == "edge"]
 
-    for row in records:
-        uri = row.get("uri")
-        if not uri:
-            continue
-        live_uris.setdefault(uri, row.get("labels") or [])
+    near = [e for e in edges
+            if (e[0] in captured or e[1] in captured) and can_view(e[0]) and can_view(e[1])]
+    nodes = [u for u in labels if u in captured and can_view(u)]
 
-        rel_type = row.get("rel_type")
-        neighbor = row.get("neighbor_uri")
-        if not rel_type or not neighbor:
-            continue
-        # Orient the edge by direction so the drawn arrow matches the graph.
-        if row.get("outgoing"):
-            src, tgt = uri, neighbor
-        else:
-            src, tgt = neighbor, uri
-        edges[(src, tgt, rel_type)] = None
-        # A neighbor outside the captured set is 1-hop context (dim).
-        if neighbor not in captured_uris:
-            context[neighbor] = None
+    parents: dict[str, list[str]] = {}
+    for source, target, relationship in edges:
+        if relationship == "subClassOf":
+            parents.setdefault(source, []).append(target)
+    spine: list[str] = []
+    chain: dict[tuple[str, str, str], None] = {}
 
-    return {
-        "live_nodes": [{"uri": u, "labels": lbls} for u, lbls in live_uris.items()],
-        "live_edges": [
-            {"source": s, "target": t, "type": ty} for (s, t, ty) in edges
-        ],
-        "context_nodes": [{"uri": u} for u in context],
-    }
+    def walk(path: list[str], used: frozenset) -> None:
+        nonlocal spine
+        nodes.append(path[-1])
+        if len(path) > len(spine):
+            spine = path
+        if len(used) == _DECISION_CHAIN_HOPS:
+            return
+        for parent in parents.get(path[-1], ()):
+            edge = (path[-1], parent, "subClassOf")
+            # An edge is walked once per path, as Neo4j walks it, so a cycle ends.
+            if edge not in used and can_view(parent):
+                chain[edge] = None
+                walk([*path, parent], used | {edge})
 
-
-def _parse_ancestor_chain(path_rows: list[dict]) -> dict:
-    """PURE: fold subClassOf-path rows into the ordered ancestor spine +
-    its nodes/edges. Each row is one path from the subject:
-    {nodes: [{uri, labels}, ...], edges: [{source, target}, ...]}, ordered
-    subject→…→ancestor. Multiple rows = a branching hierarchy.
-
-    Returns {chain_nodes, chain_edges, ordered_chain}. `ordered_chain` is
-    the LONGEST path's uris in order (subject first) — the spine the map
-    draws vertically. nodes/edges are the union across all paths (a class
-    with two parents contributes both edges). This is what makes the
-    intermediate hops REAL nodes instead of a "+N hops" badge."""
-    nodes: dict[str, list[str]] = {}
-    edges: dict[tuple[str, str], None] = {}
-    ordered: list[str] = []
-
-    for row in path_rows:
-        row_nodes = row.get("nodes") or []
-        for n in row_nodes:
-            uri = n.get("uri")
-            if uri:
-                nodes.setdefault(uri, n.get("labels") or [])
-        for e in (row.get("edges") or []):
-            s, t = e.get("source"), e.get("target")
-            if s and t:
-                edges[(s, t)] = None
-        # Track the longest path as the canonical ordered spine.
-        row_uris = [n.get("uri") for n in row_nodes if n.get("uri")]
-        if len(row_uris) > len(ordered):
-            ordered = row_uris
+    if subject in labels and can_view(subject):
+        walk([subject], frozenset())
 
     return {
-        "chain_nodes": [{"uri": u, "labels": lbls} for u, lbls in nodes.items()],
-        "chain_edges": [
-            {"source": s, "target": t, "type": "subClassOf"} for (s, t) in edges
-        ],
-        "ordered_chain": ordered,
+        "live_nodes": [{"uri": u, "labels": labels[u]} for u in dict.fromkeys(nodes)],
+        "live_edges": [{"source": s, "target": t, "type": rel}
+                       for s, t, rel in dict.fromkeys([*near, *chain])],
+        "context_nodes": [{"uri": u} for u in dict.fromkeys(
+            u for e in near for u in e[:2] if u not in captured)],
+        "ancestor_chain": spine,
     }
-
-
-def _filter_decision_subgraph_rows(
-    records: list[dict], chain_rows: list[dict], can_view
-) -> tuple[list[dict], list[dict]]:
-    """PURE: leave out every class `can_view(iri)` refuses, as if it were not in the graph. A row
-    whose node is withheld is dropped; a kept row whose neighbour is withheld loses its edge
-    (the node stays); a chain path is cut at its first withheld node, and a path whose subject is
-    withheld contributes nothing. No count, no marker."""
-    kept: list[dict] = []
-    for row in records:
-        uri = row.get("uri")
-        if uri and not can_view(uri):
-            continue
-        neighbor = row.get("neighbor_uri")
-        if neighbor and not can_view(neighbor):
-            row = {**row, "rel_type": None, "neighbor_uri": None}
-        kept.append(row)
-    chains: list[dict] = []
-    for row in chain_rows:
-        nodes = row.get("nodes") or []
-        edges = row.get("edges") or []
-        k = len(nodes)
-        for i, n in enumerate(nodes):
-            uri = n.get("uri")
-            if uri and not can_view(uri):
-                k = i
-                break
-        if k == 0:
-            continue
-        chains.append({**row, "nodes": nodes[:k], "edges": edges[:max(k - 1, 0)]})
-    return kept, chains
 
 
 @app.post("/decision_subgraph", response_model=DecisionSubgraphResponse)
@@ -15398,103 +15353,59 @@ async def decision_subgraph(
     the decision's neighborhood. See the section header for the honesty
     contract (three states; couldn't-check must not degrade to captured-
     as-current)."""
-    captured = {u for u in req.class_uris if u}
+    captured = {u for u in req.class_uris if u.strip()}
     if not captured:
         # Nothing to diff against — honestly empty, but the read DID
         # succeed (available=true; there's just no neighborhood).
         return DecisionSubgraphResponse(available=True)
 
-    # Bounded: only the captured class nodes and their 1-hop OntologyClass
-    # neighbors (subClassOf + verb edges). No unbounded expansion.
-    cypher = """
-    MATCH (n:OntologyClass)
-    WHERE n.uri IN $uris
-    OPTIONAL MATCH (n)-[r]-(m:OntologyClass)
-    RETURN n.uri AS uri,
-           labels(n) AS labels,
-           type(r) AS rel_type,
-           m.uri AS neighbor_uri,
-           (startNode(r).uri = n.uri) AS outgoing
-    """
-    # The FULL subClassOf ancestor walk from the subject (variable-length,
-    # bounded *0..8). This is the fix for the projection's one-ancestor
-    # cap: the map needs every intermediate class as a real node, because
-    # for a spatial render of the structure the intermediate hops ARE the
-    # structure. `subClassOf` is the substrate's relationship type (same as
-    # the compat-walk's [:subClassOf*0..N]).
-    chain_cypher = """
-    MATCH p = (s:OntologyClass {uri: $subject})-[:subClassOf*0..8]->(a:OntologyClass)
-    RETURN [n IN nodes(p) | {uri: n.uri, labels: labels(n)}] AS nodes,
-           [r IN relationships(p) | {source: startNode(r).uri, target: endNode(r).uri}] AS edges
-    """
-    try:
-        with neo4j_driver.session() as session:
-            result = session.run(cypher, uris=list(captured))
-            records = [
-                {
-                    "uri": rec.get("uri"),
-                    "labels": rec.get("labels"),
-                    "rel_type": rec.get("rel_type"),
-                    "neighbor_uri": rec.get("neighbor_uri"),
-                    "outgoing": rec.get("outgoing"),
-                }
-                for rec in result
-            ]
-            chain_rows: list[dict] = []
-            if req.subject_uri:
-                chain_result = session.run(chain_cypher, subject=req.subject_uri)
-                chain_rows = [
-                    {"nodes": rec.get("nodes"), "edges": rec.get("edges")}
-                    for rec in chain_result
-                ]
-    except Exception as exc:  # noqa: BLE001
-        # COULDN'T-CHECK. Do NOT fabricate a base layer. Report the live
-        # read failed so the frontend labels the map "captured-only,
-        # cannot verify what changed" rather than presenting historical
-        # structure as current. The exception text is never echoed.
-        logger.error("decision_subgraph live read failed (%s)", type(exc).__name__)
-        return DecisionSubgraphResponse(
-            available=False,
-            reason="live graph read failed",
-        )
-
-    # The class gate runs OUTSIDE the broad try: an authorizer that cannot answer is a 503, not
-    # a couldn't-check. One memo per request: each iri is asked once.
+    from iagent_mesh import Initiator
     from starlette.concurrency import run_in_threadpool
-    subject = (current_user.authz_id or "").strip()
+
+    from agent_fleet.utils.mesh_graph import Neo4jGraph
+
+    caller = (current_user.authz_id or "").strip()
+    subject = req.subject_uri if req.subject_uri.strip() else None
+
+    # One memo per request: each iri is asked once. An authorizer that cannot answer raises 503,
+    # not a couldn't-check.
     memo: dict[str, bool] = {}
 
     def _viewable(iri: str) -> bool:
         if iri not in memo:
-            memo[iri] = _can_view_ontology_class(subject, iri)
+            memo[iri] = _can_view_ontology_class(caller, iri)
         return memo[iri]
 
-    records, chain_rows = await run_in_threadpool(
-        _filter_decision_subgraph_rows, records, chain_rows, _viewable
-    )
-    parsed = _parse_decision_subgraph(records, captured)
-    chain = _parse_ancestor_chain(chain_rows)
+    def _ask_about_the_ids_sent() -> None:
+        for iri in sorted(captured | ({subject} if subject else set())):
+            _viewable(iri)
 
-    # Merge the ancestor spine into the live layer — the intermediate
-    # ancestors become REAL live nodes/edges (not a badge). De-dupe
-    # against the 1-hop nodes/edges already present.
-    seen_nodes = {n["uri"] for n in parsed["live_nodes"]}
-    for n in chain["chain_nodes"]:
-        if n["uri"] not in seen_nodes:
-            parsed["live_nodes"].append(n)
-            seen_nodes.add(n["uri"])
-    seen_edges = {(e["source"], e["target"], e["type"]) for e in parsed["live_edges"]}
-    for e in chain["chain_edges"]:
-        key = (e["source"], e["target"], e["type"])
-        if key not in seen_edges:
-            parsed["live_edges"].append(e)
-            seen_edges.add(key)
+    # BEFORE the store is read: in an outage a withheld class and one that is not in the graph
+    # must both answer 503. Asked after the read, only a class that exists would.
+    await run_in_threadpool(_ask_about_the_ids_sent)
 
-    return DecisionSubgraphResponse(
-        available=True,
-        ancestor_chain=chain["ordered_chain"],
-        **parsed,
-    )
+    # Bounded: the captured classes with their 1-hop edges, and the FULL subClassOf walk up from
+    # the subject. The walk is what undoes the projection's one-ancestor cap: the map draws the
+    # structure, and the intermediate classes ARE the structure.
+    graph = Neo4jGraph(driver=neo4j_driver)
+    wanted = {"ancestors_of": subject, "max_hops": _DECISION_CHAIN_HOPS}
+    if caller:
+        read = await run_in_threadpool(
+            graph.class_edges, Initiator(subject=caller, kind="person"), sorted(captured), **wanted)
+    else:
+        # An anonymous caller: no `Initiator` for nobody. `_viewable` asks with no grants.
+        read = await run_in_threadpool(graph.class_edges_for_nobody, sorted(captured), **wanted)
+    if not read.answered_ok:
+        # COULDN'T-CHECK. Do NOT fabricate a base layer. Report the live
+        # read failed so the frontend labels the map "captured-only,
+        # cannot verify what changed" rather than presenting historical
+        # structure as current. `read.detail` holds the store's own text: neither echoed nor logged.
+        logger.error("decision_subgraph live read failed (%s)", read.outcome)
+        return DecisionSubgraphResponse(available=False, reason="live graph read failed")
+
+    layer = await run_in_threadpool(
+        _decision_layer, read.rows, captured, req.subject_uri, _viewable)
+    return DecisionSubgraphResponse(available=True, **layer)
 
 
 # ══════════════════════════════════════════════════════════
@@ -16762,7 +16673,7 @@ async def _ingest_event_body(
 
     try:
         from agent_fleet.restate_analyst.case_routing import (  # noqa: PLC0415
-            CaseRoutingError, check_intake, episode_key, flatten, load_trigger,
+            CaseRoutingError, check_intake, episode_key, flatten, load_trigger, served_episode_id,
         )
         trigger = load_trigger(_registered_kind.seeds_workflow)
     except CaseRoutingError as exc:
@@ -17011,6 +16922,16 @@ async def _ingest_event_body(
                 "ingest_id": ingest_id,
                 "workflow": {"case_id": attached_to, "started": False, "attached": True},
             }
+
+    # A NEW CASE SERVES AN EPISODE ID, so an event no id can be named for is refused here, where its
+    # producer sees it. Only here: a repeat, or an occurrence that attached above, needs no new id.
+    try:
+        served_episode_id(trigger, flatten(facts))
+    except CaseRoutingError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "payload_refused_by_trigger", "message": str(exc)},
+        )
 
     # FIRST ARRIVAL: write the status row BEFORE opening the case -- "no case without its
     # record" -- so a write failure here must refuse rather than open a case nobody has a

@@ -547,7 +547,9 @@ class _RegistrarEmbedder(FleetEmbedder):
         return last_served_identity()
 
 
-#: What the start observation embeds, and how long it waits. The text is never stored.
+#: What the start observation embeds, and the timeout handed to the embed request. httpx applies
+#: that timeout to each phase of the request (connect, read, write, pool), so it is not a bound on
+#: the total wait. The text is never stored.
 _START_OBSERVATION_TEXT = "mesh-registrar start"
 _START_OBSERVATION_TIMEOUT_S = 5.0
 
@@ -739,7 +741,7 @@ def upsert_weaviate_predicate_row(
     input_uri: str,
     output_uri: str,
     description: str,
-    endpoint_url: str,
+    endpoint_url: str | None,
     owner_persona: str,
     domains: list[str],
     cost_class: str,
@@ -779,7 +781,6 @@ def upsert_weaviate_predicate_row(
         "verb_local": verb_local,
         "input_uri": input_uri,
         "output_uri": output_uri,
-        "endpoint_url": endpoint_url,
         "owner_persona": owner_persona,
         "cost_class": cost_class,
         "requires_human_approval": bool(requires_human_approval),
@@ -804,6 +805,10 @@ def upsert_weaviate_predicate_row(
         # the declaration clears the stored value instead of leaving a stale one.
         "expected_fields": tuple(expected_fields or []),
     }
+    # A presentation has no endpoint, and its manifest may not carry one, so this is None for it.
+    # The row then has no such property, as the edge already does. The writer refuses None.
+    if endpoint_url is not None:
+        payload["endpoint_url"] = endpoint_url
     # Whether a presentation RECOMPUTES its value. Written only when DECLARED: each write
     # replaces the whole row, so an omitted key is absent, and absent is the value that means
     # "not declared". Stamping False here would be the registrar answering a question the
@@ -850,6 +855,15 @@ def upsert_weaviate_predicate_row(
     _raise_unless_applied(
         "predicate row write", result, verb_iri=verb_iri, input_uri=input_uri,
     )
+    # Ruled 2026-12-22: after a served-model swap, a registration that re-embedded rows says so
+    # in one plain line, with the count. Counted by the writer from what it did; no store call.
+    if writer.embeds_after_swap:
+        logger.warning(
+            "[mesh_registrar v2] the embedding endpoint now serves %s, not %s: "
+            "re-embedded %d Predicate row(s) for %s|%s",
+            writer.swapped_to, writer.swapped_from, writer.embeds_after_swap,
+            verb_iri, input_uri,
+        )
     # The status surface counts embeds a REGISTRATION skipped. The second write reuses the
     # first write's vector every time, by construction, and is not counted.
     if not registration_complete:
@@ -1210,13 +1224,10 @@ def evict_undeployed_frontend_versions(
 # Read-back probe — the gateway's own postcondition test
 # ---------------------------------------------------------------------------
 
-_PROBE_NEO4J_CYPHER = """
-MATCH (s:OntologyClass {uri: $input_uri})-[r]->(o:OntologyClass {uri: $output_uri})
-WHERE r.iri = $verb_iri AND r._tool_urn = $tool_urn
-RETURN r.endpoint_url AS endpoint_url, r.provider AS provider,
-       r.timeout_s AS timeout_s
-LIMIT 1
-"""
+#: What the Neo4j half reads back off the edge it wrote, and reports in the saga's `probe`. Every
+#: name is always a key of the report: a field the edge does not carry reads `None`, as the probe's
+#: own Cypher used to return it, though `edge_payloads` leaves it out of the payload.
+_PROBE_EDGE_FIELDS = ("endpoint_url", "provider", "timeout_s")
 
 
 def probe_both_stores(
@@ -1237,17 +1248,27 @@ def probe_both_stores(
     store is missing the row — that's the "saga claims success but the
     substrate disagrees" failure mode the read-back probe exists to
     catch BEFORE returning 200 to the caller.
+
+    THE NEO4J HALF READS THROUGH THE WRITER THAT WROTE THE EDGE: `edge_payloads` on the
+    predicate-edge family, under the edge's whole identity `(subject, verb, object, key)`, as the
+    registrar's delegate (`registrar_initiator`), as the Weaviate half reads. It matches the
+    relationship type the write creates and the compensation deletes. A read that could not be
+    asked (`unreachable`, `failed`) RAISES, as the driver's own exception used to, and the saga's
+    step retries it; only `empty` is "the read-back disagrees".
     """
     # Neo4j side
-    with driver.session() as session:
-        n_rec = session.run(
-            _PROBE_NEO4J_CYPHER,
-            input_uri=input_uri,
-            output_uri=output_uri,
-            verb_iri=verb_iri,
-            tool_urn=tool_urn,
-        ).single()
-    if n_rec is None:
+    who = registrar_initiator()
+    scope = EdgeIdentityFilter(subject=input_uri, verb=verb_iri, object=output_uri, key=tool_urn)
+    read = _writer(driver, PREDICATE_EDGE_FAMILY).edge_payloads(
+        who, identity_filter=scope, fields=list(_PROBE_EDGE_FIELDS),
+    )
+    if read.outcome not in ("answered", "empty"):
+        raise RegistrarStoreRefused(
+            "probe_both_stores(neo4j read-back)", outcome=read.outcome, detail=read.detail,
+            context={"verb_iri": verb_iri, "tool_urn": tool_urn},
+        )
+    rows = list(read.rows) if read.outcome == "answered" else []
+    if not rows:
         raise RuntimeError(
             f"probe_both_stores: Neo4j has no edge for "
             f"({input_uri})-[{verb_iri} tool_urn={tool_urn}]->({output_uri}). "
@@ -1275,7 +1296,8 @@ def probe_both_stores(
             f"but the read-back disagrees — saga will compensate."
         )
 
+    payload = rows[0]["payload"]
     return {
-        "neo4j": dict(n_rec),
+        "neo4j": {f: payload.get(f) for f in _PROBE_EDGE_FIELDS},
         "weaviate_uuid": str(deterministic_uuid),
     }

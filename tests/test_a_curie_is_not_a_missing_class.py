@@ -152,7 +152,7 @@ _EXACT_MATCH_WAIVERS: dict[str, str] = {
 #: operations (`ancestors`, `operable_subjects`) still have no caller; the register is per file.
 _KNOWN_OPEN_RUNTIME_SITES = {
     "agent_fleet/ontology_service/main.py",
-    "agent_fleet/ontology_service/mesh_graph.py",
+    "agent_fleet/utils/mesh_graph.py",
 }
 
 #: `v2_substrate.py` LEFT this register in the same change that protected it, which is the
@@ -304,7 +304,7 @@ def test_the_known_open_list_has_not_silently_grown():
     starts matching exactly, that is a decision someone should have to make on purpose."""
     assert _KNOWN_OPEN_RUNTIME_SITES == {
         "agent_fleet/ontology_service/main.py",
-        "agent_fleet/ontology_service/mesh_graph.py",
+        "agent_fleet/utils/mesh_graph.py",
     }, f"the known-open set changed: {sorted(_KNOWN_OPEN_RUNTIME_SITES)}"
 
 

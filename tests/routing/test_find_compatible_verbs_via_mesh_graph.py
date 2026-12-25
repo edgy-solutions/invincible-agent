@@ -98,7 +98,7 @@ def engine_o():
             # every arm reaches its own assertion against a route that predates the flag.
             graph = getattr(mod, "Neo4jGraph", None)
             if graph is None:
-                from agent_fleet.ontology_service.mesh_graph import Neo4jGraph as graph
+                from agent_fleet.utils.mesh_graph import Neo4jGraph as graph
             _ORIGINAL.update(graph=graph)
             yield mod
 
@@ -423,7 +423,8 @@ def test_FLAG_ON_A_HOP_BOUND_verbs_for_DOES_NOT_WALK_IS_A_400(engine_o, monkeypa
 def test_FLAG_ON_A_STORE_FAILURE_ON_EITHER_STATEMENT_IS_A_503(engine_o, monkeypatch, leg):
     s = _Stage(engine_o, monkeypatch, flag=True, raise_on=(leg,))
     r = s.ask(on_behalf_of=PERSON)
-    assert r.status_code == 503 and "store down" in r.json()["detail"], r.text
+    assert r.status_code == 503 and r.json()["detail"].endswith(": error"), r.text
+    assert "store down" not in r.text, "the store's own message goes to no caller"
 
 
 # ── the caller sends the person only when it has one ─────────────────────────────────────────

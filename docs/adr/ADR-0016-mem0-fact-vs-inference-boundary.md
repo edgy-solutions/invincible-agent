@@ -43,9 +43,9 @@ this:
 1. **The extractor never sees tool output.** The only thing passed to
    `m.add()` is `[{"role":"user", content: <task description>},
    {"role":"assistant", content: <summary text>}]`
-   ([restate_analyst/main.py:699-720](../../agent_fleet/restate_analyst/main.py#L699);
+   ([`restate_analyst/main.py::analyze.save_memory`](../../agent_fleet/restate_analyst/main.py);
    structurally identical at
-   [neo4j_expert/service.py:408-422](../../agent_fleet/neo4j_expert/service.py#L408)
+   [`neo4j_expert/service.py::query_graph.save_memory`](../../agent_fleet/neo4j_expert/service.py)
    with variables `user_query`/`raw_agent_response` instead of
    `task.task_description`/`summary_text`). No `tool:` blocks, no
    intermediate reasoning, no `search_datahub` responses. Everything
@@ -145,8 +145,8 @@ which is re-read, so it cannot harden.
 **This is what ships under this ADR.** `infer=False` is added to the
 two `m.add(...)` call sites:
 
-- [`restate_analyst/main.py:704`](../../agent_fleet/restate_analyst/main.py#L704) — Engine A
-- [`neo4j_expert/service.py:413`](../../agent_fleet/neo4j_expert/service.py#L413) — Engine E
+- [`restate_analyst/main.py::analyze.save_memory`](../../agent_fleet/restate_analyst/main.py) — Engine A
+- [`neo4j_expert/service.py::query_graph.save_memory`](../../agent_fleet/neo4j_expert/service.py) — Engine E
 
 This disables Mem0's extractor LLM. Without it, `m.add` stores the
 raw transcript only and never invokes the stock
@@ -159,24 +159,24 @@ What is preserved by choosing this over full disable:
 
 - The hard-won monkey-patches in
   [`agent_fleet/utils/mem0_utils.py`](../../agent_fleet/utils/mem0_utils.py) —
-  `_install_mem0_none_guards()` (lines 64-99) fixing the
+  `_install_mem0_none_guards()` fixing the
   NoneType-comparison crash, `_install_mem0_score_propagation_patch()`
-  (lines 119-147) fixing the langchain `score=None` hardcode, the
-  `Mem0CompatibleWeaviate` adapter (lines 165-317) translating v4
+  fixing the langchain `score=None` hardcode, the
+  `Mem0CompatibleWeaviate` adapter translating v4
   filters and sanitizing datetime/UUID payloads, the
-  `_MEM0_ALLOWED_PROPS` allow-list (lines 181-184), the singleton
+  `_MEM0_ALLOWED_PROPS` allow-list, the singleton
   init lock, the LLM-decoupled config supporting `MEM0_LLM_MODEL`
   distinct from the agent model (ADR-0001).
 - The read path. `m.search` still surfaces past raw transcripts
   under the existing `PAST EXPERIENCE IS A HINT, NEVER A FACT`
   guard in
-  [`main.py:577-580`](../../agent_fleet/restate_analyst/main.py#L577).
+  [`restate_analyst/main.py::analyze.run_smolagent`](../../agent_fleet/restate_analyst/main.py).
   Because the stored records are now raw user queries (not extracted
   "facts"), the similarity match is over what was *asked*, not over
   what the agent *concluded*.
 - The observability surface. `@safe_observe(as_type='retrieval',
   name='mem0_context_retrieval')` at
-  [`main.py:387`](../../agent_fleet/restate_analyst/main.py#L387)
+  [`restate_analyst/main.py::analyze.fetch_user_memory`](../../agent_fleet/restate_analyst/main.py)
   continues to ship retrieval queries to Langfuse, which keeps the
   per-session record from which the §5 revisit trigger could
   eventually be derived.
@@ -213,13 +213,13 @@ case shows a derivation that is durable AND too expensive to
 re-compute from the authoritative store. Catalog state does **not**
 qualify — re-reading `search_datahub` is ~15s, bounded, and
 deterministic for fixed state
-([restate_analyst/main.py:431](../../agent_fleet/restate_analyst/main.py#L431);
+([`restate_analyst/main.py::analyze.search_datahub`](../../agent_fleet/restate_analyst/main.py);
 Engine D is stateless), so catalog facts are always re-read, never
 written here. **Production-scale caveat:** the 15s bound is the
 per-call timeout, not the observed P50/P99 against a populated
 DataHub. Multi-hop recursive lineage (per the
 `REASONING PATTERN — RECURSIVE LINEAGE TRAVERSAL` block at
-[main.py:154-167](../../agent_fleet/restate_analyst/main.py#L154))
+[`restate_analyst/main.py::_REASONING_RECURSIVE_LINEAGE`](../../agent_fleet/restate_analyst/main.py))
 fans out to N sequential calls per session. If P99 on
 `mesh:traceLineage` / `mesh:assessImpact` against populated
 production DataHub exceeds a user-facing SLO, the gating condition
@@ -277,7 +277,7 @@ derivation about the same `(subject, predicate)`:
 **(iii) Fenced at read time.** `:DERIVED_FACT` edges are surfaced to
 the agent in a context block separate from authoritative reads,
 under the same guard as the existing grounding rule
-([main.py:577-580](../../agent_fleet/restate_analyst/main.py#L577),
+([`restate_analyst/main.py::analyze.run_smolagent`](../../agent_fleet/restate_analyst/main.py),
 "PAST EXPERIENCE IS A HINT, NEVER A FACT"). **Telemetry gap (open):**
 the fence is a prompt convention, not a runtime invariant. There is
 no audit signal that records whether the agent's final answer came
@@ -360,7 +360,7 @@ Weaviate. Withdrawn for three independent reasons surfaced by the
   that doesn't exist.
 - **Provenance is impossible on the current schema.** The
   `Mem0migrationsOllama` allow-list at
-  [`mem0_utils.py:181-184`](../../agent_fleet/utils/mem0_utils.py#L181)
+  [`mem0_utils.py::Mem0CompatibleWeaviate._MEM0_ALLOWED_PROPS`](../../agent_fleet/utils/mem0_utils.py)
   has no slot for `source_tool`, `extracted_from`, etc., and the
   adapter strips unknown properties. The draft's provenance fields
   can't be written.
@@ -388,11 +388,9 @@ in favour of Tier 0(b) `infer=False` because:
 
 - **The helm-flag path doesn't exist in code.** Repo-wide grep for
   `MEM0_ENABLED` returns one match (this ADR's text) and zero
-  matches in any `.py` file. [`main.py:383`](../../agent_fleet/restate_analyst/main.py#L383),
-  [387](../../agent_fleet/restate_analyst/main.py#L387),
-  [599-614](../../agent_fleet/restate_analyst/main.py#L599),
-  [699-720](../../agent_fleet/restate_analyst/main.py#L699), and
-  [`mem0_utils.py:340`](../../agent_fleet/utils/mem0_utils.py#L340)
+  matches in any `.py` file. [`restate_analyst/main.py::analyze`](../../agent_fleet/restate_analyst/main.py),
+  its `fetch_user_memory`, `run_smolagent` and `save_memory`, and
+  [`mem0_utils.py::get_mem0_memory`](../../agent_fleet/utils/mem0_utils.py)
   unconditionally build the singleton and call `m.search` / `m.add`.
   Flipping a helm value alone is a no-op — the Weaviate collection
   keeps growing. Full disable would have required code work the
@@ -434,12 +432,12 @@ wall.
 
 - **Engine E re-enable (Phase 3) prerequisites.** Engine E shares
   the Mem0 collection with Engine A under `user_id`-only scoping
-  ([`neo4j_expert/service.py:413`](../../agent_fleet/neo4j_expert/service.py#L413))
+  ([`neo4j_expert/service.py::query_graph.save_memory`](../../agent_fleet/neo4j_expert/service.py))
   and **has no grounding-rule guard** in its prompt
   ([`agent_fleet/neo4j_expert/prompts.py`](../../agent_fleet/neo4j_expert/prompts.py)
   contains only PERSONA_PROMPTS with six terse one-liners; no
   equivalent of Engine A's
-  [`main.py:577-580`](../../agent_fleet/restate_analyst/main.py#L577)
+  [`restate_analyst/main.py::analyze.run_smolagent`](../../agent_fleet/restate_analyst/main.py)
   "PAST EXPERIENCE IS A HINT, NEVER A FACT" guard). Re-enabling it
   as-is would reintroduce the same poisoning path from a second
   entry point — `infer=False` mitigates the write side but the read

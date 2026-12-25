@@ -170,6 +170,8 @@ def test_engine_o_files_contain_no_resolveinstance_provider_names():
     providers via the substrate, never by hardcoded reference.
     """
     files = [p for p in ENGINE_O_DIR.rglob("*.py") if "__pycache__" not in str(p)]
+    # Engine O's graph adapter lives in utils; it is still Engine O code.
+    files.append(REPO_ROOT / "agent_fleet" / "utils" / "mesh_graph.py")
     violations = []
     for f in files:
         text = f.read_text(encoding="utf-8", errors="ignore")

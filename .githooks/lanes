@@ -25,4 +25,6 @@ ia-saf  lane/saf lane/saf-*
 ia-gov  lane/gov lane/gov-*
 ia-fin  lane/fin lane/fin-* fin/*
 ia-perf lane/perf lane/perf-*
+ia-sdk-linux    lane/sdk-linux lane/sdk-linux-*       # 2026-12-22 (the architect, via Chris): raw graph reads to the SDK, from the Linux box. Above ia-sdk so that --expected derives this row for lane/sdk-linux-*
+ia-build-linux  lane/build-linux lane/build-linux-*   # 2026-12-22 (the architect, via Chris): ADR-0065 slice C, the uncovered flows and the seals, from the Linux box
 ia-sdk  lane/sdk lane/sdk-*   # 2026-12-12 (Chris): the SDK lane (iagent-mesh-sdk); it sends patches, a lane that commits here carries them

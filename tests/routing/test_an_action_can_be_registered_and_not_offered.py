@@ -32,6 +32,7 @@ for _p in (str(_REPO), str(_REPO / "src")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from agent_fleet.utils.mesh_graph import NOT_OFFERED_CYPHER, Neo4jGraph
 from tests.routing.test_adr0019_engine_o_contract_a import (  # noqa: E402,F401
     _BAMLRecorder,
     ontology_main,
@@ -70,7 +71,7 @@ class _Driver:
     """Answers the not-offered statement from `rows`; every other statement (the ancestor chain) with []."""
 
     def __init__(self, eo, rows=(), fail=False):
-        self._cypher = eo._not_offered.NOT_OFFERED_CYPHER
+        self._cypher = NOT_OFFERED_CYPHER
         self.rows, self.fail, self.statements = list(rows), fail, []
 
     def session(self):
@@ -270,9 +271,8 @@ def test_the_registrar_is_the_only_exit_that_carries_it(monkeypatch):
 
 def test_the_write_side_and_the_cypher_name_the_same_property():
     """Read the name off the statement and look for it on every write site: not typed twice."""
-    from agent_fleet.ontology_service import not_offered  # noqa: PLC0415
-    m = re.search(r"r\.(\w+) = false", not_offered.NOT_OFFERED_CYPHER)
-    assert m, not_offered.NOT_OFFERED_CYPHER
+    m = re.search(r"r\.(\w+) = false", NOT_OFFERED_CYPHER)
+    assert m, NOT_OFFERED_CYPHER
     name = m.group(1)
     assert name in _bag()
     assert name in _registrar().RegistrationManifest.model_fields
@@ -376,9 +376,15 @@ def test_no_driver_offers_everything_and_warns_once(ontology_main, monkeypatch, 
 
 def test_a_failed_read_is_None_never_an_empty_set(ontology_main):
     eo = ontology_main
-    assert eo._not_offered.read_not_offered(_Driver(eo, fail=True)) is None
-    assert eo._not_offered.read_not_offered(None) is None
-    assert eo._not_offered.read_not_offered(_Driver(eo, ["a", "a", "b"])) == frozenset({"a", "b"})
+
+    def read(driver):
+        graph = Neo4jGraph(driver=driver, service_reads=("not_offered",))
+        return eo._not_offered.read_not_offered(graph, eo._SCHEMA_READER)
+
+    assert read(_Driver(eo, fail=True)) is None
+    assert read(None) is None
+    assert read(_Driver(eo, ["a", "a", "b"])) == frozenset({"a", "b"})
+    assert read(_Driver(eo)) == frozenset()
 
 
 def test_the_contract_B_short_circuit_still_comes_first(ontology_main, monkeypatch):
@@ -398,7 +404,7 @@ def test_find_compatible_verbs_never_mentions_the_setting(ontology_main):
     # statement (module functions included) and every statement in the class body (static
     # methods and helpers included). Read from the syntax tree, so nothing is skipped by kind.
     import ast
-    src = (_REPO / "agent_fleet" / "ontology_service" / "mesh_graph.py").read_text(encoding="utf-8")
+    src = (_REPO / "agent_fleet" / "utils" / "mesh_graph.py").read_text(encoding="utf-8")
 
     def _name(node):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):

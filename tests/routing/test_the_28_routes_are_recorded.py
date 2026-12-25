@@ -271,7 +271,7 @@ def _drive(row, sup, main, monkeypatch):
     async def _call(resolver, term, query, **_caller):
         return _Outcome(resolver["provider"], find(term))
 
-    async def _no_chains(uris):
+    async def _no_chains(uris, *, caller):
         return {}, "unavailable"
 
     async def _docs(request):

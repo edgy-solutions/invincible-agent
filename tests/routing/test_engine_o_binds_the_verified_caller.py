@@ -162,7 +162,7 @@ def resolve_instance_spy(monkeypatch):
         seen.append({"user_email": user_email, "entitled_domains": entitled_domains})
         return candidates
 
-    async def _chains(candidates):
+    async def _chains(candidates, *, caller):
         return candidates
 
     monkeypatch.setattr(eo, "execute_sparql", _rows)
@@ -198,6 +198,18 @@ def test_the_body_may_narrow_a_grant(client, resolve_instance_spy):
 
 def test_an_empty_ask_is_the_whole_held_grant_sorted(client, resolve_instance_spy):
     _resolve_instance(client, _bearer(BOB), entitled_domains=[])
+    assert resolve_instance_spy[-1]["entitled_domains"] == ("PLANNING", "SUSTAINMENT")
+
+
+@pytest.mark.parametrize("asked", [[""], ["  "], ["", "\t", " "]])
+def test_a_list_of_only_blank_names_is_no_grant(client, resolve_instance_spy, asked):
+    """A list was sent and names no domain. Only a caller that sends no name gets the whole grant."""
+    _resolve_instance(client, _bearer(BOB), entitled_domains=asked)
+    assert resolve_instance_spy[-1]["entitled_domains"] == (cb.NO_GRANT,)
+
+
+def test_a_body_without_the_grant_field_is_the_whole_held_grant(client, resolve_instance_spy):
+    _resolve_instance(client, _bearer(BOB))
     assert resolve_instance_spy[-1]["entitled_domains"] == ("PLANNING", "SUSTAINMENT")
 
 
@@ -427,6 +439,22 @@ def test_bind_narrows_never_widens_and_keeps_asked_order():
     assert cb.bind(c, asked=["UNHELD"], held_of=_held(DIRECTORY), cache=cb.GrantCache(0)).grants == (cb.NO_GRANT,)
     assert cb.bind(c, asked=None, held_of=_held(DIRECTORY), cache=cb.GrantCache(0)).grants == (
         "FINANCE", "SUSTAINMENT")
+
+
+@pytest.mark.parametrize("who", [ALICE, "svc:thing"])
+@pytest.mark.parametrize("asked, want", [
+    # sent, and naming no domain
+    ([""], (cb.NO_GRANT,)), (["  "], (cb.NO_GRANT,)), (["", "\t\n", " "], (cb.NO_GRANT,)),
+    (("",), (cb.NO_GRANT,)),
+    # a blank name beside a real one takes nothing from it and adds nothing to it
+    (["", "finance"], ("FINANCE",)), ([" finance ", ""], ("FINANCE",)), (["", "UNHELD"], (cb.NO_GRANT,)),
+    # no name sent: the whole held grant
+    (None, ("FINANCE", "SUSTAINMENT")), ([], ("FINANCE", "SUSTAINMENT")), ((), ("FINANCE", "SUSTAINMENT")),
+])
+def test_bind_a_blank_name_asks_for_nothing(who, asked, want):
+    held = _held({who: ("SUSTAINMENT", "FINANCE")})
+    got = cb.bind(CallerIdentity(who, True, "verified"), asked=asked, held_of=held, cache=cb.GrantCache(0))
+    assert (got.subject, got.grants) == (who, want)
 
 
 def test_bind_names_the_body_identity_and_never_uses_it():
