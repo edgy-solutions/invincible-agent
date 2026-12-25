@@ -5063,6 +5063,8 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
         matches no domain. An empty list is unscoped here but is never what arrives.
       * Domain-agnostic predicates (``r.domains == []``) are always kept.
       * Domain-scoped predicates require at least one shared entry.
+      * With ENABLE_AGENTIC_AUTH on, a predicate is returned only when the caller may see every
+        class it names, input and output (`_can_view_class`). An authorizer that cannot answer is a 503.
 
     This endpoint is exclusively NL-driven.
     """
