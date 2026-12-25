@@ -84,6 +84,10 @@ try:  # pragma: no cover - import path differs by runtime
     from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.restate_edge import failures_without_text
+try:  # pragma: no cover - import path differs by runtime
+    from utils.terminal_text import account  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.terminal_text import account
 # NB: the dispatch imports (_mint_dispatch_task, fan_out_dispatch) retired with
 # _run_inline_LEGACY — the executor owns the register + fan-out now and imports them
 # itself. Left behind they would be dead imports pointing at the path this module no
@@ -143,6 +147,8 @@ class Submission:
     accepted: bool
     resolutions: list = field(default_factory=list)
     reason: str = ""
+    # The type of the error a refusal came from: `reason` is for the person who sent the decision.
+    refused_as: str = ""
     # steward correction (2026-10-10): a narrow REJECT is an accepted submission with no resolutions.
     rejected: bool = False
     reason_code: str = ""
@@ -185,7 +191,7 @@ def evaluate_submission(batch: ReviewBatch, raw_decision: dict, *, notice_finger
             edits, notice_fingerprint=notice_fingerprint,
             acted_by=raw_decision.get("acted_by") or "")
     except ValueError as exc:
-        return Submission(accepted=False, reason=str(exc))
+        return Submission(accepted=False, reason=str(exc), refused_as=type(exc).__name__)
     return Submission(accepted=True, resolutions=resolutions, edits=edits)
 
 
@@ -318,7 +324,7 @@ async def submit_decision(ctx: WorkflowSharedContext, request: dict) -> dict:
         )
     if not _check_can_act(audience, acted_by):
         raise restate.TerminalError(
-            f"caller {acted_by!r} is not authorized (can_act) for audience {audience!r}",
+            f"caller {account(acted_by)} is not authorized (can_act) for audience {audience!r}",
             status_code=403,
         )
 

@@ -449,6 +449,10 @@ try:  # pragma: no cover - import path differs by runtime
     from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.restate_edge import failures_without_text
+try:  # pragma: no cover - import path differs by runtime
+    from utils.terminal_text import INVALID_AFTER_WAKE, account, got, said, sha8  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.terminal_text import INVALID_AFTER_WAKE, account, got, said, sha8
 
 #: Read once, so a bad value stops the engine here rather than a run later.
 PROMPT_CEILING_CHARS = ceiling_from_env("A")
@@ -1769,12 +1773,14 @@ def _execute_service_task(task: dict) -> dict:
         resp = post_engine_run(agent_endpoint, payload=payload, headers=headers,
                                timeout=AGENT_HTTP_TIMEOUT, what=f"service task {task['id']!r}")
     except StepFailAndRelease as exc:
-        raise restate.TerminalError(str(exc), status_code=exc.status_code) from exc
+        raise restate.TerminalError(
+            f"service task {task['id']!r}: status={exc.status_code} {said(exc)}",
+            status_code=exc.status_code) from exc
     if resp.status_code in (401, 403):
         # TERMINAL — fail-and-release, do NOT retry-and-park. Situation C.
         raise restate.TerminalError(
             f"access denied ({resp.status_code}) on service task "
-            f"{task['id']!r} -> {agent_endpoint}; failing workflow (state released)",
+            f"{task['id']!r}; failing workflow (state released)",
             status_code=403,
         )
     resp.raise_for_status()  # other 5xx / network stay RETRYABLE (transient, should retry)
@@ -1905,7 +1911,7 @@ def _register_human_task(workflow_id: str, task: dict, kind: str = "workflow_ack
         # network stay RETRYABLE below (cortex-bff momentarily down SHOULD retry).
         raise restate.TerminalError(
             f"access denied ({resp.status_code}) registering HumanTask {task_id!r} "
-            f"(audience {audience!r}) -> {CORTEX_BFF_URL}; failing workflow (state released)",
+            f"(audience {audience!r}) at CORTEX_BFF_URL; failing workflow (state released)",
             status_code=403,
         )
     # ANY OTHER 4xx IS TERMINAL TOO, through the sibling register's own classifier so the two
@@ -2311,7 +2317,8 @@ async def _run_grouped_human_await(
         # submit_decision only ever resolves ACCEPTED decisions, so reaching here is a
         # broken invariant, not a user refusal — fail terminally (release), don't park.
         raise restate.TerminalError(
-            f"grouped decision failed validation after wake: {submission.reason}", status_code=400,
+            f"step {step.id!r}: reason={INVALID_AFTER_WAKE} type={submission.refused_as} "
+            f"sha8={sha8(submission.reason)}", status_code=400,
         )
 
     acted_by_h = (raw_decision or {}).get("acted_by") or approver
@@ -2467,7 +2474,7 @@ async def _run_definition(
         stubs = load_stub_verbs() if _has_spo else {}
         queries = load_query_verbs() if _has_spo else {}
     except WorkflowDefinitionError as exc:
-        raise restate.TerminalError(f"stub verb registry: {exc}", status_code=500) from exc
+        raise restate.TerminalError(f"stub verb registry: {said(exc)}", status_code=500) from exc
     if not from_registry:
         authored = [
             s.id for s in wf.steps
@@ -2619,13 +2626,14 @@ async def _run_definition(
                                             strict=True, context=context)
                          for x in step.excludes]
             if not all(isinstance(x, str) and x.strip() for x in _excluded):
+                _named = [account(x) if isinstance(x, str) and x.strip() else got(x) for x in _excluded]
                 raise restate.TerminalError(
-                    f"step {step.id} excludes {step.excludes} bound to {_excluded}; an "
+                    f"step {step.id} excludes {step.excludes} bound to {_named}; an "
                     "exclusion that names nobody cannot refuse anybody", status_code=422)
             # A BRACE LEFT AFTER BINDING is a placeholder the grammar does not read (a step id with a
             # hyphen). `strict` cannot see it: nothing was looked up, so nothing was missing. The
             # text names no person, so whoever took the excluded step could take this one too.
-            _unread = [x for x in _excluded if "{" in x or "}" in x]
+            _unread = [t for t, x in zip(step.excludes, _excluded, strict=True) if "{" in x or "}" in x]
             if _unread:
                 raise restate.TerminalError(
                     f"step {step.id} excludes {_unread}: not a placeholder this runner can fill in, "
@@ -2816,12 +2824,14 @@ async def _run_definition(
                 for k, v in _decl.params.items()
             }
 
-            def _do_query(decl=_decl, params=_params, ident=identity):
+            def _do_query(decl=_decl, params=_params, ident=identity, step_id=step.id):
                 try:
                     return execute_declared_query(decl, params, ident)
                 except StepFailAndRelease as e:
                     # Denial -> TERMINAL (fail-and-release), never retry-and-park.
-                    raise restate.TerminalError(str(e), status_code=e.status_code)
+                    raise restate.TerminalError(
+                        f"step {step_id!r}: status={e.status_code} {said(e)}",
+                        status_code=e.status_code) from e
             _selects = await ctx.run(f"exec_{step.id}", _do_query)
             result = _render(
                 # An answer journalled before a select was added has no entry for it.
@@ -2850,7 +2860,9 @@ async def _run_definition(
                     )
                 except StepFailAndRelease as e:
                     # Denial -> TERMINAL (fail-and-release), never retry-and-park.
-                    raise restate.TerminalError(str(e), status_code=e.status_code)
+                    raise restate.TerminalError(
+                        f"step {s.id!r}: status={e.status_code} {said(e)}",
+                        status_code=e.status_code) from e
             result = await ctx.run(f"exec_{step.id}", _do_spo)
             outputs[wf.id][step.id] = result
             results.append({
@@ -2871,7 +2883,9 @@ async def _run_definition(
                         extra_payload=extra,
                     )
                 except StepFailAndRelease as e:
-                    raise restate.TerminalError(str(e), status_code=e.status_code)
+                    raise restate.TerminalError(
+                        f"step {s.id!r}: status={e.status_code} {said(e)}",
+                        status_code=e.status_code) from e
             result = await ctx.run(f"exec_{step.id}", _do_dc)
             results.append({
                 "step_id": step.id, "kind": "direct_call",
@@ -2882,14 +2896,15 @@ async def _run_definition(
             # its value. A response without it is a TerminalError naming the field, never a None,
             # which a table reads as "decided nothing". Undeclared, a call disposes nothing.
             if step.outcome_from is not None:
-                said = result.get(step.outcome_from) if isinstance(result, dict) else None
-                if not isinstance(said, str) or not said:
+                chosen = result.get(step.outcome_from) if isinstance(result, dict) else None
+                if not isinstance(chosen, str) or not chosen:
                     raise restate.TerminalError(
                         f"direct_call {step.id!r} declares outcome_from {step.outcome_from!r}, and "
-                        f"its response carries no non-empty string there: {result!r}"[:500],
+                        f"its response carries no non-empty string there: reason=no_outcome "
+                        f"type={type(result).__name__} sha8={sha8(repr(result))}",
                         status_code=502,
                     )
-                results[-1]["disposition"] = said
+                results[-1]["disposition"] = chosen
 
         elif step.kind == "dispatch_fanout":
             # ── THE AUTONOMOUS COUNTERPART OF human_await, and its semantics live HERE ──────────
@@ -2935,8 +2950,9 @@ async def _run_definition(
                 try:
                     if not check_can_invoke(cap, who):
                         raise StepFailAndRelease(
-                            f"caller {who!r} is not authorized (can_invoke) for capability {cap!r} "
-                            f"— failing and releasing.", status_code=403)
+                            f"caller {account(who)} is not authorized (can_invoke) for capability "
+                            f"{cap!r} — failing and releasing.", status_code=403,
+                            reason="not_authorized")
                 except StepFailAndRelease as e:
                     raise restate.TerminalError(str(e), status_code=e.status_code) from e
                 return {"capability": cap, "caller": who, "granted": True}
@@ -3276,10 +3292,12 @@ async def _approve_impl(ctx: WorkflowSharedContext, request: dict) -> dict:
     acted_via: Optional[str] = None
     if acted_via_raw is not None:
         acted_via = str(acted_via_raw).strip()
-        if not acted_via or acted_via.casefold() == str(acted_by_raw or "").strip().casefold():
+        acted_by = str(acted_by_raw or "").strip()
+        if not acted_via or acted_via.casefold() == acted_by.casefold():
             raise restate.TerminalError(
-                f"acted_via {acted_via_raw!r} must be a non-blank string that differs "
-                f"(casefolded) from acted_by {acted_by_raw!r} — a delegate cannot act via "
+                f"acted_via ({account(acted_via) if acted_via else 'a blank string'}) must be a "
+                "non-blank string that differs (casefolded) from acted_by "
+                f"({account(acted_by) if acted_by else 'absent'}) — a delegate cannot act via "
                 "itself",
                 status_code=400,
             )
@@ -3337,13 +3355,13 @@ async def _authorize_resolution(ctx, promise_name: str, acted_by_raw, acted_via:
     excluded_cf = {str(x).casefold() for x in excluded}
     if acted_by.casefold() in excluded_cf:
         raise restate.TerminalError(
-            f"caller {acted_by!r} is excluded from deciding promise {promise_name!r} by the "
+            f"caller {account(acted_by)} is excluded from deciding promise {promise_name!r} by the "
             "definition (for example, an artifact's own dropper may not confirm its origin)",
             status_code=403,
         )
     if acted_via and str(acted_via).casefold() in excluded_cf:
         raise restate.TerminalError(
-            f"caller {acted_via!r}, acting via on behalf of {acted_by!r} (R-089), is excluded "
+            f"caller {account(acted_via)}, acting via on behalf of {account(acted_by)} (R-089), is excluded "
             f"from deciding promise {promise_name!r} by the definition -- a delegate that "
             "seeded an artifact may not confirm it by speaking for someone else",
             status_code=403,
@@ -3362,7 +3380,7 @@ async def _authorize_resolution(ctx, promise_name: str, acted_by_raw, acted_via:
         )
     if not _check_can_act(audience, acted_by):
         raise restate.TerminalError(
-            f"caller {acted_by!r} is not authorized (can_act) for audience {audience!r}",
+            f"caller {account(acted_by)} is not authorized (can_act) for audience {audience!r}",
             status_code=403,
         )
     return acted_by

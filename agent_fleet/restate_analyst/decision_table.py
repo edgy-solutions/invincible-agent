@@ -26,6 +26,13 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Mapping, NamedTuple
 
+try:
+    from utils.failure_text import failure  # type: ignore[no-redef]
+    from utils.terminal_text import unlisted  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover -- import path differs by runtime
+    from agent_fleet.utils.failure_text import failure
+    from agent_fleet.utils.terminal_text import unlisted
+
 
 class DecisionError(Exception):
     """A table could not decide. ALWAYS terminal -- see the module docstring."""
@@ -111,7 +118,7 @@ def load_tables() -> Dict[str, Dict[str, Any]]:
         try:
             found = read_rows(od, key_field="decision")
         except Exception as exc:  # noqa: BLE001 -- the composer below names it with the paths
-            raise DecisionError(f"could not read decision tables in {str(od)!r}: {exc}") from exc
+            raise DecisionError(f"could not read decision tables in {str(od)!r}: {failure(exc)}") from exc
         for key, (f, _raw) in found.items():
             if key in seen:
                 raise DecisionError(
@@ -124,7 +131,7 @@ def load_tables() -> Dict[str, Dict[str, Any]]:
     except Exception as exc:  # noqa: BLE001 -- re-raised as terminal, with the paths named
         raise DecisionError(
             f"could not compose decision tables from seed {str(seed)!r} "
-            f"overlays {[str(o) for o in overlays]}: {exc}"
+            f"overlays {[str(o) for o in overlays]}: {failure(exc)}"
         ) from exc
     return {str(r.get("decision")): r for r in rows}
 
@@ -180,8 +187,9 @@ def decide(table: Mapping[str, Any], facts: Mapping[str, Any]) -> Decision:
                 "absent fact is not a wildcard -- the producer did not say.")
         if facts[attr] not in declared:
             raise DecisionError(
-                f"{name}: {attr}={facts[attr]!r} is not in the declared domain {declared}. No "
-                "row is chosen -- a value with no row is a policy gap and must not take a default.")
+                f"{name}: {attr!r} is {unlisted(facts[attr])}, which is not in the declared domain "
+                f"{declared}. No row is chosen -- a value with no row is a policy gap and must not "
+                "take a default.")
         inp[attr] = facts[attr]
 
     hits = [

@@ -60,6 +60,10 @@ try:  # pragma: no cover - import path differs by runtime
     from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.restate_edge import failures_without_text
+try:  # pragma: no cover - import path differs by runtime
+    from utils.terminal_text import got, said, unlisted  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.terminal_text import got, said, unlisted
 
 logger = logging.getLogger(__name__)
 
@@ -355,12 +359,12 @@ async def _run_case(ctx: WorkflowContext, request: dict) -> dict:
     seeded_by = request.get("seeded_by")
     if seeded_by is not None and (not isinstance(seeded_by, str) or not seeded_by.strip()):
         raise restate.TerminalError(
-            f"seeded_by must be a non-blank string or absent; got {seeded_by!r}", status_code=400)
+            f"seeded_by must be a non-blank string or absent; got {got(seeded_by)}", status_code=400)
     # The closed case this one follows on its episode (the door read it off `attach`).
     predecessor = request.get("predecessor")
     if predecessor is not None and (not isinstance(predecessor, str) or not predecessor.strip()):
         raise restate.TerminalError(
-            f"predecessor must be a non-blank string or absent; got {predecessor!r}",
+            f"predecessor must be a non-blank string or absent; got {got(predecessor)}",
             status_code=400)
 
     # The episode's NAME is the source system's when the event carries it; the platform's key
@@ -593,8 +597,8 @@ async def _run_instance(ctx: WorkflowContext, request: dict) -> dict:
             wf = get_workflow_definition(spec["definition_id"])
         except Exception as exc:  # noqa: BLE001
             raise restate.TerminalError(
-                f"case {case_id} chose {spec['definition_id']!r} and this runtime cannot load it: "
-                f"{type(exc).__name__}: {exc}", status_code=500) from exc
+                f"this case chose {spec['definition_id']!r} and this runtime cannot load it: "
+                f"{said(exc)}", status_code=500) from exc
         # EVERY SINGLE AWAIT DECLARES ITS KIND. `/act` keys the decision's vocabulary and reason
         # on the row's kind; a case runner has no caller to supply one, and a shared default
         # would put every case's answers under one gate (the HAZ-1003 defect, generalised).
@@ -684,11 +688,11 @@ async def signal(ctx: WorkflowSharedContext, request: dict) -> dict:
     accepts = await ctx.get(m._signal_accepts_key(name))
     if not accepts:
         raise restate.TerminalError(
-            f"no signal {name!r} is awaited on {ctx.key()!r}", status_code=403)
+            f"the signal asked for, {unlisted(name)}, is not awaited on {ctx.key()!r}", status_code=403)
     status = request.get("status")
     if status not in accepts:
         raise restate.TerminalError(
-            f"signal {name!r} accepts {accepts}, not {status!r}", status_code=400)
+            f"signal {name!r} accepts {accepts}, not {unlisted(status)}", status_code=400)
     if status in (await ctx.get(m._signal_reason_key(name)) or []) \
             and not str(request.get("comments") or "").strip():
         raise restate.TerminalError(
@@ -802,11 +806,11 @@ async def attach(ctx: ObjectContext, request: dict) -> dict:
     event_id = request.get("event_id")
     if not isinstance(event_id, str) or not event_id.strip():
         raise restate.TerminalError(
-            f"attach needs a non-blank event_id; got {event_id!r}", status_code=400)
+            f"attach needs a non-blank event_id; got {got(event_id)}", status_code=400)
     seeded_by = request.get("seeded_by")
     if seeded_by is not None and (not isinstance(seeded_by, str) or not seeded_by.strip()):
         raise restate.TerminalError(
-            f"seeded_by must be a non-blank string or absent; got {seeded_by!r}", status_code=400)
+            f"seeded_by must be a non-blank string or absent; got {got(seeded_by)}", status_code=400)
     holder = await ctx.get("open")
     if not holder:
         return {"attached_to": None, "predecessor": await ctx.get("last_closed")}
@@ -841,9 +845,11 @@ async def keep_revision(ctx: ObjectContext, request: dict) -> dict:
     head's, a missing provenance or facts that are not the event are refused HERE: this handler
     is reachable on the ingress, and the same value refused at the refresh would fail the case."""
     holder = await ctx.get("open")
-    if not holder or holder != request.get("case_id"):
+    asked = request.get("case_id")
+    if not holder or holder != asked:
+        named = repr(asked) if isinstance(asked, str) and asked.strip() else f"({got(asked)})"
         raise restate.TerminalError(
-            f"case {request.get('case_id')!r} does not hold this episode (open: {holder!r}); "
+            f"case {named} does not hold this episode (open: {holder!r}); "
             "a revision is kept only for the open case", status_code=409)
     head = await ctx.get("revision")
     if not head or not head.get("revision"):

@@ -131,6 +131,16 @@ def _as_restate_runs_it(step, url):
     return TRIES, last
 
 
+def _says(end, sentence, kind):
+    """The executor's own error says it in words. A `TerminalError` goes to Restate's server, so it says
+    the same as a reason and a type, and holds none of the words."""
+    if isinstance(end, restate.TerminalError):
+        assert f"reason=timed_out_not_started_again type={kind} " in str(end), str(end)
+        assert sentence not in str(end), str(end)
+    else:
+        assert sentence in str(end) and "not started again" in str(end), str(end)
+
+
 # a timeout -------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("step", STEPS.values(), ids=list(STEPS))
@@ -139,7 +149,7 @@ def test_a_run_the_step_stopped_waiting_for_is_started_once(engine, step):
     tried, end = _as_restate_runs_it(step, e.url)
     assert (tried, e.runs) == (1, 1), repr(end)
     assert isinstance(end, TERMINAL) and end.status_code == 504
-    assert f"did not answer within {STEP_S:g} s" in str(end) and "not started again" in str(end)
+    _says(end, f"did not answer within {STEP_S:g} s", "ReadTimeout")
 
 
 @pytest.mark.parametrize("status", [200, 500])
@@ -149,7 +159,7 @@ def test_an_answer_that_stalls_after_its_headers_is_not_started_again(engine, st
     tried, end = _as_restate_runs_it(step, e.url)
     assert (tried, e.runs) == (1, 1), repr(end)
     assert isinstance(end, TERMINAL) and end.status_code == 504
-    assert f"then sent nothing for {STEP_S:g} s" in str(end) and "not started again" in str(end)
+    _says(end, f"then sent nothing for {STEP_S:g} s", "ConnectionError")
 
 
 @pytest.mark.parametrize("step", STEPS.values(), ids=list(STEPS))
@@ -166,7 +176,7 @@ def test_a_run_the_engine_says_timed_out_is_started_once(engine, step):
     tried, end = _as_restate_runs_it(step, e.url)
     assert (tried, e.runs) == (1, 1), repr(end)
     assert isinstance(end, TERMINAL) and end.status_code == 504
-    assert '{"answer": 1}' in str(end) and "not started again" in str(end)
+    _says(end, '{"answer": 1}', "StepFailAndRelease")
 
 
 # the control: what a step still retries ----------------------------------------------------------------
@@ -274,7 +284,7 @@ async def _attempt(step, *, until, close_input_when=None, s=10):
 def test_restate_is_told_the_timed_out_step_failed(engine):
     e = engine(held=True)
     raw = asyncio.run(_attempt(lambda: _service(e.url), until=PROPOSED))
-    assert ERROR not in _kinds(raw) and b"not started again" in raw and e.runs == 1
+    assert ERROR not in _kinds(raw) and b"reason=timed_out_not_started_again" in raw and e.runs == 1
 
 
 def test_the_CONTROL_restate_is_told_a_503_is_to_be_tried_again(engine):

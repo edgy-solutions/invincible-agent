@@ -315,7 +315,7 @@ NOT_POLICY: dict[str, str] = {
     f"{RA}::_authorize_resolution::no audience journalled for promise {{}} — refusing": NO_AUDIENCE,
     f"{GRW}::submit_decision::no audience journalled for this grouped review —": NO_AUDIENCE,
     "agent_fleet/restate_analyst/workflow_runner.py::_run_instance::case {} opened no instance {} -- an instance run": STATE,
-    "agent_fleet/restate_analyst/workflow_runner.py::signal::no signal {} is awaited on {}": STATE,
+    "agent_fleet/restate_analyst/workflow_runner.py::signal::the signal asked for, {}, is not awaited on {}": STATE,
     f"{FIN}::package_export::<str>":
         "an unknown recipient scope: the scopes are the seed's programs, not grants",
     f"{FIN}::package_export::panel {{}} ({{}}) is scoped to program {{}}, not {{}} —":
@@ -444,7 +444,7 @@ PENDING: dict[str, str] = {
     f"{GW}::act_on_human_task::not_authorized_to_act | <_restate_refusal_message>": RELAY,
     f"{GW}::answer_case_signal::not_authorized_to_act | <msg>": RELAY,
     f"{RA}::approve_task::not_authorized_to_act | <_restate_error_message>": RELAY,
-    f"{RA}::_execute_service_task::access denied ({{}}) on service task {{}} -> {{}}; fai": RELAY,
+    f"{RA}::_execute_service_task::access denied ({{}}) on service task {{}}; failing w": RELAY,
     f"{RA}::_register_human_task::access denied ({{}}) registering HumanTask {{}} (aud": RELAY,
     "agent_fleet/restate_analyst/dispatch_driver.py::_mint_dispatch_task::access denied ({}) registering pcn dispatch task": RELAY,
     f"{SPO}::dispatch_spo_step::access denied ({{}}) dispatching {{}} to {{}} — the PE": RELAY,

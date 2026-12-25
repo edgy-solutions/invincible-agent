@@ -108,17 +108,17 @@ def post_engine_run(endpoint: str, *, payload: dict, headers: dict, timeout: flo
     except requests.exceptions.ReadTimeout as exc:
         raise StepFailAndRelease(
             f"{what} -> {endpoint} did not answer within {timeout:g} s; it is not started again.",
-            status_code=504) from exc
+            status_code=504, reason="timed_out_not_started_again") from exc
     except requests.exceptions.ConnectionError as exc:
         if not any(isinstance(cause, ReadTimeoutError) for cause in exc.args):
             raise
         raise StepFailAndRelease(
             f"{what} -> {endpoint} began an answer and then sent nothing for {timeout:g} s; it is not "
-            "started again.", status_code=504) from exc
+            "started again.", status_code=504, reason="timed_out_not_started_again") from exc
     if resp.status_code == 504:
         raise StepFailAndRelease(
             f"{what} -> {endpoint} timed out: {resp.text[:300]}; it is not started again.",
-            status_code=504)
+            status_code=504, reason="timed_out_not_started_again")
     return resp
 
 
@@ -143,11 +143,14 @@ class StepFailAndRelease(Exception):
     DoS surface). The runner catches this and raises ``restate.TerminalError`` so
     Restate fails the workflow and frees the journal. ``status_code`` carries the
     denial code (403 access, 400 config, 500 infra), or 503 for a malformed PDP
-    answer, which is the outage class and asserts nothing about policy."""
+    answer, which is the outage class and asserts nothing about policy. ``reason`` is one of
+    ``utils/terminal_text.py``'s STEP_REASONS: it is what the TerminalError says, because the message
+    can hold an endpoint, a reply or a login service's words."""
 
-    def __init__(self, message: str, *, status_code: int = 403) -> None:
+    def __init__(self, message: str, *, status_code: int = 403, reason: str) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.reason = reason
 
 
 def _filter_verbs_by_arity(verbs: list[dict], query_is_set: bool) -> list[dict]:
@@ -184,7 +187,7 @@ def verify_spo_step(
     A 4xx from engine O is about THIS request, so it is terminal; a 5xx is retried."""
     if not subject or subject == "UNKNOWN":
         raise StepFailAndRelease(
-            f"spo_operation step has no resolved subject ({subject!r})", status_code=400
+            f"spo_operation step has no resolved subject ({subject!r})", status_code=400, reason="no_subject"
         )
     body: dict = {"subject_uri": subject, "max_hops": 5, "entitled_domains": entitled_domains}
     if (on_behalf_of or "").strip():
@@ -207,7 +210,7 @@ def verify_spo_step(
         raise StepFailAndRelease(
             f"engine-o refused the eligibility read for {subject!r} ({resp.status_code}): "
             f"{resp.text[:300]}. A 4xx is about the REQUEST; retrying sends the same one again.",
-            status_code=resp.status_code,
+            status_code=resp.status_code, reason="request_refused",
         )
     resp.raise_for_status()  # a 5xx is transient infra -> retry (NOT a denial)
     verbs = list(resp.json().get("verbs") or [])
@@ -219,7 +222,7 @@ def verify_spo_step(
             f"verb {verb_iri!r} is NOT eligible for subject {subject!r} under domains "
             f"{entitled_domains} (eligible: {eligible}) — a workflow cannot execute a "
             f"verb outside the caller's eligibility set; failing and releasing.",
-            status_code=403,
+            status_code=403, reason="not_eligible",
         )
     return match
 
@@ -240,7 +243,7 @@ def dispatch_spo_step(
     endpoint = verb.get("endpoint_url")
     if not endpoint:
         raise StepFailAndRelease(
-            f"eligible verb {verb.get('verb_iri')!r} has no endpoint_url", status_code=500
+            f"eligible verb {verb.get('verb_iri')!r} has no endpoint_url", status_code=500, reason="no_endpoint"
         )
     payload: dict[str, Any] = {
         "user_query": rendered_intent or f"workflow step: {verb.get('verb_iri')} on {subject}",
@@ -263,7 +266,7 @@ def dispatch_spo_step(
         raise StepFailAndRelease(
             f"access denied ({resp.status_code}) dispatching {verb.get('verb_iri')!r} to "
             f"{endpoint} — the PERMISSION dimension (engine gate); failing and releasing.",
-            status_code=403,
+            status_code=403, reason="access_denied",
         )
     resp.raise_for_status()  # 5xx/network -> retryable
     return resp.json()
@@ -294,7 +297,8 @@ def check_can_invoke(
         return check_answer(r)
     except httpx.HTTPError as exc:  # unreachable, a non-2xx or a malformed answer: the outage class, never a "no"
         raise StepFailAndRelease(
-            "the authorizer could not be asked, or its answer could not be read", status_code=503) from exc
+            "the authorizer could not be asked, or its answer could not be read",
+            status_code=503, reason="authorizer_unavailable") from exc
     except Exception:
         return False  # fail-closed
 
@@ -390,18 +394,18 @@ def execute_direct_call(
             raise StepFailAndRelease(
                 f"direct_call {step.get('id')!r}: no acting identity for capability "
                 f"{capability!r} — failing and releasing.",
-                status_code=403,
+                status_code=403, reason="no_identity",
             )
     if not check_can_invoke(capability, caller, topaz_url=topaz_url):
         raise StepFailAndRelease(
             f"caller {caller!r} is not authorized (can_invoke) for capability "
             f"{capability!r} — failing and releasing.",
-            status_code=403,
+            status_code=403, reason="not_authorized",
         )
     endpoint = step.get("endpoint") or ""
     if not endpoint:
         raise StepFailAndRelease(
-            f"direct_call step {step.get('id')!r} has no endpoint", status_code=400
+            f"direct_call step {step.get('id')!r} has no endpoint", status_code=400, reason="no_endpoint"
         )
     payload: dict[str, Any] = {
         "task_id": step.get("id"),
@@ -426,7 +430,7 @@ def execute_direct_call(
             raise StepFailAndRelease(
                 f"direct_call {step.get('id')!r}: could not mint the case-runner credential "
                 f"({type(exc).__name__}: {exc}) — refusing to send unauthenticated.",
-                status_code=503,
+                status_code=503, reason="no_credential",
             ) from exc
         headers["Authorization"] = f"Bearer {case_runner_token}"
     # PERMANENT vs TRANSIENT, second consumer of the taxonomy this module already applies to
@@ -453,7 +457,7 @@ def execute_direct_call(
             f"a DEPLOYMENT defect, not transport — it fails identically on every run and no retry "
             f"can change it. If the value still contains '{{...}}' it is an UNBOUND PLACEHOLDER "
             f"that should have been refused at admission (workflow_definition.bind_placeholders).",
-            status_code=500,
+            status_code=500, reason="unusable_endpoint",
         ) from exc
     if resp.status_code in (401, 403):
         if not user_jwt:
@@ -462,7 +466,7 @@ def execute_direct_call(
         raise StepFailAndRelease(
             f"access denied ({resp.status_code}) on direct_call {step.get('id')!r} -> "
             f"{endpoint}; failing and releasing.",
-            status_code=403,
+            status_code=403, reason="access_denied",
         )
     if 400 <= resp.status_code < 500:
         # A 4xx is a statement about THIS REQUEST — malformed body, wrong path, unprocessable
@@ -472,7 +476,7 @@ def execute_direct_call(
             f"direct_call {step.get('id')!r} -> {endpoint} refused permanently "
             f"({resp.status_code}): {resp.text[:300]}. A 4xx is about the REQUEST; retrying sends "
             f"the same one again.",
-            status_code=resp.status_code,
+            status_code=resp.status_code, reason="request_refused",
         )
     # Other 5xx and network errors fall through to raise_for_status / propagate — genuinely transient,
     # genuinely worth retrying. That distinction is the whole point of the branches above.
@@ -503,7 +507,7 @@ def execute_declared_query(
         raise StepFailAndRelease(
             f"caller {caller!r} is not authorized (can_invoke) for capability "
             f"{decl.capability!r} — failing and releasing.",
-            status_code=403,
+            status_code=403, reason="not_authorized",
         )
     endpoint = f"{engine_o_url}/declared_query"
     payload: dict[str, Any] = {"verb": decl.verb, "params": params}
@@ -519,7 +523,7 @@ def execute_declared_query(
             raise StepFailAndRelease(
                 f"declared query {decl.verb!r}: could not mint the case-runner credential "
                 f"({type(exc).__name__}: {exc}) — refusing to send unauthenticated.",
-                status_code=503,
+                status_code=503, reason="no_credential",
             ) from exc
         headers["Authorization"] = f"Bearer {case_runner_token}"
         # Engine O checks the person, not the runner: over the runner's own credential the request
@@ -538,7 +542,7 @@ def execute_declared_query(
             f"declared query {decl.verb!r} has an UNUSABLE endpoint {endpoint!r}: {exc}. This is "
             f"a DEPLOYMENT defect, not transport — it fails identically on every run and no retry "
             f"can change it.",
-            status_code=500,
+            status_code=500, reason="unusable_endpoint",
         ) from exc
     if resp.status_code in (401, 403):
         if not user_jwt:
@@ -546,7 +550,7 @@ def execute_declared_query(
         raise StepFailAndRelease(
             f"access denied ({resp.status_code}) on declared query {decl.verb!r} -> "
             f"{endpoint}; failing and releasing.",
-            status_code=403,
+            status_code=403, reason="access_denied",
         )
     if 400 <= resp.status_code < 500:
         # A 4xx is about THIS REQUEST (an unknown verb, bad params) — terminal, like direct_call's.
@@ -554,7 +558,7 @@ def execute_declared_query(
             f"declared query {decl.verb!r} -> {endpoint} refused permanently "
             f"({resp.status_code}): {resp.text[:300]}. A 4xx is about the REQUEST; retrying sends "
             f"the same one again.",
-            status_code=resp.status_code,
+            status_code=resp.status_code, reason="request_refused",
         )
     # 5xx and network errors fall through to raise_for_status / propagate — genuinely transient,
     # genuinely worth retrying, exactly as in direct_call.

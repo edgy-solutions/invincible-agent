@@ -101,6 +101,10 @@ try:  # pragma: no cover - import path differs by runtime
     from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.restate_edge import failures_without_text
+try:  # pragma: no cover - import path differs by runtime
+    from utils.terminal_text import said  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.terminal_text import said
 
 ENGINE_O_URL = os.getenv("ONTOLOGY_SERVICE_URL", "http://iagent-engine-o:8084")
 _HTTP_TIMEOUT = float(os.getenv("AGENT_HTTP_TIMEOUT", "30"))
@@ -449,12 +453,12 @@ async def start_review(ctx: Context, request: dict) -> dict:
         # TERMINAL: the admission posture is UNDECIDABLE, so no posture is assumed. Refusing is the
         # only answer that cannot be mistaken for a policy decision.
         raise restate.TerminalError(
-            f"cannot derive the admission posture for notice {notice_id!r}: {exc}. The trust key is "
+            f"cannot derive the admission posture for this notice: {said(exc)}. The trust key is "
             f"derived from the artifact, so an unreadable artifact means the posture is UNKNOWN — "
             f"and an unknown posture must refuse, never quietly supervise (an outage would then be "
             f"indistinguishable from policy).",
             status_code=422,
-        )
+        ) from exc
 
     fmt_fp = derived.format_fingerprint
     pipe_v = derived.pipeline_version

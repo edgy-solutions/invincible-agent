@@ -49,6 +49,10 @@ try:  # pragma: no cover - import path differs by runtime
     from utils.restate_edge import failures_without_text  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.restate_edge import failures_without_text
+try:  # pragma: no cover - import path differs by runtime
+    from utils.terminal_text import said  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.terminal_text import said
 
 #: FROZEN CONTRACT SURFACE — the gateway calls `/SafetyAcceptance/{key}/run` by hand, the same
 #: way it calls `/GroupedReview/{key}/submit_decision`. Renaming this renames a URL.
@@ -120,22 +124,21 @@ async def run(ctx: WorkflowContext, request: dict) -> dict:
     try:
         definition_id = sel.select(level)
     except sel.AcceptanceSelectionError as exc:
-        # TERMINAL, and the message is the table's own. Retrying an untailored level produces the
+        # TERMINAL. Retrying an untailored level produces the
         # same gap in thirty seconds; the fix is a decision-table row, which is a human act.
         raise restate.TerminalError(
-            f"no acceptance definition selected for level {level!r}: {exc}", status_code=422,
+            f"no acceptance definition selected for this level: {said(exc)}", status_code=422,
         ) from exc
 
     try:
         definition = get_workflow_definition(definition_id)
     except Exception as exc:  # noqa: BLE001
         # THE TABLE CHOSE A DEFINITION THIS RUNTIME DOES NOT HAVE. `get_workflow_definition`
-        # already distinguishes "no definitions shipped" from "no such id" and names both the
-        # directories and the inventory, so its message is carried verbatim rather than
-        # summarised into something less useful.
+        # distinguishes "no definitions shipped" from "no such id", but its message can hold a
+        # library's text, so what travels is its reason, type and hash.
         raise restate.TerminalError(
-            f"{sel.SELECTION_DECISION} selected {definition_id!r} for level {level!r} and this "
-            f"runtime cannot load it: {type(exc).__name__}: {exc}",
+            f"{sel.SELECTION_DECISION} selected {definition_id!r} for this level and this "
+            f"runtime cannot load it: {said(exc)}",
             status_code=500,
         ) from exc
 

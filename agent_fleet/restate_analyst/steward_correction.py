@@ -60,8 +60,9 @@ _EVIDENCE_REF_KEYS = frozenset({"page", "bbox", "note"})
 
 
 def _first_error(e: ValidationError) -> str:
-    err = e.errors()[0]
-    return f"{'.'.join(str(x) for x in err['loc']) or 'ref'}: {err['msg']}"
+    """The field and the kind of error. The model's own text can repeat what was sent, so it stays out."""
+    err = e.errors(include_input=False, include_url=False)[0]
+    return f"{'.'.join(str(x) for x in err['loc']) or 'ref'}: {err['type']}"
 
 
 def _num(v) -> bool:

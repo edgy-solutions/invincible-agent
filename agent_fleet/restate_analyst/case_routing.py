@@ -49,6 +49,12 @@ try:
 except ImportError:  # pragma: no cover -- import path differs by runtime
     from agent_fleet.restate_analyst import decision_table as _dt
     from agent_fleet.restate_analyst.workflow_definition import _Declared
+try:
+    from utils.failure_text import failure  # type: ignore[no-redef]
+    from utils.terminal_text import got, unlisted  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover -- import path differs by runtime
+    from agent_fleet.utils.failure_text import failure
+    from agent_fleet.utils.terminal_text import got, unlisted
 
 #: A child instance's key is ``{case}~{n}``. A case key may not contain it, so no trigger can open
 #: a case whose key is some other case's instance.
@@ -165,7 +171,8 @@ def load_triggers() -> Dict[str, Trigger]:
         raise
     except Exception as exc:  # noqa: BLE001 -- re-raised terminal, with the paths named
         raise CaseRoutingError(
-            f"could not compose triggers from {seed} + {[str(o) for o in overlays]}: {exc}") from exc
+            f"could not compose triggers from {seed} + {[str(o) for o in overlays]}: "
+            f"{failure(exc)}") from exc
     return {r.trigger: r for r in rows}
 
 
@@ -173,8 +180,8 @@ def load_trigger(name: str) -> Trigger:
     triggers = load_triggers()
     if name not in triggers:
         raise CaseRoutingError(
-            f"no trigger {name!r} is declared (have: {sorted(triggers)}). A case opens only on a "
-            "declared trigger -- the route is never the caller's.")
+            f"no trigger named by {unlisted(name)} is declared (have: {sorted(triggers)}). "
+            "A case opens only on a declared trigger -- the route is never the caller's.")
     return triggers[name]
 
 
@@ -407,7 +414,7 @@ def provenance_block(block: Any) -> ProvenanceBlock:
     try:
         return ProvenanceBlock.model_validate(block)
     except ValueError as exc:
-        raise CaseRoutingError(f"an input revision carries a `provenance` block: {exc}") from exc
+        raise CaseRoutingError(f"an input revision carries a `provenance` block: {failure(exc)}") from exc
 
 
 def first_revision(received_at: Any, provenance: Any) -> ArtifactRevision:
@@ -428,7 +435,7 @@ def next_revision(head: Any, received_at: Any, provenance: Any) -> ArtifactRevis
     try:
         head = head if isinstance(head, ArtifactRevision) else ArtifactRevision.model_validate(head)
     except ValueError as exc:
-        raise CaseRoutingError(f"the chain's head is not an ArtifactRevision: {exc}") from exc
+        raise CaseRoutingError(f"the chain's head is not an ArtifactRevision: {failure(exc)}") from exc
     if _instant(received_at) < _instant(head.received_at):
         raise CaseRoutingError(
             f"a revision received at {received_at!r} would follow rev {head.rev}, received at "
@@ -445,12 +452,15 @@ def newer_revision(current_rev: int, kept: Any) -> Optional[Dict[str, Any]]:
     if kept is None:
         return None
     if not isinstance(kept, dict) or not isinstance(kept.get("facts"), dict):
+        wrong = type(kept).__name__ if not isinstance(kept, dict) else ", ".join(
+            f"`{k}` {type(kept[k]).__name__ if k in kept else 'missing'}"
+            for k in ("revision", "facts") if not isinstance(kept.get(k), dict))
         raise CaseRoutingError(
-            f"a kept revision carries an ArtifactRevision and the event's `facts`; got {kept!r}")
+            f"a kept revision carries an ArtifactRevision and the event's `facts`; got {wrong}")
     try:
         rev = ArtifactRevision.model_validate(kept.get("revision"))
     except ValueError as exc:
-        raise CaseRoutingError(f"a kept revision is not an ArtifactRevision: {exc}") from exc
+        raise CaseRoutingError(f"a kept revision is not an ArtifactRevision: {failure(exc)}") from exc
     if rev.rev <= current_rev:
         return None
     return {"revision": rev.model_dump(), "facts": kept["facts"]}
@@ -466,5 +476,5 @@ def refresh_url(spec: RefreshSpec, key: str, identity_value: Any) -> str:
         raise CaseRoutingError(str(exc)) from exc
     value = "" if identity_value is None else str(identity_value)
     if not value.strip():
-        raise CaseRoutingError(f"a pull needs the event's {key!r}; got {identity_value!r}")
+        raise CaseRoutingError(f"a pull needs the event's {key!r}; got {got(identity_value)}")
     return spec.url_template.replace("{" + key + "}", value)
