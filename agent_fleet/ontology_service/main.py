@@ -4979,29 +4979,43 @@ async def classify_legacy_table(request: LegacyTableDossier) -> TableClassificat
     """
     Ingests a Rich Context Dossier from Dagster and semantically maps 
     the legacy table to an IOF Ontology URI using Late Binding.
+
+    The request's domain is held to the verified caller's own grant, and the model is offered only
+    classes that caller may see (saf, 2026-12-25). A service calls as itself; no person is stood in.
     """
+    _, binding = await _bound(request, route="classify_legacy_table", email_field=None,
+                              grant_field=None, asked=[request.domain])
+    # A blank domain asks for nothing, where `_bound` reads it as "every domain held".
+    domain = binding.grants[0] if request.domain.strip() else _caller_binding.NO_GRANT
+    held = domain != _caller_binding.NO_GRANT
+
     # 1. Search for candidates in Weaviate using the table name/metadata
     query_text = f"{request.table_name} {request.dba_comments}"
-    candidates = await weaviate_hybrid_search(query=query_text, domain=request.domain, limit=15)
-    
-    # 1.5. COLD START FALLBACK -> If Weaviate is empty, read the RDF graph. Not for a blank domain:
-    # that pool is empty because the scope matches nothing, and the graph read would replace the
-    # blank name with MAINTENANCE.
-    if not candidates and request.domain.strip():
+    # Not asked without a grant: the class scan adds the shared MESH classes to any scope.
+    candidates = await weaviate_hybrid_search(query=query_text, domain=domain, limit=15) if held else []
+
+    # 1.5. COLD START FALLBACK -> If Weaviate is empty, read the RDF graph.
+    if held and not candidates:
         print("="*60)
         print(f"⚠️ [WARNING] WEAVIATE COLD START DETECTED: {request.domain}")
         print("⚠️ No vectors found. Falling back to raw SPARQL/RDF Graph.")
         print("⚠️ Action Required: doc-tools pipeline must sync ontologies into Weaviate.")
         print("="*60)
         
-        rows = await execute_sparql(_SPARQL_MAINTENANCE_CLASSES, domain=request.domain)
+        rows = await execute_sparql(_SPARQL_MAINTENANCE_CLASSES, domain=domain)
         for row in rows:
             candidates.append({
                 "uri": row.get("cls"),
                 "label": row.get("label"),
                 "description": row.get("definition") or ""
             })
-            
+
+    # 1.55. Whichever read answered, only classes the caller may see reach the model. An authorizer
+    # that cannot answer is `_can_view_class`'s 503, never a no.
+    # With ENABLE_AGENTIC_AUTH off every named class stays.
+    may_see = await _viewable_ancestors(binding.subject, [c.get("uri") for c in candidates])
+    candidates = [c for c in candidates if c.get("uri") in may_see]
+
     # 1.6. Ultimate Fallback
     if not candidates:
         return TableClassificationResponse(

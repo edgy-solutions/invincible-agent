@@ -163,12 +163,12 @@ services:
         justification: "ANCHOR (highest severity): bulk-enumerates every class uri/label/definition for a domain via raw SPARQL; no can_view; identity field ignored. The Slice-2 finding. Must become can_view-applying before the store is repopulated (empty store currently masks the leak)."
       - method: POST
         path: /classify_legacy_table
-        identity: none
-        gate: none
+        identity: "verified caller (bound), the service itself; the body's domain only narrows its grant"
+        gate: "domain-scope + can_view on each candidate class (flag-gated)"
         exposes: gated-content
         consumers: [dagster/doc-tools]
-        class: ungated_by_accident
-        justification: "FINDING: returns a resolved class IRI; candidate pool from weaviate_hybrid_search is NOT run through the _can_view_class filter /resolve applies; no identity field"
+        class: gated
+        justification: "the domain is held to the caller's grant, then each candidate class goes through _can_view_class before the model; an authorizer that cannot answer is a 503"
       - method: POST
         path: /classify_predicate
         identity: "entitled_domains (scope)"

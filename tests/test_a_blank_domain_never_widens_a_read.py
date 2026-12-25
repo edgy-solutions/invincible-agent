@@ -26,6 +26,7 @@ from iagent_mesh.interfaces import Initiator, ServiceIdentityRefused  # noqa: E4
 import test_engine_w_knowledge_search_via_mesh as engine_w  # noqa: E402
 from agent_fleet.ontology_service import caller_binding  # noqa: E402
 from agent_fleet.utils.mesh_vectors import WeaviateVectors  # noqa: E402
+from tests._helpers import verified_caller  # noqa: E402
 from test_engine_w_knowledge_search_via_mesh import wired  # noqa: E402,F401
 from test_mesh_vectors_conforms import _Client, _Filters, _Meta, _Obs  # noqa: E402
 from test_predicate_hybrid_search import (  # noqa: E402,F401
@@ -165,6 +166,7 @@ def _classify_table(main, monkeypatch, domain):
     monkeypatch.setattr(main, "_WEAVIATE_CLIENT", _FakeClient([]))
     monkeypatch.setattr(main, "embed_query", _no_embedding)
     monkeypatch.setattr(main, "execute_sparql", _graph)
+    verified_caller.install(monkeypatch, main, "svc:doc-tools", ["SUSTAINMENT"])
     reply = asyncio.run(main.classify_legacy_table(
         main.LegacyTableDossier(table_name="T1", domain=domain)))
     return reply, graph_reads
