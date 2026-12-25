@@ -62,6 +62,8 @@ def seed(tmp_path, monkeypatch):
     (tmp_path / "asset_grants.yaml").write_text(yaml.safe_dump({"grants": []}), encoding="utf-8")
     monkeypatch.setenv("ASSET_GRANTS_FILE", str(tmp_path / "asset_grants.yaml"))
     monkeypatch.delenv("PROJECTOR_POSTGRES_DSN", raising=False)
+    # a ledger-less run must now be declared (grant sync refuses an unset ledger)
+    monkeypatch.setenv("GRANT_SYNC_LEDGER", "absent")
     monkeypatch.setattr(topaz_sync, "TopazClient", _Ctx(fake))
     return fake, tmp_path
 

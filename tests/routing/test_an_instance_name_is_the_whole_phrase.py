@@ -280,7 +280,7 @@ def test_resolve_instance_hands_the_merge_the_rejected_record(monkeypatch):
     async def _call(resolver, term, query, **_caller):
         return _Outcome([_CREW])
 
-    async def _no_chains(uris):
+    async def _no_chains(uris, *, caller):
         return {}, "unavailable"
 
     monkeypatch.setattr(main, "_call_resolver", _call)
@@ -348,7 +348,7 @@ def test_the_weak_path_returns_the_note_in_its_reasoning(monkeypatch):
     async def _call(resolver, term, query, **_caller):
         return _Outcome([_CREW])
 
-    async def _no_chains(uris):
+    async def _no_chains(uris, *, caller):
         return {}, "unavailable"
 
     async def _docs(request):
