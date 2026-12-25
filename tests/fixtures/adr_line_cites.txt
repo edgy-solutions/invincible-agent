@@ -5,7 +5,6 @@ ADR-0004-predicate-graph-routing.md	ontology_service/main.py:106	1
 ADR-0004-predicate-graph-routing.md	ontology_service/main.py:106-150	1
 ADR-0004-predicate-graph-routing.md	ontology_service/main.py:133	1
 ADR-0004-predicate-graph-routing.md	ontology_service/main.py:145	1
-ADR-0026-persona-entitlement-topaz-authorization.md	src/iagent/auth.py:44-119	1
 ADR-0050-canvas-templates-are-ratified-yaml-a-panel-is-a-pre-resolved-step.md	agent_fleet/cost_agent/export.py:58-70	2
 ADR-0050-canvas-templates-are-ratified-yaml-a-panel-is-a-pre-resolved-step.md	agent_fleet/presentation_agent/capability_admission.py:108-115	2
 ADR-0050-canvas-templates-are-ratified-yaml-a-panel-is-a-pre-resolved-step.md	agent_fleet/presentation_agent/main.py:552-571	2
