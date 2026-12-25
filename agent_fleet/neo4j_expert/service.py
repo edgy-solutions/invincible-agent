@@ -61,17 +61,14 @@ from smolagents import CodeAgent, LogLevel, ToolCallingAgent
 try:
     from utils.weaviate_utils import get_weaviate_client
     from utils.mem0_utils import get_mem0_memory
-    from utils.embed import embed_query
 except ImportError:
     try:
         from agent_fleet.utils.weaviate_utils import get_weaviate_client
         from agent_fleet.utils.mem0_utils import get_mem0_memory
-        from agent_fleet.utils.embed import embed_query
     except ImportError:
         # Fallback for flat layout in container
         from weaviate_utils import get_weaviate_client
         from mem0_utils import get_mem0_memory
-        from embed import embed_query
 
 try:
     # Workspace root (Container)
@@ -85,6 +82,12 @@ except ImportError:
         from agent_fleet.llm_utils import get_smolagent_model
 
 # Import from standard shared schemas & the ones just generated in Step 1
+# Before the generated client: BAML prints every prompt and reply to the service log unless this runs first.
+try:
+    from utils import model_library_log  # noqa: F401
+except ImportError:
+    from agent_fleet.utils import model_library_log  # noqa: F401
+
 from baml_client import b
 from baml_py import baml_py
 
@@ -163,19 +166,14 @@ except ImportError:  # pragma: no cover
     from agent_fleet.utils.failure_text import failure, sha8
 
 try:
-    from tools import execute_cypher as _module_execute_cypher, get_neo4j_driver, read_rows
+    from tools import get_neo4j_driver, read_rows
     from prompts import PERSONA_PROMPTS
     import graph_schema
+    import manual_search
 except ImportError:
-    from .tools import execute_cypher as _module_execute_cypher, get_neo4j_driver, read_rows
+    from .tools import get_neo4j_driver, read_rows
     from .prompts import PERSONA_PROMPTS
-    from . import graph_schema
-
-# Phase 3 source attribution wraps `execute_cypher` inside the request
-# handler so each Cypher result's URI/IRI fields flow into
-# sources_collected. The module-level tool is aliased above; the
-# handler-scope wrapper is defined alongside the other closure-bound
-# helpers (see query_graph()).
+    from . import graph_schema, manual_search
 
 # --- Replay seal (ADR-0038) — manufacture a replay by FAILING, not by killing ----
 # Adapted from Engine D's DA_SEAL_FAIL_AFTER_WORK (afb8cc7). Env-gated, default 0 = no-op.
@@ -344,7 +342,6 @@ get_graph_schema returns. Do not guess.
     m = await get_mem0_memory()
 
     from smolagents import tool
-    import weaviate.classes as wvc
 
     # The collection name where doc-tools ingests manual chunks
     doc_collection_name = os.getenv("WEAVIATE_DOC_COLLECTION", "DocumentChunks")
@@ -734,54 +731,21 @@ get_graph_schema returns. Do not guess.
                 metadata_filters: Optional dictionary of metadata fields and exact values to filter by (e.g., {"doc_id": "TM-123"}).
             """
             try:
-                collection = weaviate_client.collections.get(doc_collection_name)
+                objects = manual_search.search(
+                    weaviate_client,
+                    collection_name=doc_collection_name,
+                    domain_label=domain_label,
+                    query=semantic_query,
+                    metadata_filters=metadata_filters,
+                    caller_email=caller_email,
+                )
 
-                # Base filter: strict domain segregation
-                base_filter = wvc.query.Filter.by_property("domain").equal(domain_label)
-
-                if metadata_filters and isinstance(metadata_filters, dict):
-                    filter_list = [base_filter]
-                    for key, value in metadata_filters.items():
-                        filter_list.append(wvc.query.Filter.by_property(key).equal(value))
-                    final_filter = wvc.query.Filter.all_of(filter_list)
-                else:
-                    final_filter = base_filter
-
-                # 🔗 STRICT DOMAIN SEGREGATION APPLIED TO VECTOR SEARCH.
-                # return_metadata=ALL surfaces score/certainty so the
-                # source-attribution accumulator can populate `relevance`
-                # (Phase 3 of grounding panel).
-                metadata_query = wvc.query.MetadataQuery(score=True, certainty=True, distance=True)
-                # Compute the query vector via embed_query() (LiteLLM /embeddings)
-                # instead of Weaviate's near_text vectorizer — code owns the
-                # contract, NOT infra (same fix W made). E's near_text pointed at
-                # an Ollama vectorizer (192.168.1.119:11434) UNREACHABLE from the
-                # cluster ("no route to host"), so search_manual_text always
-                # errored and retrieved nothing. Aligned to W's proven
-                # embed_query + near_vector path with a BM25 fallback.
-                try:
-                    query_vector = embed_query(semantic_query)
-                    response = collection.query.near_vector(
-                        near_vector=query_vector,
-                        limit=3,
-                        filters=final_filter,
-                        return_metadata=metadata_query,
-                    )
-                except Exception as embed_err:
-                    print(f"embed_query failed in Engine E; BM25 fallback: {failure(embed_err, 'LLM_BASE_URL', 'WEAVIATE_HTTP_HOST')}")
-                    response = collection.query.bm25(
-                        query=semantic_query,
-                        limit=3,
-                        filters=final_filter,
-                        return_metadata=metadata_query,
-                    )
-
-                if not response.objects:
+                if not objects:
                     return "No relevant manual text found for this query in the current domain."
 
                 results = []
                 dropped = 0
-                for obj in response.objects:
+                for obj in objects:
                     # RESULT-FILTER (before synthesis) — tool 1 of E's 3 paths,
                     # the PORT of W's gate: this return string is the LLM's tool
                     # result, so gating each chunk on its source document's
@@ -814,6 +778,9 @@ get_graph_schema returns. Do not guess.
                         "— matching documents exist but you are not granted read access to them."
                     )
                 return "\n\n---\n\n".join(results)
+            except manual_search.CallerRequired as refused:
+                _calib(op="search_manual_text", error=True)
+                return str(refused)
             except Exception as e:
                 _calib(op="search_manual_text", error=True)
                 return f"Error executing semantic search: {str(e)}"

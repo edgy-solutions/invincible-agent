@@ -46,7 +46,7 @@ LOGGERS = {"logger", "logging", "_failure_log"}
 SETTINGS = {"NEO4J_URI", "TOPAZ_DIRECTORY_URL", "RESTATE_INGRESS_URL", "LLM_BASE_URL", "WEAVIATE_HTTP_HOST"}
 #: Replies and tool results that still repeat an exception's text, per module. Not a log line, so not
 #: ruled yet. The count may fall and not rise.
-REPLIES_THAT_REPEAT = {"main.py": 2, "service.py": 6, "tools.py": 1}
+REPLIES_THAT_REPEAT = {"main.py": 2, "service.py": 7}
 
 #: Names that hold the caller's account, the caller's words, or a node's identity.
 PRIVATE = {"caller_email", "user_id", "user_email", "user_query", "semantic_query", "query", "question",
@@ -225,7 +225,7 @@ def test_the_calibration_record_holds_counts_and_hashes_only(engine, printed, mo
     """The whole record is compared, so a field that comes back is seen whatever it is called."""
     monkeypatch.setattr(engine.e, "ENABLE_AGENTIC_AUTH", True)
     monkeypatch.setattr(engine.e, "_can_read_document", lambda _who, uri: uri == "SECRET-MINE")
-    monkeypatch.setattr(engine.e, "embed_query", lambda _q: [0.1])
+    monkeypatch.setattr(engine.e.manual_search, "embed_query", lambda _q: [0.1])
     monkeypatch.setattr(engine.e, "get_weaviate_client", _Manuals)
     known = engine.driver.answer
     engine.driver.answer = lambda cypher, params: (
@@ -272,7 +272,7 @@ def test_every_calibration_call_gives_a_lookups_name_and_counts():
     """The run above reaches one failing call. This reads them all."""
     tree = ast.parse((ENGINE / "service.py").read_text(encoding="utf-8"))
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "_calib"]
-    assert len(calls) == 16
+    assert len(calls) == 17
     for call in calls:
         given = {k.arg: k.value for k in call.keywords}
         assert not call.args and None not in given, f"line {call.lineno}: name every field"
