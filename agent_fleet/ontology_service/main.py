@@ -801,6 +801,10 @@ async def execute_sparql(
     listed domain's two graphs (vocabulary + instances) rather than one domain's pair. Passing
     only `domain` (the pre-existing call shape) is untouched byte-for-byte: `domains=None`/`[]`
     falls straight back to the single-domain path below.
+
+    A NAME THAT WAS SENT IS NEVER REPLACED. One that is blank, or has no letter or digit in it, names
+    no graph: beside a real name it is dropped, and alone it returns `[]` with no store asked (saf,
+    2026-12-25). `domain` left out, or None, is the documented default.
     """
     # Scope to the named graph the reproducible ingest actually writes:
     # doc-tools ontology_assets.py PUTs each domain's ontology to
@@ -832,11 +836,14 @@ async def execute_sparql(
     # `domains` extends this same union across MULTIPLE domains in one query (e.g. the caller's
     # domain plus MESH) — each domain sanitised the SAME way `domain` always was, so a caller
     # passing one name via either parameter gets byte-identical graph scoping.
-    _dom_list = [d for d in (domains or []) if d] or [domain or "MAINTENANCE"]
+    _dom_list = list(domains or []) or ["MAINTENANCE" if domain is None else domain]
     _sanitised_doms = [
-        "".join(c for c in (d or "") if c.isalnum() or c == "_") or "MAINTENANCE"
-        for d in _dom_list
+        "".join(c for c in d if c.isalnum() or c == "_")
+        for d in _dom_list if any(c.isalnum() for c in d or "")
     ]
+    if not _sanitised_doms:
+        print("[Engine O] execute_sparql: not read, reason=blank_domains")
+        return []
     _graph_uris: list[str] = []
     for _d in _sanitised_doms:
         _graph_uris.append(f"<http://internal/{_d}>")
