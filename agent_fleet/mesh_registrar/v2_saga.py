@@ -158,7 +158,7 @@ def run_registration_saga(
     tool_urn: str,
     rel_props: dict,
     description: str,
-    endpoint_url: str,
+    endpoint_url: str | None,
     owner_persona: str,
     domains: list[str],
     cost_class: str,

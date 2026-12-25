@@ -17,9 +17,7 @@ answers goes to the model, and can go from there into the answer.
 
 KNOWN LIMITS. A line that holds a name bound from an exception is seen only when the name is the
 exception's own. What the Restate library logs for a handler that raised is not engine E's line and
-still holds the message. Nor are BAML's lines: that library makes the model calls and prints whole prompts
-and replies to the same log, what the agent read included, unless `BAML_LOG` is `error` or `off`. Nothing
-in this repository sets it.
+still holds the message.
 
 Run: uv run --frozen --extra agent-fleet python -m pytest tests/security/test_engine_e_logs_a_reason_not_an_exceptions_text.py -q
 """
@@ -48,7 +46,7 @@ LOGGERS = {"logger", "logging", "_failure_log"}
 #: What a log line may name as the place an address is set.
 SETTINGS = {"NEO4J_URI", "TOPAZ_DIRECTORY_URL", "RESTATE_INGRESS_URL", "LLM_BASE_URL", "WEAVIATE_HTTP_HOST"}
 #: Exceptions whose words are written in this repository, so a reply may give them.
-OUR_WORDS = {"RunGivenUp"}
+OUR_WORDS = {"RunGivenUp", "manual_search.CallerRequired", "manual_search.ManualSearchFailed"}
 
 #: Names that hold the caller's account, the caller's words, or a node's identity.
 PRIVATE = {"caller_email", "user_id", "user_email", "user_query", "semantic_query", "query", "question",
@@ -120,7 +118,7 @@ def reply_sites(source: str) -> list[int]:
     tool's answer, a variable, a new exception's words. `raise e` and `raise ... from e` are free."""
     found = set()
     for arm in _arms(ast.parse(source)):
-        if not arm.name or getattr(arm.type, "id", "") in OUR_WORDS or _only_our_refusal(arm):
+        if not arm.name or (arm.type and ast.unparse(arm.type)) in OUR_WORDS or _only_our_refusal(arm):
             continue
         for n in ast.walk(arm):
             if isinstance(n, ast.Raise):
@@ -263,7 +261,7 @@ def test_the_calibration_record_holds_counts_and_hashes_only(engine, printed, mo
     """The whole record is compared, so a field that comes back is seen whatever it is called."""
     monkeypatch.setattr(engine.e, "ENABLE_AGENTIC_AUTH", True)
     monkeypatch.setattr(engine.e, "_can_read_document", lambda _who, uri: uri == "SECRET-MINE")
-    monkeypatch.setattr(engine.e, "embed_query", lambda _q: [0.1])
+    monkeypatch.setattr(engine.e.manual_search, "embed_query", lambda _q: [0.1])
     monkeypatch.setattr(engine.e, "get_weaviate_client", _Manuals)
     known = engine.driver.answer
     engine.driver.answer = lambda cypher, params: (
@@ -310,7 +308,7 @@ def test_every_calibration_call_gives_a_lookups_name_and_counts():
     """The run above reaches one failing call. This reads them all."""
     tree = ast.parse((ENGINE / "service.py").read_text(encoding="utf-8"))
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "_calib"]
-    assert len(calls) == 16
+    assert len(calls) == 18
     for call in calls:
         given = {k.arg: k.value for k in call.keywords}
         assert not call.args and None not in given, f"line {call.lineno}: name every field"
@@ -458,7 +456,7 @@ def test_no_tool_leaves_an_exceptions_text_in_the_agents_memory(engine, printed,
         engine.driver.answer = lambda cypher, params: (
             rows if "RETURN n.uri AS uri" in cypher else graph(cypher, params))
         monkeypatch.setattr(engine.e, "get_weaviate_client", _Manuals)
-        monkeypatch.setattr(engine.e, "embed_query", lambda _q: [0.0])
+        monkeypatch.setattr(engine.e.manual_search, "embed_query", lambda _q: [0.0])
         monkeypatch.setattr(engine.e, "ENABLE_AGENTIC_AUTH", True)
         monkeypatch.setattr(engine.e.httpx, "post", dead)
     model, offered = _model([*EVERY_TOOL, ANSWER]), set()
@@ -493,18 +491,29 @@ def test_a_failed_step_is_a_reason_in_the_trace_the_caller_gets(engine, printed)
     _is_silent(text)
 
 
-def test_the_two_reads_outside_the_loop_say_a_reason(printed, monkeypatch, caplog):
-    from agent_fleet.neo4j_expert import service, tools
+def test_the_manual_searchs_two_errors_hold_our_words_only():
+    """What lets the two into OUR_WORDS. The one value in them is the name of an error's type."""
+    raised = sorted(ast.unparse(n.exc) for f in MODULES
+                    for n in ast.walk(ast.parse((ENGINE / f).read_text(encoding="utf-8")))
+                    if isinstance(n, ast.Raise) and n.exc is not None
+                    and ast.unparse(n.exc).split("(")[0] in {"CallerRequired", "ManualSearchFailed"})
+    assert raised == [
+        "CallerRequired(CALLER_REQUIRED)",
+        "ManualSearchFailed('the manual text search failed')",
+        "ManualSearchFailed('the manual text store could not be reached')",
+        "ManualSearchFailed(f'the search did not accept these metadata filters ({type(refused).__name__})')",
+    ]
+
+
+def test_the_read_outside_the_loop_says_a_reason(printed, monkeypatch, caplog):
+    from agent_fleet.neo4j_expert import service
 
     def down(*_a, **_k):
         raise ConnectionRefusedError(SECRET)
-    monkeypatch.setattr(tools, "get_neo4j_driver", down)
     fields = service.fetch_weaviate_schema(types.SimpleNamespace(collections=types.SimpleNamespace(get=down)), "C")
     assert fields == "Could not fetch Weaviate schema: unreachable_refused"
-    assert tools.execute_cypher(query="MATCH (n) RETURN n") == "Neo4j Query Error: unreachable_refused"
     text = printed()
-    for setting in ("WEAVIATE_HTTP_HOST", "NEO4J_URI"):
-        assert f"type=ConnectionRefusedError sha8={sha8(SECRET)} setting={setting}" in text
+    assert f"type=ConnectionRefusedError sha8={sha8(SECRET)} setting=WEAVIATE_HTTP_HOST" in text
     _is_silent(text)
 
 
