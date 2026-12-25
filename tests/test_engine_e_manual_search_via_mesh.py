@@ -290,6 +290,8 @@ def test_6_a_failed_search_says_so_and_repeats_nothing_of_the_stores(ask, monkey
                         lambda *_a, **_k: getattr(MeshResult, outcome)("PLANTED"))
     assert ask.run(True, _Store()) == f"Error executing semantic search: {says}"
     assert "PLANTED" not in ask.out
+    assert "[Engine E] search_manual_text failed: reason=error type=ManualSearchFailed sha8=" in ask.out
+    assert "setting=WEAVIATE_HTTP_HOST" in ask.out
 
 
 def test_6_a_store_that_raises_is_a_failed_search(ask):

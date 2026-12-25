@@ -159,11 +159,12 @@ try:  # pragma: no cover - import path differs by runtime
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.pdp_answer import check_answer
 
-# A log line says what kind of failure it was, never the exception's own text (saf, 2026-12-24).
+# A reply, a tool's answer or a log line says what kind of failure it was, never the exception's text
+# (saf, 2026-12-24).
 try:  # pragma: no cover - import path differs by runtime
-    from utils.failure_text import failure, sha8  # type: ignore[no-redef]
+    from utils.failure_text import failure, failure_reason, sha8  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
-    from agent_fleet.utils.failure_text import failure, sha8
+    from agent_fleet.utils.failure_text import failure, failure_reason, sha8
 
 try:
     from tools import get_neo4j_driver, read_rows
@@ -241,7 +242,8 @@ def fetch_weaviate_schema(weaviate_client, collection_name: str) -> str:
         schema_str = f"Available Metadata Filters for {collection_name}:\n" + "\n".join(properties)
         return schema_str
     except Exception as e:
-        return f"Could not fetch Weaviate schema: {str(e)}"
+        logger.warning("the manual text's fields could not be read: %s", failure(e, "WEAVIATE_HTTP_HOST"))
+        return f"Could not fetch Weaviate schema: {failure_reason(e)}"
 
 @service.handler()
 async def query_graph(ctx: Context, request: Dict[str, Any]) -> Dict[str, Any]:
@@ -578,7 +580,8 @@ get_graph_schema returns. Do not guess.
                 return graph_schema.compact(hop)
             except Exception as e:  # noqa: BLE001
                 _calib(op="get_graph_schema", error=True)
-                return f"get_graph_schema error: {type(e).__name__}"
+                print(f"[Engine E] get_graph_schema failed: {failure(e, 'NEO4J_URI')}")
+                return f"get_graph_schema error: {failure_reason(e)}"
 
         @tool
         def find_nodes(label: str, name_contains: str = None) -> list:
@@ -609,7 +612,8 @@ get_graph_schema returns. Do not guess.
                 return rows
             except Exception as e:  # noqa: BLE001
                 _calib(op="find_nodes", error=True)
-                return [{"error": f"find_nodes error: {e}"}]
+                print(f"[Engine E] find_nodes failed: {failure(e, 'NEO4J_URI')}")
+                return [{"error": f"find_nodes error: {failure_reason(e)}"}]
 
         @tool
         def traverse(from_uri: str, relationship: str = None, to_label: str = None) -> list:
@@ -642,7 +646,8 @@ get_graph_schema returns. Do not guess.
                 return rows
             except Exception as e:  # noqa: BLE001
                 _calib(op="traverse", error=True)
-                return [{"error": f"traverse error: {e}"}]
+                print(f"[Engine E] traverse failed: {failure(e, 'NEO4J_URI')}")
+                return [{"error": f"traverse error: {failure_reason(e)}"}]
 
         @tool
         def fetch_content(uris: list) -> dict:
@@ -711,7 +716,8 @@ get_graph_schema returns. Do not guess.
                 rows = _run_read(cypher, {"name": name_contains} if name_contains else {})
             except Exception as e:  # noqa: BLE001
                 _calib(op="count_accessible", error=True)
-                return {"error": f"count_accessible error: {e}"}
+                print(f"[Engine E] count_accessible failed: {failure(e, 'NEO4J_URI')}")
+                return {"error": f"count_accessible error: {failure_reason(e)}"}
             # GATE-THEN-AGGREGATE: count only the caller's granted uris.
             if ENABLE_AGENTIC_AUTH:
                 n = sum(1 for r in rows if _may_read(r.get("uri")))
@@ -781,9 +787,14 @@ get_graph_schema returns. Do not guess.
             except manual_search.CallerRequired as refused:
                 _calib(op="search_manual_text", error=True)
                 return str(refused)
+            except manual_search.ManualSearchFailed as failed:  # its words are the module's own
+                _calib(op="search_manual_text", error=True)
+                print(f"[Engine E] search_manual_text failed: {failure(failed, 'WEAVIATE_HTTP_HOST')}")
+                return f"Error executing semantic search: {failed}"
             except Exception as e:
                 _calib(op="search_manual_text", error=True)
-                return f"Error executing semantic search: {str(e)}"
+                print(f"[Engine E] search_manual_text failed: {failure(e, 'WEAVIATE_HTTP_HOST')}")
+                return f"Error executing semantic search: {failure_reason(e)}"
 
         @safe_observe(as_type="retriever", name="mem0_context_retrieval")
         def fetch_user_memory(query: str, user_id: str):
@@ -927,13 +938,14 @@ paths and titles in your final_answer so the downstream formatter can render the
                             formatted_trace += f"Action:\n{code}\n"
                         err = getattr(st, "error", None)
                         if err:
-                            formatted_trace += f"Error: {err}\n"
+                            print(f"[Engine E] a step of the agent failed: {failure(err)}")
+                            formatted_trace += f"Error: the step failed. Reason: {failure_reason(err)}\n"
                         obs = getattr(st, "observations", None)
                         if obs:
                             formatted_trace += f"Result: {obs}\n"
                         formatted_trace += "-" * 40 + "\n"
                 except Exception as trace_err:  # noqa: BLE001 — trace is best-effort
-                    formatted_trace += f"(trace capture skipped: {trace_err})\n"
+                    formatted_trace += f"(trace capture skipped: {failure_reason(trace_err)})\n"
 
                 return str(result), formatted_trace
             except Exception as e:
