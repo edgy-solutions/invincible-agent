@@ -32,6 +32,10 @@ try:  # pragma: no cover - import path differs by runtime
     from utils.pdp_answer import decision_answer  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.pdp_answer import decision_answer
+try:  # pragma: no cover - import path differs by runtime
+    from utils.failure_text import account, failure, failure_reason, sha8  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.failure_text import account, failure, failure_reason, sha8
 try:
     from lineage_filter import (  # type: ignore[no-redef]
         LINEAGE_MAX_HOP_DEPTH,
@@ -255,7 +259,7 @@ async def _discover_schema_features() -> _SchemaFeatures:
                 "DataHub schema introspection failed (%s); assuming "
                 "legacy nested customProperties shape "
                 "(DatasetProperties.customProperties).",
-                exc,
+                failure(exc, "DATAHUB_GMS_URL"),
             )
             features = {
                 "dataset_has_top_level_customProperties": False,
@@ -460,18 +464,19 @@ async def _topaz_can_view(caller_email: str, domain: str) -> bool:
             r.raise_for_status()
             return decision_answer(r, "allowed")
     except httpx.HTTPError as e:  # unreachable, a non-2xx or a malformed answer: the outage class, never a "no"
-        logging.error("QUERY_METADATA: Topaz can_view unavailable for %s: %r", domain, e)
+        logging.error("QUERY_METADATA: Topaz can_view unavailable for %s: %s", domain,
+                      failure(e, "TOPAZ_AUTHORIZER_URL"))
         raise HTTPException(status_code=503, detail={
             "error": "authorization_unavailable",
             "message": "the authorizer could not be asked, or its answer could not be read",
         }) from e
     except Exception as e:  # noqa: BLE001 — fail-closed on ANY failure
         logging.error(
-            "QUERY_METADATA: Topaz can_view ask FAILED for %r/%s "
-            "(fail-closed DENY): %r",
-            caller_email,
+            "QUERY_METADATA: Topaz can_view ask FAILED for %s/%s "
+            "(fail-closed DENY): %s",
+            account(caller_email),
             domain,
-            e,
+            failure(e, "TOPAZ_AUTHORIZER_URL"),
         )
         return False
 
@@ -653,7 +658,7 @@ async def lifespan(app: FastAPI):
                 raise ValueError("No enum values found in response")
             
     except Exception as e:
-        print(f"[Engine D] Failed to introspect DataHub schema at startup: {e}")
+        print(f"[Engine D] Failed to introspect DataHub schema at startup: {failure(e, 'DATAHUB_GMS_URL')}")
         _DYNAMIC_SCHEMA_CACHE = "### Valid DataHub Entity Types\nFallback: DATASET, DASHBOARD, CHART, DATA_FLOW, DATA_JOB"
 
     # Recipe v2: register Engine D as the v1 mesh:resolveInstance provider.
@@ -713,7 +718,7 @@ async def lifespan(app: FastAPI):
             timeout_s=8.0,
         )
     except Exception as e:  # noqa: BLE001
-        print(f"[Engine D] mesh:resolveInstance registration failed: {e}")
+        print(f"[Engine D] mesh:resolveInstance registration failed: {failure(e)}")
 
     yield
 
@@ -837,7 +842,8 @@ async def _fetch_direct_upstreams(client: httpx.AsyncClient, urn: str) -> List[s
             if isinstance(rel.get("entity"), dict) and rel["entity"].get("urn")
         ]
     except Exception as e:  # noqa: BLE001 — a lineage miss is empty, never fatal
-        logging.warning("lineage_edges: upstream fetch failed for %s: %r", urn, e)
+        logging.warning("lineage_edges: upstream fetch failed for sha8=%s: %s",
+                        sha8(urn), failure(e, "DATAHUB_GMS_URL"))
         return []
 
 
@@ -851,8 +857,8 @@ async def lineage_edges(req: LineageEdgesRequest) -> dict:
         allowed = _ENGINE_D_SERVED_DOMAIN.upper() in entitled
     if not allowed:
         logging.warning(
-            "LINEAGE_EDGES DENIED: caller_email=%r entitled=%s",
-            req.caller_email,
+            "LINEAGE_EDGES DENIED: caller=%s entitled=%s",
+            account(req.caller_email),
             entitled,
         )
         return {"edges": []}  # honest empty — no lineage without entitlement
@@ -882,8 +888,8 @@ async def lineage_edges(req: LineageEdgesRequest) -> dict:
                         {"from": a_up, "to": a_down, "kind": "lineage", "directed": True}
                     )
     logging.info(
-        "LINEAGE_EDGES: %d subjects → %d edges (caller=%r)",
-        len(urns), len(edges), req.caller_email,
+        "LINEAGE_EDGES: %d subjects → %d edges (caller=%s)",
+        len(urns), len(edges), account(req.caller_email),
     )
     return {"edges": edges}
 
@@ -1048,8 +1054,8 @@ async def lineage_by_platform(req: LineageByPlatformRequest) -> dict:
     requested = sorted({str(p).strip().lower() for p in (req.platforms or []) if str(p).strip()})
     if not allowed:
         logging.warning(
-            "LINEAGE_BY_PLATFORM DENIED (%s): served_domain=%s caller_email=%r",
-            gate_basis, _ENGINE_D_SERVED_DOMAIN, req.caller_email,
+            "LINEAGE_BY_PLATFORM DENIED (%s): served_domain=%s caller=%s",
+            gate_basis, _ENGINE_D_SERVED_DOMAIN, account(req.caller_email),
         )
         # Honest-empty, same discriminating shape as the other metadata-plane
         # denials: access_denied True distinguishes "gate blocked" from
@@ -1067,8 +1073,8 @@ async def lineage_by_platform(req: LineageByPlatformRequest) -> dict:
             )
     except Exception as exc:  # noqa: BLE001
         logging.warning(
-            "LINEAGE_BY_PLATFORM: scroll failed for subject=%r: %r",
-            req.subject_urn, exc,
+            "LINEAGE_BY_PLATFORM: scroll failed for subject sha8=%s: %s",
+            sha8(req.subject_urn), failure(exc, "DATAHUB_GMS_URL"),
         )
         # Honest error, NOT a fabricated empty — the caller must be able to
         # tell "lineage unavailable" from "no matching lineage".
@@ -1081,8 +1087,8 @@ async def lineage_by_platform(req: LineageByPlatformRequest) -> dict:
     result = build_lineage_result(rows, platforms=req.platforms, truncated=truncated)
     result["access_denied"] = False
     logging.info(
-        "LINEAGE_BY_PLATFORM: subject=%r platforms=%s considered=%d matched=%d truncated=%s",
-        req.subject_urn, result["platforms_requested"],
+        "LINEAGE_BY_PLATFORM: subject sha8=%s platforms=%d considered=%d matched=%d truncated=%s",
+        sha8(req.subject_urn), len(result["platforms_requested"]),
         result["considered_count"], result["match_count"], result["truncated"],
     )
     return result
@@ -1225,8 +1231,8 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
                 if gql_errors:
                     logger.error(
                         "DataHub GraphQL errors for /resolve_instance "
-                        "identifier=%r search_query=%r: %s",
-                        request.identifier, q, json.dumps(gql_errors),
+                        "identifier sha8=%s: %s",
+                        sha8(request.identifier), _errors_said(gql_errors),
                     )
                 data_dict = data.get("data") or {}
                 # Tolerate both shapes — searchAcrossEntities (new) and
@@ -1239,8 +1245,8 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
                 all_results.extend(_page)
     except Exception as exc:  # noqa: BLE001 — empty answer is a first-class result
         logger.warning(
-            "resolve_instance: DataHub search failed for %r: %s",
-            request.identifier, exc,
+            "resolve_instance: DataHub search failed for identifier sha8=%s: %s",
+            sha8(request.identifier), failure(exc, "DATAHUB_GMS_URL"),
         )
         return ResolveInstanceResponse(candidates=[])
 
@@ -1303,19 +1309,22 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
     # Alias telemetry (log-only, zero behavior change). When the descriptor-strip
     # fallback was applied AND a NON-exact candidate resolved, the user's
     # phrasing is an ALIAS for the asset (they said it a way that isn't its
-    # catalog name). Record the pair so a future decision is driven by REAL
-    # phrasings from logs rather than imagined ones: (a) whether an LLM
-    # candidate-generator rung is ever worth building — see ADR-0031 — and
-    # (b) raw material for a v2 alias-persistence loop (confirmation-gated).
+    # catalog name). The line counts how often that happens and how close the
+    # match was: the signal for whether an LLM candidate-generator rung is ever
+    # worth building (ADR-0031). It holds NO phrasing and no asset, only their
+    # hashes: whoever reads this log was never asked whether they may see the
+    # asset (saf's ruling of 2026-12-24). Alias mining that needs the words
+    # needs a store whose readers are checked.
     # Grep marker: RESOLVE_INSTANCE_ALIAS.
     if reduced and reduced.strip().lower() != request.identifier.strip().lower() and candidates:
         top = candidates[0]
         if top.score < 1.0:
             logger.info(
-                "RESOLVE_INSTANCE_ALIAS identifier=%r resolved_to=%r urn=%s "
-                "score=%.2f reduced_query=%r — descriptor-strip bridged a "
-                "non-exact name; alias-mining / LLM-rung-need signal (ADR-0031).",
-                request.identifier, top.label, top.instance_id, top.score, reduced,
+                "RESOLVE_INSTANCE_ALIAS identifier=%s resolved_to=%s urn=%s "
+                "score=%.2f reduced_query=%s (each a sha8) — descriptor-strip bridged a "
+                "non-exact name; LLM-rung-need signal (ADR-0031).",
+                sha8(request.identifier), sha8(top.label), sha8(top.instance_id), top.score,
+                sha8(reduced),
             )
 
     return ResolveInstanceResponse(candidates=candidates, truncated=truncated)
@@ -1363,12 +1372,14 @@ async def find_tools(ontology_uri: str):
             data = resp.json()
 
             # Check for GraphQL-level errors
-            if "errors" in data:
-                logger.error(f"DataHub GraphQL Errors for {ontology_uri}: {json.dumps(data['errors'])}")
+            if data.get("errors"):
+                logger.error("DataHub GraphQL errors for /find_tools ontology_uri sha8=%s: %s",
+                             sha8(ontology_uri), _errors_said(data["errors"]))
 
     except Exception as exc:
-        logger.error(f"HTTP Error in find_tools for {ontology_uri}: {exc}")
-        return {"tools": [], "error": str(exc)}
+        logger.error("find_tools failed for ontology_uri sha8=%s: %s",
+                     sha8(ontology_uri), failure(exc, "DATAHUB_GMS_URL"))
+        return {"tools": [], "error": failure_reason(exc)}
 
     # Safely navigate the nested GraphQL response
     data_dict = data.get("data") or {}
@@ -1401,6 +1412,34 @@ async def find_tools(ontology_uri: str):
     return {"tools": tools, "ontology_uri": ontology_uri}
 
 
+def _type_said(entity_type: Optional[str]) -> str:
+    """The type as a log line may give it. The field is free text, so it is named only when DataHub
+    lists it."""
+    asked = (entity_type or "").upper()
+    return asked if asked in _ENTITY_TYPES else "not-in-the-list" if asked else "any"
+
+
+def _errors_said(errors: Any) -> str:
+    """A GraphQL refusal as a log line may give it: how many errors, and a hash of their messages.
+
+    A value that is not a list is one error, and only its type is given: a line never changes a reply."""
+    if not isinstance(errors, list):
+        return f"errors=1 type={type(errors).__name__}"
+    messages = [str(e.get("message") or "") if isinstance(e, dict) else str(e) for e in errors]
+    return f"errors={len(messages)} sha8={sha8('; '.join(messages))}"
+
+
+def _refusal(entity_type: Optional[str], errors: Any) -> str:
+    """What the caller is told when DataHub refused the query: never DataHub's own words."""
+    if entity_type and entity_type.upper() not in _ENTITY_TYPES:
+        return (f"DataHub rejected the query: {entity_type!r} is not an entity type of this DataHub "
+                f"deployment. Valid types: {', '.join(_ENTITY_TYPES)}. Use one of those, not a "
+                "guessed value.")
+    count = len(errors) if isinstance(errors, list) else 1
+    return (f"DataHub rejected the query: reason=datahub-rejected-query errors={count}. This is "
+            "not an empty result: the query was refused, so nothing was searched.")
+
+
 def _answered(status: int, data: Dict[str, Any], entity_type: Optional[str]) -> str:
     """The one line `/query_metadata` logs for an answer: never the question, never the answer.
 
@@ -1408,10 +1447,8 @@ def _answered(status: int, data: Dict[str, Any], entity_type: Optional[str]) -> 
     never asked, so nothing DataHub returned and nothing the caller typed is in it."""
     found = data.get("data") or {}
     found = found.get("searchAcrossEntities") or found.get("search") or {}
-    asked = (entity_type or "").upper()
-    kind = asked if asked in _ENTITY_TYPES else "not-in-the-list" if asked else "any"
     return (f"[Engine D] DataHub answered: status={status} "
-            f"results={len(found.get('searchResults') or [])} entity_type={kind}")
+            f"results={len(found.get('searchResults') or [])} entity_type={_type_said(entity_type)}")
 
 
 @app.post("/query_metadata", response_model=ExpertResponse)
@@ -1442,14 +1479,13 @@ async def query_metadata(request: MetadataQueryRequest):
 
     if not allowed:
         logging.warning(
-            "QUERY_METADATA DENIED (%s): served_domain=%s caller_email=%r "
-            "entitled_domains=%s persona=%s query=%r",
+            "QUERY_METADATA DENIED (%s): served_domain=%s caller=%s "
+            "entitled_domains=%s persona=%s",
             gate_basis,
             _ENGINE_D_SERVED_DOMAIN,
-            request.caller_email,
+            account(request.caller_email),
             entitled,
             request.persona,
-            request.user_query[:120],
         )
         return ExpertResponse(
             confidence_score=0.0,
@@ -1520,7 +1556,7 @@ async def query_metadata(request: MetadataQueryRequest):
             resp.raise_for_status()
             data = resp.json()
     except httpx.RequestError as exc:
-        print(f"ERROR: DataHub connection failed (RequestError): {exc}")
+        print(f"ERROR: DataHub connection failed (RequestError): {failure(exc, 'DATAHUB_GMS_URL')}")
         return ExpertResponse(
             confidence_score=0.0,
             referenced_uris=[],
@@ -1531,7 +1567,8 @@ async def query_metadata(request: MetadataQueryRequest):
             )
         )
     except httpx.HTTPStatusError as exc:
-        print(f"ERROR: DataHub returned HTTP error (HTTPStatusError): {exc.response.status_code} - {exc.response.text}")
+        print(f"ERROR: DataHub returned HTTP error (HTTPStatusError): status={exc.response.status_code} "
+              f"{failure(exc, 'DATAHUB_GMS_URL')}")
         return ExpertResponse(
             confidence_score=0.0,
             referenced_uris=[],
@@ -1542,7 +1579,7 @@ async def query_metadata(request: MetadataQueryRequest):
             )
         )
     except Exception as exc:
-        print(f"ERROR: Unexpected error during DataHub search: {exc}")
+        print(f"ERROR: Unexpected error during DataHub search: {failure(exc, 'DATAHUB_GMS_URL')}")
         return ExpertResponse(
             confidence_score=0.0,
             referenced_uris=[],
@@ -1571,36 +1608,20 @@ async def query_metadata(request: MetadataQueryRequest):
     if gql_errors:
         print(
             f"ERROR: DataHub GraphQL errors for /query_metadata "
-            f"user_query={request.user_query!r} "
-            f"entity_type={request.entity_type!r}: "
-            f"{json.dumps(gql_errors)}",
+            f"entity_type={_type_said(request.entity_type)}: {_errors_said(gql_errors)}",
             flush=True,
         )
-        # Surface the validation failure to the smolagent as a
-        # short_answer it can read and react to. Without this, the
-        # smolagent just sees "No results found." and retries with
-        # another invalid type. With this, it sees the actual
-        # rejection and (for enum validation errors specifically)
-        # has a chance to pick a valid type next time.
-        error_messages = [
-            (e or {}).get("message") or ""
-            for e in gql_errors
-            if (e or {}).get("message")
-        ]
+        # The smolagent reads the short_answer and reacts to it. It must see
+        # that this is a refusal, not an empty result, and it must be able to
+        # pick a valid type next time. DataHub's own message does neither
+        # better than the list does, and it repeats the query's values and can
+        # name parts of the schema (saf's ruling of 2026-12-24).
         return ExpertResponse(
             confidence_score=0.0,
             referenced_uris=[],
             matched_assets=[],
             data=DataStewardResponse(
-                short_answer=(
-                    "DataHub rejected the query: "
-                    + "; ".join(error_messages)
-                    + ". Common cause: the entity_type isn't in this "
-                    "DataHub deployment's EntityType enum. Valid types "
-                    "for this deployment are listed in the "
-                    "'Valid DataHub Entity Types' block of your system "
-                    "prompt — use one of those, not a guessed value."
-                ),
+                short_answer=_refusal(request.entity_type, gql_errors),
                 tool_list=["DataHub"],
                 safety_warnings=[
                     "Query validation failed at DataHub. Not the same "
