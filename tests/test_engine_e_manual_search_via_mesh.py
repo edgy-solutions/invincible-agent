@@ -197,14 +197,24 @@ def test_nothing_found_reads_as_nothing_found(ask, on):
 
 
 @BOTH
-def test_a_request_with_an_empty_domain_reads_no_other_domain(ask, on):
-    """The reader takes an empty domain list for every domain, so an empty domain must not reach it
-    as one."""
+@pytest.mark.parametrize("domain,label", [("", ""), ("  ", "__"), ("-", "_"), (" - ", "___")])
+def test_a_request_with_a_domain_that_names_nothing_reads_no_domain(ask, on, domain, label):
+    """The reader takes an empty domain for every domain. The mesh form asks for none of these; the
+    direct one asks for exactly the label it was given."""
     store = _Store()
-    ask.run(on, store, EVERY, domain="")
+    answer = ask.run(on, store, EVERY, domain=domain)
     for sent in store.sent:
-        assert _rendered(sent["filters"]) == ("Equal", "domain", "")
+        assert _rendered(sent["filters"]) == ("Equal", "domain", label)
     assert len(store.sent) == (0 if on else 1)
+    if on:
+        assert answer == "No relevant manual text found for this query in the current domain."
+
+
+@pytest.mark.parametrize("domain", ["M", "7", "M-1", "_x_"])
+def test_control_a_domain_with_a_letter_or_digit_is_searched(ask, domain):
+    store = _Store()
+    ask.run(True, store, EVERY, domain=domain)
+    assert len(store.sent) == 1
 
 
 # what the flag changes, each on its own side ---------------------------------------------------------------
@@ -286,6 +296,58 @@ def test_6_a_store_that_raises_is_a_failed_search(ask):
     assert ask.run(True, _Store(down=RuntimeError("PLANTED"))) == (
         "Error executing semantic search: the manual text search failed")
     assert "PLANTED" not in ask.out
+
+
+@BOTH
+def test_7_a_refused_vector_search_falls_back_to_words_on_the_direct_form_only(ask, on):
+    class _NoVectors(_Store):
+        def near_vector(self, **kw):
+            super().near_vector(**kw)
+            raise RuntimeError("PLANTED")
+
+    store = _NoVectors()
+    answer = ask.run(on, store, EVERY)
+    if on:
+        assert answer == "Error executing semantic search: the manual text search failed"
+        assert [s["kind"] for s in store.sent] == ["near_vector"]
+    else:
+        assert answer == ask.run(False, _Store(), EVERY)
+        assert [s["kind"] for s in store.sent] == ["near_vector", "bm25"]
+
+
+@pytest.mark.parametrize("value", [None, {"PLANTED": 1}], ids=["none", "mapping"])
+def test_8_a_filter_value_the_reader_does_not_take_is_refused_before_any_search(ask, value):
+    """The whole reply is held, so neither the filter's name nor its value's type can be in it."""
+    store = _Store()
+    assert ask.run(True, store, filters={"PLANTED_KEY": value}) == (
+        "Error executing semantic search: the search did not accept these metadata filters (ValueError)")
+    assert store.sent == []
+    assert "PLANTED" not in ask.out
+
+
+def test_8_any_refusal_of_the_filters_is_told_by_its_type_alone(ask, monkeypatch):
+    def _refuses(self, _filters):
+        raise TypeError("PLANTED")
+
+    monkeypatch.setattr(ms.WeaviateVectors, "_metadata_parts", _refuses)
+    assert ask.run(True, _Store()) == (
+        "Error executing semantic search: the search did not accept these metadata filters (TypeError)")
+    assert "PLANTED" not in ask.out
+
+
+def test_8_the_direct_form_hands_the_value_to_the_stores_client(ask):
+    store = _Store()
+    ask.run(False, store, filters={"doc_id": None})
+    assert _rendered(store.sent[0]["filters"]) == {("Equal", "domain", "M"), ("Equal", "doc_id", None)}
+
+
+@pytest.mark.parametrize("filters", [{"doc_id": []}, {"page_number": 1, "doc_id": []}], ids=repr)
+def test_9_an_empty_list_finds_nothing_and_asks_nothing(ask, filters):
+    on, off = _Store(), _Store()
+    assert ask.run(True, on, filters=filters).startswith("No relevant manual text found")
+    assert on.sent == []
+    assert ask.run(False, off, filters=filters).startswith("Error executing semantic search")
+    assert off.sent == []
 
 
 def test_a_search_without_its_vector_says_so(ask, monkeypatch):

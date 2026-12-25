@@ -17,6 +17,12 @@ tests/test_engine_e_manual_search_via_mesh.py:
   4. A collection that is not there reads as "no relevant manual text". OFF, it is an error.
   5. A card's relevance is the chunk's similarity. OFF, it is the 0.0 near_vector gives as `score`.
   6. A search that failed says that it failed, or that the store was not reached, and no more.
+  7. A vector search the store refuses is a failed search. OFF, a word search answers instead. Both
+     forms search by words when the question's embedding fails.
+  8. A filter value the reader does not take (None, a mapping) is refused before any search, by one
+     fixed sentence and the error's type. OFF, the value goes to the store's client as it is.
+  9. An empty list as a filter value finds nothing, and no search runs: "one of these" with no values.
+     OFF, the store's client refuses an empty list, so the search is an error.
 """
 from __future__ import annotations
 
@@ -96,9 +102,10 @@ def _via_mesh(client, collection_name: str, domain_label: str, query: str, metad
               caller_email: str) -> list:
     if not (caller_email or "").strip():
         raise CallerRequired(CALLER_REQUIRED)
-    if not domain_label:
-        # The reader takes "no domain" as "every domain". The direct query asks for the domain "",
-        # which no chunk has.
+    if not any(c.isalnum() for c in domain_label):
+        # Blank, or no letter or digit in it: a name no chunk has, so nothing is searched (saf,
+        # 2026-12-25). The label's spaces are underscores by now, so a trim would not find it, and
+        # the reader takes "" as "every domain".
         return []
     reader = WeaviateVectors(
         client=client,
@@ -107,15 +114,21 @@ def _via_mesh(client, collection_name: str, domain_label: str, query: str, metad
         metadata=wvc.query.MetadataQuery,
         report=lambda m: print(f"[Engine E] mesh manual search: {m}", flush=True),
     )
-    result = reader.nominate(
-        Initiator(subject=caller_email, kind="person"),
-        collection=collection_name,
-        text=query,
-        domains=[domain_label],
-        limit=LIMIT,
-        mode="vector_only",
-        metadata_filters=metadata_filters if isinstance(metadata_filters, dict) else {},
-    )
+    try:
+        result = reader.nominate(
+            Initiator(subject=caller_email, kind="person"),
+            collection=collection_name,
+            text=query,
+            domains=[domain_label],
+            limit=LIMIT,
+            mode="vector_only",
+            metadata_filters=metadata_filters if isinstance(metadata_filters, dict) else {},
+        )
+    except Exception as refused:
+        # The reader returns a store's failure and raises only for a request it does not take. Its
+        # sentence names the filter and its value's type, so the type of the error is all that goes on.
+        raise ManualSearchFailed(
+            f"the search did not accept these metadata filters ({type(refused).__name__})") from None
     if result.outcome == "unreachable":
         raise ManualSearchFailed("the manual text store could not be reached")
     if result.outcome == "failed":
