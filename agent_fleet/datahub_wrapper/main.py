@@ -1509,7 +1509,7 @@ async def query_metadata(request: MetadataQueryRequest):
     import json
     try:
         payload = {"query": _GENERIC_SEARCH_QUERY, "variables": search_variables}
-        print(f"DEBUG: Sending request to DataHub GMS ({DATAHUB_GMS_URL})")
+        print("DEBUG: Sending request to DataHub GMS (DATAHUB_GMS_URL)")
         
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.post(
