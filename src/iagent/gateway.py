@@ -9235,7 +9235,7 @@ async def _keepalive_wrap(stream, interval_s: float = 10.0):
 def _callers_own_answer(artifact_id: str, user_id: str) -> dict | None:
     """The row of an answer PRODUCED_FOR this caller, or None. Raises when the store does.
 
-    The one spelling of the ownership rule for the two reads below, through
+    The one spelling of the ownership rule for the three reads below, through
     `GatewayArtifacts.get` (the SDK's `MeshArtifacts`). It reads the ownership edge in the row's
     own statement and answers `empty` for a stranger's id and an unknown id alike, before any
     field is returned. OWNER ONLY: the delegate map is empty, so the adapter's seeding-delegate
@@ -9250,25 +9250,29 @@ def _callers_own_answer(artifact_id: str, user_id: str) -> dict | None:
     return rows[0] if rows else None
 
 
-# EVERY ARTIFACT IN THIS CHAIN, NEAREST FIRST, ALL OF THEM THE CALLER'S OWN.
-#
-# `DERIVED_FROM` is the ask lineage: each answer points at the ask it answered. Walking it
-# backwards is how a slot bound at hop 1 is still known at hop 3.
-#
-# THE OWNERSHIP EDGE IS ON **EVERY** NODE IN THE PATH, not only the one the caller named.
-# Requiring it solely on the entry point would let a caller name their own artifact whose
-# ancestor is somebody else's and inherit that stranger's bound values — an authorization
-# hole wearing a convenience's clothes. This is the same rule `_pre_resolved_from_ask`
-# states for the route, applied to the thing the route carries.
-#
-# Depth-bounded at 12. A chain longer than that is a loop, and a loop is the defect this
-# whole change exists to stop rather than something to follow patiently.
-_CHAIN_SLOTS_CYPHER = """
-MATCH path = (a:AnswerArtifact {id: $artifact_id})-[:DERIVED_FROM*0..12]->(h:AnswerArtifact)
-WHERE ALL(n IN nodes(path) WHERE (n)-[:PRODUCED_FOR]->(:Actor {actor_id: $user_id}))
-RETURN h.id AS id, h.resolved_intent AS resolved_intent, length(path) AS hops
-ORDER BY hops ASC
-"""
+# Chains longer than this are loops, and a loop is the defect the slot chain exists to stop.
+_CHAIN_MAX_HOPS = 12
+
+
+def _callers_own_chain(artifact_id: str, user_id: str) -> list[dict]:
+    """The caller's answer, then the ask it came from, and so on back: nearest first.
+
+    THE OWNERSHIP EDGE IS ASKED ON EVERY STEP, not only on the answer the caller named. Otherwise a
+    caller could name their own answer, whose ancestor is somebody else's, and inherit that
+    stranger's bound values.
+
+    THE WALK STOPS at the first answer that is not the caller's. It never steps over one, so nothing
+    beyond it is read (saf, ruling 4, R1, 2026-12-23). An answer has at most one parent: its writer
+    is given one."""
+    chain: list[dict] = []
+    step = artifact_id
+    while step and len(chain) <= _CHAIN_MAX_HOPS:
+        row = _callers_own_answer(step, user_id)
+        if row is None:
+            break
+        chain.append(row)
+        step = row.get("derived_from")
+    return chain
 
 
 def _pre_resolved_from_ask(artifact_id: str, user_id: str) -> dict:
@@ -9480,20 +9484,17 @@ def _accumulated_slots(artifact_id: str, user_id: str) -> dict:
     re-ask: it dispatches a verb against a value nobody confirmed.
 
     NEAREST HOP WINS. A person who answers the same slot twice meant the second answer; the
-    ordering in the Cypher is what makes that true rather than incidental.
+    order `_callers_own_chain` walks in is what makes that true rather than incidental.
     """
     if not artifact_id or not user_id:
         return {}
     try:
-        with neo4j_driver.session() as session:
-            rows = session.run(
-                _CHAIN_SLOTS_CYPHER, artifact_id=artifact_id, user_id=user_id
-            ).data()
+        rows = _callers_own_chain(artifact_id, user_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("chain-slot lookup failed for %s: %s", artifact_id, exc)
         return {}
     out: dict = {}
-    for row in rows or []:
+    for hop, row in enumerate(rows):
         try:
             intent = json.loads(row.get("resolved_intent") or "{}") or {}
         except (ValueError, TypeError):
@@ -9516,7 +9517,7 @@ def _accumulated_slots(artifact_id: str, user_id: str) -> dict:
             out[slot] = {
                 "value": rec["value"],
                 "source": source,
-                "hop": int(row.get("hops") or 0),
+                "hop": hop,
                 "artifact_id": str(row.get("id") or ""),
             }
     return out
