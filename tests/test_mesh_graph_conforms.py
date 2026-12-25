@@ -35,8 +35,6 @@ from iagent_mesh.interfaces import Initiator, MeshGraph, ServiceIdentityRefused 
 from iagent_mesh.results import MeshResult  # noqa: E402
 
 from agent_fleet.utils.mesh_graph import (  # noqa: E402
-    ANCESTORS_CYPHER,
-    LABELS_FOR_CYPHER,
     OPERABLE_SUBJECTS_CYPHER,
     PATH_HOP_BOUNDS,
     PATH_MAX_HOPS,
@@ -463,7 +461,6 @@ def _norm(q: str) -> str:
 @pytest.mark.parametrize(
     "here,there",
     [
-        (ANCESTORS_CYPHER, "_SUBJECT_ANCESTOR_CHAIN_CYPHER"),
         (OPERABLE_SUBJECTS_CYPHER, "_OPERABLE_SUBJECTS_CYPHER"),
     ],
 )
@@ -588,11 +585,3 @@ def test_the_three_new_reads_tell_unread_from_empty(call):
     assert call(Neo4jGraph(driver=None)).outcome == "unreachable"
     assert call(_graph(raises=RuntimeError("boom"))).outcome == "failed"
     assert call(_graph(rows=[])).outcome == "empty"
-
-
-def test_THE_LABELS_STATEMENT_AGREES_WITH_THE_READ_IT_WILL_REPLACE():
-    """No route calls `labels_for` yet; the route still runs its own copy. Drift reds here."""
-    main_src = _MAIN.read_text(encoding="utf-8", errors="replace")
-    assert f'"{LABELS_FOR_CYPHER}"' in main_src, (
-        "the input-declared label read in main.py no longer carries this statement"
-    )
