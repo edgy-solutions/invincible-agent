@@ -1,16 +1,20 @@
-"""No launch file starts a service at `debug` or `trace`.
+"""Every service starts at log level `info` or above.
 
 A service starts at the log level its launch files give it: the chart (values, templates and files),
-the Procfiles, the Dockerfiles, the compose files, and the `uvicorn.run` and `logging.basicConfig`
-calls in our own code. This seal reads each of them, and the rendered chart, and holds the level above
-`debug` for every service.
+the Procfiles, the Dockerfiles, the compose files, and the places in our own code that start uvicorn or
+set a log level. This seal reads each of them, and the rendered chart.
+
+It holds a short list of accepted ways to give a level, and refuses everything else:
+- a literal: `info`, `warning`, `error` or `critical` in any case, the `logging` name of one, or a number
+  from 20 up;
+- an environment setting whose default is one of those literals;
+- an environment setting or chart value without a default, if its own name says it is a log level: the
+  seal reads that name wherever a launch file sets it.
 
 It also keeps hypercorn's own access log off, which no service of ours turns on today.
 
-It refuses what it cannot read: a level taken from a variable whose name does not say it is one fails the
-seal, whatever the variable holds.
-
-What it cannot see: a level given at install time, with `--set` or a values file kept elsewhere.
+What it cannot see: a level given at install time, with `--set` or a values file kept elsewhere, and what
+is given to a setting that has an accepted default and a name that does not say it is a log level.
 """
 from __future__ import annotations
 
@@ -25,19 +29,21 @@ import yaml
 
 _REPO = Path(__file__).resolve().parents[2]
 _CHART = _REPO / "helm" / "invincible-agent"
-_LOW = r"(?:debug|trace)"
+_LEVEL = r"(?:(?:info|warning|error|critical|[2-9]\d|[1-9]\d{2,})(?![\w.-]))"
+_REFUSED = "a log level this seal cannot read, or one below info"
 
-# A log level's name in any spelling (`--log-level`, `LOG_LEVEL`, `UVICORN_LOG_LEVEL`, `logLevel`), then
-# only the marks and words that can stand between a name and its value, then a low level. A shell default
-# (`${ANY_NAME:-debug}`) counts as the value, whatever the variable is called.
-_NAMED = re.compile(
-    r"log[-_]?level"
-    r"(?:\$\{\w+:?[-=+]|[\s\"'=:,\[\]{}()|\\-]|\bvalue\b|\bdefault\b)*"
-    rf"\b{_LOW}\b", re.IGNORECASE)
-# A level taken from a variable whose own name does not say it is a log level (`--log-level $LEVEL`). With
-# a shell default the rule above reads the default.
-_UNREAD = re.compile(
-    r"log[-_]?level[\s\"'=:,\[\]-]*\$[{(]?(?!\w*log_?level)\w+\b(?!:?[-=+])", re.IGNORECASE)
+# Any name that says it is a log level (`--log-level`, `LOG_LEVEL`, `UVICORN_LOG_LEVEL`, `logLevel`).
+_MENTION = re.compile(r"\w*log[-_]?level\w*", re.IGNORECASE)
+# What may follow it: the marks between a name and its value, and then an accepted value. That is a
+# literal, a shell setting, or a chart value.
+_DEFAULT = rf":?-[\"']?{_LEVEL}[\"']?\}}"
+_PIPES = rf"(?:\s*\|\s*(?:quote|lower|upper|default\s+[\"']?{_LEVEL}[\"']?))*\s*-?\}}\}}"
+_ACCEPTED = re.compile(
+    r"(?:[\s\"'=:,\[\\]|-\s|\bvalue:)*"
+    rf"(?:{_LEVEL}"
+    rf"|\$\{{\w+{_DEFAULT}"
+    r"|\$(?:\w*log_?level\w*|\{\w*log_?level\w*\}|\(\w*log_?level\w*\))(?!\w)"
+    rf"|\{{\{{-?\s*\.Values\.[\w.]*log_?level{_PIPES})", re.IGNORECASE)
 # A logging config file can set any level, so no launch file may name one. Hypercorn's own config file
 # can set it too.
 _CONFIG = re.compile(r"--log-config\b|\bUVICORN_LOG_CONFIG\b"
@@ -54,13 +60,32 @@ def _uncommented(text: str) -> str:
     return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
 
 
-def low_levels(text: str) -> list[str]:
-    """Each place in a launch file that sets a low level or one that cannot be read, that names a
-    logging config file, or that turns on hypercorn's access log."""
+def _levels_refused(text: str) -> list[str]:
+    """Each log level the text sets in a way that is not on the accepted list."""
+    out, at = [], 0
+    while name := _MENTION.search(text, at):
+        at = name.end()
+        before = text[:name.start()]
+        if before.endswith(("$", "${", "$(")):                                   # a shell setting is read
+            rest = {"$": "", "{": rf"(?:\}}|{_DEFAULT})", "(": r"\)"}[before[-1]]
+        elif re.search(r"\{\{[^{}\n]*\.Values\.[\w.]*$", before):                # a chart value is read
+            rest = _PIPES
+        else:
+            rest = _ACCEPTED.pattern
+        if value := re.compile(rest, re.IGNORECASE).match(text, at):
+            at = value.end()
+        else:
+            out.append(re.match(r"\s*[^\n]*(?:\n[^\n]*)?", text[name.start():name.end() + 60]).group(0))
+    return out
+
+
+def refused(text: str) -> list[str]:
+    """Each place in a launch file that sets a level this seal does not accept, that names a logging
+    config file, or that turns on hypercorn's access log."""
     text = _uncommented(text)
-    return [m.group(0) + remedy
-            for rule, remedy in ((_NAMED, ""), (_UNREAD, ""), (_CONFIG, ""), (_ACCESS_LOG, _ACCESS_LOG_REMEDY))
-            for m in rule.finditer(text)]
+    return [f"{hit}: {_REFUSED}" for hit in _levels_refused(text)] + [
+        m.group(0) + remedy for rule, remedy in ((_CONFIG, ""), (_ACCESS_LOG, _ACCESS_LOG_REMEDY))
+        for m in rule.finditer(text)]
 
 
 def launch_files(repo: Path = _REPO) -> list[Path]:
@@ -74,45 +99,46 @@ def launch_files(repo: Path = _REPO) -> list[Path]:
                    *(repo / "examples").glob(".env*")})
 
 
-def _said_level(value: ast.expr) -> str | None:
-    """The level an expression gives, as text: a literal, `logging.INFO`, or an environment setting whose
-    own name says it is a log level (the launch files are read for that name) and whose default is a
-    literal. None for anything else: this seal does not follow a name to where it is set."""
+def _accepted_in_code(value: ast.expr) -> bool:
+    """The accepted list for an expression. A name is not followed to where it is set."""
     if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and not value.args \
             and value.func.attr in {"lower", "upper"}:
         value = value.func.value
     if isinstance(value, ast.Call) and ast.unparse(value.func) in {"os.getenv", "os.environ.get"}:
         name, *default = value.args
-        if not (isinstance(name, ast.Constant) and re.search("log[-_]?level", str(name.value), re.IGNORECASE)):
-            return None
-        value = default[0] if default else ast.Constant("the server's own default")
-    if isinstance(value, ast.Constant):
-        return str(value.value)
+        if value.keywords or not (isinstance(name, ast.Constant) and _MENTION.fullmatch(str(name.value))):
+            return False
+        value = default[0] if default else ast.Constant(None)
     if isinstance(value, ast.Attribute) and ast.unparse(value.value) == "logging":
-        return value.attr
-    return None
+        return value.attr in {"INFO", "WARNING", "ERROR", "CRITICAL"}
+    # None leaves the level to the server or to `logging`, and both start at info or above.
+    return isinstance(value, ast.Constant) and (
+        value.value is None or re.fullmatch(_LEVEL, str(value.value), re.IGNORECASE) is not None)
 
 
 # The text that picks a file of ours to be read with `low_starts`.
-_A_START = re.compile(r"\b(?:uvicorn\.(?:run|Config)|logging\.basicConfig)\(")
+_A_START = re.compile(r"\b(?:uvicorn\.(?:run|Config)|logging\.basicConfig)\(|\.setLevel\(")
+# The loggers whose level is the process's or the server's own, as code reaches them.
+_ROOT_OR_SERVER = re.compile(
+    r"logging\.root|logging\.getLogger\((?:None|'(?:root|(?:uvicorn|hypercorn)[\w.]*)?')?\)")
 
 
 def low_starts(source: str) -> list[str]:
-    """What is wrong with each place our code starts uvicorn or sets the process's log level: a low level,
-    a logging config of its own, or a log level this seal cannot read."""
+    """What is wrong with each place our code starts uvicorn or sets a log level: a level this seal does
+    not accept, or a logging config of its own. A logger that is neither the process's nor the server's
+    own may take its level from a name, but not a low one written out."""
     out = []
     for call in (n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call)):
-        level = {"uvicorn.run": "log_level", "uvicorn.Config": "log_level",
-                 "logging.basicConfig": "level"}.get(ast.unparse(call.func))
-        for kw in call.keywords if level else ():
-            if kw.arg == "log_config" and ast.unparse(kw.value) != "None":
-                out.append(f"line {call.lineno}: a logging config of its own")
-            if kw.arg in {level, None}:
-                said = _said_level(kw.value) if kw.arg else None
-                if said is None:
-                    out.append(f"line {call.lineno}: a log level this seal cannot read")
-                elif re.fullmatch(_LOW, said, re.IGNORECASE) or (said.isdigit() and int(said) <= 10):
-                    out.append(f"line {call.lineno}: starts at a low level")
+        option = {"uvicorn.run": "log_level", "uvicorn.Config": "log_level",
+                  "logging.basicConfig": "level"}.get(ast.unparse(call.func))
+        levels = [kw.value if kw.arg else kw for kw in call.keywords if kw.arg in {option, None}] if option else []
+        if isinstance(call.func, ast.Attribute) and call.func.attr == "setLevel" and (
+                _ROOT_OR_SERVER.fullmatch(ast.unparse(call.func.value))
+                or any(isinstance(a, ast.Constant) or ast.unparse(a).startswith("logging.") for a in call.args)):
+            levels = [*call.args, *call.keywords]
+        out += [f"line {call.lineno}: {_REFUSED}" for level in levels if not _accepted_in_code(level)]
+        out += [f"line {call.lineno}: a logging config of its own" for kw in call.keywords
+                if option and kw.arg == "log_config" and ast.unparse(kw.value) != "None"]
     return out
 
 
@@ -133,10 +159,10 @@ def rendered_low_levels(docs: list[dict]) -> list[tuple[str, str]]:
         for c in [*(pod.get("containers") or []), *(pod.get("initContainers") or [])]:
             said = " ".join(str(w) for w in [*(c.get("command") or []), *(c.get("args") or [])])
             settings = [f"{e.get('name')}={e.get('value')}" for e in c.get("env") or []]
-            out += [(doc["metadata"]["name"], hit) for text in (said, *settings) for hit in low_levels(text)]
+            out += [(doc["metadata"]["name"], hit) for text in (said, *settings) for hit in refused(text)]
         if doc.get("kind") == "ConfigMap":
             out += [(doc["metadata"]["name"], hit) for k, v in (doc.get("data") or {}).items()
-                    for hit in low_levels(f"{k}: {v}")]
+                    for hit in refused(f"{k}: {v}")]
     return out
 
 
@@ -158,7 +184,7 @@ def test_no_launch_file_sets_a_low_level():
             "helm/invincible-agent/values.yaml", "helm/invincible-agent/values-sandbox.yaml",
             "helm/invincible-agent/templates/projector.yaml", "docker-compose.e2e.yml"} <= names
     found = {str(p.relative_to(_REPO)): hits for p in files
-             if (hits := low_levels(p.read_text(encoding="utf-8")))}
+             if (hits := refused(p.read_text(encoding="utf-8")))}
     assert found == {}
 
 
@@ -179,7 +205,7 @@ def test_the_rendered_chart_starts_nothing_at_a_low_level(values):
     assert rendered_low_levels(docs) == []
     # Control: the same render with one level lowered is seen.
     lowered = rendered_low_levels(_render(*extra, "--set", "electric.logLevel=debug"))
-    assert [w for w, _ in lowered] and {hit for _, hit in lowered} == {"LOG_LEVEL=debug"}
+    assert [w for w, _ in lowered] and {hit for _, hit in lowered} == {f"ELECTRIC_LOG_LEVEL=debug: {_REFUSED}"}
 
 
 # -- the rules find what they are for ---------------------------------------------------------------
@@ -207,6 +233,23 @@ def test_the_rendered_chart_starts_nothing_at_a_low_level(values):
     "web: uvicorn app:app --log-level $LEVEL",
     "ARG LEVEL=debug\nENV LOG_LEVEL=${LEVEL}",
     "args: [--log-level, $(LEVEL)]",
+    "web: uvicorn app:app --log-level ${LEVEL:-$OTHER}",
+    "web: uvicorn app:app --log-level ${LEVEL:-${OTHER}}",
+    "web: uvicorn app:app --log-level ${LEVEL}",
+    "web: uvicorn app:app --log-level ${LOG_LEVEL:-$OTHER}",
+    "web: uvicorn app:app --log-level ${LEVEL:+info}",
+    "web: uvicorn app:app --log-level `cat level`",
+    "web: uvicorn app:app --log-level $(cat level)",
+    "echo ${LOG_LEVEL:-debug}",
+    "ENV LOG_LEVEL=NOTSET",
+    "ENV LOG_LEVEL=0",
+    "ENV LOG_LEVEL=10",
+    "ENV LOG_LEVEL=",
+    "ENV LOG_LEVEL=info-ish",
+    "ENV LOG_LEVEL_DEFAULT=debug",
+    "env:\n  - name: LOG_LEVEL\n    valueFrom: {configMapKeyRef: {name: x, key: y}}",
+    "value: {{ .Values.x.logLevel | default .Values.x.other }}",
+    "logLevel: {{ .Values.x.noise }}",
     "environment:\n  - LOG_LEVEL=debug",
     "web: uvicorn app:app --log-config logging.yaml",
     "ENV UVICORN_LOG_CONFIG=/etc/logging.yaml",
@@ -214,8 +257,8 @@ def test_the_rendered_chart_starts_nothing_at_a_low_level(values):
     'CMD ["hypercorn", "main:app", "-c", "hypercorn.toml"]',
     "web: hypercorn main:app \\\n  --config hypercorn.toml",
 ])
-def test_each_way_to_set_a_low_or_unreadable_level_is_found(text):
-    assert low_levels(text)
+def test_each_way_to_set_a_level_that_is_not_accepted_is_refused(text):
+    assert refused(text)
 
 
 @pytest.mark.parametrize("text", [
@@ -227,13 +270,21 @@ def test_each_way_to_set_a_low_or_unreadable_level_is_found(text):
     "logLevel: {{ .Values.x.logLevel | quote }}",
     "web: uvicorn app:app --log-level ${LEVEL:-info}",
     "web: uvicorn app:app --log-level ${LOG_LEVEL}",
+    "web: uvicorn app:app --log-level $LOG_LEVEL --port 8000",
+    "args: [--log-level, $(LOG_LEVEL)]",
+    "web: uvicorn app:app --log-level ${LEVEL-warning}",
+    "ENV LOG_LEVEL=${UVICORN_LOG_LEVEL:-error}\nENV OTHER=1",
+    'value: {{ .Values.x.logLevel | default "info" | quote }}',
+    "env:\n  - name: LOG_LEVEL\n    value: {{ .Values.x.logLevel }}",
+    "args:\n  - --log-level\n  - Critical",
+    "ENV LOG_LEVEL=30",
     "web: uvicorn app:app --log-level info --port ${PORT:-8000}\ndebug: false",
     "web: python -m hypercorn main:app --bind 0.0.0.0:8081\ncheck: python -c pass",
     "web: python -m uvicorn app:app --access-log",
     "web: python -m uvicorn app:app --no-access-log\nworker: python -m hypercorn main:app",
 ])
-def test_a_level_that_is_not_low_is_left_alone(text):
-    assert low_levels(text) == []
+def test_an_accepted_level_is_left_alone(text):
+    assert refused(text) == []
 
 
 @pytest.mark.parametrize("text", [
@@ -247,36 +298,47 @@ def test_a_level_that_is_not_low_is_left_alone(text):
     'accesslog = "-"',
 ])
 def test_hypercorns_access_log_is_refused_with_its_remedy(text):
-    (hit,) = low_levels(text)
+    (hit,) = refused(text)
     assert hit.endswith(_ACCESS_LOG_REMEDY) and "`hypercorn.access`" in hit
 
 
-_LOW_LEVEL, _OWN_CONFIG, _UNREADABLE = (
-    "starts at a low level", "a logging config of its own", "a log level this seal cannot read")
+_OWN_CONFIG = "a logging config of its own"
 
 
 @pytest.mark.parametrize("call, wrong", [
-    ("uvicorn.run(app, log_level='debug')", _LOW_LEVEL),
-    ("uvicorn.run(app, log_level='TRACE')", _LOW_LEVEL),
-    ("uvicorn.run(app, log_level=logging.DEBUG)", _LOW_LEVEL),
-    ("uvicorn.Config(app, log_level='debug')", _LOW_LEVEL),
-    ("uvicorn.run(app, log_level=5)", _LOW_LEVEL),
-    ("uvicorn.Config(app, log_level=os.getenv('LOG_LEVEL', 'debug'))", _LOW_LEVEL),
-    ("uvicorn.run(app, log_level=os.environ.get('LOG_LEVEL', 'DEBUG').lower())", _LOW_LEVEL),
-    ("logging.basicConfig(level=logging.DEBUG)", _LOW_LEVEL),
-    ("logging.basicConfig(level='DEBUG')", _LOW_LEVEL),
-    ("logging.basicConfig(level='TRACE')", _LOW_LEVEL),
-    ("logging.basicConfig(level=5)", _LOW_LEVEL),
-    ("logging.basicConfig(level=os.getenv('LOG_LEVEL', 'DEBUG'))", _LOW_LEVEL),
+    ("uvicorn.run(app, log_level='debug')", _REFUSED),
+    ("uvicorn.run(app, log_level='TRACE')", _REFUSED),
+    ("uvicorn.run(app, log_level=logging.DEBUG)", _REFUSED),
+    ("uvicorn.Config(app, log_level='debug')", _REFUSED),
+    ("uvicorn.run(app, log_level=5)", _REFUSED),
+    ("uvicorn.Config(app, log_level=os.getenv('LOG_LEVEL', 'debug'))", _REFUSED),
+    ("uvicorn.run(app, log_level=os.environ.get('LOG_LEVEL', 'DEBUG').lower())", _REFUSED),
+    ("logging.basicConfig(level=logging.DEBUG)", _REFUSED),
+    ("logging.basicConfig(level='DEBUG')", _REFUSED),
+    ("logging.basicConfig(level='TRACE')", _REFUSED),
+    ("logging.basicConfig(level=5)", _REFUSED),
+    ("logging.basicConfig(level=0)", _REFUSED),
+    ("logging.basicConfig(level=logging.NOTSET)", _REFUSED),
+    ("logging.getLogger().setLevel(logging.DEBUG)", _REFUSED),
+    ("logging.getLogger('uvicorn.error').setLevel('DEBUG')", _REFUSED),
+    ("log.setLevel(logging.DEBUG)", _REFUSED),
+    ("log.setLevel('DEBUG')", _REFUSED),
+    ("logging.getLogger().setLevel(LEVEL)", _REFUSED),
+    ("logging.getLogger().setLevel(level=LEVEL)", _REFUSED),
+    ("logging.getLogger('').setLevel(LEVEL)", _REFUSED),
+    ("logging.root.setLevel(LEVEL)", _REFUSED),
+    ("logging.getLogger('hypercorn.error').setLevel(LEVEL)", _REFUSED),
+    ("logging.basicConfig(level=os.getenv('LOG_LEVEL', 'DEBUG'))", _REFUSED),
     ("uvicorn.run(app, log_config='logging.yaml')", _OWN_CONFIG),
-    ("LEVEL = 'debug'; uvicorn.run(app, log_level=LEVEL)", _UNREADABLE),
-    ("LEVEL = 'info'; uvicorn.run(app, log_level=LEVEL)", _UNREADABLE),
-    ("uvicorn.run(app, log_level=os.getenv('LOG_LEVEL', LEVEL))", _UNREADABLE),
-    ("uvicorn.run(app, log_level=os.getenv('NOISE', 'info'))", _UNREADABLE),
-    ("uvicorn.run(app, log_level='de' + 'bug')", _UNREADABLE),
-    ("uvicorn.run(app, **settings)", _UNREADABLE),
+    ("LEVEL = 'debug'; uvicorn.run(app, log_level=LEVEL)", _REFUSED),
+    ("LEVEL = 'info'; uvicorn.run(app, log_level=LEVEL)", _REFUSED),
+    ("uvicorn.run(app, log_level=os.getenv('LOG_LEVEL', LEVEL))", _REFUSED),
+    ("uvicorn.run(app, log_level=os.getenv('NOISE', 'info'))", _REFUSED),
+    ("uvicorn.run(app, log_level=os.getenv('LOG_LEVEL', default='debug'))", _REFUSED),
+    ("uvicorn.run(app, log_level='de' + 'bug')", _REFUSED),
+    ("uvicorn.run(app, **settings)", _REFUSED),
 ])
-def test_a_start_in_code_that_is_low_or_unreadable_is_refused(call, wrong):
+def test_a_start_in_code_at_a_level_that_is_not_accepted_is_refused(call, wrong):
     assert _A_START.search(call) and low_starts(call) == [f"line 1: {wrong}"]
 
 
@@ -288,9 +350,12 @@ def test_a_start_in_code_that_is_low_or_unreadable_is_refused(call, wrong):
     "uvicorn.run(app, log_level=os.getenv('LOG_LEVEL'))",
     "uvicorn.run(app, log_level=os.getenv('LOG_LEVEL', 'info').lower())",
     "logging.basicConfig(level=logging.INFO)",
+    "logging.basicConfig(level='Warning')",
+    "logging.getLogger().setLevel(logging.WARNING)",
+    "logging.getLogger('iagent.audit').setLevel(level)",
     "something.run(app, log_level='debug')",
 ])
-def test_a_start_in_code_at_a_level_that_is_not_low_is_left_alone(call):
+def test_a_start_in_code_at_an_accepted_level_is_left_alone(call):
     assert low_starts(call) == []
 
 
