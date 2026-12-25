@@ -1,7 +1,7 @@
 """WHEN A SCHEMA READ FAILS, ENGINE O'S LOG LINE SAYS SO AND NOTHING MORE.
 
 A driver's exception text carries the store's address, and can carry the statement. saf's ruling of
-2026-12-24: these lines print what was read and the outcome only, never `read.detail`.
+2026-12-24: these lines print what was read, the outcome or the reason, never `read.detail`.
 
 Run: uv run --frozen --extra agent-fleet python -m pytest tests/routing/test_an_engine_o_log_line_carries_no_store_text.py -q
 """
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -95,13 +96,10 @@ async def test_the_ancestor_chains_line_on_classify_predicate(ontology_main, mon
         query="q", subject_uri=subject, entitled_domains=["MAINTENANCE"], domain="MAINTENANCE",
         compatible_verb_iris=[verb]))
     said = "".join(capsys.readouterr())
-    assert f"subClassOf chain UNAVAILABLE for {subject!r} (failed)" in said, said
-    for text in (ADDRESS, "192.0.2.7", "Couldn't connect", "RuntimeError"):
+    assert re.search(rf"subClassOf chain UNAVAILABLE for {re.escape(repr(subject))} "
+                     r"\(reason=error type=RuntimeError sha8=[0-9a-f]{8} setting=NEO4J_URI\)", said), said
+    for text in (ADDRESS, "192.0.2.7", "Couldn't connect"):
         assert text not in said, f"the log line carries the store's own text: {said!r}"
-
-
-#: The startup probe's line. It is an older item with its own ruling (2026-12-16) and its own PR.
-STILL_PRINTS = ["probe.detail"]
 
 
 def _printed_details(source: str) -> list[str]:
@@ -111,7 +109,7 @@ def _printed_details(source: str) -> list[str]:
 
 
 def test_no_other_print_in_engine_o_carries_a_detail(ontology_main):  # noqa: F811
-    assert _printed_details(inspect.getsource(ontology_main)) == STILL_PRINTS
+    assert _printed_details(inspect.getsource(ontology_main)) == []
 
 
 def test_control_the_reader_of_prints_sees_a_detail():
