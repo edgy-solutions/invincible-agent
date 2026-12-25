@@ -11,6 +11,8 @@ deciders: Platform team
 **Accepted** for the *architectural decision* (2026-07-09); the composable
 multi-dimensional capability is **designed, not built**. **Amended 2026-12-22**: the Rollout
 now describes the built approval path through the decision ledger; the decision is unchanged.
+**Updated 2026-12-24**: the amendment's hazard paragraph notes that the grant sync's CLI now
+refuses a run that cannot read the ledger, unless the deployment declares it has none.
 
 This ADR records **where the approval-policy layer lives and how it composes** —
 the boundaries and invariants that constrain any future build. It does NOT author
@@ -247,6 +249,15 @@ A revocation is a ledger row (`human_tasks.record_revocation`), and `grant_sync.
 it outrank a committed grant only when the ledger is read. A run without the ledger, pruning or
 add-only, writes the revoked grant back. Whether a sync must refuse when it cannot read the ledger
 is a behaviour change on the grant path, so it is raised for its own review and not made here.
+
+**Update 2026-12-24: the grant sync's CLI now refuses that run.** The behaviour change above was
+made in its own review. `grant_sync.main` applies nothing and prunes nothing (exit 5) when the
+ledger's connection setting is unset, unless the deployment declares in so many words that it has
+no ledger (`GRANT_SYNC_LEDGER=absent`). It refuses just as it does when the ledger is set and
+cannot be read. It also refuses a declaration that contradicts a configured ledger, and any other
+value of that setting. A deployment that declares its ledger absent has no ledger rows for a run to
+lose or to fail to honour, so committed policy is its whole input. The hazard above described the
+run as it was until this change.
 
 **Multi-approval inherits the ledger.** When the composable layer is built, each approval in an
 N-way join is its own attributable ledger row, the per-approval audit requirement above. The join
