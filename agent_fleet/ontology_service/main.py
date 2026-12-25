@@ -7751,6 +7751,16 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
                confidence=None, reasoning=type(exc).__name__)  # the type only: an exception message can carry a URL
         raise
     _search_ms = int((time.perf_counter() - _search_t0) * 1000)
+    if candidates and ENABLE_AGENTIC_AUTH:
+        # Before anything reads the rows: what follows (the prompt, the reply, the audit row) is
+        # then what it would be had the store never held a withheld one.
+        try:
+            candidates = await _rows_on_visible_classes(
+                request.user_email, candidates, "classify_predicate")
+        except Exception as exc:
+            _audit(cands=[], picked=None, fallback_reason="class_check_error",
+                   confidence=None, reasoning=type(exc).__name__)
+            raise
 
     # ADR-0018 addendum + ADR-0006 §Addendum conjunctive-read invariant
     # (2026-06-13): when the caller has resolved the subject and asked
