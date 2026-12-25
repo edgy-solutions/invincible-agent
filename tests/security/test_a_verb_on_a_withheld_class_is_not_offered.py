@@ -98,7 +98,7 @@ class _Store:
         self.box.questions.append(kw.get("query"))
         self.box.runs.append("bm25" if vector is None else "hybrid")
         if len(self.box.runs) == self.box.down_at:
-            raise ConnectionError(f"http://store/{HIDDEN}")
+            raise self.box.fault(f"http://store/{HIDDEN}")
         ranked = sorted((o for o in self.box.hits if _admits(o, filters)
                          and (vector is not None or o.properties["verb_iri"] not in self.box.wordless)),
                         key=lambda o: -o.metadata.score)
@@ -130,7 +130,7 @@ def _embeds(monkeypatch, fails=lambda n: False):
 
 @pytest.fixture(params=[True, False], ids=["mesh", "incumbent"])
 def via_mesh(request):
-    """Which arm serves the search. One that leaves rows out is always the incumbent's."""
+    """The switch between the two search arms. With agentic auth on it must make no difference."""
     return request.param
 
 
@@ -141,7 +141,7 @@ def engine(asked, monkeypatch, via_mesh):  # noqa: F811
     # is empty, and two empty replies are equal. A test that needs this store must come before it.
     assert not isinstance(sys.modules.get("weaviate"), Mock), "weaviate is mocked: move this test up"
     box = SimpleNamespace(hits=[], enums=[], pick="UNKNOWN", unoffered=frozenset(),
-                          runs=[], questions=[], down_at=0,
+                          runs=[], questions=[], down_at=0, fault=ConnectionError,
                           wordless=set())  #: verbs that match the question by meaning only
 
     class _Recorder(_crowd._Enum):
@@ -454,8 +454,7 @@ def test_the_listing_and_the_search_rank_by_one_embedding(engine, monkeypatch, f
 @pytest.mark.parametrize("fails", [lambda n: n == 1, lambda n: n > 1, lambda n: True],
                          ids=["fails-once", "works-once", "is-down"])
 def test_a_withheld_verb_shifts_nothing_while_the_embedding_fails(engine, rows, monkeypatch, fails, route, names):  # noqa: F811
-    """The listing may match by word and miss the row; a search embedded again would rank it. And a
-    search with nothing to leave out may take the other arm; one embedded again there would fail."""
+    """The listing may match by word and miss the row; a search embedded again would rank it."""
     seen = [_hit(OPEN, PART, 0.8), _hit("mesh:two", OTHER, 0.6)]
     engine.wordless = {HIDDEN}
 
@@ -551,22 +550,63 @@ def test_every_search_is_one_listing_and_one_search(engine, asked, route, beside
     assert (ANA, OTHER) not in asked, "a class outside the caller's domains is not asked about"
 
 
-def test_the_mesh_arm_still_serves_a_search_that_leaves_nothing_out(engine, monkeypatch, via_mesh):
+OPEN_ROUTES = pytest.mark.parametrize(
+    "route", [_search, lambda **k: _classify((), subject="UNKNOWN")], ids=["search", "classify"])
+
+
+@pytest.fixture()
+def by_mesh(monkeypatch):
+    """The callers whom the mesh arm served."""
     served, arm = [], eo._predicate_pool_via_mesh_sync
     monkeypatch.setattr(eo, "_predicate_pool_via_mesh_sync", lambda *a: served.append(a[3]) or arm(*a))
+    return served
+
+
+@OPEN_ROUTES
+@pytest.mark.parametrize("beside", [[], [_hit(HIDDEN, SECRET)]], ids=["nothing-withheld", "one-withheld"])
+def test_with_agentic_auth_on_one_arm_serves_every_search(engine, by_mesh, route, beside):
+    """The arm is never chosen by what was withheld (saf, 2026-12-25). Where the arms differ, that
+    choice would show in the reply."""
+    engine.hits = [_hit(OPEN, PART, 0.8), *beside]
+    route()
+    assert engine.runs == ["hybrid", "hybrid"] and by_mesh == []
+
+
+@OPEN_ROUTES
+def test_with_agentic_auth_off_the_switch_still_chooses_the_arm(engine, by_mesh, monkeypatch, via_mesh, route):
+    monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", False)
     engine.hits = [_hit(OPEN, PART)]
-    assert _search().found and served == [ANA] * via_mesh
-    engine.hits.append(_hit(HIDDEN, SECRET))
-    assert _search().found and served == [ANA] * via_mesh
+    route()
+    assert engine.runs == ["hybrid"] and by_mesh == [ANA] * via_mesh
 
 
-def test_a_search_among_compatible_verbs_is_never_the_mesh_arms(engine, monkeypatch):
+@OPEN_ROUTES
+@pytest.mark.parametrize("names", NAMES_IT)
+@pytest.mark.parametrize("fault", [ConnectionError, TimeoutError, ValueError])
+def test_a_search_that_fails_after_the_listing_is_the_same_503(engine, rows, caplog, route, names, fault):  # noqa: F811
+    """The status, the reason in its text, the audit row and the error lines."""
+    def _told(hits):
+        engine.hits, engine.fault, engine.runs[:] = hits, fault, []
+        engine.down_at = 2
+        rows.clear()
+        caplog.clear()
+        with pytest.raises(HTTPException) as refused:
+            route()
+        return (refused.value.status_code, refused.value.detail, _untimed(rows),
+                [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR])
+
+    withheld = _told([_hit(HIDDEN, score=0.95, **names), _hit(OPEN, PART, 0.8)])
+    assert withheld == _told([_hit(OPEN, PART, 0.8)])
+    assert withheld[0] == 503 and withheld[3]
+
+
+@pytest.mark.parametrize("agentic_auth", [False, True])
+def test_a_search_among_compatible_verbs_is_never_the_mesh_arms(engine, by_mesh, monkeypatch, agentic_auth):
     """That arm takes no list of verbs, so it would answer with ones that were not asked for."""
-    served, arm = [], eo._predicate_pool_via_mesh_sync
-    monkeypatch.setattr(eo, "_predicate_pool_via_mesh_sync", lambda *a: served.append(a) or arm(*a))
+    monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", agentic_auth)
     engine.hits = [_hit("mesh:rival", PART, 0.9), _hit(OPEN, PART, 0.1)]
     assert _classify((OPEN,)).candidate_verb_iris == [OPEN]
-    assert served == []
+    assert by_mesh == []
 
 
 def test_a_registration_the_listing_missed_is_still_cut(engine, monkeypatch, caplog):
@@ -752,6 +792,35 @@ def test_grounding_asks_about_a_class_once_and_for_the_caller(resolve, asked):  
     resolve([_hit(OPEN, PART, 0.9), _hit("mesh:two", PART, 0.8), _hit(HIDDEN, SECRET)])
     pool = [a for a in asked if a[1] != DEAD_END]
     assert sorted(pool) == sorted([(ANA, PART), (ANA, SECRET)])
+
+
+@pytest.mark.parametrize("beside", [[], [_hit(HIDDEN, SECRET)]], ids=["nothing-withheld", "one-withheld"])
+def test_grounding_is_served_by_that_one_arm_too(engine, resolve, by_mesh, beside):
+    resolve([_hit(OPEN, PART, 0.8), *beside])
+    assert engine.runs == ["hybrid", "hybrid"] and by_mesh == []
+
+
+def test_grounding_with_agentic_auth_off_still_follows_the_switch(engine, resolve, by_mesh, monkeypatch, via_mesh):
+    monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", False)
+    resolve([_hit(OPEN, PART, 0.8)])
+    assert engine.runs == ["hybrid"] and by_mesh == [ANA] * via_mesh
+
+
+@pytest.mark.parametrize("fault", [ConnectionError, TimeoutError, ValueError])
+def test_a_grounding_search_that_fails_after_the_listing_says_the_same(engine, resolve, caplog, capsys, fault):
+    """The reply, the prompt, the printed line and the error lines."""
+    def _told(hits):
+        engine.fault, engine.runs[:] = fault, []
+        engine.down_at = 2
+        caplog.clear()
+        capsys.readouterr()
+        told = resolve(hits)
+        assert engine.runs == ["hybrid", "hybrid"]
+        return told, capsys.readouterr().out, [
+            r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+
+    withheld = _told([_hit(HIDDEN, SECRET, 0.95), _hit(OPEN, PART, 0.8)])
+    assert withheld == _told([_hit(OPEN, PART, 0.8)]) and withheld[2]
 
 
 def test_an_outage_while_grounding_is_a_503(resolve, monkeypatch):

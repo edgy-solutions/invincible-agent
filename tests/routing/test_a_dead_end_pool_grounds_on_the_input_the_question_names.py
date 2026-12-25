@@ -159,7 +159,7 @@ def rig(monkeypatch):
         r.served_calls.append(include_referents)
         return r.served_for(include_referents)
 
-    async def _verbs(query, entitled_domains, limit=10, user_email="", verb_iris=None, without=None, embedded=()):
+    async def _verbs(query, entitled_domains, limit=10, user_email="", verb_iris=None, without=None, vector=()):
         r.verb_calls.append(query)
         if r.verb_exc is not None:
             raise r.verb_exc

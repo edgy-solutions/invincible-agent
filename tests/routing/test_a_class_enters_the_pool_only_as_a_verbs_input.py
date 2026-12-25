@@ -145,7 +145,7 @@ def rig(monkeypatch):
     async def _served(domains, include_referents=False):
         return r.served_for(include_referents)
 
-    async def _verbs(query, entitled_domains, limit=10, user_email="", verb_iris=None, without=None, embedded=()):
+    async def _verbs(query, entitled_domains, limit=10, user_email="", verb_iris=None, without=None, vector=()):
         if r.verb_exc is not None:
             raise r.verb_exc
         return [row for i, row in enumerate(r.rows) if i not in (without or ())]
