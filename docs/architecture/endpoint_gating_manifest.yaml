@@ -187,12 +187,12 @@ services:
         justification: "domain-scope verb filter; SECONDARY GAP: subject IRI itself is un-gated existence-oracle; this is the SPO interview's verb-question source"
       - method: POST
         path: /search_predicates
-        identity: "entitled_domains (scope; user_id audit-only)"
-        gate: domain-scope
+        identity: "verified caller (bound); entitled_domains only narrows the caller's own grant"
+        gate: "domain-scope + can_view on each row's input and output class (flag-gated)"
         exposes: gated-content
         consumers: [none-live]
         class: gated
-        justification: "domain-scope filter; SECONDARY GAP: no per-IRI can_view"
+        justification: "domain-scope filter, then each row's input and output class through _can_view_class for the verified caller; an authorizer that cannot answer is a 503"
       - method: POST
         path: /plan
         identity: none
