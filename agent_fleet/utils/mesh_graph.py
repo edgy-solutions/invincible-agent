@@ -522,9 +522,17 @@ class Neo4jGraph:
         and a caller taking the wrong default looks correct. The day someone declares a referent —
         which the ruling says is the RIGHT thing to do — the wrong default silently stops abstaining,
         and nothing goes red. Doing the correct thing would disable the protection.
+
+        **A BLANK DOMAIN MATCHES NOTHING.** A list of only blank names is `empty`, and the store is
+        not asked. No list, or an empty one, is every domain (saf, 2026-12-25).
         """
         self._admit(initiator, "classes_with_a_verb")
-        scoped = [d.upper() for d in (domains or []) if d]
+        sent = list(domains or [])
+        scoped = [d.upper() for d in sent if d and d.strip()]
+        if sent and not scoped:
+            # Only blank names. `[]` means every domain, so this list is never sent on as `[]`.
+            self._report("classes_with_a_verb: not read, reason=blank_domains")
+            return MeshResult.empty()
         return self._read(
             "classes_with_a_verb",
             CLASSES_WITH_A_VERB_CYPHER,
@@ -534,13 +542,18 @@ class Neo4jGraph:
             referent_root=RESOLVABLE_REFERENT_ROOT if include_referents else None,
         )
 
-    def operable_subjects(self, initiator: Initiator, domain: str) -> MeshResult:
+    def operable_subjects(self, initiator: Initiator, domain: Optional[str]) -> MeshResult:
         """Classes carrying at least one registered verb, domain-scoped.
 
         Filtered for THIS initiator — which is why identity is an argument rather than ambient.
+
+        `None` is every domain. A blank name matches nothing, and the store is not asked.
         """
         self._require_person(initiator, "operable_subjects")
-        return self._read("operable_subjects", OPERABLE_SUBJECTS_CYPHER, domain=domain or None)
+        if domain is not None and not domain.strip():
+            self._report("operable_subjects: not read, reason=blank_domains")
+            return MeshResult.empty()
+        return self._read("operable_subjects", OPERABLE_SUBJECTS_CYPHER, domain=domain)
 
     def edge(self, initiator: Initiator, subject: str, verb: str) -> MeshResult:
         """Resolve one predicate edge, cheapest by cost class."""
