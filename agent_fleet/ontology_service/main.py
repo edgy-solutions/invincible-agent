@@ -342,6 +342,13 @@ TOPAZ_AUTHORIZER_URL = os.getenv("TOPAZ_AUTHORIZER_URL") or os.getenv("TOPAZ_URL
 ONTOLOGY_DEFAULT_VISIBILITY = os.getenv("ONTOLOGY_DEFAULT_VISIBILITY", "releasable").lower()
 
 
+#: The 503 of an authorizer that could not be asked about a class, on every route that asks.
+_AUTHORIZER_UNAVAILABLE = {
+    "error": "authorization_unavailable",
+    "message": "the authorizer could not be asked, or its answer could not be read",
+}
+
+
 def _can_view_class(caller_email: str, iri: str) -> bool:
     """Ask Topaz whether ``caller_email`` may SEE ontology class ``iri``.
 
@@ -379,10 +386,7 @@ def _can_view_class(caller_email: str, iri: str) -> bool:
         return decision_answer(resp, "allowed")
     except httpx.HTTPError as e:  # unreachable, a non-2xx or a malformed answer: the outage class, never a "no"
         logging.warning("ontology can_view unavailable for iri=%s: %s", iri, failure(e, "TOPAZ_AUTHORIZER_URL"))
-        raise HTTPException(status_code=503, detail={
-            "error": "authorization_unavailable",
-            "message": "the authorizer could not be asked, or its answer could not be read",
-        }) from e
+        raise HTTPException(status_code=503, detail=_AUTHORIZER_UNAVAILABLE) from e
     except Exception as e:  # noqa: BLE001 — fail-closed on any error
         logging.warning("ontology can_view check failed for iri=%s (fail-closed deny): %s", iri, failure(e, "TOPAZ_AUTHORIZER_URL"))
         return False
@@ -2238,11 +2242,39 @@ def _predicate_ranked(rows: list[dict]) -> list[dict]:
 _COMPAT_RECALL_CEILING = 1000
 
 
+def _predicate_scope(entitled_domains: list[str]):
+    """The domain filter for a Predicate read, or None for an unscoped caller.
+
+    It keeps predicates that declare a domain the caller is entitled to, and those that declare none
+    (domain-agnostic engines, e.g. Engine A's fallback path).
+    """
+    if not entitled_domains:
+        return None
+    return wvc.query.Filter.any_of([
+        wvc.query.Filter.by_property("domains").contains_any(entitled_domains),
+        # Weaviate v4 rejects `.equal([])` ("Filtering on empty lists is not supported"), so an
+        # empty domains array is matched by its length.
+        wvc.query.Filter.by_property("domains", length=True).equal(0),
+    ])
+
+
+def _question_vector(query: str) -> list[float] | None:
+    """The question's embedding, or None when the gateway fails: the search is then BM25 only."""
+    try:
+        return embed_query(query)
+    except Exception as e:
+        print(f"embed_query failed, falling back to BM25 for Predicate: {failure(e, 'LLM_BASE_URL')}")
+        return None
+
+
 def _predicate_hybrid_search_sync(
     query: str,
     entitled_domains: list[str],
     limit: int,
     verb_iris: list[str] | None = None,
+    without: list | None = None,
+    vector=(),
+    renderers: bool = False,
 ) -> list[dict]:
     """Blocking Weaviate hybrid search over the Predicate collection.
 
@@ -2256,6 +2288,16 @@ def _predicate_hybrid_search_sync(
     entitled_domains AND we want to keep domain-agnostic predicates too
     (r.domains == []). We express that as an OR of two filters; if neither
     branch matches, the candidate is dropped.
+
+    ``without`` holds object ids to leave out. They are left out by the query, so they take no
+    place under ``limit`` and no part in the scores, which are relative to the rows returned. When
+    it is given, even empty, each row carries its ``id``.
+
+    ``vector`` is the question's embedding, or None if the gateway failed. Left out, it is
+    asked for here.
+
+    ``renderers`` keeps the renderer rows. The listing asks for them, because a renderer takes a
+    place and shapes the scores like a verb.
     """
     if not _WEAVIATE_CLIENT:
         return []
@@ -2264,22 +2306,7 @@ def _predicate_hybrid_search_sync(
             return []
         collection = _WEAVIATE_CLIENT.collections.get(_PREDICATE_COLLECTION)
 
-        # Build domain filter: pass through everything when entitled_domains
-        # is empty (unscoped caller); otherwise keep predicates that either
-        # declare a domain we're entitled to OR declare no domains at all
-        # (domain-agnostic engines, e.g. Engine A's fallback path).
-        filters = None
-        if entitled_domains:
-            # Weaviate v4 Filter: contains_any over domains list, OR
-            # is_null=True (the collection writes empty lists, not nulls,
-            # so we use len == 0 by checking against an empty-array equal).
-            filters = wvc.query.Filter.any_of([
-                wvc.query.Filter.by_property("domains").contains_any(entitled_domains),
-                # Match domain-agnostic predicates (empty domains array).
-                # Weaviate v4 rejects `.equal([])` ("Filtering on empty lists
-                # is not supported") — use length filter instead.
-                wvc.query.Filter.by_property("domains", length=True).equal(0),
-            ])
+        filters = _predicate_scope(entitled_domains)
 
         # THE COMPAT SET IS APPLIED BEFORE THE LIMIT, NOT AFTER IT.
         #
@@ -2304,6 +2331,13 @@ def _predicate_hybrid_search_sync(
                 else wvc.query.Filter.all_of([filters, compat_filter])
             )
             limit = max(limit, _COMPAT_RECALL_CEILING)
+        if without:
+            # By id, one by one: `input_uri` is WORD-tokenized, so a filter on it would also leave
+            # out a class whose IRI merely contains the withheld one's words.
+            filters = wvc.query.Filter.all_of([
+                *([] if filters is None else [filters]),
+                *(wvc.query.Filter.by_id().not_equal(i) for i in without),
+            ])
 
         # Hybrid: compute the query vector via embed_query() and hand it to
         # Weaviate explicitly. No text2vec module on the cluster — code owns
@@ -2330,10 +2364,8 @@ def _predicate_hybrid_search_sync(
         # from true to false and have anyone notice.
         #
         # Fixed 2026-08-24; coverage verified non-zero on the running pod.
-        try:
-            query_vector = embed_query(query)
-        except Exception as e:
-            print(f"embed_query failed, falling back to BM25 for Predicate: {failure(e, 'LLM_BASE_URL')}")
+        query_vector = _question_vector(query) if vector == () else vector
+        if query_vector is None:
             response = collection.query.bm25(
                 query=query,
                 limit=limit,
@@ -2362,8 +2394,10 @@ def _predicate_hybrid_search_sync(
             # shared function take a driver object from one caller and a plain float from the other.
             # What both arms genuinely have in common is (properties, score) and nothing above it.
             row = _predicate_row(query, obj.properties, score)
+            if without is not None:
+                row["id"] = obj.uuid
             # A renderer (a `mesh:rendersAs` row) has no endpoint and is not a routable verb.
-            if row["endpoint"]:
+            if renderers or row["endpoint"]:
                 out.append(row)
         return _predicate_ranked(out)
     except Exception as e:
@@ -2385,6 +2419,20 @@ def _predicate_hybrid_search_sync(
                 f"failure, not an empty candidate set. Reason: {failure_reason(e)}"
             ),
         ) from e
+
+
+def _require_a_person_for_the_mesh_arm(user_email: str) -> None:
+    """400 for a verb search by the mesh arm that names nobody."""
+    if not (user_email or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "ONTOLOGY_CLASS_POOL_VIA_MESH is on and this request carries no user_email. The "
+                "mesh read is attributed to a person or it is not made: a blank subject is "
+                "provenance nobody can be asked about. Thread identity to /search_predicates and "
+                "/classify_predicate, or run with the flag off."
+            ),
+        )
 
 
 def _predicate_pool_via_mesh_sync(
@@ -2444,16 +2492,7 @@ def _predicate_pool_via_mesh_sync(
     if not _WEAVIATE_CLIENT:
         return []
 
-    if not (user_email or "").strip():
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "ONTOLOGY_CLASS_POOL_VIA_MESH is on and this request carries no user_email. The "
-                "mesh read is attributed to a person or it is not made: a blank subject is "
-                "provenance nobody can be asked about. Thread identity to /search_predicates and "
-                "/classify_predicate, or run with the flag off."
-            ),
-        )
+    _require_a_person_for_the_mesh_arm(user_email)
 
     impl = WeaviateVectors(
         client=_WEAVIATE_CLIENT,
@@ -2502,6 +2541,28 @@ def _predicate_pool_via_mesh_sync(
     )
 
 
+def _predicate_registrations_sync(
+    query: str, entitled_domains: list[str], verb_iris: list[str] | None = None, vector=(),
+    renderers: bool = False,
+) -> list[dict]:
+    """Every verb registration in scope that a search for `query`, among `verb_iris` when given, can
+    return, with its `id`; and every renderer's, with `renderers`. Blocking.
+
+    It is that search with a limit of `_COMPAT_RECALL_CEILING` rows. Below it a poor match comes late,
+    it is not left out. A scope that holds more is cut there, and a warning says so. The caller then
+    cannot leave out what it was not told of, so its last check cuts it: a reply can be shorter than
+    the verbs the store holds for this caller, or empty. It never holds a withheld one.
+    """
+    rows = _predicate_hybrid_search_sync(
+        query, entitled_domains, _COMPAT_RECALL_CEILING, verb_iris, [], vector, renderers)
+    if len(rows) >= _COMPAT_RECALL_CEILING:
+        logging.warning("[ontology-service] the Predicate listing is full: %d row(s) at a limit of %d",
+                        len(rows), _COMPAT_RECALL_CEILING)
+    # Not cut to `verb_iris`: their filter is a token match and may admit another verb, and a search
+    # that is to leave a withheld one out has to be told of it.
+    return rows
+
+
 def _require_predicate_collection_sync(user_email: str) -> None:
     """503 unless the Predicate collection is there to search. Blocking; call via a thread.
 
@@ -2540,7 +2601,7 @@ def _require_predicate_collection_sync(user_email: str) -> None:
 
 async def predicate_hybrid_search(
     query: str, entitled_domains: list[str], limit: int = 10, user_email: str = "",
-    verb_iris: list[str] | None = None,
+    verb_iris: list[str] | None = None, without: list | None = None, vector=(),
 ) -> list[dict]:
     """Async wrapper for the predicate hybrid search — and the second migrated route's FORK.
 
@@ -2566,12 +2627,16 @@ async def predicate_hybrid_search(
     # that restricts a field to a set. Sending the call to the mesh arm anyway would re-open that
     # defect with the flag on; forking it here keeps the fix and leaves the gap with the SDK, which
     # is where it was reported. The mesh arm serves the unscoped call only.
-    if ONTOLOGY_CLASS_POOL_VIA_MESH and not verb_iris:
+    #
+    # So does every call with agentic auth on, for the same reason: such a call may leave rows out
+    # (`without`, object ids), and `nominate` cannot be told which. That holds when there are none to
+    # leave out, too: the arm must not depend on what was withheld (saf, 2026-12-25).
+    if ONTOLOGY_CLASS_POOL_VIA_MESH and not ENABLE_AGENTIC_AUTH and not verb_iris:
         return await asyncio.to_thread(
             _predicate_pool_via_mesh_sync, query, entitled_domains, limit, user_email
         )
     return await asyncio.to_thread(
-        _predicate_hybrid_search_sync, query, entitled_domains, limit, verb_iris
+        _predicate_hybrid_search_sync, query, entitled_domains, limit, verb_iris, without, vector
     )
 
 
@@ -3493,31 +3558,6 @@ async def _read_unoffered(where: str, effect: str) -> frozenset:
     return frozenset(unoffered)
 
 
-async def _classes_visible_to(subject: str, rows: list[dict], *fields: str) -> dict[str, bool]:
-    """`{class: may this caller see it}` for every class the verb rows name in `fields`.
-
-    Each class is asked once, of `_can_view_class`, the check `/resolve` applies. Raises its 503: an
-    authorizer that cannot answer is never a no. A blank field has no entry.
-    """
-    uris = sorted({r.get(f) or "" for r in rows for f in fields} - {""})
-    return dict(zip(uris, await asyncio.gather(
-        *(asyncio.to_thread(_can_view_class, subject, u) for u in uris))))
-
-
-async def _rows_on_visible_classes(subject: str, rows: list[dict], where: str) -> list[dict]:
-    """The verb rows this caller may be shown, in order: a row stays only if the caller may see every
-    class it names, input and output (saf, 2026-12-25). One that names no input class cannot be
-    checked and does not stay. Raises `_can_view_class`'s 503.
-    """
-    may_see = await _classes_visible_to(subject, rows, "input_uri", "output_uri")
-    kept = [r for r in rows if may_see.get(r.get("input_uri") or "", False)
-            and may_see.get(r.get("output_uri") or "", True)]
-    if len(kept) < len(rows):
-        logging.getLogger(__name__).info(
-            "%s: %d of %d row(s) withheld by the class view check", where, len(rows) - len(kept), len(rows))
-    return kept
-
-
 async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
     """Classes the question's top verb declares as input, or ([], trace). Raises only the 503 of an
     authorizer that cannot answer.
@@ -3531,17 +3571,17 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
     # case-sensitive and the mesh arm's is not, so an un-normalised scope makes the two arms differ.
     entitled = [str(d).upper() for d in domains]
     try:
-        rows = await predicate_hybrid_search(
-            request.query, entitled_domains=entitled, limit=10, user_email=request.user_email)
+        # A verb that names a class this caller may not see is not among them: it must not be the top
+        # verb, and the trace, the reply and the prompt must not name it.
+        rows = await _visible_predicate_search(
+            request.query, _ClassView(request.user_email).viewable, route="resolve",
+            entitled_domains=entitled, limit=10, user_email=request.user_email)
+    except _AuthorizerOutage:
+        raise
     except Exception as exc:
         print(f"[Engine O] input-declared verb recall failed ({type(exc).__name__}) - "
               "keeping the recalled pool")
         return [], {"reason": "verb_recall_failed", "error": type(exc).__name__}
-    if ENABLE_AGENTIC_AUTH:
-        # A row on a class this caller may not see leaves before anything is counted or ranked, so the
-        # reply is the one of a store without it (saf, 2026-12-24).
-        may_see = await _classes_visible_to(request.user_email, rows, "input_uri")
-        rows = [r for r in rows if may_see.get(r.get("input_uri") or "", True)]
     # An action that is not offered must not pick the subject either. Dropped BEFORE ranking, with
     # the search limit unchanged: its scores are relative to the rows it returns.
     n_dropped = 0
@@ -3724,18 +3764,111 @@ async def _served_class_uris(domains: list, include_referents: bool = False) -> 
 _CLASS_CHAIN_HOPS = 5
 
 
+class _AuthorizerOutage(HTTPException):
+    """The authorizer could not say whether a class may be seen. A step that carries on after a graph
+    failure must let this one through: an outage is not a withholding."""
+
+
+class _ClassView:
+    """Which classes one caller may see. Make one per request: each distinct class is asked once for as
+    long as it is kept.
+
+    A blank caller is asked as `""`, which holds no grant. An authorizer that cannot answer raises
+    `_can_view_class`'s 503, as an `_AuthorizerOutage`.
+    """
+
+    def __init__(self, caller: str):
+        self._caller = caller or ""
+        self._answers: dict[str, bool] = {}
+
+    async def viewable(self, uris) -> set[str]:
+        wanted = {str(u) for u in uris if u}
+        if not ENABLE_AGENTIC_AUTH:
+            return wanted
+        new = sorted(wanted - self._answers.keys())
+        try:
+            seen = await asyncio.gather(
+                *(asyncio.to_thread(_can_view_class, self._caller, u) for u in new))
+        except HTTPException as exc:
+            raise _AuthorizerOutage(status_code=503, detail=_AUTHORIZER_UNAVAILABLE) from exc
+        self._answers.update(zip(new, seen))
+        return {u for u in wanted if self._answers[u]}
+
+
 async def _viewable_ancestors(caller: str, uris) -> set[str]:
     """The classes in `uris` that `caller` may see. A compartmented ancestor of a visible class is
-    still compartmented: it reaches neither a reply nor a prompt (saf's ruling 1, 2026-12-23).
+    still compartmented: it reaches neither a reply nor a prompt (saf's ruling 1, 2026-12-23)."""
+    return await _ClassView(caller).viewable(uris)
 
-    Each distinct class is asked once. A blank caller is asked as `""`, which holds no grant. An
-    authorizer that cannot answer raises `_can_view_class`'s 503: an outage is not a withholding.
+
+def _named_classes(rows: list[dict]) -> list:
+    """The classes that the verb registrations in `rows` name: what each works on and what it returns."""
+    return [r.get(k) for r in rows for k in ("input_uri", "output_uri")]
+
+
+def _is_offerable(row: dict, viewable: set[str]) -> bool:
+    """A registration is offered only when its input and its output class are both viewable. One that
+    names no input class cannot be checked and is not offered (saf, 2026-12-25). One that names no
+    output class stays. With `ENABLE_AGENTIC_AUTH` off nothing is checked and every one stays."""
+    if ENABLE_AGENTIC_AUTH and not row.get("input_uri"):
+        return False
+    return all(not u or str(u) in viewable for u in _named_classes([row]))
+
+
+def _offerable(rows: list[dict], viewable: set[str], *, route: str) -> list[dict]:
+    """The verb registrations in `rows` whose classes are all in `viewable` (saf, 2026-12-24).
+
+    A verb's text, its `input_uri` and its `output_uri` name classes, so a verb on or returning a
+    compartmented class is not offered. The whole registration leaves, not the field. The cut is per
+    registration: a verb also registered on visible classes stays, on those. The reply does not say
+    that anything was withheld. It reads as a verb nobody registered.
     """
-    uris = sorted({str(u) for u in uris if u})
+    kept = [r for r in rows if _is_offerable(r, viewable)]
+    if len(kept) < len(rows):
+        logging.getLogger(__name__).info(
+            "%s: %d registration(s) not offered, class withheld", route, len(rows) - len(kept))
+    return kept
+
+
+async def _visible_predicate_search(
+    query: str, view, *, route: str, entitled_domains: list[str], limit: int, user_email: str = "",
+    verb_iris: list[str] | None = None,
+) -> list[dict]:
+    """`predicate_hybrid_search`, among the registrations whose classes `view` lets this caller see
+    (saf, 2026-12-25). With `ENABLE_AGENTIC_AUTH` off it is that search and nothing else.
+
+    LIST FIRST, SEARCH ONCE. The scores are relative to the rows that were ranked, and a row ranked
+    past the limit is one of them. So the withheld registrations are found by a listing and named to
+    the one search, which leaves them out of what it ranks. Do not search first and cut after.
+
+    A renderer is never a verb to offer, but it is ranked like one, so its classes are asked too. One
+    on visible classes stays among the ranked rows: the floors that read the scores were measured so.
+
+    The last check is the second line, for a registration that the listing did not hold: one past its
+    limit, or a new one.
+    """
     if not ENABLE_AGENTIC_AUTH:
-        return set(uris)
-    seen = await asyncio.gather(*(asyncio.to_thread(_can_view_class, caller or "", u) for u in uris))
-    return {u for u, ok in zip(uris, seen) if ok}
+        return await predicate_hybrid_search(
+            query=query, entitled_domains=entitled_domains, limit=limit, user_email=user_email,
+            verb_iris=verb_iris)
+    if ONTOLOGY_CLASS_POOL_VIA_MESH and not verb_iris and _WEAVIATE_CLIENT:
+        # Before the listing, so that whether a row is withheld decides neither who may ask nor what is read.
+        _require_a_person_for_the_mesh_arm(user_email)
+    # One embedding for both reads: a gateway that fails in between must not leave a short listing.
+    vector = await asyncio.to_thread(_question_vector, query)
+    listed = await asyncio.to_thread(
+        _predicate_registrations_sync, query, entitled_domains, verb_iris, vector, True)
+    seen = await view(_named_classes(listed))
+    withheld = [r["id"] for r in listed if not _is_offerable(r, seen)]
+    if withheld:
+        logging.getLogger(__name__).info(
+            "%s: %d registration(s) left out of the search, class withheld", route, len(withheld))
+    rows = await predicate_hybrid_search(
+        query=query, entitled_domains=entitled_domains, limit=limit, user_email=user_email,
+        verb_iris=verb_iris, without=withheld, vector=vector)
+    # `id` is the store's own, and no reply has carried one.
+    return [{k: v for k, v in r.items() if k != "id"}
+            for r in _offerable(rows, await view(_named_classes(rows)), route=route)]
 
 
 async def _attach_class_chains(candidates: list, *, caller: str) -> list:
@@ -4967,16 +5100,11 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
     entitled = [d.upper() for d in (request.entitled_domains or [])]
 
     _search_t0 = time.perf_counter()
-    hits = await predicate_hybrid_search(
-        query=request.query,
-        entitled_domains=entitled,
-        limit=request.limit,
-        user_email=request.user_email,
+    hits = await _visible_predicate_search(
+        request.query, _ClassView(request.user_email).viewable, route="search_predicates",
+        entitled_domains=entitled, limit=request.limit, user_email=request.user_email,
     )
     _search_ms = int((time.perf_counter() - _search_t0) * 1000)
-    if hits and ENABLE_AGENTIC_AUTH:
-        # Whatever a row's domains, its classes decide.
-        hits = await _rows_on_visible_classes(request.user_email, hits, "search_predicates")
 
     if not hits:
         _emit_routing_decision(
@@ -7424,6 +7552,7 @@ async def find_compatible_verbs(
         raise HTTPException(status_code=503, detail="Neo4j driver not initialized.")
 
     max_hops = max(0, min(10, int(request.max_hops or 5)))
+    view = _ClassView(request.on_behalf_of)  # one for the request: the follow-on walks share it
     async def _walk(subject_uri: str) -> tuple[list[CompatibleVerb], str]:
         """Today's rows, dedupe and entitled-domain filter, for one subject class."""
         if COMPATIBLE_VERBS_VIA_MESH:
@@ -7451,6 +7580,9 @@ async def find_compatible_verbs(
                     status_code=500,
                     detail=f"Neo4j compatibility query failed: {failure_reason(exc)}",
                 ) from exc
+
+        # Before the dedupe: a withheld registration must not displace one the caller may see.
+        rows = _offerable(rows, await view.viewable(_named_classes(rows)), route="find_compatible_verbs")
 
         # ── DEDUPE THE TWO LEGS, SUBJECT WINNING ────────────────────────────────────────────
         #
@@ -7523,14 +7655,17 @@ async def find_compatible_verbs(
         try:
             _rows = load_output_rows()
             _s = [v.model_dump() for v in verbs]
-            _walks: dict[str, list[dict]] = {}
-            for _v in _s:
-                _o = _rows.get(_v["output_uri"])
-                _k = follow_on_row_class(_o) if _o is not None else None
-                if _k is not None and _k[1] not in _walks:
-                    _walks[_k[1]] = [w.model_dump() for w in (await _walk(_k[1]))[0]]
+            _found = (follow_on_row_class(_rows[_v["output_uri"]]) for _v in _s
+                      if _v["output_uri"] in _rows)
+            _of = list(dict.fromkeys(_k[1] for _k in _found if _k is not None))
+            # A follow-on names its row class, so a withheld one is not walked and offers nothing.
+            _seen_of = await view.viewable(_of)
+            _walks: dict[str, list[dict]] = {
+                k: [w.model_dump() for w in (await _walk(k))[0]] if k in _seen_of else [] for k in _of}
             _offered = offer_follow_ons(_s, _rows, lambda k: _walks[k])
             _more = [CompatibleVerb(**o) for o in _offered]
+        except _AuthorizerOutage:
+            raise
         except Exception as exc:  # never a 500 and never a partial follow-on list
             logging.getLogger(__name__).warning("follow-on offers skipped: %s", failure(exc))
         else:
@@ -7797,17 +7932,45 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             classify_called=False,
         )
 
+    _classes = _ClassView(request.user_email)
+
+    async def _view(uris) -> set[str]:
+        try:
+            return await _classes.viewable(uris)
+        except _AuthorizerOutage:
+            # An outage is an exit too: one row, then the 503.
+            _audit(cands=[], picked=None, fallback_reason="authorizer_unavailable",
+                   confidence=None, reasoning="_AuthorizerOutage")
+            raise
+
     # The "not offered" setting only tidies the model's list, it is not a permission. A failed or
     # missing read therefore offers everything, as before, and must never stop routing.
     _unoffered_all = await _read_unoffered("classify_predicate", "offering every action")
-    _unoffered = set(_unoffered_all)
-    # A follow-on's text names its parent ("FOR EACH ROW OF <parent>"), so a hidden parent hides it
-    # too. A verb that is compatible in its own right does not name the parent and stays offered.
-    _unoffered |= {
-        v for v, parent in (request.follow_on_of or {}).items()
-        if parent in _unoffered_all
-        and (request.verb_compatibility or {}).get(v) == "follow_on"
-    }
+    # A follow-on's text names its parent ("FOR EACH ROW OF <parent>"), so it is offered only with a
+    # parent that is registered, visible to this caller and offered. A verb that is compatible in its
+    # own right does not name the parent and stays offered.
+    _follows = {v: parent for v, parent in (request.follow_on_of or {}).items()
+                if (request.verb_compatibility or {}).get(v) == "follow_on"}
+    _parent_of = {v: parent for v, parent in _follows.items() if parent in _unoffered_all}
+    #: Named by the request, with no registration that this caller may see: withheld or never made.
+    _hidden: set[str] = set()
+    _named = (_unoffered_all & compatible) | _follows.keys() | set(_follows.values())
+    if _named and ENABLE_AGENTIC_AUTH:
+        # `not_offered_verb_iris` names a verb, so it may hold only one that this caller could be
+        # offered. The others go to the search below like a verb nobody registered, and leave there.
+        # No domain scope: a verb outside the caller's domains has always been named here.
+        try:
+            _regs = await asyncio.to_thread(_predicate_registrations_sync, request.query, [], sorted(_named))
+        except HTTPException as exc:
+            _audit(cands=[], picked=None, fallback_reason="search_error",
+                   confidence=None, reasoning=type(exc).__name__)
+            raise
+        _regs_seen = await _view(_named_classes(_regs))
+        _hidden = _named - {r["verb_iri"] for r in _regs
+                            if _is_offerable(r, _regs_seen)}
+        _unoffered_all -= _hidden
+        _parent_of = {v: parent for v, parent in _parent_of.items() if not {v, parent} & _hidden}
+    _unoffered = _unoffered_all | _parent_of.keys()
     _dropped = sorted(compatible & _unoffered)
     # `verb_iris=[]`/None means "no filter" in the search, so an empty set must not be passed on.
     searchable = compatible - _unoffered
@@ -7832,15 +7995,18 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
 
     _search_t0 = time.perf_counter()
     try:
-        candidates = await predicate_hybrid_search(
-            query=request.query,
-            entitled_domains=entitled,
-            limit=max(request.candidate_limit, 25),  # widen so the filter survives
-            user_email=request.user_email,
-            # The compat set goes INTO the query, so the limit cannot crowd a compatible verb out
-            # (see `_predicate_hybrid_search_sync`). Sorted for a stable filter.
-            verb_iris=sorted(searchable) or None,
+        _limit = max(request.candidate_limit, 25)  # widen so the filter survives
+        # The compat set goes INTO the query, so the limit cannot crowd a compatible verb out
+        # (see `_predicate_hybrid_search_sync`). Sorted for a stable filter.
+        _only = sorted(searchable) or None
+        # A verb that names a class this caller may not see is left out here, before anything below
+        # can name it: the enum, the reply, the reasons and the audit row.
+        candidates = await _visible_predicate_search(
+            request.query, _view, route="classify_predicate", entitled_domains=entitled,
+            limit=_limit, user_email=request.user_email, verb_iris=_only,
         )
+    except _AuthorizerOutage:
+        raise  # `_view` wrote its row
     except Exception as exc:
         # A search error is an exit too: one row, then the same exception as before.
         _search_ms = int((time.perf_counter() - _search_t0) * 1000)
@@ -7896,6 +8062,13 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # The only sound way to skip the LLM at N=1 is an explicit
         # ``is_default: true`` flag on the registered predicate (ADR-
         # 0019 open item — not authored today, so no skip applies).
+
+    # A follow-on leaves the same way whether its parent is withheld or was never registered: the
+    # reply is the same in both cases.
+    # A hidden verb leaves too: the search can return one that the listing missed (its embedding
+    # failed), and it may be one that is not offered.
+    candidates = [c for c in candidates
+                  if not {c.get("verb_iri"), _follows.get(c.get("verb_iri"))} & _hidden]
 
     # Drop what is not offered. On the compatible path the filter above already did; this covers
     # the UNKNOWN-subject path, which has no compatible list.
@@ -7982,8 +8155,7 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
               f"input_uri string, which is the ADR-0018 gap, not a subject with no ancestors")
     # An ancestor this caller may not see leaves the chain before the prompt is built from it. The
     # verb then reads as it does for a subject with no known inheritance.
-    _viewable = await _viewable_ancestors(
-        request.user_email, (a["uri"] for a in _chain.rows if a["hops"] > 0))
+    _viewable = await _view(a["uri"] for a in _chain.rows if a["hops"] > 0)
     ancestor_chain = [a for a in _chain.rows if a["hops"] == 0 or a["uri"] in _viewable]
     # Quick-lookup map: ancestor_uri -> hops (0 = subject itself).
     ancestor_hops: dict[str, int] = {a["uri"]: a["hops"] for a in ancestor_chain}
@@ -8085,11 +8257,11 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # This is the same refusal the `_pick_best_per_verb` comment above already records,
         # reached by a new road.
         _compat = (request.verb_compatibility or {}).get(verb_iri) or "subject"
-        _follows = (request.follow_on_of or {}).get(verb_iri)
-        if _compat == "follow_on" and _follows:
+        _parent = (request.follow_on_of or {}).get(verb_iri)
+        if _compat == "follow_on" and _parent:
             desc_bits.append(
-                f"FOR EACH ROW OF {_follows}: runs once per member that {_follows} returns, "
-                f"with that member as its subject. Choose it only when the question also asks {_follows}."
+                f"FOR EACH ROW OF {_parent}: runs once per member that {_parent} returns, "
+                f"with that member as its subject. Choose it only when the question also asks {_parent}."
             )
         elif _compat == "referent" and input_uri:
             # The verb answers about ITS OWN class and takes the resolved subject as a

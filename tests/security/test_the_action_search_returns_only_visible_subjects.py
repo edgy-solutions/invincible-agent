@@ -47,8 +47,11 @@ class Rig:
                 def exists(name):
                     return True
 
-        async def _search(query, entitled_domains, limit=10, user_email="", verb_iris=None):
-            return [dict(r) for r in rig.rows]
+        async def _search(query, entitled_domains, limit=10, user_email="", verb_iris=None, without=None, vector=()):
+            return [dict(r) for i, r in enumerate(rig.rows) if str(i) not in (without or [])]
+
+        def _listing(query, entitled_domains, limit=10, verb_iris=None, without=None, vector=(), renderers=False):
+            return [dict(r, id=str(i)) for i, r in enumerate(rig.rows)]
 
         def _post(url, **kw):
             seen = kw["json"]["resource_context"]
@@ -60,6 +63,8 @@ class Rig:
         monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", True)
         monkeypatch.setattr(eo, "_WEAVIATE_CLIENT", _Weaviate())
         monkeypatch.setattr(eo, "predicate_hybrid_search", _search)
+        monkeypatch.setattr(eo, "_predicate_hybrid_search_sync", _listing)
+        monkeypatch.setattr(eo, "_question_vector", lambda _q: None)
         monkeypatch.setattr(eo.httpx, "post", _post)
         monkeypatch.setattr(eo, "_emit_routing_decision", lambda **k: rig.decisions.append(k))
         self.client = TestClient(eo.app)
@@ -144,7 +149,7 @@ def test_the_log_gives_a_count_and_no_class(rig, caplog):
     caplog.set_level("INFO", logger=eo.__name__)
     rig.post()
     (line,) = [r.getMessage() for r in caplog.records if "withheld" in r.getMessage()]
-    assert line == "search_predicates: 2 of 5 row(s) withheld by the class view check"
+    assert line == "search_predicates: 2 registration(s) left out of the search, class withheld"
     caplog.clear()
     rig.rows = list(WITHOUT_SHUT)
     rig.post()
@@ -176,15 +181,15 @@ def test_with_the_flag_off_nothing_is_asked_and_every_row_goes_back(rig, monkeyp
 
 
 def test_the_route_and_the_input_declared_pool_ask_through_one_function(rig, monkeypatch):
-    calls = []
-    real = eo._classes_visible_to
+    callers = []
+    real = eo._ClassView.viewable
 
-    async def _spy(subject, rows, *fields):
-        calls.append((subject, len(rows), fields))
-        return await real(subject, rows, *fields)
+    async def _spy(self, uris):
+        callers.append(self._caller)
+        return await real(self, uris)
 
-    monkeypatch.setattr(eo, "_classes_visible_to", _spy)
+    monkeypatch.setattr(eo._ClassView, "viewable", _spy)
     rig.post()
-    request = eo.ResolveRequest(query="q", user_email=BOB)
-    asyncio.run(eo._input_declared_pool(request, ["MAINTENANCE"]))
-    assert calls == [(BOB, len(ROWS), ("input_uri", "output_uri")), (BOB, len(ROWS), ("input_uri",))]
+    of_the_route = len(callers)
+    asyncio.run(eo._input_declared_pool(eo.ResolveRequest(query="q", user_email=BOB), ["MAINTENANCE"]))
+    assert 0 < of_the_route < len(callers) and set(callers) == {BOB}

@@ -154,6 +154,9 @@ def prompt(asked, monkeypatch):
         return [eo._predicate_row("q", _crowd._row(verb, cls, [], score).properties, score)
                 for verb, cls, score in (("mesh:top", TOP, 0.9), ("mesh:part", PART, 0.8))]
     monkeypatch.setattr(eo, "predicate_hybrid_search", _search)
+    # The listing and the second search, for a prompt that meets a withheld verb.
+    monkeypatch.setattr(eo, "_predicate_registrations_sync", lambda *_a: [])
+    monkeypatch.setattr(eo, "_predicate_hybrid_search_sync", lambda *_a: asyncio.run(_search()))
     monkeypatch.setattr(eo, "b", _B())
     monkeypatch.setattr(eo, "TypeBuilder", _Recorder)
 
@@ -179,10 +182,10 @@ def test_the_prompt_names_no_withheld_ancestor(prompt, asked, caller):
     assert (caller, SECRET) in asked and {who for who, _ in asked} == {caller}
 
 
-def test_a_verb_on_a_withheld_ancestor_claims_no_inheritance(prompt, monkeypatch):
+def test_a_verb_on_a_withheld_ancestor_is_not_offered(prompt, monkeypatch):
     monkeypatch.setattr(eo, "_can_view_class", lambda caller, uri: uri != TOP)
     enum = asyncio.run(prompt())
-    assert "via inheritance" not in enum["mesh:top"]
+    assert "mesh:top" not in enum and not [d for d in enum.values() if TOP in d]
     assert f"operates on {PART}" in enum["mesh:part"], "the subject's own verb is untouched"
 
 

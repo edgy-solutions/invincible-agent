@@ -551,16 +551,24 @@ def test_a_caller_with_no_name_is_offered_only_the_classes_the_route_allows(stor
         return httpx.Response(200, request=httpx.Request("POST", url),
                               json={"decisions": [{"decision": "allowed", "is": allowed}]})
 
+    registered = [{"id": uri, "verb_iri": "mesh:v", "input_uri": uri, "output_uri": "", "score": 0.95,
+                   "endpoint": "http://e/x", "description": "d"}
+                  for uri in (COMPARTMENTED, RELEASABLE)]
+
     async def verbs(*a, **kw):
-        return [{"verb_iri": "mesh:v", "input_uri": uri, "output_uri": "", "score": 0.95,
-                 "endpoint": "http://e/x", "description": "d"}
-                for uri in (COMPARTMENTED, RELEASABLE)]
+        return registered
+
+    def again(_query, _domains, _limit, _verbs, without, _vector):
+        return [r for r in registered if r["id"] not in without]
 
     s = store(rows=[{"uri": COMPARTMENTED}, {"uri": RELEASABLE}])
     monkeypatch.setattr(m, "ENABLE_AGENTIC_AUTH", True)
     monkeypatch.setattr(m, "ONTOLOGY_DEFAULT_VISIBILITY", "releasable")
     monkeypatch.setattr(m.httpx, "post", authorizer)
     monkeypatch.setattr(m, "predicate_hybrid_search", verbs)
+    monkeypatch.setattr(m, "_question_vector", lambda _query: None)
+    monkeypatch.setattr(m, "_predicate_registrations_sync", lambda *_a: registered)
+    monkeypatch.setattr(m, "_predicate_hybrid_search_sync", again)
     request = types.SimpleNamespace(query="q", user_email="")
 
     classes, _ = asyncio.run(m._input_declared_pool(request, ["D"]))

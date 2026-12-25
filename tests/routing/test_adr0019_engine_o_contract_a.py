@@ -288,6 +288,7 @@ async def test_n1_calls_baml_with_two_value_enum(ontology_main, monkeypatch):
             "description": "Knowledge graph expert (test stub).",
             "verb_type": "ObjectProperty",
             "owner_persona": "AUDITOR",
+            "endpoint": "http://engine-w.test",
         }]
     monkeypatch.setattr(ontology_main, "predicate_hybrid_search", _hybrid_returns_verb)
 
@@ -380,6 +381,7 @@ async def test_n1_on_topic_still_dispatches(ontology_main, monkeypatch):
             "description": "Knowledge graph expert (test stub).",
             "verb_type": "ObjectProperty",
             "owner_persona": "AUDITOR",
+            "endpoint": "http://engine-w.test",
         }]
     monkeypatch.setattr(ontology_main, "predicate_hybrid_search", _hybrid_returns_verb)
 
