@@ -3426,6 +3426,17 @@ async def _read_unoffered(where: str, effect: str) -> frozenset:
     return frozenset(unoffered)
 
 
+async def _input_classes_visible_to(subject: str, rows: list[dict]) -> dict[str, bool]:
+    """`{class: may this caller see it}` for every class the verb rows declare as input.
+
+    Each class is asked once, of `_can_view_class`, the check `/resolve` applies. Raises its 503: an
+    authorizer that cannot answer is never a no. A row that names no input class has no entry.
+    """
+    uris = sorted({r.get("input_uri") or "" for r in rows} - {""})
+    return dict(zip(uris, await asyncio.gather(
+        *(asyncio.to_thread(_can_view_class, subject, u) for u in uris))))
+
+
 async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
     """Classes the question's top verb declares as input, or ([], trace). Raises only the 503 of an
     authorizer that cannot answer.
@@ -3448,9 +3459,7 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
     if ENABLE_AGENTIC_AUTH:
         # A row on a class this caller may not see leaves before anything is counted or ranked, so the
         # reply is the one of a store without it (saf, 2026-12-24).
-        uris = sorted({r.get("input_uri") or "" for r in rows} - {""})
-        may_see = dict(zip(uris, await asyncio.gather(
-            *(asyncio.to_thread(_can_view_class, request.user_email, u) for u in uris))))
+        may_see = await _input_classes_visible_to(request.user_email, rows)
         rows = [r for r in rows if may_see.get(r.get("input_uri") or "", True)]
     # An action that is not offered must not pick the subject either. Dropped BEFORE ranking, with
     # the search limit unchanged: its scores are relative to the rows it returns.
@@ -4853,6 +4862,8 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
         matches no domain. An empty list is unscoped here but is never what arrives.
       * Domain-agnostic predicates (``r.domains == []``) are always kept.
       * Domain-scoped predicates require at least one shared entry.
+      * With ENABLE_AGENTIC_AUTH on, a predicate is returned only when the caller may see the class
+        it takes as subject (`_can_view_class`). An authorizer that cannot answer is a 503.
 
     This endpoint is exclusively NL-driven.
     """
@@ -4885,6 +4896,11 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
         user_email=request.user_email,
     )
     _search_ms = int((time.perf_counter() - _search_t0) * 1000)
+    if hits and ENABLE_AGENTIC_AUTH:
+        # A row goes back only on a class this caller may see, whatever its domains (saf, 2026-12-25).
+        # One that names no class cannot be checked, and does not go back.
+        may_see = await _input_classes_visible_to(request.user_email, hits)
+        hits = [h for h in hits if may_see.get(h.get("input_uri") or "", False)]
 
     if not hits:
         _emit_routing_decision(
