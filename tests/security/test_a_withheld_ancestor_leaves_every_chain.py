@@ -148,7 +148,7 @@ def prompt(asked, monkeypatch):
 
     class _B:
         async def ClassifyPredicate(self, **_kw):
-            return SimpleNamespace(resolved_verb_iri="mesh:top", confidence_score=0.9, reasoning="stub")
+            return SimpleNamespace(resolved_verb_iri="mesh:top", fit_percent=90, reasoning="stub")
 
     async def _search(*_a, **_k):
         return [eo._predicate_row("q", _crowd._row(verb, cls, [], score).properties, score)

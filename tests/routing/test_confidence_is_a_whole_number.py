@@ -199,6 +199,9 @@ def _said(caplog, call):
 @pytest.mark.parametrize("value, reason, marked", [
     ("0.9", "its fit_percent is not written as a whole number", True),
     ("0. nine", "its fit_percent is not written as a whole number", True),
+    ("90%", "its fit_percent is not written as a whole number", True),
+    ("100.0", "its fit_percent is not written as a whole number", True),
+    ("nan", "its fit_percent could not be read", True),
     ("101", "its fit_percent is outside 0..100", True),
     ("-5", "its fit_percent is outside 0..100", True),
     ("high", "its fit_percent could not be read", True),
