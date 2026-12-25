@@ -47,7 +47,7 @@ class Rig:
                 def exists(name):
                     return True
 
-        async def _search(query, entitled_domains, limit=10, user_email="", verb_iris=None, without=None, vector=()):
+        async def _search(query, entitled_domains, limit=10, user_email="", verb_iris=None, without=None, embedded=()):
             return [dict(r) for i, r in enumerate(rig.rows) if str(i) not in (without or [])]
 
         def _listing(query, entitled_domains, limit=10, verb_iris=None, without=None, vector=(), renderers=False):

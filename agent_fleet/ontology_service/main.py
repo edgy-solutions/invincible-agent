@@ -2267,6 +2267,15 @@ def _question_vector(query: str) -> list[float] | None:
         return None
 
 
+def _question_embedding(query: str):
+    """The question's embedding with the model that served it, or None when the gateway fails."""
+    try:
+        return observe_query_embedding(query)
+    except Exception as e:
+        print(f"embed_query failed, falling back to BM25 for Predicate: {failure(e, 'LLM_BASE_URL')}")
+        return None
+
+
 def _predicate_hybrid_search_sync(
     query: str,
     entitled_domains: list[str],
@@ -2440,8 +2449,10 @@ def _predicate_pool_via_mesh_sync(
     entitled_domains: list[str],
     limit: int,
     user_email: str = "",
+    embedded=None,
 ) -> list[dict]:
     """The same verb-candidate pool, through `WeaviateVectors.nominate`. Blocking; call via a thread.
+    `embedded` is the question's embedding when the caller has it; without it this arm asks for one.
 
     THE SECOND ROUTE ONTO THE SHARED IMPLEMENTATION, behind the same flag as the first. The class
     pool proved the interface can serve one route; a second route is what turns it from a shape that
@@ -2496,7 +2507,7 @@ def _predicate_pool_via_mesh_sync(
 
     impl = WeaviateVectors(
         client=_WEAVIATE_CLIENT,
-        embed=observe_query_embedding,
+        embed=observe_query_embedding if embedded is None else (lambda *_a, **_k: embedded),
         filters=wvc.query.Filter,
         # The same metadata the incumbent asks for, from the same driver module — without it every
         # row's `score` is None, and on THIS route the score is not decoration: the anti-synonym
@@ -2601,7 +2612,7 @@ def _require_predicate_collection_sync(user_email: str) -> None:
 
 async def predicate_hybrid_search(
     query: str, entitled_domains: list[str], limit: int = 10, user_email: str = "",
-    verb_iris: list[str] | None = None, without: list | None = None, vector=(),
+    verb_iris: list[str] | None = None, without: list | None = None, embedded=(),
 ) -> list[dict]:
     """Async wrapper for the predicate hybrid search — and the second migrated route's FORK.
 
@@ -2629,13 +2640,15 @@ async def predicate_hybrid_search(
     # is where it was reported. The mesh arm serves the unscoped call only.
     #
     # So does one that leaves rows out (`without`, object ids), for the same reason: `nominate`
-    # cannot be told which.
-    if ONTOLOGY_CLASS_POOL_VIA_MESH and not verb_iris and not without:
+    # cannot be told which. And so does one whose embedding already failed (`embedded` is None): the
+    # mesh arm would embed again. `()` means that nobody has embedded the question yet.
+    if ONTOLOGY_CLASS_POOL_VIA_MESH and not verb_iris and not without and embedded is not None:
         return await asyncio.to_thread(
-            _predicate_pool_via_mesh_sync, query, entitled_domains, limit, user_email
+            _predicate_pool_via_mesh_sync, query, entitled_domains, limit, user_email, embedded or None
         )
     return await asyncio.to_thread(
-        _predicate_hybrid_search_sync, query, entitled_domains, limit, verb_iris, without, vector
+        _predicate_hybrid_search_sync, query, entitled_domains, limit, verb_iris, without,
+        list(embedded.vector) if embedded else embedded,
     )
 
 
@@ -3853,8 +3866,10 @@ async def _visible_predicate_search(
     if ONTOLOGY_CLASS_POOL_VIA_MESH and not verb_iris and _WEAVIATE_CLIENT:
         # Before the listing, so that whether a row is withheld decides neither who may ask nor what is read.
         _require_a_person_for_the_mesh_arm(user_email)
-    # One embedding for both reads: a gateway that fails in between must not leave a short listing.
-    vector = await asyncio.to_thread(_question_vector, query)
+    # One embedding for both reads, on either arm. With a second one, a gateway that fails in between
+    # would make the reply depend on whether a row was withheld. When it fails, both match by word.
+    embedded = await asyncio.to_thread(_question_embedding, query)
+    vector = list(embedded.vector) if embedded else None
     listed = await asyncio.to_thread(
         _predicate_registrations_sync, query, entitled_domains, verb_iris, vector, True)
     seen = await view(_named_classes(listed))
@@ -3864,8 +3879,10 @@ async def _visible_predicate_search(
             "%s: %d registration(s) left out of the search, class withheld", route, len(withheld))
     rows = await predicate_hybrid_search(
         query=query, entitled_domains=entitled_domains, limit=limit, user_email=user_email,
-        verb_iris=verb_iris, without=withheld, vector=vector)
-    return _offerable(rows, await view(_named_classes(rows)), route=route)
+        verb_iris=verb_iris, without=withheld, embedded=embedded)
+    # Only a search that left rows out carries their `id`, so the reply would tell that one was withheld.
+    return [{k: v for k, v in r.items() if k != "id"}
+            for r in _offerable(rows, await view(_named_classes(rows)), route=route)]
 
 
 async def _attach_class_chains(candidates: list, *, caller: str) -> list:

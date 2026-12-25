@@ -99,7 +99,9 @@ class _Store:
         self.box.runs.append("bm25" if vector is None else "hybrid")
         if len(self.box.runs) == self.box.down_at:
             raise ConnectionError(f"http://store/{HIDDEN}")
-        ranked = sorted((o for o in self.box.hits if _admits(o, filters)), key=lambda o: -o.metadata.score)
+        ranked = sorted((o for o in self.box.hits if _admits(o, filters)
+                         and (vector is not None or o.properties["verb_iri"] not in self.box.wordless)),
+                        key=lambda o: -o.metadata.score)
         found, past = ranked[:limit], ranked[limit:limit + 1]
         best = max((o.metadata.score for o in found), default=1)
         moved = past[0].metadata.score / 100 if past else 0
@@ -108,6 +110,22 @@ class _Store:
                             metadata=SimpleNamespace(score=o.metadata.score / best - moved)) for o in found])
 
     bm25 = hybrid
+
+
+def _embeds(monkeypatch, fails=lambda n: False):
+    """Embed every question, but let the n-th call fail when `fails(n)`. Returns the calls made."""
+    calls = []
+
+    def _embed(*_a, **_k):
+        calls.append(1)
+        if fails(len(calls)):
+            raise ConnectionError("the gateway is down")
+        return [0.0]
+
+    monkeypatch.setattr(eo, "embed_query", _embed)
+    monkeypatch.setattr(eo, "observe_query_embedding", lambda *_a, **_k: SimpleNamespace(
+        vector=_embed(), served="m", requested="m", dimension=1))
+    return calls
 
 
 @pytest.fixture(params=[True, False], ids=["mesh", "incumbent"])
@@ -123,7 +141,8 @@ def engine(asked, monkeypatch, via_mesh):  # noqa: F811
     # is empty, and two empty replies are equal. A test that needs this store must come before it.
     assert not isinstance(sys.modules.get("weaviate"), Mock), "weaviate is mocked: move this test up"
     box = SimpleNamespace(hits=[], enums=[], pick="UNKNOWN", unoffered=frozenset(),
-                          runs=[], questions=[], down_at=0)
+                          runs=[], questions=[], down_at=0,
+                          wordless=set())  #: verbs that match the question by meaning only
 
     class _Recorder(_crowd._Enum):
         def __init__(self):
@@ -141,9 +160,7 @@ def engine(asked, monkeypatch, via_mesh):  # noqa: F811
         return box.unoffered
 
     monkeypatch.setattr(eo, "ONTOLOGY_CLASS_POOL_VIA_MESH", via_mesh)
-    monkeypatch.setattr(eo, "embed_query", lambda *_a, **_k: [0.0])
-    monkeypatch.setattr(eo, "observe_query_embedding", lambda *_a, **_k: SimpleNamespace(
-        vector=[0.0], served="m", requested="m", dimension=1))
+    _embeds(monkeypatch)
     monkeypatch.setattr(eo, "b", _B())
     monkeypatch.setattr(eo, "TypeBuilder", _Recorder)
     monkeypatch.setattr(eo, "_bound", _same)
@@ -425,18 +442,54 @@ def test_a_withheld_verb_that_the_word_match_lets_in_shifts_no_score(engine, row
 @pytest.mark.parametrize("fails", [False, True], ids=["embedded", "bm25"])
 def test_the_listing_and_the_search_rank_by_one_embedding(engine, monkeypatch, fails):
     """A gateway that fails between the two would list only the rows that match by word."""
-    calls = []
-
-    def _embed(*_a, **_k):
-        calls.append(1)
-        if fails or len(calls) > 1:
-            raise ConnectionError("the gateway is down")
-        return [0.0]
-
-    monkeypatch.setattr(eo, "embed_query", _embed)
+    calls = _embeds(monkeypatch, lambda n: fails or n > 1)
     engine.hits = [_hit(HIDDEN, SECRET), _hit(OPEN, PART, 0.8)]
     assert [c.verb_iri for c in _search().candidates] == [OPEN]
     assert engine.runs == ["bm25" if fails else "hybrid"] * 2 and len(calls) == 1
+
+
+@pytest.mark.parametrize("names", NAMES_IT)
+@pytest.mark.parametrize("route", [_search, lambda **k: _classify((), subject="UNKNOWN")],
+                         ids=["search", "classify"])
+@pytest.mark.parametrize("fails", [lambda n: n == 1, lambda n: n > 1, lambda n: True],
+                         ids=["fails-once", "works-once", "is-down"])
+def test_a_withheld_verb_shifts_nothing_while_the_embedding_fails(engine, rows, monkeypatch, fails, route, names):  # noqa: F811
+    """The listing may match by word and miss the row; a search embedded again would rank it. And a
+    search with nothing to leave out may take the other arm; one embedded again there would fail."""
+    seen = [_hit(OPEN, PART, 0.8), _hit("mesh:two", OTHER, 0.6)]
+    engine.wordless = {HIDDEN}
+
+    def _told(hits):
+        _embeds(monkeypatch, fails)
+        engine.hits, engine.enums[:] = hits, []
+        rows.clear()
+        got = route(limit=2) if route is _search else route()
+        return got, _untimed(rows), [list(e) for e in engine.enums]
+
+    withheld = _told([_hit(HIDDEN, score=0.95, **names), *seen])
+    assert withheld == _told(seen)
+    assert OPEN in json.dumps(withheld[1])
+
+
+@pytest.mark.parametrize("names", NAMES_IT)
+@pytest.mark.parametrize("subject, verbs", [("UNKNOWN", ()), (PART, (OPEN, HIDDEN))],
+                         ids=["unknown-subject", "compatible"])
+def test_the_picked_action_is_whole_and_the_same_whether_or_not_one_was_withheld(engine, subject, verbs, names):
+    engine.hits, engine.pick = [_hit(HIDDEN, score=0.95, **names), _hit(OPEN, PART, 0.8)], OPEN
+    withheld = _classify(verbs, subject=subject)
+    del engine.hits[0]
+    assert withheld == _classify(verbs, subject=subject)
+    assert withheld.predicate["verb_iri"] == OPEN and "id" not in withheld.predicate
+
+
+def test_the_listing_is_among_the_compatible_verbs(engine, rows):  # noqa: F811
+    """A listing of every verb in scope fills up and misses a withheld one that the search ranks."""
+    crowd = [_hit(f"mesh:v{i:04}", PART, 0.9) for i in range(1100)]
+    engine.hits = [_hit(HIDDEN, SECRET, 0.5), _hit(OPEN, PART, 0.4), *crowd]
+    told, drawer = _classify(), _untimed(rows)
+    rows.clear()
+    del engine.hits[0]
+    assert told == _classify() and drawer == _untimed(rows)
 
 
 def test_a_withheld_verb_deep_in_the_listing_takes_no_place(engine):
