@@ -2940,11 +2940,11 @@ async def _call_resolver(
             if exc.status_code >= 500:
                 raise
             print(f"mesh:resolveInstance provider {provider!r} (in-process) REFUSED on "
-                  f"identifier={identifier!r}: HTTP {exc.status_code}")
+                  f"identifier sha8={sha8(identifier)}: HTTP {exc.status_code}")
             return _outcome("session_expired" if exc.status_code == 401 else "error")
         except Exception as exc:  # noqa: BLE001 -- no exception escapes the fan-out
             print(f"mesh:resolveInstance provider {provider!r} (in-process) ERRORED on "
-                  f"identifier={identifier!r}: {type(exc).__name__}")
+                  f"identifier sha8={sha8(identifier)}: {type(exc).__name__}")
             return _outcome("error")
         if isinstance(result, JSONResponse):  # the handler's own refusal (expired session)
             return _outcome("session_expired" if result.status_code == 401 else "error")
@@ -3004,7 +3004,8 @@ async def _call_or_reuse_resolver(
     asker = _asker_key(user_email, entitled_domains, query) if keep_s else None
     key = (resolver.get("provider") or "", resolver.get("endpoint_url", ""), identifier, asker)
     if asker is not None and (kept := _LOOKUP_REPLIES.get(key)) is not None:
-        print(f"mesh:resolveInstance provider {key[0]!r}: reply reused for {identifier!r}")
+        print(f"mesh:resolveInstance provider {key[0]!r}: reply reused for identifier "
+              f"sha8={sha8(identifier)}")
         reused = copy.deepcopy(kept)
         reused.elapsed_s = 0.0
         return reused
@@ -3154,8 +3155,8 @@ async def _resolve_instance(
         # fixing one leaves the shape for the next provider that scores a digit.
         if _name.isdigit():
             print(
-                f"mesh:resolveInstance: withholding bare numeric sub-term {_name!r} from "
-                f"{identifier!r} (R-004) — the qualified form is still asked",
+                f"mesh:resolveInstance: withholding bare numeric sub-term sha8={sha8(_name)} from "
+                f"identifier sha8={sha8(identifier)} (R-004) — the qualified form is still asked",
                 flush=True,
             )
         else:
@@ -3298,7 +3299,8 @@ async def _resolve_instance(
     # A refusal that names its competing readings to the caller and not to its own log is
     # still opaque to the person who has to fix it.
     print(
-        f"mesh:resolveInstance fan-out for {identifier!r}: terms={_lookup_terms} "
+        f"mesh:resolveInstance fan-out for identifier sha8={sha8(identifier)}: "
+        f"terms_sha8={[sha8(t) for t in _lookup_terms]} "
         f"candidates={len(candidates)} claimants={sorted(_claimants)} "
         f"subjects={sorted(_subjects)} asked_domains={sorted(_asked)} "
         f"demoted={[d.get('provider') for d in demoted]} "
@@ -4272,7 +4274,7 @@ async def _resolve_docs_subject(request: ResolveRequest) -> SemanticResolutionRe
         return None
     match = await _match_docs_subject(request.query)
     if not match.get("page"):
-        print(f"[Engine O] DOCS subject pool bound nothing for {request.query!r} "
+        print(f"[Engine O] DOCS subject pool bound nothing for question sha8={sha8(request.query)} "
               f"(score={match.get('score')}, coverage={match.get('coverage')}, "
               f"runner_up={match.get('runner_up')}) - falling through to class recall")
         return None
@@ -4668,7 +4670,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
             print(
                 f"[Engine O] class recall returned {_top_uri} which carries no verb in "
                 f"domains={_guard_domains!r} — treating it as non-evidence and asking the "
-                f"instance providers about {request.entity_refs!r}"
+                f"instance providers about names sha8={[sha8(r) for r in request.entity_refs or ()]}"
             )
 
     if _recall_is_non_evidence and request.entity_refs:
@@ -4716,7 +4718,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                     instance_provenance["unanswerable_subject"] = instance_subject
                     instance_provenance["domains_checked"] = _checked_domains
                     print(f"[Engine O] post-preemption check ABSTAINED: "
-                          f"{entity_ref!r} resolved to {instance_subject} which carries "
+                          f"name sha8={sha8(entity_ref)} resolved to {instance_subject} which carries "
                           f"no verb in domains={_checked_domains!r}")
                     return SemanticResolutionResponse(
                         resolved_uri="UNKNOWN",
@@ -4821,7 +4823,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                 instance_provenance["unanswerable_subject"] = instance_subject
                 instance_provenance["domains_checked"] = _checked_domains
                 print(f"[Engine O] post-preemption check ABSTAINED: "
-                      f"{identifier!r} resolved to {instance_subject} which carries "
+                      f"identifier sha8={sha8(identifier)} resolved to {instance_subject} which carries "
                       f"no verb in domains={_checked_domains!r}")
                 return SemanticResolutionResponse(
                     resolved_uri="UNKNOWN",
@@ -5702,8 +5704,8 @@ async def fill_slots(request: FillSlotsRequest):
         raw = _parse_slots_reply(filled.slots_json)
     except (ValueError, TypeError):
         _slots_logger.warning(
-            "fill_slots: %s returned unparseable slots_json %r",
-            request.verb_iri, (filled.slots_json or "")[:200],
+            "fill_slots: %s returned unparseable slots_json, length=%d sha8=%s",
+            request.verb_iri, len(filled.slots_json or ""), sha8(filled.slots_json or ""),
         )
         return FillSlotsResponse(confidence=filled.confidence, confidence_unread=_confidence_unread(filled),
                                  reasoning="model returned unparseable slots")
@@ -5748,7 +5750,9 @@ async def fill_slots(request: FillSlotsRequest):
         accepted[name] = value
 
     if refused:
-        _slots_logger.warning("fill_slots: %s refused %s", request.verb_iri, "; ".join(refused))
+        # `refused` is the reply's and repeats what the caller said; the log gets its hash.
+        _slots_logger.warning("fill_slots: %s refused %s", request.verb_iri, "; ".join(
+            f"{r['name']} ({r['reason']}) sha8={sha8(str(r['spoken']))}" for r in refusals))
 
     docs_read_memo: dict = {}  # this request's page-read answers (one directory check per IRI)
 
@@ -5957,8 +5961,8 @@ async def fill_slots(request: FillSlotsRequest):
         if (resolved_id and referent and resolved_class and resolved_class != referent
                 and not _resolved_in_referent):
             _slots_logger.warning(
-                "fill_slots: %s.%s resolved %r to %s, which is a %s and not a %s",
-                request.verb_iri, name, spoken_value, resolved_id, resolved_class, referent,
+                "fill_slots: %s.%s resolved the value sha8=%s to %s, which is a %s and not a %s",
+                request.verb_iri, name, sha8(str(spoken_value)), resolved_id, resolved_class, referent,
             )
             resolved_id = None
             # EXTENDS the instance_match vocabulary rather than reusing a value that does
@@ -5991,8 +5995,8 @@ async def fill_slots(request: FillSlotsRequest):
             refused.append(f"{name}={spoken_value!r} (unresolved: {outcome})")
             refusals.append({"name": name, "reason": f"unresolved:{outcome}", "spoken": spoken_value})
             _slots_logger.warning(
-                "fill_slots: %s.%s could not resolve %r (%s), %d candidate(s)",
-                request.verb_iri, name, spoken_value, outcome, len(cands),
+                "fill_slots: %s.%s could not resolve the value sha8=%s (%s), %d candidate(s)",
+                request.verb_iri, name, sha8(str(spoken_value)), outcome, len(cands),
             )
 
     return FillSlotsResponse(
