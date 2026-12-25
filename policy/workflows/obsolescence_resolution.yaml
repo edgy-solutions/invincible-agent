@@ -1,0 +1,72 @@
+# Obsolescence resolution -- ADR-0065 section 5, step 4: choose a resolution for a part, then approve it.
+#
+# STATUS: AUTHORED, NOT TRIGGERED. No trigger and no decision row selects this definition, and
+# tests/test_the_obsolescence_resolution_is_declared.py keeps it that way until all six are true:
+#   1. THE RUNNER READS `options`. Today it reads only `chooses_from`, so the list below is declared
+#      and not enforced. (Lane 74's item: the runner reads the step.)
+#   2. THE CHOICE IS CHECKED against policy/option_deciders.yaml. No code reads that file yet, so
+#      anyone who could act on the `decide` task could choose any option.
+#   3. BOTH AUDIENCES ARE GRANTED in policy/task_grants.yaml. Neither is, so a task would reach
+#      nobody. Who approves is not a choice this file makes.
+#   4. THE TRIGGER IS RULED: ADR-0065 section 5 names two (a disposition that dispatches work, or a
+#      risk score over a declared threshold). Neither is wired, so no fact is known to arrive, and
+#      the two tasks below do not say which part they are for. They must, before this runs.
+#   5. A CHAINING TABLE SAYS WHAT FOLLOWS: a decision table with `after: obsolescence_resolution`.
+#      None exists. Without one the case fails when this definition ends, after both people have
+#      answered.
+#   6. DELEGATES ARE RULED ON: must `approve` also exclude `decide.acted_via` when it is present?
+#      `excludes` names the person who chose, not a delegate who acted for them, so one delegate
+#      could make both acts for two different people.
+#
+# TWO ACTS, TWO RAILS (ADR-0065 section 5; gov's ruling 1 on #276). `decide` offers the options, and
+# who may choose each is `obsolescence_resolution.<option>` in option_deciders.yaml. `approve` is the
+# approver audience in task_grants.yaml. This row names both; neither is derived from the other.
+#
+# WHY TWO ACTS IN ONE DEFINITION IS SAFE HERE. The runner goes on to the next step whatever the
+# answer was, which is why safety_concurrence.yaml holds one act: its first act can say no. Here
+# every answer `decide` accepts is a choice that needs approval, so going on is always right. A
+# verb that declines to choose must NOT be added to the decide kind without splitting this row.
+# Only `/act` holds an answer to the kind's verbs. The runner does not check it.
+#
+# A LAST-TIME BUY'S RECORD, `ltb_decision {quantity, by, rationale, approved_by}`, IS NOT WRITTEN
+# HERE. `by` and `rationale` are the decide act's actor and comment, and `approved_by` is the approve
+# act's actor. Nothing carries `quantity`: the act request has no field for it.
+id: obsolescence_resolution
+name: "Obsolescence resolution -- choose, then approve"
+
+classification: null
+
+participants:
+  - role: decider
+  - role: approver
+
+domain_stages: [decision_pending, approval_pending, disposed]
+
+steps:
+  - kind: human_await
+    id: decide
+    audience: "obsolescence_decision:SUSTAINMENT"
+    task_kind: obsolescence_decision
+    title: "Choose an obsolescence resolution"
+    summary: >-
+      This part is obsolete or going out of production. Choose how to resolve it. The choice goes to
+      an approver before anything is done.
+    # Alphabetical: ADR-0065 names the five in no order, and the list should not read as a preference.
+    options: [aftermarket, alternate, bridge, last_time_buy, redesign]
+
+  - kind: human_await
+    id: approve
+    audience: "obsolescence_approval:SUSTAINMENT"
+    task_kind: obsolescence_approval
+    title: "Approve an obsolescence resolution"
+    summary: >-
+      Resolution chosen: {outputs.obsolescence_resolution.decide.status}. Approve it, or reject it
+      with a reason.
+    role: approver
+    approves: [approved]
+    # The approver is not the decider: `approved_by` is distinct from `by` (the SDK's LtbDecision).
+    excludes: ["{outputs.obsolescence_resolution.decide.acted_by}"]
+
+observable_state:
+  visible: [domain_stages, decide.status, approve.status]
+  internal: []

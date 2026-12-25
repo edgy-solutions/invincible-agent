@@ -1,0 +1,11 @@
+# SAMPLE — OVERLAY layer (ADR-0036). Invented in this repo; a deployment replaces the values.
+#
+# THE APPROVE ACT of policy/workflows/obsolescence_resolution.yaml (ADR-0065 section 5). The person
+# who chose the resolution cannot answer it: the step's `excludes` names them.
+kind: obsolescence_approval
+renders_as:
+  badge: APPROVE
+  title: Approve an obsolescence resolution
+  archetype: APPROVAL_TASK
+accepts: [approved, rejected]
+reason_required: [rejected]
