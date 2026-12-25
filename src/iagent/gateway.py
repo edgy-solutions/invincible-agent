@@ -8133,6 +8133,11 @@ def _sse(event: str, data: str) -> str:
 #                     the first step shows, and only then does "locating" start on the run path.
 #                     It fails when the run fails or stalls before any step. The direct path has
 #                     no run and starts "locating" at once, as before.
+#   pipeline_stage elapsed_ms → milliseconds from the start of THIS stream to the stage's event, on
+#                     every path and every status. It is a point in time, not how long the stage took:
+#                     a stage's length is the difference between two events. The run path sees a step
+#                     when it polls, so its events are late by up to one poll. NOT `answer_timing`'s
+#                     clock, which starts later, at the answer's birth.
 #   pipeline_error cause answer_busy_queue_full → the admission queue was FULL at entry (retryable);
 #                     refused at once, nobody waited (ruled 2026-11-16). A cause, not a new event.
 #   pipeline_error cause answer_admission_lost → the answer was WAITING when the answer service
@@ -8170,6 +8175,20 @@ def _stage(
     if elapsed_ms is not None:
         payload["elapsed_ms"] = elapsed_ms
     return _sse("pipeline_stage", json.dumps(payload))
+
+
+def _stage_from(began: float | None):
+    """`_stage` for one stream that began at `began` on `_stall_clock`: every event says how far in it is.
+
+    A stream takes this as its own `_stage`, so no call in it can leave the time out. `at` is for a stage
+    announced after it happened. With no `began` there is nothing to measure from, and no number is sent.
+    """
+    def _timed(kind: str, status: str, detail: dict | None = None, at: float | None = None) -> str:
+        if began is None:
+            return _stage(kind, status, detail)
+        now = _stall_clock() if at is None else at
+        return _stage(kind, status, detail, elapsed_ms=max(0, int((now - began) * 1000)))
+    return _timed
 
 
 # ONE rule for "which subtask did the answer come from", shared with the supervisor's card
@@ -11118,6 +11137,8 @@ async def _generate_dagster_stream_inner(
     """
     Trigger Dagster job and stream step status as Holographic Thinking Cards.
     """
+    _t_stream = _stall_clock()
+    _stage = _stage_from(_t_stream)
     entitled_domains = entitled_domains or []
 
     # session_id is now required by InterviewRequest — do NOT mint a fresh
@@ -11792,11 +11813,7 @@ async def _generate_dagster_stream_inner(
         _run_id = 'run-' + uuid.uuid4().hex
 
         def _direct_stage_events() -> list:
-            _t0 = _direct_stages[0][2] if _direct_stages else time.time()
-            return [
-                _stage(_kind, _status, elapsed_ms=max(0, int((_at - _t0) * 1000)))
-                for _kind, _status, _at in _direct_stages
-            ]
+            return [_stage(_kind, _status, at=_at) for _kind, _status, _at in _direct_stages]
 
         try:
             _direct = await asyncio.to_thread(
@@ -11834,7 +11851,7 @@ async def _generate_dagster_stream_inner(
                         {"Authorization": f"Bearer {caller_token}"} if caller_token else None
                     ),
                     on_stage=lambda kind, status: _direct_stages.append(
-                        (kind, status, time.time())
+                        (kind, status, _stall_clock())
                     ),
                 )
             )
@@ -12032,6 +12049,7 @@ async def _generate_dagster_stream_inner(
             frontend_id=(request.frontend_id or ""),
             frontend_version=(request.frontend_version or ""),
             user_persona=user_persona or "",
+            began=_t_stream,
         ):
             yield _ev
         yield _sse("stream_end", "{}")
@@ -13159,6 +13177,7 @@ async def _stream_direct_outcome(
     frontend_version: str = "",
     fixed_presentation: dict | None = None,
     carried_refusals: list | None = None,
+    began: float | None = None,
 ) -> AsyncGenerator[str, None]:
     """Emit the SSE for a turn the direct path answered, and fill the artifact bundle.
 
@@ -13176,7 +13195,10 @@ async def _stream_direct_outcome(
     see the caller. That is a deliberate scope line, not an oversight: the ask card and its
     menu are built inside the supervisor, and a menu rebuilt slightly differently here would
     be WRONG rather than slow, which is the one trade this path is not allowed to make.
+
+    `began` is when the caller's stream began, for the stages' `elapsed_ms`.
     """
+    _stage = _stage_from(began)
     if outcome.routing_mat is not None:
         decision = _project_route_decision(outcome.routing_mat)
         if decision is not None:
@@ -14341,6 +14363,8 @@ async def _rerun_stream(
 
     # STAMPED AT ADMISSION: server epoch ms, before dispatch, never the client's.
     accepted_at = int(time.time() * 1000)
+    _t_stream = _stall_clock()
+    _stage = _stage_from(_t_stream)
     user_email = ctx["caller"]
     session_id = request.session_id
     persona, domains = ctx["cell"] if ctx.get("cell") else (None, [])
@@ -14432,7 +14456,7 @@ async def _rerun_stream(
             ontology_url=_DAGSONTOLOGY_SVC_URL, accept_slots=_checking_accept,
             on_behalf_of=user_email or "",
             headers={"Authorization": f"Bearer {caller_token}"} if caller_token else None,
-            on_stage=lambda kind, status: _direct_stages.append((kind, status, time.time())),
+            on_stage=lambda kind, status: _direct_stages.append((kind, status, _stall_clock())),
         ))
     except Exception as exc:  # noqa: BLE001
         # NO FALL-THROUGH: a pick continues to the routed run here; a re-run ends.
@@ -14451,11 +14475,8 @@ async def _rerun_stream(
                              f"value not in your options for {sorted(state['bad'])}"):
             yield ev
         return
-    t0 = _direct_stages[0][2] if _direct_stages else time.time()
-    stage_events = [_stage(k, s, elapsed_ms=max(0, int((at - t0) * 1000)))
-                    for k, s, at in _direct_stages]
-    for ev in stage_events:
-        yield ev
+    for k, s, at in _direct_stages:
+        yield _stage(k, s, at=at)
     _artifact_bundle["resolved_intent"]["settings"] = _rerun_settings(
         ctx["settings"], ctx["bindings"], state["declared"])
     if direct.kind == direct_dispatch.FALL_BACK:
@@ -14492,6 +14513,7 @@ async def _rerun_stream(
             r for r in (ctx.get("refused_slots") or [])
             if isinstance(r, dict) and r.get("name") not in ctx["bindings"]
         ],
+        began=_t_stream,
     ):
         yield ev
     if _artifact_bundle.pop("_presentation_refused", None):
