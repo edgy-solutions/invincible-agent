@@ -1,14 +1,119 @@
 # invincible-agent helm chart — changelog
 
-## 0.4.106 — not yet cut
+## 0.4.107 — not yet cut
 
-**Opened after the 0.4.105 cut (`99b0133b`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.105 section. `Chart.yaml` stays at 0.4.105 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
+**Opened after the 0.4.106 cut (`cbaa2ec9`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.106 section. `Chart.yaml` stays at 0.4.106 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
 
-**Landed since 0.4.105, in the order they land.** Each merges at a head that carries its reviewer's approval.
+**Landed since 0.4.106, in the order they land.** Each merges at a head that carries its reviewer's approval.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
-| | #930 | at merge | sdk | Pin iagent-mesh v0.9.35 across the fleet (`meshSdkVersion: "v0.9.35"`) |
+| 1 | #933 | `112f82e0` | sdk-linux | The newest answer in a fold is read through the SDK, for its owner (behaviour change) |
+| 2 | #937 | `248d8018` | sdk-linux | Engine E drops the tool that ran any Cypher it was given |
+| 3 | #944 | `f012a4ec` | 01 | ADR-0055 amendments; the docs corpus regenerated |
+| | #946 | at merge | 01 | Keycloak declares hostname v2 only, and a seal refuses v1 options |
+
+- **Keycloak hostname v2 only (#946).** Keycloak 26 logs and ignores the hostname v1 options (`KC_HOSTNAME_STRICT_BACKCHANNEL`, `_URL`, `_ADMIN_URL`, `_PATH`, `_PORT`, `_STRICT_HTTPS`). A comment above `keycloak.env` in `values-sandbox.yaml` now says the chart declares v2 only, and that back-channel behaviour is `KC_HOSTNAME_BACKCHANNEL_DYNAMIC`. A new seal, `tests/security/test_keycloak_declares_no_hostname_v1_option.py`, refuses a v1 key under `keycloak.env` in any committed values file, and a `KC_` v1 env entry in any template. Rendered effect: none, because the values edit is a comment.
+
+## 0.4.106 — 2026-12-24
+
+**0.4.106 is 0.4.105 (`a6a1d81f`) plus the 56 merges below, `a6a1d81f..78dc9367`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered the cut on 2026-12-24 to carry the registrar fix (#956): on 0.4.104 the registrar refused every presentation registration, so engine-f could not start on that release.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+| 1 | #885 | `981f1e71` | fin | A built-in names the module that computed it, at its version (ADR-0053 §5) |
+| 2 | #890 | `a7b26ab7` | fin | ADR-0052's status table and ADR-0045's header, re-read from the code |
+| 3 | #907 | `9e0695eb` | fin | A built-in with no module, a lookup and a drill page send no method_module |
+| 4 | #893 | `ae5e832d` | sdk | Registrar: one plain line when a registration re-embedded rows after a served-model swap |
+| 5 | #886 | `35d829b6` | Lane 74 | ADR-0038 stage 2's missing seal: the trace shape refuses an unknown slot |
+| 6 | #899 | `d525b590` | sdk | Census: list the registrar's catalogue emit as a ruled direct call |
+| 7 | #887 | `5cf8aa71` | sdk | ADR-0014: refuse a complete dataset URN in engine source |
+| 8 | #904 | `309a9396` | Lane 1 | Register the two Linux lanes under the ids they committed as |
+| 9 | #905 | `60b77de3` | Lane 1 | Make the pre-push hook executable in the index |
+| 10 | #908 | `41326de9` | sdk-linux | The graph adapter moves to agent_fleet/utils |
+| 11 | #910 | `b1bff425` | sdk-linux | engine-o asks Neo4j whether it is up through the SDK |
+| 12 | #914 | `709828b8` | build-linux | The contributors guide refuses a prose cite outside backticks |
+| 13 | #917 | `8e0a0c28` | build-linux | The PDP-503 seal loads the executor by path, not as main |
+| 14 | #889 | `657d31f9` | build-linux | ADR-0065 C: a lifecycle status carries exactly one as-of; seal both records to the Part |
+| 15 | #901 | `2d43a431` | build-linux | Correct three stale ADR headers: 0057, 0062 and 0004 |
+| 16 | #895 | `39bbbde7` | saf | ADR-0035: section 6 is contingent on ADR-0034; sections 5 and 7 stand |
+| 17 | #913 | `22b148e8` | sdk-linux | The enumerate provider lookup reads through the SDK |
+| 18 | #902 | `27e17871` | build-linux | Amend ADR-0003, 0005 and 0015 to what master does (draft for ruling) |
+| 19 | #915 | `a60d288e` | sdk-linux | Neo4jGraph answers class_edges ahead of the SDK pin |
+| 20 | #891 | `42ec00b9` | saf | ADR-0027: the Rollout describes approvals through the decision ledger |
+| 21 | #896 | `e0884f62` | saf | ADR-0036: composition moved to load time; the ADR follows on the site |
+| 22 | #897 | `12efa9ec` | saf | ADR-0054 slice 1: derive the store population and read one declaration file |
+| 23 | #930 | `b45d7875` | sdk | Pin iagent-mesh v0.9.35 across the fleet (`meshSdkVersion: "v0.9.35"`) |
+| 24 | #924 | `a952c8aa` | build-linux | An ADR's code cite resolves, and names a definition, not a line |
+| 25 | #925 | `e0149cc0` | build-linux | A graph reader for the fixed walks, wired to nothing (page B step 3) |
+| 26 | #926 | `01dd2594` | build-linux | Tests that run the finance engine over its seed take the program from the seed |
+| 27 | #927 | `2e354797` | build-linux | The workflow interview's core can author a two-person decision (ADR-0029 slice 2, not reachable yet) |
+| 28 | #931 | `998f6af6` | build-linux | An observer's view and its audit record are two objects (ADR-0029 slice 3) |
+| 29 | #928 | `e42ec2b2` | build-linux | BEHAVIOUR CHANGE: a re-run is held when the method behind the stored answer changed |
+| 30 | #934 | `6ac0bf2d` | build-linux | A step whose exclusion cannot be filled in fails (BEHAVIOUR CHANGE) |
+| 31 | #936 | `c12721c5` | build-linux | An exclusion written without its braces fails the step (BEHAVIOUR CHANGE) |
+| 32 | #921 | `7bd4cd56` | fin | BEHAVIOUR CHANGE: a CDRL names the version of the module that computed a built-in |
+| 33 | #935 | `aa4cd1ae` | sdk | Registrar /health asks the graph through MeshGraph.store_answers |
+| 34 | #916 | `8a9c3b5d` | Lane 74 | Precedence, page B step 4: a pure function over readable pieces |
+| 35 | #939 | `15b5ffbc` | build-linux | Every cost answer names its method and that method's version |
+| 36 | #945 | `fd165606` | build-linux | The malformed-cursor test no longer races the ingest watchdog |
+| 37 | #947 | `70b31889` | build-linux | A derived episode serves the id CM gives the same fault (ADR-0067 ruling 2, era 1) |
+| 38 | #948 | `1f4b95cf` | build-linux | ADR-0006 cites its code by name, not by line number |
+| 39 | #949 | `575a25c8` | build-linux | ADR-0029 cites its code by name, not by line number |
+| 40 | #906 | `a27d3d75` | saf | BEHAVIOUR CHANGE: grant sync refuses a run with no approved-grant ledger unless declared absent |
+| 41 | #950 | `2c4a1f5e` | build-linux | ADR-0054 cites its code by name, not by line number |
+| 42 | #952 | `ba2d3aaa` | build-linux | ADR-0039 cites its code by name, not by line number |
+| 43 | #953 | `3be43c8c` | build-linux | ADR-0060 cites its code by name, not by line number |
+| 44 | #955 | `1e6cd167` | build-linux | ADR-0016 cites its code by name, not by line number |
+| 45 | #956 | `aeb539ed` | sdk-linux | Registrar: a presentation registers again (no endpoint_url in its row, instead of a None the SDK writer refuses) |
+| 46 | #911 | `0aca7674` | sdk-linux | Neo4jRouteReads: the SDK's route reads over Neo4j |
+| 47 | #912 | `d238a1fc` | sdk-linux | The ask's two owner checks go through the SDK's MeshArtifacts |
+| 48 | #909 | `d0f37645` | sdk-linux | The export read goes through the SDK's MeshArtifacts, owner only |
+| 49 | #919 | `14930c2c` | sdk-linux | Engine O reads its own schema as itself: three reads through MeshGraph |
+| 50 | #922 | `cd3f1892` | sdk-linux | An ancestor the caller may not see leaves every class chain (behaviour change) |
+| 51 | #957 | `8db8fe31` | sdk-linux | Class map: run the SDK's own class_edges check on Neo4jGraph |
+| 52 | #943 | `cfa004d8` | sdk-linux | A verb on a class the caller may not see leaves /resolve's input pool before ranking (behaviour change) |
+| 53 | #942 | `682aeefb` | Lane 1 | Prime: count triples at the service the dataset serves queries at (the 405) |
+| 54 | #958 | `e38e53eb` | fin | ADR-0052 row 5 reads met in part (docs only) |
+| 55 | #954 | `0172aae4` | build-linux | ADR-0067 says what is built, as of today |
+| 56 | #951 | `78dc9367` | build-linux | ADR-0055 cites its code by name, not by line number |
+
+**Cortex:** unchanged from 0.4.105: cortex-ui master at `e8d9aed1` (#85), index `3e8533e0`.
+
+**Before the roll:** roll-linux shows Chris the rendered diff against the live release (chart 0.4.104) and rolls only on his yes. Just before the roll, the sandbox holder checks for Restate invocations suspended on or past an `excludes` step from a definition the repo does not ship (#934, #936); that read needs Chris's word. 0.4.106 adds no chart template change and no Topaz manifest change, and #930's capability row needs no Topaz load. A grant sync run from a tree that contains #906 needs the approved-grant ledger, or a declared `GRANT_SYNC_LEDGER=absent`; without either it exits 5 and applies nothing.
+
+**After the roll:** the six-leg check; engine-f ready; no refused `mesh:rendersAs` writes in the registrar's log; the nine presentations whose `rendersAs` edge 0.4.104's failed registrations left out register again. The after-roll work left over from 0.4.104 runs on this release: perf's six asks, fin's #796 list, the #932 and #929 runs, and saf's figures query. Then word to perf, cortex, fin, saf and OpenDDIL lane 02.
+
+**Upgrade notes:** every pod restarts on the chart bump. `domainBroker.meshSdkVersion` and seventeen pyprojects move to iagent-mesh v0.9.35 (#930). #889 changes the product-structure ontology. The first prime after the roll still reloads every domain, because no domain's record has a count yet (#942); the skip takes effect from the second prime. With the skip working, a domain whose files and loader are unchanged is no longer reloaded, so a roll no longer refills a lost or stale Weaviate `OntologyClass` collection. Cost answers stored before #939 name no method version, so they re-run unchecked; after a version bump, a stored answer computed by the older version is held (#928). Engine O answers a caller who may not see a class differently: the class leaves class chains (#922) and `/resolve`'s input pool (#943).
+
+**Not in 0.4.106:** #946 (a seal that Keycloak declares no hostname v1 option), which waits on Chris.
+
+- **A presentation registers again** (sdk-linux, #956). A presentation has no endpoint, so the registrar held `None` for its `endpoint_url` and put it in the Weaviate `Predicate` row. The SDK's vectors writer, in use there since #852, refuses `None`, so every presentation registration answered 503 and engine-f never became ready. `upsert_weaviate_predicate_row` now adds `endpoint_url` only when there is one, which is what the old insert stored and what the Neo4j edge already does. Engine rows are unchanged.
+
+- **Grant sync refuses a run with no approved-grant ledger** (saf, #906). BEHAVIOUR CHANGE. A run without the ledger wrote revoked committed grants back and pruned approvals not yet committed. `policy/sync/grant_sync.py` now exits 5, applying and pruning nothing, when the ledger connection is unset, unless `GRANT_SYNC_LEDGER=absent` declares the committed-policy-only run; the run then says so.
+
+- **Engine O keeps what a caller may not see out of its class reads** (sdk-linux, #922 and #943). BEHAVIOUR CHANGES. An ancestor the caller may not see leaves every class chain: the `/classify_predicate` prompt, the `class_chain` that `/resolve_instance` and `/fill_slots` read, and the most-specific-class step (#922). A verb whose input class the caller may not see leaves `/resolve`'s input pool before ranking, so it is not named, counted or scored, and the next verb above the floor may ground the question instead (#943). When the authorizer cannot answer, more requests to these routes get a 503: a chain read gets a 503, not a shorter chain (#922), and `/resolve` gets a 503 even when no verb reaches the floor (#943).
+
+- **Engine O's reads go through the SDK** (sdk-linux, #908, #910, #911, #912, #909, #913, #915, #919, #957). The graph adapter moves to `agent_fleet/utils`; Neo4j health, the enumerate provider lookup, the route reads, the ask's two owner checks, the export read (owner only) and engine O's own schema reads go through the SDK's interfaces. `Neo4jGraph.class_edges` answers ahead of the pin and now runs the SDK's own contract check (#957).
+
+- **A re-run is held when the method behind the stored answer changed** (build-linux, #928). BEHAVIOUR CHANGE. After a hold the person has to ask the question again: the held re-run is stored as a re-run of the original, so the original can no longer be re-run. With **every cost answer names its method and that method's version** (build-linux, #939) and **a built-in names the module that computed it** (fin, #885).
+
+- **A CDRL names the version of the module that computed a built-in** (fin, #921). BEHAVIOUR CHANGE to what an export contains: CDRL file content and `cells_sha256` change. A built-in's method carries its module's version and, under a new `module` key, the module's name; the Methods sheet gains a sixth column, `module`, at the end. A built-in that sends no `method_module` stays at `builtin`.
+
+- **A step whose exclusion cannot be filled in fails** (build-linux, #934), and **an exclusion written without its braces fails the step** (build-linux, #936). BEHAVIOUR CHANGES: the step fails where it used to go on. A definition that names a person outright also fails if the id starts with one of the run's own words and a dot (`trigger.`, `outputs.`, `case.`, `definition.`, `input.`).
+
+- **A derived episode serves the id CM gives the same fault** (build-linux, #947). BEHAVIOUR CHANGE to a served value. A case opened by an event that carries no episode id now serves a uuid5 over the trigger's `episode` facts in order, instead of an `ep-` key. Origin confirmations move to the new form too. **New refusals:** an event that would open a case, carries no id, and has a value the id cannot be derived from is refused (422 `payload_refused_by_trigger` at the door, 400 from the runner), and no case opens. A repeat that attaches to an open case is not refused.
+
+- **The prime counts triples at the service the dataset serves queries at** (Lane 1, #942). `setup/prime_databases.py` posted its count to `/{ds}/query`, which the deployed dataset refuses (405), so every count read None, no domain was attestable and every prime reloaded all ten domains. It now posts to `/{ds}/sparql`, the service the chart's `JENA_SPARQL_ENDPOINT` names.
+
+- **The fleet pins `iagent-mesh` v0.9.35** (sdk, #930). Seventeen pyprojects, their locks and `domainBroker.meshSdkVersion` move from v0.9.34. The capability map gains one row under `protocols:`.
+
+- **The registrar's /health asks the graph through the SDK** (sdk, #935), and **one plain line when a registration re-embedded rows after a served-model swap** (sdk, #893).
+
+- **ADR-0065 C: a lifecycle status carries exactly one as-of** (build-linux, #889). Changes `setup/ontologies/product_structure_extension.ttl`, which reaches the cluster with the next ontology refresh.
+
+**Known issues:**
+- **A question with several parts is routed to one action**, as in 0.4.105.
 
 ## 0.4.105 — 2026-12-23
 
@@ -47,9 +152,9 @@
 
 - **The ontology declares the document, STEP AP242 and DXF kinds' output classes** (Lane 1, #881; the architect via Chris, ordered 2026-12-22). `setup/ontologies/mesh_system.ttl` declares `mesh:GeneralDocumentArtifact` under `mesh:PDFArtifact`, beside its two siblings, and `mesh:StepAp242Artifact` and `mesh:DxfArtifact` under `mesh:CADArtifact`: the three classes doc-tools' `document`, `step-ap242` and `dxf` rows name as outputs. The CAD placement follows the file format and was not measured: no sensor reads CAD drops today, so neither kind has a running path. Ontology only, and no chart values change. The classes reach the cluster with the next ontology refresh, which waits for its own authorization.
 
-- **cortex-ui re-pinned to master at `e8d9aed1`** (Lane 1, #882; the architect via Chris, ordered 2026-12-22, last in 0.4.105). `global.imageDigests` pins `ghcr.io/edgy-solutions/cortex-ui/frontend` to `sha256:3e8533e0…` (was `48ba7cd8…` at `0b348076`), and the tag row records the full sha. It brings cortex-ui #84 (a task's state is the wire's `HumanTask.status`) and #85 (a settled task stores the verb that settled it). The range changes no Dockerfile, entrypoint, package or workflow file, and no `import.meta.env` read. The cortexUi pod restarts on the roll that carries it.
+- **cortex-ui re-pinned to master at `e8d9aed1`** (Lane 1, #882; the architect via Chris, ordered 2026-12-22, ninth of twelve in 0.4.105). `global.imageDigests` pins `ghcr.io/edgy-solutions/cortex-ui/frontend` to `sha256:3e8533e0…` (was `48ba7cd8…` at `0b348076`), and the tag row records the full sha. It brings cortex-ui #84 (a task's state is the wire's `HumanTask.status`) and #85 (a settled task stores the verb that settled it). The range changes no Dockerfile, entrypoint, package or workflow file, and no `import.meta.env` read. The cortexUi pod restarts on the roll that carries it.
 
-- **The registrar makes one embedding request at start** (sdk, #879; the architect via Chris, 2026-12-21 and 2026-12-22; the SDK lane's third review nit on #863). A registration that reuses every stored vector never embeds, so the process never learned which model the endpoint serves and reused on the key alone. The registrar now sends one short embedding request when it starts, off the event loop, waits at most five seconds, and never stops the start if the endpoint does not answer; a failure is logged by its class name only. **What changes for an operator:** each registrar start costs one embedding request, and after the endpoint's served model changes, the next registration re-embeds every row that records a different served model. Rows that record none are untouched; the one-time re-embed for those is not built and waits for its own word. No chart values change.
+- **The registrar makes one embedding request at start** (sdk, #879; the architect via Chris, 2026-12-21 and 2026-12-22; the SDK lane's third review nit on #863). A registration that reuses every stored vector never embeds, so the process never learned which model the endpoint serves and reused on the key alone. The registrar now sends one short embedding request when it starts, off the event loop, with a five-second timeout on each phase of the request (httpx applies it per phase, so the whole wait can be longer; #893 corrected the code comment), and never stops the start if the endpoint does not answer; a failure is logged by its class name only. **What changes for an operator:** each registrar start costs one embedding request, and after the endpoint's served model changes, the next registration re-embeds every row that records a different served model. Rows that record none are untouched; the one-time re-embed for those is not built and waits for its own word. No chart values change.
 
 - **The fleet pins `iagent-mesh` v0.9.34** (sdk, #884; the architect via Chris, 2026-12-22, third in the 0.4.105 order). Seventeen pyprojects, their locks and `domainBroker.meshSdkVersion` move from v0.9.33; every lock resolves to the commit the tag names. The graph adapter defines the three reads 0.9.34 adds (`ancestors_batch`, `not_offered`, `labels_for`), person-only, and no route calls them yet. The capability map lists the three interfaces 0.9.34 adds. No engine returns anything different.
 

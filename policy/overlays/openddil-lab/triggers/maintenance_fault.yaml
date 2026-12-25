@@ -14,7 +14,8 @@ key: event_id
 episode: [asset_id, fault.item, fault.fault_code]
 
 # THE EPISODE'S NAME IS THE DETECTOR'S: the case serves the id OpenDDIL carries for it. An event
-# without one is served the episode key above, marked `episode_id_source: derived`.
+# without one is served the id CM's rule gives the `episode` facts above, in that order, marked
+# `episode_id_source: derived`. The order is part of the id: do not change it.
 episode_id: openddil_episode_id
 
 # THE CASE'S `received` ROW IS LABELLED HERE (architect, 2026-11-08): the runner stamps this on the
