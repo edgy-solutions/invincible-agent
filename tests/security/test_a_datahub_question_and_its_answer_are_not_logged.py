@@ -281,6 +281,18 @@ def test_find_tools_says_why_and_not_what(datahub, known_schema, monkeypatch, ca
     clean(logged)
 
 
+@pytest.mark.parametrize("errors", [None, []])
+def test_find_tools_keeps_the_tools_when_the_errors_key_is_empty(datahub, known_schema, capfd, caplog, errors):
+    """GraphQL lets a server send the key with nothing in it: that is an answer, not a refusal."""
+    tool = {"entity": {"urn": "urn:li:zq-tool", "properties": {"name": "zq-tool"}}}
+    datahub.answer = {"errors": errors, "data": {"searchAcrossEntities": {"searchResults": [tool]}}}
+    reply, logged = call(capfd, caplog, "/find_tools", ontology_uri="http://zq-ontology/#Part")
+    assert [t["name"] for t in reply.json()["tools"]] == ["zq-tool"], reply.json()
+    assert "error" not in reply.json()
+    assert "GraphQL errors" not in logged
+    clean(logged)
+
+
 def test_resolve_instance_says_why_and_not_what(datahub, monkeypatch, capfd, caplog):
     datahub.answer = REFUSED
     reply, logged = call(capfd, caplog, "/resolve_instance", {"identifier": "zq_named"})

@@ -1372,7 +1372,7 @@ async def find_tools(ontology_uri: str):
             data = resp.json()
 
             # Check for GraphQL-level errors
-            if "errors" in data:
+            if data.get("errors"):
                 logger.error("DataHub GraphQL errors for /find_tools ontology_uri sha8=%s: %s",
                              sha8(ontology_uri), _errors_said(data["errors"]))
 
