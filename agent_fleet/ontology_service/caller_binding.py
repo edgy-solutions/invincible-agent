@@ -41,6 +41,11 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Callable, Iterable, Mapping, Optional
 
+try:
+    from agent_fleet.utils.failure_text import failure
+except ImportError:  # the engine image is flat
+    from utils.failure_text import failure  # type: ignore[no-redef]
+
 logger = logging.getLogger(__name__)
 
 #: The ONE domain sent downstream when the caller holds none. It can never be a real domain
@@ -132,7 +137,7 @@ def load_delegates(path: Optional[str] = None) -> dict[str, frozenset[str]]:
             out.setdefault(svc.strip(), set()).update(r for r in routes if r in DELEGATE_ROUTES)
         return {k: frozenset(v) for k, v in out.items()}
     except Exception as exc:  # noqa: BLE001 -- fail closed
-        logger.error("%s unreadable, failing closed (no delegate): %s", path, exc)
+        logger.error("%s unreadable, failing closed (no delegate): %s", path, failure(exc))
         return {}
 
 
