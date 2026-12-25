@@ -140,8 +140,6 @@ ADR-0051-sustainment-safety-the-mesh-drafts-a-risk-and-refuses-to-accept-it.md	t
 ADR-0051-sustainment-safety-the-mesh-drafts-a-risk-and-refuses-to-accept-it.md	tests/test_task_verbs_by_kind.py:76	2
 ADR-0051-sustainment-safety-the-mesh-drafts-a-risk-and-refuses-to-accept-it.md	topaz-configmap.yaml:226	1
 ADR-0051-sustainment-safety-the-mesh-drafts-a-risk-and-refuses-to-accept-it.md	values.yaml:666	1
-ADR-0055-archetypes-are-packages-and-an-absence-is-a-declared-fact.md	agent_fleet/presentation_agent/main.py:474	1
-ADR-0055-archetypes-are-packages-and-an-absence-is-a-declared-fact.md	main.py:474	1
 ADR-0056-fracas-phase-1-what-failed-on-this-part-across-programs.md	setup/ontologies/safety_extension.ttl:128	1
 ADR-0063-field-kinds-from-openddil.md	agent_fleet/restate_analyst/workflow_runner.py:284,299	1
 ADR-0063-field-kinds-from-openddil.md	agent_fleet/safety_agent/entities.py:110	1
