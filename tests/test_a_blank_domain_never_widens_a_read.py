@@ -185,6 +185,7 @@ def test_a_legacy_table_with_a_blank_domain_is_not_classified_from_another_one(
 
 def test_control_a_legacy_table_with_a_domain_still_falls_back_to_the_graph(
         ontology_main, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("TOPAZ_DIRECTORY_URL", "http://directory.invalid")  # never called: the grant is stubbed
     _reply, graph_reads = _classify_table(ontology_main, monkeypatch, "SUSTAINMENT")
     assert graph_reads == ["SUSTAINMENT"]
 

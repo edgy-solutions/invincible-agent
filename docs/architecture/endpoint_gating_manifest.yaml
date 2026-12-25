@@ -163,7 +163,7 @@ services:
         justification: "ANCHOR (highest severity): bulk-enumerates every class uri/label/definition for a domain via raw SPARQL; no can_view; identity field ignored. The Slice-2 finding. Must become can_view-applying before the store is repopulated (empty store currently masks the leak)."
       - method: POST
         path: /classify_legacy_table
-        identity: "verified caller (bound), the service itself; the body's domain only narrows its grant"
+        identity: "verified caller (bound); a drop's run is held to the person it names, through a declared delegation, a run with no person to the service itself; the body's domain only narrows"
         gate: "domain-scope + can_view on each candidate class (flag-gated)"
         exposes: gated-content
         consumers: [dagster/doc-tools]

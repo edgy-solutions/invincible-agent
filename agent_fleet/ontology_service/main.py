@@ -5041,6 +5041,17 @@ def _legacy_table_refusal(status: int, error: str, reason: str, message: str) ->
     return HTTPException(status_code=status, detail={"error": error, "reason": reason, "message": message})
 
 
+#: Every reason a verified caller's run is refused for. The record repeats a word on this list, and no other.
+_LEGACY_TABLE_REFUSALS = frozenset({
+    "no_person_named", "person_without_drop", "person_calls_as_themself", "run_not_stated", "blank_domain",
+    "no_delegation", "no_grant", "delegates_unreadable", "service_domains_unreadable", "grant_lookup_failed"})
+
+
+def _legacy_table_reason(refused: HTTPException) -> str:
+    said = refused.detail.get("reason")
+    return said if said in _LEGACY_TABLE_REFUSALS else "unlisted"
+
+
 def _legacy_table_path(request: LegacyTableDossier, binding) -> str:
     """Which rule holds this run: "delegated" (a person's drop), "pipeline" (a service's run with no
     person behind it) or "own" (a person on their own token). The run says which; it is never guessed,
@@ -5093,8 +5104,9 @@ def _legacy_table_domain(asked: str, path: str, binding) -> str:
     if path == "pipeline":
         try:
             held = _caller_binding.read_service_domains(binding.subject)
-        except Exception as exc:  # noqa: BLE001 -- fail closed; log the type only, no values
-            _bind_log.warning("service classify domains not read (%s)", type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 -- fail closed; no path and no content on the log
+            _bind_log.warning("service classify domains not read: %s",
+                              failure(exc, "ENGINE_O_SERVICE_DOMAINS_FILE"))
             raise _legacy_table_refusal(503, "authorization_unavailable", "service_domains_unreadable",
                                         "the service's domains could not be read") from None
         name = asked.strip().upper()
@@ -5110,7 +5122,11 @@ def _legacy_table_domain(asked: str, path: str, binding) -> str:
                 "candidates": [],
             },
         })
-    if binding.lookup_failed:
+    # `entitled_domains` answers "none" when no directory is configured; here that is no answer at all.
+    unset = not os.getenv("TOPAZ_DIRECTORY_URL", "").strip()
+    if unset:
+        _bind_log.warning("grant lookup not made: no address setting=TOPAZ_DIRECTORY_URL")
+    if unset or binding.lookup_failed:
         raise _legacy_table_refusal(503, "authorization_unavailable", "grant_lookup_failed",
                                     "the directory could not be asked which domains are held")
     if binding.grants[0] == _caller_binding.NO_GRANT:
@@ -5127,6 +5143,19 @@ def _legacy_table_domain(asked: str, path: str, binding) -> str:
     return binding.grants[0]
 
 
+def _record_legacy_table(request: LegacyTableDossier, binding, outcome: str) -> None:
+    """One line per run of a verified caller, let in or refused: the path the run stated, the service,
+    the person, and what came of it. `person` is %r: on a refused drop it is an unverified statement,
+    and quoting it means no value can end the line. The domain is a hash of what was asked."""
+    own = binding.kind == _caller_binding.PERSON and not binding.via
+    _delegation_audit_logger.info(
+        "legacy table route=classify_legacy_table path=%s service=%s person=%r outcome=%s domain_sha8=%s",
+        "own" if own else {"drop": "delegated", "pipeline": "pipeline"}.get(request.run, ""),
+        "" if own else binding.via or binding.subject,
+        binding.subject if own else request.on_behalf_of.strip(), outcome,
+        sha8(request.domain.strip().upper()))
+
+
 @app.post("/classify_legacy_table", response_model=TableClassificationResponse)
 async def classify_legacy_table(request: LegacyTableDossier) -> TableClassificationResponse:
     """
@@ -5137,15 +5166,19 @@ async def classify_legacy_table(request: LegacyTableDossier) -> TableClassificat
     delegation. A run with nobody behind it is held to the service's row in
     `policy/service_classify_domains.yaml` and to the classes the service itself may see. The run says
     which it is (the architect, 2026-12-25). A run outside its domains is refused with a reason,
-    before any read: an answer of "no class" is only ever about the table.
+    before any read. An answer of "no class" is about the 15 classes nearest to the table: withheld
+    classes count toward the 15, so "no class" does not mean that no class matches.
     """
     _, binding = await _bound(request, route="classify_legacy_table", email_field=None,
                               grant_field=None, asked=[request.domain], delegate_field="on_behalf_of")
-    path = _legacy_table_path(request, binding)
-    domain = _legacy_table_domain(request.domain, path, binding)
-    _delegation_audit_logger.info("legacy table route=classify_legacy_table path=%s service=%s person=%r",
-                                  path, binding.via or (binding.subject if path == "pipeline" else ""),
-                                  "" if path == "pipeline" else binding.subject)
+    try:
+        path = _legacy_table_path(request, binding)
+        domain = _legacy_table_domain(request.domain, path, binding)
+    except HTTPException as refused:
+        if binding.subject:  # nobody to name on a 401
+            _record_legacy_table(request, binding, _legacy_table_reason(refused))
+        raise
+    _record_legacy_table(request, binding, "accepted")
 
     # 1. Search for candidates in Weaviate using the table name/metadata
     query_text = f"{request.table_name} {request.dba_comments}"

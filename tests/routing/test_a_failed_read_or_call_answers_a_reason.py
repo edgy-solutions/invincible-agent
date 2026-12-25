@@ -21,6 +21,7 @@ from fastapi import HTTPException
 from neo4j.exceptions import ServiceUnavailable
 
 from agent_fleet.ontology_service import main as eo
+from agent_fleet.ontology_service.caller_binding import Binding
 from agent_fleet.utils.failure_text import read_failure, sha8
 from agent_fleet.utils.mesh_vectors import WeaviateVectors
 from iagent_mesh.interfaces import Initiator
@@ -53,12 +54,13 @@ class _Dead:
 @pytest.fixture
 def dead(monkeypatch):
     async def bound(request, **_):
-        return request, None
+        return request, Binding(ANA, "person", ("MAINTENANCE",), "absent")
 
     async def classes(*_, **__):
         return [dict(c) for c in A_CLASS]
 
     monkeypatch.setattr(eo, "_bound", bound)
+    monkeypatch.setenv("TOPAZ_DIRECTORY_URL", "http://directory.invalid")
     monkeypatch.setattr(eo, "_NEO4J_DRIVER", _Dead())
     monkeypatch.setattr(eo, "b", _Dead())
     monkeypatch.setattr(eo, "weaviate_hybrid_search", classes)

@@ -115,18 +115,14 @@ _DOOR = "engine-o"
 def read_delegates(path: Optional[str] = None) -> dict[str, frozenset[str]]:
     """Service -> the routes it may call on a person's behalf: the rows with ``door: engine-o`` in
     the delegates file. Read ON EVERY CALL from env ENGINE_O_DELEGATES_FILE, default
-    ``/app/policy/gateway_delegates.yaml``. Rows of any other door are ignored. An absent file is
-    ``{}`` and a warning. Unreadable YAML, a wrong shape, a malformed row or a missing yaml module
-    is an error on the log and raises, so a route can tell it from "no row"."""
+    ``/app/policy/gateway_delegates.yaml``. Rows of any other door are ignored. An absent file is a
+    warning, and unreadable YAML, a wrong shape, a malformed row or a missing yaml module an error on
+    the log. Each raises, so a route can tell it from "no row"."""
     path = path or os.environ.get("ENGINE_O_DELEGATES_FILE") or "/app/policy/gateway_delegates.yaml"
     try:
         import yaml  # noqa: PLC0415 -- lazy: the module stays stdlib-only
-        try:
-            with open(path, encoding="utf-8") as fh:
-                parsed = yaml.safe_load(fh)
-        except FileNotFoundError:
-            logger.warning("%s is absent: an absent file is an empty list (no delegate)", path)
-            return {}
+        with open(path, encoding="utf-8") as fh:
+            parsed = yaml.safe_load(fh)
         rows = parsed.get("gateway_delegates") if isinstance(parsed, dict) else None
         if not isinstance(rows, list):
             raise ValueError("top level is not a mapping with a `gateway_delegates` list")
@@ -142,8 +138,12 @@ def read_delegates(path: Optional[str] = None) -> dict[str, frozenset[str]]:
                 raise ValueError(f"row {i}: `service` is not a non-empty string or `routes` is not a list of strings")
             out.setdefault(svc.strip(), set()).update(r for r in routes if r in DELEGATE_ROUTES)
         return {k: frozenset(v) for k, v in out.items()}
+    except FileNotFoundError as exc:
+        logger.warning("%s is absent (no delegate): %s", path, failure(exc, "ENGINE_O_DELEGATES_FILE"))
+        raise
     except Exception as exc:
-        logger.error("%s unreadable, failing closed (no delegate): %s", path, failure(exc))
+        logger.error("%s unreadable, failing closed (no delegate): %s", path,
+                     failure(exc, "ENGINE_O_DELEGATES_FILE"))
         raise
 
 

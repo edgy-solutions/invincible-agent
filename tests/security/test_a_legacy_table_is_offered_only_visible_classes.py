@@ -12,7 +12,9 @@ the directory's and the authorizer's answers replaced.
 from __future__ import annotations
 
 import ast
+import inspect
 import logging
+import re
 import types
 from pathlib import Path
 
@@ -22,6 +24,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from agent_fleet.ontology_service import main as eo
+from agent_fleet.utils.failure_text import sha8
 from tests._helpers import verified_caller
 
 SERVICE, ALICE = "svc:doc-tools", "alice@example.com"
@@ -39,6 +42,7 @@ class Rig:
                       "ENGINE_O_SERVICE_DOMAINS_FILE": tmp_path / "domains.yaml"}
         for env, path in self.files.items():
             monkeypatch.setenv(env, str(path))
+        monkeypatch.setenv("TOPAZ_DIRECTORY_URL", "http://directory.invalid")
         self.delegate("classify_legacy_table")
         self.may_classify(HELD)
         self.pool, self.graph = [OPEN, SHUT, ALSO_OPEN], []
@@ -102,6 +106,15 @@ class Rig:
 @pytest.fixture()
 def rig(monkeypatch, tmp_path):
     return Rig(monkeypatch, tmp_path)
+
+
+@pytest.fixture()
+def bound(caplog):
+    lg = logging.getLogger("engine-o.caller_binding")
+    lg.addHandler(caplog.handler)                  # the logger does not propagate: attach, then detach
+    caplog.set_level(logging.WARNING, logger=lg.name)
+    yield lambda: [r.getMessage() for r in caplog.records if r.name == lg.name]
+    lg.removeHandler(caplog.handler)
 
 
 def _refused_with(reply, status, reason):
@@ -330,11 +343,36 @@ def test_a_directory_that_cannot_answer_is_a_503_and_not_a_missing_grant(rig, fa
     assert rig.post(PIPELINE).status_code == 200            # its domains are not the directory's
 
 
-@pytest.mark.parametrize("text", [": : not yaml [", "- a list", "gateway_delegates: x", "gateway_delegates: [row]"])
-def test_delegation_rows_that_cannot_be_read_are_a_503_and_not_a_missing_row(rig, text):
-    rig.files["ENGINE_O_DELEGATES_FILE"].write_text(text)
+@pytest.mark.parametrize("address", [None, "", "  "], ids=["unset", "empty", "blank"])
+def test_a_directory_with_no_address_is_a_503_and_not_a_missing_grant(rig, bound, address):
+    """`entitled_domains` answers that nobody holds anything when it has no address to ask."""
+    def _set():
+        if address is None:
+            rig.monkeypatch.delenv("TOPAZ_DIRECTORY_URL")
+        else:
+            rig.monkeypatch.setenv("TOPAZ_DIRECTORY_URL", address)
+
+    rig.monkeypatch.setattr(eo, "_held_domains_of", lambda _s: frozenset())
+    _refused_with(rig.post(DROP), 403, "no_grant")          # read whole, and it grants nothing
+    _set()
+    detail = _refused_with(rig.post(DROP), 503, "grant_lookup_failed")
+    assert detail["error"] == "authorization_unavailable" and rig.nothing_was_read()
+    assert bound() == ["grant lookup not made: no address setting=TOPAZ_DIRECTORY_URL"]
+    assert rig.post(PIPELINE).status_code == 200            # its domains are not the directory's
+    rig.caller.as_(ALICE)
+    _refused_with(rig.post({}), 503, "grant_lookup_failed")
+
+
+@pytest.mark.parametrize("text", [None, ": : not yaml [", "- a list", "gateway_delegates: x",
+                                  "gateway_delegates: [row]"],
+                         ids=["absent", "yaml", "list", "shape", "row"])
+def test_delegation_rows_that_cannot_be_read_are_a_503_and_not_a_missing_row(rig, caplog, text):
+    path = rig.files["ENGINE_O_DELEGATES_FILE"]
+    path.unlink() if text is None else path.write_text(text)
     detail = _refused_with(rig.post(DROP), 503, "delegates_unreadable")
     assert detail["error"] == "authorization_unavailable" and rig.nothing_was_read()
+    assert "reason=" in caplog.text and "setting=ENGINE_O_DELEGATES_FILE" in caplog.text
+    assert rig.post(PIPELINE).status_code == 200            # nobody to act for: the rows are not asked
 
 
 ROW_OK = {"service": SERVICE, "domains": [HELD], "granted_by": "seed", "ratified_by": "owner", "reason": "r"}
@@ -347,11 +385,16 @@ ROW_OK = {"service": SERVICE, "domains": [HELD], "granted_by": "seed", "ratified
         {**ROW_OK, "domains": [""]}, {**ROW_OK, "service": ALICE}, {"service": SERVICE, "domains": [HELD]})],
 ], ids=["absent", "empty", "yaml", "list", "shape", "row", "another grant", "domains", "blank domain",
         "a person", "no grantor"])
-def test_a_service_file_that_cannot_be_read_whole_is_a_503_and_not_a_missing_row(rig, content):
+def test_a_service_file_that_cannot_be_read_whole_is_a_503_and_not_a_missing_row(rig, bound, content):
     path = rig.files["ENGINE_O_SERVICE_DOMAINS_FILE"]
     path.unlink() if content is None else path.write_text(content)
-    detail = _refused_with(rig.post(), 503, "service_domains_unreadable")
+    r = rig.post()
+    detail = _refused_with(r, 503, "service_domains_unreadable")
     assert detail["error"] == "authorization_unavailable" and rig.nothing_was_read()
+    line = [m for m in bound() if m.startswith("service classify domains not read")]
+    assert len(line) == 1 and line[0].endswith(" setting=ENGINE_O_SERVICE_DOMAINS_FILE")
+    for held in (str(path), path.name, HELD, "RESTRICTED_PROGRAMS", "not yaml", "granted_by"):
+        assert held not in line[0] and held not in r.text, held
 
 
 def test_the_service_file_is_read_again_on_every_call(rig):
@@ -373,18 +416,84 @@ def record(caplog):
     lg.removeHandler(caplog.handler)
 
 
+def _line(path, service, person, outcome, domain=HELD):
+    return (f"legacy table route=classify_legacy_table path={path} service={service} person={person!r} "
+            f"outcome={outcome} domain_sha8={sha8(domain)}")
+
+
 @pytest.mark.parametrize("run, caller, line", [
-    (DROP, SERVICE, f"path=delegated service={SERVICE} person={ALICE!r}"),
-    (PIPELINE, SERVICE, f"path=pipeline service={SERVICE} person=''"),
-    ({}, ALICE, f"path=own service= person={ALICE!r}"),
+    (DROP, SERVICE, _line("delegated", SERVICE, ALICE, "accepted")),
+    (PIPELINE, SERVICE, _line("pipeline", SERVICE, "", "accepted")),
+    ({}, ALICE, _line("own", "", ALICE, "accepted")),
 ], ids=["drop", "pipeline", "own"])
 def test_the_record_names_the_path_and_each_identity_once(rig, record, run, caller, line):
     rig.caller.as_(caller)
     rig.post(run)
-    assert record() == [f"legacy table route=classify_legacy_table {line}"]
+    assert record() == [line]
+
+
+BOB = "bob@example.com"
+
+
+def _no_file(env):
+    return lambda rig: rig.files[env].unlink()
+
+
+@pytest.mark.parametrize("breaks, body, path, person, reason", [
+    (lambda rig: rig.delegate(), DROP, "delegated", ALICE, "no_delegation"),
+    (None, {**DROP, "domain": "FINANCE"}, "delegated", ALICE, "no_grant"),
+    (None, {**DROP, "on_behalf_of": BOB}, "delegated", BOB, "no_grant"),
+    (None, {**PIPELINE, "domain": "FINANCE"}, "pipeline", "", "no_grant"),
+    (None, {**DROP, "domain": " "}, "delegated", ALICE, "blank_domain"),
+    (None, {**PIPELINE, "domain": ""}, "pipeline", "", "blank_domain"),
+    (_no_file("ENGINE_O_DELEGATES_FILE"), DROP, "delegated", ALICE, "delegates_unreadable"),
+    (_no_file("ENGINE_O_SERVICE_DOMAINS_FILE"), PIPELINE, "pipeline", "", "service_domains_unreadable"),
+    (lambda rig: rig.monkeypatch.delenv("TOPAZ_DIRECTORY_URL"), DROP, "delegated", ALICE, "grant_lookup_failed"),
+    (None, {}, "", "", "run_not_stated"),
+    (None, {"run": "drop"}, "delegated", "", "no_person_named"),
+    (None, {**PIPELINE, "on_behalf_of": ALICE}, "pipeline", ALICE, "person_without_drop"),
+], ids=lambda v: v if isinstance(v, str) else "")
+def test_a_refused_run_is_recorded_with_its_reason(rig, record, breaks, body, path, person, reason):
+    if breaks:
+        breaks(rig)
+    r = rig.post({"run": None, **body})
+    assert r.status_code in (400, 403, 503) and r.json()["detail"]["reason"] == reason
+    assert record() == [_line(path, SERVICE, person, reason, body.get("domain", HELD).strip())]
+    assert "FINANCE" not in record()[0]
+
+
+def test_a_persons_refused_call_names_no_service(rig, record):
+    rig.caller.as_(ALICE)
+    rig.post(PIPELINE)
+    rig.post({}, domain="FINANCE")
+    assert record() == [_line("own", "", ALICE, "person_calls_as_themself"),
+                        _line("own", "", ALICE, "no_grant", "FINANCE")]
+
+
+def test_a_stated_name_cannot_end_the_line(rig, record):
+    rig.post({"run": "drop", "on_behalf_of": f"{ALICE}\nlegacy table route=forged"})
+    assert len(record()) == 1 and "\n" not in record()[0]
+
+
+def test_a_caller_nobody_verified_leaves_no_record(rig, record):
+    rig.monkeypatch.setattr(eo, "_current_caller", lambda: None)
+    assert rig.post().status_code == 401 and record() == []
 
 
 # one reader ------------------------------------------------------------------------------------------------
+
+
+def test_the_record_repeats_only_a_reason_on_the_list():
+    """Every reason the route can give is on it, and a word from anywhere else is not repeated."""
+    def said(reason):
+        return eo._legacy_table_reason(eo.HTTPException(status_code=400, detail={"reason": reason}))
+
+    assert {said(r) for r in eo._LEGACY_TABLE_REFUSALS} == eo._LEGACY_TABLE_REFUSALS
+    assert [said(r) for r in ("bolt://store.invalid", None, "")] == ["unlisted"] * 3
+    source = inspect.getsource(eo._legacy_table_path) + inspect.getsource(eo._legacy_table_domain)
+    given = set(re.findall(r'"reason": "(\w+)"', source)) | set(
+        re.findall(r'_legacy_table_refusal\(\d+, "\w+", "(\w+)"', source))
+    assert given == eo._LEGACY_TABLE_REFUSALS
 
 
 def test_only_this_route_reads_the_service_file():

@@ -8,6 +8,7 @@ tests/security/test_a_legacy_table_is_offered_only_visible_classes.py.
 from __future__ import annotations
 
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -131,3 +132,20 @@ def test_engine_o_reads_the_shipped_file(monkeypatch):
 def test_the_chart_copy_is_byte_equal_to_the_policy_file():
     copy = _REPO / "helm" / "invincible-agent" / "files" / "policy" / NAME
     assert copy.read_bytes() == _RAIL.read_bytes()
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not on PATH: the render is not checked")
+@pytest.mark.parametrize("missing", [None, NAME, "gateway_delegates.yaml"], ids=["both there", "domains", "delegates"])
+def test_the_render_fails_without_either_file(tmp_path, missing):
+    chart = tmp_path / "chart"
+    shutil.copytree(_REPO / "helm" / "invincible-agent", chart)
+    if missing:
+        (chart / "files" / "policy" / missing).unlink()
+    ran = subprocess.run(["helm", "template", "iagent", str(chart), "-f", str(chart / "values-sandbox.yaml"),
+                          "--show-only", "templates/engine-o-delegates-configmap.yaml"],
+                         capture_output=True, text=True, timeout=120)
+    if missing:
+        assert ran.returncode != 0 and f"{missing} is missing or empty" in ran.stderr
+    else:
+        assert ran.returncode == 0, ran.stderr
+        assert {NAME, "gateway_delegates.yaml"} <= set(yaml.safe_load(ran.stdout)["data"])

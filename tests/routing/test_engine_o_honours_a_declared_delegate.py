@@ -211,6 +211,9 @@ def test_an_absent_file_is_empty_and_warns(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         assert cb.load_delegates(str(tmp_path / "nope.yaml")) == {}
     assert "absent" in caplog.text
+    assert "type=FileNotFoundError" in caplog.text and "setting=ENGINE_O_DELEGATES_FILE" in caplog.text
+    with pytest.raises(FileNotFoundError):                                          # a route can tell it
+        cb.read_delegates(str(tmp_path / "nope.yaml"))
 
 
 @pytest.mark.parametrize("doc", [": : not yaml [", "- a list", {"gateway_delegates": "x"},
@@ -225,12 +228,15 @@ def test_a_malformed_file_is_empty_and_errors_and_never_raises(tmp_path, caplog,
 
 
 def test_rows_that_cannot_be_read_bind_the_service_itself_and_say_so(tmp_path, monkeypatch):
-    monkeypatch.setenv("ENGINE_O_DELEGATES_FILE", str(_write(tmp_path, "- a list")))
-    b = cb.bind(_caller(SVC), held_of=_Held(), cache=cb.GrantCache(0), on_behalf_of=ALICE, route=ROUTE)
-    assert (b.subject, b.via, b.delegation, b.delegates_unread) == (SVC, "", "not_declared", True)
-    monkeypatch.setenv("ENGINE_O_DELEGATES_FILE", str(tmp_path / "nope.yaml"))      # absent: no row
-    b = cb.bind(_caller(SVC), held_of=_Held(), cache=cb.GrantCache(0), on_behalf_of=ALICE, route=ROUTE)
-    assert (b.delegation, b.delegates_unread) == ("not_declared", False)
+    def _bound(path):
+        monkeypatch.setenv("ENGINE_O_DELEGATES_FILE", str(path))
+        b = cb.bind(_caller(SVC), held_of=_Held(), cache=cb.GrantCache(0), on_behalf_of=ALICE, route=ROUTE)
+        return b.subject, b.via, b.delegation, b.grants, b.delegates_unread
+
+    itself = (SVC, "", "not_declared", ("SERVICEONLY",))
+    assert _bound(_write(tmp_path, "- a list")) == (*itself, True)
+    assert _bound(tmp_path / "nope.yaml") == (*itself, True)
+    assert _bound(_write(tmp_path, {"gateway_delegates": []})) == (*itself, False)  # read whole: no row
 
 
 def test_the_env_path_is_honoured_on_every_call(tmp_path, monkeypatch):
