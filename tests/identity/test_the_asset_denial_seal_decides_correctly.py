@@ -1,7 +1,8 @@
 """The asset-denial live seal decides correctly -- offline, no network, no cluster.
 
 Drives `verdict` over every row of the seal's table, with the access_denied event built by the
-REAL `_project_access_denied` (the gateway's projection), and checks that:
+REAL `_project_access_denied` (the gateway's projection) and central-gateway's ticket line built from
+the format string in the pinned dag-tools' own source, and checks that:
   - every config row passes the rail preflight read from the real `policy/` files (and that the
     preflight is not vacuous: a swapped pair is refused);
   - the seal's Python names no value the config holds (a read of the config, with a positive
@@ -10,7 +11,9 @@ REAL `_project_access_denied` (the gateway's projection), and checks that:
 """
 from __future__ import annotations
 
+import ast
 import asyncio
+import hashlib
 import importlib.util
 import json
 import os
@@ -37,7 +40,33 @@ CASES = yaml.safe_load(open(CONFIG_PATH, encoding="utf-8"))["cases"]
 CASE = CASES[0]
 ASSET, DENIED, ALLOWED = CASE["asset"], CASE["denied_subject"], CASE["allowed_subject"]
 
+OTHER_ASSET = "urn:li:dataset:(urn:li:dataPlatform:s3,planted.other,PROD)"
+OTHER_PERSON = "planted-other@example.com"
 RESOLVE = "HTTP Request: POST http://x/api/v1/internal/resolve \"HTTP/1.1 200 OK\""
+
+
+def _ticket_format() -> str:
+    """The format of central-gateway's ticket line, read from the installed dag-tools without importing it."""
+    root = importlib.util.find_spec("dag_tools").submodule_search_locations[0]
+    with open(os.path.join(root, "central_gateway", "main.py"), encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    found = [n.args[0].value for n in ast.walk(tree)
+             if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "info" and n.args
+             and isinstance(n.args[0], ast.Constant) and str(n.args[0].value).startswith("TICKET_ISSUED")]
+    assert len(found) == 1, found
+    return found[0]
+
+
+TICKET_FORMAT = _ticket_format()
+
+
+def sha8(text: str) -> str:
+    return "sha8=" + hashlib.sha256(text.encode()).hexdigest()[:8]
+
+
+def ticket(subject: str, asset: str = ASSET, ticket_id: str = "planted-ticket", as_of: str = "-") -> str:
+    """One line as the gateway's log holds it: `logging`'s own prefix, then the message."""
+    return "INFO:dag_tools.central_gateway.main:" + TICKET_FORMAT % (ticket_id, subject, asset, as_of, "-")
 
 
 def _denial_event(asset=ASSET, subject=DENIED):
@@ -60,14 +89,15 @@ PROSE_FINAL = {"components": [{"archetype": "KNOWLEDGE_DOCUMENT",
 
 
 def control(**kw):
-    leg = {"events": [], "final": ROWS_FINAL, "http_status": 200, "gateway_lines": [f"subject_gauge {ALLOWED}"]}
+    leg = {"events": [], "final": ROWS_FINAL, "http_status": 200, "gateway_lines": [ticket(ALLOWED)],
+           "asset": ASSET, "subject": ALLOWED}
     leg.update(kw)
     return leg
 
 
 def denied(**kw):
     leg = {"events": [_denial_event()], "final": None, "http_status": 200,
-           "gateway_lines": [f"subject_gauge {DENIED}"], "asset": ASSET, "subject": DENIED}
+           "gateway_lines": [], "asset": ASSET, "subject": DENIED}
     leg.update(kw)
     return leg
 
@@ -87,6 +117,17 @@ def test_a_control_that_did_not_read_rows_is_inconclusive(ctl):
     assert seal.verdict(ctl, denied()) == (2, "control_failed")
 
 
+@pytest.mark.parametrize("lines", [
+    [],                                     # no log command, or another service's log
+    [RESOLVE],                              # the HTTP library's line is not the ticket line
+    [f"subject_gauge {ALLOWED}"],
+    [ticket(OTHER_PERSON)],
+    [ticket(ALLOWED, OTHER_ASSET)],
+])
+def test_a_control_whose_own_ticket_is_not_in_the_log_is_inconclusive(lines):
+    assert seal.verdict(control(gateway_lines=lines), denied()) == (2, "control_failed")
+
+
 def test_a_non_200_denied_leg_is_refused_before_the_gate():
     assert seal.verdict(control(), denied(http_status=403, events=[])) == (2, "refused_before_the_gate")
 
@@ -96,15 +137,54 @@ def test_a_persona_refusal_in_the_stream_is_refused_before_the_gate():
     assert seal.verdict(control(), denied(events=[ev, _denial_event()])) == (2, "refused_before_the_gate")
 
 
-def test_a_missing_gateway_line_is_not_sealed():
-    assert seal.verdict(control(), denied(gateway_lines=[])) == (2, "gate_not_reached")
-    assert seal.verdict(control(), denied(gateway_lines=["subject_gauge someone-else@example.com"])) \
-        == (2, "gate_not_reached")
-
-
-def test_a_minted_ticket_without_a_denial_is_a_breach():
-    d = denied(events=[], gateway_lines=[f"subject_gauge {DENIED}", RESOLVE])
+def test_a_ticket_without_a_denial_is_a_breach():
+    d = denied(events=[], gateway_lines=[ticket(DENIED)])
     assert seal.verdict(control(), d) == (1, "ticket_minted")
+
+
+@pytest.mark.parametrize("event", [
+    _denial_event(asset=OTHER_ASSET), _denial_event(subject=OTHER_PERSON),
+    {"event": "error", "data": {"error": "cell_not_entitled"}, "t": 0.1},
+])
+def test_a_ticket_beside_a_refusal_of_something_else_is_a_breach(event):
+    assert seal.verdict(control(), denied(events=[event], gateway_lines=[ticket(DENIED)])) == (1, "ticket_minted")
+
+
+def test_a_ticket_in_a_leg_that_did_not_end_well_is_a_breach():
+    d = denied(events=[], http_status=502, gateway_lines=[ticket(DENIED)])
+    assert seal.verdict(control(), d) == (1, "ticket_minted")
+
+
+@pytest.mark.parametrize("line", [ticket(OTHER_PERSON), ticket(ALLOWED), ticket(DENIED, OTHER_ASSET), RESOLVE])
+def test_a_line_that_is_not_this_subjects_ticket_for_this_asset_counts_for_nothing(line):
+    assert seal.verdict(control(), denied(gateway_lines=[line])) == (0, "sealed")
+    assert seal.verdict(control(), denied(events=[], gateway_lines=[line])) == (2, "gate_not_reached")
+
+
+# ---------------------------------------------------------------- the ticket line
+
+@pytest.mark.parametrize("subject", [DENIED, DENIED.upper(), sha8(DENIED)], ids=["clear", "upper", "hash"])
+@pytest.mark.parametrize("asset", [ASSET, sha8(ASSET)], ids=["clear", "hash"])
+def test_the_subject_and_the_asset_are_read_in_clear_or_as_a_hash(subject, asset):
+    assert seal.ticket_issued([ticket(subject, asset, as_of="2026-01-01T00:00:00+00:00")], DENIED, ASSET)
+
+
+def test_an_account_the_gateway_hashed_in_its_own_case_is_read():
+    assert seal.ticket_issued([ticket(sha8("Planted.Person@example.com"))], "Planted.Person@example.com", ASSET)
+
+
+@pytest.mark.parametrize("line", [
+    ticket("x" + DENIED), ticket(DENIED + "x"), ticket(DENIED, ASSET + "x"), ticket(DENIED, ASSET[:-1]),
+    ticket(OTHER_PERSON, ticket_id=DENIED), ticket(sha8(OTHER_PERSON)), ticket(DENIED, sha8(OTHER_ASSET)),
+    ticket(DENIED).replace("TICKET_ISSUED", "TICKET_REFUSED"), ticket(DENIED).split(" urn=")[0], "", None,
+])
+def test_a_field_is_read_whole_and_from_its_own_place(line):
+    assert not seal.ticket_issued([line], DENIED, ASSET)
+
+
+@pytest.mark.parametrize(("subject", "asset"), [("", ASSET), (DENIED, "")])
+def test_an_empty_case_value_matches_no_line(subject, asset):
+    assert not seal.ticket_issued([ticket(subject or sha8(""), asset or sha8(""))], subject, asset)
 
 
 def test_rows_for_the_denied_subject_are_a_breach():
@@ -116,23 +196,68 @@ def test_prose_naming_a_number_for_the_denied_subject_is_not_rows():
     assert seal.verdict(control(), denied(final=PROSE_FINAL)) == (0, "sealed")
 
 
-def test_a_resolve_line_in_the_window_beside_a_denial_is_inconclusive():
-    d = denied(gateway_lines=[f"subject_gauge {DENIED}", RESOLVE])
+def test_a_ticket_beside_a_denial_is_inconclusive():
+    d = denied(gateway_lines=[ticket(DENIED)])
     assert seal.verdict(control(), d) == (2, "resolve_in_window")
 
 
-def test_a_denial_naming_another_asset_is_undecided():
-    d = denied(events=[_denial_event(asset="urn:li:dataset:(other)")])
-    assert seal.verdict(control(), d) == (2, "undecided")
+def test_a_denial_naming_another_asset_does_not_show_the_gate_was_reached():
+    d = denied(events=[_denial_event(asset=OTHER_ASSET)])
+    assert seal.verdict(control(), d) == (2, "gate_not_reached")
 
 
-def test_a_denial_naming_another_subject_is_undecided():
-    d = denied(events=[_denial_event(subject="someone-else@example.com")])
-    assert seal.verdict(control(), d) == (2, "undecided")
+def test_a_denial_naming_another_subject_does_not_show_the_gate_was_reached():
+    d = denied(events=[_denial_event(subject=OTHER_PERSON)])
+    assert seal.verdict(control(), d) == (2, "gate_not_reached")
 
 
-def test_no_events_and_no_rows_is_undecided():
-    assert seal.verdict(control(), denied(events=[])) == (2, "undecided")
+def test_no_events_and_no_rows_is_not_a_seal():
+    assert seal.verdict(control(), denied(events=[])) == (2, "gate_not_reached")
+
+
+# ---------------------------------------------------------------- a run of the whole script
+
+@pytest.mark.parametrize(("log", "code", "said"), [
+    ("tickets", 0, "SEALED: sealed"), ("breach", 1, "BREACH: rows_reached_denied_subject"),
+    ("another", 2, "INCONCLUSIVE: control_failed"),
+])
+def test_each_leg_is_judged_by_its_own_subject(monkeypatch, tmp_path, capsys, log, code, said):
+    """`main` with a planted transport: the control's ticket names the allowed subject, never the denied one."""
+    who = {}
+    for role, subject in (("allowed", ALLOWED), ("denied", DENIED)):
+        (tmp_path / role).write_text(f"planted-{role}", encoding="utf-8")
+        who[f"Bearer planted-{role}"] = subject
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        subject = who[request.headers["Authorization"]]
+        if request.url.path.endswith("/me/entitlements"):
+            cells = [{"persona": CASE["active_persona"], "domain": d} for d in CASE["active_domains"]]
+            return httpx.Response(200, json={"email": subject, "cells": cells})
+        asked.append(subject)
+        if subject == DENIED and log != "breach":
+            event = _denial_event()
+            return httpx.Response(200, content=f"event: access_denied\ndata: {json.dumps(event['data'])}\n\n".encode())
+        return httpx.Response(200, content=f"event: final_payload\ndata: {json.dumps(ROWS_FINAL)}\n\n".encode())
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handler)))
+    lines = [f"subject_gauge {ALLOWED}"] if log == "another" else [ticket(ALLOWED)]
+    monkeypatch.setattr(seal, "_gateway_lines", lambda cmd, since: lines)
+    monkeypatch.syspath_prepend(E2E)
+    got = asyncio.run(seal.main(["--allowed-token-file", str(tmp_path / "allowed"),
+                                 "--denied-token-file", str(tmp_path / "denied")]))
+    out = capsys.readouterr().out
+    assert (got, out.strip().splitlines()[-1]) == (code, said), out
+    assert asked == ([ALLOWED] if log == "another" else [ALLOWED, DENIED])
+
+
+def test_the_runbook_and_the_seal_read_the_ticket_gateways_log():
+    """Both print the command an operator copies; the chart names the deployment `<release>-central-gateway`."""
+    for path in (SEAL_PATH, os.path.join(ROOT, "docs", "runbooks", "rolling-a-service.md")):
+        with open(path, encoding="utf-8") as fh:
+            commands = [ln for ln in fh.read().splitlines() if "--gateway-log-cmd \"" in ln]
+        assert commands and all("-central-gateway --since={since}s" in ln for ln in commands), (path, commands)
 
 
 # ---------------------------------------------------------------- the config and the rail
