@@ -81,6 +81,12 @@ class MarkerMismatch(RuntimeError):
     """
 
 
+def _only_blank(domains: Sequence[str]) -> bool:
+    """True for a list that names at least one domain and in which every name is blank once
+    trimmed. False for an empty list, which is a caller that gave no scope."""
+    return bool(domains) and not any((d or "").strip() for d in domains)
+
+
 class WeaviateVectors:
     """`MeshVectors` over an injected Weaviate client."""
 
@@ -327,6 +333,13 @@ class WeaviateVectors:
             raise ValueError(f"nominate: mode={mode!r} is not one of {REQUEST_MODES}")
         restrict = self._metadata_parts(metadata_filters)
 
+        if _only_blank(domains):
+            # A BLANK DOMAIN NEVER WIDENS A READ (saf, 2026-12-25). A list whose every name is blank
+            # is a scope that matches nothing, not a missing scope: answered without asking the
+            # store. `domains=()` keeps its meaning, a caller that gave no scope.
+            self._report(f"nominate({collection}): not searched, reason=blank_domains")
+            return MeshResult.empty()
+
         try:
             if not self._client.collections.exists(collection):
                 return MeshResult.empty()
@@ -380,8 +393,11 @@ class WeaviateVectors:
         `domains contains_any [entitled]` and `domains == []` — and that branch is load-bearing:
         27 of 129 predicates carry no domains (measured 2026-09-14), a fifth of the routing table.
         The class collection has no such branch and needs none: all 21,547 rows carry a domain.
+
+        A list of only blank names never gets here: `nominate` answers it empty. In a mixed list
+        the blank names are dropped and the others trimmed.
         """
-        scoped = [d.upper() for d in domains if d]
+        scoped = [d.strip().upper() for d in domains if d and d.strip()]
         if not scoped:
             return None
         if collection == "Predicate":
