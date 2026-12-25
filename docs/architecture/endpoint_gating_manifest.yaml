@@ -188,11 +188,11 @@ services:
       - method: POST
         path: /search_predicates
         identity: "verified caller (bound); entitled_domains only narrows the caller's own grant"
-        gate: "domain-scope + can_view on each row's subject class (flag-gated)"
+        gate: "domain-scope + can_view on each row's input and output class (flag-gated)"
         exposes: gated-content
         consumers: [none-live]
         class: gated
-        justification: "domain-scope filter, then each row's subject class through _can_view_class for the verified caller; an authorizer that cannot answer is a 503"
+        justification: "domain-scope filter, then each row's input and output class through _can_view_class for the verified caller; an authorizer that cannot answer is a 503"
       - method: POST
         path: /plan
         identity: none
