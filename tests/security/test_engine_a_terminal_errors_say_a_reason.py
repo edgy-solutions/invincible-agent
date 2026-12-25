@@ -16,6 +16,7 @@ import os
 import re
 from pathlib import Path
 
+import httpx
 import pytest
 import requests
 import yaml
@@ -23,6 +24,7 @@ import yaml
 from agent_fleet.restate_analyst import safety_acceptance_workflow as saw
 from agent_fleet.utils import terminal_text as tt
 from agent_fleet.utils.artifact_provenance import ArtifactUnreadable
+from agent_fleet.utils.failure_text import failure_reason
 from tests.test_a_case_runs_from_trigger_to_terminal import (  # noqa: F401 -- fixtures
     DOOR_BLOCK,
     _Cluster,
@@ -47,6 +49,7 @@ from tests.test_review_starter import _START, _FakeContext, _request, _wire, sta
 
 # By its flat name, which is what main imports its calls from. The imports above put it on the path.
 ex = importlib.import_module("spo_step_executor")
+CHECK_CAN_INVOKE = ex.check_can_invoke
 
 PLANTED = "zq-planted-71f3 at http://zq-host-88ac:7687"
 MARKS = ("zq-planted-71f3", "zq-host-88ac")
@@ -586,6 +589,17 @@ async def test_a_direct_call_refused_by_its_endpoint(step, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_an_authorizer_that_cannot_be_asked_is_an_outage_and_not_a_refusal(step, monkeypatch):
+    """The real check: the `step` fixture answers it with a yes."""
+    def nobody(*_a, **_k):
+        raise httpx.ConnectError(PLANTED)
+    monkeypatch.setattr(ex.httpx, "post", nobody)
+    monkeypatch.setattr(ex, "check_can_invoke", lambda *a, **_k: CHECK_CAN_INVOKE(*a, topaz_url="http://zq-host-88ac:9393"))
+    _says(await step(503, **CALL),
+          r"^step 's1': status=503 reason=authorizer_unavailable type=ConnectError ", SHA)
+
+
+@pytest.mark.asyncio
 async def test_a_direct_call_whose_credential_could_not_be_minted(step, monkeypatch):
     """The login service's address, the client's id and its reply are in the error underneath."""
     def refuse():
@@ -641,6 +655,11 @@ def test_a_service_task_that_timed_out(monkeypatch):
     with pytest.raises(restate.TerminalError) as exc:
         main._execute_service_task(_task())
     _says(str(exc.value), r"^service task 't1': status=504 reason=timed_out_not_started_again type=ReadTimeout ", SHA)
+
+
+def test_a_call_that_got_no_answer_in_time_is_told_from_one_that_could_not_connect():
+    assert failure_reason(requests.exceptions.ReadTimeout(PLANTED)) == "unreachable_timeout"
+    assert failure_reason(requests.exceptions.ConnectionError(PLANTED)) == "unreachable"
 
 
 @pytest.mark.parametrize("call, name", [
