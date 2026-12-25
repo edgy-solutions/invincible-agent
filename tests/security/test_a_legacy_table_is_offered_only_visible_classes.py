@@ -1,35 +1,50 @@
-"""`/classify_legacy_table` answers from the verified caller's own domains and visible classes.
+"""`/classify_legacy_table` answers from one identity's own domains and visible classes.
 
-saf's ruling (2026-12-25): the request's domain is held to what the calling account holds, each
-candidate class goes through `_can_view_class` before the model for that same account, a caller with
-no grant gets no candidates, and an authorizer that cannot answer is a 503.
+The architect's order (2026-12-25) and saf's rules for it: a run started by a person's drop is held to
+that person through a declared delegation. A run with nobody behind it is held to the service's row in
+`service_classify_domains.yaml`. The run says which it is, and neither is ever carried over to the
+other. Each candidate class is asked for that same identity before the model. A refusal carries a
+reason code, and a directory, a policy file or an authorizer that cannot answer is a 503.
 
 Both reads and the model are doubles; the binding and the class check are the real ones, with only
 the directory's and the authorizer's answers replaced.
 """
 from __future__ import annotations
 
+import ast
+import logging
 import types
+from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from agent_fleet.ontology_service import main as eo
 from tests._helpers import verified_caller
 
-SERVICE = "svc:doc-tools"
+SERVICE, ALICE = "svc:doc-tools", "alice@example.com"
 HELD = "DATA_ENGINEERING"
+DROP, PIPELINE = {"run": "drop", "on_behalf_of": ALICE}, {"run": "pipeline"}
+BOTH = pytest.mark.parametrize("run, who, path", [(DROP, ALICE, "delegated"), (PIPELINE, SERVICE, "pipeline")],
+                               ids=["a person's drop", "nobody behind it"])
 OPEN, SHUT, ALSO_OPEN = "http://x/onto#Open", "http://x/onto#Shut", "http://x/onto#AlsoOpen"
 
 
 class Rig:
-    def __init__(self, monkeypatch):
+    def __init__(self, monkeypatch, tmp_path):
         self.monkeypatch = monkeypatch
+        self.files = {"ENGINE_O_DELEGATES_FILE": tmp_path / "delegates.yaml",
+                      "ENGINE_O_SERVICE_DOMAINS_FILE": tmp_path / "domains.yaml"}
+        for env, path in self.files.items():
+            monkeypatch.setenv(env, str(path))
+        self.delegate("classify_legacy_table")
+        self.may_classify(HELD)
         self.pool, self.graph = [OPEN, SHUT, ALSO_OPEN], []
         self.searched, self.graph_read, self.offered, self.asked, self.model_calls = [], [], [], [], []
         self.answer = lambda iri: httpx.Response(200, json={"decisions": [{"decision": "allowed", "is": iri != SHUT}]})
-        self.caller = verified_caller.install(monkeypatch, eo, SERVICE, [HELD])
+        self.caller = verified_caller.install(monkeypatch, eo, SERVICE, {ALICE: [HELD]})
         rig = self
 
         async def _search(query, domain=None, domains=None, limit=10):
@@ -66,18 +81,33 @@ class Rig:
         monkeypatch.setattr(eo.httpx, "post", _post)
         self.client = TestClient(eo.app)
 
-    def post(self, **body):
+    def delegate(self, *routes):
+        rows = [{"service": SERVICE, "door": "engine-o", "routes": list(routes)}] if routes else []
+        self.files["ENGINE_O_DELEGATES_FILE"].write_text(yaml.safe_dump({"gateway_delegates": rows}))
+
+    def may_classify(self, *domains, service=SERVICE):
+        rows = [{"service": service, "domains": list(domains), "granted_by": "seed", "ratified_by": "owner",
+                 "reason": "r"}]
+        self.files["ENGINE_O_SERVICE_DOMAINS_FILE"].write_text(yaml.safe_dump({"service_classify_domains": rows}))
+
+    def post(self, run=PIPELINE, **body):
         for seen in (self.searched, self.graph_read, self.offered, self.asked, self.model_calls):
             seen.clear()
-        return self.client.post("/classify_legacy_table", json={"table_name": "T1", "domain": HELD, **body})
+        return self.client.post("/classify_legacy_table", json={"table_name": "T1", "domain": HELD, **run, **body})
 
     def nothing_was_read(self):
         return not (self.searched or self.graph_read or self.offered or self.asked or self.model_calls)
 
 
 @pytest.fixture()
-def rig(monkeypatch):
-    return Rig(monkeypatch)
+def rig(monkeypatch, tmp_path):
+    return Rig(monkeypatch, tmp_path)
+
+
+def _refused_with(reply, status, reason):
+    assert reply.status_code == status, reply.text
+    assert reply.json()["detail"].get("reason") == reason
+    return reply.json()["detail"]
 
 
 def _no_match(reply, domain):
@@ -90,28 +120,34 @@ def _no_match(reply, domain):
 # the class check -------------------------------------------------------------------------------------------
 
 
-def test_the_model_is_offered_only_visible_classes_in_the_order_found(rig):
+@BOTH
+def test_the_model_is_offered_only_visible_classes_in_the_order_found(rig, run, who, path):
     rig.pool = [SHUT, OPEN, ALSO_OPEN]
-    r = rig.post()
+    r = rig.post(run)
     assert rig.offered == [OPEN, ALSO_OPEN]
-    assert r.json()["resolved_uri"] == OPEN
+    assert r.json()["resolved_uri"] == OPEN and r.json()["path"] == path
 
 
-def test_classes_read_from_the_graph_are_held_too(rig):
+@BOTH
+def test_classes_read_from_the_graph_are_held_too(rig, run, who, path):
     rig.pool, rig.graph = [], [SHUT, OPEN]
-    rig.post()
+    rig.post(run)
     assert rig.graph_read == [HELD] and rig.offered == [OPEN]
 
 
-def test_each_class_is_asked_once_for_the_account_that_called(rig):
+@BOTH
+def test_each_class_is_asked_once_for_the_one_the_run_is_held_to(rig, run, who, path):
     rig.pool = [OPEN, SHUT, OPEN]
-    rig.post()
-    assert sorted(rig.asked) == [(SERVICE, OPEN), (SERVICE, SHUT)]
+    rig.post(run)
+    assert sorted(rig.asked) == [(who, OPEN), (who, SHUT)]
 
 
-def test_with_no_visible_class_the_model_is_not_asked(rig):
+@BOTH
+def test_with_no_visible_class_the_model_is_not_asked(rig, run, who, path):
     rig.pool = [SHUT]
-    _no_match(rig.post(), HELD)
+    r = rig.post(run)
+    _no_match(r, HELD)
+    assert r.json()["path"] == path
     assert rig.model_calls == [] and rig.graph_read == []
 
 
@@ -150,43 +186,218 @@ def test_with_the_flag_off_no_class_is_asked_and_every_class_is_offered(rig):
 
 # the domain ------------------------------------------------------------------------------------------------
 
+GROUPS = {"policy_id": "groups", "missing_binding": "a grant for the named domain", "candidates": []}
+ROW = {"policy_id": "service_classify_domains", "missing_binding": "the named domain in this service's row",
+       "candidates": []}
+FLAG = pytest.mark.parametrize("agentic", [True, False], ids=["flag on", "flag off"])
 
-@pytest.mark.parametrize("agentic", [True, False], ids=["flag on", "flag off"])
-@pytest.mark.parametrize("domain", ["FINANCE", "MESH", "", "  ", "-", "-no-grant-"], ids=repr)
-def test_a_domain_the_account_does_not_hold_reads_nothing(rig, domain, agentic):
+
+@FLAG
+@pytest.mark.parametrize("run, refusal", [(DROP, GROUPS), (PIPELINE, ROW)], ids=["drop", "pipeline"])
+@pytest.mark.parametrize("domain", ["FINANCE", "MESH", "-", "-no-grant-"], ids=repr)
+def test_a_domain_outside_the_grant_is_refused_and_reads_nothing(rig, domain, run, refusal, agentic):
     rig.monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", agentic)
-    _no_match(rig.post(domain=domain), domain)
+    assert _refused_with(rig.post(run, domain=domain), 403, "no_grant")["refusal"] == refusal
     assert rig.nothing_was_read()
 
 
+@pytest.mark.parametrize("run", [DROP, PIPELINE], ids=["drop", "pipeline"])
+@pytest.mark.parametrize("domain", ["", "  ", "\t"], ids=repr)
+def test_a_blank_domain_is_refused_and_reads_nothing(rig, domain, run):
+    _refused_with(rig.post(run, domain=domain), 400, "blank_domain")
+    assert rig.nothing_was_read()
+
+
+@pytest.mark.parametrize("run", [DROP, PIPELINE], ids=["drop", "pipeline"])
+def test_a_refusal_is_the_same_whether_or_not_the_domain_exists(rig, run):
+    known, unknown = rig.post(run, domain="FINANCE"), rig.post(run, domain="NO_SUCH_DOMAIN")
+    assert (known.status_code, known.json()) == (unknown.status_code, unknown.json())
+
+
+@pytest.mark.parametrize("run", [DROP, PIPELINE], ids=["drop", "pipeline"])
 @pytest.mark.parametrize("domain", [HELD, " data_engineering "], ids=repr)
-def test_a_held_domain_is_the_only_one_searched(rig, domain):
-    rig.caller.held[SERVICE] = (HELD, "FINANCE")
+def test_a_held_domain_is_the_only_one_searched(rig, domain, run):
+    rig.caller.held[ALICE] = (HELD, "FINANCE")
+    rig.may_classify(HELD, "FINANCE")
     rig.pool = []
-    rig.post(domain=domain)
+    rig.post(run, domain=domain)
     assert rig.searched == [(HELD, None)] and rig.graph_read == [HELD]
 
 
 def test_a_request_that_names_no_domain_asks_for_the_documented_default(rig):
-    r = rig.client.post("/classify_legacy_table", json={"table_name": "T1"})
+    r = rig.client.post("/classify_legacy_table", json={"table_name": "T1", **PIPELINE})
     assert r.status_code == 200 and rig.searched == [("DATA_ENGINEERING", None)]
 
 
-def test_an_account_with_no_grant_reads_nothing(rig):
-    rig.caller.held[SERVICE] = ()
-    _no_match(rig.post(), HELD)
+# one rule at a time ----------------------------------------------------------------------------------------
+
+
+def test_a_drop_is_never_held_to_the_services_file_or_grants(rig):
+    rig.may_classify(HELD, "FINANCE")
+    rig.caller.held[SERVICE] = ("FINANCE",)
+    _refused_with(rig.post(DROP, domain="FINANCE"), 403, "no_grant")
+    assert rig.nothing_was_read() and SERVICE not in rig.caller.directory_calls
+
+
+def test_a_drop_does_not_read_the_services_file(rig):
+    rig.files["ENGINE_O_SERVICE_DOMAINS_FILE"].unlink()
+    assert rig.post(DROP).status_code == 200
+
+
+def test_a_pipeline_is_held_to_its_row_and_to_no_directory_grant(rig):
+    rig.caller.held[SERVICE] = ("FINANCE",)
+    _refused_with(rig.post(domain="FINANCE"), 403, "no_grant")
     assert rig.nothing_was_read()
 
 
-@pytest.mark.parametrize("agentic", [True, False], ids=["flag on", "flag off"])
-def test_an_unverified_caller_reads_nothing(rig, agentic):
+def test_a_pipeline_whose_service_has_no_row_is_refused(rig):
+    rig.may_classify(HELD, service="svc:other")
+    _refused_with(rig.post(), 403, "no_grant")
+    assert rig.nothing_was_read()
+
+
+@pytest.mark.parametrize("routes", [(), ("resolve_instance",)], ids=["no row", "a row for another route"])
+@pytest.mark.parametrize("domain", [HELD, "FINANCE"])
+def test_a_drop_with_no_delegation_is_refused_and_never_run_as_the_pipeline(rig, routes, domain):
+    rig.delegate(*routes)
+    detail = _refused_with(rig.post(DROP, domain=domain), 403, "no_delegation")
+    assert detail["refusal"]["policy_id"] == "gateway_delegates" and ALICE not in str(detail)
+    assert rig.nothing_was_read() and ALICE not in rig.caller.directory_calls
+
+
+@pytest.mark.parametrize("named", ["svc:other", SERVICE, "pipeline:nightly", "alice example"], ids=repr)
+def test_a_drop_that_names_no_person_is_refused(rig, named):
+    _refused_with(rig.post({"run": "drop", "on_behalf_of": named}), 403, "no_delegation")
+    assert rig.nothing_was_read()
+
+
+@pytest.mark.parametrize("run, reason", [
+    ({}, "run_not_stated"),
+    ({"run": None}, "run_not_stated"),
+    ({"run": "drop"}, "no_person_named"),
+    ({"run": "drop", "on_behalf_of": "  "}, "no_person_named"),
+    ({"on_behalf_of": ALICE}, "person_without_drop"),
+    ({"run": "pipeline", "on_behalf_of": ALICE}, "person_without_drop"),
+], ids=str)
+def test_a_run_that_does_not_say_which_it_is_is_refused(rig, run, reason):
+    _refused_with(rig.post(run), 400, reason)
+    assert rig.nothing_was_read()
+
+
+def test_a_run_of_another_kind_is_not_accepted(rig):
+    assert rig.post({"run": "nightly"}).status_code == 422 and rig.nothing_was_read()
+
+
+def test_a_person_on_their_own_token_is_held_to_their_own_grant(rig):
+    rig.caller.as_(ALICE)
+    r = rig.post({})
+    assert r.status_code == 200 and r.json()["path"] == "own"
+    assert {who for who, _ in rig.asked} == {ALICE}
+    _refused_with(rig.post({}, domain="FINANCE"), 403, "no_grant")
+
+
+@pytest.mark.parametrize("run", [DROP, PIPELINE, {"on_behalf_of": "bob@example.com"}], ids=str)
+def test_a_person_cannot_state_a_run(rig, run):
+    rig.caller.as_(ALICE)
+    rig.may_classify("FINANCE")
+    assert rig.post(run, domain="FINANCE").status_code == 400 and rig.nothing_was_read()
+
+
+@FLAG
+@pytest.mark.parametrize("run", [DROP, PIPELINE, {}], ids=str)
+@pytest.mark.parametrize("domain", [HELD, ""], ids=repr)
+def test_an_unverified_caller_is_refused_and_reads_nothing(rig, domain, run, agentic):
     rig.monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", agentic)
     rig.monkeypatch.setattr(eo, "_current_caller", lambda: None)
-    _no_match(rig.post(), HELD)
+    r = rig.post(run, domain=domain)
+    assert r.status_code == 401 and r.json()["detail"]["error"] == "unauthenticated"
     assert rig.nothing_was_read() and rig.caller.directory_calls == []
 
 
-def test_a_person_named_in_the_body_changes_nothing(rig):
-    rig.caller.held["alice@example.com"] = ("FINANCE",)
-    _no_match(rig.post(domain="FINANCE", user_email="alice@example.com", on_behalf_of="alice@example.com"), "FINANCE")
-    assert rig.nothing_was_read() and set(rig.caller.directory_calls) == {SERVICE}
+# a read that fails is not a missing grant ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("failure", [httpx.ConnectError("no route"), httpx.ReadTimeout("slow"), ValueError("bad")],
+                         ids=lambda e: type(e).__name__)
+def test_a_directory_that_cannot_answer_is_a_503_and_not_a_missing_grant(rig, failure):
+    def _down(_subject):
+        raise failure
+
+    rig.monkeypatch.setattr(eo, "_held_domains_of", _down)
+    detail = _refused_with(rig.post(DROP), 503, "grant_lookup_failed")
+    assert detail["error"] == "authorization_unavailable" and str(failure) not in str(detail)
+    assert rig.nothing_was_read()
+    assert rig.post(PIPELINE).status_code == 200            # its domains are not the directory's
+
+
+@pytest.mark.parametrize("text", [": : not yaml [", "- a list", "gateway_delegates: x", "gateway_delegates: [row]"])
+def test_delegation_rows_that_cannot_be_read_are_a_503_and_not_a_missing_row(rig, text):
+    rig.files["ENGINE_O_DELEGATES_FILE"].write_text(text)
+    detail = _refused_with(rig.post(DROP), 503, "delegates_unreadable")
+    assert detail["error"] == "authorization_unavailable" and rig.nothing_was_read()
+
+
+ROW_OK = {"service": SERVICE, "domains": [HELD], "granted_by": "seed", "ratified_by": "owner", "reason": "r"}
+
+
+@pytest.mark.parametrize("content", [
+    None, "", ": : not yaml [", "- a list", "service_classify_domains: x",
+    *[yaml.safe_dump({"service_classify_domains": [ROW_OK, bad]}) for bad in (
+        "row", {**ROW_OK, "compartments": ["RESTRICTED_PROGRAMS"]}, {**ROW_OK, "domains": HELD},
+        {**ROW_OK, "domains": [""]}, {**ROW_OK, "service": ALICE}, {"service": SERVICE, "domains": [HELD]})],
+], ids=["absent", "empty", "yaml", "list", "shape", "row", "another grant", "domains", "blank domain",
+        "a person", "no grantor"])
+def test_a_service_file_that_cannot_be_read_whole_is_a_503_and_not_a_missing_row(rig, content):
+    path = rig.files["ENGINE_O_SERVICE_DOMAINS_FILE"]
+    path.unlink() if content is None else path.write_text(content)
+    detail = _refused_with(rig.post(), 503, "service_domains_unreadable")
+    assert detail["error"] == "authorization_unavailable" and rig.nothing_was_read()
+
+
+def test_the_service_file_is_read_again_on_every_call(rig):
+    assert rig.post().status_code == 200
+    rig.may_classify("FINANCE")
+    _refused_with(rig.post(), 403, "no_grant")
+
+
+# the record ------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def record(caplog):
+    lg = logging.getLogger("engine-o.audit.delegation")
+    lg.addHandler(caplog.handler)                  # the logger does not propagate: attach, then detach
+    caplog.set_level(logging.INFO, logger=lg.name)
+    yield lambda: [r.getMessage() for r in caplog.records
+                   if r.name == lg.name and r.getMessage().startswith("legacy table ")]
+    lg.removeHandler(caplog.handler)
+
+
+@pytest.mark.parametrize("run, caller, line", [
+    (DROP, SERVICE, f"path=delegated service={SERVICE} person={ALICE!r}"),
+    (PIPELINE, SERVICE, f"path=pipeline service={SERVICE} person=''"),
+    ({}, ALICE, f"path=own service= person={ALICE!r}"),
+], ids=["drop", "pipeline", "own"])
+def test_the_record_names_the_path_and_each_identity_once(rig, record, run, caller, line):
+    rig.caller.as_(caller)
+    rig.post(run)
+    assert record() == [f"legacy table route=classify_legacy_table {line}"]
+
+
+# one reader ------------------------------------------------------------------------------------------------
+
+
+def test_only_this_route_reads_the_service_file():
+    """Every call of `read_service_domains` in engine O, found by reading the source."""
+    calls = []
+    for path in sorted(Path(eo.__file__).parent.rglob("*.py")):
+        if ".venv" in path.parts:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for fn in ast.walk(tree):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                calls += [(path.name, fn.name) for n in ast.walk(fn) if isinstance(n, ast.Call)
+                          and getattr(n.func, "attr", getattr(n.func, "id", "")) == "read_service_domains"]
+                calls += [(path.name, "route:" + fn.name) for n in ast.walk(fn) if isinstance(n, ast.Call)
+                          and getattr(n.func, "id", "") == "_legacy_table_domain"]
+    assert sorted(calls) == [("main.py", "_legacy_table_domain"), ("main.py", "route:classify_legacy_table")]

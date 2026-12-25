@@ -15,6 +15,7 @@ import types
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
 _REPO = Path(__file__).resolve().parents[1]
 for _p in (str(_REPO), str(_REPO / "tests")):
@@ -156,8 +157,8 @@ def test_engine_o_a_mixed_scope_keeps_its_real_name(ontology_main, monkeypatch, 
     assert sent == ontology_main.wvc.query.Filter.by_property("domain").contains_any(["DOCS", "MESH"])
 
 
-def _classify_table(main, monkeypatch, domain):
-    graph_reads = []
+def _classify_table(main, monkeypatch, domain, graph_reads=None):
+    graph_reads = [] if graph_reads is None else graph_reads
 
     async def _graph(_query, domain="MAINTENANCE", **_k):
         graph_reads.append(domain)
@@ -166,7 +167,7 @@ def _classify_table(main, monkeypatch, domain):
     monkeypatch.setattr(main, "_WEAVIATE_CLIENT", _FakeClient([]))
     monkeypatch.setattr(main, "embed_query", _no_embedding)
     monkeypatch.setattr(main, "execute_sparql", _graph)
-    verified_caller.install(monkeypatch, main, "svc:doc-tools", ["SUSTAINMENT"])
+    verified_caller.install(monkeypatch, main, "alice@example.com", ["SUSTAINMENT"])
     reply = asyncio.run(main.classify_legacy_table(
         main.LegacyTableDossier(table_name="T1", domain=domain)))
     return reply, graph_reads
@@ -175,9 +176,11 @@ def _classify_table(main, monkeypatch, domain):
 @pytest.mark.parametrize("domain", ["", "   "], ids=repr)
 def test_a_legacy_table_with_a_blank_domain_is_not_classified_from_another_one(
         ontology_main, monkeypatch, domain):  # noqa: F811
-    reply, graph_reads = _classify_table(ontology_main, monkeypatch, domain)
-    assert reply.resolved_uri is None and reply.confidence_score == 0.0
-    assert graph_reads == [], f"the graph was read for {graph_reads}"
+    reads = []
+    with pytest.raises(HTTPException) as refused:
+        _classify_table(ontology_main, monkeypatch, domain, reads)
+    assert refused.value.status_code == 400 and refused.value.detail["reason"] == "blank_domain"
+    assert reads == [], f"the graph was read for {reads}"
 
 
 def test_control_a_legacy_table_with_a_domain_still_falls_back_to_the_graph(

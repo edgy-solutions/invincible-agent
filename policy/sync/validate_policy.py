@@ -131,6 +131,9 @@ DATA_FILES = (
 # assert, and an absent file means the same as an empty one, no service names a person. Validated
 # WHEN PRESENT.
 #
+# service_classify_domains.yaml is likewise NOT in DATA_FILES: only engine O's /classify_legacy_table
+# reads it, and a deployment may run no pipeline that calls it. Validated WHEN PRESENT.
+#
 # classification/dimensions.yaml, level_readers.yaml and dimension_holders.yaml (ADR-0064 item B,
 # Proposed, #266; dimensions per the 2026-11-06 ruling) are likewise NOT in DATA_FILES: no code reads
 # any of them yet (dag-tools step 5), an absent registry registers no dimension, and an absent rail
@@ -788,7 +791,7 @@ BFF_DELEGATE_ROUTES = ("human_tasks.register",)
 #: Engine O's route names a `door: engine-o` row may name (architect 11-19). Engine O owns the list
 #: (`agent_fleet/ontology_service/caller_binding.DELEGATE_ROUTES`) and this is a copy;
 #: tests/security/test_gateway_delegates_rail.py goes red when the two differ.
-ENGINE_O_DELEGATE_ROUTES = ("resolve_instance", "declared_query")
+ENGINE_O_DELEGATE_ROUTES = ("resolve_instance", "declared_query", "classify_legacy_table")
 
 
 def _gd_doors() -> dict[str, tuple[str, ...]]:
@@ -873,6 +876,69 @@ def gateway_delegates_errors(raw: dict, users: list) -> list[str]:
                     out.append(f"{where}: route {r!r} is listed more than once")
 
         for k in ("granted_by", "reason", "ratified_by"):
+            v = row.get(k)
+            if not isinstance(v, str) or not v.strip():
+                out.append(f"{where}: `{k}` must be a non-empty string")
+            elif k == "ratified_by" and v.strip() in seeded:
+                out.append(f"{where}: `ratified_by` names a seat (e.g. `owner`), not an identity "
+                           "in users.yaml")
+    return out
+
+
+#: Exactly the keys of a policy/service_classify_domains.yaml row. A row grants domains and nothing else.
+_SCD_ROW_FIELDS = ("service", "domains", "granted_by", "ratified_by", "reason")
+
+
+def service_classify_domains_errors(raw: dict, users: list, known_domains: set[str]) -> list[str]:
+    """Validate policy/service_classify_domains.yaml. PURE.
+
+    `raw` is the parsed file, `users` the users.yaml list, `known_domains` the names in domains.yaml.
+    A row says in which domains a service may classify a legacy table when no person is behind the run.
+    `service` is a seeded `svc:` identity, named by one row; each domain is spelled as domains.yaml
+    spells it, so a compartment or a wildcard is an unknown domain. An unknown key is refused by name,
+    so a row cannot carry another grant."""
+    pre = "service_classify_domains.yaml"
+    if not isinstance(raw, dict) or set(raw) != {"service_classify_domains"}:
+        extra = sorted(map(str, set(raw) - {"service_classify_domains"})) if isinstance(raw, dict) else []
+        return [f"{pre}: top level must be a mapping with exactly one key, `service_classify_domains`"
+                + (f" (unknown key(s): {', '.join(extra)})" if extra else "")]
+    rows = raw["service_classify_domains"]
+    if not isinstance(rows, list):
+        return [f"{pre}: `service_classify_domains` must be a list of rows (an empty list names no service)"]
+
+    seeded = {str(u["id"]).strip() for u in users or [] if isinstance(u, dict) and u.get("id")}
+    out: list[str] = []
+    seen: set[str] = set()
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict):
+            out.append(f"{pre}: row {i}: must be a mapping")
+            continue
+        service = row.get("service")
+        where = f"{pre}: {service if isinstance(service, str) and service.strip() else f'row {i}'}"
+        for k in row:
+            if k not in _SCD_ROW_FIELDS:
+                out.append(f"{where}: unknown key {k!r} (allowed: {', '.join(_SCD_ROW_FIELDS)})")
+        if not isinstance(service, str) or not service.strip():
+            out.append(f"{where}: `service` must be a non-empty string")
+        else:
+            if not service.startswith(SERVICE_SUBJECT_PREFIX):
+                out.append(f"{where}: `service` must be a `{SERVICE_SUBJECT_PREFIX}` identity; "
+                           "a person's domains come from groups.yaml")
+            elif service not in seeded:
+                out.append(f"{where}: `service` is not a seeded identity in users.yaml")
+            if service in seen:
+                out.append(f"{where}: more than one row names this service")
+            seen.add(service)
+        named = row.get("domains")
+        if not isinstance(named, list) or not named:
+            out.append(f"{where}: `domains` must be a non-empty list")
+        else:
+            for j, d in enumerate(named):
+                if not isinstance(d, str) or d not in known_domains:
+                    out.append(f"{where}: unknown domain {d!r} (not in domains.yaml)")
+                elif d in named[:j]:
+                    out.append(f"{where}: domain {d!r} is listed more than once")
+        for k in ("granted_by", "ratified_by", "reason"):
             v = row.get(k)
             if not isinstance(v, str) or not v.strip():
                 out.append(f"{where}: `{k}` must be a non-empty string")
@@ -1844,6 +1910,15 @@ def validate(
         errors.extend(gateway_delegates_errors(gd_raw, users_raw.get("users") or []))
         _gd_rows = gd_raw.get("gateway_delegates")
         print(f"  gateway_delegates.yaml: {len(_gd_rows) if isinstance(_gd_rows, list) else 0} row(s)")
+
+    # service_classify_domains.yaml: validated WHEN PRESENT only, like gateway_delegates.yaml above.
+    _scd_path = policy_dir / "service_classify_domains.yaml"
+    if _scd_path.is_file():
+        scd_raw = _read_yaml(_scd_path, errors)
+        errors.extend(service_classify_domains_errors(scd_raw, users_raw.get("users") or [],
+                                                      {d for d in domains if isinstance(d, str)}))
+        _scd_rows = scd_raw.get("service_classify_domains")
+        print(f"  service_classify_domains.yaml: {len(_scd_rows) if isinstance(_scd_rows, list) else 0} row(s)")
 
     # queue_delegates.yaml: validated WHEN PRESENT only, like gateway_delegates.yaml above.
     _qd_path = policy_dir / "queue_delegates.yaml"

@@ -1,0 +1,29 @@
+# SERVICE CLASSIFY DOMAINS -- in which domains a service may classify a legacy table when no person is
+# behind the run.
+#
+#   * ONE READER, ONE ROUTE. Engine O's `/classify_legacy_table` reads this file, on every call, from env
+#     `ENGINE_O_SERVICE_DOMAINS_FILE` (the chart mounts its own copy there), and only for a run that says
+#     it is a pipeline's. No other route and no other service reads it.
+#   * A PERSON'S DROP NEVER USES IT. That run names the person and is held to that person's grants by a
+#     `door: engine-o` row in `gateway_delegates.yaml`. Without the row it is refused. It is never
+#     carried over to this file, and the two are never added together.
+#   * IT GRANTS DOMAINS AND NOTHING ELSE. It never grants a compartment. Each candidate class is still
+#     asked for the service itself, and a class in a restricted compartment stays withheld from it,
+#     because the policy refuses a service a class view grant.
+#   * NO ROW, NO DOMAIN. The run is refused (403 `no_grant`). A file that is absent or cannot be read is
+#     a 503, because nobody can say then what the service holds.
+#
+# Validated by validate_policy.service_classify_domains_errors: `service` is a seeded `svc:` identity in
+# users.yaml, each domain is in domains.yaml, and a row carries its five fields and no other.
+# `ratified_by` names a seat such as `owner`, never a person.
+#
+# Grantor row: policy/grantors/service_classify_domains.yaml.
+
+service_classify_domains:
+  - service: svc:doc-tools
+    domains: [DATA_ENGINEERING]
+    granted_by: seed
+    ratified_by: owner
+    reason: >-
+      doc-tools classifies the tables of a scheduled run, which no person started, in the domain the
+      route's request defaults to. Without this row every such run is refused.

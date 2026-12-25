@@ -36,7 +36,7 @@ import logging
 import os
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Iterable, Mapping, Optional
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,12 @@ class Binding:
     #: and no row covers it) | "ignored" (a statement from a person, an anonymous or unverified
     #: caller, or one naming a svc: or the caller itself)
     delegation: str = "absent"
+    #: True when the directory could not be asked. The grant is ``(NO_GRANT,)`` either way; only a
+    #: route that gives a reason for its refusal needs to tell this from "holds nothing".
+    lookup_failed: bool = False
+    #: True when a service stated a person and the delegation rows could not be read. It then acts
+    #: as itself ("not_declared"), as with no row; a route that gives a reason tells the two apart.
+    delegates_unread: bool = False
 
 
 class GrantCache:
@@ -95,16 +101,16 @@ _DEFAULT_CACHE = GrantCache()
 
 #: The routes a delegate row may name (architect 11-19). validate_policy.ENGINE_O_DELEGATE_ROUTES is
 #: a copy, sealed by tests/security/test_gateway_delegates_rail.py.
-DELEGATE_ROUTES = ("resolve_instance", "declared_query")
+DELEGATE_ROUTES = ("resolve_instance", "declared_query", "classify_legacy_table")
 _DOOR = "engine-o"
 
 
-def load_delegates(path: Optional[str] = None) -> dict[str, frozenset[str]]:
+def read_delegates(path: Optional[str] = None) -> dict[str, frozenset[str]]:
     """Service -> the routes it may call on a person's behalf: the rows with ``door: engine-o`` in
     the delegates file. Read ON EVERY CALL from env ENGINE_O_DELEGATES_FILE, default
     ``/app/policy/gateway_delegates.yaml``. Rows of any other door are ignored. An absent file is
-    ``{}`` and a warning; unreadable YAML, a wrong shape, a malformed row or a missing yaml module
-    is ``{}`` and an error: FAILS CLOSED, and never raises."""
+    ``{}`` and a warning. Unreadable YAML, a wrong shape, a malformed row or a missing yaml module
+    is an error on the log and raises, so a route can tell it from "no row"."""
     path = path or os.environ.get("ENGINE_O_DELEGATES_FILE") or "/app/policy/gateway_delegates.yaml"
     try:
         import yaml  # noqa: PLC0415 -- lazy: the module stays stdlib-only
@@ -129,9 +135,48 @@ def load_delegates(path: Optional[str] = None) -> dict[str, frozenset[str]]:
                 raise ValueError(f"row {i}: `service` is not a non-empty string or `routes` is not a list of strings")
             out.setdefault(svc.strip(), set()).update(r for r in routes if r in DELEGATE_ROUTES)
         return {k: frozenset(v) for k, v in out.items()}
-    except Exception as exc:  # noqa: BLE001 -- fail closed
+    except Exception as exc:
         logger.error("%s unreadable, failing closed (no delegate): %s", path, exc)
+        raise
+
+
+def load_delegates(path: Optional[str] = None) -> dict[str, frozenset[str]]:
+    """:func:`read_delegates`, with a file that cannot be read as ``{}``: FAILS CLOSED, never raises."""
+    try:
+        return read_delegates(path)
+    except Exception:  # noqa: BLE001 -- fail closed; read_delegates has logged it
         return {}
+
+
+_SERVICE_DOMAIN_KEYS = {"service", "domains", "granted_by", "ratified_by", "reason"}
+
+
+def read_service_domains(service: str) -> frozenset[str]:
+    """The domains ``service`` may classify legacy tables in when no person is behind the run.
+
+    Only ``/classify_legacy_table`` calls this. The file (``policy/service_classify_domains.yaml``)
+    is read ON EVERY CALL from env ENGINE_O_SERVICE_DOMAINS_FILE. It grants domains and nothing
+    else: each class is still asked for the service itself. No row is an empty set. A file that is
+    absent or cannot be read whole raises: nobody can say then what the service holds."""
+    path = (os.environ.get("ENGINE_O_SERVICE_DOMAINS_FILE")
+            or "/app/policy/service_classify_domains.yaml")
+    import yaml  # noqa: PLC0415 -- lazy: the module stays stdlib-only
+    with open(path, encoding="utf-8") as fh:
+        parsed = yaml.safe_load(fh)
+    rows = parsed.get("service_classify_domains") if isinstance(parsed, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("top level is not a mapping with a `service_classify_domains` list")
+    held: set[str] = set()
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict) or set(row) != _SERVICE_DOMAIN_KEYS:
+            raise ValueError(f"row {i} does not carry exactly the row's fields")
+        named, domains = row["service"], row["domains"]
+        if (not isinstance(named, str) or not named.startswith("svc:") or not isinstance(domains, list)
+                or not all(isinstance(d, str) and d.strip() for d in domains)):
+            raise ValueError(f"row {i}: `service` is not a service or `domains` is not a list of names")
+        if named == service:
+            held.update(d.strip().upper() for d in domains)
+    return frozenset(held)
 
 
 def _is_person(subject: str) -> bool:
@@ -167,7 +212,7 @@ def bind(caller, *, body_subject: str = "", asked=None,
          held_of: Callable[[str], Iterable[str]],
          cache: Optional[GrantCache] = None,
          on_behalf_of: str = "", route: str = "",
-         delegates: Callable[[], Mapping[str, Iterable[str]]] = load_delegates) -> Binding:
+         delegates: Callable[[], Mapping[str, Iterable[str]]] = read_delegates) -> Binding:
     """The caller's binding. ``caller`` is a ``CallerIdentity`` or None; never the body.
 
     ``on_behalf_of`` is a statement, honoured only for a verified service with a delegate row for
@@ -180,21 +225,27 @@ def bind(caller, *, body_subject: str = "", asked=None,
     use_cache = cache or _DEFAULT_CACHE
     wanted = [str(d).strip().upper() for d in (asked or ()) if str(d).strip()]
     kind = PERSON if _is_person(subject) else SERVICE
-    via, delegation, who = "", "absent", subject
+    via, delegation, who, unread = "", "absent", subject, False
     if stated:
         delegation = "ignored"
         if (kind == SERVICE and _is_stated_person(on_behalf_of or "")
                 and stated.casefold() != subject.casefold()):
-            if route in set(delegates().get(subject, ())):
+            try:
+                declared = route in set(delegates().get(subject, ()))
+            except Exception as exc:  # noqa: BLE001 -- fail closed; log the type only, no values
+                logger.warning("delegation rows not read (%s); no delegate", type(exc).__name__)
+                declared, unread = False, True
+            if declared:
                 who, kind, via, delegation = stated, PERSON, subject, "delegated"
             else:
                 delegation = "not_declared"
 
+    lookup_failed = False
     try:
         held = set(use_cache.get(who, held_of))
     except Exception as exc:  # noqa: BLE001 -- fail closed; log the type only, no values
         logger.warning("grant lookup failed (%s); binding no grant", type(exc).__name__)
-        held = set()
+        held, lookup_failed = set(), True
 
     if wanted:
         seen: set[str] = set()
@@ -206,8 +257,8 @@ def bind(caller, *, body_subject: str = "", asked=None,
     else:
         grants = sorted(held)
     return Binding(who, kind, tuple(grants) or (NO_GRANT,), _body_identity(body_subject, who),
-                   via, delegation)
+                   via, delegation, lookup_failed, unread)
 
 
 def _with_delegation(b: Binding, delegation: str) -> Binding:
-    return Binding(b.subject, b.kind, b.grants, b.body_identity, b.via, delegation)
+    return replace(b, delegation=delegation)
