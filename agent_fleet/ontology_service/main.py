@@ -561,9 +561,11 @@ except ImportError:  # pragma: no cover - import path differs by runtime
 try:
     from utils.failure_text import (  # type: ignore[no-redef]
         STORE_ERROR, failure, failure_reason, read_failure, read_reason, sha8)
+    from utils.uncaught import UncaughtFailure  # type: ignore[no-redef]
 except ImportError:
     from agent_fleet.utils.failure_text import (
         STORE_ERROR, failure, failure_reason, read_failure, read_reason, sha8)
+    from agent_fleet.utils.uncaught import UncaughtFailure
 _failure_log = logging.getLogger(__name__)
 
 
@@ -1451,6 +1453,10 @@ async def _telemetry_join(request: Request, call_next):
     ), name="engine-o " + request.url.path,
         parent_span_id=request.headers.get("X-Parent-Span-Id")):
         return await call_next(request)
+
+
+# LAST, so it is outermost: an exception no route caught is logged without its message.
+app.add_middleware(UncaughtFailure, log=_failure_log, engine="Engine O")
 
 
 # ---------------------------------------------------------------------------

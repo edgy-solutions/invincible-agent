@@ -15,9 +15,12 @@ the calls that hand out a traceback (`TRACEBACKS`) give the message, so none is 
 IT READS ENGINE O'S OWN FOLDER ONLY. A shared helper that writes to engine O's log is held by a behaviour
 test: `tests/routing/test_a_failed_read_or_call_answers_a_reason.py` has the one for `mesh_vectors.py`.
 
-KNOWN LIMITS, each for a change of its own. An exception nobody catches is printed by the web server
-with its message. The seal does not see: a result printed whole (`f"{read}"`), `getattr(read, "detail")`,
-`asdict(read)`, an `except*` arm, or a store's `resp.text` put in a reply. Engine O has none of these.
+An exception that no route catches is not in the source to be read here. The middleware that logs it is
+held by `test_engine_o_logs_an_uncaught_failure_without_its_text.py`.
+
+KNOWN LIMITS, each for a change of its own. The seal does not see: a result printed whole
+(`f"{read}"`), `getattr(read, "detail")`, `asdict(read)`, an `except*` arm, or a store's `resp.text`
+put in a reply. Engine O has none of these.
 
 Run: uv run --frozen --extra agent-fleet python -m pytest tests/security/test_engine_o_says_a_reason_not_an_exceptions_text.py -q
 """
