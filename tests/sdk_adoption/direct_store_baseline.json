@@ -1,12 +1,12 @@
 {
   "rule": "direct store-client count per engine and surface may only fall; lower it with --write",
-  "generated_from": "2596367f1ae176eb2c9f468450cb1efd6e960486",
+  "generated_from": "01ef0fe544a8a1f4335e4084411acaba99d9d191",
   "counts": {
     "bff-orchestrator": {
       "graph": {
         "imports": 3,
         "constructions": 3,
-        "calls": 25
+        "calls": 23
       }
     },
     "datahub_wrapper": {

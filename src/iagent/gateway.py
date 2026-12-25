@@ -9831,18 +9831,11 @@ async def list_answers(
         raise HTTPException(status_code=503, detail="answer store unavailable")
 
 
-_NEWEST_IN_FOLD_CYPHER = """
-OPTIONAL MATCH (r:AnswerArtifact {rerun_of: $id})
-WHERE r.canvas_id IS NULL
-RETURN count(r) = 0 AS newest
-"""
+def _answer_is_newest(answer_id: str, user_id: str) -> bool:
+    """True when this person owns no re-run of the answer without a canvas_id. Sync Neo4j read."""
+    from .answer_fold import newest_rerun
 
-
-def _answer_is_newest(answer_id: str) -> bool:
-    """True when no AnswerArtifact re-runs this id without a canvas_id. Sync Neo4j read."""
-    with neo4j_driver.session() as session:
-        row = session.run(_NEWEST_IN_FOLD_CYPHER, id=answer_id).single()
-    return bool(row and row["newest"])
+    return newest_rerun(neo4j_driver, user_id, answer_id) is None
 
 
 async def _answer_controls(answer_id: str, rec: dict, resolved_intent: dict,
@@ -9866,7 +9859,7 @@ async def _answer_controls(answer_id: str, rec: dict, resolved_intent: dict,
         if not token:
             return None
         try:
-            if not await run_in_threadpool(_answer_is_newest, answer_id):
+            if not await run_in_threadpool(_answer_is_newest, answer_id, current_user.id):
                 return None
         except Exception:  # noqa: BLE001
             logger.warning("answer controls: the newest check failed for %s; controls omitted", answer_id)
@@ -14148,11 +14141,6 @@ def _resolve_ask_cell(active_persona, active_domains, current_user, *, session_i
 _RERUN_FIELDS = ("of", "bindings", "filters")
 _RERUN_NOT_OFFERED = "this measure is not offered to you now"
 _RERUN_NO_SUCH_ANSWER = "no artifact {id!r} for you"   # `_set_archive`'s text, byte for byte
-_RERUN_NEWEST_CYPHER = """
-MATCH (r:AnswerArtifact {rerun_of: $id})
-WHERE r.canvas_id IS NULL
-RETURN r.id AS id ORDER BY r.accepted_at DESC LIMIT 1
-"""
 
 
 class _RerunValueRefused(Exception):
@@ -14165,16 +14153,12 @@ def _rerun_refusal(status_code: int, cause: str, message: str, **extra) -> HTTPE
                          detail={"cause": cause, "message": message, **extra})
 
 
-def _rerun_newest_id(answer_id: str) -> str:
-    """The newest answer id in the fold of `answer_id` (no canvas): walk the rerun_of chain."""
-    cur = answer_id
-    with neo4j_driver.session() as session:
-        for _ in range(200):
-            row = session.run(_RERUN_NEWEST_CYPHER, id=cur).single()
-            if not row or not row["id"]:
-                break
-            cur = row["id"]
-    return cur
+def _rerun_newest_id(answer_id: str, user_id: str) -> str:
+    """The newest answer id in the fold of `answer_id` (no canvas) that this person's chain of
+    re-runs reaches."""
+    from .answer_fold import newest_in_fold
+
+    return newest_in_fold(neo4j_driver, user_id, answer_id)
 
 
 def _rerun_cell(verb: str, current_user) -> tuple[bool, tuple[str, list[str]] | None]:
@@ -14234,8 +14218,8 @@ async def _rerun_prestream(request: "InterviewRequest", current_user: User) -> d
         raise
     if not rec.get("is_owner"):
         raise HTTPException(status_code=404, detail=_RERUN_NO_SUCH_ANSWER.format(id=of))
-    if not await run_in_threadpool(_answer_is_newest, of):
-        newest = await run_in_threadpool(_rerun_newest_id, of)
+    if not await run_in_threadpool(_answer_is_newest, of, current_user.id):
+        newest = await run_in_threadpool(_rerun_newest_id, of, current_user.id)
         raise _rerun_refusal(409, "rerun_not_newest", "only the newest answer is re-run",
                              newest=newest)
     ri = _parse_json(rec.get("resolved_intent")) or {}
