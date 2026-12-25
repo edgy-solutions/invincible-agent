@@ -178,10 +178,22 @@ def test_a_step_comes_with_its_warnings(engine):
 
 # ── one refusal ────────────────────────────────────────────────────────────────────────────────
 
+def _theirs(piece_id):
+    return row(piece_id, "term", 7, "theirs", attr_term="Theirs") | {"doc_id": OTHER}
+
+
 TWIN = row(TERM, "term", 7, "another", attr_term="Warm copy")
 REFUSALS = {
     "absent": ("meaning", ["nowhere"], {}),
     "an empty id": ("meaning", [""], {}),
+    "an id with a space": ("meaning", [f"{OTHER}_a b"], {}),
+    "an id with a space, withheld": ("meaning", [f"{OTHER}_a b"], {"extra": [_theirs(f"{OTHER}_a b")]}),
+    "an id with a line end": ("meaning", [f"{TERM}\n"], {}),
+    "an id too long": ("meaning", ["x" * 257], {}),
+    "an id too long, withheld": ("meaning", ["x" * 257], {"extra": [_theirs("x" * 257)]}),
+    "one of two with a space": ("difference", [TERM, "x y"], {}),
+    "a document id with a space": ("meaning", [TERM], {"change": {TERM: {"doc_id": "a b"}}}),
+    "a document id too long": ("meaning", [TERM], {"change": {TERM: {"doc_id": "x" * 257}}}),
     "a canonical node": ("meaning", ["canon-warm-copy"], {}),
     "withheld": ("meaning", [THEIRS], {}),
     "withheld, and of the wrong kind": ("steps", [THEIRS], {}),
@@ -200,20 +212,35 @@ REFUSALS = {
     "none": ("meaning", [], {}),
 }
 #: Refused before any entry is read, whatever the store holds, so an outage changes nothing.
-BEFORE_ANY_READ = {"an empty id", "an unknown aspect", "too few", "none"}
-BROKEN = {"broken", "broken, in a document she may not read", "two under one id", "one of two broken"}
+NOT_ASKABLE = {c for c in REFUSALS if c.startswith("an id ")} | {"one of two with a space"}
+BEFORE_ANY_READ = {"an empty id", "an unknown aspect", "too few", "none"} | NOT_ASKABLE
+BROKEN = {"a document id with a space", "a document id too long", "broken", "broken, in a document she may not read", "two under one id", "one of two broken"}
+
+
+def _by_its_own_rule(document):
+    """The authorizer answers an id with whitespace in it, or a longer one than 256, with an error."""
+    return 400 if len(document) > 256 or any(c.isspace() for c in document) else None
 
 
 @pytest.mark.parametrize("case", REFUSALS)
 def test_every_refusal_is_the_same_answer(engine, capfd, case):
     """The log may say that an entry was broken. It names neither the entry nor the person."""
     aspect, ids, held = REFUSALS[case]
-    engine.store, engine.topaz.may = Store(**held), {DOC}
+    engine.store, engine.topaz.may, engine.topaz.out = Store(**held), {DOC}, _by_its_own_rule
     r = engine.ask(aspect, *ids)
     assert (r.status_code, r.content) == (404, b'{"detail":"%s"}' % mw.REFUSED.encode())
     said = "".join(capfd.readouterr())
     assert not [s for s in (ANN, *ids) if s and s in said]
     assert ("not a piece" in said) is (case in BROKEN)
+    if case in BEFORE_ANY_READ:
+        assert engine.store.asked == engine.topaz.asked == []
+
+
+def test_an_id_as_long_as_the_authorizer_takes_is_served(engine):
+    longest = f"{DOC}_".ljust(256, "x")
+    engine.store = Store(extra=[row(longest, "term", 7, "t", attr_term="t")])
+    engine.topaz.out = _by_its_own_rule
+    assert [p["id"] for p in engine.ask("meaning", longest).json()["pieces"]] == [longest]
 
 
 @pytest.mark.parametrize("down", ["unreachable", "malformed", 500, 401])
@@ -259,8 +286,8 @@ def test_the_second_entry_cannot_say_whether_the_first_is_there(engine, first, s
     engine.topaz.may = {DOC, OTHER} if first in READABLE else {DOC}
     second_id, status = (TERM, 404)
     if second == "an id the authorizer refuses":
-        second_id, status = "x y", 503
-        engine.topaz.out = lambda document: 400 if " " in document else None
+        second_id, status = "x-y", 503
+        engine.topaz.out = lambda document: 400 if document == "x-y" else None
     elif second == "an outage from the second question on":
         status = 503
         engine.topaz.out = lambda _document: "unreachable" if len(engine.topaz.asked) > 1 else None

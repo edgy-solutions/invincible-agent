@@ -9,7 +9,7 @@ THE GATE IS ALWAYS ON. `can_read` is asked about each piece's document as the ca
 ENABLE_AGENTIC_AUTH says (page B, U4). An authorizer outage is a 503, never a shorter answer.
 
 ONE REFUSAL. An entry that is not there, is withheld, or is of the wrong kind gets the same 404, as
-does an unknown aspect: two different answers would tell a caller which ids exist (saf, on #925).
+does an unknown aspect (saf, on #925). An id the authorizer does not take gets it before any read.
 So every entry is settled before anything around one is read: each costs one read and one authorizer
 question, there or not, and nothing is walked unless all of them may be shown. "difference" with one
 withheld entry is refused whole, and not shown in part.
@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from contextlib import contextmanager
 
@@ -78,6 +79,9 @@ CALLER_REQUIRED = "A manual walk reads on a person's behalf, and this request na
 REFUSED = "There is no such walk, or nothing in it that you may read."
 AUTHORIZER_OUT = "The authorizer did not answer, so nothing was read on your behalf."
 STORE_OUT = "The manual store did not answer with something that can be shown."
+#: The authorizer's own rule for an object id. It answers any other id with an error, not with a no.
+#: A piece's id begins with its document's, so an entry that passes has a document that passes.
+_ASKABLE = re.compile(r"\S{1,256}")
 
 
 class ManualWalkRequest(BaseModel):
@@ -235,6 +239,8 @@ def _walked(request: ManualWalkRequest, caller: str, times: _Times) -> WalkResul
     ids = request.entry_ids
     result = None
     try:
+        if not all(_ASKABLE.fullmatch(i) for i in ids):
+            raise ValueError("an entry id the authorizer does not take")
         graph = _EntriesFirst(entry_ids=ids, ask=_may_read, read=_read,
                               initiator=Initiator(subject=caller, kind="person"))
         gate = Gate(can_read=_answered, ledger_status=_ledger_status)
