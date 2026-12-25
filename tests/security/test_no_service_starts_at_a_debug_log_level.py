@@ -5,6 +5,8 @@ the Procfiles, the Dockerfiles, the compose files, and the `uvicorn.run` and `lo
 calls in our own code. This seal reads each of them, and the rendered chart, and holds the level above
 `debug` for every service.
 
+It also keeps hypercorn's own access log off, which no service of ours turns on today.
+
 It refuses what it cannot read: a level taken from a variable whose name does not say it is one fails the
 seal, whatever the variable holds.
 
@@ -40,6 +42,12 @@ _UNREAD = re.compile(
 # can set it too.
 _CONFIG = re.compile(r"--log-config\b|\bUVICORN_LOG_CONFIG\b"
                      r"|\bhypercorn\b(?:\\\n|[^\n])*?[\s\"'](?:--config|-c)\b")
+# Hypercorn's access log is off unless a launch file asks for it. Its older option `--access-log` is also
+# uvicorn's name for its own, which the process rewrites, so that spelling counts on a hypercorn line only.
+_ACCESS_LOG = re.compile(r"(?:--)?access[-_]?logfi\w*|\w*accesslog\b"
+                         r"|\bhypercorn\b(?:\\\n|[^\n])*?[\s\"']--access-log\b", re.IGNORECASE)
+_ACCESS_LOG_REMEDY = (" (hypercorn's access log can be turned on only once `ProcessLog` rewrites the "
+                      "`hypercorn.access` logger; that is a change of its own, and it lifts this rule)")
 
 
 def _uncommented(text: str) -> str:
@@ -47,10 +55,12 @@ def _uncommented(text: str) -> str:
 
 
 def low_levels(text: str) -> list[str]:
-    """Each place in a launch file that sets a low level or one that cannot be read, or that names a
-    logging config file."""
+    """Each place in a launch file that sets a low level or one that cannot be read, that names a
+    logging config file, or that turns on hypercorn's access log."""
     text = _uncommented(text)
-    return [m.group(0) for rule in (_NAMED, _UNREAD, _CONFIG) for m in rule.finditer(text)]
+    return [m.group(0) + remedy
+            for rule, remedy in ((_NAMED, ""), (_UNREAD, ""), (_CONFIG, ""), (_ACCESS_LOG, _ACCESS_LOG_REMEDY))
+            for m in rule.finditer(text)]
 
 
 def launch_files(repo: Path = _REPO) -> list[Path]:
@@ -81,6 +91,10 @@ def _said_level(value: ast.expr) -> str | None:
     if isinstance(value, ast.Attribute) and ast.unparse(value.value) == "logging":
         return value.attr
     return None
+
+
+# The text that picks a file of ours to be read with `low_starts`.
+_A_START = re.compile(r"\b(?:uvicorn\.(?:run|Config)|logging\.basicConfig)\(")
 
 
 def low_starts(source: str) -> list[str]:
@@ -149,8 +163,7 @@ def test_no_launch_file_sets_a_low_level():
 
 
 def test_no_service_of_ours_starts_its_server_at_a_low_level():
-    starts = [p for p in our_code()
-              if re.search(r"uvicorn\.run\(|logging\.basicConfig\(", p.read_text(encoding="utf-8"))]
+    starts = [p for p in our_code() if _A_START.search(p.read_text(encoding="utf-8"))]
     # Control: the starts are found, the chart's own program among them.
     assert len(starts) >= 5 and _CHART / "files" / "domain-broker.py" in starts
     assert {str(p.relative_to(_REPO)): wrong for p in starts
@@ -216,9 +229,26 @@ def test_each_way_to_set_a_low_or_unreadable_level_is_found(text):
     "web: uvicorn app:app --log-level ${LOG_LEVEL}",
     "web: uvicorn app:app --log-level info --port ${PORT:-8000}\ndebug: false",
     "web: python -m hypercorn main:app --bind 0.0.0.0:8081\ncheck: python -c pass",
+    "web: python -m uvicorn app:app --access-log",
+    "web: python -m uvicorn app:app --no-access-log\nworker: python -m hypercorn main:app",
 ])
 def test_a_level_that_is_not_low_is_left_alone(text):
     assert low_levels(text) == []
+
+
+@pytest.mark.parametrize("text", [
+    "web: python -m hypercorn main:app --access-logfile -",
+    "web: python -m hypercorn main:app --access-logfile=/dev/stdout",
+    "web: hypercorn main:app \\\n  --access-log -",
+    'CMD ["hypercorn", "main:app", "--access-logfile", "-"]',
+    "args:\n  - --access-logfile\n  - \"-\"",
+    "ENV ACCESS_LOGFILE=-",
+    "env:\n  - name: HYPERCORN_ACCESSLOG\n    value: \"-\"",
+    'accesslog = "-"',
+])
+def test_hypercorns_access_log_is_refused_with_its_remedy(text):
+    (hit,) = low_levels(text)
+    assert hit.endswith(_ACCESS_LOG_REMEDY) and "`hypercorn.access`" in hit
 
 
 _LOW_LEVEL, _OWN_CONFIG, _UNREADABLE = (
@@ -229,10 +259,14 @@ _LOW_LEVEL, _OWN_CONFIG, _UNREADABLE = (
     ("uvicorn.run(app, log_level='debug')", _LOW_LEVEL),
     ("uvicorn.run(app, log_level='TRACE')", _LOW_LEVEL),
     ("uvicorn.run(app, log_level=logging.DEBUG)", _LOW_LEVEL),
+    ("uvicorn.Config(app, log_level='debug')", _LOW_LEVEL),
     ("uvicorn.run(app, log_level=5)", _LOW_LEVEL),
     ("uvicorn.Config(app, log_level=os.getenv('LOG_LEVEL', 'debug'))", _LOW_LEVEL),
     ("uvicorn.run(app, log_level=os.environ.get('LOG_LEVEL', 'DEBUG').lower())", _LOW_LEVEL),
     ("logging.basicConfig(level=logging.DEBUG)", _LOW_LEVEL),
+    ("logging.basicConfig(level='DEBUG')", _LOW_LEVEL),
+    ("logging.basicConfig(level='TRACE')", _LOW_LEVEL),
+    ("logging.basicConfig(level=5)", _LOW_LEVEL),
     ("logging.basicConfig(level=os.getenv('LOG_LEVEL', 'DEBUG'))", _LOW_LEVEL),
     ("uvicorn.run(app, log_config='logging.yaml')", _OWN_CONFIG),
     ("LEVEL = 'debug'; uvicorn.run(app, log_level=LEVEL)", _UNREADABLE),
@@ -243,7 +277,7 @@ _LOW_LEVEL, _OWN_CONFIG, _UNREADABLE = (
     ("uvicorn.run(app, **settings)", _UNREADABLE),
 ])
 def test_a_start_in_code_that_is_low_or_unreadable_is_refused(call, wrong):
-    assert low_starts(call) == [f"line 1: {wrong}"]
+    assert _A_START.search(call) and low_starts(call) == [f"line 1: {wrong}"]
 
 
 @pytest.mark.parametrize("call", [
