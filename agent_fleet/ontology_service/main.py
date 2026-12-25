@@ -3526,6 +3526,11 @@ except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.ontology_service.state_sparql import sparql_lit as _sparql_lit
 
 try:
+    from write_address import is_domain_name, is_internal_address, value_sha8  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.ontology_service.write_address import is_domain_name, is_internal_address, value_sha8
+
+try:
     from policy_rules_sparql import build_rules_construct, build_graph_probe_ask  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.ontology_service.policy_rules_sparql import build_rules_construct, build_graph_probe_ask
@@ -6534,6 +6539,13 @@ async def _execute_sparql_update(update: str) -> None:
         resp.raise_for_status()
 
 
+def _malformed_write_field(field: str, value: str, detail: str) -> HTTPException:
+    """The 400 for a write whose address or domain has the wrong form. Neither the reply nor the log line
+    holds the value."""
+    logging.warning("write refused: reason=malformed_field field=%s sha8=%s", field, value_sha8(value))
+    return HTTPException(status_code=400, detail=detail)
+
+
 class WriteItemStateRequest(BaseModel):
     subject_iri: str
     disposition_state: str
@@ -6563,8 +6575,8 @@ async def write_item_state(
     IRI; values are escaped."""
     _require_capability(caller, CAP_WRITE_ITEM_STATE, "write_item_state")
     s = request.subject_iri
-    if not s.startswith("http://internal/"):
-        raise HTTPException(status_code=400, detail="subject_iri must be an internal component/notice IRI")
+    if not is_internal_address(s):
+        raise _malformed_write_field("subject_iri", s, "subject_iri must be an internal component/notice IRI")
     # Only the provenance fields the caller actually SENT are stamped (absent = unchanged).
     _prov = {k: getattr(request, k) for k in request.model_fields_set
              if k in ("obtained_via", "corrected_by", "extracted_value", "corrected_value", "evidence")}
@@ -6616,7 +6628,11 @@ def _decisions_graph(domain: str) -> str:
     NEVER a vocabulary graph and NEVER prime: decision records are non-reproducible runtime
     output with a different reproducibility class than the ontologies, and mixing producers of
     different reproducibility into one graph is what the collision incident wrote in blood.
-    Separate graph, separate lifecycle, separate blast radius."""
+    Separate graph, separate lifecycle, separate blast radius.
+
+    A domain that is not a plain name is refused with 400 before the graph's name is built."""
+    if domain and not is_domain_name(domain):
+        raise _malformed_write_field("domain", domain, "domain must be letters, digits and underscores only")
     return f"http://internal/{(domain or 'SUSTAINMENT').strip().upper()}_DECISIONS"
 
 
