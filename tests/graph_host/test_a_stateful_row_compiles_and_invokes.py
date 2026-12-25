@@ -217,11 +217,11 @@ def test_a_DECLARED_but_UNREACHABLE_DSN_is_a_DIFFERENT_refusal(loaded, monkeypat
     One refusal for both would send a reader to `graphHost.env` when the variable is already
     there and the database is refusing connections."""
     monkeypatch.setitem(loaded._SAVER_STATUS, "dsn_configured", True)
-    monkeypatch.setitem(loaded._SAVER_STATUS, "open_error", "OperationalError: refused")
+    monkeypatch.setitem(loaded._SAVER_STATUS, "open_error", "OperationalError sha8=0123abcd")
     ok, detail = loaded.checkpointer_readiness()
     assert ok is False
     assert "UNREACHABLE" in detail["checkpointing"]
-    assert "refused" in detail["reason"], f"the underlying error was dropped: {detail}"
+    assert "OperationalError sha8=0123abcd" in detail["reason"], f"the underlying error was dropped: {detail}"
 
 
 @needs_langgraph
