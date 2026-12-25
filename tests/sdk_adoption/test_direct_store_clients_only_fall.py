@@ -78,6 +78,8 @@ def test_the_exclusion_list_needs_a_ruling():
         "agent_fleet/utils/mesh_vectors.py": {"implements": "MeshVectors", "owed": ()},
         "agent_fleet/utils/mesh_route_reads.py": {
             "implements": "MeshGraphRouteReads", "owed": ()},
+        "agent_fleet/utils/mesh_graph_explore.py": {
+            "implements": "MeshGraphExplore", "owed": ()},
         "agent_fleet/ontology_service/mesh_ontology.py": {
             "implements": "MeshOntology", "owed": ()},
     }

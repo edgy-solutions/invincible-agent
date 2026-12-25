@@ -561,9 +561,11 @@ except ImportError:  # pragma: no cover - import path differs by runtime
 try:
     from utils.failure_text import (  # type: ignore[no-redef]
         STORE_ERROR, failure, failure_reason, read_failure, read_reason, sha8)
+    from utils.uncaught import UncaughtFailure  # type: ignore[no-redef]
 except ImportError:
     from agent_fleet.utils.failure_text import (
         STORE_ERROR, failure, failure_reason, read_failure, read_reason, sha8)
+    from agent_fleet.utils.uncaught import UncaughtFailure
 _failure_log = logging.getLogger(__name__)
 
 
@@ -799,6 +801,10 @@ async def execute_sparql(
     listed domain's two graphs (vocabulary + instances) rather than one domain's pair. Passing
     only `domain` (the pre-existing call shape) is untouched byte-for-byte: `domains=None`/`[]`
     falls straight back to the single-domain path below.
+
+    A NAME THAT WAS SENT IS NEVER REPLACED. One that is blank, or has no letter or digit in it, names
+    no graph: beside a real name it is dropped, and alone it returns `[]` with no store asked (saf,
+    2026-12-25). `domain` left out, or None, is the documented default.
     """
     # Scope to the named graph the reproducible ingest actually writes:
     # doc-tools ontology_assets.py PUTs each domain's ontology to
@@ -830,11 +836,14 @@ async def execute_sparql(
     # `domains` extends this same union across MULTIPLE domains in one query (e.g. the caller's
     # domain plus MESH) — each domain sanitised the SAME way `domain` always was, so a caller
     # passing one name via either parameter gets byte-identical graph scoping.
-    _dom_list = [d for d in (domains or []) if d] or [domain or "MAINTENANCE"]
+    _dom_list = list(domains or []) or ["MAINTENANCE" if domain is None else domain]
     _sanitised_doms = [
-        "".join(c for c in (d or "") if c.isalnum() or c == "_") or "MAINTENANCE"
-        for d in _dom_list
+        "".join(c for c in d if c.isalnum() or c == "_")
+        for d in _dom_list if any(c.isalnum() for c in d or "")
     ]
+    if not _sanitised_doms:
+        print("[Engine O] execute_sparql: not read, reason=blank_domains")
+        return []
     _graph_uris: list[str] = []
     for _d in _sanitised_doms:
         _graph_uris.append(f"<http://internal/{_d}>")
@@ -1043,7 +1052,7 @@ async def lifespan(app: FastAPI):
         _NEO4J_DRIVER = GraphDatabase.driver(_NEO4J_URI, auth=(_NEO4J_USER, _NEO4J_PASSWORD))
         probe = Neo4jGraph(driver=_NEO4J_DRIVER).store_answers()
         if probe.outcome == "answered":
-            print(f"[ontology-service] Connected to Neo4j at {_NEO4J_URI}")
+            print("[ontology-service] Connected to Neo4j (NEO4J_URI)")
         else:
             print(f"[ontology-service] FAILED to connect to Neo4j: Neo4jGraph {read_failure(probe, 'NEO4J_URI')}")
     except Exception as e:
@@ -1451,6 +1460,10 @@ async def _telemetry_join(request: Request, call_next):
     ), name="engine-o " + request.url.path,
         parent_span_id=request.headers.get("X-Parent-Span-Id")):
         return await call_next(request)
+
+
+# LAST, so it is outermost: an exception no route caught is logged without its message.
+app.add_middleware(UncaughtFailure, log=_failure_log, engine="Engine O")
 
 
 # ---------------------------------------------------------------------------
@@ -2934,11 +2947,11 @@ async def _call_resolver(
             if exc.status_code >= 500:
                 raise
             print(f"mesh:resolveInstance provider {provider!r} (in-process) REFUSED on "
-                  f"identifier={identifier!r}: HTTP {exc.status_code}")
+                  f"identifier sha8={sha8(identifier)}: HTTP {exc.status_code}")
             return _outcome("session_expired" if exc.status_code == 401 else "error")
         except Exception as exc:  # noqa: BLE001 -- no exception escapes the fan-out
             print(f"mesh:resolveInstance provider {provider!r} (in-process) ERRORED on "
-                  f"identifier={identifier!r}: {type(exc).__name__}")
+                  f"identifier sha8={sha8(identifier)}: {type(exc).__name__}")
             return _outcome("error")
         if isinstance(result, JSONResponse):  # the handler's own refusal (expired session)
             return _outcome("session_expired" if result.status_code == 401 else "error")
@@ -2998,7 +3011,8 @@ async def _call_or_reuse_resolver(
     asker = _asker_key(user_email, entitled_domains, query) if keep_s else None
     key = (resolver.get("provider") or "", resolver.get("endpoint_url", ""), identifier, asker)
     if asker is not None and (kept := _LOOKUP_REPLIES.get(key)) is not None:
-        print(f"mesh:resolveInstance provider {key[0]!r}: reply reused for {identifier!r}")
+        print(f"mesh:resolveInstance provider {key[0]!r}: reply reused for identifier "
+              f"sha8={sha8(identifier)}")
         reused = copy.deepcopy(kept)
         reused.elapsed_s = 0.0
         return reused
@@ -3148,8 +3162,8 @@ async def _resolve_instance(
         # fixing one leaves the shape for the next provider that scores a digit.
         if _name.isdigit():
             print(
-                f"mesh:resolveInstance: withholding bare numeric sub-term {_name!r} from "
-                f"{identifier!r} (R-004) — the qualified form is still asked",
+                f"mesh:resolveInstance: withholding bare numeric sub-term sha8={sha8(_name)} from "
+                f"identifier sha8={sha8(identifier)} (R-004) — the qualified form is still asked",
                 flush=True,
             )
         else:
@@ -3292,7 +3306,8 @@ async def _resolve_instance(
     # A refusal that names its competing readings to the caller and not to its own log is
     # still opaque to the person who has to fix it.
     print(
-        f"mesh:resolveInstance fan-out for {identifier!r}: terms={_lookup_terms} "
+        f"mesh:resolveInstance fan-out for identifier sha8={sha8(identifier)}: "
+        f"terms_sha8={[sha8(t) for t in _lookup_terms]} "
         f"candidates={len(candidates)} claimants={sorted(_claimants)} "
         f"subjects={sorted(_subjects)} asked_domains={sorted(_asked)} "
         f"demoted={[d.get('provider') for d in demoted]} "
@@ -3468,13 +3483,24 @@ _SCHEMA_READER = Initiator(subject="svc:engine-o", kind="service")
 
 #: The reads made through it, and nothing else. A read of instance data can never be added: the
 #: adapter refuses any name outside the SDK's service-readable list.
-_SCHEMA_READS = ("classes_with_a_verb", "ancestors_batch", "not_offered")
+_SCHEMA_READS = ("classes_with_a_verb", "ancestors", "ancestors_batch", "not_offered", "labels_for")
 
 
 def _schema_graph() -> Neo4jGraph:
     """The one graph that admits `_SCHEMA_READER`. Built over the driver as it is NOW: `lifespan`
     sets the driver after this module loads."""
     return Neo4jGraph(driver=_NEO4J_DRIVER, service_reads=_SCHEMA_READS)
+
+
+async def _read_class_labels(uris: list[str]) -> dict[str, str]:
+    """The label of each class in `uris` that has one. The caller asks only for classes it may show.
+
+    A label is only wording: an outage is said once and answers {}, and the caller uses the local name.
+    """
+    read = await asyncio.to_thread(_schema_graph().labels_for, _SCHEMA_READER, uris)
+    if read.outcome in ("failed", "unreachable"):
+        print(f"[Engine O] input-declared label read did not answer ({read.outcome})")
+    return {r["uri"]: r["label"] for r in read.rows}
 
 
 async def _read_unoffered(where: str, effect: str) -> frozenset:
@@ -3568,17 +3594,8 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
     trace = _with_dropped(trace, n_dropped)
     if not classes:
         return [], trace
-    labels: dict = {}
-    if _NEO4J_DRIVER is not None:
-        def _read():
-            with _NEO4J_DRIVER.session() as session:
-                return [(r["uri"], r["label"]) for r in session.run(
-                    "MATCH (c:OntologyClass) WHERE c.uri IN $uris RETURN c.uri AS uri, c.label AS label",
-                    uris=[c["uri"] for c in classes])]
-        try:
-            labels = {u: l for u, l in await asyncio.to_thread(_read) if l}
-        except Exception as exc:
-            print(f"[Engine O] input-declared label read failed ({type(exc).__name__})")
+    # `classes` is what `visible` let through, so only labels this caller may see are asked for.
+    labels = await _read_class_labels([c["uri"] for c in classes])
     for c in classes:
         c["label"] = labels.get(c["uri"]) or _local_name(c["uri"])
         c["description"] = f"Declared input of {c['via_verb']}. {c['verb_description']}".strip()
@@ -3621,9 +3638,11 @@ except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.ontology_service.write_address import is_domain_name, is_internal_address, value_sha8
 
 try:
-    from policy_rules_sparql import build_rules_construct, build_graph_probe_ask  # type: ignore[no-redef]
+    from policy_rules_sparql import build_rules_construct, build_graph_probe_ask, names_a_graph  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
-    from agent_fleet.ontology_service.policy_rules_sparql import build_rules_construct, build_graph_probe_ask
+    from agent_fleet.ontology_service.policy_rules_sparql import (
+        build_graph_probe_ask, build_rules_construct, names_a_graph,
+    )
 
 
 #: EVERY OPTION IN THE POOL MUST BE PRODUCTIVE — menu integrity, applied to grounding.
@@ -4264,7 +4283,7 @@ async def _resolve_docs_subject(request: ResolveRequest) -> SemanticResolutionRe
         return None
     match = await _match_docs_subject(request.query)
     if not match.get("page"):
-        print(f"[Engine O] DOCS subject pool bound nothing for {request.query!r} "
+        print(f"[Engine O] DOCS subject pool bound nothing for question sha8={sha8(request.query)} "
               f"(score={match.get('score')}, coverage={match.get('coverage')}, "
               f"runner_up={match.get('runner_up')}) - falling through to class recall")
         return None
@@ -4660,7 +4679,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
             print(
                 f"[Engine O] class recall returned {_top_uri} which carries no verb in "
                 f"domains={_guard_domains!r} — treating it as non-evidence and asking the "
-                f"instance providers about {request.entity_refs!r}"
+                f"instance providers about names sha8={[sha8(r) for r in request.entity_refs or ()]}"
             )
 
     if _recall_is_non_evidence and request.entity_refs:
@@ -4708,7 +4727,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                     instance_provenance["unanswerable_subject"] = instance_subject
                     instance_provenance["domains_checked"] = _checked_domains
                     print(f"[Engine O] post-preemption check ABSTAINED: "
-                          f"{entity_ref!r} resolved to {instance_subject} which carries "
+                          f"name sha8={sha8(entity_ref)} resolved to {instance_subject} which carries "
                           f"no verb in domains={_checked_domains!r}")
                     return SemanticResolutionResponse(
                         resolved_uri="UNKNOWN",
@@ -4813,7 +4832,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                 instance_provenance["unanswerable_subject"] = instance_subject
                 instance_provenance["domains_checked"] = _checked_domains
                 print(f"[Engine O] post-preemption check ABSTAINED: "
-                      f"{identifier!r} resolved to {instance_subject} which carries "
+                      f"identifier sha8={sha8(identifier)} resolved to {instance_subject} which carries "
                       f"no verb in domains={_checked_domains!r}")
                 return SemanticResolutionResponse(
                     resolved_uri="UNKNOWN",
@@ -5694,8 +5713,8 @@ async def fill_slots(request: FillSlotsRequest):
         raw = _parse_slots_reply(filled.slots_json)
     except (ValueError, TypeError):
         _slots_logger.warning(
-            "fill_slots: %s returned unparseable slots_json %r",
-            request.verb_iri, (filled.slots_json or "")[:200],
+            "fill_slots: %s returned unparseable slots_json, length=%d sha8=%s",
+            request.verb_iri, len(filled.slots_json or ""), sha8(filled.slots_json or ""),
         )
         return FillSlotsResponse(confidence=filled.confidence, confidence_unread=_confidence_unread(filled),
                                  reasoning="model returned unparseable slots")
@@ -5740,7 +5759,9 @@ async def fill_slots(request: FillSlotsRequest):
         accepted[name] = value
 
     if refused:
-        _slots_logger.warning("fill_slots: %s refused %s", request.verb_iri, "; ".join(refused))
+        # `refused` is the reply's and repeats what the caller said; the log gets its hash.
+        _slots_logger.warning("fill_slots: %s refused %s", request.verb_iri, "; ".join(
+            f"{r['name']} ({r['reason']}) sha8={sha8(str(r['spoken']))}" for r in refusals))
 
     docs_read_memo: dict = {}  # this request's page-read answers (one directory check per IRI)
 
@@ -5949,8 +5970,8 @@ async def fill_slots(request: FillSlotsRequest):
         if (resolved_id and referent and resolved_class and resolved_class != referent
                 and not _resolved_in_referent):
             _slots_logger.warning(
-                "fill_slots: %s.%s resolved %r to %s, which is a %s and not a %s",
-                request.verb_iri, name, spoken_value, resolved_id, resolved_class, referent,
+                "fill_slots: %s.%s resolved the value sha8=%s to %s, which is a %s and not a %s",
+                request.verb_iri, name, sha8(str(spoken_value)), resolved_id, resolved_class, referent,
             )
             resolved_id = None
             # EXTENDS the instance_match vocabulary rather than reusing a value that does
@@ -5983,8 +6004,8 @@ async def fill_slots(request: FillSlotsRequest):
             refused.append(f"{name}={spoken_value!r} (unresolved: {outcome})")
             refusals.append({"name": name, "reason": f"unresolved:{outcome}", "spoken": spoken_value})
             _slots_logger.warning(
-                "fill_slots: %s.%s could not resolve %r (%s), %d candidate(s)",
-                request.verb_iri, name, spoken_value, outcome, len(cands),
+                "fill_slots: %s.%s could not resolve the value sha8=%s (%s), %d candidate(s)",
+                request.verb_iri, name, sha8(str(spoken_value)), outcome, len(cands),
             )
 
     return FillSlotsResponse(
@@ -6902,7 +6923,12 @@ async def policy_rules(request: PolicyRulesRequest) -> dict:
     """Return the rule subgraph of a named graph as Turtle, plus whether the graph holds any triples.
     engine-o interprets NOTHING: the consumer (restate_analyst's loader+validator) parses the Turtle,
     loads the ruleset, and decides not_found / empty / invalid / ok. Turtle preserves RDF term types so
-    boolean rule conditions survive (a SELECT would not)."""
+    boolean rule conditions survive (a SELECT would not). A name with no letter or digit in it names no
+    graph: the reply is an empty graph's, and no store is asked."""
+    if not names_a_graph(request.graph):
+        print("[Engine O] policy_rules: not read, reason=blank_graph")
+        return {"turtle": "", "graph_nonempty": False,
+                "graph": request.graph, "ruleset_label": request.ruleset_label}
     construct = build_rules_construct(request.graph, rule_type_iri=_RULE_TYPE_IRI, change_class_pred=_CHANGE_CLASS_PRED)
     turtle = await _run_construct_turtle(construct)
     graph_nonempty = await _run_ask(build_graph_probe_ask(request.graph))
@@ -7640,15 +7666,6 @@ class ClassifyPredicateResponse(BaseModel):
     not_offered_verb_iris: list[str] = Field(default_factory=list)
 
 
-_SUBJECT_ANCESTOR_CHAIN_CYPHER = """
-MATCH (start:OntologyClass {uri: $subject_uri})
-MATCH path = (start)-[:subClassOf*0..$MAXHOPS$]->(scope:OntologyClass)
-WITH scope, length(path) AS hops
-ORDER BY hops ASC
-RETURN scope.uri AS uri, scope.label AS label, hops
-"""
-
-
 async def _get_subject_ancestor_chain(subject_uri: str, max_hops: int = 5) -> MeshResult:
     """Walk the subClassOf chain from ``subject_uri`` up to ``max_hops``.
 
@@ -7678,19 +7695,8 @@ async def _get_subject_ancestor_chain(subject_uri: str, max_hops: int = 5) -> Me
     """
     if not subject_uri or subject_uri == "UNKNOWN":
         return MeshResult.empty()
-    if not _NEO4J_DRIVER:
-        return MeshResult.unreachable("ancestor chain: no Neo4j driver is configured")
-    cypher = _SUBJECT_ANCESTOR_CHAIN_CYPHER.replace("$MAXHOPS$", str(max_hops))
-
-    def _run() -> list[dict]:
-        with _NEO4J_DRIVER.session() as session:
-            return [dict(r) for r in session.run(cypher, subject_uri=subject_uri)]
-
-    try:
-        rows = await asyncio.to_thread(_run)
-    except Exception as exc:  # noqa: BLE001
-        return MeshResult.failed(f"ancestor chain: {type(exc).__name__}: {exc}")
-    return MeshResult.answered(rows) if rows else MeshResult.empty()
+    return await asyncio.to_thread(
+        _schema_graph().ancestors, _SCHEMA_READER, subject_uri, max_hops=max_hops)
 
 
 @app.post("/classify_predicate", response_model=ClassifyPredicateResponse)
@@ -7848,6 +7854,16 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
                confidence=None, reasoning=type(exc).__name__)  # the type only: an exception message can carry a URL
         raise
     _search_ms = int((time.perf_counter() - _search_t0) * 1000)
+    if candidates and ENABLE_AGENTIC_AUTH:
+        # Before anything reads the rows: what follows (the prompt, the reply, the audit row) is
+        # then what it would be had the store never held a withheld one.
+        try:
+            candidates = await _rows_on_visible_classes(
+                request.user_email, candidates, "classify_predicate")
+        except Exception as exc:
+            _audit(cands=[], picked=None, fallback_reason="class_check_error",
+                   confidence=None, reasoning=type(exc).__name__)
+            raise
 
     # ADR-0018 addendum + ADR-0006 §Addendum conjunctive-read invariant
     # (2026-06-13): when the caller has resolved the subject and asked

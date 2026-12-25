@@ -5,14 +5,7 @@ ADR-0004-predicate-graph-routing.md	ontology_service/main.py:106	1
 ADR-0004-predicate-graph-routing.md	ontology_service/main.py:106-150	1
 ADR-0004-predicate-graph-routing.md	ontology_service/main.py:133	1
 ADR-0004-predicate-graph-routing.md	ontology_service/main.py:145	1
-ADR-0021-deterministic-content-kind-selection-at-ingest.md	document_parser.py:55	1
-ADR-0021-deterministic-content-kind-selection-at-ingest.md	document_parser.py:82	1
-ADR-0021-deterministic-content-kind-selection-at-ingest.md	manufacturing.py:375	1
-ADR-0021-deterministic-content-kind-selection-at-ingest.md	semantic_assets.py:88–158	1
-ADR-0021-deterministic-content-kind-selection-at-ingest.md	semantic_assets.py:88–93	1
 ADR-0026-persona-entitlement-topaz-authorization.md	src/iagent/auth.py:44-119	1
-ADR-0038-telemetry-as-provenance-projection-langfuse-standard.md	agent_fleet/ontology_service/main.py:5109	1
-ADR-0056-fracas-phase-1-what-failed-on-this-part-across-programs.md	setup/ontologies/safety_extension.ttl:128	1
 ADR-0068-the-edge-tier-profiles-a-case-journal-one-owning-tier-per-step.md	human_tasks.py:745	1
 ADR-0068-the-edge-tier-profiles-a-case-journal-one-owning-tier-per-step.md	human_tasks.py:854	1
 README.md	gateway.py:1441-1456	1

@@ -55,7 +55,7 @@ the step's kind. The ~14 proprietary fields are more *extracted values*
 enum among them.
 
 The wire format confirms: the existing plugin writes every step as
-`a mfg:ManufacturingStep` ([manufacturing.py:375](../../doc-tools/doc_tools/plugins/manufacturing.py))
+`a mfg:ManufacturingStep` ([manufacturing.py](../../doc-tools/doc_tools/plugins/manufacturing.py))
 — a single flat kind, no sub-class discrimination, no `INSTANCE_OF`
 edge to a chartable target kind.
 
@@ -88,12 +88,12 @@ today — just for `domain_type` (plugin selection), not yet for
 - **(a) Path-encoded kind-source.** Per the S3 sensor configuration,
   documents land under prefixes like `manufacturing/inbound/` or
   `sustainment/inbound/`. The document parser then derives the domain
-  from `parts[0]` of the object key (`document_parser.py:55`) and stamps
+  from `parts[0]` of the object key (in doc-tools' `document_parser.py`) and stamps
   it into the manifest as `manifest.metadata.domain_type`. The
   `build_knowledge_graph` asset reads this and dispatches to the
-  matching plugin (`semantic_assets.py:88–158`).
+  matching plugin (in `semantic_assets.py`).
 - **(b) Metadata-declared kind-source.** A sibling `metadata.json` is
-  fetched (`document_parser.py:82`) and its keys are merged into the
+  fetched (by `document_parser.py`) and its keys are merged into the
   manifest metadata via dict-spread (`**doc_metadata`) AFTER the
   path-derived `domain_type` is set. This means a present `metadata.json`
   with `"domain_type": "..."` overrides the path-derived value (last
@@ -101,7 +101,7 @@ today — just for `domain_type` (plugin selection), not yet for
 - **(c) Run-tag fallback.** If `manifest.metadata.domain_type` is
   missing entirely, `context.run.tags.get("domain_type")` is consulted,
   then `metadata.get("project")`, then hardcoded `"Training"`
-  (`semantic_assets.py:88–93`).
+  (the same asset, in `semantic_assets.py`).
 
 The infrastructure for a deterministic kind-source already exists. What's
 missing is a) extending it from `domain_type` (plugin selection) to a
