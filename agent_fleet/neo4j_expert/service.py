@@ -1,3 +1,4 @@
+import hashlib
 import os
 import sys
 import asyncio
@@ -72,6 +73,15 @@ except ImportError:
         from weaviate_utils import get_weaviate_client
         from mem0_utils import get_mem0_memory
         from embed import embed_query
+
+# The fleet's MeshVectors reader. It lives in `utils` so this image has it: engine images copy
+# `agent_fleet/utils` -> `/app/utils` and only their OWN engine directory besides.
+try:
+    from utils.mesh_vectors import WeaviateVectors
+except ImportError:
+    from agent_fleet.utils.mesh_vectors import WeaviateVectors
+
+from iagent_mesh.interfaces import Initiator
 
 try:
     # Workspace root (Container)
@@ -217,21 +227,29 @@ def fetch_dynamic_schema_from_neo4j(domain_label: str, instance_id=None, class_u
         logger.warning("the graph schema could not be read: %s", e, exc_info=True)
         return ""
 
-def fetch_weaviate_schema(weaviate_client, collection_name: str) -> str:
-    """Fetches the live metadata properties available in Weaviate."""
-    try:
-        collection = weaviate_client.collections.get(collection_name)
-        config = collection.config.get()
-        
-        # Extract the property names and their data types
-        properties = []
-        for prop in config.properties:
-            properties.append(f"- {prop.name} (Type: {prop.data_type.name})")
-            
-        schema_str = f"Available Metadata Filters for {collection_name}:\n" + "\n".join(properties)
-        return schema_str
-    except Exception as e:
-        return f"Could not fetch Weaviate schema: {str(e)}"
+def fetch_weaviate_schema(weaviate_client, collection_name: str, caller_email: str) -> str:
+    """The metadata properties the collection declares, as the prompt's filter list.
+
+    Read on the caller's behalf through `MeshVectors.fields`. A request that names no caller gets
+    no list: the reader takes a person, and nobody is not one. A list that cannot be read says so
+    without the store's own message, and so does the log."""
+    if not caller_email.strip():
+        return "Could not fetch Weaviate schema: the request names no caller"
+    import weaviate.classes as wvc
+
+    reader = WeaviateVectors(client=weaviate_client, embed=embed_query,
+                             filters=wvc.query.Filter, metadata=wvc.query.MetadataQuery)
+    result = reader.fields(Initiator(subject=caller_email, kind="person"), collection=collection_name)
+    if result.outcome in ("failed", "unreachable"):
+        # The detail holds the store's own message, so the log gets its hash: enough to tell one
+        # failure from another, and nothing of what it says.
+        logger.warning("the manual's filter fields could not be read: outcome=%s collection=%s sha=%s",
+                       result.outcome, collection_name,
+                       hashlib.sha256((result.detail or "").encode()).hexdigest()[:8])
+        why = "did not answer" if result.outcome == "unreachable" else "could not give the list"
+        return f"Could not fetch Weaviate schema: the store {why}"
+    lines = [f"- {row.name} (Type: {row.data_type})" for row in (result.rows or ())]
+    return f"Available Metadata Filters for {collection_name}:\n" + "\n".join(lines)
 
 @service.handler()
 async def query_graph(ctx: Context, request: Dict[str, Any]) -> Dict[str, Any]:
@@ -340,7 +358,7 @@ get_graph_schema returns. Do not guess.
     # Fetch Weaviate schema dynamically via Restate (on a thread — gRPC is sync)
     async def fetch_weaviate_schema_task() -> str:
         return await asyncio.to_thread(
-            fetch_weaviate_schema, weaviate_client, doc_collection_name
+            fetch_weaviate_schema, weaviate_client, doc_collection_name, caller_email
         )
 
     weaviate_schema_string = await ctx.run("fetch-weaviate-schema", fetch_weaviate_schema_task)
