@@ -173,14 +173,14 @@ class _Refused:
         raise RuntimeError("the model host refused the connection")
 
 
-def test_another_model_failure_keeps_its_own_text_and_names_no_limit(eo, monkeypatch):
-    # Only an abort is the inner limit. Any other failure is reported as itself: its text kept,
+def test_another_model_failure_says_its_own_reason_and_names_no_limit(eo, monkeypatch):
+    # Only an abort is the inner limit. Any other failure is reported as itself: its own reason,
     # and no limit named, so nobody raises the limit to fix a refused connection.
     monkeypatch.setattr(eo, "b", _Refused())
     with pytest.raises(HTTPException) as caught:
         asyncio.run(eo.route_intent(eo.RouteIntentRequest(query="how is the pump doing")))
     assert caught.value.status_code == 502
-    assert "the model host refused the connection" in caught.value.detail, caught.value.detail
+    assert caught.value.detail == "BAML ExtractIntent failed: error", caught.value.detail
     assert "ROUTE_INTENT_MODEL_TIMEOUT_S" not in caught.value.detail, caught.value.detail
 
 

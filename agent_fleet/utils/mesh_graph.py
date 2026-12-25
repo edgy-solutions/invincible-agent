@@ -90,7 +90,7 @@ NOT_OFFERED_CYPHER = (
     "RETURN DISTINCT r.iri AS verb_iri"
 )
 
-#: `labels_for`'s one statement: the input-declared label read in `main.py`, held equal by test.
+#: `labels_for`'s one statement.
 LABELS_FOR_CYPHER = (
     "MATCH (c:OntologyClass) WHERE c.uri IN $uris RETURN c.uri AS uri, c.label AS label"
 )
@@ -406,6 +406,20 @@ class Neo4jGraph:
         without this method stops satisfying it on the day the pin moves.
         """
         self._require_person(initiator, "graph.class_edges")
+        return self.class_edges_for_nobody(uris, ancestors_of=ancestors_of, max_hops=max_hops)
+
+    def class_edges_for_nobody(
+        self, uris: Sequence[str], *, ancestors_of: str | None = None, max_hops: int = 8,
+    ) -> MeshResult:
+        """`class_edges` for a caller who has no identity: the fleet's own read, for a route that
+        answers an anonymous caller.
+
+        saf's gate ruling 1: no `Initiator` is ever built for nobody, and there is no sentinel
+        subject. The read runs as the fleet, and the ROUTE asks `can_view` with no grants about
+        every class before it leaves. The SDK admits no service to `class_edges`, so this takes no
+        identity and is not part of `MeshGraph`. Its callers are a closed list, held by
+        `tests/test_decision_subgraph.py`.
+        """
         if isinstance(uris, str):
             # The SDK's contract names ValueError for this too.
             raise ValueError("class_edges: uris must be a sequence of uris, not one str")  # noqa: TRY004
@@ -454,7 +468,7 @@ class Neo4jGraph:
         """Labels of `OntologyClass` nodes (SDK 0.9.34). Rows are `{"uri", "label"}`.
 
         A URI that is not a class, or a class with no label, yields no row and is never echoed.
-        An empty `uris` raises `ValueError` before any read. No route calls this yet.
+        An empty `uris` raises `ValueError` before any read.
         """
         self._admit(initiator, "labels_for")
         asked = [str(u) for u in uris if u]
@@ -522,9 +536,17 @@ class Neo4jGraph:
         and a caller taking the wrong default looks correct. The day someone declares a referent —
         which the ruling says is the RIGHT thing to do — the wrong default silently stops abstaining,
         and nothing goes red. Doing the correct thing would disable the protection.
+
+        **A BLANK DOMAIN MATCHES NOTHING.** A list of only blank names is `empty`, and the store is
+        not asked. No list, or an empty one, is every domain (saf, 2026-12-25).
         """
         self._admit(initiator, "classes_with_a_verb")
-        scoped = [d.upper() for d in (domains or []) if d]
+        sent = list(domains or [])
+        scoped = [d.upper() for d in sent if d and d.strip()]
+        if sent and not scoped:
+            # Only blank names. `[]` means every domain, so this list is never sent on as `[]`.
+            self._report("classes_with_a_verb: not read, reason=blank_domains")
+            return MeshResult.empty()
         return self._read(
             "classes_with_a_verb",
             CLASSES_WITH_A_VERB_CYPHER,
@@ -534,13 +556,18 @@ class Neo4jGraph:
             referent_root=RESOLVABLE_REFERENT_ROOT if include_referents else None,
         )
 
-    def operable_subjects(self, initiator: Initiator, domain: str) -> MeshResult:
+    def operable_subjects(self, initiator: Initiator, domain: Optional[str]) -> MeshResult:
         """Classes carrying at least one registered verb, domain-scoped.
 
         Filtered for THIS initiator — which is why identity is an argument rather than ambient.
+
+        `None` is every domain. A blank name matches nothing, and the store is not asked.
         """
         self._require_person(initiator, "operable_subjects")
-        return self._read("operable_subjects", OPERABLE_SUBJECTS_CYPHER, domain=domain or None)
+        if domain is not None and not domain.strip():
+            self._report("operable_subjects: not read, reason=blank_domains")
+            return MeshResult.empty()
+        return self._read("operable_subjects", OPERABLE_SUBJECTS_CYPHER, domain=domain)
 
     def edge(self, initiator: Initiator, subject: str, verb: str) -> MeshResult:
         """Resolve one predicate edge, cheapest by cost class."""
