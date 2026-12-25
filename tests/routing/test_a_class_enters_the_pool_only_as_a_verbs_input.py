@@ -145,13 +145,13 @@ def rig(monkeypatch):
     async def _served(domains, include_referents=False):
         return r.served_for(include_referents)
 
-    async def _verbs(query, entitled_domains, limit=10, user_email="", verb_iris=None, renderers=False):
+    async def _verbs(query, entitled_domains, limit=10, user_email="", verb_iris=None, without=None, vector=()):
         if r.verb_exc is not None:
             raise r.verb_exc
-        return r.rows
+        return [row for i, row in enumerate(r.rows) if i not in (without or ())]
 
     def _store(query, domains, limit, verb_iris=None, without=None, vector=(), renderers=False):
-        return [{**row, "id": i} for i, row in enumerate(r.rows) if i not in (without or ())]
+        return [{**row, "id": i} for i, row in enumerate(r.rows)]
 
     monkeypatch.setattr(eo, "_resolve_docs_subject", _docs)
     monkeypatch.setattr(eo, "class_pool_with_mode", _pool)

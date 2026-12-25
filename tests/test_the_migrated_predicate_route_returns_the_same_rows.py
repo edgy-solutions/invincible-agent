@@ -467,6 +467,19 @@ def test_THE_KNOWN_DIFF_the_mesh_arm_CASE_FOLDS_the_entitlement_scope(main, monk
     assert _scope(on_client) == ("contains_any", "domains", ["MAINTENANCE"]), _scope(on_client)
 
 
+def _handed_to_the_search(tree: ast.AST, name: str) -> dict[str, set]:
+    """What each function that calls `predicate_hybrid_search` itself passes as `name`."""
+    found: dict[str, set] = {}
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Call) and ast.unparse(n.func).split(".")[-1] == "predicate_hybrid_search":
+                kw = {k.arg: ast.unparse(k.value) for k in n.keywords}
+                found.setdefault(fn.name, set()).add(kw.get(name))
+    return found
+
+
 def test_the_ROUTES_upper_case_the_scope_which_is_what_makes_that_DIFF_unreachable(main):
     """THE OTHER HALF, and the half that actually protects the deployment.
 
@@ -493,6 +506,9 @@ def test_the_ROUTES_upper_case_the_scope_which_is_what_makes_that_DIFF_unreachab
     branch and not another is normalised on neither.
     """
     tree = ast.parse(_ENGINE_O.read_text(encoding="utf-8"))
+    # The routes reach the search through one function, and it hands the scope on as it got it.
+    assert _handed_to_the_search(tree, "entitled_domains") == {
+        "_visible_predicate_search": {"entitled_domains"}}
     callers: dict[str, tuple[str, bool]] = {}
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -500,7 +516,7 @@ def test_the_ROUTES_upper_case_the_scope_which_is_what_makes_that_DIFF_unreachab
         calls = [
             n for n in ast.walk(fn)
             if isinstance(n, ast.Call)
-            and ast.unparse(n.func).split(".")[-1] == "predicate_hybrid_search"
+            and ast.unparse(n.func).split(".")[-1] == "_visible_predicate_search"
         ]
         if not calls:
             continue
@@ -509,7 +525,7 @@ def test_the_ROUTES_upper_case_the_scope_which_is_what_makes_that_DIFF_unreachab
             (kw.value for c in calls for kw in c.keywords if kw.arg == "entitled_domains"), None
         )
         assert passed is not None, (
-            f"{fn.name} calls predicate_hybrid_search without naming entitled_domains, so the scope "
+            f"{fn.name} calls _visible_predicate_search without naming entitled_domains, so the scope "
             "is positional or absent and this arm cannot follow it to the call"
         )
         expr = ast.unparse(passed)
@@ -531,7 +547,7 @@ def test_the_ROUTES_upper_case_the_scope_which_is_what_makes_that_DIFF_unreachab
         callers[fn.name] = (expr, ok)
 
     assert set(callers) == {"search_predicates", "classify_predicate", "_input_declared_pool"}, (
-        f"the set of callers of predicate_hybrid_search changed: {sorted(callers)}. A new caller is "
+        f"the set of callers of _visible_predicate_search changed: {sorted(callers)}. A new caller is "
         "a new place the case-fold difference could become reachable; normalise its scope the way "
         "the two existing routes do, then name it here."
     )
@@ -623,6 +639,7 @@ def test_the_REQUEST_MODELS_BOTH_carry_the_person_and_BOTH_hand_it_on(main):
         )
 
     tree = ast.parse(_ENGINE_O.read_text(encoding="utf-8"))
+    assert _handed_to_the_search(tree, "user_email") == {"_visible_predicate_search": {"user_email"}}
     passed = {}
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -630,7 +647,7 @@ def test_the_REQUEST_MODELS_BOTH_carry_the_person_and_BOTH_hand_it_on(main):
         for node in ast.walk(fn):
             if (
                 isinstance(node, ast.Call)
-                and ast.unparse(node.func).split(".")[-1] == "predicate_hybrid_search"
+                and ast.unparse(node.func).split(".")[-1] == "_visible_predicate_search"
             ):
                 kw = {k.arg: ast.unparse(k.value) for k in node.keywords}
                 passed[fn.name] = kw.get("user_email")

@@ -342,6 +342,13 @@ TOPAZ_AUTHORIZER_URL = os.getenv("TOPAZ_AUTHORIZER_URL") or os.getenv("TOPAZ_URL
 ONTOLOGY_DEFAULT_VISIBILITY = os.getenv("ONTOLOGY_DEFAULT_VISIBILITY", "releasable").lower()
 
 
+#: The 503 of an authorizer that could not be asked about a class, on every route that asks.
+_AUTHORIZER_UNAVAILABLE = {
+    "error": "authorization_unavailable",
+    "message": "the authorizer could not be asked, or its answer could not be read",
+}
+
+
 def _can_view_class(caller_email: str, iri: str) -> bool:
     """Ask Topaz whether ``caller_email`` may SEE ontology class ``iri``.
 
@@ -379,10 +386,7 @@ def _can_view_class(caller_email: str, iri: str) -> bool:
         return decision_answer(resp, "allowed")
     except httpx.HTTPError as e:  # unreachable, a non-2xx or a malformed answer: the outage class, never a "no"
         logging.warning("ontology can_view unavailable for iri=%s: %s", iri, failure(e, "TOPAZ_AUTHORIZER_URL"))
-        raise HTTPException(status_code=503, detail={
-            "error": "authorization_unavailable",
-            "message": "the authorizer could not be asked, or its answer could not be read",
-        }) from e
+        raise HTTPException(status_code=503, detail=_AUTHORIZER_UNAVAILABLE) from e
     except Exception as e:  # noqa: BLE001 — fail-closed on any error
         logging.warning("ontology can_view check failed for iri=%s (fail-closed deny): %s", iri, failure(e, "TOPAZ_AUTHORIZER_URL"))
         return False
@@ -2292,8 +2296,8 @@ def _predicate_hybrid_search_sync(
     ``vector`` is the question's embedding, or None if the gateway failed. Left out, it is
     asked for here.
 
-    ``renderers`` keeps the renderer rows, which took a place and shaped the scores, so that
-    `_without_withheld` can see them.
+    ``renderers`` keeps the renderer rows. The listing asks for them, because a renderer takes a
+    place and shapes the scores like a verb.
     """
     if not _WEAVIATE_CLIENT:
         return []
@@ -2417,12 +2421,25 @@ def _predicate_hybrid_search_sync(
         ) from e
 
 
+def _require_a_person_for_the_mesh_arm(user_email: str) -> None:
+    """400 for a verb search by the mesh arm that names nobody."""
+    if not (user_email or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "ONTOLOGY_CLASS_POOL_VIA_MESH is on and this request carries no user_email. The "
+                "mesh read is attributed to a person or it is not made: a blank subject is "
+                "provenance nobody can be asked about. Thread identity to /search_predicates and "
+                "/classify_predicate, or run with the flag off."
+            ),
+        )
+
+
 def _predicate_pool_via_mesh_sync(
     query: str,
     entitled_domains: list[str],
     limit: int,
     user_email: str = "",
-    renderers: bool = False,
 ) -> list[dict]:
     """The same verb-candidate pool, through `WeaviateVectors.nominate`. Blocking; call via a thread.
 
@@ -2475,16 +2492,7 @@ def _predicate_pool_via_mesh_sync(
     if not _WEAVIATE_CLIENT:
         return []
 
-    if not (user_email or "").strip():
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "ONTOLOGY_CLASS_POOL_VIA_MESH is on and this request carries no user_email. The "
-                "mesh read is attributed to a person or it is not made: a blank subject is "
-                "provenance nobody can be asked about. Thread identity to /search_predicates and "
-                "/classify_predicate, or run with the flag off."
-            ),
-        )
+    _require_a_person_for_the_mesh_arm(user_email)
 
     impl = WeaviateVectors(
         client=_WEAVIATE_CLIENT,
@@ -2528,7 +2536,7 @@ def _predicate_pool_via_mesh_sync(
             row
             for row in (_predicate_row(query, r, r.get("score")) for r in (result.rows or ()))
             # A renderer has no endpoint and is not a routable verb.
-            if renderers or row["endpoint"]
+            if row["endpoint"]
         ]
     )
 
@@ -2593,7 +2601,7 @@ def _require_predicate_collection_sync(user_email: str) -> None:
 
 async def predicate_hybrid_search(
     query: str, entitled_domains: list[str], limit: int = 10, user_email: str = "",
-    verb_iris: list[str] | None = None, renderers: bool = False,
+    verb_iris: list[str] | None = None, without: list | None = None, vector=(),
 ) -> list[dict]:
     """Async wrapper for the predicate hybrid search — and the second migrated route's FORK.
 
@@ -2619,12 +2627,15 @@ async def predicate_hybrid_search(
     # that restricts a field to a set. Sending the call to the mesh arm anyway would re-open that
     # defect with the flag on; forking it here keeps the fix and leaves the gap with the SDK, which
     # is where it was reported. The mesh arm serves the unscoped call only.
-    if ONTOLOGY_CLASS_POOL_VIA_MESH and not verb_iris:
+    #
+    # So does one that leaves rows out (`without`, object ids), for the same reason: `nominate`
+    # cannot be told which.
+    if ONTOLOGY_CLASS_POOL_VIA_MESH and not verb_iris and not without:
         return await asyncio.to_thread(
-            _predicate_pool_via_mesh_sync, query, entitled_domains, limit, user_email, renderers
+            _predicate_pool_via_mesh_sync, query, entitled_domains, limit, user_email
         )
     return await asyncio.to_thread(
-        _predicate_hybrid_search_sync, query, entitled_domains, limit, verb_iris, renderers=renderers
+        _predicate_hybrid_search_sync, query, entitled_domains, limit, verb_iris, without, vector
     )
 
 
@@ -3558,15 +3569,12 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
     # Upper-cased as /search_predicates and /classify_predicate do: the incumbent's domain filter is
     # case-sensitive and the mesh arm's is not, so an un-normalised scope makes the two arms differ.
     entitled = [str(d).upper() for d in domains]
-    view = _ClassView(request.user_email)
     try:
-        rows = await predicate_hybrid_search(
-            request.query, entitled_domains=entitled, limit=10, user_email=request.user_email,
-            renderers=True)
-        # A verb that names a class this caller may not see leaves before anything below: it must not
-        # be the top verb, and the trace, the reply and the prompt must not name it.
-        rows = await _without_withheld(
-            rows, view.viewable, route="resolve", query=request.query, entitled_domains=entitled, limit=10)
+        # A verb that names a class this caller may not see is not among them: it must not be the top
+        # verb, and the trace, the reply and the prompt must not name it.
+        rows = await _visible_predicate_search(
+            request.query, _ClassView(request.user_email).viewable, route="resolve",
+            entitled_domains=entitled, limit=10, user_email=request.user_email)
     except _AuthorizerOutage:
         raise
     except Exception as exc:
@@ -3781,7 +3789,7 @@ class _ClassView:
             seen = await asyncio.gather(
                 *(asyncio.to_thread(_can_view_class, self._caller, u) for u in new))
         except HTTPException as exc:
-            raise _AuthorizerOutage(status_code=exc.status_code, detail=exc.detail) from exc
+            raise _AuthorizerOutage(status_code=503, detail=_AUTHORIZER_UNAVAILABLE) from exc
         self._answers.update(zip(new, seen))
         return {u for u in wanted if self._answers[u]}
 
@@ -3821,33 +3829,42 @@ def _offerable(rows: list[dict], viewable: set[str], *, route: str) -> list[dict
     return kept
 
 
-async def _without_withheld(
-    rows: list[dict], view, *, route: str, query: str, entitled_domains: list[str], limit: int,
+async def _visible_predicate_search(
+    query: str, view, *, route: str, entitled_domains: list[str], limit: int, user_email: str = "",
     verb_iris: list[str] | None = None,
 ) -> list[dict]:
-    """The verbs in `rows`, as if nothing had been registered with a class that `view` withholds.
-    `rows` is the answer of `predicate_hybrid_search` to this question, with its renderers.
+    """`predicate_hybrid_search`, among the registrations whose classes `view` lets this caller see
+    (saf, 2026-12-25). With `ENABLE_AGENTIC_AUTH` off it is that search and nothing else.
 
-    Cutting the rows is not enough: a withheld one would still have taken a place under the limit and
-    shifted every score, and a short list or a missing top score says that something was there. So when
-    `rows` holds one, all of them are listed and the search is run again without them. That run is
-    always the incumbent's: `nominate` cannot leave rows out.
+    LIST FIRST, SEARCH ONCE. The scores are relative to the rows that were ranked, and a row ranked
+    past the limit is one of them. So the withheld registrations are found by a listing and named to
+    the one search, which leaves them out of what it ranks. Do not search first and cut after.
 
-    A renderer is never a verb to offer, but it takes a place like one, so its classes are asked too.
-    One on visible classes keeps its place, as before: scores are relative to the rows returned, and
-    the floors that read them were measured with renderers among those rows.
+    A renderer is never a verb to offer, but it is ranked like one, so its classes are asked too. One
+    on visible classes stays among the ranked rows: the floors that read the scores were measured so.
+
+    The last check is the second line, for a registration that the listing did not hold: one past its
+    limit, or a new one.
     """
-    if len(_offerable(rows, await view(_named_classes(rows)), route=route)) == len(rows):
-        return [r for r in rows if r.get("endpoint")]
-    # One embedding for both runs: a gateway that fails in between must not leave a short listing.
+    if not ENABLE_AGENTIC_AUTH:
+        return await predicate_hybrid_search(
+            query=query, entitled_domains=entitled_domains, limit=limit, user_email=user_email,
+            verb_iris=verb_iris)
+    if ONTOLOGY_CLASS_POOL_VIA_MESH and not verb_iris and _WEAVIATE_CLIENT:
+        # Before the listing, so that whether a row is withheld decides neither who may ask nor what is read.
+        _require_a_person_for_the_mesh_arm(user_email)
+    # One embedding for both reads: a gateway that fails in between must not leave a short listing.
     vector = await asyncio.to_thread(_question_vector, query)
     listed = await asyncio.to_thread(
         _predicate_registrations_sync, query, entitled_domains, verb_iris, vector, True)
     seen = await view(_named_classes(listed))
-    rows = await asyncio.to_thread(
-        _predicate_hybrid_search_sync, query, entitled_domains, limit, verb_iris,
-        [r["id"] for r in listed if not _is_offerable(r, seen)], vector)
-    # Once more, for a registration that the listing did not hold: one past its limit, or a new one.
+    withheld = [r["id"] for r in listed if not _is_offerable(r, seen)]
+    if withheld:
+        logging.getLogger(__name__).info(
+            "%s: %d registration(s) left out of the search, class withheld", route, len(withheld))
+    rows = await predicate_hybrid_search(
+        query=query, entitled_domains=entitled_domains, limit=limit, user_email=user_email,
+        verb_iris=verb_iris, without=withheld, vector=vector)
     return _offerable(rows, await view(_named_classes(rows)), route=route)
 
 
@@ -5080,16 +5097,9 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
     entitled = [d.upper() for d in (request.entitled_domains or [])]
 
     _search_t0 = time.perf_counter()
-    hits = await predicate_hybrid_search(
-        query=request.query,
-        entitled_domains=entitled,
-        limit=request.limit,
-        user_email=request.user_email,
-        renderers=True,
-    )
-    hits = await _without_withheld(
-        hits, _ClassView(request.user_email).viewable, route="search_predicates",
-        query=request.query, entitled_domains=entitled, limit=request.limit,
+    hits = await _visible_predicate_search(
+        request.query, _ClassView(request.user_email).viewable, route="search_predicates",
+        entitled_domains=entitled, limit=request.limit, user_email=request.user_email,
     )
     _search_ms = int((time.perf_counter() - _search_t0) * 1000)
 
@@ -7986,19 +7996,11 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # The compat set goes INTO the query, so the limit cannot crowd a compatible verb out
         # (see `_predicate_hybrid_search_sync`). Sorted for a stable filter.
         _only = sorted(searchable) or None
-        candidates = await predicate_hybrid_search(
-            query=request.query,
-            entitled_domains=entitled,
-            limit=_limit,
-            user_email=request.user_email,
-            verb_iris=_only,
-            renderers=True,
-        )
         # A verb that names a class this caller may not see is left out here, before anything below
         # can name it: the enum, the reply, the reasons and the audit row.
-        candidates = await _without_withheld(
-            candidates, _view, route="classify_predicate",
-            query=request.query, entitled_domains=entitled, limit=_limit, verb_iris=_only,
+        candidates = await _visible_predicate_search(
+            request.query, _view, route="classify_predicate", entitled_domains=entitled,
+            limit=_limit, user_email=request.user_email, verb_iris=_only,
         )
     except _AuthorizerOutage:
         raise  # `_view` wrote its row
