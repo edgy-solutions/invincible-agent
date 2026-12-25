@@ -523,11 +523,13 @@ def test_EVERY_ATTACH_POINT_IS_A_NAME_THE_SHIPPING_PATH_LOOKS_UP_AT_CALL_TIME():
     assert any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
                and n.func.id == "embed_query" for n in ast.walk(direct)), (
         "_search_direct no longer calls embed_query by its module name")
-    mesh = _fn(_SERVICE, "_search_via_mesh")
+    assert "_mesh_vectors" in _names(_fn(_SERVICE, "_search_via_mesh")), (
+        "_search_via_mesh no longer builds its reader in _mesh_vectors")
+    mesh = _fn(_SERVICE, "_mesh_vectors")
     assert any(isinstance(n, ast.keyword) and n.arg == "embed"
                and isinstance(n.value, ast.Name) and n.value.id == "observe_query_embedding"
                for n in ast.walk(mesh)), (
-        "_search_via_mesh no longer hands the reader observe_query_embedding by its module name")
+        "_mesh_vectors no longer hands the reader observe_query_embedding by its module name")
     can_read = _fn(_SERVICE, "_can_read_document")
     posts = [n for n in ast.walk(can_read) if isinstance(n, ast.Call)
              and isinstance(n.func, ast.Attribute) and n.func.attr == "post"

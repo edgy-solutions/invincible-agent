@@ -129,11 +129,29 @@ class _Query:
         return self._resp("hybrid", kw)
 
 
+def _prop(name, data_type):
+    return types.SimpleNamespace(name=name, data_type=data_type)
+
+
+# The driver's REAL type enum, so `.name` is what the cluster's config would carry.
+PROPERTIES = (_prop("doc_id", s.wvc.config.DataType.TEXT),
+              _prop("page", s.wvc.config.DataType.INT),
+              _prop("domains", s.wvc.config.DataType.TEXT_ARRAY))
+SCHEMA_TEXT = ("Available Metadata Filters for DocumentChunks:\n"
+               "- doc_id (Type: TEXT)\n- page (Type: INT)\n- domains (Type: TEXT_ARRAY)")
+
+
 class _Client:
-    def __init__(self, chunks=CHUNKS, exists=True):
+    def __init__(self, chunks=CHUNKS, exists=True, properties=None):
         self.query = _Query(chunks)
         self._exists = exists
         self.collections = self
+        self._properties = PROPERTIES if properties is None else properties
+        self.schema_reads = 0
+
+    def _config(self):
+        self.schema_reads += 1
+        return types.SimpleNamespace(properties=list(self._properties))
 
     def exists(self, _name):
         return self._exists
@@ -141,7 +159,8 @@ class _Client:
     def get(self, name):
         if not self._exists:
             raise RuntimeError(f"collection {name} does not exist")
-        return types.SimpleNamespace(query=self.query)
+        return types.SimpleNamespace(query=self.query,
+                                     config=types.SimpleNamespace(get=self._config))
 
 
 def _observe(text, timeout=30.0):
@@ -415,6 +434,7 @@ def _drive_live_tool(monkeypatch, client, request):
 _BLANKS = [{"user_query": "q", "user_email": ""}, {"user_query": "q", "user_email": "   "},
            {"user_query": "q"}]
 _BLANK_IDS = ["empty", "whitespace", "missing"]
+_BLANK_IDS_SCHEMA = ["empty", "whitespace", "argument-omitted"]
 
 
 @pytest.mark.parametrize("request_", _BLANKS, ids=_BLANK_IDS)
@@ -442,6 +462,149 @@ def test_control_flag_OFF_an_EMPTY_caller_still_SEARCHES(wired, monkeypatch, req
     assert len(client.query.sent) == 1
     assert answer != s.KNOWLEDGE_CALLER_REQUIRED_REFUSAL
     assert answer.startswith("No accessible information found")
+
+
+# ── the prompt's filter list follows the flag ─────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("properties,text", [
+    (PROPERTIES, SCHEMA_TEXT), ((), "Available Metadata Filters for DocumentChunks:\n")],
+    ids=["three-properties", "none-declared"])
+def test_the_SAME_filter_list_reaches_the_prompt_with_the_flag_OFF_and_ON(wired, properties, text):
+    """The conversion changes no text for a collection that is read: both paths print the literal
+    the incumbent printed, for a named caller."""
+    seen = {}
+    for on in (False, True):
+        wired(on)
+        client = _Client(properties=properties)
+        seen[on] = s.fetch_weaviate_schema(client, "DocumentChunks", CALLER)
+        assert client.schema_reads == 1
+    assert seen[False] == seen[True] == text
+
+
+def test_the_mesh_filter_list_is_read_through_FIELDS_as_the_caller(wired, monkeypatch):
+    seen = []
+    real = s.WeaviateVectors.fields
+
+    def spy(self, initiator, **kw):
+        seen.append((initiator, kw))
+        return real(self, initiator, **kw)
+
+    monkeypatch.setattr(s.WeaviateVectors, "fields", spy)
+    wired(True)
+    assert s.fetch_weaviate_schema(_Client(), "DocumentChunks", CALLER) == SCHEMA_TEXT
+    ((initiator, kw),) = seen
+    assert (initiator.subject, initiator.kind) == (CALLER, "person")
+    assert kw == {"collection": "DocumentChunks"}
+    wired(False)
+    assert s.fetch_weaviate_schema(_Client(), "DocumentChunks", CALLER) == SCHEMA_TEXT
+    assert len(seen) == 1, "the direct path went through the reader"
+
+
+@pytest.mark.parametrize("caller", ["", "   ", None], ids=_BLANK_IDS_SCHEMA)
+def test_difference_5_an_EMPTY_caller_gets_NO_filter_list_ON_and_the_list_OFF(wired, caller):
+    wired(True)
+    client = _Client()
+    args = (client, "DocumentChunks") if caller is None else (client, "DocumentChunks", caller)
+    assert s.fetch_weaviate_schema(*args) == (
+        "Could not fetch Weaviate schema: the request names no caller")
+    assert client.schema_reads == 0, "the mesh path read the store for a caller it had no name for"
+    wired(False)
+    assert s.fetch_weaviate_schema(*args) == SCHEMA_TEXT
+
+
+def test_difference_6_an_UNREADABLE_schema_gives_a_fixed_reason_ON_and_the_drivers_text_OFF(wired):
+    wired(True)
+    on = s.fetch_weaviate_schema(_Client(exists=False), "DocumentChunks", CALLER)
+    wired(False)
+    off = s.fetch_weaviate_schema(_Client(exists=False), "DocumentChunks", CALLER)
+    assert on == "Could not fetch Weaviate schema: error"
+    assert off == "Could not fetch Weaviate schema: collection DocumentChunks does not exist"
+
+
+@pytest.mark.parametrize("raised,reason", [
+    (RuntimeError("planted words http://store.example:1"), "error"),
+    (ConnectionError("planted words http://store.example:1"), "unreachable")],
+    ids=["the-store-raised", "the-store-was-not-reached"])
+def test_a_store_that_fails_the_filter_list_read_puts_none_of_its_text_in_the_prompt_or_the_log(
+    wired, capsys, raised, reason
+):
+    wired(True)
+    client = _Client()
+
+    def _raise():
+        raise raised
+
+    client._config = _raise
+    assert s.fetch_weaviate_schema(client, "DocumentChunks", CALLER) == (
+        f"Could not fetch Weaviate schema: {reason}")
+    out = "".join(capsys.readouterr())
+    assert f"the filter list was not read: WeaviateVectors reason={reason} type={type(raised).__name__}" in out
+    assert "setting=WEAVIATE_HTTP_HOST|WEAVIATE_GRPC_HOST" in out
+    assert "planted" not in out and "store.example" not in out
+
+
+def test_a_SERVICE_initiator_is_refused_by_the_fields_read_Engine_W_now_calls():
+    from iagent_mesh.interfaces import Initiator
+
+    client = _Client()
+    with pytest.raises(Exception, match="(?i)service"):
+        s._mesh_vectors(client).fields(Initiator(subject="engine-w", kind="service"),
+                                       collection="DocumentChunks")
+    assert client.schema_reads == 0
+
+
+@pytest.mark.parametrize("request_,caller", [
+    ({"user_query": "q", "user_email": CALLER}, CALLER), ({"user_query": "q"}, "")],
+    ids=["named", "missing"])
+def test_the_live_handler_hands_the_caller_to_the_filter_list_read(monkeypatch, request_, caller):
+    """The join: `query_knowledge` passes the request's caller, not a constant and not nothing."""
+    got = []
+    client = _Client()
+
+    class _Stop(Exception):
+        pass
+
+    def _schema(*args):
+        got.append(args)
+        raise _Stop
+
+    class _Ctx:
+        async def run(self, _name, fn):
+            return await fn()
+
+    monkeypatch.setattr(s, "get_weaviate_client", lambda: client)
+    monkeypatch.setattr(s, "fetch_weaviate_schema", _schema)
+    with pytest.raises(_Stop):
+        asyncio.run(s.query_knowledge(_Ctx(), {**request_, "run_deadline_epoch_s": 9e12}))
+    assert got == [(client, "DocumentChunks", caller)]
+
+
+def test_the_mesh_path_takes_the_drivers_classes_from_the_adapters_factory(monkeypatch):
+    """ca's `for_client`: the reader Engine W builds carries the driver's own Filter and
+    MetadataQuery, and Engine W's mesh path handed it neither."""
+    seen = []
+    real = s.WeaviateVectors.for_client.__func__
+
+    def spy(cls, **kw):
+        seen.append(sorted(kw))
+        return real(cls, **kw)
+
+    monkeypatch.setattr(s.WeaviateVectors, "for_client", classmethod(spy))
+    impl = s._mesh_vectors(_Client())
+    assert seen == [["client", "embed", "report"]]
+    assert impl._filters is s.wvc.query.Filter
+    assert impl._metadata is s.wvc.query.MetadataQuery
+    with pytest.raises(TypeError):
+        s.WeaviateVectors(client=_Client(), embed=_observe)  # the constructor still demands both
+
+
+def test_the_factory_hands_on_everything_it_is_given():
+    given = {"client": _Client(), "embed": _observe, "fetch_marker": lambda _c: None,
+             "oldest_object_unix_ms": lambda _c: None, "report": lambda _m: None}
+    built = vars(s.WeaviateVectors.for_client(**given))
+    for name, value in given.items():
+        assert any(v is value for v in built.values()), name
 
 
 # ── the flag itself ─────────────────────────────────────────────────────────────────────────
