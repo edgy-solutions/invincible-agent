@@ -52,6 +52,7 @@ from iagent_mesh.graph_manifest import (
 try:
     from utils.mesh_registration import (
         engine_mint,
+        failure_mark,
         register_engine_to_mesh,
         registration_readiness,
         start_registration_watchdog_if_configured,
@@ -61,6 +62,7 @@ try:
 except ImportError:  # pragma: no cover - exercised by the flat-layout seal
     from agent_fleet.utils.mesh_registration import (  # type: ignore[no-redef]
         engine_mint,
+        failure_mark,
         register_engine_to_mesh,
         registration_readiness,
         start_registration_watchdog_if_configured,
@@ -163,8 +165,9 @@ _SAVER: Any = None
 
 #: What actually happened when we tried, so readiness and `/health` read the same fact rather
 #: than each deriving one. R-012: the two reads answer different questions and neither may
-#: guess. `open_error` is kept verbatim — a DSN that is declared and unreachable is a
-#: different failure from one that was never declared, and they need different fixes.
+#: guess. `open_error` says that a DSN was declared and could not be opened, which needs a
+#: different fix from one that was never declared. It holds the exception's type and the sha8 of
+#: its text, not the text: a driver names the host it tried, and these routes ask no credential.
 _SAVER_STATUS: dict = {"kind": "in-process", "durable": False,
                        "dsn_configured": False, "open_error": None}
 
@@ -202,7 +205,7 @@ async def _open_saver(stack: Any) -> None:
     except Exception as exc:  # noqa: BLE001 - reported, never swallowed
         _SAVER = None
         _SAVER_STATUS.update({"kind": "in-process", "durable": False,
-                              "open_error": f"{type(exc).__name__}: {exc}"})
+                              "open_error": failure_mark(exc)})
 
 
 def _saver_for(m: GraphManifest) -> Any:

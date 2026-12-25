@@ -14,6 +14,8 @@ The rule, in one place:
   ``verified=False``: that claimed subject is anonymous here, never a person.
 * The grant is what the directory says the verified subject holds (``held_of``). The body may
   NARROW it (``asked``), never widen it: grants = held ∩ asked, or held when nothing was asked.
+  Nothing asked means no name was sent. A list that holds only blank names was sent, and matches
+  nothing: ``(NO_GRANT,)`` (saf, 2026-12-25: a blank domain never widens a read).
 * A body subject is never used for anything but a ``body_identity`` label (absent/same/ignored).
 
 A DECLARED DELEGATION (architect ruling 1b, 11-19): a service acts for a person only by declared
@@ -38,6 +40,11 @@ import time
 import unicodedata
 from dataclasses import dataclass, replace
 from typing import Callable, Iterable, Mapping, Optional
+
+try:
+    from agent_fleet.utils.failure_text import failure
+except ImportError:  # the engine image is flat
+    from utils.failure_text import failure  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +143,7 @@ def read_delegates(path: Optional[str] = None) -> dict[str, frozenset[str]]:
             out.setdefault(svc.strip(), set()).update(r for r in routes if r in DELEGATE_ROUTES)
         return {k: frozenset(v) for k, v in out.items()}
     except Exception as exc:
-        logger.error("%s unreadable, failing closed (no delegate): %s", path, exc)
+        logger.error("%s unreadable, failing closed (no delegate): %s", path, failure(exc))
         raise
 
 
@@ -223,7 +230,8 @@ def bind(caller, *, body_subject: str = "", asked=None,
         return _with_delegation(_anonymous(body_subject), "ignored" if stated else "absent")
 
     use_cache = cache or _DEFAULT_CACHE
-    wanted = [str(d).strip().upper() for d in (asked or ()) if str(d).strip()]
+    sent = [str(d).strip().upper() for d in (asked or ())]
+    wanted = [d for d in sent if d]
     kind = PERSON if _is_person(subject) else SERVICE
     via, delegation, who, unread = "", "absent", subject, False
     if stated:
@@ -247,7 +255,7 @@ def bind(caller, *, body_subject: str = "", asked=None,
         logger.warning("grant lookup failed (%s); binding no grant", type(exc).__name__)
         held, lookup_failed = set(), True
 
-    if wanted:
+    if sent:  # not `wanted`: a list of only blank names asks for nothing the caller can hold
         seen: set[str] = set()
         grants = []
         for d in wanted:

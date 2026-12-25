@@ -34,6 +34,11 @@ from __future__ import annotations
 import asyncio
 from typing import Optional
 
+try:
+    from agent_fleet.utils.failure_text import failure
+except ImportError:  # the engine image is flat
+    from utils.failure_text import failure  # type: ignore[no-redef]
+
 
 #: UI presentation metadata for known personas. List of *active* personas
 #: comes from the graph; this dict is just a lookup table the frontend
@@ -122,7 +127,7 @@ async def fetch_active_personas(driver) -> list[str]:
     except Exception as exc:  # noqa: BLE001
         # Defensive: any driver error falls back to the local list. The
         # service stays useful in a Neo4j outage.
-        print(f"[registry_views] fetch_active_personas fell back: {exc}")
+        print(f"[registry_views] fetch_active_personas fell back: {failure(exc, 'NEO4J_URI')}")
         return list(PERSONA_UI_METADATA.keys())
 
     return rows or list(PERSONA_UI_METADATA.keys())
@@ -141,7 +146,7 @@ async def fetch_active_domains(driver) -> list[str]:
     try:
         rows = await asyncio.to_thread(_run)
     except Exception as exc:  # noqa: BLE001
-        print(f"[registry_views] fetch_active_domains fell back: {exc}")
+        print(f"[registry_views] fetch_active_domains fell back: {failure(exc, 'NEO4J_URI')}")
         return list(LEGACY_DOMAIN_PROMPTS.keys())
 
     return rows or list(LEGACY_DOMAIN_PROMPTS.keys())

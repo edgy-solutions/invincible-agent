@@ -31,7 +31,7 @@ and is structurally incapable of doing the second.
 ## Context — what is already here, read rather than remembered
 
 **SUSTAINMENT is a live domain with six seeded ontologies**, not a greenfield
-(`setup/prime_databases.py:193-255`): IOF Core, S3000L, `pcn_extension.ttl`,
+(`setup/prime_databases.py::CANONICAL_TTL_MANIFEST`): IOF Core, S3000L, `pcn_extension.ttl`,
 `pcn_disposition_rules.ttl`, `product_structure_extension.ttl`,
 `qualification_status_vocabulary.ttl`. Four facts from that layer bind this ADR:
 
@@ -47,17 +47,17 @@ and is structurally incapable of doing the second.
    worse than an empty slot.
 3. **`qualification_status_vocabulary.ttl` is a seed MENU, not an enum** — the writer validates
    against the file and an unrecognized status is a loud ingest-time refusal.
-4. **The instances are written by another repo.** `prime_databases.py:208`: the pcn class IRIs "are
+4. **The instances are written by another repo.** `prime_databases.py::CANONICAL_TTL_MANIFEST`: the pcn class IRIs "are
    EXACTLY the instance types doc-tools' `SustainmentPlugin` writes", and declaring them here "lights
    up `/classes` + the SPO-interview operable-subjects menu over the parts doc-tools already
    extracts." This repo owns vocabulary; doc-tools owns extraction (§6).
 
 **Engine O already owns SUSTAINMENT instance resolution.**
-`agent_fleet/ontology_service/main.py:598` registers `engine-o` as the SUSTAINMENT
+`agent_fleet/ontology_service/main.py::lifespan` registers `engine-o` as the SUSTAINMENT
 `mesh:resolveInstance` provider, self-registering every boot. A safety engine does not re-provide it
 (ADR-0031).
 
-**There is a stamped pattern for "one review that fans out".** `setup/ontologies/mesh_system.ttl:180`
+**There is a stamped pattern for "one review that fans out".** `setup/ontologies/mesh_system.ttl`
 declares `mesh:DispositionReview` as "a server-authored batch of per-part disposition proposals …
 opened as ONE human review that fans out per-part dispatch tasks on approval." A fleet-wide risk
 draft is that shape and should not invent a second one.
@@ -83,8 +83,8 @@ obvious design:
   outside an audience does not *see* the task at all. "Sees it but cannot dispose it" is a
   **second audience**, declared deliberately — never a fallback the substrate provides.
 
-Per-kind decision verbs live in `src/iagent/human_tasks.py:388` (`_VERBS_BY_KIND`, default
-`approved`/`rejected`) with `_REASON_REQUIRED` at `:396` for verbs "whose meaning is empty without a
+Per-kind decision verbs live in `src/iagent/human_tasks.py` (`_VERBS_BY_KIND`, default
+`approved`/`rejected`) with `_REASON_REQUIRED` beside it for verbs "whose meaning is empty without a
 stated reason", sealed by `tests/test_task_kind_declarations_match_code.py`.
 
 ### The four failures this addresses
@@ -146,7 +146,7 @@ four; four more each have their own silent failure mode:
 |---|---|---|
 | 1–4 | values key / component / image / Keycloak client | runbook §0 |
 | 5 | `values.yaml` `primeSubstrate.reregisterEngines.deployments` | engine never restarts, so never re-registers |
-| 6 | `tests/test_reregister_covers_every_registering_engine.py:47` `_KEY_TO_AGENT_DIR` | **every check in that file SKIPS the key** — how `engineFinance` went five days unexamined |
+| 6 | `tests/test_reregister_covers_every_registering_engine.py::_KEY_TO_AGENT_DIR` | **every check in that file SKIPS the key** — how `engineFinance` went five days unexamined |
 | 7 | `scripts/mirror-to-artifactory.ps1` | work cluster cannot fall back to ghcr → ImagePullBackOff the moment the chart flag flips |
 | 8 | `ENGINE_<X>_PUBLIC_URL` in `templates/configmap.yaml` | **silent** |
 | — | `.github/workflows/build-containers.yml` matrix | no image is ever built at any pinned sha |
@@ -188,7 +188,7 @@ so the survey can satisfy it with S3000L terms:
 - an **acceptance authority** as a *role*, never a person.
 
 **The three-state rule applies to every verdict-shaped property.** No defaults, on the `favourable`
-precedent (`agent_fleet/cost_agent/measures.py:516-546`: the producer's verdict, absent when nothing
+precedent (`agent_fleet/cost_agent/measures.py::cost_category_breakdown`: the producer's verdict, absent when nothing
 moved, because `false` would read as "this got worse"). A hazard nobody has assessed is
 `not_assessed` — never the bottom of the matrix, which reads as *assessed and negligible*.
 
@@ -221,7 +221,7 @@ maintenance and product-structure planes. This is ADR-0045's ruling applied a th
 ADR-0035's two planes: analysis engines read, they do not mutate the plane they read.
 
 **Engine S does not register `mesh:resolveInstance` for SUSTAINMENT.** That provider exists
-(`main.py:598`) and a second one is a second truth.
+(`agent_fleet/ontology_service/main.py::lifespan`) and a second one is a second truth.
 
 Standard Contract D registration through the fleet helper, with the runbook's REQUIRED items from the
 first commit: `/version` and the gating-manifest entry, retry-with-backoff whose readiness **fails on
@@ -405,7 +405,7 @@ demonstrates something the standard does not permit.
 - `hazard_link_review:SUSTAINMENT` for `classifyWriteUp`'s proposals.
 - **⚠️ NOT EXPRESSIBLE ON TODAY'S SUBSTRATE — R-004(a) cannot be implemented as ruled, found
   2026-09-12 while writing the overlay rows.** `task_audience` declares exactly one permission,
-  `can_act: actor` (`topaz-configmap.yaml:226`). There is **no `can_view`** in the model or in any
+  `can_act: actor` (in `topaz-configmap.yaml`). There is **no `can_view`** in the model or in any
   code — the only two occurrences in the repo are prose, in `policy/task_grants.yaml`'s header and
   in a comment this lane wrote. A caller receives a task because `register_task` materializes **one
   queue row per ACTOR**, and `list_tasks_for` filters `recipient_id = caller`. So **seeing a task
@@ -442,8 +442,8 @@ audience carries an accountable `granted_by` + `reason`.
 
 **One-per-level is the constraint's workaround wearing a design's clothes, and it is a SCHEDULED
 simplification rather than a surprise.** The users-only rule is declared in the same words in three
-policy namespaces — `policy/capability_grants.yaml:31`, `policy/ontology_compartments.yaml:32`,
-`policy/task_grants.yaml:26` — and each names group support as a deferred design decision. Splitting
+policy namespaces — the headers of `policy/capability_grants.yaml`, `policy/ontology_compartments.yaml` and
+`policy/task_grants.yaml` — and each names group support as a deferred design decision. Splitting
 acceptance into one audience per authority level is what that constraint costs here: an authority
 level *is* a group, and it is being enumerated by hand because it cannot be named. **When group
 audiences are ruled in `task_grants.yaml`, §5 collapses to one row per level** and the grant file
@@ -457,7 +457,7 @@ Decision verbs are `accepted` / `rejected` / `returned_for_rework`, and **BOTH `
 architect's review of this ADR, extending the ADR's own proposal, which named only `accepted`). A bare acceptance erases the
 rationale, which in this domain *is* the artifact; **a bare rejection erases exactly the same thing**,
 and "parts entered in the legacy system" versus "notice withdrawn by the vendor" — the file's own
-argument for `acknowledged` at `human_tasks.py:394` — is the same distinction one level over. Sealed
+argument for `acknowledged`, above `_REASON_REQUIRED` in `human_tasks.py` — is the same distinction one level over. Sealed
 against the declaration, by extending the existing declarations-match-code seal rather than copying
 it.
 
@@ -465,9 +465,9 @@ it.
 ADR was being written.** Source: the M3.3 lane (`iagent-mesh-sdk-ca`), verified in the tree rather
 than taken on report. `policy/task_kinds/` exists with four declared species
 (`access_request`, `extraction_refusal`, `grouped_review`, `workflow_ack`), each a YAML carrying
-`kind` / `renders_as` / `accepts`; `iagent-mesh` v0.6.0 is pinned fleet-wide (`pyproject.toml:62`,
-`values.yaml:666` `meshSdkVersion`) and its `TaskKind` row carries `reason_required` as a field
-validated as a subset of `accepts`. `_VERBS_BY_KIND` still stands at `human_tasks.py:388` **only
+`kind` / `renders_as` / `accepts`; `iagent-mesh` v0.6.0 is pinned fleet-wide (`pyproject.toml`, and
+`meshSdkVersion` in `values.yaml`) and its `TaskKind` row carries `reason_required` as a field
+validated as a subset of `accepts`. `_VERBS_BY_KIND` still stands in `human_tasks.py` **only
 because its deletion is gated on cortex-ui's parity seal**, not because it is still the way in.
 
 **So the safety kinds are DECLARATIONS, and R-004(b) is a property of the declaration, not of a code
@@ -526,9 +526,9 @@ admits, with no authority tier and no required reason.
 cortex-ui `21b2bae`, `isRegisteredKind` has a caller and the fixture asserts `buttons()` is empty.
 The live gap is **one-sided**: a UI that offers nothing, over an API that would still take the
 answer. Verified in this repo rather than accepted on report — `verbs_for_kind`
-(`human_tasks.py:420`) returns `_DEFAULT_VERBS` for any unknown kind,
-`tests/test_task_verbs_by_kind.py:76` asserts `{approved, rejected}` for `"some_future_kind"`,
-`gateway.py:2429` serves that set as `allowed`, and `validate_decision` consults the same function.
+(in `src/iagent/human_tasks.py`) returns `_DEFAULT_VERBS` for any unknown kind,
+`tests/test_task_verbs_by_kind.py` asserts `{approved, rejected}` for `"some_future_kind"`,
+`gateway.py::act_on_human_task` serves that set as `allowed`, and `validate_decision` consults the same function.
 
 **So the refusal is still defeatable from outside the engine, through ONE door rather than two**,
 and the remaining door is the API. The architect has ruled the gateway half closes early, separately
@@ -623,7 +623,7 @@ asserts it, so the asymmetry is measured rather than remembered.)*
 
 ## §6 — Ingestion lives in doc-tools, and that sets the increment order
 
-`SustainmentPlugin` is **doc-tools'**, not this repo's (`prime_databases.py:208`). So:
+`SustainmentPlugin` is **doc-tools'**, not this repo's (`prime_databases.py::CANONICAL_TTL_MANIFEST`). So:
 
 - **This repo declares the vocabulary.** That alone lights up `/classes` and the SPO-interview
   operable-subjects menu, and the four verbs over hazards, mitigations, critical items and work
@@ -822,9 +822,9 @@ where red was expected is a signal about the seal, not about the code.
     caller and the fixture asserts `buttons()` is empty. The live gap is **one-sided** — a UI
     offering nothing over an API that would still take the answer, because
     `verbs_for_kind` returns `_DEFAULT_VERBS` for any unknown kind. Verified here rather than
-    taken on report: `human_tasks.py:420` defaults to `{approved, rejected}`,
-    `tests/test_task_verbs_by_kind.py:76` asserts exactly that for `"some_future_kind"`,
-    `gateway.py:2429` serves it as `allowed`, and `validate_decision` consults the same function.
+    taken on report: `human_tasks.py::verbs_for_kind` defaults to `{approved, rejected}`,
+    `tests/test_task_verbs_by_kind.py` asserts exactly that for `"some_future_kind"`,
+    `gateway.py::act_on_human_task` serves it as `allowed`, and `validate_decision` consults the same function.
     So a risk acceptance is still reachable from outside the engine, **through one door rather
     than two**, until the gateway half closes — which the architect has ruled happens early and
     separately from M3.3's cutover. The seal stays as written; only its justification shrinks.
@@ -1053,10 +1053,10 @@ programme's tailoring does.
 **Read first, and cite in the report:** this ADR; `docs/runbooks/adding-an-engine.md` (all REQUIRED
 items, §0 and §4 in particular);
 `docs/plans/adding-an-engine-has-more-registry-sites-than-the-runbook-names.md`; ADR-0007;
-ADR-0046 §2; ADR-0049 Ruling 1; `setup/prime_databases.py:193-255`;
+ADR-0046 §2; ADR-0049 Ruling 1; `setup/prime_databases.py::CANONICAL_TTL_MANIFEST`;
 `setup/ontologies/pcn_disposition_rules.ttl` and `qualification_status_vocabulary.ttl` (the two
-precedents §2 copies); `setup/ontologies/mesh_system.ttl:169-183`;
-`src/iagent/human_tasks.py:380-420`; `policy/task_grants.yaml` (the header, in full);
+precedents §2 copies); `setup/ontologies/mesh_system.ttl` (`mesh:DispositionReview`);
+`src/iagent/human_tasks.py` (`_VERBS_BY_KIND` to `verbs_for_kind`); `policy/task_grants.yaml` (the header, in full);
 `tests/_mesh_verbs.py`; `agent_fleet/planning_agent/slots.py`.
 
 **Increment 0 — names. DONE 2026-09-11 by Lane 1 (`invincible-agent-01`) on `1331e01`**, re-verified
