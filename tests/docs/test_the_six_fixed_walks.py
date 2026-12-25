@@ -396,3 +396,123 @@ def test_wrong_count_and_wrong_kind():
         walk("contents", ["proc"], g, open_gate())
     with pytest.raises(ValueError):
         walk("warnings", ["s1"], g, open_gate())
+
+
+# -- sub-steps (saf's ruling on #925: one hop at a time, through the gate) ---------------------
+
+
+def with_substeps(**override):
+    """The fixture plus sub-steps 2.1 and 2.2 under step 2; 2.1 carries a warning of its own."""
+    g = fixture(**override)
+    extra = [
+        P("s2a", "step", "pb-a", position=1, text="two point one"),
+        P("s2b", "step", "pb-a", position=2, text="two point two"),
+        P("w-s2a", "warning", "pb-a", position=1, warning_type="caution"),
+        P("tool-s2b", "tool_mention", "pb-a", text="cachesync verify"),
+    ]
+    for p in extra:
+        g.pieces[p.id] = replace(p, **override[p.id]) if p.id in override else p
+    g.edges += [
+        ("s2", "contains_step", "s2b"),  # stored out of order: position decides, not the store
+        ("s2", "contains_step", "s2a"),
+        ("w-s2a", "attaches_to", "s2a"),
+        ("s2b", "requires_tool", "tool-s2b"),
+    ]
+    return g
+
+
+def test_sub_steps_follow_their_parent_in_order_and_name_it():
+    r = walk("steps", ["proc"], with_substeps(), open_gate())
+    assert [v.step.id for v in r.steps] == ["s1", "s2", "s2a", "s2b", "s3"]
+    assert {v.step.id: v.parent for v in r.steps} == {
+        "s1": None, "s2": None, "s2a": "s2", "s2b": "s2", "s3": None,
+    }
+    plain = walk("steps", ["proc"], fixture(), open_gate())  # control: no sub-steps, none shown
+    assert [v.step.id for v in plain.steps] == ["s1", "s2", "s3"]
+
+
+def test_a_sub_step_carries_its_parents_warnings_after_its_own():
+    r = walk("steps", ["proc"], with_substeps(), open_gate())
+    by = {v.step.id: ids(v.warnings) for v in r.steps}
+    assert by["s2a"] == ["w-s2a", "n-s2", "w-proc", "c-proc", "w-sec"]
+    assert by["s2b"] == ["n-s2", "w-proc", "c-proc", "w-sec"]
+    assert by["s2"] == ["n-s2", "w-proc", "c-proc", "w-sec"]  # control: a parent does not inherit down-up
+    assert "w-s2a" not in by["s2b"]
+
+
+def test_a_sub_sub_step_carries_every_step_above_it():
+    g = with_substeps()
+    g.pieces["s2a1"] = P("s2a1", "step", "pb-a", position=1, text="deeper")
+    g.edges.append(("s2a", "contains_step", "s2a1"))
+    r = walk("steps", ["proc"], g, open_gate())
+    assert [v.step.id for v in r.steps] == ["s1", "s2", "s2a", "s2a1", "s2b", "s3"]
+    v = next(v for v in r.steps if v.step.id == "s2a1")
+    assert v.parent == "s2a"
+    assert ids(v.warnings) == ["w-s2a", "n-s2", "w-proc", "c-proc", "w-sec"]
+
+
+def test_a_withheld_step_hides_its_sub_steps_and_counts_once():
+    g = with_substeps(s2={"source": "pb-x"})
+    r = walk("steps", ["proc"], g, Gate(can_read=lambda s: s != "pb-x"))
+    assert [v.step.id for v in r.steps] == ["s1", "s3"]
+    for hidden in ("s2", "s2a", "s2b", "w-s2a", "n-s2", "pb-x"):
+        assert hidden not in repr(r)
+    assert r.notice.withheld_sources == 1
+    ok = walk("steps", ["proc"], g, open_gate())  # control: readable, they are all there
+    assert {"s2", "s2a", "s2b", "w-s2a"} <= set(ids(ok.pieces))
+
+
+def test_a_withheld_sub_step_is_dropped_and_its_sibling_kept():
+    g = with_substeps(s2a={"source": "pb-x"})
+    r = walk("steps", ["proc"], g, Gate(can_read=lambda s: s != "pb-x"))
+    assert [v.step.id for v in r.steps] == ["s1", "s2", "s2b", "s3"]
+    assert "s2a" not in repr(r) and "w-s2a" not in repr(r)
+    assert r.notice.withheld_sources == 1
+
+
+def test_tools_of_a_sub_step_are_served():
+    r = walk("tools", ["proc"], with_substeps(), open_gate())
+    by = {v.step.id: ids(v.tools) for v in r.steps}
+    assert by["s2b"] == ["tool-s2b"] and by["s3"] == ["tool-a"]
+    assert "tool-s2b" in ids(r.pieces)
+    steps = walk("steps", ["proc"], with_substeps(), open_gate())  # control: not on "steps"
+    assert "tool-s2b" not in ids(steps.pieces)
+
+
+@pytest.mark.parametrize("entry", ["proc", "sec"])
+def test_the_warnings_aspect_reaches_sub_steps(entry):
+    r = walk("warnings", [entry], with_substeps(), open_gate())
+    assert "w-s2a" in ids(r.pieces)
+    g = with_substeps(s2={"source": "pb-x"})
+    hid = walk("warnings", [entry], g, Gate(can_read=lambda s: s != "pb-x"))
+    assert "w-s2a" not in ids(hid.pieces) and "n-s2" not in ids(hid.pieces)
+
+
+def test_a_cycle_of_steps_is_walked_once():
+    g = with_substeps()
+    g.edges.append(("s2a", "contains_step", "s2"))  # a bad store: a step inside its own sub-step
+    r = walk("steps", ["proc"], g, open_gate())
+    assert [v.step.id for v in r.steps] == ["s1", "s2", "s2a", "s2b", "s3"]
+    w = walk("warnings", ["proc"], g, open_gate())
+    assert ids(w.pieces).count("n-s2") == 1
+
+
+# saf's table on #925, row for row: what is served when step 2 has sub-step 2.1.
+SAF_TABLE = {
+    "unreadable document": ({"s2": {"source": "pb-x"}}, ["s1", "s3"]),
+    "no document": ({"s2": {"source": None}}, ["s1", "s3"]),
+    "rejected": ({"s2": {"review_status": "rejected"}}, ["s1", "s3"]),
+    "readable": ({}, ["s1", "s2", "s2a", "s3"]),
+}
+
+
+@pytest.mark.parametrize("row", sorted(SAF_TABLE))
+def test_safs_table_on_925(row):
+    override, served = SAF_TABLE[row]
+    g = with_substeps(**override)
+    del g.pieces["s2b"]  # the table has one sub-step, 2.1
+    g.edges = [e for e in g.edges if "s2b" not in e]
+    r = walk("steps", ["proc"], g, Gate(can_read=lambda s: s != "pb-x"))
+    assert [v.step.id for v in r.steps] == served
+    if row != "readable":
+        assert "s2a" not in repr(r) and "w-s2a" not in repr(r)
