@@ -82,6 +82,12 @@ except ImportError:
         from agent_fleet.llm_utils import get_smolagent_model
 
 # Import from standard shared schemas & the ones just generated in Step 1
+# Before the generated client: BAML prints every prompt and reply to the service log unless this runs first.
+try:
+    from utils import model_library_log  # noqa: F401
+except ImportError:
+    from agent_fleet.utils import model_library_log  # noqa: F401
+
 from baml_client import b
 from baml_py import baml_py
 
