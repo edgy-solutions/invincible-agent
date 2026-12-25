@@ -650,6 +650,10 @@ keycloak:
   # Left with NO value on purpose: two declarations of one secret is how last-wins reasserted
   # the wrong one, and a stale duplicate here would do it again. Exactly one home.
   # Until 0.4.101 these were set only on the cluster.
+  # Hostname v2 only. Keycloak 26 does not read hostname v1 options (KC_HOSTNAME_STRICT_BACKCHANNEL,
+  # _URL, _ADMIN_URL, _PATH, _PORT, _STRICT_HTTPS); it logs a warning and ignores them. They are
+  # deliberately absent here, and back-channel behaviour is KC_HOSTNAME_BACKCHANNEL_DYNAMIC. Sealed by
+  # tests/security/test_keycloak_declares_no_hostname_v1_option.py.
   env:
     KC_HOSTNAME: "https://keycloak.edgy-solutions.com"
     KC_HOSTNAME_STRICT: "false"
