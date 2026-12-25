@@ -76,6 +76,12 @@ def source_label(doc_id: str, page_number=None) -> str:
     return label + (f" · p.{page_number}" if page_number else "")
 
 
+# Before the generated client: BAML prints every prompt and reply to the service log unless this runs first.
+try:
+    from utils import model_library_log  # noqa: F401
+except ImportError:
+    from agent_fleet.utils import model_library_log  # noqa: F401
+
 from baml_client import b
 
 
@@ -419,7 +425,9 @@ async def query_knowledge(ctx: Context, request: Dict[str, Any]) -> Dict[str, An
     """
     ctx = begin_run(ctx, request, RUN_SETTINGS)
     user_query = request.get("user_query")
-    domain = request.get("domain", "MAINTENANCE").upper()
+    # Trimmed first: the label below turns spaces into underscores, and a domain of only spaces has
+    # to stay blank for the reader to answer it as no match.
+    domain = request.get("domain", "MAINTENANCE").strip().upper()
     domain_label = domain.replace(" ", "_").replace("-", "_")
     doc_collection_name = os.getenv("WEAVIATE_DOC_COLLECTION", "DocumentChunks")
 

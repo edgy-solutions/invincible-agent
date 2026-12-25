@@ -31,7 +31,10 @@ class SubstrateUnavailable(RuntimeError):
     A PLAIN EXCEPTION, NOT AN `HTTPException`, because this module must not import a web framework
     to state a fact about a database. The route translates it; the decision does not know it is
     being made inside a web server.
-    """
+
+    `failure_reason` is the word for how the store failed, when the raiser knows it."""
+
+    failure_reason: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -88,7 +91,7 @@ def outcome(attempts: Sequence[StoreAttempt], *, what: str = "read") -> MeshResu
         )
 
     # **EVERY ATTEMPT IS REPORTED, INCLUDING THE UNDECLARED ONES**, and this cost a test to find:
-    # reporting only the declared stores meant an unset `JENA_QUERY_ENDPOINT` vanished behind the
+    # reporting only the declared stores meant an unset `JENA_SPARQL_ENDPOINT` vanished behind the
     # fallback's own error, leaving an operator holding `rdflib: AttributeError` and no way to see
     # that the cluster was never configured. The undeclared store is the ACTIONABLE half — it is a
     # line in a chart, not an outage — so it stays in the sentence while staying out of the verdict.

@@ -50,6 +50,12 @@ try:
 except IndexError:
     pass  # Running in CNB container — baml_client is already in /workspace/
 
+# Before the generated client: BAML prints every prompt and reply to the service log unless this runs first.
+try:
+    from utils import model_library_log  # noqa: F401
+except ImportError:
+    from agent_fleet.utils import model_library_log  # noqa: F401
+
 from baml_client import b  # noqa: E402  — BAML async client
 from baml_py import AbortController  # noqa: E402
 from baml_py.errors import BamlAbortError, BamlValidationError  # noqa: E402
@@ -372,13 +378,13 @@ def _can_view_class(caller_email: str, iri: str) -> bool:
         resp.raise_for_status()
         return decision_answer(resp, "allowed")
     except httpx.HTTPError as e:  # unreachable, a non-2xx or a malformed answer: the outage class, never a "no"
-        logging.warning("ontology can_view unavailable for iri=%s: %r", iri, e)
+        logging.warning("ontology can_view unavailable for iri=%s: %s", iri, failure(e, "TOPAZ_AUTHORIZER_URL"))
         raise HTTPException(status_code=503, detail={
             "error": "authorization_unavailable",
             "message": "the authorizer could not be asked, or its answer could not be read",
         }) from e
     except Exception as e:  # noqa: BLE001 — fail-closed on any error
-        logging.warning("ontology can_view check failed for iri=%s (fail-closed deny): %s", iri, e)
+        logging.warning("ontology can_view check failed for iri=%s (fail-closed deny): %s", iri, failure(e, "TOPAZ_AUTHORIZER_URL"))
         return False
 
 
@@ -453,14 +459,14 @@ def _directory_check(object_type: str, object_id: str, relation: str, subject_id
         r.raise_for_status()
         return check_answer(r)
     except httpx.HTTPError as e:  # unreachable, a non-2xx or a malformed answer: the outage class, never a "no"
-        logging.warning("%s unavailable %s=%s: %r", relation, object_type, object_id, e)
+        logging.warning("%s unavailable %s=%s: %s", relation, object_type, object_id, failure(e, "TOPAZ_DIRECTORY_URL"))
         raise HTTPException(status_code=503, detail={
             "error": "authorization_unavailable",
             "message": "the authorizer could not be asked, or its answer could not be read",
         }) from e
     except Exception as e:  # noqa: BLE001 — fail-closed on any error
         logging.warning("%s check failed %s=%s caller=%s (fail-closed deny): %s",
-                        relation, object_type, object_id, subject_id, e)
+                        relation, object_type, object_id, subject_id, failure(e, "TOPAZ_DIRECTORY_URL"))
         return False
 
 
@@ -551,6 +557,14 @@ try:
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.utils.mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS
     from agent_fleet.utils.mesh_graph import Neo4jGraph
+# A failed read or call: a fixed reason to the caller, type and hash to the log, never its message.
+try:
+    from utils.failure_text import (  # type: ignore[no-redef]
+        STORE_ERROR, failure, failure_reason, read_failure, read_reason, sha8)
+except ImportError:
+    from agent_fleet.utils.failure_text import (
+        STORE_ERROR, failure, failure_reason, read_failure, read_reason, sha8)
+_failure_log = logging.getLogger(__name__)
 
 
 def _jena_ontology_post(url: str, *, data: dict, headers: dict):
@@ -854,10 +868,11 @@ async def execute_sparql(
                 scoped_query = scoped_query[:last_brace_idx] + "} }" + scoped_query[last_brace_idx+1:]
 
     attempts: list[StoreAttempt] = []
+    jena_reason = None  # goes on the refusal: a word, so the driver's message is in no traceback
 
     # 🚀 PATH A: Apache Jena Fuseki via HTTP
     if not _JENA_ENDPOINT:
-        attempts.append(StoreAttempt("jena", declared=False, error="JENA_QUERY_ENDPOINT unset"))
+        attempts.append(StoreAttempt("jena", declared=False, error="JENA_SPARQL_ENDPOINT unset"))
     else:
         try:
             async with _jena_client() as client:
@@ -876,8 +891,10 @@ async def execute_sparql(
                 # cannot serve anyone. Now it is recorded as the failure it is.
                 attempts.append(StoreAttempt("jena", status=resp.status_code,
                                              error=f"HTTP {resp.status_code}"))
+                jena_reason = STORE_ERROR
         except Exception as e:  # noqa: BLE001
-            attempts.append(StoreAttempt("jena", error=f"{type(e).__name__}: {e}"))
+            jena_reason = failure_reason(e)
+            attempts.append(StoreAttempt("jena", error=failure(e, "JENA_SPARQL_ENDPOINT")))
 
     # 🐢 PATH B: Local rdflib Fallback
     #
@@ -903,12 +920,16 @@ async def execute_sparql(
                 for row in rows
             ]))
         except Exception as e:  # noqa: BLE001
-            attempts.append(StoreAttempt("rdflib", error=f"{type(e).__name__}: {e}"))
+            attempts.append(StoreAttempt("rdflib", error=failure(e)))
 
     # A REFUSAL, NEVER A CONFIDENT ZERO. `empty` still returns `[]` — that is the case `[]` always
     # meant correctly — but a store that could not be asked now raises instead of agreeing that
     # nothing matched. See `read_outcome` and tests/test_an_outage_is_not_an_empty_answer.py.
-    return rows_or_refuse(outcome(attempts, what="execute_sparql"), what="execute_sparql")
+    try:
+        return rows_or_refuse(outcome(attempts, what="execute_sparql"), what="execute_sparql")
+    except SubstrateUnavailable as refused:
+        refused.failure_reason = jena_reason
+        raise refused from None
 
 
 async def _get_active_ontology_classes(domain: str = "MAINTENANCE") -> str:
@@ -966,7 +987,7 @@ async def _check_jena_populated():
         else:
             print("[ontology-service] WARNING: Jena dataset appears empty. Please run the setup script.")
     except Exception as e:
-        print(f"[ontology-service] Error checking Jena dataset: {e}")
+        print(f"[ontology-service] Error checking Jena dataset: {failure(e, 'JENA_SPARQL_ENDPOINT')}")
 
 
 def _mesh_registration():
@@ -1024,9 +1045,9 @@ async def lifespan(app: FastAPI):
         if probe.outcome == "answered":
             print(f"[ontology-service] Connected to Neo4j at {_NEO4J_URI}")
         else:
-            print(f"[ontology-service] FAILED to connect to Neo4j: {probe.detail}")
+            print(f"[ontology-service] FAILED to connect to Neo4j: Neo4jGraph {read_failure(probe, 'NEO4J_URI')}")
     except Exception as e:
-        print(f"[ontology-service] FAILED to connect to Neo4j: {e}")
+        print(f"[ontology-service] FAILED to connect to Neo4j: {failure(e, 'NEO4J_URI')}")
 
     # Register engine-o as the SUSTAINMENT mesh:resolveInstance provider (Recipe v2 pattern, mirrors
     # Engine D). engine-o owns the SUSTAINMENT_INSTANCES graph, so it self-hosts /resolve_instance
@@ -1075,7 +1096,7 @@ async def lifespan(app: FastAPI):
             _register_resolve_instance,
         )
     except Exception as e:  # noqa: BLE001
-        print(f"[ontology-service] pcn mesh:resolveInstance registration failed: {e}")
+        print(f"[ontology-service] pcn mesh:resolveInstance registration failed: {failure(e)}")
 
     # THE SUSTAINMENT READ "which parts does <notice> affect" (notice_parts.py). Registered on the
     # PARENT class so PCN and PDN both reach it by subClassOf, the same as proposeDisposition — the
@@ -1131,7 +1152,7 @@ async def lifespan(app: FastAPI):
             _register_notice_parts,
         )
     except Exception as e:  # noqa: BLE001
-        print(f"[ontology-service] {_notice_parts.VERB} registration failed: {e}")
+        print(f"[ontology-service] {_notice_parts.VERB} registration failed: {failure(e)}")
 
     # THE SUSTAINMENT READ "where is this part used" (where_used.py). Reads one repository
     # dataset, so it is gated on that dataset loading: the store it reads.
@@ -1190,7 +1211,7 @@ async def lifespan(app: FastAPI):
             _register_where_used,
         )
     except Exception as e:  # noqa: BLE001
-        print(f"[ontology-service] {_where_used.VERB} registration failed: {e}")
+        print(f"[ontology-service] {_where_used.VERB} registration failed: {failure(e)}")
 
     await _check_jena_populated()
     yield
@@ -1694,6 +1715,11 @@ class SearchPredicatesResponse(BaseModel):
     reason: str | None = None
 
 
+#: What `class_scan_scope_domains` returns for a caller that sent only blank domain names. It is
+#: a list with one blank name, so it stays apart from `[]`, a caller that sent no scope at all.
+_BLANK_SCOPE = ("",)
+
+
 def class_scan_scope_domains(
     domains: list[str] | None, domain: str | None
 ) -> list[str]:
@@ -1720,14 +1746,17 @@ def class_scan_scope_domains(
     `["MESH"]`, and passing that through would NARROW a whole-index read to MESH alone — a
     regression wearing the fix's clothes. Empty in, empty out: the caller who scoped to nothing
     is asking for everything, and MESH is already inside everything.
+
+    ⚠ A BLANK SCOPE IS NOT A MISSING ONE (saf, 2026-12-25: a blank domain never widens a read).
+    A caller that sent only blank names gets `_BLANK_SCOPE` back, which both searches answer as
+    no match. It is never stripped into `[]`, because `[]` reads the whole index.
     """
-    scope: list[str] = []
-    if domains:
-        scope = [d.upper() for d in domains if d]
-    elif domain:
-        scope = [domain.upper()]
-    if not scope:
+    sent = list(domains) if domains else [] if domain is None else [domain]
+    if not sent:
         return []
+    scope = [d.strip().upper() for d in sent if d and d.strip()]
+    if not scope:
+        return list(_BLANK_SCOPE)
     return [d.upper() for d in cold_start_fallback_domains(scope, None)]
 
 
@@ -1765,8 +1794,8 @@ def _weaviate_hybrid_search_sync(
     the listed domains — entitlement-list scoping where the candidate
     pool spans every domain the user IS entitled to, and the LLM picks
     the best across the union (query-driven). When `domains` is empty
-    or None, falls back to `domain` for backward compat. When BOTH are
-    empty, no filter is applied.
+    or None, falls back to `domain` for backward compat. When NEITHER is
+    given, no filter is applied. Only blank names given: no search, no rows.
 
     If the OntologyClass collection has no vectors stored (e.g. the
     ingest pipeline hasn't been re-run since this change), Weaviate's
@@ -1776,17 +1805,19 @@ def _weaviate_hybrid_search_sync(
     """
     if not _WEAVIATE_CLIENT:
         return [], None
+    # Resolve which domains the filter spans. List supersedes
+    # single-string per the routing_domain lock fix (2026-06-28), and MESH rides along
+    # whenever the caller scoped at all — see `class_scan_scope_domains`, which is where
+    # that rule lives so a seal can call it instead of mirroring it.
+    scope_domains: list[str] = class_scan_scope_domains(domains, domain)
+    if scope_domains == list(_BLANK_SCOPE):
+        logging.warning("[Engine O] class pool: not searched, reason=blank_domains")
+        return [], None
     if not _WEAVIATE_CLIENT.collections.exists("OntologyClass"):
         return [], None
     mode = "hybrid"
     try:
         collection = _WEAVIATE_CLIENT.collections.get("OntologyClass")
-        # Resolve which domains the filter spans. List supersedes
-        # single-string per the routing_domain lock fix (2026-06-28), and MESH rides along
-        # whenever the caller scoped at all — see `class_scan_scope_domains`, which is where
-        # that rule lives so a seal can call it instead of mirroring it.
-        scope_domains: list[str] = class_scan_scope_domains(domains, domain)
-
         if len(scope_domains) == 0:
             filters = None
         elif len(scope_domains) == 1:
@@ -1800,7 +1831,7 @@ def _weaviate_hybrid_search_sync(
             # Embedding gateway is down or misconfigured — fall back to
             # BM25 so /resolve stays available. Surfaces as reduced
             # routing accuracy in observability, not a hard failure.
-            print(f"embed_query failed, falling back to BM25 for OntologyClass: {e}")
+            print(f"embed_query failed, falling back to BM25 for OntologyClass: {failure(e, 'LLM_BASE_URL')}")
             # AND SAY SO IN THE RETURN. The print above is the whole reason the fleet could run
             # sixty-seven days BM25-only without noticing: a degradation announced only to stdout
             # is announced to nobody who has to decide anything.
@@ -1850,13 +1881,13 @@ def _weaviate_hybrid_search_sync(
         # An empty RESULT still means cold start and still takes that path. Only the FAILURE is
         # separated out, which is the entire distinction: ADR-0009 makes Weaviate required routing
         # infrastructure and requires a 503 "rather than silently degrading".
-        logging.error("Weaviate OntologyClass search failed: %s", e)
+        logging.error("Weaviate OntologyClass search failed: %s", failure(e, "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"))
         raise HTTPException(
             status_code=503,
             detail=(
                 "Weaviate OntologyClass search failed — routing cannot proceed. This is a "
                 "substrate failure, not an empty result; an empty result is a cold start and is "
-                f"served from the graph instead. Cause: {e}"
+                f"served from the graph instead. Reason: {failure_reason(e)}"
             ),
         ) from e
 
@@ -1961,13 +1992,13 @@ def _class_pool_via_mesh_sync(
     if result.outcome in ("failed", "unreachable"):
         # See point 2 above. An EMPTY result still means cold start and still takes that path;
         # only the FAILURE is separated out, which is the entire distinction ADR-0009 asks for.
-        logging.error("Weaviate OntologyClass search failed (mesh arm): %s", result.detail)
+        logging.error("Weaviate OntologyClass search failed (mesh arm): WeaviateVectors %s", read_failure(result, "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"))
         raise HTTPException(
             status_code=503,
             detail=(
                 "Weaviate OntologyClass search failed — routing cannot proceed. This is a "
                 "substrate failure, not an empty result; an empty result is a cold start and is "
-                f"served from the graph instead. Cause: {result.detail}"
+                f"served from the graph instead. Reason: {read_reason(result)}"
             ),
         )
 
@@ -2302,7 +2333,7 @@ def _predicate_hybrid_search_sync(
         try:
             query_vector = embed_query(query)
         except Exception as e:
-            print(f"embed_query failed, falling back to BM25 for Predicate: {e}")
+            print(f"embed_query failed, falling back to BM25 for Predicate: {failure(e, 'LLM_BASE_URL')}")
             response = collection.query.bm25(
                 query=query,
                 limit=limit,
@@ -2346,12 +2377,12 @@ def _predicate_hybrid_search_sync(
         # frame down, answered with an empty success.
         #
         # An empty list from here means NO PREDICATE MATCHED, and that is now its only meaning.
-        logging.error("[ontology-service] Predicate hybrid search failed: %s", e)
+        logging.error("[ontology-service] Predicate hybrid search failed: %s", failure(e, "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"))
         raise HTTPException(
             status_code=503,
             detail=(
                 "Weaviate Predicate search failed — routing cannot proceed. This is a substrate "
-                f"failure, not an empty candidate set. Cause: {e}"
+                f"failure, not an empty candidate set. Reason: {failure_reason(e)}"
             ),
         ) from e
 
@@ -2450,13 +2481,14 @@ def _predicate_pool_via_mesh_sync(
         # See point 3 above. An EMPTY result still means "no predicate matched" and still returns
         # `[]`; only the FAILURE is separated out.
         logging.error(
-            "[ontology-service] Predicate hybrid search failed (mesh arm): %s", result.detail
+            "[ontology-service] Predicate hybrid search failed (mesh arm): WeaviateVectors %s",
+            read_failure(result, "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"),
         )
         raise HTTPException(
             status_code=503,
             detail=(
                 "Weaviate Predicate search failed — routing cannot proceed. This is a substrate "
-                f"failure, not an empty candidate set. Cause: {result.detail}"
+                f"failure, not an empty candidate set. Reason: {read_reason(result)}"
             ),
         )
 
@@ -2467,6 +2499,42 @@ def _predicate_pool_via_mesh_sync(
             # A renderer has no endpoint and is not a routable verb.
             if row["endpoint"]
         ]
+    )
+
+
+def _require_predicate_collection_sync(user_email: str) -> None:
+    """503 unless the Predicate collection is there to search. Blocking; call via a thread.
+
+    ADR-0009: Weaviate is required routing infrastructure, so an absent collection is an outage and
+    never "no predicate matched". Asked through `MeshVectors.collection_present`, on the caller's
+    behalf. A store that raises was an uncaught 500 here; it is the 503 the route documents.
+
+    A CALLER WHO NAMES NOBODY IS ASKED FOR DIRECTLY, as before, and their replies do not change.
+    The reader takes a person, and nobody is not one. Letting them past unasked would answer "no
+    predicate matched" over a store with nothing to search (saf, 2026-12-24). The direct call goes
+    when there is a read engine O may make as itself.
+    """
+    if _WEAVIATE_CLIENT and not (user_email or "").strip():
+        if _WEAVIATE_CLIENT.collections.exists(_PREDICATE_COLLECTION):
+            return
+    elif _WEAVIATE_CLIENT:
+        result = WeaviateVectors(
+            client=_WEAVIATE_CLIENT, embed=observe_query_embedding,
+            filters=wvc.query.Filter, metadata=wvc.query.MetadataQuery,
+        ).collection_present(Initiator(subject=user_email, kind="person"),
+                             collection=_PREDICATE_COLLECTION)
+        if result.outcome == "answered":
+            return
+        if result.outcome != "empty":
+            logging.error("[ontology-service] the Predicate collection could not be asked for: %s",
+                          result.outcome)
+    raise HTTPException(
+        status_code=503,
+        detail=(
+            "Weaviate Predicate collection is unavailable. Routing "
+            "cannot proceed until doc-tools has synced at least one "
+            "registered engine."
+        ),
     )
 
 
@@ -2690,16 +2758,14 @@ def _discover_enumerate_providers(user_email: str, refresh: bool = False) -> Mes
         driver=_NEO4J_DRIVER, providers_subject_uri=_ENUMERATE_SUBJECT,
     ).providers_for(Initiator(subject=user_email, kind="person"), _ENUMERATE_VERB)
     if read.outcome in ("failed", "unreachable"):
-        # "<exception type>: <message>", under this lookup's own name rather than the adapter's.
-        reason = (read.detail or "").removeprefix("providers_for: ")
         # **THE LOG ALREADY KNEW AND THE RETURN VALUE COULD NOT SAY.** This printed "no providers
         # this call" and returned `[]`, which the caller rendered as "no provider is registered" —
         # a confident claim about the REGISTRY made from an OUTAGE. The caller is careful about
         # exactly this distinction one level down (it counts an unreachable provider apart from a
         # provider that answered empty); it was handed a `[]` that could not carry it.
-        print(f"[Engine O] enumerate-provider discovery failed ({reason.partition(':')[0]}) — "
+        print(f"[Engine O] enumerate-provider discovery failed (Neo4jGraph {read_failure(read, 'NEO4J_URI')}) — "
               f"the registry could not be READ; this is not an empty registry")
-        return MeshResult.failed(f"enumerate-provider discovery: {reason}")
+        return read
     discovered = []
     for r in read.rows:
         if not r.get("endpoint_url"):
@@ -2901,16 +2967,17 @@ async def _call_resolver(
         elapsed = time.monotonic() - started
         print(
             f"mesh:resolveInstance provider {provider!r} ({endpoint_url}) "
-            f"EXCEEDED its budget of {budget_s}s on identifier="
-            f"{identifier!r}: {type(exc).__name__} after {elapsed:.2f}s"
+            f"EXCEEDED its budget of {budget_s}s on identifier "
+            f"sha8={sha8(identifier)}: {type(exc).__name__} after {elapsed:.2f}s"
         )
         return _outcome("timeout")
     except Exception as exc:  # noqa: BLE001 — non-timeout failures stay distinct from kept-empty
-        # A call carrying a bearer prints the exception TYPE only: the token appears in no text.
-        detail = type(exc).__name__ if relay_mode == "relay" else f"{type(exc).__name__}: {exc}"
+        # A call carrying a bearer prints the exception TYPE only: no hash of a text that could
+        # name the token.
+        detail = type(exc).__name__ if relay_mode == "relay" else failure(exc)
         print(
             f"mesh:resolveInstance provider {provider!r} ({endpoint_url}) "
-            f"ERRORED on identifier={identifier!r}: {detail}"
+            f"ERRORED on identifier sha8={sha8(identifier)}: {detail}"
         )
         return _outcome("error")
     return _outcome("ok", _parse_resolver_candidates(data.get("candidates"), provider),
@@ -3040,7 +3107,7 @@ async def _resolve_instance(
             "instance_resolved": False,
             "instance_match": "registry_unavailable",
             "instance_n": 0,
-            "instance_detail": discovery.detail or "the resolver registry could not be read",
+            "instance_detail": f"the resolver registry could not be read: {read_reason(discovery)}",
         }
     resolvers = list(discovery.rows)
     if not resolvers:
@@ -3528,6 +3595,11 @@ except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.ontology_service.state_sparql import sparql_lit as _sparql_lit
 
 try:
+    from write_address import is_domain_name, is_internal_address, value_sha8  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.ontology_service.write_address import is_domain_name, is_internal_address, value_sha8
+
+try:
     from policy_rules_sparql import build_rules_construct, build_graph_probe_ask  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.ontology_service.policy_rules_sparql import build_rules_construct, build_graph_probe_ask
@@ -3822,8 +3894,9 @@ async def _gate_enumerated_members(request: "EnumerateInstancesRequest",
             members, user_email=request.user_email or "",
             entitled_domains=list(request.entitled_domains or []))
     except _VISIBILITY_OUTAGE as exc:  # NARROWED ON PURPOSE: a defect answers 500, see _VISIBILITY_OUTAGE
+        _failure_log.error("[Engine O] pcn instance visibility check failed: %s", failure(exc, "JENA_SPARQL_ENDPOINT", "NEO4J_URI", "TOPAZ_DIRECTORY_URL"))
         raise HTTPException(
-            status_code=503, detail=f"pcn instance visibility check failed: {exc}") from exc
+            status_code=503, detail=f"pcn instance visibility check failed: {failure_reason(exc)}") from exc
     provider_count = int(body.get("count") or len(members))
     return kept, max(len(kept), provider_count - (len(members) - len(kept)))
 
@@ -3892,7 +3965,7 @@ async def enumerate_instances(request: EnumerateInstancesRequest):
         # it counts a provider that answered empty apart from one that was unreachable. The same
         # care now reaches the DISCOVERY step, which previously collapsed into `no_provider`.
         return {"outcome": "registry_unavailable", "members": [], "count": 0,
-                "detail": discovery.detail or "the provider registry could not be read"}
+                "detail": f"the provider registry could not be read: {read_reason(discovery)}"}
     providers = list(discovery.rows)
     if not providers:
         return {"outcome": "no_provider", "members": [], "count": 0,
@@ -4137,8 +4210,8 @@ async def _match_docs_subject(identifier: str, memo: dict | None = None) -> dict
     try:
         rows = await execute_sparql(_build_all_pages_query(), domain="DOCS")
     except Exception as exc:  # noqa: BLE001 - the old path must still run
-        logging.warning("DOCS subject pool unreadable (%s: %s)", type(exc).__name__, exc)
-        return {"page": None, "candidates": [], "error": f"{type(exc).__name__}: {exc}"}
+        logging.warning("DOCS subject pool unreadable (%s)", failure(exc, "JENA_SPARQL_ENDPOINT"))
+        return {"page": None, "candidates": [], "error": failure_reason(exc)}
     # The pool is cut to the pages the caller may read BEFORE scoring: a withheld page never wins,
     # is no candidate and moves no score or runner-up. This sits OUTSIDE the try above on purpose:
     # a directory outage is the 503 `_directory_check` raises, never "no page".
@@ -4677,9 +4750,10 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         if result is None:
             result = await b.ClassifyDomainIntent(**_call)
     except Exception as exc:
+        _failure_log.error("[Engine O] BAML classification failed: %s", failure(exc))
         raise HTTPException(
             status_code=502,
-            detail=f"BAML classification failed: {exc}",
+            detail=f"BAML classification failed: {failure_reason(exc)}",
         ) from exc
 
     # Step 4: Instance-resolution pre-step (Recipe v2).
@@ -4863,17 +4937,7 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
     # routing-decision audit log emit at the end of the handler.
     _total_t0 = time.perf_counter()
     _request_id = request.request_id or str(uuid.uuid4())
-    if not _WEAVIATE_CLIENT or not _WEAVIATE_CLIENT.collections.exists(
-        _PREDICATE_COLLECTION
-    ):
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Weaviate Predicate collection is unavailable. Routing "
-                "cannot proceed until doc-tools has synced at least one "
-                "registered engine."
-            ),
-        )
+    await asyncio.to_thread(_require_predicate_collection_sync, user_email=request.user_email)
 
     # Defensive: domains arrive uppercase from the auth layer but a
     # mis-cased POST still scopes correctly.
@@ -4976,8 +5040,10 @@ async def classify_legacy_table(request: LegacyTableDossier) -> TableClassificat
     query_text = f"{request.table_name} {request.dba_comments}"
     candidates = await weaviate_hybrid_search(query=query_text, domain=request.domain, limit=15)
     
-    # 1.5. COLD START FALLBACK -> If Weaviate is empty, read the RDF graph
-    if not candidates:
+    # 1.5. COLD START FALLBACK -> If Weaviate is empty, read the RDF graph. Not for a blank domain:
+    # that pool is empty because the scope matches nothing, and the graph read would replace the
+    # blank name with MAINTENANCE.
+    if not candidates and request.domain.strip():
         print("="*60)
         print(f"⚠️ [WARNING] WEAVIATE COLD START DETECTED: {request.domain}")
         print("⚠️ No vectors found. Falling back to raw SPARQL/RDF Graph.")
@@ -5020,7 +5086,8 @@ async def classify_legacy_table(request: LegacyTableDossier) -> TableClassificat
             baml_options={"tb": tb}
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"BAML Table Classification failed: {exc}") from exc
+        _failure_log.error("[Engine O] BAML Table Classification failed: %s", failure(exc))
+        raise HTTPException(status_code=502, detail=f"BAML Table Classification failed: {failure_reason(exc)}") from exc
 
     # 4. Return the structured decision
     return TableClassificationResponse(
@@ -5594,8 +5661,8 @@ async def fill_slots(request: FillSlotsRequest):
                 **_slots_kw,
             )
     except Exception as exc:  # noqa: BLE001 — degrade to defaults, never 500 the route
-        _slots_logger.warning("fill_slots: model call failed for %s: %s", request.verb_iri, exc)
-        return FillSlotsResponse(reasoning=f"slot extraction unavailable: {exc}")
+        _slots_logger.warning("fill_slots: model call failed for %s: %s", request.verb_iri, failure(exc))
+        return FillSlotsResponse(reasoning=f"slot extraction unavailable: {failure_reason(exc)}")
 
     try:
         raw = _parse_slots_reply(filled.slots_json)
@@ -5956,13 +6023,14 @@ async def route_intent(request: RouteIntentRequest) -> RouteIntentResponse:
                 **routing_call_options("INTENT")},
         )
     except Exception as exc:
-        reason = (
+        _failure_log.error("[Engine O] BAML ExtractIntent failed: %s", failure(exc))
+        said = (
             f"the model did not answer within ROUTE_INTENT_MODEL_TIMEOUT_S="
-            f"{_ROUTE_INTENT_MODEL_TIMEOUT_S:g} s" if isinstance(exc, BamlAbortError) else exc
+            f"{_ROUTE_INTENT_MODEL_TIMEOUT_S:g} s" if isinstance(exc, BamlAbortError) else failure_reason(exc)
         )
         raise HTTPException(
             status_code=502,
-            detail=f"BAML ExtractIntent failed: {reason}",
+            detail=f"BAML ExtractIntent failed: {said}",
         ) from exc
 
     # Silent-degrade detection (paired with /plan above). All-empty
@@ -6058,7 +6126,8 @@ async def route_and_plan(request: RouteAndPlanRequest) -> dict:
 
         return res
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"BAML routing failed: {exc}") from exc
+        _failure_log.error("[Engine O] BAML routing failed: %s", failure(exc))
+        raise HTTPException(status_code=502, detail=f"BAML routing failed: {failure_reason(exc)}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -6256,7 +6325,8 @@ async def operable_subjects(request: OperableSubjectsRequest) -> OperableSubject
     try:
         rows = await asyncio.to_thread(_run)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"operable_subjects query failed: {exc}") from exc
+        _failure_log.error("[Engine O] operable_subjects query failed: %s", failure(exc, "NEO4J_URI"))
+        raise HTTPException(status_code=500, detail=f"operable_subjects query failed: {failure_reason(exc)}") from exc
 
     out: list[OperableSubject] = []
     dropped = 0
@@ -6387,7 +6457,8 @@ async def resolve_instance(request: ResolveInstanceRequest) -> dict:
     try:
         rows = await execute_sparql(_SUSTAINMENT_INSTANCES_QUERY, domain="SUSTAINMENT")
     except SubstrateUnavailable as exc:  # execute_sparql's only outage; a defect answers 500
-        raise HTTPException(status_code=502, detail=f"pcn instance query failed: {exc}") from exc
+        _failure_log.error("[Engine O] pcn instance query failed: %s", failure(exc, "JENA_SPARQL_ENDPOINT"))
+        raise HTTPException(status_code=502, detail=f"pcn instance query failed: {failure_reason(exc)}") from exc
     candidates = _resolve_sustainment_candidates(request.identifier, rows=rows)
     try:
         candidates = await _filter_sustainment_candidates(
@@ -6395,8 +6466,9 @@ async def resolve_instance(request: ResolveInstanceRequest) -> dict:
             entitled_domains=request.entitled_domains,
         )
     except _VISIBILITY_OUTAGE as exc:  # NARROWED ON PURPOSE: a defect answers 500, see _VISIBILITY_OUTAGE
+        _failure_log.error("[Engine O] pcn instance visibility check failed: %s", failure(exc, "JENA_SPARQL_ENDPOINT", "NEO4J_URI", "TOPAZ_DIRECTORY_URL"))
         raise HTTPException(
-            status_code=503, detail=f"pcn instance visibility check failed: {exc}") from exc
+            status_code=503, detail=f"pcn instance visibility check failed: {failure_reason(exc)}") from exc
     return {"candidates": await _attach_class_chains(candidates, caller=request.user_email)}
 
 
@@ -6424,7 +6496,7 @@ def _load_domain_consumption_for_notice_parts() -> dict:
         logging.getLogger("iagent.notice_parts").warning(
             "domain_consumption.yaml unreadable at %s (%s) -- notice_parts sources of a "
             "drop-derived notice are withheld from everyone but its dropper until this is fixed",
-            path, exc,
+            path, failure(exc),
         )
         return {}
     return _origin_entitlement.load_domain_consumption(raw)
@@ -6468,7 +6540,8 @@ async def notice_parts_route(request: NoticePartsRequest) -> dict:
             can_view_program=_notice_parts_can_view_program,
         )
     except _VISIBILITY_OUTAGE as exc:  # NARROWED ON PURPOSE: a defect answers 500, see _VISIBILITY_OUTAGE
-        raise HTTPException(status_code=503, detail=f"notice parts read failed: {exc}") from exc
+        _failure_log.error("[Engine O] notice parts read failed: %s", failure(exc, "NEO4J_URI", "TOPAZ_DIRECTORY_URL"))
+        raise HTTPException(status_code=503, detail=f"notice parts read failed: {failure_reason(exc)}") from exc
 
 
 class WhereUsedRequest(BaseModel):
@@ -6499,7 +6572,9 @@ async def where_used_route(request: WhereUsedRequest) -> dict:
     try:
         dataset = await asyncio.to_thread(_where_used.load_dataset)
     except _where_used.DatasetRefused as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        _failure_log.error("[Engine O] the where-used dataset is unreadable: %s", failure(exc))
+        raise HTTPException(
+            status_code=503, detail=f"the where-used dataset is unreadable: {failure_reason(exc)}") from exc
     configuration = (request.params or {}).get("configuration") or _where_used.DEFAULT_CONFIGURATION
     # The program check reads the Topaz directory: its outage is a 503, every other raise a 500
     # (the _VISIBILITY_OUTAGE rule). Either way no row is returned.
@@ -6510,7 +6585,8 @@ async def where_used_route(request: WhereUsedRequest) -> dict:
             caller_id=request.user_email, can_view_program=_notice_parts_can_view_program,
         )
     except _VISIBILITY_OUTAGE as exc:
-        raise HTTPException(status_code=503, detail=f"where used read failed: {exc}") from exc
+        _failure_log.error("[Engine O] where used read failed: %s", failure(exc, "TOPAZ_DIRECTORY_URL"))
+        raise HTTPException(status_code=503, detail=f"where used read failed: {failure_reason(exc)}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -6534,6 +6610,13 @@ async def _execute_sparql_update(update: str) -> None:
     async with _jena_client() as client:
         resp = await client.post(_JENA_UPDATE_ENDPOINT, data={"update": update})
         resp.raise_for_status()
+
+
+def _malformed_write_field(field: str, value: str, detail: str) -> HTTPException:
+    """The 400 for a write whose address or domain has the wrong form. Neither the reply nor the log line
+    holds the value."""
+    logging.warning("write refused: reason=malformed_field field=%s sha8=%s", field, value_sha8(value))
+    return HTTPException(status_code=400, detail=detail)
 
 
 class WriteItemStateRequest(BaseModel):
@@ -6565,8 +6648,8 @@ async def write_item_state(
     IRI; values are escaped."""
     _require_capability(caller, CAP_WRITE_ITEM_STATE, "write_item_state")
     s = request.subject_iri
-    if not s.startswith("http://internal/"):
-        raise HTTPException(status_code=400, detail="subject_iri must be an internal component/notice IRI")
+    if not is_internal_address(s):
+        raise _malformed_write_field("subject_iri", s, "subject_iri must be an internal component/notice IRI")
     # Only the provenance fields the caller actually SENT are stamped (absent = unchanged).
     _prov = {k: getattr(request, k) for k in request.model_fields_set
              if k in ("obtained_via", "corrected_by", "extracted_value", "corrected_value", "evidence")}
@@ -6618,8 +6701,14 @@ def _decisions_graph(domain: str) -> str:
     NEVER a vocabulary graph and NEVER prime: decision records are non-reproducible runtime
     output with a different reproducibility class than the ontologies, and mixing producers of
     different reproducibility into one graph is what the collision incident wrote in blood.
-    Separate graph, separate lifecycle, separate blast radius."""
-    return f"http://internal/{(domain or 'SUSTAINMENT').strip().upper()}_DECISIONS"
+    Separate graph, separate lifecycle, separate blast radius.
+
+    Spaces around a domain are trimmed. What is left must be a plain name, or the write is refused
+    with 400 before the graph's name is built."""
+    domain = (domain or "SUSTAINMENT").strip()
+    if not is_domain_name(domain):
+        raise _malformed_write_field("domain", domain, "domain must be letters, digits and underscores only")
+    return f"http://internal/{domain.upper()}_DECISIONS"
 
 
 @app.post("/write_decision_record")
@@ -6878,7 +6967,8 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
     try:
         verbs = load_query_verbs(verb_dirs(policy_root()))
     except DeclaredQueryError as exc:
-        raise HTTPException(status_code=500, detail=f"declared-query registry: {exc}") from exc
+        _failure_log.error("[Engine O] declared-query registry could not be read: %s", failure(exc))
+        raise HTTPException(status_code=500, detail=f"declared-query registry: {failure_reason(exc)}") from exc
     decl = verbs.get(request.verb)
     if decl is None:
         raise HTTPException(
@@ -6916,7 +7006,11 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
     try:
         selects = shape_selects(decl, rows_by_select)
     except DeclaredQueryError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _failure_log.warning("[Engine O] declared query %s: the rows do not have the declared shape: %s",
+                           decl.verb, failure(exc))
+        raise HTTPException(
+            status_code=422, detail=f"the rows of {decl.verb!r} do not have the shape it declares"
+        ) from exc
     return {"verb": decl.verb, "domain": decl.domain, "selects": selects}
 
 
@@ -7251,9 +7345,10 @@ def _compat_rows_via_mesh_sync(
     initiator = Initiator(subject=person, kind="person")
     coverage = Neo4jGraph(driver=_NEO4J_DRIVER).verbs_for(initiator, subject_uri, max_hops=max_hops)
     if coverage.outcome in ("failed", "unreachable"):
+        _failure_log.error("[Engine O] verbs_for did not answer: Neo4jGraph %s", read_failure(coverage, "NEO4J_URI"))
         raise HTTPException(
             status_code=503,
-            detail=f"MeshGraph.verbs_for did not answer ({coverage.outcome}): {coverage.detail}",
+            detail=f"MeshGraph.verbs_for did not answer: {read_reason(coverage)}",
         )
     cypher = (
         _COMPAT_LEGS_AFTER_COVERAGE
@@ -7269,8 +7364,9 @@ def _compat_rows_via_mesh_sync(
                 )
             ]
     except Exception as exc:  # noqa: BLE001 - the substrate's failure, whatever shape it takes
+        _failure_log.error("[Engine O] Neo4j compatibility query (LEGs 2 and 3) failed: %s", failure(exc, "NEO4J_URI"))
         raise HTTPException(
-            status_code=503, detail=f"Neo4j compatibility query (LEGs 2 and 3) failed: {exc}"
+            status_code=503, detail=f"Neo4j compatibility query (LEGs 2 and 3) failed: {failure_reason(exc)}"
         ) from exc
     executed = "// LEG 1: MeshGraph.verbs_for, as the person\nUNION ALL\n" + cypher
     return [dict(r) for r in (coverage.rows or [])] + rest, executed
@@ -7324,9 +7420,10 @@ async def find_compatible_verbs(
             try:
                 rows = await asyncio.to_thread(_run)
             except Exception as exc:
+                _failure_log.error("[Engine O] Neo4j compatibility query failed: %s", failure(exc, "NEO4J_URI"))
                 raise HTTPException(
                     status_code=500,
-                    detail=f"Neo4j compatibility query failed: {exc}",
+                    detail=f"Neo4j compatibility query failed: {failure_reason(exc)}",
                 ) from exc
 
         # ── DEDUPE THE TWO LEGS, SUBJECT WINNING ────────────────────────────────────────────
@@ -7409,7 +7506,7 @@ async def find_compatible_verbs(
             _offered = offer_follow_ons(_s, _rows, lambda k: _walks[k])
             _more = [CompatibleVerb(**o) for o in _offered]
         except Exception as exc:  # never a 500 and never a partial follow-on list
-            logging.getLogger(__name__).warning("follow-on offers skipped: %s", exc)
+            logging.getLogger(__name__).warning("follow-on offers skipped: %s", failure(exc))
         else:
             verbs = verbs + _more
 
@@ -7835,7 +7932,7 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # WITHOUT the subClassOf evidence ADR-0018's amendment added — so it says so, once, loudly,
         # instead of looking identical to a subject that genuinely has no parents.
         print(f"[Engine O] classify_predicate: subClassOf chain UNAVAILABLE for "
-              f"{request.subject_uri!r} ({_chain.outcome}) — the LLM is validating against the raw "
+              f"{request.subject_uri!r} ({read_failure(_chain, 'NEO4J_URI')}) — the LLM is validating against the raw "
               f"input_uri string, which is the ADR-0018 gap, not a subject with no ancestors")
     # An ancestor this caller may not see leaves the chain before the prompt is built from it. The
     # verb then reads as it does for a subject with no known inheritance.
@@ -8038,9 +8135,10 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
     except Exception as exc:
         _audit(cands=candidates, picked=None, fallback_reason="classifier_error",
                confidence=None, reasoning=type(exc).__name__)  # the type only: an exception message can carry a URL
+        _failure_log.error("[Engine O] BAML ClassifyPredicate failed: %s", failure(exc))
         raise HTTPException(
             status_code=502,
-            detail=f"BAML ClassifyPredicate failed: {exc}",
+            detail=f"BAML ClassifyPredicate failed: {failure_reason(exc)}",
         ) from exc
 
     resolved_verb_iri = str(result.resolved_verb_iri)
