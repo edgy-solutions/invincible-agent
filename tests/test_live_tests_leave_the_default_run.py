@@ -66,6 +66,7 @@ NOT_LIVE = {
     "tests/routing/test_no_legacy_dns_references.py": "text scan of the repo; names helm and kubectl only as strings",
     "tests/test_networkpolicy_flows_survive.py": "helm template on the local chart (local rendering), no cluster",
     "tests/test_roll_lock.py": "runs roll-lock.sh against a stub kubectl in a temp dir",
+    "tests/security/test_no_line_names_where_a_store_sits.py": "AST scan; the driver call is a synthetic source, and the one real driver is monkeypatched",
     "tests/security/test_every_engine_o_caller_is_classified.py": "AST scan of call sites; the requests.post forms are synthetic sources",
     "tests/test_extraction_review_sensor.py": "httpx.post is monkeypatched by hand; no network",
     "tests/test_engine_w_identity_census.py": "Topaz and httpx are doubles",

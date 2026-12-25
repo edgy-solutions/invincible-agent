@@ -48,7 +48,7 @@ own edge — is explicitly deferred and **waits on OpenDDIL's dry run**, per the
 ## Decision
 
 1. **Reuse `safety:SafetyCriticalItem` as the input class.** It is already declared
-   (`setup/ontologies/safety_extension.ttl:128`) as "a part, procedure or inspection whose
+   (in `setup/ontologies/safety_extension.ttl`) as "a part, procedure or inspection whose
    failure or omission opens a hazard," owned by `engine-safety`. No new "Part" class is minted:
    a survey of the vendored sources this repo already carries (`Maintenance.rdf`, `iof_mro.ttl`,
    `product_structure_extension.ttl`) turned up no genuine standards-grounded part-identity class
