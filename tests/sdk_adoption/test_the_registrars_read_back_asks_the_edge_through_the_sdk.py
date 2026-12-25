@@ -13,9 +13,9 @@ What these tests hold:
 * THE WHOLE IDENTITY. Another object, another key, or another relationship type is not the edge:
   the probe says "no edge" (the saga compensates). The type is the one the write creates and the
   compensation deletes; the old Cypher matched any type, so this is the one narrowing.
-* A READ THAT COULD NOT BE ASKED RAISES. `unreachable` and `failed` raise `RegistrarStoreRefused`
-  with the writer's outcome, never the "no edge" error and never a report, and the Weaviate half
-  is not asked. The saga's step retries any exception, as it retried the driver's own.
+* A READ THAT COULD NOT BE ASKED RAISES. `unreachable` and `failed` raise `RegistrationNotReadBack`
+  naming the graph store, from a `RegistrarStoreRefused` with the writer's outcome, never the
+  "no edge" error and never a report, and the Weaviate half is not asked. The saga's step retries any exception, as it retried the driver's own.
 * WHO ASKS. The registrar's delegate, from `MESH_REGISTRAR_ON_BEHALF_OF`; unset, nothing is asked.
 
 The store double keeps what `write_edge` sends and answers the read from it, applying the
@@ -181,10 +181,13 @@ def test_the_read_names_the_whole_identity_and_only_the_reported_fields(weaviate
 def test_an_unreachable_store_raises_its_outcome_not_no_edge(weaviate_asked):
     store = _EdgeStore(raises=ServiceUnavailable("bolt is down"))
     _merge(store)
-    with pytest.raises(sub.RegistrarStoreRefused) as caught:
+    with pytest.raises(sub.RegistrationNotReadBack) as caught:
         _probe(store)
-    assert caught.value.outcome == "unreachable"
-    assert "bolt is down" in (caught.value.detail or "")
+    assert (caught.value.store, caught.value.answered) == ("graph", False)
+    refused = caught.value.__cause__
+    assert isinstance(refused, sub.RegistrarStoreRefused)
+    assert refused.outcome == "unreachable"
+    assert "bolt is down" in (refused.detail or "")
     assert "no edge" not in str(caught.value)
     assert weaviate_asked == []
 
@@ -192,9 +195,12 @@ def test_an_unreachable_store_raises_its_outcome_not_no_edge(weaviate_asked):
 def test_a_failed_read_raises_its_outcome_not_no_edge(weaviate_asked):
     store = _EdgeStore(raises=ValueError("syntax"))
     _merge(store)
-    with pytest.raises(sub.RegistrarStoreRefused) as caught:
+    with pytest.raises(sub.RegistrationNotReadBack) as caught:
         _probe(store)
-    assert caught.value.outcome == "failed"
+    assert (caught.value.store, caught.value.answered) == ("graph", False)
+    refused = caught.value.__cause__
+    assert isinstance(refused, sub.RegistrarStoreRefused)
+    assert refused.outcome == "failed"
     assert "no edge" not in str(caught.value)
     assert weaviate_asked == []
 
