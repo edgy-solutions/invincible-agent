@@ -10,9 +10,7 @@ The seal reads every log call in engine O; the tests below it drive the lines th
 without a store. No reply changes: `refused` and `refusals` still repeat the caller's value to them.
 
 KNOWN LIMITS. The seal knows typed text by the names engine O gives it (`TYPED`); text copied into a
-variable of another name is not seen. A slot NAME the model invented is printed, as before. BAML, the library
-that makes the model calls, prints whole prompts and replies to the same log, the question included,
-unless `BAML_LOG` is `off` or `error`. Nothing in this repository sets it.
+variable of another name is not seen. A slot NAME the model invented is printed, as before.
 """
 from __future__ import annotations
 
