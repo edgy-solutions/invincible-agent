@@ -1420,7 +1420,11 @@ def _type_said(entity_type: Optional[str]) -> str:
 
 
 def _errors_said(errors: Any) -> str:
-    """A GraphQL refusal as a log line may give it: how many errors, and a hash of their messages."""
+    """A GraphQL refusal as a log line may give it: how many errors, and a hash of their messages.
+
+    A value that is not a list is one error, and only its type is given: a line never changes a reply."""
+    if not isinstance(errors, list):
+        return f"errors=1 type={type(errors).__name__}"
     messages = [str(e.get("message") or "") if isinstance(e, dict) else str(e) for e in errors]
     return f"errors={len(messages)} sha8={sha8('; '.join(messages))}"
 
@@ -1431,7 +1435,8 @@ def _refusal(entity_type: Optional[str], errors: Any) -> str:
         return (f"DataHub rejected the query: {entity_type!r} is not an entity type of this DataHub "
                 f"deployment. Valid types: {', '.join(_ENTITY_TYPES)}. Use one of those, not a "
                 "guessed value.")
-    return (f"DataHub rejected the query: reason=datahub-rejected-query errors={len(errors)}. This is "
+    count = len(errors) if isinstance(errors, list) else 1
+    return (f"DataHub rejected the query: reason=datahub-rejected-query errors={count}. This is "
             "not an empty result: the query was refused, so nothing was searched.")
 
 

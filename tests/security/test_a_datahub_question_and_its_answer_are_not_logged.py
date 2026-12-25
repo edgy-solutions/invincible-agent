@@ -212,6 +212,42 @@ def test_an_error_datahub_did_not_put_in_the_usual_shape(datahub, capfd, caplog)
     clean(reply.text + logged)
 
 
+@pytest.mark.parametrize("errors", ["zq-bare", {"message": "zq-bare"}, 7734, True])
+def test_errors_that_are_not_a_list_are_one_error(datahub, capfd, caplog, errors):
+    datahub.answer = {**FOUND, "errors": errors}
+    reply, logged = call(capfd, caplog, "/query_metadata", question())
+    assert "reason=datahub-rejected-query errors=1." in short_answer(reply)
+    assert f"entity_type=any: errors=1 type={type(errors).__name__}\n" in logged
+    clean(reply.text + logged, "7734")
+
+
+@pytest.mark.parametrize("errors", ["zq-bare", {"message": "zq-bare"}, 7734, True])
+def test_errors_that_are_not_a_list_take_no_result_away(datahub, known_schema, capfd, caplog, errors):
+    """What stands beside them is still given, and the line names their type, not their value."""
+    said = f"errors=1 type={type(errors).__name__}"
+    tool = {"entity": {"urn": "urn:li:zq-tool", "properties": {"name": "zq-tool"}}}
+    datahub.answer = {"errors": errors, "data": {"searchAcrossEntities": {"searchResults": [tool]}}}
+    reply, logged = call(capfd, caplog, "/find_tools", ontology_uri="http://zq-ontology/#Part")
+    assert [t["name"] for t in reply.json()["tools"]] == ["zq-tool"], reply.json()
+    assert "error" not in reply.json() and said in logged
+    clean(logged, "7734")
+
+    datahub.answer = {**FOUND, "errors": errors}
+    reply, logged = call(capfd, caplog, "/resolve_instance", {"identifier": NAME})
+    assert len(reply.json()["candidates"]) == 1, reply.json()
+    assert said in logged
+    clean(logged, "7734")
+
+
+def test_an_answer_that_is_a_list_is_a_failure_with_a_reason(datahub, known_schema, capfd, caplog):
+    datahub.answer = [FOUND]
+    reply, logged = call(capfd, caplog, "/find_tools", ontology_uri="http://zq-ontology/#Part")
+    assert reply.status_code == 200 and reply.json()["tools"] == []
+    assert reply.json()["error"] in REASONS
+    assert f"reason={reply.json()['error']} type=AttributeError" in logged
+    clean(logged)
+
+
 def test_a_store_that_answers_with_an_error_keeps_its_status(datahub, capfd, caplog):
     datahub.status, datahub.answer = 503, {"zq-body": MESSAGE}
     reply, logged = call(capfd, caplog, "/query_metadata", question())
