@@ -27,11 +27,11 @@ The domain broker has **two paths** that produce a ticket, and they do not agree
 
 `resolve_asset`'s fallback path mints: `sts.assume_role` with an inline policy scoped to
 `s3:GetObject` on `bucket/prefix/*`, `ListBucket` narrowed by `s3:prefix`, `DurationSeconds=3600`
-(`dag_tools/domain_broker/main.py:700-735`). Temp key, one asset, one hour.
+(dag-tools `dag_tools/domain_broker/main.py`). Temp key, one asset, one hour.
 
 The **mesh-publishing protocol** path — `physical_coordinates()`, which every modern dag-tools IO
 manager implements — short-circuits it. The broker stores the IO manager's ticket verbatim and
-returns it before the STS code is reached (`main.py:680`):
+returns it before the STS code is reached (in `resolve_asset`, the same file):
 
 ```python
 ticket = asset_info.get("_routing_ticket")
@@ -40,7 +40,7 @@ if ticket:
 ```
 
 What those IO managers put in it is their own configured credential
-(`arrow.py:358`, `sql.py:374`) — and **that credential necessarily writes**, because it is the one
+(`physical_coordinates()` in dag-tools' `arrow.py` and `sql.py` IO managers) — and **that credential necessarily writes**, because it is the one
 the IO manager materializes assets with. So an authorized reader of one asset receives a
 long-lived, write-capable credential to the store, and `allowed_columns` / `row_filters` are applied
 afterwards **in the caller's own process**, where the caller may simply not apply them.
@@ -50,7 +50,7 @@ works. A newer, faster path bypassed it and never had it. Recording the distinct
 a design failure, the next contributor rebuilds what already exists.
 
 A sibling defect on the same path made the constraint visible: the ticket relayed
-`aws_endpoint_url` as a namespace-local hostname (`arrow.py:364`), resolvable where the producer
+`aws_endpoint_url` as a namespace-local hostname (`physical_coordinates()` in `arrow.py`), resolvable where the producer
 runs and nowhere else. Same missing idea — **a ticket is consumed somewhere else.**
 
 Per-user notebook access makes this urgent rather than theoretical. Today the blast radius is
@@ -112,7 +112,7 @@ unchanged. Decision points 1–4 and the invariant stand exactly as stated.** Wh
 function this ADR named as the place to satisfy them.
 
 `physical_coordinates()` is **not called per request.** It runs once, at broker startup, inside
-`load_dagster_definitions()` (`domain_broker/main.py:90`, reached from `:464`), and its return value
+`load_dagster_definitions()` (through `_build_asset_info_from_record`, both in `domain_broker/main.py`), and its return value
 is cached in `LOCAL_ASSETS`. `resolve_asset` serves that cached object on every subsequent request.
 
 So a credential minted inside `physical_coordinates()` would be minted **once at startup**, shared
@@ -152,7 +152,7 @@ that already exists in `resolve_asset`," rather than "teach every IO manager to 
 ### A second win the original draft did not claim
 
 Because the ticket is built at load time and cached, **producer write credentials are currently
-resident in the broker's process memory for its entire uptime** (`LOCAL_ASSETS`, `main.py:37`) and
+resident in the broker's process memory for its entire uptime** (`LOCAL_ASSETS`, in the broker's `main.py`) and
 re-transmitted on every resolve. Minting at issuance means that cache holds **coordinates only** —
 there is no long-lived secret in the broker's memory to leak via a crash dump, a debug endpoint, or
 a `/resolve` response replayed from logs.

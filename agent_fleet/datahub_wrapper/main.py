@@ -605,10 +605,14 @@ from contextlib import asynccontextmanager
 # Global cache for our minified schema
 _DYNAMIC_SCHEMA_CACHE = "DataHub Schema Map: Not loaded."
 
+#: The same list as names. The type a caller sends is free text, so a log line prints it only when
+#: it is one of these. The five are the fallback map's, until startup has read DataHub's own list.
+_ENTITY_TYPES = ("DATASET", "DASHBOARD", "CHART", "DATA_FLOW", "DATA_JOB")
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Boot-time introspection to cache the DataHub schema."""
-    global _DYNAMIC_SCHEMA_CACHE
+    global _DYNAMIC_SCHEMA_CACHE, _ENTITY_TYPES
     
     introspection_query = """
     query IntrospectEntityTypes {
@@ -638,6 +642,7 @@ async def lifespan(app: FastAPI):
             valid_types = [val["name"] for val in enum_values if val and "name" in val]
             
             if valid_types:
+                _ENTITY_TYPES = tuple(valid_types)
                 _DYNAMIC_SCHEMA_CACHE = (
                     "### Valid DataHub Entity Types\n"
                     "When searching DataHub, you MUST use one of the following exact strings for the entity_type:\n"
@@ -1396,6 +1401,19 @@ async def find_tools(ontology_uri: str):
     return {"tools": tools, "ontology_uri": ontology_uri}
 
 
+def _answered(status: int, data: Dict[str, Any], entity_type: Optional[str]) -> str:
+    """The one line `/query_metadata` logs for an answer: never the question, never the answer.
+
+    The gate above asked whether THIS caller may see the served domain. Whoever reads the log was
+    never asked, so nothing DataHub returned and nothing the caller typed is in it."""
+    found = data.get("data") or {}
+    found = found.get("searchAcrossEntities") or found.get("search") or {}
+    asked = (entity_type or "").upper()
+    kind = asked if asked in _ENTITY_TYPES else "not-in-the-list" if asked else "any"
+    return (f"[Engine D] DataHub answered: status={status} "
+            f"results={len(found.get('searchResults') or [])} entity_type={kind}")
+
+
 @app.post("/query_metadata", response_model=ExpertResponse)
 async def query_metadata(request: MetadataQueryRequest):
     """
@@ -1492,7 +1510,6 @@ async def query_metadata(request: MetadataQueryRequest):
     try:
         payload = {"query": _GENERIC_SEARCH_QUERY, "variables": search_variables}
         print(f"DEBUG: Sending request to DataHub GMS ({DATAHUB_GMS_URL})")
-        print(f"DEBUG: Payload: {json.dumps(payload, indent=2)}")
         
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.post(
@@ -1500,9 +1517,6 @@ async def query_metadata(request: MetadataQueryRequest):
                 json=payload,
                 headers=headers,
             )
-            print(f"DEBUG: DataHub response status: {resp.status_code}")
-            print(f"DEBUG: DataHub raw response: {resp.text}")
-            
             resp.raise_for_status()
             data = resp.json()
     except httpx.RequestError as exc:
@@ -1552,6 +1566,7 @@ async def query_metadata(request: MetadataQueryRequest):
     # discipline here so the smolagent's broaden-on-miss loop gets
     # honest feedback instead of looping on fabricated empties.
     data = data or {}
+    print(_answered(resp.status_code, data, request.entity_type))
     gql_errors = data.get("errors") or []
     if gql_errors:
         print(
