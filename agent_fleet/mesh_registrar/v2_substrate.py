@@ -231,8 +231,8 @@ class RegistrarStoreRefused(RuntimeError):
 NOT_READ_BACK = {
     ("graph", True): "the graph store has no edge for the new verb",
     ("vector", True): "the vector store has no Predicate row for the new verb",
-    ("graph", False): "the graph store gave the read-back no usable answer",
-    ("vector", False): "the vector store gave the read-back no usable answer",
+    ("graph", False): "the graph store could not be read back",
+    ("vector", False): "the vector store could not be read back",
 }
 
 

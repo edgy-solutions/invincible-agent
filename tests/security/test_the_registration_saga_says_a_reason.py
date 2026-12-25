@@ -118,17 +118,25 @@ class ServiceUnavailable(Exception):
     """Named as the graph driver's own: the reason is read from the name."""
 
 
-SILENT = ServiceUnavailable(TEXT)
+class Neo4jError(Exception):
+    """The same, for a store that answered with an error."""
+
+
+SILENT, REFUSED = ServiceUnavailable(TEXT), Neo4jError(TEXT)
+assert "reason=unreachable type=ServiceUnavailable" in v2_saga.failure(SILENT)
+assert "reason=store_error type=Neo4jError" in v2_saga.failure(REFUSED)
 LACKS = "reason=error type=RegistrationNotReadBack sha8=[0-9a-f]{8}"
 READ_BACK = {  # the store, what its read does, and what every line says
     "graph lacks it": ("graph", "empty", f"the graph store has no edge for the new verb: {LACKS}"),
     "vector lacks it": ("vector", "empty", f"the vector store has no Predicate row for the new verb: {LACKS}"),
-    "graph raises": ("graph", SILENT, "the graph store gave the read-back no usable answer: "
-                     + re.escape(v2_saga.failure(SILENT))),
-    "vector raises": ("vector", SILENT, "the vector store gave the read-back no usable answer: "
-                      + re.escape(v2_saga.failure(SILENT))),
-    "vector could not be asked": ("vector", "unreachable", "the vector store gave the read-back no usable answer: "
-                                  "reason=unreachable type=RegistrarStoreRefused sha8=[0-9a-f]{8}"),
+    "graph is silent": ("graph", SILENT, f"the graph store could not be read back: {re.escape(v2_saga.failure(SILENT))}"),
+    "graph answers an error": ("graph", REFUSED,
+                               f"the graph store could not be read back: {re.escape(v2_saga.failure(REFUSED))}"),
+    "vector raises": ("vector", SILENT, f"the vector store could not be read back: {re.escape(v2_saga.failure(SILENT))}"),
+    "vector is silent": ("vector", "unreachable", "the vector store could not be read back: "
+                         "reason=unreachable type=RegistrarStoreRefused sha8=[0-9a-f]{8}"),
+    "vector answers an error": ("vector", "failed", "the vector store could not be read back: "
+                                "reason=error type=RegistrarStoreRefused sha8=[0-9a-f]{8}"),
 }
 
 
@@ -172,6 +180,15 @@ def test_a_read_back_that_fails_names_its_store(read_back, register, monkeypatch
     _clean(reply.text + said)
     _, stored = _through_restate(monkeypatch)
     assert re.fullmatch(whole, stored["reason"]), stored
+
+
+@pytest.mark.parametrize("store", ["graph", "vector"])
+def test_the_hash_tells_two_missing_writes_apart(read_back, register, store):
+    """And the same missing write has the same hash."""
+    read_back(store, "empty")
+    first, again, other = [register(verb_iri=verb)[0].json()["detail"]["reason"]
+                           for verb in ("mesh:x", "mesh:x", "mesh:y")]
+    assert first == again != other
 
 
 def test_a_saga_that_crashes_is_told_without_its_text(steps, register, monkeypatch):
