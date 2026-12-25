@@ -38,7 +38,7 @@ an edit, none is an addition, and the result is that **a contribution cannot be 
 does not already know all six.** The bottleneck is not review capacity; it is that the work has no
 shape a contributor can hand over.
 
-The backend half shows it plainly. `agent_fleet/presentation_agent/main.py:474`:
+The backend half shows it plainly. `agent_fleet/presentation_agent/main.py::_PROJECTED_ARCHETYPES`:
 
 ```python
 #: output_uri -> (archetype, payload key, extra passthrough fields)
@@ -177,7 +177,7 @@ registration**, not at the card.
 **Measured 2026-09-18: `policy/archetypes/` does not exist.** This is an addition, not a move, and
 saying so matters because "make it a row" reads as relocation.
 
-The row carries what the tuple at `main.py:474` carries — archetype, payload key, passthrough
+The row carries what the tuple at `presentation_agent/main.py::_PROJECTED_ARCHETYPES` carries — archetype, payload key, passthrough
 fields — as **data the presentation agent reads**. That is `iagent:ADR-0054` §2's declaration-per
 -store at this layer.
 

@@ -157,19 +157,13 @@ except ImportError:  # pragma: no cover
     from agent_fleet.utils.pdp_answer import check_answer
 
 try:
-    from tools import execute_cypher as _module_execute_cypher, get_neo4j_driver, read_rows
+    from tools import get_neo4j_driver, read_rows
     from prompts import PERSONA_PROMPTS
     import graph_schema
 except ImportError:
-    from .tools import execute_cypher as _module_execute_cypher, get_neo4j_driver, read_rows
+    from .tools import get_neo4j_driver, read_rows
     from .prompts import PERSONA_PROMPTS
     from . import graph_schema
-
-# Phase 3 source attribution wraps `execute_cypher` inside the request
-# handler so each Cypher result's URI/IRI fields flow into
-# sources_collected. The module-level tool is aliased above; the
-# handler-scope wrapper is defined alongside the other closure-bound
-# helpers (see query_graph()).
 
 # --- Replay seal (ADR-0038) — manufacture a replay by FAILING, not by killing ----
 # Adapted from Engine D's DA_SEAL_FAIL_AFTER_WORK (afb8cc7). Env-gated, default 0 = no-op.
