@@ -537,6 +537,9 @@ def _tracked() -> dict[str, str]:
 LATCHED = {
     "agent_fleet/weaviate_expert/service.py::query_knowledge.run_smolagent.search_knowledge_base_local",
     "agent_fleet/neo4j_expert/service.py::query_graph._may_read",
+    # No agent loop here: `fixed_walks.walk` reads a raise from the gate as a no, so the route
+    # latches the outage and answers an HTTP 503 once the walk is back.
+    "agent_fleet/neo4j_expert/manual_walks.py::_walked._may_read",
 }
 # The first two omit a rail's answer from the 409's listing of options, and the door answers 503 below:
 # `cost_recipients is None` for cost's scopes, `_plan_may_export` unwrapped for plan's. A listing, never
@@ -620,14 +623,16 @@ def test_a_latched_row_appends_to_the_latch(key):
 
 @pytest.mark.parametrize("path", sorted({k.split("::")[0] for k in LATCHED}))
 def test_a_latching_engine_fails_after_the_loop(path):
-    """The latch is only worth what reads it: `if pdp_unavailable: raise TerminalError(... 503)`.
+    """The latch is only worth what reads it: `if pdp_unavailable: raise TerminalError(... 503)`, or
+    `HTTPException` where the latch is a route's own.
     The one other reading allowed is the exact short-circuit that stops asking once the run is lost,
     which can only withhold; anything else reading the latch is red."""
     tree = ast.parse(SOURCES[path])
     tests = [ast.unparse(n) for n in ast.walk(tree) if isinstance(n, ast.If)
              and isinstance(n.test, ast.Name) and n.test.id == "pdp_unavailable"]
     assert tests, f"{path} latches and never reads the latch"
-    terminal = [t for t in tests if "TerminalError" in t and "status_code=503" in t]
+    fails = "TerminalError" if path.endswith("/service.py") else "HTTPException"
+    terminal = [t for t in tests if f"raise {fails}(" in t and "status_code=503" in t]
     assert terminal, f"{path} reads the latch and never fails the run"
     assert [t for t in tests if t not in terminal and t != "if pdp_unavailable:\n    return False"] == []
 

@@ -62,6 +62,11 @@ except ImportError:
         # Fallback for parent-dir execution
         from agent_fleet.neo4j_expert.service import RUN_SETTINGS, service as expert_service
 
+try:
+    from manual_walks import ManualWalkRequest, manual_walk
+except ImportError:
+    from agent_fleet.neo4j_expert.manual_walks import ManualWalkRequest, manual_walk
+
 # Engine E's lifespan registers it as a predicate in the mesh routing graph.
 # Engine E queries a Neo4j military-technical-manual graph using Cypher +
 # smolagents CodeAgent with semantic-search tools; takes a structured graph
@@ -472,6 +477,12 @@ try:
 except Exception:  # pragma: no cover -- telemetry never load-bearing
     def emit_misses():  # type: ignore[misc]
         return None
+
+
+@app.post("/manual_walk")
+def manual_walk_route(request: ManualWalkRequest) -> dict:
+    """One of the six fixed walks over a manual's pieces, gated as the caller. Off by default."""
+    return manual_walk(request)
 
 
 @app.get("/health")
