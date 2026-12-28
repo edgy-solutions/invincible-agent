@@ -123,6 +123,12 @@ except ImportError:  # pragma: no cover
     from agent_fleet.utils.version_endpoint import mount_version as _mount_version
 _mount_version(app, "mesh-registrar")
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
+
 
 # `/health` asks the graph through the SDK's `MeshGraph.store_answers`, the fleet's one probe of
 # "does Neo4j answer", with engine-o's in-image/repo-root import duality. The module imports no
