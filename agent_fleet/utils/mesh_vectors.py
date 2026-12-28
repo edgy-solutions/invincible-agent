@@ -73,6 +73,9 @@ MODES = ("hybrid", "bm25")
 #: both requests: the embed failed and the search fell back.
 REQUEST_MODES = ("vector_only", "hybrid")
 
+#: The settings a failed Weaviate call is reported against. An engine passes these on and names none.
+ADDRESS_SETTINGS = ("WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST")
+
 
 class MarkerMismatch(RuntimeError):
     """The collection was written by a different model than this reader embeds with.
@@ -340,7 +343,7 @@ class WeaviateVectors:
         try:
             self._client.close()
         except Exception as exc:  # noqa: BLE001 — shutdown must not become a second failure
-            said = failure(exc, "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST")
+            said = failure(exc, *ADDRESS_SETTINGS)
             self._report(f"close: the Weaviate client raised on close: {said}")
 
     def nominate(

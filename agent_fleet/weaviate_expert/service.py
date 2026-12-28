@@ -38,9 +38,9 @@ except ImportError:
 # The fleet's MeshVectors reader. It lives in `utils` so this image has it: engine images copy
 # `agent_fleet/utils` -> `/app/utils` and only their OWN engine directory besides.
 try:
-    from utils.mesh_vectors import WeaviateVectors
+    from utils.mesh_vectors import ADDRESS_SETTINGS, WeaviateVectors
 except ImportError:
-    from agent_fleet.utils.mesh_vectors import WeaviateVectors
+    from agent_fleet.utils.mesh_vectors import ADDRESS_SETTINGS, WeaviateVectors
 
 try:
     from utils.failure_text import read_failure, read_reason
@@ -441,7 +441,7 @@ def _schema_via_mesh(weaviate_client, collection_name: str, caller_email: str) -
         Initiator(subject=caller_email, kind="person"), collection=collection_name)
     if result.outcome in ("failed", "unreachable"):
         print("[Engine W] the filter list was not read: WeaviateVectors "
-              + read_failure(result, "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"), flush=True)
+              + read_failure(result, *ADDRESS_SETTINGS), flush=True)
         return f"Could not fetch Weaviate schema: {read_reason(result)}"
     return _schema_lines(collection_name,
                          [(row.name, row.data_type) for row in (result.rows or ())])
