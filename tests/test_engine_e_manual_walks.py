@@ -176,6 +176,16 @@ def test_a_step_comes_with_its_warnings(engine):
     assert {p["id"]: p["warning_type"] for p in r["pieces"]}[WARN] == "warning"
 
 
+@pytest.mark.parametrize("change", [{"found_by": "model"}, {"doc_id": None}],
+                         ids=["not reviewed", "no document"])
+def test_a_withheld_warning_is_said(engine, change):
+    """The reader is told that a safety warning exists which they were not shown."""
+    engine.store = Store(change={WARN: change})
+    r = engine.ask("steps", PROC)
+    assert r.status_code == 200 and WARN not in r.text
+    assert r.json()["notice"]["warning_withheld"] is True
+
+
 # ── one refusal ────────────────────────────────────────────────────────────────────────────────
 
 def _theirs(piece_id):
