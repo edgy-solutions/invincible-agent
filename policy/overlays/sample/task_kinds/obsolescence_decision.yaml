@@ -1,0 +1,15 @@
+# SAMPLE — OVERLAY layer (ADR-0036). Invented in this repo; a deployment replaces the values.
+#
+# THE DECIDE ACT of policy/workflows/obsolescence_resolution.yaml (ADR-0065 section 5). `accepts` is
+# the step's `options`, the same list in the same order, sealed equal by
+# tests/test_the_obsolescence_resolution_is_declared.py. It holds no "no": see that file's header.
+#
+# A LAST-TIME BUY NEEDS A REASON because its record, `ltb_decision`, has a required `rationale`.
+# ADR-0065 asks for no reason on the other four, so none is required here.
+kind: obsolescence_decision
+renders_as:
+  badge: RESOLVE
+  title: Choose an obsolescence resolution
+  archetype: APPROVAL_TASK
+accepts: [aftermarket, alternate, bridge, last_time_buy, redesign]
+reason_required: [last_time_buy]
