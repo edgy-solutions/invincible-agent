@@ -2371,6 +2371,7 @@ from iagent_pure.slot_disposition import (
     ROUTE,
     ask_card,
     decide_disposition,
+    instance_noun,
     validate_bound_slots,
 )
 
@@ -3052,8 +3053,14 @@ def decide_subtask_disposition(context, config, predicate, accepted_params, decl
             "single-asset verb — the assets:[] defect the arity gate was built for.",
             (predicate or {}).get("verb_iri"),
         )
+        # THE ABSTAIN NAMES WHAT IT NEEDED. Built without a `slot`, this printed
+        # "I need a  and there are none to choose from yet" (D-6, `analyzeDataset`): a blank
+        # noun, and a claim about a list nobody enumerated. The noun is the verb's own input class --
+        # both predicate shapes carry `input_uri` -- so the card, its structured data and
+        # the answer's account all say what the verb works on.
         disposition = disposition._replace(
             action=ABSTAIN, reason="needs_instance_no_ask",
+            slot=instance_noun((predicate or {}).get("input_uri")) or None,
         )
     return disposition
 
