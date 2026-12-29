@@ -102,8 +102,10 @@ ASK = "ask"
 ABSTAIN = "abstain"
 
 #: The arity precondition's reason (`decide_subtask_disposition`): the verb works on ONE
-#: instance, the question named none, and the verb declares nothing spoken to ask about.
-#: Nothing was enumerated, so the reply may not say a list came back empty.
+#: instance, none was RESOLVED from the question, and the verb declares nothing spoken to ask
+#: about. The question may well have named one ("analyze the dataset sensor_readings_hourly"):
+#: what is known is only that no instance came out of it. Nothing was enumerated, so the reply
+#: may not say a list came back empty either.
 NEEDS_INSTANCE_NO_ASK = "needs_instance_no_ask"
 
 
@@ -742,11 +744,13 @@ def ask_message(disp: Disposition) -> str:
             return f"I could not find anything called {disp.spoken!r}. Nothing was run."
         if disp.reason == NEEDS_INSTANCE_NO_ASK:
             # NOTHING WAS ENUMERATED, so "there are none to choose from" would be a claim
-            # about a list nobody read. What is known: the verb works on one thing, and the
-            # question named none. The noun is the verb's input class, when it has one.
+            # about a list nobody read. NOR MAY IT SAY THE QUESTION NAMED NONE: D-6 named its
+            # dataset outright. What is known: the verb works on one thing, and none was
+            # resolved from the question. The wording is true whether or not the question
+            # named one. The noun is the verb's input class, when it has one.
             return (
-                f"That works on one particular {slot or 'item'}, and the question did not "
-                "name one. Nothing was run."
+                f"That works on one particular {slot or 'item'}, and I could not tell which "
+                "one from your question. Nothing was run."
             )
         return f"I need a {slot} and there are none to choose from yet. Nothing was run."
 

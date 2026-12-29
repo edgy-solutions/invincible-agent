@@ -11,6 +11,10 @@ Two faults in one sentence: the noun is blank, and "none to choose from" is a cl
 list nobody enumerated. The precondition fires because there was NOTHING TO ASK, not because
 an enumeration came back empty.
 
+AND THE REPLY MAY NOT SAY THE QUESTION NAMED NONE (rev-c on the first head). D-6 named its
+dataset outright; `needs_instance` means no instance was RESOLVED, not that none was named.
+The sentence is true either way: "I could not tell which one from your question".
+
 The noun is the verb's own input class -- `predicate["input_uri"]`, which both predicate
 shapes carry (Engine O's search row and `predicate_from_compat_record`). It rides in `slot`,
 so the card's prose, its structured data and the answer's account all name it.
@@ -93,7 +97,7 @@ def _post_must_not_run(*a, **k):
 
 @pytest.fixture
 def drive(monkeypatch):
-    def _run(predicate):
+    def _run(predicate, sub_query=None):
         monkeypatch.setattr(
             ds, "_classify_route",
             lambda *a, **k: (ds._ROUTING_MATCHED, predicate, {"subject_uri": _DATASET}),
@@ -111,7 +115,8 @@ def drive(monkeypatch):
         )
         monkeypatch.setattr(ds, "get_datahub_context", lambda *a, **k: "")
         monkeypatch.setattr(ds.requests, "post", _post_must_not_run)
-        return ds.execute_subtask.compute_fn.decorated_fn(_Ctx(), _Cfg(), dict(_TASK))
+        task = dict(_TASK) if sub_query is None else {**_TASK, "sub_query": sub_query}
+        return ds.execute_subtask.compute_fn.decorated_fn(_Ctx(), _Cfg(), task)
     return _run
 
 
@@ -133,6 +138,22 @@ def test_D6_the_reply_claims_no_list_it_never_read(drive):
     summary = drive(_d6_predicate())["expert_response"]["summary"]
     assert "none to choose from" not in summary, summary
     assert "Nothing was run." in summary
+
+
+@pytest.mark.parametrize("words", [
+    "analyze the dataset sensor_readings_hourly",
+    "analyse sensor_readings_hourly",
+], ids=["D6_as_rev_c_quoted_it", "D6_as_the_run_logged_it"])
+def test_D6_named_its_dataset_so_the_reply_does_not_say_it_named_none(drive, words):
+    """D-6's own words name the dataset. The reply may say it could not tell which one; it
+    may not say the question named none."""
+    summary = drive(_d6_predicate(), sub_query=words)["expert_response"]["summary"]
+    assert "did not name" not in summary, summary
+    assert "named none" not in summary and "name one" not in summary, summary
+    assert summary == (
+        "That works on one particular dataset, and I could not tell which one from your "
+        "question. Nothing was run."
+    ), summary
 
 
 def test_D6_the_card_and_the_account_carry_the_noun(drive):
@@ -160,6 +181,9 @@ def test_no_input_class_still_says_something_and_invents_nothing(drive):
     assert "I need a  " not in summary
     assert "none to choose from" not in summary
     assert "Nothing was run." in summary
+    # THE FALLBACK NOUN, asserted (rev-c): without it the sentence reads "one particular , and".
+    assert "one particular item," in summary, summary
+    assert "particular ," not in summary, summary
 
 
 # -- the rest of ask_message is untouched -------------------------------------------------
