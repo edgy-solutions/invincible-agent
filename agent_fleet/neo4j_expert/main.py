@@ -63,8 +63,10 @@ except ImportError:
         from agent_fleet.neo4j_expert.service import RUN_SETTINGS, service as expert_service
 
 try:
+    from manual_question import ManualQuestionRequest, manual_question
     from manual_walks import ManualWalkRequest, manual_walk
 except ImportError:
+    from agent_fleet.neo4j_expert.manual_question import ManualQuestionRequest, manual_question
     from agent_fleet.neo4j_expert.manual_walks import ManualWalkRequest, manual_walk
 
 # Engine E's lifespan registers it as a predicate in the mesh routing graph.
@@ -483,6 +485,12 @@ except Exception:  # pragma: no cover -- telemetry never load-bearing
 def manual_walk_route(request: ManualWalkRequest) -> dict:
     """One of the six fixed walks over a manual's pieces, gated as the caller. Off by default."""
     return manual_walk(request)
+
+
+@app.post("/manual_question")
+def manual_question_route(request: ManualQuestionRequest) -> dict:
+    """A walk's answer, a choice to make, passages found, or nothing found. Gated as the caller. Off by default."""
+    return manual_question(request)
 
 
 @app.get("/health")
