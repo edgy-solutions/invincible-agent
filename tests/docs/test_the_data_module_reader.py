@@ -193,6 +193,12 @@ def test_a_module_she_may_not_read_is_refused_like_one_that_is_not_there(manual)
         assert replies[0] == replies[1] == (404, b'{"detail":"%s"}' % mw.REFUSED.encode(), 1, 1)
 
 
+@pytest.mark.parametrize("aspect, modules", [("meaning", (REMOVE,)), ("difference", (REMOVE, INSTALL))])
+def test_a_module_is_not_a_definition(manual, aspect, modules):
+    r = manual.ask(aspect, *modules)
+    assert (r.status_code, r.json()) == (404, {"detail": mw.REFUSED})
+
+
 @pytest.mark.parametrize("entry", ["step", "warning", "tool", "list cell"])
 def test_no_walk_starts_from_a_piece_of_a_module(manual, entry):
     """It would be reached without its module's id, so there would be nothing to ask about."""
