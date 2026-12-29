@@ -37,8 +37,11 @@
 {{- $eng := .values }}
 {{- if $eng.enabled }}
 {{- $ov := include "invincible-agent.policyOverlayActive" (dict "root" $ "component" .component) }}
-{{- /* Engine O alone mounts the chart's copy of the delegates file (architect 11-19). */}}
+{{- /* Engine O mounts the chart's copy of the delegates file (architect 11-19), and so does the
+       central gateway (dag-tools #260), which reads its rows from GATEWAY_DELEGATES_FILE. No other
+       engine mounts it. Both mount the one ConfigMap, so the two can never read different rows. */}}
 {{- $isO := eq .component "engine-o" }}
+{{- $isGw := eq .component "central-gateway" }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -58,6 +61,10 @@ spec:
       annotations:
         checksum/engine-o-delegates: {{ $.Files.Get "files/policy/gateway_delegates.yaml" | sha256sum }}
       {{- end }}
+      {{- if $isGw }}
+      annotations:
+        checksum/gateway-delegates: {{ $.Files.Get "files/policy/gateway_delegates.yaml" | sha256sum }}
+      {{- end }}
       labels:
         {{- include "invincible-agent.labels" $ | nindent 8 }}
         {{- include "invincible-agent.selectorLabels" (dict "component" .component "root" $) | nindent 8 }}
@@ -71,12 +78,12 @@ spec:
       initContainers:
         {{- include "invincible-agent.policyOverlayInit" (dict "root" $ "component" .component) | nindent 8 }}
       {{- end }}
-      {{- if or $ov $isO }}
+      {{- if or $ov $isO $isGw }}
       volumes:
         {{- if $ov }}
         {{- include "invincible-agent.policyOverlayVolumes" (dict "root" $ "component" .component) | nindent 8 }}
         {{- end }}
-        {{- if $isO }}
+        {{- if or $isO $isGw }}
         - name: engine-o-delegates
           configMap:
             name: {{ $.Release.Name }}-engine-o-delegates
@@ -135,6 +142,13 @@ spec:
             - name: ENGINE_O_DELEGATES_FILE
               value: /etc/iagent/delegates/gateway_delegates.yaml
             {{- end }}
+            {{- if $isGw }}
+            # The gateway reads its delegation rows (no door, or door: gateway) from the mounted
+            # chart copy, on every call, and fails closed on a missing or unreadable file. After
+            # `env` above, so a hand-set value cannot point it at another file.
+            - name: GATEWAY_DELEGATES_FILE
+              value: /etc/iagent/delegates/gateway_delegates.yaml
+            {{- end }}
             # Token checks (SDK transport_auth, v0.9.20+). LAST: a container env beats the configmap's
             # envFrom, and the last duplicate beats `env` above, so no hand-set value can widen them.
             {{- include "invincible-agent.engineTokenEnv" $ | nindent 12 }}
@@ -142,12 +156,12 @@ spec:
             # The gateway's own token lists (dag-tools v0.14.0+): the BFF's, rendered after everything.
             {{- include "invincible-agent.gatewayTokenEnv" $ | nindent 12 }}
             {{- end }}
-          {{- if or $ov $isO }}
+          {{- if or $ov $isO $isGw }}
           volumeMounts:
             {{- if $ov }}
             {{- include "invincible-agent.policyOverlayMounts" (dict "root" $ "component" .component) | nindent 12 }}
             {{- end }}
-            {{- if $isO }}
+            {{- if or $isO $isGw }}
             - name: engine-o-delegates
               mountPath: /etc/iagent/delegates
               readOnly: true

@@ -21,6 +21,7 @@ Run: LOCKED_SDK=no_overlay_venv_is_0920 .venv/Scripts/python.exe <locked_pytest.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import shutil
 import subprocess
@@ -386,3 +387,30 @@ def test_the_chart_mounts_the_delegates_into_engine_o_and_into_no_other_engine()
     for name, d in deploys.items():
         if name != "iagent-engine-o":
             assert "ENGINE_O_DELEGATES_FILE" not in str(d), name
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="the `helm` binary is not on PATH")
+def test_the_chart_mounts_the_same_delegates_into_the_central_gateway_and_a_set_env_cannot_move_it():
+    # dag-tools #260: the gateway reads its rows (no door, or door: gateway) from GATEWAY_DELEGATES_FILE
+    # on every call. It mounts engine O's ConfigMap, so the two read one file. A values-set env loses.
+    docs = _render("--set", "centralGateway.env.GATEWAY_DELEGATES_FILE=/elsewhere.yaml")
+    rows = (REPO / "policy" / "gateway_delegates.yaml").read_bytes()
+    deploys = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Deployment"}
+    pod = deploys["iagent-central-gateway"]["spec"]["template"]
+    c = pod["spec"]["containers"][0]
+    values = [e.get("value") for e in c["env"] if e["name"] == "GATEWAY_DELEGATES_FILE"]
+    assert values[-1] == "/etc/iagent/delegates/gateway_delegates.yaml", values
+    assert {"name": "engine-o-delegates", "mountPath": "/etc/iagent/delegates", "readOnly": True} in c["volumeMounts"]
+    assert {"name": "engine-o-delegates", "configMap": {"name": "iagent-engine-o-delegates"}} in pod["spec"]["volumes"]
+    assert pod["metadata"]["annotations"]["checksum/gateway-delegates"] == hashlib.sha256(rows).hexdigest()
+    for name, d in deploys.items():
+        if name != "iagent-central-gateway":
+            assert "GATEWAY_DELEGATES_FILE" not in str(d), name
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="the `helm` binary is not on PATH")
+def test_the_delegates_configmap_renders_for_the_gateway_with_engine_o_off():
+    docs = _render("--set", "engineO.enabled=false")
+    names = {d["metadata"]["name"] for d in docs if d["kind"] == "ConfigMap"}
+    assert "iagent-engine-o-delegates" in names
+    assert "iagent-engine-o" not in {d["metadata"]["name"] for d in docs if d["kind"] == "Deployment"}
