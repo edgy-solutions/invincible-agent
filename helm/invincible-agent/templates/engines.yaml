@@ -37,7 +37,8 @@
 {{- $eng := .values }}
 {{- if $eng.enabled }}
 {{- $ov := include "invincible-agent.policyOverlayActive" (dict "root" $ "component" .component) }}
-{{- /* Engine O alone mounts the chart's copy of the delegates file (architect 11-19). */}}
+{{- /* Engine O alone mounts the chart's copies of the delegates file (architect 11-19) and of the
+       domains a service may classify in (architect 12-25). */}}
 {{- $isO := eq .component "engine-o" }}
 ---
 apiVersion: apps/v1
@@ -57,6 +58,7 @@ spec:
       {{- if $isO }}
       annotations:
         checksum/engine-o-delegates: {{ $.Files.Get "files/policy/gateway_delegates.yaml" | sha256sum }}
+        checksum/engine-o-service-domains: {{ $.Files.Get "files/policy/service_classify_domains.yaml" | sha256sum }}
       {{- end }}
       labels:
         {{- include "invincible-agent.labels" $ | nindent 8 }}
@@ -134,6 +136,8 @@ spec:
             # Engine O reads its delegation rows from the mounted chart copy, on every call.
             - name: ENGINE_O_DELEGATES_FILE
               value: /etc/iagent/delegates/gateway_delegates.yaml
+            - name: ENGINE_O_SERVICE_DOMAINS_FILE
+              value: /etc/iagent/delegates/service_classify_domains.yaml
             {{- end }}
             # Token checks (SDK transport_auth, v0.9.20+). LAST: a container env beats the configmap's
             # envFrom, and the last duplicate beats `env` above, so no hand-set value can widen them.

@@ -4,11 +4,19 @@
   agent_fleet/ontology_service and does not carry the repo's policy/, so the file ships here.
   An absent file renders "" silently under .Files.Get, so the render FAILS instead.
   tests/security/test_gateway_delegates_rail.py keeps the copy byte-equal to the policy file.
+
+  policy/service_classify_domains.yaml ships beside it the same way: the domains in which a service may
+  classify a legacy table when no person is behind the run. Its copy is held by
+  tests/security/test_service_classify_domains_rail.py.
 */}}
 {{- if .Values.engineO.enabled }}
 {{- $rows := .Files.Get "files/policy/gateway_delegates.yaml" }}
 {{- if not $rows }}
 {{- fail "helm/invincible-agent/files/policy/gateway_delegates.yaml is missing or empty: engine O would read no delegation rows" }}
+{{- end }}
+{{- $domains := .Files.Get "files/policy/service_classify_domains.yaml" }}
+{{- if not $domains }}
+{{- fail "helm/invincible-agent/files/policy/service_classify_domains.yaml is missing or empty: engine O would refuse every pipeline's legacy table" }}
 {{- end }}
 apiVersion: v1
 kind: ConfigMap
@@ -19,4 +27,6 @@ metadata:
 data:
   gateway_delegates.yaml: |
 {{ $rows | indent 4 }}
+  service_classify_domains.yaml: |
+{{ $domains | indent 4 }}
 {{- end }}

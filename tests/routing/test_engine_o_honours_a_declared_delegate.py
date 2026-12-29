@@ -211,6 +211,9 @@ def test_an_absent_file_is_empty_and_warns(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         assert cb.load_delegates(str(tmp_path / "nope.yaml")) == {}
     assert "absent" in caplog.text
+    assert "type=FileNotFoundError" in caplog.text and "setting=ENGINE_O_DELEGATES_FILE" in caplog.text
+    with pytest.raises(FileNotFoundError):                                          # a route can tell it
+        cb.read_delegates(str(tmp_path / "nope.yaml"))
 
 
 @pytest.mark.parametrize("doc", [": : not yaml [", "- a list", {"gateway_delegates": "x"},
@@ -224,6 +227,18 @@ def test_a_malformed_file_is_empty_and_errors_and_never_raises(tmp_path, caplog,
     assert "failing closed" in caplog.text
 
 
+def test_rows_that_cannot_be_read_bind_the_service_itself_and_say_so(tmp_path, monkeypatch):
+    def _bound(path):
+        monkeypatch.setenv("ENGINE_O_DELEGATES_FILE", str(path))
+        b = cb.bind(_caller(SVC), held_of=_Held(), cache=cb.GrantCache(0), on_behalf_of=ALICE, route=ROUTE)
+        return b.subject, b.via, b.delegation, b.grants, b.delegates_unread
+
+    itself = (SVC, "", "not_declared", ("SERVICEONLY",))
+    assert _bound(_write(tmp_path, "- a list")) == (*itself, True)
+    assert _bound(tmp_path / "nope.yaml") == (*itself, True)
+    assert _bound(_write(tmp_path, {"gateway_delegates": []})) == (*itself, False)  # read whole: no row
+
+
 def test_the_env_path_is_honoured_on_every_call(tmp_path, monkeypatch):
     p = _write(tmp_path, ROW)
     monkeypatch.setenv("ENGINE_O_DELEGATES_FILE", str(p))
@@ -234,7 +249,8 @@ def test_the_env_path_is_honoured_on_every_call(tmp_path, monkeypatch):
 
 def test_the_real_policy_file_gives_its_engine_o_rows():
     assert cb.load_delegates(str(REPO / "policy" / "gateway_delegates.yaml")) == {
-        SVC: frozenset({ROUTE}), "svc:case-runner": frozenset({"declared_query"})}
+        SVC: frozenset({ROUTE}), "svc:case-runner": frozenset({"declared_query"}),
+        "svc:doc-tools": frozenset({"classify_legacy_table"})}
 
 
 # -- the route ----------------------------------------------------------------------------------
@@ -383,6 +399,13 @@ def test_the_chart_mounts_the_delegates_into_engine_o_and_into_no_other_engine()
     assert {"name": "engine-o-delegates", "mountPath": "/etc/iagent/delegates", "readOnly": True} in c["volumeMounts"]
     assert {"name": "engine-o-delegates", "configMap": {"name": "iagent-engine-o-delegates"}} in pod["spec"]["volumes"]
     assert pod["metadata"]["annotations"]["checksum/engine-o-delegates"]
+    # the second file ships in the same mount: the domains a service may classify in with no person
+    domains = REPO / "policy" / "service_classify_domains.yaml"
+    assert cm["data"]["service_classify_domains.yaml"] == domains.read_text(encoding="utf-8")
+    assert {e["name"]: e.get("value") for e in c["env"]}["ENGINE_O_SERVICE_DOMAINS_FILE"] == "/etc/iagent/delegates/service_classify_domains.yaml"
+    assert env.index("ENGINE_O_SERVICE_DOMAINS_FILE") < len(env) - 1
+    assert pod["metadata"]["annotations"]["checksum/engine-o-service-domains"]
     for name, d in deploys.items():
         if name != "iagent-engine-o":
             assert "ENGINE_O_DELEGATES_FILE" not in str(d), name
+            assert "ENGINE_O_SERVICE_DOMAINS_FILE" not in str(d), name

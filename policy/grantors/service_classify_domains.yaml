@@ -1,0 +1,9 @@
+# SEED -- deployment-neutral. A deployment names its own approvers in an overlay row
+# (GRANTOR_OVERLAY_DIRS), which replaces this row whole (ADR-0036).
+family: service_classify_domains
+rail_file: policy/service_classify_domains.yaml
+object_scoped: false
+who: the approvers of policy/service_classify_domains.yaml in this deployment's policy repository
+how: >-
+  a reviewed change adding the domain to the service's row, or adding the row (granted_by, reason,
+  ratified_by)

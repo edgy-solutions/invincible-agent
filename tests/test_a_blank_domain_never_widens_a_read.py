@@ -15,6 +15,7 @@ import types
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
 _REPO = Path(__file__).resolve().parents[1]
 for _p in (str(_REPO), str(_REPO / "tests")):
@@ -26,6 +27,7 @@ from iagent_mesh.interfaces import Initiator, ServiceIdentityRefused  # noqa: E4
 import test_engine_w_knowledge_search_via_mesh as engine_w  # noqa: E402
 from agent_fleet.ontology_service import caller_binding  # noqa: E402
 from agent_fleet.utils.mesh_vectors import WeaviateVectors  # noqa: E402
+from tests._helpers import verified_caller  # noqa: E402
 from test_engine_w_knowledge_search_via_mesh import wired  # noqa: E402,F401
 from test_mesh_vectors_conforms import _Client, _Filters, _Meta, _Obs  # noqa: E402
 from test_predicate_hybrid_search import (  # noqa: E402,F401
@@ -155,8 +157,8 @@ def test_engine_o_a_mixed_scope_keeps_its_real_name(ontology_main, monkeypatch, 
     assert sent == ontology_main.wvc.query.Filter.by_property("domain").contains_any(["DOCS", "MESH"])
 
 
-def _classify_table(main, monkeypatch, domain):
-    graph_reads = []
+def _classify_table(main, monkeypatch, domain, graph_reads=None):
+    graph_reads = [] if graph_reads is None else graph_reads
 
     async def _graph(_query, domain="MAINTENANCE", **_k):
         graph_reads.append(domain)
@@ -165,6 +167,7 @@ def _classify_table(main, monkeypatch, domain):
     monkeypatch.setattr(main, "_WEAVIATE_CLIENT", _FakeClient([]))
     monkeypatch.setattr(main, "embed_query", _no_embedding)
     monkeypatch.setattr(main, "execute_sparql", _graph)
+    verified_caller.install(monkeypatch, main, "alice@example.com", ["SUSTAINMENT"])
     reply = asyncio.run(main.classify_legacy_table(
         main.LegacyTableDossier(table_name="T1", domain=domain)))
     return reply, graph_reads
@@ -173,13 +176,16 @@ def _classify_table(main, monkeypatch, domain):
 @pytest.mark.parametrize("domain", ["", "   "], ids=repr)
 def test_a_legacy_table_with_a_blank_domain_is_not_classified_from_another_one(
         ontology_main, monkeypatch, domain):  # noqa: F811
-    reply, graph_reads = _classify_table(ontology_main, monkeypatch, domain)
-    assert reply.resolved_uri is None and reply.confidence_score == 0.0
-    assert graph_reads == [], f"the graph was read for {graph_reads}"
+    reads = []
+    with pytest.raises(HTTPException) as refused:
+        _classify_table(ontology_main, monkeypatch, domain, reads)
+    assert refused.value.status_code == 400 and refused.value.detail["reason"] == "blank_domain"
+    assert reads == [], f"the graph was read for {reads}"
 
 
 def test_control_a_legacy_table_with_a_domain_still_falls_back_to_the_graph(
         ontology_main, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("TOPAZ_DIRECTORY_URL", "http://directory.invalid")  # never called: the grant is stubbed
     _reply, graph_reads = _classify_table(ontology_main, monkeypatch, "SUSTAINMENT")
     assert graph_reads == ["SUSTAINMENT"]
 
