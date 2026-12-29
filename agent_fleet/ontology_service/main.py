@@ -4193,6 +4193,13 @@ async def _bind_from_scope(referent: str, spoken: str, bound: dict[str, str],
     cannot match a bare member (the vintage regression) and so asked for what was already said.
     Exact match only (id, or label case-folded), and exactly one member: this replaces no
     scoring — a near-miss still reaches the fan-out and the ask, where its menu lives.
+
+    A MEMBER LIST WITH NO HIT IS KEPT, NOT DROPPED (thirty-run row C-5, fault c). "the 2021-02-01
+    rate table ... for lot 4": lot 4's one vintage is 2022-02-01, the spoken value was not it,
+    and returning None threw that list away. The fan-out then found nothing, and the reply said
+    "I could not find anything called '2021-02-01'" with the valid choice already in hand. So a
+    miss returns a `not_in_scope` record carrying the members. It binds nothing; the caller still
+    runs the fan-out first and uses this record only when the fan-out says `empty`.
     """
     enum = await enumerate_instances(EnumerateInstancesRequest(
         class_uri=referent, bound_slots=bound,
@@ -4209,14 +4216,20 @@ async def _bind_from_scope(referent: str, spoken: str, bound: dict[str, str],
     said = spoken.strip()
     hits = [m for m in members
             if str(m["instance_id"]) == said or str(m.get("label") or "").casefold() == said.casefold()]
+    menu = [{"instance_id": m["instance_id"], "class_uri": referent,
+             "label": m.get("label", ""), "score": 1.0} for m in members]
+    if not hits and menu:
+        # Not a bind: the lot's own list, kept for the ask. See the docstring.
+        return {"outcome": "not_in_scope", "spoken": spoken, "instance_id": None,
+                "bound_from": "scope", "scoped_by": list(enum.get("scoped_by") or []),
+                "candidates": menu}
     if len(hits) != 1:
         return None
     hit = hits[0]
     return {"outcome": "exact", "spoken": spoken, "instance_id": hit["instance_id"],
             "instance_label": hit.get("label", ""), "referent_disambiguated": False,
             "bound_from": "scope", "scoped_by": list(enum.get("scoped_by") or []),
-            "candidates": [{"instance_id": m["instance_id"], "class_uri": referent,
-                            "label": m.get("label", ""), "score": 1.0} for m in members]}
+            "candidates": menu}
 
 
 async def _bind_docs_slot(spoken: str, query: str, memo: dict | None = None) -> dict | None:
@@ -5818,12 +5831,15 @@ async def fill_slots(request: FillSlotsRequest):
         # form the slot accepts, so a spoken value that IS a member binds from it; anything
         # else falls through to the old path and asks.
         narrowed_by = [str(n) for n in (decl.get("narrowed_by") or [])]
+        scoped_miss: dict | None = None  # the lot's own list when the spoken value is not in it
         if narrowed_by and all(accepted.get(n) not in (None, "") for n in narrowed_by):
             scoped = await _bind_from_scope(
                 referent, spoken_value, {n: str(accepted[n]) for n in narrowed_by}, narrowed_by,
                 user_email=request.user_email, entitled_domains=list(request.acting_domains or []),
             )
-            if scoped is not None:
+            if scoped is not None and scoped.get("outcome") == "not_in_scope":
+                scoped_miss = scoped
+            elif scoped is not None:
                 accepted[name] = _bound_value(decl, scoped)
                 resolution[name] = scoped
                 continue
@@ -5995,6 +6011,19 @@ async def fill_slots(request: FillSlotsRequest):
                                 "referent_disambiguated": _referent_bound,
                                 "candidates": cands,
                                 **({"list_truncated": True} if _list_truncated else {})}
+        elif outcome == "empty" and scoped_miss is not None:
+            # THE FAN-OUT FOUND NOTHING AND THE SCOPED LIST WAS IN HAND (row C-5): offer the
+            # list rather than say nothing exists. Only an `empty` is replaced, so anything the
+            # old path found still decides. `not_in_scope` is in slot_disposition's ask set.
+            accepted.pop(name, None)
+            outcome = "not_in_scope"
+            resolution[name] = scoped_miss
+            refused.append(f"{name}={spoken_value!r} (unresolved: {outcome})")
+            refusals.append({"name": name, "reason": f"unresolved:{outcome}", "spoken": spoken_value})
+            _slots_logger.warning(
+                "fill_slots: %s.%s value sha8=%s is not in the scoped list, %d option(s) kept",
+                request.verb_iri, name, sha8(str(spoken_value)), len(scoped_miss["candidates"]),
+            )
         else:
             # REMOVED, not left as the raw string. See FillSlotsResponse.resolution.
             accepted.pop(name, None)
