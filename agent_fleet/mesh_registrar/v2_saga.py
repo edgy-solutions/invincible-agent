@@ -62,6 +62,12 @@ try:
     from agent_fleet.mesh_registrar import v2_substrate as substrate
 except ImportError:
     import v2_substrate as substrate  # type: ignore[no-redef]
+# A failure is told as a reason, the exception's type and the sha8 of its text: in the outcome's
+# `reason`, which the caller reads and Restate stores, and in every line here (saf, 2026-12-24).
+try:
+    from utils.failure_text import failure  # type: ignore[no-redef]
+except ImportError:
+    from agent_fleet.utils.failure_text import failure
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +106,14 @@ def _now() -> float:
     return time.monotonic()
 
 
+def _told(exc: Exception) -> str:
+    """`failure(exc)`; first our own sentence naming the store, when the read-back failed."""
+    if isinstance(exc, substrate.RegistrationNotReadBack):
+        words = substrate.NOT_READ_BACK[exc.store, exc.answered]
+        return f"{words}: {failure(exc if exc.answered else exc.__cause__)}"
+    return failure(exc)
+
+
 def _retry_step(
     *,
     name: str,
@@ -128,17 +142,17 @@ def _retry_step(
                 break
             sleep_for = min(backoff, max(remaining * 0.5, 0.05))
             logger.warning(
-                "saga step %r attempt %d failed (%s: %s); retrying in %.2fs "
+                "saga step %r attempt %d failed (%s); retrying in %.2fs "
                 "(remaining budget %.2fs)",
-                name, attempts, type(exc).__name__, exc, sleep_for, remaining,
+                name, attempts, _told(exc), sleep_for, remaining,
             )
             time.sleep(sleep_for)
             backoff = min(backoff * 2, REGISTER_SAGA_STEP_MAX_BACKOFF_S)
     # Exhausted
     assert last_exc is not None
     logger.error(
-        "saga step %r EXHAUSTED retries after %d attempts: %s: %s",
-        name, attempts, type(last_exc).__name__, last_exc,
+        "saga step %r EXHAUSTED retries after %d attempts: %s",
+        name, attempts, _told(last_exc),
     )
     raise last_exc
 
@@ -241,11 +255,11 @@ def run_registration_saga(
                 )
         except Exception as exc:  # noqa: BLE001
             logger.error(
-                "parameterised_by: sync FAILED for %s (%s: %s). The verb is registered and "
+                "parameterised_by: sync FAILED for %s (%s). The verb is registered and "
                 "reachable through its own subject, but NOT through classes it merely takes as "
                 "parameters. This is a shortfall in the pool, not an outage: a question whose "
                 "only resolvable instance is one of those parameters will not reach this verb.",
-                verb_iri, type(exc).__name__, exc,
+                verb_iri, failure(exc, "NEO4J_URI"),
             )
     except Exception as exc:  # noqa: BLE001
         # Nothing wrote (or N partially wrote but the retry harness
@@ -255,7 +269,7 @@ def run_registration_saga(
             status="compensated",
             http_code=503,
             reason=(
-                f"Neo4j merge failed: {type(exc).__name__}: {exc}. "
+                f"Neo4j merge failed: {failure(exc)}. "
                 f"No substrate write landed; caller can retry."
             ),
             neo4j_written=False,
@@ -320,7 +334,7 @@ def run_registration_saga(
             http_code=503,
             reason=(
                 f"Weaviate upsert failed after Neo4j merge succeeded: "
-                f"{type(exc).__name__}: {exc}. Neo4j edge compensated; "
+                f"{failure(exc)}. Neo4j edge compensated; "
                 f"caller can retry against clean substrate."
             ),
             neo4j_written=False,  # compensation attempted; orphan is benign under invariant
@@ -359,7 +373,7 @@ def run_registration_saga(
             f"(non-fatal — registration succeeded; dedup guard will "
             f"surface residual duplicates): "
             f"tool_urn={tool_urn} verb_iri={verb_iri} "
-            f"err={type(sweep_exc).__name__}: {sweep_exc}"
+            f"{failure(sweep_exc, 'WEAVIATE_HTTP_HOST', 'WEAVIATE_GRPC_HOST')}"
         )
 
     # Step: Read-back probe -------------------------------------------------
@@ -407,7 +421,7 @@ def run_registration_saga(
             http_code=503,
             reason=(
                 f"Read-back probe failed after both writes claimed "
-                f"success: {type(exc).__name__}: {exc}. Both stores "
+                f"success: {_told(exc)}. Both stores "
                 f"compensated; caller can retry."
             ),
             neo4j_written=False,
@@ -447,9 +461,9 @@ def run_registration_saga(
             )
     except Exception as exc:  # noqa: BLE001
         logger.warning(
-            "registration completed but marking failed (%s: %s); the capability "
+            "registration completed but marking failed (%s); the capability "
             "stays invisible to readers until re-registered.",
-            type(exc).__name__, exc,
+            failure(exc, "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"),
         )
 
     return SagaOutcome(
@@ -499,10 +513,10 @@ def _compensate_neo4j_best_effort(
         # converge the substrate.
         logger.error(
             "saga compensation FAILED to DELETE Neo4j edge for "
-            "verb_iri=%r tool_urn=%r: %s: %s. Orphan is benign under "
+            "verb_iri=%r tool_urn=%r: %s. Orphan is benign under "
             "the conjunctive-read invariant (unrouted because Weaviate "
             "has no row); reconciliation will clean it up.",
-            verb_iri, tool_urn, type(exc).__name__, exc,
+            verb_iri, tool_urn, failure(exc, "NEO4J_URI"),
         )
 
 
@@ -535,8 +549,8 @@ def _evict_versions_best_effort(
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning(
-            "frontend version eviction failed for frontend_id=%r: %s: %s",
-            frontend_id, type(exc).__name__, exc,
+            "frontend version eviction failed for frontend_id=%r: %s",
+            frontend_id, failure(exc, "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"),
         )
 
 
@@ -561,10 +575,10 @@ def _compensate_weaviate_best_effort(
     except Exception as exc:  # noqa: BLE001
         logger.error(
             "saga compensation FAILED to DELETE Weaviate Predicate row "
-            "for verb_iri=%r input_uri=%r: %s: %s. Orphan is benign "
+            "for verb_iri=%r input_uri=%r: %s. Orphan is benign "
             "under the conjunctive-read invariant (unrouted because "
             "Neo4j has no compat edge); reconciliation will clean it up.",
-            verb_iri, input_uri, type(exc).__name__, exc,
+            verb_iri, input_uri, failure(exc, "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"),
         )
 
 

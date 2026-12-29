@@ -58,6 +58,8 @@ from iagent_mesh.interfaces import (  # noqa: F401 — CollectionMarker is part 
 )
 from iagent_mesh.results import MeshResult
 
+from .failure_text import failure
+
 #: The vocabulary THIS interface declares. Conformance asserts an implementation emits only these,
 #: which is why the pair lives here rather than in a central enum nobody owns.
 MODES = ("hybrid", "bm25")
@@ -71,6 +73,9 @@ MODES = ("hybrid", "bm25")
 #: both requests: the embed failed and the search fell back.
 REQUEST_MODES = ("vector_only", "hybrid")
 
+#: The settings a failed Weaviate call is reported against. An engine passes these on and names none.
+ADDRESS_SETTINGS = ("WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST")
+
 
 class MarkerMismatch(RuntimeError):
     """The collection was written by a different model than this reader embeds with.
@@ -79,6 +84,12 @@ class MarkerMismatch(RuntimeError):
     the query vector does not live in and return plausible neighbours — the failure this whole
     mechanism exists to end, and the one that looks like a working system.
     """
+
+
+def _only_blank(domains: Sequence[str]) -> bool:
+    """True for a list that names at least one domain and in which every name is blank once
+    trimmed. False for an empty list, which is a caller that gave no scope."""
+    return bool(domains) and not any((d or "").strip() for d in domains)
 
 
 class WeaviateVectors:
@@ -114,6 +125,43 @@ class WeaviateVectors:
         self._opened: dict[str, None] = {}
         self._embedding_model: Optional[str] = None
         self._closed = False
+
+    @classmethod
+    def for_client(
+        cls,
+        *,
+        client: Any,
+        embed: Callable[[str], Any],
+        fetch_marker: Callable[[str], dict | None] | None = None,
+        oldest_object_unix_ms: Callable[[str], int | None] | None = None,
+        report: Callable[[str], None] | None = None,
+    ) -> WeaviateVectors:
+        """Construct against a REAL Weaviate client, resolving `filters`/`metadata` from the
+        driver itself. The one place in this file that imports `weaviate.classes` — named for it,
+        so the import is visible at its call site rather than hidden behind a default.
+
+        **ASKED FOR BY NAME, 2026-12-11** — `invincible-agent/lane/sdk`'s packet: three engine
+        call sites (`weaviate_expert/service.py`, `ontology_service/main.py` x2) import
+        `weaviate.classes` for no reason other than to hand `wvc.query.Filter` and
+        `wvc.query.MetadataQuery` through to `__init__` unevaluated — this collapses all three to
+        a call here instead.
+
+        `__init__` itself is UNCHANGED: `filters`/`metadata` stay required there, with no default,
+        for exactly the reason its own comment gives — a caller constructing directly and testing
+        with fakes should still get a `TypeError` for omitting either, not a silent scoreless
+        result. This method is a second, additional entry point, not a relaxation of the first.
+        """
+        import weaviate.classes as wvc  # the one import in this file -- see docstring above
+
+        return cls(
+            client=client,
+            embed=embed,
+            filters=wvc.query.Filter,
+            metadata=wvc.query.MetadataQuery,
+            fetch_marker=fetch_marker,
+            oldest_object_unix_ms=oldest_object_unix_ms,
+            report=report,
+        )
 
     # ── identity ────────────────────────────────────────────────────────────────────────────
 
@@ -219,7 +267,7 @@ class WeaviateVectors:
         except Exception as exc:
             # ASKED AND RAISED is `failed`; COULD NOT BE ASKED is `unreachable` (SDK 0.9.31).
             outcome = MeshResult.unreachable if _could_not_be_asked(exc) else MeshResult.failed
-            return outcome(f"collection_present({collection}): {exc}")
+            return outcome(f"collection_present({collection}): {type(exc).__name__}: {exc}")
         return (
             MeshResult.answered([{"collection": collection, "present": True}])
             if present
@@ -295,7 +343,8 @@ class WeaviateVectors:
         try:
             self._client.close()
         except Exception as exc:  # noqa: BLE001 — shutdown must not become a second failure
-            self._report(f"close: the Weaviate client raised on close: {type(exc).__name__}: {exc}")
+            said = failure(exc, *ADDRESS_SETTINGS)
+            self._report(f"close: the Weaviate client raised on close: {said}")
 
     def nominate(
         self,
@@ -327,11 +376,18 @@ class WeaviateVectors:
             raise ValueError(f"nominate: mode={mode!r} is not one of {REQUEST_MODES}")
         restrict = self._metadata_parts(metadata_filters)
 
+        if _only_blank(domains):
+            # A BLANK DOMAIN NEVER WIDENS A READ (saf, 2026-12-25). A list whose every name is blank
+            # is a scope that matches nothing, not a missing scope: answered without asking the
+            # store. `domains=()` keeps its meaning, a caller that gave no scope.
+            self._report(f"nominate({collection}): not searched, reason=blank_domains")
+            return MeshResult.empty()
+
         try:
             if not self._client.collections.exists(collection):
                 return MeshResult.empty()
         except Exception as exc:
-            return MeshResult.unreachable(f"nominate({collection}): {exc}")
+            return MeshResult.unreachable(f"nominate({collection}): {type(exc).__name__}: {exc}")
 
         if restrict is None:
             # A MEMBERSHIP IN THE EMPTY SET MATCHES NOTHING, which is an answer and not an error:
@@ -353,7 +409,7 @@ class WeaviateVectors:
             # A DEGRADED RETRIEVAL IS A MARKED SUCCESS, NEVER AN UNMARKED ONE. The fleet ran
             # sixty-seven days BM25-only with nothing in any result saying so.
             reported, vector, observed_dim = "bm25", None, 0
-            self._report(f"nominate({collection}): embedding failed, degrading to bm25 ({exc})")
+            self._report(f"nominate({collection}): embedding failed, degrading to bm25 ({failure(exc, 'LLM_BASE_URL')})")
 
         if vector is not None:
             try:
@@ -367,7 +423,8 @@ class WeaviateVectors:
             # A MID-QUERY FAILURE IS A REFUSAL, NEVER AN EMPTY SUCCESS — an empty list here means
             # "nothing matched", and a caller that cannot tell the two apart reads a substrate
             # outage as a confident zero.
-            return MeshResult.failed(f"nominate({collection}): {exc}", mode=reported)
+            return MeshResult.failed(
+                f"nominate({collection}): {type(exc).__name__}: {exc}", mode=reported)
 
         return MeshResult.answered(rows, mode=reported) if rows else MeshResult.empty(mode=reported)
 
@@ -380,8 +437,11 @@ class WeaviateVectors:
         `domains contains_any [entitled]` and `domains == []` — and that branch is load-bearing:
         27 of 129 predicates carry no domains (measured 2026-09-14), a fifth of the routing table.
         The class collection has no such branch and needs none: all 21,547 rows carry a domain.
+
+        A list of only blank names never gets here: `nominate` answers it empty. In a mixed list
+        the blank names are dropped and the others trimmed.
         """
-        scoped = [d.upper() for d in domains if d]
+        scoped = [d.strip().upper() for d in domains if d and d.strip()]
         if not scoped:
             return None
         if collection == "Predicate":

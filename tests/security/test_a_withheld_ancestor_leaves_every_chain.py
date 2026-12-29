@@ -179,10 +179,10 @@ def test_the_prompt_names_no_withheld_ancestor(prompt, asked, caller):
     assert (caller, SECRET) in asked and {who for who, _ in asked} == {caller}
 
 
-def test_a_verb_on_a_withheld_ancestor_claims_no_inheritance(prompt, monkeypatch):
+def test_a_verb_on_a_withheld_ancestor_is_not_offered(prompt, monkeypatch):
     monkeypatch.setattr(eo, "_can_view_class", lambda caller, uri: uri != TOP)
     enum = asyncio.run(prompt())
-    assert "via inheritance" not in enum["mesh:top"]
+    assert "mesh:top" not in enum and not [d for d in enum.values() if TOP in d]
     assert f"operates on {PART}" in enum["mesh:part"], "the subject's own verb is untouched"
 
 

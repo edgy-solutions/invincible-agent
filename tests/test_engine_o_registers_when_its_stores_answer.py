@@ -336,19 +336,23 @@ async def test_NEO4J_UNREACHABLE_AT_BOOT_HOLDS_ONLY_THE_NOTICE_PARTS_READ(boot, 
 # ── the graph's probe is the SDK's ──────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("up, line", [
-    (True, "[ontology-service] Connected to Neo4j at "),
+    (True, "[ontology-service] Connected to Neo4j (NEO4J_URI)"),
     (False, "[ontology-service] FAILED to connect to Neo4j: "),
 ], ids=["up", "down"])
 @pytest.mark.asyncio
 async def test_THE_BOOT_LINE_SAYS_WHETHER_NEO4J_ANSWERED(boot, capsys, up, line):
-    """The line an operator greps for, one per boot, and the driver's own reason when it is down.
+    """The line an operator greps for, one per boot, and why when it is down.
     A boot that could not reach Neo4j still keeps the driver: the pool reconnects on its own."""
     _, world = boot
     world["neo4j"] = up
     await world["run"]()
     said = [ln for ln in capsys.readouterr().out.splitlines() if "to Neo4j" in ln]
     assert len(said) == 1 and said[0].startswith(line), said
-    assert up or said[0].endswith("neo4j refused"), said
+    # Where the store sits is not said: the line names the setting (saf, 2026-12-24).
+    assert not up or said == [line], said
+    assert up or ("reason=unreachable type=ConnectionError " in said[0]
+                  and said[0].endswith(" setting=NEO4J_URI")), said
+    assert "neo4j refused" not in said[0], "the driver's own message is not printed"
 
 
 @pytest.mark.asyncio
@@ -363,7 +367,9 @@ async def test_A_DRIVER_THAT_CANNOT_BE_BUILT_IS_SAID_AND_DOES_NOT_STOP_THE_BOOT(
         raise ValueError("bad uri")
     monkeypatch.setattr(eo.GraphDatabase, "driver", refuse)
     await world["run"]()
-    assert "[ontology-service] FAILED to connect to Neo4j: bad uri" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "[ontology-service] FAILED to connect to Neo4j: reason=error type=ValueError " in out
+    assert "setting=NEO4J_URI" in out and "bad uri" not in out
     assert world["registered"] == [R, *W]
 
 

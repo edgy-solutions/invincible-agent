@@ -251,8 +251,8 @@ Each delta is today's state, measured on `4a1e1b5a`.
   - `GET /me/human_tasks` filters on `recipient_id` and `status = 'pending'` only (`human_tasks.inbox_where_params`).
     It checks no labels when it reads.
   - Recipients are expanded from the directory once, when the task is registered, and only one level deep.
-  - `list_tasks_for_workflows` (`human_tasks.py:854`), which the case read uses, is not scoped by recipient.
-  - `holds_task_on_case` (`human_tasks.py:745`) admits a viewer to a case because they are a task recipient,
+  - `human_tasks.py::list_tasks_for_workflows`, which the case read uses, is not scoped by recipient.
+  - `human_tasks.py::holds_task_on_case` admits a viewer to a case because they are a task recipient,
     without the label check §6 requires.
 - **Delegation.** `policy/gateway_delegates.yaml` rows let a service name a person on a named route. They have no
   expiry. There is no row for a person delegating to a person, and no act is marked as delegated.

@@ -22,6 +22,11 @@ import json
 import logging
 import weakref
 
+try:
+    from agent_fleet.utils.failure_text import failure
+except ImportError:  # the engine image is flat
+    from utils.failure_text import failure  # type: ignore[no-redef]
+
 
 class CoalescingClient:
     """Wraps Engine O's BAML async client so an identical call made while the first is still
@@ -70,7 +75,7 @@ class CoalescingClient:
                 self._warned.add(name)
                 self._log.warning(
                     "inflight: cannot render %s's request (%s) — calls run uncoalesced",
-                    name, exc,
+                    name, failure(exc),
                 )
             return None
 

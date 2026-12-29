@@ -46,6 +46,7 @@ from agent_fleet.ontology_service.instance_resolution import (  # noqa: E402
     declared_id_namespaces,
     refuse_cross_namespace,
 )
+from agent_fleet.utils.failure_text import sha8  # noqa: E402
 
 _PCN = "http://internal/sustainment/pcn#Component"
 _HAZ = "http://internal/sustainment/safety#Hazard"
@@ -311,7 +312,7 @@ def test_with_the_declaration_HAZ_1004_binds_to_the_hazard(main, monkeypatch):
 
 def test_the_log_line_names_what_matched_and_what_was_refused(main, monkeypatch, capsys):
     _fan_out(main, monkeypatch, _resolvers())
-    line = next(l for l in capsys.readouterr().out.splitlines() if "fan-out for 'HAZ-1004'" in l)
+    line = next(l for l in capsys.readouterr().out.splitlines() if f"fan-out for identifier sha8={sha8('HAZ-1004')}:" in l)
     assert f"('{_EO}', 'HX3120004Q', 0.556)" in line and f"('{_EO}', 'AZV5001RA4-7', 0.5)" in line
     assert f"namespace_refused=[('{_EO}', 'HX3120004Q'), ('{_EO}', 'AZV5001RA4-7')]" in line
 

@@ -47,6 +47,12 @@ PRESENTATION_PATH_NO_MODEL_REFUSED = "no-model-refused"
 # `error`, which is an agent-loop fault rather than a declared non-answer.
 DECLARED_NON_ANSWER_STATUSES = frozenset({"ungrounded", "engine_unreachable"})
 
+# Before the generated client: BAML prints every prompt and reply to the service log unless this runs first.
+try:
+    from utils import model_library_log  # noqa: F401
+except ImportError:
+    from agent_fleet.utils import model_library_log  # noqa: F401
+
 from baml_client import b
 
 # Initialize runtime BAML configuration logic
@@ -252,6 +258,12 @@ async def _telemetry_join(request: Request, call_next):
         trace_id=tid, engine="presentation_agent", verb=request.url.path,
     ), name="engine-f " + request.url.path):
         return await call_next(request)
+
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
 
 class RenderRequest(BaseModel):
     raw_data: Union[Dict[str, Any], List[Dict[str, Any]], str]

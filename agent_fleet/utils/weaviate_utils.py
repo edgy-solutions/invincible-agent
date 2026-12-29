@@ -39,7 +39,7 @@ def create_weaviate_client() -> weaviate.WeaviateClient:
         grpc_secure=False
     )
 
-    print(f"[Fleet Shared] Connected to Weaviate at HTTP {http_h}:{http_p} | gRPC {grpc_h}:{grpc_p}")
+    print("[Fleet Shared] Connected to Weaviate (WEAVIATE_HTTP_HOST, WEAVIATE_GRPC_HOST)")
     return client
 
 

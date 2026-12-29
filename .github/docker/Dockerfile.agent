@@ -240,10 +240,18 @@ fi
 #
 # Guarded by spacy availability — services that don't depend on
 # mem0ai[nlp] (most of the fleet) skip this step at no cost.
+#
+# The download is tried five times, because one 503 from its server failed the whole image
+# build. When the fifth fails, the step fails: an image without the model is never built.
 # ------------------------------------------------------------------
 RUN if /app/.venv/bin/python -c "import spacy" 2>/dev/null; then \
-echo "Pre-downloading spaCy en_core_web_sm for offline runtime..." && \
-/app/.venv/bin/python -m spacy download en_core_web_sm; \
+echo "Pre-downloading spaCy en_core_web_sm for offline runtime..."; \
+for wait in 5 15 45 90 stop; do \
+/app/.venv/bin/python -m spacy download en_core_web_sm && break; \
+if [ "$wait" = stop ]; then echo "The spaCy model could not be downloaded in five tries."; exit 1; fi; \
+echo "The spaCy model download failed. Trying again in ${wait}s."; \
+sleep "$wait"; \
+done; \
 else \
 echo "spaCy not installed for this service — skipping model bake."; \
 fi

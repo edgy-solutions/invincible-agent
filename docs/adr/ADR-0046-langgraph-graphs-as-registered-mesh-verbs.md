@@ -30,24 +30,24 @@ make the wrong build refusable before anyone starts the right one. The tempting 
 and the corrections are load-bearing rather than pedantic — each changes what the build is.
 
 **CORRECTION 1 — Engine B is not wrapped in Restate, and importing Restate into it is explicitly
-forbidden.** [`agent_fleet/langgraph_support/main.py:11-13`](../../agent_fleet/langgraph_support/main.py)
+forbidden.** [`agent_fleet/langgraph_support/main.py`](../../agent_fleet/langgraph_support/main.py)
 says so in its own docstring: *"This service is an entirely isolated K8s pod. Do NOT import Restate,
 Dagster, or any Engine A dependencies here."* It is a plain FastAPI service on port 8082. **Restate
-is Engine A** (`agent_fleet/restate_analyst/main.py:2`, *"Engine A — Restate + Smolagents Durable
+is Engine A** (the first line of `agent_fleet/restate_analyst/main.py`, *"Engine A — Restate + Smolagents Durable
 Analyst Microservice"*, port 8081). The two are different engines on different substrates. Every
 inherited claim about "the LangChain engine wrapped in Restate" describes a service that does not
 exist, and §5 rules what follows from that.
 
 **CORRECTION 2 — the graph is a placeholder, not an implementation.** Two nodes, both stubs that say
-so: `triage` is a keyword heuristic (`main.py:86-101` — *"In production this would call an LLM or a
+so: `triage` is a keyword heuristic (`agent_fleet/langgraph_support/main.py::triage` — *"In production this would call an LLM or a
 rules engine. For now it applies a simple keyword heuristic as a placeholder"*) and `respond`
-returns an f-string (`main.py:104-125` — *"In production this would invoke an LLM chain. For now it
+returns an f-string (`agent_fleet/langgraph_support/main.py::respond` — *"In production this would invoke an LLM chain. For now it
 returns a templated summary so the wiring is testable end-to-end"*). There is no LLM in Engine B.
 
 **CORRECTION 3 — Engine B registers nothing.** It calls `register_engine_to_mesh` **zero** times;
 eight other engines call it (`data_analyst`, `datahub_wrapper`, `finance_agent`, `neo4j_expert`,
 `ontology_service`, `planning_agent`, `restate_analyst`, `weaviate_expert`). It has transport auth
-(`_announce_transport_auth(component="engine-b")`, `main.py:183`) and a `/health` probe, and beyond
+(`_announce_transport_auth(component="engine-b")`, in `agent_fleet/langgraph_support/main.py`) and a `/health` probe, and beyond
 that the mesh cannot see it: **no verbs, no Contract D ends, no slots, no subject, nothing for
 entitlements to scope.** It is a pod with a URL.
 
@@ -58,22 +58,22 @@ observation.
 ### Why it exists — the long-term-memory intent, and the four ways it short-circuited
 
 The intent is recorded in the caller, not in Engine B: `synthesize_stateful`
-(`src/iagent/defs/dynamic_supervisor.py:2357-2392`) *"Fans-in the results from all parallel
+(`src/iagent/defs/dynamic_supervisor.py::synthesize_stateful`) *"Fans-in the results from all parallel
 sub-tasks and forwards them to Engine B (LangGraph Support) to maintain conversational memory."*
 Everything the supervisor produced was to flow through Engine B so the system would remember it.
 
 **The memory machinery is real.** `AsyncPostgresSaver.from_conn_string(POSTGRES_URI)`
-(`main.py:158`), compiled into the graph as its checkpointer (`main.py:161`), keyed by `thread_id`
-(`main.py:244-250`). That is durable, per-thread state in PostgreSQL, and it works.
+(`agent_fleet/langgraph_support/main.py::lifespan`), compiled into the graph as its checkpointer (the same function), keyed by `thread_id`
+(`agent_fleet/langgraph_support/main.py::support`). That is durable, per-thread state in PostgreSQL, and it works.
 
 **It short-circuited in four independent places, and each one alone is sufficient:**
 
 | # | the short-circuit | citation |
 |---|---|---|
-| 1 | **Nothing ever reads the memory back.** Neither node consults prior state: `triage` reads only `task_description`, `respond` reads only `triage_category` / `dataset_id` / `task_description`. `messages` is written into state and read by no node. No endpoint retrieves a checkpoint. The store accumulates and is never consulted — **write-only memory** | `main.py:86-125`, `main.py:215-262` |
-| 2 | **The one caller discards the result.** `synthesize_stateful(results=collected_results)` — the return value is bound to nothing, and no downstream op depends on it | `dynamic_supervisor.py:2586` |
-| 3 | **Failure is swallowed by design.** `ConnectionError` and `HTTPError` are caught and become `{"status": "skipped"}` with a log warning, explicitly so *"a failure here must not poison an otherwise-successful pipeline"* | `dynamic_supervisor.py:2380-2391` |
-| 4 | **It is off where the project measures.** `engineB: enabled: false  # LangGraph support — Phase 3 (stateful sessions)` in sandbox; `enabled: true` in the default values | `values-sandbox.yaml:31-32`, `values.yaml:313-314` |
+| 1 | **Nothing ever reads the memory back.** Neither node consults prior state: `triage` reads only `task_description`, `respond` reads only `triage_category` / `dataset_id` / `task_description`. `messages` is written into state and read by no node. No endpoint retrieves a checkpoint. The store accumulates and is never consulted — **write-only memory** | `agent_fleet/langgraph_support/main.py::triage`, `agent_fleet/langgraph_support/main.py::respond`, `agent_fleet/langgraph_support/main.py::support` |
+| 2 | **The one caller discards the result.** `synthesize_stateful(results=collected_results)` — the return value is bound to nothing, and no downstream op depends on it | `src/iagent/defs/dynamic_supervisor.py::supervisor_query_job` |
+| 3 | **Failure is swallowed by design.** `ConnectionError` and `HTTPError` are caught and become `{"status": "skipped"}` with a log warning, explicitly so *"a failure here must not poison an otherwise-successful pipeline"* | `src/iagent/defs/dynamic_supervisor.py::synthesize_stateful` |
+| 4 | **It is off where the project measures.** `engineB: enabled: false  # LangGraph support — Phase 3 (stateful sessions)` in sandbox; `enabled: true` in the default values | `engineB` in `values-sandbox.yaml` and `values.yaml` |
 
 Layers 3 and 4 compose into this repo's most-cited failure shape: **the memory hop is skipped, the
 pipeline is green, and nothing reports a difference between "remembered" and "did not run."** The
@@ -84,8 +84,8 @@ that would have made forgetting visible was never built.
 this ADR's fences are `docs/adr/` only:
 
 - **The Dagster trigger asset cannot succeed.** `trigger_langgraph_support()`
-  (`src/iagent/defs/agent_routers.py:110-116`) POSTs with **no JSON body**, while
-  `SupportRequest.thread_id` (`main.py:202`) is required with no default — so the request is a
+  (in `src/iagent/defs/agent_routers.py`) POSTs with **no JSON body**, while
+  `SupportRequest.thread_id` (`agent_fleet/langgraph_support/main.py::SupportRequest`) is required with no default — so the request is a
   422 before the graph is reached. The asset has a metadata card describing an endpoint it cannot
   call successfully.
 
@@ -112,7 +112,7 @@ this ADR's fences are `docs/adr/` only:
   > a prime, which is §1 work.
 - **Engine B borrows Engine A's response shape.** It returns BAML `AgentResponse`, whose graph class
   `mesh:AgentResponse` is documented as *"The final output of a smolagents CodeAgent run"*
-  (`setup/ontologies/mesh_system.ttl:109-112`) — Engine A's loop, not Engine B's graph. Engine B has
+  (in `setup/ontologies/mesh_system.ttl`) — Engine A's loop, not Engine B's graph. Engine B has
   no output type of its own, so even the Contract D output end it would need does not describe it.
 
 ### The question this ADR answers
@@ -136,9 +136,9 @@ To be registered, a graph declares — in a manifest, authored once per graph:
 
 | what it declares | derived from | why it cannot be skipped |
 |---|---|---|
-| **input slots** with name, type, mandatory-ness, defaults | the graph's input schema (its `TypedDict` / Pydantic state), by inspection | without slots the router cannot know a slot is missing — only that nothing cleared threshold, which surfaces as `NO_VERB_CLASSIFIED`: an information gap wearing a threshold gap's clothes (`agent_fleet/finance_agent/slots.py:1-12`) |
-| **slot KIND** — `spoken-mandatory` / `spoken-optional` / `handle` / `ceremony` | **hand-annotated**, never inferred | two `str` parameters can have opposite provenance and no type system tells them apart (`slots.py:32-36`). §7 refuses auto-derivation as a non-goal |
-| **arity** — does the question have to name one instance? | signature-derived: a slot both required and a referent ⇒ `single` (`planning_agent/slots.py:271-300`) | the eligibility gate drops a `single` verb from a set-shaped question; without arity the question routes to a verb that cannot answer it and 400s two hops later |
+| **input slots** with name, type, mandatory-ness, defaults | the graph's input schema (its `TypedDict` / Pydantic state), by inspection | without slots the router cannot know a slot is missing — only that nothing cleared threshold, which surfaces as `NO_VERB_CLASSIFIED`: an information gap wearing a threshold gap's clothes (the docstring of `agent_fleet/finance_agent/slots.py`) |
+| **slot KIND** — `spoken-mandatory` / `spoken-optional` / `handle` / `ceremony` | **hand-annotated**, never inferred | two `str` parameters can have opposite provenance and no type system tells them apart (the docstring of `agent_fleet/finance_agent/slots.py`). §7 refuses auto-derivation as a non-goal |
+| **arity** — does the question have to name one instance? | signature-derived: a slot both required and a referent ⇒ `single` (`agent_fleet/planning_agent/slots.py::arity_for`) | the eligibility gate drops a `single` verb from a set-shaped question; without arity the question routes to a verb that cannot answer it and 400s two hops later |
 | **its subject** (`input_uri`) and **its output** (`output_uri`), both real `owl:Class` nodes | authored in an ontology extension, ridden in on the prime manifest | Contract D refuses atomically if either end is absent; there is no exemption for graphs |
 | **identity requirements** | declared | the graph runs under a caller, or it runs under no one and is unauditable |
 | **its refusal contract** | declared | §3 |
@@ -318,7 +318,7 @@ that removes the per-graph registration code. Nothing here requires a new regist
 > **A severity correction, recorded because it was overstated in conversation before it was
 > checked:** "every current MeshTool consumer is entitlement-unscoped" has **zero instances in
 > this repo**. Every `MeshTool` here is prose, or `DynamicMeshTool` — a smolagents `Tool` subclass
-> in `restate_analyst/orchestrator/discovery.py:37`, an unrelated class. `mesh_registration.py:7`
+> in `agent_fleet/restate_analyst/orchestrator/discovery.py`, an unrelated class. `mesh_registration.py`
 > states the reason: engines *"don't use MeshTool — they're FastAPI apps with their own"*
 > registration. The defect is real and the blast radius **here** is nil, which is precisely why it
 > could sit open: it is a trap for the first consumer, not a live wound.
@@ -328,7 +328,7 @@ that removes the per-graph registration code. Nothing here requires a new regist
 two defects in `iagent-mesh-sdk` when this was drafted, and the first one destroys §3's
 provided-guarantee #3:
 
-- **`[[sdk-discards-caller-identity]]`** (open; `iagent_mesh/core.py:180`, `:440`). **MeshTool
+- **`[[sdk-discards-caller-identity]]`** (open; `iagent_mesh/core.py`). **MeshTool
   computes a `CallerIdentity`, logs it, and discards it** — app-level dependency return values are
   dropped by FastAPI, and `execute()` calls `func(input_data)` only. A tool author cannot learn who
   invoked them, so *"their only working option entitles every caller of that agent to everything the
@@ -349,7 +349,7 @@ provided-guarantee #3:
 **What the SDK already carries, verified rather than assumed:** authenticated registration transport
 in the app factory (`[[sdk-transport-auth-handoff]]`, closed by `68e28c0`, confirmed **consumed** —
 an ancestor of tag `v0.3.0`, with the fleet since moved to `v0.3.1`). Engine B itself imports it
-(`iagent_mesh.transport_auth`, `main.py:180-183`). The SDK is a live dependency of this fleet, not a
+(`iagent_mesh.transport_auth`, in `agent_fleet/langgraph_support/main.py`). The SDK is a live dependency of this fleet, not a
 hypothetical — which is exactly why its gaps bind rather than merely inform.
 
 **The ruling:** build route A emitting a route-B registration. **Route C wakes when both SDK defects
@@ -464,7 +464,7 @@ under whose identity and how the question was interpreted* — it does not becom
   property that makes any of this auditable.
 - **No auto-derived slot kinds.** Names, types, defaults and mandatory-ness are derived from the
   schema; **kind is a judgment**. Two `str` parameters can have opposite provenance and no type
-  system distinguishes them (`slots.py:32-36`); the `_REFERENT_KIND` note records the measured cost
+  system distinguishes them (the docstring of `agent_fleet/finance_agent/slots.py`); the `_REFERENT_KIND` note records the measured cost
   of guessing — the filler emitted `site_id="Aurora"` at 0.92 confidence and earned an honest 422 to
   a perfectly answerable question. Signature-derived defaults, hand-confirmed.
 - **No bypassing the prime.** A graph's classes ride the `CANONICAL_TTL_MANIFEST` like everyone
@@ -495,7 +495,7 @@ Each of these is genuinely open. **None is a decision written as prose.**
    has the strongest precedent and the weakest cross-language story. **Note the standing debt:**
    `slots.py`'s derivation is already duplicated across Engines F and P, with the extraction filed
    and the third consumer named as the point where it *"stops being a cost and becomes the defect"*
-   (`finance_agent/slots.py:27-31`). **A hosted-graph manifest is that third consumer.** Doing this
+   (the docstring of `agent_fleet/finance_agent/slots.py`). **A hosted-graph manifest is that third consumer.** Doing this
    work without extracting first would land the duplication the authors of both copies already
    ruled against.
 4. **What becomes of Engine B?** Retire it; re-register its existing use case under the new contract
@@ -646,7 +646,7 @@ does something.
 it is not discovered mid-build.** The manifest is the **third consumer** of the slot-declaration
 derivation now duplicated across Engines F and P — and the third consumer is the point both copies'
 authors already named as where it *"stops being a cost and becomes the defect"*
-(`finance_agent/slots.py:27-31`). **So the extraction to `agent_fleet/utils/slot_declarations.py` is
+(the docstring of `agent_fleet/finance_agent/slots.py`). **So the extraction to `agent_fleet/utils/slot_declarations.py` is
 on slice 1's critical path, not a filed nicety**, and it comes first: writing the manifest against
 either existing copy lands a third divergent derivation and makes the extraction strictly harder
 than it is today. The flat/packaged import idiom the extraction must survive is
@@ -685,7 +685,7 @@ than it is today. The flat/packaged import idiom the extraction must survive is
 > **What does NOT change:** the extraction is still on slice 1's critical path, and the flat/packaged
 > import idiom and its seal are unchanged. The correction makes the prerequisite more urgent, not
 > less. **One thing it adds:** settle the `required`/`mandatory` key *before* the extraction rather
-> than inside it — the consumer has already voted (`ontology_service/main.py:2673` reads `required`),
+> than inside it — the consumer has already voted (`agent_fleet/ontology_service/main.py::_slot_spec` reads `required`),
 > and it is a one-word fix now against a compatibility shim in shared code later.
 
 **And the extraction has a SHAPE, measured rather than assumed** (by the lane that owns both

@@ -45,6 +45,12 @@ except ImportError:
             return func
         return decorator
 
+# Before the generated client: BAML prints every prompt and reply to the service log unless this runs first.
+try:
+    from utils import model_library_log  # noqa: F401
+except ImportError:
+    from agent_fleet.utils import model_library_log  # noqa: F401
+
 from baml_client.types import AgentResponse, AgentStatus, AgentTask  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -126,6 +132,12 @@ app = FastAPI(
     ),
     version="0.1.0",
 )
+
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
 
 # ── /version ────────────────────────────────────────────────────────────────────────
 # ONE IMPLEMENTATION, MOUNTED PER SERVICE. The import dance matches the other utils:

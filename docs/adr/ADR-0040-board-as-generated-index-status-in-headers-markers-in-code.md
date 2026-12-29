@@ -39,7 +39,7 @@ Two syntaxes (`status:` and `**Status:**`), eight distinct shapes, none machine-
 
 ### The precedent worth generalising
 
-The most reliable cross-thread channel this project has produced is a **marker at the site**. `tests/test_cross_repo_contracts.py:98` declares `MIGRATION_MARKER = "EXPAND-PHASE-DUAL-KEY"`, and the guard at line 142 **fails if the marker is absent** while the dual-key state persists. That is not a comment — it is a marker whose absence breaks a test. When two threads collided on Engine D, board documents failed to cross and a sited marker did.
+The most reliable cross-thread channel this project has produced is a **marker at the site**. `tests/test_cross_repo_contracts.py` declares `MIGRATION_MARKER = "EXPAND-PHASE-DUAL-KEY"`, and the guard there, `test_no_pcn_named_audience_key_in_grants`, **fails if the marker is absent** while the dual-key state persists. That is not a comment — it is a marker whose absence breaks a test. When two threads collided on Engine D, board documents failed to cross and a sited marker did.
 
 ## Decision
 
@@ -328,4 +328,4 @@ a sha it cannot know. Record first, close second, citing the first.
 
 ## Verification note
 
-Every count and quotation above was read on 2026-08-10 from this repo: 55 files in `docs/plans/`, 11 containing a status line, the eight verbatim status shapes, the absence of `sessions/` and `docs/BOARD.md`, and the `MIGRATION_MARKER` precedent at `tests/test_cross_repo_contracts.py:98,142`. **Unverified:** the equivalent state in the other four repos — this ADR proposes a per-repo board and a canonical platform board without having read what tracking artifacts those repos already carry, and that read should precede the migration item rather than the decision.
+Every count and quotation above was read on 2026-08-10 from this repo: 55 files in `docs/plans/`, 11 containing a status line, the eight verbatim status shapes, the absence of `sessions/` and `docs/BOARD.md`, and the `MIGRATION_MARKER` precedent at `tests/test_cross_repo_contracts.py::MIGRATION_MARKER`. **Unverified:** the equivalent state in the other four repos — this ADR proposes a per-repo board and a canonical platform board without having read what tracking artifacts those repos already carry, and that read should precede the migration item rather than the decision.

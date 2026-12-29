@@ -82,8 +82,10 @@ def test_AN_UNREACHABLE_JENA_RAISES_instead_of_returning_an_empty_list(ontology_
     with pytest.raises(SubstrateUnavailable) as exc:
         _run(ontology_main.execute_sparql("SELECT ?s WHERE { ?s ?p ?o }"))
     detail = str(exc.value)
-    assert "jena" in detail and "connect timeout" in detail, detail
-    assert "rdflib: RuntimeError" in detail, (
+    assert "jena: reason=unreachable type=ConnectionError " in detail, detail
+    assert "setting=JENA_SPARQL_ENDPOINT" in detail and "connect timeout" not in detail, detail
+    assert exc.value.failure_reason == "unreachable", "the route that catches this says the kind"
+    assert "rdflib: reason=error type=RuntimeError " in detail, (
         "the refusal must name BOTH stores it lost — reporting only the fallback's symptom hides "
         "that the cluster was the thing that went down"
     )
@@ -98,6 +100,7 @@ def test_A_NON_200_IS_ALSO_A_REFUSAL_and_it_never_even_returned_before(ontology_
     with pytest.raises(SubstrateUnavailable) as exc:
         _run(ontology_main.execute_sparql("SELECT ?s WHERE { ?s ?p ?o }"))
     assert "HTTP 500" in str(exc.value)
+    assert exc.value.failure_reason == "store_error"
 
 
 def test_A_REAL_EMPTY_RESULT_IS_STILL_AN_EMPTY_LIST(ontology_main, monkeypatch):

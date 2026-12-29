@@ -103,9 +103,19 @@ class _Graph:
             self.edges = [e for e in self.edges if not identity.items() <= e.items()]
             self.edges.append({**identity, **p["props"]})
             return _Result([{"n": 1}])
-        if "r.endpoint_url AS endpoint_url" in cypher:  # the saga's read-back
-            return _Result([e for e in self.edges if e.get("iri") == p["verb_iri"]
-                            and e["_tool_urn"] == p["tool_urn"]][:1])
+        if "properties(mesh_r) AS props" in cypher:  # the saga's read-back: edge_payloads
+            rows = []
+            for e in self.edges:
+                wanted = {"subject": e["subject"], "object": e["object"],
+                          "verb": e.get("iri"), "edge_key": e.get("_tool_urn")}
+                if p["rel_type"] is not None and e["type"] != p["rel_type"]:
+                    continue
+                if any(p[n] is not None and p[n] != v for n, v in wanted.items()):
+                    continue
+                props = {k: v for k, v in e.items() if k not in ("type", "subject", "object")}
+                rows.append({"subject": e["subject"], "verb": e.get("iri"),
+                             "object": e["object"], "key": e.get("_tool_urn"), "props": props})
+            return _Result(rows)
         return _Result()  # a count or a delete of edges that are not there
 
 

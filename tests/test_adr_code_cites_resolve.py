@@ -70,7 +70,6 @@ UNRESOLVED_PATHS = {
     "baml_shared/baml_src/routing_many.baml": "ADR-0011. On the branch lane/74-return-many, as it says.",
     "assets/ontology_assets.py": "ADR-0054. doc-tools' file, as it says.",
     "examples/mfg_trace/contracts/mfg_trace.yaml": "ADR-0070. dag-tools' file, as it says.",
-    "helm/.../configmap.yaml": "ADR-0063. A shortened path.",
     "helm/.../values.yaml": "ADR-0047. A shortened path.",
 }
 

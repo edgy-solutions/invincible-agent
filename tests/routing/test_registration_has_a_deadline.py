@@ -22,6 +22,9 @@ import agent_fleet.utils.mesh_registration as mr
 
 _REPO = Path(__file__).resolve().parents[2]
 _DL = 900.0
+#: Why a registration failed, and what of it may be said: test_the_readiness_reply_holds_no_exception_text.py.
+_WHY = RuntimeError("mint refused")
+_SAID = "an attempt failed (RuntimeError sha8="
 
 
 class _Exit:
@@ -60,7 +63,7 @@ def test_nothing_to_register_is_ready_and_never_exits(tmp_path):
 
 def test_registered_before_the_deadline_never_exits(tmp_path):
     ex = _Exit()
-    mr._record("engine-x", mr._REG_RETRYING, "boom")
+    mr._record("engine-x", mr._REG_RETRYING, mr._ATTEMPT_FAILED)
     mr._record("engine-x", mr._REG_OK)
     assert mr.registration_readiness(_at(1))[0] is True
     assert mr.check_registration_deadline(_at(_DL + 50), exit_fn=ex, termination_log=str(tmp_path / "t")) is False
@@ -69,7 +72,7 @@ def test_registered_before_the_deadline_never_exits(tmp_path):
 
 def test_retrying_just_before_the_deadline_is_not_ready_and_does_not_exit(tmp_path):
     ex = _Exit()
-    mr._record("engine-x", mr._REG_RETRYING, "mint refused")
+    mr._record("engine-x", mr._REG_RETRYING, mr._ATTEMPT_FAILED, cause=_WHY)
     now = _at(_DL - 0.001)
     ok, detail = mr.registration_readiness(now)
     assert ok is False
@@ -82,7 +85,7 @@ def test_retrying_just_before_the_deadline_is_not_ready_and_does_not_exit(tmp_pa
 def test_at_exactly_the_deadline_it_fails_loudly_once(tmp_path, caplog):
     ex = _Exit()
     log = tmp_path / "termination-log"
-    mr._record("engine-x", mr._REG_RETRYING, "mint refused")
+    mr._record("engine-x", mr._REG_RETRYING, mr._ATTEMPT_FAILED, cause=_WHY)
     assert mr.registration_status()["status"] != "failed"  # control: not failed before the deadline
     with caplog.at_level(logging.ERROR, logger="mesh_registration"):
         assert mr.check_registration_deadline(_at(_DL), exit_fn=ex, termination_log=str(log)) is True
@@ -91,9 +94,9 @@ def test_at_exactly_the_deadline_it_fails_loudly_once(tmp_path, caplog):
     # (registration_readiness reports "failed" past the deadline whatever the status says).
     assert mr.registration_status()["status"] == "failed"
     errs = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
-    assert any("engine-x" in m and "mint refused" in m for m in errs), errs
+    assert any("engine-x" in m and _SAID in m for m in errs), errs
     text = log.read_text(encoding="utf-8")
-    assert "engine-x=retrying" in text and "mint refused" in text and "900" in text
+    assert "engine-x=retrying" in text and _SAID in text and "900" in text
     ok, detail = mr.registration_readiness(_at(_DL))
     assert ok is False and detail["status"] == "failed"
     assert detail["reason"] == text
@@ -104,7 +107,7 @@ def test_at_exactly_the_deadline_it_fails_loudly_once(tmp_path, caplog):
 
 def test_a_termination_log_write_failure_is_logged_not_raised(tmp_path, caplog):
     ex = _Exit()
-    mr._record("engine-x", mr._REG_RETRYING, "mint refused")
+    mr._record("engine-x", mr._REG_RETRYING, mr._ATTEMPT_FAILED, cause=_WHY)
     with caplog.at_level(logging.ERROR, logger="mesh_registration"):
         assert mr.check_registration_deadline(
             _at(_DL), exit_fn=ex, termination_log=str(tmp_path / "no" / "such" / "dir" / "t")) is True
@@ -113,14 +116,14 @@ def test_a_termination_log_write_failure_is_logged_not_raised(tmp_path, caplog):
 
 def test_a_permanent_refusal_does_not_wait_forever_either(tmp_path, caplog):
     ex = _Exit()
-    mr._record("engine-y", mr._REG_FAILED, "manifest refused")
+    mr._record("engine-y", mr._REG_FAILED, mr._REFUSED, cause="manifest refused")
     mr._record("engine-z", mr._REG_OK)
     assert mr.registration_readiness(_at(10))[0] is False
     with caplog.at_level(logging.ERROR, logger="mesh_registration"):
         assert mr.check_registration_deadline(_at(_DL + 1), exit_fn=ex, termination_log=str(tmp_path / "t")) is True
     assert ex.calls == [1]
     msg = " ".join(r.getMessage() for r in caplog.records)
-    assert "engine-y=failed" in msg and "manifest refused" in msg and "engine-z" not in msg
+    assert "engine-y=failed" in msg and "the registrar refused it" in msg and "engine-z" not in msg
 
 
 def test_the_route_503_while_retrying_503_after_deadline_200_once_registered():
@@ -134,13 +137,13 @@ def test_the_route_503_while_retrying_503_after_deadline_200_once_registered():
         mr.mount_readiness(app)  # idempotent
         assert len([r for r in app.routes if getattr(r, "path", "") == "/readyz"]) == 1
         c = TestClient(app)
-        mr._record("engine-x", mr._REG_RETRYING, "mint refused")
+        mr._record("engine-x", mr._REG_RETRYING, mr._ATTEMPT_FAILED, cause=_WHY)
         r = c.get("/readyz")
         assert r.status_code == 503 and r.json()["detail"]["components"]["engine-x"] == "retrying"
         clock["t"] = _at(_DL + 1)
         r = c.get("/readyz")
         assert r.status_code == 503 and r.json()["detail"]["status"] == "failed"
-        assert "mint refused" in r.json()["detail"]["reason"]
+        assert _SAID in r.json()["detail"]["reason"]
         mr._record("engine-x", mr._REG_OK)
         assert c.get("/readyz").status_code == 200
         assert ex.calls == []
@@ -150,7 +153,7 @@ def test_the_route_503_while_retrying_503_after_deadline_200_once_registered():
 
 def test_the_watchdog_thread_fires_on_its_own(tmp_path, monkeypatch):
     monkeypatch.setenv("MESH_REGISTER_TERMINATION_LOG", str(tmp_path / "t"))
-    mr._record("engine-x", mr._REG_RETRYING, "mint refused")
+    mr._record("engine-x", mr._REG_RETRYING, mr._ATTEMPT_FAILED, cause=_WHY)
     fired = threading.Event()
     calls = []
 
@@ -182,7 +185,7 @@ def test_a_watchdog_started_before_registration_begins_still_fires(tmp_path, mon
     mr.start_registration_watchdog(poll_s=0.01, exit_fn=fake, clock=lambda: now[0])
     time.sleep(0.1)  # several polls with nothing recorded, before the deadline
     assert calls == []
-    mr._record("engine-x", mr._REG_RETRYING, "mint refused")
+    mr._record("engine-x", mr._REG_RETRYING, mr._ATTEMPT_FAILED, cause=_WHY)
     now[0] = _at(_DL + 1)
     assert fired.wait(1.0), "the watchdog quit before registration began and never fired"
     assert calls == [1]
@@ -353,7 +356,7 @@ def test_graph_host_ready_and_readyz_503_until_registered_and_failed_past_the_de
     monkeypatch.setattr(h, "checkpointer_readiness", lambda: (True, {"checkpointing": "memory"}))
     c = TestClient(h.app)  # no `with`: the host's lifespan (graph loading, registration) stays off
 
-    g["_record"]("engine-lg", g["_REG_RETRYING"], "mint refused")
+    g["_record"]("engine-lg", g["_REG_RETRYING"], g["_ATTEMPT_FAILED"], cause=_WHY)
     for path in ("/ready", "/readyz"):
         r = c.get(path)
         assert r.status_code == 503 and r.json()["detail"]["components"]["engine-lg"] == "retrying", (path, r.status_code, r.text)
@@ -361,7 +364,7 @@ def test_graph_host_ready_and_readyz_503_until_registered_and_failed_past_the_de
     for path in ("/ready", "/readyz"):
         r = c.get(path)
         d = r.json().get("detail") or {}
-        assert r.status_code == 503 and d.get("status") == "failed" and "mint refused" in d.get("reason", ""), (path, r.status_code, r.text)
+        assert r.status_code == 503 and d.get("status") == "failed" and _SAID in d.get("reason", ""), (path, r.status_code, r.text)
     g["_record"]("engine-lg", g["_REG_OK"])
     for path in ("/ready", "/readyz"):
         r = c.get(path)

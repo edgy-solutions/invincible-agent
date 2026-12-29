@@ -122,6 +122,12 @@ try:
 except IndexError:
     pass  # Running in CNB container — baml_client is already in /workspace/
 
+# Before the generated client: BAML prints every prompt and reply to the service log unless this runs first.
+try:
+    from utils import model_library_log  # noqa: F401
+except ImportError:
+    from agent_fleet.utils import model_library_log  # noqa: F401
+
 from baml_client.types import AgentResponse, AgentStatus, AgentTask, BPMNInterviewState, TopologyUI  # noqa: E402
 from baml_client import b  # noqa: E402
 
@@ -4356,6 +4362,12 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
 
 # Readiness waits for registration, with a deadline and a loud failure (see utils.mesh_registration).
 try:  # pragma: no cover - import path differs by runtime

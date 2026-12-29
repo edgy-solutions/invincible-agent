@@ -12,6 +12,7 @@ from iagent_mesh import Initiator
 
 from agent_fleet.ontology_service import main as eo
 from agent_fleet.utils import mesh_graph
+from agent_fleet.utils.failure_text import sha8
 from tests._helpers.verified_caller import install
 
 PERSON = "alice@example.com"
@@ -100,21 +101,24 @@ def test_an_empty_registry_is_no_provider(ask):
                      "detail": "no mesh:enumerateInstances provider is registered"}
 
 
-def test_a_failed_read_keeps_its_words_and_is_not_cached(ask, capsys):
+def test_a_failed_read_says_a_reason_and_is_not_cached(ask, capsys):
     reply, asked = ask(_Driver(raises=RuntimeError("bolt: refused")))
     assert reply == {
         "outcome": "registry_unavailable", "members": [], "count": 0,
-        "detail": "enumerate-provider discovery: RuntimeError: bolt: refused"}
+        "detail": "the provider registry could not be read: error"}
     assert asked == []
-    assert "enumerate-provider discovery failed (RuntimeError) — " in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert ("enumerate-provider discovery failed (Neo4jGraph reason=error type=RuntimeError "
+            f"sha8={sha8('bolt: refused')} setting=NEO4J_URI) — ") in printed
+    assert "bolt: refused" not in printed
     _, asked = ask(_Driver([_edge("http://a", timeout_s=5.0)]))
     assert asked == [("http://a", 5.0)]
 
 
-def test_no_driver_keeps_its_words(ask):
+def test_no_driver_says_unreachable(ask):
     reply, _ = ask(None)
     assert reply == {"outcome": "registry_unavailable", "members": [], "count": 0,
-                     "detail": "enumerate-provider discovery: no Neo4j driver is configured"}
+                     "detail": "the provider registry could not be read: unreachable"}
 
 
 def test_a_second_ask_inside_the_ttl_reads_nothing(ask):
