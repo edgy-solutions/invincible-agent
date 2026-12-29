@@ -2,33 +2,34 @@
 
 THE FAILING QUESTIONS. X-1, X-2 and X-3 asked `mesh:explain` about a class (X-1 and X-2 a schema
 description): the resolver grounded the class, and the productive-option gate then
-dropped it because no verb was found on it. `mesh:explain` serves EVERY class, but it says so
+dropped it because no verb was found on it. `mesh:explain` answers any class, but it says so
 through a declared flag, not through a verb edge on the class: its REQUIRED slot's referent,
 `mesh:Thing`, carries the Neo4j node property `universal_referent`. The verb query reads that
-flag (LEG 3 of `_FIND_COMPAT_VERBS_CYPHER`); `CLASSES_WITH_A_VERB_CYPHER` did not. So the two
-answers disagreed: one said "explain answers this class" and the other said "no verb serves it".
+flag (LEG 3 of `_FIND_COMPAT_VERBS_CYPHER`); `CLASSES_WITH_A_VERB_CYPHER` did not.
 
-THE FIX. `CLASSES_WITH_A_VERB_CYPHER` carries a third UNION leg that reads the flag the way LEG 3
-does: a flagged referent, a verb whose REQUIRED slot names it, and that verb's own edge with an
-endpoint, in the asked domains. When one such verb exists, every class counts as served,
-for BOTH questions (offer and answer).
-
-WHAT THE NEW LEG DOES NOT ADMIT. A declared `mesh:ResolvableReferent` ("lot 4") is a class that
-grounds and cannot be answered. The universal leg leaves those out, so the answer question
-(`include_referents=False`) still abstains on one; the referent leg still offers them when it is
-asked to. Without that, the flag would switch off the post-preemption check for every referent.
+THE RULING (architect, 2026-12-28). A class counts as served only through a verb marked
+universal-referent, and only in the domains where that verb is registered. So the third leg:
+  * answers the OFFER question only (`include_referents=True`, the gate). "Can this class be
+    ANSWERED?" (`include_referents=False`) keeps today's answer, and with it the post-preemption
+    abstain on a verbless class such as `fin:WBSElement`;
+  * counts a universal verb only where its registration NAMES an asked domain. A verb registered
+    with no domains (agnostic) does not count here, or the gate would drop nothing anywhere.
+    `mesh:explain` registers `domains=[]` today, so live nothing changes until its registration
+    names domains. That is the reading this file pins; the arm that pins it says so.
 
 WHAT THIS FILE CAN AND CANNOT PROVE. The store double evaluates each leg by its TEXT (the
 convention of `test_the_pool_reaches_the_universal_referent.py`): it answers a leg only when the
-statement carries that leg. The join conditions are pinned by text arms and are never EXECUTED
-here. Only a live Neo4j run closes the rest.
+statement carries that leg and the switch the leg reads. The join conditions are pinned by text
+arms and are never EXECUTED here. Only a live Neo4j run closes the rest.
 
 Run: uv run --frozen --extra agent-fleet pytest tests/routing/test_explain_serves_every_class.py -v
 """
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import sys
+import types
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -42,20 +43,24 @@ from agent_fleet.utils.mesh_graph import (  # noqa: E402
     CLASSES_WITH_A_VERB_CYPHER,
     RESOLVABLE_REFERENT_ROOT,
 )
+from tests.conftest import stub_modules  # noqa: E402
 
 _MOD_NAME = "engine_o_main__explain_serves_every_class_test"
 
 FLAG_TEST = "coalesce(ref.universal_referent, false) = true"
-REFERENT_EXEMPTION = "NOT (c)-[:subClassOf*1..5]->(:OntologyClass {uri: $referent_marker})"
+OFFER_SWITCH = "$referent_root IS NOT NULL"
+NAMED_DOMAINS = "any(d IN coalesce(r.domains, []) WHERE size($domains) = 0 OR d IN $domains)"
 
 MESH = "http://invincible-agent/mesh#"
 DOCPAGE = MESH + "DocPage"                 # explain's own registered subject
 SCHEMA_DESCRIPTION = MESH + "SchemaDescription"   # X-1 / X-2: carries no verb of its own
 DATASET = MESH + "Dataset"         # a second verbless class (X-3 dropped nine)
+WBS = "http://invincible-agent/fin#WBSElement"    # verbless, NOT a declared referent
 LOT = "http://invincible-agent/cost#Lot"          # a declared mesh:ResolvableReferent
 
-_ALL_CLASSES = (DOCPAGE, SCHEMA_DESCRIPTION, DATASET, LOT)
+_ALL_CLASSES = (DOCPAGE, SCHEMA_DESCRIPTION, DATASET, WBS, LOT)
 _REFERENTS = (LOT,)
+_ASKED = ["DATA_ENGINEERING"]
 
 
 def _legs(cypher: str) -> list[str]:
@@ -74,37 +79,40 @@ def _universal_leg(cypher: str) -> str:
 
 
 class _Store:
-    """A store holding explain (subject DocPage, required slot -> a flagged mesh:Thing),
-    two verbless classes and one declared referent.
+    """A store holding explain (subject DocPage, required slot -> a flagged mesh:Thing), three
+    verbless classes and one declared referent.
 
     `flags_thing` is whether the store's `mesh:Thing` node carries `universal_referent`.
-    `explain_domains` is explain's registration (`[]` = declared agnostic, the real one)."""
+    `explain_domains` is explain's registration. The default names the asked domain; `[]` is the
+    real registration today (declared agnostic)."""
 
     def __init__(self, *, flags_thing: bool = True, explain_domains: list | None = None):
         self.flags_thing = flags_thing
-        self.explain_domains = [] if explain_domains is None else explain_domains
+        self.explain_domains = list(_ASKED) if explain_domains is None else explain_domains
         self.calls: list[tuple[str, dict]] = []
-
-    def _in_domains(self, asked: list) -> bool:
-        verb = self.explain_domains
-        return not asked or not verb or any(d in asked for d in verb)
 
     def rows(self, cypher: str, params: dict) -> list[dict]:
         out: set[str] = set()
         legs = _legs(cypher)
-        # LEG 1: the class carries (or inherits) a verb edge of its own: only DocPage does.
-        if "MATCH (anc)-[r]->" in legs[0] and self._in_domains(params.get("domains") or []):
+        asked = params.get("domains") or []
+        verb = self.explain_domains
+        # LEG 1: the class carries (or inherits) a verb edge of its own: only DocPage does, and
+        # explain's own edge is agnostic-or-named by the first leg's rule.
+        if "MATCH (anc)-[r]->" in legs[0] and (not asked or not verb or any(d in asked for d in verb)):
             out.add(DOCPAGE)
         # LEG 2: the referent leg, switched off by a null root.
         if any("m.uri = $referent_root" in leg for leg in legs) and \
                 params.get("referent_root") == RESOLVABLE_REFERENT_ROOT:
             out.update(_REFERENTS)
-        # LEG 3: the universal leg, only if the statement carries it.
+        # LEG 3: the universal leg, as the statement spells it: its switch and its domain rule.
         uni = [leg for leg in legs if FLAG_TEST in leg]
-        if uni and self.flags_thing and self._in_domains(params.get("domains") or []):
-            exempt = REFERENT_EXEMPTION in uni[0] and \
-                params.get("referent_marker") == RESOLVABLE_REFERENT_ROOT
-            out.update(c for c in _ALL_CLASSES if not (exempt and c in _REFERENTS))
+        if uni and self.flags_thing:
+            switched_on = OFFER_SWITCH not in uni[0] or params.get("referent_root") is not None
+            named = NAMED_DOMAINS in " ".join(uni[0].split())
+            in_scope = any(not asked or d in asked for d in verb) if named else (
+                not asked or not verb or any(d in asked for d in verb))
+            if switched_on and in_scope:
+                out.update(_ALL_CLASSES)
         return [{"uri": u} for u in sorted(out)]
 
 
@@ -131,16 +139,24 @@ class _Driver:
         return _Session(self.store)
 
 
-# ── Engine O, loaded under a unique name (the convention of the LEG 3 file) ─────────────────
+# ── Engine O, loaded under a unique name, its imports doubled unconditionally ──────────────
 
 
-def _neo4j_double() -> MagicMock:
-    import types
+def _import_doubles() -> dict[str, object]:
     neo = MagicMock()
     neo.exceptions = types.ModuleType("neo4j.exceptions")
     for _x in ("ServiceUnavailable", "SessionExpired", "TransientError"):
         setattr(neo.exceptions, _x, type(_x, (Exception,), {}))
-    return neo
+    doubles: dict[str, object] = {
+        name: MagicMock() for name in (
+            "weaviate", "weaviate.classes", "weaviate.classes.query",
+            "baml_client", "baml_client.types", "baml_client.type_builder",
+            "llm_utils", "utils", "utils.weaviate_utils",
+        )
+    }
+    doubles["neo4j"] = neo
+    doubles["neo4j.exceptions"] = neo.exceptions
+    return doubles
 
 
 @pytest.fixture(scope="module")
@@ -149,38 +165,15 @@ def m():
     for _p in (str(svc_dir), str(_REPO)):
         if _p not in sys.path:
             sys.path.insert(0, _p)
-    for name in [
-        "weaviate", "weaviate.classes", "weaviate.classes.query",
-        "neo4j", "baml_client", "baml_client.types", "baml_client.type_builder",
-        "llm_utils", "utils", "utils.weaviate_utils",
-    ]:
-        sys.modules.setdefault(name, _neo4j_double() if name == "neo4j" else MagicMock())
-    sys.modules.setdefault("neo4j.exceptions", sys.modules["neo4j"].exceptions)
-
-    import importlib.util
-
-    cached = sys.modules.get(_MOD_NAME)
-    if cached is not None:
-        return cached
-    spec = importlib.util.spec_from_file_location(_MOD_NAME, svc_dir / "main.py")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[_MOD_NAME] = mod
-    try:
-        spec.loader.exec_module(mod)
-    except Exception:
-        sys.modules.pop(_MOD_NAME, None)
-        raise
-    return mod
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _put_the_loaded_module_back():
-    saved = (_MOD_NAME in sys.modules, sys.modules.get(_MOD_NAME))
-    yield
-    if saved[0]:
-        sys.modules[_MOD_NAME] = saved[1]
-    else:
-        sys.modules.pop(_MOD_NAME, None)
+    with stub_modules(_import_doubles()):
+        spec = importlib.util.spec_from_file_location(_MOD_NAME, svc_dir / "main.py")
+        mod = importlib.util.module_from_spec(spec)
+        try:
+            sys.modules[_MOD_NAME] = mod
+            spec.loader.exec_module(mod)
+            yield mod
+        finally:
+            sys.modules.pop(_MOD_NAME, None)
 
 
 def _served(m, monkeypatch, store: _Store, domains: list, include_referents: bool) -> frozenset:
@@ -189,68 +182,97 @@ def _served(m, monkeypatch, store: _Store, domains: list, include_referents: boo
     return asyncio.run(m._served_class_uris(domains, include_referents=include_referents))
 
 
-# ── the failing questions, reproduced ──────────────────────────────────────────────────────
+def _unanswerable(m, monkeypatch, store: _Store, uri: str, domains: list) -> bool:
+    monkeypatch.setattr(m, "_NEO4J_DRIVER", _Driver(store))
+    monkeypatch.setattr(m, "_SERVED_CACHE", {})
+    return asyncio.run(m._preempted_subject_is_unanswerable(uri, domains))
+
+
+# ── the failing questions: the OFFER question admits them ──────────────────────────────────
 
 
 @pytest.mark.parametrize("subject", [SCHEMA_DESCRIPTION, DATASET], ids=["X-1_X-2", "X-3"])
 def test_the_offer_question_serves_a_class_explain_can_answer(m, monkeypatch, subject):
-    """X-1/X-2/X-3: the gate asked "may the resolver offer this class?" and said no."""
-    served = _served(m, monkeypatch, _Store(), ["DATA_ENGINEERING"], include_referents=True)
+    """X-1/X-2/X-3: the gate asked "may the resolver offer this class?" and said no. With explain
+    registered in the asked domain it says yes, and only the offer question was widened."""
+    served = _served(m, monkeypatch, _Store(), _ASKED, include_referents=True)
     assert subject in served, (
-        f"{subject} is not in the served set although mesh:explain, whose required slot names a "
-        f"flagged universal referent, answers every class: {sorted(served)}"
+        f"{subject} is not in the served set although mesh:explain, registered in {_ASKED} with a "
+        f"required slot naming a flagged universal referent, answers any class: {sorted(served)}"
     )
 
 
-def test_the_answer_question_serves_it_too_and_preemption_does_not_abstain(m, monkeypatch):
-    """The post-preemption check asks "can this class be answered?". explain can."""
-    store = _Store()
-    served = _served(m, monkeypatch, store, ["DATA_ENGINEERING"], include_referents=False)
-    assert SCHEMA_DESCRIPTION in served
-    monkeypatch.setattr(m, "_SERVED_CACHE", {})
-    assert asyncio.run(
-        m._preempted_subject_is_unanswerable(SCHEMA_DESCRIPTION, ["DATA_ENGINEERING"])
-    ) is False
+# ── the ANSWER question keeps today's answer ───────────────────────────────────────────────
 
 
-# ── the protections that must hold ─────────────────────────────────────────────────────────
+def test_the_answer_question_is_unchanged_by_the_universal_verb(m, monkeypatch):
+    """Strict question, flagged Thing or not: the same set. Only the class's own verbs count."""
+    with_flag = _served(m, monkeypatch, _Store(), _ASKED, include_referents=False)
+    without = _served(m, monkeypatch, _Store(flags_thing=False), _ASKED, include_referents=False)
+    assert with_flag == without == frozenset({DOCPAGE})
 
 
-def test_control_with_no_flagged_referent_a_verbless_class_is_not_served(m, monkeypatch):
-    """The gate still drops a class no verb serves when nothing declares itself universal."""
-    served = _served(m, monkeypatch, _Store(flags_thing=False), ["DATA_ENGINEERING"], True)
-    assert served == frozenset({DOCPAGE, LOT})
-    assert SCHEMA_DESCRIPTION not in served
-
-
-def test_a_universal_verb_outside_the_asked_domains_serves_nothing(m, monkeypatch):
-    """A universal verb registered in other domains does not make a class served here."""
-    store = _Store(explain_domains=["DOCS"])
-    served = _served(m, monkeypatch, store, ["FINANCE"], include_referents=True)
-    assert SCHEMA_DESCRIPTION not in served
+@pytest.mark.parametrize("subject", [WBS, SCHEMA_DESCRIPTION], ids=["WBSElement", "SchemaDescription"])
+def test_a_verbless_class_nobody_declared_a_referent_still_abstains(m, monkeypatch, subject):
+    """The post-preemption check: `fin:WBSElement` carries no verb, so a phone-book match onto it
+    still abstains, though explain could say what a WBS element IS."""
+    assert _unanswerable(m, monkeypatch, _Store(), subject, _ASKED) is True
 
 
 def test_a_declared_referent_is_still_unanswerable(m, monkeypatch):
-    """"lot 4" grounds and cannot be answered. The universal leg must not change that."""
-    served = _served(m, monkeypatch, _Store(), ["DATA_ENGINEERING"], include_referents=False)
-    assert LOT not in served
-    monkeypatch.setattr(m, "_SERVED_CACHE", {})
-    assert asyncio.run(m._preempted_subject_is_unanswerable(LOT, ["DATA_ENGINEERING"])) is True
+    """"lot 4" grounds and cannot be answered."""
+    assert _unanswerable(m, monkeypatch, _Store(), LOT, _ASKED) is True
+
+
+def test_a_class_with_its_own_verb_is_still_answerable(m, monkeypatch):
+    """Control for the two arms above: the check can say no."""
+    assert _unanswerable(m, monkeypatch, _Store(), DOCPAGE, _ASKED) is False
+
+
+# ── the domain clause: only where the verb is registered ───────────────────────────────────
+
+
+def test_a_universal_verb_registered_elsewhere_serves_nothing_here(m, monkeypatch):
+    served = _served(m, monkeypatch, _Store(explain_domains=["DOCS"]), ["FINANCE"], True)
+    assert SCHEMA_DESCRIPTION not in served and WBS not in served
+
+
+def test_a_universal_verb_registered_here_serves_here(m, monkeypatch):
+    served = _served(m, monkeypatch, _Store(explain_domains=["DOCS"]), ["DOCS", "FINANCE"], True)
+    assert SCHEMA_DESCRIPTION in served
+
+
+def test_an_agnostic_universal_verb_widens_nothing(m, monkeypatch):
+    """THE READING THIS PR TAKES OF "only in the domains where that verb is registered": a verb
+    registered with `domains=[]` names no domain, so it serves no class through this leg. This is
+    explain's registration today. Under the other reading (agnostic = every domain) this arm
+    flips, and the gate drops nothing in any domain."""
+    served = _served(m, monkeypatch, _Store(explain_domains=[]), ["FINANCE"], True)
+    assert served == frozenset({DOCPAGE, LOT})
+
+
+def test_control_with_no_flagged_referent_a_verbless_class_is_not_offered(m, monkeypatch):
+    served = _served(m, monkeypatch, _Store(flags_thing=False), _ASKED, True)
+    assert served == frozenset({DOCPAGE, LOT})
 
 
 def test_a_declared_referent_is_still_offered(m, monkeypatch):
-    served = _served(m, monkeypatch, _Store(), ["DATA_ENGINEERING"], include_referents=True)
+    served = _served(m, monkeypatch, _Store(flags_thing=False), _ASKED, include_referents=True)
     assert LOT in served
 
 
-def test_the_exemption_marker_is_sent_for_both_questions(m, monkeypatch):
+# ── what the caller sends ──────────────────────────────────────────────────────────────────
+
+
+def test_the_answer_question_sends_the_null_root_that_switches_the_leg_off(m, monkeypatch):
     store = _Store()
     _served(m, monkeypatch, store, ["D"], include_referents=True)
     _served(m, monkeypatch, store, ["D"], include_referents=False)
-    assert [p.get("referent_marker") for _, p in store.calls] == [RESOLVABLE_REFERENT_ROOT] * 2
+    assert [p.get("referent_root") for _, p in store.calls] == [RESOLVABLE_REFERENT_ROOT, None]
+    assert all("referent_marker" not in p for _, p in store.calls)
 
 
-# ── the statement text: the leg reads the flag as LEG 3 does ───────────────────────────────
+# ── the statement text ─────────────────────────────────────────────────────────────────────
 
 
 def _flat(text: str) -> str:
@@ -264,20 +286,15 @@ def test_the_universal_leg_joins_the_verb_on_its_required_slot():
     assert "r.iri = p.verb_iri AND r._tool_urn = p._tool_urn" in leg
 
 
-def test_the_universal_leg_requires_an_endpoint_and_the_asked_domains():
+def test_the_universal_leg_requires_an_endpoint_and_a_named_domain():
     leg = _flat(_universal_leg(CLASSES_WITH_A_VERB_CYPHER))
     assert "coalesce(r.endpoint_url, '') <> ''" in leg
-    assert "any(d IN r.domains WHERE d IN $domains)" in leg
+    assert NAMED_DOMAINS in leg
+    assert "coalesce(r.domains, []) = []" not in leg, "an agnostic verb must not count here"
 
 
-def test_the_universal_leg_leaves_declared_referents_out():
-    assert REFERENT_EXEMPTION in _universal_leg(CLASSES_WITH_A_VERB_CYPHER)
-
-
-def test_the_universal_leg_is_not_switched_by_the_referent_root():
-    """Both questions get it: the leg must not depend on `$referent_root`, whose null is the
-    referent leg's switch."""
-    assert "$referent_root" not in _universal_leg(CLASSES_WITH_A_VERB_CYPHER)
+def test_the_universal_leg_is_switched_by_the_referent_root():
+    assert OFFER_SWITCH in _universal_leg(CLASSES_WITH_A_VERB_CYPHER)
 
 
 def test_the_leg_reads_the_same_flag_as_the_verb_query():

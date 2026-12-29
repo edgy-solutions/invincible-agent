@@ -141,12 +141,21 @@ ORDER BY label
 #:
 #: THE THIRD LEG IS THE UNIVERSAL REFERENT, read as LEG 3 of Engine O's `_FIND_COMPAT_VERBS_CYPHER`
 #: reads it: a referent flagged `universal_referent`, a verb whose REQUIRED slot names it, and that
-#: verb's own edge with an endpoint, in the asked domains. One such verb (`mesh:explain`) answers
-#: every class, so every class counts as served, for both questions. Without it the two queries
-#: disagreed: the verb query offered explain for a class this one called unserved, and the gate
-#: dropped the class first (thirty-run rows X-1, X-2, X-3). It leaves declared referents out
-#: (`$referent_marker`, always sent), so "can this be answered?" still says no to "lot 4"; the
-#: second leg still offers them when asked. It does not read `$referent_root`, the second leg's switch.
+#: verb's own edge with an endpoint, REGISTERED IN A DOMAIN THE CALLER ASKED IN. When one such verb
+#: exists, every class may be OFFERED. Without it the gate dropped a class the verb query would have
+#: routed to explain (thirty-run rows X-1, X-2, X-3).
+#:
+#: A VERB REGISTERED WITH NO DOMAINS DOES NOT COUNT HERE, unlike the first leg (architect's ruling,
+#: 2026-12-28: "only in the domains where that verb is registered"). An agnostic universal verb
+#: would serve every class in every domain, and the productive-option gate would then drop nothing
+#: anywhere. `mesh:explain` registers `domains=[]` today, so this leg admits nothing live until its
+#: registration names the domains it is to serve; that is a registration decision, not this query's.
+#:
+#: IT ANSWERS THE OFFER QUESTION ONLY, and the null root switches it off exactly as it switches the
+#: second leg. "Can this class be ANSWERED?" keeps today's answer: a class no verb of its own serves
+#: is still unanswerable there, so the post-preemption abstain (`fin:WBSElement`), the recall
+#: non-evidence check and the phone-book fallback stay as they were. explain answering "what is a
+#: WBS element?" is not the same as anything answering "what did WBS element 4 cost?".
 CLASSES_WITH_A_VERB_CYPHER = """
 MATCH (c:OntologyClass)-[:subClassOf*0..5]->(anc:OntologyClass)
 MATCH (anc)-[r]->(:OntologyClass)
@@ -164,22 +173,18 @@ WHERE m.uri = $referent_root
 RETURN DISTINCT c.uri AS uri
 UNION
 MATCH (ref:OntologyClass)
-WHERE coalesce(ref.universal_referent, false) = true
+WHERE $referent_root IS NOT NULL
+  AND coalesce(ref.universal_referent, false) = true
 MATCH (vsubj:OntologyClass)-[p:PARAMETERISED_BY]->(ref)
 WHERE coalesce(p.required, false) = true
   AND p.verb_iri IS NOT NULL AND p._tool_urn IS NOT NULL
 MATCH (vsubj)-[r]->(:OntologyClass)
 WHERE r.iri = p.verb_iri AND r._tool_urn = p._tool_urn
   AND coalesce(r.endpoint_url, '') <> ''
-  AND (
-    size($domains) = 0
-    OR coalesce(r.domains, []) = []
-    OR any(d IN r.domains WHERE d IN $domains)
-  )
+  AND any(d IN coalesce(r.domains, []) WHERE size($domains) = 0 OR d IN $domains)
 WITH count(r) AS universal_verbs
 WHERE universal_verbs > 0
 MATCH (c:OntologyClass)
-WHERE NOT (c)-[:subClassOf*1..5]->(:OntologyClass {uri: $referent_marker})
 RETURN DISTINCT c.uri AS uri
 """
 
@@ -581,9 +586,8 @@ class Neo4jGraph:
             domains=scoped,
             # THE NULL ROOT IS THE SWITCH. `False` must not merely omit referents from a
             # post-filter; it must ask a different question of the graph.
+            # It switches the universal leg off too: that leg answers the offer question only.
             referent_root=RESOLVABLE_REFERENT_ROOT if include_referents else None,
-            # The universal leg's exemption, sent for BOTH questions: it is not a switch.
-            referent_marker=RESOLVABLE_REFERENT_ROOT,
         )
 
     def operable_subjects(self, initiator: Initiator, domain: Optional[str]) -> MeshResult:
