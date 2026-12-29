@@ -2070,6 +2070,29 @@ def _call_engine_a_fallback(
         ),
     }
 
+    # ── THE ROUTER'S OWN REASON TRAVELS, AS IT WAS WRITTEN ─────────────────────────────
+    #
+    # `fallback_reason` above is ADR-0008's CATEGORY: it says only that this was a coverage
+    # gap, and every early exit -- subject_unknown, instance_not_found, no_compatible_verbs,
+    # domain_scope_excluded -- arrives here as "no_predicate_matched". The router knew which
+    # of the four it was, and Engine O usually said why in a sentence ("you named X, no
+    # provider knows it"). Neither reached Engine A, so the fallback could only ever answer
+    # as if nothing was known.
+    #
+    # THEY TRAVEL VERBATIM, BESIDE THE CATEGORY, NOT IN PLACE OF IT (fault i, part a, ruled
+    # 2026-12-28: "the router's real reason and Engine O's message travel to the fallback
+    # unchanged. No other change."). `fallback_reason` keeps its value, so Engine A's
+    # preamble and the `predicate_fallback_total` counter read exactly what they read before.
+    # Nothing here is mapped, shortened or defaulted: a value the router did not set is
+    # absent, never "", because an empty reason would claim the router gave one.
+    #   router_reason  -- telemetry `fallback_reason`, the router's closed-vocabulary code
+    #   router_message -- telemetry `subject_reasoning`, Engine O's sentence for the subject
+    for _key, _tele_key in (("router_reason", "fallback_reason"),
+                            ("router_message", "subject_reasoning")):
+        _val = (telemetry or {}).get(_tele_key)
+        if _val is not None:
+            payload[_key] = _val
+
     # ── THE RESOLUTION TRAVELS, OR ENGINE A RE-RESOLVES IT WRONG ────────────────────────
     #
     # MEASURED ON THE WORK CLUSTER 2026-09-08. "make me a portfolio canvas" resolved to
