@@ -2,6 +2,7 @@
 
 Page B (`docs/architecture/manuals-and-playbooks-read-side.md` §5, step 3). `utils/fixed_walks.py`
 walks, `utils/piece_graph.py` reads, and this module supplies the person, the gate and the answer.
+An entry that is an S1000D data module is read by `utils/module_graph.py`, as the graph stores it today.
 OFF (the default): the route answers 404 and asks neither the store nor the authorizer. No model
 writes, picks or reads anything here, and nothing about the route is registered or offered.
 
@@ -17,12 +18,16 @@ withheld entry is refused whole, and not shown in part.
 EACH WALK SAYS HOW LONG IT TOOK, in one `[Engine E WALK]` log line: the whole of it, the store's part
 and the authorizer's part. It names no person, piece or document, and a refusal does not say why.
 
+A DATA MODULE'S ANSWER SAYS WHAT IT CANNOT SHOW, in `notes`: fixed sentences, the same for every module.
+None of them may call a piece reviewed or approved (saf, 2026-12-28). It came from the markup, no more.
+
 THE NOTICE IS FOR THE READER and never goes into a model's input (page B §4). It is its own key.
 
 BEFORE THE SWITCH GOES ON:
   1. `walk` reaches sub-steps. Until it does, the switch stays off whatever it is set to: a procedure
      served without its sub-steps reads exactly like one that has none.
   2. The writer's names are ruled and checked against `piece_graph.EDGES`. No store holds a piece yet.
+     Data modules do not wait for this.
   3. The review ledger is read here. Until then a piece that needs review is withheld (see
      `_ledger_status`).
   4. The person the walk reads for is the verified caller.
@@ -46,12 +51,16 @@ try:
     from tools import get_neo4j_driver, read_rows
     from utils.failure_text import failure
     from utils.fixed_walks import ASPECTS, Gate, Piece, StepView, WalkResult, walk
+    from utils.markup_sources import markup_source
+    from utils.module_graph import DataModuleGraph
     from utils.piece_graph import NOT_REQUIRED, Neo4jPieceGraph, PieceReadFailed, PieceShapeError
 except ImportError:
     from agent_fleet.neo4j_expert.service import _can_read_document
     from agent_fleet.neo4j_expert.tools import get_neo4j_driver, read_rows
     from agent_fleet.utils.failure_text import failure
     from agent_fleet.utils.fixed_walks import ASPECTS, Gate, Piece, StepView, WalkResult, walk
+    from agent_fleet.utils.markup_sources import markup_source
+    from agent_fleet.utils.module_graph import DataModuleGraph
     from agent_fleet.utils.piece_graph import (
         NOT_REQUIRED, Neo4jPieceGraph, PieceReadFailed, PieceShapeError)
 
@@ -72,7 +81,7 @@ print(
     flush=True,
 )
 
-#: How long the database may spend on one read. Every read is one hop from one id.
+#: How long the database may spend on one read. Every read starts from one id.
 _READ_S = 5.0
 
 CALLER_REQUIRED = "A manual walk reads on a person's behalf, and this request names no caller (user_email)."
@@ -83,6 +92,19 @@ STORE_OUT = "The manual store did not answer with something that can be shown."
 #: A piece's id begins with its document's, so an entry that passes has a document that passes.
 _ASKABLE = re.compile(r"\S{1,256}")
 
+_FROM_MARKUP = "This is the data module's own text, read from its markup."
+_INSIDE_STEPS = "Sub-steps, and warnings written inside a step, are in that step's text and are not listed separately."
+_NO_ISOLATION = "Fault-isolation steps are not listed."
+_WHOLE_PROCEDURE = ("The tools are for the whole procedure, not for a single step. "
+                    "One the module names without a part number is not listed.")
+MODULE_NOTES = {
+    "steps": [_FROM_MARKUP, _INSIDE_STEPS, _NO_ISOLATION],
+    "tools": [_FROM_MARKUP, _WHOLE_PROCEDURE, _INSIDE_STEPS],
+    "warnings": [_FROM_MARKUP, "A warning written inside a step is not listed separately. It is in that step's text."],
+    "contents": [_FROM_MARKUP, _INSIDE_STEPS, _WHOLE_PROCEDURE, _NO_ISOLATION,
+                 "Figures, parts and the other modules it refers to are not listed."],
+}
+
 
 class ManualWalkRequest(BaseModel):
     aspect: str
@@ -90,15 +112,15 @@ class ManualWalkRequest(BaseModel):
     user_email: str = ""
 
 
-class _EntriesFirst(Neo4jPieceGraph):
-    """The reader, which reads and asks about EVERY entry before it answers for one.
+class _EntriesFirst:
+    """The readers, which read and ask about EVERY entry before one is answered for.
 
-    Until `opened` it shows nothing around an entry, so a walk over it settles the entries by the
+    An entry's id says which store shape it is in, and either costs one read. Until `opened` it shows nothing around an entry, so a walk over it settles the entries by the
     walk's own rules (there, readable, reviewed, of the right kind) and reads no further.
     """
 
     def __init__(self, *, entry_ids: list[str], ask, **reader) -> None:
-        super().__init__(**reader)
+        self._pieces, self._modules = Neo4jPieceGraph(**reader), DataModuleGraph(**reader)
         self._entry_ids, self._ask = entry_ids, ask
         self._entries: dict[str, Piece | None] = {}
         self.opened = False
@@ -111,7 +133,7 @@ class _EntriesFirst(Neo4jPieceGraph):
     def _entry(self, piece_id: str) -> Piece | None:
         """A broken entry is a missing one: its shape is not the caller's to learn."""
         try:
-            piece = super().get(piece_id)
+            piece = self._reader(piece_id).get(piece_id)
         except PieceShapeError as exc:
             print(f"[Engine E] a manual walk's entry is not a piece: {failure(exc)}")
             piece = None
@@ -119,8 +141,14 @@ class _EntriesFirst(Neo4jPieceGraph):
         self._ask(piece_id if piece is None or piece.source is None else piece.source)
         return piece
 
-    def _neighbours(self, piece_id: str, relation: str, *, into: bool) -> list[Piece]:
-        return super()._neighbours(piece_id, relation, into=into) if self.opened else []
+    def _reader(self, entry_id: str) -> Neo4jPieceGraph | DataModuleGraph:
+        return self._pieces if markup_source(entry_id) is None else self._modules
+
+    def out(self, piece_id: str, relation: str) -> list[Piece]:
+        return self._reader(self._entry_ids[0]).out(piece_id, relation) if self.opened else []
+
+    def into(self, piece_id: str, relation: str) -> list[Piece]:
+        return self._reader(self._entry_ids[0]).into(piece_id, relation) if self.opened else []
 
 
 class _Times:
@@ -184,6 +212,7 @@ def _reply(result: WalkResult) -> dict:
             "warning_withheld": result.notice.warning_withheld,
             "value_contested": result.notice.value_contested,
         },
+        "notes": list(MODULE_NOTES.get(result.aspect, ())) if any(map(markup_source, result.entries)) else [],
     }
 
 
