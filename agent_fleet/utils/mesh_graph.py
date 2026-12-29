@@ -90,16 +90,15 @@ NOT_OFFERED_CYPHER = (
     "RETURN DISTINCT r.iri AS verb_iri"
 )
 
-#: `labels_for`'s one statement: the input-declared label read in `main.py`, held equal by test.
+#: `labels_for`'s one statement.
 LABELS_FOR_CYPHER = (
     "MATCH (c:OntologyClass) WHERE c.uri IN $uris RETURN c.uri AS uri, c.label AS label"
 )
 
-#: `verbs_for`'s one statement: LEG 1 (coverage) of `main.py`'s `_FIND_COMPAT_VERBS_CYPHER`, the
-#: route's own rule, so the route can move onto this method without changing an answer. The
-#: conformance test holds the two equal with comments stripped; `main.py` keeps the commentary.
-#: Returns the row SDK 0.9.8 declares for `verbs_for`, all fourteen fields, `verb_local` not
-#: `verb_type`.
+#: `verbs_for`'s first leg: LEG 1 (coverage) of `main.py`'s `_FIND_COMPAT_VERBS_CYPHER`, the
+#: route's own rule. The conformance test holds the two equal with comments stripped; `main.py`
+#: keeps the commentary. Returns the row SDK 0.9.8 declares for `verbs_for`, all fourteen fields,
+#: `verb_local` not `verb_type`.
 VERBS_FOR_CYPHER = """
 MATCH (start:OntologyClass {uri: $subject_uri})
 MATCH (start)-[:subClassOf*0..$MAXHOPS$]->(scope:OntologyClass)
@@ -123,6 +122,65 @@ RETURN DISTINCT
     coalesce(r.slots, '[]')       AS slots,
     length(shortestPath((start)-[:subClassOf*0..$MAXHOPS$]->(scope))) AS hops,
     'subject'                     AS compatibility
+"""
+
+#: LEGs 2 (parameterisation) and 3 (universal referent) of `main.py`'s `_FIND_COMPAT_VERBS_CYPHER`,
+#: comments stripped. `verbs_for` runs LEG 1 and these as ONE statement, which is the statement
+#: the route runs with its switch off, BUT FOR ONE DECLARED LINE: LEG 3 admits a verb on the
+#: referent's flag, with no walk from the subject, so there is no distance to report and its
+#: `hops` is `null` here (ruled 2026-12-12). The route's own text writes its ranking sentinel on
+#: that line, and the route maps this method's `None` to that sentinel where it takes the rows.
+#: The conformance test holds the rest equal to the route's text and names the one difference;
+#: `main.py` keeps the commentary and the measurements behind each leg.
+VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER = """
+MATCH (start:OntologyClass {uri: $subject_uri})
+MATCH (start)-[:subClassOf*0..$MAXHOPS$]->(ref:OntologyClass)
+MATCH (vsubj:OntologyClass)-[p:PARAMETERISED_BY]->(ref)
+WHERE coalesce(p.required, false) = true
+  AND p.verb_iri IS NOT NULL AND p._tool_urn IS NOT NULL
+MATCH (vsubj)-[r]->(o:OntologyClass)
+WHERE r.iri = p.verb_iri AND r._tool_urn = p._tool_urn
+  AND coalesce(r.endpoint_url, '') <> ''
+RETURN DISTINCT
+    r.iri                         AS verb_iri,
+    type(r)                       AS verb_local,
+    vsubj.uri                     AS input_uri,
+    o.uri                         AS output_uri,
+    r.endpoint_url                AS endpoint_url,
+    r.owner_persona               AS owner_persona,
+    coalesce(r.domains, [])       AS domains,
+    r.cost_class                  AS cost_class,
+    coalesce(r.requires_human_approval, false) AS requires_human_approval,
+    r.arity                       AS arity,
+    r.required_args               AS required_args,
+    coalesce(r.slots, '[]')       AS slots,
+    length(shortestPath((start)-[:subClassOf*0..$MAXHOPS$]->(ref))) AS hops,
+    'referent'                    AS compatibility
+UNION ALL
+MATCH (start:OntologyClass {uri: $subject_uri})
+MATCH (ref:OntologyClass)
+WHERE coalesce(ref.universal_referent, false) = true
+MATCH (vsubj:OntologyClass)-[p:PARAMETERISED_BY]->(ref)
+WHERE coalesce(p.required, false) = true
+  AND p.verb_iri IS NOT NULL AND p._tool_urn IS NOT NULL
+MATCH (vsubj)-[r]->(o:OntologyClass)
+WHERE r.iri = p.verb_iri AND r._tool_urn = p._tool_urn
+  AND coalesce(r.endpoint_url, '') <> ''
+RETURN DISTINCT
+    r.iri                         AS verb_iri,
+    type(r)                       AS verb_local,
+    vsubj.uri                     AS input_uri,
+    o.uri                         AS output_uri,
+    r.endpoint_url                AS endpoint_url,
+    r.owner_persona               AS owner_persona,
+    coalesce(r.domains, [])       AS domains,
+    r.cost_class                  AS cost_class,
+    coalesce(r.requires_human_approval, false) AS requires_human_approval,
+    r.arity                       AS arity,
+    r.required_args               AS required_args,
+    coalesce(r.slots, '[]')       AS slots,
+    null                          AS hops,
+    'universal'                   AS compatibility
 """
 
 OPERABLE_SUBJECTS_CYPHER = """
@@ -406,6 +464,20 @@ class Neo4jGraph:
         without this method stops satisfying it on the day the pin moves.
         """
         self._require_person(initiator, "graph.class_edges")
+        return self.class_edges_for_nobody(uris, ancestors_of=ancestors_of, max_hops=max_hops)
+
+    def class_edges_for_nobody(
+        self, uris: Sequence[str], *, ancestors_of: str | None = None, max_hops: int = 8,
+    ) -> MeshResult:
+        """`class_edges` for a caller who has no identity: the fleet's own read, for a route that
+        answers an anonymous caller.
+
+        saf's gate ruling 1: no `Initiator` is ever built for nobody, and there is no sentinel
+        subject. The read runs as the fleet, and the ROUTE asks `can_view` with no grants about
+        every class before it leaves. The SDK admits no service to `class_edges`, so this takes no
+        identity and is not part of `MeshGraph`. Its callers are a closed list, held by
+        `tests/test_decision_subgraph.py`.
+        """
         if isinstance(uris, str):
             # The SDK's contract names ValueError for this too.
             raise ValueError("class_edges: uris must be a sequence of uris, not one str")  # noqa: TRY004
@@ -454,7 +526,7 @@ class Neo4jGraph:
         """Labels of `OntologyClass` nodes (SDK 0.9.34). Rows are `{"uri", "label"}`.
 
         A URI that is not a class, or a class with no label, yields no row and is never echoed.
-        An empty `uris` raises `ValueError` before any read. No route calls this yet.
+        An empty `uris` raises `ValueError` before any read.
         """
         self._admit(initiator, "labels_for")
         asked = [str(u) for u in uris if u]
@@ -474,12 +546,17 @@ class Neo4jGraph:
         """Predicates that can operate on `subject`, walking the ancestor chain.
 
         **THE ROUTE'S ROW, AND THE ROUTE'S WALK.** SDK 0.9.8 widened this method's row to the
-        fourteen fields `/find_compatible_verbs` returns. This used to read `ancestors` first and
-        then the edges, and answered four fields with `verb_type`; it now runs `VERBS_FOR_CYPHER`,
-        which is that route's LEG 1 statement, so `hops` is the same shortest-path distance and the
-        route can read LEG 1 here without changing an answer. One statement, so the walk failing
+        fourteen fields `/find_compatible_verbs` returns. `VERBS_FOR_CYPHER` is that route's LEG 1,
+        so `hops` is the same shortest-path distance. One statement, so the walk failing
         and the edge read failing are one `failed`, never an empty list: the silent narrowing the
         `ancestors` docstring refuses is still refused.
+
+        **ALL THREE LEGS, ONE STATEMENT.** LEG 1 (coverage, `compatibility` `'subject'`), LEG 2
+        (parameterisation, `'referent'`) and LEG 3 (universal referent, `'universal'`) are joined
+        with `UNION ALL` and sent once, as the route sends them with its switch off. A LEG 3 row was
+        admitted by the referent's flag, with no walk, and reports `hops` as `None`: absence, never
+        a number a caller could sort or compare. The caller dedupes across legs; this method
+        returns the rows as the store gives them, in leg order.
 
         **AS THE STORE HOLDS IT.** `required_args` comes back as the relationship carries it, which
         for some registrars is a comma-joined string; the route folds that into a list, as it
@@ -489,7 +566,9 @@ class Neo4jGraph:
         lo, hi = PATH_HOP_BOUNDS
         if not isinstance(max_hops, int) or isinstance(max_hops, bool) or not lo <= max_hops <= hi:
             return MeshResult.failed(f"verbs_for: max_hops must be an int in [{lo}, {hi}]")
-        cypher = VERBS_FOR_CYPHER.replace("$MAXHOPS$", str(max_hops))
+        cypher = (
+            VERBS_FOR_CYPHER.rstrip("\n") + "\nUNION ALL" + VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER
+        ).replace("$MAXHOPS$", str(max_hops))
         return self._read("verbs_for", cypher, subject_uri=subject)
 
     def classes_with_a_verb(
@@ -522,9 +601,17 @@ class Neo4jGraph:
         and a caller taking the wrong default looks correct. The day someone declares a referent —
         which the ruling says is the RIGHT thing to do — the wrong default silently stops abstaining,
         and nothing goes red. Doing the correct thing would disable the protection.
+
+        **A BLANK DOMAIN MATCHES NOTHING.** A list of only blank names is `empty`, and the store is
+        not asked. No list, or an empty one, is every domain (saf, 2026-12-25).
         """
         self._admit(initiator, "classes_with_a_verb")
-        scoped = [d.upper() for d in (domains or []) if d]
+        sent = list(domains or [])
+        scoped = [d.upper() for d in sent if d and d.strip()]
+        if sent and not scoped:
+            # Only blank names. `[]` means every domain, so this list is never sent on as `[]`.
+            self._report("classes_with_a_verb: not read, reason=blank_domains")
+            return MeshResult.empty()
         return self._read(
             "classes_with_a_verb",
             CLASSES_WITH_A_VERB_CYPHER,
@@ -534,13 +621,18 @@ class Neo4jGraph:
             referent_root=RESOLVABLE_REFERENT_ROOT if include_referents else None,
         )
 
-    def operable_subjects(self, initiator: Initiator, domain: str) -> MeshResult:
+    def operable_subjects(self, initiator: Initiator, domain: Optional[str]) -> MeshResult:
         """Classes carrying at least one registered verb, domain-scoped.
 
         Filtered for THIS initiator — which is why identity is an argument rather than ambient.
+
+        `None` is every domain. A blank name matches nothing, and the store is not asked.
         """
         self._require_person(initiator, "operable_subjects")
-        return self._read("operable_subjects", OPERABLE_SUBJECTS_CYPHER, domain=domain or None)
+        if domain is not None and not domain.strip():
+            self._report("operable_subjects: not read, reason=blank_domains")
+            return MeshResult.empty()
+        return self._read("operable_subjects", OPERABLE_SUBJECTS_CYPHER, domain=domain)
 
     def edge(self, initiator: Initiator, subject: str, verb: str) -> MeshResult:
         """Resolve one predicate edge, cheapest by cost class."""

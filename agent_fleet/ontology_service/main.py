@@ -565,9 +565,11 @@ except ImportError:  # pragma: no cover - import path differs by runtime
 try:
     from utils.failure_text import (  # type: ignore[no-redef]
         STORE_ERROR, failure, failure_reason, read_failure, read_reason, sha8)
+    from utils.uncaught import UncaughtFailure  # type: ignore[no-redef]
 except ImportError:
     from agent_fleet.utils.failure_text import (
         STORE_ERROR, failure, failure_reason, read_failure, read_reason, sha8)
+    from agent_fleet.utils.uncaught import UncaughtFailure
 _failure_log = logging.getLogger(__name__)
 
 
@@ -803,6 +805,10 @@ async def execute_sparql(
     listed domain's two graphs (vocabulary + instances) rather than one domain's pair. Passing
     only `domain` (the pre-existing call shape) is untouched byte-for-byte: `domains=None`/`[]`
     falls straight back to the single-domain path below.
+
+    A NAME THAT WAS SENT IS NEVER REPLACED. One that is blank, or has no letter or digit in it, names
+    no graph: beside a real name it is dropped, and alone it returns `[]` with no store asked (saf,
+    2026-12-25). `domain` left out, or None, is the documented default.
     """
     # Scope to the named graph the reproducible ingest actually writes:
     # doc-tools ontology_assets.py PUTs each domain's ontology to
@@ -834,11 +840,14 @@ async def execute_sparql(
     # `domains` extends this same union across MULTIPLE domains in one query (e.g. the caller's
     # domain plus MESH) — each domain sanitised the SAME way `domain` always was, so a caller
     # passing one name via either parameter gets byte-identical graph scoping.
-    _dom_list = [d for d in (domains or []) if d] or [domain or "MAINTENANCE"]
+    _dom_list = list(domains or []) or ["MAINTENANCE" if domain is None else domain]
     _sanitised_doms = [
-        "".join(c for c in (d or "") if c.isalnum() or c == "_") or "MAINTENANCE"
-        for d in _dom_list
+        "".join(c for c in d if c.isalnum() or c == "_")
+        for d in _dom_list if any(c.isalnum() for c in d or "")
     ]
+    if not _sanitised_doms:
+        print("[Engine O] execute_sparql: not read, reason=blank_domains")
+        return []
     _graph_uris: list[str] = []
     for _d in _sanitised_doms:
         _graph_uris.append(f"<http://internal/{_d}>")
@@ -1047,7 +1056,7 @@ async def lifespan(app: FastAPI):
         _NEO4J_DRIVER = GraphDatabase.driver(_NEO4J_URI, auth=(_NEO4J_USER, _NEO4J_PASSWORD))
         probe = Neo4jGraph(driver=_NEO4J_DRIVER).store_answers()
         if probe.outcome == "answered":
-            print(f"[ontology-service] Connected to Neo4j at {_NEO4J_URI}")
+            print("[ontology-service] Connected to Neo4j (NEO4J_URI)")
         else:
             print(f"[ontology-service] FAILED to connect to Neo4j: Neo4jGraph {read_failure(probe, 'NEO4J_URI')}")
     except Exception as e:
@@ -1455,6 +1464,16 @@ async def _telemetry_join(request: Request, call_next):
     ), name="engine-o " + request.url.path,
         parent_span_id=request.headers.get("X-Parent-Span-Id")):
         return await call_next(request)
+
+
+# LAST, so it is outermost: an exception no route caught is logged without its message.
+app.add_middleware(UncaughtFailure, log=_failure_log, engine="Engine O")
+
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
 
 
 # ---------------------------------------------------------------------------
@@ -2999,11 +3018,11 @@ async def _call_resolver(
             if exc.status_code >= 500:
                 raise
             print(f"mesh:resolveInstance provider {provider!r} (in-process) REFUSED on "
-                  f"identifier={identifier!r}: HTTP {exc.status_code}")
+                  f"identifier sha8={sha8(identifier)}: HTTP {exc.status_code}")
             return _outcome("session_expired" if exc.status_code == 401 else "error")
         except Exception as exc:  # noqa: BLE001 -- no exception escapes the fan-out
             print(f"mesh:resolveInstance provider {provider!r} (in-process) ERRORED on "
-                  f"identifier={identifier!r}: {type(exc).__name__}")
+                  f"identifier sha8={sha8(identifier)}: {type(exc).__name__}")
             return _outcome("error")
         if isinstance(result, JSONResponse):  # the handler's own refusal (expired session)
             return _outcome("session_expired" if result.status_code == 401 else "error")
@@ -3063,7 +3082,8 @@ async def _call_or_reuse_resolver(
     asker = _asker_key(user_email, entitled_domains, query) if keep_s else None
     key = (resolver.get("provider") or "", resolver.get("endpoint_url", ""), identifier, asker)
     if asker is not None and (kept := _LOOKUP_REPLIES.get(key)) is not None:
-        print(f"mesh:resolveInstance provider {key[0]!r}: reply reused for {identifier!r}")
+        print(f"mesh:resolveInstance provider {key[0]!r}: reply reused for identifier "
+              f"sha8={sha8(identifier)}")
         reused = copy.deepcopy(kept)
         reused.elapsed_s = 0.0
         return reused
@@ -3213,8 +3233,8 @@ async def _resolve_instance(
         # fixing one leaves the shape for the next provider that scores a digit.
         if _name.isdigit():
             print(
-                f"mesh:resolveInstance: withholding bare numeric sub-term {_name!r} from "
-                f"{identifier!r} (R-004) — the qualified form is still asked",
+                f"mesh:resolveInstance: withholding bare numeric sub-term sha8={sha8(_name)} from "
+                f"identifier sha8={sha8(identifier)} (R-004) — the qualified form is still asked",
                 flush=True,
             )
         else:
@@ -3357,7 +3377,8 @@ async def _resolve_instance(
     # A refusal that names its competing readings to the caller and not to its own log is
     # still opaque to the person who has to fix it.
     print(
-        f"mesh:resolveInstance fan-out for {identifier!r}: terms={_lookup_terms} "
+        f"mesh:resolveInstance fan-out for identifier sha8={sha8(identifier)}: "
+        f"terms_sha8={[sha8(t) for t in _lookup_terms]} "
         f"candidates={len(candidates)} claimants={sorted(_claimants)} "
         f"subjects={sorted(_subjects)} asked_domains={sorted(_asked)} "
         f"demoted={[d.get('provider') for d in demoted]} "
@@ -3533,13 +3554,24 @@ _SCHEMA_READER = Initiator(subject="svc:engine-o", kind="service")
 
 #: The reads made through it, and nothing else. A read of instance data can never be added: the
 #: adapter refuses any name outside the SDK's service-readable list.
-_SCHEMA_READS = ("classes_with_a_verb", "ancestors_batch", "not_offered")
+_SCHEMA_READS = ("classes_with_a_verb", "ancestors", "ancestors_batch", "not_offered", "labels_for")
 
 
 def _schema_graph() -> Neo4jGraph:
     """The one graph that admits `_SCHEMA_READER`. Built over the driver as it is NOW: `lifespan`
     sets the driver after this module loads."""
     return Neo4jGraph(driver=_NEO4J_DRIVER, service_reads=_SCHEMA_READS)
+
+
+async def _read_class_labels(uris: list[str]) -> dict[str, str]:
+    """The label of each class in `uris` that has one. The caller asks only for classes it may show.
+
+    A label is only wording: an outage is said once and answers {}, and the caller uses the local name.
+    """
+    read = await asyncio.to_thread(_schema_graph().labels_for, _SCHEMA_READER, uris)
+    if read.outcome in ("failed", "unreachable"):
+        print(f"[Engine O] input-declared label read did not answer ({read.outcome})")
+    return {r["uri"]: r["label"] for r in read.rows}
 
 
 async def _read_unoffered(where: str, effect: str) -> frozenset:
@@ -3608,17 +3640,8 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
     trace = _with_dropped(trace, n_dropped)
     if not classes:
         return [], trace
-    labels: dict = {}
-    if _NEO4J_DRIVER is not None:
-        def _read():
-            with _NEO4J_DRIVER.session() as session:
-                return [(r["uri"], r["label"]) for r in session.run(
-                    "MATCH (c:OntologyClass) WHERE c.uri IN $uris RETURN c.uri AS uri, c.label AS label",
-                    uris=[c["uri"] for c in classes])]
-        try:
-            labels = {u: l for u, l in await asyncio.to_thread(_read) if l}
-        except Exception as exc:
-            print(f"[Engine O] input-declared label read failed ({type(exc).__name__})")
+    # `classes` is what `visible` let through, so only labels this caller may see are asked for.
+    labels = await _read_class_labels([c["uri"] for c in classes])
     for c in classes:
         c["label"] = labels.get(c["uri"]) or _local_name(c["uri"])
         c["description"] = f"Declared input of {c['via_verb']}. {c['verb_description']}".strip()
@@ -3661,9 +3684,11 @@ except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.ontology_service.write_address import is_domain_name, is_internal_address, value_sha8
 
 try:
-    from policy_rules_sparql import build_rules_construct, build_graph_probe_ask  # type: ignore[no-redef]
+    from policy_rules_sparql import build_rules_construct, build_graph_probe_ask, names_a_graph  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
-    from agent_fleet.ontology_service.policy_rules_sparql import build_rules_construct, build_graph_probe_ask
+    from agent_fleet.ontology_service.policy_rules_sparql import (
+        build_graph_probe_ask, build_rules_construct, names_a_graph,
+    )
 
 
 #: EVERY OPTION IN THE POOL MUST BE PRODUCTIVE — menu integrity, applied to grounding.
@@ -4307,6 +4332,13 @@ async def _bind_from_scope(referent: str, spoken: str, bound: dict[str, str],
     cannot match a bare member (the vintage regression) and so asked for what was already said.
     Exact match only (id, or label case-folded), and exactly one member: this replaces no
     scoring — a near-miss still reaches the fan-out and the ask, where its menu lives.
+
+    A MEMBER LIST WITH NO HIT IS KEPT, NOT DROPPED (thirty-run row C-5, fault c). "the 2021-02-01
+    rate table ... for lot 4": lot 4's one vintage is 2022-02-01, the spoken value was not it,
+    and returning None threw that list away. The fan-out then found nothing, and the reply said
+    "I could not find anything called '2021-02-01'" with the valid choice already in hand. So a
+    miss returns a `not_in_scope` record carrying the members. It binds nothing; the caller still
+    runs the fan-out first and uses this record only when the fan-out says `empty`.
     """
     enum = await enumerate_instances(EnumerateInstancesRequest(
         class_uri=referent, bound_slots=bound,
@@ -4323,14 +4355,20 @@ async def _bind_from_scope(referent: str, spoken: str, bound: dict[str, str],
     said = spoken.strip()
     hits = [m for m in members
             if str(m["instance_id"]) == said or str(m.get("label") or "").casefold() == said.casefold()]
+    menu = [{"instance_id": m["instance_id"], "class_uri": referent,
+             "label": m.get("label", ""), "score": 1.0} for m in members]
+    if not hits and menu:
+        # Not a bind: the lot's own list, kept for the ask. See the docstring.
+        return {"outcome": "not_in_scope", "spoken": spoken, "instance_id": None,
+                "bound_from": "scope", "scoped_by": list(enum.get("scoped_by") or []),
+                "candidates": menu}
     if len(hits) != 1:
         return None
     hit = hits[0]
     return {"outcome": "exact", "spoken": spoken, "instance_id": hit["instance_id"],
             "instance_label": hit.get("label", ""), "referent_disambiguated": False,
             "bound_from": "scope", "scoped_by": list(enum.get("scoped_by") or []),
-            "candidates": [{"instance_id": m["instance_id"], "class_uri": referent,
-                            "label": m.get("label", ""), "score": 1.0} for m in members]}
+            "candidates": menu}
 
 
 async def _bind_docs_slot(spoken: str, query: str, memo: dict | None = None) -> dict | None:
@@ -4397,7 +4435,7 @@ async def _resolve_docs_subject(request: ResolveRequest) -> SemanticResolutionRe
         return None
     match = await _match_docs_subject(request.query)
     if not match.get("page"):
-        print(f"[Engine O] DOCS subject pool bound nothing for {request.query!r} "
+        print(f"[Engine O] DOCS subject pool bound nothing for question sha8={sha8(request.query)} "
               f"(score={match.get('score')}, coverage={match.get('coverage')}, "
               f"runner_up={match.get('runner_up')}) - falling through to class recall")
         return None
@@ -4793,7 +4831,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
             print(
                 f"[Engine O] class recall returned {_top_uri} which carries no verb in "
                 f"domains={_guard_domains!r} — treating it as non-evidence and asking the "
-                f"instance providers about {request.entity_refs!r}"
+                f"instance providers about names sha8={[sha8(r) for r in request.entity_refs or ()]}"
             )
 
     if _recall_is_non_evidence and request.entity_refs:
@@ -4841,7 +4879,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                     instance_provenance["unanswerable_subject"] = instance_subject
                     instance_provenance["domains_checked"] = _checked_domains
                     print(f"[Engine O] post-preemption check ABSTAINED: "
-                          f"{entity_ref!r} resolved to {instance_subject} which carries "
+                          f"name sha8={sha8(entity_ref)} resolved to {instance_subject} which carries "
                           f"no verb in domains={_checked_domains!r}")
                     return SemanticResolutionResponse(
                         resolved_uri="UNKNOWN",
@@ -4946,7 +4984,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                 instance_provenance["unanswerable_subject"] = instance_subject
                 instance_provenance["domains_checked"] = _checked_domains
                 print(f"[Engine O] post-preemption check ABSTAINED: "
-                      f"{identifier!r} resolved to {instance_subject} which carries "
+                      f"identifier sha8={sha8(identifier)} resolved to {instance_subject} which carries "
                       f"no verb in domains={_checked_domains!r}")
                 return SemanticResolutionResponse(
                     resolved_uri="UNKNOWN",
@@ -5822,8 +5860,8 @@ async def fill_slots(request: FillSlotsRequest):
         raw = _parse_slots_reply(filled.slots_json)
     except (ValueError, TypeError):
         _slots_logger.warning(
-            "fill_slots: %s returned unparseable slots_json %r",
-            request.verb_iri, (filled.slots_json or "")[:200],
+            "fill_slots: %s returned unparseable slots_json, length=%d sha8=%s",
+            request.verb_iri, len(filled.slots_json or ""), sha8(filled.slots_json or ""),
         )
         return FillSlotsResponse(confidence=filled.confidence, confidence_unread=_confidence_unread(filled),
                                  reasoning="model returned unparseable slots")
@@ -5868,7 +5906,9 @@ async def fill_slots(request: FillSlotsRequest):
         accepted[name] = value
 
     if refused:
-        _slots_logger.warning("fill_slots: %s refused %s", request.verb_iri, "; ".join(refused))
+        # `refused` is the reply's and repeats what the caller said; the log gets its hash.
+        _slots_logger.warning("fill_slots: %s refused %s", request.verb_iri, "; ".join(
+            f"{r['name']} ({r['reason']}) sha8={sha8(str(r['spoken']))}" for r in refusals))
 
     docs_read_memo: dict = {}  # this request's page-read answers (one directory check per IRI)
 
@@ -5925,12 +5965,15 @@ async def fill_slots(request: FillSlotsRequest):
         # form the slot accepts, so a spoken value that IS a member binds from it; anything
         # else falls through to the old path and asks.
         narrowed_by = [str(n) for n in (decl.get("narrowed_by") or [])]
+        scoped_miss: dict | None = None  # the lot's own list when the spoken value is not in it
         if narrowed_by and all(accepted.get(n) not in (None, "") for n in narrowed_by):
             scoped = await _bind_from_scope(
                 referent, spoken_value, {n: str(accepted[n]) for n in narrowed_by}, narrowed_by,
                 user_email=request.user_email, entitled_domains=list(request.acting_domains or []),
             )
-            if scoped is not None:
+            if scoped is not None and scoped.get("outcome") == "not_in_scope":
+                scoped_miss = scoped
+            elif scoped is not None:
                 accepted[name] = _bound_value(decl, scoped)
                 resolution[name] = scoped
                 continue
@@ -6077,8 +6120,8 @@ async def fill_slots(request: FillSlotsRequest):
         if (resolved_id and referent and resolved_class and resolved_class != referent
                 and not _resolved_in_referent):
             _slots_logger.warning(
-                "fill_slots: %s.%s resolved %r to %s, which is a %s and not a %s",
-                request.verb_iri, name, spoken_value, resolved_id, resolved_class, referent,
+                "fill_slots: %s.%s resolved the value sha8=%s to %s, which is a %s and not a %s",
+                request.verb_iri, name, sha8(str(spoken_value)), resolved_id, resolved_class, referent,
             )
             resolved_id = None
             # EXTENDS the instance_match vocabulary rather than reusing a value that does
@@ -6102,6 +6145,19 @@ async def fill_slots(request: FillSlotsRequest):
                                 "referent_disambiguated": _referent_bound,
                                 "candidates": cands,
                                 **({"list_truncated": True} if _list_truncated else {})}
+        elif outcome == "empty" and scoped_miss is not None:
+            # THE FAN-OUT FOUND NOTHING AND THE SCOPED LIST WAS IN HAND (row C-5): offer the
+            # list rather than say nothing exists. Only an `empty` is replaced, so anything the
+            # old path found still decides. `not_in_scope` is in slot_disposition's ask set.
+            accepted.pop(name, None)
+            outcome = "not_in_scope"
+            resolution[name] = scoped_miss
+            refused.append(f"{name}={spoken_value!r} (unresolved: {outcome})")
+            refusals.append({"name": name, "reason": f"unresolved:{outcome}", "spoken": spoken_value})
+            _slots_logger.warning(
+                "fill_slots: %s.%s value sha8=%s is not in the scoped list, %d option(s) kept",
+                request.verb_iri, name, sha8(str(spoken_value)), len(scoped_miss["candidates"]),
+            )
         else:
             # REMOVED, not left as the raw string. See FillSlotsResponse.resolution.
             accepted.pop(name, None)
@@ -6111,8 +6167,8 @@ async def fill_slots(request: FillSlotsRequest):
             refused.append(f"{name}={spoken_value!r} (unresolved: {outcome})")
             refusals.append({"name": name, "reason": f"unresolved:{outcome}", "spoken": spoken_value})
             _slots_logger.warning(
-                "fill_slots: %s.%s could not resolve %r (%s), %d candidate(s)",
-                request.verb_iri, name, spoken_value, outcome, len(cands),
+                "fill_slots: %s.%s could not resolve the value sha8=%s (%s), %d candidate(s)",
+                request.verb_iri, name, sha8(str(spoken_value)), outcome, len(cands),
             )
 
     return FillSlotsResponse(
@@ -7030,7 +7086,12 @@ async def policy_rules(request: PolicyRulesRequest) -> dict:
     """Return the rule subgraph of a named graph as Turtle, plus whether the graph holds any triples.
     engine-o interprets NOTHING: the consumer (restate_analyst's loader+validator) parses the Turtle,
     loads the ruleset, and decides not_found / empty / invalid / ok. Turtle preserves RDF term types so
-    boolean rule conditions survive (a SELECT would not)."""
+    boolean rule conditions survive (a SELECT would not). A name with no letter or digit in it names no
+    graph: the reply is an empty graph's, and no store is asked."""
+    if not names_a_graph(request.graph):
+        print("[Engine O] policy_rules: not read, reason=blank_graph")
+        return {"turtle": "", "graph_nonempty": False,
+                "graph": request.graph, "ruleset_label": request.ruleset_label}
     construct = build_rules_construct(request.graph, rule_type_iri=_RULE_TYPE_IRI, change_class_pred=_CHANGE_CLASS_PRED)
     turtle = await _run_construct_turtle(construct)
     graph_nonempty = await _run_ask(build_graph_probe_ask(request.graph))
@@ -7440,15 +7501,15 @@ RETURN DISTINCT
     'universal'                   AS compatibility
 """
 
-# THE THREE LEGS, SPLIT WHERE THE STATEMENT JOINS THEM. With `COMPATIBLE_VERBS_VIA_MESH` on, LEG 1
-# is read through `MeshGraph.verbs_for` (whose statement the conformance test holds equal to
-# `_COMPAT_LEGS[0]`) and LEGs 2 and 3 run as written here. Split rather than re-declared, so the
-# flag-off statement above stays the only text either path runs.
+# THE THREE LEGS, SPLIT WHERE THE STATEMENT JOINS THEM. With `COMPATIBLE_VERBS_VIA_MESH` on, all
+# three are read through `MeshGraph.verbs_for`, in one statement. The conformance test holds the
+# adapter's legs equal to these, comments stripped, but for LEG 3's `hops`: the adapter returns
+# `None` there and `_compat_rows_via_mesh_sync` maps it to `UNREACHABLE`, which is what the text
+# above writes on that line. This module runs the text above only with the switch off.
 _COMPAT_LEGS = _FIND_COMPAT_VERBS_CYPHER.split("\nUNION ALL\n")
-_COMPAT_LEGS_AFTER_COVERAGE = "\nUNION ALL\n".join(_COMPAT_LEGS[1:])
 
-#: `/find_compatible_verbs` through the mesh interfaces: LEG 1 via `MeshGraph.verbs_for` as the
-#: person the request names in `on_behalf_of`. ON by default: every
+#: `/find_compatible_verbs` through the mesh interfaces: all three legs via `MeshGraph.verbs_for`
+#: as the person the request names in `on_behalf_of`. ON by default: every
 #: caller of the route now hands the person down (the seal derives the callers and holds each to
 #: it), so the 400 for a request with no person is reached only by a caller that is itself wrong.
 #: LEG 3 reads the node flag on both paths (ruling 2026-10-17), so the pool gains `mesh:explain`
@@ -7463,8 +7524,8 @@ COMPATIBLE_VERBS_VIA_MESH = os.getenv(
 def _compat_rows_via_mesh_sync(
     subject_uri: str, max_hops: int, on_behalf_of: str
 ) -> tuple[list[dict], str]:
-    """The flag-on rows: LEG 1 from `Neo4jGraph.verbs_for`, LEGs 2 and 3 from the incumbent
-    statement, every read as the person. Blocking; call via a thread.
+    """The flag-on rows: all three legs from `Neo4jGraph.verbs_for`, one read, as the person.
+    Blocking; call via a thread.
 
     THREE PLACES THIS DIFFERS FROM THE FLAG-OFF ROUTE, each a refusal or a 5xx, never a
     different list:
@@ -7474,8 +7535,14 @@ def _compat_rows_via_mesh_sync(
        provenance nobody can be asked about. The incumbent route takes no identity at all.
     2. **The hop bound.** `verbs_for` walks `_VERBS_FOR_HOP_BOUNDS`; the incumbent clamps to
        0..10. A `max_hops` outside the bound is a 400 naming it, not a quiet clamp.
-    3. **The 503.** `failed` and `unreachable` from `verbs_for`, or a raise from the LEG 2/3
-       statement, is a 503, not the incumbent's 500. Both are 5xx to every caller.
+    3. **The 503.** `failed` and `unreachable` from `verbs_for` is a 503, not the incumbent's
+       500. Both are 5xx to every caller.
+
+    ONE PLACE IT IS MADE THE SAME. `verbs_for` reports a LEG 3 row's `hops` as `None`: the verb was
+    admitted by the referent's flag and never walked to. The incumbent statement writes
+    `UNREACHABLE` on that row and everything after this function ranks against it, so the `None`
+    becomes `UNREACHABLE` HERE, for `'universal'` rows only. Left unmapped, the response model's
+    `int(hops or 0)` would read it as distance ZERO, the closest possible verb.
     """
     person = (on_behalf_of or "").strip()
     if not person:
@@ -7497,33 +7564,18 @@ def _compat_rows_via_mesh_sync(
             ),
         )
     initiator = Initiator(subject=person, kind="person")
-    coverage = Neo4jGraph(driver=_NEO4J_DRIVER).verbs_for(initiator, subject_uri, max_hops=max_hops)
-    if coverage.outcome in ("failed", "unreachable"):
-        _failure_log.error("[Engine O] verbs_for did not answer: Neo4jGraph %s", read_failure(coverage, "NEO4J_URI"))
+    answer = Neo4jGraph(driver=_NEO4J_DRIVER).verbs_for(initiator, subject_uri, max_hops=max_hops)
+    if answer.outcome in ("failed", "unreachable"):
+        _failure_log.error("[Engine O] verbs_for did not answer: Neo4jGraph %s", read_failure(answer, "NEO4J_URI"))
         raise HTTPException(
             status_code=503,
-            detail=f"MeshGraph.verbs_for did not answer: {read_reason(coverage)}",
+            detail=f"MeshGraph.verbs_for did not answer: {read_reason(answer)}",
         )
-    cypher = (
-        _COMPAT_LEGS_AFTER_COVERAGE
-        .replace("$MAXHOPS$", str(max_hops))
-        .replace("$UNREACHABLE$", str(UNREACHABLE))
-    )
-    try:
-        with _NEO4J_DRIVER.session() as session:
-            rest = [
-                dict(r)
-                for r in session.run(
-                    cypher, subject_uri=subject_uri
-                )
-            ]
-    except Exception as exc:  # noqa: BLE001 - the substrate's failure, whatever shape it takes
-        _failure_log.error("[Engine O] Neo4j compatibility query (LEGs 2 and 3) failed: %s", failure(exc, "NEO4J_URI"))
-        raise HTTPException(
-            status_code=503, detail=f"Neo4j compatibility query (LEGs 2 and 3) failed: {failure_reason(exc)}"
-        ) from exc
-    executed = "// LEG 1: MeshGraph.verbs_for, as the person\nUNION ALL\n" + cypher
-    return [dict(r) for r in (coverage.rows or [])] + rest, executed
+    rows = [dict(r) for r in (answer.rows or [])]
+    for row in rows:
+        if row.get("compatibility") == "universal" and row.get("hops") is None:
+            row["hops"] = UNREACHABLE
+    return rows, "// LEGs 1, 2 and 3: MeshGraph.verbs_for, as the person, one statement"
 
 
 @app.post("/find_compatible_verbs", response_model=FindCompatibleVerbsResponse)
@@ -7775,15 +7827,6 @@ class ClassifyPredicateResponse(BaseModel):
     not_offered_verb_iris: list[str] = Field(default_factory=list)
 
 
-_SUBJECT_ANCESTOR_CHAIN_CYPHER = """
-MATCH (start:OntologyClass {uri: $subject_uri})
-MATCH path = (start)-[:subClassOf*0..$MAXHOPS$]->(scope:OntologyClass)
-WITH scope, length(path) AS hops
-ORDER BY hops ASC
-RETURN scope.uri AS uri, scope.label AS label, hops
-"""
-
-
 async def _get_subject_ancestor_chain(subject_uri: str, max_hops: int = 5) -> MeshResult:
     """Walk the subClassOf chain from ``subject_uri`` up to ``max_hops``.
 
@@ -7813,19 +7856,8 @@ async def _get_subject_ancestor_chain(subject_uri: str, max_hops: int = 5) -> Me
     """
     if not subject_uri or subject_uri == "UNKNOWN":
         return MeshResult.empty()
-    if not _NEO4J_DRIVER:
-        return MeshResult.unreachable("ancestor chain: no Neo4j driver is configured")
-    cypher = _SUBJECT_ANCESTOR_CHAIN_CYPHER.replace("$MAXHOPS$", str(max_hops))
-
-    def _run() -> list[dict]:
-        with _NEO4J_DRIVER.session() as session:
-            return [dict(r) for r in session.run(cypher, subject_uri=subject_uri)]
-
-    try:
-        rows = await asyncio.to_thread(_run)
-    except Exception as exc:  # noqa: BLE001
-        return MeshResult.failed(f"ancestor chain: {type(exc).__name__}: {exc}")
-    return MeshResult.answered(rows) if rows else MeshResult.empty()
+    return await asyncio.to_thread(
+        _schema_graph().ancestors, _SCHEMA_READER, subject_uri, max_hops=max_hops)
 
 
 @app.post("/classify_predicate", response_model=ClassifyPredicateResponse)

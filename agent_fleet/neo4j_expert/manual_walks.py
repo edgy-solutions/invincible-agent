@@ -1,0 +1,263 @@
+"""Engine E's fixed walks over the pieces of a manual or playbook, behind MANUAL_WALKS_ENABLED.
+
+Page B (`docs/architecture/manuals-and-playbooks-read-side.md` §5, step 3). `utils/fixed_walks.py`
+walks, `utils/piece_graph.py` reads, and this module supplies the person, the gate and the answer.
+OFF (the default): the route answers 404 and asks neither the store nor the authorizer. No model
+writes, picks or reads anything here, and nothing about the route is registered or offered.
+
+THE GATE IS ALWAYS ON. `can_read` is asked about each piece's document as the caller, whatever
+ENABLE_AGENTIC_AUTH says (page B, U4). An authorizer outage is a 503, never a shorter answer.
+
+ONE REFUSAL. An entry that is not there, is withheld, or is of the wrong kind gets the same 404, as
+does an unknown aspect (saf, on #925). An id the authorizer does not take gets it before any read.
+So every entry is settled before anything around one is read: each costs one read and one authorizer
+question, there or not, and nothing is walked unless all of them may be shown. "difference" with one
+withheld entry is refused whole, and not shown in part.
+
+EACH WALK SAYS HOW LONG IT TOOK, in one `[Engine E WALK]` log line: the whole of it, the store's part
+and the authorizer's part. It names no person, piece or document, and a refusal does not say why.
+
+THE NOTICE IS FOR THE READER and never goes into a model's input (page B §4). It is its own key.
+
+BEFORE THE SWITCH GOES ON:
+  1. `walk` reaches sub-steps. Until it does, the switch stays off whatever it is set to: a procedure
+     served without its sub-steps reads exactly like one that has none.
+  2. The writer's names are ruled and checked against `piece_graph.EDGES`. No store holds a piece yet.
+  3. The review ledger is read here. Until then a piece that needs review is withheld (see
+     `_ledger_status`).
+  4. The person the walk reads for is the verified caller.
+Pieces come in file order. Precedence between documents is page B's step 4 and is not applied.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from contextlib import contextmanager
+
+import httpx
+from fastapi import HTTPException
+from iagent_mesh.interfaces import Initiator
+from pydantic import BaseModel
+
+try:
+    from service import _can_read_document
+    from tools import get_neo4j_driver, read_rows
+    from utils.failure_text import failure
+    from utils.fixed_walks import ASPECTS, Gate, Piece, StepView, WalkResult, walk
+    from utils.piece_graph import NOT_REQUIRED, Neo4jPieceGraph, PieceReadFailed, PieceShapeError
+except ImportError:
+    from agent_fleet.neo4j_expert.service import _can_read_document
+    from agent_fleet.neo4j_expert.tools import get_neo4j_driver, read_rows
+    from agent_fleet.utils.failure_text import failure
+    from agent_fleet.utils.fixed_walks import ASPECTS, Gate, Piece, StepView, WalkResult, walk
+    from agent_fleet.utils.piece_graph import (
+        NOT_REQUIRED, Neo4jPieceGraph, PieceReadFailed, PieceShapeError)
+
+
+def _switched_on(asked: str | None, sub_steps: bool) -> bool:
+    return sub_steps and (asked or "").strip().lower() in ("true", "1", "yes")
+
+
+#: A view of a sub-step names its parent, so a walk that has the field is one that reaches them.
+_SUB_STEPS = "parent" in StepView.__dataclass_fields__
+_ASKED = os.getenv("MANUAL_WALKS_ENABLED")
+MANUAL_WALKS_ENABLED = _switched_on(_ASKED, _SUB_STEPS)
+print(
+    f"manual walks: {'ON' if MANUAL_WALKS_ENABLED else 'OFF'} "
+    f"({'explicit config' if _ASKED is not None else 'DEFAULT (off)'}"
+    f"{'' if _SUB_STEPS else '; held off, the walk does not reach sub-steps'}) "
+    f"[neo4j_expert: MANUAL_WALKS_ENABLED]",
+    flush=True,
+)
+
+#: How long the database may spend on one read. Every read is one hop from one id.
+_READ_S = 5.0
+
+CALLER_REQUIRED = "A manual walk reads on a person's behalf, and this request names no caller (user_email)."
+REFUSED = "There is no such walk, or nothing in it that you may read."
+AUTHORIZER_OUT = "The authorizer did not answer, so nothing was read on your behalf."
+STORE_OUT = "The manual store did not answer with something that can be shown."
+#: The authorizer's own rule for an object id. It answers any other id with an error, not with a no.
+#: A piece's id begins with its document's, so an entry that passes has a document that passes.
+_ASKABLE = re.compile(r"\S{1,256}")
+
+
+class ManualWalkRequest(BaseModel):
+    aspect: str
+    entry_ids: list[str]
+    user_email: str = ""
+
+
+class _EntriesFirst(Neo4jPieceGraph):
+    """The reader, which reads and asks about EVERY entry before it answers for one.
+
+    Until `opened` it shows nothing around an entry, so a walk over it settles the entries by the
+    walk's own rules (there, readable, reviewed, of the right kind) and reads no further.
+    """
+
+    def __init__(self, *, entry_ids: list[str], ask, **reader) -> None:
+        super().__init__(**reader)
+        self._entry_ids, self._ask = entry_ids, ask
+        self._entries: dict[str, Piece | None] = {}
+        self.opened = False
+
+    def get(self, piece_id: str) -> Piece | None:
+        if not self._entries:
+            self._entries = {i: self._entry(i) for i in self._entry_ids}
+        return self._entries[piece_id]
+
+    def _entry(self, piece_id: str) -> Piece | None:
+        """A broken entry is a missing one: its shape is not the caller's to learn."""
+        try:
+            piece = super().get(piece_id)
+        except PieceShapeError as exc:
+            print(f"[Engine E] a manual walk's entry is not a piece: {failure(exc)}")
+            piece = None
+        # With no document to ask about, the id is asked about: for the outage only, and not used.
+        self._ask(piece_id if piece is None or piece.source is None else piece.source)
+        return piece
+
+    def _neighbours(self, piece_id: str, relation: str, *, into: bool) -> list[Piece]:
+        return super()._neighbours(piece_id, relation, into=into) if self.opened else []
+
+
+class _Times:
+    """Where one walk's time went. Counts and milliseconds only."""
+
+    def __init__(self) -> None:
+        self._began = time.perf_counter()
+        self._spent = {"store": 0.0, "authorizer": 0.0}
+        self._calls = {"store": 0, "authorizer": 0}
+
+    @contextmanager
+    def on(self, part: str):
+        began = time.perf_counter()
+        try:
+            yield
+        finally:
+            self._spent[part] += time.perf_counter() - began
+            self._calls[part] += 1
+
+    def say(self, aspect: str, outcome: str, pieces: int) -> None:
+        print("[Engine E WALK] " + json.dumps({
+            "aspect": aspect if aspect in ASPECTS else "unknown",
+            "outcome": outcome,
+            "elapsed_ms": round((time.perf_counter() - self._began) * 1000),
+            "store_ms": round(self._spent["store"] * 1000),
+            "store_reads": self._calls["store"],
+            "authorizer_ms": round(self._spent["authorizer"] * 1000),
+            "authorizer_questions": self._calls["authorizer"],
+            "pieces": pieces,
+        }), flush=True)
+
+
+def _ledger_status(piece: Piece) -> None:
+    """None ("keep the stamp") for a piece no review can change; a raise, so withheld, for the rest.
+
+    A verdict counts at read time (page B, R1), and engine E has no ledger reader yet. So even a piece
+    stamped `approved` is withheld, because the ledger may have rejected it since.
+    """
+    if piece.review_status not in (NOT_REQUIRED, "rejected"):
+        raise LookupError("no review ledger is read here yet")
+
+
+def _reply(result: WalkResult) -> dict:
+    return {
+        "aspect": result.aspect,
+        "entries": list(result.entries),
+        "pieces": [
+            {"id": p.id, "kind": p.kind, "source": p.source, "title": p.title, "text": p.text,
+             "position": p.position, "warning_type": p.warning_type,
+             "marks": list(result.marks.get(p.id, ()))}
+            for p in result.pieces
+        ],
+        "steps": [
+            {"id": v.step.id, "parent": getattr(v, "parent", None),
+             "warnings": [w.id for w in v.warnings], "tools": [t.id for t in v.tools]}
+            for v in result.steps
+        ],
+        "conflicts": [list(pair) for pair in result.conflicts],
+        "notice": {
+            "withheld_sources": result.notice.withheld_sources,
+            "warning_withheld": result.notice.warning_withheld,
+            "value_contested": result.notice.value_contested,
+        },
+    }
+
+
+def manual_walk(request: ManualWalkRequest) -> dict:
+    """One fixed walk as the person the request names. Blocking: the route runs it on a thread."""
+    if not MANUAL_WALKS_ENABLED:
+        raise HTTPException(status_code=404, detail="Not Found")
+    caller = request.user_email.strip()
+    if not caller:
+        raise HTTPException(status_code=400, detail=CALLER_REQUIRED)
+
+    times, outcome, pieces = _Times(), "failed", 0
+    try:
+        result = _walked(request, caller, times)
+        reply = _reply(result)
+        outcome, pieces = "served", len(result.pieces)
+        return reply
+    except HTTPException as exc:
+        outcome = {REFUSED: "refused", AUTHORIZER_OUT: "authorizer_out", STORE_OUT: "store_out"}[exc.detail]
+        raise
+    finally:
+        times.say(request.aspect, outcome, pieces)
+
+
+def _walked(request: ManualWalkRequest, caller: str, times: _Times) -> WalkResult:
+    # `walk` reads a raise from the gate as a no. So the outage is latched here and answered below.
+    pdp_unavailable: list = []
+    answers: dict[str, bool] = {}
+
+    def _may_read(source: str) -> bool:
+        if pdp_unavailable:
+            return False
+        try:
+            with times.on("authorizer"):
+                answers[source] = _can_read_document(caller, source)
+            return answers[source]
+        except httpx.HTTPError as e:
+            pdp_unavailable.append(type(e).__name__)
+            return False
+
+    def _answered(source: str) -> bool:
+        """What the entries' questions brought back is not asked again."""
+        return answers[source] if source in answers else _may_read(source)
+
+    driver = None
+
+    def _read(cypher: str, params: dict) -> list:
+        nonlocal driver
+        with times.on("store"):
+            driver = driver or get_neo4j_driver()
+            return read_rows(driver, cypher, params, _READ_S)
+
+    ids = request.entry_ids
+    result = None
+    try:
+        if not all(_ASKABLE.fullmatch(i) for i in ids):
+            raise ValueError("an entry id the authorizer does not take")
+        graph = _EntriesFirst(entry_ids=ids, ask=_may_read, read=_read,
+                              initiator=Initiator(subject=caller, kind="person"))
+        gate = Gate(can_read=_answered, ledger_status=_ledger_status)
+        settled = walk(request.aspect, ids, graph, gate)
+        if len(settled.entries) == len(ids) and not pdp_unavailable:
+            graph.opened = True
+            result = walk(request.aspect, ids, graph, gate)
+    except ValueError:
+        pass  # an aspect or an entry `walk` does not take: refused below, in the one form
+    except (PieceReadFailed, PieceShapeError) as exc:
+        print(f"[Engine E] a manual walk was not read: {failure(exc, 'NEO4J_URI')}")
+        raise HTTPException(status_code=503, detail=STORE_OUT) from None
+    finally:
+        if driver is not None:
+            driver.close()
+    if pdp_unavailable:
+        raise HTTPException(status_code=503, detail=AUTHORIZER_OUT)
+    if result is None:
+        raise HTTPException(status_code=404, detail=REFUSED)
+    return result

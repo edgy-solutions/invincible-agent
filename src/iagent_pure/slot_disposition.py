@@ -81,7 +81,10 @@ MENU_BOUND = int(os.getenv("ENUMERATE_MENU_BOUND", "10"))
 #: Resolution outcomes that mean "the phone book had something, and it was not conclusive."
 #: These carry candidates, so they are DISAMBIGUATION — ADR-0033 #2's ORIGINAL option source
 #: (the top-k from `resolveInstance`), not the amendment's fourth one.
-ASK_WITH_CANDIDATES = frozenset({"fuzzy", "mixed", "not_specific", "wrong_class"})
+#:
+#: `not_in_scope` (thirty-run row C-5): the slot's scoped list was read, the spoken value is not
+#: in it, and the list is the candidates. "lot 4" has one vintage; "2021-02-01" is not it.
+ASK_WITH_CANDIDATES = frozenset({"fuzzy", "mixed", "not_specific", "wrong_class", "not_in_scope"})
 
 #: The one outcome that does NOT ask. `empty` means the providers answered cleanly and there
 #: is no such thing — offering a menu here would be offering an empty menu, which fails
@@ -171,6 +174,8 @@ _FT_BY_OUTCOME = {
     # RULED 2026-10-15: a same-class tie is an ask; reaches here with an empty menu only when
     # every tied candidate is out of the slot's class.
     "ambiguous_in_class": FT_NO_PROVIDER,
+    # The scoped list's members were all out of the slot's class: nothing left to offer.
+    "not_in_scope": FT_NO_PROVIDER,
 }
 FREE_TEXT_REASONS = frozenset({
     FT_TOO_MANY, FT_UNSUPPORTED, FT_NO_PROVIDER, FT_NO_REFERENT, FT_CLASS_WIDE,

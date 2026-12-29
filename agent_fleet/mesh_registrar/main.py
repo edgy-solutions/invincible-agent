@@ -125,6 +125,12 @@ except ImportError:  # pragma: no cover
     from agent_fleet.utils.version_endpoint import mount_version as _mount_version
 _mount_version(app, "mesh-registrar")
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
+
 
 # `/health` asks the graph through the SDK's `MeshGraph.store_answers`, the fleet's one probe of
 # "does Neo4j answer", with engine-o's in-image/repo-root import duality. The module imports no
@@ -561,7 +567,8 @@ def _canonical_uri(uri: str) -> str:
             ).single()
         uris = (rec["uris"] if rec else []) or []
     except Exception as exc:  # noqa: BLE001 -- never fail a registration on the lookup
-        logger.warning("CURIE expansion failed for %s: %s — passing through", uri, exc)
+        logger.warning(
+            "CURIE expansion failed for %s: %s — passing through", uri, failure(exc, "NEO4J_URI"))
         return uri
     if len(uris) == 1:
         return uris[0]
@@ -1084,7 +1091,7 @@ def register(manifest: RegistrationManifest) -> RegistrationResult:
     except Exception as e:
         # Last-resort: saga itself crashed (not a step failure). Treat
         # as 503 with no compensation guaranteed.
-        logger.exception("v0.2 saga crashed for %s", tool_urn)
+        logger.error("v0.2 saga crashed for %s: %s", tool_urn, failure(e))
         raise HTTPException(
             status_code=503,
             detail={
@@ -1093,7 +1100,7 @@ def register(manifest: RegistrationManifest) -> RegistrationResult:
                 "contract_d_check": cd,
                 "reason": (
                     f"v0.2 saga crashed (not a step failure): "
-                    f"{type(e).__name__}: {str(e)[:200]}. "
+                    f"{failure(e)}. "
                     f"Substrate state is undefined; retry will converge."
                 ),
             },
@@ -1132,7 +1139,7 @@ def register(manifest: RegistrationManifest) -> RegistrationResult:
             "DataHub emit failed AFTER saga succeeded for %s: %s. "
             "Substrate is consistent; governance record will be "
             "reconciled by a future tick. Not blocking the 200.",
-            tool_urn, e,
+            tool_urn, failure(e, "DATAHUB_GMS_URL"),
         )
 
     logger.info(
@@ -1375,9 +1382,9 @@ try:
     )
 except Exception as exc:  # noqa: BLE001
     logger.warning(
-        "Restate mount skipped: %s: %s. The in-process saga path "
+        "Restate mount skipped: %s. The in-process saga path "
         "(/v1/register) remains the active write path. Install "
         "restate-sdk and set RESTATE_INGRESS_URL to enable the "
         "VirtualObject.",
-        type(exc).__name__, exc,
+        failure(exc),
     )

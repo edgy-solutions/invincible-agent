@@ -48,7 +48,7 @@ except ImportError:
     MAPPING = None
 
 from restate import Context, Service, TerminalError
-from smolagents import CodeAgent, ToolCallingAgent
+from smolagents import CodeAgent, LogLevel, ToolCallingAgent
 
 # ---------------------------------------------------------------------------
 # Fleet-standard utilities — memoized Weaviate client + shared mem0 singleton.
@@ -133,7 +133,7 @@ def _can_read_document(caller_email: str, source_id: str) -> bool:
     except httpx.HTTPError:  # unreachable, a non-2xx or a malformed answer: the outage class, never a "no"
         raise
     except Exception as e:  # noqa: BLE001 — fail-closed on ANY failure
-        print(f"[Engine E] can_read check FAILED (fail-closed deny) src={source_id!r}: {e}")
+        print(f"[Engine E] can_read check FAILED (fail-closed deny) src sha8={sha8(str(source_id))}: {failure(e, 'TOPAZ_DIRECTORY_URL')}")
         return False
 
 # Initialize runtime BAML configuration logic
@@ -158,6 +158,12 @@ try:  # pragma: no cover - import path differs by runtime
     from utils.pdp_answer import check_answer  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.pdp_answer import check_answer
+
+# A log line says what kind of failure it was, never the exception's own text (saf, 2026-12-24).
+try:  # pragma: no cover - import path differs by runtime
+    from utils.failure_text import failure, sha8  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.failure_text import failure, sha8
 
 try:
     from tools import get_neo4j_driver, read_rows
@@ -218,7 +224,7 @@ def fetch_dynamic_schema_from_neo4j(domain_label: str, instance_id=None, class_u
     try:
         return graph_schema.for_question(_read_schema, domain_label, instance_id, class_uri)
     except Exception as e:  # noqa: BLE001
-        logger.warning("the graph schema could not be read: %s", e, exc_info=True)
+        logger.warning("the graph schema could not be read: %s", failure(e, "NEO4J_URI"))
         return ""
 
 def fetch_weaviate_schema(weaviate_client, collection_name: str) -> str:
@@ -271,7 +277,7 @@ async def query_graph(ctx: Context, request: Dict[str, Any]) -> Dict[str, Any]:
     # of the per-document can_read gate the search_manual_text result-filter
     # applies before synthesis. Empty when absent → gate denies (fail-closed).
     caller_email = request.get("user_email") or ""
-    print(f"[Engine E] query_graph caller_email={caller_email!r}")
+    print(f"[Engine E] query_graph caller sha8={sha8(caller_email)}")
 
     system_prompt = PERSONA_PROMPTS.get(persona_str, PERSONA_PROMPTS["MECHANIC"])
     
@@ -426,7 +432,7 @@ get_graph_schema returns. Do not guess.
                 "matched_for": search_query,
             })
         except Exception as collect_err:
-            print(f"Source-collection failed in Engine E (non-fatal): {collect_err}")
+            print(f"Source-collection failed in Engine E (non-fatal): {failure(collect_err)}")
 
     def _walk_for_uris(obj):
         """Yield URI/IRI-like string values found anywhere in a parsed
@@ -516,17 +522,11 @@ get_graph_schema returns. Do not guess.
         # gate decisions, and the struggle signal — and calibrate the DSL against
         # real query patterns rather than the known-query set it was built on.
         #
-        # LEAK DISCIPLINE (this log sits right next to what it protects):
-        #   • NEVER record content payloads (props/text/instructionText). Content
-        #     in the log would be a SECOND uncontrolled copy past the gate — a
-        #     side-channel leak. We record ONLY op names, non-content args
-        #     (label/intent/uri identities), and gate-decision COUNTS + denied
-        #     identities. Enforced by construction: no event carries `props`.
-        #   • The log is itself a GATED resource, classified at the level of what
-        #     it references — an intended query encodes existence-oracle knowledge
-        #     (the tool-3 finding, now at the query layer). Emitted under a
-        #     distinct `[Engine E CALIB]` tag so a real deployment routes it to a
-        #     need-to-know sink, not the general app log.
+        # LEAK DISCIPLINE: the record is printed to the service log, which anyone who runs the
+        # service can read, so it holds nothing the caller typed, no identity of any node, and no
+        # account in clear (saf, 2026-12-24). Op names and counts; the caller and the question as
+        # hashes, so that repeats still correlate. A record that needs more goes to a gated sink of
+        # its own, which does not exist yet.
         calib_events: list = []
         # Struggle stats captured from the agent's OWN step memory (the
         # execution_trace built from `agent.logs` is empty in smolagents 1.24 —
@@ -552,14 +552,11 @@ get_graph_schema returns. Do not guess.
                 return False
 
         def _calib(**event) -> None:
-            # Defensive: strip any accidental content-bearing key so a future
-            # edit can't silently turn this into a leak. Only the allow-listed
-            # metadata keys survive.
-            _ALLOWED = {
-                "op", "label", "name_filter", "to_label", "rel", "from_uri",
-                "intent", "requested_n", "result_n", "granted_n", "denied_n",
-                "denied_uris", "kept_n", "dropped_n", "accessible_count", "error",
-            }
+            # An allow-list, so that a later edit cannot put a node's identity or the question in.
+            # `op` is a tool's name written here; every other value is a count or a yes/no.
+            # The test reads each call and holds it to that.
+            _ALLOWED = {"op", "requested_n", "granted_n", "denied_n", "kept_n", "dropped_n",
+                        "result_n", "accessible_count", "name_filter", "error"}
             calib_events.append({k: v for k, v in event.items() if k in _ALLOWED})
 
         @tool
@@ -573,14 +570,14 @@ get_graph_schema returns. Do not guess.
             Returns: lines of the form "Procedure -[RELATIONSHIP]-> Part, Tool".
             """
             if not _valid_ident(label) or not _valid_ident(domain_label):
-                _calib(op="get_graph_schema", label=label, error=True)
+                _calib(op="get_graph_schema", error=True)
                 return f"Invalid label {label!r} — use one node type like 'Procedure'."
             try:
                 hop = graph_schema.read_one_hop(_run_read, domain_label, label)
-                _calib(op="get_graph_schema", label=label, result_n=len(hop.edges))
+                _calib(op="get_graph_schema", result_n=len(hop.edges))
                 return graph_schema.compact(hop)
             except Exception as e:  # noqa: BLE001
-                _calib(op="get_graph_schema", label=label, error=True)
+                _calib(op="get_graph_schema", error=True)
                 return f"get_graph_schema error: {type(e).__name__}"
 
         @tool
@@ -599,7 +596,7 @@ get_graph_schema returns. Do not guess.
                 Domain-scoped, LIMIT 50.
             """
             if not _valid_ident(label) or not _valid_ident(domain_label):
-                _calib(op="find_nodes", label=label, error=True)
+                _calib(op="find_nodes", error=True)
                 return [{"error": f"Invalid label {label!r} — use one node type like 'Procedure'."}]
             cypher = (
                 f"MATCH (n:`{label}`:`{domain_label}`) "
@@ -608,10 +605,10 @@ get_graph_schema returns. Do not guess.
             )
             try:
                 rows = _run_read(cypher, {"name": name_contains} if name_contains else {})
-                _calib(op="find_nodes", label=label, name_filter=bool(name_contains), result_n=len(rows))
+                _calib(op="find_nodes", name_filter=bool(name_contains), result_n=len(rows))
                 return rows
             except Exception as e:  # noqa: BLE001
-                _calib(op="find_nodes", label=label, error=True)
+                _calib(op="find_nodes", error=True)
                 return [{"error": f"find_nodes error: {e}"}]
 
         @tool
@@ -628,10 +625,10 @@ get_graph_schema returns. Do not guess.
                 dicts you can iterate directly.
             """
             if to_label and not _valid_ident(to_label):
-                _calib(op="traverse", from_uri=from_uri, error=True)
+                _calib(op="traverse", error=True)
                 return [{"error": f"Invalid to_label {to_label!r}."}]
             if relationship and not _valid_ident(relationship):
-                _calib(op="traverse", from_uri=from_uri, error=True)
+                _calib(op="traverse", error=True)
                 return [{"error": f"Invalid relationship {relationship!r}."}]
             rel = f":`{relationship}`" if relationship else ""
             tgt = f":`{to_label}`" if to_label else ""
@@ -641,10 +638,10 @@ get_graph_schema returns. Do not guess.
             )
             try:
                 rows = _run_read(cypher, {"uri": from_uri})
-                _calib(op="traverse", from_uri=from_uri, rel=relationship, to_label=to_label, result_n=len(rows))
+                _calib(op="traverse", result_n=len(rows))
                 return rows
             except Exception as e:  # noqa: BLE001
-                _calib(op="traverse", from_uri=from_uri, error=True)
+                _calib(op="traverse", error=True)
                 return [{"error": f"traverse error: {e}"}]
 
         @tool
@@ -685,10 +682,9 @@ get_graph_schema returns. Do not guess.
             out = {"granted": granted}
             if denied:
                 out["denied_not_granted"] = denied
-                print(f"[Engine E] fetch_content DENIED {len(denied)} ungated node(s) (caller={caller_email!r})")
-            # CONTENT-FREE calibration: counts + denied IDENTITIES only, never props.
+                print(f"[Engine E] fetch_content DENIED {len(denied)} ungated node(s) (caller sha8={sha8(caller_email)})")
             _calib(op="fetch_content", requested_n=len(uris), granted_n=len(granted),
-                   denied_n=len(denied), denied_uris=denied)
+                   denied_n=len(denied))
             return out
 
         @tool
@@ -704,7 +700,7 @@ get_graph_schema returns. Do not guess.
             Returns: a Python dict {"label": ..., "accessible_count": int}.
             """
             if not _valid_ident(label) or not _valid_ident(domain_label):
-                _calib(op="count_accessible", label=label, error=True)
+                _calib(op="count_accessible", error=True)
                 return {"error": f"Invalid label {label!r}."}
             cypher = (
                 f"MATCH (n:`{label}`:`{domain_label}`) "
@@ -714,14 +710,14 @@ get_graph_schema returns. Do not guess.
             try:
                 rows = _run_read(cypher, {"name": name_contains} if name_contains else {})
             except Exception as e:  # noqa: BLE001
-                _calib(op="count_accessible", label=label, error=True)
+                _calib(op="count_accessible", error=True)
                 return {"error": f"count_accessible error: {e}"}
             # GATE-THEN-AGGREGATE: count only the caller's granted uris.
             if ENABLE_AGENTIC_AUTH:
                 n = sum(1 for r in rows if _may_read(r.get("uri")))
             else:
                 n = len(rows)
-            _calib(op="count_accessible", label=label, accessible_count=n)
+            _calib(op="count_accessible", accessible_count=n)
             return {"label": label, "accessible_count": n}
 
         @tool
@@ -773,12 +769,9 @@ get_graph_schema returns. Do not guess.
                 if dropped:
                     print(
                         f"[Engine E] search_manual_text DROPPED {dropped} ungated/unresolvable "
-                        f"chunk(s) BEFORE synthesis (caller={caller_email!r})"
+                        f"chunk(s) BEFORE synthesis (caller sha8={sha8(caller_email)})"
                     )
-                # CONTENT-FREE calibration: intent (the NL query) + kept/dropped
-                # counts only — never the chunk text itself.
-                _calib(op="search_manual_text", intent=semantic_query,
-                       kept_n=len(results), dropped_n=dropped)
+                _calib(op="search_manual_text", kept_n=len(results), dropped_n=dropped)
                 if not results:
                     return (
                         "No accessible manual text found for this query in the current domain "
@@ -789,7 +782,7 @@ get_graph_schema returns. Do not guess.
                 _calib(op="search_manual_text", error=True)
                 return str(refused)
             except Exception as e:
-                _calib(op="search_manual_text", intent=semantic_query, error=True)
+                _calib(op="search_manual_text", error=True)
                 return f"Error executing semantic search: {str(e)}"
 
         @safe_observe(as_type="retriever", name="mem0_context_retrieval")
@@ -875,6 +868,10 @@ get_graph_schema returns. Do not guess.
                     model=model,
                     add_base_tools=False,
                     step_callbacks=[_on_action_step],
+                    # By default the agent prints every tool call and all a tool returned: the
+                    # question's words and the content read as the caller. The steps stay in memory
+                    # for the caller's own trace.
+                    verbosity_level=LogLevel.OFF,
                 )
 
                 # Tool-calling guidance (replaces the CodeAgent <code>-tag reminder,
@@ -940,11 +937,9 @@ paths and titles in your final_answer so the downstream formatter can render the
 
                 return str(result), formatted_trace
             except Exception as e:
-                import traceback
-                error_trace = traceback.format_exc()
-                print(f"ERROR in run_smolagent: {error_trace}")
+                print(f"[Engine E] the agent run failed: {failure(e)}")
                 raise e
-        # ── EMIT DSL CALIBRATION RECORD (content-free; classified; need-to-know) ──
+        # ── EMIT DSL CALIBRATION RECORD (content-free) ──
         # The op-sequence IS the realized intent (deny-by-construction leaves no
         # rejected-query stream). Coverage/fluency gaps show up as STRUGGLE:
         #   • tool_errors — DSL calls that returned an error (bad label/args)
@@ -964,11 +959,11 @@ paths and titles in your final_answer so the downstream formatter can render the
                 reached_final = run_stats.get("reached_final", False)
                 calib_record = {
                     "engine": "E",
-                    "caller": caller_email,
+                    "caller": sha8(caller_email),
                     "domain": domain_label,
-                    "intent": user_query,      # caller's NL request (may be null → no user_query sent)
+                    "intent": sha8(str(user_query or "")),
                     "auth_enabled": ENABLE_AGENTIC_AUTH,
-                    "ops": calib_events,       # realized DSL op-sequence (content-free)
+                    "ops": calib_events,
                     "n_ops": len(calib_events),
                     "n_steps": n_steps,
                     "reached_final": reached_final,
@@ -976,12 +971,9 @@ paths and titles in your final_answer so the downstream formatter can render the
                     "step_errors": step_errors,
                     "struggle": tool_errors + step_errors + (0 if reached_final else 1),
                 }
-                # References intended queries → NEED-TO-KNOW, classified at the
-                # level of what it references. Distinct tag routes it to a gated
-                # calibration sink in a real deployment, not the app log.
                 print("[Engine E CALIB] " + json.dumps(calib_record, default=str))
             except Exception as _calib_err:  # noqa: BLE001 — calibration must never break delivery
-                print(f"[Engine E CALIB] emit skipped: {_calib_err}")
+                print(f"[Engine E CALIB] emit skipped: {failure(_calib_err)}")
 
         # Standard 120s timeout from the orchestrator allows for extended searching
         refused_prompt = None
@@ -1129,11 +1121,10 @@ paths and titles in your final_answer so the downstream formatter can render the
                 )
             except Exception as e:
                 logger.warning(
-                    "save-memory mem0.add failed for user_id=%s "
+                    "save-memory mem0.add failed for user sha8=%s "
                     "(non-fatal, Engine E answer already generated): %s",
-                    user_id,
-                    e,
-                    exc_info=True,
+                    sha8(str(user_id)),
+                    failure(e),
                 )
                 return "skipped-error"
             return "saved"
