@@ -137,6 +137,8 @@ dev = [
     "dagster-dg-cli",
     "pytest",
     "pytest-asyncio",
+    # Reads the Markdown engine E writes as a renderer does: tests/docs/test_the_walk_answer.py
+    "markdown-it-py",
     # Order-independence guard. The suite had never been collected in any order but
     # alphabetical, and that hid a mutual-pollution pair: tests/test_ontology_routing.py
     # could not pass ALONE (11/11 errors) and only went green by borrowing another file's
