@@ -7831,6 +7831,9 @@ async def _no_store_per_user_responses(request: Request, call_next):
     response.headers["Cache-Control"] = "no-store"
     return response
 
+from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
+
 
 # ── Models ────────────────────────────────────────────────
 class InterviewRequest(BaseModel):
