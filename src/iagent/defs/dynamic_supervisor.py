@@ -2337,6 +2337,15 @@ from iagent_pure.predicate_routing import (
 from iagent_pure.primary_selection import pick_primary
 from iagent_pure.engine_abstain import route_status_for
 from iagent_pure.unplaced_phrases import unplaced_phrases
+from iagent_pure.router_sentence import (
+    ROUTER_ABSTAINS,
+    ROUTER_LEADS,
+    abstain_message,
+    candidate_labels,
+    first_sentence,
+    lead_generalist,
+    subject_label,
+)
 from iagent_pure.answer_account import (
     UNREACHABLE as _ACCT_UNREACHABLE,
     abstain_entry,
@@ -3256,9 +3265,10 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
     if status == _ROUTING_NO_MATCH:
         # ── AN ABSTAIN IS NOT A COVERAGE GAP ────────────────────────────────────────────────
         #
-        # ADR-0008 sends a registry COVERAGE GAP to the generalist, and that is right for
-        # `subject_unknown`, `no_compatible_verbs` and `domain_scope_excluded` — in each of
-        # those nothing in the registry could have served the question.
+        # ADR-0008 sent every registry COVERAGE GAP to the generalist. Since fault i, part b
+        # (ruled 2026-12-28, ADR-0008 amendment), only `no_compatible_verbs` still goes there;
+        # `subject_unknown`, `instance_not_found` and `domain_scope_excluded` abstain with the
+        # router's own sentence — see the block after this one.
         #
         # `no_verb_classified` IS A DIFFERENT FACT. Candidates existed, the classifier read
         # them, and it declined to guess. Sending that to a generalist turns the system's most
@@ -3324,12 +3334,67 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
                 },
             }
 
+        # ── THE ROUTER SAYS WHY, WITHOUT A MODEL (fault i, part b, ruled 2026-12-28) ────────
+        #
+        # Rows X-2, X-5, X-6, K-2 and K-5 each reached the generalist on one of these reasons,
+        # and each reply explained the miss as a missing DATA_ENGINEERING entitlement: the
+        # generalist searched the one thing it could, the catalog, and its refusal — true, but
+        # for a read nobody asked for — became the answer. The router held the real reason.
+        #
+        # THREE REASONS ABSTAIN. With no grounded subject, a named thing no resolver can find,
+        # or every answering verb outside the caller's access, the generalist has nothing to
+        # stand on. The reply is the router's sentence and its candidates, like
+        # `no_verb_classified` above. `domain_scope_excluded` names no candidates: any of
+        # them would point at what lies outside the person's access (the 12-19 rule).
+        #
+        # ONE REASON KEEPS THE GENERALIST. On `no_compatible_verbs` the subject is known, so
+        # a best effort can help — but the reply LEADS with the router's sentence, and a
+        # generalist whose only reads were refused catalog searches is replaced by a note.
+        _tel = telemetry or {}
+        if _fb_reason in ROUTER_ABSTAINS:
+            _log_no_verb_decision(
+                context, disposition="abstain", no_verb_reason=str(_fb_reason),
+                telemetry=telemetry,
+            )
+            _sentence = first_sentence(
+                str(_fb_reason),
+                identifier=str(_tel.get("subject_extracted_identifier") or ""),
+            )
+            _names = (
+                [] if _fb_reason == "domain_scope_excluded"
+                else candidate_labels(_tel.get("subject_candidates"))
+            )
+            context.log.info(
+                "routing_abstain_rendered sub_query=%r reason=%s candidates=%s — the router's "
+                "sentence, NOT the generalist",
+                sub_query, _fb_reason, _names,
+            )
+            return {
+                "persona": config.user_persona,
+                "user_persona": config.user_persona,
+                "answerer_persona": config.user_persona,
+                "predicate_verb_iri": None,
+                "fallback_reason": _fb_reason,
+                "fallback_score": None,
+                "sub_query": sub_query,
+                "route_status": "abstained",
+                "disposition": ABSTAIN,
+                "expert_response": {
+                    "status": _fb_reason,
+                    "reason": _fb_reason,
+                    "message": abstain_message(_sentence, _names),
+                    "candidates": _names,
+                    "data": "",
+                    "sources": [],
+                },
+            }
+
         # Per ADR-0008: registry coverage gap → generalist fallback.
         _log_no_verb_decision(
             context, disposition="fallback", no_verb_reason="no_predicate_matched",
             telemetry=telemetry,
         )
-        return {**_call_engine_a_fallback(
+        _out = _call_engine_a_fallback(
             context,
             sub_query=sub_query,
             config=config,
@@ -3337,7 +3402,25 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
             fallback_score=None,
             rejected_predicate=None,
             telemetry=telemetry,
-        ), "disposition": "fallback"}
+        )
+        if _fb_reason in ROUTER_LEADS:
+            _er = _out.get("expert_response")
+            if isinstance(_er, dict):
+                _sentence = first_sentence(
+                    str(_fb_reason),
+                    subject=subject_label(
+                        str(_tel.get("subject_uri") or ""), _tel.get("subject_candidates"),
+                    ),
+                )
+                _out["expert_response"] = {
+                    **_er,
+                    "summary": lead_generalist(
+                        _sentence, _er.get("summary") or "",
+                        refused_reads=_er.get("refused_reads"),
+                        sources=_er.get("sources"),
+                    ),
+                }
+        return {**_out, "disposition": "fallback"}
 
     # status == _ROUTING_MATCHED — apply the threshold against the LLM's
     # confidence (replaces the BM25 + yellow-zone gate machinery).

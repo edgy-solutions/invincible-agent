@@ -956,6 +956,9 @@ async def analyze(ctx: Context, request: dict) -> dict:
         # agent_fleet/neo4j_expert/service.py.
         sources_collected: List[Dict[str, Any]] = []
         sources_seen_uris: set[str] = set()
+        # Catalog searches Engine D refused for this caller (fault i, part b): data the
+        # supervisor reads, never text the model sees.
+        refused_reads: List[Dict[str, Any]] = []
 
         def _collect_datahub_source(
             urn: str,
@@ -1092,6 +1095,13 @@ async def analyze(ctx: Context, request: dict) -> dict:
                             _collect_datahub_source(
                                 u, search_query=query, relevance=relevance,
                             )
+                # A REFUSED SEARCH IS RECORDED AS DATA (fault i, part b). Engine D marks its
+                # refusal with an `access_denied:` safety warning; the supervisor reads this
+                # list so a refusal from a search the generalist chose is never the headline.
+                # The text returned to the model below is unchanged.
+                for _w in (data.get("data") or {}).get("safety_warnings") or []:
+                    if isinstance(_w, str) and _w.startswith("access_denied:"):
+                        refused_reads.append({"tool": "search_datahub", "warning": _w})
                 return data.get("data", {}).get("short_answer", "No results found.")
             except Exception as e:
                 return f"Error executing DataHub search via Engine D: {str(e)}"
@@ -1706,6 +1716,7 @@ to decide the next call. Use only what the tools return — never invent data.
             [s.get("uri") for s in sources_collected[:5]],
         )
         result_dict["sources"] = sources_collected
+        result_dict["refused_reads"] = refused_reads
         return result_dict
     except Exception as e:
         print(f"[restate-analyst] Fatal error during agent execution: {e}")
