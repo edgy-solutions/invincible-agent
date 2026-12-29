@@ -15,6 +15,8 @@ import types
 from pathlib import Path
 
 import pytest
+import weaviate
+import weaviate.classes as driver_classes
 
 _REPO = Path(__file__).resolve().parents[1]
 for _p in (str(_REPO), str(_REPO / "tests")):
@@ -218,6 +220,11 @@ def test_engine_w_a_blank_domain_finds_nothing_and_does_not_search(
                                             ({"domain": " data-eng ops "}, "DATA_ENG_OPS")], ids=repr)
 def test_control_engine_w_a_named_or_missing_domain_still_searches_it(
         wired, monkeypatch, request_, label):  # noqa: F811
+    # `ontology_main` above leaves a stand-in for the driver in place, and the reader takes its
+    # filter class from the driver when it is built.
+    monkeypatch.setitem(sys.modules, "weaviate", weaviate)
+    monkeypatch.setitem(sys.modules, "weaviate.classes", driver_classes)
+    monkeypatch.setattr(weaviate, "classes", driver_classes)
     wired(True)
     client = engine_w._Client()
     _ask_w(monkeypatch, client, **request_)
