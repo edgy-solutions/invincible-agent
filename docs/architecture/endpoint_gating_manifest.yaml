@@ -879,8 +879,8 @@ services:
         justification: "liveness only"
       - method: POST
         path: /analyze_data
-        identity: "Authorization -> user_jwt; originator_email threaded"
-        gate: "delegates:central-gateway can_read (X-Originator-Email, email-keyed 403)"
+        identity: "Authorization -> user_jwt, verified in the handler (data_analyst/acting_person.py): a named person is accepted from their own token or from svc:supervisor; originator_email threaded"
+        gate: "caller check in the handler (403 caller_not_accepted); delegates:central-gateway can_read (X-Originator-Email, email-keyed 403)"
         exposes: gated-content
         consumers: [agent_routers.py supervisor]
         class: delegates

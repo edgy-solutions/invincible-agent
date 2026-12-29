@@ -201,6 +201,7 @@ from fastapi import Depends
 from iagent_mesh.transport_auth import announce as _announce_transport_auth
 from iagent_mesh.transport_auth import app_docs_kwargs as _docs_kwargs
 from iagent_mesh.transport_auth import make_transport_auth_dependency as _transport_auth
+from iagent_mesh.transport_auth import verify_bearer as _verify_bearer
 _announce_transport_auth(component="engine-da")
 app = FastAPI(
     **_docs_kwargs(),  # /docs,/redoc,/openapi.json OFF in deployment (Starlette-bypass class)
@@ -293,6 +294,12 @@ except ImportError:
         build_envelope as _build_envelope,
     )
 
+# Whom a run reads as (`acting_person.py`, dep-free for the same reason).
+try:
+    import acting_person as _acting  # type: ignore[no-redef]
+except ImportError:
+    from agent_fleet.data_analyst import acting_person as _acting
+
 
 @app.get("/health")
 async def health():
@@ -356,13 +363,27 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
     # The end user's Keycloak sub. The data client carries it through to
     # central-gateway so user-level deny lists / row-level filters apply
     # even though we're using a service-account JWT for the actual call.
-    originator_sub = request.get("user_id") or None
+    #
+    # Both names come from `acting_person`, never straight from the body: it accepts a named
+    # person only from that person's own verified token or from the verified supervisor. The
+    # verdict is a step of the run, so a retry after the token's expiry reads as the same person.
+    async def who_asks() -> dict:
+        caller = await asyncio.to_thread(_verify_bearer, _acting.bearer_of(request.get("user_jwt")))
+        verdict = _acting.acting_person(caller, request)
+        if not verdict["accepted"]:
+            print(f"DA_CALLER accepted=False error={verdict['error']} why={verdict['why']}", flush=True)
+        return verdict
+
+    _asks = await ctx.run("who-asks", who_asks)
+    if not _asks["accepted"]:
+        return _acting.answer(_asks)
+    originator_sub = _asks["sub"]
     # The end user's authz_id / entitlement key (email in sandbox). The
     # supervisor already sends this as `user_email` (= current_user.authz_id
     # post-consolidation); DA previously DROPPED it. It's the key the
     # email-keyed central-gateway can_read gate needs — threaded to the
     # CortexDataClient below as originator_email → X-Originator-Email.
-    originator_email = request.get("user_email") or None
+    originator_email = _asks["email"]
 
     # Tier-3 fix (2026-06-16): the supervisor now threads the resolved
     # instance URN through to this handler so DA queries the SAME URN
@@ -982,9 +1003,10 @@ async def analyze_data_proxy(request: Request):
         resp = await run_engine(request, RUN_SETTINGS, ingress=restate_ingress,
                                 service="DataAnalystService", handler="analyze_data",
                                 payload=payload)
+        answer = resp.json() if resp.text else {}
         return JSONResponse(
-            status_code=resp.status_code,
-            content=resp.json() if resp.text else {},
+            status_code=_acting.http_status(answer, resp.status_code),
+            content=answer,
         )
     except RunGivenUp as exc:
         return JSONResponse(

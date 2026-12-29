@@ -696,6 +696,9 @@ def da(monkeypatch):
             return down
 
     monkeypatch.setattr(mod, "CortexDataClient", _Data)
+    # The run names a person, so its caller is the one service that may (the supervisor).
+    monkeypatch.setattr(mod, "_verify_bearer", lambda _token: types.SimpleNamespace(
+        authz_id="svc:supervisor", verified=True, reason="verified", raw={}))
     return _Driven(mod, monkeypatch, "analyze_data", {"user_query": "q", "user_id": "u"})
 
 
