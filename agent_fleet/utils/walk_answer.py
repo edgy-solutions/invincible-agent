@@ -13,11 +13,10 @@ THREE RULES
     governs. One that governs every step is said once, before the first.
 
 WHAT IT SAYS WHEN THERE IS NOTHING is the same sentence whether nothing is stored or something was
-withheld. `notice` tells the two apart, for the reader.
+withheld.
 
 `notice` IS NOT IN `summary`, because a summary can reach a model's input and the notice must not
-(page B §4). SO A CALLER THAT SHOWS `summary` SHOWS `notice` BESIDE IT: without it an answer with a
-withheld warning reads as a complete one.
+(page B §4). WHOEVER SHOWS `summary` SHOWS `notice` BESIDE IT.
 
 A step is called by its own title where it has one (`step 1.2`), so a step that is missing leaves a
 gap in the numbers. Where it has none it gets no number: one counted here would be wrong after a
