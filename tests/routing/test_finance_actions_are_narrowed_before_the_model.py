@@ -239,14 +239,36 @@ def test_CONTROL_one_survivor_WITH_a_link_in_either_direction_is_narrowed():
 
 
 def test_a_calendar_phrase_alone_gives_the_full_list():
-    """rev-d: a finCalendarPeriods phrase is said in passing; on its own it decides nothing."""
+    """rev-d: a calendar phrase is said in passing and is no part's match, so alone it decides nothing."""
     rows = [_fin("finCalendarPeriods", syn=["which period"], desc="see finB"), _fin("finB"),
             _fin("finBurn", syn=["burn rate"], desc="see finB")] + OTHER
     got = n.narrow("which period had the most", rows, subject_resolved=True)
-    assert (got.reason, got.kept, got.offered) == ("never_alone", (), rows)
+    assert (got.reason, got.kept, got.offered) == ("unmatched_part", (), rows)
+    # A second part that names only a calendar phrase counts as unmatched too.
+    got = n.narrow("what is the burn rate and which period had the most", rows, subject_resolved=True)
+    assert (got.reason, got.kept, got.offered) == ("unmatched_part", (), rows)
     # Control: beside another action's phrase, the calendar phrase narrows as any phrase does.
     got = n.narrow("which period had the highest burn rate", rows, subject_resolved=True)
     assert got.reason == "phrase" and "finBurn" in got.kept
+
+
+def test_no_other_actions_phrase_sits_inside_a_calendar_phrase(finance):
+    """What lets the part check stand in for a whole-question calendar check: were another action's
+    phrase inside a calendar phrase, longest match would keep the calendar action alone while the
+    part still counted as matched."""
+    alone = {p for r in finance if n.local_name(r["verb_iri"]) in n.NEVER_NARROWS_ALONE for p in n.phrases(r)}
+    assert alone, "NEVER_NARROWS_ALONE names no registered action"
+    inside = sorted((n.local_name(r["verb_iri"]), p, c) for r in finance
+                    if n.local_name(r["verb_iri"]) not in n.NEVER_NARROWS_ALONE
+                    for p in n.phrases(r) for c in alone if f" {p} " in f" {c} ")
+    assert inside == [], inside
+
+
+def test_CONTROL_a_phrase_inside_a_calendar_phrase_would_let_the_calendar_action_narrow_alone():
+    rows = [_fin("finCalendarPeriods", syn=["status period"], desc="see finB"), _fin("finB"),
+            _fin("finFunding", syn=["status"], desc="see finB")] + OTHER
+    got = n.narrow("what is the status period", rows, subject_resolved=True)
+    assert got.reason == "phrase" and "finCalendarPeriods" in got.kept and "finFunding" not in got.kept
 
 
 def test_a_part_that_matches_no_phrase_gives_the_full_list():
@@ -466,7 +488,9 @@ def _repo_questions(names):
 
 #: rev-d's short wordings (2026-12-31), each with the action the longer repo question expects.
 #: The first two are the baseline question without its program; the next two are parts of mp-F2
-#: and mp-F4; the last five ask two things, one of which no phrase names.
+#: and mp-F4; the next five ask two things, one of which no phrase names. At 9f370d7: four whose
+#: second part names only a calendar phrase, and one where "eac" sits inside "each", which holds
+#: the whole-word match inside a part.
 EAC, PI, FS = "finEacCalculation", "finPerformanceIndices", "finFundingStatus"
 SHORT_WORDINGS = (
     ("rev-d:eac-1", "EAC minus BAC split down the hierarchy", {"finFlowEacVariance"}),
@@ -478,6 +502,11 @@ SHORT_WORDINGS = (
     ("rev-d:two-3", "what is the cost at completion and the performance index", {EAC, PI}),
     ("rev-d:two-4", "list unobligated money and the cpi", {FS, PI}),
     ("rev-d:two-5", "how much is unobligated and what is the cpi", {FS, PI}),
+    ("rev-d:cal-3", "what is the VAC and which period had the highest spend", {"finBurnRate"}),
+    ("rev-d:cal-4", "show the EAC trend and which period had the highest spend", {"finBurnRate"}),
+    ("rev-d:cal-5", "what is the tcpi, and how much is unobligated in the current status period", {FS}),
+    ("rev-d:cal-6", "what is the EAC trend and how much is unobligated in the current status period", {FS}),
+    ("rev-d:each", "what is the cpi and what does each project cost", {EAC}),
 )
 #: A program's name with the word before it ("for NP-MERIDIAN"). The module cannot know a name, so
 #: whether one is in the question must not decide whether the right action is offered.
@@ -524,7 +553,8 @@ def test_CONTROL_without_the_unmatched_part_rule_two_part_questions_lose_an_acti
 
 def test_CONTROL_without_the_calendar_rule_a_calendar_phrase_cuts_the_right_action(finance, monkeypatch):
     monkeypatch.setattr(n, "NEVER_NARROWS_ALONE", frozenset())
-    assert {"rev-d:cal-1", "rev-d:cal-2"} <= _lost(finance)
+    lost = _lost(finance)
+    assert {f"rev-d:cal-{i}" for i in range(1, 7)} <= lost, sorted(lost)
 
 
 def test_CONTROL_without_the_eac_pair_EAC_minus_BAC_loses_finFlowEacVariance(finance, monkeypatch):
