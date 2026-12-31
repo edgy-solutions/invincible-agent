@@ -297,6 +297,20 @@ def test_the_universal_leg_is_switched_by_the_referent_root():
     assert OFFER_SWITCH in _universal_leg(CLASSES_WITH_A_VERB_CYPHER)
 
 
+def test_the_universal_leg_serves_nothing_when_no_verb_matched():
+    # count(r) with no grouping key returns one row holding 0 when nothing matched, so the
+    # guard is what keeps the leg from serving every class where no universal verb is named.
+    leg = _flat(_universal_leg(CLASSES_WITH_A_VERB_CYPHER))
+    count, guard, serve = (
+        "WITH count(r) AS universal_verbs",
+        "WHERE universal_verbs > 0",
+        "MATCH (c:OntologyClass) RETURN DISTINCT c.uri AS uri",
+    )
+    for part in (count, guard, serve):
+        assert part in leg, part
+    assert leg.index(count) < leg.index(guard) < leg.index(serve)
+
+
 def test_the_leg_reads_the_same_flag_as_the_verb_query():
     onto = (_REPO / "agent_fleet" / "ontology_service" / "main.py").read_text(encoding="utf-8")
     assert FLAG_TEST in onto, "LEG 3 of the verb query no longer reads this flag; re-derive both"
