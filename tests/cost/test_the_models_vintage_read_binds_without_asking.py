@@ -47,10 +47,11 @@ def eo(monkeypatch):
 
     async def _fanout(identifier, query, asked_domains=None, **_caller):
         calls.fanout.append(identifier)
-        if identifier.strip().lower() in ("lot 3", "3"):
-            return PRODUCTION_LOT, {"instance_resolved": True, "instance_id": "3",
-                                    "instance_class_uri": PRODUCTION_LOT,
-                                    "instance_match": "exact", "instance_label": "Lot 3"}
+        for lot in ("3", "4"):
+            if identifier.strip().lower() in (f"lot {lot}", lot):
+                return PRODUCTION_LOT, {"instance_resolved": True, "instance_id": lot,
+                                        "instance_class_uri": PRODUCTION_LOT,
+                                        "instance_match": "exact", "instance_label": f"Lot {lot}"}
         return None, {"instance_match": "empty"}
 
     monkeypatch.setattr(mod, "_resolve_instance", _fanout)
@@ -126,6 +127,60 @@ def test_a_real_vintage_outside_the_lot_still_asks(eo, monkeypatch):
     r = _fill(eo, monkeypatch, {"rate_vintage": other[0], "lot": "lot 3"})
     assert "rate_vintage" not in r.slots, (other[0], r.slots)
     assert other[0] in eo._test_calls.fanout
+
+
+LOT_4_VINTAGES = ["2022-02-01"]
+
+
+def test_C5_a_vintage_the_lot_lacks_is_offered_the_lots_own(eo, monkeypatch):
+    """THIRTY-RUN ROW C-5 (fault c). "with the 2021-02-01 rate table, compare the rates to the
+    estimate for lot 4". Lot 4 is FY2022 and its only vintage is 2022-02-01. The scoped read
+    found that one member, the spoken value was not it, and the list was DROPPED: the fan-out
+    found nothing (`empty`) and the reply was "I could not find anything called '2021-02-01'",
+    with no options. The valid choice was in hand and thrown away. It is kept and offered."""
+    from iagent_pure.slot_disposition import ASK, ask_message, decide_disposition
+
+    r = _fill(eo, monkeypatch, {"lot": "lot 4", "rate_vintage": "2021-02-01"})
+    assert "rate_vintage" not in r.slots, "a vintage the lot does not have must not bind"
+    res = r.resolution["rate_vintage"]
+    assert res["outcome"] == "not_in_scope", res
+    assert res["spoken"] == "2021-02-01"
+    assert [c["instance_id"] for c in res["candidates"]] == LOT_4_VINTAGES, res
+    assert res["scoped_by"] == ["lot"], res
+    assert "2021-02-01" in eo._test_calls.fanout, "the fan-out still runs first"
+
+    disp = decide_disposition(accepted=r.slots, declared=slots_for(FN), resolution=r.resolution)
+    assert disp.action == ASK and disp.slot == "rate_vintage", disp
+    assert [o.value for o in disp.options] == LOT_4_VINTAGES, disp
+    msg = ask_message(disp)
+    assert "2022-02-01" in msg and "2021-02-01" in msg, msg
+
+
+def test_the_fan_out_still_decides_when_it_finds_something(eo, monkeypatch):
+    """The kept list replaces only an `empty` fan-out: anything the old path found, it keeps."""
+    async def _found(identifier, query, asked_domains=None, **_caller):
+        eo._test_calls.fanout.append(identifier)
+        if identifier.strip().lower() in ("lot 4", "4"):
+            return PRODUCTION_LOT, {"instance_resolved": True, "instance_id": "4",
+                                    "instance_class_uri": PRODUCTION_LOT,
+                                    "instance_match": "exact", "instance_label": "Lot 4"}
+        return None, {"instance_match": "fuzzy", "instance_top_candidates": [
+            {"instance_id": "2022-2022-02-01", "class_uri": RATE_TABLE,
+             "label": "FY2022 2022-02-01", "score": 0.7}]}
+
+    monkeypatch.setattr(eo, "_resolve_instance", _found)
+    r = _fill(eo, monkeypatch, {"lot": "lot 4", "rate_vintage": "2021-02-01"})
+    assert r.resolution["rate_vintage"]["outcome"] == "fuzzy", r.resolution["rate_vintage"]
+
+
+def test_the_kept_outcome_is_one_the_disposition_asks_on():
+    """A new outcome outside both partitions would fall through to "bound" by accident (the
+    rule at `/fill_slots`'s referent pass). It is in the ask set, and its empty-menu reason
+    is supplied."""
+    from iagent_pure import slot_disposition as sd
+    assert "not_in_scope" in sd.ASK_WITH_CANDIDATES
+    assert "not_in_scope" not in sd.ABSTAIN_OUTCOMES
+    assert "not_in_scope" in sd._FT_BY_OUTCOME
 
 
 def test_a_provider_that_does_not_say_it_scoped_still_binds_and_says_so(eo, monkeypatch):

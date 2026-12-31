@@ -62,6 +62,11 @@ except ImportError:
         # Fallback for parent-dir execution
         from agent_fleet.neo4j_expert.service import RUN_SETTINGS, service as expert_service
 
+try:
+    from manual_walks import ManualWalkRequest, manual_walk
+except ImportError:
+    from agent_fleet.neo4j_expert.manual_walks import ManualWalkRequest, manual_walk
+
 # Engine E's lifespan registers it as a predicate in the mesh routing graph.
 # Engine E queries a Neo4j military-technical-manual graph using Cypher +
 # smolagents CodeAgent with semantic-search tools; takes a structured graph
@@ -384,6 +389,12 @@ app = FastAPI(
     **_docs_kwargs(),  # /docs,/redoc,/openapi.json OFF in deployment (Starlette-bypass class)
     dependencies=[Depends(_transport_auth("engine-e"))], title="Engine E: Neo4j Graph Expert", lifespan=lifespan)
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
+
 # Readiness waits for registration, with a deadline and a loud failure (see utils.mesh_registration).
 try:  # pragma: no cover - import path differs by runtime
     from utils.mesh_registration import mount_readiness as _mount_readiness
@@ -472,6 +483,12 @@ try:
 except Exception:  # pragma: no cover -- telemetry never load-bearing
     def emit_misses():  # type: ignore[misc]
         return None
+
+
+@app.post("/manual_walk")
+def manual_walk_route(request: ManualWalkRequest) -> dict:
+    """One of the six fixed walks over a manual's pieces, gated as the caller. Off by default."""
+    return manual_walk(request)
 
 
 @app.get("/health")

@@ -1465,6 +1465,12 @@ async def _telemetry_join(request: Request, call_next):
 # LAST, so it is outermost: an exception no route caught is logged without its message.
 app.add_middleware(UncaughtFailure, log=_failure_log, engine="Engine O")
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
+
 
 # ---------------------------------------------------------------------------
 # Request / Response models
@@ -4193,6 +4199,13 @@ async def _bind_from_scope(referent: str, spoken: str, bound: dict[str, str],
     cannot match a bare member (the vintage regression) and so asked for what was already said.
     Exact match only (id, or label case-folded), and exactly one member: this replaces no
     scoring — a near-miss still reaches the fan-out and the ask, where its menu lives.
+
+    A MEMBER LIST WITH NO HIT IS KEPT, NOT DROPPED (thirty-run row C-5, fault c). "the 2021-02-01
+    rate table ... for lot 4": lot 4's one vintage is 2022-02-01, the spoken value was not it,
+    and returning None threw that list away. The fan-out then found nothing, and the reply said
+    "I could not find anything called '2021-02-01'" with the valid choice already in hand. So a
+    miss returns a `not_in_scope` record carrying the members. It binds nothing; the caller still
+    runs the fan-out first and uses this record only when the fan-out says `empty`.
     """
     enum = await enumerate_instances(EnumerateInstancesRequest(
         class_uri=referent, bound_slots=bound,
@@ -4209,14 +4222,20 @@ async def _bind_from_scope(referent: str, spoken: str, bound: dict[str, str],
     said = spoken.strip()
     hits = [m for m in members
             if str(m["instance_id"]) == said or str(m.get("label") or "").casefold() == said.casefold()]
+    menu = [{"instance_id": m["instance_id"], "class_uri": referent,
+             "label": m.get("label", ""), "score": 1.0} for m in members]
+    if not hits and menu:
+        # Not a bind: the lot's own list, kept for the ask. See the docstring.
+        return {"outcome": "not_in_scope", "spoken": spoken, "instance_id": None,
+                "bound_from": "scope", "scoped_by": list(enum.get("scoped_by") or []),
+                "candidates": menu}
     if len(hits) != 1:
         return None
     hit = hits[0]
     return {"outcome": "exact", "spoken": spoken, "instance_id": hit["instance_id"],
             "instance_label": hit.get("label", ""), "referent_disambiguated": False,
             "bound_from": "scope", "scoped_by": list(enum.get("scoped_by") or []),
-            "candidates": [{"instance_id": m["instance_id"], "class_uri": referent,
-                            "label": m.get("label", ""), "score": 1.0} for m in members]}
+            "candidates": menu}
 
 
 async def _bind_docs_slot(spoken: str, query: str, memo: dict | None = None) -> dict | None:
@@ -5818,12 +5837,15 @@ async def fill_slots(request: FillSlotsRequest):
         # form the slot accepts, so a spoken value that IS a member binds from it; anything
         # else falls through to the old path and asks.
         narrowed_by = [str(n) for n in (decl.get("narrowed_by") or [])]
+        scoped_miss: dict | None = None  # the lot's own list when the spoken value is not in it
         if narrowed_by and all(accepted.get(n) not in (None, "") for n in narrowed_by):
             scoped = await _bind_from_scope(
                 referent, spoken_value, {n: str(accepted[n]) for n in narrowed_by}, narrowed_by,
                 user_email=request.user_email, entitled_domains=list(request.acting_domains or []),
             )
-            if scoped is not None:
+            if scoped is not None and scoped.get("outcome") == "not_in_scope":
+                scoped_miss = scoped
+            elif scoped is not None:
                 accepted[name] = _bound_value(decl, scoped)
                 resolution[name] = scoped
                 continue
@@ -5995,6 +6017,19 @@ async def fill_slots(request: FillSlotsRequest):
                                 "referent_disambiguated": _referent_bound,
                                 "candidates": cands,
                                 **({"list_truncated": True} if _list_truncated else {})}
+        elif outcome == "empty" and scoped_miss is not None:
+            # THE FAN-OUT FOUND NOTHING AND THE SCOPED LIST WAS IN HAND (row C-5): offer the
+            # list rather than say nothing exists. Only an `empty` is replaced, so anything the
+            # old path found still decides. `not_in_scope` is in slot_disposition's ask set.
+            accepted.pop(name, None)
+            outcome = "not_in_scope"
+            resolution[name] = scoped_miss
+            refused.append(f"{name}={spoken_value!r} (unresolved: {outcome})")
+            refusals.append({"name": name, "reason": f"unresolved:{outcome}", "spoken": spoken_value})
+            _slots_logger.warning(
+                "fill_slots: %s.%s value sha8=%s is not in the scoped list, %d option(s) kept",
+                request.verb_iri, name, sha8(str(spoken_value)), len(scoped_miss["candidates"]),
+            )
         else:
             # REMOVED, not left as the raw string. See FillSlotsResponse.resolution.
             accepted.pop(name, None)
@@ -7338,15 +7373,15 @@ RETURN DISTINCT
     'universal'                   AS compatibility
 """
 
-# THE THREE LEGS, SPLIT WHERE THE STATEMENT JOINS THEM. With `COMPATIBLE_VERBS_VIA_MESH` on, LEG 1
-# is read through `MeshGraph.verbs_for` (whose statement the conformance test holds equal to
-# `_COMPAT_LEGS[0]`) and LEGs 2 and 3 run as written here. Split rather than re-declared, so the
-# flag-off statement above stays the only text either path runs.
+# THE THREE LEGS, SPLIT WHERE THE STATEMENT JOINS THEM. With `COMPATIBLE_VERBS_VIA_MESH` on, all
+# three are read through `MeshGraph.verbs_for`, in one statement. The conformance test holds the
+# adapter's legs equal to these, comments stripped, but for LEG 3's `hops`: the adapter returns
+# `None` there and `_compat_rows_via_mesh_sync` maps it to `UNREACHABLE`, which is what the text
+# above writes on that line. This module runs the text above only with the switch off.
 _COMPAT_LEGS = _FIND_COMPAT_VERBS_CYPHER.split("\nUNION ALL\n")
-_COMPAT_LEGS_AFTER_COVERAGE = "\nUNION ALL\n".join(_COMPAT_LEGS[1:])
 
-#: `/find_compatible_verbs` through the mesh interfaces: LEG 1 via `MeshGraph.verbs_for` as the
-#: person the request names in `on_behalf_of`. ON by default: every
+#: `/find_compatible_verbs` through the mesh interfaces: all three legs via `MeshGraph.verbs_for`
+#: as the person the request names in `on_behalf_of`. ON by default: every
 #: caller of the route now hands the person down (the seal derives the callers and holds each to
 #: it), so the 400 for a request with no person is reached only by a caller that is itself wrong.
 #: LEG 3 reads the node flag on both paths (ruling 2026-10-17), so the pool gains `mesh:explain`
@@ -7361,8 +7396,8 @@ COMPATIBLE_VERBS_VIA_MESH = os.getenv(
 def _compat_rows_via_mesh_sync(
     subject_uri: str, max_hops: int, on_behalf_of: str
 ) -> tuple[list[dict], str]:
-    """The flag-on rows: LEG 1 from `Neo4jGraph.verbs_for`, LEGs 2 and 3 from the incumbent
-    statement, every read as the person. Blocking; call via a thread.
+    """The flag-on rows: all three legs from `Neo4jGraph.verbs_for`, one read, as the person.
+    Blocking; call via a thread.
 
     THREE PLACES THIS DIFFERS FROM THE FLAG-OFF ROUTE, each a refusal or a 5xx, never a
     different list:
@@ -7372,8 +7407,14 @@ def _compat_rows_via_mesh_sync(
        provenance nobody can be asked about. The incumbent route takes no identity at all.
     2. **The hop bound.** `verbs_for` walks `_VERBS_FOR_HOP_BOUNDS`; the incumbent clamps to
        0..10. A `max_hops` outside the bound is a 400 naming it, not a quiet clamp.
-    3. **The 503.** `failed` and `unreachable` from `verbs_for`, or a raise from the LEG 2/3
-       statement, is a 503, not the incumbent's 500. Both are 5xx to every caller.
+    3. **The 503.** `failed` and `unreachable` from `verbs_for` is a 503, not the incumbent's
+       500. Both are 5xx to every caller.
+
+    ONE PLACE IT IS MADE THE SAME. `verbs_for` reports a LEG 3 row's `hops` as `None`: the verb was
+    admitted by the referent's flag and never walked to. The incumbent statement writes
+    `UNREACHABLE` on that row and everything after this function ranks against it, so the `None`
+    becomes `UNREACHABLE` HERE, for `'universal'` rows only. Left unmapped, the response model's
+    `int(hops or 0)` would read it as distance ZERO, the closest possible verb.
     """
     person = (on_behalf_of or "").strip()
     if not person:
@@ -7395,33 +7436,18 @@ def _compat_rows_via_mesh_sync(
             ),
         )
     initiator = Initiator(subject=person, kind="person")
-    coverage = Neo4jGraph(driver=_NEO4J_DRIVER).verbs_for(initiator, subject_uri, max_hops=max_hops)
-    if coverage.outcome in ("failed", "unreachable"):
-        _failure_log.error("[Engine O] verbs_for did not answer: Neo4jGraph %s", read_failure(coverage, "NEO4J_URI"))
+    answer = Neo4jGraph(driver=_NEO4J_DRIVER).verbs_for(initiator, subject_uri, max_hops=max_hops)
+    if answer.outcome in ("failed", "unreachable"):
+        _failure_log.error("[Engine O] verbs_for did not answer: Neo4jGraph %s", read_failure(answer, "NEO4J_URI"))
         raise HTTPException(
             status_code=503,
-            detail=f"MeshGraph.verbs_for did not answer: {read_reason(coverage)}",
+            detail=f"MeshGraph.verbs_for did not answer: {read_reason(answer)}",
         )
-    cypher = (
-        _COMPAT_LEGS_AFTER_COVERAGE
-        .replace("$MAXHOPS$", str(max_hops))
-        .replace("$UNREACHABLE$", str(UNREACHABLE))
-    )
-    try:
-        with _NEO4J_DRIVER.session() as session:
-            rest = [
-                dict(r)
-                for r in session.run(
-                    cypher, subject_uri=subject_uri
-                )
-            ]
-    except Exception as exc:  # noqa: BLE001 - the substrate's failure, whatever shape it takes
-        _failure_log.error("[Engine O] Neo4j compatibility query (LEGs 2 and 3) failed: %s", failure(exc, "NEO4J_URI"))
-        raise HTTPException(
-            status_code=503, detail=f"Neo4j compatibility query (LEGs 2 and 3) failed: {failure_reason(exc)}"
-        ) from exc
-    executed = "// LEG 1: MeshGraph.verbs_for, as the person\nUNION ALL\n" + cypher
-    return [dict(r) for r in (coverage.rows or [])] + rest, executed
+    rows = [dict(r) for r in (answer.rows or [])]
+    for row in rows:
+        if row.get("compatibility") == "universal" and row.get("hops") is None:
+            row["hops"] = UNREACHABLE
+    return rows, "// LEGs 1, 2 and 3: MeshGraph.verbs_for, as the person, one statement"
 
 
 @app.post("/find_compatible_verbs", response_model=FindCompatibleVerbsResponse)
