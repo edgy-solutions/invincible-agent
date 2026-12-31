@@ -57,6 +57,7 @@ callable rather than imported, so this module never learns an engine's URL.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
 from iagent_pure.slot_acceptance import decode_declarations, is_spoken_mandatory
@@ -102,6 +103,26 @@ BOUND = "bound"
 ROUTE = "route"
 ASK = "ask"
 ABSTAIN = "abstain"
+
+#: The arity precondition's reason (`decide_subtask_disposition`): the verb works on ONE
+#: instance, none was RESOLVED from the question, and the verb declares nothing spoken to ask
+#: about. The question may well have named one ("analyze the dataset sensor_readings_hourly"):
+#: what is known is only that no instance came out of it. Nothing was enumerated, so the reply
+#: may not say a list came back empty either.
+NEEDS_INSTANCE_NO_ASK = "needs_instance_no_ask"
+
+
+def instance_noun(class_iri: str | None) -> str:
+    """The slot-shaped name of the thing a verb works on: its input class's local name.
+
+    `http://invincible-agent/idp#Dataset` -> `dataset`, `mesh:ProgramPhase` -> `program_phase`.
+    Slot-shaped (snake case) because it rides in `Disposition.slot`, and `ask_message` reads
+    a slot back to a person by replacing underscores. Empty in, empty out: no class, no noun,
+    and the caller says so rather than inventing one.
+    """
+    local = re.split(r"[#/:]", str(class_iri or "").strip())[-1]
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", local).lower()
+
 
 #: THE OUTPUT CLASS OF AN ASK, and the reason a status was not enough.
 #:
@@ -726,6 +747,16 @@ def ask_message(disp: Disposition) -> str:
     if disp.action == ABSTAIN:
         if disp.spoken:
             return f"I could not find anything called {disp.spoken!r}. Nothing was run."
+        if disp.reason == NEEDS_INSTANCE_NO_ASK:
+            # NOTHING WAS ENUMERATED, so "there are none to choose from" would be a claim
+            # about a list nobody read. NOR MAY IT SAY THE QUESTION NAMED NONE: D-6 named its
+            # dataset outright. What is known: the verb works on one thing, and none was
+            # resolved from the question. The wording is true whether or not the question
+            # named one. The noun is the verb's input class, when it has one.
+            return (
+                f"That works on one particular {slot or 'item'}, and I could not tell which "
+                "one from your question. Nothing was run."
+            )
         return f"I need a {slot} and there are none to choose from yet. Nothing was run."
 
     if disp.found:

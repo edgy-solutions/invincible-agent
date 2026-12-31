@@ -108,9 +108,12 @@ def test_each_hop_forwards_the_subject_rather_than_reconstructing_it(path, label
 
 def test_da_threads_the_subject_to_the_read_gate():
     """DA's only legitimate use: pass it through to the gateway's email-keyed can_read as
-    X-Originator-Email. If this stops, the gate silently evaluates for nobody."""
+    X-Originator-Email. If this stops, the gate silently evaluates for nobody. The name goes
+    through `acting_person` first, which decides whether this caller may name them."""
     src = _src(_DA)
-    assert re.search(rf"originator_email\s*=\s*request\.get\(\s*[\"']{SUBJECT}[\"']", src)
+    assert re.search(r"originator_email\s*=\s*_asks\[\"email\"\]", src)
+    rule = _src(_DA.with_name("acting_person.py"))
+    assert re.search(rf"request\.get\(\s*[\"']{SUBJECT}[\"']", rule)
     assert "originator_email=originator_email" in src
 
 
