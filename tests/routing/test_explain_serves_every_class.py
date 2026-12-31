@@ -12,10 +12,12 @@ universal-referent, and only in the domains where that verb is registered. So th
   * answers the OFFER question only (`include_referents=True`, the gate). "Can this class be
     ANSWERED?" (`include_referents=False`) keeps today's answer, and with it the post-preemption
     abstain on a verbless class such as `fin:WBSElement`;
-  * counts a universal verb only where its registration NAMES an asked domain. A verb registered
-    with no domains (agnostic) does not count here, or the gate would drop nothing anywhere.
-    `mesh:explain` registers `domains=[]` today, so live nothing changes until its registration
-    names domains. That is the reading this file pins; the arm that pins it says so.
+  * counts a universal verb that NAMES domains for every class, only where it names an asked one.
+
+THE SECOND RULING (architect, 2026-12-31), on a verb that names NO domains (`mesh:explain` today):
+"a universal-referent verb that declares no domains serves a class only in that class's own
+domain. It never makes a class answerable in a domain the class does not belong to." The class's
+own domain is the graph node's `domain` property, which doc-tools' ontology sync writes per class.
 
 WHAT THIS FILE CAN AND CANNOT PROVE. The store double evaluates each leg by its TEXT (the
 convention of `test_the_pool_reaches_the_universal_referent.py`): it answers a leg only when the
@@ -49,7 +51,9 @@ _MOD_NAME = "engine_o_main__explain_serves_every_class_test"
 
 FLAG_TEST = "coalesce(ref.universal_referent, false) = true"
 OFFER_SWITCH = "$referent_root IS NOT NULL"
-NAMED_DOMAINS = "any(d IN coalesce(r.domains, []) WHERE size($domains) = 0 OR d IN $domains)"
+NAMED_DOMAINS = (
+    "(size(registered) > 0 AND any(d IN registered WHERE size($domains) = 0 OR d IN $domains))")
+OWN_DOMAIN = "(size(registered) = 0 AND (size($domains) = 0 OR c.domain IN $domains))"
 
 MESH = "http://invincible-agent/mesh#"
 DOCPAGE = MESH + "DocPage"                 # explain's own registered subject
@@ -57,8 +61,13 @@ SCHEMA_DESCRIPTION = MESH + "SchemaDescription"   # X-1 / X-2: carries no verb o
 DATASET = MESH + "Dataset"         # a second verbless class (X-3 dropped nine)
 WBS = "http://invincible-agent/fin#WBSElement"    # verbless, NOT a declared referent
 LOT = "http://invincible-agent/cost#Lot"          # a declared mesh:ResolvableReferent
+TABLE = "http://invincible-agent/de#Table"        # verbless; its own domain is the asked one
+UNHOMED = "http://invincible-agent/x#Unhomed"     # verbless; its node carries no domain at all
 
-_ALL_CLASSES = (DOCPAGE, SCHEMA_DESCRIPTION, DATASET, WBS, LOT)
+_ALL_CLASSES = (DOCPAGE, SCHEMA_DESCRIPTION, DATASET, WBS, LOT, TABLE, UNHOMED)
+#: Each class node's own `domain`, as the double's store holds it.
+_DOMAIN_OF = {DOCPAGE: "MESH", SCHEMA_DESCRIPTION: "MESH", DATASET: "MESH", WBS: "FINANCE",
+              LOT: "COST", TABLE: "DATA_ENGINEERING", UNHOMED: None}
 _REFERENTS = (LOT,)
 _ASKED = ["DATA_ENGINEERING"]
 
@@ -104,15 +113,22 @@ class _Store:
         if any("m.uri = $referent_root" in leg for leg in legs) and \
                 params.get("referent_root") == RESOLVABLE_REFERENT_ROOT:
             out.update(_REFERENTS)
-        # LEG 3: the universal leg, as the statement spells it: its switch and its domain rule.
+        # LEG 3: the universal leg, as the statement spells it: its switch and its two domain
+        # rules. A rule whose text is not there exactly is read as its looser neighbour: without
+        # the named-domain clause any verb row serves every class (the `count(r)` hazard, and
+        # "agnostic counts everywhere"); without the own-domain clause an agnostic verb serves
+        # nothing. So a mutant of either clause moves an arm below, not only a text arm.
         uni = [leg for leg in legs if FLAG_TEST in leg]
         if uni and self.flags_thing:
-            switched_on = OFFER_SWITCH not in uni[0] or params.get("referent_root") is not None
-            named = NAMED_DOMAINS in " ".join(uni[0].split())
-            in_scope = any(not asked or d in asked for d in verb) if named else (
-                not asked or not verb or any(d in asked for d in verb))
-            if switched_on and in_scope:
+            text = " ".join(uni[0].split())
+            switched_on = OFFER_SWITCH not in text or params.get("referent_root") is not None
+            if switched_on and NAMED_DOMAINS in text:
+                if verb and any(not asked or d in asked for d in verb):
+                    out.update(_ALL_CLASSES)
+            elif switched_on:
                 out.update(_ALL_CLASSES)
+            if switched_on and OWN_DOMAIN in text and not verb:
+                out.update(c for c in _ALL_CLASSES if not asked or _DOMAIN_OF[c] in asked)
         return [{"uri": u} for u in sorted(out)]
 
 
@@ -242,13 +258,45 @@ def test_a_universal_verb_registered_here_serves_here(m, monkeypatch):
     assert SCHEMA_DESCRIPTION in served
 
 
-def test_an_agnostic_universal_verb_widens_nothing(m, monkeypatch):
-    """THE READING THIS PR TAKES OF "only in the domains where that verb is registered": a verb
-    registered with `domains=[]` names no domain, so it serves no class through this leg. This is
-    explain's registration today. Under the other reading (agnostic = every domain) this arm
-    flips, and the gate drops nothing in any domain."""
+# ── the second ruling: a verb naming no domains serves a class in its own domain only ──────
+
+
+def test_an_agnostic_universal_verb_serves_a_class_in_its_own_domain(m, monkeypatch):
+    """explain's registration today (`domains=[]`), asked in DATA_ENGINEERING: the class whose own
+    domain that is is offered; DocPage and the referent come by their own legs."""
+    served = _served(m, monkeypatch, _Store(explain_domains=[]), ["DATA_ENGINEERING"], True)
+    assert served == frozenset({DOCPAGE, LOT, TABLE})
+
+
+def test_an_agnostic_universal_verb_never_serves_a_class_outside_its_domain(m, monkeypatch):
+    """THE RULING'S SECOND SENTENCE. Asked in FINANCE, the FINANCE class is offered and the MESH,
+    COST-only and DATA_ENGINEERING classes are not: explain makes no class answerable in a domain
+    it does not belong to. Under the 'agnostic counts everywhere' reading every class is here."""
     served = _served(m, monkeypatch, _Store(explain_domains=[]), ["FINANCE"], True)
-    assert served == frozenset({DOCPAGE, LOT})
+    assert WBS in served
+    for outside in (SCHEMA_DESCRIPTION, DATASET, TABLE, UNHOMED):
+        assert outside not in served, outside
+
+
+def test_a_mesh_class_is_served_by_an_agnostic_verb_only_when_mesh_is_asked(m, monkeypatch):
+    """X-1/X-2's class lives in MESH, so under the ruling explain offers it where MESH is asked
+    and not on a DATA_ENGINEERING ask alone."""
+    alone = _served(m, monkeypatch, _Store(explain_domains=[]), ["DATA_ENGINEERING"], True)
+    with_mesh = _served(m, monkeypatch, _Store(explain_domains=[]), ["DATA_ENGINEERING", "MESH"], True)
+    assert SCHEMA_DESCRIPTION not in alone
+    assert SCHEMA_DESCRIPTION in with_mesh
+
+
+def test_an_unscoped_ask_is_every_domain_for_an_agnostic_verb(m, monkeypatch):
+    """No domains asked is every domain (saf, 2026-12-25), so every class is in its own; a class
+    whose node carries no domain is served only here."""
+    served = _served(m, monkeypatch, _Store(explain_domains=[]), [], True)
+    assert served == frozenset(_ALL_CLASSES)
+
+
+def test_the_answer_question_is_unchanged_by_an_agnostic_universal_verb(m, monkeypatch):
+    served = _served(m, monkeypatch, _Store(explain_domains=[]), ["FINANCE"], include_referents=False)
+    assert served == frozenset({DOCPAGE})
 
 
 def test_control_with_no_flagged_referent_a_verbless_class_is_not_offered(m, monkeypatch):
@@ -286,11 +334,11 @@ def test_the_universal_leg_joins_the_verb_on_its_required_slot():
     assert "r.iri = p.verb_iri AND r._tool_urn = p._tool_urn" in leg
 
 
-def test_the_universal_leg_requires_an_endpoint_and_a_named_domain():
+def test_the_universal_leg_requires_an_endpoint_and_carries_both_domain_rules():
     leg = _flat(_universal_leg(CLASSES_WITH_A_VERB_CYPHER))
     assert "coalesce(r.endpoint_url, '') <> ''" in leg
-    assert NAMED_DOMAINS in leg
-    assert "coalesce(r.domains, []) = []" not in leg, "an agnostic verb must not count here"
+    assert f"WHERE {NAMED_DOMAINS} OR {OWN_DOMAIN}" in leg
+    assert "coalesce(r.domains, []) = []" not in leg, "an agnostic verb must not serve every class"
 
 
 def test_the_universal_leg_is_switched_by_the_referent_root():
@@ -298,17 +346,19 @@ def test_the_universal_leg_is_switched_by_the_referent_root():
 
 
 def test_the_universal_leg_serves_nothing_when_no_verb_matched():
-    # count(r) with no grouping key returns one row holding 0 when nothing matched, so the
-    # guard is what keeps the leg from serving every class where no universal verb is named.
+    """rev-c, 12-28: `count(r)` with no grouping key returns one row holding 0 when nothing
+    matched, so the old leg leaned on a `> 0` guard. The leg now has NO aggregate: classes come
+    only through a verb row, so no verb row is no class row. An aggregate coming back must
+    bring its own guard and its own arm."""
     leg = _flat(_universal_leg(CLASSES_WITH_A_VERB_CYPHER))
-    count, guard, serve = (
-        "WITH count(r) AS universal_verbs",
-        "WHERE universal_verbs > 0",
-        "MATCH (c:OntologyClass) RETURN DISTINCT c.uri AS uri",
+    for aggregate in ("count(", "collect(", "sum(", "max(", "min("):
+        assert aggregate not in leg, f"an aggregate ({aggregate}) returns a row over no rows"
+    verb_row, fan_out = (
+        "WITH DISTINCT coalesce(r.domains, []) AS registered",
+        "MATCH (c:OntologyClass) WHERE",
     )
-    for part in (count, guard, serve):
-        assert part in leg, part
-    assert leg.index(count) < leg.index(guard) < leg.index(serve)
+    assert verb_row in leg and fan_out in leg
+    assert leg.index(verb_row) < leg.index(fan_out)
 
 
 def test_the_leg_reads_the_same_flag_as_the_verb_query():

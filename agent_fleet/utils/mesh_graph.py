@@ -199,15 +199,20 @@ ORDER BY label
 #:
 #: THE THIRD LEG IS THE UNIVERSAL REFERENT, read as LEG 3 of Engine O's `_FIND_COMPAT_VERBS_CYPHER`
 #: reads it: a referent flagged `universal_referent`, a verb whose REQUIRED slot names it, and that
-#: verb's own edge with an endpoint, REGISTERED IN A DOMAIN THE CALLER ASKED IN. When one such verb
-#: exists, every class may be OFFERED. Without it the gate dropped a class the verb query would have
-#: routed to explain (thirty-run rows X-1, X-2, X-3).
+#: verb's own edge with an endpoint. Without it the gate dropped a class the verb query would have
+#: routed to explain (thirty-run rows X-1, X-2, X-3). WHICH CLASSES SUCH A VERB SERVES is ruled:
 #:
-#: A VERB REGISTERED WITH NO DOMAINS DOES NOT COUNT HERE, unlike the first leg (architect's ruling,
-#: 2026-12-28: "only in the domains where that verb is registered"). An agnostic universal verb
-#: would serve every class in every domain, and the productive-option gate would then drop nothing
-#: anywhere. `mesh:explain` registers `domains=[]` today, so this leg admits nothing live until its
-#: registration names the domains it is to serve; that is a registration decision, not this query's.
+#:   * A VERB THAT NAMES DOMAINS serves every class, but only where it names an asked domain
+#:     (architect, 2026-12-28: "only in the domains where that verb is registered").
+#:   * A VERB THAT NAMES NO DOMAINS serves a class only in that class's OWN domain, `c.domain`
+#:     (architect, 2026-12-31): "It never makes a class answerable in a domain the class does not
+#:     belong to." So asked in FINANCE, `mesh:explain` (registered `domains=[]`) serves FINANCE's
+#:     classes and nobody else's; a MESH class is served only when MESH is asked. A class with no
+#:     `domain` property is served only by an unscoped ask (`null IN $domains` is not true).
+#:
+#: THERE IS NO AGGREGATE, AND THAT IS THE GUARD. Each matched verb row fans out to the classes it
+#: serves, so no verb row means no class row. The earlier `count(r)` form returned one row holding
+#: 0 when nothing matched, and only a `> 0` guard kept it from serving every class (rev-c, 12-28).
 #:
 #: IT ANSWERS THE OFFER QUESTION ONLY, and the null root switches it off exactly as it switches the
 #: second leg. "Can this class be ANSWERED?" keeps today's answer: a class no verb of its own serves
@@ -239,10 +244,10 @@ WHERE coalesce(p.required, false) = true
 MATCH (vsubj)-[r]->(:OntologyClass)
 WHERE r.iri = p.verb_iri AND r._tool_urn = p._tool_urn
   AND coalesce(r.endpoint_url, '') <> ''
-  AND any(d IN coalesce(r.domains, []) WHERE size($domains) = 0 OR d IN $domains)
-WITH count(r) AS universal_verbs
-WHERE universal_verbs > 0
+WITH DISTINCT coalesce(r.domains, []) AS registered
 MATCH (c:OntologyClass)
+WHERE (size(registered) > 0 AND any(d IN registered WHERE size($domains) = 0 OR d IN $domains))
+   OR (size(registered) = 0 AND (size($domains) = 0 OR c.domain IN $domains))
 RETURN DISTINCT c.uri AS uri
 """
 
