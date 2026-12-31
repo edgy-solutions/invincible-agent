@@ -70,10 +70,39 @@ OTHER = [dict(verb_iri="mesh:seedCanvas", domains=["PLANNING"], description="", 
          dict(verb_iri="mesh:explain", domains=[], description="", verb_synonyms=[])]
 
 
+#: The says-more bound these tests configure. PROVISIONAL and FITTED to the repo's own finance
+#: questions on 2026-12-31: every loss left 7 or more unsaid words. It lives in configuration, not
+#: code; the module has no default.
+FITTED_BOUND = 5
+
+
 @pytest.fixture(autouse=True)
 def _default_env(monkeypatch):
     monkeypatch.delenv(n.FLAG_ENV, raising=False)
     monkeypatch.delenv(n.DOMAINS_ENV, raising=False)
+    monkeypatch.setenv(n.BOUND_ENV, str(FITTED_BOUND))
+
+
+@pytest.mark.parametrize("raw", [None, "", "five", "-1", "2.5"])
+def test_with_no_bound_configured_the_full_list_is_offered(monkeypatch, raw):
+    """The bound is configuration, not code: unset or unreadable, nothing is narrowed."""
+    if raw is None:
+        monkeypatch.delenv(n.BOUND_ENV, raising=False)
+    else:
+        monkeypatch.setenv(n.BOUND_ENV, raw)
+    assert n.max_unsaid() is None
+    rows = [_fin("finA", syn=["burn rate"], desc="see finB"), _fin("finB"), _fin("finC")] + OTHER
+    got = n.narrow("what is the burn rate", rows, subject_resolved=True)
+    assert (got.reason, got.kept, got.offered) == ("no_bound", (), rows)
+
+
+def test_the_module_carries_no_says_more_number():
+    """No default bound in code: no assignment of an int to a name with UNSAID in it."""
+    tree = ast.parse(MODULE.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) \
+                and isinstance(node.value.value, int):
+            assert not any("UNSAID" in getattr(t, "id", "").upper() for t in node.targets)
 
 
 @pytest.fixture(scope="module")
@@ -432,7 +461,7 @@ def test_no_repo_finance_question_loses_its_right_action_with_the_switch_on(fina
 
 def test_CONTROL_without_the_says_more_guard_repo_questions_lose_their_action(finance, monkeypatch):
     """The guard is what holds the seal above: lift it and the five measured losses come back."""
-    monkeypatch.setattr(n, "MAX_UNSAID", 10**6)
+    monkeypatch.setenv(n.BOUND_ENV, str(10**6))
     lost = set()
     for where, q, want in _repo_questions(_names(finance)):
         if want - _names(n.narrow(q, finance + OTHER, subject_resolved=True).offered):
@@ -443,9 +472,9 @@ def test_CONTROL_without_the_says_more_guard_repo_questions_lose_their_action(fi
 
 def test_a_question_that_says_more_than_its_phrases_gives_the_full_list():
     rows = [_fin("finA", syn=["burn rate"], desc="see finB"), _fin("finB"), _fin("finC")] + OTHER
-    long_q = "what is the burn rate " + " ".join(f"w{i}" for i in range(n.MAX_UNSAID + 1))
+    long_q = "what is the burn rate " + " ".join(f"w{i}" for i in range(FITTED_BOUND + 1))
     got = n.narrow(long_q, rows, subject_resolved=True)
     assert (got.reason, got.kept, got.offered) == ("says_more", (), rows)
     # Control: at the bound it narrows, and stop words never count against it.
-    at = "what is the burn rate " + " ".join(f"w{i}" for i in range(n.MAX_UNSAID)) + " for the of us"
+    at = "what is the burn rate " + " ".join(f"w{i}" for i in range(FITTED_BOUND)) + " for the of us"
     assert n.narrow(at, rows, subject_resolved=True).reason == "phrase"

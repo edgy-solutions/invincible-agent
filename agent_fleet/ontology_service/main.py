@@ -8100,8 +8100,9 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
     candidates = _pick_best_per_verb(candidates)
 
     # Narrow one domain's actions in code before the model sees them (action_narrowing.py). OFF
-    # unless PREDICATE_NARROWING is set. It only shortens the list: the model is still asked, at
-    # one survivor as at twenty, and every guard gives the list back whole.
+    # unless PREDICATE_NARROWING is set, and a no-op until PREDICATE_NARROWING_MAX_UNSAID is too.
+    # It only shortens the list: the model is still asked, at one survivor as at twenty, and every
+    # guard gives the list back whole.
     if candidates and _action_narrowing.enabled():
         _narrowing = _action_narrowing.narrow(
             request.query, candidates,

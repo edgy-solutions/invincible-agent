@@ -20,16 +20,19 @@ explain, another domain's action - passes through untouched and is always offere
 
 THE GUARDS, each of which returns the FULL list unchanged:
   - nothing kept;
-  - the question says more than its phrases: more than `MAX_UNSAID` of its words lie outside every
+  - no bound configured: `PREDICATE_NARROWING_MAX_UNSAID` unset or not a whole number >= 0. The
+    bound is configuration, not code (the architect, 2026-12-31), so there is no default;
+  - the question says more than its phrases: more than the configured bound of its words lie outside every
     matched phrase and outside `STOP_WORDS`. A phrase in a long question shows its owner is wanted,
     not that every other action is unwanted ("which period peaked" in a burn-rate question names
     finCalendarPeriods; "performance index" in a cost-at-completion question names
     finPerformanceIndices). The bound was set on 2026-12-31 against the 114 finance rows (87
     distinct questions) of the repo's own tests. Without it five lost their right action, and
     each of those left 7 or more such words (the program's name counts, as it must: this module
-    cannot know it). The bound sits two words under the smallest loss. It also gives the full list
-    to six questions that would have narrowed correctly, leaving 6 to 16 words. That is the safe
-    direction, and it is the price of the margin;
+    cannot know it). A bound of 5 sits two words under the smallest loss. It also gives the full
+    list to six questions that would have narrowed correctly, leaving 6 to 16 words. That is the
+    safe direction, and it is the price of the margin. 5 is PROVISIONAL, fitted to the repo's own
+    questions; the switch stays off until #796's harness has measured it;
   - exactly one kept, which has no link either way: one lone survivor counts as nothing found (3);
   - more than `MAX_KEPT` kept.
 
@@ -59,9 +62,10 @@ DEFAULT_DOMAINS = ("PROGRAM_FINANCE",)
 
 #: More kept than this and the narrowing gives the full list back (the page's bound).
 MAX_KEPT = 12
-#: More of the question's words outside its matched phrases than this, and it says more than they do.
-MAX_UNSAID = 5
-#: (6) Question glue. Not counted against `MAX_UNSAID`; never a reason to keep an action.
+#: The says-more bound: more of the question's words outside its matched phrases than this, and it
+#: says more than they do. Configuration only; unset means no narrowing (see THE GUARDS).
+BOUND_ENV = "PREDICATE_NARROWING_MAX_UNSAID"
+#: (6) Question glue. Not counted against the says-more bound; never a reason to keep an action.
 STOP_WORDS = frozenset("""
     a an and are at be by can could did do does for from get give has have how i in is it its list
     me much many of on or our please program project show should tell that the their there this to
@@ -93,6 +97,12 @@ def narrowed_domains() -> frozenset[str]:
     if raw is None:
         return frozenset(DEFAULT_DOMAINS)
     return frozenset(d.strip() for d in raw.split(",") if d.strip())
+
+
+def max_unsaid() -> int | None:
+    """The configured says-more bound, or None when unset or not a whole number >= 0."""
+    raw = (os.getenv(BOUND_ENV) or "").strip()
+    return int(raw) if raw.isdigit() else None
 
 
 def norm(text: str) -> str:
@@ -138,7 +148,7 @@ class Narrowing:
     offered: list[dict]
     #: Local names of the narrowed-domain actions kept; empty on every guard.
     kept: tuple[str, ...]
-    #: phrase | nothing_found | says_more | lone_without_link | too_many | nothing_to_narrow
+    #: phrase | no_bound | nothing_found | says_more | lone_without_link | too_many | nothing_to_narrow
     reason: str
     #: (2) True only when the subject is unresolved and every kept action needs one.
     ask_subject: bool = False
@@ -154,6 +164,9 @@ def narrow(query: str, rows: list[dict], *, subject_resolved: bool,
     scoped = [r for r in rows if set(r.get("domains") or ()) & domains and r.get("verb_iri")]
     if not scoped:
         return Narrowing(list(rows), (), "nothing_to_narrow")
+    bound = max_unsaid()
+    if bound is None:
+        return Narrowing(list(rows), (), "no_bound")
     q = norm(query)
     own = {local_name(r["verb_iri"]): phrases(r) for r in scoped}
 
@@ -166,7 +179,7 @@ def narrow(query: str, rows: list[dict], *, subject_resolved: bool,
     if not kept:
         return Narrowing(list(rows), (), "nothing_found")
     said = {w for hs in hits.values() for p in hs for w in p.split()}
-    if len([w for w in q.split() if w not in said and w not in STOP_WORDS]) > MAX_UNSAID:
+    if len([w for w in q.split() if w not in said and w not in STOP_WORDS]) > bound:
         return Narrowing(list(rows), (), "says_more")
 
     linked = links(scoped)
