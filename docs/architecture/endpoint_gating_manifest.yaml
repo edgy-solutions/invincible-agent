@@ -2960,7 +2960,7 @@ services:
         exposes: gated-content
         consumers: [cortex-ui]
         class: gated
-        justification: "figure metadata (incl S3 url) goes only to a caller whose authz_id passes can_read on the document of every attributable source of the data module (source_url and doc_id, else its own uri); a withheld data module (or one with no attributable source) answers exactly as a missing one does; a figure whose own source_url/doc_id or whose data module's sources are unreadable is dropped as if not linked, with no count; an unreachable or malformed PDP answer is 503. Not behind ENABLE_AGENTIC_AUTH."
+        justification: "figure metadata (incl S3 url) goes only to a caller whose authz_id passes can_read on the document of every attributable source of the data module (source_url and doc_id, else its own uri); a withheld data module (or one with no attributable source) answers exactly as a missing one does; a figure whose own source_url/doc_id or whose data module's sources are unreadable is dropped as if not linked, with no count; a linked node that is not known to be a figure, by its labels and its own links, must pass by its own sources as a data module does; an unreachable or malformed PDP answer is 503, for a data module that is not in the graph too. Not behind ENABLE_AGENTIC_AUTH."
       - method: GET
         path: /electric/shape
         identity: "get_current_user -> authz_id + sub"

@@ -66,7 +66,7 @@ from .trace_spans import (
     observed_trace, MAPPING, build_trace_values, current_span_id, request_trace_id,
     request_trace_context, trace_id_for, format_traceparent, parse_traceparent, annotate_span,
 )
-from iagent_mesh import Refusal as _Refusal
+from iagent_mesh import Initiator, Refusal as _Refusal
 from iagent_mesh.review_coverage import ReviewShapeRow
 from iagent_mesh.provenance import EvidenceRef  # the SDK model; the one EvidenceRef (ruling 2026-10-31)
 from pydantic import ValidationError as _PydanticValidationError
@@ -93,6 +93,7 @@ from .answer_artifact_writer import (
     get_writer,
 )
 from .authz.refusal import relay_refusal
+from .figure_reads import FigureReads, FiguresNotRead
 
 
 logger = logging.getLogger("cortex")
@@ -8736,7 +8737,7 @@ def _enrich_sources_with_has_figures(sources: list[dict], subject: str) -> None:
     cortex-ui slide-in trigger when clicking it would only show
     "No figures are linked to this data module."
 
-    Batched single Neo4j query — N+1 would be wasteful for sources lists
+    Batched: one walk for all the sources, where N+1 would be wasteful for sources lists
     in the 5-20 range we see in practice. Failures (Neo4j unreachable,
     etc.) leave `has_figures` UNSET on every source — the UI's behavior
     in that case is to fall back to the heuristic camera-icon visibility
@@ -8746,7 +8747,7 @@ def _enrich_sources_with_has_figures(sources: list[dict], subject: str) -> None:
     `has_figures` is True exactly when `GET /data_module/figures?uri=<that uri>` would return at
     least one figure for `subject`: the data module's sources and each figure's sources
     (`_readable_figures`) must be readable by the caller; no data module or no figure is False.
-    One `asked` memo serves the whole call. If the directory cannot answer
+    Both read through `figure_reads.FigureReads`. If the directory cannot answer
     (`GraphSourceUnavailable`) at any point, `has_figures` is set on NO source: a 503 is never a
     true or a false. Every answer is computed first and assigned only after the whole phase.
     """
@@ -8778,48 +8779,23 @@ def _enrich_sources_with_has_figures(sources: list[dict], subject: str) -> None:
     if not uri_to_idx:
         return
 
-    uris = list(uri_to_idx.keys())
-    cypher = """
-    UNWIND $uris AS uri
-    OPTIONAL MATCH (dm:Resource {uri: uri})
-    OPTIONAL MATCH (dm)-[:hasFigure]->(f:Resource)
-    RETURN uri, properties(dm) AS dm_props, properties(f) AS fig_props
-    """
-    rows: dict[str, tuple[dict | None, list[dict]]] = {}
-    try:
-        with neo4j_driver.session() as session:
-            result = session.run(cypher, {"uris": uris})
-            for record in result:
-                u = record["uri"]
-                dm_props, figs = rows.setdefault(u, (None, []))
-                if record["dm_props"] is not None and dm_props is None:
-                    dm_props = record["dm_props"] or {}
-                    rows[u] = (dm_props, figs)
-                if record["fig_props"] is not None:
-                    figs.append(record["fig_props"])
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "has_figures enrichment failed (UI falls back to label "
-            "heuristic): %s", type(exc).__name__,
-        )
-        return
-
-    asked: dict[str, bool] = {}
-    answers: dict[str, bool] = {}
-    try:
-        for u in uris:
-            dm_props, figs = rows.get(u, (None, []))
-            if dm_props is None or not figs:
-                answers[u] = False
-                continue
-            keep = _readable_figures(subject, dm_props, figs, asked)
-            answers[u] = bool(keep) and any(keep)
-    except GraphSourceUnavailable:
-        logger.warning(
-            "has_figures enrichment skipped: the directory could not answer "
-            "(UI falls back to label heuristic)",
-        )
-        return
+    if not subject.strip():  # nobody to ask for, so nothing is readable
+        answers = dict.fromkeys(uri_to_idx, False)
+    else:
+        try:
+            answers = _figure_reads(subject.strip()).which_have_figures(list(uri_to_idx))
+        except GraphSourceUnavailable:
+            logger.warning(
+                "has_figures enrichment skipped: the directory could not answer "
+                "(UI falls back to label heuristic)",
+            )
+            return
+        except Exception as exc:  # noqa: BLE001 - a hint never fails the answer
+            logger.warning(
+                "has_figures enrichment failed (UI falls back to label "
+                "heuristic): %s", getattr(exc, "reason", type(exc).__name__),
+            )
+            return
     for u, has in answers.items():
         for idx in uri_to_idx[u]:
             sources[idx]["has_figures"] = has
@@ -15199,6 +15175,11 @@ def _readable_figures(
     ]
 
 
+def _figure_reads(subject: str) -> FigureReads:
+    """One person's figure reads for one request, decided by `_readable_figures`."""
+    return FigureReads(neo4j_driver, Initiator(subject=subject, kind="person"), _readable_figures)
+
+
 def _graph_node_not_found(node_id: str) -> JSONResponse:
     """The one answer for a node that is missing and for a node the caller may not read: the same
     404 status and the same body, so the answer does not tell the two apart."""
@@ -20790,12 +20771,12 @@ async def get_case_action(case_id: str, response: Response,
 #     onto each Figure URI (read from the manifest)
 #   - n10s imports the RDF into Neo4j as :Resource nodes with
 #     properties + relationships
-#   - This endpoint queries Neo4j for those nodes and returns
-#     a compact JSON for the panel to render
+#   - This endpoint walks from the data module to its figures through the
+#     SDK (figure_reads.py) and returns a compact JSON for the panel to render
 #
 # Authz: the data module is gated on the read grants of its sources
 # (_graph_node_sources), then each figure on its own plus the module's
-# (_figure_sources), via _all_sources_readable with a per-request memo;
+# (_figure_sources), via _readable_figures with a per-request memo;
 # a withheld data module answers as a missing one.
 
 @app.get("/data_module/figures")
@@ -20824,61 +20805,14 @@ def data_module_figures(
     `rendering_origin`. Empty string = legacy / unknown — panel falls
     back to caption-only.
     """
-    # n10s with `handleVocabUris: 'IGNORE'` imports RDF triples as
-    # :Resource nodes whose properties/relationships use the LOCAL
-    # name of the predicate (everything after the # or /). So
-    # `mil:hasFigure` becomes a relationship named `hasFigure`,
-    # `mil:hasURL` becomes a `hasURL` property, etc.
-    cypher = """
-    MATCH (dm:Resource {uri: $uri})
-    OPTIONAL MATCH (dm)-[:hasFigure]->(fig:Resource)
-    RETURN
-      properties(dm) AS dm_props,
-      properties(fig) AS fig_props,
-      fig.uri AS uri,
-      coalesce(fig.label, fig.uri) AS label,
-      fig.hasURL AS url,
-      coalesce(fig.renderingOrigin, '') AS rendering_origin
-    """
-    # The data module and each figure are read only through their sources (`_figure_sources`):
+    # The data module and each figure are read only through their sources (`figure_reads`):
     # a withheld data module answers as a missing one, a withheld figure is dropped as if unlinked.
     subject = (current_user.authz_id or "").strip()
-    missing = {"uri": uri, "figures": []}
-    dm_props: dict | None = None
-    figures: list[dict] = []
-    fig_props_of: list[dict] = []
     try:
-        with neo4j_driver.session() as session:
-            result = session.run(cypher, {"uri": uri})
-            for record in result:
-                if dm_props is None:
-                    dm_props = record["dm_props"] or {}
-                if record["fig_props"] is None:
-                    continue  # the data module has no figure
-                figures.append({
-                    "uri": record["uri"],
-                    "label": record["label"],
-                    "url": record["url"],
-                    "rendering_origin": record["rendering_origin"] or "",
-                })
-                fig_props_of.append(record["fig_props"])
-    except Exception as exc:  # noqa: BLE001
-        logger.error(
-            "data_module_figures Neo4j query error for uri=%s: %s",
-            uri, exc,
-        )
-        raise HTTPException(
-            status_code=502, detail="neo4j query failed",
-        ) from exc
-
-    if dm_props is None:
-        return missing
-    asked: dict[str, bool] = {}
-    keep = _readable_figures(subject, dm_props, fig_props_of, asked)
-    if keep is None:
-        logger.info("data module figures withheld: a source is not readable by the caller")
-        return missing
-    figures = [fig for fig, ok in zip(figures, keep) if ok]
+        figures = _figure_reads(subject).figures_of(uri) if subject else []
+    except FiguresNotRead as exc:
+        logger.error("data module figures could not be read: %s", exc.reason)
+        raise HTTPException(status_code=502, detail="neo4j query failed") from exc
 
     # Dedup by URL — the 40051 XML often references the same image via
     # both `<graphic boardno="X"/>` AND a separate `<figure>` element,
