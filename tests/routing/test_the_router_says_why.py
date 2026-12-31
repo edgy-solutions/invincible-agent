@@ -234,9 +234,29 @@ def test_a_candidate_found_only_outside_the_candidates_is_never_named_nor_logged
     er = out["expert_response"]
     assert er["candidates"] == ["Widget"] and "Widget" in er["message"]
     [line] = [x for x in said.lines if x.startswith("routing_abstain_rendered")]
-    assert "Widget" in line and _Cfg.user_query in line
+    assert "Widget" in line and _Cfg.user_query not in line
     for shown in (er["message"], repr(er["candidates"]), line):
         assert "Payroll" not in shown and "no_verb_in_scope" not in shown
+
+
+def test_the_abstain_line_gives_what_was_typed_as_a_hash_and_a_length(drive, monkeypatch):
+    """saf, 12-31 correction: words a person typed reach a log as sha8 and length only. The
+    reason and the candidates stay, because they are catalog labels the person may see."""
+    import hashlib
+    said = _Said()
+    monkeypatch.setattr(_Ctx, "log", said)
+    drive({
+        "subject_uri": "UNKNOWN", "fallback_reason": "subject_unknown",
+        "subject_candidates": [{"uri": "http://x/idp#Widget", "label": "Widget", "score": 0.5}],
+    })
+    [line] = [x for x in said.lines if x.startswith("routing_abstain_rendered")]
+    typed = _Cfg.user_query
+    sha8 = hashlib.sha256(typed.encode("utf-8")).hexdigest()[:8]
+    assert f"sha8={sha8}" in line and f"len={len(typed)}" in line, line
+    assert "reason=subject_unknown" in line and "Widget" in line, line
+    for word in typed.split():
+        if len(word) > 3:
+            assert word not in line, f"{word!r} of the typed question is in the log: {line!r}"
 
 
 def test_domain_scope_excluded_names_no_candidate(drive):

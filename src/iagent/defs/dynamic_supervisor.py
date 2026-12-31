@@ -7,6 +7,7 @@ it into Persona-specific sub-tasks, fans those out concurrently to Engine E
 """
 
 import os
+import hashlib
 import json
 import re
 import requests
@@ -3412,10 +3413,15 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
                 [] if _fb_reason == "domain_scope_excluded"
                 else candidate_labels(_tel.get("subject_candidates"))
             )
+            # What the person typed reaches this line as its sha8 and length only (saf, 12-31:
+            # a new line copies the rule, not its neighbour). The reason and the candidates are
+            # catalog labels the person may see, so they stay as built.
+            _typed = str(sub_query or "")
             context.log.info(
-                "routing_abstain_rendered sub_query=%r reason=%s candidates=%s — the router's "
-                "sentence, NOT the generalist",
-                sub_query, _fb_reason, _names,
+                "routing_abstain_rendered sub_query sha8=%s len=%d reason=%s candidates=%s — "
+                "the router's sentence, NOT the generalist",
+                hashlib.sha256(_typed.encode("utf-8", "backslashreplace")).hexdigest()[:8],
+                len(_typed), _fb_reason, _names,
             )
             return {
                 "persona": config.user_persona,
