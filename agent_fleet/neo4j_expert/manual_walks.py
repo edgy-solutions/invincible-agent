@@ -35,6 +35,7 @@ BEFORE THE SWITCH GOES ON:
      `_ledger_status`).
   4. The person the walk reads for is the verified caller.
   5. Every warning a module has is present: the reader checks it, and refuses the module whole if not.
+  6. Whoever shows `summary` shows `notice` beside it, with a test that fails if it does not.
 Pieces come in file order. Precedence between documents is page B's step 4 and is not applied.
 """
 from __future__ import annotations
