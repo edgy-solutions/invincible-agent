@@ -261,8 +261,9 @@ def test_no_escaped_text_is_refused_by_the_writer():
 @both
 def test_the_capability_is_asked_twice_and_the_record_comes_before_the_store(
         world, monkeypatch, route, body, operation, capability, graph, address):
-    real = graph_writes.print_record
-    monkeypatch.setattr(graph_writes, "print_record", lambda line: (world.events.append("record"), real(line)))
+    real = eo._graph_writes.print_record
+    monkeypatch.setattr(
+        eo._graph_writes, "print_record", lambda line: (world.events.append("record"), real(line)))
     assert _call(route, body).status_code == 200
     assert world.events == ["ask", "ask", "record", "store"]
     assert world.asks[0] == world.asks[1]
