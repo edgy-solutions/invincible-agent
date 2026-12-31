@@ -273,6 +273,7 @@ def test_more_than_one_look_holds_is_looked_through(desk, monkeypatch, capsys):
     assert all(f"{t} [{n}]" in shown(r.json()["answer"]["summary"]) for n, t in enumerate("abc", 1))
     log = capsys.readouterr().out
     assert "withheld 20 passage(s)" in log and "WARNING" not in log
+    assert not [h for h in desk.hits if h.uuid in log] and "TM-9" not in log
 
 
 def test_the_looks_end_and_still_nothing_withheld_is_shown(desk, monkeypatch, capsys):
@@ -285,6 +286,7 @@ def test_the_looks_end_and_still_nothing_withheld_is_shown(desk, monkeypatch, ca
     assert outcome(desk.put()) == "nothing" and len(desk.ranked) == 2 * (1 + 2 * mq.ROUNDS)
     log = capsys.readouterr().out
     assert log.count("WARNING") == 2 and "SECRET" not in log and "TM-9" not in log
+    assert not [h for h in desk.hits if h.uuid in log]
 
 
 def test_a_last_look_that_met_nothing_to_leave_out_warns_of_nothing(desk, monkeypatch, capsys):
