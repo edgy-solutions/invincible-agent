@@ -364,9 +364,10 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
     # central-gateway so user-level deny lists / row-level filters apply
     # even though we're using a service-account JWT for the actual call.
     #
-    # Both names come from `acting_person`, never straight from the body: it accepts a named
-    # person only from that person's own verified token or from the verified supervisor. The
-    # verdict is a step of the run, so a retry after the token's expiry reads as the same person.
+    # Both names, and the one on the trace, come from `acting_person`, never straight from the
+    # body: it accepts a named person only from that person's own verified token or from the
+    # verified supervisor. The verdict is a step of the run, so a retry after the token's expiry
+    # reads as the same person.
     async def who_asks() -> dict:
         caller = await asyncio.to_thread(_verify_bearer, _acting.bearer_of(request.get("user_jwt")))
         verdict = _acting.acting_person(caller, request)
@@ -892,7 +893,7 @@ async def analyze_data(ctx: Context, request: dict) -> dict:
     _boundary_values = build_trace_values(
         trace_id=request.get("trace_id"),
         engine="data_analyst",
-        authz_id=request.get("user_id") or request.get("authz_id"),
+        authz_id=originator_sub or originator_email,
         domain=request.get("domain"),
     )
     with boundary_parent(_boundary_ids, mapping=MAPPING, values=_boundary_values) as _boundary_timing:

@@ -8,12 +8,13 @@ The rule. The body may name a person in ``user_email`` (the entitlement key) and
 login's ``sub``).
 
 * It names nobody: the run has no person, whoever called.
-* The caller is verified and names itself: the run reads as the caller, with both values taken from
-  the verified token and never from the body. This is a person's ask, which the supervisor sends
-  with that person's own token.
+* The caller is a verified person and names themselves: the run reads as them, with both values taken
+  from the verified token and never from the body. This is a person's ask, which the supervisor
+  sends with that person's own token.
 * The caller is the verified supervisor and names a person: the run reads as that person.
 * Anything else is refused before any model call and before any data is read. An unverified caller
-  never names anyone, and neither does any other service.
+  never names anyone. A service never names itself, the supervisor included, and no other service
+  names a person.
 """
 from __future__ import annotations
 
@@ -88,14 +89,19 @@ def acting_person(caller: Any, request: Mapping[str, Any]) -> dict:
             return _not_accepted(CALLER_NOT_CHECKED, "keys_unavailable")
         return _not_accepted(CALLER_NOT_ACCEPTED, "not_verified")
 
+    # Not a logging field here: `verified` was checked above, so `raw` holds the claims whose
+    # signature, issuer, audience and expiry the SDK has verified. The login id is read from
+    # them and from nowhere else.
     claims = getattr(caller, "raw", None)
     own_sub = claims.get("sub") if isinstance(claims, Mapping) else None
     if ((email is None or email.casefold() == who.casefold())
             and (sub is None or sub in (own_sub, who))):
+        if not _is_person(who):
+            return _not_accepted(CALLER_NOT_ACCEPTED, "not_a_person")
         return _accepted(who, own_sub)
     if who != SUPERVISOR:
         return _not_accepted(CALLER_NOT_ACCEPTED, "another_person")
-    if not all(_is_person(v) for v in (email, sub) if v is not None):
+    if any(v == own_sub or not _is_person(v) for v in (email, sub) if v is not None):
         return _not_accepted(CALLER_NOT_ACCEPTED, "not_a_person")
     return _accepted(email, sub)
 

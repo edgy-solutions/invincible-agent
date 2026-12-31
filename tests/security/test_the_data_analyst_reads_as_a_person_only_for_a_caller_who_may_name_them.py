@@ -1,8 +1,9 @@
 """The data analyst reads as a named person only when its caller may name that person.
 
-Accepted: the person's own verified token, and the verified supervisor. Anything else that names a
-person is refused before a model is built and before any data is read. The controls are the calls
-the supervisor makes: a person's ask with that person's token, and its own call that names a person.
+Accepted: the person's own verified token, and the verified supervisor. Anything else that names
+someone, a service that names itself included, is refused before a model is built and before any
+data is read. The controls are the calls the supervisor makes: a person's ask with that person's
+token, and its own call that names a person.
 
 Tokens are signed and checked for real; only the signing key's fetch is doubled.
 """
@@ -37,6 +38,11 @@ def _token(who, sub="sub-x", key=KEY, exp=600, **claims):
         key, algorithm="RS256")
 
 
+def _later(*args, **kw):
+    """Signed when the case runs: a token signed at import lapses before a long suite gets here."""
+    return lambda: _token(*args, **kw)
+
+
 class _Keys:
     def get_signing_key_from_jwt(self, _token):
         return types.SimpleNamespace(key=KEY.public_key())
@@ -62,7 +68,7 @@ def realm(monkeypatch):
 def da(monkeypatch):
     """The engine with its model and its data client doubled. `reads` is whom each read was for."""
     mod = importlib.import_module("agent_fleet.data_analyst.main")
-    seen = types.SimpleNamespace(mod=mod, reads=[], models=0, ctx=None)
+    seen = types.SimpleNamespace(mod=mod, reads=[], models=0, ctx=None, traced=[])
 
     class _Data:
         def __init__(self, *_a, **kw):
@@ -80,6 +86,9 @@ def da(monkeypatch):
     monkeypatch.setattr(mod, "CortexDataClient", _Data)
     monkeypatch.setattr(mod, "get_smolagent_model", model)
     monkeypatch.setattr(mod, "record_agent_model", lambda m, _name: m)
+    values = mod.build_trace_values
+    monkeypatch.setattr(mod, "build_trace_values", lambda **kw: (
+        seen.traced.append(kw["authz_id"]), values(**kw))[1])
 
     async def run(payload, ctx=None):
         seen.ctx = ctx or _Ctx()
@@ -95,24 +104,25 @@ def da(monkeypatch):
     monkeypatch.setattr(mod, "run_engine", through_the_ingress)
     seen.post = lambda payload, token=None: TestClient(mod.app).post(
         "/analyze_data", json={"user_query": "q", **payload},
-        headers={"Authorization": token} if token else {})
+        headers={"Authorization": token() if callable(token) else token} if token else {})
     return seen
 
 
 ACCEPTED = {
     "the supervisor names a person": (
-        _token(SUPERVISOR), {"user_email": ALICE, "user_id": ALICE_SUB}, (ALICE, ALICE_SUB)),
+        _later(SUPERVISOR), {"user_email": ALICE, "user_id": ALICE_SUB}, (ALICE, ALICE_SUB)),
     "the supervisor names a login only": (
-        _token(SUPERVISOR), {"user_id": "test_user"}, (None, "test_user")),
+        _later(SUPERVISOR), {"user_id": "test_user"}, (None, "test_user")),
     "a person's own ask": (
-        _token(ALICE, ALICE_SUB), {"user_email": ALICE, "user_id": ALICE_SUB}, (ALICE, ALICE_SUB)),
+        _later(ALICE, ALICE_SUB), {"user_email": ALICE, "user_id": ALICE_SUB}, (ALICE, ALICE_SUB)),
     "a person's own ask, in another case": (
-        _token(ALICE, ALICE_SUB), {"user_email": "Alice@Example.com"}, (ALICE, ALICE_SUB)),
+        _later(ALICE, ALICE_SUB), {"user_email": "Alice@Example.com"}, (ALICE, ALICE_SUB)),
     "a person's own ask, by entitlement key twice": (
-        _token(ALICE, ALICE_SUB), {"user_email": ALICE, "user_id": ALICE}, (ALICE, ALICE_SUB)),
+        _later(ALICE, ALICE_SUB), {"user_email": ALICE, "user_id": ALICE}, (ALICE, ALICE_SUB)),
     "nobody is named": (None, {}, (None, None)),
+    "a name in another field is no name": (None, {"authz_id": ALICE}, (None, None)),
     "blank names are no name": (
-        _token("svc:other"), {"user_email": " ", "user_id": ""}, (None, None)),
+        _later("svc:other"), {"user_email": " ", "user_id": ""}, (None, None)),
 }
 
 
@@ -123,29 +133,38 @@ def test_an_accepted_call_reads_as_the_person_it_may_name(da, case):
     assert reply.status_code == 200, reply.text
     assert "refused" not in reply.json() and "error" not in reply.json()
     assert da.models == 1 and da.reads and set(da.reads) == {reads_as}
+    assert da.traced == [reads_as[1] or reads_as[0]]
 
 
 REFUSED = {
     "no token": (None, {"user_email": ALICE}),
     "no token, a login only": (None, {"user_id": ALICE_SUB}),
     "not a bearer": ("Basic abc", {"user_email": ALICE}),
-    "a token this realm did not sign": (_token(ALICE, ALICE_SUB, key=OTHER_KEY), {"user_email": ALICE}),
+    "a token this realm did not sign": (_later(ALICE, ALICE_SUB, key=OTHER_KEY), {"user_email": ALICE}),
     "a supervisor token this realm did not sign": (
-        _token(SUPERVISOR, key=OTHER_KEY), {"user_email": ALICE}),
-    "a token for another audience": (_token(SUPERVISOR, aud="other"), {"user_email": ALICE}),
-    "another service": (_token("svc:case-runner"), {"user_email": ALICE}),
+        _later(SUPERVISOR, key=OTHER_KEY), {"user_email": ALICE}),
+    "a token for another audience": (_later(SUPERVISOR, aud="other"), {"user_email": ALICE}),
+    "another service": (_later("svc:case-runner"), {"user_email": ALICE}),
     "a name that only starts like the supervisor": (
-        _token("svc:supervisor-2"), {"user_email": ALICE}),
+        _later("svc:supervisor-2"), {"user_email": ALICE}),
     "a person names another person": (
-        _token(BOB, BOB_SUB), {"user_email": ALICE, "user_id": ALICE_SUB}),
+        _later(BOB, BOB_SUB), {"user_email": ALICE, "user_id": ALICE_SUB}),
     "a person names another person's login": (
-        _token(BOB, BOB_SUB), {"user_email": BOB, "user_id": ALICE_SUB}),
+        _later(BOB, BOB_SUB), {"user_email": BOB, "user_id": ALICE_SUB}),
     "a person names another entitlement key": (
-        _token(BOB, BOB_SUB), {"user_email": ALICE, "user_id": BOB_SUB}),
-    "the supervisor names a service": (_token(SUPERVISOR), {"user_email": "SVC:other"}),
-    "the supervisor names a pipeline": (_token(SUPERVISOR), {"user_email": "pipeline:nightly"}),
-    "the supervisor names a line break": (_token(SUPERVISOR), {"user_email": "a@x\nb@x"}),
-    "a name that is not text": (_token(SUPERVISOR), {"user_email": [ALICE]}),
+        _later(BOB, BOB_SUB), {"user_email": ALICE, "user_id": BOB_SUB}),
+    "another service names itself": (
+        _later("svc:case-runner", "sub-runner"), {"user_email": "svc:case-runner"}),
+    "another service names its own login": (
+        _later("svc:case-runner", "sub-runner"), {"user_id": "sub-runner"}),
+    "the supervisor names itself": (_later(SUPERVISOR), {"user_email": SUPERVISOR}),
+    "the supervisor names its own login": (_later(SUPERVISOR), {"user_id": "sub-x"}),
+    "the supervisor names a person with its own login": (
+        _later(SUPERVISOR), {"user_email": ALICE, "user_id": "sub-x"}),
+    "the supervisor names a service": (_later(SUPERVISOR), {"user_email": "SVC:other"}),
+    "the supervisor names a pipeline": (_later(SUPERVISOR), {"user_email": "pipeline:nightly"}),
+    "the supervisor names a line break": (_later(SUPERVISOR), {"user_email": "a@x\nb@x"}),
+    "a name that is not text": (_later(SUPERVISOR), {"user_email": [ALICE]}),
 }
 
 
