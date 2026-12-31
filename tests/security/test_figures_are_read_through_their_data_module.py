@@ -11,6 +11,7 @@ Run: uv run pytest tests/security/test_figures_are_read_through_their_data_modul
 from __future__ import annotations
 
 import ast
+import hashlib
 import logging
 import re
 from pathlib import Path
@@ -86,6 +87,23 @@ def test_the_data_module_labels_are_the_ontologys():
     assert {str(c).rpartition("#")[2] for c in found} == set(figure_reads.MODULE_LABELS)
 
 
+KINDS = [("DataModule",), *(("DataModule", kind) for kind in figure_reads.MODULE_LABELS[1:]),
+         *((parent,) for parent in figure_reads.OTHER_PARENTS)]
+
+
+@pytest.mark.parametrize("figure", [FIGURE, FIGURE[:-1]], ids=["marked", "unmarked"])
+@pytest.mark.parametrize("domain", [("MAINTENANCE",), ()], ids=["marked", "unmarked"])
+@pytest.mark.parametrize("kind", KINDS, ids="-".join)
+def test_a_figure_is_shown_for_every_kind_of_parent_with_and_without_the_domain_label(
+        grants, kind, domain, figure):
+    """doc-tools adds `MAINTENANCE` after the import, to data modules and figures alike, and only
+    logs when that fails."""
+    assert FIGURE[-1] == "MAINTENANCE"
+    grants.add(SRC)
+    nodes = {DM: node(DM, ("Resource", *kind, *domain), source_url=SRC), FIG: node(FIG, figure)}
+    assert _seen(FigureStore(nodes, [(DM, FIG)])) == [FIG]
+
+
 def test_a_node_with_an_undeclared_label_is_hidden_and_the_log_names_the_label(grants, caplog):
     grants.update({SRC, DM})
     nodes = {DM: node(DM, (*MODULE, "Surprise"), source_url=SRC), FIG: node(FIG)}
@@ -156,9 +174,11 @@ def test_two_nodes_with_one_uri_count_once(grants):
     assert _seen(FigureStore(nodes, [(DM, "a"), (DM, "b")])) == [FIG]
 
 
-def test_two_nodes_with_one_uri_must_both_pass(grants):
+@pytest.mark.parametrize("own", ["a", "b"])
+def test_two_nodes_with_one_uri_must_both_pass(grants, own):
     grants.add(SRC)
-    nodes = {DM: node(DM, MODULE, source_url=SRC), "a": node(FIG), "b": node(FIG, source_url=OWN)}
+    nodes = {DM: node(DM, MODULE, source_url=SRC), "a": node(FIG), "b": node(FIG)}
+    nodes[own] = node(FIG, source_url=OWN)
     store = FigureStore(nodes, [(DM, "a"), (DM, "b")])
     assert _seen(store) == []
     grants.add(OWN)
@@ -226,13 +246,15 @@ def test_an_outage_of_the_store_is_raised_without_its_text(grants, read, broken)
     assert "the-stores-own-words" not in str(e.value) and DM not in str(e.value)
 
 
-def test_the_store_is_only_read_and_the_audit_line_names_no_node(grants, caplog):
+def test_the_store_is_only_read_and_the_audit_line_names_no_node_and_no_account(grants, caplog):
     grants.add(SRC)
     store = _with_odd("not labelled Figure")
     with caplog.at_level(logging.INFO, logger=figure_reads.logger.name):
         _reads(store).figures_of(DM)
+    short = hashlib.sha256(READER.encode()).hexdigest()[:8]
     assert [r.getMessage() for r in caplog.records] == [
-        f"redaction operation=graph.route.neighbours subject={READER} withheld=1"]
+        f"redaction operation=graph.route.neighbours subject=sha8={short} withheld=1"]
+    assert READER not in caplog.text
     assert store.read_only() and all(store.read_only())
 
 

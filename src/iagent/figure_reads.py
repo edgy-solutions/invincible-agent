@@ -24,6 +24,7 @@ from typing import Any
 from iagent_mesh import Initiator
 from iagent_mesh.interfaces import MeshGraphRouteReads, RedactionRecord
 from iagent_mesh.results import MeshResult
+from iagent_mesh.transport_auth import CallerIdentity, caller_for_log
 
 from agent_fleet.utils.mesh_route_reads import Neo4jRouteReads, RouteEntity
 
@@ -37,8 +38,11 @@ MODULE_LABELS = ("DataModule", "DescriptiveDataModule", "Diagram", "FaultIsolati
                  "IllustratedPartsDataModule", "ProcedureDataModule", "WorkPackage")
 #: The other nodes that the document parsers link figures to.
 OTHER_PARENTS = ("DitaNode", "IadsNode")
+#: doc-tools adds this one to every node of a document after the import. It says nothing about what a
+#: node is, and a node may lack it: that step only logs when it fails.
+DOMAIN = "MAINTENANCE"
 #: The adapter hides a node that carries any other label.
-LABELS = (_NODE, FIGURE, *MODULE_LABELS, *OTHER_PARENTS)
+LABELS = (_NODE, FIGURE, *MODULE_LABELS, *OTHER_PARENTS, DOMAIN)
 
 #: What the gate decides on. No SDK read gives these to a gate, so this one asks the store itself.
 FACTS_CYPHER = """
@@ -68,8 +72,10 @@ def is_figure(node: dict) -> bool:
 
 
 def _audit(record: RedactionRecord) -> None:
+    # A record does not say whether its subject was verified, so the line always gives the short hash.
+    who = caller_for_log(CallerIdentity(record.subject, False, "redaction record"))
     logger.info("redaction operation=%s subject=%s withheld=%d",
-                record.operation, record.subject, record.redacted_count)
+                record.operation, who, record.redacted_count)
 
 
 class FigureReads:

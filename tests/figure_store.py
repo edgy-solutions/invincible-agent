@@ -8,8 +8,9 @@ from __future__ import annotations
 from src.iagent.figure_reads import FACTS_CYPHER
 from tests.test_mesh_route_reads_conforms import _Store
 
-MODULE = ("Resource", "DataModule", "ProcedureDataModule")
-FIGURE = ("Resource", "Figure")
+#: What an imported data module and figure carry: the types, and the label doc-tools adds afterwards.
+MODULE = ("Resource", "DataModule", "ProcedureDataModule", "MAINTENANCE")
+FIGURE = ("Resource", "Figure", "MAINTENANCE")
 
 
 def node(uri, labels=FIGURE, **props):
@@ -29,7 +30,7 @@ class FigureStore(_Store):
         self.facts_read.append(list(params["uris"]))
         return [{"uri": p["uri"], "source_url": p.get("source_url"), "doc_id": p.get("doc_id"),
                  "labels": list(labels), "links_a_figure": any(a == n for a, _, _ in self.edges)}
-                for n, (labels, p) in self.nodes.items() if p["uri"] in params["uris"]]
+                for n, (labels, p) in self.nodes.items() if "Resource" in labels and p["uri"] in params["uris"]]
 
 
 def store_of(modules, **kw) -> FigureStore:
