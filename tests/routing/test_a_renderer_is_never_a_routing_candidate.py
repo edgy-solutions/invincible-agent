@@ -70,12 +70,12 @@ def _statements(harness):
     out["mesh_graph.VERBS_FOR_CYPHER"] = mesh_graph.VERBS_FOR_CYPHER
     for i, leg in enumerate(mesh_graph.VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER.split("\nUNION ALL\n")):
         out[f"mesh_graph.VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER leg {i + 2}"] = leg
-    # The served-classes statement has a second, referent-root UNION arm that matches no verb edge,
-    # and a third, the universal referent, that matches the universal verb's own edge.
-    served_legs = mesh_graph.CLASSES_WITH_A_VERB_CYPHER.split("\nUNION\n")
-    assert len(served_legs) == 3, f"the served-classes statement has {len(served_legs)} legs"
-    out["mesh_graph.CLASSES_WITH_A_VERB_CYPHER"] = served_legs[0]
-    out["mesh_graph.CLASSES_WITH_A_VERB_CYPHER universal leg"] = served_legs[2]
+    # The served-classes statement has a second, referent-root UNION arm that matches no verb edge.
+    out["mesh_graph.CLASSES_WITH_A_VERB_CYPHER"] = mesh_graph.CLASSES_WITH_A_VERB_CYPHER.split(
+        "\nUNION\n"
+    )[0]
+    # The universal leg, sent for an explain-worded question only, matches the universal verb's own edge.
+    out["mesh_graph.UNIVERSAL_VERB_LEG_CYPHER"] = mesh_graph.UNIVERSAL_VERB_LEG_CYPHER
     out["mesh_graph.OPERABLE_SUBJECTS_CYPHER"] = mesh_graph.OPERABLE_SUBJECTS_CYPHER
     return out
 

@@ -561,6 +561,11 @@ try:
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.utils.mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS
     from agent_fleet.utils.mesh_graph import Neo4jGraph
+# Whether a question is explain-type, by rule on its wording (architect, 2026-12-31). Pure.
+try:
+    from utils.explain_wording import is_explain_question as _is_explain_question  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.utils.explain_wording import is_explain_question as _is_explain_question
 # A failed read or call: a fixed reason to the caller, type and hash to the log, never its message.
 try:
     from utils.failure_text import (  # type: ignore[no-redef]
@@ -3783,6 +3788,34 @@ async def _served_class_uris(domains: list, include_referents: bool = False) -> 
     return served
 
 
+async def _served_class_uris_for_explain(domains: list) -> frozenset:
+    """The offer question for an EXPLAIN-WORDED question: today's served classes and every class the
+    universal verb serves (architect, 2026-12-31; `CLASSES_WITH_A_VERB_FOR_EXPLAIN_CYPHER`).
+
+    CALLED ONLY AFTER `_served_class_uris(..., include_referents=True)` ANSWERED, AND UNIONED WITH
+    THAT ANSWER, so it can widen the served set and never narrow it. A lookup that does not answer
+    gives the empty set, which the union reads as "explain counts for nothing here": today's set
+    stands. Not widening is the recoverable direction, as the strict default above argues.
+    """
+    key = f"{','.join(sorted(domains or []))}|ref=1|explain=1"
+    now = time.time()
+    hit = _SERVED_CACHE.get(key)
+    if hit and hit[0] > now:
+        return hit[1]
+    if not _NEO4J_DRIVER:
+        return frozenset()
+
+    read = await asyncio.to_thread(
+        _schema_graph().classes_with_a_verb_for_explain, _SCHEMA_READER, list(domains or []))
+    if read.outcome in ("failed", "unreachable"):
+        print(f"[Engine O] productive-option gate: the explain lookup did not answer "
+              f"({read.outcome}) — today's served set stands")
+        return frozenset()
+    served = frozenset(str(r["uri"]) for r in read.rows if r.get("uri"))
+    _SERVED_CACHE[key] = (now + _SERVED_TTL_S, served)
+    return served
+
+
 #: The reach of the class-chain read, the same `*0..5` as the served-class walk and
 #: `/find_compatible_verbs`. A different reach would let a slot admit a subclass the router then
 #: cannot route.
@@ -4691,6 +4724,13 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         # the pool by every declared referent, which reads as a routing regression nowhere near
         # this line. The post-preemption check at :2192 asks the OTHER question and says so too.
         _served = await _served_class_uris(request.domains or ([request.domain] if request.domain else []), include_referents=True)
+        # AN EXPLAIN-WORDED QUESTION COUNTS THE UNIVERSAL VERB, AND NO OTHER DOES (architect,
+        # 2026-12-31). The wording is read by rule ("what is", "explain", "what does ... mean",
+        # "describe"). Every other question takes the line above alone, so its offered list is
+        # today's. Asked only when the lookup answered: an empty set still means "do not filter".
+        if _served and _is_explain_question(request.query):
+            _served = _served | await _served_class_uris_for_explain(
+                request.domains or ([request.domain] if request.domain else []))
         if _served:
             _productive = [c for c in candidates if c.get("uri") in _served]
             _unproductive = len(candidates) - len(_productive)
