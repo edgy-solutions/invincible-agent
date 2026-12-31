@@ -22,6 +22,10 @@ A step is called by its own title where it has one (`step 1.2`), so a step that 
 gap in the numbers. Where it has none it gets no number: one counted here would be wrong after a
 step that is missing.
 
+THE OTHER THREE OUTCOMES of a manual question are written here too, in the same three keys: the choice
+to make (`choice_written`), the passages a search found (`passages_written`), and nothing found
+(`nothing_written`).
+
 Pure: no I/O, no model, no store.
 """
 from __future__ import annotations
@@ -33,7 +37,7 @@ from typing import Any
 from .fixed_walks import Piece, StepView, WalkResult
 
 _MARKDOWN = re.compile(r"([\\`*_{}\[\]<>#|~&$!])")
-_LIST_SIGN = re.compile(r"^([-+]|\d+(?=[.)]))(.?)")
+_LINE_SIGN = re.compile(r"^([-+=]|\d+(?=[.)]))(.?)")
 _SNIPPET = 240  # as engine W's and engine E's sources
 
 _HEADINGS = {
@@ -52,6 +56,22 @@ _NOTHING = {
     "warnings": "There are no warnings to show.",
     "contents": "There are no contents to show.",
 }
+#: What each aspect answers, in the words a person is shown.
+ASKS = {
+    "meaning": "what a term means",
+    "difference": "how two documents define a term",
+    "steps": "the steps of a procedure",
+    "tools": "the tools a procedure needs",
+    "warnings": "the warnings on a procedure or a section",
+    "contents": "what a section or a data module contains",
+}
+_KINDS = {"term_mention": "term", "chunk": "passage"}
+_PASSAGES = "No fixed answer fits this question. A search found these passages, shown as they are written."
+_PASSAGES_NOTES = (
+    "They are parts of a document, not a whole procedure. A step or a safety warning may be outside them.",
+    "Nothing here has been summarised.",
+)
+_NOTHING_FOUND = "Nothing was found for this question. It can be asked again as one of these, about something by name:"
 _WARNING_NAMES = {"caution": "Caution", "note": "Note", "proposed": "Proposed warning"}
 _NO_TEXT = "(This step has no text in the source.)"
 _ABOUT = "**About this answer**"
@@ -61,7 +81,7 @@ _EVERY_STEP = "Before you start, for every step:"
 def plain(text: str) -> str:
     """The text on one line, shown by a Markdown renderer as it is written."""
     escaped = _MARKDOWN.sub(r"\\\1", " ".join(text.split()))
-    return _LIST_SIGN.sub(lambda m: f"\\{m[0]}" if m[1] in "-+" else f"{m[1]}\\{m[2]}", escaped)
+    return _LINE_SIGN.sub(lambda m: f"\\{m[0]}" if m[1] in "-+=" else f"{m[1]}\\{m[2]}", escaped)
 
 
 class _Writer:
@@ -188,9 +208,47 @@ def written(result: WalkResult, entries: Sequence[Piece] = (), notes: Sequence[s
         parts += [_ABOUT, "\n".join(f"- {plain(n)}" for n in notes)]
     sources = w.sources()
     if sources:
-        parts.append("**Sources**")
-        parts.append("\n".join(
-            f"- [{i}] {plain(s['label'])}"
-            + ("" if _tail(s["uri"]).endswith(s["label"]) else f" ({plain(_tail(s['uri']))})")
-            for i, s in enumerate(sources, start=1)))
+        parts += _listed(sources, lambda s: "" if _tail(s["uri"]).endswith(s["label"]) else _tail(s["uri"]))
     return {"summary": "\n\n".join(parts), "sources": sources, "notice": _notice(result)}
+
+
+def _listed(sources: Sequence[dict[str, Any]], more) -> list[str]:
+    return ["**Sources**", "\n".join(
+        f"- [{i}] {plain(s['label'])}" + (f" ({plain(more(s))})" if more(s) else "")
+        for i, s in enumerate(sources, start=1))]
+
+
+def called(pieces: Sequence[Piece]) -> list[str]:
+    """What each piece is called in a list to choose from. No two are called the same."""
+    names = []
+    for p in pieces:
+        name = " ".join((p.title or p.text[:80]).split()) or _tail(p.id)
+        names.append(name if p.whole_document else
+                     f"{name} ({_KINDS.get(p.kind, p.kind)}, {_tail(p.source or '')})")
+    return [n if names.count(n) == 1 else f"{n} {_tail(p.id)}" for n, p in zip(names, pieces)]
+
+
+def choice_written(message: str, labels: Sequence[str]) -> dict[str, Any]:
+    return {"summary": "\n\n".join([message, "\n".join(f"- {plain(x)}" for x in labels)]),
+            "sources": [], "notice": []}
+
+
+def passages_written(passages: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """`passages` are `{text, label, uri, relevance, open_url}`. Each is put in whole, line for line."""
+    sources: list[dict[str, Any]] = []
+    parts = [_PASSAGES]
+    for p in passages:
+        at = next((i for i, s in enumerate(sources) if (s["uri"], s["label"]) == (p["uri"], p["label"])), None)
+        if at is None:
+            at = len(sources)
+            sources.append({"type": "document", "label": p["label"], "uri": p["uri"],
+                            "snippet": _snippet(p["text"]), "relevance": p["relevance"],
+                            "open_url": p["open_url"]})
+        lines = [plain(line) for line in p["text"].splitlines() if line.strip()]
+        parts.append("\n".join(f"> {line}  " for line in lines) + f"\n>\n> [{at + 1}]")
+    parts += [_ABOUT, "\n".join(f"- {n}" for n in _PASSAGES_NOTES), *_listed(sources, lambda s: "")]
+    return {"summary": "\n\n".join(parts), "sources": sources, "notice": []}
+
+
+def nothing_written() -> dict[str, Any]:
+    return choice_written(_NOTHING_FOUND, [f"{a[:1].upper()}{a[1:]}" for a in ASKS.values()])
