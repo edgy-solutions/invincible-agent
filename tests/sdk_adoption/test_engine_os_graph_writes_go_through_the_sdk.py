@@ -31,14 +31,14 @@ _STORE = "http://fuseki.test:3030/ds/update"
 _TOPAZ = "http://topaz.test"
 _SUBJECT = "http://internal/components/NSR01L30NXT5G"
 _STATE = {"subject_iri": _SUBJECT, "disposition_state": "last_time_buy", "disposition_ref": "N1:P1"}
-_RECORD = {"record_id": "r-1", "canonical": '{"a": "b\\\\u0022"}', "format_fingerprint": "f",
+_RECORD = {"record_id": "rec-1", "canonical": '{"a": "b\\\\u0022"}', "format_fingerprint": "f",
            "pipeline_version": "1", "outcome": "ok", "admitted_by": "zz-admitter", "trust_rung": "t",
            "ruleset_ref": "r", "trust_table_ref": "t", "emitted_at_ms": 1}
 _ROUTES = [
     pytest.param("/write_item_state", _STATE, "ontology.replace_properties", "mesh:writeItemState",
                  "http://internal/SUSTAINMENT_INSTANCES", _SUBJECT, id="state"),
     pytest.param("/write_decision_record", _RECORD, "ontology.append", "mesh:writeDecisionRecord",
-                 "http://internal/SUSTAINMENT_DECISIONS", "http://internal/decision#r-1", id="record"),
+                 "http://internal/SUSTAINMENT_DECISIONS", "http://internal/decision#rec-1", id="record"),
 ]
 both = pytest.mark.parametrize("route, body, operation, capability, graph, address", _ROUTES)
 _YES, _NO = httpx.Response(200, json={"check": True}), httpx.Response(200, json={"check": False})
@@ -114,7 +114,7 @@ def test_the_replies_are_the_ones_they_were(world):
     assert _call("/write_item_state", _STATE).json() == {
         "ok": True, "subject_iri": _SUBJECT, "disposition_state": "last_time_buy"}
     assert _call("/write_decision_record", _RECORD).json() == {
-        "ok": True, "record_id": "r-1", "status": "appended",
+        "ok": True, "record_id": "rec-1", "status": "appended",
         "graph": "http://internal/SUSTAINMENT_DECISIONS"}
 
 
