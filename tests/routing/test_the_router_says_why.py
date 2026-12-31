@@ -17,7 +17,10 @@ This file seals:
    `domain_scope_excluded` naming no candidate;
 3. `no_compatible_verbs`: the generalist runs, the sentence leads, and a generalist whose only
    reads were refused catalog searches is replaced by the note;
-4. the refusal signal: Engine D's `access_denied:` marker and the prefix Engine A reads match.
+4. the refusal signal: Engine D's `access_denied:` marker and the prefix Engine A reads match;
+5. rev-c's four changes on 84043874: Engine F shows the abstain as written, an unreachable
+   resolver is an outage, Engine O's own `domain_scope_excluded` keeps its message, and the
+   generalist's branch neither names `UNKNOWN` nor drops an answer from a tool with no source.
 
 Run: uv run --frozen pytest tests/routing/test_the_router_says_why.py -q
 """
@@ -48,7 +51,7 @@ _SENTENCES = {
         "I could not tell what this question is about, so nothing was looked up.",
     "instance_not_found":
         "I read 'F-123' as the name of one thing, and nothing here can find a thing by that "
-        "name. Nothing was run.",
+        "name. Nothing else was run.",
     "no_compatible_verbs":
         "I took this as a question about Widget, and nothing here answers questions of that "
         "kind yet.",
@@ -206,6 +209,36 @@ def test_the_abstain_carries_the_routers_candidates(drive, reason):
     assert "The closest things I know of: Fault code, Widget." in er["message"]
 
 
+class _Said:
+    """The run log, as the lines the supervisor wrote."""
+
+    def __init__(self):
+        self.lines = []
+
+    def __getattr__(self, _level):
+        return lambda msg, *a, **k: self.lines.append(msg % a if a else msg)
+
+
+def test_a_candidate_found_only_outside_the_candidates_is_never_named_nor_logged(drive, monkeypatch):
+    """saf, 12-31: the abstain names candidates from `subject_candidates` only. A class the
+    eligibility gate took out, or one the reasoning text mentions, is never rendered or logged."""
+    said = _Said()
+    monkeypatch.setattr(_Ctx, "log", said)
+    out, _ = drive({
+        "subject_uri": "UNKNOWN", "fallback_reason": "subject_unknown",
+        "subject_candidates": [{"uri": "http://x/idp#Widget", "label": "Widget", "score": 0.5}],
+        "eligibility_excluded": [{"uri": "http://x/idp#Payroll", "label": "Payroll ledger",
+                                  "reason": "no_verb_in_scope"}],
+        "subject_reasoning": "It may be about the Payroll ledger.",
+    })
+    er = out["expert_response"]
+    assert er["candidates"] == ["Widget"] and "Widget" in er["message"]
+    [line] = [x for x in said.lines if x.startswith("routing_abstain_rendered")]
+    assert "Widget" in line and _Cfg.user_query in line
+    for shown in (er["message"], repr(er["candidates"]), line):
+        assert "Payroll" not in shown and "no_verb_in_scope" not in shown
+
+
 def test_domain_scope_excluded_names_no_candidate(drive):
     """Any candidate here points at what lies outside the person's access (the 12-19 rule)."""
     out, _ = drive({
@@ -249,6 +282,7 @@ def test_a_generalist_whose_only_reads_were_refused_is_replaced_by_the_note(driv
     out, _ = drive(_NCV, generalist={
         "summary": refusal, "sources": [],
         "refused_reads": [{"tool": "search_datahub", "warning": "access_denied: x"}],
+        "tools_called": ["search_datahub"],
     })
     summary = out["expert_response"]["summary"]
     assert summary == f"{_LEAD} {rs.REFUSED_SEARCH_NOTE}"
@@ -294,3 +328,210 @@ def test_engine_d_marks_its_refusal_with_the_prefix_engine_a_reads():
 def test_engine_a_returns_refused_reads_beside_its_sources():
     src = _ANALYST.read_text(encoding="utf-8")
     assert 'result_dict["refused_reads"] = refused_reads' in src
+
+
+# ── 5. rev-c's four changes on 84043874 ─────────────────────────────────────
+
+# 5.1 Engine F shows the router's abstain as written; no model is called.
+
+_F_MAIN = "agent_fleet.presentation_agent.main"
+_F_STUBS = ("baml_client", "baml_client.types", "baml_client.type_builder")
+
+
+@pytest.fixture(scope="module")
+def engine_f():
+    import importlib
+    from unittest.mock import MagicMock
+
+    mp = pytest.MonkeyPatch()
+    for n in _F_STUBS:
+        mp.setitem(sys.modules, n, MagicMock())
+    mp.delitem(sys.modules, _F_MAIN, raising=False)
+    mod = importlib.import_module(_F_MAIN)
+    mp.setitem(sys.modules, _F_MAIN, mod)
+    try:
+        yield mod
+    finally:
+        mp.undo()
+
+
+class _NoModel:
+    """Engine F's client. Any call on it is a model call, and fails the arm."""
+
+    def __init__(self):
+        self.asked: list = []
+
+    def __getattr__(self, name):
+        self.asked.append(name)
+        raise AssertionError(f"Engine F asked a model ({name}) to draw the router's abstain")
+
+
+def test_engine_f_mirrors_the_routers_abstains(engine_f):
+    assert engine_f.ROUTER_ABSTAIN_STATUSES == rs.ROUTER_ABSTAINS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", sorted(rs.ROUTER_ABSTAINS))
+async def test_engine_f_shows_the_routers_abstain_as_written(drive, engine_f, monkeypatch, reason):
+    """rev-c measured all three cards on `fallback-no-output-uri` with one DesignUI call each.
+    The card here is the supervisor's own output, passed through the real `render_ui`."""
+    from fastapi import Response
+
+    out, _ = drive({
+        "subject_uri": "UNKNOWN" if reason != "domain_scope_excluded" else "http://x/idp#Widget",
+        "fallback_reason": reason,
+        "subject_extracted_identifier": "F-123", "subject_candidates": _CANDS,
+    })
+    client = _NoModel()
+    monkeypatch.setattr(engine_f, "b", client)
+    resp = Response()
+    card = await engine_f.render_ui(
+        engine_f.RenderRequest(raw_data=[out], user_persona="MAINTAINER"), resp)
+    assert client.asked == []
+    assert resp.headers["X-Presentation-Path"] == engine_f.PRESENTATION_PATH_ROUTER_ABSTAIN
+    (comp,) = card["components"]
+    assert comp["archetype"] == "KNOWLEDGE_DOCUMENT"
+    assert comp["markdown_content"] == out["expert_response"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_control_an_abstain_with_no_message_is_not_drawn_blank(engine_f, monkeypatch):
+    """CONTROL on the branch above: it takes only a card that carries the router's sentence."""
+    from fastapi import Response
+
+    monkeypatch.setattr(engine_f, "b", _NoModel())
+    resp = Response()
+    with pytest.raises(AssertionError, match="asked a model"):
+        await engine_f.render_ui(engine_f.RenderRequest(
+            raw_data=[{"expert_response": {"status": "subject_unknown", "message": ""}}],
+            user_persona="MAINTAINER"), resp)
+
+
+# 5.2 An unreachable resolver is an outage, not a question nobody understood.
+
+def test_an_unreachable_resolver_surfaces_as_an_outage(drive):
+    out, calls = drive({
+        "subject_uri": "UNKNOWN", "fallback_reason": "subject_unknown",
+        "subject_reasoning": ds._RESOLVE_UNREACHABLE_PREFIX + "ConnectError: refused",
+        "subject_candidates": [],
+    })
+    assert calls == [], "an outage must not be masked by the generalist"
+    assert (out["route_status"], out["disposition"]) == ("infra_error", "infra_error")
+    assert out["expert_response"]["status"] == "INFRA_ERROR"
+    assert rs.first_sentence("subject_unknown") not in str(out["expert_response"])
+    # saf, 12-31: the infra reply that exists today, and nothing claims the lookup was not made.
+    assert out["expert_response"]["summary"] == ds._ROUTING_UNAVAILABLE
+    assert "nothing was looked up" not in out["expert_response"]["summary"]
+
+
+def test_control_engine_o_answering_unknown_still_abstains(drive):
+    out, _ = drive({
+        "subject_uri": "UNKNOWN", "fallback_reason": "subject_unknown",
+        "subject_reasoning": "No class in the ontology matched this question.",
+        "subject_candidates": [],
+    })
+    assert (out["route_status"], out["disposition"]) == ("abstained", "abstain")
+    assert out["expert_response"]["message"] == _SENTENCES["subject_unknown"]
+
+
+# 5.3 Engine O's own domain_scope_excluded keeps Engine O's message.
+
+def test_engine_os_scope_exclusion_keeps_its_own_message(drive):
+    """Engine O sets it after checking what the person holds, and names a domain they hold but
+    have not made active (2026-11-16). The router's sentence would be untrue for them."""
+    said = "This is answered in FINANCE, which you hold; make it active to ask here."
+    out, calls = drive({
+        "subject_uri": "UNKNOWN", "fallback_reason": "domain_scope_excluded",
+        "subject_reasoning": said, "subject_candidates": _CANDS,
+    })
+    assert calls == []
+    er = out["expert_response"]
+    assert er["message"] == said
+    assert er["candidates"] == []
+
+
+def test_the_routers_own_scope_exclusion_keeps_the_routers_sentence(drive):
+    out, _ = drive({
+        "subject_uri": "http://x/idp#Widget", "fallback_reason": "domain_scope_excluded",
+        "subject_reasoning": "Resolved widget from the phrase.", "subject_candidates": _CANDS,
+    })
+    assert out["expert_response"]["message"] == _SENTENCES["domain_scope_excluded"]
+
+
+# 5.4 The generalist's branch: no UNKNOWN, and no answer dropped.
+
+def test_no_compatible_verbs_on_an_unknown_subject_says_this_subject(drive):
+    out, _ = drive({"subject_uri": "UNKNOWN", "fallback_reason": "no_compatible_verbs",
+                    "subject_candidates": []},
+                   generalist={"summary": "x", "sources": [{"uri": "u"}]})
+    summary = out["expert_response"]["summary"]
+    assert summary.startswith("I took this as a question about this subject,")
+    assert "UNKNOWN" not in summary
+
+
+def test_unknown_counts_as_a_blank_subject():
+    assert rs.subject_label("UNKNOWN", _CANDS) == ""
+    assert rs.first_sentence("no_compatible_verbs", subject="UNKNOWN") == \
+        rs.first_sentence("no_compatible_verbs", subject="")
+
+
+def test_an_answer_from_a_tool_with_no_source_is_kept_beside_a_refused_search(drive):
+    """rev-c's case: Superset collects no source. Its result must not be lost to the note."""
+    out, _ = drive(_NCV, generalist={
+        "summary": "The query returned 42 open lots.", "sources": [],
+        "refused_reads": [{"tool": "search_datahub", "warning": "access_denied: x"}],
+        "tools_called": ["search_datahub", "superset_analytics_manager"],
+    })
+    assert out["expert_response"]["summary"] == f"{_LEAD}\n\nThe query returned 42 open lots."
+
+
+def test_a_search_that_was_not_refused_keeps_the_text(drive):
+    out, _ = drive(_NCV, generalist={
+        "summary": "Two catalog entries match.", "sources": [],
+        "refused_reads": [{"tool": "search_datahub", "warning": "access_denied: x"}],
+        "tools_called": ["search_datahub", "search_datahub"],
+    })
+    assert out["expert_response"]["summary"] == f"{_LEAD}\n\nTwo catalog entries match."
+
+
+def test_a_call_that_was_not_a_search_keeps_the_text_whatever_the_counts():
+    """The type check alone, with as many refusals as calls: one call was Superset, so something
+    besides a refused search ran, and the text is not replaced."""
+    refused = [{"tool": "search_datahub", "warning": "access_denied: x"}] * 2
+    assert rs.only_refused_searches(refused, ["search_datahub", "superset_analytics_manager"]) is False
+    assert rs.only_refused_searches(refused, ["search_datahub", "search_datahub"]) is True
+
+
+def test_unknown_tools_keep_the_text(drive):
+    """No `tools_called` (an older Engine A, or a replayed run): what ran is unknown, so the
+    text is kept rather than replaced on a guess."""
+    out, _ = drive(_NCV, generalist={
+        "summary": "Something real.", "sources": [],
+        "refused_reads": [{"tool": "search_datahub", "warning": "access_denied: x"}],
+    })
+    assert out["expert_response"]["summary"] == f"{_LEAD}\n\nSomething real."
+
+
+# Engine A's side: one name per call, read from the agent's own memory.
+
+def test_tools_called_reads_every_call_from_the_agents_memory():
+    from agent_fleet.restate_analyst.tools_called import tools_called_by
+
+    def step(*names):
+        return SimpleNamespace(tool_calls=[SimpleNamespace(name=n) for n in names])
+
+    agent = SimpleNamespace(memory=SimpleNamespace(steps=[
+        SimpleNamespace(),  # a task step carries no tool_calls
+        step("search_datahub"), step("superset_analytics_manager", "search_datahub"),
+        step("final_answer"),
+    ]))
+    assert tools_called_by(agent) == [
+        "search_datahub", "superset_analytics_manager", "search_datahub"]
+    assert tools_called_by(SimpleNamespace()) is None
+
+
+def test_engine_a_returns_tools_called_and_one_refusal_per_call():
+    src = _ANALYST.read_text(encoding="utf-8")
+    assert 'result_dict["tools_called"] = tools_called' in src
+    assert "tools_called = tools_called_by(agent)" in src
+    assert "refused_reads.append({\"tool\": \"search_datahub\", \"warning\": _denied[0]})" in src

@@ -31,6 +31,13 @@ PRESENTATION_PATH_PROMPT_OVER_CEILING = "prompt-over-ceiling"
 # RenderAs*, or a fall-back to DesignUI. The answer is a refusal body, not a drawn card, and no model
 # was called. A distinct path so a canary can tell this from a model failure.
 PRESENTATION_PATH_NO_MODEL_REFUSED = "no-model-refused"
+# The router abstained by itself (fault i, part b): its sentence is the reply, shown as written.
+PRESENTATION_PATH_ROUTER_ABSTAIN = "router-abstain"
+
+#: The statuses of the router's own abstains. Mirrors `iagent_pure.router_sentence.ROUTER_ABSTAINS`
+#: (this engine does not import iagent_pure); tests/routing/test_the_router_says_why.py asserts the
+#: two are equal. saf reads these sentences before they ship, so no model may rewrite them here.
+ROUTER_ABSTAIN_STATUSES = frozenset({"subject_unknown", "instance_not_found", "domain_scope_excluded"})
 
 # Statuses that mean "no answer was produced, and the producer SAYS SO". Rendered deliberately
 # rather than inferred from an empty payload.
@@ -1849,6 +1856,29 @@ async def render_ui(request: RenderRequest, response: Response) -> Any:
         # NO CANDIDATES IS A DIFFERENT ANSWER and must not draw an empty menu: it means the
         # registry held nothing comparable for this subject, which the ordinary refusal path
         # says in words. Same absent-versus-empty rule as the refusal below.
+
+    # ── THE ROUTER'S OWN ABSTAIN IS SHOWN AS WRITTEN (rev-c on #1025) ──────────────────
+    #
+    # The card has no `output_uri`, so without this branch it reached DesignUI, and a model
+    # wrote the reply from the whole card, every candidate included. The sentence is the
+    # router's, read by saf; it is shown as it is, and no model is called.
+    if (isinstance(_abst, dict) and _abst.get("status") in ROUTER_ABSTAIN_STATUSES
+            and isinstance(_abst.get("message"), str) and _abst["message"].strip()):
+        response.headers["X-Presentation-Path"] = PRESENTATION_PATH_ROUTER_ABSTAIN
+        logger.info(
+            "render_ui: the router abstained (status=%s) -> its sentence as written, no model",
+            _abst.get("status"),
+        )
+        return {
+            "components": [
+                {
+                    "archetype": "KNOWLEDGE_DOCUMENT",
+                    "source_persona": effective_persona,
+                    "subject_concept": request.output_uri,
+                    "markdown_content": _abst["message"],
+                }
+            ]
+        }
 
     # ── A REFUSAL THAT NAMES WHAT YOU MAY SAY INSTEAD IS AN ASK ────────────────────────
     #

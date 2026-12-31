@@ -286,8 +286,8 @@ read the person never asked for. The router's real reason had already been dropp
 | router reason | what happens | why |
 |---|---|---|
 | `subject_unknown` | abstain | No subject grounded. The generalist has nothing to stand on, and the catalog search is what fills the gap. |
-| `instance_not_found` | abstain | A named thing that no resolver can find. No record was "not found": no lookup that could have found one exists. |
-| `domain_scope_excluded` | abstain | Every verb that answers this subject is outside the caller's access. A generalist search would be a way around that scope. |
+| `instance_not_found` | abstain | The name lookup was made and came back empty. A timeout or an error never gives this reason, so the lookup ran and nothing after it did. |
+| `domain_scope_excluded` | abstain | Every verb that answers this subject is outside the caller's access. A generalist search would be a way around that scope. When Engine O reports it (a named item in a domain the person holds but has not made active), Engine O's own message is the reply, because it names that domain under the 2026-11-16 ruling. The router's sentence is used only where the router found the verbs out of scope itself. |
 | `no_compatible_verbs` | generalist, behind the router's sentence | The subject is known, so a best effort can help. |
 
 The abstain has the same shape as the `no_verb_classified` abstain: `route_status="abstained"`,
@@ -297,14 +297,24 @@ because any candidate would point at what lies outside the person's access (the 
 withheld without notice). The `low_confidence` row and the bare `no_predicate_matched` gap are
 unchanged.
 
+**An unreachable resolver is an outage, not `subject_unknown`.** When `/resolve` cannot be
+reached, the subject comes back UNKNOWN with the reasoning prefix `/resolve unreachable: `, which
+reads as `subject_unknown`. That case returns `infra_error`, as a routing outage does, and the
+person is told the service could not be reached. It is never told that nobody could tell what
+the question was about.
+
+**Engine F shows the abstain as written.** The card for these three statuses has no
+`output_uri`. Engine F shows its `message` as written (path `router-abstain`) and calls no model,
+so the sentences saf read are the sentences shown.
+
 **2. The router writes the first sentence, without a model.** These come from
 `iagent_pure.router_sentence`:
 
 | reason | first sentence |
 |---|---|
 | `subject_unknown` | "I could not tell what this question is about, so nothing was looked up." |
-| `instance_not_found` | "I read '⟨identifier⟩' as the name of one thing, and nothing here can find a thing by that name. Nothing was run." |
-| `no_compatible_verbs` | "I took this as a question about ⟨subject label⟩, and nothing here answers questions of that kind yet." |
+| `instance_not_found` | "I read '⟨identifier⟩' as the name of one thing, and nothing here can find a thing by that name. Nothing else was run." |
+| `no_compatible_verbs` | "I took this as a question about ⟨subject label⟩, and nothing here answers questions of that kind yet." An ungrounded subject (`UNKNOWN`) reads "this subject". |
 | `domain_scope_excluded` | "Nothing within your access answers this." |
 
 When the router has candidates, the abstain adds "The closest things I know of: A, B. Naming one
@@ -313,11 +323,13 @@ may route." On `no_compatible_verbs`, the sentence leads and the generalist's te
 **3. An entitlement reason appears only when the refused read is the one the question routed
 to.** A refusal from a search the generalist chose for itself is never the headline. Engine A
 records each catalog search that Engine D refused (Engine D's `access_denied:` safety warning)
-as `refused_reads` on its response. The text the model sees is unchanged. When every read the
-generalist made was refused (`refused_reads` set and no source collected), its text is replaced
-by a note that names no domain: "A catalog search tried along the way was outside your access;
-it is not what this question asked for." When the generalist also read something, its text is
-kept.
+as `refused_reads` on its response, one entry per refused call, and every tool it called as
+`tools_called`, read from the agent's memory after the run. The text the model sees is
+unchanged. The generalist's text is replaced by a note that names no domain ("A catalog search
+tried along the way was outside your access; it is not what this question asked for.") only when
+every tool it called was a refused catalog search and no source was collected. A tool that
+collects no source, such as Superset, still ran, so its result is kept. When `tools_called` is
+absent, what ran is unknown, and the text is kept.
 
 **4. The reason travels to the generalist as it was written.** This is fault i, part a, a
 separate PR. The fallback payload gains `router_reason` and `router_message` beside

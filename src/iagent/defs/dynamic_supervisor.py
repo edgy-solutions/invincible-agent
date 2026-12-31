@@ -347,6 +347,16 @@ CLASSIFY_PREDICATE_TIMEOUT_S = 60
 #: generalist fallback reads it to tell "unreachable" from "Engine O answered UNKNOWN".
 _RESOLVE_UNREACHABLE_PREFIX = "/resolve unreachable: "
 
+#: The one reply for a routing outage. An unreachable /resolve gives it too, under its own reason
+#: (saf on #1025, 12-31): the lookup was attempted and failed, so no abstain sentence is true.
+_ROUTING_UNAVAILABLE = (
+    "Routing service is unavailable. The mesh cannot route "
+    "this request right now. Please retry shortly; if the "
+    "error persists, the operator should check Engine O, "
+    "the Weaviate Predicate collection, and the LLM "
+    "endpoint backing ClassifyPredicate."
+)
+
 
 @contextmanager
 def _resolve_serialized(context):
@@ -3252,13 +3262,7 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
             "disposition": "infra_error",
             "expert_response": {
                 "status": "INFRA_ERROR",
-                "summary": (
-                    "Routing service is unavailable. The mesh cannot route "
-                    "this request right now. Please retry shortly; if the "
-                    "error persists, the operator should check Engine O, "
-                    "the Weaviate Predicate collection, and the LLM "
-                    "endpoint backing ClassifyPredicate."
-                ),
+                "summary": _ROUTING_UNAVAILABLE,
             },
         }
 
@@ -3351,15 +3355,59 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
         # a best effort can help — but the reply LEADS with the router's sentence, and a
         # generalist whose only reads were refused catalog searches is replaced by a note.
         _tel = telemetry or {}
+        # AN UNREACHABLE RESOLVER IS AN OUTAGE, NOT A QUESTION NOBODY UNDERSTOOD (rev-c on
+        # #1025). `_resolve_subject` reports it as UNKNOWN with `_RESOLVE_UNREACHABLE_PREFIX`,
+        # which reads as `subject_unknown`; telling the person "I could not tell what this
+        # question is about" would mask the outage, so it surfaces as `infra_error`, the same
+        # rule as the routing outage above.
+        if (
+            _fb_reason == "subject_unknown"
+            and str(_tel.get("subject_uri") or "") == "UNKNOWN"
+            and str(_tel.get("subject_reasoning") or "").startswith(_RESOLVE_UNREACHABLE_PREFIX)
+        ):
+            _log_no_verb_decision(
+                context, disposition="infra_error", no_verb_reason="resolve_unreachable",
+                telemetry=telemetry,
+            )
+            context.log.error(
+                "Aborting subtask: Engine O /resolve could not be reached, so the subject "
+                "never grounded (query=%r). This is an outage, not subject_unknown.",
+                sub_query,
+            )
+            return {
+                "persona": config.user_persona,
+                "user_persona": config.user_persona,
+                "answerer_persona": None,
+                "sub_query": sub_query,
+                "route_status": "infra_error",
+                "disposition": "infra_error",
+                "expert_response": {
+                    "status": "INFRA_ERROR",
+                    "summary": _ROUTING_UNAVAILABLE,
+                },
+            }
         if _fb_reason in ROUTER_ABSTAINS:
             _log_no_verb_decision(
                 context, disposition="abstain", no_verb_reason=str(_fb_reason),
                 telemetry=telemetry,
             )
-            _sentence = first_sentence(
-                str(_fb_reason),
-                identifier=str(_tel.get("subject_extracted_identifier") or ""),
-            )
+            # ENGINE O'S OWN `domain_scope_excluded` KEEPS ENGINE O'S MESSAGE (rev-c on #1025).
+            # Engine O sets it after checking what the person holds, and names the domain they
+            # hold but have not made active (the 2026-11-16 ruling), so "Nothing within your
+            # access answers this." would be untrue for them. The router's sentence is used
+            # only where the router itself found the verbs out of scope (a grounded subject).
+            _engine_o_message = str(_tel.get("subject_reasoning") or "").strip()
+            if (
+                _fb_reason == "domain_scope_excluded"
+                and str(_tel.get("subject_uri") or "") == "UNKNOWN"
+                and _engine_o_message
+            ):
+                _sentence = _engine_o_message
+            else:
+                _sentence = first_sentence(
+                    str(_fb_reason),
+                    identifier=str(_tel.get("subject_extracted_identifier") or ""),
+                )
             _names = (
                 [] if _fb_reason == "domain_scope_excluded"
                 else candidate_labels(_tel.get("subject_candidates"))
@@ -3418,6 +3466,7 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
                         _sentence, _er.get("summary") or "",
                         refused_reads=_er.get("refused_reads"),
                         sources=_er.get("sources"),
+                        tools_called=_er.get("tools_called"),
                     ),
                 }
         return {**_out, "disposition": "fallback"}

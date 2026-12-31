@@ -502,6 +502,12 @@ except ImportError:
         resolve_urn_outcome,
     )
 
+# The tools a run called, read from the agent's memory (fault i, part b). PURE module.
+try:
+    from tools_called import tools_called_by  # type: ignore[no-redef]
+except ImportError:
+    from agent_fleet.restate_analyst.tools_called import tools_called_by
+
 # Where a lineage walk starts: the resolved asset, from either resolution path
 # (supervisor-supplied or the legacy raw /resolve JSON). PURE module.
 try:
@@ -959,6 +965,10 @@ async def analyze(ctx: Context, request: dict) -> dict:
         # Catalog searches Engine D refused for this caller (fault i, part b): data the
         # supervisor reads, never text the model sees.
         refused_reads: List[Dict[str, Any]] = []
+        # Every tool the generalist called, one name per call, set after the run from the
+        # agent's memory. None when unread (a replay, or a path with no smolagent): the
+        # supervisor then keeps the generalist's text.
+        tools_called: Optional[List[str]] = None
 
         def _collect_datahub_source(
             urn: str,
@@ -1099,9 +1109,13 @@ async def analyze(ctx: Context, request: dict) -> dict:
                 # refusal with an `access_denied:` safety warning; the supervisor reads this
                 # list so a refusal from a search the generalist chose is never the headline.
                 # The text returned to the model below is unchanged.
-                for _w in (data.get("data") or {}).get("safety_warnings") or []:
-                    if isinstance(_w, str) and _w.startswith("access_denied:"):
-                        refused_reads.append({"tool": "search_datahub", "warning": _w})
+                # One entry per refused CALL, so the supervisor can count calls against refusals.
+                _denied = [
+                    _w for _w in (data.get("data") or {}).get("safety_warnings") or []
+                    if isinstance(_w, str) and _w.startswith("access_denied:")
+                ]
+                if _denied:
+                    refused_reads.append({"tool": "search_datahub", "warning": _denied[0]})
                 return data.get("data", {}).get("short_answer", "No results found.")
             except Exception as e:
                 return f"Error executing DataHub search via Engine D: {str(e)}"
@@ -1180,6 +1194,7 @@ async def analyze(ctx: Context, request: dict) -> dict:
         @safe_observe(name="smolagents_restate_execution")
         @safe_observe(name="smolagents_analyst_execution")
         async def run_smolagent() -> tuple[str, str, float]:
+            nonlocal tools_called
             try:
                 resolved_uri = semantic_ctx.get("resolved_uri", "unknown")
                 confidence = semantic_ctx.get("confidence_score", 0.0)
@@ -1371,6 +1386,7 @@ to decide the next call. Use only what the tools return — never invent data.
                         raise
                 if ceiling.refusal:
                     raise restate.TerminalError(ceiling.refusal, status_code=REFUSED_PROMPT)
+                tools_called = tools_called_by(agent)
 
                 formatted_trace = "--- Agent Execution Trace ---\n"
                 if hasattr(agent, 'logs'):
@@ -1717,6 +1733,7 @@ to decide the next call. Use only what the tools return — never invent data.
         )
         result_dict["sources"] = sources_collected
         result_dict["refused_reads"] = refused_reads
+        result_dict["tools_called"] = tools_called
         return result_dict
     except Exception as e:
         print(f"[restate-analyst] Fatal error during agent execution: {e}")
