@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import agent_fleet.neo4j_expert.manual_routing as mr  # noqa: E402
 from agent_fleet.utils.fixed_walks import ASPECTS  # noqa: E402
-from agent_fleet.utils.manual_aspects import CUES, UNCUED  # noqa: E402
+from agent_fleet.utils.manual_aspects import CUES, EXAMPLES, UNCUED  # noqa: E402
 
 VERB = "mesh:queryKnowledgeGraph"
 QUESTION = "How do I restore the cache from the Pump Manual?"
@@ -109,6 +109,43 @@ def test_every_aspect_has_cues_and_no_cue_belongs_to_two():
             # Held as #1010 §2 wrote them; matching lowercases both sides, so case is free.
             assert p == p.strip() and _norm(p), p
             assert owners.setdefault(_norm(p), aspect) == aspect, f"{p!r} cues two aspects"
+
+
+def test_every_cue_declares_a_question_it_wins_and_one_it_must_not_steal():
+    cues = [p for ps in CUES.values() for p in ps]
+    assert sorted(EXAMPLES) == sorted(cues)
+    assert all(win.strip() and keep.strip() and win != keep for win, keep in EXAMPLES.values())
+
+
+def _owner(cue):
+    [aspect] = [a for a, ps in CUES.items() if cue in ps]
+    return aspect
+
+
+@pytest.mark.parametrize("cue", [p for ps in CUES.values() for p in ps])
+def test_a_cue_wins_its_example_alone(cue):
+    win, _keep = EXAMPLES[cue]
+    assert mr._inside(_norm(cue), mr._words(win)), f"{cue!r} is not in its own example"
+    assert mr.cued(win) == [_owner(cue)]
+
+
+@pytest.mark.parametrize("cue", [p for ps in CUES.values() for p in ps])
+def test_a_cue_does_not_steal_its_near_miss(cue):
+    _win, keep = EXAMPLES[cue]
+    assert not mr._inside(_norm(cue), mr._words(keep))
+    assert _owner(cue) not in mr.cued(keep)
+
+
+@pytest.mark.parametrize("question, aspects", [
+    ("What are the warnings?", ["warnings"]),
+    ("Any cautions?", ["warnings"]),
+    ("Which tools?", ["tools"]),
+    ("Give me the steps", ["steps"]),
+    ("What warnings and what tools for the wheel change?", ["tools", "warnings"]),  # two: it asks
+    ("Is step 3 done, with the right tool, after the warning?", []),                # singular: none
+])
+def test_the_aspects_own_noun_is_caught_by_rule(question, aspects):
+    assert mr.cued(question) == aspects
 
 
 @pytest.mark.parametrize("phrase", UNCUED)
