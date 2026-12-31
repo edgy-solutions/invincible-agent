@@ -199,6 +199,14 @@ def test_a_passage_is_gated_on_its_own_document_and_a_withheld_one_leaves_no_tra
     assert outcome(both) == "passages" and "SECRET" not in both.text and "withheld" not in both.text
 
 
+def test_the_log_counts_a_withheld_passage_and_names_nothing(desk, capsys):
+    desk.hits = [hit("SECRET", doc_id="TM-9", source_url=CARD)]
+    assert outcome(desk.put()) == "nothing"
+    log = capsys.readouterr().out
+    assert "withheld 1 passage(s)" in log
+    assert not [x for x in ("SECRET", "TM-9", CARD, ANN, "restore the cache") if x in log]
+
+
 def test_the_search_is_gated_as_the_person_who_asks(desk):
     desk.hits = [hit("Hers.", doc_id=DOC)]
     assert outcome(desk.put()) == "passages"
