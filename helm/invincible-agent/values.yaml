@@ -357,7 +357,18 @@ global:
     # nothing; 0b348076's full sha is still 48ba7cd8 (the control).
     # 0b348076..e8d9aed1 changes no Dockerfile, entrypoint, package.json, lock file or workflow, and
     # changes no import.meta.env read.
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:3e8533e0c58e044ac38969594ca18f2cbbc14d1051d43646fc60d1daf09b7905"
+    # RE-PINNED FOR 0.4.107 (Chris, via the architect, 2026-12-31: "move the cortex-ui pin to the image
+    # built from ae822caa"): cortex-ui master at e8d9aed1 (#85) -> cortex-ui master at
+    # ae822caa72e40b3e384f99a5f07466a99f3bd8e8 (#89), index digest 7019a72e. #89 keeps the thinking
+    # card's counter for the running step counting when the gateway serves elapsed_ms, which #1012
+    # (in 0.4.107) now does on every path. No release tag is cut at this commit, so the tag row
+    # records the full sha; e8d9aed1 is an ancestor of ae822caa.
+    # Measured before pinning (2026-12-31, anonymous): the full sha resolves to this digest, an OCI
+    # index (linux/amd64, linux/arm64); the short sha and `master` resolve to nothing; `latest` is a
+    # later image, not this one; e8d9aed1's full sha is still 3e8533e0 (the control).
+    # e8d9aed1..ae822caa changes no Dockerfile, entrypoint, package.json or lock file, and no
+    # import.meta.env read; its one workflow change moves the contract check's PRODUCER_REF.
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:7019a72edc6fe2b5d992aebaf29c4f26875fc80d2cb68718c3602ce82e843608"
     # v2.45.2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
     "docker.io/alpine/git": "sha256:16ad8e788e1d3b0c30f18da8dde5c0ace3b187445a62d8af893b003ca1e70592"
     # 17.5.0-debian-12-r2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
@@ -393,7 +404,7 @@ global:
     "ghcr.io/edgy-solutions/dag-tools/central-gateway": "0.20.0"
     "ghcr.io/edgy-solutions/dag-tools/user-deployment": "0.20.0"
     "ghcr.io/edgy-solutions/pub-tools": "sha-1aa2cbe"
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "e8d9aed1ecef804e36dd654c687729a6813d4cd0"
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "ae822caa72e40b3e384f99a5f07466a99f3bd8e8"
     "ghcr.io/edgy-solutions/mirror/mc": "RELEASE.2025-08-13T08-35-41Z"
   imagePullPolicy: IfNotPresent
   # -- Suffix for internal K8s service resolution (e.g., .default.svc.cluster.local)
