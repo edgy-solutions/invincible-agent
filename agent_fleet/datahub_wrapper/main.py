@@ -14,14 +14,16 @@ Environment variables:
 from __future__ import annotations
 
 import asyncio
+import unicodedata
 import os
 import logging
 import difflib
 import httpx
 from fastapi import FastAPI, HTTPException
+from iagent_mesh.interfaces import Initiator
+from iagent_mesh.results import MeshResult
 from pydantic import BaseModel
-from typing import List, Dict, Any, Optional, Union
-import json
+from typing import Callable, List, Dict, Any, Optional, Union
 
 # Pure selection helpers (platform filter, dedupe, structured result,
 # honest truncation). NO service imports there, so it stays unit-testable
@@ -33,23 +35,28 @@ try:  # pragma: no cover - import path differs by runtime
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.pdp_answer import decision_answer
 try:  # pragma: no cover - import path differs by runtime
-    from utils.failure_text import account, failure, failure_reason, sha8  # type: ignore[no-redef]
+    from utils.failure_text import _NOT_A_PERSON, account, failure, failure_reason, read_failure, sha8  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
-    from agent_fleet.utils.failure_text import account, failure, failure_reason, sha8
+    from agent_fleet.utils.failure_text import _NOT_A_PERSON, account, failure, failure_reason, read_failure, sha8
+try:  # pragma: no cover - import path differs by runtime
+    from utils.mesh_catalogue import DataHubCatalogue  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.mesh_catalogue import DataHubCatalogue
 try:
-    from lineage_filter import (  # type: ignore[no-redef]
-        LINEAGE_MAX_HOP_DEPTH,
-        LINEAGE_SCROLL_MAX_ENTITIES,
-        LINEAGE_SCROLL_PAGE_SIZE,
-        build_lineage_result,
-    )
+    import datahub_answers as answers  # type: ignore[no-redef]
+    from lineage_filter import build_lineage_result  # type: ignore[no-redef]
 except ImportError:
-    from agent_fleet.datahub_wrapper.lineage_filter import (
-        LINEAGE_MAX_HOP_DEPTH,
-        LINEAGE_SCROLL_MAX_ENTITIES,
-        LINEAGE_SCROLL_PAGE_SIZE,
-        build_lineage_result,
-    )
+    from agent_fleet.datahub_wrapper import datahub_answers as answers
+    from agent_fleet.datahub_wrapper.lineage_filter import build_lineage_result
+
+# What the raw routes ask and how they read the answer is shared with `DataHubCatalogue`. The
+# underscored names are this module's own, kept for its routes and its tests.
+_GENERIC_SEARCH_QUERY = answers.GENERIC_SEARCH_QUERY
+_INTROSPECTION_QUERY = answers.INTROSPECTION_QUERY
+_SchemaFeatures = answers.SchemaFeatures
+_build_find_tools_query = answers.build_find_tools_query
+_extract_custom_properties = answers.extract_custom_properties
+_RESOLVE_INSTANCE_SEARCH_COUNT = answers.RESOLVE_INSTANCE_SEARCH_COUNT
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -73,118 +80,8 @@ PLATFORM_MAP = {
 }
 
 # ---------------------------------------------------------------------------
-# Generic GraphQL query — search ACROSS entity types.
-#
-# DataHub's `search` field requires a non-null `type` parameter and
-# returns a Validation error otherwise — which the previous query
-# silently masked by raising for_status() that never fired because
-# the HTTP 200 carried `errors[]` in the body, not a 4xx. Switch to
-# `searchAcrossEntities`, which has no type requirement and returns
-# every kind in one round-trip (DATASETs, DASHBOARDs, CHARTs,
-# DATA_FLOWs, DATA_JOBs). This is the only sensible default for the
-# "tell me about <name>" shape of query; per-type narrowing stays
-# available via the original SearchInput for callers that need it.
+# DataHub's schema, asked once
 # ---------------------------------------------------------------------------
-_GENERIC_SEARCH_QUERY = """
-query SearchDataHub($input: SearchAcrossEntitiesInput!) {
-  searchAcrossEntities(input: $input) {
-    searchResults {
-      entity {
-        urn
-        type
-        ... on Dataset {
-          properties { name description }
-          ownership { owners { owner { ... on CorpUser { username properties { displayName email } } } } }
-          tags { tags { tag { urn } } }
-          schemaMetadata { fields { fieldPath nativeDataType description } }
-          upstream: relationships(input: {types: ["DownstreamOf"], direction: OUTGOING, count: 25, start: 0}) {
-            relationships { entity { urn type ... on Dataset { properties { name } } } }
-          }
-          downstream: relationships(input: {types: ["DownstreamOf","Consumes"], direction: INCOMING, count: 25, start: 0}) {
-            relationships { entity { urn type
-              ... on Dataset { properties { name } }
-              ... on Dashboard { info { name } }
-              ... on Chart { info { name } }
-            } }
-          }
-          operations(limit: 1) { timestampMillis operationType }
-        }
-        ... on Dashboard {
-          info { name description }
-          ownership { owners { owner { ... on CorpUser { username } } } }
-          tags { tags { tag { urn } } }
-          # BOTH edge kinds, deliberately: BI-tool connectors (Superset
-          # et al.) link dashboard→chart via Contains; Consumes covers
-          # direct dashboard→dataset edges. With Consumes alone a
-          # dashboard rendered lineage-less even though each contained
-          # chart knew its upstream datasets — the agent couldn't walk
-          # dashboard→charts→datasets and answered honest-but-empty
-          # (UNAVAILABLE_IN_CATALOG) to lineage questions.
-          upstream: relationships(input: {types: ["Consumes", "Contains"], direction: OUTGOING, count: 25, start: 0}) {
-            relationships { entity { urn type
-              ... on Dataset { properties { name } }
-              ... on Chart { info { name } }
-            } }
-          }
-        }
-        ... on Chart {
-          info { name description }
-          ownership { owners { owner { ... on CorpUser { username } } } }
-          tags { tags { tag { urn } } }
-          upstream: relationships(input: {types: ["Consumes"], direction: OUTGOING, count: 25, start: 0}) {
-            relationships { entity { urn type ... on Dataset { properties { name } } } }
-          }
-        }
-      }
-    }
-  }
-}
-"""
-
-# ---------------------------------------------------------------------------
-# DataHub schema introspection — version-skew tolerance for `customProperties`.
-#
-# DataHub moved `customProperties` between major versions. The two shapes
-# this wrapper has to support concurrently:
-#
-#   Legacy / v1.1.0 shape (and most pre-1.0 builds):
-#     customProperties is nested INSIDE the `properties` block of Dataset
-#       ... on Dataset {
-#         properties {
-#           customProperties { key value }   <- here
-#         }
-#       }
-#
-#   Newer shape (the previous code targeted this):
-#     customProperties is a TOP-LEVEL field of Dataset
-#       ... on Dataset {
-#         customProperties { key value }   <- here
-#       }
-#
-# Querying the wrong shape returns
-# `FieldUndefined@[searchAcrossEntities/searchResults/entity/customProperties]`
-# from the deployed GMS and Engine D logs an error + returns an empty
-# tool list (which broke JIT tool discovery on the sandbox cluster that
-# was running DataHub 1.1.0).
-#
-# The clean fix is GraphQL introspection: ask the GMS what fields its
-# Dataset type actually exposes, once, at first use, then build the
-# query and parse the response based on whichever shape that GMS
-# supports. Cached for the process lifetime.
-#
-# The user-facing contract is "version-skew tolerant" — newer DataHub
-# installations still get full customProperties; older 1.1.0 installations
-# stop tripping the FieldUndefined error. No code change needed when
-# bumping DataHub versions in either direction; the next process start
-# re-introspects.
-_INTROSPECTION_QUERY = """
-query ProbeDataHubSchema {
-  dataset: __type(name: "Dataset") { fields { name } }
-  datasetProperties: __type(name: "DatasetProperties") { fields { name } }
-}
-"""
-
-_SchemaFeatures = Dict[str, bool]
 _schema_cache: Optional[_SchemaFeatures] = None
 _schema_cache_lock = asyncio.Lock()
 
@@ -232,21 +129,7 @@ async def _discover_schema_features() -> _SchemaFeatures:
                 )
                 resp.raise_for_status()
                 payload = resp.json()
-            data = payload.get("data") or {}
-            dataset = data.get("dataset") or {}
-            dataset_properties = data.get("datasetProperties") or {}
-            dataset_field_names = {
-                f.get("name") for f in (dataset.get("fields") or []) if f
-            }
-            dataset_props_field_names = {
-                f.get("name") for f in (dataset_properties.get("fields") or []) if f
-            }
-            features: _SchemaFeatures = {
-                "dataset_has_top_level_customProperties":
-                    "customProperties" in dataset_field_names,
-                "dataset_properties_has_customProperties":
-                    "customProperties" in dataset_props_field_names,
-            }
+            features = answers.schema_features(payload)
             logger.info(
                 "DataHub schema introspection complete: "
                 "Dataset.customProperties=%s, "
@@ -261,10 +144,7 @@ async def _discover_schema_features() -> _SchemaFeatures:
                 "(DatasetProperties.customProperties).",
                 failure(exc, "DATAHUB_GMS_URL"),
             )
-            features = {
-                "dataset_has_top_level_customProperties": False,
-                "dataset_properties_has_customProperties": True,
-            }
+            features = answers.LEGACY_SCHEMA
 
         _schema_cache = features
         return features
@@ -279,77 +159,6 @@ def _reset_schema_cache_for_tests() -> None:
     global _schema_cache
     _schema_cache = None
 
-
-def _build_find_tools_query(features: _SchemaFeatures) -> str:
-    """Build the find-tools GraphQL query string based on the deployed
-    DataHub's schema features. See `_discover_schema_features` for the
-    two shapes this handles.
-    """
-    has_top_level = features.get("dataset_has_top_level_customProperties", False)
-    has_nested = features.get("dataset_properties_has_customProperties", False)
-
-    # Build the properties block. When customProperties is nested in
-    # DatasetProperties, include it here.
-    if has_nested:
-        properties_block = (
-            "          properties {\n"
-            "            name\n"
-            "            description\n"
-            "            customProperties { key value }\n"
-            "          }\n"
-        )
-    else:
-        properties_block = (
-            "          properties {\n"
-            "            name\n"
-            "            description\n"
-            "          }\n"
-        )
-
-    # Build the top-level customProperties block. When the field exists at
-    # the Dataset top level, include it too (newer DataHub builds carry
-    # the same data here; some installations populate both).
-    if has_top_level:
-        top_level_cp_block = (
-            "          customProperties { key value }\n"
-        )
-    else:
-        top_level_cp_block = ""
-
-    return (
-        "query SearchDataHub($input: SearchAcrossEntitiesInput!) {\n"
-        "  searchAcrossEntities(input: $input) {\n"
-        "    searchResults {\n"
-        "      entity {\n"
-        "        urn\n"
-        "        type\n"
-        "        ... on Dataset {\n"
-        f"{properties_block}"
-        f"{top_level_cp_block}"
-        "        }\n"
-        "      }\n"
-        "    }\n"
-        "  }\n"
-        "}\n"
-    )
-
-
-def _extract_custom_properties(entity: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Pull the `customProperties` list out of a Dataset search result,
-    looking in BOTH locations the two DataHub shapes use. Prefers the
-    top-level location when both are present and non-empty (newer
-    DataHub builds carry the authoritative data there); falls back to
-    the nested `properties.customProperties` location used by
-    DataHub 1.1.0.
-
-    Returns an empty list when neither location yields data, which
-    callers should treat as "no metadata bag" rather than an error.
-    """
-    top_level = entity.get("customProperties")
-    if top_level:
-        return top_level
-    nested = (entity.get("properties") or {}).get("customProperties")
-    return nested or []
 
 # ---------------------------------------------------------------------------
 # Request / Response Models
@@ -530,34 +339,6 @@ class ResolveInstanceResponse(BaseModel):
     #: True when a search may have been cut short (it returned a full page). Absent = False.
     truncated: bool = False
 
-
-#: How many results each /resolve_instance search asks for. A search that returns this many may
-#: have more, so the list is reported `truncated` (ruled 2026-12-03). ONE constant for the ask
-#: and the test.
-_RESOLVE_INSTANCE_SEARCH_COUNT = 10
-
-
-# DataHub entity_type → canonical idp:* class. The mapping is intentionally
-# narrow: only entity types whose canonical class already lives in
-# idp_extension.ttl and has verbs typed against it (or against an ancestor
-# reachable via subClassOf). Anything else is dropped — abstaining is the
-# contract.
-#
-# Values MUST be the FULL IRI form. The idp_extension.ttl canonical ingest
-# expands ``idp:Table`` → ``http://invincible-agent/idp#Table`` when it
-# writes :OntologyClass nodes. Returning the compact form would set a
-# subject the compat-walk Cypher cannot find — the matrix went silently
-# RED on 2026-06-12 because of this; before the Contract B fix shipped
-# (dcf9e22) the LLM was masking it by picking verbs from the unconstrained
-# Weaviate pool. The fix is to return the canonical URI form here so
-# Engine O's subClassOf walk can actually reach the typed verbs.
-_DATAHUB_TO_IDP: Dict[str, str] = {
-    "DATASET":   "http://invincible-agent/idp#Table",      # warehouse three-part names land here
-    "DASHBOARD": "http://invincible-agent/idp#Dashboard",
-    "CHART":     "http://invincible-agent/idp#Dashboard",  # charts hang off dashboards in our model
-    "DATA_FLOW": "http://invincible-agent/idp#Pipeline",
-    "DATA_JOB":  "http://invincible-agent/idp#Job",
-}
 
 # Identifier patterns that suggest a column (last segment after the dataset
 # path) — used to prefer idp:Column over idp:Table when the DataHub-returned
@@ -816,58 +597,56 @@ class LineageEdgesRequest(BaseModel):
     caller_email: str = ""
 
 
-async def _fetch_direct_upstreams(client: httpx.AsyncClient, urn: str) -> List[str]:
-    """A dataset's DIRECT (1-hop) upstream dataset URNs via GMS lineage."""
-    query = """
-    query Up($urn: String!) {
-      dataset(urn: $urn) {
-        upstream: relationships(input: {types: ["DownstreamOf"], direction: OUTGOING, count: 50, start: 0}) {
-          relationships { entity { urn } }
-        }
-      }
-    }
-    """
-    headers = {}
-    if DATAHUB_TOKEN:
-        headers["Authorization"] = f"Bearer {DATAHUB_TOKEN}"
-    try:
-        r = await client.post(
-            DATAHUB_GMS_URL,
-            json={"query": query, "variables": {"urn": urn}},
-            headers=headers,
-        )
-        r.raise_for_status()
-        rels = (
-            (((r.json().get("data") or {}).get("dataset") or {}).get("upstream") or {})
-            .get("relationships")
-            or []
-        )
-        return [
-            rel["entity"]["urn"]
-            for rel in rels
-            if isinstance(rel.get("entity"), dict) and rel["entity"].get("urn")
-        ]
-    except Exception as e:  # noqa: BLE001 — a lineage miss is empty, never fatal
-        logging.warning("lineage_edges: upstream fetch failed for sha8=%s: %s",
-                        sha8(urn), failure(e, "DATAHUB_GMS_URL"))
-        return []
+def _person(caller_email: str) -> Optional[Initiator]:
+    """The person a request names, or None: lineage is read for a person only. The name is the
+    request's own statement, read by engine O's rule for one (`caller_binding._is_stated_person`)."""
+    if not caller_email or caller_email.casefold().startswith(_NOT_A_PERSON) or any(
+            c.isspace() or unicodedata.category(c).startswith("C") for c in caller_email):
+        return None
+    return Initiator(subject=caller_email, kind="person")
+
+
+async def _ask_catalogue(
+    who: Initiator, entitled_domains: List[str], timeout: float,
+    read: Callable[[DataHubCatalogue], MeshResult],
+) -> tuple[Optional[MeshResult], str]:
+    """One catalogue read for `who`, in a worker thread, and the gate's basis. The gate is asked for
+    this read, whatever the route's own check said. If it says no there is no result, and the route
+    gives its denied reply; an authorizer that cannot answer raises its 503 from here."""
+    allowed, basis = await _domain_view_gate(who.subject, entitled_domains)
+    if not allowed:
+        return None, basis
+
+    def ask() -> MeshResult:
+        with httpx.Client(timeout=timeout) as client:
+            return read(DataHubCatalogue(
+                address=DATAHUB_GMS_URL, token=DATAHUB_TOKEN, client=client,
+                may_view=lambda asked: asked == who,
+                min_score=RESOLVE_INSTANCE_MIN_SCORE,
+            ))
+    return await asyncio.to_thread(ask), basis
 
 
 @app.post("/lineage_edges")
 async def lineage_edges(req: LineageEdgesRequest) -> dict:
+    """The direct lineage edges between the subjects the caller sent, and no others.
+
+    A read that could not be completed says `error`: a page with no lines on it must not be taken
+    for assets that are not related (ruled 2026-12-31)."""
     # SAME gate as query_metadata (lineage = catalog metadata → domain can_view).
     entitled = [d.upper() for d in (req.entitled_domains or [])]
-    if ENABLE_AGENTIC_AUTH:
-        allowed = await _topaz_can_view(req.caller_email, _ENGINE_D_SERVED_DOMAIN)
-    else:
-        allowed = _ENGINE_D_SERVED_DOMAIN.upper() in entitled
-    if not allowed:
+    who = _person(req.caller_email)
+
+    def denied() -> dict:
         logging.warning(
             "LINEAGE_EDGES DENIED: caller=%s entitled=%s",
             account(req.caller_email),
             entitled,
         )
         return {"edges": []}  # honest empty — no lineage without entitlement
+
+    if who is None or not (await _domain_view_gate(req.caller_email, req.entitled_domains))[0]:
+        return denied()
 
     by_urn: Dict[str, List[str]] = {}
     for s in req.subjects:
@@ -877,22 +656,21 @@ async def lineage_edges(req: LineageEdgesRequest) -> dict:
     if len(urns) < 2:
         return {"edges": []}
 
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        results = await asyncio.gather(
-            *[_fetch_direct_upstreams(client, u) for u in urns]
-        )
-    upstreams = {u: set(ups) for u, ups in zip(urns, results)}
+    result, _ = await _ask_catalogue(
+        who, req.entitled_domains, 10.0, lambda c: c.lineage_edges(who, urns))
+    if result is None:
+        return denied()
+    if result.outcome in ("failed", "unreachable"):
+        logging.warning("lineage_edges: the read failed for %d subjects: %s",
+                        len(urns), read_failure(result, "DATAHUB_GMS_URL"))
+        return {"edges": [], "error": "lineage_unavailable"}
 
-    edges: List[dict] = []
-    for u_down, downstream_answers in by_urn.items():
-        for u_up in upstreams.get(u_down, ()):
-            if u_up == u_down or u_up not in by_urn:
-                continue  # ONLY edges between answered subjects (no reveal)
-            for a_up in by_urn[u_up]:
-                for a_down in downstream_answers:
-                    edges.append(
-                        {"from": a_up, "to": a_down, "kind": "lineage", "directed": True}
-                    )
+    edges = [
+        {"from": a_up, "to": a_down, "kind": "lineage", "directed": True}
+        for edge in result.rows
+        for a_up in by_urn[edge.upstream]
+        for a_down in by_urn[edge.downstream]
+    ]
     logging.info(
         "LINEAGE_EDGES: %d subjects → %d edges (caller=%s)",
         len(urns), len(edges), account(req.caller_email),
@@ -903,124 +681,6 @@ async def lineage_edges(req: LineageEdgesRequest) -> dict:
 # ---------------------------------------------------------------------------
 # Platform-scoped upstream lineage — the server-side, filtered walk.
 # ---------------------------------------------------------------------------
-_SCROLL_LINEAGE_QUERY = """
-query ScrollLineage($input: ScrollAcrossLineageInput!) {
-  scrollAcrossLineage(input: $input) {
-    nextScrollId
-    searchResults { degree entity { urn } }
-  }
-}
-"""
-
-
-def _platform_or_filters(platforms: Optional[List[str]]) -> Optional[list]:
-    """DataHub orFilters selecting the given platforms, or None for all.
-
-    Accepts bare slugs or full platform URNs; emits the URN form DataHub
-    matches on. None/empty means NO filter — an absent constraint must
-    never become an everything-excluded one.
-    """
-    wanted = [str(p).strip() for p in (platforms or []) if str(p).strip()]
-    if not wanted:
-        return None
-    values = [
-        p if p.startswith("urn:li:dataPlatform:") else f"urn:li:dataPlatform:{p}"
-        for p in wanted
-    ]
-    return [{"and": [{"field": "platform", "values": values}]}]
-
-
-async def _scroll_lineage_upstream(
-    client: httpx.AsyncClient,
-    start_urn: str,
-    platforms: Optional[List[str]],
-) -> tuple[List[Dict[str, Any]], bool]:
-    """UPSTREAM lineage of ``start_urn``, platform-filtered SERVER-SIDE.
-
-    DataHub does the traversal AND the platform filter (orFilters on the
-    dataPlatform field), so we never pull the full closure to filter it
-    client-side, and — critically — we never mistake NAME-SEARCH hits for
-    lineage. A prior approach searched by asset name and treated the hits
-    as lineage; name search returns same-named assets that aren't upstream
-    of anything, so its evidence set had no defensible relationship to the
-    question. This is a lineage traversal, full stop.
-
-    Scroll-paginated via ``nextScrollId`` so a large closure is fetched
-    COMPLETELY, not clipped at one page (the single-page cap on the
-    /lineage_edges walk is a genuine silent-loss bug; this path does not
-    repeat it). Two honest bounds:
-      * ``LINEAGE_SCROLL_MAX_ENTITIES`` — total entities pulled.
-      * ``LINEAGE_MAX_HOP_DEPTH`` — degree ceiling. Measured 8 and 11 on a
-        real dashboard; set to 20 for headroom. Applied to the returned
-        ``degree`` (the server already traversed and labelled it — this is
-        a filter on results, not a client walk).
-
-    Returns ``(rows, truncated)``. ``truncated`` is True when EITHER bound
-    clips, so ``build_lineage_result`` can mark the answer a lower bound.
-    """
-    headers = {"Content-Type": "application/json"}
-    if DATAHUB_TOKEN:
-        headers["Authorization"] = f"Bearer {DATAHUB_TOKEN}"
-    or_filters = _platform_or_filters(platforms)
-
-    rows: List[Dict[str, Any]] = []
-    truncated = False
-    scroll_id: Optional[str] = None
-    # Page ceiling: a server that returns a perpetual nextScrollId must not
-    # loop us forever. Derived from the entity ceiling so it can only bind
-    # after that one would have.
-    max_pages = (LINEAGE_SCROLL_MAX_ENTITIES // max(1, LINEAGE_SCROLL_PAGE_SIZE)) + 2
-
-    for _ in range(max_pages):
-        inp: Dict[str, Any] = {
-            "urn": start_urn,
-            "direction": "UPSTREAM",
-            "count": LINEAGE_SCROLL_PAGE_SIZE,
-        }
-        if or_filters:
-            inp["orFilters"] = or_filters
-        if scroll_id:
-            inp["scrollId"] = scroll_id
-
-        r = await client.post(
-            DATAHUB_GMS_URL,
-            json={"query": _SCROLL_LINEAGE_QUERY, "variables": {"input": inp}},
-            headers=headers,
-        )
-        r.raise_for_status()
-        body = r.json()
-        if body.get("errors"):
-            # LOUD, per the same discipline query_metadata uses: a 200 with
-            # errors[] is a real failure, not an empty result.
-            raise RuntimeError(
-                f"scrollAcrossLineage GraphQL error: "
-                f"{json.dumps(body['errors'])[:300]}"
-            )
-        blk = (body.get("data") or {}).get("scrollAcrossLineage") or {}
-        for res in blk.get("searchResults") or []:
-            deg = res.get("degree")
-            urn = ((res.get("entity") or {}).get("urn")) or ""
-            if isinstance(deg, int) and deg > LINEAGE_MAX_HOP_DEPTH:
-                truncated = True  # beyond the hop ceiling; excluded + marked
-                continue
-            if urn:
-                rows.append({"urn": urn, "degree": deg})
-            if len(rows) >= LINEAGE_SCROLL_MAX_ENTITIES:
-                truncated = True
-                break
-        if truncated and len(rows) >= LINEAGE_SCROLL_MAX_ENTITIES:
-            break
-        scroll_id = blk.get("nextScrollId")
-        if not scroll_id:
-            break
-    else:
-        # Loop hit max_pages without a terminal null scrollId — the closure
-        # is larger than we will pull. Honest lower bound.
-        truncated = True
-
-    return rows, truncated
-
-
 class LineageByPlatformRequest(BaseModel):
     subject_urn: str
     platforms: List[str] = []          # empty = all platforms (no filter)
@@ -1056,9 +716,9 @@ async def lineage_by_platform(req: LineageByPlatformRequest) -> dict:
     dependency is recorded in the substrate runbook at the point it will
     break, not just here.
     """
-    allowed, gate_basis = await _domain_view_gate(req.caller_email, req.entitled_domains)
     requested = sorted({str(p).strip().lower() for p in (req.platforms or []) if str(p).strip()})
-    if not allowed:
+
+    def denied(gate_basis: str) -> dict:
         logging.warning(
             "LINEAGE_BY_PLATFORM DENIED (%s): served_domain=%s caller=%s",
             gate_basis, _ENGINE_D_SERVED_DOMAIN, account(req.caller_email),
@@ -1072,15 +732,22 @@ async def lineage_by_platform(req: LineageByPlatformRequest) -> dict:
             "truncated": False, "access_denied": True, "gate_basis": gate_basis,
         }
 
-    try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            rows, truncated = await _scroll_lineage_upstream(
-                client, req.subject_urn, req.platforms
-            )
-    except Exception as exc:  # noqa: BLE001
+    who = _person(req.caller_email)
+    if who is None:
+        return denied("no_person_in_request")
+    allowed, gate_basis = await _domain_view_gate(req.caller_email, req.entitled_domains)
+    if not allowed:
+        return denied(gate_basis)
+
+    read, gate_basis = await _ask_catalogue(
+        who, req.entitled_domains, 30.0,
+        lambda c: c.lineage_by_platform(who, req.subject_urn, platforms=req.platforms))
+    if read is None:
+        return denied(gate_basis)
+    if read.outcome in ("failed", "unreachable"):
         logging.warning(
             "LINEAGE_BY_PLATFORM: scroll failed for subject sha8=%s: %s",
-            sha8(req.subject_urn), failure(exc, "DATAHUB_GMS_URL"),
+            sha8(req.subject_urn), read_failure(read, "DATAHUB_GMS_URL"),
         )
         # Honest error, NOT a fabricated empty — the caller must be able to
         # tell "lineage unavailable" from "no matching lineage".
@@ -1090,7 +757,9 @@ async def lineage_by_platform(req: LineageByPlatformRequest) -> dict:
             "truncated": False, "error": "lineage_unavailable",
         }
 
-    result = build_lineage_result(rows, platforms=req.platforms, truncated=truncated)
+    rows = [{"urn": node.urn, "degree": node.degree} for node in read.rows]
+    result = build_lineage_result(
+        rows, platforms=req.platforms, truncated=read.mode == "truncated")
     result["access_denied"] = False
     logging.info(
         "LINEAGE_BY_PLATFORM: subject sha8=%s platforms=%d considered=%d matched=%d truncated=%s",
@@ -1109,68 +778,8 @@ async def get_tables() -> dict:
 # ---------------------------------------------------------------------------
 # Instance resolution — Recipe v2 Piece 2.
 # ---------------------------------------------------------------------------
-# resolveInstance name-matching lives in a dep-free sibling so it unit-tests
-# without the httpx/fastapi/datahub import chain (same split as lineage_filter);
-# flatten-aware import. _name_score keeps its underscore name so call sites and
-# the /resolve_instance scoring below are unchanged.
-try:
-    from instance_match import (  # type: ignore[no-redef]
-        carries_whole_word as _carries_whole_word,
-        name_score as _name_score,
-        strip_descriptor_tokens as _strip_descriptor_tokens,
-    )
-except ImportError:
-    from agent_fleet.datahub_wrapper.instance_match import (
-        carries_whole_word as _carries_whole_word,
-        name_score as _name_score,
-        strip_descriptor_tokens as _strip_descriptor_tokens,
-    )
-
-
-def _column_match(identifier: str, entity: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """If the identifier looks like <dataset>.<field> and the trailing
-    segment matches a schemaMetadata.fields[*].fieldPath on the returned
-    DATASET, classify it as idp:Column rather than idp:Table.
-
-    This is NOT a dot-counting heuristic at the router layer — Engine D
-    uses its own catalog-domain knowledge (schemas, fields) to decide.
-    The router consumes whatever class Engine D returns.
-    """
-    if entity.get("type") != "DATASET":
-        return None
-    if "." not in (identifier or ""):
-        return None
-    dataset_name = (entity.get("properties") or {}).get("name") or ""
-    if not dataset_name:
-        return None
-    prefix = dataset_name + "."
-    ident_norm = identifier.strip()
-    if not ident_norm.startswith(prefix):
-        return None
-    field_path = ident_norm[len(prefix):]
-    schema = entity.get("schemaMetadata") or {}
-    fields = schema.get("fields") or []
-    for f in fields:
-        fp = (f or {}).get("fieldPath", "")
-        if fp == field_path:
-            return {
-                "instance_id": f"{entity.get('urn', '')}.{fp}",
-                "class_uri": "http://invincible-agent/idp#Column",
-                "label": f"{dataset_name}.{fp}",
-                "score": 0.95,  # exact field match
-            }
-    # Identifier names a dataset-prefixed segment but no matching field
-    # was returned. Treat as Column with lower confidence so the router
-    # still classifies as Column (the user's intent) even if the schema
-    # cache is stale.
-    return {
-        "instance_id": f"{entity.get('urn', '')}.{field_path}",
-        "class_uri": "http://invincible-agent/idp#Column",
-        "label": f"{dataset_name}.{field_path}",
-        "score": 0.75,
-    }
-
-
+# The queries, the scoring and the class table live in dep-free siblings (`datahub_answers.py`,
+# `instance_match.py`) so they unit-test without the httpx/fastapi/datahub import chain.
 @app.post("/resolve_instance", response_model=ResolveInstanceResponse)
 async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceResponse:
     """Instance-resolution endpoint for the mesh:resolveInstance predicate.
@@ -1193,25 +802,7 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
     if DATAHUB_TOKEN:
         headers["Authorization"] = f"Bearer {DATAHUB_TOKEN}"
 
-    # Try the full identifier first; if it looks like <dataset>.<field>,
-    # also query the dataset prefix so DataHub returns schema metadata
-    # for the column-detection pass.
-    search_queries = [request.identifier]
-    if "." in request.identifier:
-        prefix = request.identifier.rsplit(".", 1)[0]
-        if prefix and prefix not in search_queries:
-            search_queries.append(prefix)
-    # Descriptor-strip fallback: users append entity-type / BI-platform nouns
-    # ("customer 360 superset dashboard"); DataHub's search on the full
-    # descriptor string can return ZERO hits while the core name resolves
-    # exactly. Add a reduced query with those tokens removed. The full query is
-    # tried first and EVERY candidate is scored against the ORIGINAL identifier
-    # (via _name_score, whose multi-word-containment rule lets the core name
-    # still clear the floor), so this only ADDS a candidate source — it cannot
-    # make a worse match win.
-    reduced = _strip_descriptor_tokens(request.identifier)
-    if reduced and reduced.lower() != request.identifier.strip().lower() and reduced not in search_queries:
-        search_queries.append(reduced)
+    search_queries, reduced = answers.resolve_queries(request.identifier)
 
     all_results: List[Dict[str, Any]] = []
     truncated = False
@@ -1240,12 +831,7 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
                         "identifier sha8=%s: %s",
                         sha8(request.identifier), _errors_said(gql_errors),
                     )
-                data_dict = data.get("data") or {}
-                # Tolerate both shapes — searchAcrossEntities (new) and
-                # search (legacy) — in case the GraphQL schema is rolled
-                # back during ops, the endpoint still returns candidates.
-                hit = data_dict.get("searchAcrossEntities") or data_dict.get("search") or {}
-                _page = hit.get("searchResults") or []
+                _page = answers.search_results(data)
                 if len(_page) >= _RESOLVE_INSTANCE_SEARCH_COUNT:
                     truncated = True
                 all_results.extend(_page)
@@ -1256,61 +842,10 @@ async def resolve_instance(request: ResolveInstanceRequest) -> ResolveInstanceRe
         )
         return ResolveInstanceResponse(candidates=[])
 
-    candidates: List[InstanceCandidate] = []
-    seen_ids: set[str] = set()
-    for result in all_results:
-        entity = (result or {}).get("entity") or {}
-        urn = entity.get("urn", "")
-        entity_type = entity.get("type", "")
-        if not urn:
-            continue
-
-        # Column path takes priority for DATASETs whose schema fields
-        # match the identifier's trailing segment.
-        col = _column_match(request.identifier, entity)
-        if col:
-            cid = col["instance_id"]
-            if cid not in seen_ids:
-                seen_ids.add(cid)
-                candidates.append(InstanceCandidate(**col))
-            continue
-        # column_match also needs the canonical full-IRI form to land
-        # downstream — patched at the call site for the same reason
-        # _DATAHUB_TO_IDP was patched: Neo4j stores idp:* as full IRIs.
-
-        class_uri = _DATAHUB_TO_IDP.get(entity_type)
-        if not class_uri:
-            continue
-
-        if entity_type == "DATASET":
-            name = (entity.get("properties") or {}).get("name") or urn
-        elif entity_type in ("DASHBOARD", "CHART"):
-            name = (entity.get("info") or {}).get("name") or urn
-        else:
-            name = urn
-
-        score = _name_score(request.identifier, name)
-        if score < RESOLVE_INSTANCE_MIN_SCORE:
-            # Ruled 2026-12-03: where a list was cut short, a one-word match is not unique.
-            # A label the floor dropped that carries the word is a carrier the person can see
-            # but the list does not hold, so the list is reported cut and the rule asks.
-            # Scores are unchanged.
-            if _carries_whole_word(request.identifier, name):
-                truncated = True
-            continue
-        if urn in seen_ids:
-            continue
-        seen_ids.add(urn)
-        candidates.append(
-            InstanceCandidate(
-                instance_id=urn,
-                class_uri=class_uri,
-                label=name,
-                score=round(score, 3),
-            )
-        )
-
-    candidates.sort(key=lambda c: c.score, reverse=True)
+    found, dropped = answers.instance_candidates(
+        request.identifier, all_results, RESOLVE_INSTANCE_MIN_SCORE)
+    candidates = [InstanceCandidate(**c) for c in found]
+    truncated = truncated or dropped
 
     # Alias telemetry (log-only, zero behavior change). When the descriptor-strip
     # fallback was applied AND a NON-exact candidate resolved, the user's
@@ -1346,20 +881,7 @@ async def find_tools(ontology_uri: str):
     if DATAHUB_TOKEN:
         headers["Authorization"] = f"Bearer {DATAHUB_TOKEN}"
 
-    # Search for tools across likely entity types
-    search_variables = {
-        "input": {
-            "query": "*",
-            "start": 0,
-            "count": 50,
-            "filters": [
-                {
-                    "field": "customProperties.ontology_uri",
-                    "values": [ontology_uri]
-                }
-            ]
-        }
-    }
+    search_variables = answers.find_tools_variables(ontology_uri)
 
     # Build the query dynamically based on which `customProperties`
     # shape the deployed DataHub supports (introspected once, cached).
@@ -1387,33 +909,7 @@ async def find_tools(ontology_uri: str):
                      sha8(ontology_uri), failure(exc, "DATAHUB_GMS_URL"))
         return {"tools": [], "error": failure_reason(exc)}
 
-    # Safely navigate the nested GraphQL response
-    data_dict = data.get("data") or {}
-    search_dict = data_dict.get("searchAcrossEntities") or data_dict.get("search") or {}
-    search_results = search_dict.get("searchResults") or []
-    tools = []
-
-    for result in search_results:
-        entity = result.get("entity", {})
-        if not entity:
-            continue
-
-        props = entity.get("properties") or {}
-        # Look in both shapes the two DataHub versions use; see
-        # `_extract_custom_properties` for the lookup rules.
-        cp_list = _extract_custom_properties(entity)
-        custom_props = {cp.get("key"): cp.get("value") for cp in cp_list if cp and "key" in cp}
-        
-        # Tools can be 'AITool' (standard OpenAPI) or 'MCPServer' (SSE protocol)
-        # We handle both via the custom_props metadata
-        tools.append({
-            "name": props.get("name") or entity.get("urn"),
-            "description": props.get("description") or "Dynamic tool discovered from DataHub.",
-            "type": custom_props.get("type", "AITool"),
-            "openapi_schema": custom_props.get("openapi_schema", ""),
-            "endpoint_url": custom_props.get("endpoint_url", ""),
-            "urn": entity.get("urn")
-        })
+    tools = answers.tools_found(answers.search_results(data))
 
     return {"tools": tools, "ontology_uri": ontology_uri}
 
@@ -1637,9 +1133,7 @@ async def query_metadata(request: MetadataQueryRequest):
         )
 
     # Parse Results Generically
-    data_dict = data.get("data") or {}
-    search_dict = data_dict.get("searchAcrossEntities") or data_dict.get("search") or {}
-    search_results = search_dict.get("searchResults") or []
+    search_results = answers.search_results(data)
     matched_assets = []
     referenced_uris = []
     # Phase 3 follow-up: structured per-asset list built alongside
@@ -1653,95 +1147,20 @@ async def query_metadata(request: MetadataQueryRequest):
     # whole fleet's external-link policy.
     datahub_frontend_url = (os.getenv("DATAHUB_FRONTEND_URL") or "").rstrip("/")
 
-    def _owners(entity_dict: Dict[str, Any]) -> List[str]:
-        own = entity_dict.get("ownership") or {}
-        out: List[str] = []
-        for o in own.get("owners") or []:
-            owner = (o or {}).get("owner") or {}
-            uname = owner.get("username")
-            if uname:
-                out.append(uname)
-        return out
-
-    def _tags(entity_dict: Dict[str, Any]) -> List[str]:
-        tags = (entity_dict.get("tags") or {}).get("tags") or []
-        out: List[str] = []
-        for t in tags:
-            tag = (t or {}).get("tag") or {}
-            urn = tag.get("urn") or ""
-            if urn.startswith("urn:li:tag:"):
-                out.append(urn[len("urn:li:tag:"):])
-        return out
-
-    def _platform_from_urn(urn: str) -> str:
-        """Best-effort platform label from an entity URN — datasets embed
-        `urn:li:dataPlatform:<p>`; chart/dashboard URNs open with `(<p>,`.
-        Returns '' when unparseable. WHY THE PLATFORM MUST BE VISIBLE:
-        without it, a BI-tool's virtual dataset and the physical
-        warehouse table behind it render identically (`DATASET:<name>`),
-        so the agent can neither tell an intermediate hop from a
-        terminal one nor honestly answer "which <platform> tables…"
-        questions — observed live: an agent reported a dashboard's
-        immediate (BI-layer) datasets AS the warehouse tables the user
-        asked about, asserting a platform the tool never returned."""
-        import re
-        m = re.search(r"urn:li:dataPlatform:([^,)]+)", urn)
-        if m:
-            return m.group(1)
-        m = re.match(r"urn:li:(?:chart|dashboard):\(([^,)]+),", urn)
-        return m.group(1) if m else ""
-
-    def _lineage_names(entity_dict: Dict[str, Any], key: str) -> List[str]:
-        rels = ((entity_dict.get(key) or {}).get("relationships")) or []
-        out: List[str] = []
-        for r in rels:
-            ent = (r or {}).get("entity") or {}
-            etype = ent.get("type", "")
-            props = ent.get("properties") or ent.get("info") or {}
-            name = props.get("name") or ent.get("urn", "")
-            plat = _platform_from_urn(ent.get("urn", ""))
-            if name:
-                out.append(f"{etype}({plat}):{name}" if plat else f"{etype}:{name}")
-        return out
-
-    def _last_updated(entity_dict: Dict[str, Any]) -> Optional[str]:
-        ops = entity_dict.get("operations") or []
-        if not ops:
-            return None
-        ts = (ops[0] or {}).get("timestampMillis")
-        if not ts:
-            return None
-        try:
-            from datetime import datetime, timezone
-            return datetime.fromtimestamp(int(ts) / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
-        except Exception:
-            return str(ts)
-
     for result in search_results:
         entity = result.get("entity", {})
         urn = entity.get("urn", "")
         entity_type = entity.get("type", "UNKNOWN")
 
-        # Extract name and description based on entity type
-        name = urn
-        desc = ""
-        if entity_type == "DATASET":
-            props = entity.get("properties") or {}
-            name = props.get("name") or urn
-            desc = (props.get("description") or "").strip()
-        elif entity_type in ["DASHBOARD", "CHART"]:
-            info = entity.get("info") or {}
-            name = info.get("name") or urn
-            desc = (info.get("description") or "").strip()
-
-        owners = _owners(entity)
-        tags = _tags(entity)
-        upstream = _lineage_names(entity, "upstream")
-        downstream = _lineage_names(entity, "downstream")
-        last_updated = _last_updated(entity)
+        name, desc = answers.name_and_description(entity)
+        owners = answers.owners(entity)
+        tags = answers.tags(entity)
+        upstream = answers.lineage_names(entity, "upstream")
+        downstream = answers.lineage_names(entity, "downstream")
+        last_updated = answers.last_updated(entity)
 
         line = f"[{entity_type}] {name}"
-        plat = _platform_from_urn(urn)
+        plat = answers.platform_from_urn(urn)
         if plat:
             line += f" | platform={plat}"
         if owners:
@@ -1757,19 +1176,9 @@ async def query_metadata(request: MetadataQueryRequest):
         if downstream:
             line += f"\n    downstream: {', '.join(downstream)}"
 
-        # Per-entity schema for datasets — keep it bounded so the prompt
-        # doesn't balloon under wide tables.
-        columns_str: Optional[str] = None
-        if entity_type == "DATASET":
-            schema = entity.get("schemaMetadata") or {}
-            fields = (schema.get("fields") or [])[:12]
-            if fields:
-                cols = ", ".join(
-                    f"{(f or {}).get('fieldPath','?')}:{(f or {}).get('nativeDataType','?')}"
-                    for f in fields
-                )
-                columns_str = cols
-                line += f"\n    columns: {cols}"
+        columns_str = answers.columns(entity)
+        if columns_str:
+            line += f"\n    columns: {columns_str}"
 
         matched_assets.append(line)
         referenced_uris.append(urn)
@@ -1779,20 +1188,7 @@ async def query_metadata(request: MetadataQueryRequest):
         # (cortex-ui SourcesTrail expects "dataset" not "DATASET").
         # open_url is omitted when no DATAHUB_FRONTEND_URL is set —
         # consumer treats empty as "no link available".
-        open_url: Optional[str] = None
-        if datahub_frontend_url and urn:
-            from urllib.parse import quote
-            # DataHub UI URLs follow /<entity_type_lc>/<URN>/ — Schema
-            # tab for datasets, root for charts/dashboards. Quoting
-            # handles the parenthesized URN body.
-            ui_segment = (
-                "dataset" if entity_type == "DATASET"
-                else "dashboard" if entity_type == "DASHBOARD"
-                else "chart" if entity_type == "CHART"
-                else entity_type.lower()
-            )
-            suffix = "/Schema" if entity_type == "DATASET" else ""
-            open_url = f"{datahub_frontend_url}/{ui_segment}/{quote(urn, safe='')}{suffix}"
+        open_url = answers.open_url(datahub_frontend_url, urn, entity_type)
 
         matched_assets_structured.append(MatchedAsset(
             urn=urn,

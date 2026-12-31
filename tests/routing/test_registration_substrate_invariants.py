@@ -108,26 +108,26 @@ def test_aitool_link_matchkey_includes_tool_urn() -> None:
 # Phone-book class URIs MUST be canonical (the form Neo4j actually stores)
 # ---------------------------------------------------------------------------
 
-_ENGINE_D_MAIN = _REPO_ROOT / "agent_fleet" / "datahub_wrapper" / "main.py"
+_ENGINE_D_ANSWERS = _REPO_ROOT / "agent_fleet" / "datahub_wrapper" / "datahub_answers.py"
 
 
 def _extract_class_uris_from_engine_d() -> list[str]:
-    """Pull every class_uri value out of Engine D's main.py — both
-    the _DATAHUB_TO_IDP map and the inline strings inside
-    _column_match. Pure regex; doesn't import the module (we don't
+    """Pull every class_uri value out of Engine D's datahub_answers.py — both
+    the DATAHUB_TO_IDP map and the inline strings inside
+    column_match. Pure regex; doesn't import the module (we don't
     want to pay Engine D's import cost in CI)."""
-    src = _ENGINE_D_MAIN.read_text(encoding="utf-8")
+    src = _ENGINE_D_ANSWERS.read_text(encoding="utf-8")
 
     found: list[str] = []
 
-    # _DATAHUB_TO_IDP entries — "ENTITY_TYPE": "<uri>"
+    # DATAHUB_TO_IDP entries — "ENTITY_TYPE": "<uri>"
     map_entry_re = re.compile(
         r"""['"](?:DATASET|DASHBOARD|CHART|DATA_FLOW|DATA_JOB)['"]"""
         r"""\s*:\s*['"]([^'"]+)['"]""",
     )
     found.extend(map_entry_re.findall(src))
 
-    # Inline class_uri="..." literals inside _column_match (etc.)
+    # Inline class_uri="..." literals inside column_match (etc.)
     inline_re = re.compile(r"""['"]class_uri['"]\s*:\s*['"]([^'"]+)['"]""")
     found.extend(inline_re.findall(src))
 
@@ -153,12 +153,9 @@ def test_engine_d_class_uris_are_canonical_full_iri_form() -> None:
         canonicalization arc the user has flagged for the substrate-
         debt track.
     """
-    if not _ENGINE_D_MAIN.exists():
-        pytest.skip(f"Engine D main.py not found at {_ENGINE_D_MAIN}")
-
     class_uris = _extract_class_uris_from_engine_d()
     assert class_uris, (
-        "No class_uri values found in Engine D's main.py — either the "
+        "No class_uri values found in Engine D's datahub_answers.py — either the "
         "extraction regex broke or the file was reorganized. Update the "
         "extractor; the rule (canonical URI form on phone-book returns) "
         "still applies."
@@ -191,9 +188,6 @@ def test_engine_d_idp_namespace_uris_resolve_to_extension_namespace() -> None:
     on the previous test: catches the case where someone "fixes"
     compact form by hand-typing a full IRI with a wrong prefix.
     """
-    if not _ENGINE_D_MAIN.exists():
-        pytest.skip(f"Engine D main.py not found at {_ENGINE_D_MAIN}")
-
     class_uris = _extract_class_uris_from_engine_d()
     # An idp:* URI is anything that LOOKS like one — full IRI or
     # compact. We check that any URI mentioning the idp namespace

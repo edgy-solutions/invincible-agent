@@ -119,6 +119,7 @@ PROVIDER_ADAPTER_EXCLUSIONS: dict[str, dict[str, object]] = {
     "agent_fleet/utils/mesh_vectors.py": {"implements": "MeshVectors", "owed": ()},
     "agent_fleet/utils/mesh_route_reads.py": {"implements": "MeshGraphRouteReads", "owed": ()},
     "agent_fleet/utils/mesh_graph_explore.py": {"implements": "MeshGraphExplore", "owed": ()},
+    "agent_fleet/utils/mesh_catalogue.py": {"implements": "MeshCatalogue", "owed": ()},
     "agent_fleet/ontology_service/mesh_ontology.py": {"implements": "MeshOntology", "owed": ()},
 }
 
@@ -150,6 +151,19 @@ LISTED_DIRECT_CALLS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
     ("mesh_registrar", "catalogue"): {
         "agent_fleet/mesh_registrar/main.py": {
             "_emit_to_datahub": "aspect upsert: no SDK catalogue writer yet",
+        },
+    },
+    # Ruled 2026-12-31 (saf; the architect, via Chris): the lineage reads go through the SDK, and
+    # these five stay. The SDK reads the catalogue for a named person only. Three of the calls
+    # carry no person, the start-up list has none to carry, and the last waits for the platform and
+    # type filters on the SDK's search.
+    ("datahub_wrapper", "catalogue"): {
+        "agent_fleet/datahub_wrapper/main.py": {
+            "resolve_instance": "no_person_in_request",
+            "find_tools": "no_person_in_request",
+            "_discover_schema_features": "no_person_in_request",
+            "lifespan": "start-up entity-type list: no person, no SDK read",
+            "query_metadata": "platform and type filters: not in the SDK's search yet",
         },
     },
 }
