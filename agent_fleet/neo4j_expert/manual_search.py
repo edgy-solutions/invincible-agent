@@ -71,9 +71,15 @@ class ManualSearchFailed(RuntimeError):
     """The mesh form got no answer. Its text says which kind, and nothing the store said."""
 
 
-def _direct(client, collection_name: str, domain_label: str, query: str, metadata_filters, *,
-            limit: int = LIMIT, without=(), embed=None) -> list:
-    """The engine's own query. `without` names the chunks it leaves out, by their ids in the store."""
+def _direct(client, collection_name: str, domain_label: str, query: str, metadata_filters) -> list:
+    """The engine's own query."""
+    return _nearest(client, collection_name, domain_label, query, metadata_filters)[0]
+
+
+def _nearest(client, collection_name: str, domain_label: str, query: str, metadata_filters, *,
+             limit: int = LIMIT, without=(), embed=None) -> tuple[list, bool]:
+    """The chunks found, and whether they were found by words. `without` names the chunks left out, by
+    their ids in the store."""
     collection = client.collections.get(collection_name)
     # Strict domain segregation, AND-ed with whatever the caller filters on.
     final_filter = wvc.query.Filter.by_property("domain").equal(domain_label)
@@ -88,21 +94,24 @@ def _direct(client, collection_name: str, domain_label: str, query: str, metadat
     asked = wvc.query.MetadataQuery(score=True, certainty=True, distance=True)
     # The vector comes from embed_query (the gateway's /embeddings), not from the store's own
     # near_text vectorizer, which points at a host the cluster cannot reach.
+    by_words = False
     try:
         response = collection.query.near_vector(
             near_vector=(embed or embed_query)(query), limit=limit, filters=final_filter, return_metadata=asked)
     except Exception as embed_err:
         print("embed_query failed in Engine E; BM25 fallback: "
               f"{failure(embed_err, 'LLM_BASE_URL', 'WEAVIATE_HTTP_HOST')}")
+        by_words = True
         response = collection.query.bm25(
             query=query, limit=limit, filters=final_filter, return_metadata=asked)
-    return list(response.objects)
+    return list(response.objects), by_words
 
 
 def ranking(client, *, collection_name: str, domain_label: str, query: str):
     """`rank(limit, without)`: this question's nearest chunks, UNGATED, with `without` left out by the store.
 
     The question is embedded once however often it ranks, and a failure to embed it is kept too.
+    A chunk found by words comes without its score, which is not a similarity.
     """
     kept: list = []
 
@@ -110,7 +119,7 @@ def ranking(client, *, collection_name: str, domain_label: str, query: str):
         if not kept:
             try:
                 kept.append(embed_query(text))
-            except Exception as lost:  # noqa: BLE001 - `_direct` searches by words, each time
+            except Exception as lost:  # noqa: BLE001 - `_nearest` searches by words, each time
                 kept.append(lost)
         if isinstance(kept[0], Exception):
             raise kept[0]
@@ -119,8 +128,11 @@ def ranking(client, *, collection_name: str, domain_label: str, query: str):
     def rank(limit: int, without=()) -> list:
         if not any(c.isalnum() for c in domain_label):  # as `_via_mesh`: a name no chunk has
             return []
-        return _direct(client, collection_name, domain_label, query, None,
-                       limit=limit, without=without, embed=embed)
+        hits, by_words = _nearest(client, collection_name, domain_label, query, None,
+                                  limit=limit, without=without, embed=embed)
+        if by_words:
+            return [SimpleNamespace(properties=h.properties, uuid=h.uuid, metadata=None) for h in hits]
+        return hits
 
     return rank
 

@@ -422,6 +422,19 @@ def test_a_ranking_whose_question_does_not_embed_is_by_words_each_time(monkeypat
     assert ("NotEqual", "_id", "11111111-1111-1111-1111-111111111111") in _rendered(store.sent[1]["filters"])
 
 
+def test_a_passage_shows_its_similarity_and_one_found_by_words_shows_none(monkeypatch):
+    from agent_fleet.neo4j_expert import manual_question as mq
+
+    def shown():
+        rank = _rank(_Store())
+        return [mq._passage(h, "Chunks")["relevance"] for limit in (2, 1) for h in rank(limit)]
+
+    monkeypatch.setattr(ms, "embed_query", lambda _t: list(VECTOR))
+    assert shown() == [pytest.approx(0.91), pytest.approx(0.83), pytest.approx(0.91)]
+    monkeypatch.setattr(ms, "embed_query", _no_embedding)
+    assert shown() == [None, None, None]
+
+
 @pytest.mark.parametrize("domain", ["", "_", "__-"])
 def test_a_ranking_in_a_domain_with_no_name_asks_nothing(domain):
     store = _Store()

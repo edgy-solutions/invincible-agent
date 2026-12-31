@@ -222,15 +222,16 @@ def _source(hit) -> str | None:
 
 
 def _passage(hit, collection: str) -> dict[str, Any]:
-    p, md = hit.properties, getattr(hit, "metadata", None)
+    p = hit.properties
     uri = str(p.get("source_url") or p.get("uri") or f"weaviate://{collection}/{hit.uuid}")
-    score = next((s for s in (getattr(md, "score", None), getattr(md, "certainty", None)) if s is not None), None)
+    # The similarity, or None. `score` is 0.0 on every hit of a vector search.
+    similarity = getattr(getattr(hit, "metadata", None), "certainty", None)
     return {
         # str: a store may hold a document's number, or a page of digits, as a number
         "text": str(p["text"]),
         "label": str(p.get("doc_id") or "Unknown Document") + (f" · p.{p['page_number']}" if p.get("page_number") else ""),
         "uri": uri,
         "unreviewed": p.get("review_status") == "unreviewed" or p.get("review_required") not in (None, False),
-        "relevance": None if score is None else float(score),
+        "relevance": None if similarity is None else float(similarity),
         "open_url": uri if uri.startswith(("http://", "https://", "s3://")) else None,
     }

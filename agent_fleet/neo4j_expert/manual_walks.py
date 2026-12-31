@@ -37,9 +37,9 @@ BEFORE THE SWITCH GOES ON:
   5. Every warning a module has is present: the reader checks it against the number the module holds,
      and refuses the module whole if they differ. With no number the answer says it was not checked.
   6. Whoever shows `summary` shows `notice` beside it, with a test that fails if it does not.
-  7. Passages are searched within what the person may read, measured on a real store against the
-     12-29 bar (no withheld passage; the same top passage at limit 1; drift no more than the control
-     pair's) before the switch.
+  7. Passages are searched within what the person may read, measured on a real store by both
+     searches, by vector and by words, against the 12-29 bar (no withheld passage; the same top
+     passage at limit 1; drift no more than the control pair's) before the switch.
   8. A stored review mark wins on a passage, as it does on a piece.
 Pieces come in file order. Precedence between documents is page B's step 4 and is not applied.
 """
