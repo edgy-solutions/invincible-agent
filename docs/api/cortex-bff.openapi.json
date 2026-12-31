@@ -7497,7 +7497,7 @@
     },
     "/canvas/lineage_edges": {
       "post": {
-        "description": "Directed 1-hop DataHub lineage edges among the caller's answered subjects,\nfor canvas GRAPH mode. The gateway is deliberately NOT a DataHub client —\nDataHub access stays in Engine D (the wrapper), behind its catalog-metadata\ngate (single boundary, one gated path). We thread the caller's entitlement\n(domains + email) so that gate applies; lineage the caller isn't entitled to\nsee is never returned. Honest-empty on any failure.",
+        "description": "Directed 1-hop DataHub lineage edges among the caller's answered subjects,\nfor canvas GRAPH mode. The gateway is deliberately NOT a DataHub client —\nDataHub access stays in Engine D (the wrapper), behind its catalog-metadata\ngate (single boundary, one gated path). We thread the caller's entitlement\n(domains + email) so that gate applies; lineage the caller isn't entitled to\nsee is never returned. A read that failed says `error`, so it is not taken for assets that\nare not related.",
         "operationId": "canvas_lineage_edges_canvas_lineage_edges_post",
         "requestBody": {
           "content": {

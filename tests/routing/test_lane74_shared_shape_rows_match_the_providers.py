@@ -40,7 +40,7 @@ ENUM_URI = "http://invincible-agent/mesh#InstanceEnumeration"
 
 # engine -> (file that builds the candidates, file that registers mesh:resolveInstance)
 RESOLUTION_PROVIDERS = {
-    "D": ("agent_fleet/datahub_wrapper/main.py", "agent_fleet/datahub_wrapper/main.py"),
+    "D": ("agent_fleet/datahub_wrapper/datahub_answers.py", "agent_fleet/datahub_wrapper/main.py"),
     "E": ("agent_fleet/neo4j_expert/main.py", "agent_fleet/neo4j_expert/main.py"),
     "O": ("agent_fleet/ontology_service/instance_resolution.py",
           "agent_fleet/ontology_service/main.py"),

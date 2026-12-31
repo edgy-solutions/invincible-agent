@@ -80,6 +80,8 @@ def test_the_exclusion_list_needs_a_ruling():
             "implements": "MeshGraphRouteReads", "owed": ()},
         "agent_fleet/utils/mesh_graph_explore.py": {
             "implements": "MeshGraphExplore", "owed": ()},
+        "agent_fleet/utils/mesh_catalogue.py": {
+            "implements": "MeshCatalogue", "owed": ()},
         "agent_fleet/ontology_service/mesh_ontology.py": {
             "implements": "MeshOntology", "owed": ()},
     }
@@ -298,7 +300,8 @@ def test_the_baseline_carries_every_kind():
 def test_the_listed_direct_calls_need_a_ruling():
     """Ruled 2026-12-16: the registrar keeps three kinds of direct vector call -- collection
     creation, the two property-filtered sweeps and the vector-count diagnostic. Ruled
-    2026-12-22: and its catalogue emit, until the SDK offers a catalogue writer. A new entry
+    2026-12-22: and its catalogue emit, until the SDK offers a catalogue writer. Ruled
+    2026-12-31: five of the DataHub wrapper's, each with its reason. A new entry
     must change this literal copy too, so it is deliberate and reviewed."""
     assert LISTED_DIRECT_CALLS == {
         ("mesh_registrar", "vector"): {
@@ -315,6 +318,15 @@ def test_the_listed_direct_calls_need_a_ruling():
         ("mesh_registrar", "catalogue"): {
             "agent_fleet/mesh_registrar/main.py": {
                 "_emit_to_datahub": "aspect upsert: no SDK catalogue writer yet",
+            },
+        },
+        ("datahub_wrapper", "catalogue"): {
+            "agent_fleet/datahub_wrapper/main.py": {
+                "resolve_instance": "no_person_in_request",
+                "find_tools": "no_person_in_request",
+                "_discover_schema_features": "no_person_in_request",
+                "lifespan": "start-up entity-type list: no person, no SDK read",
+                "query_metadata": "platform and type filters: not in the SDK's search yet",
             },
         },
     }
