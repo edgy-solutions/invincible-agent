@@ -1,0 +1,378 @@
+"""THE FINANCE ACTIONS ARE NARROWED IN CODE BEFORE THE MODEL PICKS ONE - OFF BY DEFAULT.
+
+`agent_fleet/ontology_service/action_narrowing.py` shortens the finance part of the
+ClassifyPredicate enum from what the actions declare (their synonyms and "OWNS the phrasings"),
+then adds every linked neighbour, both ways. The architect accepted the page on 2026-12-28 with
+rev-d's six corrections; rev-d's seal is what this file holds:
+
+  * REWORDINGS THAT USE NO DECLARED PHRASE keep the right action offered. Each case first asserts
+    that it hits no declared phrase, so the case cannot quietly become a phrase case.
+  * AN EMPTY OR OVERSIZED RESULT GIVES THE FULL LIST (and so does one lone survivor without a link).
+  * NARROWING NEVER DISPATCHES: the module imports nothing that can, it returns a subset of the
+    very rows it was given, and the endpoint still asks the model exactly once.
+
+Plus the corrections that have a fact to pin: "VAC" belongs to finVarianceAtCompletion alone (4),
+every finance action has a neighbour (5), and the ask (2).
+
+The real-registration cases read the finance engine's `_registration_calls()` in a CHILD process
+(the overlay env `sandbox_environment` sets must not leak into this one), as the sandbox offers
+them. No model call, no network.
+
+Run: .venv/Scripts/python.exe -m pytest tests/routing/test_finance_actions_are_narrowed_before_the_model.py -q
+"""
+from __future__ import annotations
+
+import ast
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+_REPO = Path(__file__).resolve().parents[2]
+for _p in (str(_REPO), str(_REPO / "tests")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from agent_fleet.ontology_service import action_narrowing as n  # noqa: E402
+
+MODULE = _REPO / "agent_fleet" / "ontology_service" / "action_narrowing.py"
+
+#: Writes the offered finance rows, as the Predicate store holds them, to argv[2].
+_ROWS_CHILD = r'''
+import json, sys
+from pathlib import Path
+repo = Path(sys.argv[1]).resolve()
+sys.path[:0] = [str(repo), str(repo / "scripts")]
+from offered_palette import sandbox_environment
+sandbox_environment(repo)
+import yaml
+from agent_fleet.finance_agent import main as e
+rows, seen = [], set()
+for c in e._registration_calls():
+    if not c.get("offered", True) or c["verb"] in seen:
+        continue
+    seen.add(c["verb"])
+    rows.append(dict(verb_iri=c["verb"], description=c["description"] or "",
+                     verb_synonyms=list(c.get("verb_synonyms") or []),
+                     domains=list(c["domains"]), input_uri=c["input_uri"]))
+g = yaml.safe_load((repo / "policy/graphs/fin_program_brief.yaml").read_text(encoding="utf-8"))
+rows.append(dict(verb_iri=g["verb"], description=g.get("description") or "",
+                 verb_synonyms=list(g.get("synonyms") or g.get("verb_synonyms") or []),
+                 domains=list(g.get("domains") or []), input_uri=g.get("input_uri") or ""))
+Path(sys.argv[2]).write_text(json.dumps(rows), encoding="utf-8")
+'''
+
+#: Two rows from outside the finance domain, always offered whatever the narrowing keeps.
+OTHER = [dict(verb_iri="mesh:seedCanvas", domains=["PLANNING"], description="", verb_synonyms=[]),
+         dict(verb_iri="mesh:explain", domains=[], description="", verb_synonyms=[])]
+
+
+@pytest.fixture(autouse=True)
+def _default_env(monkeypatch):
+    monkeypatch.delenv(n.FLAG_ENV, raising=False)
+    monkeypatch.delenv(n.DOMAINS_ENV, raising=False)
+
+
+@pytest.fixture(scope="module")
+def finance(tmp_path_factory):
+    out = tmp_path_factory.mktemp("rows") / "rows.json"
+    r = subprocess.run([sys.executable, "-I", "-c", _ROWS_CHILD, str(_REPO), str(out)],
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    rows = json.loads(out.read_text(encoding="utf-8"))
+    assert len(rows) >= 20, f"the finance palette shrank to {len(rows)}: re-read the counts below"
+    return rows
+
+
+def _names(rows):
+    return {n.local_name(r["verb_iri"]) for r in rows}
+
+
+def _hits(query, rows):
+    q = n.norm(query)
+    return sorted((n.local_name(r["verb_iri"]), p) for r in rows for p in n.phrases(r) if f" {p} " in q)
+
+
+# ---------------------------------------------------------------------------------------------
+# Off by default
+# ---------------------------------------------------------------------------------------------
+def test_narrowing_is_off_unless_the_flag_is_set(monkeypatch):
+    assert n.enabled() is False
+    for off in ("", "0", "false", "off", "no"):
+        monkeypatch.setenv(n.FLAG_ENV, off)
+        assert n.enabled() is False, off
+    for on in ("1", "true", "ON", "yes"):
+        monkeypatch.setenv(n.FLAG_ENV, on)
+        assert n.enabled() is True, on
+
+
+def test_only_program_finance_is_narrowed_by_default():
+    assert n.narrowed_domains() == frozenset({"PROGRAM_FINANCE"})
+
+
+# ---------------------------------------------------------------------------------------------
+# The corrections that are facts about the registrations
+# ---------------------------------------------------------------------------------------------
+def test_VAC_belongs_to_finVarianceAtCompletion_alone(finance):
+    """(4) Both "vac" and "variance at completion" left finEacCalculation's synonyms."""
+    for phrase in ("vac", "variance at completion"):
+        owners = sorted(n.local_name(r["verb_iri"]) for r in finance if phrase in n.phrases(r))
+        assert owners == ["finVarianceAtCompletion"], (phrase, owners)
+
+
+def test_every_finance_action_has_a_neighbour(finance):
+    """(5) and (1): with links read both ways plus the declared pairs, none stands alone."""
+    linked = n.links(finance)
+    assert sorted(v for v, s in linked.items() if not s) == []
+
+
+def test_every_declared_pair_names_two_registered_actions(finance):
+    names = _names(finance)
+    for pair in n.DECLARED_NEIGHBOURS:
+        assert pair <= names, f"a declared neighbour is no longer registered: {sorted(pair - names)}"
+
+
+def test_CONTROL_the_four_declared_actions_had_no_link_of_their_own(finance, monkeypatch):
+    """Without the declared pairs exactly these four are unlinked: the declaration links them."""
+    monkeypatch.setattr(n, "DECLARED_NEIGHBOURS", frozenset())
+    unlinked = {v for v, s in n.links(finance).items() if not s}
+    assert unlinked == {"finEacTrend", "finEarnedValueCumulative", "finFlowEacVariance",
+                        "finVarianceCandidates"}
+
+
+# ---------------------------------------------------------------------------------------------
+# perf's questions on the real registrations: what is kept
+# ---------------------------------------------------------------------------------------------
+KEPT = {
+    "show me CPI and SPI for NP-MERIDIAN":
+        {"finBurnRate", "finEarnedValueCumulative", "finPerformanceIndices",
+         "finToCompletePerformanceIndex"},
+    "what is the funding status on NP-MERIDIAN":
+        {"finBurnRate", "finEacCalculation", "finFundingStatus", "finProgramBrief"},
+    "show the to-complete performance index for NP-MERIDIAN":
+        {"finEacCalculation", "finPerformanceIndices", "finToCompletePerformanceIndex"},
+    "show the EAC trend for NP-MERIDIAN": {"finEacCalculation", "finEacTrend"},
+    "what is the VAC on NP-MERIDIAN":
+        {"finEacCalculation", "finFlowEacVariance", "finVarianceAnalysis", "finVarianceAtCompletion"},
+}
+
+
+@pytest.mark.parametrize("query", sorted(KEPT))
+def test_a_declared_phrase_keeps_its_owner_and_the_owners_neighbours(finance, query):
+    got = n.narrow(query, finance + OTHER, subject_resolved=True)
+    assert got.reason == "phrase"
+    assert set(got.kept) == KEPT[query]
+    # The rows outside the domain are always offered, and nothing else is.
+    assert _names(got.offered) == KEPT[query] | {"seedCanvas", "explain"}
+
+
+# ---------------------------------------------------------------------------------------------
+# rev-d's seal (i): rewordings that use NO declared phrase keep the right action offered
+# ---------------------------------------------------------------------------------------------
+REWORDINGS = {
+    "finBurnRate": "how quickly is NP-MERIDIAN using up its money",
+    "finFundingStatus": "is there enough authorized money left for NP-MERIDIAN",
+    "finPerformanceIndices": "how efficient has NP-MERIDIAN been with its budget",
+    "finEacCalculation": "what will NP-MERIDIAN end up costing in total",
+    "finProgramBrief": "give me a quick overview of NP-MERIDIAN",
+    "finVarianceCandidates": "which of the NP-MERIDIAN variances are largest",
+    "finVarianceDrivers": "which accounts explain the overrun on NP-MERIDIAN",
+    "finEacTrend": "has the reported finish estimate for NP-MERIDIAN moved month to month",
+}
+
+
+@pytest.mark.parametrize("action", sorted(REWORDINGS))
+def test_a_rewording_with_no_declared_phrase_keeps_the_right_action(finance, action):
+    query = REWORDINGS[action]
+    assert action in _names(finance)
+    assert _hits(query, finance) == [], "precondition: this case must use no declared phrase"
+    got = n.narrow(query, finance + OTHER, subject_resolved=True)
+    assert action in _names(got.offered)
+    # No phrase, no cut: the whole list goes to the model, as it does with the flag off.
+    assert got.reason == "nothing_found" and got.offered == finance + OTHER
+
+
+# ---------------------------------------------------------------------------------------------
+# rev-d's seal (ii): an empty or oversized result gives the full list
+# ---------------------------------------------------------------------------------------------
+def _fin(verb, *, syn=(), desc="", input_uri="fin:Program"):
+    return dict(verb_iri=f"mesh:{verb}", domains=["PROGRAM_FINANCE"], verb_synonyms=list(syn),
+                description=desc, input_uri=input_uri)
+
+
+def test_an_empty_result_gives_the_full_list():
+    rows = [_fin("finA", syn=["burn rate"], desc="see finB"), _fin("finB")] + OTHER
+    got = n.narrow("what is the weather", rows, subject_resolved=True)
+    assert (got.reason, got.kept, got.offered) == ("nothing_found", (), rows)
+
+
+def test_an_oversized_result_gives_the_full_list():
+    rows = [_fin(f"finV{i}", syn=["variance"]) for i in range(n.MAX_KEPT + 1)] + OTHER
+    got = n.narrow("show me the variance", rows, subject_resolved=True)
+    assert (got.reason, got.kept, got.offered) == ("too_many", (), rows)
+
+
+def test_CONTROL_at_the_bound_the_list_is_narrowed():
+    rows = [_fin(f"finV{i}", syn=["variance"]) for i in range(n.MAX_KEPT)] + [_fin("finOther")] + OTHER
+    got = n.narrow("show me the variance", rows, subject_resolved=True)
+    assert got.reason == "phrase" and len(got.kept) == n.MAX_KEPT
+    assert "finOther" not in _names(got.offered)
+
+
+def test_one_lone_survivor_with_no_link_gives_the_full_list():
+    """(3) One kept and linked to nothing counts as nothing found."""
+    rows = [_fin("finA", syn=["burn rate"]), _fin("finB")] + OTHER
+    got = n.narrow("what is the burn rate", rows, subject_resolved=True)
+    assert (got.reason, got.kept, got.offered) == ("lone_without_link", (), rows)
+
+
+def test_CONTROL_one_survivor_WITH_a_link_in_either_direction_is_narrowed():
+    for rows in ([_fin("finA", syn=["burn rate"], desc="NOT runway - that is finB"), _fin("finB"), _fin("finC")],
+                 [_fin("finA", syn=["burn rate"]), _fin("finB", desc="NOT spend rate - that is finA"), _fin("finC")]):
+        got = n.narrow("what is the burn rate", rows, subject_resolved=True)
+        assert got.reason == "phrase" and set(got.kept) == {"finA", "finB"}, rows
+
+
+def test_the_bare_variance_question_gives_the_full_list(finance):
+    """"show me the variance" names no declared phrase of the real palette: full list, no ask."""
+    got = n.narrow("show me the variance", finance + OTHER, subject_resolved=False)
+    assert got.reason == "nothing_found" and got.offered == finance + OTHER
+    assert got.ask_subject is False
+
+
+def test_the_longest_match_wins():
+    """"eac" sits inside "eac trend": only the longer phrase's owner (and its neighbour) is kept."""
+    rows = [_fin("finEac", syn=["eac"], desc="see finC"), _fin("finTrend", syn=["eac trend"], desc="see finX"),
+            _fin("finX"), _fin("finC")]
+    assert set(n.narrow("show the eac trend", rows, subject_resolved=True).kept) == {"finTrend", "finX"}
+    # Control: the short phrase alone keeps its own owner.
+    assert set(n.narrow("show the eac", rows, subject_resolved=True).kept) == {"finEac", "finC"}
+
+
+# ---------------------------------------------------------------------------------------------
+# (2) The ask
+# ---------------------------------------------------------------------------------------------
+def test_the_ask_needs_an_unresolved_subject_a_kept_action_and_every_kept_action_needing_one():
+    rows = [_fin("finA", syn=["burn rate"], desc="see finB"), _fin("finB"), _fin("finC")]
+    assert n.narrow("what is the burn rate", rows, subject_resolved=False).ask_subject is True
+    assert n.narrow("what is the burn rate", rows, subject_resolved=True).ask_subject is False
+    # One kept action takes no subject class: no ask.
+    rows2 = [_fin("finA", syn=["burn rate"], desc="see finB"), _fin("finB", input_uri=""), _fin("finC")]
+    assert n.narrow("what is the burn rate", rows2, subject_resolved=False).ask_subject is False
+    # Nothing kept: no ask.
+    assert n.narrow("what is the weather", rows, subject_resolved=False).ask_subject is False
+
+
+# ---------------------------------------------------------------------------------------------
+# rev-d's seal (iii): narrowing never dispatches
+# ---------------------------------------------------------------------------------------------
+def test_the_module_imports_nothing_that_could_dispatch():
+    tree = ast.parse(MODULE.read_text(encoding="utf-8"))
+    mods = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            mods |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            mods.add((node.module or "").split(".")[0])
+    assert mods == {"__future__", "os", "re", "dataclasses"}, mods
+
+
+def test_narrowing_returns_a_subset_of_the_same_row_objects_in_order():
+    rows = [_fin("finA", syn=["burn rate"], desc="see finB"), _fin("finB"), _fin("finC")] + OTHER
+    snapshot = json.dumps(rows, sort_keys=True)
+    got = n.narrow("what is the burn rate", rows, subject_resolved=True)
+    ids = [id(r) for r in rows]
+    assert all(id(r) in ids for r in got.offered)
+    assert [ids.index(id(r)) for r in got.offered] == sorted(ids.index(id(r)) for r in got.offered)
+    assert json.dumps(rows, sort_keys=True) == snapshot, "the rows were mutated"
+
+
+# The endpoint: the model is still asked exactly once, over the narrowed enum.
+from test_predicate_hybrid_search import ontology_main  # noqa: E402,F401
+from tests.routing import test_a_compatible_verb_is_not_crowded_out_of_recall as _crowd  # noqa: E402
+
+PROGRAM = "http://invincible-agent/finance#Program"
+EXPLAIN = "mesh:explain"
+
+
+def _obj(verb, domains, score, *, syn=(), desc="", input_uri=PROGRAM):
+    return _crowd._FakeObject(properties={
+        "verb_iri": verb, "verb_local": verb.rsplit(":", 1)[-1],
+        "input_uri": input_uri, "output_uri": "", "endpoint_url": "http://x",
+        "owner_persona": "", "domains": domains, "cost_class": "fast",
+        "requires_human_approval": False, "description": desc or f"{verb} on {input_uri}",
+        "verb_synonyms": list(syn),
+    }, score=score)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _no_flat_utils_left_by_another_test():
+    with pytest.MonkeyPatch.context() as mp:
+        for name in [m for m in sys.modules if m == "utils" or m.startswith("utils.")]:
+            mp.delitem(sys.modules, name)
+        yield
+
+
+@pytest.fixture
+def endpoint(ontology_main, monkeypatch):
+    objs = [_obj("mesh:finA", ["PROGRAM_FINANCE"], 0.9, syn=["burn rate"],
+                 desc="Spend per period. NOT the runway - that is finB"),
+            _obj("mesh:finB", ["PROGRAM_FINANCE"], 0.8),
+            _obj("mesh:finC", ["PROGRAM_FINANCE"], 0.7, syn=["funding status"]),
+            _obj(EXPLAIN, [], 0.6, input_uri=_crowd.DOC_PAGE)]
+    monkeypatch.setattr(ontology_main, "_WEAVIATE_CLIENT", _crowd._Client(objs))
+    monkeypatch.setattr(ontology_main, "embed_query", lambda text, *a, **k: [0.0])
+    seen = SimpleNamespace(enums=[], calls=0)
+
+    class _Recorder(_crowd._Enum):
+        def __init__(self):
+            super().__init__()
+            seen.enums.append(self.values)
+
+    class _B:
+        async def ClassifyPredicate(self, **kw):
+            seen.calls += 1
+            return SimpleNamespace(resolved_verb_iri="mesh:finA", confidence_score=0.9, reasoning="stub")
+    monkeypatch.setattr(ontology_main, "b", _B())
+    monkeypatch.setattr(ontology_main, "TypeBuilder", _Recorder)
+
+    async def _chain(subject_uri, max_hops=5):
+        return ontology_main.MeshResult.answered([{"uri": PROGRAM, "label": "Program", "hops": 0}])
+    monkeypatch.setattr(ontology_main, "_get_subject_ancestor_chain", _chain)
+
+    # The request's own domains stand, as in test_an_action_can_be_registered_and_not_offered.py:
+    # an unbound caller holds no grant and would see no finance row at all.
+    async def _bound(request, **kw):
+        return request, None
+    monkeypatch.setattr(ontology_main, "_bound", _bound)
+    monkeypatch.setattr(ontology_main, "ENABLE_AGENTIC_AUTH", False)
+    return seen
+
+
+async def _ask(mod):
+    verbs = ["mesh:finA", "mesh:finB", "mesh:finC", EXPLAIN]
+    await mod.classify_predicate(mod.ClassifyPredicateRequest(
+        query="what is the burn rate on NP-MERIDIAN", subject_uri=PROGRAM,
+        entitled_domains=["PROGRAM_FINANCE"], domain="PROGRAM_FINANCE",
+        compatible_verb_iris=verbs,
+        verb_compatibility={v: ("universal" if v == EXPLAIN else "subject") for v in verbs}))
+
+
+@pytest.mark.asyncio
+async def test_CONTROL_with_the_flag_off_the_model_sees_every_action(ontology_main, endpoint):
+    await _ask(ontology_main)
+    assert endpoint.calls == 1
+    assert set(endpoint.enums[-1]) - {"UNKNOWN"} == {"mesh:finA", "mesh:finB", "mesh:finC", EXPLAIN}
+
+
+@pytest.mark.asyncio
+async def test_with_the_flag_on_the_model_is_still_asked_once_over_the_narrowed_list(
+        ontology_main, endpoint, monkeypatch):
+    monkeypatch.setenv(n.FLAG_ENV, "1")
+    await _ask(ontology_main)
+    assert endpoint.calls == 1, "narrowing never answers in the model's place"
+    assert set(endpoint.enums[-1]) - {"UNKNOWN"} == {"mesh:finA", "mesh:finB", EXPLAIN}
+    assert "UNKNOWN" in endpoint.enums[-1]
