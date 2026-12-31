@@ -10,14 +10,16 @@ Run: uv run --frozen --extra agent-fleet python -m pytest tests/test_engine_e_ma
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import types
+from pathlib import Path
 
 import pytest
 
 from tests.test_engine_e_manual_question import desk  # noqa: F401  (a fixture)
 from tests.test_engine_e_manual_walks import (  # noqa: F401  (`engine` is a fixture)
-    ANN, DOC, PROC, SEC, TERM, engine, main, service)
+    ANN, DOC, PROC, SEC, TERM, THEIRS, engine, main, service)
 
 from fastapi import HTTPException  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -28,10 +30,18 @@ from agent_fleet.utils.manual_aspects import CUES, UNCUED  # noqa: E402
 
 VERB = "mesh:queryKnowledgeGraph"
 QUESTION = "How do I restore the cache from the Pump Manual?"
+PERSON = {"question_source": "person"}
+REPO = Path(__file__).resolve().parents[1]
+
+
+def EVERYONE(uris):
+    """A gate that reads every module: the title rules alone."""
+    return list(uris)
 
 
 class Titles:
-    """The store's answer to TITLES: every title the question holds as text, as Cypher's CONTAINS does."""
+    """The store's answer to TITLES: every title the question holds as text, as Cypher's CONTAINS does,
+    in uri order, one page of it."""
 
     def __init__(self, titles):
         self.titles = titles if isinstance(titles, Exception) else dict(titles)
@@ -41,8 +51,9 @@ class Titles:
         self.asked.append((cypher, params))
         if isinstance(self.titles, Exception):
             raise self.titles
-        return [{"uri": u, "label": t} for u, t in self.titles.items()
-                if t.lower() in params["question"]][:params["limit"]]
+        rows = [{"uri": u, "label": t} for u, t in sorted(self.titles.items())
+                if t.lower() in params["question"]]
+        return rows[params["skip"]:params["skip"] + params["limit"]]
 
 
 class Model:
@@ -77,9 +88,10 @@ def routed(desk, monkeypatch):  # noqa: F811
     monkeypatch.setattr(mr, "_fill", lambda *a: s.model(*a))
     monkeypatch.setattr(main, "run_engine", forward)
     client = TestClient(main.app)
-    s.send = lambda question=QUESTION, **body: client.post("/query_graph", json={
+    s.post = lambda body: client.post("/query_graph", json=body)
+    s.send = lambda question=QUESTION, **body: s.post({
         "user_query": question, "user_email": ANN, "domain": "flight test",
-        "routed_verb_iri": VERB, "trace_id": "t-1", **body})
+        "routed_verb_iri": VERB, "trace_id": "t-1", **PERSON, **body})
     return s
 
 
@@ -175,34 +187,36 @@ def test_the_model_is_engine_es_own_slot_filler(monkeypatch):
 
 def test_a_title_is_found_only_as_whole_words():
     titles = Titles({PROC: "Pump Manual", SEC: "Cache"})
-    assert mr.subjects_by_title("Is the pump manually primed?", titles) == []
-    assert mr.subjects_by_title("Open the pump manual", titles) == [PROC]
+    assert mr.subjects_by_title("Is the pump manually primed?", titles, readable=EVERYONE) == []
+    assert mr.subjects_by_title("Open the pump manual", titles, readable=EVERYONE) == [PROC]
 
 
 def test_a_one_word_title_counts_only_when_it_is_the_only_one_found():
     titles = Titles({PROC: "Pump Manual", SEC: "Cache"})
-    assert mr.subjects_by_title("restore the cache", titles) == [SEC]
-    assert mr.subjects_by_title("restore the cache with the pump manual", titles) == [PROC]
+    assert mr.subjects_by_title("restore the cache", titles, readable=EVERYONE) == [SEC]
+    assert mr.subjects_by_title("restore the cache with the pump manual", titles, readable=EVERYONE) == [PROC]
 
 
 def test_more_titles_than_the_route_takes_is_none():
     many = {f"{DOC}-{i}": f"pump {i}" for i in range(mr._MOST + 1)}
     question = " ".join(many.values())
-    assert mr.subjects_by_title(question, Titles(many)) == []
-    assert mr.subjects_by_title(question, Titles(dict(list(many.items())[:mr._MOST]))) == list(many)[:mr._MOST]
+    assert mr.subjects_by_title(question, Titles(many), readable=EVERYONE) == []
+    fewer = Titles(dict(list(many.items())[:mr._MOST]))
+    assert mr.subjects_by_title(question, fewer, readable=EVERYONE) == list(many)[:mr._MOST]
 
 
 def test_the_titles_are_read_only_under_the_markup_sources_prefixes():
     titles = Titles({})
-    mr.subjects_by_title("Pump", titles)
+    mr.subjects_by_title("Pump", titles, readable=EVERYONE)
     [(cypher, params)] = titles.asked
-    assert cypher == mr.TITLES and params["question"] == "pump" and params["limit"] == mr._MOST + 1
+    assert cypher == mr.TITLES and params["question"] == "pump"
+    assert (params["skip"], params["limit"]) == (0, mr._PAGE) and "ORDER BY a.uri SKIP $skip" in cypher
     assert params["prefixes"] and all(p.startswith("http") for p in params["prefixes"])
 
 
 def test_a_store_that_does_not_answer_is_a_503_that_quotes_nothing(capsys):
     with pytest.raises(HTTPException) as e:
-        mr.subjects_by_title("Pump", Titles(RuntimeError("SECRET-STORE")))
+        mr.subjects_by_title("Pump", Titles(RuntimeError("SECRET-STORE")), readable=EVERYONE)
     assert (e.value.status_code, e.value.detail) == (503, mr.walks.STORE_OUT)
     assert "SECRET-STORE" not in capsys.readouterr().out
 
@@ -210,13 +224,17 @@ def test_a_store_that_does_not_answer_is_a_503_that_quotes_nothing(capsys):
 # ── which bodies are routed ───────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("routed_on, walks_on, body, yes", [
-    (True, True, {"routed_verb_iri": VERB, "user_query": "q"}, True),
-    (True, True, {"routed_verb_iri": "http://invincible-agent/mesh#queryKnowledgeGraph", "user_query": "q"}, True),
-    (False, True, {"routed_verb_iri": VERB, "user_query": "q"}, False),
-    (True, False, {"routed_verb_iri": VERB, "user_query": "q"}, False),
-    (True, True, {"user_query": "q"}, False),                       # the analyst's discovery tool
-    (True, True, {"routed_verb_iri": "mesh:findSafetyRules", "user_query": "q"}, False),
-    (True, True, {"routed_verb_iri": VERB, "user_query": "  "}, False),
+    (True, True, {"routed_verb_iri": VERB, "user_query": "q", **PERSON}, True),
+    (True, True, {"routed_verb_iri": "http://invincible-agent/mesh#queryKnowledgeGraph", "user_query": "q",
+                  **PERSON}, True),
+    (False, True, {"routed_verb_iri": VERB, "user_query": "q", **PERSON}, False),
+    (True, False, {"routed_verb_iri": VERB, "user_query": "q", **PERSON}, False),
+    (True, True, {"user_query": "q", **PERSON}, False),            # the analyst's discovery tool
+    (True, True, {"routed_verb_iri": "mesh:findSafetyRules", "user_query": "q", **PERSON}, False),
+    (True, True, {"routed_verb_iri": VERB, "user_query": "  ", **PERSON}, False),
+    (True, True, {"routed_verb_iri": VERB, "user_query": "q"}, False),  # no word that it is a person's
+    (True, True, {"routed_verb_iri": VERB, "user_query": "q", "question_source": "workflow"}, False),
+    (True, True, {"routed_verb_iri": VERB, "user_query": "q", "question_source": "Person"}, False),
 ])
 def test_only_the_supervisors_dispatch_of_the_verb_is_routed(monkeypatch, routed_on, walks_on, body, yes):
     monkeypatch.setattr(mr, "MANUAL_QUESTIONS_ROUTED", routed_on)
@@ -230,6 +248,121 @@ def test_only_the_supervisors_dispatch_of_the_verb_is_routed(monkeypatch, routed
 ])
 def test_the_switch_is_on_only_when_it_is_asked_for(asked, on):
     assert mr._switched_on(asked) is on
+
+
+# ── only a person's question: a workflow step never takes the route ──────────────────────────
+
+def _supervisor_bodies(path):
+    """Every dict literal in `path` that names `routed_verb_iri`, as {key: constant or None}."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            keys = [k.value if isinstance(k, ast.Constant) else None for k in node.keys]
+            if "routed_verb_iri" in keys:
+                yield {k: (v.value if isinstance(v, ast.Constant) else None) for k, v in zip(keys, node.values)}
+
+
+def test_the_supervisor_says_a_persons_question_in_engine_es_own_words():
+    bodies = list(_supervisor_bodies(REPO / "src" / "iagent" / "defs" / "dynamic_supervisor.py"))
+    assert bodies and all(b.get(mr.QUESTION_SOURCE) == mr.PERSON for b in bodies)
+
+
+def test_no_workflow_step_says_it_is_a_persons_question():
+    executor = REPO / "agent_fleet" / "restate_analyst" / "spo_step_executor.py"
+    assert list(_supervisor_bodies(executor))  # the census found the step's body
+    assert mr.QUESTION_SOURCE not in executor.read_text(encoding="utf-8")
+
+
+def test_a_workflow_steps_own_body_reaches_the_agent_loop(routed, monkeypatch):
+    """The body `dispatch_spo_step` builds, read off the wire, even with a step intent that reads as a question."""
+    from agent_fleet.restate_analyst import spo_step_executor as spo
+    sent = []
+
+    def post(_endpoint, **kw):
+        sent.append(kw["payload"])
+        return types.SimpleNamespace(status_code=200, json=lambda: {}, raise_for_status=lambda: None)
+
+    monkeypatch.setattr(spo, "post_engine_run", post)
+    spo.dispatch_spo_step({"verb_iri": VERB, "endpoint_url": "http://engine-e/query_graph"}, PROC,
+                          {"authz_id": ANN, "entitled_domains": ["MAINTENANCE"]}, rendered_intent=QUESTION)
+    [body] = sent
+    assert (body["routed_verb_iri"], body["user_query"]) == (VERB, QUESTION)
+    assert mr.routes(body) is False and mr.routes({**body, **PERSON}) is True  # the marker alone decides
+    r = routed.post(body)
+    assert r.status_code == 200 and [f["handler"] for f in routed.forwarded] == ["query_graph"]
+    assert routed.titles.asked == routed.model.asked == routed.topaz.asked == []
+
+
+# ── the titles count only what she may read (saf, 2026-12-31) ─────────────────────────────────
+
+def _route_lines(out):
+    return [line for line in out.splitlines() if line.startswith("[Engine E MANUAL ROUTE]")]
+
+
+def test_a_withheld_title_does_not_unseat_a_one_word_title(routed, capsys):
+    """"Pump" is the only title she may read. The withheld "Warm Copy" must not make it one of two."""
+    question = "How do I restore the cache from the pump in the warm copy?"
+    routed.topaz.may = {DOC}
+    replies = []
+    for titles in ({PROC: "Pump"}, {PROC: "Pump", THEIRS: "Warm Copy"}):
+        routed.titles = Titles(titles)
+        capsys.readouterr()
+        r = routed.send(question)
+        assert r.status_code == 200, r.text
+        replies.append((r.json(), _route_lines(capsys.readouterr().out)))
+    assert replies[0] == replies[1]
+    assert replies[0][0]["manual"]["outcome"] == "answered"
+    assert replies[0][1] == ["[Engine E MANUAL ROUTE] leg=rule aspects=1 subjects=1"]
+
+
+def test_a_withheld_title_does_not_push_the_count_over_the_limit(monkeypatch, capsys):
+    many = {f"{DOC}-{i}": f"pump {i}" for i in range(mr._MOST)}
+    withheld = f"{DOC}-x"
+    question = "How do I fit " + " ".join([*many.values(), "pump x"]) + "?"
+    asked = []
+
+    def route(request):
+        asked.append(list(request.subjects))
+        return {"outcome": "choose", "ask": {"subjects": list(request.subjects)}, "answer": {}}
+
+    monkeypatch.setattr(mr.mq, "manual_question", route)
+    hers = lambda uris: [u for u in uris if u != withheld]  # noqa: E731
+    replies = []
+    for titles in (many, {**many, withheld: "pump x"}):
+        capsys.readouterr()
+        reply = asyncio.run(mr.routed({"user_query": question, "routed_verb_iri": VERB, "user_email": ANN},
+                                      read=Titles(titles), readable=hers))
+        replies.append((reply, _route_lines(capsys.readouterr().out)))
+    assert replies[0] == replies[1] and asked == [sorted(many)] * 2
+    assert replies[0][1] == ["[Engine E MANUAL ROUTE] leg=rule aspects=1 subjects=10"]
+
+
+def test_titles_past_the_first_page_are_read_and_the_reading_stops_past_the_limit():
+    near = {f"{DOC}-a{i:03d}": "pump" for i in range(mr._PAGE + 5)}  # text, never whole words
+    titles = Titles({**near, f"{DOC}-z": "valve manual"})
+    assert mr.subjects_by_title("open the pumps and the valve manual", titles, readable=EVERYONE) == [f"{DOC}-z"]
+    assert [p["skip"] for _c, p in titles.asked] == [0, mr._PAGE]
+    many = Titles({f"{DOC}-{i:03d}": f"pump {i}" for i in range(2 * mr._PAGE)})
+    question = " ".join(f"pump {i}" for i in range(2 * mr._PAGE))
+    assert mr.subjects_by_title(question, many, readable=EVERYONE) == []
+    assert [p["skip"] for _c, p in many.asked] == [0]  # more than the route takes: no further page
+
+
+def test_a_store_that_ignores_the_page_is_read_once_more_and_no_further():
+    titles = lambda _c, _p: [{"uri": PROC, "label": "Pump Manual"}] * mr._PAGE  # noqa: E731
+    assert mr.subjects_by_title("open the pump manual", titles, readable=EVERYONE) == [PROC]
+
+
+def test_no_caller_names_no_subject_and_asks_nobody(routed):
+    assert mr.subjects_by_title("open the pump manual", Titles({PROC: "Pump Manual"})) == []
+    assert routed.topaz.asked == []
+
+
+def test_a_gate_that_cannot_answer_is_a_503_before_anything_is_said(routed, capsys):
+    routed.topaz.out = "unreachable"
+    r = routed.send()
+    assert (r.status_code, r.json()) == (503, {"status": "FAILED", "summary": mr.walks.AUTHORIZER_OUT})
+    assert routed.forwarded == [] and _route_lines(capsys.readouterr().out) == []
 
 
 # ── end to end, through /query_graph ──────────────────────────────────────────────────────────

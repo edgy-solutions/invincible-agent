@@ -5,9 +5,11 @@ verb to `manual_question.manual_question`, the route that answers, asks back, sh
 nothing was found. It takes effect only while `MANUAL_WALKS_ENABLED` is on too, because that route
 answers 404 otherwise. Off, `/query_graph` forwards to the agent loop exactly as before.
 
-WHAT IS ROUTED. Only a body that names the verb Engine E registers, `queryKnowledgeGraph`, in
-`routed_verb_iri`. The supervisor's specialist dispatch sets that field; the analyst's discovery
-tool does not, so its graph lookups still reach the agent loop.
+WHAT IS ROUTED. Only a person's question (architect, 2026-12-31): a body that names the verb Engine
+E registers, `queryKnowledgeGraph`, in `routed_verb_iri`, AND says `question_source: "person"`. The
+supervisor's specialist dispatch of a person's question sets both. A workflow step's dispatch
+(`spo_step_executor`) names the verb too but never says it is a person's, so it reaches the agent
+loop: no marker is no route. The analyst's discovery tool sets neither.
 
 THE ASPECT, in three legs (architect, 2026-12-28 and 2026-12-31). The leg that decided is logged.
   1. `rule`   the question cues exactly one aspect (`utils/manual_aspects.py`). No model is asked.
@@ -21,8 +23,11 @@ The model never sees the manual, and its reply only narrows what the route is of
 THE SUBJECT, BY TITLE ONLY (ruled 2026-12-31: doc-tools owes the part-number and fault-code fields).
 A data module is a candidate when its whole title is in the question, as whole words. A one-word
 title counts only when it is the only title found, and more than `_MOST` titles found is none: the
-question is not specific enough to offer them. The route then drops every candidate the person may
-not read, so a withheld one is never offered and never named.
+question is not specific enough to offer them. BOTH RULES AND THE LIMIT COUNT ONLY WHAT SHE MAY READ
+(saf, 2026-12-31): the titles are read in pages, whole-word checked, then put to the route's own
+per-person check (`manual_walks.Reading`), and only then counted. So a module she may not read
+changes neither rule, nor the limit, nor the log; a gate that cannot answer is a 503. The route
+checks them again, as it checks any subject it is handed.
 
 WHAT A TITLE IS TODAY. The title read is the node's `label`, the field the walk's reader shows as a
 module's title. doc-tools writes a data module's label as its DMC code and stores no title
@@ -37,7 +42,8 @@ import asyncio
 import json
 import os
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
+from contextlib import contextmanager, nullcontext
 from datetime import date
 from typing import Any
 
@@ -81,31 +87,41 @@ ROUTED_VERBS = frozenset({
     "http://invincible-agent/mesh#queryKnowledgeGraph",
 })
 
+#: The body's own word that it carries a person's question. Only the supervisor's specialist
+#: dispatch says it (`dynamic_supervisor.execute_subtask`); a workflow step never does.
+QUESTION_SOURCE, PERSON = "question_source", "person"
+
 #: The one slot the model fills, in the form the slot filler takes (`_slot_spec` in engine O).
 ASPECT_SLOT = {"name": "aspect", "type": "str", "required": True, "values": list(ASPECTS)}
 ASPECT_SPEC = "- aspect (str)  REQUIRED  one of: " + ", ".join(ASPECTS)
 
 #: As many subjects as the route takes in one request.
 _MOST = 10
+#: Titles read per page. Reading stops once more than `_MOST` readable ones are found.
+_PAGE = 50
 _READ_S = 5.0
 _WORD = re.compile(r"[0-9a-z]+")
 
-#: Every data module whose title is inside the question. Whole words are checked in code.
+#: Every data module whose title is inside the question, a page at a time in a fixed order. Whole
+#: words are checked in code, and so is who may read them.
 TITLES = (
     "MATCH (a:Resource:DataModule) "
     "WHERE any(p IN $prefixes WHERE a.uri STARTS WITH p) AND a.label IS NOT NULL "
     "AND $question CONTAINS toLower(a.label) "
-    "RETURN a.uri AS uri, a.label AS label LIMIT $limit"
+    "RETURN a.uri AS uri, a.label AS label ORDER BY a.uri SKIP $skip LIMIT $limit"
 )
 
 Fill = Callable[[str, str, str, str], Awaitable[Any]]
 Read = Callable[[str, dict], Sequence[Any]]
+#: The ones of these modules the person may read.
+Readable = Callable[[list[str]], Sequence[str]]
 
 
 def routes(payload: dict) -> bool:
     """Is this body a person's manual question, with both switches on?"""
     return (MANUAL_QUESTIONS_ROUTED and walks.MANUAL_WALKS_ENABLED
             and payload.get("routed_verb_iri") in ROUTED_VERBS
+            and payload.get(QUESTION_SOURCE) == PERSON
             and bool(str(payload.get("user_query") or "").strip()))
 
 
@@ -168,32 +184,86 @@ def _read(cypher: str, params: dict) -> Sequence[Any]:
     return read_rows(get_neo4j_driver(), cypher, params, _READ_S)
 
 
-def subjects_by_title(question: str, read: Read | None = None) -> list[str]:
-    """The data modules the question names by their whole title. Ungated: the route gates them."""
-    words = _words(question)
+def _hers(piece: Any, reading: Any) -> bool:
+    """There, with a document to ask about, and hers to read. A piece with no source is withheld."""
+    return piece is not None and piece.source is not None and reading.answered(piece.source)
+
+
+@contextmanager
+def _gate(caller: str) -> Iterator[Readable]:
+    """The route's own per-person check: the entries' reader and the authorizer, as this person.
+
+    One `Reading` for every page, so a document is asked about once. A store or an authorizer that
+    did not answer is a 503 (`walks.outages`), never a module she may not read. No caller reads none.
+    """
+    if not caller:
+        yield lambda _uris: []
+        return
+    with walks.Reading(caller, walks._Times()) as reading:
+        def readable(uris: list[str]) -> list[str]:
+            ids = [u for u in uris if walks.askable([u])]
+            if not ids:
+                return []
+            with walks.outages(reading):
+                graph = reading.entries(ids)
+                return [u for u in ids if _hers(graph.get(u), reading)]
+        yield readable
+
+
+def _page(read: Read | None, question: str, skip: int) -> list[Any]:
     try:
-        rows = list((read or _read)(TITLES, {
+        return list((read or _read)(TITLES, {
             "prefixes": [s.root_prefix for s in MARKUP_SOURCES],
-            "question": question.lower(), "limit": _MOST + 1}))
+            "question": question.lower(), "skip": skip, "limit": _PAGE}))
     except Exception as exc:  # noqa: BLE001 - the store's failure, whatever its shape
         print(f"[Engine E] a manual question's titles were not read: {failure(exc, 'NEO4J_URI')}")
         raise HTTPException(status_code=503, detail=walks.STORE_OUT) from None
+
+
+def subjects_by_title(question: str, read: Read | None = None, *, caller: str = "",
+                      readable: Readable | None = None) -> list[str]:
+    """The data modules the question names by their whole title, among those `caller` may read.
+
+    Each page is whole-word checked, then gated, then counted (saf, 2026-12-31), so both title rules
+    and the limit see only readable modules. `readable` stands in for the gate in a unit test.
+    """
+    words = _words(question)
     found: dict[str, int] = {}
-    for row in rows:
-        uri, label = row.get("uri"), row.get("label")
-        if isinstance(uri, str) and isinstance(label, str) and _inside(_words(label), words):
-            found.setdefault(uri, len(_words(label)))
+    seen: set[str] = set()
+    with (nullcontext(readable) if readable is not None else _gate(caller.strip())) as may:
+        skip = 0
+        while len(found) <= _MOST:
+            rows = _page(read, question, skip)
+            titled: dict[str, int] = {}
+            unseen = 0
+            for row in rows:
+                uri, label = row.get("uri"), row.get("label")
+                if not isinstance(uri, str) or uri in seen:
+                    continue
+                seen.add(uri)
+                unseen += 1
+                if isinstance(label, str) and _inside(_words(label), words):
+                    titled[uri] = len(_words(label))
+            allowed = set(may(list(titled))) if titled else set()
+            found.update((u, n) for u, n in titled.items() if u in allowed)
+            # A short page is the last one; a page of nothing unseen is a store that ignored SKIP.
+            if len(rows) < _PAGE or not unseen:
+                break
+            skip += _PAGE
     if len(found) > _MOST:
         return []
     return [u for u, n in found.items() if n > 1 or len(found) == 1]
 
 
-async def routed(payload: dict, fill: Fill | None = None, read: Read | None = None) -> dict:
+async def routed(payload: dict, fill: Fill | None = None, read: Read | None = None,
+                 readable: Readable | None = None) -> dict:
     """The route's reply to the question in this body, in the shape the supervisor reads."""
     question = str(payload.get("user_query") or "")[:2000]
     verb = str(payload.get("routed_verb_iri") or "")
+    caller = str(payload.get("user_email") or "")
     aspects, leg = await aspects_for(question, verb, fill)
-    subjects = await asyncio.to_thread(subjects_by_title, question, read)
+    subjects = await asyncio.to_thread(
+        lambda: subjects_by_title(question, read, caller=caller, readable=readable))
     print(f"[Engine E MANUAL ROUTE] leg={leg} aspects={len(aspects)} subjects={len(subjects)}", flush=True)
     request = mq.ManualQuestionRequest(
         question=question, domain=str(payload.get("domain") or "MAINTENANCE"),
