@@ -21,6 +21,9 @@ and the authorizer's part. It names no person, piece or document, and a refusal 
 A DATA MODULE'S ANSWER SAYS WHAT IT CANNOT SHOW, in `notes`: fixed sentences, the same for every module.
 None of them may call a piece reviewed or approved (saf, 2026-12-28). It came from the markup, no more.
 
+THE ANSWER IS WRITTEN BY CODE from the rows the walk served, in `answer` (`utils/walk_answer.py`): the
+text, its citations and the notice in words. No model formats it.
+
 THE NOTICE IS FOR THE READER and never goes into a model's input (page B §4). It is its own key.
 
 BEFORE THE SWITCH GOES ON:
@@ -31,6 +34,8 @@ BEFORE THE SWITCH GOES ON:
   3. The review ledger is read here. Until then a piece that needs review is withheld (see
      `_ledger_status`).
   4. The person the walk reads for is the verified caller.
+  5. Every warning a module has is present: the reader checks it, and refuses the module whole if not.
+  6. Whoever shows `summary` shows `notice` beside it, with a test that fails if it does not.
 Pieces come in file order. Precedence between documents is page B's step 4 and is not applied.
 """
 from __future__ import annotations
@@ -54,6 +59,7 @@ try:
     from utils.markup_sources import markup_source
     from utils.module_graph import DataModuleGraph
     from utils.piece_graph import NOT_REQUIRED, Neo4jPieceGraph, PieceReadFailed, PieceShapeError
+    from utils.walk_answer import written
 except ImportError:
     from agent_fleet.neo4j_expert.service import _can_read_document
     from agent_fleet.neo4j_expert.tools import get_neo4j_driver, read_rows
@@ -63,6 +69,7 @@ except ImportError:
     from agent_fleet.utils.module_graph import DataModuleGraph
     from agent_fleet.utils.piece_graph import (
         NOT_REQUIRED, Neo4jPieceGraph, PieceReadFailed, PieceShapeError)
+    from agent_fleet.utils.walk_answer import written
 
 
 def _switched_on(asked: str | None, sub_steps: bool) -> bool:
@@ -191,7 +198,8 @@ def _ledger_status(piece: Piece) -> None:
         raise LookupError("no review ledger is read here yet")
 
 
-def _reply(result: WalkResult) -> dict:
+def _reply(result: WalkResult, entries: list[Piece]) -> dict:
+    notes = list(MODULE_NOTES.get(result.aspect, ())) if any(map(markup_source, result.entries)) else []
     return {
         "aspect": result.aspect,
         "entries": list(result.entries),
@@ -212,7 +220,8 @@ def _reply(result: WalkResult) -> dict:
             "warning_withheld": result.notice.warning_withheld,
             "value_contested": result.notice.value_contested,
         },
-        "notes": list(MODULE_NOTES.get(result.aspect, ())) if any(map(markup_source, result.entries)) else [],
+        "notes": notes,
+        "answer": written(result, entries, notes),
     }
 
 
@@ -226,8 +235,8 @@ def manual_walk(request: ManualWalkRequest) -> dict:
 
     times, outcome, pieces = _Times(), "failed", 0
     try:
-        result = _walked(request, caller, times)
-        reply = _reply(result)
+        result, entries = _walked(request, caller, times)
+        reply = _reply(result, entries)
         outcome, pieces = "served", len(result.pieces)
         return reply
     except HTTPException as exc:
@@ -237,7 +246,7 @@ def manual_walk(request: ManualWalkRequest) -> dict:
         times.say(request.aspect, outcome, pieces)
 
 
-def _walked(request: ManualWalkRequest, caller: str, times: _Times) -> WalkResult:
+def _walked(request: ManualWalkRequest, caller: str, times: _Times) -> tuple[WalkResult, list[Piece]]:
     # `walk` reads a raise from the gate as a no. So the outage is latched here and answered below.
     pdp_unavailable: list = []
     answers: dict[str, bool] = {}
@@ -266,7 +275,7 @@ def _walked(request: ManualWalkRequest, caller: str, times: _Times) -> WalkResul
             return read_rows(driver, cypher, params, _READ_S)
 
     ids = request.entry_ids
-    result = None
+    result, entries = None, []
     try:
         if not all(_ASKABLE.fullmatch(i) for i in ids):
             raise ValueError("an entry id the authorizer does not take")
@@ -277,6 +286,7 @@ def _walked(request: ManualWalkRequest, caller: str, times: _Times) -> WalkResul
         if len(settled.entries) == len(ids) and not pdp_unavailable:
             graph.opened = True
             result = walk(request.aspect, ids, graph, gate)
+            entries = [graph.get(i) for i in ids]  # read already, and admitted
     except ValueError:
         pass  # an aspect or an entry `walk` does not take: refused below, in the one form
     except (PieceReadFailed, PieceShapeError) as exc:
@@ -289,4 +299,4 @@ def _walked(request: ManualWalkRequest, caller: str, times: _Times) -> WalkResul
         raise HTTPException(status_code=503, detail=AUTHORIZER_OUT)
     if result is None:
         raise HTTPException(status_code=404, detail=REFUSED)
-    return result
+    return result, entries
