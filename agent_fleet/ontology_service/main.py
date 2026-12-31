@@ -3467,6 +3467,21 @@ try:
 except ImportError:
     from agent_fleet.ontology_service.input_declared import input_declared_classes as _input_declared_classes, DEFAULT_MIN_SCORE as _INPUT_DECLARED_DEFAULT
 
+# A request shape is never offered as a subject class (fault d, architect 2026-12-31). Pure logic in a
+# dep-free sibling; the class set is the ontology's, sealed against mesh_system.ttl by a test.
+try:
+    from request_shapes import (  # type: ignore[no-redef]
+        as_request_shape_record as _as_request_shape_record,
+        is_request_shape as _is_request_shape,
+        without_request_shapes as _without_request_shapes,
+    )
+except ImportError:
+    from agent_fleet.ontology_service.request_shapes import (
+        as_request_shape_record as _as_request_shape_record,
+        is_request_shape as _is_request_shape,
+        without_request_shapes as _without_request_shapes,
+    )
+
 _INPUT_DECLARED_MIN_SCORE = float(os.getenv("INPUT_DECLARED_MIN_SCORE", str(_INPUT_DECLARED_DEFAULT)))
 
 
@@ -3598,6 +3613,12 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
         return [], _with_dropped({"reason": "served_lookup_empty"}, n_dropped)
     classes, trace = _input_declared_classes(rows, served=served, floor=_INPUT_DECLARED_MIN_SCORE)
     trace = _with_dropped(trace, n_dropped)
+    # A verb's declared input may be a request shape (analyzeWithCodeAgent takes mesh:AgentTask,
+    # resolveInstance mesh:InstanceIdentifier). It describes what the engine accepts, not what the
+    # person asks about, so it is not offered here either (fault d).
+    classes, _shapes = _without_request_shapes(classes)
+    if _shapes:
+        trace = {**trace, "request_shapes_dropped": len(_shapes)}
     if not classes:
         return [], trace
     # `classes` is what `visible` let through, so only labels this caller may see are asked for.
@@ -4558,7 +4579,20 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         # the pool by every declared referent, which reads as a routing regression nowhere near
         # this line. The post-preemption check at :2192 asks the OTHER question and says so too.
         _served = await _served_class_uris(request.domains or ([request.domain] if request.domain else []), include_referents=True)
-        if _served:
+        # A REQUEST SHAPE IS NEVER A SERVED OPTION (fault d, architect 2026-12-31). `mesh:Request`
+        # and its subclasses describe what an engine accepts, not what a person asks about. On D-1,
+        # D-3 and D-6 `mesh:DatasetAnalysisRequest` was served (a leftover verb edge, rev-c's
+        # inference) and won over `idp#Dataset`. Taken out of the served set, not out of the pool,
+        # so the branches below decide what a pool of nothing else means, exactly as they do for any
+        # dead end. Whether the lookup answered is read BEFORE the subtraction: a served set of
+        # request shapes alone is an answer, not a cold graph.
+        _lookup_answered = bool(_served)
+        _served = {u for u in (_served or ()) if not _is_request_shape(u)}
+        if not _lookup_answered:
+            # The gate stands down on a lookup that gave nothing. The rule does not.
+            candidates, _shapes_removed = _without_request_shapes(candidates)
+            _gate_excluded = list(_shapes_removed)
+        if _lookup_answered:
             _productive = [c for c in candidates if c.get("uri") in _served]
             _unproductive = len(candidates) - len(_productive)
             if _productive and _unproductive:
@@ -4633,6 +4667,9 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                     print(f"[Engine O] admission rule: 0 of {len(_unadmitted)} recalled class(es) "
                           "is served and no verb in scope declares an input for this question "
                           "— pool EMPTY")
+
+    # A class the gate removed for being a request shape is recorded as that, not as having no verb.
+    _gate_excluded = [_as_request_shape_record(e) for e in _gate_excluded]
 
     # Step 1.6: Class-recall failed (both Weaviate hybrid and SPARQL
     # fallback returned zero candidates). Before declaring UNKNOWN,
