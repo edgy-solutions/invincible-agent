@@ -73,17 +73,30 @@ def _load_gateway():
         pytest.skip(f"gateway not importable here ({type(exc).__name__}: {exc})")
 
 
-class _Session:
-    def __init__(self, rows): self._rows = rows
+class _Chain:
+    """Answers `a0`, `a1`, ... behind the neo4j driver's calls, each DERIVED_FROM the next one.
+
+    `links` is one `(owner, resolved_intent)` per answer. It returns a stranger's row too, as the
+    adapter's statement does, with `is_owner` false: refusing it is the adapter's work."""
+
+    def __init__(self, *links, fails_at=None):
+        self.links, self.fails_at, self.asked = links, fails_at, []
+
+    def session(self): return self
     def __enter__(self): return self
     def __exit__(self, *a): return False
-    def run(self, *a, **k):
-        rows = self._rows
-        return type("R", (), {"data": staticmethod(lambda: rows)})()
 
-
-def _driver(rows):
-    return type("D", (), {"session": staticmethod(lambda: _Session(rows))})()
+    def run(self, cypher, *, artifact_id, user_id):
+        assert "OPTIONAL MATCH (a)-[:PRODUCED_FOR]->(owner:Actor {actor_id: $user_id})" in cypher
+        assert "OPTIONAL MATCH (a)-[:DERIVED_FROM]->(parent:AnswerArtifact)" in cypher
+        self.asked.append(artifact_id)
+        if artifact_id == self.fails_at:
+            raise RuntimeError("graph down")
+        n = int(artifact_id[1:])
+        owner, intent = self.links[n]
+        row = {"id": artifact_id, "is_owner": owner == user_id, "resolved_intent": intent,
+               "derived_from": f"a{n + 1}" if n + 1 < len(self.links) else None}
+        return type("R", (), {"single": staticmethod(lambda: row)})()
 
 
 def _intent(**slots):
@@ -93,19 +106,16 @@ def _intent(**slots):
 def test_THE_CHAIN_UNIONS_BY_SLOT_and_the_NEAREST_hop_wins(monkeypatch):
     """Two hops answered `lot`; the nearer answer is the one the person meant."""
     gw = _load_gateway()
-    rows = [
-        {"id": "a3", "hops": 0, "resolved_intent": _intent(
-            rate_vintage={"value": "2021-02-01", "source": "picked"})},
-        {"id": "a1", "hops": 2, "resolved_intent": _intent(
-            lot={"value": 3, "source": "picked"})},
-        {"id": "a0", "hops": 3, "resolved_intent": _intent(
-            lot={"value": 9, "source": "picked"})},          # older, must LOSE
-    ]
-    monkeypatch.setattr(gw, "neo4j_driver", _driver(rows))
-    got = gw._accumulated_slots("a3", "u1")
+    monkeypatch.setattr(gw, "neo4j_driver", _Chain(
+        ("u1", _intent(rate_vintage={"value": "2021-02-01", "source": "picked"})),
+        ("u1", None),                                        # bound nothing; the walk goes on
+        ("u1", _intent(lot={"value": 3, "source": "picked"})),
+        ("u1", _intent(lot={"value": 9, "source": "picked"})),   # older, must LOSE
+    ))
+    got = gw._accumulated_slots("a0", "u1")
     assert set(got) == {"lot", "rate_vintage"}, f"union is wrong: {got}"
     assert got["lot"]["value"] == 3, f"the older hop won: {got['lot']}"
-    assert got["lot"]["hop"] == 2
+    assert got["lot"]["hop"] == 2 and got["lot"]["artifact_id"] == "a2"
     assert got["rate_vintage"]["source"] == "picked"
 
 
@@ -116,37 +126,51 @@ def test_THE_SOURCE_IS_CARRIED_and_an_UNKNOWN_source_is_refused(monkeypatch):
     thing the split protects.
     """
     gw = _load_gateway()
-    rows = [{"id": "a1", "hops": 0, "resolved_intent": _intent(
+    monkeypatch.setattr(gw, "neo4j_driver", _Chain(("u1", _intent(
         good={"value": 1, "source": "picked"},
         bad={"value": 2, "source": "somehow"},
         shapeless="not-a-dict",
         valueless={"source": "picked"},
-    )}]
-    monkeypatch.setattr(gw, "neo4j_driver", _driver(rows))
-    got = gw._accumulated_slots("a1", "u1")
+    ))))
+    got = gw._accumulated_slots("a0", "u1")
     assert set(got) == {"good"}, f"carried something it could not vouch for: {got}"
 
 
-def test_THE_QUERY_REQUIRES_OWNERSHIP_ON_EVERY_NODE_not_just_the_entry():
-    """THE AUTHORIZATION PROPERTY, asserted on the Cypher itself.
+def _bound(slot):
+    return _intent(**{slot: {"value": 1, "source": "picked"}})
 
-    Requiring the `PRODUCED_FOR` edge only on the artifact the caller NAMED would let them
-    name their own artifact whose ancestor is somebody else's, and inherit that stranger's
-    bound values. This is the rule `_pre_resolved_from_ask` states for the route, applied to
-    what the route carries — and it is not observable from a passing merge, so it is asserted
-    against the text of the query.
+
+def test_THE_WALK_STOPS_AT_THE_FIRST_ANSWER_THAT_IS_NOT_THE_CALLERS(monkeypatch):
+    """THE AUTHORIZATION PROPERTY (saf, ruling 4, R1). Mine, a stranger's, mine: only the first
+    counts, and the third is never read.
+
+    Asking who owns only the answer the caller NAMED would let them name their own answer, whose
+    ancestor is somebody else's, and inherit that stranger's bound values. Stepping over the
+    stranger's answer would reach further than the caller may see.
     """
     gw = _load_gateway()
-    q = " ".join(gw._CHAIN_SLOTS_CYPHER.split())
-    assert "ALL(n IN nodes(path)" in q, (
-        "the ownership check is not quantified over the whole path — an ancestor owned by "
-        "another actor would be readable"
-    )
-    assert "PRODUCED_FOR" in q and "actor_id: $user_id" in q
-    assert "DERIVED_FROM*0..12" in q, (
-        "the walk is unbounded; a chain longer than the bound is a LOOP, which is the defect "
-        "this change exists to stop rather than something to follow patiently"
-    )
+    chain = _Chain(("u1", _bound("mine")), ("u2", _bound("theirs")), ("u1", _bound("beyond")))
+    monkeypatch.setattr(gw, "neo4j_driver", chain)
+    assert set(gw._accumulated_slots("a0", "u1")) == {"mine"}
+    assert chain.asked == ["a0", "a1"]
+    assert gw._accumulated_slots("a1", "u1") == {}, "a stranger's answer was a way in"
+
+
+def test_THE_WALK_ENDS_AT_TWELVE_HOPS(monkeypatch):
+    """A chain longer than that is a LOOP, which is the defect this change exists to stop rather
+    than something to follow patiently."""
+    gw = _load_gateway()
+    monkeypatch.setattr(gw, "neo4j_driver", _Chain(*(("u1", _bound(f"s{n}")) for n in range(15))))
+    got = gw._accumulated_slots("a0", "u1")
+    assert {slot: rec["hop"] for slot, rec in got.items()} == {f"s{n}": n for n in range(13)}
+
+
+def test_a_graph_that_fails_PART_WAY_yields_nothing_either(monkeypatch):
+    """The nearer steps were read, but which older slots are missing is not known."""
+    gw = _load_gateway()
+    monkeypatch.setattr(gw, "neo4j_driver", _Chain(
+        ("u1", _bound("near")), ("u1", _bound("far")), fails_at="a1"))
+    assert gw._accumulated_slots("a0", "u1") == {}
 
 
 def test_an_unreachable_graph_yields_NOTHING_rather_than_a_guess(monkeypatch):
