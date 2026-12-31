@@ -2,7 +2,7 @@
 
 ## 0.4.107 — 2026-12-28
 
-**0.4.107 is 0.4.106 (`cbaa2ec9`) plus the 65 merges below, `cbaa2ec9..30fe138e`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered this cut PR prepared as a draft on 2026-12-28; it is cut only on Chris's word, and the date above moves to that day.
+**0.4.107 is 0.4.106 (`cbaa2ec9`) plus the 67 merges below, `cbaa2ec9..8122299a`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered this cut PR prepared as a draft on 2026-12-28; it is cut only on Chris's word, and the date above moves to that day.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
@@ -71,16 +71,18 @@
 | 63 | #1019 | `4de8eac6` | sdk-linux | The data analyst reads as a named person only when the caller may name them (behaviour change; roll only with no analyst run in progress) |
 | 64 | #1023 | `3f74ee97` | Lane 74 | The generalist fallback hears the router's reason, verbatim |
 | 65 | #1026 | `30fe138e` | sdk-linux | Pin iagent-mesh v0.9.37 across the fleet, the broker's `meshSdkVersion` with it |
+| 66 | #1028 | `4b07ada8` | sdk-linux | The DataHub wrapper's two lineage routes read through the SDK's MeshCatalogue (behaviour change; rolls only with cortex-ui #92) |
+| 67 | #1027 | `8122299a` | Lane 1 | Known reds: the 19 Windows-only reds get a file that CI never reads (tests only) |
 
 **Cortex:** cortex-ui master at `ae822caa` (#89), index `7019a72e` (0.4.106 had `e8d9aed1` (#85), index `3e8533e0`). Chris, via the architect, ordered the pin moved to the image built from `ae822caa`, so #1012 and its cortex-ui counterpart go out in the same roll. `e8d9aed1..ae822caa` adds #86, #87, #73, #74, #75, #76, #88, #80, #78, #90 and #89. It changes no Dockerfile, entrypoint, `package.json` or lock file, and no `import.meta.env` read; its one workflow change moves the contract check's `PRODUCER_REF`. Measured anonymously on 2026-12-31: the full sha resolves to `7019a72e`, an OCI index (linux/amd64, linux/arm64); `latest` is a later image.
 
-**Before the roll:** the rendered diff against the live release goes to Chris, and the roll waits on his yes. 0.4.107 changes no chart template. Of the 65 merges, only #946 (a comment in `values-sandbox.yaml`), #1013 (this file) and #1026 (the broker's `meshSdkVersion`, below) touch `helm/`; the cut itself moves the cortex-ui pin (above), so the rendered diff shows the frontend image change. No Topaz manifest changes. **Roll only when no data analyst run is in progress** (#1019, below).
+**Before the roll:** the rendered diff against the live release goes to Chris, and the roll waits on his yes. 0.4.107 changes no chart template. Of the 67 merges, only #946 (a comment in `values-sandbox.yaml`), #1013 (this file) and #1026 (the broker's `meshSdkVersion`, below) touch `helm/`; the cut itself moves the cortex-ui pin (above), so the rendered diff shows the frontend image change. No Topaz manifest changes. **Roll only when no data analyst run is in progress** (#1019, below). **#1028 rolls only together with cortex-ui #92** (below): the cortex-ui pin above (`ae822caa`) does not carry #92, so before this cut the pin moves to the image built from cortex-ui `25728b8f` (#92), on Chris's word.
 
 **After the roll:** the six-leg check. Ask one question through the gateway and read the `elapsed_ms` of each `pipeline_stage` event (#1012), and check that the thinking card's counter for the running step keeps counting (cortex-ui #89).
 
 **Upgrade notes:** every pod restarts on the chart bump. `iagent-mesh` moves from v0.9.35 to v0.9.37 across the fleet, the broker's `meshSdkVersion` with it (#1026). `setup/ontologies/docs_corpus.ttl` changes (#944, the docs corpus regenerated); the change reaches the cluster with the next ontology refresh. Two new switches ship **off**: `MANUAL_SEARCH_VIA_MESH` (#993) and `MANUAL_WALKS_ENABLED` (#1011, which also holds the route off until #938). Turning either on is its own decision.
 
-**Not in 0.4.107:** #1020 (the central gateway mounts the delegates file for dag-tools #260), a chart change that waits on Chris's word. #1028 (the DataHub wrapper's two lineage routes read through the SDK), open at this writing: it needs cortex-ui #92 (a failed lineage read is shown as a failure, never an empty graph) in the same roll. If #1028 lands before the cut, the cortex-ui pin moves again, to an image that carries #92, on Chris's word.
+**Not in 0.4.107:** #1020 (the central gateway mounts the delegates file for dag-tools #260), a chart change that waits on Chris's word.
 
 - **Every progress stage carries its time** (build-linux, #1012, #1013). BEHAVIOUR CHANGE. **This cut pins the cortex-ui image from `ae822caa` (#89), so the two go out in the same roll; do not roll #1012 with an older cortex-ui.** Each `pipeline_stage` event the gateway sends now has `elapsed_ms`, counted from the start of its stream. Before, only the direct path set it. The thinking card shows a served `elapsed_ms` as a fixed number, so without cortex-ui #89 the running step's counter stands still. On the direct path `locating` is sent before the direct stages but carries a later time, so the numbers do not always rise in the order the events arrive.
 
@@ -99,6 +101,8 @@
 - **The broker installs SDK v0.9.37 (#1026).** `domainBroker.meshSdkVersion` moves from `v0.9.35` to `v0.9.37` with every engine's pin. It is one value by construction: `tests/test_lock_coherence.py` refuses a broker on another version. No other chart value changes.
 
 - **The generalist fallback hears the router's reason, verbatim** (Lane 74, #1023). The reason is logged as a hash prefix and a length only.
+
+- **The canvas's lineage read goes through the SDK** (sdk-linux, #1028; saf's rulings of 2026-12-31). BEHAVIOUR CHANGE. `/lineage_by_platform` and `/lineage_edges` read through the SDK's `MeshCatalogue`. A failed lineage read now answers with an `error` (`lineage_unavailable`) instead of an empty list, and a no on the gate's second ask gives the route's own denied reply. **Roll only together with cortex-ui #92** (`25728b8f`), which shows such an `error` to the person as a failure; without it the canvas cannot tell a failed read from "no lineage".
 
 - **The scope bind keeps the lot's list when the spoken value is not in it** (Lane 74, #1015). BEHAVIOUR CHANGE. It decides row C-5 of the thirty-run bins.
 
