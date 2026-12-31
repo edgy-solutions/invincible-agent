@@ -446,6 +446,11 @@ except ImportError:  # pragma: no cover
         RunGivenUp, RunSettings, add_cancel_handler, begin_run, run_engine)
 
 try:  # pragma: no cover - import path differs by runtime
+    from utils.failure_text import sha8 as _sha8
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.failure_text import sha8 as _sha8
+
+try:  # pragma: no cover - import path differs by runtime
     from utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, refusal_body
     from utils.model_generations import GenerationRecordingClient
 except ImportError:  # pragma: no cover
@@ -824,6 +829,20 @@ async def analyze(ctx: Context, request: dict) -> dict:
     fallback_reason = request.get("fallback_reason") or ""
     fallback_score = request.get("fallback_score")
     rejected_verb_iri = request.get("rejected_verb_iri") or ""
+    # The router's own reason and Engine O's sentence, carried verbatim beside the ADR-0008
+    # category (fault i, part a). READ AND LOGGED ONLY: the preamble still keys on
+    # `fallback_reason`, so the prompt is unchanged by their arrival.
+    # The message repeats what the caller typed, so the log carries only its sha8 and length,
+    # as Engine O's own log does (tests/security/test_engine_o_logs_a_hash_of_what_the_caller_typed.py).
+    router_reason = request.get("router_reason")
+    router_message = request.get("router_message")
+    if fallback_reason:
+        logger.info(
+            "generalist fallback hears the router: fallback_reason=%s router_reason=%s "
+            "router_message sha8=%s len=%d",
+            fallback_reason, router_reason,
+            _sha8(str(router_message or "")), len(str(router_message or "")),
+        )
 
     # ADR-0017 routing context: the router passes back the verb IRI it
     # matched (e.g. "mesh:lookupOwnership", "mesh:traceLineage"). This
