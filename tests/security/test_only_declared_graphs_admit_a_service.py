@@ -440,6 +440,7 @@ def _operations(g: Neo4jGraph) -> dict:
         "ancestors_batch": lambda i: g.ancestors_batch(i, [CLASS_X], max_hops=5),
         "not_offered": lambda i: g.not_offered(i),
         "labels_for": lambda i: g.labels_for(i, [CLASS_X]),
+        "classes_named": lambda i: g.classes_named(i, [CLASS_X]),
         "classes_with_a_verb": lambda i: g.classes_with_a_verb(i, ["D"]),
         "providers_for": lambda i: g.providers_for(i, "mesh:v"),
         "registry": lambda i: g.registry(i),
@@ -453,7 +454,7 @@ def _operations(g: Neo4jGraph) -> dict:
 
 @pytest.mark.parametrize("admitted", [
     (), ("not_offered",), m._SCHEMA_READS, MESH_GRAPH_SERVICE_READS,
-], ids=["none", "one", "engine-o", "all-seven"])
+], ids=["none", "one", "engine-o", "all-eight"])
 def test_a_graph_admits_a_service_to_the_reads_it_names_and_no_others(admitted):
     store = _Store(rows=[])
     ops = _operations(Neo4jGraph(driver=store, service_reads=admitted))

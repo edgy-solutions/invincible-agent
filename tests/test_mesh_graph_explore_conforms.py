@@ -43,8 +43,9 @@ NODES = {
     "hub": (["Dom", "Portfolio"], {"uri": "hub", "label": "Hub"}),
     **{t: (["Dom", "Task"], {"uri": t, "label": t}) for t in TASKS},
     "secret": (["Dom", "Task"], {"uri": "secret", "label": "secret"}),
+    "pier": (["Dom", "Portfolio"], {"uri": "pier", "label": "Pier"}),  # two hops from the hub
 }
-EDGES = [("hub", "HOLDS", "apollo"), ("zephyr", "PART_OF", "hub")]
+EDGES = [("hub", "HOLDS", "apollo"), ("zephyr", "PART_OF", "hub"), ("apollo", "USES", "pier")]
 HIDDEN = {"zephyr", "secret"}
 
 _MATCHING = re.compile(
@@ -73,6 +74,10 @@ class _Store:
     def session(self, **config):
         self.modes.append(config)
         return self
+
+    def read_only(self):
+        """Per session opened, whether it was read-only: the SDK check's hook."""
+        return [m == {"default_access_mode": "READ"} for m in self.modes]
 
     def begin_transaction(self):
         if self.open_raises:
@@ -133,7 +138,8 @@ def _fixture() -> ExploreFixture:
     return ExploreFixture(
         label="Program", visible_uri="apollo", hidden_uri="zephyr", hub_uri="hub",
         absent_uri="never", visible_name="apol", hidden_name="ZEPH", empty_name="nothing",
-        reader=ALICE, full_reader=BOB, crowded_label="Task", crowded_readable=len(TASKS))
+        reader=ALICE, full_reader=BOB, crowded_label="Task", crowded_readable=len(TASKS),
+        far_uri="pier")
 
 
 def _uris(result):
@@ -149,18 +155,20 @@ def _counts(audit):
 
 @pytest.mark.parametrize("scope", ["Dom", None])
 def test_it_keeps_the_sdks_contract(scope):
-    audit: list = []
-    check_graph_explore_contract(explore=_explore(audit=audit, scope_label=scope),
-                                 fixture=_fixture(), read_audit=lambda: list(audit))
+    store, audit = _Store(), []
+    check_graph_explore_contract(explore=_explore(store, audit=audit, scope_label=scope),
+                                 fixture=_fixture(), read_audit=lambda: list(audit),
+                                 read_only_transactions=store.read_only)
 
 
 def test_the_sdks_check_fails_when_the_gate_admits_everyone():
     """Control: the check above can fail."""
-    audit: list = []
+    store, audit = _Store(), []
     with pytest.raises(ConformanceFailure, match="C1"):
         check_graph_explore_contract(
-            explore=_explore(audit=audit, may_read=lambda who, uris: uris), fixture=_fixture(),
-            read_audit=lambda: list(audit))
+            explore=_explore(store, audit=audit, may_read=lambda who, uris: uris),
+            fixture=_fixture(), read_audit=lambda: list(audit),
+            read_only_transactions=store.read_only)
 
 
 def test_it_is_a_MeshGraphExplore_with_the_sdks_signatures():
