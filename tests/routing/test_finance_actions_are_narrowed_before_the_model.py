@@ -376,3 +376,76 @@ async def test_with_the_flag_on_the_model_is_still_asked_once_over_the_narrowed_
     assert endpoint.calls == 1, "narrowing never answers in the model's place"
     assert set(endpoint.enums[-1]) - {"UNKNOWN"} == {"mesh:finA", "mesh:finB", EXPLAIN}
     assert "UNKNOWN" in endpoint.enums[-1]
+
+
+# ---------------------------------------------------------------------------------------------
+# rev-d's change (2026-12-31, via the architect): no question in the repo's own finance tests may
+# lose its right action with the switch on. The fixtures are read here, not copied, so a question
+# added to them later is checked too.
+# ---------------------------------------------------------------------------------------------
+import yaml  # noqa: E402
+
+QUESTION_FILES = ("tests/routing/fixtures/the_28_routes.yaml",
+                  "tests/eval/question_sets/baseline-563.yaml",
+                  "tests/eval/question_sets/multi_part.yaml",
+                  "tests/eval/question_sets/examples.yaml")
+#: Questions in .py tests, with the action each expects. test_classify_route.py's four finance
+#: cases, and the which-program test's bare question.
+PY_QUESTIONS = (
+    ("test_classify_route", "why are we over budget on this program", {"finVarianceAnalysis"}),
+    ("test_classify_route", "how fast are we spending", {"finBurnRate"}),
+    ("test_classify_route", "how much funding is obligated", {"finFundingStatus"}),
+    ("test_classify_route", "give me a brief on how this program is doing", {"finProgramBrief"}),
+    ("test_a_question_that_names_no_program_asks_which_one", "what is the EAC", {"finEacCalculation"}),
+)
+
+
+def _repo_questions(names):
+    out = []
+    for f in QUESTION_FILES:
+        doc = yaml.safe_load((_REPO / f).read_text(encoding="utf-8")) or []
+        for item in (doc["rows"] if isinstance(doc, dict) else doc):
+            if not isinstance(item, dict) or "question" not in item:
+                continue
+            e = item.get("expect") or {}
+            verbs = [e.get("verb_iri"), (item.get("recorded") or {}).get("verb_iri"),
+                     item.get("control_verb")] + [a.get("verb_iri") for a in e.get("actions") or []]
+            want = {n.local_name(v) for v in verbs if v} & names
+            if want:
+                out.append((f"{Path(f).name}:{item.get('id')}", item["question"], want))
+    return out + list(PY_QUESTIONS)
+
+
+def test_no_repo_finance_question_loses_its_right_action_with_the_switch_on(finance):
+    cases = _repo_questions(_names(finance))
+    # 114 rows from the fixtures on 2026-12-31, plus the five above. A floor, so a renamed key
+    # cannot make this read nothing and pass.
+    assert len(cases) >= 110, len(cases)
+    lost = []
+    for where, q, want in cases:
+        got = n.narrow(q, finance + OTHER, subject_resolved=True)
+        missing = want - _names(got.offered)
+        if missing:
+            lost.append((where, q, sorted(missing), got.reason, got.kept))
+    assert lost == [], "\n".join(map(repr, lost))
+
+
+def test_CONTROL_without_the_says_more_guard_repo_questions_lose_their_action(finance, monkeypatch):
+    """The guard is what holds the seal above: lift it and the five measured losses come back."""
+    monkeypatch.setattr(n, "MAX_UNSAID", 10**6)
+    lost = set()
+    for where, q, want in _repo_questions(_names(finance)):
+        if want - _names(n.narrow(q, finance + OTHER, subject_resolved=True).offered):
+            lost.add(where)
+    assert {"multi_part.yaml:mp-F2", "multi_part.yaml:mp-F3", "multi_part.yaml:mp-F4"} <= lost, lost
+    assert any("finFlowEacVariance" in w for w in lost), lost
+
+
+def test_a_question_that_says_more_than_its_phrases_gives_the_full_list():
+    rows = [_fin("finA", syn=["burn rate"], desc="see finB"), _fin("finB"), _fin("finC")] + OTHER
+    long_q = "what is the burn rate " + " ".join(f"w{i}" for i in range(n.MAX_UNSAID + 1))
+    got = n.narrow(long_q, rows, subject_resolved=True)
+    assert (got.reason, got.kept, got.offered) == ("says_more", (), rows)
+    # Control: at the bound it narrows, and stop words never count against it.
+    at = "what is the burn rate " + " ".join(f"w{i}" for i in range(n.MAX_UNSAID)) + " for the of us"
+    assert n.narrow(at, rows, subject_resolved=True).reason == "phrase"

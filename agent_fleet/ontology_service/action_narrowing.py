@@ -20,6 +20,16 @@ explain, another domain's action - passes through untouched and is always offere
 
 THE GUARDS, each of which returns the FULL list unchanged:
   - nothing kept;
+  - the question says more than its phrases: more than `MAX_UNSAID` of its words lie outside every
+    matched phrase and outside `STOP_WORDS`. A phrase in a long question shows its owner is wanted,
+    not that every other action is unwanted ("which period peaked" in a burn-rate question names
+    finCalendarPeriods; "performance index" in a cost-at-completion question names
+    finPerformanceIndices). The bound was set on 2026-12-31 against the 114 finance rows (87
+    distinct questions) of the repo's own tests. Without it five lost their right action, and
+    each of those left 7 or more such words (the program's name counts, as it must: this module
+    cannot know it). The bound sits two words under the smallest loss. It also gives the full list
+    to six questions that would have narrowed correctly, leaving 6 to 16 words. That is the safe
+    direction, and it is the price of the margin;
   - exactly one kept, which has no link either way: one lone survivor counts as nothing found (3);
   - more than `MAX_KEPT` kept.
 
@@ -28,7 +38,8 @@ and every kept action is registered against a subject class (has an `input_uri`)
 reading for the caller, not an answer; this module asks nothing.
 
 What does not count, said once (6): NO shared word counts on its own. Only a whole declared phrase
-keeps an action. The page's content-word fallback (a word shared with a phrase, less a stop list)
+keeps an action. The words in `STOP_WORDS` play one part only: they are not counted as words the
+question says beyond its phrases. They never keep an action. The page's content-word fallback (a word shared with a phrase, less a stop list)
 was built and measured on 2026-12-31 and dropped: on a rewording with no declared phrase ("what
 will NP-MERIDIAN end up costing in total") it kept finDrillRows on the word "up" and cut
 finEacCalculation, the right action. A question that uses no declared phrase is therefore not
@@ -48,6 +59,14 @@ DEFAULT_DOMAINS = ("PROGRAM_FINANCE",)
 
 #: More kept than this and the narrowing gives the full list back (the page's bound).
 MAX_KEPT = 12
+#: More of the question's words outside its matched phrases than this, and it says more than they do.
+MAX_UNSAID = 5
+#: (6) Question glue. Not counted against `MAX_UNSAID`; never a reason to keep an action.
+STOP_WORDS = frozenset("""
+    a an and are at be by can could did do does for from get give has have how i in is it its list
+    me much many of on or our please program project show should tell that the their there this to
+    us was we were what when where which who why will with would you
+""".split())
 
 #: (5) A neighbour for each of the four actions that had no link either way on 2026-12-28. Each
 #: pair is the action whose answer sits beside it:
@@ -119,7 +138,7 @@ class Narrowing:
     offered: list[dict]
     #: Local names of the narrowed-domain actions kept; empty on every guard.
     kept: tuple[str, ...]
-    #: phrase | nothing_found | lone_without_link | too_many | nothing_to_narrow
+    #: phrase | nothing_found | says_more | lone_without_link | too_many | nothing_to_narrow
     reason: str
     #: (2) True only when the subject is unresolved and every kept action needs one.
     ask_subject: bool = False
@@ -146,6 +165,9 @@ def narrow(query: str, rows: list[dict], *, subject_resolved: bool,
                    for p in hs)}
     if not kept:
         return Narrowing(list(rows), (), "nothing_found")
+    said = {w for hs in hits.values() for p in hs for w in p.split()}
+    if len([w for w in q.split() if w not in said and w not in STOP_WORDS]) > MAX_UNSAID:
+        return Narrowing(list(rows), (), "says_more")
 
     linked = links(scoped)
     kept |= {n for v in list(kept) for n in linked.get(v, ())}
