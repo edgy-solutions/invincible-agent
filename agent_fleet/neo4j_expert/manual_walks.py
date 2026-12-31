@@ -34,7 +34,8 @@ BEFORE THE SWITCH GOES ON:
   3. The review ledger is read here. Until then a piece that needs review is withheld (see
      `_ledger_status`).
   4. The person the walk reads for is the verified caller.
-  5. Every warning a module has is present: the reader checks it, and refuses the module whole if not.
+  5. Every warning a module has is present: the reader checks it against the number the module holds,
+     and refuses the module whole if they differ. With no number the answer says it was not checked.
   6. Whoever shows `summary` shows `notice` beside it, with a test that fails if it does not.
   7. Passages are searched within what the person may read.
   8. A stored review mark wins on a passage, as it does on a piece.
@@ -57,7 +58,7 @@ try:
     from service import _can_read_document
     from tools import get_neo4j_driver, read_rows
     from utils.failure_text import failure
-    from utils.fixed_walks import ASPECTS, Gate, Piece, StepView, WalkResult, walk
+    from utils.fixed_walks import ASPECTS, ATTACHES_TO, Gate, Piece, StepView, WalkResult, walk
     from utils.markup_sources import markup_source
     from utils.module_graph import DataModuleGraph
     from utils.piece_graph import NOT_REQUIRED, Neo4jPieceGraph, PieceReadFailed, PieceShapeError
@@ -66,7 +67,7 @@ except ImportError:
     from agent_fleet.neo4j_expert.service import _can_read_document
     from agent_fleet.neo4j_expert.tools import get_neo4j_driver, read_rows
     from agent_fleet.utils.failure_text import failure
-    from agent_fleet.utils.fixed_walks import ASPECTS, Gate, Piece, StepView, WalkResult, walk
+    from agent_fleet.utils.fixed_walks import ASPECTS, ATTACHES_TO, Gate, Piece, StepView, WalkResult, walk
     from agent_fleet.utils.markup_sources import markup_source
     from agent_fleet.utils.module_graph import DataModuleGraph
     from agent_fleet.utils.piece_graph import (
@@ -113,6 +114,8 @@ MODULE_NOTES = {
     "contents": [_FROM_MARKUP, _INSIDE_STEPS, _WHOLE_PROCEDURE, _NO_ISOLATION,
                  "Figures, parts and the other modules it refers to are not listed."],
 }
+#: Said of a walk that read warnings where nothing stored says how many there are, found any or not.
+WARNINGS_UNCHECKED = "It could not be confirmed that every warning is shown here."
 
 
 class ManualWalkRequest(BaseModel):
@@ -132,7 +135,12 @@ class _EntriesFirst:
         self._pieces, self._modules = Neo4jPieceGraph(**reader), DataModuleGraph(**reader)
         self._entry_ids, self._ask = entry_ids, ask
         self._entries: dict[str, Piece | None] = {}
-        self.opened = False
+        self.opened = self._read_warnings = False
+
+    @property
+    def warnings_unchecked(self) -> bool:
+        """Were warnings read, with no stored number to hold them to? None is read for a `Piece`."""
+        return self._read_warnings and self._entry_ids[0] not in self._modules.counted
 
     def get(self, piece_id: str) -> Piece | None:
         if not self._entries:
@@ -157,6 +165,7 @@ class _EntriesFirst:
         return self._reader(self._entry_ids[0]).out(piece_id, relation) if self.opened else []
 
     def into(self, piece_id: str, relation: str) -> list[Piece]:
+        self._read_warnings |= self.opened and relation == ATTACHES_TO
         return self._reader(self._entry_ids[0]).into(piece_id, relation) if self.opened else []
 
 
@@ -201,8 +210,10 @@ def _ledger_status(piece: Piece) -> None:
         raise LookupError("no review ledger is read here yet")
 
 
-def _reply(result: WalkResult, entries: list[Piece]) -> dict:
+def _reply(result: WalkResult, entries: list[Piece], warnings_unchecked: bool) -> dict:
     notes = list(MODULE_NOTES.get(result.aspect, ())) if any(map(markup_source, result.entries)) else []
+    if warnings_unchecked:
+        notes.append(WARNINGS_UNCHECKED)
     return {
         "aspect": result.aspect,
         "entries": list(result.entries),
@@ -238,8 +249,8 @@ def manual_walk(request: ManualWalkRequest) -> dict:
 
     times, outcome, pieces = _Times(), "failed", 0
     try:
-        result, entries = _walked(request, caller, times)
-        reply = _reply(result, entries)
+        result, entries, unchecked = _walked(request, caller, times)
+        reply = _reply(result, entries, unchecked)
         outcome, pieces = "served", len(result.pieces)
         return reply
     except HTTPException as exc:
@@ -319,13 +330,14 @@ def askable(ids: list[str]) -> bool:
     return all(_ASKABLE.fullmatch(i) for i in ids)
 
 
-def _walked(request: ManualWalkRequest, caller: str, times: _Times) -> tuple[WalkResult, list[Piece]]:
+def _walked(request: ManualWalkRequest, caller: str, times: _Times) -> tuple[WalkResult, list[Piece], bool]:
     with Reading(caller, times) as reading:
         return walked(reading, request.aspect, request.entry_ids)
 
 
-def walked(reading: Reading, aspect: str, ids: list[str]) -> tuple[WalkResult, list[Piece]]:
-    result, entries = None, []
+def walked(reading: Reading, aspect: str, ids: list[str]) -> tuple[WalkResult, list[Piece], bool]:
+    """The walk, the entries it started from, and whether its warnings could not be checked."""
+    result, entries, unchecked = None, [], False
     with outages(reading):
         # an id, an aspect or an entry that is not taken is refused below, in the one form
         if askable(ids):
@@ -334,6 +346,7 @@ def walked(reading: Reading, aspect: str, ids: list[str]) -> tuple[WalkResult, l
                 graph.opened = True
                 result = walk(aspect, ids, graph, reading.gate)
                 entries = [graph.get(i) for i in ids]  # read already, and admitted
+                unchecked = graph.warnings_unchecked
     if result is None:
         raise HTTPException(status_code=404, detail=REFUSED)
-    return result, entries
+    return result, entries, unchecked

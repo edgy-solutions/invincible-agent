@@ -379,3 +379,50 @@ def test_the_flag_is_off_unless_it_is_set(monkeypatch, capsys, raw, on):
     spec.loader.exec_module(fresh)
     assert fresh.MANUAL_SEARCH_VIA_MESH is on
     assert f"manual search: {'MESH' if on else 'DIRECT'}" in capsys.readouterr().out
+
+
+# the ranking that leaves chunks out by id ----------------------------------------------------------------
+
+
+def _rank(store, domain="M"):
+    return ms.ranking(store, collection_name="Chunks", domain_label=domain, query="q")
+
+
+@BOTH
+def test_a_ranking_names_what_it_leaves_out_and_embeds_once(monkeypatch, on):
+    asked = []
+    monkeypatch.setattr(ms, "embed_query", lambda t: asked.append(t) or list(VECTOR))
+    monkeypatch.setattr(ms, "MANUAL_SEARCH_VIA_MESH", on)
+    store = _Store()
+    rank = _rank(store)
+    assert len(rank(2)) == 2
+    rank(1000, ["11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"])
+    first, then = store.sent
+    domain = ("Equal", "domain", "M")
+    assert (first["kind"], first["limit"], _rendered(first["filters"])) == ("near_vector", 2, domain)
+    assert (then["kind"], then["limit"]) == ("near_vector", 1000)
+    assert _rendered(then["filters"]) == frozenset({
+        domain, ("NotEqual", "_id", "11111111-1111-1111-1111-111111111111"),
+        ("NotEqual", "_id", "22222222-2222-2222-2222-222222222222")})
+    assert asked == ["q"] and first["near_vector"] == then["near_vector"] == list(VECTOR)
+
+
+def test_a_ranking_whose_question_does_not_embed_is_by_words_each_time(monkeypatch):
+    tries = []
+
+    def lost(_t):
+        tries.append(1)
+        raise RuntimeError("the gateway is down")
+    monkeypatch.setattr(ms, "embed_query", lost)
+    store = _Store()
+    rank = _rank(store)
+    rank(3)
+    rank(3, ["11111111-1111-1111-1111-111111111111"])
+    assert [s["kind"] for s in store.sent] == ["bm25", "bm25"] and tries == [1]
+    assert ("NotEqual", "_id", "11111111-1111-1111-1111-111111111111") in _rendered(store.sent[1]["filters"])
+
+
+@pytest.mark.parametrize("domain", ["", "_", "__-"])
+def test_a_ranking_in_a_domain_with_no_name_asks_nothing(domain):
+    store = _Store()
+    assert _rank(store, domain)(3) == [] and store.sent == []

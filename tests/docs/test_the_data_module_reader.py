@@ -43,7 +43,7 @@ def _import(path):
         if p == rdflib.RDF.type:
             node["labels"].add(_local(o))
         elif isinstance(o, rdflib.Literal):
-            node[_local(p)] = str(o)
+            node[_local(p)] = o.toPython() if o.datatype == rdflib.XSD.integer else str(o)
         else:
             nodes.setdefault(str(o), {"uri": str(o), "labels": {"Resource"}})
             edges.append((str(s), _local(p), str(o)))
@@ -264,6 +264,61 @@ def test_the_answer_never_calls_a_piece_reviewed(manual):
             r = manual.ask(aspect, module)
             assert r.status_code == 200 and r.json()["notes"][0] == mw._FROM_MARKUP
             assert not re.search(r"review|approv|check", r.text, re.I)
+
+
+# ── the number of warnings ─────────────────────────────────────────────────────────────────────
+
+def _warned(s, more=0, count=None):
+    """REMOVE with `more` warnings beside its own, and the number it says it has."""
+    own = of(s, REMOVE, "hasWarningNode")
+    for n in range(2, 2 + more):
+        s.nodes[own[:-1] + str(n)] = {**s.nodes[own], "uri": own[:-1] + str(n), "hasWarningText": f"Warning {n}."}
+        s.edges.append((REMOVE, "hasWarningNode", own[:-1] + str(n)))
+    if count is not None:
+        s.nodes[REMOVE]["hasWarningCount"] = count
+
+
+def _unwarned(s):
+    s.edges.remove((REMOVE, "hasWarningNode", of(s, REMOVE, "hasWarningNode")))
+    del s.nodes[REMOVE]["hasWarning"]
+
+
+@pytest.mark.parametrize("aspect", ASPECTS)
+@pytest.mark.parametrize("more", [0, 2])
+def test_with_no_number_the_warnings_are_served_and_one_line_says_so(manual, aspect, more):
+    _warned(manual.store, more)
+    r = manual.ask(aspect, REMOVE)
+    assert r.status_code == 200 and kinds(r).count("warning") == 1 + more
+    assert r.json()["notes"] == [*mw.MODULE_NOTES[aspect], mw.WARNINGS_UNCHECKED]
+    assert r.json()["answer"]["summary"].count(mw.WARNINGS_UNCHECKED) == 1
+
+
+@pytest.mark.parametrize("aspect", ASPECTS)
+@pytest.mark.parametrize("more", [0, 2])
+def test_with_the_right_number_the_line_is_gone_and_nothing_is_claimed(manual, aspect, more):
+    _warned(manual.store, more, count=1 + more)
+    r = manual.ask(aspect, REMOVE)
+    assert r.status_code == 200 and kinds(r).count("warning") == 1 + more
+    assert r.json()["notes"] == mw.MODULE_NOTES[aspect]
+
+
+@pytest.mark.parametrize("aspect", ASPECTS)
+@pytest.mark.parametrize("count", [0, 2, 4, -3, True, "3", 3.0, [3]], ids=repr)
+def test_another_number_refuses_the_module_whole(manual, aspect, count):
+    _warned(manual.store, 2, count=count)
+    r = manual.ask(aspect, REMOVE)
+    assert (r.status_code, r.json()) == (503, {"detail": mw.STORE_OUT})
+
+
+@pytest.mark.parametrize("aspect", ASPECTS)
+def test_none_found_is_the_same_none_with_a_nought_and_unconfirmed_without(manual, aspect):
+    _unwarned(manual.store)
+    assert mw.WARNINGS_UNCHECKED in manual.ask(aspect, REMOVE).json()["notes"]
+    manual.store.nodes[REMOVE]["hasWarningCount"] = 0
+    r = manual.ask(aspect, REMOVE)
+    assert r.status_code == 200 and mw.WARNINGS_UNCHECKED not in r.json()["notes"]
+    manual.store.nodes[REMOVE]["hasWarningCount"] = 1
+    assert manual.ask(aspect, REMOVE).status_code == 503
 
 
 # ── a store that cannot be trusted ─────────────────────────────────────────────────────────────

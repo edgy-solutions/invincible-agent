@@ -23,6 +23,10 @@ tests/test_engine_e_manual_search_via_mesh.py:
      fixed sentence and the error's type. OFF, the value goes to the store's client as it is.
   9. An empty list as a filter value finds nothing, and no search runs: "one of these" with no values.
      OFF, the store's client refuses an empty list, so the search is an error.
+
+`ranking` is the engine's own query on both settings of the flag, for the passages shown to a person as
+they are: it names the chunks a search leaves out, by their store ids, which the fleet's reader does
+not take.
 """
 from __future__ import annotations
 
@@ -67,26 +71,58 @@ class ManualSearchFailed(RuntimeError):
     """The mesh form got no answer. Its text says which kind, and nothing the store said."""
 
 
-def _direct(client, collection_name: str, domain_label: str, query: str, metadata_filters) -> list:
-    """The engine's own query, moved here unchanged from the tool's body."""
+def _direct(client, collection_name: str, domain_label: str, query: str, metadata_filters, *,
+            limit: int = LIMIT, without=(), embed=None) -> list:
+    """The engine's own query. `without` names the chunks it leaves out, by their ids in the store."""
     collection = client.collections.get(collection_name)
     # Strict domain segregation, AND-ed with whatever the caller filters on.
     final_filter = wvc.query.Filter.by_property("domain").equal(domain_label)
     if metadata_filters and isinstance(metadata_filters, dict):
         final_filter = wvc.query.Filter.all_of([final_filter] + [
             wvc.query.Filter.by_property(key).equal(value) for key, value in metadata_filters.items()])
+    if without:
+        # One by one, and by id: any property of a chunk is matched by its words, so a filter on one
+        # could leave out more than it names.
+        final_filter = wvc.query.Filter.all_of(
+            [final_filter] + [wvc.query.Filter.by_id().not_equal(i) for i in without])
     asked = wvc.query.MetadataQuery(score=True, certainty=True, distance=True)
     # The vector comes from embed_query (the gateway's /embeddings), not from the store's own
     # near_text vectorizer, which points at a host the cluster cannot reach.
     try:
         response = collection.query.near_vector(
-            near_vector=embed_query(query), limit=LIMIT, filters=final_filter, return_metadata=asked)
+            near_vector=(embed or embed_query)(query), limit=limit, filters=final_filter, return_metadata=asked)
     except Exception as embed_err:
         print("embed_query failed in Engine E; BM25 fallback: "
               f"{failure(embed_err, 'LLM_BASE_URL', 'WEAVIATE_HTTP_HOST')}")
         response = collection.query.bm25(
-            query=query, limit=LIMIT, filters=final_filter, return_metadata=asked)
+            query=query, limit=limit, filters=final_filter, return_metadata=asked)
     return list(response.objects)
+
+
+def ranking(client, *, collection_name: str, domain_label: str, query: str):
+    """`rank(limit, without)`: this question's nearest chunks, UNGATED, with `without` left out by the store.
+
+    The question is embedded once however often it ranks, and a failure to embed it is kept too.
+    """
+    kept: list = []
+
+    def embed(text: str):
+        if not kept:
+            try:
+                kept.append(embed_query(text))
+            except Exception as lost:  # noqa: BLE001 - `_direct` searches by words, each time
+                kept.append(lost)
+        if isinstance(kept[0], Exception):
+            raise kept[0]
+        return kept[0]
+
+    def rank(limit: int, without=()) -> list:
+        if not any(c.isalnum() for c in domain_label):  # as `_via_mesh`: a name no chunk has
+            return []
+        return _direct(client, collection_name, domain_label, query, None,
+                       limit=limit, without=without, embed=embed)
+
+    return rank
 
 
 def _hit(row: dict[str, Any]) -> SimpleNamespace:
