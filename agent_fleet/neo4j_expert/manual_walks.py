@@ -34,6 +34,7 @@ BEFORE THE SWITCH GOES ON:
   3. The review ledger is read here. Until then a piece that needs review is withheld (see
      `_ledger_status`).
   4. The person the walk reads for is the verified caller.
+  5. Every warning a module has is present: the reader checks it, and refuses the module whole if not.
 Pieces come in file order. Precedence between documents is page B's step 4 and is not applied.
 """
 from __future__ import annotations
