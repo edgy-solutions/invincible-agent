@@ -67,7 +67,8 @@ def test_immutability_is_an_EXECUTABLE_refusal_not_a_comment():
         "the decision-record writer deletes before inserting — that is the mutable-state "
         "pattern applied to evidence, and it silently rewrites history"
     )
-    assert "INSERT DATA" in _HANDLER
+    # `_write_graph` appends unless it is told which properties to replace.
+    assert "_write_graph(" in _HANDLER and "predicates" not in _HANDLER
 
 
 def test_an_identical_re_emit_is_not_an_error():

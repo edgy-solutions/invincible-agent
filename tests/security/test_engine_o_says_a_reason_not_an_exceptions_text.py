@@ -49,9 +49,11 @@ ALLOWED = {"failure", "failure_reason", "read_failure", "read_reason", "type", "
 CARRIERS = {
     ("main.py", "failed"), ("mesh_ontology.py", "failed"), ("mesh_ontology.py", "unreachable"),
     ("mesh_ontology.py", "_Unreachable"), ("where_used.py", "DatasetRefused"),
+    ("graph_writes.py", "stop"),  # kept as it is, and raised again by `write`
 }
 #: `rows_or_refuse` moves a result's detail into the exception its callers catch.
-DETAIL_CARRIERS = {("read_outcome.py", "rows_or_refuse")}
+#: `_status_code` takes three digits out of it and nothing else.
+DETAIL_CARRIERS = {("read_outcome.py", "rows_or_refuse"), ("graph_writes.py", "_status_code")}
 #: THE ONE REPLY that repeats an exception's text: what is wrong with the caller's own parameters,
 #: which the caller needs to correct the request. Held below to say nothing read from a store or file.
 PARAMETER_REPLY = "build_selects"

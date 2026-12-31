@@ -96,7 +96,7 @@ def jena_posture(env: Mapping[str, str]) -> JenaPosture:
     # correct in the deployed configuration, and that is exactly what made it dangerous: it works,
     # so nobody looks, and it is one chart edit away from POSTing updates at a query endpoint.
     # An undeclared update endpoint now makes the write path REFUSE BY NAME (main.py's
-    # `_execute_sparql_update`) rather than silently substitute. Declared in the chart since
+    # `_write_graph`) rather than silently substitute. Declared in the chart since
     # 0.3.73 — `configmap.yaml` and `values-sandbox.yaml`.
     #
     # THE COST OF DECLARING RATHER THAN DERIVING, so the trade is on the record: the substitution
