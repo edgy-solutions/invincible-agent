@@ -14,6 +14,7 @@ Environment variables:
 from __future__ import annotations
 
 import asyncio
+import unicodedata
 import os
 import logging
 import difflib
@@ -34,9 +35,9 @@ try:  # pragma: no cover - import path differs by runtime
 except ImportError:  # pragma: no cover
     from agent_fleet.utils.pdp_answer import decision_answer
 try:  # pragma: no cover - import path differs by runtime
-    from utils.failure_text import account, failure, failure_reason, read_failure, sha8  # type: ignore[no-redef]
+    from utils.failure_text import _NOT_A_PERSON, account, failure, failure_reason, read_failure, sha8  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
-    from agent_fleet.utils.failure_text import account, failure, failure_reason, read_failure, sha8
+    from agent_fleet.utils.failure_text import _NOT_A_PERSON, account, failure, failure_reason, read_failure, sha8
 try:  # pragma: no cover - import path differs by runtime
     from utils.mesh_catalogue import DataHubCatalogue  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
@@ -597,9 +598,10 @@ class LineageEdgesRequest(BaseModel):
 
 
 def _person(caller_email: str) -> Optional[Initiator]:
-    """The person a request names, or None: lineage is read for a person only."""
-    name = (caller_email or "").strip()
-    if not name or name.lower().startswith(("svc:", "pipeline:")):
+    """The person a request names, or None: lineage is read for a person only. The name is the
+    request's own statement, read by engine O's rule for one (`caller_binding._is_stated_person`)."""
+    if not caller_email or caller_email.casefold().startswith(_NOT_A_PERSON) or any(
+            c.isspace() or unicodedata.category(c).startswith("C") for c in caller_email):
         return None
     return Initiator(subject=caller_email, kind="person")
 
@@ -607,19 +609,22 @@ def _person(caller_email: str) -> Optional[Initiator]:
 async def _ask_catalogue(
     who: Initiator, entitled_domains: List[str], timeout: float,
     read: Callable[[DataHubCatalogue], MeshResult],
-) -> MeshResult:
-    """One catalogue read for `who`, in a worker thread. The gate is asked for this read, whatever
-    the route's own check said, and an authorizer that cannot answer raises its 503 from here."""
-    allowed = (await _domain_view_gate(who.subject, entitled_domains))[0]
+) -> tuple[Optional[MeshResult], str]:
+    """One catalogue read for `who`, in a worker thread, and the gate's basis. The gate is asked for
+    this read, whatever the route's own check said. If it says no there is no result, and the route
+    gives its denied reply; an authorizer that cannot answer raises its 503 from here."""
+    allowed, basis = await _domain_view_gate(who.subject, entitled_domains)
+    if not allowed:
+        return None, basis
 
     def ask() -> MeshResult:
         with httpx.Client(timeout=timeout) as client:
             return read(DataHubCatalogue(
                 address=DATAHUB_GMS_URL, token=DATAHUB_TOKEN, client=client,
-                may_view=lambda asked: allowed and asked == who,
+                may_view=lambda asked: asked == who,
                 min_score=RESOLVE_INSTANCE_MIN_SCORE,
             ))
-    return await asyncio.to_thread(ask)
+    return await asyncio.to_thread(ask), basis
 
 
 @app.post("/lineage_edges")
@@ -631,15 +636,17 @@ async def lineage_edges(req: LineageEdgesRequest) -> dict:
     # SAME gate as query_metadata (lineage = catalog metadata → domain can_view).
     entitled = [d.upper() for d in (req.entitled_domains or [])]
     who = _person(req.caller_email)
-    allowed = who is not None and (
-        await _domain_view_gate(req.caller_email, req.entitled_domains))[0]
-    if not allowed:
+
+    def denied() -> dict:
         logging.warning(
             "LINEAGE_EDGES DENIED: caller=%s entitled=%s",
             account(req.caller_email),
             entitled,
         )
         return {"edges": []}  # honest empty — no lineage without entitlement
+
+    if who is None or not (await _domain_view_gate(req.caller_email, req.entitled_domains))[0]:
+        return denied()
 
     by_urn: Dict[str, List[str]] = {}
     for s in req.subjects:
@@ -649,8 +656,10 @@ async def lineage_edges(req: LineageEdgesRequest) -> dict:
     if len(urns) < 2:
         return {"edges": []}
 
-    result = await _ask_catalogue(
+    result, _ = await _ask_catalogue(
         who, req.entitled_domains, 10.0, lambda c: c.lineage_edges(who, urns))
+    if result is None:
+        return denied()
     if result.outcome in ("failed", "unreachable"):
         logging.warning("lineage_edges: the read failed for %d subjects: %s",
                         len(urns), read_failure(result, "DATAHUB_GMS_URL"))
@@ -707,13 +716,9 @@ async def lineage_by_platform(req: LineageByPlatformRequest) -> dict:
     dependency is recorded in the substrate runbook at the point it will
     break, not just here.
     """
-    who = _person(req.caller_email)
-    if who is None:
-        allowed, gate_basis = False, "no_person_in_request"
-    else:
-        allowed, gate_basis = await _domain_view_gate(req.caller_email, req.entitled_domains)
     requested = sorted({str(p).strip().lower() for p in (req.platforms or []) if str(p).strip()})
-    if not allowed:
+
+    def denied(gate_basis: str) -> dict:
         logging.warning(
             "LINEAGE_BY_PLATFORM DENIED (%s): served_domain=%s caller=%s",
             gate_basis, _ENGINE_D_SERVED_DOMAIN, account(req.caller_email),
@@ -727,9 +732,18 @@ async def lineage_by_platform(req: LineageByPlatformRequest) -> dict:
             "truncated": False, "access_denied": True, "gate_basis": gate_basis,
         }
 
-    read = await _ask_catalogue(
+    who = _person(req.caller_email)
+    if who is None:
+        return denied("no_person_in_request")
+    allowed, gate_basis = await _domain_view_gate(req.caller_email, req.entitled_domains)
+    if not allowed:
+        return denied(gate_basis)
+
+    read, gate_basis = await _ask_catalogue(
         who, req.entitled_domains, 30.0,
         lambda c: c.lineage_by_platform(who, req.subject_urn, platforms=req.platforms))
+    if read is None:
+        return denied(gate_basis)
     if read.outcome in ("failed", "unreachable"):
         logging.warning(
             "LINEAGE_BY_PLATFORM: scroll failed for subject sha8=%s: %s",

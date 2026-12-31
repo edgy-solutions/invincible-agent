@@ -21,7 +21,8 @@ from iagent_mesh import conformance
 from iagent_mesh.interfaces import Initiator
 
 from agent_fleet.datahub_wrapper import lineage_filter, main as wrapper
-from agent_fleet.utils import mesh_catalogue
+from agent_fleet.ontology_service import caller_binding
+from agent_fleet.utils import failure_text, mesh_catalogue
 from agent_fleet.utils.mesh_catalogue import DataHubCatalogue
 
 PERSON = Initiator(subject="reader@example.test", kind="person")
@@ -264,6 +265,15 @@ def test_only_datasets_are_asked_for_their_upstreams(hub):
     assert CHART not in [given["urn"] for _, given in hub.asked]
 
 
+def test_a_column_is_not_asked_for_upstreams_and_costs_no_edge(hub):
+    columns = [f"{A}.id", f"{A}.price(usd)"]
+    for column in columns:
+        hub.faults[column] = (500, {})
+    result = catalogue(hub).lineage_edges(PERSON, [*columns, A, B])
+    assert [(e.upstream, e.downstream) for e in result.rows] == [(A, B)]
+    assert sorted(given["urn"] for _, given in hub.asked) == [A, B]
+
+
 def test_the_walk_is_paged_filtered_and_bounded(hub, monkeypatch):
     monkeypatch.setattr(lineage_filter, "LINEAGE_MAX_HOP_DEPTH", 3)
     hub.walk = [[(A, 1)], [(CHART, 2), (C, 4)], [(ds("t", "Trino"), 3)]]
@@ -332,7 +342,7 @@ def post(hub, monkeypatch):
 
 SUBJECTS = [{"answer_id": "1", "urn": A}, {"answer_id": "2", "urn": B}, {"answer_id": "3", "urn": B},
             {"answer_id": "4", "urn": ""}]
-NOT_A_PERSON = ["", "  ", "svc:engine", "pipeline:nightly"]
+NOT_A_PERSON = ["", "  ", "svc:engine", "pipeline:nightly", "SVC:engine", " svc:engine"]
 
 
 def test_lineage_edges_answers_as_before(hub, post):
@@ -358,6 +368,12 @@ def test_lineage_by_platform_answers_as_before(hub, post):
         "access_denied": False}
 
 
+def test_lineage_by_platform_says_when_the_walk_was_cut(hub, post, monkeypatch):
+    monkeypatch.setattr(lineage_filter, "LINEAGE_SCROLL_MAX_ENTITIES", 1)
+    reply = post("/lineage_by_platform", subject_urn=B).json()
+    assert (reply["truncated"], [m["urn"] for m in reply["matches"]]) == (True, [A])
+
+
 def test_lineage_by_platform_says_when_the_walk_failed(hub, post):
     hub.faults["walk"] = httpx.ConnectError(SECRET_WORDS)
     reply = post("/lineage_by_platform", subject_urn=B).json()
@@ -378,22 +394,43 @@ def test_a_denied_caller_and_one_who_is_not_a_person_reach_no_store(hub, post, m
 
 @pytest.mark.parametrize(("path", "more"), [
     ("/lineage_edges", {"subjects": SUBJECTS}), ("/lineage_by_platform", {"subject_urn": B})])
-def test_the_gate_is_asked_again_for_the_read_itself(hub, post, monkeypatch, path, more):
+def test_the_gate_is_asked_again_and_a_no_is_the_routes_own_denial(
+        hub, post, monkeypatch, caplog, path, more):
+    said: list = []
     asks: list = []
-    second: list = []
 
     async def gate(who, domains):
         asks.append((who, domains))
-        if len(asks) == 2 and second[0] is None:
+        answer = said.pop(0)
+        if answer is None:
             raise HTTPException(status_code=503, detail="zq")
-        return (True if len(asks) == 1 else second[0]), "test"
+        return answer, "zq-basis"
     monkeypatch.setattr(wrapper, "_domain_view_gate", gate)
-    for answer, status in ((None, 503), (False, 200)):
-        asks.clear()
-        second[:] = [answer]
-        assert post(path, **more).status_code == status
-        assert asks == [(PERSON.subject, [wrapper._ENGINE_D_SERVED_DOMAIN])] * 2
-        assert hub.asked == []
+
+    said[:] = [True, None]
+    assert post(path, **more).status_code == 503
+    replies, lines = [], []
+    for said[:] in ([False], [True, False]):
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            replies.append(post(path, **more).json())
+        lines.append([r.getMessage() for r in caplog.records if "LINEAGE" in r.getMessage()])
+    assert said == [] and hub.asked == []
+    assert asks == [(PERSON.subject, [wrapper._ENGINE_D_SERVED_DOMAIN])] * 5
+    assert replies[0] == replies[1] and lines[0] == lines[1]
+    assert len(lines[0]) == 1 and "DENIED" in lines[0][0] and PERSON.subject not in lines[0][0]
+    if path == "/lineage_by_platform":
+        assert (replies[1]["access_denied"], replies[1]["gate_basis"]) == (True, "zq-basis")
+
+
+def test_one_rule_says_who_a_request_may_name_as_a_person():
+    assert failure_text._NOT_A_PERSON == caller_binding.NON_PERSON_PREFIXES
+    names = [PERSON.subject, "Reader", "svc-7", "service-account-zq", *NOT_A_PERSON,
+             *(p + "x" for p in caller_binding.NON_PERSON_PREFIXES),
+             *(p.upper() + "x" for p in caller_binding.NON_PERSON_PREFIXES),
+             " svc:x", "a b", "a\n", "a\u200b", "\u00a0a", "x-svc:y"]
+    for name in names:
+        assert (wrapper._person(name) is not None) == caller_binding._is_stated_person(name), repr(name)
 
 
 def test_the_gateway_passes_on_a_failure_and_reports_its_own(monkeypatch, caplog):

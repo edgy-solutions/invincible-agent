@@ -15,6 +15,7 @@ wrapper's own routes. The HTTP client, the address and the token are passed in.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from typing import Any
@@ -37,7 +38,8 @@ except ImportError:  # pragma: no cover
 COMPLETE, TRUNCATED = MeshCatalogue.MODES
 
 _UNREACHABLE_STATUSES = (502, 503, 504)
-_DATASET = "urn:li:dataset:"
+#: A whole dataset's id. A column's is that and `.<field>`, and has no upstreams of its own here.
+_DATASET = re.compile(r"urn:li:dataset:\(.*,[^,()]+\)")
 #: How many direct upstreams one lineage question asks for. A full page may have more behind it.
 _UPSTREAM_PAGE = 50
 #: How many datasets are asked about at the same time.
@@ -143,8 +145,8 @@ class DataHubCatalogue:
         def read() -> MeshResult:
             if len(asked) < 2:
                 return MeshResult.empty()
-            # Only a dataset has direct upstreams in this query; anything else can be an upstream.
-            datasets = [u for u in asked if u.startswith(_DATASET)]
+            # Only a whole dataset has direct upstreams in this query, so nothing else is asked about.
+            datasets = [u for u in asked if _DATASET.fullmatch(u)]
             upstreams = self._all_upstreams(datasets)
             edges = [
                 LineageEdge(upstream=up, downstream=down)
