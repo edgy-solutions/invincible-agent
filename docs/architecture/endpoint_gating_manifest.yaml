@@ -176,15 +176,15 @@ services:
         exposes: gated-content
         consumers: [dynamic_supervisor.py]
         class: gated
-        justification: "domain-scope filter, then each candidate's input and output class through _can_view_class for the verified caller, before the model is asked; an authorizer that cannot answer is a 503"
+        justification: "domain-scope filter, then the search leaves out each registration whose input or output class _can_view_class refuses the verified caller, before the model is asked; an authorizer that cannot answer is a 503"
       - method: POST
         path: /find_compatible_verbs
         identity: "entitled_domains (scope)"
-        gate: domain-scope
+        gate: "domain-scope + can_view on each row's input and output class (flag-gated)"
         exposes: gated-content
         consumers: [dynamic_supervisor.py, spo_interview-slice2]
         class: gated
-        justification: "domain-scope verb filter; SECONDARY GAP: subject IRI itself is un-gated existence-oracle; this is the SPO interview's verb-question source"
+        justification: "domain-scope verb filter, then each row's input and output class through _can_view_class for the verified caller; SECONDARY GAP: subject IRI itself is un-gated existence-oracle; this is the SPO interview's verb-question source"
       - method: POST
         path: /search_predicates
         identity: "verified caller (bound); entitled_domains only narrows the caller's own grant"
