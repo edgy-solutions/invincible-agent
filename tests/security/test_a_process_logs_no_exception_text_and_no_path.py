@@ -280,7 +280,8 @@ def test_a_request_whose_line_cannot_have_a_template_is_answered_as_before(serve
     served = serve(server).up()
     assert served.get(f"{LONG}?who=zq-early") == 403
     said = served.end()
-    assert "777" not in said and "zq-" not in said and "Traceback" not in said, said
+    # Twenty digits: a process id or a port may hold a short run of sevens, never this one.
+    assert "7" * 20 not in said and "zq-" not in said and "Traceback" not in said, said
     assert '"GET (a path that could not be matched: type=ValueError) HTTP/1.1" 403' in said, said
 
 
