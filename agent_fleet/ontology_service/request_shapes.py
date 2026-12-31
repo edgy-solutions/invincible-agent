@@ -7,27 +7,36 @@ and the analytical question" (`setup/ontologies/mesh_system.ttl`). A request sha
 engine accepts, not a kind of thing a person asks about. Its words echo the question's wording by
 construction, so any model will pick it.
 
-THE RULE. `mesh:Request` ("anything an engine accepts as input") and every class under it is never a
-served option, whatever verb edge it carries, so the productive-option gate never keeps it. A leftover
-edge on such a class (rev-c's inference for D-1) cannot keep it on the list. The input-declared pool
-drops it too. When the served lookup gives nothing and the gate stands down, it is still removed.
+THE RULE, AS RULED (architect 2026-12-31). "A class with a working verb of its own stays offered.
+Only a class that is purely a verb's input shape is removed." Of the nine classes under
+`mesh:Request` in the ontology, six are removed (`REQUEST_SHAPES`) and three stay
+(`KEPT_WITH_A_VERB`), each with the verb that takes it as input:
+
+- `mesh:AgentTask`, taken by `analyzeWithCodeAgent`;
+- `mesh:InstanceClass`, taken by `enumerateInstances`;
+- `mesh:InstanceIdentifier`, taken by `resolveInstance`.
+
+A removed class is never a served option, whatever verb edge it carries, so the productive-option gate
+never keeps it. A leftover edge on such a class (rev-c's inference for D-1) cannot keep it on the
+list. The input-declared pool drops it too. When the served lookup gives nothing and the gate stands
+down, it is still removed, and the reply says which ones were.
 
 WHY THROUGH THE GATE AND NOT BEFORE IT. The gate's branches decide what an emptied pool means. A pool
 that held only a request shape then goes on as any pool of dead ends does: to the question's declared
-input, and failing that to the admission rule's `no_compatible_verbs`, which reaches the generalist.
-Dropping the shape before the gate would turn that pool into an empty recall, `subject_unknown`, which
-abstains without the generalist. The 28-routes row `e2e-anchor-fuel-pump` (a pool of
+input, and failing that to the admission rule's `no_compatible_verbs`, with the record of what was
+removed. Dropping the shape before the gate would turn that pool into an empty recall, whose reply
+says no classes were found and records nothing. Both replies reach the generalist in the supervisor
+(an UNKNOWN subject goes there whatever its reason, `subject_unknown` included); what differs is the
+reason and the record a reader is given. The 28-routes row `e2e-anchor-fuel-pump` (a pool of
 `mesh:KnowledgeQuery` alone) is the case.
 
-THE DATA IS THE ONTOLOGY. `REQUEST_SHAPES` is the closure of `rdfs:subClassOf mesh:Request` in
+THE DATA IS THE ONTOLOGY. `REQUEST_CLOSURE` is the closure of `rdfs:subClassOf mesh:Request` in
 `setup/ontologies/mesh_system.ttl`. It is copied here because Engine O's image does not carry
 `setup/`. `tests/routing/test_a_request_shape_is_never_a_subject.py` fails when the two differ, so a
-new request shape in the ontology cannot be missed here.
+new class under `mesh:Request` cannot be missed: it must be put on one side of the ruling or the other.
 
-WHAT IT DOES NOT CHANGE. A verb declared on a request shape still runs where it is called by name:
-`resolveInstance` is the phone-book pre-step, `enumerateInstances` the option source of a menu, and
-`analyzeWithCodeAgent` the generalist an empty pool reaches anyway. Only the class contest stops
-offering the shape as the subject.
+WHAT IT DOES NOT CHANGE. A verb declared on a removed class still runs where it is called by name.
+Only the class contest stops offering the class as the subject.
 
 Pure: no I/O, no import from main.
 """
@@ -38,7 +47,7 @@ from typing import Iterable
 MESH = "http://invincible-agent/mesh#"
 
 #: The closure of rdfs:subClassOf mesh:Request in setup/ontologies/mesh_system.ttl, root included.
-REQUEST_SHAPES: frozenset[str] = frozenset(MESH + name for name in (
+REQUEST_CLOSURE: frozenset[str] = frozenset(MESH + name for name in (
     "Request",
     "AgentTask",
     "KnowledgeQuery",
@@ -49,6 +58,17 @@ REQUEST_SHAPES: frozenset[str] = frozenset(MESH + name for name in (
     "InstanceIdentifier",
     "InstanceClass",
 ))
+
+#: The classes under mesh:Request that a working verb of their own takes as input, with that verb.
+#: Ruled 2026-12-31: these stay offered.
+KEPT_WITH_A_VERB: dict[str, str] = {
+    MESH + "AgentTask": MESH + "analyzeWithCodeAgent",
+    MESH + "InstanceClass": MESH + "enumerateInstances",
+    MESH + "InstanceIdentifier": MESH + "resolveInstance",
+}
+
+#: The classes that are purely a verb's input shape. Never offered as a subject.
+REQUEST_SHAPES: frozenset[str] = REQUEST_CLOSURE - frozenset(KEPT_WITH_A_VERB)
 
 GATE = "request_shape"
 REASON = "input_shape_not_a_subject"
@@ -89,3 +109,23 @@ def as_request_shape_record(record: dict) -> dict:
     if record.get("kind") == "class" and is_request_shape(record.get("uri")):
         return {**record, "gate": GATE, "reason": REASON}
     return record
+
+
+def removed_by_this_rule(records: Iterable[dict]) -> list[dict]:
+    """The removal records this rule wrote, and no other gate's."""
+    return [r for r in records if r.get("gate") == GATE]
+
+
+def request_shapes_only_msg(records: Iterable[dict]) -> str:
+    """The reply when the only classes left to offer were request shapes, and this rule removed them.
+
+    It names what this rule removed and nothing else. A class another gate took out in the same
+    pass, the access gate above all, is neither named nor counted (saf, 2026-12-31): the caller is
+    told only about classes they could have been offered.
+    """
+    names = [str(r.get("uri") or "").rsplit("#", 1)[-1] for r in removed_by_this_rule(records)]
+    return (
+        f"The only classes found for your question describe what an engine accepts as input "
+        f"— {', '.join(names)} — not a thing a question is about, so none was offered. "
+        f"Name the thing you want to know about."
+    )
