@@ -49,11 +49,15 @@ from agent_fleet.utils.mesh_graph import (  # noqa: E402
 )
 # The master rig of the productive-option gate, reused so the call-site arms run the real route.
 from tests.routing.test_a_class_enters_the_pool_only_as_a_verbs_input import (  # noqa: E402,F401
+    COMPONENT,
     FAILURE_RECORD,
     NAPOLEON,
     Q4,
     Q4_POOL,
+    Q4_ROWS,
+    SCI,
     _assert_pool_emptied,
+    _removed,
     _the_caller_is_verified,
     rig,
 )
@@ -375,3 +379,55 @@ async def test_an_explain_read_that_gives_nothing_leaves_todays_gate(rig, explai
     resp = await rig.run("what is a failure record?")
     assert explain_reads == [["SUSTAINMENT"]]
     _assert_pool_emptied(rig, resp)
+
+
+# ── 6. a dead-end pool keeps today's declared inputs (rev-c, #1014 at 1d1477f8) ─────────────────
+
+#: rev-c's question: explain-worded, and no recalled class is served today.
+WHAT_IS_THE_FAILURE = "what is the failure on this part"
+
+
+@pytest.mark.asyncio
+async def test_control_today_a_dead_end_pool_offers_the_declared_inputs(rig, explain_reads):
+    """The question is explain-worded, so the universal verb is asked. It serves nothing here, and
+    the declared inputs of the best verb are offered exactly as today."""
+    rig.rows = Q4_ROWS
+    rig.explain_served = frozenset()
+    resp = await rig.run(WHAT_IS_THE_FAILURE)
+    assert explain_reads == [["SUSTAINMENT"]]
+    assert set(rig.baml.offered) == {SCI, COMPONENT}
+    assert _removed(resp) == {u: ("removed", "input_declared_preferred") for u in Q4_POOL}
+
+
+@pytest.mark.asyncio
+async def test_an_explain_question_keeps_todays_declared_inputs_and_adds_the_universal_verbs(rig, explain_reads):
+    """rev-c: without this, the question was offered the ten recalled classes and neither declared
+    input. Today's offer comes first and is whole; the universal verb's classes follow, in recall
+    order, and nothing is removed, because every recalled class is now served."""
+    rig.rows = Q4_ROWS
+    rig.explain_served = frozenset(Q4_POOL)
+    resp = await rig.run(WHAT_IS_THE_FAILURE)
+    assert set(rig.baml.offered[:2]) == {SCI, COMPONENT}
+    assert rig.baml.offered[2:] == Q4_POOL
+    assert not any(e.get("gate") == "productive_option" for e in resp.excluded)
+
+
+@pytest.mark.asyncio
+async def test_a_recalled_class_neither_serves_is_still_removed_as_today(rig, explain_reads):
+    rig.rows = Q4_ROWS
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    resp = await rig.run(WHAT_IS_THE_FAILURE)
+    assert set(rig.baml.offered[:2]) == {SCI, COMPONENT}
+    assert rig.baml.offered[2:] == [FAILURE_RECORD]
+    assert _removed(resp) == {u: ("removed", "input_declared_preferred") for u in Q4_POOL if u != FAILURE_RECORD}
+
+
+@pytest.mark.asyncio
+async def test_with_no_declared_input_the_universal_verbs_classes_are_offered_alone(rig, explain_reads):
+    """No verb declares an input (the Napoleon rows), so today's pool would be emptied. The classes
+    the universal verb serves are offered; the rest are removed as having no verb in scope."""
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    resp = await rig.run("what is a failure record?")
+    assert rig.baml.offered == [FAILURE_RECORD]
+    assert _removed(resp) == {u: ("removed", "no_verb_in_scope") for u in Q4_POOL if u != FAILURE_RECORD}
+    assert "admission" not in (resp.provenance or {})

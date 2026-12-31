@@ -4728,13 +4728,22 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         # 2026-12-31). The wording is read by rule ("what is", "explain", "what does ... mean",
         # "describe"). Every other question takes the line above alone, so its offered list is
         # today's. Asked only when the lookup answered: an empty set still means "do not filter".
+        _explain_served: frozenset = frozenset()
         if _served and _is_explain_question(request.query):
-            _served = _served | await _served_class_uris_for_explain(
+            _explain_served = await _served_class_uris_for_explain(
                 request.domains or ([request.domain] if request.domain else []))
         if _served:
-            _productive = [c for c in candidates if c.get("uri") in _served]
+            # TODAY'S SET CHOOSES THE BRANCH; THE UNIVERSAL VERB ONLY ADDS TO WHAT IT OFFERS (rev-c,
+            # #1014). Choosing by the widened set would skip the dead-end branch below on an
+            # explain-worded question, and with it the declared inputs offered today. So every
+            # class offered today is still offered, and the universal verb's classes come after it.
+            # For any other question `_explain_served` is empty, `_widened` is `_served`, and every
+            # branch is today's.
+            _today = [c for c in candidates if c.get("uri") in _served]
+            _widened = _served | _explain_served
+            _productive = [c for c in candidates if c.get("uri") in _widened]
             _unproductive = len(candidates) - len(_productive)
-            if _productive and _unproductive:
+            if _today and _unproductive:
                 print(f"[Engine O] productive-option gate DROPPED {_unproductive} "
                       f"unserved class(es) from the pool "
                       f"(domains={request.domains or request.domain!r})")
@@ -4748,10 +4757,10 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                         "disposal": "removed",
                         "reason": "no_verb_in_scope",
                     }
-                    for c in candidates if c.get("uri") not in _served
+                    for c in candidates if c.get("uri") not in _widened
                 ]
                 candidates = _productive
-            elif not _productive:
+            elif not _today:
                 print("[Engine O] productive-option gate would have emptied the pool "
                       f"({len(candidates)} candidate(s), 0 served) — NOT filtering. "
                       "Suspect a served-set computed against the wrong domains.")
@@ -4776,9 +4785,26 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                             "disposal": "removed",
                             "reason": "input_declared_preferred",
                         }
-                        for c in candidates
+                        for c in candidates if c.get("uri") not in _widened
                     ]
-                    candidates = _injected
+                    _offered_today = {str(c.get("uri") or "") for c in _injected}
+                    candidates = _injected + [
+                        c for c in _productive if str(c.get("uri") or "") not in _offered_today]
+                elif _productive:
+                    # No verb declares an input, but the universal verb serves some recalled
+                    # classes (explain-worded questions only). Those are offered; the rest are
+                    # removed as the branch above removes them.
+                    _gate_excluded = [
+                        {
+                            "kind": "class",
+                            "uri": str(c.get("uri") or ""),
+                            "gate": "productive_option",
+                            "disposal": "removed",
+                            "reason": "no_verb_in_scope",
+                        }
+                        for c in candidates if c.get("uri") not in _widened
+                    ]
+                    candidates = _productive
                 else:
                     # THE POOL IS EMPTY WHEN NO CLASS IS SERVED AND NO VERB DECLARES AN INPUT.
                     # This covers every reason _injected is empty, verb_recall_failed

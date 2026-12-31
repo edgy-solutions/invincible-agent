@@ -57,6 +57,16 @@ def test_classes_with_a_verb_in_only_blank_domains_are_none(graph, names):
     assert graph.said == ["classes_with_a_verb: not read, reason=blank_domains"]
 
 
+
+@pytest.mark.parametrize("names", [*([n] for n in BLANK), BLANK, ("", " "), [None], [None, ""]], ids=repr)
+def test_the_explain_read_in_only_blank_domains_is_none(graph, names):
+    """The second read of an explain-worded question holds the rule by itself (rev-c and saf,
+    #1014): a list of only blank domains is never read as "no domains asked", which the universal
+    leg's `size($domains) = 0` arm would pass."""
+    assert graph.classes_with_a_verb_for_explain(PERSON, names).outcome == "empty"
+    assert graph.store.asked == []
+    assert graph.said == ["classes_with_a_verb_for_explain: not read, reason=blank_domains"]
+
 def test_control_no_domain_is_every_domain(graph):
     assert graph.operable_subjects(PERSON, None).outcome == "answered"
     assert [p["domain"] for p in graph.store.asked] == [None]
