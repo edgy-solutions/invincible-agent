@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -70,39 +72,10 @@ OTHER = [dict(verb_iri="mesh:seedCanvas", domains=["PLANNING"], description="", 
          dict(verb_iri="mesh:explain", domains=[], description="", verb_synonyms=[])]
 
 
-#: The says-more bound these tests configure. PROVISIONAL and FITTED to the repo's own finance
-#: questions on 2026-12-31: every loss left 7 or more unsaid words. It lives in configuration, not
-#: code; the module has no default.
-FITTED_BOUND = 5
-
-
 @pytest.fixture(autouse=True)
 def _default_env(monkeypatch):
     monkeypatch.delenv(n.FLAG_ENV, raising=False)
     monkeypatch.delenv(n.DOMAINS_ENV, raising=False)
-    monkeypatch.setenv(n.BOUND_ENV, str(FITTED_BOUND))
-
-
-@pytest.mark.parametrize("raw", [None, "", "five", "-1", "2.5"])
-def test_with_no_bound_configured_the_full_list_is_offered(monkeypatch, raw):
-    """The bound is configuration, not code: unset or unreadable, nothing is narrowed."""
-    if raw is None:
-        monkeypatch.delenv(n.BOUND_ENV, raising=False)
-    else:
-        monkeypatch.setenv(n.BOUND_ENV, raw)
-    assert n.max_unsaid() is None
-    rows = [_fin("finA", syn=["burn rate"], desc="see finB"), _fin("finB"), _fin("finC")] + OTHER
-    got = n.narrow("what is the burn rate", rows, subject_resolved=True)
-    assert (got.reason, got.kept, got.offered) == ("no_bound", (), rows)
-
-
-def test_the_module_carries_no_says_more_number():
-    """No default bound in code: no assignment of an int to a name with UNSAID in it."""
-    tree = ast.parse(MODULE.read_text(encoding="utf-8"))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) \
-                and isinstance(node.value.value, int):
-            assert not any("UNSAID" in getattr(t, "id", "").upper() for t in node.targets)
 
 
 @pytest.fixture(scope="module")
@@ -265,6 +238,31 @@ def test_CONTROL_one_survivor_WITH_a_link_in_either_direction_is_narrowed():
         assert got.reason == "phrase" and set(got.kept) == {"finA", "finB"}, rows
 
 
+def test_a_calendar_phrase_alone_gives_the_full_list():
+    """rev-d: a finCalendarPeriods phrase is said in passing; on its own it decides nothing."""
+    rows = [_fin("finCalendarPeriods", syn=["which period"], desc="see finB"), _fin("finB"),
+            _fin("finBurn", syn=["burn rate"], desc="see finB")] + OTHER
+    got = n.narrow("which period had the most", rows, subject_resolved=True)
+    assert (got.reason, got.kept, got.offered) == ("never_alone", (), rows)
+    # Control: beside another action's phrase, the calendar phrase narrows as any phrase does.
+    got = n.narrow("which period had the highest burn rate", rows, subject_resolved=True)
+    assert got.reason == "phrase" and "finBurn" in got.kept
+
+
+def test_a_part_that_matches_no_phrase_gives_the_full_list():
+    """rev-d: a part with words outside STOP_WORDS and no matched phrase asks for something unnamed."""
+    rows = [_fin("finA", syn=["burn rate"], desc="see finB"), _fin("finB"),
+            _fin("finC", syn=["funding status"], desc="see finB")] + OTHER
+    for q in ("what is the burn rate and the runway", "what is the burn rate, the runway",
+              "what is the burn rate; the runway", "what is the burn rate? the runway"):
+        got = n.narrow(q, rows, subject_resolved=True)
+        assert (got.reason, got.kept, got.offered) == ("unmatched_part", (), rows), q
+    # Controls: every part matched, or the other part is only stop words, and it narrows.
+    for q in ("what is the burn rate and the funding status", "what is the burn rate, please",
+              "what is the burn rate for the program and for us"):
+        assert n.narrow(q, rows, subject_resolved=True).reason == "phrase", q
+
+
 def test_the_bare_variance_question_gives_the_full_list(finance):
     """"show me the variance" names no declared phrase of the real palette: full list, no ask."""
     got = n.narrow("show me the variance", finance + OTHER, subject_resolved=False)
@@ -381,10 +379,10 @@ def endpoint(ontology_main, monkeypatch):
     return seen
 
 
-async def _ask(mod):
+async def _ask(mod, subject_uri=PROGRAM):
     verbs = ["mesh:finA", "mesh:finB", "mesh:finC", EXPLAIN]
     await mod.classify_predicate(mod.ClassifyPredicateRequest(
-        query="what is the burn rate on NP-MERIDIAN", subject_uri=PROGRAM,
+        query="what is the burn rate on NP-MERIDIAN", subject_uri=subject_uri,
         entitled_domains=["PROGRAM_FINANCE"], domain="PROGRAM_FINANCE",
         compatible_verb_iris=verbs,
         verb_compatibility={v: ("universal" if v == EXPLAIN else "subject") for v in verbs}))
@@ -405,6 +403,27 @@ async def test_with_the_flag_on_the_model_is_still_asked_once_over_the_narrowed_
     assert endpoint.calls == 1, "narrowing never answers in the model's place"
     assert set(endpoint.enums[-1]) - {"UNKNOWN"} == {"mesh:finA", "mesh:finB", EXPLAIN}
     assert "UNKNOWN" in endpoint.enums[-1]
+
+
+def _narrowing_lines(caplog):
+    return [r.getMessage() for r in caplog.records if "classify_predicate: narrowing" in r.getMessage()]
+
+
+@pytest.mark.asyncio
+async def test_an_UNKNOWN_subject_is_unresolved_and_the_log_line_says_ask_subject(
+        ontology_main, endpoint, monkeypatch, caplog):
+    """rev-d: "UNKNOWN" is no subject. Both kept actions need a Program, so the line reads True."""
+    monkeypatch.setenv(n.FLAG_ENV, "1")
+    caplog.set_level(logging.INFO, logger=ontology_main.__name__)
+    await _ask(ontology_main, subject_uri="UNKNOWN")
+    lines = _narrowing_lines(caplog)
+    assert len(lines) == 1 and lines[0].startswith("classify_predicate: narrowing phrase,"), lines
+    assert lines[0].endswith("ask_subject=True"), lines
+    # Control: a resolved subject, the same question, and the line reads False.
+    caplog.clear()
+    await _ask(ontology_main, subject_uri=PROGRAM)
+    lines = _narrowing_lines(caplog)
+    assert len(lines) == 1 and lines[0].endswith("ask_subject=False"), lines
 
 
 # ---------------------------------------------------------------------------------------------
@@ -445,11 +464,49 @@ def _repo_questions(names):
     return out + list(PY_QUESTIONS)
 
 
+#: rev-d's short wordings (2026-12-31), each with the action the longer repo question expects.
+#: The first two are the baseline question without its program; the next two are parts of mp-F2
+#: and mp-F4; the last five ask two things, one of which no phrase names.
+EAC, PI, FS = "finEacCalculation", "finPerformanceIndices", "finFundingStatus"
+SHORT_WORDINGS = (
+    ("rev-d:eac-1", "EAC minus BAC split down the hierarchy", {"finFlowEacVariance"}),
+    ("rev-d:eac-2", "EAC minus BAC by control account", {"finFlowEacVariance"}),
+    ("rev-d:cal-1", "how much is unobligated in the current status period", {FS}),
+    ("rev-d:cal-2", "which period had the highest spend", {"finBurnRate"}),
+    ("rev-d:two-1", "what will it cost at completion and what is the cost performance index", {EAC, PI}),
+    ("rev-d:two-2", "show the cost at completion and the performance index", {EAC, PI}),
+    ("rev-d:two-3", "what is the cost at completion and the performance index", {EAC, PI}),
+    ("rev-d:two-4", "list unobligated money and the cpi", {FS, PI}),
+    ("rev-d:two-5", "how much is unobligated and what is the cpi", {FS, PI}),
+)
+#: A program's name with the word before it ("for NP-MERIDIAN"). The module cannot know a name, so
+#: whether one is in the question must not decide whether the right action is offered.
+_PROGRAM_NAME = re.compile(r"\s*\b(?:for|on|of|in)?\s*\b[A-Z][A-Z0-9]*-[A-Z0-9-]+\b")
+
+
+def _all_cases(names):
+    written = _repo_questions(names)
+    unnamed = [(f"{w} (no name)", _PROGRAM_NAME.sub("", q).strip(), want)
+               for w, q, want in written if _PROGRAM_NAME.search(q)]
+    # A floor, so a changed fixture cannot leave this with nothing to strip.
+    assert len(unnamed) >= 40, len(unnamed)
+    return written + unnamed + [c for c in SHORT_WORDINGS if c[2] <= names]
+
+
+def _lost(finance):
+    out = set()
+    for where, q, want in _all_cases(_names(finance)):
+        if want - _names(n.narrow(q, finance + OTHER, subject_resolved=True).offered):
+            out.add(where)
+    return out
+
+
 def test_no_repo_finance_question_loses_its_right_action_with_the_switch_on(finance):
-    cases = _repo_questions(_names(finance))
+    cases = _all_cases(_names(finance))
     # 114 rows from the fixtures on 2026-12-31, plus the five above. A floor, so a renamed key
     # cannot make this read nothing and pass.
-    assert len(cases) >= 110, len(cases)
+    assert len(_repo_questions(_names(finance))) >= 110
+    assert len([c for c in cases if c[0].startswith("rev-d:")]) == len(SHORT_WORDINGS)
     lost = []
     for where, q, want in cases:
         got = n.narrow(q, finance + OTHER, subject_resolved=True)
@@ -459,22 +516,20 @@ def test_no_repo_finance_question_loses_its_right_action_with_the_switch_on(fina
     assert lost == [], "\n".join(map(repr, lost))
 
 
-def test_CONTROL_without_the_says_more_guard_repo_questions_lose_their_action(finance, monkeypatch):
-    """The guard is what holds the seal above: lift it and the five measured losses come back."""
-    monkeypatch.setenv(n.BOUND_ENV, str(10**6))
-    lost = set()
-    for where, q, want in _repo_questions(_names(finance)):
-        if want - _names(n.narrow(q, finance + OTHER, subject_resolved=True).offered):
-            lost.add(where)
-    assert {"multi_part.yaml:mp-F2", "multi_part.yaml:mp-F3", "multi_part.yaml:mp-F4"} <= lost, lost
-    assert any("finFlowEacVariance" in w for w in lost), lost
+def test_CONTROL_without_the_unmatched_part_rule_two_part_questions_lose_an_action(finance, monkeypatch):
+    monkeypatch.setattr(n, "_PARTS", re.compile(r"(?!)"))
+    lost = _lost(finance)
+    assert {f"rev-d:two-{i}" for i in range(1, 6)} | {"multi_part.yaml:mp-F3"} <= lost, sorted(lost)
 
 
-def test_a_question_that_says_more_than_its_phrases_gives_the_full_list():
-    rows = [_fin("finA", syn=["burn rate"], desc="see finB"), _fin("finB"), _fin("finC")] + OTHER
-    long_q = "what is the burn rate " + " ".join(f"w{i}" for i in range(FITTED_BOUND + 1))
-    got = n.narrow(long_q, rows, subject_resolved=True)
-    assert (got.reason, got.kept, got.offered) == ("says_more", (), rows)
-    # Control: at the bound it narrows, and stop words never count against it.
-    at = "what is the burn rate " + " ".join(f"w{i}" for i in range(FITTED_BOUND)) + " for the of us"
-    assert n.narrow(at, rows, subject_resolved=True).reason == "phrase"
+def test_CONTROL_without_the_calendar_rule_a_calendar_phrase_cuts_the_right_action(finance, monkeypatch):
+    monkeypatch.setattr(n, "NEVER_NARROWS_ALONE", frozenset())
+    assert {"rev-d:cal-1", "rev-d:cal-2"} <= _lost(finance)
+
+
+def test_CONTROL_without_the_eac_pair_EAC_minus_BAC_loses_finFlowEacVariance(finance, monkeypatch):
+    monkeypatch.setattr(n, "DECLARED_NEIGHBOURS",
+                        n.DECLARED_NEIGHBOURS - {frozenset({"finEacCalculation", "finFlowEacVariance"})})
+    lost = _lost(finance)
+    assert {"rev-d:eac-1", "rev-d:eac-2"} <= lost, sorted(lost)
+    assert any("finFlowEacVariance" in w and "(no name)" in w for w in lost), sorted(lost)

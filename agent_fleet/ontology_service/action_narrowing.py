@@ -20,19 +20,19 @@ explain, another domain's action - passes through untouched and is always offere
 
 THE GUARDS, each of which returns the FULL list unchanged:
   - nothing kept;
-  - no bound configured: `PREDICATE_NARROWING_MAX_UNSAID` unset or not a whole number >= 0. The
-    bound is configuration, not code (the architect, 2026-12-31), so there is no default;
-  - the question says more than its phrases: more than the configured bound of its words lie outside every
-    matched phrase and outside `STOP_WORDS`. A phrase in a long question shows its owner is wanted,
-    not that every other action is unwanted ("which period peaked" in a burn-rate question names
-    finCalendarPeriods; "performance index" in a cost-at-completion question names
-    finPerformanceIndices). The bound was set on 2026-12-31 against the 114 finance rows (87
-    distinct questions) of the repo's own tests. Without it five lost their right action, and
-    each of those left 7 or more such words (the program's name counts, as it must: this module
-    cannot know it). A bound of 5 sits two words under the smallest loss. It also gives the full
-    list to six questions that would have narrowed correctly, leaving 6 to 16 words. That is the
-    safe direction, and it is the price of the margin. 5 is PROVISIONAL, fitted to the repo's own
-    questions; the switch stays off until #796's harness has measured it;
+  - only an action in `NEVER_NARROWS_ALONE` kept (rev-d, 2026-12-31). A calendar phrase is said in
+    passing ("which period had the highest spend" is a burn-rate question); on its own it decides
+    nothing;
+  - a part of the question that matches no phrase (rev-d, 2026-12-31). The question is split at
+    commas, semicolons, question marks and "and"; a part with any word outside `STOP_WORDS` and no
+    matched phrase asks for something no phrase named, so cutting the list could cut its action
+    ("show the cost at completion and the performance index"). This rule needs no number and no
+    list of question words. It replaced a bound on the words outside the matched phrases, which
+    protected long questions only. Measured on 2026-12-31 against the repo's own finance questions
+    (87 distinct, as written and with the program's name removed) and rev-d's nine short wordings:
+    none loses its right action, and 37 of the 87 are narrowed. rev-d wrote those wordings and chose
+    the rule after seeing them, and a question that asks two things with no comma or "and" between
+    them can still lose one, so the switch stays off until #796's harness has measured it;
   - exactly one kept, which has no link either way: one lone survivor counts as nothing found (3);
   - more than `MAX_KEPT` kept.
 
@@ -42,7 +42,7 @@ reading for the caller, not an answer; this module asks nothing.
 
 What does not count, said once (6): NO shared word counts on its own. Only a whole declared phrase
 keeps an action. The words in `STOP_WORDS` play one part only: they are not counted as words the
-question says beyond its phrases. They never keep an action. The page's content-word fallback (a word shared with a phrase, less a stop list)
+part of the question that matches no phrase has no other words. They never keep an action. The page's content-word fallback (a word shared with a phrase, less a stop list)
 was built and measured on 2026-12-31 and dropped: on a rewording with no declared phrase ("what
 will NP-MERIDIAN end up costing in total") it kept finDrillRows on the word "up" and cut
 finEacCalculation, the right action. A question that uses no declared phrase is therefore not
@@ -62,10 +62,8 @@ DEFAULT_DOMAINS = ("PROGRAM_FINANCE",)
 
 #: More kept than this and the narrowing gives the full list back (the page's bound).
 MAX_KEPT = 12
-#: The says-more bound: more of the question's words outside its matched phrases than this, and it
-#: says more than they do. Configuration only; unset means no narrowing (see THE GUARDS).
-BOUND_ENV = "PREDICATE_NARROWING_MAX_UNSAID"
-#: (6) Question glue. Not counted against the says-more bound; never a reason to keep an action.
+#: (6) Question glue. A part with only these words is not an unmatched part; never a reason to keep
+#: an action.
 STOP_WORDS = frozenset("""
     a an and are at be by can could did do does for from get give has have how i in is it its list
     me much many of on or our please program project show should tell that the their there this to
@@ -78,13 +76,21 @@ STOP_WORDS = frozenset("""
 #:   finEarnedValueCumulative - PV, EV and AC summed; finPerformanceIndices is their ratios.
 #:   finFlowEacVariance - EAC less BAC down the hierarchy; finVarianceAtCompletion is the total.
 #:   finVarianceCandidates - every variance ranked; finVarianceDrivers says what drives one.
+#: And one added by rev-d on 2026-12-31, because "EAC minus BAC" matches only "eac":
+#:   finEacCalculation - the EAC; finFlowEacVariance is EAC less BAC down the hierarchy.
 DECLARED_NEIGHBOURS = frozenset({
+    frozenset({"finEacCalculation", "finFlowEacVariance"}),
     frozenset({"finEacTrend", "finEacCalculation"}),
     frozenset({"finEarnedValueCumulative", "finPerformanceIndices"}),
     frozenset({"finFlowEacVariance", "finVarianceAtCompletion"}),
     frozenset({"finVarianceCandidates", "finVarianceDrivers"}),
 })
 
+#: Actions whose phrases never shorten the list by themselves: kept alone, the full list is offered.
+NEVER_NARROWS_ALONE = frozenset({"finCalendarPeriods"})
+
+#: Where a question divides into the things it asks for.
+_PARTS = re.compile(r"[,;?]|\band\b", re.I)
 _OWNS = re.compile(r"OWNS the phrasings:\s*(.*?)(?:\.\s|\.$|$)", re.S)
 
 
@@ -97,12 +103,6 @@ def narrowed_domains() -> frozenset[str]:
     if raw is None:
         return frozenset(DEFAULT_DOMAINS)
     return frozenset(d.strip() for d in raw.split(",") if d.strip())
-
-
-def max_unsaid() -> int | None:
-    """The configured says-more bound, or None when unset or not a whole number >= 0."""
-    raw = (os.getenv(BOUND_ENV) or "").strip()
-    return int(raw) if raw.isdigit() else None
 
 
 def norm(text: str) -> str:
@@ -148,7 +148,8 @@ class Narrowing:
     offered: list[dict]
     #: Local names of the narrowed-domain actions kept; empty on every guard.
     kept: tuple[str, ...]
-    #: phrase | no_bound | nothing_found | says_more | lone_without_link | too_many | nothing_to_narrow
+    #: phrase | nothing_found | never_alone | unmatched_part | lone_without_link | too_many
+    #: | nothing_to_narrow
     reason: str
     #: (2) True only when the subject is unresolved and every kept action needs one.
     ask_subject: bool = False
@@ -164,9 +165,6 @@ def narrow(query: str, rows: list[dict], *, subject_resolved: bool,
     scoped = [r for r in rows if set(r.get("domains") or ()) & domains and r.get("verb_iri")]
     if not scoped:
         return Narrowing(list(rows), (), "nothing_to_narrow")
-    bound = max_unsaid()
-    if bound is None:
-        return Narrowing(list(rows), (), "no_bound")
     q = norm(query)
     own = {local_name(r["verb_iri"]): phrases(r) for r in scoped}
 
@@ -178,9 +176,13 @@ def narrow(query: str, rows: list[dict], *, subject_resolved: bool,
                    for p in hs)}
     if not kept:
         return Narrowing(list(rows), (), "nothing_found")
-    said = {w for hs in hits.values() for p in hs for w in p.split()}
-    if len([w for w in q.split() if w not in said and w not in STOP_WORDS]) > bound:
-        return Narrowing(list(rows), (), "says_more")
+    if kept <= NEVER_NARROWS_ALONE:
+        return Narrowing(list(rows), (), "never_alone")
+    every = {p for ps in own.values() for p in ps}
+    for part in _PARTS.split(query or ""):
+        pq = norm(part)
+        if any(w not in STOP_WORDS for w in pq.split()) and not any(f" {p} " in pq for p in every):
+            return Narrowing(list(rows), (), "unmatched_part")
 
     linked = links(scoped)
     kept |= {n for v in list(kept) for n in linked.get(v, ())}
