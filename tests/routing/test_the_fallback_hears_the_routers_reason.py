@@ -209,3 +209,40 @@ def test_engine_a_uses_them_for_nothing_but_a_log_line():
     assert loads, "the control: the values are read somewhere, or this arm proves nothing"
     stray = [n.lineno for n in loads if id(n) not in in_log]
     assert not stray, f"the router's reason reaches more than a log line at lines {stray}"
+
+
+def _hears_the_router_call() -> ast.Call:
+    calls = [
+        node for node in ast.walk(_analyst_tree())
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name) and node.func.value.id == "logger"
+        and node.args and isinstance(node.args[0], ast.Constant)
+        and "hears the router" in str(node.args[0].value)
+    ]
+    assert len(calls) == 1, f"expected Engine A's one 'hears the router' line, found {len(calls)}"
+    return calls[0]
+
+
+def test_engine_a_logs_the_routers_message_as_a_hash_only():
+    """rev-c at 9a9611fc: the router's message repeats what the caller typed, so Engine A's log
+    line carries its sha8 and length, never its words (as Engine O's log does). The arm drives
+    the line taken from Engine A's own source, with Engine A's own names bound."""
+    from agent_fleet.utils.failure_text import sha8
+
+    typed = "You named 'PN-4471-B', which matches no part this mesh knows."
+    call = _hears_the_router_call()
+    names = {
+        "fallback_reason": "no_match",
+        "router_reason": "instance_not_found",
+        "router_message": typed,
+        "_sha8": sha8,
+    }
+    args = [
+        eval(compile(ast.Expression(arg), str(_ANALYST), "eval"), {"__builtins__": __builtins__}, names)
+        for arg in call.args
+    ]
+    line = args[0] % tuple(args[1:])
+    assert "router_reason=instance_not_found" in line, line
+    assert f"sha8={sha8(typed)}" in line and f"len={len(typed)}" in line, line
+    for word in ("PN-4471-B", "You named", "matches no part"):
+        assert word not in line, f"the caller's words reach Engine A's log: {line!r}"
