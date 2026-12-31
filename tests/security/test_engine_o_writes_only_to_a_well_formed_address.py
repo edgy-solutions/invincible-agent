@@ -181,13 +181,11 @@ def test_a_plain_domain_still_picks_its_graph(store, sent, graph):
     assert len(store) == 2 and all(f"GRAPH <http://internal/{graph}_DECISIONS>" in text for text in store)
 
 
-def test_the_pattern_is_the_sdk_writers_own_and_differs_from_it_in_one_place():
-    """The text of the rule is the SDK's. It is compiled with `re.ASCII` here, so a no-break space, which
-    the ingest keeps in a part's address, is accepted; the SDK's own compile refuses it. When the SDK
-    accepts it too, this test fails: drop the flag then, and this second half with it."""
+def test_the_pattern_is_the_sdk_writers_own():
+    """A no-break space, which the ingest keeps in a part's address, is accepted by both."""
     from iagent_mesh.writers import jena
 
-    assert write_address._ADDRESS.pattern == jena._IRI
+    assert write_address._ADDRESS == re.compile(jena._IRI)
     address = _PART + "AB\u00a0123"
     assert write_address.is_internal_address(address)
-    assert re.fullmatch(jena._IRI, f"<{address}>") is None
+    assert re.fullmatch(jena._IRI, f"<{address}>")

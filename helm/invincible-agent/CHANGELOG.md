@@ -16,6 +16,7 @@
 
 - **Keycloak hostname v2 only (#946).** Keycloak 26 logs and ignores the hostname v1 options (`KC_HOSTNAME_STRICT_BACKCHANNEL`, `_URL`, `_ADMIN_URL`, `_PATH`, `_PORT`, `_STRICT_HTTPS`). A comment above `keycloak.env` in `values-sandbox.yaml` now says the chart declares v2 only, and that back-channel behaviour is `KC_HOSTNAME_BACKCHANNEL_DYNAMIC`. A new seal, `tests/security/test_keycloak_declares_no_hostname_v1_option.py`, refuses a v1 key under `keycloak.env` in any committed values file, and a `KC_` v1 env entry in any template. Rendered effect: none, because the values edit is a comment.
 - **Every progress stage carries its time (#1012). Do not roll this before cortex-ui #89 is live.** Each `pipeline_stage` event the gateway sends now has `elapsed_ms`, counted from the start of its stream. Before, only the direct path set it. The thinking card shows a served `elapsed_ms` as a fixed number, so without cortex-ui #89 the running step's counter stands still. On the direct path `locating` is sent before the direct stages but carries a later time, so the numbers do not always rise in the order the events arrive. No chart template or value changes.
+- **The broker installs SDK v0.9.37 (this PR).** `domainBroker.meshSdkVersion` moves from `v0.9.35` to `v0.9.37` with every engine's pin. It is one value by construction: `tests/test_lock_coherence.py` refuses a broker on another version. No other chart value changes.
 
 ## 0.4.106 — 2026-12-24
 

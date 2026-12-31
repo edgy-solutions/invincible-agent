@@ -91,6 +91,7 @@ def _operations(g: Neo4jGraph):
         ("ancestors_batch", lambda i: g.ancestors_batch(i, ["idp:Table"], max_hops=5)),
         ("not_offered", lambda i: g.not_offered(i)),
         ("labels_for", lambda i: g.labels_for(i, ["idp:Table"])),
+        ("classes_named", lambda i: g.classes_named(i, ["idp:Table"])),
         ("verbs_for", lambda i: g.verbs_for(i, "idp:Table", max_hops=5)),
         ("classes_with_a_verb", lambda i: g.classes_with_a_verb(i, ["FINANCE"])),
         ("operable_subjects", lambda i: g.operable_subjects(i, "FINANCE")),
@@ -195,7 +196,7 @@ def test_it_satisfies_the_protocol_structurally():
 
 def test_check_offline_passes_for_every_operation():
     """The SDK's own offline conformance — ALWAYS RUN THIS, per its docstring."""
-    g = _graph(rows=[{"uri": "idp:Dataset"}])
+    g = _graph(rows=[{"uri": "idp:Dataset", "name": "idp:Table", "uris": []}])
     check_offline(g, operations=_operations(g))
 
 

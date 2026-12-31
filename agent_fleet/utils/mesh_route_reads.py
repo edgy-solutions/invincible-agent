@@ -22,12 +22,14 @@ import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Literal
 
 from iagent_mesh.interfaces import (
     ROUTE_READ_OPERATIONS,
     ClosureStep,
+    CountedPage,
     CursorRefused,
+    EntityFields,
     EntityIdentity,
     Initiator,
     NeighbourCheck,
@@ -36,7 +38,7 @@ from iagent_mesh.interfaces import (
 )
 from iagent_mesh.results import MeshResult
 
-FIND, CLOSURE, HAS_NEIGHBOURS = ROUTE_READ_OPERATIONS
+FIND, CLOSURE, HAS_NEIGHBOURS, NEIGHBOURS = ROUTE_READ_OPERATIONS
 
 #: Given the person and some identities of one label, returns the ones the person may read. The
 #: label gate has the same shape and is given labels instead.
@@ -67,6 +69,7 @@ class _Node:
     names: dict[str, str]
     sort_value: Any = None
     asked: str | None = None
+    fields: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def label(self) -> str:
@@ -147,10 +150,14 @@ class Neo4jRouteReads:
         match_properties: Mapping[str, Sequence[str]],
         order_properties: Mapping[str, Sequence[str]],
         closure_depths: Mapping[str, int],
+        field_properties: Mapping[str, Sequence[str]] = MappingProxyType({}),
     ) -> None:
         """`label_gate` says which of the declared labels the person may read. Every read asks it
         first, so it has to put a real question to the authorizer the other gates use. One that
         answers by itself would let an authorizer outage show which identities exist.
+
+        `field_properties` names, for each label, the properties `neighbours` may return. With
+        none declared it returns identities only.
 
         `cursor_key` signs cursors. Processes that serve each other's cursors need the same key.
         A key made at start-up is enough for one process, whose cursors then end with it."""
@@ -161,7 +168,8 @@ class Neo4jRouteReads:
         if not _positive_int(result_cap):
             raise ValueError("result_cap: must be an int of 1 or more")
         for name, declared in (("match_properties", match_properties),
-                               ("order_properties", order_properties)):
+                               ("order_properties", order_properties),
+                               ("field_properties", field_properties)):
             unknown = sorted(set(declared) - set(entities))
             if unknown:
                 raise ValueError(f"{name}: no entity is declared for {unknown}")
@@ -170,7 +178,8 @@ class Neo4jRouteReads:
                 raise ValueError(f"closure_depths: {relationship!r} must be an int of 1 or more")
         for name in (*entities, *(e.key for e in entities.values()), *closure_depths,
                      *(p for ps in match_properties.values() for p in ps),
-                     *(p for ps in order_properties.values() for p in ps)):
+                     *(p for ps in order_properties.values() for p in ps),
+                     *(p for ps in field_properties.values() for p in ps)):
             if not _NAME.fullmatch(name):
                 raise ValueError(f"{name!r} is not a plain label, property or relationship name")
 
@@ -179,6 +188,8 @@ class Neo4jRouteReads:
             {k: tuple(v) for k, v in match_properties.items()})
         self.ORDER_PROPERTIES = MappingProxyType(
             {k: tuple(v) for k, v in order_properties.items()})
+        self.FIELD_PROPERTIES = MappingProxyType(
+            {k: tuple(v) for k, v in field_properties.items()})
         self.CLOSURE_DEPTHS = MappingProxyType(dict(closure_depths))
         self._driver = driver
         self._entities = dict(entities)
@@ -187,7 +198,7 @@ class Neo4jRouteReads:
         self._cursor_key = bytes(cursor_key)
         self._keys = ", ".join(f".{k}" for k in sorted({e.key for e in entities.values()}))
 
-    # ── the three reads ─────────────────────────────────────────────────────────────────────
+    # ── the four reads ──────────────────────────────────────────────────────────────────────
 
     def find(
         self,
@@ -332,6 +343,75 @@ class Neo4jRouteReads:
 
         return self._answer(initiator, HAS_NEIGHBOURS, read)
 
+    def neighbours(
+        self,
+        initiator: Initiator,
+        *,
+        of_identity: str,
+        relationship: str,
+        direction: Literal["out", "in"],
+        label: str,
+        order_by: str | None = None,
+        descending: bool = False,
+        offset: int = 0,
+        fields: Sequence[str] = (),
+    ) -> MeshResult:
+        """See the SDK. The neighbours of a hidden start are never read. A `label` that was not
+        declared raises `ValueError`, as in `find`.
+
+        Every neighbour is read and gated before the page is cut, so the total is exact.
+        """
+        initiator.require_person(NEIGHBOURS)
+        for name, value in (("of_identity", of_identity), ("relationship", relationship),
+                            ("label", label)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"neighbours: {name} is blank")
+        if direction not in ("out", "in"):
+            raise ValueError("neighbours: direction is 'out' or 'in'")
+        if label not in self._entities:
+            raise ValueError(f"{label!r} is not a label neighbours may read")
+        if order_by is not None and order_by not in self.ORDER_PROPERTIES.get(label, ()):
+            raise ValueError(
+                f"{order_by!r} is not a property of {label!r} that neighbours may order by")
+        if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+            raise ValueError("neighbours: offset must be an int of 0 or more")
+        if isinstance(fields, str):
+            raise ValueError(  # noqa: TRY004 (the SDK's error for a bad argument)
+                "fields is one string; pass a sequence of property names")
+        asked = list(fields)
+        for name in asked:
+            if name not in self.FIELD_PROPERTIES.get(label, ()):
+                raise ValueError(f"{name!r} is not a field of {label!r} that neighbours may return")
+        if len(set(asked)) != len(asked):
+            raise ValueError("neighbours: a field is named twice")
+
+        left, right = ("-", "->") if direction == "out" else ("<-", "-")
+        cypher = (
+            f"MATCH (n){left}[r]{right}(m:{label}) WHERE elementId(n) IN $eids "
+            "AND type(r) = $relationship "
+            f"RETURN DISTINCT elementId(n) AS source, {self._node('m')}, "
+            f"{f'm.{order_by}' if order_by else 'null'} AS sort_value"
+            + (f", m {{{', '.join(f'.{name}' for name in asked)}}} AS fields" if asked else "")
+        )
+
+        def read(tx: Any, call: Call) -> MeshResult:
+            starts = self._starts(tx, initiator, [of_identity], call).get(of_identity)
+            if not starts:
+                return MeshResult.empty()
+            near = {node.eid: node for _, node in self._edges(
+                tx, cypher, eids=sorted(starts), relationship=relationship)}
+            found: dict[str, _Node] = {}
+            for node in _ordered(self._gate(initiator, near.values(), call), label, descending):
+                found.setdefault(node.names[label], node)
+            page = list(found.items())[offset:offset + self.RESULT_CAP]
+            items = [
+                EntityFields(uri=uri, label=label, fields={f: node.fields.get(f) for f in asked})
+                if asked else EntityIdentity(uri=uri, label=label) for uri, node in page]
+            return MeshResult.answered([CountedPage(
+                items=tuple(items), cap=self.RESULT_CAP, offset=offset, total=len(found))])
+
+        return self._answer(initiator, NEIGHBOURS, read)
+
     # ── reading the store ───────────────────────────────────────────────────────────────────
 
     def _answer(
@@ -355,7 +435,7 @@ class Neo4jRouteReads:
                 or not all(isinstance(uri, str) for uri in names.values())):
             names = {}  # a label with no gate, or no identity to ask one about, hides the node
         return _Node(eid=row["eid"], names=names, sort_value=row.get("sort_value"),
-                     asked=row.get("asked"))
+                     asked=row.get("asked"), fields=row.get("fields") or {})
 
     def _nodes(self, tx: Any, cypher: str, **params: Any) -> list[_Node]:
         return [self._read_node(dict(row)) for row in tx.run(cypher, **params)]
