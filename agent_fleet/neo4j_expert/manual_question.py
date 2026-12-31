@@ -20,8 +20,7 @@ ONE CHOICE AT A TIME, the subject first, because the aspects left to choose from
 answer goes back in as the only `subjects`, `others` or `aspects`.
 
 A SEARCH'S HITS ARE GATED AS THE PERSON, each on its own document, before anything is written, and this
-does not follow ENABLE_AGENTIC_AUTH. Withheld hits are counted in the log only: a search takes any words
-she likes, so a count in the reply would tell her what a document she may not read is about.
+does not follow ENABLE_AGENTIC_AUTH. Withheld hits are counted in the log only.
 
 A store, an authorizer or a search that did not answer is a 503. It is never "nothing was found".
 """
@@ -159,7 +158,7 @@ def _passages(request: ManualQuestionRequest, reading) -> list[dict[str, Any]]:
             source = _source(hit)
             if source is None or not reading.answered(source):
                 withheld += 1
-            elif (hit.properties.get("text") or "").strip():
+            elif str(hit.properties.get("text") or "").strip():
                 kept.append(_passage(hit, collection))
     if withheld:
         print(f"[Engine E] a manual question's search withheld {withheld} passage(s)")
@@ -178,8 +177,9 @@ def _passage(hit, collection: str) -> dict[str, Any]:
     uri = str(p.get("source_url") or p.get("uri") or f"weaviate://{collection}/{hit.uuid}")
     score = next((s for s in (getattr(md, "score", None), getattr(md, "certainty", None)) if s is not None), None)
     return {
-        "text": p["text"],
-        "label": (p.get("doc_id") or "Unknown Document") + (f" · p.{p['page_number']}" if p.get("page_number") else ""),
+        # str: a store may hold a document's number, or a page of digits, as a number
+        "text": str(p["text"]),
+        "label": str(p.get("doc_id") or "Unknown Document") + (f" · p.{p['page_number']}" if p.get("page_number") else ""),
         "uri": uri,
         "relevance": None if score is None else float(score),
         "open_url": uri if uri.startswith(("http://", "https://", "s3://")) else None,

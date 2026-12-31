@@ -38,7 +38,7 @@ from typing import Any
 from .fixed_walks import Piece, StepView, WalkResult
 
 _MARKDOWN = re.compile(r"([\\`*_{}\[\]<>#|~&$!])")
-_LIST_SIGN = re.compile(r"^([-+]|\d+(?=[.)]))(.?)")
+_LINE_SIGN = re.compile(r"^([-+=]|\d+(?=[.)]))(.?)")
 _SNIPPET = 240  # as engine W's and engine E's sources
 
 _HEADINGS = {
@@ -82,7 +82,7 @@ _EVERY_STEP = "Before you start, for every step:"
 def plain(text: str) -> str:
     """The text on one line, shown by a Markdown renderer as it is written."""
     escaped = _MARKDOWN.sub(r"\\\1", " ".join(text.split()))
-    return _LIST_SIGN.sub(lambda m: f"\\{m[0]}" if m[1] in "-+" else f"{m[1]}\\{m[2]}", escaped)
+    return _LINE_SIGN.sub(lambda m: f"\\{m[0]}" if m[1] in "-+=" else f"{m[1]}\\{m[2]}", escaped)
 
 
 class _Writer:

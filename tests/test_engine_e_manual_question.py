@@ -13,6 +13,7 @@ import json
 import types
 
 import pytest
+from markdown_it import MarkdownIt
 
 from tests.docs.test_the_walk_answer import shown
 from tests.test_engine_e_manual_walks import (  # noqa: F401  (`engine` is a fixture)
@@ -110,6 +111,25 @@ def test_two_things_to_compare_it_with_ask_which(desk):
     assert ask["slot"] == "other" and [o["value"] for o in ask["options"]] == [THEIRS, third]
 
 
+def test_a_term_is_not_compared_with_itself(desk):
+    assert outcome(desk.put(["difference"], [TERM], [TERM])) == "nothing"
+    assert outcome(desk.put(["difference"], [TERM], [TERM, THEIRS])) == "answered"
+
+
+def test_the_things_to_compare_with_are_called_by_their_own_names(desk):
+    third = f"{DOC}_terms__term-003"
+    desk.store = Store(extra=[{**next(n for n in Store().nodes if n["id"] == TERM), "id": third}])
+    theirs, other = (o["label"] for o in desk.put(["difference"], [TERM], [THEIRS, third]).json()["ask"]["options"])
+    assert OTHER in theirs and OTHER not in other
+
+
+def test_two_terms_with_one_name_in_one_document_are_told_apart(desk):
+    third = f"{DOC}_terms__term-003"
+    desk.store = Store(extra=[{**next(n for n in Store().nodes if n["id"] == TERM), "id": third}])
+    a, b = (o["label"] for o in desk.put(["meaning"], [TERM, third]).json()["ask"]["options"])
+    assert a != b
+
+
 def test_what_she_may_not_read_is_never_an_option_nor_a_reason_to_ask(desk):
     desk.topaz.may = {DOC}
     r = desk.put(["meaning"], [TERM, THEIRS])
@@ -139,6 +159,28 @@ def test_nothing_fits_so_the_passages_are_shown_whole_with_their_sources(desk, a
     [asked] = desk.searched
     assert (asked["query"], asked["domain_label"], asked["caller_email"], asked["metadata_filters"]) == (
         "how do I restore the cache?", "FLIGHT_TEST", ANN, None)
+
+
+def test_two_pages_of_one_document_are_two_sources(desk):
+    desk.hits = [hit(f"Page {n}.", doc_id="TM-9", page_number=n, source_url=CARD) for n in (4, 7)]
+    desk.topaz.may = {CARD}
+    a = desk.put().json()["answer"]
+    assert [s["label"] for s in a["sources"]] == ["TM-9 · p.4", "TM-9 · p.7"]
+    assert "Page 4. [1]" in shown(a["summary"]) and "Page 7. [2]" in shown(a["summary"])
+
+
+@pytest.mark.parametrize("signs", ["=======", "=", "-------", "***", "___", "+++", "~~~"])
+def test_a_line_of_signs_in_a_passage_is_shown_and_makes_no_heading(desk, signs):
+    desk.hits, desk.topaz.may = [hit(f"WARNING\n{signs}\nHot.", doc_id=DOC)], {DOC}
+    page = desk.put().json()["answer"]["summary"]
+    assert f"WARNING {signs} Hot. [1]" in shown(page)
+    assert not {t.type for t in MarkdownIt().parse(page)} & {"heading_open", "hr", "fence"}
+
+
+def test_a_passage_whose_document_or_text_is_stored_as_a_number_is_shown(desk):
+    desk.hits, desk.topaz.may = [hit(1500, doc_id=42, page_number=3, source_url=CARD)], {CARD}
+    a = desk.put().json()["answer"]
+    assert "1500 [1]" in shown(a["summary"]) and [s["label"] for s in a["sources"]] == ["42 · p.3"]
 
 
 @pytest.mark.parametrize("properties", [
