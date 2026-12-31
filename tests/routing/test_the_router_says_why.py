@@ -440,8 +440,29 @@ def test_an_unreachable_resolver_surfaces_as_an_outage(drive):
     assert out["expert_response"]["status"] == "INFRA_ERROR"
     assert rs.first_sentence("subject_unknown") not in str(out["expert_response"])
     # saf, 12-31: the infra reply that exists today, and nothing claims the lookup was not made.
-    assert out["expert_response"]["summary"] == ds._ROUTING_UNAVAILABLE
+    assert out["expert_response"]["summary"] == ds._OUTAGE_SUMMARY
     assert "nothing was looked up" not in out["expert_response"]["summary"]
+
+
+def test_the_outage_line_gives_what_was_typed_as_a_hash_and_a_length(drive, monkeypatch):
+    """saf, 12-31: the outage line is new in this PR, so the question reaches it as sha8 and
+    length only, in the same form as the abstain line."""
+    import hashlib
+    said = _Said()
+    monkeypatch.setattr(_Ctx, "log", said)
+    drive({
+        "subject_uri": "UNKNOWN", "fallback_reason": "subject_unknown",
+        "subject_reasoning": ds._RESOLVE_UNREACHABLE_PREFIX + "ConnectError: refused",
+        "subject_candidates": [],
+    })
+    [line] = [x for x in said.lines if x.startswith("Aborting subtask: Engine O /resolve")]
+    typed = _Cfg.user_query
+    sha8 = hashlib.sha256(typed.encode("utf-8")).hexdigest()[:8]
+    assert f"sha8={sha8}" in line and f"len={len(typed)}" in line, line
+    assert typed not in line
+    for word in typed.split():
+        if len(word) > 3:
+            assert word not in line, f"{word!r} of the typed question is in the log: {line!r}"
 
 
 def test_control_engine_o_answering_unknown_still_abstains(drive):

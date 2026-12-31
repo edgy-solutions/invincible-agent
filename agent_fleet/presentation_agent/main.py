@@ -1768,6 +1768,17 @@ def _render_abstain_menu(abst: Dict[str, Any], cands: "list",
     }]}
 
 
+def _render_router_abstain(message: str, persona: str, output_uri: Any) -> Dict[str, Any]:
+    """The router's own abstain, its sentence shown as written (fault i, part b; rev-c on #1025).
+    No model is called and no capability selection runs, so the card carries no provenance."""
+    return {"components": [{
+        "archetype": "KNOWLEDGE_DOCUMENT",
+        "source_persona": persona,
+        "subject_concept": output_uri,
+        "markdown_content": message,
+    }]}
+
+
 # THE DECORATOR BELONGS TO `render_ui` BELOW, and for a while it was not on it.
 # Two helpers were inserted BETWEEN this line and the handler it decorates, so FastAPI
 # registered `_as_options(values: list)` as POST /render_ui. Every real payload then failed
@@ -1869,16 +1880,7 @@ async def render_ui(request: RenderRequest, response: Response) -> Any:
             "render_ui: the router abstained (status=%s) -> its sentence as written, no model",
             _abst.get("status"),
         )
-        return {
-            "components": [
-                {
-                    "archetype": "KNOWLEDGE_DOCUMENT",
-                    "source_persona": effective_persona,
-                    "subject_concept": request.output_uri,
-                    "markdown_content": _abst["message"],
-                }
-            ]
-        }
+        return _render_router_abstain(_abst["message"], effective_persona, request.output_uri)
 
     # ── A REFUSAL THAT NAMES WHAT YOU MAY SAY INSTEAD IS AN ASK ────────────────────────
     #

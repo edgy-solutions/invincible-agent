@@ -350,7 +350,8 @@ _RESOLVE_UNREACHABLE_PREFIX = "/resolve unreachable: "
 
 #: The one reply for a routing outage. An unreachable /resolve gives it too, under its own reason
 #: (saf on #1025, 12-31): the lookup was attempted and failed, so no abstain sentence is true.
-_ROUTING_UNAVAILABLE = (
+#: NOT NAMED `_ROUTING_…`: every `_ROUTING_` string here is read as a route status (rev-c on #1025).
+_OUTAGE_SUMMARY = (
     "Routing service is unavailable. The mesh cannot route "
     "this request right now. Please retry shortly; if the "
     "error persists, the operator should check Engine O, "
@@ -3263,7 +3264,7 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
             "disposition": "infra_error",
             "expert_response": {
                 "status": "INFRA_ERROR",
-                "summary": _ROUTING_UNAVAILABLE,
+                "summary": _OUTAGE_SUMMARY,
             },
         }
 
@@ -3370,10 +3371,13 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
                 context, disposition="infra_error", no_verb_reason="resolve_unreachable",
                 telemetry=telemetry,
             )
+            # The question goes in as sha8 and length, as on the abstain line (saf, 12-31).
+            _typed = str(sub_query or "")
             context.log.error(
                 "Aborting subtask: Engine O /resolve could not be reached, so the subject "
-                "never grounded (query=%r). This is an outage, not subject_unknown.",
-                sub_query,
+                "never grounded (query sha8=%s len=%d). This is an outage, not subject_unknown.",
+                hashlib.sha256(_typed.encode("utf-8", "backslashreplace")).hexdigest()[:8],
+                len(_typed),
             )
             return {
                 "persona": config.user_persona,
@@ -3384,7 +3388,7 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
                 "disposition": "infra_error",
                 "expert_response": {
                     "status": "INFRA_ERROR",
-                    "summary": _ROUTING_UNAVAILABLE,
+                    "summary": _OUTAGE_SUMMARY,
                 },
             }
         if _fb_reason in ROUTER_ABSTAINS:
