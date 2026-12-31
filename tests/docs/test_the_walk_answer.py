@@ -178,6 +178,24 @@ def test_a_warning_is_called_what_it_is(kind, marks, name):
     assert f"{name} Hot. {'(not reviewed) ' if marks else ''}[1]" in words
 
 
+def test_the_contents_with_no_step_to_show_still_say_the_warning():
+    assert "Warning: Hot. [1]" in shown(wa.written(result("contents", [warn(1)]))["summary"])
+
+
+def test_a_warning_on_the_first_step_only_is_not_said_for_every_step():
+    a, b, w = step(1, "First.", "step 1.1"), step(2, "Second.", "step 1.2"), warn(1)
+    words = shown(wa.written(result("steps", [a, w, b], [StepView(a, (w,)), StepView(b, ())]))["summary"])
+    assert "for every step" not in words
+    assert words.index("Warning: Hot.") < words.index("Step 1.1:")
+
+
+def test_a_step_nobody_reviewed_says_so():
+    a, b = step(1, "First."), step(2, "Second.")
+    words = shown(wa.written(result("steps", [a, b], [StepView(a, ()), StepView(b, ())],
+                                    marks={"s1": ("unreviewed",)}))["summary"])
+    assert "First. (not reviewed) [1]" in words and "Second. [1]" in words
+
+
 def test_a_step_with_no_text_says_so():
     s = step(1, " ")
     assert "has no text in the source" in shown(wa.written(result("steps", [s], [StepView(s, ())]))["summary"])
