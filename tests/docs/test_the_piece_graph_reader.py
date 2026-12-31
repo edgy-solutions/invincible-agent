@@ -351,4 +351,6 @@ def test_only_engine_es_gated_walk_builds_the_reader():
             for node in ast.walk(ast.parse(text)):
                 if isinstance(node, (ast.Import, ast.ImportFrom)) and "piece_graph" in ast.dump(node):
                     users.append(path.relative_to(root).as_posix())
-    assert set(users) == {"agent_fleet/neo4j_expert/manual_walks.py"}
+    # `module_graph.py` takes the names of the two errors and of `not_required`, and builds no reader:
+    # `test_the_data_module_reader.py` checks that, and who builds that one.
+    assert set(users) == {"agent_fleet/neo4j_expert/manual_walks.py", "agent_fleet/utils/module_graph.py"}

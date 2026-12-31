@@ -159,16 +159,21 @@ def rig(monkeypatch):
         r.served_calls.append(include_referents)
         return r.served_for(include_referents)
 
-    async def _verbs(query, entitled_domains, limit=10, user_email="", verb_iris=None):
+    async def _verbs(query, entitled_domains, limit=10, user_email="", verb_iris=None, without=None, vector=()):
         r.verb_calls.append(query)
         if r.verb_exc is not None:
             raise r.verb_exc
-        return r.rows
+        return [row for i, row in enumerate(r.rows) if i not in (without or ())]
+
+    def _store(query, domains, limit, verb_iris=None, without=None, vector=(), renderers=False):
+        return [{**row, "id": i} for i, row in enumerate(r.rows)]
 
     monkeypatch.setattr(eo, "_resolve_docs_subject", _docs)
     monkeypatch.setattr(eo, "class_pool_with_mode", _pool)
     monkeypatch.setattr(eo, "_served_class_uris", _served)
     monkeypatch.setattr(eo, "predicate_hybrid_search", _verbs)
+    monkeypatch.setattr(eo, "_predicate_hybrid_search_sync", _store)
+    monkeypatch.setattr(eo, "_question_vector", lambda _q: None)
     monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", False)
     monkeypatch.setattr(eo, "_can_view_class", lambda email, uri: True)
     monkeypatch.setattr(eo, "_NEO4J_DRIVER", None)
@@ -390,12 +395,21 @@ async def test_a_withheld_row_of_an_action_that_is_not_offered_is_not_counted(ga
 
 
 @pytest.mark.asyncio
-async def test_a_top_verb_that_declares_no_input_is_still_named(gated):
+async def test_a_top_verb_that_names_no_input_class_leaves_like_a_withheld_one(gated):
+    """Nobody can be asked whether the caller may see a class that is not named."""
+    others = [_verb("v", COMPONENT, 0.85)]
+    reply = await gated([_verb("top", "", 0.9), *others])
+    assert not [uri for _, uri in gated.rig.asked if not uri], "a blank name is not asked about"
+    assert reply == await gated(others)
+    assert reply[0]["provenance"]["input_declared"]["verb_iri"] == MESH + "v"
+
+
+@pytest.mark.asyncio
+async def test_with_the_class_check_off_a_verb_that_names_no_input_is_still_named(gated, monkeypatch):
+    monkeypatch.setattr(gated.rig.eo, "ENABLE_AGENTIC_AUTH", False)
     reply, _ = await gated([_verb("top", "", 0.9), _verb("v", COMPONENT, 0.85)])
     trace = reply["provenance"]["input_declared"]
     assert (trace["verb_iri"], trace["top_score"]) == (MESH + "top", 0.9)
-    assert gated.rig.asked[-1] == ("bob@example.com", COMPONENT), "the caller is asked about"
-    assert not [uri for _, uri in gated.rig.asked if not uri]
 
 
 @pytest.mark.asyncio
@@ -419,25 +433,23 @@ async def test_on_random_stores_the_reply_is_the_one_without_the_withheld_rows(g
     assert differ > 100
 
 
-# KNOWN LIMIT (saf, 2026-12-24): withheld rows can fill the search's places, and a visible match is then
-# lost. The caller gets a worse answer and learns nothing: it is the answer of a store that holds only
-# the visible rows that came back.
+# Withheld rows would fill the search's places. The search leaves them out, so a visible match below
+# them is not lost.
 @pytest.mark.asyncio
-@pytest.mark.parametrize("above, below, offered, unlimited", [
-    ([_verb(f"h{i}", SCI, 0.99) for i in range(10)], [_verb("v", COMPONENT, 0.90)], None, [COMPONENT]),
+@pytest.mark.parametrize("above, below, offered", [
+    ([_verb(f"h{i}", SCI, 0.99) for i in range(10)], [_verb("v", COMPONENT, 0.90)], [COMPONENT]),
     ([_verb("v", COMPONENT, 0.99), *(_verb(f"h{i}", SCI, 0.95) for i in range(9))], [_verb("v", PLATFORM, 0.90)],
-     [COMPONENT], [COMPONENT, PLATFORM]),
+     [COMPONENT, PLATFORM]),
 ], ids=["the-only-match", "one-class-of-two"])
-async def test_known_limit_a_full_search_loses_a_match_and_tells_nothing(
-        gated, monkeypatch, above, below, offered, unlimited):
-    async def _search(query, entitled_domains=None, limit=10, **_kw):
-        return sorted(gated.rig.rows, key=lambda r: -r["score"])[:limit]
+async def test_a_search_full_of_withheld_rows_loses_no_match(gated, monkeypatch, above, below, offered):
+    async def _search(query, entitled_domains=None, limit=10, without=None, **_kw):
+        ranked = [r for i, r in enumerate(gated.rig.rows) if i not in (without or ())]
+        return sorted(ranked, key=lambda r: -r["score"])[:limit]
 
     monkeypatch.setattr(gated.rig.eo, "predicate_hybrid_search", _search)
     reply, prompt = await gated(above + below)
-    assert (reply, prompt) == await gated(_without(above, {SCI}))
+    assert (reply, prompt) == await gated(_without(above + below, {SCI}))
     assert SCI not in repr((reply, prompt)) and prompt == offered
-    assert (await gated(_without(above + below, {SCI})))[1] == unlimited, "the match that was lost"
 
 
 @pytest.mark.asyncio

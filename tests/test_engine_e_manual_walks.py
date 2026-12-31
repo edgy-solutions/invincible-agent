@@ -124,8 +124,8 @@ def test_nothing_offers_it_to_a_model_or_the_router():
              if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "register_engine_to_mesh"]
     assert calls
     others = [p.read_text(encoding="utf-8") for p in ENGINE.glob("*.py")
-              if p.name not in ("main.py", "manual_walks.py")]
-    assert not [t for t in calls + others if "manual_walk" in t]
+              if p.name not in ("main.py", "manual_walks.py", "manual_question.py")]
+    assert not [t for t in calls + others if "manual_walk" in t or "manual_question" in t]
 
 
 # ── the gate ───────────────────────────────────────────────────────────────────────────────────

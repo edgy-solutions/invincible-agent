@@ -2,7 +2,7 @@
 
 ## 0.4.107 — 2026-12-28
 
-**0.4.107 is 0.4.106 (`cbaa2ec9`) plus the 63 merges below, `cbaa2ec9..4de8eac6`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered this cut PR prepared as a draft on 2026-12-28; it is cut only on Chris's word, and the date above moves to that day.
+**0.4.107 is 0.4.106 (`cbaa2ec9`) plus the 65 merges below, `cbaa2ec9..30fe138e`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered this cut PR prepared as a draft on 2026-12-28; it is cut only on Chris's word, and the date above moves to that day.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
@@ -69,14 +69,16 @@
 | 61 | #1024 | `8bca4ff6` | build-linux | Engine E: a manual question is answered, asked back, shown passages, or told nothing was found |
 | 62 | #932 | `4365f2de` | sdk-linux | A verb on a class the caller may not see is not offered (behaviour change) |
 | 63 | #1019 | `4de8eac6` | sdk-linux | The data analyst reads as a named person only when the caller may name them (behaviour change; roll only with no analyst run in progress) |
+| 64 | #1023 | `3f74ee97` | Lane 74 | The generalist fallback hears the router's reason, verbatim |
+| 65 | #1026 | `30fe138e` | sdk-linux | Pin iagent-mesh v0.9.37 across the fleet, the broker's `meshSdkVersion` with it |
 
 **Cortex:** cortex-ui master at `ae822caa` (#89), index `7019a72e` (0.4.106 had `e8d9aed1` (#85), index `3e8533e0`). Chris, via the architect, ordered the pin moved to the image built from `ae822caa`, so #1012 and its cortex-ui counterpart go out in the same roll. `e8d9aed1..ae822caa` adds #86, #87, #73, #74, #75, #76, #88, #80, #78, #90 and #89. It changes no Dockerfile, entrypoint, `package.json` or lock file, and no `import.meta.env` read; its one workflow change moves the contract check's `PRODUCER_REF`. Measured anonymously on 2026-12-31: the full sha resolves to `7019a72e`, an OCI index (linux/amd64, linux/arm64); `latest` is a later image.
 
-**Before the roll:** the rendered diff against the live release goes to Chris, and the roll waits on his yes. 0.4.107 changes no chart template. Of the 63 merges, only #946 (a comment in `values-sandbox.yaml`) and #1013 (this file) touch `helm/`; the cut itself moves the cortex-ui pin (above), so the rendered diff shows the frontend image change. No Topaz manifest changes. **Roll only when no data analyst run is in progress** (#1019, below).
+**Before the roll:** the rendered diff against the live release goes to Chris, and the roll waits on his yes. 0.4.107 changes no chart template. Of the 65 merges, only #946 (a comment in `values-sandbox.yaml`), #1013 (this file) and #1026 (the broker's `meshSdkVersion`, below) touch `helm/`; the cut itself moves the cortex-ui pin (above), so the rendered diff shows the frontend image change. No Topaz manifest changes. **Roll only when no data analyst run is in progress** (#1019, below).
 
 **After the roll:** the six-leg check. Ask one question through the gateway and read the `elapsed_ms` of each `pipeline_stage` event (#1012), and check that the thinking card's counter for the running step keeps counting (cortex-ui #89).
 
-**Upgrade notes:** every pod restarts on the chart bump. `iagent-mesh` stays at v0.9.35. `setup/ontologies/docs_corpus.ttl` changes (#944, the docs corpus regenerated); the change reaches the cluster with the next ontology refresh. Two new switches ship **off**: `MANUAL_SEARCH_VIA_MESH` (#993) and `MANUAL_WALKS_ENABLED` (#1011, which also holds the route off until #938). Turning either on is its own decision.
+**Upgrade notes:** every pod restarts on the chart bump. `iagent-mesh` moves from v0.9.35 to v0.9.37 across the fleet, the broker's `meshSdkVersion` with it (#1026). `setup/ontologies/docs_corpus.ttl` changes (#944, the docs corpus regenerated); the change reaches the cluster with the next ontology refresh. Two new switches ship **off**: `MANUAL_SEARCH_VIA_MESH` (#993) and `MANUAL_WALKS_ENABLED` (#1011, which also holds the route off until #938). Turning either on is its own decision.
 
 **Not in 0.4.107:** #1020 (the central gateway mounts the delegates file for dag-tools #260), a chart change that waits on Chris's word. #1028 (the DataHub wrapper's two lineage routes read through the SDK), open at this writing: it needs cortex-ui #92 (a failed lineage read is shown as a failure, never an empty graph) in the same roll. If #1028 lands before the cut, the cortex-ui pin moves again, to an image that carries #92, on Chris's word.
 
@@ -93,6 +95,10 @@
 - **The data analyst reads as a named person only when the caller may name them** (sdk-linux, #1019). BEHAVIOUR CHANGE: replies change. **Roll the data analyst only when none of its runs is in progress.** #1019 adds a first step to every run, and Restate replays a run by its list of steps, so a run that started before the roll will not match the new code; it fails and is asked again.
 
 - **The slot chain and the arity abstain** (sdk-linux #918, Lane 74 #1016). The slot chain is walked through the artifact adapter (#918). The arity abstain names its noun, and claims no list it never read (#1016).
+
+- **The broker installs SDK v0.9.37 (#1026).** `domainBroker.meshSdkVersion` moves from `v0.9.35` to `v0.9.37` with every engine's pin. It is one value by construction: `tests/test_lock_coherence.py` refuses a broker on another version. No other chart value changes.
+
+- **The generalist fallback hears the router's reason, verbatim** (Lane 74, #1023). The reason is logged as a hash prefix and a length only.
 
 - **The scope bind keeps the lot's list when the spoken value is not in it** (Lane 74, #1015). BEHAVIOUR CHANGE. It decides row C-5 of the thirty-run bins.
 

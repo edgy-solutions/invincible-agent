@@ -187,6 +187,15 @@ def test_a_withheld_entry_hands_back_nothing_it_leads_to(aspect, entry):
     assert walk(aspect, [entry], fixture(), gate).pieces != ()
 
 
+def test_a_withheld_whole_document_hands_back_nothing_not_even_its_title():
+    module = Graph([Piece(id="m", kind="procedure", source="m", title="T",
+                          review_status="not_required", whole_document=True)], [])
+    r = walk("contents", ["m"], module, Gate(can_read=lambda s: False))
+    assert (r.entries, r.pieces, r.steps) == ((), (), ())
+    # control: readable, it is served
+    assert [p.id for p in walk("contents", ["m"], module, Gate(can_read=lambda s: True)).pieces] == ["m"]
+
+
 def test_meaning_neither_counts_nor_serves_an_aligned_mention_of_another_kind():
     def with_aligned(kind, source):
         g = fixture()
