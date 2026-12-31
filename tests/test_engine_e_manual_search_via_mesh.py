@@ -417,8 +417,8 @@ def test_a_ranking_whose_question_does_not_embed_is_by_words_each_time(monkeypat
     store = _Store()
     rank = _rank(store)
     rank(3)
-    rank(3, ["11111111-1111-1111-1111-111111111111"])
-    assert [s["kind"] for s in store.sent] == ["bm25", "bm25"] and tries == [1]
+    rank(1000, ["11111111-1111-1111-1111-111111111111"])
+    assert [(s["kind"], s["limit"]) for s in store.sent] == [("bm25", 3), ("bm25", 1000)] and tries == [1]
     assert ("NotEqual", "_id", "11111111-1111-1111-1111-111111111111") in _rendered(store.sent[1]["filters"])
 
 

@@ -287,6 +287,15 @@ def test_the_looks_end_and_still_nothing_withheld_is_shown(desk, monkeypatch, ca
     assert log.count("WARNING") == 2 and "SECRET" not in log and "TM-9" not in log
 
 
+def test_a_last_look_that_met_nothing_to_leave_out_warns_of_nothing(desk, monkeypatch, capsys):
+    monkeypatch.setattr(mq, "CEILING", 4)
+    desk.topaz.may = {DOC}
+    desk.hits = [hit("SECRET", doc_id="TM-9") for _ in range(7 * mq.ROUNDS)] + _hers("a")
+    assert "a [1]" in shown(desk.put().json()["answer"]["summary"]) and len(desk.ranked) == 1 + 2 * mq.ROUNDS
+    log = capsys.readouterr().out
+    assert "withheld 35 passage(s)" in log and "WARNING" not in log
+
+
 def test_each_document_is_asked_about_once(desk):
     desk.topaz.may = {DOC}
     desk.hits = [hit("SECRET", doc_id="TM-9") for _ in range(5)] + _hers("a", "b", "c")

@@ -192,8 +192,10 @@ def _passages(request: ManualQuestionRequest, reading) -> list[dict[str, Any]]:
                 break
         hits = ranked(manual_search.LIMIT)
     else:
-        print(f"[Engine E] WARNING: a manual question's search still met passages to leave out after {ROUNDS} rounds")
-        hits = [h for h in hits if not left_out(h)]
+        shown = [h for h in hits if not left_out(h)]
+        if len(shown) < len(hits):
+            print(f"[Engine E] WARNING: a manual question's search still met passages to leave out after {ROUNDS} rounds")
+        hits = shown
     if withheld:
         print(f"[Engine E] a manual question's search withheld {len(withheld)} passage(s)")
     return [_passage(h, collection) for h in hits]
