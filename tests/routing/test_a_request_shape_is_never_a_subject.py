@@ -6,10 +6,11 @@ names a dataset and the analytical question." rev-c (12-31) ruled that the list 
 the entry. The gate let it through on all three rows, so the live graph must still hold a verb edge on
 the class or a parent: an inference, not yet read on the cluster.
 
-THE POOLS BELOW ARE BUILT BY HAND from perf's and rev-c's records of those rows: `idp#Dataset`, the
-request shape with its own class line, `idp#Table` (what the name lookup returned on D-1 and D-3), and
-`mesh:InstanceIdentifier` (on D-6's list on 12-25). perf has been asked for the saved prompts. When
-they arrive, the pools are replaced by the saved ones.
+THE POOLS ARE THE SAVED ONES. perf placed the class-choice call's input for each row exactly as it was
+sent (12-31), and it is kept as `tests/fixtures/fault_d/d1_d3_d6_class_prompts.jsonl`, unedited. Each
+row's pool is its prompt's `OntologyClass` block, in its order and with its class lines, and each
+row's question is its prompt's "User query:" line. D-1 and D-3 offered the request shape, Dataset,
+Dashboard and Column; D-6 offered the request shape, Dataset, Dashboard and InstanceIdentifier.
 
 Drives the REAL `eo.resolve`. The doubles are the stores' answers and the model's reply; the model
 double takes the FIRST class it is offered, and the request shape is listed first, so a pool that
@@ -18,6 +19,7 @@ Run: uv run --frozen pytest tests/routing/test_a_request_shape_is_never_a_subjec
 """
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -38,14 +40,31 @@ IDENTIFIER = MESH + "InstanceIdentifier"
 AGENT_TASK = MESH + "AgentTask"
 TTL = _REPO / "setup" / "ontologies" / "mesh_system.ttl"
 
+SAVED = _REPO / "tests" / "fixtures" / "fault_d" / "d1_d3_d6_class_prompts.jsonl"
+
 #: The request shape's own class line, as the model read it on D-6.
 REQUEST_LINE = "Input shape for analyzeDataset — names a dataset and the analytical question."
 
-D_ROWS = {
-    "D-1": [REQUEST, DATASET, TABLE],
-    "D-3": [REQUEST, DATASET, TABLE],
-    "D-6": [REQUEST, DATASET, TABLE, IDENTIFIER],
-}
+
+def _saved_rows() -> dict[str, tuple[str, list[tuple[str, str]]]]:
+    """Each saved row: its question, and the classes its prompt offered, as (uri, class line)."""
+    rows = {}
+    for line in SAVED.read_text(encoding="utf-8").splitlines():
+        saved = json.loads(line)
+        text = "".join(b["text"] for m in saved["messages"] for b in m["content"])
+        query = text.split("User query: ", 1)[1].split("\n", 1)[0]
+        block = text.split("OntologyClass\n----\n", 1)[1].split("\n\n", 1)[0]
+        offered = []
+        for entry in block.splitlines():
+            uri, _label, description = entry.removeprefix("- ").split(": ", 2)
+            offered.append((uri, description))
+        rows[saved["qid"]] = (query, offered)
+    return rows
+
+
+SAVED_ROWS = _saved_rows()
+D_ROWS = {qid: [uri for uri, _d in offered] for qid, (_q, offered) in SAVED_ROWS.items()}
+LINES = {uri: d for _q, offered in SAVED_ROWS.values() for uri, d in offered}
 
 #: rev-c's inference: a leftover verb edge keeps the request shape in the served set.
 SERVED = frozenset({DATASET, TABLE, REQUEST, IDENTIFIER, AGENT_TASK})
@@ -57,6 +76,17 @@ def _closure() -> set[str]:
     g.parse(TTL, format="turtle")
     root = rdflib.URIRef(MESH + "Request")
     return {str(x) for x in g.transitive_subjects(rdflib.RDFS.subClassOf, root)}
+
+
+# ── The saved prompts are what the rows offered ─────────────────────────────────────────────────
+
+def test_control_every_saved_row_offered_the_request_shape_with_its_own_line():
+    assert sorted(D_ROWS) == ["D-1", "D-3", "D-6"]
+    assert all(pool[0] == REQUEST and DATASET in pool for pool in D_ROWS.values()), D_ROWS
+    assert LINES[REQUEST] == REQUEST_LINE
+    assert {q for q, _o in SAVED_ROWS.values()} == {
+        "analyze the dataset silver.sales.orders_fact", "analyze the dataset gold.sales.revenue_summary",
+        "analyze the dataset sensor_readings_hourly"}
 
 
 # ── The data is the ontology ────────────────────────────────────────────────────────────────────
@@ -161,7 +191,7 @@ def rig(monkeypatch):
 
     async def _pool(**kw):
         return [{"uri": u, "label": u.rsplit("#", 1)[-1],
-                 "description": REQUEST_LINE if u == REQUEST else "d", "score": None}
+                 "description": LINES.get(u, REQUEST_LINE if u == REQUEST else "d"), "score": None}
                 for u in r.pool], "hybrid"
 
     async def _served(domains, include_referents=False):
@@ -191,12 +221,16 @@ def rig(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("row", sorted(D_ROWS))
 async def test_the_d_rows_are_never_offered_the_request_shape(rig, row):
+    """Each saved row's own pool and question. Every class on it is served (rev-c's inference), so the
+    productive-option gate keeps them all and only the request-shape rule can take one away."""
+    query, _offered = SAVED_ROWS[row]
     rig.pool = D_ROWS[row]
-    resp = await rig.run("analyze the dataset silver.sales.orders_fact")
+    rig.served = SERVED | set(D_ROWS[row])
+    resp = await rig.run(query)
     assert rig.baml.offered is not None, "the model was never asked"
     assert not set(rig.baml.offered) & rs.REQUEST_SHAPES, rig.baml.offered
-    assert rig.baml.offered == [DATASET, TABLE]
-    assert resp.resolved_uri == DATASET
+    assert rig.baml.offered == [u for u in D_ROWS[row] if u not in rs.REQUEST_SHAPES]
+    assert rig.baml.offered[0] == DATASET and resp.resolved_uri == DATASET
     shapes = [e for e in resp.excluded if e["gate"] == "request_shape"]
     assert {e["uri"] for e in shapes} == set(D_ROWS[row]) & rs.REQUEST_SHAPES
     assert {(e["disposal"], e["reason"]) for e in shapes} == {("removed", "input_shape_not_a_subject")}
@@ -226,6 +260,21 @@ async def test_a_pool_of_a_request_shape_alone_abstains_as_a_dead_end_pool_does(
     assert resp.provenance["abstention_reason"] == "no_compatible_verbs"
     assert resp.excluded == [{"kind": "class", "uri": MESH + "KnowledgeQuery", "gate": "request_shape",
                               "disposal": "removed", "reason": "input_shape_not_a_subject"}]
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_that_serves_request_shapes_alone_is_an_answer_not_a_cold_graph(rig):
+    """Whether the served lookup answered is read before the request shapes are taken out of it. A
+    lookup that names only request shapes answered: no class in scope is served, so the gate holds
+    and the dataset is a dead end like any other. Read after the subtraction, the same lookup would
+    look like a cold graph, the gate would stand down, and the dataset would be offered on no verb."""
+    rig.served = frozenset({REQUEST})
+    rig.pool = [REQUEST, DATASET]
+    resp = await rig.run("analyze the dataset silver.sales.orders_fact")
+    assert rig.baml.offered is None
+    assert resp.resolved_uri == "UNKNOWN"
+    assert resp.provenance["abstention_reason"] == "no_compatible_verbs"
+    assert [e["uri"] for e in resp.excluded if e["gate"] == "request_shape"] == [REQUEST]
 
 
 @pytest.mark.asyncio
