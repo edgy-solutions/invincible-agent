@@ -551,10 +551,14 @@ def test_a_model_call_may_run_only_until_the_deadline_and_is_not_retried_past_it
     # LiteLLM's message holds the timeout's digits, and smolagents reads this one as a rate limit.
     ("litellm-openai", 1.429),
 ])
-def test_the_real_clients_stop_once_at_the_limit(route, timeout):
+def test_the_real_clients_stop_once_at_the_limit(route, timeout, monkeypatch):
     """The smolagents models an engine can be configured with, against a socket that never answers:
     ONE connection, ended at the deadline. Without `max_retries` each made three, and so did
-    smolagents' own retries when the timeout's text held "429"."""
+    smolagents' own retries when the timeout's text held "429".
+
+    LiteLLM repeats a failed call `litellm.num_retries` times more, a setting of the whole process that
+    swarms makes 3 when it builds a model. Engine C is the only engine with swarms, and it runs no
+    smolagents model, so here the setting is what those engines have: none."""
     smol = pytest.importorskip("smolagents")
     events, srv = [], socket.socket()
     srv.bind(("127.0.0.1", 0))
@@ -583,8 +587,11 @@ def test_the_real_clients_stop_once_at_the_limit(route, timeout):
     else:
         pytest.importorskip("litellm")
         model = smol.LiteLLMModel(model_id="openai/m", api_base=url, api_key="x")
-        import litellm  # noqa: F401, PLC0415 - its import is slow and is not the call's time
+        import litellm  # noqa: PLC0415 - its import is slow and is not the call's time
+        monkeypatch.setattr(litellm, "num_retries", None)
     model.retryer.wait_seconds = 0          # an unfixed run sleeps minutes between its attempts
+
+    ended = threading.Event()
 
     class _One:
         def __init__(self):
@@ -592,8 +599,11 @@ def test_the_real_clients_stop_once_at_the_limit(route, timeout):
 
         def run(self, _prompt):
             given = {"timeout": timeout} if timeout else {}
-            return self.model.generate(
-                [{"role": "user", "content": [{"type": "text", "text": "hi"}]}], **given)
+            try:
+                return self.model.generate(
+                    [{"role": "user", "content": [{"type": "text", "text": "hi"}]}], **given)
+            finally:
+                ended.set()
 
     async def go():
         _ctx, limited, _ = await _begin(2.0)
@@ -603,10 +613,12 @@ def test_the_real_clients_stop_once_at_the_limit(route, timeout):
         return time.monotonic() - t0
 
     took = _run(go())
-    for _ in range(40):
-        if "closed" in events:
-            break
-        time.sleep(0.05)
+    # The run is over before its thread is. Count once the client itself has given up, so that a retry
+    # is always seen, and once the socket's end has been read.
+    assert ended.wait(30), "the client is still calling"
+    until = time.monotonic() + 30
+    while events.count("closed") < max(1, events.count("accept")) and time.monotonic() < until:
+        time.sleep(0.02)
     srv.close()
     assert events == ["accept", "closed"], events
     # Wide: LiteLLM's first call is slow. Without the limit the call runs for the client's own 600 s.
