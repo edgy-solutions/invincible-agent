@@ -8,7 +8,7 @@ content read as the caller, so engine E runs it silent. The calibration record i
 log, so it holds op names, counts and hashes, and no node the gate refused.
 
 THE SEAL reads the syntax tree. In an `except ... as e` arm of engine E, no `print` or `logger` call
-may use `e` except inside `failure(...)`, and nothing may ask for a traceback. No log call may use one of
+may use `e` except inside `failure(...)` or `read_failure(...)`, and nothing may ask for a traceback. No log call may use one of
 `PRIVATE` except inside `sha8(...)`.
 
 KNOWN LIMITS. Replies and tool results that repeat an exception's text are not covered: they are in
@@ -62,8 +62,8 @@ def _is_log(call: ast.Call) -> bool:
 
 
 def _bare_uses(node: ast.AST, var: str) -> bool:
-    """Whether `node` uses `var` outside a `failure(...)` call or `type(...)`."""
-    if isinstance(node, ast.Call) and getattr(node.func, "id", "") in {"failure", "type", "isinstance"}:
+    """Whether `node` uses `var` outside a `failure(...)` or `read_failure(...)` call or `type(...)`."""
+    if isinstance(node, ast.Call) and getattr(node.func, "id", "") in {"failure", "read_failure", "type", "isinstance"}:
         return False
     if isinstance(node, ast.Name) and node.id == var:
         return True
@@ -160,7 +160,7 @@ def test_the_settings_named_are_literals_the_fleet_reads():
     named = set()
     for module in MODULES:
         for n in ast.walk(ast.parse((ENGINE / module).read_text(encoding="utf-8"))):
-            if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "failure":
+            if isinstance(n, ast.Call) and getattr(n.func, "id", "") in {"failure", "read_failure"}:
                 assert all(isinstance(a, ast.Constant) for a in n.args[1:]), (module, n.lineno)
                 named |= {a.value for a in n.args[1:]}
     assert named == SETTINGS
@@ -285,7 +285,9 @@ def test_a_failed_schema_read_says_its_reason(engine, printed):
     with pytest.raises(_Past):
         engine.run(_model([ANSWER]))
     text = printed()
-    assert f"the graph schema could not be read: reason=error type=RuntimeError sha8={sha8(SECRET)} setting=NEO4J_URI" in text
+    # The reader gives the error's type and not its text, so the hash is of its own fixed words.
+    assert ("the graph schema could not be read: Neo4jGraph reason=error type=RuntimeError "
+            f"sha8={sha8('graph.shape: RuntimeError')} setting=NEO4J_URI") in text
     _is_silent(text)
 
 

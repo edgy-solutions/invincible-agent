@@ -161,17 +161,19 @@ except ImportError:  # pragma: no cover
 
 # A log line says what kind of failure it was, never the exception's own text (saf, 2026-12-24).
 try:  # pragma: no cover - import path differs by runtime
-    from utils.failure_text import failure, sha8  # type: ignore[no-redef]
+    from utils.failure_text import failure, read_failure, sha8  # type: ignore[no-redef]
+    from utils.mesh_graph import Neo4jGraph  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover
-    from agent_fleet.utils.failure_text import failure, sha8
+    from agent_fleet.utils.failure_text import failure, read_failure, sha8
+    from agent_fleet.utils.mesh_graph import Neo4jGraph
 
 try:
-    from tools import get_neo4j_driver, read_rows
+    from tools import get_neo4j_driver
     from prompts import PERSONA_PROMPTS
     import graph_schema
     import manual_search
 except ImportError:
-    from .tools import get_neo4j_driver, read_rows
+    from .tools import get_neo4j_driver
     from .prompts import PERSONA_PROMPTS
     from . import graph_schema, manual_search
 
@@ -209,20 +211,24 @@ RUN_SETTINGS = RunSettings.from_env(default_limit_s=900)
 PROMPT_CEILING_CHARS = ceiling_from_env("E")
 b = CeilingClient(GenerationRecordingClient(b, text_enabled=False), PROMPT_CEILING_CHARS, "E",
                   refuse=lambda reason: TerminalError(reason, status_code=REFUSED_PROMPT))
-#: A schema read that takes longer is given up on, and the run goes on without one.
-_SCHEMA_READ_S = 30.0
 service = Service("Neo4jExpertService", **RUN_SETTINGS.service_options())
 add_cancel_handler(service)
 
-def _read_schema(cypher: str, params: Dict[str, Any]) -> list:
-    return read_rows(get_neo4j_driver(), cypher, params, _SCHEMA_READ_S)
-
-
-def fetch_dynamic_schema_from_neo4j(domain_label: str, instance_id=None, class_uri=None) -> str:
+def fetch_dynamic_schema_from_neo4j(caller_email: str, domain_label: str, instance_id=None,
+                                    class_uri=None) -> str:
     """The part of the live graph's schema this question needs (see graph_schema), or "" when it
-    could not be read. The error stays here: its text is nothing the model can use."""
+    could not be read or the request names no person. The error stays here: its text is nothing the
+    model can use. The reader stops a read at its own limit, and the run goes on without a schema."""
     try:
-        return graph_schema.for_question(_read_schema, domain_label, instance_id, class_uri)
+        who = graph_schema.person(caller_email)
+        return graph_schema.for_question(
+            Neo4jGraph(driver=get_neo4j_driver()), who, domain_label, instance_id, class_uri)
+    except graph_schema.CallerRequired:
+        logger.warning("the graph schema was not read: the request names no person")
+        return ""
+    except graph_schema.SchemaNotRead as e:
+        logger.warning("the graph schema could not be read: Neo4jGraph %s", read_failure(e.result, "NEO4J_URI"))
+        return ""
     except Exception as e:  # noqa: BLE001
         logger.warning("the graph schema could not be read: %s", failure(e, "NEO4J_URI"))
         return ""
@@ -291,7 +297,7 @@ async def query_graph(ctx: Context, request: Dict[str, Any]) -> Dict[str, Any]:
     # loop would hold back a cancel until it returned.
     async def fetch_schema() -> str:
         return await asyncio.to_thread(
-            fetch_dynamic_schema_from_neo4j, domain_label,
+            fetch_dynamic_schema_from_neo4j, caller_email, domain_label,
             request.get("resolved_instance_id"), request.get("resolved_subject_uri"))
 
     db_schema_string = await ctx.run("fetch-schema", fetch_schema)
@@ -573,7 +579,10 @@ get_graph_schema returns. Do not guess.
                 _calib(op="get_graph_schema", error=True)
                 return f"Invalid label {label!r} — use one node type like 'Procedure'."
             try:
-                hop = graph_schema.read_one_hop(_run_read, domain_label, label)
+                ctx.check()
+                who = graph_schema.person(caller_email)
+                hop = graph_schema.read_one_hop(
+                    Neo4jGraph(driver=get_neo4j_driver()), who, domain_label, label)
                 _calib(op="get_graph_schema", result_n=len(hop.edges))
                 return graph_schema.compact(hop)
             except Exception as e:  # noqa: BLE001
