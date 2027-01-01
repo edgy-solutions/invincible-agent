@@ -104,8 +104,7 @@ def manual_question(request: ManualQuestionRequest) -> dict:
         outcome = reply["outcome"]
         return reply
     except HTTPException as exc:
-        outcome = {walks.REFUSED: "refused", walks.AUTHORIZER_OUT: "authorizer_out", walks.STORE_OUT: "store_out",
-                   SEARCH_OUT: "search_out"}.get(exc.detail, "failed")
+        outcome = {**walks.OUTCOMES, SEARCH_OUT: "search_out"}.get(exc.detail, "failed")
         raise
     finally:
         times.say(aspect, outcome, shown, what="QUESTION")

@@ -31,13 +31,17 @@ None of them may call a piece reviewed or approved (saf, 2026-12-28). It came fr
 THE ANSWER IS WRITTEN BY CODE from the rows the walk served, in `answer` (`utils/walk_answer.py`): the
 text, its citations and the notice in words. No model formats it.
 
+A LONG CONTENTS ANSWER IS CUT to MANUAL_CONTENTS_LIMIT_CHARS, and says so (architect, 2027-01-01). Every
+heading stays, with the text of the section that was asked for. `cut` names the sections whose text is
+left out, as options to ask for next, and their text is in no other part of the reply.
+
 THE NOTICE IS FOR THE READER and never goes into a model's input (page B §4). It is its own key.
 
 BEFORE THE SWITCH GOES ON:
   1. `walk` reaches sub-steps. Until it does, the switch stays off whatever it is set to: a procedure
      served without its sub-steps reads exactly like one that has none.
   2. For pieces, PIECE_STORE_WALKS_ENABLED: the store holds some, and `piece_id` has an index, because
-     every read starts from one. Data modules do not wait for this.
+     every read starts from one. `doc_id` has one too: 10 reads by it. Data modules do not wait for this.
   3. The review ledger is read here. Until then a piece that needs review is withheld (see
      `_ledger_status`).
   4. The person the walk reads for is the verified caller.
@@ -49,10 +53,12 @@ BEFORE THE SWITCH GOES ON:
      passage at limit 1; drift no more than the control pair's) before the switch.
   8. A stored review mark wins on a passage, as it does on a piece.
   9. Steps and warnings over documentation pages stay off until the 22 caution lines are settled (saf,
-     01-01, point 5). A page's own grant opens its pieces, so nothing else keeps them off. Contents show
-     those lines where the page has them, as text, and call none of them a warning.
-  10. A stored piece that lost its edge to its parent is noticed from the parent too: what names a piece
-     as its parent is compared with what its edges lead to, and the walk stops if they differ.
+     01-01, point 5). HELD HERE, by `HELD_ON_PAGES`, whatever the switches say: a page's own grant opens
+     its pieces, so nothing else keeps them off. Contents show those lines where the page has them, as
+     text, and call none of them a warning.
+  10. A stored piece that lost its edge to its parent is noticed from the parent too. HELD in
+     `StoredPieceGraph`: the document is asked for one before its first walk, and the walk stops, with
+     `LINK_LOST`.
 Pieces come in file order. Precedence between documents is page B's step 4 and is not applied.
 """
 from __future__ import annotations
@@ -76,9 +82,9 @@ try:
     from utils.markup_sources import markup_source
     from utils.module_graph import DataModuleGraph
     from utils.piece_graph import (
-        DOCUMENT_NAME, NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceReadFailed, PieceShapeError,
-        StoredPieceGraph)
-    from utils.walk_answer import written
+        DOCUMENT_NAME, NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceLinkLost, PieceReadFailed,
+        PieceShapeError, StoredPieceGraph)
+    from utils.walk_answer import headings, left_out, written
 except ImportError:
     from agent_fleet.neo4j_expert.service import _can_read_document
     from agent_fleet.neo4j_expert.tools import get_neo4j_driver, read_rows
@@ -87,9 +93,9 @@ except ImportError:
     from agent_fleet.utils.markup_sources import markup_source
     from agent_fleet.utils.module_graph import DataModuleGraph
     from agent_fleet.utils.piece_graph import (
-        DOCUMENT_NAME, NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceReadFailed, PieceShapeError,
-        StoredPieceGraph)
-    from agent_fleet.utils.walk_answer import written
+        DOCUMENT_NAME, NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceLinkLost, PieceReadFailed,
+        PieceShapeError, StoredPieceGraph)
+    from agent_fleet.utils.walk_answer import headings, left_out, written
 
 
 def _switched_on(asked: str | None, also: bool) -> bool:
@@ -117,6 +123,27 @@ print(
     f"[neo4j_expert: PIECE_STORE_WALKS_ENABLED]",
     flush=True,
 )
+#: What is not walked over a documentation page, and is refused like what is not there. It is not a
+#: setting: it is lifted here, once the caution lines are settled (saf, 2027-01-01).
+HELD_ON_PAGES = frozenset({"steps", "warnings"})
+
+_CONTENTS_LIMIT = 20_000
+
+
+def _limit(asked: str | None) -> tuple[int, str]:
+    """How many characters a contents answer may have, and where that came from."""
+    if asked is None or not asked.strip():
+        return _CONTENTS_LIMIT, "DEFAULT"
+    if re.fullmatch(r"0*[1-9][0-9]{0,8}", asked.strip()):
+        return int(asked), "explicit config"
+    return _CONTENTS_LIMIT, "DEFAULT, because what is set is not a whole number above 0"
+
+
+CONTENTS_LIMIT, _LIMIT_FROM = _limit(os.getenv("MANUAL_CONTENTS_LIMIT_CHARS"))
+if PIECE_STORE_WALKS_ENABLED:
+    print(f"over documentation pages, held off: {', '.join(sorted(HELD_ON_PAGES))} [neo4j_expert]", flush=True)
+    print(f"contents answers are cut over {CONTENTS_LIMIT} characters ({_LIMIT_FROM}) "
+          f"[neo4j_expert: MANUAL_CONTENTS_LIMIT_CHARS]", flush=True)
 
 #: How long the database may spend on one read. Every read starts from one id.
 _READ_S = 5.0
@@ -125,6 +152,11 @@ CALLER_REQUIRED = "A manual walk reads on a person's behalf, and this request na
 REFUSED = "There is no such walk, or nothing in it that you may read."
 AUTHORIZER_OUT = "The authorizer did not answer, so nothing was read on your behalf."
 STORE_OUT = "The manual store did not answer with something that can be shown."
+#: Said only of a document the person may read: the walk asks for it after every entry is admitted.
+LINK_LOST = ("The stored copy of this document is damaged: a part of it has lost its link to the part above it. "
+             "Nothing is shown, because the answer could leave that part out.")
+#: A failure's outcome in the log.
+OUTCOMES = {REFUSED: "refused", AUTHORIZER_OUT: "authorizer_out", STORE_OUT: "store_out", LINK_LOST: "link_lost"}
 #: An entry's id. It may be longer than a document's name may be: a deep heading path makes it so.
 _ASKABLE = re.compile(r"\S{1,512}")
 
@@ -196,6 +228,10 @@ class _EntriesFirst:
         self._ask(piece_id[:256] if piece is None or piece.source is None else piece.source)
         return piece
 
+    def on_a_page(self, piece_id: str) -> bool:
+        """Is this entry, which is there, a stored piece of a documentation page?"""
+        return markup_source(piece_id) is None and self._pieces.on_a_page(piece_id)
+
     def _reader(self, entry_id: str) -> Neo4jPieceGraph | DataModuleGraph:
         return self._pieces if markup_source(entry_id) is None else self._modules
 
@@ -253,11 +289,19 @@ def _reply(result: WalkResult, entries: list[Piece], warnings_unchecked: bool) -
     notes = list((MODULE_NOTES if any(map(markup_source, result.entries)) else stored).get(result.aspect, ()))
     if warnings_unchecked:
         notes.append(WARNINGS_UNCHECKED)
+    answer = written(result, entries, notes)
+    cut = left_out(result, answer, CONTENTS_LIMIT)
+    if cut:
+        answer = written(result, entries, notes, cut)
+    # A procedure's words are its section's too, so they go with it.
+    textless = {p.id for p in cut} | {p.id for p in result.pieces if cut and p.kind == "procedure"}
+    names = headings(result) if cut else {}
     return {
         "aspect": result.aspect,
         "entries": list(result.entries),
         "pieces": [
-            {"id": p.id, "kind": p.kind, "source": p.source, "title": p.title, "text": p.text,
+            {"id": p.id, "kind": p.kind, "source": p.source, "title": p.title,
+             "text": None if p.id in textless else p.text,
              "position": p.position, "warning_type": p.warning_type,
              "marks": list(result.marks.get(p.id, ()))}
             for p in result.pieces
@@ -274,7 +318,9 @@ def _reply(result: WalkResult, entries: list[Piece], warnings_unchecked: bool) -
             "value_contested": result.notice.value_contested,
         },
         "notes": notes,
-        "answer": written(result, entries, notes),
+        "cut": {"limit": CONTENTS_LIMIT,
+                "sections": [{"value": p.id, "label": names[p.id]} for p in cut]} if cut else None,
+        "answer": answer,
     }
 
 
@@ -293,7 +339,7 @@ def manual_walk(request: ManualWalkRequest) -> dict:
         outcome, pieces = "served", len(result.pieces)
         return reply
     except HTTPException as exc:
-        outcome = {REFUSED: "refused", AUTHORIZER_OUT: "authorizer_out", STORE_OUT: "store_out"}[exc.detail]
+        outcome = OUTCOMES[exc.detail]
         raise
     finally:
         times.say(request.aspect, outcome, pieces)
@@ -351,9 +397,11 @@ class Reading:
         if PIECE_STORE_WALKS_ENABLED and aspect not in STORED_ASPECTS and not all(map(markup_source, ids)):
             return False  # said of the id's form alone, so it does not tell whether there is such a piece
         try:
-            return len(walk(aspect, ids, graph, self.gate).entries) == len(ids)
+            if len(walk(aspect, ids, graph, self.gate).entries) != len(ids):
+                return False
         except ValueError:
             return False
+        return not (PIECE_STORE_WALKS_ENABLED and aspect in HELD_ON_PAGES and any(map(graph.on_a_page, ids)))
 
 
 @contextmanager
@@ -363,7 +411,8 @@ def outages(reading: Reading):
         yield
     except (PieceReadFailed, PieceShapeError) as exc:
         print(f"[Engine E] a manual walk was not read: {failure(exc, 'NEO4J_URI')}")
-        raise HTTPException(status_code=503, detail=STORE_OUT) from None
+        detail = LINK_LOST if isinstance(exc, PieceLinkLost) else STORE_OUT
+        raise HTTPException(status_code=503, detail=detail) from None
     reading.fail_if_lost()
 
 

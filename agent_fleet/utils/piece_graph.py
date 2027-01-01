@@ -130,6 +130,10 @@ class PieceShapeError(RuntimeError):
     """The store answered with something that is not a piece of the contract."""
 
 
+class PieceLinkLost(PieceShapeError):
+    """A document is stored with a part that nothing leads to."""
+
+
 class Neo4jPieceGraph:
     """`fixed_walks.PieceGraph` over an injected read. One instance per person's request."""
 
@@ -171,12 +175,14 @@ class Neo4jPieceGraph:
         return pieces
 
     def _pieces(self, cypher: str, piece_id: str) -> list[Piece | None]:
+        return [self._as_piece(row) for row in self._asked(cypher, piece_id)]
+
+    def _asked(self, cypher: str, key: str) -> list[Mapping[str, Any]]:
         try:
-            rows = list(self._read(cypher, {"id": piece_id}))
+            return list(self._read(cypher, {"id": key}))
         except Exception as exc:  # noqa: BLE001 — the store's failure, whatever shape it takes
             # `from None`: a driver's message can carry the statement's parameters.
             raise PieceReadFailed(f"the piece store was not read: {type(exc).__name__}") from None
-        return [self._as_piece(row) for row in rows]
 
     def _as_piece(self, row: Mapping[str, Any]) -> Piece | None:
         return _piece(row)
@@ -229,6 +235,13 @@ def _stored_returning(node: str) -> str:
 STORED_GET = f"MATCH (a:{PIECE_LABEL}) WHERE a.piece_id = $id {_stored_returning('a')}"
 STORED_PARTS = f"MATCH (a:{PIECE_LABEL})<-[:{PART_OF}]-(b) WHERE a.piece_id = $id {_stored_returning('b')}"
 STORED_PARENT = f"MATCH (a:{PIECE_LABEL})-[:{PART_OF}]->(b) WHERE a.piece_id = $id {_stored_returning('b')}"
+#: Is there a piece of this document with no edge to the parent it names? Only a section at the top has
+#: none to have. `coalesce`: a comparison with nothing is neither true nor false, and would pass over it.
+STORED_LOST = (
+    f"MATCH (a:{PIECE_LABEL}) WHERE a.doc_id = $id "
+    "AND NOT (coalesce(a.kind, '') = 'section' AND coalesce(a.parent_id, '') = a.doc_id) "
+    f"AND NOT EXISTS {{ MATCH (a)-[:{PART_OF}]->(b:{PIECE_LABEL}) WHERE b.piece_id = a.parent_id }} "
+    "RETURN true AS lost LIMIT 1")
 
 
 class StoredPieceGraph(Neo4jPieceGraph):
@@ -241,6 +254,10 @@ class StoredPieceGraph(Neo4jPieceGraph):
     A document is written in one transaction, so its pieces share a revision and an access scope. Two
     that do not were read on either side of a new ingest, and a position in one is not that position in
     the other. `access_scope` is checked and never decides: `can_read` on the document does (page B, U1).
+
+    A PART THAT LOST ITS EDGE IS LOOKED FOR FIRST (saf, 2027-01-01). Seen from its parent it is not there,
+    and the answer would leave it out and read as whole. So before anything around a piece is read, the
+    document is asked once whether every piece still has its edge, and the walk stops if one does not.
     """
 
     def __init__(self, *, read: Read, initiator: Any) -> None:
@@ -248,6 +265,11 @@ class StoredPieceGraph(Neo4jPieceGraph):
         self._rows: dict[str, Mapping[str, Any]] = {}
         self._held: dict[str, Piece] = {}
         self._around: dict[tuple[str, str], list[Piece]] = {}
+        self._linked: set[str] = set()  # the documents whose every piece has its edge
+
+    def on_a_page(self, piece_id: str) -> bool:
+        """Is this piece, which was read, one of a documentation page?"""
+        return self._rows[piece_id].get("page_iri") is not None
 
     def get(self, piece_id: str) -> Piece | None:
         if not piece_id:
@@ -304,6 +326,7 @@ class StoredPieceGraph(Neo4jPieceGraph):
 
     def _read_around(self, cypher: str, piece_id: str) -> list[Piece]:
         if (cypher, piece_id) not in self._around:
+            self._all_linked(self._rows[piece_id]["doc_id"])
             pieces = self._pieces(cypher, piece_id)
             if len({p.id for p in pieces}) != len(pieces):
                 raise PieceShapeError("one id names more than one piece")
@@ -312,6 +335,12 @@ class StoredPieceGraph(Neo4jPieceGraph):
                 raise PieceShapeError("two pieces of one document are not from one ingest")
             self._around[cypher, piece_id] = pieces
         return self._around[cypher, piece_id]
+
+    def _all_linked(self, doc_id: str) -> None:
+        if doc_id not in self._linked:
+            if self._asked(STORED_LOST, doc_id):
+                raise PieceLinkLost("a piece of the document has no edge to the parent it names")
+            self._linked.add(doc_id)
 
     def _as_piece(self, row: Mapping[str, Any]) -> Piece:
         piece = _piece({**row, "id": row.get("piece_id")}, status=_stored_status)
