@@ -16,9 +16,11 @@ question, there or not, and nothing is walked unless all of them may be shown. "
 withheld entry is refused whole, and not shown in part.
 
 PIECES THE PIECE WRITER STORED ARE READ BEHIND A SECOND SWITCH, PIECE_STORE_WALKS_ENABLED, off by default
-and nothing without the first. On, steps, warnings and contents are walked from a piece. Tools, meaning
+and nothing without the first. On, steps, warnings, contents and meaning are walked from a piece. Tools
 and difference get the one refusal, before any read: nothing stored answers them, and "none" would be
-false. Data modules are read the same either way.
+false. Contents are a section and every section under it, in their own words. Meaning is the definition
+in the term's own document, and `notes` says that no other was looked at. Data modules are read the same
+either way.
 
 EACH WALK SAYS HOW LONG IT TOOK, in one `[Engine E WALK]` log line: the whole of it, the store's part
 and the authorizer's part. It names no person, piece or document, and a refusal does not say why.
@@ -47,7 +49,8 @@ BEFORE THE SWITCH GOES ON:
      passage at limit 1; drift no more than the control pair's) before the switch.
   8. A stored review mark wins on a passage, as it does on a piece.
   9. Steps and warnings over documentation pages stay off until the 22 caution lines are settled (saf,
-     01-01, point 5). A page's own grant opens its pieces, so nothing else keeps them off.
+     01-01, point 5). A page's own grant opens its pieces, so nothing else keeps them off. Contents show
+     those lines where the page has them, as text, and call none of them a warning.
   10. A stored piece that lost its edge to its parent is noticed from the parent too: what names a piece
      as its parent is compared with what its edges lead to, and the walk stops if they differ.
 Pieces come in file order. Precedence between documents is page B's step 4 and is not applied.
@@ -136,6 +139,13 @@ MODULE_NOTES = {
     "warnings": [_FROM_MARKUP, "A warning written inside a step is not listed separately. It is in that step's text."],
     "contents": [_FROM_MARKUP, _INSIDE_STEPS, _WHOLE_PROCEDURE, _NO_ISOLATION,
                  "Figures, parts and the other modules it refers to are not listed."],
+}
+#: The same for a stored piece. Neither says that there is nothing more.
+PIECE_NOTES = {
+    "meaning": ["This is the definition in one document. "
+                "It was not checked whether another document defines the term differently."],
+    "contents": ["This is the document's own text, in its own order. "
+                 "A warning that applies to it may be in another part of the document."],
 }
 #: Said of a walk that read warnings where nothing stored says how many there are, found any or not.
 WARNINGS_UNCHECKED = "It could not be confirmed that every warning is shown here."
@@ -239,7 +249,8 @@ def _ledger_status(piece: Piece) -> None:
 
 
 def _reply(result: WalkResult, entries: list[Piece], warnings_unchecked: bool) -> dict:
-    notes = list(MODULE_NOTES.get(result.aspect, ())) if any(map(markup_source, result.entries)) else []
+    stored = PIECE_NOTES if PIECE_STORE_WALKS_ENABLED else {}
+    notes = list((MODULE_NOTES if any(map(markup_source, result.entries)) else stored).get(result.aspect, ()))
     if warnings_unchecked:
         notes.append(WARNINGS_UNCHECKED)
     return {

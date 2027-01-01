@@ -48,6 +48,7 @@ ATTACHES_TO = "attaches_to"  # warning -> step | procedure | section
 ALIGNS_TO = "aligns_to"  # mention -> canonical
 CONFLICTS_WITH = "conflicts_with"  # mention <-> mention, symmetric
 CHUNK_OF = "chunk_of"  # chunk -> section
+HAS_SECTION = "has_section"  # section -> the sections right under it; one hop
 RELATIONS = (
     HAS_PROCEDURE,
     CONTAINS_STEP,
@@ -56,6 +57,7 @@ RELATIONS = (
     ALIGNS_TO,
     CONFLICTS_WITH,
     CHUNK_OF,
+    HAS_SECTION,
 )
 
 ASPECTS = ("meaning", "difference", "steps", "tools", "warnings", "contents")
@@ -293,9 +295,20 @@ class _Walker:
         else:
             sections = [entry] if self.admit(entry) else []
         for section in sections:
-            self.serve(section)
-            for proc in _by_position(self.out(section, HAS_PROCEDURE, "procedure")):
-                self.serve(proc)
+            self._section(section)
+
+    def _section(self, section: Piece) -> None:
+        """A section, its procedures, then the sections under it, in the document's order.
+
+        One hop at a time, so nothing under a withheld section is reached. A cycle is walked once.
+        """
+        if section.id in self.served:
+            return
+        self.serve(section)
+        for proc in _by_position(self.out(section, HAS_PROCEDURE, "procedure")):
+            self.serve(proc)
+        for under in _by_position(self.out(section, HAS_SECTION, "section")):
+            self._section(under)
 
     def meaning(self, entry: Piece) -> None:
         if not self.admit(entry):

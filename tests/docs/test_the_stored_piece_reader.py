@@ -111,9 +111,47 @@ def test_warnings_from_the_procedure_and_from_its_section():
     assert ids(walk("warnings", [TOP], reader(), open_gate()).pieces) == [W_TOP]
 
 
-def test_contents_is_the_section_and_its_own_procedure():
+def test_contents_is_the_section_its_procedure_and_every_section_under_it():
     r = walk("contents", [SEC], reader(), open_gate())
-    assert [(p.id, p.title) for p in r.pieces] == [(SEC, "Procedure"), (PROC, "Procedure")]
+    below = [(SEC, "Procedure"), (PROC, "Procedure"), (CHECK, "Check it"), (f"{CHECK}__procedure", "Check it")]
+    assert [(p.id, p.title) for p in r.pieces] == below
+    top = walk("contents", [TOP], reader(), open_gate())
+    assert [(p.id, p.title) for p in top.pieces] == [
+        (TOP, "Restore the build cache"), (f"{TOP}__terms", "Terms"), *below]
+    assert all(p.text for p in top.pieces)
+
+
+def test_nothing_under_a_rejected_section_is_served():
+    r = walk("contents", [TOP], reader(change={SEC: {"review_status": "rejected"}}), open_gate())
+    assert ids(r.pieces) == [TOP, f"{TOP}__terms"]
+
+
+def test_meaning_is_the_terms_own_definition_and_reads_nothing_else():
+    store = StoredPieces()
+    r = walk("meaning", [TERM], pg.StoredPieceGraph(read=store, initiator=ANN), open_gate())
+    assert [(p.id, p.title, p.text) for p in r.pieces] == [
+        (TERM, "Warm copy", "Warm copy\nthe replica that is refreshed every hour.")]
+    assert r.conflicts == () and len(store.asked) == 1
+
+
+@pytest.mark.parametrize("path", [["Restore the build cache", "Check it"], ["Check it"], [], None], ids=str)
+def test_a_section_whose_headings_are_not_under_its_parents_stops_the_walk(path):
+    with pytest.raises(pg.PieceShapeError, match="headings"):
+        walk("contents", [SEC], reader(change={CHECK: {"heading_path": path}}), open_gate())
+
+
+def test_sections_stored_in_a_circle_stop_the_walk():
+    edges = [*StoredPieces().edges, (TOP, CHECK)]
+    with pytest.raises(pg.PieceShapeError, match="headings"):
+        walk("contents", [TOP], reader(change={TOP: {"parent_id": CHECK}}, edges=edges), open_gate())
+
+
+def test_a_section_at_the_top_is_under_nothing_and_any_other_must_have_its_edge():
+    assert reader().into(TOP, fw.HAS_SECTION) == []
+    assert ids(reader().into(CHECK, fw.HAS_SECTION)) == [SEC]
+    lost = [e for e in StoredPieces().edges if e[0] != CHECK]
+    with pytest.raises(pg.PieceShapeError, match="parent"):
+        reader(edges=lost).into(CHECK, fw.HAS_SECTION)
 
 
 def test_a_sub_step_is_reached_only_through_its_own_step():
@@ -143,11 +181,10 @@ def test_a_relation_nothing_is_stored_for_is_not_an_empty_answer(relation):
             ask(f"{PROC}__step-001", relation)
 
 
-@pytest.mark.parametrize("aspect, entries", [("tools", [PROC]), ("meaning", [TERM])])
-def test_an_aspect_outside_the_stored_ones_cannot_be_walked(aspect, entries):
-    assert aspect not in pg.STORED_ASPECTS
+def test_an_aspect_outside_the_stored_ones_cannot_be_walked():
+    assert set(fw.ASPECTS) - pg.STORED_ASPECTS == {"tools", "difference"}
     with pytest.raises(pg.PieceReadFailed):
-        walk(aspect, entries, reader(), open_gate())
+        walk("tools", [PROC], reader(), open_gate())
 
 
 def test_the_relations_are_the_walks_and_an_unknown_one_is_refused():
