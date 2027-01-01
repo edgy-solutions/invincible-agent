@@ -2,7 +2,7 @@
 
 ## 0.4.107 — 2026-12-28
 
-**0.4.107 is 0.4.106 (`cbaa2ec9`) plus the 67 merges below, `cbaa2ec9..8122299a`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered this cut PR prepared as a draft on 2026-12-28; it is cut only on Chris's word, and the date above moves to that day.
+**0.4.107 is 0.4.106 (`cbaa2ec9`) plus the 70 merges below, `cbaa2ec9..203c793a`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered this cut PR prepared as a draft on 2026-12-28; it is cut only on Chris's word, and the date above moves to that day.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
@@ -73,10 +73,13 @@
 | 65 | #1026 | `30fe138e` | sdk-linux | Pin iagent-mesh v0.9.37 across the fleet, the broker's `meshSdkVersion` with it |
 | 66 | #1028 | `4b07ada8` | sdk-linux | The DataHub wrapper's two lineage routes read through the SDK's MeshCatalogue (behaviour change; rolls only with cortex-ui #92) |
 | 67 | #1027 | `8122299a` | Lane 1 | Known reds: the 19 Windows-only reds get a file that CI never reads (tests only) |
+| 68 | #1030 | `7d4ca617` | build-linux | Engine E: passages searched within what the person may read, and warnings held to a stored count |
+| 69 | #1025 | `042ea4a7` | Lane 74 | The router says why: three coverage gaps abstain, one leads the generalist (behaviour change) |
+| 70 | #1033 | `203c793a` | sdk-linux | The real-clients deadline test no longer depends on what ran before it (tests only) |
 
 **Cortex:** cortex-ui master at `25728b8f` (#92), index `05528f43` (0.4.106 had `e8d9aed1` (#85), index `3e8533e0`). Chris, via the architect, ordered the pin moved twice: first to the image built from `ae822caa` (#89), so #1012 and its cortex-ui counterpart go out in the same roll, and then, on his yes of 2026-12-31, to the image built from `25728b8f` (#92), so #1028 and its cortex-ui counterpart go out in the same roll. `e8d9aed1..ae822caa` adds #86, #87, #73, #74, #75, #76, #88, #80, #78, #90 and #89; `ae822caa..25728b8f` adds #91 and #92 (20 files, all under `src/`). Neither range changes a Dockerfile, entrypoint, `package.json` or lock file, or an `import.meta.env` read; the one workflow change, in the first range, moves the contract check's `PRODUCER_REF`. Measured anonymously on 2026-12-31: the full sha `25728b8f` resolves to `05528f43`, an OCI index (linux/amd64, linux/arm64), and `latest` resolves to the same index; `ae822caa` still resolves to `7019a72e`.
 
-**Before the roll:** the rendered diff against the live release goes to Chris, and the roll waits on his yes. 0.4.107 changes no chart template. Of the 67 merges, only #946 (a comment in `values-sandbox.yaml`), #1013 (this file) and #1026 (the broker's `meshSdkVersion`, below) touch `helm/`; the cut itself moves the cortex-ui pin (above), so the rendered diff shows the frontend image change. No Topaz manifest changes. **Roll only when no data analyst run is in progress** (#1019, below). **#1028 rolls only together with cortex-ui #92** (below): this cut pins the image built from cortex-ui `25728b8f` (#92, above), so the two go out in the same roll; do not roll #1028 with an older cortex-ui.
+**Before the roll:** the rendered diff against the live release goes to Chris, and the roll waits on his yes. 0.4.107 changes no chart template. Of the 70 merges, only #946 (a comment in `values-sandbox.yaml`), #1013 (this file) and #1026 (the broker's `meshSdkVersion`, below) touch `helm/`; the cut itself moves the cortex-ui pin (above), so the rendered diff shows the frontend image change. No Topaz manifest changes. **Roll only when no data analyst run is in progress** (#1019, below). **#1028 rolls only together with cortex-ui #92** (below): this cut pins the image built from cortex-ui `25728b8f` (#92, above), so the two go out in the same roll; do not roll #1028 with an older cortex-ui.
 
 **After the roll:** the six-leg check. Ask one question through the gateway and read the `elapsed_ms` of each `pipeline_stage` event (#1012), and check that the thinking card's counter for the running step keeps counting (cortex-ui #89).
 
@@ -102,13 +105,15 @@
 
 - **The generalist fallback hears the router's reason, verbatim** (Lane 74, #1023). The reason is logged as a hash prefix and a length only.
 
+- **The router says why** (Lane 74, #1025; fault i, part b). BEHAVIOUR CHANGE. When the router finds no match, code writes the reply's first sentence; no model is called for it. `subject_unknown` and `instance_not_found` now abstain with that sentence and the router's candidates, and `domain_scope_excluded` abstains naming no candidates; before, all three went to the generalist. `no_compatible_verbs` still goes to the generalist, with the router's sentence first. An unreachable Engine O `/resolve` is now an `INFRA_ERROR` with the routing-infra reply. Engine F shows an abstain's message as written. The ADR-0008 amendment draft is in the same PR.
+
 - **The canvas's lineage read goes through the SDK** (sdk-linux, #1028; saf's rulings of 2026-12-31). BEHAVIOUR CHANGE. `/lineage_by_platform` and `/lineage_edges` read through the SDK's `MeshCatalogue`. A failed lineage read now answers with an `error` (`lineage_unavailable`) instead of an empty list, and a no on the gate's second ask gives the route's own denied reply. **Roll only together with cortex-ui #92** (`25728b8f`, the pin this cut carries), which shows such an `error` to the person as a failure; without it the canvas cannot tell a failed read from "no lineage".
 
 - **The scope bind keeps the lot's list when the spoken value is not in it** (Lane 74, #1015). BEHAVIOUR CHANGE. It decides row C-5 of the thirty-run bins.
 
 - **Engine O checks an address before it writes** (sdk-linux, #991). `/write_item_state` and `/write_decision_record` refuse a malformed address or graph name with 400.
 
-- **Engine E** (sdk-linux and build-linux, #937, #993, #1011, #1017, #1021, #1024). The tool that ran any Cypher it was given is gone; nothing used it (#937). The manual search can go through the mesh reader, behind `MANUAL_SEARCH_VIA_MESH`, off (#993). `POST /manual_walk` runs the fixed walks, behind `MANUAL_WALKS_ENABLED`, off; while off it answers 404 (#1011). Its walks can read an S1000D data module, behind the same switch (#1017). A fixed walk's answer is written from its rows by code (#1021). A manual question is answered, asked back, shown passages, or told nothing was found (#1024).
+- **Engine E** (sdk-linux and build-linux, #937, #993, #1011, #1017, #1021, #1024, #1030). The tool that ran any Cypher it was given is gone; nothing used it (#937). The manual search can go through the mesh reader, behind `MANUAL_SEARCH_VIA_MESH`, off (#993). `POST /manual_walk` runs the fixed walks, behind `MANUAL_WALKS_ENABLED`, off; while off it answers 404 (#1011). Its walks can read an S1000D data module, behind the same switch (#1017). A fixed walk's answer is written from its rows by code (#1021). A manual question is answered, asked back, shown passages, or told nothing was found (#1024). Behind the same switch, passages are searched within what the person may read, and a data module's warnings are checked against its stored count (#1030).
 
 - **Logs name a reason, a type and a hash, never a message's text** (sdk-linux and build-linux, #967, #968, #969, #970, #971, #972, #973, #975, #977, #982, #985, #987, #988, #990). The model library's diagnostics are off in code (#967), and no launch file starts a service at debug or trace (#990).
 
@@ -116,7 +121,7 @@
 
 - **The registrar** (sdk and build-linux, #940, #982, #985). The read-back probe asks the edge through the SDK writer (#940).
 
-- **Docs and seals.** Fifteen ADRs cite their code by name, not by line number (build-linux). ADR-0055's two 2026-12-22 amendments (Lane 1, #944). The live asset seal reads the ticket gateway's own line (#989). The engine image build retries the spaCy model download (#992).
+- **Docs and seals.** Fifteen ADRs cite their code by name, not by line number (build-linux). ADR-0055's two 2026-12-22 amendments (Lane 1, #944). The live asset seal reads the ticket gateway's own line (#989). The engine image build retries the spaCy model download (#992). The real-clients deadline test no longer depends on what ran before it (sdk-linux, #1033).
 
 **Known issues:**
 - **A question with several parts is routed to one action**, as in 0.4.106.
