@@ -153,6 +153,7 @@ def test_a_missing_file_narrows_nothing_and_says_so_once(finance, monkeypatch, t
     assert (got.reason, got.kept, got.offered) == ("no_config", (), finance + OTHER)
     lines = [r.getMessage() for r in caplog.records if r.name == n.__name__]
     assert len(lines) == 1 and "absent.yaml" in lines[0], lines
+    assert "cannot be read" not in lines[0], lines  # the error's own text stays out of the line
 
 
 @pytest.mark.parametrize("edit, says", [
@@ -434,8 +435,11 @@ def test_the_module_imports_nothing_that_could_dispatch():
             mods |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom):
             mods.add((node.module or "").split(".")[0])
-    # yaml reads policy/predicate_narrowing.yaml; logging says once when it cannot.
-    assert mods == {"__future__", "os", "re", "dataclasses", "logging", "pathlib", "yaml"}, mods
+    # yaml reads policy/predicate_narrowing.yaml; logging says once when it cannot, and
+    # failure_text (agent_fleet.utils, or utils in the flat image) gives that line the error's
+    # type and hash; it imports hashlib, re, socket and typing only (saf, 01-01, point 4).
+    assert mods == {"__future__", "os", "re", "dataclasses", "logging", "pathlib", "yaml",
+                    "agent_fleet", "utils"}, mods
 
 
 def test_narrowing_returns_a_subset_of_the_same_row_objects_in_order():

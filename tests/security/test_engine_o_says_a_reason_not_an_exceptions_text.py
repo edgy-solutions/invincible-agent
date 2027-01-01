@@ -151,6 +151,7 @@ SETTINGS = {"NEO4J_URI", "JENA_SPARQL_ENDPOINT", "TOPAZ_AUTHORIZER_URL", "TOPAZ_
 #: THE LOG LINES THAT NAME NO SETTING, by the function they are in, with why.
 NO_SETTING = {
     ("caller_binding.py", "load_delegates"): "a file, and the line names it",
+    ("action_narrowing.py", "narrow"): "a file, and the line names it",
     ("main.py", "_load_domain_consumption_for_notice_parts"): "a file, and the line names it",
     ("main.py", "where_used_route"): "a file",
     ("main.py", "declared_query_route"): "a file, and rows that do not fit their declared shape",

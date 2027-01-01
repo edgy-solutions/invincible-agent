@@ -66,6 +66,11 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+try:
+    from agent_fleet.utils.failure_text import failure
+except ImportError:  # the engine image is flat
+    from utils.failure_text import failure  # type: ignore[no-redef]
+
 #: The switch. Read on every call, so a test or an operator flips it without a restart path.
 FLAG_ENV = "PREDICATE_NARROWING"
 #: Where the four lists live (the architect's ruling of 2027-01-01: configuration, not code).
@@ -125,9 +130,14 @@ def _names(p: Path, key: str, value) -> frozenset[str]:
 _cache: dict[tuple[str, int], Config] = {}
 
 
+def _configured_path() -> Path:
+    """The file `FILE_ENV` names, else the one found by walking up to `policy/`."""
+    return Path(os.environ.get(FILE_ENV) or _default_path())
+
+
 def load_config(path: str | Path | None = None) -> Config:
     """The declared lists. A missing or bad file RAISES `ConfigError`; nothing defaults."""
-    p = Path(path) if path is not None else Path(os.environ.get(FILE_ENV) or _default_path())
+    p = Path(path) if path is not None else _configured_path()
     try:
         key = (str(p), p.stat().st_mtime_ns)
     except OSError as exc:
@@ -235,10 +245,14 @@ def narrow(query: str, rows: list[dict], *, subject_resolved: bool,
            domains: frozenset[str] | None = None, max_kept: int = MAX_KEPT,
            config: Config | None = None) -> Narrowing:
     if config is None:
+        path = _configured_path()
         try:
-            config = load_config()
+            config = load_config(path)
         except ConfigError as exc:
-            _log.warning("action narrowing: %s; every question gets the full list", exc)
+            # The path is configuration; the error's own text (which can repeat what was read
+            # from the file) goes only through failure(), as a type and a hash (saf, 01-01).
+            _log.warning("action narrowing: %s was not read (%s); every question gets the full list",
+                         path, failure(exc))
             return Narrowing(list(rows), (), "no_config")
     domains = config.domains if domains is None else domains
     scoped = [r for r in rows if set(r.get("domains") or ()) & domains and r.get("verb_iri")]
