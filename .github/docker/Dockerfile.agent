@@ -63,6 +63,10 @@ COPY policy/domain_consumption.yaml /app/policy/domain_consumption.yaml
 # its policy dir). Missing or broken, the engine still starts: it logs an error, reads exact periods only, and says
 # in the answer that a phrase was not applied.
 COPY policy/fin_period_phrases.yaml /app/policy/fin_period_phrases.yaml
+# ACTION NARROWING LISTS — engine O reads the four lists its action narrowing acts on from this file
+# (default /app/policy/predicate_narrowing.yaml, found by walking up the way period phrases are).
+# The narrowing is OFF unless PREDICATE_NARROWING is set. Missing, it narrows nothing and logs one WARNING.
+COPY policy/predicate_narrowing.yaml /app/policy/predicate_narrowing.yaml
 # CAPABILITY IDS — the finance engine checks a declared overlay measure's `policy.capability`
 # against this list at load (the architect's 12-07 ruling on #711). Without this line a row
 # that declares one is refused in the image while every test passes on a checkout.
