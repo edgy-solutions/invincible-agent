@@ -52,9 +52,11 @@ from tests.routing.test_a_class_enters_the_pool_only_as_a_verbs_input import (  
     COMPONENT,
     FAILURE_RECORD,
     NAPOLEON,
+    PLATFORM,
     Q4,
     Q4_POOL,
     Q4_ROWS,
+    S3KL,
     SCI,
     _assert_pool_emptied,
     _removed,
@@ -470,3 +472,104 @@ async def test_a_lookup_that_serves_request_shapes_alone_still_asks_the_universa
     await rig.run("what is a failure record?")
     assert explain_reads == [["SUSTAINMENT"]]
     assert rig.baml.offered == [FAILURE_RECORD]
+
+
+# ── 8. today's classes come first, and a mixed pool (rev-c, #1014 at 9b6f8b39) ──────────────────
+#
+# The step after the gate reads the FIRST offered class. One with no verb in the asked domains sends
+# the question to the instance providers before the model is asked, and their answer becomes the
+# subject. A class that only the universal verb serves carries no such verb, so it must never come
+# before a class served today. In this rig `_served_class_uris` answers SERVED to "can it be
+# answered?", so COMPONENT is answerable and FAILURE_RECORD is not.
+
+OTHER = S3KL + "FailureMode"   # recalled, served by nothing (PLATFORM is served today, as COMPONENT is)
+LOOM_EXPLAIN = "what is the cost of the wiring loom"
+LOOM_PLAIN = "how much did the wiring loom cost"
+
+
+@pytest.fixture
+def phone_book(rig, monkeypatch):
+    """A provider that answers SafetyCriticalItem for any name, as rev-c's stub did."""
+    seen: list = []
+
+    async def _resolve_instance(identifier, **kw):
+        seen.append(identifier)
+        return SCI, {}
+    monkeypatch.setattr(rig.eo, "_resolve_instance", _resolve_instance)
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_a_mixed_pool_offers_todays_class_first_then_the_universal_verbs(rig, explain_reads):
+    """rev-c's pool: one class served today, one only the universal verb serves, one neither serves.
+    Today's comes first, the added one follows, and the third is removed as having no verb."""
+    rig.pool = [FAILURE_RECORD, OTHER, COMPONENT]
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    resp = await rig.run("what is a failure record?")
+    assert rig.baml.offered == [COMPONENT, FAILURE_RECORD]
+    assert _removed(resp) == {OTHER: ("removed", "no_verb_in_scope")}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pool", [
+    [FAILURE_RECORD, OTHER, COMPONENT],
+    [FAILURE_RECORD, COMPONENT],
+], ids=["a-class-dropped", "none-dropped"])
+async def test_an_added_class_recalled_first_does_not_let_a_provider_decide(rig, explain_reads, phone_book, pool):
+    """rev-c's rig run: at 9b6f8b39 this question never reached the model and its subject was the
+    provider's SafetyCriticalItem. The model is asked, as it is today, and the provider is not."""
+    rig.pool = pool
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    resp = await rig.run(LOOM_EXPLAIN, entity_refs=["wiring loom"])
+    assert phone_book == []
+    assert rig.baml.offered == [COMPONENT, FAILURE_RECORD]
+    assert resp.resolved_uri == COMPONENT
+
+
+@pytest.mark.asyncio
+async def test_control_the_plain_wording_reaches_the_model_as_today(rig, explain_reads, phone_book):
+    """rev-c's first row: not explain-worded, so the universal verb is not asked and the list is
+    today's. The model is asked and chooses Component."""
+    rig.pool = [FAILURE_RECORD, OTHER, COMPONENT]
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    resp = await rig.run(LOOM_PLAIN, entity_refs=["wiring loom"])
+    assert explain_reads == []
+    assert phone_book == []
+    assert rig.baml.offered == [COMPONENT]
+    assert resp.resolved_uri == COMPONENT
+
+
+@pytest.mark.asyncio
+async def test_control_a_verbless_class_first_lets_the_provider_decide(rig, explain_reads, phone_book):
+    """The instrument can see the difference: when the only offered class carries no verb here (no
+    class is served today and no verb declares an input), the provider is asked and its answer is
+    the subject. The model is never asked."""
+    rig.pool = [FAILURE_RECORD]
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    resp = await rig.run(LOOM_EXPLAIN, entity_refs=["wiring loom"])
+    assert phone_book == ["wiring loom"]
+    assert rig.baml.offered is None
+    assert resp.resolved_uri == SCI
+
+
+@pytest.mark.asyncio
+async def test_when_nothing_is_dropped_nothing_is_recorded_or_logged_as_dropped(rig, explain_reads, capsys):
+    """The list is rebuilt for its order alone. That is not a removal, so the gate records none and
+    its DROPPED line stays quiet."""
+    rig.pool = [FAILURE_RECORD, COMPONENT]
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    resp = await rig.run("what is a failure record?")
+    assert rig.baml.offered == [COMPONENT, FAILURE_RECORD]
+    assert not any(e.get("gate") == "productive_option" for e in resp.excluded)
+    assert "productive-option gate DROPPED" not in capsys.readouterr().out
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question", ["what is a failure record?", Q4], ids=["explain", "plain"])
+async def test_classes_served_today_keep_recall_order(rig, explain_reads, question):
+    """Only an added class moves. Two classes both served today are offered in recall order, with the
+    explain wording and without it."""
+    rig.pool = [PLATFORM, COMPONENT]
+    rig.explain_served = frozenset({PLATFORM, COMPONENT})
+    await rig.run(question)
+    assert rig.baml.offered == [PLATFORM, COMPONENT]

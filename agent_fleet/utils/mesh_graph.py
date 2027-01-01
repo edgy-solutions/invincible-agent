@@ -240,8 +240,9 @@ RETURN DISTINCT c.uri AS uri
 #: row is no class row. The `count(r)` form returned one row holding 0 when nothing matched, and only
 #: a `> 0` guard kept it from serving every class (rev-c, 12-28).
 #:
-#: IT ANSWERS THE OFFER QUESTION ONLY. `classes_with_a_verb` sends it only with `include_referents`,
-#: and the null root switches it off as it switches the second leg.
+#: IT ANSWERS THE OFFER QUESTION ONLY. `classes_with_a_verb_for_explain` sends it, always with the
+#: referent root; `classes_with_a_verb` never does. The null root would switch it off as it switches
+#: the second leg.
 UNIVERSAL_VERB_LEG_CYPHER = """
 MATCH (ref:OntologyClass)
 WHERE $referent_root IS NOT NULL

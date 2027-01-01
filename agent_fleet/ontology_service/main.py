@@ -4783,26 +4783,39 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
             # class offered today is still offered, and the universal verb's classes come after it.
             # For any other question `_explain_served` is empty, `_widened` is `_served`, and every
             # branch is today's.
+            #
+            # TODAY'S CLASSES COME FIRST, AS THE DECLARED INPUTS DO BELOW (rev-c, #1014 at
+            # 9b6f8b39). The step after the gate reads the FIRST class: one with no verb in the
+            # asked domains sends the question to the instance providers before the model is
+            # asked, and their answer becomes the subject. A class only the universal verb serves
+            # carries no such verb, so in recall order it could come first and decide "what is the
+            # cost of the wiring loom" where today the model decides it. The list is rebuilt on an
+            # explain-worded question even when nothing is dropped, because the order alone
+            # changes the subject; for any other question the added list is empty and the order
+            # is recall order, as today.
             _today = [c for c in candidates if c.get("uri") in _served]
             _widened = _served | _explain_served
-            _productive = [c for c in candidates if c.get("uri") in _widened]
+            _productive = _today + [
+                c for c in candidates
+                if c.get("uri") in _widened and c.get("uri") not in _served]
             _unproductive = len(candidates) - len(_productive)
-            if _today and _unproductive:
-                print(f"[Engine O] productive-option gate DROPPED {_unproductive} "
-                      f"unserved class(es) from the pool "
-                      f"(domains={request.domains or request.domain!r})")
-                # STRUCTURED, not just printed. A log line cannot reach the artifact, and
-                # the artifact is where a reader asks why there was no answer.
-                _gate_excluded = [
-                    {
-                        "kind": "class",
-                        "uri": str(c.get("uri") or ""),
-                        "gate": "productive_option",
-                        "disposal": "removed",
-                        "reason": "no_verb_in_scope",
-                    }
-                    for c in candidates if c.get("uri") not in _widened
-                ]
+            if _today and (_unproductive or _explain_served):
+                if _unproductive:
+                    print(f"[Engine O] productive-option gate DROPPED {_unproductive} "
+                          f"unserved class(es) from the pool "
+                          f"(domains={request.domains or request.domain!r})")
+                    # STRUCTURED, not just printed. A log line cannot reach the artifact, and
+                    # the artifact is where a reader asks why there was no answer.
+                    _gate_excluded = [
+                        {
+                            "kind": "class",
+                            "uri": str(c.get("uri") or ""),
+                            "gate": "productive_option",
+                            "disposal": "removed",
+                            "reason": "no_verb_in_scope",
+                        }
+                        for c in candidates if c.get("uri") not in _widened
+                    ]
                 candidates = _productive
             elif not _today:
                 print("[Engine O] productive-option gate would have emptied the pool "
