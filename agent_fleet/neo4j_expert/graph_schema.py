@@ -8,16 +8,50 @@ the question's domain, so neither was any other domain's part of the graph.
 A run that has a subject gets the subject's label, its neighbours one hop away, and the
 relationships among those. One without gets the domain. `get_graph_schema` answers for any other
 label of the domain.
+
+The graph is read through the SDK's `MeshGraph`, as the person the request names. A request that
+names nobody, or names a service, reads no schema.
 """
 import re
-from typing import Any, Callable, Iterable, NamedTuple, Optional
+from typing import Any, Iterable, NamedTuple, Optional, Sequence
+
+from iagent_mesh.interfaces import Initiator, MeshGraph
+from iagent_mesh.results import MeshResult
 
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 #: The label the RDF import puts on every node it makes. It names no type.
 _IMPORT_LABEL = "Resource"
 
-#: `(cypher, params) -> rows`
-Read = Callable[[str, dict], list]
+#: How an account that is not a person's begins.
+_NOT_A_PERSON = ("svc:", "pipeline:")
+
+
+class CallerRequired(ValueError):
+    """The request names no person. Raised before the graph is asked."""
+
+
+class SchemaNotRead(RuntimeError):
+    """The graph gave no answer. `result` says which kind."""
+
+    def __init__(self, result: MeshResult):
+        super().__init__(result.outcome)
+        self.result = result
+
+
+def person(caller_email: Any) -> Initiator:
+    """The person the schema is read for."""
+    name = caller_email if isinstance(caller_email, str) else ""
+    if not name.strip() or name.strip().casefold().startswith(_NOT_A_PERSON):
+        raise CallerRequired("the graph schema is read for a person, and this request names none")
+    return Initiator(subject=name, kind="person")
+
+
+def _rows(result: MeshResult) -> Sequence[dict]:
+    if result.outcome == "empty":
+        return ()
+    if result.outcome != "answered":
+        raise SchemaNotRead(result)
+    return result.rows
 
 
 class GraphSchema(NamedTuple):
@@ -34,40 +68,37 @@ def _types(labels: Any, domain_label: str) -> list:
     return [x for x in labels or [] if is_identifier(x) and x not in (domain_label, _IMPORT_LABEL)]
 
 
-def _edges(rows: Iterable[dict], domain_label: str) -> frozenset:
+def _edges(links: Iterable[tuple], domain_label: str) -> frozenset:
     return frozenset(
-        (a, row["rel"], b) for row in rows if is_identifier(row["rel"])
-        for a in _types(row["from_labels"], domain_label)
-        for b in _types(row["to_labels"], domain_label))
+        (a, verb, b) for source, verb, target in links if is_identifier(verb)
+        for a in _types(source, domain_label)
+        for b in _types(target, domain_label))
 
 
-_EDGE_COLUMNS = "RETURN DISTINCT labels(a) AS from_labels, type(r) AS rel, labels(b) AS to_labels"
-
-
-def read_domain(read: Read, domain_label: str) -> GraphSchema:
+def read_domain(graph: MeshGraph, who: Initiator, domain_label: str) -> GraphSchema:
     """The domain's labels, and the relationships whose two ends are both in it."""
     if not is_identifier(domain_label):
         raise ValueError(f"{domain_label!r} is not a domain label")
-    d = domain_label
-    nodes = read(f"MATCH (n:`{d}`) RETURN DISTINCT labels(n) AS labels", {})
-    rels = read(f"MATCH (a:`{d}`)-[r]->(b:`{d}`) {_EDGE_COLUMNS}", {})
-    return GraphSchema(frozenset(x for row in nodes for x in _types(row["labels"], d)), _edges(rels, d))
+    shape = _rows(graph.shape(who, within=domain_label))
+    return GraphSchema(
+        frozenset(x for row in shape for labels in row["labels"] for x in _types(labels, domain_label)),
+        frozenset(e for row in shape for e in _edges(row["links"], domain_label)))
 
 
-def read_one_hop(read: Read, domain_label: str, label: str) -> GraphSchema:
+def read_one_hop(graph: MeshGraph, who: Initiator, domain_label: str, label: str) -> GraphSchema:
     """One label of the domain and what is one relationship away from it."""
     if not is_identifier(domain_label) or not is_identifier(label):
         raise ValueError(f"{label!r} in {domain_label!r} is not a label")
-    d, n = domain_label, label
-    rels = [*read(f"MATCH (a:`{n}`:`{d}`)-[r]->(b:`{d}`) {_EDGE_COLUMNS}", {}),
-            *read(f"MATCH (a:`{d}`)-[r]->(b:`{n}`:`{d}`) {_EDGE_COLUMNS}", {})]
-    edges = frozenset(e for e in _edges(rels, d) if n in (e[0], e[2]))
-    return GraphSchema(frozenset({n}) | {x for e in edges for x in (e[0], e[2])}, edges)
+    shape = _rows(graph.shape(who, within=domain_label, touching=label))
+    edges = frozenset(e for row in shape for e in _edges(row["links"], domain_label)
+                      if label in (e[0], e[2]))
+    return GraphSchema(frozenset({label}) | {x for e in edges for x in (e[0], e[2])}, edges)
 
 
-def instance_labels(read: Read, domain_label: str, instance_id: str) -> list:
-    rows = read(f"MATCH (n:`{domain_label}` {{uri: $uri}}) RETURN DISTINCT labels(n) AS labels",
-                {"uri": instance_id})
+def instance_labels(graph: MeshGraph, who: Initiator, domain_label: str, instance_id: str) -> list:
+    if not isinstance(instance_id, str) or not instance_id.strip():     # the reader refuses these
+        return []
+    rows = _rows(graph.labels_of(who, within=domain_label, uri=instance_id))
     return [x for row in rows for x in _types(row["labels"], domain_label)]
 
 
@@ -95,11 +126,11 @@ def compact(schema: GraphSchema) -> str:
     return "\n".join(lines)
 
 
-def for_question(read: Read, domain_label: str, instance_id: Optional[str] = None,
-                 class_uri: Optional[str] = None) -> str:
+def for_question(graph: MeshGraph, who: Initiator, domain_label: str,
+                 instance_id: Optional[str] = None, class_uri: Optional[str] = None) -> str:
     """The schema text of one question. `instance_id` and `class_uri` are the resolved subject's."""
-    schema = read_domain(read, domain_label)
-    subjects = instance_labels(read, domain_label, instance_id) if instance_id else []
+    schema = read_domain(graph, who, domain_label)
+    subjects = instance_labels(graph, who, domain_label, instance_id) if instance_id else []
     if not subjects and class_uri:
         subjects = class_label(schema, class_uri)
     subjects = sorted(set(subjects) & schema.labels)

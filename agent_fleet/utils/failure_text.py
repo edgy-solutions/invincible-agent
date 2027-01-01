@@ -42,9 +42,10 @@ _WRAPPERS = frozenset({"WeaviateQueryError"})
 #: gRPC says how a call ended in a status code. A code not here is the store's own answer.
 _GRPC = {"UNAVAILABLE": UNREACHABLE, "DEADLINE_EXCEEDED": UNREACHABLE_TIMEOUT}
 
-#: `<read>: <ExceptionType>: <message>`, the shape the adapters give a caught exception. Their own
-#: fixed sentences have no second part of that form, so those carry a hash and no type.
-_CAUGHT = re.compile(r"[^:]+: ([A-Za-z_]\w*): (.*)", re.DOTALL)
+#: `<read>: <ExceptionType>: <message>`, the shape the adapters give a caught exception. A read with a
+#: time limit leaves the message out, and there the type is one capitalised word. Their own fixed
+#: sentences have neither form, so those carry a hash and no type.
+_CAUGHT = re.compile(r"[^:]+: (?:([A-Za-z_]\w*): (.*)|([A-Z]\w*))", re.DOTALL)
 _SETTING = re.compile(r"[A-Z][A-Z0-9_]*")
 #: The principals that are not a person. A test holds this equal to engine O's `NON_PERSON_PREFIXES`.
 _NOT_A_PERSON = ("svc:", "pipeline:")
@@ -140,8 +141,9 @@ def read_reason(result: Any) -> str:
 
 
 def read_failure(result: Any, *settings: str) -> str:
-    """`failure` for a `MeshResult`: the type and the message are read out of the adapter's detail."""
+    """`failure` for a `MeshResult`: the type and the message are read out of the adapter's detail.
+    A detail that holds no message is hashed whole."""
     detail = result.detail or ""
     caught = _CAUGHT.fullmatch(detail)
-    kind, message = caught.groups() if caught else ("-", detail)
-    return _line(read_reason(result), kind, message, settings)
+    kind, message, bare = caught.groups() if caught else ("-", None, None)
+    return _line(read_reason(result), bare or kind, detail if message is None else message, settings)
