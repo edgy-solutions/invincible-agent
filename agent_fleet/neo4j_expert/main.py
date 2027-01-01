@@ -65,9 +65,11 @@ except ImportError:
 try:
     from manual_question import ManualQuestionRequest, manual_question
     from manual_walks import ManualWalkRequest, manual_walk
+    import manual_routing
 except ImportError:
     from agent_fleet.neo4j_expert.manual_question import ManualQuestionRequest, manual_question
     from agent_fleet.neo4j_expert.manual_walks import ManualWalkRequest, manual_walk
+    from agent_fleet.neo4j_expert import manual_routing
 
 # Engine E's lifespan registers it as a predicate in the mesh routing graph.
 # Engine E queries a Neo4j military-technical-manual graph using Cypher +
@@ -455,6 +457,12 @@ async def query_graph_proxy(request: Request) -> JSONResponse:
         import uuid as _uuid
         if not payload.get("trace_id"):
             payload["trace_id"] = request.headers.get("X-Trace-Id") or str(_uuid.uuid4())
+
+        # A PERSON'S MANUAL QUESTION, with MANUAL_QUESTIONS_ROUTED and MANUAL_WALKS_ENABLED both on,
+        # goes to /manual_question's order and never to the agent loop (manual_routing.py).
+        if manual_routing.routes(payload):
+            status, body = await manual_routing.answer(payload)
+            return JSONResponse(status_code=status, content=body)
 
         resp = await run_engine(request, RUN_SETTINGS, ingress=RESTATE_INGRESS_URL,
                                 service="Neo4jExpertService", handler="query_graph", payload=payload)
