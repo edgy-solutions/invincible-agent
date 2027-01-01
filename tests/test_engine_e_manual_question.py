@@ -194,12 +194,12 @@ def test_a_passage_whose_document_or_text_is_stored_as_a_number_is_shown(desk):
 
 @pytest.mark.parametrize("properties", [
     {"source_url": CARD, "doc_id": DOC}, {"uri": CARD, "doc_id": DOC}, {"doc_id": "TM-9"}, {},
-    {"doc_id": "Unknown Document"}, {"doc_id": "a name with spaces"}, {"doc_id": 7},
+    {"doc_id": "Unknown Document"}, {"doc_id": "a name with spaces"}, {"doc_id": "x" * 257}, {"doc_id": 7},
 ])
 def test_a_passage_is_gated_on_its_own_document_and_a_withheld_one_leaves_no_trace(desk, properties):
     """The doc_id she may read does not open a hit whose own address she may not."""
     nothing = desk.put()
-    desk.topaz.may = {DOC, "Unknown Document", "a name with spaces", "7"}
+    desk.topaz.may = {DOC, "Unknown Document", "a name with spaces", "x" * 257, "7"}
     desk.hits = [hit("SECRET", **properties)]
     withheld = desk.put()
     assert outcome(withheld) == "nothing" and withheld.content == nothing.content
