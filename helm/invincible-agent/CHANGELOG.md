@@ -2,7 +2,7 @@
 
 ## 0.4.107 — 2026-12-31
 
-**0.4.107 is 0.4.106 (`cbaa2ec9`) plus the 75 merges below, `cbaa2ec9..9ba4c0f2`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered this cut PR prepared as a draft on 2026-12-28, and ordered the cut on 2026-12-31, once #1035 had merged and master's CI was green there.
+**0.4.107 is 0.4.106 (`cbaa2ec9`) plus the 76 merges below, `cbaa2ec9..91377f93`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered this cut PR prepared as a draft on 2026-12-28, and ordered the cut on 2026-12-31, once #1035 had merged and master's CI was green there.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
@@ -81,10 +81,11 @@
 | 73 | #1034 | `2d9346fe` | sdk-linux | The gateway's two figure reads go through the SDK (behaviour change) |
 | 74 | #1035 | `0800a4de` | Lane 74 | A request shape is never offered as a subject class (fault d; behaviour change) |
 | 75 | #1031 | `9ba4c0f2` | Lane 74 | Engine E: a manual question reaches the manual routes when the switch is on (switch off) |
+| 76 | #1037 | `91377f93` | fin | Engine O's action narrowing reads its four lists from configuration (no behaviour change; switch off) |
 
 **Cortex:** cortex-ui master at `25728b8f` (#92), index `05528f43` (0.4.106 had `e8d9aed1` (#85), index `3e8533e0`). Chris, via the architect, ordered the pin moved twice: first to the image built from `ae822caa` (#89), so #1012 and its cortex-ui counterpart go out in the same roll, and then, on his yes of 2026-12-31, to the image built from `25728b8f` (#92), so #1028 and its cortex-ui counterpart go out in the same roll. `e8d9aed1..ae822caa` adds #86, #87, #73, #74, #75, #76, #88, #80, #78, #90 and #89; `ae822caa..25728b8f` adds #91 and #92 (20 files, all under `src/`). Neither range changes a Dockerfile, entrypoint, `package.json` or lock file, or an `import.meta.env` read; the one workflow change, in the first range, moves the contract check's `PRODUCER_REF`. Measured anonymously on 2026-12-31: the full sha `25728b8f` resolves to `05528f43`, an OCI index (linux/amd64, linux/arm64), and `latest` resolves to the same index; `ae822caa` still resolves to `7019a72e`.
 
-**Before the roll:** the rendered diff against the live release goes to Chris, and the roll waits on his yes. 0.4.107 changes no chart template. Of the 75 merges, only #946 (a comment in `values-sandbox.yaml`), #1013 (this file) and #1026 (the broker's `meshSdkVersion`, below) touch `helm/`; the cut itself moves the cortex-ui pin (above), so the rendered diff shows the frontend image change. No Topaz manifest changes. **Roll only when no data analyst run is in progress** (#1019, below). **#1028 rolls only together with cortex-ui #92** (below): this cut pins the image built from cortex-ui `25728b8f` (#92, above), so the two go out in the same roll; do not roll #1028 with an older cortex-ui.
+**Before the roll:** the rendered diff against the live release goes to Chris, and the roll waits on his yes. 0.4.107 changes no chart template. Of the 76 merges, only #946 (a comment in `values-sandbox.yaml`), #1013 (this file) and #1026 (the broker's `meshSdkVersion`, below) touch `helm/`; the cut itself moves the cortex-ui pin (above), so the rendered diff shows the frontend image change. No Topaz manifest changes. **Roll only when no data analyst run is in progress** (#1019, below). **#1028 rolls only together with cortex-ui #92** (below): this cut pins the image built from cortex-ui `25728b8f` (#92, above), so the two go out in the same roll; do not roll #1028 with an older cortex-ui.
 
 **After the roll:** the six-leg check. Ask one question through the gateway and read the `elapsed_ms` of each `pipeline_stage` event (#1012), and check that the thinking card's counter for the running step keeps counting (cortex-ui #89).
 
@@ -132,7 +133,7 @@
 
 - **The gateway's two figure reads go through the SDK** (sdk-linux, #1034; saf's figures rulings of 12-24 and 12-25). BEHAVIOUR CHANGE. `GET /data_module/figures` and the `has_figures` hint on an answer's sources walk from a data module to its figures through the SDK; who may see which figure is decided as before. Figures come back in the order of their uris. While the directory cannot answer, a data module not in the graph gets a 503 and no `has_figures` hint, as one in the graph does. A node is treated as a figure only when it is labelled `Figure`, has no data module label and links to no figure itself; `MAINTENANCE` may be among its labels. The gateway's direct graph calls go from 21 to 20.
 
-- **Finance actions can be narrowed before the model picks one** (fin, #1029). Behind `PREDICATE_NARROWING`, which no values file or chart sets; with it unset, the action list, the response and the model call are unchanged.
+- **Finance actions can be narrowed before the model picks one** (fin, #1029, #1037). Behind `PREDICATE_NARROWING`, which no values file or chart sets; with it unset, the action list, the response and the model call are unchanged. Its four lists (the domains, the stop words, the declared neighbours and the action that never narrows alone) then moved from code to `policy/predicate_narrowing.yaml`, which the agent image carries; the file is checked strictly, and a missing or invalid one gives every question the full list. `PREDICATE_NARROWING_DOMAINS` is removed; nothing set it (#1037).
 
 - **Docs and seals.** Fifteen ADRs cite their code by name, not by line number (build-linux). ADR-0055's two 2026-12-22 amendments (Lane 1, #944). The live asset seal reads the ticket gateway's own line (#989). The engine image build retries the spaCy model download (#992). The real-clients deadline test no longer depends on what ran before it (sdk-linux, #1033).
 
