@@ -973,6 +973,9 @@ def c(tmp_path_factory):
     mp.setenv("WORKSPACE_DIR", str(workspace))
     mp.setenv("OPENAI_API_KEY", "unused")
     _import_swarms(workspace)
+    import litellm
+    for name in ("num_retries", "drop_params", "ssl_verify", "set_verbose"):
+        mp.setattr(litellm, name, getattr(litellm, name))     # swarms sets these for the whole process
     wrapper = importlib.import_module("swarms.utils.litellm_wrapper")
     state.sent, state.recs = [], []
 

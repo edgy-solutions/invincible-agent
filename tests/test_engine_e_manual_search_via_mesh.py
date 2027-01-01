@@ -84,6 +84,14 @@ class _Store:
         return self._answer("bm25", kw)
 
 
+class _NoVectors(_Store):
+    """A store that refuses the vector search, and answers one by words."""
+
+    def near_vector(self, **kw):
+        super().near_vector(**kw)
+        raise RuntimeError("PLANTED")
+
+
 def _rendered(f):
     if hasattr(f, "filters"):
         return frozenset(_rendered(part) for part in f.filters)
@@ -300,11 +308,6 @@ def test_6_a_store_that_raises_is_a_failed_search(ask):
 
 @BOTH
 def test_7_a_refused_vector_search_falls_back_to_words_on_the_direct_form_only(ask, on):
-    class _NoVectors(_Store):
-        def near_vector(self, **kw):
-            super().near_vector(**kw)
-            raise RuntimeError("PLANTED")
-
     store = _NoVectors()
     answer = ask.run(on, store, EVERY)
     if on:
@@ -379,3 +382,71 @@ def test_the_flag_is_off_unless_it_is_set(monkeypatch, capsys, raw, on):
     spec.loader.exec_module(fresh)
     assert fresh.MANUAL_SEARCH_VIA_MESH is on
     assert f"manual search: {'MESH' if on else 'DIRECT'}" in capsys.readouterr().out
+
+
+# the ranking that leaves chunks out by id ----------------------------------------------------------------
+
+
+def _rank(store, domain="M"):
+    return ms.ranking(store, collection_name="Chunks", domain_label=domain, query="q")
+
+
+@BOTH
+def test_a_ranking_names_what_it_leaves_out_and_embeds_once(monkeypatch, on):
+    asked = []
+    monkeypatch.setattr(ms, "embed_query", lambda t: asked.append(t) or list(VECTOR))
+    monkeypatch.setattr(ms, "MANUAL_SEARCH_VIA_MESH", on)
+    store = _Store()
+    rank = _rank(store)
+    assert len(rank(2)) == 2
+    rank(1000, ["11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"])
+    first, then = store.sent
+    domain = ("Equal", "domain", "M")
+    assert (first["kind"], first["limit"], _rendered(first["filters"])) == ("near_vector", 2, domain)
+    assert (then["kind"], then["limit"]) == ("near_vector", 1000)
+    assert _rendered(then["filters"]) == frozenset({
+        domain, ("NotEqual", "_id", "11111111-1111-1111-1111-111111111111"),
+        ("NotEqual", "_id", "22222222-2222-2222-2222-222222222222")})
+    assert asked == ["q"] and first["near_vector"] == then["near_vector"] == list(VECTOR)
+
+
+def test_a_ranking_whose_question_does_not_embed_is_by_words_each_time(monkeypatch):
+    tries = []
+
+    def lost(_t):
+        tries.append(1)
+        raise RuntimeError("the gateway is down")
+    monkeypatch.setattr(ms, "embed_query", lost)
+    store = _Store()
+    rank = _rank(store)
+    rank(3)
+    rank(1000, ["11111111-1111-1111-1111-111111111111"])
+    assert [(s["kind"], s["limit"]) for s in store.sent] == [("bm25", 3), ("bm25", 1000)] and tries == [1]
+    assert ("NotEqual", "_id", "11111111-1111-1111-1111-111111111111") in _rendered(store.sent[1]["filters"])
+
+
+def test_a_passage_shows_its_similarity_and_one_found_by_words_shows_none(monkeypatch):
+    from agent_fleet.neo4j_expert import manual_question as mq
+
+    def shown(store, *kinds):
+        """Each hit's id, the relevance its passage shows, and whether it came with the store's
+        measures, over two searches; `kinds` is what each search sent."""
+        rank = _rank(store)
+        hits = [h for limit in (2, 1) for h in rank(limit)]
+        assert [s["kind"] for s in store.sent] == list(kinds) * 2
+        return [(h.uuid, mq._passage(h, "Chunks")["relevance"], h.metadata is not None) for h in hits]
+
+    monkeypatch.setattr(ms, "embed_query", lambda _t: list(VECTOR))
+    assert shown(_Store(), "near_vector") == [
+        ("id-0", pytest.approx(0.91), True), ("id-1", pytest.approx(0.83), True), ("id-0", pytest.approx(0.91), True)]
+    # By words, for each cause. The ids stay: the next search is told by them what to leave out.
+    by_words = [("id-0", None, False), ("id-1", None, False), ("id-0", None, False)]
+    assert shown(_NoVectors(), "near_vector", "bm25") == by_words
+    monkeypatch.setattr(ms, "embed_query", _no_embedding)
+    assert shown(_Store(), "bm25") == by_words
+
+
+@pytest.mark.parametrize("domain", ["", "_", "__-"])
+def test_a_ranking_in_a_domain_with_no_name_asks_nothing(domain):
+    store = _Store()
+    assert _rank(store, domain)(3) == [] and store.sent == []

@@ -8,9 +8,11 @@ The routes run for real, down to the HTTP client that would reach the store.
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 import re
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -52,7 +54,15 @@ def store(monkeypatch):
 
     monkeypatch.setattr(eo, "_jena_client", _Client)
     monkeypatch.setattr(eo, "_JENA_ENDPOINT", "http://store/query")
-    monkeypatch.setattr(eo, "_JENA_UPDATE_ENDPOINT", "http://store/update")
+    monkeypatch.setattr(eo, "_JENA_UPDATE_ENDPOINT", "http://store/ds/update")
+    monkeypatch.setattr(eo, "_JENA", dataclasses.replace(eo._JENA, missing=()))
+
+    def _post(url, *, data, **kw):
+        assert url == "http://store/ds/update"
+        sent.append(data["update"])
+        return httpx.Response(200)
+
+    monkeypatch.setattr(httpx, "post", _post)
     monkeypatch.setattr(eo, "_can_invoke_capability", lambda who, capability: True)
     return sent
 

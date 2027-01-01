@@ -20,13 +20,18 @@ ONE CHOICE AT A TIME, the subject first, because the aspects left to choose from
 answer goes back in as the only `subjects`, `others` or `aspects`.
 
 A SEARCH'S HITS ARE GATED AS THE PERSON, each on its own document, before anything is written, and this
-does not follow ENABLE_AGENTIC_AUTH. Withheld hits are counted in the log only.
+does not follow ENABLE_AGENTIC_AUTH. A stored mark is kept to: `rejected`, or found by anything but a
+fixed parser, is not shown, and `unreviewed` is shown as "(not reviewed)".
+
+THE STORE LEAVES OUT WHAT IS NOT SHOWN. The search is asked again with those passages named, until the
+ones it brings back may all be shown. The log counts them.
 
 A store, an authorizer or a search that did not answer is a 503. It is never "nothing was found".
 """
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from itertools import product
 from typing import Annotated, Any
 
@@ -49,6 +54,9 @@ except ImportError:
     from agent_fleet.utils.weaviate_utils import get_weaviate_client
 
 SEARCH_OUT = "The search of the manual text did not answer."
+#: How many passages one look for what to leave out may rank, and how many looks one question may cost.
+CEILING = 1000
+ROUNDS = 5
 #: Each candidate costs a read and a question to the authorizer.
 _Ids = Annotated[list[str], Field(max_length=10)]
 _WHICH = {
@@ -81,8 +89,8 @@ def manual_question(request: ManualQuestionRequest) -> dict:
             fits, pieces = _fitting(request, reading)
             if len(fits) == 1:
                 aspect, ids = fits[0]
-                result, entries = walks.walked(reading, aspect, list(ids))
-                reply = {"outcome": "answered", "walk": walks._reply(result, entries)}
+                result, entries, unchecked = walks.walked(reading, aspect, list(ids))
+                reply = {"outcome": "answered", "walk": walks._reply(result, entries, unchecked)}
                 reply["answer"] = reply["walk"].pop("answer")
                 shown = len(result.pieces)
             elif fits:
@@ -138,31 +146,72 @@ def _choice(fits: list[tuple[str, tuple[str, ...]]], pieces: dict[str, Piece]) -
     }
 
 
-def _passages(request: ManualQuestionRequest, reading) -> list[dict[str, Any]]:
-    """What the engine's own search finds and she may read, in the search's order."""
-    if not request.question.strip():
-        return []
-    collection = os.getenv("WEAVIATE_DOC_COLLECTION", "DocumentChunks")
+@contextmanager
+def _searching(reading):
     try:
         with reading.times.on("search"):
-            hits = manual_search.search(
-                get_weaviate_client(), collection_name=collection,
-                domain_label=request.domain.upper().replace(" ", "_").replace("-", "_"),
-                query=request.question, metadata_filters=None, caller_email=reading.caller)
+            yield
     except Exception as exc:  # noqa: BLE001 - whatever it was, it is not "nothing was found"
         print(f"[Engine E] a manual question's search failed: {failure(exc, 'WEAVIATE_HTTP_HOST', 'LLM_BASE_URL')}")
         raise HTTPException(status_code=503, detail=SEARCH_OUT) from None
-    kept, withheld = [], 0
-    with walks.outages(reading):
-        for hit in hits:
-            source = _source(hit)
-            if source is None or not reading.answered(source):
-                withheld += 1
-            elif str(hit.properties.get("text") or "").strip():
-                kept.append(_passage(hit, collection))
+
+
+def _passages(request: ManualQuestionRequest, reading) -> list[dict[str, Any]]:
+    """The nearest passages she may be shown, in the search's order."""
+    if not request.question.strip():
+        return []
+    collection = os.getenv("WEAVIATE_DOC_COLLECTION", "DocumentChunks")
+    with _searching(reading):
+        rank = manual_search.ranking(
+            get_weaviate_client(), collection_name=collection,
+            domain_label=request.domain.upper().replace(" ", "_").replace("-", "_"), query=request.question)
+    withheld: set[str] = set()
+    without: dict[str, None] = {}  # what the next search leaves out, in the order it was met
+
+    def left_out(hit) -> bool:
+        if not _servable(hit, reading):
+            withheld.add(str(hit.uuid))
+        elif str(hit.properties.get("text") or "").strip():
+            return False
+        without[str(hit.uuid)] = None
+        return True
+
+    def ranked(limit: int) -> list:
+        with _searching(reading):
+            return rank(limit, list(without))
+
+    hits = ranked(manual_search.LIMIT)
+    for _ in range(ROUNDS):
+        # a list, not a generator: every hit is judged, so every one left out is named to the next search
+        if not [h for h in hits if left_out(h)]:
+            break
+        kept = 0
+        for hit in ranked(CEILING):
+            kept += not left_out(hit)
+            if kept == manual_search.LIMIT:
+                break
+        hits = ranked(manual_search.LIMIT)
+    else:
+        shown = [h for h in hits if not left_out(h)]
+        if len(shown) < len(hits):
+            print(f"[Engine E] WARNING: a manual question's search still met passages to leave out after {ROUNDS} rounds")
+        hits = shown
     if withheld:
-        print(f"[Engine E] a manual question's search withheld {withheld} passage(s)")
-    return kept
+        print(f"[Engine E] a manual question's search withheld {len(withheld)} passage(s)")
+    return [_passage(h, collection) for h in hits]
+
+
+def _servable(hit, reading) -> bool:
+    """May she read its document, and does no mark stored on it forbid it? An outage is a 503 here."""
+    p, source = hit.properties, _source(hit)
+    # A fixed parser found it, or nothing says who did. A verdict other than these two is the ledger's to
+    # confirm, and none is read here, so `approved` is not shown either (`manual_walks._ledger_status`).
+    if p.get("found_by") not in (None, "", "structure") or p.get("review_status") not in (
+            None, "", walks.NOT_REQUIRED, "unreviewed"):
+        return False
+    readable = source is not None and reading.answered(source)
+    reading.fail_if_lost()
+    return readable
 
 
 def _source(hit) -> str | None:
@@ -173,14 +222,16 @@ def _source(hit) -> str | None:
 
 
 def _passage(hit, collection: str) -> dict[str, Any]:
-    p, md = hit.properties, getattr(hit, "metadata", None)
+    p = hit.properties
     uri = str(p.get("source_url") or p.get("uri") or f"weaviate://{collection}/{hit.uuid}")
-    score = next((s for s in (getattr(md, "score", None), getattr(md, "certainty", None)) if s is not None), None)
+    # The similarity, or None. `score` is 0.0 on every hit of a vector search.
+    similarity = getattr(getattr(hit, "metadata", None), "certainty", None)
     return {
         # str: a store may hold a document's number, or a page of digits, as a number
         "text": str(p["text"]),
         "label": str(p.get("doc_id") or "Unknown Document") + (f" · p.{p['page_number']}" if p.get("page_number") else ""),
         "uri": uri,
-        "relevance": None if score is None else float(score),
+        "unreviewed": p.get("review_status") == "unreviewed" or p.get("review_required") not in (None, False),
+        "relevance": None if similarity is None else float(similarity),
         "open_url": uri if uri.startswith(("http://", "https://", "s3://")) else None,
     }

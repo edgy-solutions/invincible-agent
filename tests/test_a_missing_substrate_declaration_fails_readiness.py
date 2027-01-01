@@ -220,7 +220,8 @@ def test_the_write_refusal_NAMES_the_variable():
     """A 503 reading "Jena update endpoint not configured" sends the reader to the code. The
     variable name sends them to the chart, which is where the fix is."""
     src = _MAIN.read_text(encoding="utf-8")
-    fn = src[src.index("async def _execute_sparql_update") :][:900]
+    fn = src[src.index("async def _write_graph") :]
+    fn = fn[: fn.index("\ndef ")]
     assert "JENA_UPDATE_ENDPOINT is not declared" in fn, (
         "the write path refuses without naming the variable the deployment has to declare"
     )
