@@ -4781,16 +4781,23 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         # universal verb counts only when every one is a clean "nobody knows this"; a name that
         # resolved, is ambiguous or is known elsewhere, or a lookup that failed, leaves today's list.
         # A question with no names asks nobody. The first name that is not a "no" ends the check.
+        # A lookup that RAISES is not a "no" either: today's list stays, and nothing is stored for
+        # that name, so the fan-out below asks again and reports the outage as it does today.
         _names_no_instance = False
         if _lookup_answered and _is_explain_question(request.query):
             _names_no_instance = True
             for _ref in request.entity_refs or ():
-                _names_looked_up[_ref] = await _resolve_instance(
-                    identifier=_ref, query=request.query,
-                    asked_domains=request.domains or ([request.domain] if request.domain else []),
-                    user_email=request.user_email, entitled_domains=list(request.domains or []),
-                )
-                if not _nobody_knows(*_names_looked_up[_ref]):
+                try:
+                    _looked_up = await _resolve_instance(
+                        identifier=_ref, query=request.query,
+                        asked_domains=request.domains or ([request.domain] if request.domain else []),
+                        user_email=request.user_email, entitled_domains=list(request.domains or []),
+                    )
+                except Exception:  # noqa: BLE001 -- not a "no"; the fan-out asks again and reports it
+                    _names_no_instance = False
+                    break
+                _names_looked_up[_ref] = _looked_up
+                if not _nobody_knows(*_looked_up):
                     _names_no_instance = False
                     break
         if _names_no_instance:

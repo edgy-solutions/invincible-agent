@@ -564,14 +564,24 @@ async def test_an_explain_question_that_names_a_resolved_thing_gets_todays_list(
 _NOT_A_NO = [
     ("resolved", SCI, {"instance_match": "exact"}),
     ("ambiguous", None, {"instance_match": "ambiguous_in_domain"}),
+    ("ambiguous-in-class", None, {"instance_match": "ambiguous_in_class"}),
+    ("mixed", None, {"instance_match": "mixed"}),
+    ("not-specific", None, {"instance_match": "not_specific"}),
     ("known-elsewhere-named", None, {"instance_match": "empty", "instance_resolves_out_of_domain": True}),
-    ("known-elsewhere-unnamed", None, {"instance_match": "empty", "instance_out_of_domain_unnamed": "not_entitled"}),
     ("timeout", None, {"instance_match": "timeout"}),
     ("error", None, {"instance_match": "error"}),
     ("no-registry", None, {"instance_match": "registry_unavailable"}),
     ("no-providers", None, {"instance_match": "no_providers"}),
     ("session-expired", None, {"instance_match": "session_expired"}),
     ("no-outcome", None, {}),
+]
+
+#: A name known only in a domain the caller does not hold. Engine O answers it as one nobody knows,
+#: for each reason it can have, so it is a "no" here too.
+_UNHELD = [
+    (f"known-only-unheld-{reason.replace('_', '-')}", None,
+     {"instance_match": "empty", "instance_out_of_domain_unnamed": reason})
+    for reason in ("not_entitled", "no_person", "directory_unavailable")
 ]
 
 
@@ -624,8 +634,10 @@ async def test_a_question_that_names_nothing_asks_no_provider(rig, explain_reads
     (None, {"instance_match": "empty"}, True),
     (None, {"instance_match": "empty", "instance_out_of_domain_demoted": [{"n_candidates": 1}]}, True),
     *[(s, p, False) for _, s, p in _NOT_A_NO],
+    *[(s, p, True) for _, s, p in _UNHELD],
     (None, None, False),
-], ids=["a-clean-no", "demoted-but-resolving-nowhere", *[i for i, _, _ in _NOT_A_NO], "no-provenance"])
+], ids=["a-clean-no", "demoted-but-resolving-nowhere", *[i for i, _, _ in _NOT_A_NO],
+        *[i for i, _, _ in _UNHELD], "no-provenance"])
 def test_nobody_knows_is_true_only_for_a_clean_no(subject, prov, expected):
     """A weak hit demoted from another domain that resolves nowhere is still a "no": only the shadow
     decision's keys say the name is known elsewhere."""
@@ -636,6 +648,94 @@ def test_the_known_elsewhere_keys_are_the_ones_engine_o_sets():
     src = (_REPO / "agent_fleet" / "ontology_service" / "main.py").read_text(encoding="utf-8")
     for key in KNOWN_ELSEWHERE_KEYS:
         assert f'provenance["{key}"]' in src, key
+    assert KNOWN_ELSEWHERE_KEYS == ("instance_resolves_out_of_domain",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prov", [p for _, _, p in _UNHELD], ids=[i for i, _, _ in _UNHELD])
+async def test_a_name_known_only_in_an_unheld_domain_reads_as_one_nobody_knows(rig, explain_reads, monkeypatch, prov):
+    """The offered list must not tell a name known only in a domain the caller does not hold from a
+    name nobody knows: the same list, the same reads and the same provider calls, for each reason."""
+    runs = []
+    for answer in ({"instance_match": "empty"}, prov):
+        seen: list = []
+
+        async def _resolve_instance(identifier, _answer=answer, _seen=seen, **kw):
+            _seen.append((identifier, tuple(sorted(kw))))
+            return None, dict(_answer)
+        monkeypatch.setattr(rig.eo, "_resolve_instance", _resolve_instance)
+        explain_reads.clear()
+        rig.baml.offered = None
+        rig.pool = [FAILURE_RECORD, COMPONENT]
+        rig.explain_served = frozenset({FAILURE_RECORD})
+        await rig.run(LOOM_EXPLAIN, entity_refs=["wiring loom"])
+        runs.append((list(rig.baml.offered), list(explain_reads), seen))
+    assert runs[0] == runs[1]
+    assert runs[0][0] == [COMPONENT, FAILURE_RECORD]
+
+
+class _Outage(RuntimeError):
+    """What Engine O's own provider raises on a 5xx."""
+
+
+def _provider_down(rig, monkeypatch, *, clears_after: int | None = None):
+    seen: list = []
+
+    async def _resolve_instance(identifier, **kw):
+        seen.append(identifier)
+        if clears_after is None or len(seen) <= clears_after:
+            raise _Outage("provider answered 503")
+        return SCI, {"instance_match": "exact"}
+    monkeypatch.setattr(rig.eo, "_resolve_instance", _resolve_instance)
+    return seen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question,asked", [
+    (LOOM_PLAIN, []),
+    (LOOM_EXPLAIN, ["wiring loom"]),
+], ids=["plain", "explain"])
+async def test_a_lookup_that_raises_is_not_a_no_and_the_list_is_todays(rig, explain_reads, monkeypatch, question, asked):
+    """rev-c, #1014 at f55171ac: a raise is not a "no". The explain question asks once, the raise
+    ends the check, the universal verb is not asked, and the list is the plain question's."""
+    seen = _provider_down(rig, monkeypatch)
+    rig.pool = [FAILURE_RECORD, COMPONENT]
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    resp = await rig.run(question, entity_refs=["wiring loom"])
+    assert seen == asked
+    assert explain_reads == []
+    assert rig.baml.offered == [COMPONENT]
+    assert resp.resolved_uri == COMPONENT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question,asked", [
+    (LOOM_PLAIN, ["wiring loom"]),
+    (LOOM_EXPLAIN, ["wiring loom", "wiring loom"]),
+], ids=["plain", "explain"])
+async def test_a_lookup_that_raises_stores_nothing_and_the_fan_out_still_reports_it(rig, explain_reads, monkeypatch, question, asked):
+    """When the step after the gate needs the lookup, it asks again, because nothing was stored for
+    the name, and the outage reaches the caller as it does for the plain question today."""
+    seen = _provider_down(rig, monkeypatch)
+    rig.pool = [FAILURE_RECORD]
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    with pytest.raises(_Outage):
+        await rig.run(question, entity_refs=["wiring loom"])
+    assert seen == asked
+    assert explain_reads == []
+
+
+@pytest.mark.asyncio
+async def test_after_a_raise_the_fan_out_answer_is_its_own(rig, explain_reads, monkeypatch):
+    """The provider raises once and then answers. The fan-out's own answer is the subject, so the
+    raise was not stored as a "no" or as anything else."""
+    seen = _provider_down(rig, monkeypatch, clears_after=1)
+    rig.pool = [FAILURE_RECORD]
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    resp = await rig.run(LOOM_EXPLAIN, entity_refs=["wiring loom"])
+    assert seen == ["wiring loom", "wiring loom"]
+    assert explain_reads == []
+    assert resp.resolved_uri == SCI
 
 
 @pytest.mark.asyncio
