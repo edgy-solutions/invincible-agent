@@ -291,6 +291,17 @@ services:
           condition is restated rather than assumed, and it EXPIRES at a shared cluster. Its
           expiry is the trigger on [[engine-o-internal-hardening]].
       - method: POST
+        path: /resolve_fault_code
+        identity: "the verified caller (on_behalf_of is not read on this route)"
+        gate: can_read
+        exposes: gated-content
+        consumers: [main.py _call_resolver (in-process)]
+        class: gated
+        justification: >-
+          Fault code -> the MAINTENANCE data modules that state it. READ; changes no state. Each
+          module is asked can_read as a document for the verified caller, and a blank caller
+          reads none. With MANUAL_QUESTIONS_ROUTED off it answers no candidates and reads nothing.
+      - method: POST
         path: /notice_parts
         identity: "entitled_domains (scope)"
         gate: domain-scope
