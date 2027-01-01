@@ -275,6 +275,9 @@ async def release(ctx: WorkflowSharedContext) -> dict:
 
 app = FastAPI(title="supervisor-answer")
 
+from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
+
 
 @app.get("/healthz")
 async def healthz() -> dict:

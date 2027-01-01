@@ -6539,7 +6539,8 @@ async def canvas_lineage_edges(
     DataHub access stays in Engine D (the wrapper), behind its catalog-metadata
     gate (single boundary, one gated path). We thread the caller's entitlement
     (domains + email) so that gate applies; lineage the caller isn't entitled to
-    see is never returned. Honest-empty on any failure."""
+    see is never returned. A read that failed says `error`, so it is not taken for assets that
+    are not related."""
     import httpx
     from urllib.parse import urlparse
     ent = current_user.entitlements
@@ -6569,8 +6570,8 @@ async def canvas_lineage_edges(
             r.raise_for_status()
             return r.json()
     except Exception as exc:
-        logger.warning("canvas lineage proxy → Engine D failed (honest-empty): %r", exc)
-        return {"edges": []}
+        logger.warning("canvas lineage proxy → Engine D failed: type=%s", type(exc).__name__)
+        return {"edges": [], "error": "lineage_unavailable"}
 
 
 def _allowed_or_empty(kind: str) -> list:
@@ -7831,6 +7832,9 @@ async def _no_store_per_user_responses(request: Request, call_next):
     response.headers["Cache-Control"] = "no-store"
     return response
 
+from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
+
 
 # ── Models ────────────────────────────────────────────────
 class InterviewRequest(BaseModel):
@@ -8133,6 +8137,11 @@ def _sse(event: str, data: str) -> str:
 #                     the first step shows, and only then does "locating" start on the run path.
 #                     It fails when the run fails or stalls before any step. The direct path has
 #                     no run and starts "locating" at once, as before.
+#   pipeline_stage elapsed_ms → milliseconds from the start of THIS stream to the stage's event, on
+#                     every path and every status. It is a point in time, not how long the stage took:
+#                     a stage's length is the difference between two events. The run path sees a step
+#                     when it polls, so its events are late by up to one poll. NOT `answer_timing`'s
+#                     clock, which starts later, at the answer's birth.
 #   pipeline_error cause answer_busy_queue_full → the admission queue was FULL at entry (retryable);
 #                     refused at once, nobody waited (ruled 2026-11-16). A cause, not a new event.
 #   pipeline_error cause answer_admission_lost → the answer was WAITING when the answer service
@@ -8170,6 +8179,20 @@ def _stage(
     if elapsed_ms is not None:
         payload["elapsed_ms"] = elapsed_ms
     return _sse("pipeline_stage", json.dumps(payload))
+
+
+def _stage_from(began: float | None):
+    """`_stage` for one stream that began at `began` on `_stall_clock`: every event says how far in it is.
+
+    A stream takes this as its own `_stage`, so no call in it can leave the time out. `at` is for a stage
+    announced after it happened. With no `began` there is nothing to measure from, and no number is sent.
+    """
+    def _timed(kind: str, status: str, detail: dict | None = None, at: float | None = None) -> str:
+        if began is None:
+            return _stage(kind, status, detail)
+        now = _stall_clock() if at is None else at
+        return _stage(kind, status, detail, elapsed_ms=max(0, int((now - began) * 1000)))
+    return _timed
 
 
 # ONE rule for "which subtask did the answer come from", shared with the supervisor's card
@@ -9235,7 +9258,7 @@ async def _keepalive_wrap(stream, interval_s: float = 10.0):
 def _callers_own_answer(artifact_id: str, user_id: str) -> dict | None:
     """The row of an answer PRODUCED_FOR this caller, or None. Raises when the store does.
 
-    The one spelling of the ownership rule for the two reads below, through
+    The one spelling of the ownership rule for the three reads below, through
     `GatewayArtifacts.get` (the SDK's `MeshArtifacts`). It reads the ownership edge in the row's
     own statement and answers `empty` for a stranger's id and an unknown id alike, before any
     field is returned. OWNER ONLY: the delegate map is empty, so the adapter's seeding-delegate
@@ -9250,25 +9273,29 @@ def _callers_own_answer(artifact_id: str, user_id: str) -> dict | None:
     return rows[0] if rows else None
 
 
-# EVERY ARTIFACT IN THIS CHAIN, NEAREST FIRST, ALL OF THEM THE CALLER'S OWN.
-#
-# `DERIVED_FROM` is the ask lineage: each answer points at the ask it answered. Walking it
-# backwards is how a slot bound at hop 1 is still known at hop 3.
-#
-# THE OWNERSHIP EDGE IS ON **EVERY** NODE IN THE PATH, not only the one the caller named.
-# Requiring it solely on the entry point would let a caller name their own artifact whose
-# ancestor is somebody else's and inherit that stranger's bound values — an authorization
-# hole wearing a convenience's clothes. This is the same rule `_pre_resolved_from_ask`
-# states for the route, applied to the thing the route carries.
-#
-# Depth-bounded at 12. A chain longer than that is a loop, and a loop is the defect this
-# whole change exists to stop rather than something to follow patiently.
-_CHAIN_SLOTS_CYPHER = """
-MATCH path = (a:AnswerArtifact {id: $artifact_id})-[:DERIVED_FROM*0..12]->(h:AnswerArtifact)
-WHERE ALL(n IN nodes(path) WHERE (n)-[:PRODUCED_FOR]->(:Actor {actor_id: $user_id}))
-RETURN h.id AS id, h.resolved_intent AS resolved_intent, length(path) AS hops
-ORDER BY hops ASC
-"""
+# Chains longer than this are loops, and a loop is the defect the slot chain exists to stop.
+_CHAIN_MAX_HOPS = 12
+
+
+def _callers_own_chain(artifact_id: str, user_id: str) -> list[dict]:
+    """The caller's answer, then the ask it came from, and so on back: nearest first.
+
+    THE OWNERSHIP EDGE IS ASKED ON EVERY STEP, not only on the answer the caller named. Otherwise a
+    caller could name their own answer, whose ancestor is somebody else's, and inherit that
+    stranger's bound values.
+
+    THE WALK STOPS at the first answer that is not the caller's. It never steps over one, so nothing
+    beyond it is read (saf, ruling 4, R1, 2026-12-23). An answer has at most one parent: its writer
+    is given one."""
+    chain: list[dict] = []
+    step = artifact_id
+    while step and len(chain) <= _CHAIN_MAX_HOPS:
+        row = _callers_own_answer(step, user_id)
+        if row is None:
+            break
+        chain.append(row)
+        step = row.get("derived_from")
+    return chain
 
 
 def _pre_resolved_from_ask(artifact_id: str, user_id: str) -> dict:
@@ -9480,20 +9507,17 @@ def _accumulated_slots(artifact_id: str, user_id: str) -> dict:
     re-ask: it dispatches a verb against a value nobody confirmed.
 
     NEAREST HOP WINS. A person who answers the same slot twice meant the second answer; the
-    ordering in the Cypher is what makes that true rather than incidental.
+    order `_callers_own_chain` walks in is what makes that true rather than incidental.
     """
     if not artifact_id or not user_id:
         return {}
     try:
-        with neo4j_driver.session() as session:
-            rows = session.run(
-                _CHAIN_SLOTS_CYPHER, artifact_id=artifact_id, user_id=user_id
-            ).data()
+        rows = _callers_own_chain(artifact_id, user_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("chain-slot lookup failed for %s: %s", artifact_id, exc)
         return {}
     out: dict = {}
-    for row in rows or []:
+    for hop, row in enumerate(rows):
         try:
             intent = json.loads(row.get("resolved_intent") or "{}") or {}
         except (ValueError, TypeError):
@@ -9516,7 +9540,7 @@ def _accumulated_slots(artifact_id: str, user_id: str) -> dict:
             out[slot] = {
                 "value": rec["value"],
                 "source": source,
-                "hop": int(row.get("hops") or 0),
+                "hop": hop,
                 "artifact_id": str(row.get("id") or ""),
             }
     return out
@@ -11118,6 +11142,8 @@ async def _generate_dagster_stream_inner(
     """
     Trigger Dagster job and stream step status as Holographic Thinking Cards.
     """
+    _t_stream = _stall_clock()
+    _stage = _stage_from(_t_stream)
     entitled_domains = entitled_domains or []
 
     # session_id is now required by InterviewRequest — do NOT mint a fresh
@@ -11792,11 +11818,7 @@ async def _generate_dagster_stream_inner(
         _run_id = 'run-' + uuid.uuid4().hex
 
         def _direct_stage_events() -> list:
-            _t0 = _direct_stages[0][2] if _direct_stages else time.time()
-            return [
-                _stage(_kind, _status, elapsed_ms=max(0, int((_at - _t0) * 1000)))
-                for _kind, _status, _at in _direct_stages
-            ]
+            return [_stage(_kind, _status, at=_at) for _kind, _status, _at in _direct_stages]
 
         try:
             _direct = await asyncio.to_thread(
@@ -11834,7 +11856,7 @@ async def _generate_dagster_stream_inner(
                         {"Authorization": f"Bearer {caller_token}"} if caller_token else None
                     ),
                     on_stage=lambda kind, status: _direct_stages.append(
-                        (kind, status, time.time())
+                        (kind, status, _stall_clock())
                     ),
                 )
             )
@@ -12032,6 +12054,7 @@ async def _generate_dagster_stream_inner(
             frontend_id=(request.frontend_id or ""),
             frontend_version=(request.frontend_version or ""),
             user_persona=user_persona or "",
+            began=_t_stream,
         ):
             yield _ev
         yield _sse("stream_end", "{}")
@@ -13159,6 +13182,7 @@ async def _stream_direct_outcome(
     frontend_version: str = "",
     fixed_presentation: dict | None = None,
     carried_refusals: list | None = None,
+    began: float | None = None,
 ) -> AsyncGenerator[str, None]:
     """Emit the SSE for a turn the direct path answered, and fill the artifact bundle.
 
@@ -13176,7 +13200,10 @@ async def _stream_direct_outcome(
     see the caller. That is a deliberate scope line, not an oversight: the ask card and its
     menu are built inside the supervisor, and a menu rebuilt slightly differently here would
     be WRONG rather than slow, which is the one trade this path is not allowed to make.
+
+    `began` is when the caller's stream began, for the stages' `elapsed_ms`.
     """
+    _stage = _stage_from(began)
     if outcome.routing_mat is not None:
         decision = _project_route_decision(outcome.routing_mat)
         if decision is not None:
@@ -14341,6 +14368,8 @@ async def _rerun_stream(
 
     # STAMPED AT ADMISSION: server epoch ms, before dispatch, never the client's.
     accepted_at = int(time.time() * 1000)
+    _t_stream = _stall_clock()
+    _stage = _stage_from(_t_stream)
     user_email = ctx["caller"]
     session_id = request.session_id
     persona, domains = ctx["cell"] if ctx.get("cell") else (None, [])
@@ -14432,7 +14461,7 @@ async def _rerun_stream(
             ontology_url=_DAGSONTOLOGY_SVC_URL, accept_slots=_checking_accept,
             on_behalf_of=user_email or "",
             headers={"Authorization": f"Bearer {caller_token}"} if caller_token else None,
-            on_stage=lambda kind, status: _direct_stages.append((kind, status, time.time())),
+            on_stage=lambda kind, status: _direct_stages.append((kind, status, _stall_clock())),
         ))
     except Exception as exc:  # noqa: BLE001
         # NO FALL-THROUGH: a pick continues to the routed run here; a re-run ends.
@@ -14451,11 +14480,8 @@ async def _rerun_stream(
                              f"value not in your options for {sorted(state['bad'])}"):
             yield ev
         return
-    t0 = _direct_stages[0][2] if _direct_stages else time.time()
-    stage_events = [_stage(k, s, elapsed_ms=max(0, int((at - t0) * 1000)))
-                    for k, s, at in _direct_stages]
-    for ev in stage_events:
-        yield ev
+    for k, s, at in _direct_stages:
+        yield _stage(k, s, at=at)
     _artifact_bundle["resolved_intent"]["settings"] = _rerun_settings(
         ctx["settings"], ctx["bindings"], state["declared"])
     if direct.kind == direct_dispatch.FALL_BACK:
@@ -14492,6 +14518,7 @@ async def _rerun_stream(
             r for r in (ctx.get("refused_slots") or [])
             if isinstance(r, dict) and r.get("name") not in ctx["bindings"]
         ],
+        began=_t_stream,
     ):
         yield ev
     if _artifact_bundle.pop("_presentation_refused", None):

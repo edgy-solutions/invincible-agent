@@ -154,6 +154,9 @@ def prompt(asked, monkeypatch):
         return [eo._predicate_row("q", _crowd._row(verb, cls, [], score).properties, score)
                 for verb, cls, score in (("mesh:top", TOP, 0.9), ("mesh:part", PART, 0.8))]
     monkeypatch.setattr(eo, "predicate_hybrid_search", _search)
+    # The listing and the second search, for a prompt that meets a withheld verb.
+    monkeypatch.setattr(eo, "_predicate_registrations_sync", lambda *_a: [])
+    monkeypatch.setattr(eo, "_predicate_hybrid_search_sync", lambda *_a: asyncio.run(_search()))
     monkeypatch.setattr(eo, "b", _B())
     monkeypatch.setattr(eo, "TypeBuilder", _Recorder)
 

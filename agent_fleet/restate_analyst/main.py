@@ -446,6 +446,11 @@ except ImportError:  # pragma: no cover
         RunGivenUp, RunSettings, add_cancel_handler, begin_run, run_engine)
 
 try:  # pragma: no cover - import path differs by runtime
+    from utils.failure_text import sha8 as _sha8
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.failure_text import sha8 as _sha8
+
+try:  # pragma: no cover - import path differs by runtime
     from utils.prompt_ceiling import REFUSED_PROMPT, CeilingClient, PromptCeiling, ceiling_from_env, refusal_body
     from utils.model_generations import GenerationRecordingClient
 except ImportError:  # pragma: no cover
@@ -501,6 +506,12 @@ except ImportError:
         humanize_urn_label,
         resolve_urn_outcome,
     )
+
+# The tools a run called, read from the agent's memory (fault i, part b). PURE module.
+try:
+    from tools_called import tools_called_by  # type: ignore[no-redef]
+except ImportError:
+    from agent_fleet.restate_analyst.tools_called import tools_called_by
 
 # Where a lineage walk starts: the resolved asset, from either resolution path
 # (supervisor-supplied or the legacy raw /resolve JSON). PURE module.
@@ -824,6 +835,20 @@ async def analyze(ctx: Context, request: dict) -> dict:
     fallback_reason = request.get("fallback_reason") or ""
     fallback_score = request.get("fallback_score")
     rejected_verb_iri = request.get("rejected_verb_iri") or ""
+    # The router's own reason and Engine O's sentence, carried verbatim beside the ADR-0008
+    # category (fault i, part a). READ AND LOGGED ONLY: the preamble still keys on
+    # `fallback_reason`, so the prompt is unchanged by their arrival.
+    # The message repeats what the caller typed, so the log carries only its sha8 and length,
+    # as Engine O's own log does (tests/security/test_engine_o_logs_a_hash_of_what_the_caller_typed.py).
+    router_reason = request.get("router_reason")
+    router_message = request.get("router_message")
+    if fallback_reason:
+        logger.info(
+            "generalist fallback hears the router: fallback_reason=%s router_reason=%s "
+            "router_message sha8=%s len=%d",
+            fallback_reason, router_reason,
+            _sha8(str(router_message or "")), len(str(router_message or "")),
+        )
 
     # ADR-0017 routing context: the router passes back the verb IRI it
     # matched (e.g. "mesh:lookupOwnership", "mesh:traceLineage"). This
@@ -956,6 +981,13 @@ async def analyze(ctx: Context, request: dict) -> dict:
         # agent_fleet/neo4j_expert/service.py.
         sources_collected: List[Dict[str, Any]] = []
         sources_seen_uris: set[str] = set()
+        # Catalog searches Engine D refused for this caller (fault i, part b): data the
+        # supervisor reads, never text the model sees.
+        refused_reads: List[Dict[str, Any]] = []
+        # Every tool the generalist called, one name per call, set after the run from the
+        # agent's memory. None when unread (a replay, or a path with no smolagent): the
+        # supervisor then keeps the generalist's text.
+        tools_called: Optional[List[str]] = None
 
         def _collect_datahub_source(
             urn: str,
@@ -1092,6 +1124,17 @@ async def analyze(ctx: Context, request: dict) -> dict:
                             _collect_datahub_source(
                                 u, search_query=query, relevance=relevance,
                             )
+                # A REFUSED SEARCH IS RECORDED AS DATA (fault i, part b). Engine D marks its
+                # refusal with an `access_denied:` safety warning; the supervisor reads this
+                # list so a refusal from a search the generalist chose is never the headline.
+                # The text returned to the model below is unchanged.
+                # One entry per refused CALL, so the supervisor can count calls against refusals.
+                _denied = [
+                    _w for _w in (data.get("data") or {}).get("safety_warnings") or []
+                    if isinstance(_w, str) and _w.startswith("access_denied:")
+                ]
+                if _denied:
+                    refused_reads.append({"tool": "search_datahub", "warning": _denied[0]})
                 return data.get("data", {}).get("short_answer", "No results found.")
             except Exception as e:
                 return f"Error executing DataHub search via Engine D: {str(e)}"
@@ -1170,6 +1213,7 @@ async def analyze(ctx: Context, request: dict) -> dict:
         @safe_observe(name="smolagents_restate_execution")
         @safe_observe(name="smolagents_analyst_execution")
         async def run_smolagent() -> tuple[str, str, float]:
+            nonlocal tools_called
             try:
                 resolved_uri = semantic_ctx.get("resolved_uri", "unknown")
                 confidence = semantic_ctx.get("confidence_score", 0.0)
@@ -1361,6 +1405,7 @@ to decide the next call. Use only what the tools return — never invent data.
                         raise
                 if ceiling.refusal:
                     raise restate.TerminalError(ceiling.refusal, status_code=REFUSED_PROMPT)
+                tools_called = tools_called_by(agent)
 
                 formatted_trace = "--- Agent Execution Trace ---\n"
                 if hasattr(agent, 'logs'):
@@ -1706,6 +1751,8 @@ to decide the next call. Use only what the tools return — never invent data.
             [s.get("uri") for s in sources_collected[:5]],
         )
         result_dict["sources"] = sources_collected
+        result_dict["refused_reads"] = refused_reads
+        result_dict["tools_called"] = tools_called
         return result_dict
     except Exception as e:
         print(f"[restate-analyst] Fatal error during agent execution: {e}")
@@ -4362,6 +4409,12 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
 
 # Readiness waits for registration, with a deadline and a loud failure (see utils.mesh_registration).
 try:  # pragma: no cover - import path differs by runtime

@@ -2,13 +2,14 @@
 
 Every request goes through the real route, the real walk and the real `_can_read_document`. The
 doubles are at the edges: the two stores' answers, and what Topaz answers over HTTP. The search's own
-two forms are held by tests/test_engine_e_manual_search_via_mesh.py; here it is a list of hits.
+query is held by tests/test_engine_e_manual_search_via_mesh.py; here it is a list of hits.
 
 Run: uv run --frozen --extra agent-fleet python -m pytest tests/test_engine_e_manual_question.py -q
 """
 from __future__ import annotations
 
 import ast
+import itertools
 import json
 import types
 
@@ -26,25 +27,32 @@ import agent_fleet.neo4j_expert.manual_question as mq  # noqa: E402
 CARD = "https://docs.test/pump.pdf"
 
 
-def hit(text, score=0.5, uuid="u1", **properties):
-    return types.SimpleNamespace(properties={"text": text, **properties}, uuid=uuid,
+_ids = itertools.count(1)
+
+
+def hit(text, score=0.5, uuid=None, **properties):
+    return types.SimpleNamespace(properties={"text": text, **properties}, uuid=uuid or f"id-{next(_ids)}",
                                  metadata=types.SimpleNamespace(score=score, certainty=None, distance=None))
 
 
 @pytest.fixture
 def desk(engine, monkeypatch):  # noqa: F811
-    """`put(aspects, subjects)` posts to the route, switched on. `hits` is what the search finds."""
-    engine.hits, engine.searched = [], []
+    """`put(aspects, subjects)` posts to the route, switched on. `hits` is what the store holds, nearest first."""
+    engine.hits, engine.searched, engine.ranked = [], [], []
 
-    def search(_client, **asked):
+    def ranking(_client, **asked):
         engine.searched.append(asked)
-        if isinstance(engine.hits, Exception):
-            raise engine.hits
-        return engine.hits
+
+        def rank(limit, without=()):
+            engine.ranked.append((limit, list(without)))
+            if isinstance(engine.hits, Exception):
+                raise engine.hits
+            return [h for h in engine.hits if h.uuid not in without][:limit]
+        return rank
 
     client = TestClient(main.app)
     monkeypatch.setattr(mq, "get_weaviate_client", lambda: "client")
-    monkeypatch.setattr(mq.manual_search, "search", search)
+    monkeypatch.setattr(mq.manual_search, "ranking", ranking)
     engine.put = lambda aspects=(), subjects=(), others=(), who=ANN, **more: client.post("/manual_question", json={
         "question": "how do I restore the cache?", "domain": "flight test", "aspects": list(aspects),
         "subjects": list(subjects), "others": list(others), "user_email": who, **more})
@@ -157,8 +165,9 @@ def test_nothing_fits_so_the_passages_are_shown_whole_with_their_sources(desk, a
         ("TM-9 · p.4", CARD, CARD), (DOC, "weaviate://DocumentChunks/u2", None)]
     assert "A step or a safety warning may be outside them." in words
     [asked] = desk.searched
-    assert (asked["query"], asked["domain_label"], asked["caller_email"], asked["metadata_filters"]) == (
-        "how do I restore the cache?", "FLIGHT_TEST", ANN, None)
+    assert asked == {"collection_name": "DocumentChunks", "domain_label": "FLIGHT_TEST",
+                     "query": "how do I restore the cache?"}
+    assert desk.ranked == [(3, [])]
 
 
 def test_two_pages_of_one_document_are_two_sources(desk):
@@ -214,6 +223,101 @@ def test_the_search_is_gated_as_the_person_who_asks(desk):
     assert [a["subject_id"] for a in desk.topaz.asked] == [ANN, "bob@example.test"]
 
 
+def _hers(*texts):
+    return [hit(t, doc_id=DOC) for t in texts]
+
+
+#: Each is a passage that is never shown, beside `DOC`, which she reads.
+NOT_SHOWN = {
+    "not hers": {"doc_id": "TM-9"}, "no name": {"doc_id": "Unknown Document"},
+    "rejected": {"doc_id": DOC, "review_status": "rejected"},
+    "a model found it": {"doc_id": DOC, "found_by": "model"},
+    "approved": {"doc_id": DOC, "review_status": "approved"},
+    "proposed": {"doc_id": DOC, "review_status": "proposed"},
+    "a status nobody knows": {"doc_id": DOC, "review_status": "Unreviewed?"},
+}
+
+
+@pytest.mark.parametrize("properties", NOT_SHOWN.values(), ids=NOT_SHOWN)
+@pytest.mark.parametrize("order", ["xxxxabcd", "axbxxxcd", "abcxxxxd", "xaxxxxxx", "xxxx"])
+def test_the_reply_is_the_one_a_store_without_those_passages_gives(desk, properties, order):
+    desk.topaz.may = {DOC}
+    held = [hit("SECRET", **properties) if c == "x" else hit(c, doc_id=DOC, uuid=f"hers-{c}") for c in order]
+    desk.hits = [h for h in held if h.properties["text"] != "SECRET"]
+    without = desk.put()
+    assert outcome(without) == ("passages" if desk.hits else "nothing")
+    desk.hits = held
+    assert desk.put().content == without.content
+
+
+def test_the_store_is_told_what_to_leave_out(desk):
+    """The last search is the one shown, and it names each passage that came before what she reads."""
+    desk.topaz.may = {DOC}
+    desk.hits = [hit("SECRET", doc_id="TM-9", uuid=f"x{i}") for i in range(5)] + _hers("a", "b", "c")
+    desk.hits.append(hit("SECRET", doc_id="TM-9", uuid="after"))
+    assert outcome(desk.put()) == "passages"
+    assert desk.ranked == [(3, []), (mq.CEILING, ["x0", "x1", "x2"]), (3, [f"x{i}" for i in range(5)])]
+
+
+def test_a_blank_passage_takes_no_place(desk):
+    desk.hits, desk.topaz.may = _hers(" ", "a", "b", "c"), {DOC}
+    r = desk.put()
+    assert all(f"{t} [{n}]" in shown(r.json()["answer"]["summary"]) for n, t in enumerate("abc", 1))
+
+
+def test_more_than_one_look_holds_is_looked_through(desk, monkeypatch, capsys):
+    monkeypatch.setattr(mq, "CEILING", 4)
+    desk.topaz.may = {DOC}
+    desk.hits = [hit("SECRET", doc_id="TM-9") for _ in range(20)] + _hers("a", "b", "c")
+    r = desk.put()
+    assert all(f"{t} [{n}]" in shown(r.json()["answer"]["summary"]) for n, t in enumerate("abc", 1))
+    log = capsys.readouterr().out
+    assert "withheld 20 passage(s)" in log and "WARNING" not in log
+    assert not [h for h in desk.hits if h.uuid in log] and "TM-9" not in log
+
+
+def test_the_looks_end_and_still_nothing_withheld_is_shown(desk, monkeypatch, capsys):
+    monkeypatch.setattr(mq, "CEILING", 4)
+    desk.topaz.may = {DOC}
+    desk.hits = [hit("SECRET", doc_id="TM-9") for _ in range(36)] + _hers("a")
+    r = desk.put()
+    assert outcome(r) == "passages" and "SECRET" not in r.text
+    desk.hits[:0] = [hit("SECRET", doc_id="TM-9") for _ in range(100)]
+    assert outcome(desk.put()) == "nothing" and len(desk.ranked) == 2 * (1 + 2 * mq.ROUNDS)
+    log = capsys.readouterr().out
+    assert log.count("WARNING") == 2 and "SECRET" not in log and "TM-9" not in log
+    assert not [h for h in desk.hits if h.uuid in log]
+
+
+def test_a_last_look_that_met_nothing_to_leave_out_warns_of_nothing(desk, monkeypatch, capsys):
+    monkeypatch.setattr(mq, "CEILING", 4)
+    desk.topaz.may = {DOC}
+    desk.hits = [hit("SECRET", doc_id="TM-9") for _ in range(7 * mq.ROUNDS)] + _hers("a")
+    assert "a [1]" in shown(desk.put().json()["answer"]["summary"]) and len(desk.ranked) == 1 + 2 * mq.ROUNDS
+    log = capsys.readouterr().out
+    assert "withheld 35 passage(s)" in log and "WARNING" not in log
+
+
+def test_each_document_is_asked_about_once(desk):
+    desk.topaz.may = {DOC}
+    desk.hits = [hit("SECRET", doc_id="TM-9") for _ in range(5)] + _hers("a", "b", "c")
+    desk.put()
+    assert sorted(a["object_id"] for a in desk.topaz.asked) == sorted(["TM-9", DOC])
+
+
+@pytest.mark.parametrize("properties, marked", [
+    ({}, False), ({"found_by": "structure"}, False), ({"review_status": "not_required"}, False),
+    ({"review_status": "", "found_by": ""}, False), ({"review_required": False}, False),
+    ({"review_status": "unreviewed"}, True), ({"review_required": True}, True),
+    ({"review_status": "not_required", "review_required": True}, True),
+])
+def test_a_passage_nobody_has_reviewed_says_so(desk, properties, marked):
+    desk.topaz.may = {DOC}
+    desk.hits = [hit("Drain it.", doc_id=DOC, **properties), hit("Plain.", doc_id=DOC)]
+    words = shown(desk.put().json()["answer"]["summary"])
+    assert ("Drain it. (not reviewed) [1]" if marked else "Drain it. [1]") in words and "Plain. [2]" in words
+
+
 # ── 4. nothing found ───────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("hits", [[], [hit("  ", doc_id=DOC)]])
@@ -235,6 +339,16 @@ def test_an_authorizer_that_does_not_answer_is_a_503(desk, down, ids):
     desk.topaz.out, desk.hits = down, [hit("Hers.", doc_id=DOC)]
     r = desk.put(["steps"], ids)
     assert (r.status_code, r.json()) == (503, {"detail": mw.AUTHORIZER_OUT})
+
+
+@pytest.mark.parametrize("first, looks", [("TM-9", 2), ("TM-0", 1)])
+def test_an_outage_while_looking_ends_the_search(desk, first, looks):
+    """It is not a no: nothing is left out for it, and nothing found before it is shown."""
+    desk.hits = [hit("SECRET", doc_id=first), *_hers("a", "b"), hit("c", doc_id="TM-0")]
+    desk.topaz.may, desk.topaz.out = {DOC}, lambda source: "unreachable" if source == "TM-0" else None
+    r = desk.put()
+    assert (r.status_code, r.json()) == (503, {"detail": mw.AUTHORIZER_OUT})
+    assert len(desk.ranked) == looks
 
 
 def test_an_outage_on_one_candidate_is_not_answered_from_the_other(desk):

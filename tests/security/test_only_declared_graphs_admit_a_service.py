@@ -440,6 +440,7 @@ def _operations(g: Neo4jGraph) -> dict:
         "ancestors_batch": lambda i: g.ancestors_batch(i, [CLASS_X], max_hops=5),
         "not_offered": lambda i: g.not_offered(i),
         "labels_for": lambda i: g.labels_for(i, [CLASS_X]),
+        "classes_named": lambda i: g.classes_named(i, [CLASS_X]),
         "classes_with_a_verb": lambda i: g.classes_with_a_verb(i, ["D"]),
         "providers_for": lambda i: g.providers_for(i, "mesh:v"),
         "registry": lambda i: g.registry(i),
@@ -453,7 +454,7 @@ def _operations(g: Neo4jGraph) -> dict:
 
 @pytest.mark.parametrize("admitted", [
     (), ("not_offered",), m._SCHEMA_READS, MESH_GRAPH_SERVICE_READS,
-], ids=["none", "one", "engine-o", "all-seven"])
+], ids=["none", "one", "engine-o", "all-eight"])
 def test_a_graph_admits_a_service_to_the_reads_it_names_and_no_others(admitted):
     store = _Store(rows=[])
     ops = _operations(Neo4jGraph(driver=store, service_reads=admitted))
@@ -555,16 +556,24 @@ def test_a_caller_with_no_name_is_offered_only_the_classes_the_route_allows(stor
         return httpx.Response(200, request=httpx.Request("POST", url),
                               json={"decisions": [{"decision": "allowed", "is": allowed}]})
 
+    registered = [{"id": uri, "verb_iri": "mesh:v", "input_uri": uri, "output_uri": "", "score": 0.95,
+                   "endpoint": "http://e/x", "description": "d"}
+                  for uri in (COMPARTMENTED, RELEASABLE)]
+
     async def verbs(*a, **kw):
-        return [{"verb_iri": "mesh:v", "input_uri": uri, "output_uri": "", "score": 0.95,
-                 "endpoint": "http://e/x", "description": "d"}
-                for uri in (COMPARTMENTED, RELEASABLE)]
+        return registered
+
+    def again(_query, _domains, _limit, _verbs, without, _vector):
+        return [r for r in registered if r["id"] not in without]
 
     s = store(rows=[{"uri": COMPARTMENTED}, {"uri": RELEASABLE}])
     monkeypatch.setattr(m, "ENABLE_AGENTIC_AUTH", True)
     monkeypatch.setattr(m, "ONTOLOGY_DEFAULT_VISIBILITY", "releasable")
     monkeypatch.setattr(m.httpx, "post", authorizer)
     monkeypatch.setattr(m, "predicate_hybrid_search", verbs)
+    monkeypatch.setattr(m, "_question_vector", lambda _query: None)
+    monkeypatch.setattr(m, "_predicate_registrations_sync", lambda *_a: registered)
+    monkeypatch.setattr(m, "_predicate_hybrid_search_sync", again)
     request = types.SimpleNamespace(query="q", user_email="")
 
     classes, _ = asyncio.run(m._input_declared_pool(request, ["D"]))

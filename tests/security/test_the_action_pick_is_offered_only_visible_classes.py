@@ -1,10 +1,10 @@
 """`/classify_predicate` puts an action to the model only when the caller may see every class it names.
 
-saf's ruling (2026-12-25): the rule `/search_predicates` follows, by the same function. The rows are
-held before anything reads them, so the prompt, the reply and the audit row are those of a store that
-never had the withheld row.
+saf's ruling (2026-12-25): the rule `/search_predicates` follows, by the same function. A listing finds
+the withheld rows and the one search leaves them out, so the prompt, the reply and the audit row are
+those of a store that never had them. A row the listing missed is cut after the search.
 
-The search, the model and the ancestor walk are doubles; the check is the real `_can_view_class`,
+The listing, the search, the model and the ancestor walk are doubles; the check is the real `_can_view_class`,
 with only its HTTP call replaced, so its three answers (yes, no, cannot say) arrive the way the
 authorizer gives them.
 """
@@ -27,7 +27,8 @@ OPEN, SHUT, OUT = "http://x/onto#Open", "http://x/onto#Shut", "http://x/onto#Out
 def _row(verb, subject=OPEN, score=0.5, domains=("MAINTENANCE",), output=OUT):
     return {"input_uri": subject, "verb_type": "read", "verb_iri": "mesh:" + verb, "endpoint": "http://e/" + verb,
             "output_uri": output, "owner_persona": "p", "domains": list(domains), "description": "does " + verb,
-            "cost_class": "low", "requires_human_approval": False, "score": score}
+            "cost_class": "low", "requires_human_approval": False, "score": score,
+            "id": f"{verb}|{subject}|{output}"}
 
 
 WITHHELD = [_row("takesShut", SHUT, 0.95), _row("givesShut", score=0.85, output=SHUT),
@@ -46,15 +47,22 @@ class _Enum:
 
 
 class Rig:
-    def __init__(self, monkeypatch):
+    def __init__(self, monkeypatch, listed):
         self.rows, self.asked, self.audit, self.prompts, self.unoffered = list(ROWS), [], [], [], frozenset()
         self.pick = "mesh:openTwo"
         self.answer = lambda iri: httpx.Response(200, json={"decisions": [{"decision": "allowed", "is": iri != SHUT}]})
         verified_caller.install(monkeypatch, eo, BOB, ["MAINTENANCE"])
         rig = self
 
-        async def _search(query, entitled_domains, limit=10, user_email="", verb_iris=None):
+        def _found(verb_iris):
             return [dict(r) for r in rig.rows if verb_iris is None or r["verb_iri"] in verb_iris]
+
+        def _listing(query, entitled_domains, verb_iris=None, vector=(), renderers=False):
+            return [r for r in _found(verb_iris) if listed or SHUT not in (r["input_uri"], r["output_uri"])]
+
+        async def _search(query, entitled_domains, limit=10, user_email="", verb_iris=None, without=None, vector=()):
+            rig.left_out = list(without or [])
+            return [r for r in _found(verb_iris) if r["id"] not in rig.left_out]
 
         async def _chain(subject_uri, *a, **k):
             return types.SimpleNamespace(outcome="answered", detail="", rows=[{"uri": subject_uri, "hops": 0}])
@@ -75,6 +83,8 @@ class Rig:
             return got
 
         monkeypatch.setattr(eo, "ENABLE_AGENTIC_AUTH", True)
+        monkeypatch.setattr(eo, "_question_vector", lambda query: None)
+        monkeypatch.setattr(eo, "_predicate_registrations_sync", _listing)
         monkeypatch.setattr(eo, "predicate_hybrid_search", _search)
         monkeypatch.setattr(eo, "_get_subject_ancestor_chain", _chain)
         monkeypatch.setattr(eo, "_read_unoffered", _unoffered)
@@ -98,9 +108,9 @@ class Rig:
             k: v for k, v in row.items() if not k.endswith("_ms")}
 
 
-@pytest.fixture()
-def rig(monkeypatch):
-    return Rig(monkeypatch)
+@pytest.fixture(params=[True, False], ids=["listed", "missed by the listing"])
+def rig(monkeypatch, request):
+    return Rig(monkeypatch, request.param)
 
 
 LISTED = {"subject_uri": OPEN, "compatible_verb_iris": ALL}
@@ -167,7 +177,7 @@ def test_an_authorizer_that_cannot_answer_is_a_503_with_one_audit_row_and_no_mod
     assert r.status_code == 503 and r.json()["detail"]["error"] == "authorization_unavailable"
     assert rig.prompts == []
     (row,) = rig.audit
-    assert (row["fallback_reason"], row["classifier_reasoning"]) == ("class_check_error", "HTTPException")
+    assert (row["fallback_reason"], row["classifier_reasoning"]) == ("authorizer_unavailable", "_AuthorizerOutage")
     assert row["candidates_raw"] == [] and row["picked_verb"] is None and row["user_id"] == BOB
 
 
@@ -185,15 +195,24 @@ def test_with_the_flag_off_nothing_is_asked_and_every_action_is_offered(rig, mon
 
 def test_both_routes_hold_their_rows_through_one_function(rig, monkeypatch):
     calls = []
-    real = eo._rows_on_visible_classes
+    real = eo._visible_predicate_search
 
-    async def _spy(subject, rows, where):
-        calls.append((subject, len(rows), where))
-        return await real(subject, rows, where)
+    async def _spy(query, view, *, route, **kw):
+        got = await real(query, view, route=route, **kw)
+        calls.append((route, [r["verb_iri"] for r in got]))
+        return got
 
-    monkeypatch.setattr(eo, "_rows_on_visible_classes", _spy)
+    monkeypatch.setattr(eo, "_visible_predicate_search", _spy)
     monkeypatch.setattr(eo, "_WEAVIATE_CLIENT", types.SimpleNamespace(
         collections=types.SimpleNamespace(exists=lambda name: True)))
     rig.post()
     rig.client.post("/search_predicates", json={"query": "q", "entitled_domains": ["MAINTENANCE"]})
-    assert calls == [(BOB, len(ROWS), "classify_predicate"), (BOB, len(ROWS), "search_predicates")]
+    kept = [r["verb_iri"] for r in KEPT]
+    assert calls == [("classify_predicate", kept), ("search_predicates", kept)]
+
+
+@BODIES
+def test_the_search_is_told_which_rows_to_leave_out(monkeypatch, body):
+    rig = Rig(monkeypatch, True)
+    rig.post(**body)
+    assert sorted(rig.left_out) == sorted(r["id"] for r in WITHHELD)

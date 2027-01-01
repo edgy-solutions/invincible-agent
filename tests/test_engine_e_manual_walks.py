@@ -138,6 +138,14 @@ def test_the_routing_module_is_a_route_and_no_more():
         assert forbidden not in text, forbidden
 
 
+@pytest.mark.parametrize("aspect, entry, said", [
+    ("steps", PROC, True), ("tools", PROC, True), ("warnings", SEC, True), ("contents", SEC, None), ("meaning", TERM, False)])
+def test_no_number_is_read_for_a_piece_so_an_answer_with_warnings_says_so(engine, aspect, entry, said):
+    reply = engine.ask(aspect, entry).json()
+    said = any(p["kind"] == "warning" for p in reply["pieces"]) if said is None else said
+    assert reply["notes"] == ([mw.WARNINGS_UNCHECKED] if said else [])
+
+
 # ── the gate ───────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("aspect, ids", [

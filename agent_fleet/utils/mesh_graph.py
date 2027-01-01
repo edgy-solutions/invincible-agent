@@ -95,11 +95,19 @@ LABELS_FOR_CYPHER = (
     "MATCH (c:OntologyClass) WHERE c.uri IN $uris RETURN c.uri AS uri, c.label AS label"
 )
 
-#: `verbs_for`'s one statement: LEG 1 (coverage) of `main.py`'s `_FIND_COMPAT_VERBS_CYPHER`, the
-#: route's own rule, so the route can move onto this method without changing an answer. The
-#: conformance test holds the two equal with comments stripped; `main.py` keeps the commentary.
-#: Returns the row SDK 0.9.8 declares for `verbs_for`, all fourteen fields, `verb_local` not
-#: `verb_type`.
+#: The one statement of `classes_named`: one row per name, the class label on the pattern so that nothing but
+#: a class is ever a candidate. `suffix` is null for a name that matches by equality only, and
+#: `ENDS WITH null` is null, which matches nothing.
+CLASSES_NAMED_CYPHER = (
+    "UNWIND $asked AS ask "
+    "OPTIONAL MATCH (c:OntologyClass) WHERE c.uri = ask.name OR c.uri ENDS WITH ask.suffix "
+    "RETURN ask.name AS name, collect(DISTINCT c.uri) AS uris"
+)
+
+#: `verbs_for`'s first leg: LEG 1 (coverage) of `main.py`'s `_FIND_COMPAT_VERBS_CYPHER`, the
+#: route's own rule. The conformance test holds the two equal with comments stripped; `main.py`
+#: keeps the commentary. Returns the row SDK 0.9.8 declares for `verbs_for`, all fourteen fields,
+#: `verb_local` not `verb_type`.
 VERBS_FOR_CYPHER = """
 MATCH (start:OntologyClass {uri: $subject_uri})
 MATCH (start)-[:subClassOf*0..$MAXHOPS$]->(scope:OntologyClass)
@@ -123,6 +131,65 @@ RETURN DISTINCT
     coalesce(r.slots, '[]')       AS slots,
     length(shortestPath((start)-[:subClassOf*0..$MAXHOPS$]->(scope))) AS hops,
     'subject'                     AS compatibility
+"""
+
+#: LEGs 2 (parameterisation) and 3 (universal referent) of `main.py`'s `_FIND_COMPAT_VERBS_CYPHER`,
+#: comments stripped. `verbs_for` runs LEG 1 and these as ONE statement, which is the statement
+#: the route runs with its switch off, BUT FOR ONE DECLARED LINE: LEG 3 admits a verb on the
+#: referent's flag, with no walk from the subject, so there is no distance to report and its
+#: `hops` is `null` here (ruled 2026-12-12). The route's own text writes its ranking sentinel on
+#: that line, and the route maps this method's `None` to that sentinel where it takes the rows.
+#: The conformance test holds the rest equal to the route's text and names the one difference;
+#: `main.py` keeps the commentary and the measurements behind each leg.
+VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER = """
+MATCH (start:OntologyClass {uri: $subject_uri})
+MATCH (start)-[:subClassOf*0..$MAXHOPS$]->(ref:OntologyClass)
+MATCH (vsubj:OntologyClass)-[p:PARAMETERISED_BY]->(ref)
+WHERE coalesce(p.required, false) = true
+  AND p.verb_iri IS NOT NULL AND p._tool_urn IS NOT NULL
+MATCH (vsubj)-[r]->(o:OntologyClass)
+WHERE r.iri = p.verb_iri AND r._tool_urn = p._tool_urn
+  AND coalesce(r.endpoint_url, '') <> ''
+RETURN DISTINCT
+    r.iri                         AS verb_iri,
+    type(r)                       AS verb_local,
+    vsubj.uri                     AS input_uri,
+    o.uri                         AS output_uri,
+    r.endpoint_url                AS endpoint_url,
+    r.owner_persona               AS owner_persona,
+    coalesce(r.domains, [])       AS domains,
+    r.cost_class                  AS cost_class,
+    coalesce(r.requires_human_approval, false) AS requires_human_approval,
+    r.arity                       AS arity,
+    r.required_args               AS required_args,
+    coalesce(r.slots, '[]')       AS slots,
+    length(shortestPath((start)-[:subClassOf*0..$MAXHOPS$]->(ref))) AS hops,
+    'referent'                    AS compatibility
+UNION ALL
+MATCH (start:OntologyClass {uri: $subject_uri})
+MATCH (ref:OntologyClass)
+WHERE coalesce(ref.universal_referent, false) = true
+MATCH (vsubj:OntologyClass)-[p:PARAMETERISED_BY]->(ref)
+WHERE coalesce(p.required, false) = true
+  AND p.verb_iri IS NOT NULL AND p._tool_urn IS NOT NULL
+MATCH (vsubj)-[r]->(o:OntologyClass)
+WHERE r.iri = p.verb_iri AND r._tool_urn = p._tool_urn
+  AND coalesce(r.endpoint_url, '') <> ''
+RETURN DISTINCT
+    r.iri                         AS verb_iri,
+    type(r)                       AS verb_local,
+    vsubj.uri                     AS input_uri,
+    o.uri                         AS output_uri,
+    r.endpoint_url                AS endpoint_url,
+    r.owner_persona               AS owner_persona,
+    coalesce(r.domains, [])       AS domains,
+    r.cost_class                  AS cost_class,
+    coalesce(r.requires_human_approval, false) AS requires_human_approval,
+    r.arity                       AS arity,
+    r.required_args               AS required_args,
+    coalesce(r.slots, '[]')       AS slots,
+    null                          AS hops,
+    'universal'                   AS compatibility
 """
 
 OPERABLE_SUBJECTS_CYPHER = """
@@ -177,6 +244,15 @@ RETURN DISTINCT r.endpoint_url AS endpoint_url,
 # `$subject_uri IS NULL OR ...` would scan every class where this seeks the one by its uri.
 PROVIDERS_FOR_SUBJECT_CYPHER = PROVIDERS_FOR_CYPHER.replace(
     "MATCH (:OntologyClass)-[r]->", "MATCH (:OntologyClass {uri: $subject_uri})-[r]->")
+
+
+def _curie_suffix(name: str) -> str | None:
+    """What a class uri ends in when `name` is a `prefix:Local` name, else None. The `/` keeps
+    `cost:X` from matching a namespace that only ends in those letters."""
+    prefix, colon, local = name.partition(":")
+    if "://" in name or not colon or not prefix.strip() or not local.strip():
+        return None
+    return f"/{prefix}#{local}"
 
 
 def build_path_cypher(max_hops: int) -> str:
@@ -268,7 +344,7 @@ class Neo4jGraph:
         initiator.require_person(operation)
 
     def _admit(self, initiator: Initiator, operation: str) -> None:
-        """The guard of the seven schema reads: a person, or a service where this instance says so.
+        """The guard of the eight schema reads: a person, or a service where this instance says so.
 
         A delegate is refused either way. Every other operation calls `_require_person` directly,
         so no `service_reads` value can open an instance-data read to a service.
@@ -384,6 +460,32 @@ class Neo4jGraph:
             rows.append({"iri": own, "chain": [own] + rest})
         return MeshResult.answered(rows) if rows else MeshResult.empty()
 
+    def classes_named(self, initiator: Initiator, names: Sequence[str]) -> MeshResult:
+        """Does a class exist by this name? (SDK 0.9.36)
+
+        Rows are `{"name", "uris"}`, one per distinct name in the order first asked, and `uris` is
+        `[]` when no class matches. A `prefix:Local` name also matches a class whose uri ends in
+        `/prefix#Local`; every other name matches by equality only. Nothing is cut.
+
+        A bad argument raises `ValueError` after the identity check and before any read.
+        """
+        self._admit(initiator, "classes_named")
+        if isinstance(names, (str, bytes)):
+            raise ValueError(  # noqa: TRY004 (the SDK's error for a bad argument)
+                "classes_named: names is one string; pass a sequence of names")
+        asked = list(names)
+        if not asked:
+            raise ValueError("classes_named: names is empty")
+        if not all(isinstance(n, str) and n.strip() for n in asked):
+            raise ValueError("classes_named: every name must be a string that is not blank")
+        asked = list(dict.fromkeys(asked))
+        read = self._read("classes_named", CLASSES_NAMED_CYPHER,
+                          asked=[{"name": n, "suffix": _curie_suffix(n)} for n in asked])
+        if read.outcome not in ("answered", "empty"):
+            return read
+        uris = {r["name"]: sorted(set(r["uris"])) for r in read.rows}
+        return MeshResult.answered([{"name": n, "uris": uris.get(n, [])} for n in asked])
+
     def class_edges(
         self,
         initiator: Initiator,
@@ -401,9 +503,7 @@ class Neo4jGraph:
 
         **NO PER-CLASS GATE.** A caller that shows these rows to a person applies its own.
 
-        A bad argument raises `ValueError` before any read. This is iagent-mesh-sdk #41's contract,
-        written ahead of the pin that carries it: `MeshGraph` is runtime-checkable, so an adapter
-        without this method stops satisfying it on the day the pin moves.
+        A bad argument raises `ValueError` before any read. This is iagent-mesh-sdk #41's contract.
         """
         self._require_person(initiator, "graph.class_edges")
         return self.class_edges_for_nobody(uris, ancestors_of=ancestors_of, max_hops=max_hops)
@@ -488,12 +588,17 @@ class Neo4jGraph:
         """Predicates that can operate on `subject`, walking the ancestor chain.
 
         **THE ROUTE'S ROW, AND THE ROUTE'S WALK.** SDK 0.9.8 widened this method's row to the
-        fourteen fields `/find_compatible_verbs` returns. This used to read `ancestors` first and
-        then the edges, and answered four fields with `verb_type`; it now runs `VERBS_FOR_CYPHER`,
-        which is that route's LEG 1 statement, so `hops` is the same shortest-path distance and the
-        route can read LEG 1 here without changing an answer. One statement, so the walk failing
+        fourteen fields `/find_compatible_verbs` returns. `VERBS_FOR_CYPHER` is that route's LEG 1,
+        so `hops` is the same shortest-path distance. One statement, so the walk failing
         and the edge read failing are one `failed`, never an empty list: the silent narrowing the
         `ancestors` docstring refuses is still refused.
+
+        **ALL THREE LEGS, ONE STATEMENT.** LEG 1 (coverage, `compatibility` `'subject'`), LEG 2
+        (parameterisation, `'referent'`) and LEG 3 (universal referent, `'universal'`) are joined
+        with `UNION ALL` and sent once, as the route sends them with its switch off. A LEG 3 row was
+        admitted by the referent's flag, with no walk, and reports `hops` as `None`: absence, never
+        a number a caller could sort or compare. The caller dedupes across legs; this method
+        returns the rows as the store gives them, in leg order.
 
         **AS THE STORE HOLDS IT.** `required_args` comes back as the relationship carries it, which
         for some registrars is a comma-joined string; the route folds that into a list, as it
@@ -503,7 +608,9 @@ class Neo4jGraph:
         lo, hi = PATH_HOP_BOUNDS
         if not isinstance(max_hops, int) or isinstance(max_hops, bool) or not lo <= max_hops <= hi:
             return MeshResult.failed(f"verbs_for: max_hops must be an int in [{lo}, {hi}]")
-        cypher = VERBS_FOR_CYPHER.replace("$MAXHOPS$", str(max_hops))
+        cypher = (
+            VERBS_FOR_CYPHER.rstrip("\n") + "\nUNION ALL" + VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER
+        ).replace("$MAXHOPS$", str(max_hops))
         return self._read("verbs_for", cypher, subject_uri=subject)
 
     def classes_with_a_verb(

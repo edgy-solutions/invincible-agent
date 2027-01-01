@@ -220,9 +220,16 @@ _ROWS = [
              telemetry={"fallback_reason": "no_verb_classified"}),
         "abstained", "abstain", id="no verb classified (abstain)",
     ),
+    # Fault i, part b (ruled 2026-12-28): subject_unknown abstains with the router's sentence;
+    # no_compatible_verbs is the coverage gap that still reaches the generalist.
     pytest.param(
         dict(status=ds._ROUTING_NO_MATCH, predicate=None,
              telemetry={"fallback_reason": "subject_unknown"}),
+        "abstained", "abstain", id="subject unknown (router abstains)",
+    ),
+    pytest.param(
+        dict(status=ds._ROUTING_NO_MATCH, predicate=None,
+             telemetry={"fallback_reason": "no_compatible_verbs", "subject_uri": "mesh:Lot"}),
         "no_match", "fallback", id="no predicate (engine A fallback)",
     ),
     pytest.param(

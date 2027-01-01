@@ -21,10 +21,18 @@ from pathlib import Path
 import pytest
 from iagent_mesh.conformance import (
     ConformanceFailure,
+    NeighboursFixture,
     RouteReadsFixture,
     check_graph_route_reads_contract,
+    check_graph_route_reads_neighbours_contract,
 )
-from iagent_mesh.interfaces import CursorRefused, Initiator, MeshGraphRouteReads
+from iagent_mesh.interfaces import (
+    CountedPage,
+    CursorRefused,
+    EntityFields,
+    Initiator,
+    MeshGraphRouteReads,
+)
 
 from agent_fleet.utils.mesh_route_reads import Neo4jRouteReads, RouteEntity
 
@@ -63,6 +71,11 @@ _START = re.compile(rf"MATCH \(n:(\w+)\) WHERE n\.(\w+) IN \$uris RETURN n\.(\w+
                     rf"{_COLUMNS}")
 _HOP = re.compile(rf"MATCH \(n\)-\[:(\w+)\]->\(m\) WHERE elementId\(n\) IN \$eids "
                   rf"RETURN DISTINCT elementId\(n\) AS source, {_COLUMNS}")
+_BESIDE = re.compile(
+    r"MATCH \(n\)(-\[r\]->|<-\[r\]-)\(m:(\w+)\) WHERE elementId\(n\) IN \$eids "
+    r"AND type\(r\) = \$relationship "
+    rf"RETURN DISTINCT elementId\(n\) AS source, {_COLUMNS}, (\S+) AS sort_value"
+    r"(?:, m \{(.+)\} AS fields)?")
 _NEAR = re.compile(
     r"MATCH \(n\)-\[r\]->\(m\) WHERE elementId\(n\) IN \$eids "
     r"AND \(\$relationship IS NULL OR type\(r\) = \$relationship\) "
@@ -90,6 +103,10 @@ class _Store:
         self.modes.append(config)
         return self
 
+    def read_only(self):
+        """Per session opened, whether it was read-only: the SDK check's hook."""
+        return [m == {"default_access_mode": "READ"} for m in self.modes]
+
     def begin_transaction(self):
         if self.open_raises:
             raise self.open_raises
@@ -110,6 +127,8 @@ class _Store:
             return self._find(*m.groups(), params["equals"])
         if m := _HOP.fullmatch(cypher):
             return self._near(params["eids"], m[1], None)
+        if m := _BESIDE.fullmatch(cypher):
+            return self._beside(*m.groups(), **params)
         if _NEAR.fullmatch(cypher):
             return self._near(params["eids"], params["relationship"], params["to_label"])
         rows = []
@@ -133,6 +152,19 @@ class _Store:
                 for n, (labels, props) in self.nodes.items()
                 if label in labels and all(props.get(k) == v for k, v in equals.items())
                 and all(props.get(k) is None for k in absent)]
+
+    def _beside(self, arrow, label, sort, wanted, *, eids, relationship):
+        prop = None if sort == "null" else sort.removeprefix("m.")
+        names = [w.removeprefix(".") for w in wanted.split(", ")] if wanted else []
+        rows = []
+        for a, rel, b in self.edges:
+            start, far = (a, b) if arrow.endswith(">") else (b, a)
+            labels, props = self.nodes[far]
+            if f"eid:{start}" in eids and rel == relationship and label in labels:
+                more = {"fields": {n: props.get(n) for n in names}} if names else {}
+                rows.append(_row(far, self.nodes, source=f"eid:{start}",
+                                 sort_value=props.get(prop), **more))
+        return rows
 
     def _near(self, eids, relationship, to_label):
         return [_row(b, self.nodes, source=f"eid:{a}") for a, rel, b in self.edges
@@ -158,6 +190,7 @@ def _reads(store=None, *, audit=None, gate=_may_read, node_gate=None, cursor_key
         "match_properties": {"Item": ("key", "color", "tag")},
         "order_properties": {"Item": ("rank",)},
         "closure_depths": {"DEPENDS_ON": 3},
+        "field_properties": {"Item": ("key", "rank")},
     }
     return Neo4jRouteReads(**{**args, **over})
 
@@ -186,18 +219,19 @@ def _counts(audit):
 
 
 def test_it_keeps_the_sdks_contract():
-    audit: list = []
+    store, audit = _Store(), []
     check_graph_route_reads_contract(
-        reads=_reads(audit=audit), fixture=_fixture(), read_audit=lambda: list(audit))
+        reads=_reads(store, audit=audit), fixture=_fixture(), read_audit=lambda: list(audit),
+        read_only_transactions=store.read_only)
 
 
 def test_the_sdks_check_fails_when_the_gate_admits_everyone():
     """Control: the check above can fail."""
-    audit: list = []
+    store, audit = _Store(), []
     with pytest.raises(ConformanceFailure, match="C1"):
         check_graph_route_reads_contract(
-            reads=_reads(audit=audit, gate=lambda who, uris: uris), fixture=_fixture(),
-            read_audit=lambda: list(audit))
+            reads=_reads(store, audit=audit, gate=lambda who, uris: uris), fixture=_fixture(),
+            read_audit=lambda: list(audit), read_only_transactions=store.read_only)
 
 
 def test_it_is_a_MeshGraphRouteReads_with_the_sdks_signatures():
@@ -206,7 +240,7 @@ def test_it_is_a_MeshGraphRouteReads_with_the_sdks_signatures():
         return [(p.name, p.kind, p.default) for p in params]
 
     assert isinstance(_reads(), MeshGraphRouteReads)
-    for name in ("find", "closure", "has_neighbours"):
+    for name in ("find", "closure", "has_neighbours", "neighbours"):
         assert shape(Neo4jRouteReads, name) == shape(MeshGraphRouteReads, name), name
 
 
@@ -231,6 +265,8 @@ def test_it_imports_the_sdk_and_the_standard_library_only():
     lambda r: r.find(ALICE, label="Item", equals={"color": "red"}),
     lambda r: r.closure(ALICE, from_identity="s", relationship="DEPENDS_ON"),
     lambda r: r.has_neighbours(ALICE, from_identities=["p1", "p2"]),
+    lambda r: r.neighbours(ALICE, of_identity="s", relationship="DEPENDS_ON", direction="out",
+                           label="Node"),
 ])
 def test_each_read_is_one_read_only_transaction(call):
     store = _Store()
@@ -399,7 +435,9 @@ STARTS = {"hidden": "hs", "absent": "never", "nothing withheld": "p1"}
 @pytest.mark.parametrize("read", [
     lambda reads, uri: reads.has_neighbours(ALICE, from_identities=[uri]),
     lambda reads, uri: reads.closure(ALICE, from_identity=uri, relationship="DEPENDS_ON"),
-], ids=["has_neighbours", "closure"])
+    lambda reads, uri: reads.neighbours(ALICE, of_identity=uri, relationship="OWNS",
+                                        direction="out", label="Party"),
+], ids=["has_neighbours", "closure", "neighbours"])
 def test_a_sink_outage_answers_every_start_alike(read, start):
     down = _reads(audit=type("Sink", (), {"append": staticmethod(_raise(SECRET))}))
     result = read(down, start)
@@ -413,6 +451,8 @@ READS = {
        for name, f in {
            "has_neighbours": lambda r, u: r.has_neighbours(ALICE, from_identities=[u]),
            "closure": lambda r, u: r.closure(ALICE, from_identity=u, relationship="DEPENDS_ON"),
+           "neighbours": lambda r, u: r.neighbours(ALICE, of_identity=u, relationship="OWNS",
+                                                   direction="out", label="Party"),
        }.items()},
     **{f"find, {what}": (lambda r, e=equals: r.find(ALICE, label="Item", equals=e))
        for what, equals in {"found": {"key": "K1"}, "hidden": {"key": "K2"},
@@ -530,14 +570,16 @@ def test_a_cursor_is_not_good_for_another_order_start_or_relationship():
     ({"result_cap": True}, "result_cap"),
     ({"match_properties": {"Actor": ("x",)}}, "Actor"),
     ({"order_properties": {"Actor": ("x",)}}, "Actor"),
+    ({"field_properties": {"Actor": ("x",)}}, "Actor"),
+    ({"field_properties": {"Item": ("key} //",)}}, "plain"),
     ({"closure_depths": {"DEPENDS_ON": 0}}, "DEPENDS_ON"),
     ({"closure_depths": {"A]->() //": 1}}, "plain"),
     ({"match_properties": {"Item": ("a b",)}}, "plain"),
     ({"order_properties": {"Item": ("rank, 1 //",)}}, "plain"),
     ({"entities": {"Item) //": RouteEntity("id", _may_read)}, "match_properties": {},
-      "order_properties": {}}, "plain"),
+      "order_properties": {}, "field_properties": {}}, "plain"),
     ({"entities": {"Item": RouteEntity("id} //", _may_read)}, "match_properties": {},
-      "order_properties": {}}, "plain"),
+      "order_properties": {}, "field_properties": {}}, "plain"),
 ])
 def test_a_wrong_declaration_is_refused(over, why):
     with pytest.raises(ValueError, match=why):
@@ -593,3 +635,98 @@ def test_a_cursor_does_not_move_between_two_absents():
     assert reads.find(ALICE, label="Item", absent=["tag"], cursor=cursor).answered_ok
     with pytest.raises(CursorRefused):
         reads.find(ALICE, label="Item", cursor=cursor)
+
+
+# ── `neighbours` ────────────────────────────────────────────────────────────────────────────
+
+
+def _item(name, **more):
+    return ["Item"], {"id": name, **more}
+
+
+SHUT = {"x-in", "x-out", "x-only", "x-start", "a-crowd"}
+BESIDE = {
+    **{n: _item(n) for n in ("start", "in1", "out1", "out2", "seen", "bare", "crowd", *SHUT)},
+    "in2": _item("in2", key="K2"), "in3": _item("in3"), "party": (["Party"], {"uri": "party"}),
+    **{f"w{n}": _item(f"w{n}", **({} if rank is None else {"rank": rank}))
+       for n, rank in enumerate((2, None, 1, 2, 3), 1)},
+}
+BESIDE_EDGES = [
+    *[(n, "HAS", "start") for n in ("in3", "in1", "in2", "in3", "x-in", "party")],
+    *[("start", "HAS", n) for n in ("out2", "out1", "x-out")],
+    ("seen", "SEES", "start"), ("x-only", "HAS", "bare"), ("in1", "HAS", "x-start"),
+    *[(n, "HAS", "crowd") for n in ("w5", "w4", "w3", "w2", "w1", "a-crowd")],
+]
+
+
+def _beside(store=None, **over):
+    gate = over.pop("gate", lambda who, uris: [u for u in uris
+                                               if who.subject == "bob" or u not in SHUT])
+    return _reads(store or _Store(BESIDE, BESIDE_EDGES), gate=gate, **over)
+
+
+def _check_beside(**over):
+    store, audit = _Store(BESIDE, BESIDE_EDGES), []
+    check_graph_route_reads_neighbours_contract(
+        reads=_beside(store, audit=audit, **over), read_audit=lambda: list(audit),
+        read_only_transactions=store.read_only, fixture=NeighboursFixture(
+            reader=ALICE, full_reader=BOB, absent_uri="never", relationship="HAS", label="Item",
+            start="start", in_expected=("in1", "in2", "in3"), out_expected=("out1", "out2"),
+            double_edge_uri="in3", hidden_in_uri="x-in", hidden_out_uri="x-out",
+            other_relationship="SEES", other_relationship_uris=("seen",),
+            other_label="Party", other_label_uris=("party",),
+            start_with_only_hidden="bare", hidden_start="x-start", crowd_start="crowd",
+            crowd_expected=("w1", "w2", "w3", "w4", "w5"), crowd_hidden_uri="a-crowd",
+            order_property="rank", crowd_order_desc=("w5", "w1", "w4", "w3", "w2"),
+            crowd_order_asc=("w3", "w1", "w4", "w5", "w2"), undeclared_property="secret",
+            field_property="key", field_value="K2", with_field_uri="in2",
+            without_field_uri="in1"))
+
+
+def test_neighbours_keeps_the_sdks_contract():
+    _check_beside()
+
+
+def test_the_sdks_neighbours_check_fails_when_the_gate_admits_everyone():
+    """Control: the check above can fail."""
+    with pytest.raises(ConformanceFailure):
+        _check_beside(gate=lambda who, uris: uris)
+
+
+def _near(reads, of="start", who=ALICE, **over):
+    return reads.neighbours(who, **{"of_identity": of, "relationship": "HAS", "direction": "in",
+                                    "label": "Item", **over})
+
+
+def test_the_neighbours_of_a_hidden_start_are_never_read_here_either():
+    store = _Store(BESIDE, BESIDE_EDGES)
+    assert _near(_beside(store), "x-start").outcome == "empty"
+    assert len(store.runs) == 1
+
+
+def test_a_readable_start_answers_when_the_person_may_not_read_the_neighbours_label():
+    """`empty` would say that the start is absent."""
+    audit: list = []
+    reads = _beside(audit=audit, label_gate=lambda who, labels: ["Item"])
+    result = _near(reads, label="Party")
+    assert result.rows[0] == CountedPage(items=(), cap=2, offset=0, total=0)
+    assert _counts(audit) == [("alice", "graph.route.neighbours", 1)]
+
+
+def test_the_fields_come_back_in_the_order_asked():
+    [page] = _near(_beside(), fields=("rank", "key"), offset=1).rows
+    assert page.total == 3
+    assert [type(i) for i in page.items] == [EntityFields] * 2
+    assert [(i.uri, list(i.fields.items())) for i in page.items] == [
+        ("in2", [("rank", None), ("key", "K2")]), ("in3", [("rank", None), ("key", None)])]
+
+
+def test_a_label_with_no_gate_is_refused_and_a_relationship_is_a_parameter():
+    store, bad = _Store(BESIDE, BESIDE_EDGES), "x]->() DETACH DELETE n //"
+    for label in ("Actor", bad):
+        with pytest.raises(ValueError, match="is not a label"):
+            _near(_beside(store), label=label)
+    assert store.runs == []
+    assert _near(_beside(store), relationship=bad).rows[0].total == 0
+    assert store.runs[-1][1]["relationship"] == bad
+    assert not [cypher for cypher, _ in store.runs if bad in cypher]
