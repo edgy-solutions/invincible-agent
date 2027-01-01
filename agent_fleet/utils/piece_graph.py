@@ -7,9 +7,9 @@ anything leaves.
 
 TWO READERS, FOR TWO SHAPES. `StoredPieceGraph` reads what doc-tools' piece writer stores
 (`doc-tools/docs/contracts/playbook-structure.md` §14, `doc_tools/utils/piece_writer.py`): steps,
-warnings and contents, and nothing else, because nothing else is stored. `Neo4jPieceGraph` reads the
-shape proposed before there was a writer. It is kept for tools, meaning and difference, whose names
-are not ruled, and no store holds it. Its names come from two places:
+warnings, contents, and a term's own definition, and nothing else, because nothing else is stored.
+`Neo4jPieceGraph` reads the shape proposed before there was a writer. It is kept for tools and
+difference, whose names are not ruled, and no store holds it. Its names come from two places:
 
 * property names are the row names of doc-tools' `md_structure.stamp`, except the id. The row calls
   it `piece_id`; this reads `id`, as on the nodes its plugins write. The writer has not chosen;
@@ -46,6 +46,7 @@ from .fixed_walks import (
     CONFLICTS_WITH,
     CONTAINS_STEP,
     HAS_PROCEDURE,
+    HAS_SECTION,
     REQUIRES_TOOL,
     Piece,
 )
@@ -69,6 +70,7 @@ EDGES: dict[str, Edge] = {
     CHUNK_OF: Edge("HAS_CHUNK", forward=False),  # (section)-[:HAS_CHUNK]->(chunk)
     ATTACHES_TO: Edge("ATTACHES_TO"),
     CONFLICTS_WITH: Edge("CONFLICTS_WITH"),
+    HAS_SECTION: Edge("HAS_SUBSECTION"),
 }
 
 PIECE_LABEL = "Piece"
@@ -182,9 +184,13 @@ class Neo4jPieceGraph:
 
 #: The one edge the piece writer stores. It runs from a piece to the piece it is part of.
 PART_OF = "PART_OF"
-#: The aspects that can be walked from what it stores. It stores no tool a step names and nothing that
-#: joins one document's term to another's, and "none" would be a false answer about either.
-STORED_ASPECTS = frozenset({"steps", "warnings", "contents"})
+#: The aspects that can be walked from what it stores. It stores no tool a step names, and "none" would
+#: be a false answer. Nor does it store what joins one document's term to another's. So there is no
+#: "difference", and "meaning" is the entry's own definition: WHOEVER SHOWS IT SAYS THAT NO OTHER
+#: DOCUMENT WAS LOOKED AT (`manual_walks.PIECE_NOTES`).
+STORED_ASPECTS = frozenset({"steps", "warnings", "contents", "meaning"})
+#: What a term would be joined by. Asked of a term, nothing; asked of anything else, a failure.
+_BETWEEN_TERMS = frozenset({ALIGNS_TO, CONFLICTS_WITH})
 
 
 @dataclass(frozen=True)
@@ -198,6 +204,7 @@ class _Parts:
 
 _PARTS: dict[str, _Parts] = {
     HAS_PROCEDURE: _Parts(frozenset({"section"}), frozenset({"procedure"}), True),
+    HAS_SECTION: _Parts(frozenset({"section"}), frozenset({"section"}), True),
     CONTAINS_STEP: _Parts(frozenset({"procedure", "step"}), frozenset({"step"}), True),
     ATTACHES_TO: _Parts(frozenset({"step", "procedure", "section"}), frozenset({"warning"}), False),
 }
@@ -253,11 +260,16 @@ class StoredPieceGraph(Neo4jPieceGraph):
     def _neighbours(self, piece_id: str, relation: str, *, into: bool) -> list[Piece]:
         if relation not in EDGES:
             raise ValueError("unknown relation")
-        if relation not in _PARTS:
+        if relation not in _PARTS and relation not in _BETWEEN_TERMS:
             raise PieceReadFailed(f"the piece store holds nothing that says {relation}")
         if piece_id not in self._rows and self.get(piece_id) is None:
             return []
-        kind, parts = _KINDS[self._rows[piece_id]["kind"]], _PARTS[relation]
+        kind = _KINDS[self._rows[piece_id]["kind"]]
+        if relation in _BETWEEN_TERMS:
+            if kind != "term_mention":
+                raise PieceReadFailed(f"the piece store holds nothing that says {relation}")
+            return []
+        parts = _PARTS[relation]
         if parts.from_parent is not into:
             return [p for p in self._parts_of(piece_id) if p.kind in parts.parts] if kind in parts.parents else []
         if kind not in parts.parts:
@@ -271,16 +283,24 @@ class StoredPieceGraph(Neo4jPieceGraph):
         pieces = self._read_around(STORED_PARTS, piece_id)
         if any(self._rows[p.id]["parent_id"] != piece_id for p in pieces):
             raise PieceShapeError("a piece names another parent than its edge does")
+        path = self._path(piece_id)
+        if any(p.kind == "section" and self._path(p.id)[:-1] != path for p in pieces):
+            raise PieceShapeError("a section's headings are not those of the section it is under")
         for p in pieces:  # the edge was just read from its other end
             self._around.setdefault((STORED_PARENT, p.id), [self._held[piece_id]])
         return pieces
 
     def _parent_of(self, piece_id: str) -> list[Piece]:
         """The one parent. A piece without the edge it names would lose its parent's warnings silently."""
-        pieces = self._read_around(STORED_PARENT, piece_id)
-        if [p.id for p in pieces] != [self._rows[piece_id]["parent_id"]]:
+        pieces, row = self._read_around(STORED_PARENT, piece_id), self._rows[piece_id]
+        if not pieces and row["kind"] == "section" and row["parent_id"] == row["doc_id"]:
+            return []  # a section at the top: the writer gives it no edge
+        if [p.id for p in pieces] != [row["parent_id"]]:
             raise PieceShapeError("a piece's parent is not the one it names")
         return pieces
+
+    def _path(self, piece_id: str) -> list[str]:
+        return list(self._rows[piece_id].get("heading_path") or ())
 
     def _read_around(self, cypher: str, piece_id: str) -> list[Piece]:
         if (cypher, piece_id) not in self._around:

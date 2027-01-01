@@ -130,7 +130,35 @@ def test_warnings_from_procedure_and_from_section():
     assert r.steps == ()
 
 
-def test_contents_serves_titles_only():
+def under(*pairs, **override):
+    """The fixture, with sections `a`, `b`, `c` put where `pairs` says."""
+    g = fixture(**override)
+    for n, i in enumerate("cab"):
+        g.pieces[i] = replace(P(i, "section", "pb-a", position=10 - n), **override.get(i, {}))
+    g.edges += [(s, "has_section", d) for s, d in pairs]
+    return g
+
+
+def test_contents_goes_into_the_sections_under_a_section_in_file_order():
+    g = under(("sec", "a"), ("sec", "b"), ("a", "c"))
+    for entry in ("chunk", "sec"):
+        assert ids(walk("contents", [entry], g, open_gate()).pieces) == ["sec", "proc", "b", "a", "c"]
+    assert ids(walk("contents", ["a"], g, open_gate()).pieces) == ["a", "c"]
+
+
+@pytest.mark.parametrize("withheld", [{"source": "pb-b"}, {"source": None}, {"review_status": "rejected"}], ids=str)
+def test_nothing_under_a_withheld_section_is_served(withheld):
+    g = under(("sec", "a"), ("sec", "b"), ("a", "c"), a=withheld)
+    r = walk("contents", ["sec"], g, Gate(can_read=lambda s: s == "pb-a"))
+    assert ids(r.pieces) == ["sec", "proc", "b"]
+
+
+def test_sections_in_a_circle_are_each_served_once():
+    g = under(("sec", "a"), ("a", "c"), ("c", "sec"), ("c", "a"))
+    assert ids(walk("contents", ["sec"], g, open_gate()).pieces) == ["sec", "proc", "a", "c"]
+
+
+def test_contents_serves_no_step_and_no_warning():
     g = fixture()
     for entry in ("chunk", "sec"):
         r = walk("contents", [entry], g, open_gate())

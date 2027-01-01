@@ -14,7 +14,8 @@ import sys
 import pytest
 
 from tests.docs.test_the_stored_piece_reader import (
-    DOC, PAGE, PROC, SEC, STEP, SUB, TERM, TOP, W_PROC, W_TOP, StoredPieces, on_a_page)
+    CHECK, DOC, PAGE, PROC, SEC, STEP, SUB, TERM, TOP, W_PROC, W_TOP, StoredPieces, on_a_page)
+from tests.docs.test_the_walk_answer import shown
 from tests.test_engine_e_manual_walks import ANN, engine, main, mw  # noqa: F401  (`engine` is a fixture)
 
 import agent_fleet.neo4j_expert.manual_question as mq  # noqa: E402
@@ -64,15 +65,16 @@ def test_off_the_stored_shape_is_not_read(stored, monkeypatch):
     assert len(asked) == 1 and "piece_id" not in asked[0] and "PART_OF" not in asked[0]
 
 
-# ── the three aspects, gated ───────────────────────────────────────────────────────────────────
+# ── the four aspects, gated ───────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("aspect, entry, holds, warned", [
-    ("steps", PROC, STEP, True), ("warnings", PROC, W_PROC, True), ("warnings", TOP, W_TOP, True),
-    ("contents", SEC, PROC, False)])
-def test_each_is_served_to_a_reader_and_refused_to_anyone_else(stored, aspect, entry, holds, warned):
+@pytest.mark.parametrize("aspect, entry, holds, notes", [
+    ("steps", PROC, STEP, [mw.WARNINGS_UNCHECKED]), ("warnings", PROC, W_PROC, [mw.WARNINGS_UNCHECKED]),
+    ("warnings", TOP, W_TOP, [mw.WARNINGS_UNCHECKED]), ("contents", TOP, CHECK, mw.PIECE_NOTES["contents"]),
+    ("meaning", TERM, TERM, mw.PIECE_NOTES["meaning"])])
+def test_each_is_served_to_a_reader_and_refused_to_anyone_else(stored, aspect, entry, holds, notes):
     r = stored.ask(aspect, entry)
     assert r.status_code == 200 and holds in [p["id"] for p in r.json()["pieces"]]
-    assert r.json()["notes"] == ([mw.WARNINGS_UNCHECKED] if warned else [])
+    assert r.json()["notes"] == notes and all(n in shown(r.json()["answer"]["summary"]) for n in notes)
     assert {(a["subject_id"], a["object_id"], a["relation"]) for a in stored.topaz.asked} == {(ANN, DOC, "can_read")}
     assert said(stored.ask(aspect, entry, who="bob@example.test")) == REFUSED
     stored.topaz.may = {"ops-internal", "example-playbooks"}  # the scope and the repository admit nobody
@@ -90,8 +92,32 @@ def test_a_page_is_read_by_who_may_read_the_page_and_by_nobody_else(stored):
     assert said(stored.ask("steps", PROC)) == REFUSED
 
 
+@pytest.mark.parametrize("aspect, entry, says", [
+    ("contents", TOP, ["Use this when the cache volume fails its nightly check.", "Never restore during a release.",
+                       "1. Unmount it first.", "Do not resume the queue until the copy reports complete.",
+                       "1. Read the nightly check again."]),
+    ("meaning", TERM, ["Warm copy: the replica that is refreshed every hour. [1]"])])
+def test_a_page_says_it_in_its_own_words_to_who_may_read_the_page(stored, aspect, entry, says):
+    stored.store = StoredPieces(change=on_a_page())
+    assert said(stored.ask(aspect, entry)) == REFUSED  # she may read the `doc_id`, which is not the page
+    stored.topaz.asked.clear()
+    stored.topaz.may = {PAGE}
+    r = stored.ask(aspect, entry)
+    assert r.status_code == 200 and {a["object_id"] for a in stored.topaz.asked} == {PAGE}
+    assert [s["uri"] for s in r.json()["answer"]["sources"]] == [PAGE]
+    words, at = shown(r.json()["answer"]["summary"]), 0
+    for line in says:
+        at = words.index(line, at)
+
+
+def test_a_page_with_a_section_from_another_page_is_a_503_and_not_the_rest_of_it(stored):
+    stored.topaz.may = {PAGE}
+    stored.store = StoredPieces(change=on_a_page({CHECK: f"{PAGE}-2"}))
+    assert said(stored.ask("contents", TOP)) == (503, {"detail": mw.STORE_OUT})
+
+
 @pytest.mark.parametrize("aspect, ids", [
-    ("tools", [PROC]), ("meaning", [TERM]), ("difference", [TERM, PROC]), ("tools", ["nowhere"])])
+    ("tools", [PROC]), ("difference", [TERM, PROC]), ("tools", ["nowhere"])])
 def test_what_is_not_stored_is_refused_before_any_read(stored, aspect, ids):
     """ "No tools" would be false. And the refusal is the same for an id that is not there."""
     assert said(stored.ask(aspect, *ids)) == REFUSED
@@ -101,11 +127,14 @@ def test_what_is_not_stored_is_refused_before_any_read(stored, aspect, ids):
 @pytest.mark.parametrize("aspect, entry, change", [
     ("steps", "nowhere", {}),
     ("steps", TERM, {}),
+    ("meaning", SEC, {}),
+    ("contents", TERM, {}),
+    ("meaning", TERM, {TERM: {"found_by": "model", "review_required": True, "review_status": "unreviewed"}}),
     ("steps", PROC, {PROC: {"review_status": "rejected"}}),
     ("steps", PROC, {PROC: {"review_status": "unreviewed", "review_required": True}}),
     ("steps", PROC, {PROC: {"access_scope": None}}),
     ("steps", PROC, {PROC: {"text": "altered"}}),
-], ids=["absent", "of the wrong kind", "rejected", "not reviewed", "no scope", "altered text"])
+], ids=["absent", "of the wrong kind", "not a term", "not a section", "a term not reviewed", "rejected", "not reviewed", "no scope", "altered text"])
 def test_every_refused_entry_costs_one_read_and_one_question(stored, aspect, entry, change):
     stored.store = StoredPieces(change=change)
     assert said(stored.ask(aspect, entry)) == REFUSED
