@@ -329,6 +329,14 @@ def test_7_archive_then_unarchive_leaves_two_history_entries_and_a_repeat_none()
     assert set(hist[0]) == {"action", "by", "at", "reason"}
 
 
+def test_7_unarchiving_an_answer_that_is_not_archived_writes_nothing():
+    n = _Neo(_row())
+    before = dict(n.props())
+    done = _archive(n, archive=False, reason=None)
+    assert (done.outcome, done.count) == ("written", 0)
+    assert n.props() == before and n.counter() == 40
+
+
 @pytest.mark.asyncio
 async def test_7_only_the_owner_archives(neo, monkeypatch):
     import iagent.gateway as gw
@@ -374,17 +382,21 @@ async def test_7_a_service_that_owns_an_answer_is_answered_as_a_non_owner(
 
 
 @pytest.mark.asyncio
-async def test_7_a_store_that_fails_is_503_and_its_words_are_not_logged(monkeypatch, caplog):
+@pytest.mark.parametrize(("error", "reason"), [
+    (RuntimeError("down at a-host"), "error"), (ConnectionError("down at a-host"), "unreachable")])
+async def test_7_a_store_that_fails_is_503_and_its_words_are_not_logged(
+        monkeypatch, caplog, error, reason):
     from fastapi import HTTPException
 
     import iagent.gateway as gw
 
-    monkeypatch.setattr(gw, "neo4j_driver", _Neo(_row(), raises=RuntimeError("down at a-host")))
+    monkeypatch.setattr(gw, "neo4j_driver", _Neo(_row(), raises=error))
     with caplog.at_level("WARNING"), pytest.raises(HTTPException) as e:
         await gw.archive_answer("artifact-1", gw.ArchiveRequest(reason="x"), _User())
     assert (e.value.status_code, e.value.detail) == (503, "artifact store unavailable")
     said = [r.getMessage() for r in caplog.records if "archive write failed" in r.getMessage()]
-    assert len(said) == 1 and "type=RuntimeError" in said[0] and "a-host" not in said[0], said
+    assert len(said) == 1 and "a-host" not in said[0], said
+    assert f"reason={reason} type={type(error).__name__} " in said[0], said
 
 
 @pytest.mark.asyncio
