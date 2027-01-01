@@ -2,7 +2,7 @@
 
 ## 0.4.107 — 2026-12-28
 
-**0.4.107 is 0.4.106 (`cbaa2ec9`) plus the 72 merges below, `cbaa2ec9..6f06db59`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered this cut PR prepared as a draft on 2026-12-28; it is cut only on Chris's word, and the date above moves to that day.
+**0.4.107 is 0.4.106 (`cbaa2ec9`) plus the 73 merges below, `cbaa2ec9..2d9346fe`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered this cut PR prepared as a draft on 2026-12-28; it is cut only on Chris's word, and the date above moves to that day.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
@@ -78,10 +78,11 @@
 | 70 | #1033 | `203c793a` | sdk-linux | The real-clients deadline test no longer depends on what ran before it (tests only) |
 | 71 | #1032 | `c7e8e03a` | sdk-linux | Engine O's two graph writes go through the SDK's JenaOntologyWriter (behaviour change) |
 | 72 | #1029 | `6f06db59` | fin | The finance actions can be narrowed before the model picks one, behind a switch that is off |
+| 73 | #1034 | `2d9346fe` | sdk-linux | The gateway's two figure reads go through the SDK (behaviour change) |
 
 **Cortex:** cortex-ui master at `25728b8f` (#92), index `05528f43` (0.4.106 had `e8d9aed1` (#85), index `3e8533e0`). Chris, via the architect, ordered the pin moved twice: first to the image built from `ae822caa` (#89), so #1012 and its cortex-ui counterpart go out in the same roll, and then, on his yes of 2026-12-31, to the image built from `25728b8f` (#92), so #1028 and its cortex-ui counterpart go out in the same roll. `e8d9aed1..ae822caa` adds #86, #87, #73, #74, #75, #76, #88, #80, #78, #90 and #89; `ae822caa..25728b8f` adds #91 and #92 (20 files, all under `src/`). Neither range changes a Dockerfile, entrypoint, `package.json` or lock file, or an `import.meta.env` read; the one workflow change, in the first range, moves the contract check's `PRODUCER_REF`. Measured anonymously on 2026-12-31: the full sha `25728b8f` resolves to `05528f43`, an OCI index (linux/amd64, linux/arm64), and `latest` resolves to the same index; `ae822caa` still resolves to `7019a72e`.
 
-**Before the roll:** the rendered diff against the live release goes to Chris, and the roll waits on his yes. 0.4.107 changes no chart template. Of the 72 merges, only #946 (a comment in `values-sandbox.yaml`), #1013 (this file) and #1026 (the broker's `meshSdkVersion`, below) touch `helm/`; the cut itself moves the cortex-ui pin (above), so the rendered diff shows the frontend image change. No Topaz manifest changes. **Roll only when no data analyst run is in progress** (#1019, below). **#1028 rolls only together with cortex-ui #92** (below): this cut pins the image built from cortex-ui `25728b8f` (#92, above), so the two go out in the same roll; do not roll #1028 with an older cortex-ui.
+**Before the roll:** the rendered diff against the live release goes to Chris, and the roll waits on his yes. 0.4.107 changes no chart template. Of the 73 merges, only #946 (a comment in `values-sandbox.yaml`), #1013 (this file) and #1026 (the broker's `meshSdkVersion`, below) touch `helm/`; the cut itself moves the cortex-ui pin (above), so the rendered diff shows the frontend image change. No Topaz manifest changes. **Roll only when no data analyst run is in progress** (#1019, below). **#1028 rolls only together with cortex-ui #92** (below): this cut pins the image built from cortex-ui `25728b8f` (#92, above), so the two go out in the same roll; do not roll #1028 with an older cortex-ui.
 
 **After the roll:** the six-leg check. Ask one question through the gateway and read the `elapsed_ms` of each `pipeline_stage` event (#1012), and check that the thinking card's counter for the running step keeps counting (cortex-ui #89).
 
@@ -124,6 +125,8 @@
 - **Keycloak hostname v2 only** (Lane 1, #946). Keycloak 26 logs and ignores the hostname v1 options (`KC_HOSTNAME_STRICT_BACKCHANNEL`, `_URL`, `_ADMIN_URL`, `_PATH`, `_PORT`, `_STRICT_HTTPS`). A comment above `keycloak.env` in `values-sandbox.yaml` now says the chart declares v2 only, and that back-channel behaviour is `KC_HOSTNAME_BACKCHANNEL_DYNAMIC`. A new seal, `tests/security/test_keycloak_declares_no_hostname_v1_option.py`, refuses a v1 key under `keycloak.env` in any committed values file, and a `KC_` v1 env entry in any template. Rendered effect: none, because the values edit is a comment.
 
 - **The registrar** (sdk and build-linux, #940, #982, #985). The read-back probe asks the edge through the SDK writer (#940).
+
+- **The gateway's two figure reads go through the SDK** (sdk-linux, #1034; saf's figures rulings of 12-24 and 12-25). BEHAVIOUR CHANGE. `GET /data_module/figures` and the `has_figures` hint on an answer's sources walk from a data module to its figures through the SDK; who may see which figure is decided as before. Figures come back in the order of their uris. While the directory cannot answer, a data module not in the graph gets a 503 and no `has_figures` hint, as one in the graph does. A node is treated as a figure only when it is labelled `Figure`, has no data module label and links to no figure itself; `MAINTENANCE` may be among its labels. The gateway's direct graph calls go from 21 to 20.
 
 - **Finance actions can be narrowed before the model picks one** (fin, #1029). Behind `PREDICATE_NARROWING`, which no values file or chart sets; with it unset, the action list, the response and the model call are unchanged.
 
