@@ -9932,24 +9932,26 @@ class UnarchiveRequest(_BaseModel):
 
 
 async def _set_archive(answer_id: str, current_user: User, *, archive: bool, reason: Optional[str]) -> dict:
+    from agent_fleet.utils.failure_text import read_failure
+    from agent_fleet.utils.mesh_writers.neo4j_graph import Neo4jGraphWriter
     from starlette.concurrency import run_in_threadpool
     from . import answer_artifact_writer
 
     rec = await _entitled_artifact_rec(answer_id, current_user)
     # Owner only. FOLLOW-UP: steward cross-user tidy needs a Topaz permission; no persona check here.
-    if not rec.get("is_owner"):
+    # A service does not write as itself, so it is answered as a caller who is not the owner.
+    if not rec.get("is_owner") or _is_service_caller(current_user.authz_id):
         raise HTTPException(status_code=404, detail=f"no artifact {answer_id!r} for you")
-    try:
-        changed = await run_in_threadpool(
-            lambda: answer_artifact_writer.set_archive_state(
-                neo4j_driver, answer_id, archive=archive,
-                by=current_user.id, reason=reason,
-            )
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("archive write failed for %s: %s", answer_id, exc)
+    writer = Neo4jGraphWriter(driver=neo4j_driver, **answer_artifact_writer.ANSWER_RECORDS)
+    done = await run_in_threadpool(
+        answer_artifact_writer.set_archive_state, writer,
+        Initiator(subject=current_user.id, kind="person"), answer_id,
+        archive=archive, reason=reason,
+    )
+    if done.outcome != "written":
+        logger.warning("archive write failed for %s: %s", answer_id, read_failure(done))
         raise HTTPException(status_code=503, detail="artifact store unavailable")
-    return {"id": answer_id, "archived": archive, "changed": bool(changed)}
+    return {"id": answer_id, "archived": archive, "changed": bool(done.count)}
 
 
 @app.post("/answers/{answer_id}/archive", tags=["answers"])

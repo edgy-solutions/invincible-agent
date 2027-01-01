@@ -1969,16 +1969,16 @@ services:
       - method: POST
         path: /answers/{answer_id}/archive
         identity: keycloak-jwt
-        gate: "get_current_user + _entitled_artifact_rec + OWNER ONLY (PRODUCED_FOR is the caller)"
+        gate: "get_current_user + _entitled_artifact_rec + OWNER ONLY (PRODUCED_FOR is the caller) + a person, not a service"
         exposes: gated-content
         consumers: [cortex-ui answers list, headless readers]
         class: gated
         justification: >-
-          Sets archived_at/by/reason on the Neo4j AnswerArtifact (projected to Postgres) and appends archive_history. Hides from the default view; never deletes or detaches. A non-owner gets the same 404 as an unentitled /artifacts read. Steward cross-user tidy is a FOLLOW-UP needing a Topaz permission. Idempotent.
+          Sets archived_at/by/reason on the Neo4j AnswerArtifact (projected to Postgres) and appends archive_history. Hides from the default view; never deletes or detaches. A non-owner, and a service, gets the same 404 as an unentitled /artifacts read. Steward cross-user tidy is a FOLLOW-UP needing a Topaz permission. Idempotent.
       - method: POST
         path: /answers/{answer_id}/unarchive
         identity: keycloak-jwt
-        gate: "get_current_user + _entitled_artifact_rec + OWNER ONLY (PRODUCED_FOR is the caller)"
+        gate: "get_current_user + _entitled_artifact_rec + OWNER ONLY (PRODUCED_FOR is the caller) + a person, not a service"
         exposes: gated-content
         consumers: [cortex-ui answers list, headless readers]
         class: gated

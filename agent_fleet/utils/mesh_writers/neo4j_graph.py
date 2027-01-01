@@ -67,8 +67,14 @@ no part in them. Labels, the verb and the matched property names reach the query
 checked at every call; a name that does not fit raises ``ValueError`` before the store is asked.
 Every VALUE, and every name in ``merge_links``' ``properties``, is a parameter.
 
-These three and ``delete_node_if_unlinked`` say why the store failed by the error's type and a
-hash of its message, never the message itself.
+These three, ``delete_node_if_unlinked`` and ``update_records`` say why the store failed by the
+error's type and a hash of its message, never the message itself.
+
+── UPDATING RECORDS, AND THEIR COUNTER ──────────────────────────────────────────────────────
+``update_records`` (SDK v0.9.38) moves the counter, matches and updates in one statement. The
+counter moves first, so two calls on one ``sequence`` take turns and the second matches what the
+first left. A write that does not move the counter is not held back by it. When nothing matches,
+the transaction is rolled back, so the counter keeps its value and a new one is not made.
 
 ── THE ROUTE ────────────────────────────────────────────────────────────────────────────────
 ``driver.session().run(cypher, **params)``. The driver is INJECTED, never built here.
@@ -81,6 +87,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence, Union
 
 from iagent_mesh.interfaces import (
     LABEL_NAME_PATTERN,
+    RECORD_RESERVED_PROPERTIES,
     EdgeIdentity,
     EdgeIdentityFilter,
     Initiator,
@@ -194,6 +201,22 @@ OPTIONAL MATCH (s:{source})-[:{verb}]->(t)
 RETURN count(DISTINCT t) AS targets, collect(DISTINCT s.{key}) AS sources
 """
 
+#: The counter's statement is the answer writer's own, so both move one ``WatermarkSequence`` node.
+#: ``max`` and ``count`` give one row whether or not a record matched.
+_UPDATE_RECORDS = """
+MERGE (c:WatermarkSequence {{key: $sequence}})
+ON CREATE SET c.value = 0
+SET c.value = c.value + 1
+WITH c
+MATCH (n:{label}) WHERE {where}
+SET n += $set, {append}n.watermark = c.value
+RETURN count(n) AS n, max(c.value) AS watermark
+"""
+
+
+class _NothingMatched(Exception):
+    """No record matched. Raised only to roll the transaction back."""
+
 
 def _name(what: str, value: Any) -> str:
     """``value``, once it is a name that can stand in the query text."""
@@ -211,19 +234,26 @@ def _labels(what: str, labels: Any) -> str:
     return ":".join(names)
 
 
-def _values(what: str, values: Any, *, none_allowed: bool) -> dict:
+def _values(what: str, values: Any, *, none_allowed: bool,
+            kept: Sequence[str] = ("watermark",)) -> dict:
     if not isinstance(values, Mapping):
         raise ValueError(f"{what} is {type(values).__name__}, not a mapping")  # noqa: TRY004
     for name, value in values.items():
         if not isinstance(name, str) or not name.strip():
             raise ValueError(f"{what} has a blank property name {name!r}")
-        if name == "watermark":
-            raise ValueError(f"{what} names 'watermark', which the writer keeps for itself")
+        if name in kept:
+            raise ValueError(f"{what} names {name!r}, which the writer keeps for itself")
         if value is None and not none_allowed:
             raise ValueError(f"{what}[{name!r}] is None; a missing value names no node")
         if value is not None and not isinstance(value, _PRIMITIVES):
             raise ValueError(f"{what}[{name!r}] is {type(value).__name__}, not a single value")
     return dict(values)
+
+
+def _names(what: str, names: Any) -> list[str]:
+    if isinstance(names, (str, bytes)) or not isinstance(names, Sequence):
+        raise ValueError(f"{what} is not a sequence of names: {names!r}")
+    return [_name(what, name) for name in names]
 
 
 def _matching(var: str, match: Any) -> tuple[str, str, dict]:
@@ -479,6 +509,69 @@ class Neo4jGraphWriter:
             return failure
         return MeshResult.answered([{"targets": row["targets"], "sources": list(row["sources"])}])
 
+    def update_records(
+        self,
+        initiator: Initiator,
+        *,
+        label: str,
+        equals: Mapping[str, Any],
+        set: Mapping[str, Any] = {},
+        append: Mapping[str, str] = {},
+        only_if_absent: Sequence[str] = (),
+        only_if_present: Sequence[str] = (),
+        sequence: str,
+    ) -> MeshWriteResult:
+        """Update every ``label`` record that matches, and move the counter ``sequence`` by one,
+        in one transaction (SDK v0.9.38). ``count`` is the records matched and ``watermark`` the
+        value each now carries; with ``count`` 0 nothing was written."""
+        initiator.require_person_or_delegate("graph.update_records")
+        if not isinstance(sequence, str) or not sequence.strip():
+            raise ValueError("sequence is blank")
+        wanted = _values("equals", equals, none_allowed=False, kept=())
+        if not wanted:
+            raise ValueError("equals is empty, so it would match every record of the label")
+        kept = (*RECORD_RESERVED_PROPERTIES, self._node_key)
+        changes = _values("set", set, none_allowed=True, kept=kept)
+        entries = _values("append", append, none_allowed=False, kept=kept)
+        if not changes and not entries:
+            raise ValueError("set and append are both empty: there is nothing to do")
+        if both := sorted(changes.keys() & entries.keys()):
+            raise ValueError(f"set and append both name {both!r}")
+        if odd := sorted(n for n, v in entries.items() if not isinstance(v, str)):
+            raise ValueError(f"append gives {odd!r} a value that is not a string")
+        absent = _names("only_if_absent", only_if_absent)
+        present = _names("only_if_present", only_if_present)
+        if both := sorted({*absent} & {*present}):
+            raise ValueError(f"only_if_absent and only_if_present both name {both!r}")
+        # `id` is the record's id, which this writer keeps under its own key.
+        where = [f"n.{self._node_key if n == 'id' else _name('equals', n)} = $e{i}"
+                 for i, n in enumerate(wanted)]
+        where += [f"n.{n} IS NULL" for n in absent] + [f"n.{n} IS NOT NULL" for n in present]
+        cypher = _UPDATE_RECORDS.format(
+            label=_name("label", label), where=" AND ".join(where),
+            append="".join(f"n.{_name('append', n)} = coalesce(n.{n}, []) + [$a{i}], "
+                           for i, n in enumerate(entries)))
+        params = {"sequence": sequence, "set": changes,
+                  **{f"e{i}": v for i, v in enumerate(wanted.values())},
+                  **{f"a{i}": v for i, v in enumerate(entries.values())}}
+
+        def work(tx: Any) -> tuple[int, int]:
+            row = tx.run(cypher, **params).single()
+            if not row["n"]:
+                raise _NothingMatched
+            return row["n"], row["watermark"]
+
+        if self._driver is None:
+            return MeshWriteResult.unreachable("update_records: no Neo4j driver is configured")
+        try:
+            with self._driver.session() as session:
+                count, watermark = session.execute_write(work)
+        except _NothingMatched:
+            return MeshWriteResult.written(count=0)
+        except Exception as exc:  # noqa: BLE001 — classified, never swallowed
+            return self._said("update_records", MeshWriteResult, exc)
+        return MeshWriteResult.written(count=count, watermark=watermark)
+
     # ── helpers ─────────────────────────────────────────────────────────────────────────────
 
     def _type_for(self, verb: str) -> str:
@@ -577,11 +670,15 @@ class Neo4jGraphWriter:
             with self._driver.session() as session:
                 row = session.run(cypher, **params).single()
         except Exception as exc:  # noqa: BLE001 — classified, never swallowed
-            detail = f"{op}: {type(exc).__name__}: sha8={sha8(str(exc))}"
-            return None, (result.unreachable if self._is_transport(exc) else result.failed)(detail)
+            return None, self._said(op, result, exc)
         if row is None:
             return None, result.failed(f"{op}: the store returned no row for a count")
         return row, None
+
+    def _said(self, op: str, result: Any, exc: BaseException) -> Any:
+        """Why the store did not answer: the error's type and a hash of its message."""
+        detail = f"{op}: {type(exc).__name__}: sha8={sha8(str(exc))}"
+        return (result.unreachable if self._is_transport(exc) else result.failed)(detail)
 
     def _counted(self, op: str, cypher: str, params: dict) -> MeshWriteResult:
         row, failure = self._one(op, MeshWriteResult, cypher, params)

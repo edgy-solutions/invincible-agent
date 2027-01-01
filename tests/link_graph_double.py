@@ -1,11 +1,13 @@
-"""A property graph in memory that runs the statements `Neo4jGraphWriter` sends for links.
+"""A property graph in memory that runs the statements `Neo4jGraphWriter` sends for links and records.
 
-It is a driver: `session().run(cypher, **params)`. Each statement is read by its whole text and
+It is a driver: `session().run(cypher, **params)`, and `session().execute_write(work)`, which puts
+everything back when `work` raises. Each statement is read by its whole text and
 carried out on `nodes` and `links`; a statement it does not know fails the test rather than getting
 an answer, so a clause dropped from a statement is seen here and not passed over.
 """
 from __future__ import annotations
 
+import copy
 import re
 from collections.abc import Callable
 from typing import Any
@@ -44,6 +46,14 @@ class LinkGraph:
 
     def __exit__(self, *exc: object) -> bool:
         return False
+
+    def execute_write(self, work: Callable[[Any], Any]) -> Any:
+        before = copy.deepcopy((self.nodes, self.links))
+        try:
+            return work(self)
+        except BaseException:
+            self.nodes, self.links = before
+            raise
 
     def run(self, cypher: str, **params: Any) -> _Answer:
         text = " ".join(cypher.split())
@@ -134,7 +144,37 @@ class LinkGraph:
                 keys.append(value)
         return {"targets": len(targets), "sources": keys}
 
+    def _update_records(self, params: dict, label: str, where: str, appends: str) -> dict:
+        tests = []
+        for part in where.split(" AND "):
+            m = re.fullmatch(r"n\.(\w+) (?:= \$(\w+)|IS (NOT )?NULL)", part)
+            assert m, f"a condition this graph does not know: {part}"
+            name, param, is_set = m.groups()
+            tests.append((lambda p, n=name, v=params[param]: _same(p.get(n), v)) if param else
+                         (lambda p, n=name, s=bool(is_set): (p.get(n) is not None) == s))
+        counters = self.find("WatermarkSequence", lambda p: p.get("key") == params["sequence"])
+        counter = (counters or [self.add("WatermarkSequence", key=params["sequence"], value=0)])[0]
+        counter["props"]["value"] += 1
+        got = self.find(label, lambda p: all(test(p) for test in tests))
+        for props in (n["props"] for n in got):
+            for name, value in params["set"].items():
+                if value is None:
+                    props.pop(name, None)
+                else:
+                    props[name] = value
+            for name, same, param in re.findall(
+                    r"n\.(\w+) = coalesce\(n\.(\w+), \[\]\) \+ \[\$(\w+)\], ", appends):
+                assert name == same, f"the list {name} is made from {same}"
+                props[name] = [*(props.get(name) or []), params[param]]
+            props["watermark"] = counter["props"]["value"]
+        return {"n": len(got), "watermark": counter["props"]["value"] if got else None}
+
     _STATEMENTS = (
+        ((r"MERGE \(c:WatermarkSequence \{key: \$sequence\}\) ON CREATE SET c\.value = 0 "
+          rf"SET c\.value = c\.value \+ 1 WITH c MATCH \(n:{_L}\) WHERE (.+?) "
+          r"SET n \+= \$set, ((?:n\.\w+ = coalesce\(n\.\w+, \[\]\) \+ \[\$\w+\], )*)"
+          r"n\.watermark = c\.value RETURN count\(n\) AS n, max\(c\.value\) AS watermark"),
+         _update_records),
         (rf"MERGE \(n:{_L} \{{(\w+): \$id\}}\) SET n \+= \$props RETURN count\(n\) AS n",
          _write_node),
         (rf"MATCH \(n:{_L} \{{(\w+): \$(\w+)\}}\) RETURN count\(n\) AS n", _count),

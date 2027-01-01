@@ -72,7 +72,7 @@ def test_the_exclusion_list_needs_a_ruling():
     assert PROVIDER_ADAPTER_EXCLUSIONS == {
         "agent_fleet/utils/mesh_writers/neo4j_graph.py": {
             "implements": "MeshGraphWriter", "owed": (
-                "delete_node", "has_node", "update_records", "write_record")},
+                "delete_node", "has_node", "write_record")},
         "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
             "implements": "MeshVectorsWriter", "owed": ()},
         "agent_fleet/utils/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},

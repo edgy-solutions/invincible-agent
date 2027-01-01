@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 _REPO = Path(__file__).resolve().parents[2]
 _WRITER = (_REPO / "src" / "iagent" / "answer_artifact_writer.py").read_text(encoding="utf-8")
@@ -61,10 +62,23 @@ def _merge_pattern_props(var: str, label: str) -> set[str]:
     return out
 
 
+def _archive_props() -> set[str]:
+    """What an archive hands to the SDK writer. Its names stand in no Cypher here, so they are taken
+    from the call itself; a value of None clears a property and does not count as written."""
+    from iagent_mesh import Initiator
+
+    from iagent.answer_artifact_writer import set_archive_state
+
+    asked: dict = {}
+    set_archive_state(SimpleNamespace(update_records=lambda _who, **kw: asked.update(kw)),
+                      Initiator(subject="u-1", kind="person"), "a-1", archive=True, reason="tidy")
+    return {n for n, v in {**asked["set"], **asked["append"]}.items() if v is not None}
+
+
 def _written_artifact_props() -> set[str]:
-    """Properties the writer puts on the AnswerArtifact node, by either mechanism."""
+    """Properties the writer puts on the AnswerArtifact node, by any of the three mechanisms."""
     return (set(re.findall(r"\ba\.([a-z_]+)\s*=\s*\$", _WRITER))
-            | _merge_pattern_props("a", "AnswerArtifact"))
+            | _merge_pattern_props("a", "AnswerArtifact") | _archive_props())
 
 
 def _read_artifact_props() -> set[str]:

@@ -16,13 +16,18 @@ import json
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from iagent_mesh import Initiator
 
 _REPO = Path(__file__).resolve().parents[1]
 _SRC = _REPO / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
+
+from agent_fleet.utils.mesh_writers.neo4j_graph import Neo4jGraphWriter  # noqa: E402
+from tests.link_graph_double import LinkGraph  # noqa: E402
 
 _SQL = _REPO / "sql" / "create_answer_artifact_projection.sql"
 _SQL_CHART = _REPO / "helm" / "invincible-agent" / "files" / "sql" / "create_answer_artifact_projection.sql"
@@ -203,65 +208,33 @@ def test_5_validation_and_paging(client, pg):
     assert "ORDER BY created_at ASC, id ASC" in _sql(pg)[0]
 
 
-# ── a fake Neo4j (read_row + the archive writer's transaction) ────────────────────────────
+# ── a fake Neo4j (read_row + the archive write) ──────────────────────────────────────────
 
-class _Neo:
-    def __init__(self, row, archived_at=None):
+class _Neo(LinkGraph):
+    """Answers the entitlement read with `row`, and runs the SDK writer's statements on `node`."""
+
+    def __init__(self, row, archived_at=None, raises=None):
+        super().__init__(raises)
         self.row = row
-        self.node = {"archived_at": archived_at, "archive_history": []}
-        self.cyphers: list = []
-        self.writer_calls = 0
+        self.node = self.add("AnswerArtifact", id="artifact-1")["props"]
+        if archived_at is not None:
+            self.node["archived_at"] = archived_at
+        self.add("WatermarkSequence", key="answer_artifact", value=40)
 
-    def session(self):
-        return _NeoSess(self)
+    @property
+    def writes(self):
+        return [text for text, _ in self.queries]
 
+    def props(self):
+        return self.find("AnswerArtifact", lambda p: True)[0]["props"]
 
-class _NeoSess:
-    def __init__(self, neo):
-        self.n = neo
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
+    def counter(self):
+        return self.find("WatermarkSequence", lambda p: True)[0]["props"]["value"]
 
     def run(self, cypher, **params):
-        self.n.cyphers.append(cypher)
-        n = self.n
-
-        class _R:
-            def single(self_inner):
-                return n.row
-
-        return _R()
-
-    def execute_write(self, fn):
-        return fn(_Tx(self.n))
-
-
-class _Tx:
-    def __init__(self, neo):
-        self.n = neo
-
-    def run(self, cypher, **params):
-        from iagent import answer_artifact_writer as w
-
-        n = self.n
-        n.cyphers.append(cypher)
-        if cypher == w._ARCHIVE_STATE_CYPHER:
-            n.writer_calls += 1
-
-            class _R:
-                def single(self_inner):
-                    return {"archived_at": n.node["archived_at"]}
-
-            return _R()
-        assert cypher == w._ARCHIVE_SET_CYPHER
-        n.node.update(archived_at=params["archived_at"], archived_by=params["archived_by"],
-                      archive_reason=params["archive_reason"])
-        n.node["archive_history"].append(params["entry"])
-        return None
+        if "WatermarkSequence" in cypher:
+            return super().run(cypher, **params)
+        return SimpleNamespace(single=lambda: self.row)
 
 
 def _row(**over):
@@ -323,25 +296,35 @@ async def test_6b_an_archived_answer_is_still_readable(neo):
 
 # ── 7. archive never deletes and is owner-only ────────────────────────────────────────────
 
-def test_7_writer_statements_never_delete():
+def _archive(n, **kw):
     from iagent import answer_artifact_writer as w
 
-    for c in (w._ARCHIVE_STATE_CYPHER, w._ARCHIVE_SET_CYPHER):
+    return w.set_archive_state(Neo4jGraphWriter(driver=n, **w.ANSWER_RECORDS),
+                               Initiator(subject=ALICE, kind="person"), "artifact-1", **kw)
+
+
+def test_7_writer_statements_never_delete():
+    n = _Neo(_row())
+    _archive(n, archive=True, reason="tidy")
+    _archive(n, archive=False, reason=None)
+    assert len(n.writes) == 2
+    for c in n.writes:
         assert not re.search(r"\b(DELETE|DETACH|REMOVE)\b", c, re.I), c
-    assert "a.watermark" in w._ARCHIVE_SET_CYPHER and "WatermarkSequence" in w._ARCHIVE_SET_CYPHER
 
 
 def test_7_archive_then_unarchive_leaves_two_history_entries_and_a_repeat_none():
-    from iagent import answer_artifact_writer as w
-
     n = _Neo(_row())
-    assert w.set_archive_state(n, "artifact-1", archive=True, by=ALICE, reason="tidy") is True
-    assert n.node["archived_at"] is not None and len(n.node["archive_history"]) == 1
-    assert w.set_archive_state(n, "artifact-1", archive=True, by=ALICE, reason="again") is False
-    assert len(n.node["archive_history"]) == 1, "a repeat archive appended history"
-    assert w.set_archive_state(n, "artifact-1", archive=False, by=ALICE, reason=None) is True
-    assert n.node["archived_at"] is None and n.node["archived_by"] is None
-    hist = [json.loads(h) for h in n.node["archive_history"]]
+    assert _archive(n, archive=True, reason="tidy").count == 1
+    done = n.props()
+    assert (done["archived_by"], done["archive_reason"], done["watermark"]) == (ALICE, "tidy", 41)
+    assert done["archived_at"] == done["updated_at"] and len(done["archive_history"]) == 1
+    assert _archive(n, archive=True, reason="again").count == 0
+    assert len(n.props()["archive_history"]) == 1, "a repeat archive appended history"
+    assert n.counter() == 41, "a repeat archive moved the counter"
+    assert _archive(n, archive=False, reason=None).count == 1
+    back = n.props()
+    assert not {"archived_at", "archived_by", "archive_reason"} & set(back) and back["watermark"] == 42
+    hist = [json.loads(h) for h in back["archive_history"]]
     assert [h["action"] for h in hist] == ["archive", "unarchive"]
     assert set(hist[0]) == {"action", "by", "at", "reason"}
 
@@ -358,13 +341,50 @@ async def test_7_only_the_owner_archives(neo, monkeypatch):
     delegate = _User("c2222222-3333-4444-8555-666666666666", "svc:seeder")
     with pytest.raises(HTTPException) as e:
         await gw.archive_answer("artifact-1", gw.ArchiveRequest(reason="x"), delegate)
-    assert e.value.status_code == 404 and n.writer_calls == 0, "a non-owner reached the writer"
+    assert e.value.status_code == 404 and n.writes == [], "a non-owner reached the writer"
 
     # and a caller who is simply unentitled gets the /artifacts status
     n = neo(_row(is_owner=False))
     with pytest.raises(HTTPException) as e2:
         await gw.archive_answer("artifact-1", gw.ArchiveRequest(reason="x"), _User())
-    assert e2.value.status_code == 404 and n.writer_calls == 0
+    assert e2.value.status_code == 404 and n.writes == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authz", ["svc:some-engine", "a-delegate"])
+@pytest.mark.parametrize("archive", [True, False])
+async def test_7_a_service_that_owns_an_answer_is_answered_as_a_non_owner(
+        neo, monkeypatch, authz, archive):
+    from fastapi import HTTPException
+
+    import iagent.gateway as gw
+
+    monkeypatch.setattr(gw, "_delegate_principals", lambda: {"a-delegate": frozenset()})
+
+    async def ask(row, who):
+        n = neo(row, archived_at=None if archive else 123)
+        with pytest.raises(HTTPException) as e:
+            await gw._set_archive("artifact-1", who, archive=archive, reason="x")
+        assert n.writes == []
+        return e.value.status_code, e.value.detail
+
+    service = await ask(_row(), _User(ALICE, authz))
+    assert service == await ask(_row(is_owner=False), _User()) == (
+        404, "no artifact 'artifact-1' for you")
+
+
+@pytest.mark.asyncio
+async def test_7_a_store_that_fails_is_503_and_its_words_are_not_logged(monkeypatch, caplog):
+    from fastapi import HTTPException
+
+    import iagent.gateway as gw
+
+    monkeypatch.setattr(gw, "neo4j_driver", _Neo(_row(), raises=RuntimeError("down at a-host")))
+    with caplog.at_level("WARNING"), pytest.raises(HTTPException) as e:
+        await gw.archive_answer("artifact-1", gw.ArchiveRequest(reason="x"), _User())
+    assert (e.value.status_code, e.value.detail) == (503, "artifact store unavailable")
+    said = [r.getMessage() for r in caplog.records if "archive write failed" in r.getMessage()]
+    assert len(said) == 1 and "type=RuntimeError" in said[0] and "a-host" not in said[0], said
 
 
 @pytest.mark.asyncio
@@ -375,8 +395,8 @@ async def test_7_owner_archive_is_idempotent_through_the_route(neo):
     first = await gw.archive_answer("artifact-1", gw.ArchiveRequest(reason="tidy"), _User())
     again = await gw.archive_answer("artifact-1", gw.ArchiveRequest(reason="tidy"), _User())
     assert first["changed"] is True and again["changed"] is False
-    assert len(n.node["archive_history"]) == 1
-    assert n.node["archived_by"] == ALICE
+    assert len(n.props()["archive_history"]) == 1
+    assert n.props()["archived_by"] == ALICE
 
 
 def test_7_archive_reason_is_required_and_bounded(client):
