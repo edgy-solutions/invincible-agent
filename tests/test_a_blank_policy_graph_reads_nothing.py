@@ -166,6 +166,18 @@ def test_a_store_that_fails_is_an_error_and_never_an_empty_ruleset(store, fault)
     assert (r.status_code, r.text) == (500, "Internal Server Error")
 
 
+def test_the_log_says_a_reason_and_never_the_stores_own_text(store, capsys, caplog):
+    """The reader's `detail` can hold the transport error's text, so it is neither sent nor logged."""
+    store.down = True
+    with caplog.at_level("DEBUG"):
+        r = _post(graph="SUSTAINMENT")
+    out = capsys.readouterr()
+    written = out.out + out.err + caplog.text
+    assert "route=policy_rules reason=unreachable type=SubstrateUnavailable" in written
+    for text in ("refused at", "fuseki", "query-text"):
+        assert text not in written and text not in r.text
+
+
 def test_no_store_configured_is_a_503_as_before(store, monkeypatch):
     monkeypatch.setattr(eo, "_JENA_ENDPOINT", "")
     r = _post(graph="SUSTAINMENT")
