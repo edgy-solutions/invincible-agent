@@ -3980,11 +3980,6 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
         # predicate_verb_iri; surfaced under the name the engine's
         # handler reads. Engines that don't read it ignore it.
         "routed_verb_iri": predicate.get("verb_iri"),
-        # A PERSON'S QUESTION, said positively (architect, 2026-12-31): only a body that says so
-        # may take engine E's manual route. A workflow step's dispatch (`dispatch_spo_step`,
-        # `execute_direct_call`) never sets it, so it reaches the agent loop as before. Engine E
-        # reads it as `manual_routing.QUESTION_SOURCE == manual_routing.PERSON`.
-        "question_source": "person",
         # THE SLOTS, accepted. Engine P splats this into the measure
         # (`func(state, **params)`); engines that do not read it ignore it, which is why
         # this is additive rather than a version bump on the dispatch contract.
@@ -4092,6 +4087,15 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
         # No routing domain is no key: the legacy hint is never a literal. Set here, not
         # spread into the literal, so the payload's keys stay one-to-one with its values.
         payload["domain"] = routing_domain
+    if _run_has_a_person(config):
+        # A PERSON'S QUESTION, said positively (architect, 2026-12-31): only a body that says so
+        # may take engine E's manual route. It is set only for a run launched for a person, the
+        # same `config` whose `user_email` this body dispatches; a run with no person (a blank
+        # `user_email`, or an `svc:` identity) never says it and reaches the agent loop as today
+        # (rev-c, #1031 at cf9bc961). A workflow step's dispatch (`dispatch_spo_step`,
+        # `execute_direct_call`) never sets it either. Engine E reads it as
+        # `manual_routing.QUESTION_SOURCE == manual_routing.PERSON`.
+        payload["question_source"] = "person"
 
     context.log.info(
         f"Routing subtask via predicate {predicate.get('verb_iri')!r} "

@@ -299,9 +299,37 @@ def _supervisor_bodies(path):
                 yield {k: (v.value if isinstance(v, ast.Constant) else None) for k, v in zip(keys, node.values)}
 
 
-def test_the_supervisor_says_a_persons_question_in_engine_es_own_words():
+def test_no_supervisor_literal_says_it_is_a_persons_question():
+    """The marker is set after the literal, and only for a person (rev-c, #1031 at cf9bc961)."""
     bodies = list(_supervisor_bodies(REPO / "src" / "iagent" / "defs" / "dynamic_supervisor.py"))
-    assert bodies and all(b.get(mr.QUESTION_SOURCE) == mr.PERSON for b in bodies)
+    assert bodies and all(mr.QUESTION_SOURCE not in b for b in bodies)
+
+
+def _dispatched(monkeypatch, who):
+    """The body the real `execute_subtask` sends for a run launched with `user_email=who`, off the wire."""
+    from tests.identity.test_the_dispatch_forwards_the_caller import _drive
+    engine_calls, _, _ = _drive(monkeypatch, user_email=who, verb=VERB)
+    [(_url, _headers, body)] = engine_calls
+    return body
+
+
+def test_the_supervisor_says_a_persons_question_in_engine_es_own_words(monkeypatch):
+    who = "alice@example.com"
+    body = _dispatched(monkeypatch, who)
+    assert body[mr.QUESTION_SOURCE] == mr.PERSON and body["user_email"] == who
+    monkeypatch.setattr(mr, "MANUAL_QUESTIONS_ROUTED", True)
+    monkeypatch.setattr(mr.walks, "MANUAL_WALKS_ENABLED", True)
+    assert mr.routes(body) is True
+
+
+@pytest.mark.parametrize("who", ["", "   ", "svc:supervisor", "SVC:other"])
+def test_a_run_with_no_person_never_says_it_and_reaches_the_agent_loop(routed, monkeypatch, who):
+    body = _dispatched(monkeypatch, who)
+    assert mr.QUESTION_SOURCE not in body and body["routed_verb_iri"] == VERB
+    assert mr.routes(body) is False
+    r = routed.post(body)
+    assert r.status_code == 200 and [f["handler"] for f in routed.forwarded] == ["query_graph"]
+    assert routed.titles.asked == routed.model.asked == []
 
 
 def test_no_workflow_step_says_it_is_a_persons_question():
@@ -388,6 +416,22 @@ def test_titles_past_the_first_page_are_read_and_the_reading_stops_past_the_limi
 def test_a_store_that_ignores_the_page_is_read_once_more_and_no_further():
     titles = lambda _c, _p: [{"uri": PROC, "label": "Pump Manual"}] * mr._PAGE  # noqa: E731
     assert mr.subjects_by_title("open the pump manual", titles, readable=EVERYONE) == [PROC]
+
+
+def test_a_module_with_no_source_is_no_subject(routed):
+    ask = lambda: mr.subjects_by_title("open the pump manual", Titles({PROC: "Pump Manual"}), caller=ANN)
+    assert ask() == [PROC]
+    [node] = [n for n in routed.store.nodes if n["id"] == PROC]
+    node["doc_id"] = None
+    assert ask() == []
+
+
+def test_an_eleventh_title_on_the_next_page_is_counted():
+    pad = {f"{DOC}-b{i:03d}": "pump" for i in range(mr._PAGE - mr._MOST)}  # text, never whole words
+    ten = {f"{DOC}-a{i:03d}": f"valve {i}" for i in range(mr._MOST)}
+    titles = Titles({**ten, **pad, f"{DOC}-z": "valve z"})
+    question = "the pumps " + " ".join([*ten.values(), "valve z"])
+    assert mr.subjects_by_title(question, titles, readable=EVERYONE) == []
 
 
 def test_no_caller_names_no_subject_and_asks_nobody(routed):
