@@ -200,7 +200,9 @@ def test_ALL_ELEVEN_execute_sparql_CALL_SITES_are_unserviceable_by_the_fallback(
     built by `fault_code_provider.fault_code_query`, which spells no `GRAPH`, `SERVICE` or `FROM` and
     refuses a key that names a graph (asserted below from the built query itself), so it joins the
     SCOPED class. The route turns `SubstrateUnavailable` into a 502, never an empty list (sealed in
-    `tests/routing/test_a_fault_code_resolves_to_the_modules_that_state_it.py`). Twelve of twelve.
+    `tests/routing/test_a_fault_code_resolves_to_the_modules_that_state_it.py::
+    test_a_store_outage_is_a_502_never_a_miss`, and through the fan-out by the test after it).
+    Twelve of twelve.
     """
     from agent_fleet.ontology_service.doc_pages import build_all_pages_query
     from agent_fleet.ontology_service.fault_code_provider import fault_code_query

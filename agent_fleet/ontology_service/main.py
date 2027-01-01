@@ -6838,7 +6838,9 @@ async def resolve_fault_code(request: ResolveInstanceRequest) -> dict:
         return {"candidates": []}
     if _caller_session_expired():
         return _session_expired_response()
-    request, _ = await _bound(request, route="resolve_fault_code", delegate_field="on_behalf_of")
+    # THE VERIFIED CALLER ONLY: no delegate field. The gate below asks about the transport caller,
+    # so a delegate here would need the gate to ask about the bound subject first (saf's ruling).
+    request, _ = await _bound(request, route="resolve_fault_code")
     query = _fc.fault_code_query(request.identifier)
     if query is None:
         return {"candidates": []}

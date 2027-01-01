@@ -74,11 +74,13 @@ def world(monkeypatch):
     """Engine O with the switch on, a fake Jena over `_store()`, alice verified, and a directory
     that lets her read HERS. `world["asked"]` lists the documents the directory was asked about."""
     ds = _store()
-    w = {"queries": [], "asked": [], "hers": set(HERS)}
+    w = {"queries": [], "asked": [], "hers": set(HERS), "down": False}
 
     def jena(request: httpx.Request) -> httpx.Response:
         q = urllib.parse.parse_qs(request.content.decode())["query"][0]
         w["queries"].append(q)
+        if w["down"]:
+            return httpx.Response(500, text="store down")
         rows = ds.query(q)
         bindings = [{str(k): {"type": "literal", "value": str(v)} for k, v in r.asdict().items()}
                     for r in rows]
@@ -175,6 +177,39 @@ def test_a_directory_outage_is_an_outage_never_a_miss(world, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         _fanout(monkeypatch, "ONLY-A")
     assert exc.value.status_code == 503
+
+
+def test_a_store_outage_is_a_502_never_a_miss(world):
+    world["down"] = True
+    with pytest.raises(HTTPException) as exc:
+        _ask("ONLY-A")
+    assert exc.value.status_code == 502 and world["queries"] and world["asked"] == []
+    # CONTROL: the same double with the store answering gives the module.
+    world["down"] = False
+    assert [c["instance_id"] for c in _ask("ONLY-A")["candidates"]] == [str(FI_A)]
+
+
+def test_through_the_fan_out_a_store_outage_is_an_outage_never_a_miss(world, monkeypatch):
+    world["down"] = True
+    with pytest.raises(HTTPException) as exc:
+        _fanout(monkeypatch, "ONLY-A")
+    assert exc.value.status_code == 502
+    # CONTROL: the same fan-out with the store answering binds the module.
+    world["down"] = False
+    subject, prov = _fanout(monkeypatch, "ONLY-A")
+    assert subject == fc.MODULE_CLASS and prov["instance_id"] == str(FI_A)
+
+
+def test_an_expired_session_on_a_direct_call_is_refused_and_reads_nothing(world, monkeypatch):
+    expired = CallerIdentity(ALICE, True, "verified", {"exp": time.time() - 60})
+    monkeypatch.setattr(eo, "_current_caller", lambda: expired)
+    out = _ask("ONLY-A")
+    assert isinstance(out, eo.JSONResponse) and out.status_code == 401
+    assert b"session_expired" in out.body
+    assert world["queries"] == [] and world["asked"] == []
+    # CONTROL: the same person with a live session reads the module.
+    monkeypatch.setattr(eo, "_current_caller", lambda: PERSON)
+    assert [c["instance_id"] for c in _ask("ONLY-A")["candidates"]] == [str(FI_A)]
 
 
 def test_the_read_is_the_maintenance_graphs_only(world):
