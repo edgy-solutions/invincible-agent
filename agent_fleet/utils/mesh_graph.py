@@ -230,6 +230,46 @@ WHERE m.uri = $referent_root
 RETURN DISTINCT c.uri AS uri
 """
 
+#: THE UNIVERSAL VERB'S LEG, SENT ONLY FOR AN EXPLAIN-WORDED QUESTION (architect, 2026-12-31,
+#: replacing the noon ruling): "the universal verb takes no part in narrowing classes. It counts in
+#: the served-class query only when the question is an explain-type question, decided by rule on its
+#: wording [...] and is left out otherwise. For every other question the offered list must be
+#: byte-identical to today's." So `CLASSES_WITH_A_VERB_CYPHER` above is today's statement, unchanged,
+#: and every other question is sent exactly it. An explain-worded question is sent it with this leg
+#: appended, `CLASSES_WITH_A_VERB_FOR_EXPLAIN_CYPHER`. The wording rule is `explain_wording.py`.
+#:
+#: The leg reads the flag as LEG 3 of Engine O's `_FIND_COMPAT_VERBS_CYPHER` reads it: a referent
+#: flagged `universal_referent`, a verb whose REQUIRED slot names it, and that verb's own edge with an
+#: endpoint. Such a verb serves EVERY class wherever the first leg would count the verb: a verb naming
+#: no domains everywhere (the first leg's `r.domains = []`, and `mesh:explain`'s registration today),
+#: a verb naming domains only where it names an asked one (architect, 2026-12-28).
+#:
+#: THERE IS NO AGGREGATE, AND THAT IS THE GUARD. Each verb row fans out to every class, so no verb
+#: row is no class row. The `count(r)` form returned one row holding 0 when nothing matched, and only
+#: a `> 0` guard kept it from serving every class (rev-c, 12-28).
+#:
+#: IT ANSWERS THE OFFER QUESTION ONLY. `classes_with_a_verb_for_explain` sends it, always with the
+#: referent root; `classes_with_a_verb` never does. The null root would switch it off as it switches
+#: the second leg.
+UNIVERSAL_VERB_LEG_CYPHER = """
+MATCH (ref:OntologyClass)
+WHERE $referent_root IS NOT NULL
+  AND coalesce(ref.universal_referent, false) = true
+MATCH (vsubj:OntologyClass)-[p:PARAMETERISED_BY]->(ref)
+WHERE coalesce(p.required, false) = true
+  AND p.verb_iri IS NOT NULL AND p._tool_urn IS NOT NULL
+MATCH (vsubj)-[r]->(:OntologyClass)
+WHERE r.iri = p.verb_iri AND r._tool_urn = p._tool_urn
+  AND coalesce(r.endpoint_url, '') <> ''
+WITH DISTINCT coalesce(r.domains, []) AS registered
+WHERE size($domains) = 0 OR registered = [] OR any(d IN registered WHERE d IN $domains)
+MATCH (c:OntologyClass)
+RETURN DISTINCT c.uri AS uri
+"""
+
+#: Today's statement with the universal leg appended. Sent for an explain-worded question only.
+CLASSES_WITH_A_VERB_FOR_EXPLAIN_CYPHER = CLASSES_WITH_A_VERB_CYPHER + "UNION" + UNIVERSAL_VERB_LEG_CYPHER
+
 #: The declared referent marker: a class that grounds on purpose and is served by no verb. See
 #: mesh:ResolvableReferent in mesh_system.ttl for why it is a subClassOf edge.
 RESOLVABLE_REFERENT_ROOT = "http://invincible-agent/mesh#ResolvableReferent"
@@ -704,6 +744,31 @@ class Neo4jGraph:
             # THE NULL ROOT IS THE SWITCH. `False` must not merely omit referents from a
             # post-filter; it must ask a different question of the graph.
             referent_root=RESOLVABLE_REFERENT_ROOT if include_referents else None,
+        )
+
+    def classes_with_a_verb_for_explain(self, initiator: Initiator, domains: Sequence[str]) -> MeshResult:
+        """The OFFER question for an explain-worded question: `classes_with_a_verb` with
+        `include_referents=True`, plus every class the universal verb serves (architect, 2026-12-31).
+
+        **A METHOD OF ITS OWN, SO THE PROTOCOL'S OPERATION IS UNCHANGED.** The SDK's `MeshGraph`
+        declares `classes_with_a_verb` and its signature, and a new parameter there is an SDK
+        release. This is the same read, admitted under the same name, so a service that may ask
+        the offer question may ask this one and no other may.
+
+        **ONLY THE OFFER QUESTION HAS THIS FORM.** "Can this class be answered?" never counts the
+        universal verb, so there is no `include_referents` here. Blank domains are read as above.
+        """
+        self._admit(initiator, "classes_with_a_verb")
+        sent = list(domains or [])
+        scoped = [d.upper() for d in sent if d and d.strip()]
+        if sent and not scoped:
+            self._report("classes_with_a_verb_for_explain: not read, reason=blank_domains")
+            return MeshResult.empty()
+        return self._read(
+            "classes_with_a_verb_for_explain",
+            CLASSES_WITH_A_VERB_FOR_EXPLAIN_CYPHER,
+            domains=scoped,
+            referent_root=RESOLVABLE_REFERENT_ROOT,
         )
 
     def operable_subjects(self, initiator: Initiator, domain: Optional[str]) -> MeshResult:

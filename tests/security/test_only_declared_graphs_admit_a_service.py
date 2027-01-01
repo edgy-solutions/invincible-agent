@@ -284,14 +284,19 @@ def test_S2_each_service_identity_is_a_constant_made_of_literals():
 
 
 def test_S2_the_reader_and_the_graph_are_used_together_and_nowhere_else():
-    """Five functions make the schema reads. None of them is handed a request, and the identity
-    reaches no other call (a write, or a graph that was not declared)."""
+    """Six functions make the schema reads. None of them is handed a request, and the identity
+    reaches no other call (a write, or a graph that was not declared).
+
+    The sixth, `_served_class_uris_for_explain`, is the offer question for an explain-worded
+    question (architect, 2026-12-31, #1014). It reads the same admitted operation and is handed
+    only the domains."""
     def users(name):
         return Counter(where for node, where in _walk_with_function(_engine_tree())
                        if isinstance(node, ast.Name) and node.id == name
                        and isinstance(node.ctx, ast.Load))
     expected = {"_read_unoffered": 1, "_served_class_uris": 1, "_read_class_chains": 1,
-                "_get_subject_ancestor_chain": 1, "_read_class_labels": 1}
+                "_get_subject_ancestor_chain": 1, "_read_class_labels": 1,
+                "_served_class_uris_for_explain": 1}
     assert users("_SCHEMA_READER") == expected
     assert users("_schema_graph") == expected
     for name in expected:
