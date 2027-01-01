@@ -510,7 +510,7 @@ def test_N_A_4XX_IS_TERMINAL_AND_A_5XX_IS_LEFT_TO_RETRY(wire, monkeypatch, statu
 def test_G_AN_ANSWER_THAT_DOES_NOT_FIT_ITS_SHAPE_IS_422_NOT_THE_STORES_FIRST_ROW(
         engine_o, monkeypatch):
     """Every row comes back twice: a `one` select now has two candidates, and choosing one would
-    be the store's order. Refused, with the select named."""
+    be the store's order. Refused, with the verb named and no row's text."""
     client, ran, eo = engine_o
     once = eo.execute_sparql
 
@@ -520,7 +520,7 @@ def test_G_AN_ANSWER_THAT_DOES_NOT_FIT_ITS_SHAPE_IS_422_NOT_THE_STORES_FIRST_ROW
     monkeypatch.setattr(eo, "execute_sparql", _twice)
     r = client.post("/declared_query", json={"verb": WALK_VERB, "params": {"fault_code": KNOWN}})
     assert r.status_code == 422, r.text
-    assert "declared `one` and matched 2 rows" in r.json()["detail"], r.text
+    assert r.json()["detail"] == f"the rows of {WALK_VERB!r} do not have the shape it declares"
 
 
 # ── O. A SELECT ADDED LATER ─────────────────────────────────────────────────────────────────

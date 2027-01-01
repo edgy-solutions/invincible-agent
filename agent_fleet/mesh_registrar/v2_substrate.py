@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from uuid import UUID
@@ -47,6 +48,11 @@ except ImportError:  # pragma: no cover - container layout
         FleetEmbedder,
         WeaviateVectorsWriter,
     )
+
+try:
+    from agent_fleet.utils.failure_text import failure, read_failure, read_reason
+except ImportError:  # pragma: no cover - container layout
+    from utils.failure_text import failure, read_failure, read_reason  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
 
@@ -217,7 +223,40 @@ class RegistrarStoreRefused(RuntimeError):
         self.outcome = outcome
         self.detail = detail
         self.context = dict(context or {})
+        self.failure_reason = read_reason(self)  # what a line about this may say: see `failure_text`
         super().__init__(f"{what}: {outcome}: {detail} {self.context}")
+
+
+#: What a line says when the read-back fails: by store, and by whether that store answered.
+NOT_READ_BACK = {
+    ("graph", True): "the graph store has no edge for the new verb",
+    ("vector", True): "the vector store has no Predicate row for the new verb",
+    ("graph", False): "the graph store could not be read back",
+    ("vector", False): "the vector store could not be read back",
+}
+
+
+class RegistrationNotReadBack(RuntimeError):
+    """One store does not hold the write, or did not say whether it does.
+
+    A line names the store from ``store`` and ``answered`` (the key of `NOT_READ_BACK`), never from
+    the message. When the store did not say, the client's own exception is the ``__cause__``, and a
+    line gives that one's reason, type and hash.
+    """
+
+    def __init__(self, message: str, *, store: str, answered: bool = True):
+        self.store = store
+        self.answered = answered
+        super().__init__(message)
+
+
+@contextmanager
+def _reading_back(store: str):
+    """The caller says which store it reads; whatever the read raises goes on with that name."""
+    try:
+        yield
+    except Exception as exc:
+        raise RegistrationNotReadBack("the read-back failed", store=store, answered=False) from exc
 
 
 def _raise_unless_applied(what: str, result: MeshWriteResult, **context: Any) -> None:
@@ -642,7 +681,8 @@ def _ensure_predicate_collection(weaviate_client: Any) -> None:
                 if name not in names:
                     coll.config.add_property(declare(wvc))
         except Exception as e:
-            print(f"[mesh_registrar v2] embed property check skipped: {e}")
+            print("[mesh_registrar v2] embed property check skipped: "
+                  f"{failure(e, 'WEAVIATE_HTTP_HOST', 'WEAVIATE_GRPC_HOST')}")
         return
     weaviate_client.collections.create(
         name=_PREDICATE_COLLECTION,
@@ -741,7 +781,7 @@ def upsert_weaviate_predicate_row(
     input_uri: str,
     output_uri: str,
     description: str,
-    endpoint_url: str,
+    endpoint_url: str | None,
     owner_persona: str,
     domains: list[str],
     cost_class: str,
@@ -781,7 +821,6 @@ def upsert_weaviate_predicate_row(
         "verb_local": verb_local,
         "input_uri": input_uri,
         "output_uri": output_uri,
-        "endpoint_url": endpoint_url,
         "owner_persona": owner_persona,
         "cost_class": cost_class,
         "requires_human_approval": bool(requires_human_approval),
@@ -806,6 +845,10 @@ def upsert_weaviate_predicate_row(
         # the declaration clears the stored value instead of leaving a stale one.
         "expected_fields": tuple(expected_fields or []),
     }
+    # A presentation has no endpoint, and its manifest may not carry one, so this is None for it.
+    # The row then has no such property, as the edge already does. The writer refuses None.
+    if endpoint_url is not None:
+        payload["endpoint_url"] = endpoint_url
     # Whether a presentation RECOMPUTES its value. Written only when DECLARED: each write
     # replaces the whole row, so an omitted key is absent, and absent is the value that means
     # "not declared". Stamping False here would be the registrar answering a question the
@@ -846,7 +889,7 @@ def upsert_weaviate_predicate_row(
     if result.outcome == "written_without_vector":
         print(f"[mesh_registrar v2] embed_document failed for Predicate row "
               f"{verb_iri}|{input_uri}; writing without vector "
-              f"(BM25-only until backfill): {result.detail}")
+              f"(BM25-only until backfill): {read_failure(result, 'LLM_BASE_URL')}")
     # Exceptions PROPAGATE (module docstring): the saga MUST know if Weaviate did not accept the
     # write, because the conjunctive-read invariant is only safe if both stores agree.
     _raise_unless_applied(
@@ -1221,13 +1264,10 @@ def evict_undeployed_frontend_versions(
 # Read-back probe — the gateway's own postcondition test
 # ---------------------------------------------------------------------------
 
-_PROBE_NEO4J_CYPHER = """
-MATCH (s:OntologyClass {uri: $input_uri})-[r]->(o:OntologyClass {uri: $output_uri})
-WHERE r.iri = $verb_iri AND r._tool_urn = $tool_urn
-RETURN r.endpoint_url AS endpoint_url, r.provider AS provider,
-       r.timeout_s AS timeout_s
-LIMIT 1
-"""
+#: What the Neo4j half reads back off the edge it wrote, and reports in the saga's `probe`. Every
+#: name is always a key of the report: a field the edge does not carry reads `None`, as the probe's
+#: own Cypher used to return it, though `edge_payloads` leaves it out of the payload.
+_PROBE_EDGE_FIELDS = ("endpoint_url", "provider", "timeout_s")
 
 
 def probe_both_stores(
@@ -1248,22 +1288,34 @@ def probe_both_stores(
     store is missing the row — that's the "saga claims success but the
     substrate disagrees" failure mode the read-back probe exists to
     catch BEFORE returning 200 to the caller.
+
+    THE NEO4J HALF READS THROUGH THE WRITER THAT WROTE THE EDGE: `edge_payloads` on the
+    predicate-edge family, under the edge's whole identity `(subject, verb, object, key)`, as the
+    registrar's delegate (`registrar_initiator`), as the Weaviate half reads. It matches the
+    relationship type the write creates and the compensation deletes. A read that could not be
+    asked (`unreachable`, `failed`) RAISES, as the driver's own exception used to, and the saga's
+    step retries it; only `empty` is "the read-back disagrees".
     """
     # Neo4j side
-    with driver.session() as session:
-        n_rec = session.run(
-            _PROBE_NEO4J_CYPHER,
-            input_uri=input_uri,
-            output_uri=output_uri,
-            verb_iri=verb_iri,
-            tool_urn=tool_urn,
-        ).single()
-    if n_rec is None:
-        raise RuntimeError(
+    who = registrar_initiator()
+    scope = EdgeIdentityFilter(subject=input_uri, verb=verb_iri, object=output_uri, key=tool_urn)
+    with _reading_back("graph"):
+        read = _writer(driver, PREDICATE_EDGE_FAMILY).edge_payloads(
+            who, identity_filter=scope, fields=list(_PROBE_EDGE_FIELDS),
+        )
+        if read.outcome not in ("answered", "empty"):
+            raise RegistrarStoreRefused(
+                "probe_both_stores(neo4j read-back)", outcome=read.outcome, detail=read.detail,
+                context={"verb_iri": verb_iri, "tool_urn": tool_urn},
+            )
+    rows = list(read.rows) if read.outcome == "answered" else []
+    if not rows:
+        raise RegistrationNotReadBack(
             f"probe_both_stores: Neo4j has no edge for "
             f"({input_uri})-[{verb_iri} tool_urn={tool_urn}]->({output_uri}). "
             f"The merge claimed success but the read-back disagrees — saga "
-            f"will compensate."
+            f"will compensate.",
+            store="graph",
         )
 
     # Weaviate side.
@@ -1278,15 +1330,19 @@ def probe_both_stores(
         frontend_version or "",
     )
     # Read through the writer's `has`: the row's existing key is the id (`_predicate_row_id`).
-    if not _predicate_row_exists(weaviate_client, str(deterministic_uuid)):
-        raise RuntimeError(
+    with _reading_back("vector"):
+        there = _predicate_row_exists(weaviate_client, str(deterministic_uuid))
+    if not there:
+        raise RegistrationNotReadBack(
             f"probe_both_stores: Weaviate has no Predicate row for "
             f"verb_iri={verb_iri!r} input_uri={input_uri!r} "
             f"(uuid={deterministic_uuid}). The upsert claimed success "
-            f"but the read-back disagrees — saga will compensate."
+            f"but the read-back disagrees — saga will compensate.",
+            store="vector",
         )
 
+    payload = rows[0]["payload"]
     return {
-        "neo4j": dict(n_rec),
+        "neo4j": {f: payload.get(f) for f in _PROBE_EDGE_FIELDS},
         "weaviate_uuid": str(deterministic_uuid),
     }

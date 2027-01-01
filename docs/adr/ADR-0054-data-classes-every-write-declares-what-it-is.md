@@ -534,7 +534,7 @@ comment says so — and the registrar writes the edges **between nodes it never 
 > figure whose command is not agreed is a figure that will be re-derived into a contradiction.
 
 **THE TEMPTING FALSE POSITIVE, NAMED BECAUSE COUNTING IT INVERTS THE CONCLUSION.**
-`setup/prime_databases.py:535` reads
+`setup/prime_databases.py::prime_neo4j` reads
 `CREATE CONSTRAINT ontology_class_uri_unique … FOR (c:OntologyClass)`. It matches a loose
 `CREATE … :OntologyClass` and it is **schema, not a node write**. Counted, the prime becomes a
 folded producer and the entire external-door conclusion reverses.

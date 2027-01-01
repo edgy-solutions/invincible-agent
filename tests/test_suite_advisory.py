@@ -270,9 +270,11 @@ def test_the_guarded_names_are_the_modules_own_tests():
         assert name in defined, f"{name} is no longer defined in {path}; update _NETPOL_TESTS"
 
 
-def test_no_network_policy_exception_test_is_a_known_red():
-    known = _module().parse_known((_SCRIPT.parent.parent / "tests" / "known_reds.txt").read_text(encoding="utf-8"))
-    assert known, "tests/known_reds.txt parsed to nothing; the seal below would pass on an empty read"
+@pytest.mark.parametrize("list_name", ["known_reds.txt", "known_reds_windows.txt"])
+def test_no_network_policy_exception_test_is_a_known_red(list_name):
+    """Both lists: CI reads the first, and a run on Windows reads the two joined."""
+    known = _module().parse_known((_SCRIPT.parent.parent / "tests" / list_name).read_text(encoding="utf-8"))
+    assert known, f"tests/{list_name} parsed to nothing; the seal below would pass on an empty read"
     assert network_policy_known_reds(known) == []
 
 

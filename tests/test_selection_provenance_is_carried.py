@@ -101,6 +101,10 @@ _PRE_SELECTION_RETURNS = {
         "an abstain is projected deterministically for the same reason: the router declined to "
         "pick a verb, so no capability selection happened to have provenance about"
     ),
+    "_render_router_abstain": (
+        "the router abstained by itself (subject_unknown, instance_not_found, domain_scope_excluded) "
+        "and its sentence is shown as written; no model is called and no selection runs"
+    ),
 }
 
 

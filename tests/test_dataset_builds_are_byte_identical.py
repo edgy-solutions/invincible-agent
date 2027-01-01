@@ -26,7 +26,7 @@ import build_cost_dataset  # noqa: E402
 import build_fin_package  # noqa: E402
 from agent_fleet.finance_agent import main as fmain  # noqa: E402
 from agent_fleet.finance_agent import state_codec  # noqa: E402
-from agent_fleet.finance_agent.seed import build_seed  # noqa: E402
+from agent_fleet.finance_agent.seed import PROGRAM_ID, build_seed  # noqa: E402
 from iagent.canvas_template import load_template, panel_dispatch  # noqa: E402
 
 ALPHA = "notional-customer-alpha"
@@ -47,12 +47,12 @@ def _fin_inputs():
     template = load_template("program_finance")
     panels = []
     for i in range(len(template.panels)):
-        verb, _subject, params = panel_dispatch(template, i, {"program": "NP-MERIDIAN"})
+        verb, _subject, params = panel_dispatch(template, i, {"program": PROGRAM_ID})
         fn = fmain.VERB_TO_FN[verb]
         env = fmain._measure_envelope(fn, dict(params), caller="alice@example.com")
         panels.append({"panel": i, "verb": verb, "fn": fn, "params": dict(params),
                        "artifact_id": env["artifact_id"], "rows": env["rows"]})
-    state_dict = state_codec.state_to_dict(state_codec.narrow(build_seed(), "NP-MERIDIAN"))
+    state_dict = state_codec.state_to_dict(state_codec.narrow(build_seed(), PROGRAM_ID))
     return state_dict, panels
 
 

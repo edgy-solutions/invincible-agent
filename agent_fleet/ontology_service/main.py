@@ -50,6 +50,12 @@ try:
 except IndexError:
     pass  # Running in CNB container — baml_client is already in /workspace/
 
+# Before the generated client: BAML prints every prompt and reply to the service log unless this runs first.
+try:
+    from utils import model_library_log  # noqa: F401
+except ImportError:
+    from agent_fleet.utils import model_library_log  # noqa: F401
+
 from baml_client import b  # noqa: E402  — BAML async client
 from baml_py import AbortController  # noqa: E402
 from baml_py.errors import BamlAbortError, BamlValidationError  # noqa: E402
@@ -320,6 +326,25 @@ import httpx
 #: (ruled 2026-11-19, Q2: "Engine O answers its own provider in-process").
 _SELF_RESOLVE_PROVIDER = "engine_o_sustainment"
 
+# A FAULT CODE, RESOLVED IN THE MAINTENANCE GRAPH (ruled 2026-12-31: Option A, every module that
+# states the code, behind #1031's switch). The matching is `fault_code_provider.py`; the route is
+# `/resolve_fault_code`. With the switch off, nothing is registered and the route answers nothing.
+try:
+    import fault_code_provider as _fc  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.ontology_service import fault_code_provider as _fc
+# A LITERAL, not _fc.PROVIDER: scripts/offered_palette.py reads this registration statically and
+# cannot import the provider module; a test pins the two equal.
+_FAULT_CODE_PROVIDER = "engine_o_maintenance_fault_code"
+_FAULT_CODES_ASKED = os.getenv(_fc.SWITCH)
+FAULT_CODES_RESOLVED = _fc.switched_on(_FAULT_CODES_ASKED)
+print(
+    f"fault codes resolved: {'ON' if FAULT_CODES_RESOLVED else 'OFF'} "
+    f"({'explicit config' if _FAULT_CODES_ASKED is not None else 'DEFAULT (off)'}) "
+    f"[ontology_service: {_fc.SWITCH}]",
+    flush=True,
+)
+
 # ─── ADR-0025 ontology-IRI visibility gate ──────────────────────────────────
 # Filters the OntologyClass candidate pool through Topaz can_view BEFORE BAML
 # classifies (select-from-authorized-set). Single-decider: Topaz decides via the
@@ -334,6 +359,13 @@ TOPAZ_AUTHORIZER_URL = os.getenv("TOPAZ_AUTHORIZER_URL") or os.getenv("TOPAZ_URL
 # invisible, fail-CLOSED; assign everything to compartments → whole ontology
 # secret). THIS is the configurable-default the compartment ruling requires.
 ONTOLOGY_DEFAULT_VISIBILITY = os.getenv("ONTOLOGY_DEFAULT_VISIBILITY", "releasable").lower()
+
+
+#: The 503 of an authorizer that could not be asked about a class, on every route that asks.
+_AUTHORIZER_UNAVAILABLE = {
+    "error": "authorization_unavailable",
+    "message": "the authorizer could not be asked, or its answer could not be read",
+}
 
 
 def _can_view_class(caller_email: str, iri: str) -> bool:
@@ -372,13 +404,10 @@ def _can_view_class(caller_email: str, iri: str) -> bool:
         resp.raise_for_status()
         return decision_answer(resp, "allowed")
     except httpx.HTTPError as e:  # unreachable, a non-2xx or a malformed answer: the outage class, never a "no"
-        logging.warning("ontology can_view unavailable for iri=%s: %r", iri, e)
-        raise HTTPException(status_code=503, detail={
-            "error": "authorization_unavailable",
-            "message": "the authorizer could not be asked, or its answer could not be read",
-        }) from e
+        logging.warning("ontology can_view unavailable for iri=%s: %s", iri, failure(e, "TOPAZ_AUTHORIZER_URL"))
+        raise HTTPException(status_code=503, detail=_AUTHORIZER_UNAVAILABLE) from e
     except Exception as e:  # noqa: BLE001 — fail-closed on any error
-        logging.warning("ontology can_view check failed for iri=%s (fail-closed deny): %s", iri, e)
+        logging.warning("ontology can_view check failed for iri=%s (fail-closed deny): %s", iri, failure(e, "TOPAZ_AUTHORIZER_URL"))
         return False
 
 
@@ -453,14 +482,14 @@ def _directory_check(object_type: str, object_id: str, relation: str, subject_id
         r.raise_for_status()
         return check_answer(r)
     except httpx.HTTPError as e:  # unreachable, a non-2xx or a malformed answer: the outage class, never a "no"
-        logging.warning("%s unavailable %s=%s: %r", relation, object_type, object_id, e)
+        logging.warning("%s unavailable %s=%s: %s", relation, object_type, object_id, failure(e, "TOPAZ_DIRECTORY_URL"))
         raise HTTPException(status_code=503, detail={
             "error": "authorization_unavailable",
             "message": "the authorizer could not be asked, or its answer could not be read",
         }) from e
     except Exception as e:  # noqa: BLE001 — fail-closed on any error
         logging.warning("%s check failed %s=%s caller=%s (fail-closed deny): %s",
-                        relation, object_type, object_id, subject_id, e)
+                        relation, object_type, object_id, subject_id, failure(e, "TOPAZ_DIRECTORY_URL"))
         return False
 
 
@@ -498,6 +527,13 @@ async def _keep_documents_caller_may_read(items, iri_of, memo: dict | None = Non
     return kept
 
 
+def _capability_denied(who: str, capability: str) -> HTTPException:
+    return HTTPException(
+        status_code=403,
+        detail=f"caller {who or 'none'!r} is not authorized (can_invoke) for {capability!r}",
+    )
+
+
 def _require_capability(caller, capability: str, what: str) -> str:
     """Refuse an effect write the caller may not perform, and RECORD the caller either way.
 
@@ -511,10 +547,7 @@ def _require_capability(caller, capability: str, what: str) -> str:
     if not _can_invoke_capability(who, capability):
         logging.warning("effect write REFUSED: %s caller=%s capability=%s",
                         what, who or "none", capability)
-        raise HTTPException(
-            status_code=403,
-            detail=f"caller {who or 'none'!r} is not authorized (can_invoke) for {capability!r}",
-        )
+        raise _capability_denied(who, capability)
     logging.info("effect write allowed: %s caller=%s capability=%s", what, who or "none", capability)
     return who or "none"
 
@@ -551,6 +584,16 @@ try:
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.utils.mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS
     from agent_fleet.utils.mesh_graph import Neo4jGraph
+# A failed read or call: a fixed reason to the caller, type and hash to the log, never its message.
+try:
+    from utils.failure_text import (  # type: ignore[no-redef]
+        STORE_ERROR, failure, failure_reason, read_failure, read_reason, sha8)
+    from utils.uncaught import UncaughtFailure  # type: ignore[no-redef]
+except ImportError:
+    from agent_fleet.utils.failure_text import (
+        STORE_ERROR, failure, failure_reason, read_failure, read_reason, sha8)
+    from agent_fleet.utils.uncaught import UncaughtFailure
+_failure_log = logging.getLogger(__name__)
 
 
 def _jena_ontology_post(url: str, *, data: dict, headers: dict):
@@ -582,12 +625,18 @@ def _jena_client() -> httpx.AsyncClient:
     waiting for the first deployment to point `externalFuseki.url` at an https endpoint, where
     it would have disabled verification silently and nothing would have gone red.
     """
+    return httpx.AsyncClient(timeout=5.0, auth=_jena_auth())
+
+
+def _jena_auth():
+    """The store's credential from the posture, or a 503 that names what the deployment did not set.
+    The reads' client and the SDK writer both take it from here."""
     if _JENA.missing:
         raise HTTPException(
             status_code=503,
             detail=f"deploy fault: Jena endpoint configured but {', '.join(_JENA.missing)} is not set",
         )
-    return httpx.AsyncClient(timeout=5.0, auth=_JENA.auth)
+    return _JENA.auth
 
 
 _LOCAL_GRAPH = None
@@ -785,6 +834,10 @@ async def execute_sparql(
     listed domain's two graphs (vocabulary + instances) rather than one domain's pair. Passing
     only `domain` (the pre-existing call shape) is untouched byte-for-byte: `domains=None`/`[]`
     falls straight back to the single-domain path below.
+
+    A NAME THAT WAS SENT IS NEVER REPLACED. One that is blank, or has no letter or digit in it, names
+    no graph: beside a real name it is dropped, and alone it returns `[]` with no store asked (saf,
+    2026-12-25). `domain` left out, or None, is the documented default.
     """
     # Scope to the named graph the reproducible ingest actually writes:
     # doc-tools ontology_assets.py PUTs each domain's ontology to
@@ -816,11 +869,14 @@ async def execute_sparql(
     # `domains` extends this same union across MULTIPLE domains in one query (e.g. the caller's
     # domain plus MESH) — each domain sanitised the SAME way `domain` always was, so a caller
     # passing one name via either parameter gets byte-identical graph scoping.
-    _dom_list = [d for d in (domains or []) if d] or [domain or "MAINTENANCE"]
+    _dom_list = list(domains or []) or ["MAINTENANCE" if domain is None else domain]
     _sanitised_doms = [
-        "".join(c for c in (d or "") if c.isalnum() or c == "_") or "MAINTENANCE"
-        for d in _dom_list
+        "".join(c for c in d if c.isalnum() or c == "_")
+        for d in _dom_list if any(c.isalnum() for c in d or "")
     ]
+    if not _sanitised_doms:
+        print("[Engine O] execute_sparql: not read, reason=blank_domains")
+        return []
     _graph_uris: list[str] = []
     for _d in _sanitised_doms:
         _graph_uris.append(f"<http://internal/{_d}>")
@@ -854,10 +910,11 @@ async def execute_sparql(
                 scoped_query = scoped_query[:last_brace_idx] + "} }" + scoped_query[last_brace_idx+1:]
 
     attempts: list[StoreAttempt] = []
+    jena_reason = None  # goes on the refusal: a word, so the driver's message is in no traceback
 
     # 🚀 PATH A: Apache Jena Fuseki via HTTP
     if not _JENA_ENDPOINT:
-        attempts.append(StoreAttempt("jena", declared=False, error="JENA_QUERY_ENDPOINT unset"))
+        attempts.append(StoreAttempt("jena", declared=False, error="JENA_SPARQL_ENDPOINT unset"))
     else:
         try:
             async with _jena_client() as client:
@@ -876,8 +933,10 @@ async def execute_sparql(
                 # cannot serve anyone. Now it is recorded as the failure it is.
                 attempts.append(StoreAttempt("jena", status=resp.status_code,
                                              error=f"HTTP {resp.status_code}"))
+                jena_reason = STORE_ERROR
         except Exception as e:  # noqa: BLE001
-            attempts.append(StoreAttempt("jena", error=f"{type(e).__name__}: {e}"))
+            jena_reason = failure_reason(e)
+            attempts.append(StoreAttempt("jena", error=failure(e, "JENA_SPARQL_ENDPOINT")))
 
     # 🐢 PATH B: Local rdflib Fallback
     #
@@ -903,12 +962,16 @@ async def execute_sparql(
                 for row in rows
             ]))
         except Exception as e:  # noqa: BLE001
-            attempts.append(StoreAttempt("rdflib", error=f"{type(e).__name__}: {e}"))
+            attempts.append(StoreAttempt("rdflib", error=failure(e)))
 
     # A REFUSAL, NEVER A CONFIDENT ZERO. `empty` still returns `[]` — that is the case `[]` always
     # meant correctly — but a store that could not be asked now raises instead of agreeing that
     # nothing matched. See `read_outcome` and tests/test_an_outage_is_not_an_empty_answer.py.
-    return rows_or_refuse(outcome(attempts, what="execute_sparql"), what="execute_sparql")
+    try:
+        return rows_or_refuse(outcome(attempts, what="execute_sparql"), what="execute_sparql")
+    except SubstrateUnavailable as refused:
+        refused.failure_reason = jena_reason
+        raise refused from None
 
 
 async def _get_active_ontology_classes(domain: str = "MAINTENANCE") -> str:
@@ -966,7 +1029,7 @@ async def _check_jena_populated():
         else:
             print("[ontology-service] WARNING: Jena dataset appears empty. Please run the setup script.")
     except Exception as e:
-        print(f"[ontology-service] Error checking Jena dataset: {e}")
+        print(f"[ontology-service] Error checking Jena dataset: {failure(e, 'JENA_SPARQL_ENDPOINT')}")
 
 
 def _mesh_registration():
@@ -1022,11 +1085,11 @@ async def lifespan(app: FastAPI):
         _NEO4J_DRIVER = GraphDatabase.driver(_NEO4J_URI, auth=(_NEO4J_USER, _NEO4J_PASSWORD))
         probe = Neo4jGraph(driver=_NEO4J_DRIVER).store_answers()
         if probe.outcome == "answered":
-            print(f"[ontology-service] Connected to Neo4j at {_NEO4J_URI}")
+            print("[ontology-service] Connected to Neo4j (NEO4J_URI)")
         else:
-            print(f"[ontology-service] FAILED to connect to Neo4j: {probe.detail}")
+            print(f"[ontology-service] FAILED to connect to Neo4j: Neo4jGraph {read_failure(probe, 'NEO4J_URI')}")
     except Exception as e:
-        print(f"[ontology-service] FAILED to connect to Neo4j: {e}")
+        print(f"[ontology-service] FAILED to connect to Neo4j: {failure(e, 'NEO4J_URI')}")
 
     # Register engine-o as the SUSTAINMENT mesh:resolveInstance provider (Recipe v2 pattern, mirrors
     # Engine D). engine-o owns the SUSTAINMENT_INSTANCES graph, so it self-hosts /resolve_instance
@@ -1075,7 +1138,46 @@ async def lifespan(app: FastAPI):
             _register_resolve_instance,
         )
     except Exception as e:  # noqa: BLE001
-        print(f"[ontology-service] pcn mesh:resolveInstance registration failed: {e}")
+        print(f"[ontology-service] pcn mesh:resolveInstance registration failed: {failure(e)}")
+
+    # THE MAINTENANCE FAULT-CODE PROVIDER, only with the switch on (Q3): off registers nothing, so
+    # the live store gains no edge until a roll with the switch on. Gated on Jena like the one above.
+    if FAULT_CODES_RESOLVED:
+        try:
+            _fc_endpoint = os.getenv(
+                "ONTOLOGY_SVC_SELF_URL", "http://iagent-engine-o:8084"
+            ).rstrip("/") + "/resolve_fault_code"
+
+            def _register_resolve_fault_code():
+                mr.register_engine_to_mesh(
+                    mint=mr.engine_mint(client_id="iagent-engine-o", secret_env="ENGINE_O_CLIENT_SECRET"),
+                    name="engine_o_maintenance_resolve_fault_code",
+                    description=(
+                        "Resolves a fault code to the data modules in the MAINTENANCE graph that state "
+                        "it, by exact match on the code with whitespace runs collapsed. Returns only "
+                        "modules the caller may read. An empty list is a first-class answer."
+                    ),
+                    verb="mesh:resolveInstance",
+                    capability="entity-resolution",
+                    input_uri="http://invincible-agent/mesh#InstanceIdentifier",
+                    output_uri="http://invincible-agent/mesh#InstanceResolution",
+                    endpoint_url=_fc_endpoint,
+                    owner_persona="OPS_OPERATOR",
+                    domains=["MAINTENANCE"],  # == _fc.DOMAIN; a literal for the static reader
+                    cost_class="fast",
+                    requires_human_approval=False,
+                    provider=_FAULT_CODE_PROVIDER,
+                    timeout_s=5.0,
+                )
+                print(f"[ontology-service] registered MAINTENANCE fault-code provider -> {_fc_endpoint}")
+
+            mr.when_stores_answer(
+                "engine_o_maintenance_resolve_fault_code:stores",
+                {"jena": _jena_answers} if _JENA_ENDPOINT else {},
+                _register_resolve_fault_code,
+            )
+        except Exception as e:  # noqa: BLE001
+            print(f"[ontology-service] fault-code mesh:resolveInstance registration failed: {failure(e)}")
 
     # THE SUSTAINMENT READ "which parts does <notice> affect" (notice_parts.py). Registered on the
     # PARENT class so PCN and PDN both reach it by subClassOf, the same as proposeDisposition — the
@@ -1131,7 +1233,7 @@ async def lifespan(app: FastAPI):
             _register_notice_parts,
         )
     except Exception as e:  # noqa: BLE001
-        print(f"[ontology-service] {_notice_parts.VERB} registration failed: {e}")
+        print(f"[ontology-service] {_notice_parts.VERB} registration failed: {failure(e)}")
 
     # THE SUSTAINMENT READ "where is this part used" (where_used.py). Reads one repository
     # dataset, so it is gated on that dataset loading: the store it reads.
@@ -1190,7 +1292,7 @@ async def lifespan(app: FastAPI):
             _register_where_used,
         )
     except Exception as e:  # noqa: BLE001
-        print(f"[ontology-service] {_where_used.VERB} registration failed: {e}")
+        print(f"[ontology-service] {_where_used.VERB} registration failed: {failure(e)}")
 
     await _check_jena_populated()
     yield
@@ -1231,6 +1333,11 @@ try:
     from agent_fleet.ontology_service import not_offered as _not_offered
 except ImportError:  # pragma: no cover - flattened runtime has no `agent_fleet` package
     import not_offered as _not_offered  # type: ignore[no-redef]
+
+try:
+    from agent_fleet.ontology_service import action_narrowing as _action_narrowing
+except ImportError:  # pragma: no cover - flattened runtime has no `agent_fleet` package
+    import action_narrowing as _action_narrowing  # type: ignore[no-redef]
 
 try:
     from agent_fleet.ontology_service import where_used as _where_used
@@ -1381,6 +1488,7 @@ async def _bound(request, *, route: str, email_field: str | None = "user_email",
 
 from iagent_mesh.transport_auth import announce as _announce_transport_auth
 from iagent_mesh.transport_auth import app_docs_kwargs as _docs_kwargs
+from iagent_mesh.transport_auth import caller_for_log as _caller_for_log
 from iagent_mesh.transport_auth import make_transport_auth_dependency as _transport_auth
 from iagent_mesh import Initiator
 from iagent_mesh import ResolveInstanceRequest as _SdkResolveInstanceRequest
@@ -1430,6 +1538,16 @@ async def _telemetry_join(request: Request, call_next):
     ), name="engine-o " + request.url.path,
         parent_span_id=request.headers.get("X-Parent-Span-Id")):
         return await call_next(request)
+
+
+# LAST, so it is outermost: an exception no route caught is logged without its message.
+app.add_middleware(UncaughtFailure, log=_failure_log, engine="Engine O")
+
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
 
 
 # ---------------------------------------------------------------------------
@@ -1694,6 +1812,11 @@ class SearchPredicatesResponse(BaseModel):
     reason: str | None = None
 
 
+#: What `class_scan_scope_domains` returns for a caller that sent only blank domain names. It is
+#: a list with one blank name, so it stays apart from `[]`, a caller that sent no scope at all.
+_BLANK_SCOPE = ("",)
+
+
 def class_scan_scope_domains(
     domains: list[str] | None, domain: str | None
 ) -> list[str]:
@@ -1720,14 +1843,17 @@ def class_scan_scope_domains(
     `["MESH"]`, and passing that through would NARROW a whole-index read to MESH alone — a
     regression wearing the fix's clothes. Empty in, empty out: the caller who scoped to nothing
     is asking for everything, and MESH is already inside everything.
+
+    ⚠ A BLANK SCOPE IS NOT A MISSING ONE (saf, 2026-12-25: a blank domain never widens a read).
+    A caller that sent only blank names gets `_BLANK_SCOPE` back, which both searches answer as
+    no match. It is never stripped into `[]`, because `[]` reads the whole index.
     """
-    scope: list[str] = []
-    if domains:
-        scope = [d.upper() for d in domains if d]
-    elif domain:
-        scope = [domain.upper()]
-    if not scope:
+    sent = list(domains) if domains else [] if domain is None else [domain]
+    if not sent:
         return []
+    scope = [d.strip().upper() for d in sent if d and d.strip()]
+    if not scope:
+        return list(_BLANK_SCOPE)
     return [d.upper() for d in cold_start_fallback_domains(scope, None)]
 
 
@@ -1765,8 +1891,8 @@ def _weaviate_hybrid_search_sync(
     the listed domains — entitlement-list scoping where the candidate
     pool spans every domain the user IS entitled to, and the LLM picks
     the best across the union (query-driven). When `domains` is empty
-    or None, falls back to `domain` for backward compat. When BOTH are
-    empty, no filter is applied.
+    or None, falls back to `domain` for backward compat. When NEITHER is
+    given, no filter is applied. Only blank names given: no search, no rows.
 
     If the OntologyClass collection has no vectors stored (e.g. the
     ingest pipeline hasn't been re-run since this change), Weaviate's
@@ -1776,17 +1902,19 @@ def _weaviate_hybrid_search_sync(
     """
     if not _WEAVIATE_CLIENT:
         return [], None
+    # Resolve which domains the filter spans. List supersedes
+    # single-string per the routing_domain lock fix (2026-06-28), and MESH rides along
+    # whenever the caller scoped at all — see `class_scan_scope_domains`, which is where
+    # that rule lives so a seal can call it instead of mirroring it.
+    scope_domains: list[str] = class_scan_scope_domains(domains, domain)
+    if scope_domains == list(_BLANK_SCOPE):
+        logging.warning("[Engine O] class pool: not searched, reason=blank_domains")
+        return [], None
     if not _WEAVIATE_CLIENT.collections.exists("OntologyClass"):
         return [], None
     mode = "hybrid"
     try:
         collection = _WEAVIATE_CLIENT.collections.get("OntologyClass")
-        # Resolve which domains the filter spans. List supersedes
-        # single-string per the routing_domain lock fix (2026-06-28), and MESH rides along
-        # whenever the caller scoped at all — see `class_scan_scope_domains`, which is where
-        # that rule lives so a seal can call it instead of mirroring it.
-        scope_domains: list[str] = class_scan_scope_domains(domains, domain)
-
         if len(scope_domains) == 0:
             filters = None
         elif len(scope_domains) == 1:
@@ -1800,7 +1928,7 @@ def _weaviate_hybrid_search_sync(
             # Embedding gateway is down or misconfigured — fall back to
             # BM25 so /resolve stays available. Surfaces as reduced
             # routing accuracy in observability, not a hard failure.
-            print(f"embed_query failed, falling back to BM25 for OntologyClass: {e}")
+            print(f"embed_query failed, falling back to BM25 for OntologyClass: {failure(e, 'LLM_BASE_URL')}")
             # AND SAY SO IN THE RETURN. The print above is the whole reason the fleet could run
             # sixty-seven days BM25-only without noticing: a degradation announced only to stdout
             # is announced to nobody who has to decide anything.
@@ -1850,13 +1978,13 @@ def _weaviate_hybrid_search_sync(
         # An empty RESULT still means cold start and still takes that path. Only the FAILURE is
         # separated out, which is the entire distinction: ADR-0009 makes Weaviate required routing
         # infrastructure and requires a 503 "rather than silently degrading".
-        logging.error("Weaviate OntologyClass search failed: %s", e)
+        logging.error("Weaviate OntologyClass search failed: %s", failure(e, "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"))
         raise HTTPException(
             status_code=503,
             detail=(
                 "Weaviate OntologyClass search failed — routing cannot proceed. This is a "
                 "substrate failure, not an empty result; an empty result is a cold start and is "
-                f"served from the graph instead. Cause: {e}"
+                f"served from the graph instead. Reason: {failure_reason(e)}"
             ),
         ) from e
 
@@ -1961,13 +2089,13 @@ def _class_pool_via_mesh_sync(
     if result.outcome in ("failed", "unreachable"):
         # See point 2 above. An EMPTY result still means cold start and still takes that path;
         # only the FAILURE is separated out, which is the entire distinction ADR-0009 asks for.
-        logging.error("Weaviate OntologyClass search failed (mesh arm): %s", result.detail)
+        logging.error("Weaviate OntologyClass search failed (mesh arm): WeaviateVectors %s", read_failure(result, "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"))
         raise HTTPException(
             status_code=503,
             detail=(
                 "Weaviate OntologyClass search failed — routing cannot proceed. This is a "
                 "substrate failure, not an empty result; an empty result is a cold start and is "
-                f"served from the graph instead. Cause: {result.detail}"
+                f"served from the graph instead. Reason: {read_reason(result)}"
             ),
         )
 
@@ -2207,11 +2335,39 @@ def _predicate_ranked(rows: list[dict]) -> list[dict]:
 _COMPAT_RECALL_CEILING = 1000
 
 
+def _predicate_scope(entitled_domains: list[str]):
+    """The domain filter for a Predicate read, or None for an unscoped caller.
+
+    It keeps predicates that declare a domain the caller is entitled to, and those that declare none
+    (domain-agnostic engines, e.g. Engine A's fallback path).
+    """
+    if not entitled_domains:
+        return None
+    return wvc.query.Filter.any_of([
+        wvc.query.Filter.by_property("domains").contains_any(entitled_domains),
+        # Weaviate v4 rejects `.equal([])` ("Filtering on empty lists is not supported"), so an
+        # empty domains array is matched by its length.
+        wvc.query.Filter.by_property("domains", length=True).equal(0),
+    ])
+
+
+def _question_vector(query: str) -> list[float] | None:
+    """The question's embedding, or None when the gateway fails: the search is then BM25 only."""
+    try:
+        return embed_query(query)
+    except Exception as e:
+        print(f"embed_query failed, falling back to BM25 for Predicate: {failure(e, 'LLM_BASE_URL')}")
+        return None
+
+
 def _predicate_hybrid_search_sync(
     query: str,
     entitled_domains: list[str],
     limit: int,
     verb_iris: list[str] | None = None,
+    without: list | None = None,
+    vector=(),
+    renderers: bool = False,
 ) -> list[dict]:
     """Blocking Weaviate hybrid search over the Predicate collection.
 
@@ -2225,6 +2381,16 @@ def _predicate_hybrid_search_sync(
     entitled_domains AND we want to keep domain-agnostic predicates too
     (r.domains == []). We express that as an OR of two filters; if neither
     branch matches, the candidate is dropped.
+
+    ``without`` holds object ids to leave out. They are left out by the query, so they take no
+    place under ``limit`` and no part in the scores, which are relative to the rows returned. When
+    it is given, even empty, each row carries its ``id``.
+
+    ``vector`` is the question's embedding, or None if the gateway failed. Left out, it is
+    asked for here.
+
+    ``renderers`` keeps the renderer rows. The listing asks for them, because a renderer takes a
+    place and shapes the scores like a verb.
     """
     if not _WEAVIATE_CLIENT:
         return []
@@ -2233,22 +2399,7 @@ def _predicate_hybrid_search_sync(
             return []
         collection = _WEAVIATE_CLIENT.collections.get(_PREDICATE_COLLECTION)
 
-        # Build domain filter: pass through everything when entitled_domains
-        # is empty (unscoped caller); otherwise keep predicates that either
-        # declare a domain we're entitled to OR declare no domains at all
-        # (domain-agnostic engines, e.g. Engine A's fallback path).
-        filters = None
-        if entitled_domains:
-            # Weaviate v4 Filter: contains_any over domains list, OR
-            # is_null=True (the collection writes empty lists, not nulls,
-            # so we use len == 0 by checking against an empty-array equal).
-            filters = wvc.query.Filter.any_of([
-                wvc.query.Filter.by_property("domains").contains_any(entitled_domains),
-                # Match domain-agnostic predicates (empty domains array).
-                # Weaviate v4 rejects `.equal([])` ("Filtering on empty lists
-                # is not supported") — use length filter instead.
-                wvc.query.Filter.by_property("domains", length=True).equal(0),
-            ])
+        filters = _predicate_scope(entitled_domains)
 
         # THE COMPAT SET IS APPLIED BEFORE THE LIMIT, NOT AFTER IT.
         #
@@ -2273,6 +2424,13 @@ def _predicate_hybrid_search_sync(
                 else wvc.query.Filter.all_of([filters, compat_filter])
             )
             limit = max(limit, _COMPAT_RECALL_CEILING)
+        if without:
+            # By id, one by one: `input_uri` is WORD-tokenized, so a filter on it would also leave
+            # out a class whose IRI merely contains the withheld one's words.
+            filters = wvc.query.Filter.all_of([
+                *([] if filters is None else [filters]),
+                *(wvc.query.Filter.by_id().not_equal(i) for i in without),
+            ])
 
         # Hybrid: compute the query vector via embed_query() and hand it to
         # Weaviate explicitly. No text2vec module on the cluster — code owns
@@ -2299,10 +2457,8 @@ def _predicate_hybrid_search_sync(
         # from true to false and have anyone notice.
         #
         # Fixed 2026-08-24; coverage verified non-zero on the running pod.
-        try:
-            query_vector = embed_query(query)
-        except Exception as e:
-            print(f"embed_query failed, falling back to BM25 for Predicate: {e}")
+        query_vector = _question_vector(query) if vector == () else vector
+        if query_vector is None:
             response = collection.query.bm25(
                 query=query,
                 limit=limit,
@@ -2331,8 +2487,10 @@ def _predicate_hybrid_search_sync(
             # shared function take a driver object from one caller and a plain float from the other.
             # What both arms genuinely have in common is (properties, score) and nothing above it.
             row = _predicate_row(query, obj.properties, score)
+            if without is not None:
+                row["id"] = obj.uuid
             # A renderer (a `mesh:rendersAs` row) has no endpoint and is not a routable verb.
-            if row["endpoint"]:
+            if renderers or row["endpoint"]:
                 out.append(row)
         return _predicate_ranked(out)
     except Exception as e:
@@ -2346,14 +2504,28 @@ def _predicate_hybrid_search_sync(
         # frame down, answered with an empty success.
         #
         # An empty list from here means NO PREDICATE MATCHED, and that is now its only meaning.
-        logging.error("[ontology-service] Predicate hybrid search failed: %s", e)
+        logging.error("[ontology-service] Predicate hybrid search failed: %s", failure(e, "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"))
         raise HTTPException(
             status_code=503,
             detail=(
                 "Weaviate Predicate search failed — routing cannot proceed. This is a substrate "
-                f"failure, not an empty candidate set. Cause: {e}"
+                f"failure, not an empty candidate set. Reason: {failure_reason(e)}"
             ),
         ) from e
+
+
+def _require_a_person_for_the_mesh_arm(user_email: str) -> None:
+    """400 for a verb search by the mesh arm that names nobody."""
+    if not (user_email or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "ONTOLOGY_CLASS_POOL_VIA_MESH is on and this request carries no user_email. The "
+                "mesh read is attributed to a person or it is not made: a blank subject is "
+                "provenance nobody can be asked about. Thread identity to /search_predicates and "
+                "/classify_predicate, or run with the flag off."
+            ),
+        )
 
 
 def _predicate_pool_via_mesh_sync(
@@ -2413,16 +2585,7 @@ def _predicate_pool_via_mesh_sync(
     if not _WEAVIATE_CLIENT:
         return []
 
-    if not (user_email or "").strip():
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "ONTOLOGY_CLASS_POOL_VIA_MESH is on and this request carries no user_email. The "
-                "mesh read is attributed to a person or it is not made: a blank subject is "
-                "provenance nobody can be asked about. Thread identity to /search_predicates and "
-                "/classify_predicate, or run with the flag off."
-            ),
-        )
+    _require_a_person_for_the_mesh_arm(user_email)
 
     impl = WeaviateVectors(
         client=_WEAVIATE_CLIENT,
@@ -2450,13 +2613,14 @@ def _predicate_pool_via_mesh_sync(
         # See point 3 above. An EMPTY result still means "no predicate matched" and still returns
         # `[]`; only the FAILURE is separated out.
         logging.error(
-            "[ontology-service] Predicate hybrid search failed (mesh arm): %s", result.detail
+            "[ontology-service] Predicate hybrid search failed (mesh arm): WeaviateVectors %s",
+            read_failure(result, "WEAVIATE_HTTP_HOST", "WEAVIATE_GRPC_HOST"),
         )
         raise HTTPException(
             status_code=503,
             detail=(
                 "Weaviate Predicate search failed — routing cannot proceed. This is a substrate "
-                f"failure, not an empty candidate set. Cause: {result.detail}"
+                f"failure, not an empty candidate set. Reason: {read_reason(result)}"
             ),
         )
 
@@ -2470,9 +2634,67 @@ def _predicate_pool_via_mesh_sync(
     )
 
 
+def _predicate_registrations_sync(
+    query: str, entitled_domains: list[str], verb_iris: list[str] | None = None, vector=(),
+    renderers: bool = False,
+) -> list[dict]:
+    """Every verb registration in scope that a search for `query`, among `verb_iris` when given, can
+    return, with its `id`; and every renderer's, with `renderers`. Blocking.
+
+    It is that search with a limit of `_COMPAT_RECALL_CEILING` rows. Below it a poor match comes late,
+    it is not left out. A scope that holds more is cut there, and a warning says so. The caller then
+    cannot leave out what it was not told of, so its last check cuts it: a reply can be shorter than
+    the verbs the store holds for this caller, or empty. It never holds a withheld one.
+    """
+    rows = _predicate_hybrid_search_sync(
+        query, entitled_domains, _COMPAT_RECALL_CEILING, verb_iris, [], vector, renderers)
+    if len(rows) >= _COMPAT_RECALL_CEILING:
+        logging.warning("[ontology-service] the Predicate listing is full: %d row(s) at a limit of %d",
+                        len(rows), _COMPAT_RECALL_CEILING)
+    # Not cut to `verb_iris`: their filter is a token match and may admit another verb, and a search
+    # that is to leave a withheld one out has to be told of it.
+    return rows
+
+
+def _require_predicate_collection_sync(user_email: str) -> None:
+    """503 unless the Predicate collection is there to search. Blocking; call via a thread.
+
+    ADR-0009: Weaviate is required routing infrastructure, so an absent collection is an outage and
+    never "no predicate matched". Asked through `MeshVectors.collection_present`, on the caller's
+    behalf. A store that raises was an uncaught 500 here; it is the 503 the route documents.
+
+    A CALLER WHO NAMES NOBODY IS ASKED FOR DIRECTLY, as before, and their replies do not change.
+    The reader takes a person, and nobody is not one. Letting them past unasked would answer "no
+    predicate matched" over a store with nothing to search (saf, 2026-12-24). The direct call goes
+    when there is a read engine O may make as itself.
+    """
+    if _WEAVIATE_CLIENT and not (user_email or "").strip():
+        if _WEAVIATE_CLIENT.collections.exists(_PREDICATE_COLLECTION):
+            return
+    elif _WEAVIATE_CLIENT:
+        result = WeaviateVectors(
+            client=_WEAVIATE_CLIENT, embed=observe_query_embedding,
+            filters=wvc.query.Filter, metadata=wvc.query.MetadataQuery,
+        ).collection_present(Initiator(subject=user_email, kind="person"),
+                             collection=_PREDICATE_COLLECTION)
+        if result.outcome == "answered":
+            return
+        if result.outcome != "empty":
+            logging.error("[ontology-service] the Predicate collection could not be asked for: %s",
+                          result.outcome)
+    raise HTTPException(
+        status_code=503,
+        detail=(
+            "Weaviate Predicate collection is unavailable. Routing "
+            "cannot proceed until doc-tools has synced at least one "
+            "registered engine."
+        ),
+    )
+
+
 async def predicate_hybrid_search(
     query: str, entitled_domains: list[str], limit: int = 10, user_email: str = "",
-    verb_iris: list[str] | None = None,
+    verb_iris: list[str] | None = None, without: list | None = None, vector=(),
 ) -> list[dict]:
     """Async wrapper for the predicate hybrid search — and the second migrated route's FORK.
 
@@ -2498,12 +2720,16 @@ async def predicate_hybrid_search(
     # that restricts a field to a set. Sending the call to the mesh arm anyway would re-open that
     # defect with the flag on; forking it here keeps the fix and leaves the gap with the SDK, which
     # is where it was reported. The mesh arm serves the unscoped call only.
-    if ONTOLOGY_CLASS_POOL_VIA_MESH and not verb_iris:
+    #
+    # So does every call with agentic auth on, for the same reason: such a call may leave rows out
+    # (`without`, object ids), and `nominate` cannot be told which. That holds when there are none to
+    # leave out, too: the arm must not depend on what was withheld (saf, 2026-12-25).
+    if ONTOLOGY_CLASS_POOL_VIA_MESH and not ENABLE_AGENTIC_AUTH and not verb_iris:
         return await asyncio.to_thread(
             _predicate_pool_via_mesh_sync, query, entitled_domains, limit, user_email
         )
     return await asyncio.to_thread(
-        _predicate_hybrid_search_sync, query, entitled_domains, limit, verb_iris
+        _predicate_hybrid_search_sync, query, entitled_domains, limit, verb_iris, without, vector
     )
 
 
@@ -2690,16 +2916,14 @@ def _discover_enumerate_providers(user_email: str, refresh: bool = False) -> Mes
         driver=_NEO4J_DRIVER, providers_subject_uri=_ENUMERATE_SUBJECT,
     ).providers_for(Initiator(subject=user_email, kind="person"), _ENUMERATE_VERB)
     if read.outcome in ("failed", "unreachable"):
-        # "<exception type>: <message>", under this lookup's own name rather than the adapter's.
-        reason = (read.detail or "").removeprefix("providers_for: ")
         # **THE LOG ALREADY KNEW AND THE RETURN VALUE COULD NOT SAY.** This printed "no providers
         # this call" and returned `[]`, which the caller rendered as "no provider is registered" —
         # a confident claim about the REGISTRY made from an OUTAGE. The caller is careful about
         # exactly this distinction one level down (it counts an unreachable provider apart from a
         # provider that answered empty); it was handed a `[]` that could not carry it.
-        print(f"[Engine O] enumerate-provider discovery failed ({reason.partition(':')[0]}) — "
+        print(f"[Engine O] enumerate-provider discovery failed (Neo4jGraph {read_failure(read, 'NEO4J_URI')}) — "
               f"the registry could not be READ; this is not an empty registry")
-        return MeshResult.failed(f"enumerate-provider discovery: {reason}")
+        return read
     discovered = []
     for r in read.rows:
         if not r.get("endpoint_url"):
@@ -2852,14 +3076,21 @@ async def _call_resolver(
     if relay_mode == "expired":
         return _outcome("session_expired")
 
-    if provider == _SELF_RESOLVE_PROVIDER:
-        # ENGINE O ANSWERS ITS OWN PROVIDER IN-PROCESS: the handler binds from the SAME request's
-        # verified caller, so no bearer is needed and none leaves the process.
+    if provider in (_SELF_RESOLVE_PROVIDER, _FAULT_CODE_PROVIDER):
+        # ENGINE O ANSWERS ITS OWN PROVIDERS IN-PROCESS: the handler binds from the SAME request's
+        # verified caller, so no bearer is needed and none leaves the process. Each handler is
+        # CALLED BY NAME (not looked up from a table) so the caller censuses can follow it.
         try:
-            result = await resolve_instance(ResolveInstanceRequest(
-                identifier=identifier, query=query, user_email=user_email,
-                entitled_domains=tuple(entitled_domains or ()),
-            ))
+            if provider == _FAULT_CODE_PROVIDER:
+                result = await resolve_fault_code(ResolveInstanceRequest(
+                    identifier=identifier, query=query, user_email=user_email,
+                    entitled_domains=tuple(entitled_domains or ()),
+                ))
+            else:
+                result = await resolve_instance(ResolveInstanceRequest(
+                    identifier=identifier, query=query, user_email=user_email,
+                    entitled_domains=tuple(entitled_domains or ()),
+                ))
         except HTTPException as exc:
             # AN OUTAGE IS NOT A PROVIDER'S MISS. A 5xx here is engine O's own store or PDP
             # failing; folding it into "error" would resolve from the other providers and serve
@@ -2868,11 +3099,11 @@ async def _call_resolver(
             if exc.status_code >= 500:
                 raise
             print(f"mesh:resolveInstance provider {provider!r} (in-process) REFUSED on "
-                  f"identifier={identifier!r}: HTTP {exc.status_code}")
+                  f"identifier sha8={sha8(identifier)}: HTTP {exc.status_code}")
             return _outcome("session_expired" if exc.status_code == 401 else "error")
         except Exception as exc:  # noqa: BLE001 -- no exception escapes the fan-out
             print(f"mesh:resolveInstance provider {provider!r} (in-process) ERRORED on "
-                  f"identifier={identifier!r}: {type(exc).__name__}")
+                  f"identifier sha8={sha8(identifier)}: {type(exc).__name__}")
             return _outcome("error")
         if isinstance(result, JSONResponse):  # the handler's own refusal (expired session)
             return _outcome("session_expired" if result.status_code == 401 else "error")
@@ -2901,16 +3132,17 @@ async def _call_resolver(
         elapsed = time.monotonic() - started
         print(
             f"mesh:resolveInstance provider {provider!r} ({endpoint_url}) "
-            f"EXCEEDED its budget of {budget_s}s on identifier="
-            f"{identifier!r}: {type(exc).__name__} after {elapsed:.2f}s"
+            f"EXCEEDED its budget of {budget_s}s on identifier "
+            f"sha8={sha8(identifier)}: {type(exc).__name__} after {elapsed:.2f}s"
         )
         return _outcome("timeout")
     except Exception as exc:  # noqa: BLE001 — non-timeout failures stay distinct from kept-empty
-        # A call carrying a bearer prints the exception TYPE only: the token appears in no text.
-        detail = type(exc).__name__ if relay_mode == "relay" else f"{type(exc).__name__}: {exc}"
+        # A call carrying a bearer prints the exception TYPE only: no hash of a text that could
+        # name the token.
+        detail = type(exc).__name__ if relay_mode == "relay" else failure(exc)
         print(
             f"mesh:resolveInstance provider {provider!r} ({endpoint_url}) "
-            f"ERRORED on identifier={identifier!r}: {detail}"
+            f"ERRORED on identifier sha8={sha8(identifier)}: {detail}"
         )
         return _outcome("error")
     return _outcome("ok", _parse_resolver_candidates(data.get("candidates"), provider),
@@ -2931,7 +3163,8 @@ async def _call_or_reuse_resolver(
     asker = _asker_key(user_email, entitled_domains, query) if keep_s else None
     key = (resolver.get("provider") or "", resolver.get("endpoint_url", ""), identifier, asker)
     if asker is not None and (kept := _LOOKUP_REPLIES.get(key)) is not None:
-        print(f"mesh:resolveInstance provider {key[0]!r}: reply reused for {identifier!r}")
+        print(f"mesh:resolveInstance provider {key[0]!r}: reply reused for identifier "
+              f"sha8={sha8(identifier)}")
         reused = copy.deepcopy(kept)
         reused.elapsed_s = 0.0
         return reused
@@ -3040,7 +3273,7 @@ async def _resolve_instance(
             "instance_resolved": False,
             "instance_match": "registry_unavailable",
             "instance_n": 0,
-            "instance_detail": discovery.detail or "the resolver registry could not be read",
+            "instance_detail": f"the resolver registry could not be read: {read_reason(discovery)}",
         }
     resolvers = list(discovery.rows)
     if not resolvers:
@@ -3081,8 +3314,8 @@ async def _resolve_instance(
         # fixing one leaves the shape for the next provider that scores a digit.
         if _name.isdigit():
             print(
-                f"mesh:resolveInstance: withholding bare numeric sub-term {_name!r} from "
-                f"{identifier!r} (R-004) — the qualified form is still asked",
+                f"mesh:resolveInstance: withholding bare numeric sub-term sha8={sha8(_name)} from "
+                f"identifier sha8={sha8(identifier)} (R-004) — the qualified form is still asked",
                 flush=True,
             )
         else:
@@ -3178,13 +3411,13 @@ async def _resolve_instance(
     # PN-8802 is safety#SafetyCriticalItem (engine_safety_sustainment) and pcn#Component
     # (engine_o_sustainment); the first is a subclass of the second, so it is one part seen
     # twice, not two readings. The chain is read from the ontology (same reach as
-    # `_CLASS_CHAIN_CYPHER`) ONLY when more than one class is present. A graph failure leaves
+    # `/find_compatible_verbs`) ONLY when more than one class is present. A graph failure leaves
     # `_chains` empty: nothing narrows and today's `ambiguous_in_domain` stands, with the
     # axis status on it saying the read was unavailable.
     _classes = sorted({c.class_uri for c in candidates if c.class_uri})
     _chains, _axis_status, _axis = {}, "not_needed", None
     if len(_classes) > 1:
-        _chains, _axis_status = await _read_class_chains(_classes)
+        _chains, _axis_status = await _read_class_chains(_classes, caller=user_email)
         candidates, _axis = _ir_narrow_to_most_specific(candidates, _chains, identifier)
 
     # TWO IN-DOMAIN CLAIMS ON ONE NOUN IS AN ASK, NOT A PICK. RULED 2026-09-11.
@@ -3225,7 +3458,8 @@ async def _resolve_instance(
     # A refusal that names its competing readings to the caller and not to its own log is
     # still opaque to the person who has to fix it.
     print(
-        f"mesh:resolveInstance fan-out for {identifier!r}: terms={_lookup_terms} "
+        f"mesh:resolveInstance fan-out for identifier sha8={sha8(identifier)}: "
+        f"terms_sha8={[sha8(t) for t in _lookup_terms]} "
         f"candidates={len(candidates)} claimants={sorted(_claimants)} "
         f"subjects={sorted(_subjects)} asked_domains={sorted(_asked)} "
         f"demoted={[d.get('provider') for d in demoted]} "
@@ -3379,6 +3613,25 @@ try:
 except ImportError:
     from agent_fleet.ontology_service.input_declared import input_declared_classes as _input_declared_classes, DEFAULT_MIN_SCORE as _INPUT_DECLARED_DEFAULT
 
+# A request shape is never offered as a subject class (fault d, architect 2026-12-31). Pure logic in a
+# dep-free sibling; the class set is the ontology's, sealed against mesh_system.ttl by a test.
+try:
+    from request_shapes import (  # type: ignore[no-redef]
+        as_request_shape_record as _as_request_shape_record,
+        is_request_shape as _is_request_shape,
+        removed_by_this_rule as _removed_by_request_shape_rule,
+        request_shapes_only_msg as _request_shapes_only_msg,
+        without_request_shapes as _without_request_shapes,
+    )
+except ImportError:
+    from agent_fleet.ontology_service.request_shapes import (
+        as_request_shape_record as _as_request_shape_record,
+        is_request_shape as _is_request_shape,
+        removed_by_this_rule as _removed_by_request_shape_rule,
+        request_shapes_only_msg as _request_shapes_only_msg,
+        without_request_shapes as _without_request_shapes,
+    )
+
 _INPUT_DECLARED_MIN_SCORE = float(os.getenv("INPUT_DECLARED_MIN_SCORE", str(_INPUT_DECLARED_DEFAULT)))
 
 
@@ -3393,13 +3646,41 @@ def _local_name(uri: str) -> str:
     return uri.rsplit("#", 1)[-1].rsplit("/", 1)[-1]
 
 
+#: ENGINE O READING ITS OWN SCHEMA, AS ITSELF (saf's ruling 2, 2026-12-23). The identity is this
+#: engine's own registration identity, fixed here and never taken from a request: these reads fill
+#: answers every caller shares, so a person's name on them would be decorative. What a caller may
+#: SEE is decided where it always was, by the route's own per-class check on what comes back.
+_SCHEMA_READER = Initiator(subject="svc:engine-o", kind="service")
+
+#: The reads made through it, and nothing else. A read of instance data can never be added: the
+#: adapter refuses any name outside the SDK's service-readable list.
+_SCHEMA_READS = ("classes_with_a_verb", "ancestors", "ancestors_batch", "not_offered", "labels_for")
+
+
+def _schema_graph() -> Neo4jGraph:
+    """The one graph that admits `_SCHEMA_READER`. Built over the driver as it is NOW: `lifespan`
+    sets the driver after this module loads."""
+    return Neo4jGraph(driver=_NEO4J_DRIVER, service_reads=_SCHEMA_READS)
+
+
+async def _read_class_labels(uris: list[str]) -> dict[str, str]:
+    """The label of each class in `uris` that has one. The caller asks only for classes it may show.
+
+    A label is only wording: an outage is said once and answers {}, and the caller uses the local name.
+    """
+    read = await asyncio.to_thread(_schema_graph().labels_for, _SCHEMA_READER, uris)
+    if read.outcome in ("failed", "unreachable"):
+        print(f"[Engine O] input-declared label read did not answer ({read.outcome})")
+    return {r["uri"]: r["label"] for r in read.rows}
+
+
 async def _read_unoffered(where: str, effect: str) -> frozenset:
     """The set of not-offered action IRIs. A failed or missing read is empty (and warned once).
 
     The setting only tidies the model's list, it is not a permission, so a failure offers everything.
     """
     unoffered = (
-        await asyncio.to_thread(_not_offered.read_not_offered, _NEO4J_DRIVER)
+        await asyncio.to_thread(_not_offered.read_not_offered, _schema_graph(), _SCHEMA_READER)
         if _NEO4J_DRIVER else None
     )
     if unoffered is None:
@@ -3410,19 +3691,25 @@ async def _read_unoffered(where: str, effect: str) -> frozenset:
 
 
 async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
-    """Classes the question's top verb declares as input, or ([], trace). NEVER raises.
+    """Classes the question's top verb declares as input, or ([], trace). Raises only the 503 of an
+    authorizer that cannot answer.
 
     `domains` is the BOUND grant (the verified caller's, see `_bound`) and `request.user_email` the
     bound subject; the verb recall and the served lookup are scoped by it, by keyword.
 
-    Degrades to today's behaviour on any failure: a failure here must not fail /resolve.
+    Degrades to today's behaviour on any other failure: it must not fail /resolve.
     """
     # Upper-cased as /search_predicates and /classify_predicate do: the incumbent's domain filter is
     # case-sensitive and the mesh arm's is not, so an un-normalised scope makes the two arms differ.
     entitled = [str(d).upper() for d in domains]
     try:
-        rows = await predicate_hybrid_search(
-            request.query, entitled_domains=entitled, limit=10, user_email=request.user_email)
+        # A verb that names a class this caller may not see is not among them: it must not be the top
+        # verb, and the trace, the reply and the prompt must not name it.
+        rows = await _visible_predicate_search(
+            request.query, _ClassView(request.user_email).viewable, route="resolve",
+            entitled_domains=entitled, limit=10, user_email=request.user_email)
+    except _AuthorizerOutage:
+        raise
     except Exception as exc:
         print(f"[Engine O] input-declared verb recall failed ({type(exc).__name__}) - "
               "keeping the recalled pool")
@@ -3449,28 +3736,20 @@ async def _input_declared_pool(request, domains) -> tuple[list[dict], dict]:
         return [], {"reason": "served_lookup_failed", "error": type(exc).__name__}
     if not served:
         return [], _with_dropped({"reason": "served_lookup_empty"}, n_dropped)
-    if ENABLE_AGENTIC_AUTH:
-        def visible(uri):
-            return _can_view_class(request.user_email, uri)
-    else:
-        def visible(uri):
-            return True
-    classes, trace = _input_declared_classes(
-        rows, served=served, visible=visible, floor=_INPUT_DECLARED_MIN_SCORE)
+    classes, trace = _input_declared_classes(rows, served=served, floor=_INPUT_DECLARED_MIN_SCORE)
     trace = _with_dropped(trace, n_dropped)
+    # A verb's declared input may be a request shape (a leftover edge on mesh:DatasetAnalysisRequest,
+    # rev-c's inference for D-1). It describes what the engine accepts, not what the person asks
+    # about, so it is not offered here either (fault d). The three classes under mesh:Request that a
+    # working verb of their own takes (AgentTask, InstanceClass, InstanceIdentifier) are not request
+    # shapes and are offered as any declared input is (ruled 2026-12-31).
+    classes, _shapes = _without_request_shapes(classes)
+    if _shapes:
+        trace = {**trace, "request_shapes_dropped": len(_shapes)}
     if not classes:
         return [], trace
-    labels: dict = {}
-    if _NEO4J_DRIVER is not None:
-        def _read():
-            with _NEO4J_DRIVER.session() as session:
-                return [(r["uri"], r["label"]) for r in session.run(
-                    "MATCH (c:OntologyClass) WHERE c.uri IN $uris RETURN c.uri AS uri, c.label AS label",
-                    uris=[c["uri"] for c in classes])]
-        try:
-            labels = {u: l for u, l in await asyncio.to_thread(_read) if l}
-        except Exception as exc:
-            print(f"[Engine O] input-declared label read failed ({type(exc).__name__})")
+    # `classes` is what `visible` let through, so only labels this caller may see are asked for.
+    labels = await _read_class_labels([c["uri"] for c in classes])
     for c in classes:
         c["label"] = labels.get(c["uri"]) or _local_name(c["uri"])
         c["description"] = f"Declared input of {c['via_verb']}. {c['verb_description']}".strip()
@@ -3501,16 +3780,28 @@ except ImportError:  # pragma: no cover - import path differs by runtime
     )
 
 try:
-    from state_sparql import build_item_state_update as _build_state_update, build_instances_by_property_query as _build_parts_query  # type: ignore[no-redef]
-    from state_sparql import sparql_lit as _sparql_lit  # type: ignore[no-redef]
+    from state_sparql import INSTANCES_GRAPH as _INSTANCES_GRAPH, item_state_statements as _item_state_statements  # type: ignore[no-redef]
+    from state_sparql import build_instances_by_property_query as _build_parts_query, sparql_lit as _sparql_lit  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
-    from agent_fleet.ontology_service.state_sparql import build_item_state_update as _build_state_update, build_instances_by_property_query as _build_parts_query
-    from agent_fleet.ontology_service.state_sparql import sparql_lit as _sparql_lit
+    from agent_fleet.ontology_service.state_sparql import INSTANCES_GRAPH as _INSTANCES_GRAPH, item_state_statements as _item_state_statements
+    from agent_fleet.ontology_service.state_sparql import build_instances_by_property_query as _build_parts_query, sparql_lit as _sparql_lit
 
 try:
-    from policy_rules_sparql import build_rules_construct, build_graph_probe_ask  # type: ignore[no-redef]
+    from write_address import is_domain_name, is_internal_address, value_sha8  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
-    from agent_fleet.ontology_service.policy_rules_sparql import build_rules_construct, build_graph_probe_ask
+    from agent_fleet.ontology_service.write_address import is_domain_name, is_internal_address, value_sha8
+
+try:
+    import graph_writes as _graph_writes  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.ontology_service import graph_writes as _graph_writes
+
+try:
+    from policy_rules_sparql import build_rules_construct, build_graph_probe_ask, names_a_graph  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.ontology_service.policy_rules_sparql import (
+        build_graph_probe_ask, build_rules_construct, names_a_graph,
+    )
 
 
 #: EVERY OPTION IN THE POOL MUST BE PRODUCTIVE — menu integrity, applied to grounding.
@@ -3535,26 +3826,10 @@ except ImportError:  # pragma: no cover - import path differs by runtime
 #: The `*0..5` walk mirrors `/find_compatible_verbs` exactly: a class is served when IT or an
 #: ANCESTOR carries a verb, because that is the walk the router will perform next. A filter
 #: with a different reach than the consumer it feeds would drop classes that do route.
-_SERVED_CLASSES_CYPHER = """
-MATCH (c:OntologyClass)-[:subClassOf*0..5]->(anc:OntologyClass)
-MATCH (anc)-[r]->(:OntologyClass)
-WHERE r.iri IS NOT NULL
-  AND coalesce(r.endpoint_url, '') <> ''
-  AND (
-    size($domains) = 0
-    OR coalesce(r.domains, []) = []
-    OR any(d IN r.domains WHERE d IN $domains)
-  )
-RETURN DISTINCT c.uri AS uri
-UNION
-MATCH (c:OntologyClass)-[:subClassOf*1..5]->(m:OntologyClass)
-WHERE m.uri = $referent_root
-RETURN DISTINCT c.uri AS uri
-"""
-
-#: Declared exemption: groundable on purpose, served by no verb. See mesh:ResolvableReferent
-#: in mesh_system.ttl for why the marker is a subClassOf edge rather than an annotation.
-_RESOLVABLE_REFERENT_ROOT = "http://invincible-agent/mesh#ResolvableReferent"
+#:
+#: THE STATEMENT IS `CLASSES_WITH_A_VERB_CYPHER` in `utils/mesh_graph.py`, with the declared
+#: exemption (groundable on purpose, served by no verb: mesh:ResolvableReferent in
+#: mesh_system.ttl) beside it.
 
 #: (domains-key) -> (expiry, frozenset). Verb edges change only at registration, so a short
 #: TTL is ample and keeps a per-request graph walk off the hot path.
@@ -3608,51 +3883,146 @@ async def _served_class_uris(domains: list, include_referents: bool = False) -> 
     if not _NEO4J_DRIVER:
         return frozenset()
 
-    def _run() -> set:
-        with _NEO4J_DRIVER.session() as session:
-            rows = session.run(
-                _SERVED_CLASSES_CYPHER,
-                domains=list(domains or []),
-                # None matches no node, so the UNION contributes nothing -- the reach
-                # changes without a second query to keep in step.
-                referent_root=_RESOLVABLE_REFERENT_ROOT if include_referents else None,
-            )
-            return {str(r["uri"]) for r in rows if r["uri"]}
-
-    try:
-        served = frozenset(await asyncio.to_thread(_run))
-    except Exception as exc:  # noqa: BLE001
-        print(f"[Engine O] productive-option gate: served-class lookup failed "
-              f"({type(exc).__name__}) — NOT filtering this request")
+    read = await asyncio.to_thread(
+        _schema_graph().classes_with_a_verb, _SCHEMA_READER, list(domains or []),
+        include_referents=include_referents)
+    if read.outcome in ("failed", "unreachable"):
+        print(f"[Engine O] productive-option gate: served-class lookup did not answer "
+              f"({read.outcome}) — NOT filtering this request")
         return frozenset()
+    # `empty` is an answer (no class is served in these domains) and is cached like any other.
+    served = frozenset(str(r["uri"]) for r in read.rows if r.get("uri"))
     _SERVED_CACHE[key] = (now + _SERVED_TTL_S, served)
     return served
 
 
-#: One batched walk for a whole response: each distinct class URI -> itself + its ancestors, the
-#: same `*0..5` reach as `_SERVED_CLASSES_CYPHER` and `/find_compatible_verbs`. A different
-#: reach would let a slot admit a subclass the router then cannot route.
-_CLASS_CHAIN_CYPHER = """
-MATCH (c:OntologyClass)
-WHERE c.uri IN $uris
-OPTIONAL MATCH (c)-[:subClassOf*0..5]->(a:OntologyClass)
-RETURN c.uri AS uri, collect(DISTINCT a.uri) AS chain
-"""
+#: The reach of the class-chain read, the same `*0..5` as the served-class walk and
+#: `/find_compatible_verbs`. A different reach would let a slot admit a subclass the router then
+#: cannot route.
+_CLASS_CHAIN_HOPS = 5
 
 
-async def _attach_class_chains(candidates: list) -> list:
-    """Return copies of `candidates` carrying `class_chain` (own class, then ancestors).
+class _AuthorizerOutage(HTTPException):
+    """The authorizer could not say whether a class may be seen. A step that carries on after a graph
+    failure must let this one through: an outage is not a withholding."""
+
+
+class _ClassView:
+    """Which classes one caller may see. Make one per request: each distinct class is asked once for as
+    long as it is kept.
+
+    A blank caller is asked as `""`, which holds no grant. An authorizer that cannot answer raises
+    `_can_view_class`'s 503, as an `_AuthorizerOutage`.
+    """
+
+    def __init__(self, caller: str):
+        self._caller = caller or ""
+        self._answers: dict[str, bool] = {}
+
+    async def viewable(self, uris) -> set[str]:
+        wanted = {str(u) for u in uris if u}
+        if not ENABLE_AGENTIC_AUTH:
+            return wanted
+        new = sorted(wanted - self._answers.keys())
+        try:
+            seen = await asyncio.gather(
+                *(asyncio.to_thread(_can_view_class, self._caller, u) for u in new))
+        except HTTPException as exc:
+            raise _AuthorizerOutage(status_code=503, detail=_AUTHORIZER_UNAVAILABLE) from exc
+        self._answers.update(zip(new, seen))
+        return {u for u in wanted if self._answers[u]}
+
+
+async def _viewable_ancestors(caller: str, uris) -> set[str]:
+    """The classes in `uris` that `caller` may see. A compartmented ancestor of a visible class is
+    still compartmented: it reaches neither a reply nor a prompt (saf's ruling 1, 2026-12-23)."""
+    return await _ClassView(caller).viewable(uris)
+
+
+def _named_classes(rows: list[dict]) -> list:
+    """The classes that the verb registrations in `rows` name: what each works on and what it returns."""
+    return [r.get(k) for r in rows for k in ("input_uri", "output_uri")]
+
+
+def _is_offerable(row: dict, viewable: set[str]) -> bool:
+    """A registration is offered only when its input and its output class are both viewable. One that
+    names no input class cannot be checked and is not offered (saf, 2026-12-25). One that names no
+    output class stays. With `ENABLE_AGENTIC_AUTH` off nothing is checked and every one stays."""
+    if ENABLE_AGENTIC_AUTH and not row.get("input_uri"):
+        return False
+    return all(not u or str(u) in viewable for u in _named_classes([row]))
+
+
+def _offerable(rows: list[dict], viewable: set[str], *, route: str) -> list[dict]:
+    """The verb registrations in `rows` whose classes are all in `viewable` (saf, 2026-12-24).
+
+    A verb's text, its `input_uri` and its `output_uri` name classes, so a verb on or returning a
+    compartmented class is not offered. The whole registration leaves, not the field. The cut is per
+    registration: a verb also registered on visible classes stays, on those. The reply does not say
+    that anything was withheld. It reads as a verb nobody registered.
+    """
+    kept = [r for r in rows if _is_offerable(r, viewable)]
+    if len(kept) < len(rows):
+        logging.getLogger(__name__).info(
+            "%s: %d registration(s) not offered, class withheld", route, len(rows) - len(kept))
+    return kept
+
+
+async def _visible_predicate_search(
+    query: str, view, *, route: str, entitled_domains: list[str], limit: int, user_email: str = "",
+    verb_iris: list[str] | None = None,
+) -> list[dict]:
+    """`predicate_hybrid_search`, among the registrations whose classes `view` lets this caller see
+    (saf, 2026-12-25). With `ENABLE_AGENTIC_AUTH` off it is that search and nothing else.
+
+    LIST FIRST, SEARCH ONCE. The scores are relative to the rows that were ranked, and a row ranked
+    past the limit is one of them. So the withheld registrations are found by a listing and named to
+    the one search, which leaves them out of what it ranks. Do not search first and cut after.
+
+    A renderer is never a verb to offer, but it is ranked like one, so its classes are asked too. One
+    on visible classes stays among the ranked rows: the floors that read the scores were measured so.
+
+    The last check is the second line, for a registration that the listing did not hold: one past its
+    limit, or a new one.
+    """
+    if not ENABLE_AGENTIC_AUTH:
+        return await predicate_hybrid_search(
+            query=query, entitled_domains=entitled_domains, limit=limit, user_email=user_email,
+            verb_iris=verb_iris)
+    if ONTOLOGY_CLASS_POOL_VIA_MESH and not verb_iris and _WEAVIATE_CLIENT:
+        # Before the listing, so that whether a row is withheld decides neither who may ask nor what is read.
+        _require_a_person_for_the_mesh_arm(user_email)
+    # One embedding for both reads: a gateway that fails in between must not leave a short listing.
+    vector = await asyncio.to_thread(_question_vector, query)
+    listed = await asyncio.to_thread(
+        _predicate_registrations_sync, query, entitled_domains, verb_iris, vector, True)
+    seen = await view(_named_classes(listed))
+    withheld = [r["id"] for r in listed if not _is_offerable(r, seen)]
+    if withheld:
+        logging.getLogger(__name__).info(
+            "%s: %d registration(s) left out of the search, class withheld", route, len(withheld))
+    rows = await predicate_hybrid_search(
+        query=query, entitled_domains=entitled_domains, limit=limit, user_email=user_email,
+        verb_iris=verb_iris, without=withheld, vector=vector)
+    # `id` is the store's own, and no reply has carried one.
+    return [{k: v for k, v in r.items() if k != "id"}
+            for r in _offerable(rows, await view(_named_classes(rows)), route=route)]
+
+
+async def _attach_class_chains(candidates: list, *, caller: str) -> list:
+    """Return copies of `candidates` carrying `class_chain` (own class, then the ancestors
+    `caller` may see).
 
     Ruling 3: a slot accepts a subclass of its referent, and `slot_disposition` is pure, so the
-    hierarchy rides on the candidate. ONE query per response, not per candidate. NEVER RAISES
-    and never invents: a graph failure, or a class with no node, leaves that candidate without
-    `class_chain`, and the consumer falls back to exact match.
+    hierarchy rides on the candidate. ONE query per response, not per candidate. A graph failure
+    never raises and nothing is invented: that, or a class with no node, leaves the candidate
+    without `class_chain`, and the consumer falls back to exact match. An authorizer outage is a 503.
     """
     out = [dict(c) if isinstance(c, dict) else c for c in candidates]
     uris = sorted({str(c.get("class_uri")) for c in out if isinstance(c, dict) and c.get("class_uri")})
     if not uris or not _NEO4J_DRIVER:
         return out
-    chains, _status = await _read_class_chains(uris)
+    chains, _status = await _read_class_chains(uris, caller=caller)
     for c in out:
         if not isinstance(c, dict) or not c.get("class_uri"):
             continue
@@ -3662,32 +4032,32 @@ async def _attach_class_chains(candidates: list) -> list:
     return out
 
 
-async def _read_class_chains(uris) -> tuple[dict[str, list[str]], str]:
-    """One batched `_CLASS_CHAIN_CYPHER` read: class -> [itself, then its ancestors].
+async def _read_class_chains(uris, *, caller: str) -> tuple[dict[str, list[str]], str]:
+    """One batched `ancestors_batch` read: class -> [itself, then the ancestors `caller` may see].
 
-    Returns `(chains, "read")`, or `({}, "unavailable")` when there is no driver or the query
-    raises (one line naming the exception type). NEVER RAISES. A class with no node is simply
-    absent from `chains`; nothing is invented.
+    Returns `(chains, "read")`, or `({}, "unavailable")` when there is no driver or the store
+    does not answer (one line saying why). A graph failure NEVER RAISES; an authorizer outage
+    is a 503. A class with no node is simply absent from `chains`; nothing is invented.
+
+    `caller` has no default, so a new site cannot forget it. The class itself always stays: the
+    candidate already names it, and whether it may be shown is decided where it is chosen.
     """
     uris = sorted({str(u) for u in uris if u})
     if not uris or not _NEO4J_DRIVER:
         return {}, "unavailable"
-
-    def _run() -> dict:
-        with _NEO4J_DRIVER.session() as session:
-            rows = session.run(_CLASS_CHAIN_CYPHER, uris=uris)
-            return {str(r["uri"]): [str(u) for u in (r["chain"] or []) if u] for r in rows}
-
-    try:
-        raw = await asyncio.to_thread(_run)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[Engine O] class-chain lookup failed ({type(exc).__name__}) — "
+    read = await asyncio.to_thread(
+        _schema_graph().ancestors_batch, _SCHEMA_READER, uris, max_hops=_CLASS_CHAIN_HOPS)
+    if read.outcome in ("failed", "unreachable"):
+        print(f"[Engine O] class-chain lookup did not answer ({read.outcome}) — "
               f"candidates go out without class_chain")
         return {}, "unavailable"
+    raw = {r["iri"]: list(r["chain"]) for r in read.rows}
+    viewable = await _viewable_ancestors(
+        caller, (u for own, chain in raw.items() for u in chain if u != own))
     chains: dict[str, list[str]] = {}
     for own, chain in raw.items():
         if chain:
-            chains[own] = [own] + [u for u in chain if u != own]
+            chains[own] = [own] + [u for u in chain if u != own and u in viewable]
     return chains, "read"
 
 
@@ -3816,8 +4186,9 @@ async def _gate_enumerated_members(request: "EnumerateInstancesRequest",
             members, user_email=request.user_email or "",
             entitled_domains=list(request.entitled_domains or []))
     except _VISIBILITY_OUTAGE as exc:  # NARROWED ON PURPOSE: a defect answers 500, see _VISIBILITY_OUTAGE
+        _failure_log.error("[Engine O] pcn instance visibility check failed: %s", failure(exc, "JENA_SPARQL_ENDPOINT", "NEO4J_URI", "TOPAZ_DIRECTORY_URL"))
         raise HTTPException(
-            status_code=503, detail=f"pcn instance visibility check failed: {exc}") from exc
+            status_code=503, detail=f"pcn instance visibility check failed: {failure_reason(exc)}") from exc
     provider_count = int(body.get("count") or len(members))
     return kept, max(len(kept), provider_count - (len(members) - len(kept)))
 
@@ -3886,7 +4257,7 @@ async def enumerate_instances(request: EnumerateInstancesRequest):
         # it counts a provider that answered empty apart from one that was unreachable. The same
         # care now reaches the DISCOVERY step, which previously collapsed into `no_provider`.
         return {"outcome": "registry_unavailable", "members": [], "count": 0,
-                "detail": discovery.detail or "the provider registry could not be read"}
+                "detail": f"the provider registry could not be read: {read_reason(discovery)}"}
     providers = list(discovery.rows)
     if not providers:
         return {"outcome": "no_provider", "members": [], "count": 0,
@@ -4074,6 +4445,13 @@ async def _bind_from_scope(referent: str, spoken: str, bound: dict[str, str],
     cannot match a bare member (the vintage regression) and so asked for what was already said.
     Exact match only (id, or label case-folded), and exactly one member: this replaces no
     scoring — a near-miss still reaches the fan-out and the ask, where its menu lives.
+
+    A MEMBER LIST WITH NO HIT IS KEPT, NOT DROPPED (thirty-run row C-5, fault c). "the 2021-02-01
+    rate table ... for lot 4": lot 4's one vintage is 2022-02-01, the spoken value was not it,
+    and returning None threw that list away. The fan-out then found nothing, and the reply said
+    "I could not find anything called '2021-02-01'" with the valid choice already in hand. So a
+    miss returns a `not_in_scope` record carrying the members. It binds nothing; the caller still
+    runs the fan-out first and uses this record only when the fan-out says `empty`.
     """
     enum = await enumerate_instances(EnumerateInstancesRequest(
         class_uri=referent, bound_slots=bound,
@@ -4090,14 +4468,20 @@ async def _bind_from_scope(referent: str, spoken: str, bound: dict[str, str],
     said = spoken.strip()
     hits = [m for m in members
             if str(m["instance_id"]) == said or str(m.get("label") or "").casefold() == said.casefold()]
+    menu = [{"instance_id": m["instance_id"], "class_uri": referent,
+             "label": m.get("label", ""), "score": 1.0} for m in members]
+    if not hits and menu:
+        # Not a bind: the lot's own list, kept for the ask. See the docstring.
+        return {"outcome": "not_in_scope", "spoken": spoken, "instance_id": None,
+                "bound_from": "scope", "scoped_by": list(enum.get("scoped_by") or []),
+                "candidates": menu}
     if len(hits) != 1:
         return None
     hit = hits[0]
     return {"outcome": "exact", "spoken": spoken, "instance_id": hit["instance_id"],
             "instance_label": hit.get("label", ""), "referent_disambiguated": False,
             "bound_from": "scope", "scoped_by": list(enum.get("scoped_by") or []),
-            "candidates": [{"instance_id": m["instance_id"], "class_uri": referent,
-                            "label": m.get("label", ""), "score": 1.0} for m in members]}
+            "candidates": menu}
 
 
 async def _bind_docs_slot(spoken: str, query: str, memo: dict | None = None) -> dict | None:
@@ -4131,8 +4515,8 @@ async def _match_docs_subject(identifier: str, memo: dict | None = None) -> dict
     try:
         rows = await execute_sparql(_build_all_pages_query(), domain="DOCS")
     except Exception as exc:  # noqa: BLE001 - the old path must still run
-        logging.warning("DOCS subject pool unreadable (%s: %s)", type(exc).__name__, exc)
-        return {"page": None, "candidates": [], "error": f"{type(exc).__name__}: {exc}"}
+        logging.warning("DOCS subject pool unreadable (%s)", failure(exc, "JENA_SPARQL_ENDPOINT"))
+        return {"page": None, "candidates": [], "error": failure_reason(exc)}
     # The pool is cut to the pages the caller may read BEFORE scoring: a withheld page never wins,
     # is no candidate and moves no score or runner-up. This sits OUTSIDE the try above on purpose:
     # a directory outage is the 503 `_directory_check` raises, never "no page".
@@ -4164,7 +4548,7 @@ async def _resolve_docs_subject(request: ResolveRequest) -> SemanticResolutionRe
         return None
     match = await _match_docs_subject(request.query)
     if not match.get("page"):
-        print(f"[Engine O] DOCS subject pool bound nothing for {request.query!r} "
+        print(f"[Engine O] DOCS subject pool bound nothing for question sha8={sha8(request.query)} "
               f"(score={match.get('score')}, coverage={match.get('coverage')}, "
               f"runner_up={match.get('runner_up')}) - falling through to class recall")
         return None
@@ -4420,7 +4804,21 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         # the pool by every declared referent, which reads as a routing regression nowhere near
         # this line. The post-preemption check at :2192 asks the OTHER question and says so too.
         _served = await _served_class_uris(request.domains or ([request.domain] if request.domain else []), include_referents=True)
-        if _served:
+        # A REQUEST SHAPE IS NEVER A SERVED OPTION (fault d, architect 2026-12-31). The six classes
+        # under `mesh:Request` that are purely a verb's input shape describe what an engine accepts,
+        # not what a person asks about; the three a working verb of their own takes stay. On D-1,
+        # D-3 and D-6 `mesh:DatasetAnalysisRequest` was served (a leftover verb edge, rev-c's
+        # inference) and won over `idp#Dataset`. Taken out of the served set, not out of the pool,
+        # so the branches below decide what a pool of nothing else means, exactly as they do for any
+        # dead end. Whether the lookup answered is read BEFORE the subtraction: a served set of
+        # request shapes alone is an answer, not a cold graph.
+        _lookup_answered = bool(_served)
+        _served = {u for u in (_served or ()) if not _is_request_shape(u)}
+        if not _lookup_answered:
+            # The gate stands down on a lookup that gave nothing. The rule does not.
+            candidates, _shapes_removed = _without_request_shapes(candidates)
+            _gate_excluded = list(_shapes_removed)
+        if _lookup_answered:
             _productive = [c for c in candidates if c.get("uri") in _served]
             _unproductive = len(candidates) - len(_productive)
             if _productive and _unproductive:
@@ -4496,6 +4894,9 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                           "is served and no verb in scope declares an input for this question "
                           "— pool EMPTY")
 
+    # A class the gate removed for being a request shape is recorded as that, not as having no verb.
+    _gate_excluded = [_as_request_shape_record(e) for e in _gate_excluded]
+
     # Step 1.6: Class-recall failed (both Weaviate hybrid and SPARQL
     # fallback returned zero candidates). Before declaring UNKNOWN,
     # try the phone book — when the caller supplied entity_refs from
@@ -4560,7 +4961,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
             print(
                 f"[Engine O] class recall returned {_top_uri} which carries no verb in "
                 f"domains={_guard_domains!r} — treating it as non-evidence and asking the "
-                f"instance providers about {request.entity_refs!r}"
+                f"instance providers about names sha8={[sha8(r) for r in request.entity_refs or ()]}"
             )
 
     if _recall_is_non_evidence and request.entity_refs:
@@ -4608,7 +5009,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                     instance_provenance["unanswerable_subject"] = instance_subject
                     instance_provenance["domains_checked"] = _checked_domains
                     print(f"[Engine O] post-preemption check ABSTAINED: "
-                          f"{entity_ref!r} resolved to {instance_subject} which carries "
+                          f"name sha8={sha8(entity_ref)} resolved to {instance_subject} which carries "
                           f"no verb in domains={_checked_domains!r}")
                     return SemanticResolutionResponse(
                         resolved_uri="UNKNOWN",
@@ -4646,6 +5047,18 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                         "admission": _admission_trace,
                         **({"input_declared": _input_declared_trace} if _input_declared_trace is not None else {})},
             candidates=candidates, excluded=_gate_excluded, mode=retrieval_mode)
+    # THE LOOKUP GAVE NOTHING AND RECALL FOUND ONLY REQUEST SHAPES (rev-c, 12-31). The gate stood
+    # down and the request-shape rule emptied the pool, so recall was not empty: say what the rule
+    # removed and record it, not "no classes found". Only this rule's removals are named; a class
+    # the access gate took out above was never recorded and is neither named nor counted (saf).
+    _shapes_removed_here = _removed_by_request_shape_rule(_gate_excluded)
+    if not candidates and _shapes_removed_here:
+        print(f"[Engine O] request-shape rule emptied the pool: removed "
+              f"{[e['uri'] for e in _shapes_removed_here]} and nothing else was recalled")
+        return SemanticResolutionResponse(
+            resolved_uri="UNKNOWN", confidence_score=0.0,
+            reasoning=_request_shapes_only_msg(_shapes_removed_here),
+            excluded=_shapes_removed_here, mode=retrieval_mode)
     if not candidates:
         return SemanticResolutionResponse(
             resolved_uri="UNKNOWN",
@@ -4671,9 +5084,10 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         if result is None:
             result = await b.ClassifyDomainIntent(**_call)
     except Exception as exc:
+        _failure_log.error("[Engine O] BAML classification failed: %s", failure(exc))
         raise HTTPException(
             status_code=502,
-            detail=f"BAML classification failed: {exc}",
+            detail=f"BAML classification failed: {failure_reason(exc)}",
         ) from exc
 
     # Step 4: Instance-resolution pre-step (Recipe v2).
@@ -4712,7 +5126,7 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                 instance_provenance["unanswerable_subject"] = instance_subject
                 instance_provenance["domains_checked"] = _checked_domains
                 print(f"[Engine O] post-preemption check ABSTAINED: "
-                      f"{identifier!r} resolved to {instance_subject} which carries "
+                      f"identifier sha8={sha8(identifier)} resolved to {instance_subject} which carries "
                       f"no verb in domains={_checked_domains!r}")
                 return SemanticResolutionResponse(
                     resolved_uri="UNKNOWN",
@@ -4849,6 +5263,8 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
         matches no domain. An empty list is unscoped here but is never what arrives.
       * Domain-agnostic predicates (``r.domains == []``) are always kept.
       * Domain-scoped predicates require at least one shared entry.
+      * With ENABLE_AGENTIC_AUTH on, a predicate is returned only when the caller may see every
+        class it names, input and output (`_can_view_class`). An authorizer that cannot answer is a 503.
 
     This endpoint is exclusively NL-driven.
     """
@@ -4857,28 +5273,16 @@ async def search_predicates(request: SearchPredicatesRequest) -> SearchPredicate
     # routing-decision audit log emit at the end of the handler.
     _total_t0 = time.perf_counter()
     _request_id = request.request_id or str(uuid.uuid4())
-    if not _WEAVIATE_CLIENT or not _WEAVIATE_CLIENT.collections.exists(
-        _PREDICATE_COLLECTION
-    ):
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Weaviate Predicate collection is unavailable. Routing "
-                "cannot proceed until doc-tools has synced at least one "
-                "registered engine."
-            ),
-        )
+    await asyncio.to_thread(_require_predicate_collection_sync, user_email=request.user_email)
 
     # Defensive: domains arrive uppercase from the auth layer but a
     # mis-cased POST still scopes correctly.
     entitled = [d.upper() for d in (request.entitled_domains or [])]
 
     _search_t0 = time.perf_counter()
-    hits = await predicate_hybrid_search(
-        query=request.query,
-        entitled_domains=entitled,
-        limit=request.limit,
-        user_email=request.user_email,
+    hits = await _visible_predicate_search(
+        request.query, _ClassView(request.user_email).viewable, route="search_predicates",
+        entitled_domains=entitled, limit=request.limit, user_email=request.user_email,
     )
     _search_ms = int((time.perf_counter() - _search_t0) * 1000)
 
@@ -4970,8 +5374,10 @@ async def classify_legacy_table(request: LegacyTableDossier) -> TableClassificat
     query_text = f"{request.table_name} {request.dba_comments}"
     candidates = await weaviate_hybrid_search(query=query_text, domain=request.domain, limit=15)
     
-    # 1.5. COLD START FALLBACK -> If Weaviate is empty, read the RDF graph
-    if not candidates:
+    # 1.5. COLD START FALLBACK -> If Weaviate is empty, read the RDF graph. Not for a blank domain:
+    # that pool is empty because the scope matches nothing, and the graph read would replace the
+    # blank name with MAINTENANCE.
+    if not candidates and request.domain.strip():
         print("="*60)
         print(f"⚠️ [WARNING] WEAVIATE COLD START DETECTED: {request.domain}")
         print("⚠️ No vectors found. Falling back to raw SPARQL/RDF Graph.")
@@ -5014,7 +5420,8 @@ async def classify_legacy_table(request: LegacyTableDossier) -> TableClassificat
             baml_options={"tb": tb}
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"BAML Table Classification failed: {exc}") from exc
+        _failure_log.error("[Engine O] BAML Table Classification failed: %s", failure(exc))
+        raise HTTPException(status_code=502, detail=f"BAML Table Classification failed: {failure_reason(exc)}") from exc
 
     # 4. Return the structured decision
     return TableClassificationResponse(
@@ -5526,7 +5933,8 @@ async def _known_slot(request: FillSlotsRequest, by_name: dict[str, dict]) -> _K
         return None
     name, class_uri = found
     if class_uri != referent:
-        chained = await _attach_class_chains([{"instance_id": name, "class_uri": class_uri}])
+        chained = await _attach_class_chains(
+            [{"instance_id": name, "class_uri": class_uri}], caller=request.user_email)
         if not any(referent in (c.get("class_chain") or []) for c in chained):
             return None
     return _KnownSlot(slots_json=json.dumps({slot: name}),
@@ -5587,15 +5995,15 @@ async def fill_slots(request: FillSlotsRequest):
                 **_slots_kw,
             )
     except Exception as exc:  # noqa: BLE001 — degrade to defaults, never 500 the route
-        _slots_logger.warning("fill_slots: model call failed for %s: %s", request.verb_iri, exc)
-        return FillSlotsResponse(reasoning=f"slot extraction unavailable: {exc}")
+        _slots_logger.warning("fill_slots: model call failed for %s: %s", request.verb_iri, failure(exc))
+        return FillSlotsResponse(reasoning=f"slot extraction unavailable: {failure_reason(exc)}")
 
     try:
         raw = _parse_slots_reply(filled.slots_json)
     except (ValueError, TypeError):
         _slots_logger.warning(
-            "fill_slots: %s returned unparseable slots_json %r",
-            request.verb_iri, (filled.slots_json or "")[:200],
+            "fill_slots: %s returned unparseable slots_json, length=%d sha8=%s",
+            request.verb_iri, len(filled.slots_json or ""), sha8(filled.slots_json or ""),
         )
         return FillSlotsResponse(confidence=filled.confidence, confidence_unread=_confidence_unread(filled),
                                  reasoning="model returned unparseable slots")
@@ -5640,7 +6048,9 @@ async def fill_slots(request: FillSlotsRequest):
         accepted[name] = value
 
     if refused:
-        _slots_logger.warning("fill_slots: %s refused %s", request.verb_iri, "; ".join(refused))
+        # `refused` is the reply's and repeats what the caller said; the log gets its hash.
+        _slots_logger.warning("fill_slots: %s refused %s", request.verb_iri, "; ".join(
+            f"{r['name']} ({r['reason']}) sha8={sha8(str(r['spoken']))}" for r in refusals))
 
     docs_read_memo: dict = {}  # this request's page-read answers (one directory check per IRI)
 
@@ -5697,12 +6107,15 @@ async def fill_slots(request: FillSlotsRequest):
         # form the slot accepts, so a spoken value that IS a member binds from it; anything
         # else falls through to the old path and asks.
         narrowed_by = [str(n) for n in (decl.get("narrowed_by") or [])]
+        scoped_miss: dict | None = None  # the lot's own list when the spoken value is not in it
         if narrowed_by and all(accepted.get(n) not in (None, "") for n in narrowed_by):
             scoped = await _bind_from_scope(
                 referent, spoken_value, {n: str(accepted[n]) for n in narrowed_by}, narrowed_by,
                 user_email=request.user_email, entitled_domains=list(request.acting_domains or []),
             )
-            if scoped is not None:
+            if scoped is not None and scoped.get("outcome") == "not_in_scope":
+                scoped_miss = scoped
+            elif scoped is not None:
                 accepted[name] = _bound_value(decl, scoped)
                 resolution[name] = scoped
                 continue
@@ -5748,7 +6161,7 @@ async def fill_slots(request: FillSlotsRequest):
 
         # Ruling 3: the chain rides on each candidate so the pure consumer can admit a subclass.
         # Attached HERE (once), before the referent compares below, which read it.
-        cands = await _attach_class_chains(cands)
+        cands = await _attach_class_chains(cands, caller=request.user_email)
 
         def _in_referent(c: dict) -> bool:
             # RULED 2026-10-15: a candidate of a SUBCLASS of the referent is the referent's
@@ -5849,8 +6262,8 @@ async def fill_slots(request: FillSlotsRequest):
         if (resolved_id and referent and resolved_class and resolved_class != referent
                 and not _resolved_in_referent):
             _slots_logger.warning(
-                "fill_slots: %s.%s resolved %r to %s, which is a %s and not a %s",
-                request.verb_iri, name, spoken_value, resolved_id, resolved_class, referent,
+                "fill_slots: %s.%s resolved the value sha8=%s to %s, which is a %s and not a %s",
+                request.verb_iri, name, sha8(str(spoken_value)), resolved_id, resolved_class, referent,
             )
             resolved_id = None
             # EXTENDS the instance_match vocabulary rather than reusing a value that does
@@ -5874,6 +6287,19 @@ async def fill_slots(request: FillSlotsRequest):
                                 "referent_disambiguated": _referent_bound,
                                 "candidates": cands,
                                 **({"list_truncated": True} if _list_truncated else {})}
+        elif outcome == "empty" and scoped_miss is not None:
+            # THE FAN-OUT FOUND NOTHING AND THE SCOPED LIST WAS IN HAND (row C-5): offer the
+            # list rather than say nothing exists. Only an `empty` is replaced, so anything the
+            # old path found still decides. `not_in_scope` is in slot_disposition's ask set.
+            accepted.pop(name, None)
+            outcome = "not_in_scope"
+            resolution[name] = scoped_miss
+            refused.append(f"{name}={spoken_value!r} (unresolved: {outcome})")
+            refusals.append({"name": name, "reason": f"unresolved:{outcome}", "spoken": spoken_value})
+            _slots_logger.warning(
+                "fill_slots: %s.%s value sha8=%s is not in the scoped list, %d option(s) kept",
+                request.verb_iri, name, sha8(str(spoken_value)), len(scoped_miss["candidates"]),
+            )
         else:
             # REMOVED, not left as the raw string. See FillSlotsResponse.resolution.
             accepted.pop(name, None)
@@ -5883,8 +6309,8 @@ async def fill_slots(request: FillSlotsRequest):
             refused.append(f"{name}={spoken_value!r} (unresolved: {outcome})")
             refusals.append({"name": name, "reason": f"unresolved:{outcome}", "spoken": spoken_value})
             _slots_logger.warning(
-                "fill_slots: %s.%s could not resolve %r (%s), %d candidate(s)",
-                request.verb_iri, name, spoken_value, outcome, len(cands),
+                "fill_slots: %s.%s could not resolve the value sha8=%s (%s), %d candidate(s)",
+                request.verb_iri, name, sha8(str(spoken_value)), outcome, len(cands),
             )
 
     return FillSlotsResponse(
@@ -5949,13 +6375,14 @@ async def route_intent(request: RouteIntentRequest) -> RouteIntentResponse:
                 **routing_call_options("INTENT")},
         )
     except Exception as exc:
-        reason = (
+        _failure_log.error("[Engine O] BAML ExtractIntent failed: %s", failure(exc))
+        said = (
             f"the model did not answer within ROUTE_INTENT_MODEL_TIMEOUT_S="
-            f"{_ROUTE_INTENT_MODEL_TIMEOUT_S:g} s" if isinstance(exc, BamlAbortError) else exc
+            f"{_ROUTE_INTENT_MODEL_TIMEOUT_S:g} s" if isinstance(exc, BamlAbortError) else failure_reason(exc)
         )
         raise HTTPException(
             status_code=502,
-            detail=f"BAML ExtractIntent failed: {reason}",
+            detail=f"BAML ExtractIntent failed: {said}",
         ) from exc
 
     # Silent-degrade detection (paired with /plan above). All-empty
@@ -6051,7 +6478,8 @@ async def route_and_plan(request: RouteAndPlanRequest) -> dict:
 
         return res
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"BAML routing failed: {exc}") from exc
+        _failure_log.error("[Engine O] BAML routing failed: %s", failure(exc))
+        raise HTTPException(status_code=502, detail=f"BAML routing failed: {failure_reason(exc)}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -6249,7 +6677,8 @@ async def operable_subjects(request: OperableSubjectsRequest) -> OperableSubject
     try:
         rows = await asyncio.to_thread(_run)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"operable_subjects query failed: {exc}") from exc
+        _failure_log.error("[Engine O] operable_subjects query failed: %s", failure(exc, "NEO4J_URI"))
+        raise HTTPException(status_code=500, detail=f"operable_subjects query failed: {failure_reason(exc)}") from exc
 
     out: list[OperableSubject] = []
     dropped = 0
@@ -6380,7 +6809,8 @@ async def resolve_instance(request: ResolveInstanceRequest) -> dict:
     try:
         rows = await execute_sparql(_SUSTAINMENT_INSTANCES_QUERY, domain="SUSTAINMENT")
     except SubstrateUnavailable as exc:  # execute_sparql's only outage; a defect answers 500
-        raise HTTPException(status_code=502, detail=f"pcn instance query failed: {exc}") from exc
+        _failure_log.error("[Engine O] pcn instance query failed: %s", failure(exc, "JENA_SPARQL_ENDPOINT"))
+        raise HTTPException(status_code=502, detail=f"pcn instance query failed: {failure_reason(exc)}") from exc
     candidates = _resolve_sustainment_candidates(request.identifier, rows=rows)
     try:
         candidates = await _filter_sustainment_candidates(
@@ -6388,9 +6818,39 @@ async def resolve_instance(request: ResolveInstanceRequest) -> dict:
             entitled_domains=request.entitled_domains,
         )
     except _VISIBILITY_OUTAGE as exc:  # NARROWED ON PURPOSE: a defect answers 500, see _VISIBILITY_OUTAGE
+        _failure_log.error("[Engine O] pcn instance visibility check failed: %s", failure(exc, "JENA_SPARQL_ENDPOINT", "NEO4J_URI", "TOPAZ_DIRECTORY_URL"))
         raise HTTPException(
-            status_code=503, detail=f"pcn instance visibility check failed: {exc}") from exc
-    return {"candidates": await _attach_class_chains(candidates)}
+            status_code=503, detail=f"pcn instance visibility check failed: {failure_reason(exc)}") from exc
+    return {"candidates": await _attach_class_chains(candidates, caller=request.user_email)}
+
+
+@app.post("/resolve_fault_code")
+async def resolve_fault_code(request: ResolveInstanceRequest) -> dict:
+    """The data modules that state a fault code, among those the caller may read (matcher:
+    `fault_code_provider.py`). The switch off answers no candidates and reads nothing.
+
+    THE GATE IS PER DOCUMENT AND ALWAYS ON, like #1031's title count: each module is asked
+    `can_read` as a `document` for the VERIFIED caller, and a blank caller reads none. A module
+    withheld is left out, so one the person may not read and a code nobody states are the same
+    empty list, and the gate answers today's `instance_not_found` for both. A directory outage is
+    the 503 `_directory_check` raises, which the fan-out lets through as the outage it is."""
+    if not FAULT_CODES_RESOLVED:
+        return {"candidates": []}
+    if _caller_session_expired():
+        return _session_expired_response()
+    # THE VERIFIED CALLER ONLY: no delegate field. The gate below asks about the transport caller,
+    # so a delegate here would need the gate to ask about the bound subject first (saf's ruling).
+    request, _ = await _bound(request, route="resolve_fault_code")
+    query = _fc.fault_code_query(request.identifier)
+    if query is None:
+        return {"candidates": []}
+    try:
+        rows = await execute_sparql(query, domain=_fc.DOMAIN)
+    except SubstrateUnavailable as exc:  # execute_sparql's only outage; a defect answers 500
+        _failure_log.error("[Engine O] fault-code query failed: %s", failure(exc, "JENA_SPARQL_ENDPOINT"))
+        raise HTTPException(status_code=502, detail=f"fault-code query failed: {failure_reason(exc)}") from exc
+    modules = _fc.modules_stating(rows)
+    return {"candidates": await _keep_documents_caller_may_read(modules, lambda m: m["instance_id"])}
 
 
 class NoticePartsRequest(BaseModel):
@@ -6417,7 +6877,7 @@ def _load_domain_consumption_for_notice_parts() -> dict:
         logging.getLogger("iagent.notice_parts").warning(
             "domain_consumption.yaml unreadable at %s (%s) -- notice_parts sources of a "
             "drop-derived notice are withheld from everyone but its dropper until this is fixed",
-            path, exc,
+            path, failure(exc),
         )
         return {}
     return _origin_entitlement.load_domain_consumption(raw)
@@ -6461,7 +6921,8 @@ async def notice_parts_route(request: NoticePartsRequest) -> dict:
             can_view_program=_notice_parts_can_view_program,
         )
     except _VISIBILITY_OUTAGE as exc:  # NARROWED ON PURPOSE: a defect answers 500, see _VISIBILITY_OUTAGE
-        raise HTTPException(status_code=503, detail=f"notice parts read failed: {exc}") from exc
+        _failure_log.error("[Engine O] notice parts read failed: %s", failure(exc, "NEO4J_URI", "TOPAZ_DIRECTORY_URL"))
+        raise HTTPException(status_code=503, detail=f"notice parts read failed: {failure_reason(exc)}") from exc
 
 
 class WhereUsedRequest(BaseModel):
@@ -6492,7 +6953,9 @@ async def where_used_route(request: WhereUsedRequest) -> dict:
     try:
         dataset = await asyncio.to_thread(_where_used.load_dataset)
     except _where_used.DatasetRefused as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        _failure_log.error("[Engine O] the where-used dataset is unreadable: %s", failure(exc))
+        raise HTTPException(
+            status_code=503, detail=f"the where-used dataset is unreadable: {failure_reason(exc)}") from exc
     configuration = (request.params or {}).get("configuration") or _where_used.DEFAULT_CONFIGURATION
     # The program check reads the Topaz directory: its outage is a 503, every other raise a 500
     # (the _VISIBILITY_OUTAGE rule). Either way no row is returned.
@@ -6503,7 +6966,8 @@ async def where_used_route(request: WhereUsedRequest) -> dict:
             caller_id=request.user_email, can_view_program=_notice_parts_can_view_program,
         )
     except _VISIBILITY_OUTAGE as exc:
-        raise HTTPException(status_code=503, detail=f"where used read failed: {exc}") from exc
+        _failure_log.error("[Engine O] where used read failed: %s", failure(exc, "TOPAZ_DIRECTORY_URL"))
+        raise HTTPException(status_code=503, detail=f"where used read failed: {failure_reason(exc)}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -6512,7 +6976,12 @@ async def where_used_route(request: WhereUsedRequest) -> dict:
 # the write is idempotent (delete-then-insert) so the two-write convergence can
 # re-stamp safely, and the read rides the deployed read-union.
 # ---------------------------------------------------------------------------
-async def _execute_sparql_update(update: str) -> None:
+async def _write_graph(caller, capability: str, *, graph: str, iri: str, triples: list[str],
+                       predicates: list[str] | None = None) -> None:
+    """One graph write through the SDK writer: append, or with ``predicates`` replace those properties.
+
+    The writer asks for the capability itself, after the route's own check and not told its answer, and
+    a no there is the route's own denial. It records the write in one line before it writes."""
     if not _JENA_UPDATE_ENDPOINT:
         # NAMED. "not configured" sends the reader to the code; the variable sends them to the
         # chart, which is where the fix is. Since 2026-09-14 this endpoint is never derived from
@@ -6524,9 +6993,46 @@ async def _execute_sparql_update(update: str) -> None:
                 "write endpoint from the query endpoint"
             ),
         )
-    async with _jena_client() as client:
-        resp = await client.post(_JENA_UPDATE_ENDPOINT, data={"update": update})
-        resp.raise_for_status()
+    auth = _jena_auth()
+    address = _graph_writes.writer_address(_JENA_UPDATE_ENDPOINT)
+    if address is None:
+        raise HTTPException(
+            status_code=503,
+            detail="deploy fault: JENA_UPDATE_ENDPOINT must have the form <base>/<dataset>/update",
+        )
+    who = getattr(caller, "authz_id", None) or ""
+
+    def stopped(reason: str) -> None:
+        logging.warning("graph write stopped: reason=%s capability=%s caller=%s",
+                        reason, capability, _caller_for_log(caller))
+
+    try:
+        await asyncio.to_thread(
+            _graph_writes.write, address, auth, caller=_caller_for_log(caller), capability=capability,
+            granted=lambda: _can_invoke_capability(who, capability),
+            graph=graph, iri=iri, triples=triples, predicates=predicates)
+    except _graph_writes.NotGranted:
+        stopped("not_granted")
+        raise _capability_denied(who, capability) from None
+    except HTTPException:  # `_can_invoke_capability`'s own 503
+        stopped("authorizer_unavailable")
+        raise
+    except _graph_writes.NotRecorded:
+        stopped("not_recorded")
+        raise HTTPException(status_code=503, detail={
+            "error": "write_not_recorded",
+            "message": "the write could not be recorded, so nothing was written",
+        }) from None
+    except _graph_writes.WriteFailed as exc:  # stays the 500 it was
+        stopped(f"{failure_reason(exc)} status={exc.status_code}")
+        raise
+
+
+def _malformed_write_field(field: str, value: str, detail: str) -> HTTPException:
+    """The 400 for a write whose address or domain has the wrong form. Neither the reply nor the log line
+    holds the value."""
+    logging.warning("write refused: reason=malformed_field field=%s sha8=%s", field, value_sha8(value))
+    return HTTPException(status_code=400, detail=detail)
 
 
 class WriteItemStateRequest(BaseModel):
@@ -6558,14 +7064,15 @@ async def write_item_state(
     IRI; values are escaped."""
     _require_capability(caller, CAP_WRITE_ITEM_STATE, "write_item_state")
     s = request.subject_iri
-    if not s.startswith("http://internal/"):
-        raise HTTPException(status_code=400, detail="subject_iri must be an internal component/notice IRI")
+    if not is_internal_address(s):
+        raise _malformed_write_field("subject_iri", s, "subject_iri must be an internal component/notice IRI")
     # Only the provenance fields the caller actually SENT are stamped (absent = unchanged).
     _prov = {k: getattr(request, k) for k in request.model_fields_set
              if k in ("obtained_via", "corrected_by", "extracted_value", "corrected_value", "evidence")}
-    update = _build_state_update(s, request.disposition_state, request.disposition_ref,
-                                 request.proposed_by_ruleset, _prov or None)
-    await _execute_sparql_update(update)
+    predicates, triples = _item_state_statements(s, request.disposition_state, request.disposition_ref,
+                                                 request.proposed_by_ruleset, _prov or None)
+    await _write_graph(caller, CAP_WRITE_ITEM_STATE, graph=_INSTANCES_GRAPH, iri=s, triples=triples,
+                       predicates=predicates)
     return {"ok": True, "subject_iri": s, "disposition_state": request.disposition_state}
 
 
@@ -6611,8 +7118,14 @@ def _decisions_graph(domain: str) -> str:
     NEVER a vocabulary graph and NEVER prime: decision records are non-reproducible runtime
     output with a different reproducibility class than the ontologies, and mixing producers of
     different reproducibility into one graph is what the collision incident wrote in blood.
-    Separate graph, separate lifecycle, separate blast radius."""
-    return f"http://internal/{(domain or 'SUSTAINMENT').strip().upper()}_DECISIONS"
+    Separate graph, separate lifecycle, separate blast radius.
+
+    Spaces around a domain are trimmed. What is left must be a plain name, or the write is refused
+    with 400 before the graph's name is built."""
+    domain = (domain or "SUSTAINMENT").strip()
+    if not is_domain_name(domain):
+        raise _malformed_write_field("domain", domain, "domain must be letters, digits and underscores only")
+    return f"http://internal/{domain.upper()}_DECISIONS"
 
 
 @app.post("/write_decision_record")
@@ -6658,7 +7171,7 @@ async def write_decision_record(
     def lit(v):
         return f'"{_sparql_lit(str(v))}"'
 
-    triples = "\n".join([
+    triples = [
         f"<{subject}> a <{_DECISION_NS}DecisionRecord> .",
         f"<{subject}> <{_DECISION_NS}canonical> {lit(request.canonical)} .",
         f"<{subject}> <{_DECISION_NS}formatFingerprint> {lit(request.format_fingerprint)} .",
@@ -6670,8 +7183,8 @@ async def write_decision_record(
         f"<{subject}> <{_DECISION_NS}rulesetRef> {lit(request.ruleset_ref)} .",
         f"<{subject}> <{_DECISION_NS}trustTableRef> {lit(request.trust_table_ref)} .",
         f"<{subject}> <{_DECISION_NS}emittedAtMs> {lit(request.emitted_at_ms)} .",
-    ])
-    await _execute_sparql_update(f"INSERT DATA {{ GRAPH <{graph}> {{\n{triples}\n}} }}")
+    ]
+    await _write_graph(caller, CAP_WRITE_DECISION_RECORD, graph=graph, iri=subject, triples=triples)
     return {"ok": True, "record_id": rid, "status": "appended", "graph": graph}
 
 
@@ -6780,7 +7293,12 @@ async def policy_rules(request: PolicyRulesRequest) -> dict:
     """Return the rule subgraph of a named graph as Turtle, plus whether the graph holds any triples.
     engine-o interprets NOTHING: the consumer (restate_analyst's loader+validator) parses the Turtle,
     loads the ruleset, and decides not_found / empty / invalid / ok. Turtle preserves RDF term types so
-    boolean rule conditions survive (a SELECT would not)."""
+    boolean rule conditions survive (a SELECT would not). A name with no letter or digit in it names no
+    graph: the reply is an empty graph's, and no store is asked."""
+    if not names_a_graph(request.graph):
+        print("[Engine O] policy_rules: not read, reason=blank_graph")
+        return {"turtle": "", "graph_nonempty": False,
+                "graph": request.graph, "ruleset_label": request.ruleset_label}
     construct = build_rules_construct(request.graph, rule_type_iri=_RULE_TYPE_IRI, change_class_pred=_CHANGE_CLASS_PRED)
     turtle = await _run_construct_turtle(construct)
     graph_nonempty = await _run_ask(build_graph_probe_ask(request.graph))
@@ -6871,7 +7389,8 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
     try:
         verbs = load_query_verbs(verb_dirs(policy_root()))
     except DeclaredQueryError as exc:
-        raise HTTPException(status_code=500, detail=f"declared-query registry: {exc}") from exc
+        _failure_log.error("[Engine O] declared-query registry could not be read: %s", failure(exc))
+        raise HTTPException(status_code=500, detail=f"declared-query registry: {failure_reason(exc)}") from exc
     decl = verbs.get(request.verb)
     if decl is None:
         raise HTTPException(
@@ -6909,7 +7428,11 @@ async def declared_query_route(request: DeclaredQueryRequest) -> dict:
     try:
         selects = shape_selects(decl, rows_by_select)
     except DeclaredQueryError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _failure_log.warning("[Engine O] declared query %s: the rows do not have the declared shape: %s",
+                           decl.verb, failure(exc))
+        raise HTTPException(
+            status_code=422, detail=f"the rows of {decl.verb!r} do not have the shape it declares"
+        ) from exc
     return {"verb": decl.verb, "domain": decl.domain, "selects": selects}
 
 
@@ -7185,15 +7708,15 @@ RETURN DISTINCT
     'universal'                   AS compatibility
 """
 
-# THE THREE LEGS, SPLIT WHERE THE STATEMENT JOINS THEM. With `COMPATIBLE_VERBS_VIA_MESH` on, LEG 1
-# is read through `MeshGraph.verbs_for` (whose statement the conformance test holds equal to
-# `_COMPAT_LEGS[0]`) and LEGs 2 and 3 run as written here. Split rather than re-declared, so the
-# flag-off statement above stays the only text either path runs.
+# THE THREE LEGS, SPLIT WHERE THE STATEMENT JOINS THEM. With `COMPATIBLE_VERBS_VIA_MESH` on, all
+# three are read through `MeshGraph.verbs_for`, in one statement. The conformance test holds the
+# adapter's legs equal to these, comments stripped, but for LEG 3's `hops`: the adapter returns
+# `None` there and `_compat_rows_via_mesh_sync` maps it to `UNREACHABLE`, which is what the text
+# above writes on that line. This module runs the text above only with the switch off.
 _COMPAT_LEGS = _FIND_COMPAT_VERBS_CYPHER.split("\nUNION ALL\n")
-_COMPAT_LEGS_AFTER_COVERAGE = "\nUNION ALL\n".join(_COMPAT_LEGS[1:])
 
-#: `/find_compatible_verbs` through the mesh interfaces: LEG 1 via `MeshGraph.verbs_for` as the
-#: person the request names in `on_behalf_of`. ON by default: every
+#: `/find_compatible_verbs` through the mesh interfaces: all three legs via `MeshGraph.verbs_for`
+#: as the person the request names in `on_behalf_of`. ON by default: every
 #: caller of the route now hands the person down (the seal derives the callers and holds each to
 #: it), so the 400 for a request with no person is reached only by a caller that is itself wrong.
 #: LEG 3 reads the node flag on both paths (ruling 2026-10-17), so the pool gains `mesh:explain`
@@ -7208,8 +7731,8 @@ COMPATIBLE_VERBS_VIA_MESH = os.getenv(
 def _compat_rows_via_mesh_sync(
     subject_uri: str, max_hops: int, on_behalf_of: str
 ) -> tuple[list[dict], str]:
-    """The flag-on rows: LEG 1 from `Neo4jGraph.verbs_for`, LEGs 2 and 3 from the incumbent
-    statement, every read as the person. Blocking; call via a thread.
+    """The flag-on rows: all three legs from `Neo4jGraph.verbs_for`, one read, as the person.
+    Blocking; call via a thread.
 
     THREE PLACES THIS DIFFERS FROM THE FLAG-OFF ROUTE, each a refusal or a 5xx, never a
     different list:
@@ -7219,8 +7742,14 @@ def _compat_rows_via_mesh_sync(
        provenance nobody can be asked about. The incumbent route takes no identity at all.
     2. **The hop bound.** `verbs_for` walks `_VERBS_FOR_HOP_BOUNDS`; the incumbent clamps to
        0..10. A `max_hops` outside the bound is a 400 naming it, not a quiet clamp.
-    3. **The 503.** `failed` and `unreachable` from `verbs_for`, or a raise from the LEG 2/3
-       statement, is a 503, not the incumbent's 500. Both are 5xx to every caller.
+    3. **The 503.** `failed` and `unreachable` from `verbs_for` is a 503, not the incumbent's
+       500. Both are 5xx to every caller.
+
+    ONE PLACE IT IS MADE THE SAME. `verbs_for` reports a LEG 3 row's `hops` as `None`: the verb was
+    admitted by the referent's flag and never walked to. The incumbent statement writes
+    `UNREACHABLE` on that row and everything after this function ranks against it, so the `None`
+    becomes `UNREACHABLE` HERE, for `'universal'` rows only. Left unmapped, the response model's
+    `int(hops or 0)` would read it as distance ZERO, the closest possible verb.
     """
     person = (on_behalf_of or "").strip()
     if not person:
@@ -7242,31 +7771,18 @@ def _compat_rows_via_mesh_sync(
             ),
         )
     initiator = Initiator(subject=person, kind="person")
-    coverage = Neo4jGraph(driver=_NEO4J_DRIVER).verbs_for(initiator, subject_uri, max_hops=max_hops)
-    if coverage.outcome in ("failed", "unreachable"):
+    answer = Neo4jGraph(driver=_NEO4J_DRIVER).verbs_for(initiator, subject_uri, max_hops=max_hops)
+    if answer.outcome in ("failed", "unreachable"):
+        _failure_log.error("[Engine O] verbs_for did not answer: Neo4jGraph %s", read_failure(answer, "NEO4J_URI"))
         raise HTTPException(
             status_code=503,
-            detail=f"MeshGraph.verbs_for did not answer ({coverage.outcome}): {coverage.detail}",
+            detail=f"MeshGraph.verbs_for did not answer: {read_reason(answer)}",
         )
-    cypher = (
-        _COMPAT_LEGS_AFTER_COVERAGE
-        .replace("$MAXHOPS$", str(max_hops))
-        .replace("$UNREACHABLE$", str(UNREACHABLE))
-    )
-    try:
-        with _NEO4J_DRIVER.session() as session:
-            rest = [
-                dict(r)
-                for r in session.run(
-                    cypher, subject_uri=subject_uri
-                )
-            ]
-    except Exception as exc:  # noqa: BLE001 - the substrate's failure, whatever shape it takes
-        raise HTTPException(
-            status_code=503, detail=f"Neo4j compatibility query (LEGs 2 and 3) failed: {exc}"
-        ) from exc
-    executed = "// LEG 1: MeshGraph.verbs_for, as the person\nUNION ALL\n" + cypher
-    return [dict(r) for r in (coverage.rows or [])] + rest, executed
+    rows = [dict(r) for r in (answer.rows or [])]
+    for row in rows:
+        if row.get("compatibility") == "universal" and row.get("hops") is None:
+            row["hops"] = UNREACHABLE
+    return rows, "// LEGs 1, 2 and 3: MeshGraph.verbs_for, as the person, one statement"
 
 
 @app.post("/find_compatible_verbs", response_model=FindCompatibleVerbsResponse)
@@ -7295,6 +7811,7 @@ async def find_compatible_verbs(
         raise HTTPException(status_code=503, detail="Neo4j driver not initialized.")
 
     max_hops = max(0, min(10, int(request.max_hops or 5)))
+    view = _ClassView(request.on_behalf_of)  # one for the request: the follow-on walks share it
     async def _walk(subject_uri: str) -> tuple[list[CompatibleVerb], str]:
         """Today's rows, dedupe and entitled-domain filter, for one subject class."""
         if COMPATIBLE_VERBS_VIA_MESH:
@@ -7317,10 +7834,14 @@ async def find_compatible_verbs(
             try:
                 rows = await asyncio.to_thread(_run)
             except Exception as exc:
+                _failure_log.error("[Engine O] Neo4j compatibility query failed: %s", failure(exc, "NEO4J_URI"))
                 raise HTTPException(
                     status_code=500,
-                    detail=f"Neo4j compatibility query failed: {exc}",
+                    detail=f"Neo4j compatibility query failed: {failure_reason(exc)}",
                 ) from exc
+
+        # Before the dedupe: a withheld registration must not displace one the caller may see.
+        rows = _offerable(rows, await view.viewable(_named_classes(rows)), route="find_compatible_verbs")
 
         # ── DEDUPE THE TWO LEGS, SUBJECT WINNING ────────────────────────────────────────────
         #
@@ -7393,16 +7914,19 @@ async def find_compatible_verbs(
         try:
             _rows = load_output_rows()
             _s = [v.model_dump() for v in verbs]
-            _walks: dict[str, list[dict]] = {}
-            for _v in _s:
-                _o = _rows.get(_v["output_uri"])
-                _k = follow_on_row_class(_o) if _o is not None else None
-                if _k is not None and _k[1] not in _walks:
-                    _walks[_k[1]] = [w.model_dump() for w in (await _walk(_k[1]))[0]]
+            _found = (follow_on_row_class(_rows[_v["output_uri"]]) for _v in _s
+                      if _v["output_uri"] in _rows)
+            _of = list(dict.fromkeys(_k[1] for _k in _found if _k is not None))
+            # A follow-on names its row class, so a withheld one is not walked and offers nothing.
+            _seen_of = await view.viewable(_of)
+            _walks: dict[str, list[dict]] = {
+                k: [w.model_dump() for w in (await _walk(k))[0]] if k in _seen_of else [] for k in _of}
             _offered = offer_follow_ons(_s, _rows, lambda k: _walks[k])
             _more = [CompatibleVerb(**o) for o in _offered]
+        except _AuthorizerOutage:
+            raise
         except Exception as exc:  # never a 500 and never a partial follow-on list
-            logging.getLogger(__name__).warning("follow-on offers skipped: %s", exc)
+            logging.getLogger(__name__).warning("follow-on offers skipped: %s", failure(exc))
         else:
             verbs = verbs + _more
 
@@ -7510,15 +8034,6 @@ class ClassifyPredicateResponse(BaseModel):
     not_offered_verb_iris: list[str] = Field(default_factory=list)
 
 
-_SUBJECT_ANCESTOR_CHAIN_CYPHER = """
-MATCH (start:OntologyClass {uri: $subject_uri})
-MATCH path = (start)-[:subClassOf*0..$MAXHOPS$]->(scope:OntologyClass)
-WITH scope, length(path) AS hops
-ORDER BY hops ASC
-RETURN scope.uri AS uri, scope.label AS label, hops
-"""
-
-
 async def _get_subject_ancestor_chain(subject_uri: str, max_hops: int = 5) -> MeshResult:
     """Walk the subClassOf chain from ``subject_uri`` up to ``max_hops``.
 
@@ -7548,19 +8063,8 @@ async def _get_subject_ancestor_chain(subject_uri: str, max_hops: int = 5) -> Me
     """
     if not subject_uri or subject_uri == "UNKNOWN":
         return MeshResult.empty()
-    if not _NEO4J_DRIVER:
-        return MeshResult.unreachable("ancestor chain: no Neo4j driver is configured")
-    cypher = _SUBJECT_ANCESTOR_CHAIN_CYPHER.replace("$MAXHOPS$", str(max_hops))
-
-    def _run() -> list[dict]:
-        with _NEO4J_DRIVER.session() as session:
-            return [dict(r) for r in session.run(cypher, subject_uri=subject_uri)]
-
-    try:
-        rows = await asyncio.to_thread(_run)
-    except Exception as exc:  # noqa: BLE001
-        return MeshResult.failed(f"ancestor chain: {type(exc).__name__}: {exc}")
-    return MeshResult.answered(rows) if rows else MeshResult.empty()
+    return await asyncio.to_thread(
+        _schema_graph().ancestors, _SCHEMA_READER, subject_uri, max_hops=max_hops)
 
 
 @app.post("/classify_predicate", response_model=ClassifyPredicateResponse)
@@ -7667,17 +8171,45 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
             classify_called=False,
         )
 
+    _classes = _ClassView(request.user_email)
+
+    async def _view(uris) -> set[str]:
+        try:
+            return await _classes.viewable(uris)
+        except _AuthorizerOutage:
+            # An outage is an exit too: one row, then the 503.
+            _audit(cands=[], picked=None, fallback_reason="authorizer_unavailable",
+                   confidence=None, reasoning="_AuthorizerOutage")
+            raise
+
     # The "not offered" setting only tidies the model's list, it is not a permission. A failed or
     # missing read therefore offers everything, as before, and must never stop routing.
     _unoffered_all = await _read_unoffered("classify_predicate", "offering every action")
-    _unoffered = set(_unoffered_all)
-    # A follow-on's text names its parent ("FOR EACH ROW OF <parent>"), so a hidden parent hides it
-    # too. A verb that is compatible in its own right does not name the parent and stays offered.
-    _unoffered |= {
-        v for v, parent in (request.follow_on_of or {}).items()
-        if parent in _unoffered_all
-        and (request.verb_compatibility or {}).get(v) == "follow_on"
-    }
+    # A follow-on's text names its parent ("FOR EACH ROW OF <parent>"), so it is offered only with a
+    # parent that is registered, visible to this caller and offered. A verb that is compatible in its
+    # own right does not name the parent and stays offered.
+    _follows = {v: parent for v, parent in (request.follow_on_of or {}).items()
+                if (request.verb_compatibility or {}).get(v) == "follow_on"}
+    _parent_of = {v: parent for v, parent in _follows.items() if parent in _unoffered_all}
+    #: Named by the request, with no registration that this caller may see: withheld or never made.
+    _hidden: set[str] = set()
+    _named = (_unoffered_all & compatible) | _follows.keys() | set(_follows.values())
+    if _named and ENABLE_AGENTIC_AUTH:
+        # `not_offered_verb_iris` names a verb, so it may hold only one that this caller could be
+        # offered. The others go to the search below like a verb nobody registered, and leave there.
+        # No domain scope: a verb outside the caller's domains has always been named here.
+        try:
+            _regs = await asyncio.to_thread(_predicate_registrations_sync, request.query, [], sorted(_named))
+        except HTTPException as exc:
+            _audit(cands=[], picked=None, fallback_reason="search_error",
+                   confidence=None, reasoning=type(exc).__name__)
+            raise
+        _regs_seen = await _view(_named_classes(_regs))
+        _hidden = _named - {r["verb_iri"] for r in _regs
+                            if _is_offerable(r, _regs_seen)}
+        _unoffered_all -= _hidden
+        _parent_of = {v: parent for v, parent in _parent_of.items() if not {v, parent} & _hidden}
+    _unoffered = _unoffered_all | _parent_of.keys()
     _dropped = sorted(compatible & _unoffered)
     # `verb_iris=[]`/None means "no filter" in the search, so an empty set must not be passed on.
     searchable = compatible - _unoffered
@@ -7702,15 +8234,18 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
 
     _search_t0 = time.perf_counter()
     try:
-        candidates = await predicate_hybrid_search(
-            query=request.query,
-            entitled_domains=entitled,
-            limit=max(request.candidate_limit, 25),  # widen so the filter survives
-            user_email=request.user_email,
-            # The compat set goes INTO the query, so the limit cannot crowd a compatible verb out
-            # (see `_predicate_hybrid_search_sync`). Sorted for a stable filter.
-            verb_iris=sorted(searchable) or None,
+        _limit = max(request.candidate_limit, 25)  # widen so the filter survives
+        # The compat set goes INTO the query, so the limit cannot crowd a compatible verb out
+        # (see `_predicate_hybrid_search_sync`). Sorted for a stable filter.
+        _only = sorted(searchable) or None
+        # A verb that names a class this caller may not see is left out here, before anything below
+        # can name it: the enum, the reply, the reasons and the audit row.
+        candidates = await _visible_predicate_search(
+            request.query, _view, route="classify_predicate", entitled_domains=entitled,
+            limit=_limit, user_email=request.user_email, verb_iris=_only,
         )
+    except _AuthorizerOutage:
+        raise  # `_view` wrote its row
     except Exception as exc:
         # A search error is an exit too: one row, then the same exception as before.
         _search_ms = int((time.perf_counter() - _search_t0) * 1000)
@@ -7766,6 +8301,13 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # The only sound way to skip the LLM at N=1 is an explicit
         # ``is_default: true`` flag on the registered predicate (ADR-
         # 0019 open item — not authored today, so no skip applies).
+
+    # A follow-on leaves the same way whether its parent is withheld or was never registered: the
+    # reply is the same in both cases.
+    # A hidden verb leaves too: the search can return one that the listing missed (its embedding
+    # failed), and it may be one that is not offered.
+    candidates = [c for c in candidates
+                  if not {c.get("verb_iri"), _follows.get(c.get("verb_iri"))} & _hidden]
 
     # Drop what is not offered. On the compatible path the filter above already did; this covers
     # the UNKNOWN-subject path, which has no compatible list.
@@ -7848,9 +8390,12 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # WITHOUT the subClassOf evidence ADR-0018's amendment added — so it says so, once, loudly,
         # instead of looking identical to a subject that genuinely has no parents.
         print(f"[Engine O] classify_predicate: subClassOf chain UNAVAILABLE for "
-              f"{request.subject_uri!r} ({_chain.detail}) — the LLM is validating against the raw "
+              f"{request.subject_uri!r} ({read_failure(_chain, 'NEO4J_URI')}) — the LLM is validating against the raw "
               f"input_uri string, which is the ADR-0018 gap, not a subject with no ancestors")
-    ancestor_chain = list(_chain.rows)
+    # An ancestor this caller may not see leaves the chain before the prompt is built from it. The
+    # verb then reads as it does for a subject with no known inheritance.
+    _viewable = await _view(a["uri"] for a in _chain.rows if a["hops"] > 0)
+    ancestor_chain = [a for a in _chain.rows if a["hops"] == 0 or a["uri"] in _viewable]
     # Quick-lookup map: ancestor_uri -> hops (0 = subject itself).
     ancestor_hops: dict[str, int] = {a["uri"]: a["hops"] for a in ancestor_chain}
     # Pretty-printed chain like "idp:Table ⊆ idp:Dataset", used when
@@ -7918,6 +8463,18 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
 
     candidates = _pick_best_per_verb(candidates)
 
+    # Narrow one domain's actions in code before the model sees them (action_narrowing.py). OFF
+    # unless PREDICATE_NARROWING is set. It only shortens the list: the model is still asked, at
+    # one survivor as at twenty, and every guard gives the list back whole.
+    if candidates and _action_narrowing.enabled():
+        _narrowing = _action_narrowing.narrow(
+            request.query, candidates,
+            subject_resolved=bool(request.subject_uri) and request.subject_uri != "UNKNOWN")
+        logging.getLogger(__name__).info(
+            "classify_predicate: narrowing %s, %d of %d offered, ask_subject=%s",
+            _narrowing.reason, len(_narrowing.offered), len(candidates), _narrowing.ask_subject)
+        candidates = _narrowing.offered
+
     # Build TypeBuilder dynamic enum from the Weaviate candidates. Each
     # enum value's description is the verb's description string — the LLM
     # sees that when picking, which lets it judge substrate fit
@@ -7951,11 +8508,11 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         # This is the same refusal the `_pick_best_per_verb` comment above already records,
         # reached by a new road.
         _compat = (request.verb_compatibility or {}).get(verb_iri) or "subject"
-        _follows = (request.follow_on_of or {}).get(verb_iri)
-        if _compat == "follow_on" and _follows:
+        _parent = (request.follow_on_of or {}).get(verb_iri)
+        if _compat == "follow_on" and _parent:
             desc_bits.append(
-                f"FOR EACH ROW OF {_follows}: runs once per member that {_follows} returns, "
-                f"with that member as its subject. Choose it only when the question also asks {_follows}."
+                f"FOR EACH ROW OF {_parent}: runs once per member that {_parent} returns, "
+                f"with that member as its subject. Choose it only when the question also asks {_parent}."
             )
         elif _compat == "referent" and input_uri:
             # The verb answers about ITS OWN class and takes the resolved subject as a
@@ -8047,9 +8604,10 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
     except Exception as exc:
         _audit(cands=candidates, picked=None, fallback_reason="classifier_error",
                confidence=None, reasoning=type(exc).__name__)  # the type only: an exception message can carry a URL
+        _failure_log.error("[Engine O] BAML ClassifyPredicate failed: %s", failure(exc))
         raise HTTPException(
             status_code=502,
-            detail=f"BAML ClassifyPredicate failed: {exc}",
+            detail=f"BAML ClassifyPredicate failed: {failure_reason(exc)}",
         ) from exc
 
     resolved_verb_iri = str(result.resolved_verb_iri)

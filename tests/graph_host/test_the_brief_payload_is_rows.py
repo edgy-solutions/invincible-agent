@@ -83,7 +83,7 @@ def _run(monkeypatch, *, status=200, payload=None, raises=None, ident=None,
 
     monkeypatch.setattr(b.httpx, "post", _post)
     node = b._fetch(source, "cost and schedule variance")
-    return node({"program_id": "NP-MERIDIAN", "identity": ident if ident is not None else _IDENT})
+    return node({"program_id": _program_id(), "identity": ident if ident is not None else _IDENT})
 
 
 # -- the shape -----------------------------------------------------------------------------
@@ -308,7 +308,7 @@ def test_synthesise_does_NOT_build_or_amend_rows():
     b = _brief()
     rows = [{"row": "fin_burn_rate", "label": "cash burn", "disposition": "finding",
              "artifact": "a-9", "verdict": "Spend above plan", "reason": None}]
-    out = b.synthesise({"program_id": "NP-MERIDIAN", "rows": rows, "findings": []})
+    out = b.synthesise({"program_id": _program_id(), "rows": rows, "findings": []})
     assert set(out) == {"summary", "holes"}, (
         f"synthesise returned {sorted(out)} — it composes prose and PROJECTS holes from the "
         f"rows, and must never build or amend the rows themselves"

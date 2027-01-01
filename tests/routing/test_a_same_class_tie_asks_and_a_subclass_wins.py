@@ -4,7 +4,7 @@ THE RULING.
   1. Two or more DISTINCT instances of ONE class sharing the top score is `ambiguous_in_class`, a
      refusal of the INSTANCE bind carrying the tied candidates. `decide()` used to take the first.
   2. Candidates of different classes on ONE `rdfs:subClassOf` chain: the MOST SPECIFIC class wins.
-     The chain is read from the ontology (`_CLASS_CHAIN_CYPHER`, `subClassOf*0..5`).
+     The chain is read from the ontology (`ancestors_batch`, `subClassOf*0..5`).
   3. `ambiguous_in_domain` stays for classes NOT on one chain, and for a chain that could not be
      read (graph down) -- which says so (`instance_class_axis_status: unavailable`).
 
@@ -21,7 +21,7 @@ real `/resolve_instance` and engine-o's own `/resolve_instance`, both reached ov
 `httpx.AsyncClient` on an ASGI transport that routes by host; the class chains, computed with
 rdflib from the TTL files the prime manifest loads. WHAT IS STUBBED: the provider registry,
 engine-o's SPARQL, the model's slot extraction, and the Neo4j driver (a double that answers
-`_CLASS_CHAIN_CYPHER` from those files).
+`ancestors_batch` from those files).
 The wiring (`wire`, `two`, `resolve`, the driver double) lives in
 `tests/_helpers/sustainment_resolution.py`, shared with lane/saf (RULED 2026-10-16).
 

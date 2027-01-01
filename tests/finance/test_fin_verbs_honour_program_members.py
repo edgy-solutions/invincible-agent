@@ -25,9 +25,10 @@ for _p in (REPO, REPO / "src", REPO / "scripts"):
 
 from agent_fleet.finance_agent import main as engine  # noqa: E402
 from agent_fleet.finance_agent import lookups, measures  # noqa: E402
+from agent_fleet.finance_agent.seed import PROGRAM_ID  # noqa: E402
 from iagent.canvas_template import load_template, panel_dispatch  # noqa: E402
 
-PROGRAM = "NP-MERIDIAN"
+PROGRAM = PROGRAM_ID
 SCOPE = "program_office." + PROGRAM
 ALICE = "alice@example.com"
 BOB = "bob@example.com"

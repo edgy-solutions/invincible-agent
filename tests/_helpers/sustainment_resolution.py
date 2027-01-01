@@ -9,7 +9,7 @@ WHAT IS REAL. engine-o's `_resolve_instance` and `_call_resolver`; saf's real `/
 and engine-o's own `/resolve_instance`, both reached over a real `httpx.AsyncClient` on an ASGI
 transport that routes by host; the class chains, computed with rdflib from the TTL files the prime
 manifest loads. WHAT IS STUBBED: the provider registry, engine-o's SPARQL, and the Neo4j driver
-(a double that answers `_CLASS_CHAIN_CYPHER` from those files).
+(a double that answers `ancestors_batch` from those files).
 
 Use:
     from tests._helpers.sustainment_resolution import eo, resolve, two, wire  # noqa: F401 (fixture)
@@ -58,7 +58,7 @@ GRAPH.parse(_REPO / "setup" / "ontologies" / "pcn_extension.ttl", format="turtle
 
 
 def chain(uri: str, depth: int = 5) -> list:
-    """`subClassOf*0..depth` from `uri`, itself first -- the reach of `_CLASS_CHAIN_CYPHER`."""
+    """`subClassOf*0..depth` from `uri`, itself first -- the reach of `ancestors_batch`."""
     out, frontier = [uri], [uri]
     for _ in range(depth):
         nxt = [str(o) for f in frontier for o in GRAPH.objects(URIRef(f), RDFS.subClassOf)

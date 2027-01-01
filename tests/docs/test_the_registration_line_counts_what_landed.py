@@ -89,7 +89,8 @@ def test_the_gateway_path_REPORTS_a_refusal(fleet, monkeypatch):
     monkeypatch.setattr(mr, "register_with_mesh", _Registrar(ok=False))
     r = _call()
     assert isinstance(r, mr.RegistrationResult), f"the live path returned {r!r}"
-    assert not r and "mint failed" in (r.reason or "")
+    assert not r and "no token from the login service" in (r.reason or "")
+    assert "keycloak 503" not in r.reason
     assert fleet, "an unregistered verb must still be handed to the background retry"
 
 
@@ -120,7 +121,8 @@ def test_a_REFUSED_registration_is_not_printed_as_registered(fleet, monkeypatch,
     assert f"registered {N}/{N} verbs" not in out, out
     assert f"registered 0/{N} verbs" in out, out
     for verb in VERB_IDS:
-        assert f"NOT REGISTERED {verb}: mint failed" in out, out
+        line = next(x for x in out.splitlines() if f"NOT REGISTERED {verb}: " in x)
+        assert "no token from the login service" in line and "keycloak 503" not in line, out
     assert m.health()["registration_incomplete"] == VERB_IDS
     assert m.health()["ready"] is False
 

@@ -331,6 +331,9 @@ def test_8_control_the_seed_cli_still_prunes(monkeypatch, tmp_path):
     (tmp_path / mod.DOCPAGE_READERS_FILENAME).write_text(
         yaml.safe_dump({"pages": {"urn:x:page": ["a"]}}), encoding="utf-8")
     monkeypatch.setattr(mod, "run_page_readers", lambda grants, url, **kw: 0)
+    # a ledger-less run must now be declared (grant sync refuses an unset ledger)
+    monkeypatch.delenv("PROJECTOR_POSTGRES_DSN", raising=False)
+    monkeypatch.setenv("GRANT_SYNC_LEDGER", "absent")
     assert mod.main() == 0
     assert seen == [True]                                    # the one pruner
 

@@ -78,7 +78,7 @@ explicitly:
   uses to respond*. Engine E returns `MechanicResponse |
   AuthoringResponse | LogisticsResponse | AuditResponse | DataStewardResponse`
   (BAML union at
-  [contracts.baml:159-199](../../baml_shared/baml_src/contracts.baml));
+  [contracts.baml::GraphExpertResponse](../../baml_shared/baml_src/contracts.baml));
   Engine F renders persona-specific UI components. This stays —
   per-engine output polymorphism is a real feature. **Source: the
   matched predicate** (`owner_persona`, already on every engine
@@ -122,7 +122,7 @@ routing primitive. The replacements:
    Cypher reads against the predicate registry, not Python constants.
 
 5. **The `domain ==` switch at
-   [`dynamic_supervisor.py:143-175`](../../src/iagent/defs/dynamic_supervisor.py)
+   [`dynamic_supervisor.py::execute_subtask`](../../src/iagent/defs/dynamic_supervisor.py)
    is replaced** with `/find_path` calls + a step iterator (this
    subsumes the originally-planned Step D.2).
 

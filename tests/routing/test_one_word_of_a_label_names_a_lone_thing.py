@@ -160,7 +160,7 @@ def _resolve(monkeypatch, person, *, providers=None):
         asked_for.append(caller.get("user_email"))
         return _Outcome(resolver["provider"], list(providers[resolver["provider"]][1][person]))
 
-    async def _no_chains(uris):
+    async def _no_chains(uris, *, caller):
         return {}, "unavailable"
 
     monkeypatch.setattr(main, "_call_resolver", _call)
@@ -249,7 +249,7 @@ def _fill(monkeypatch, visible, *, decl=None):
     async def _call(resolver, term, query, **caller):
         return _Outcome("prov", list(visible))
 
-    async def _no_chains(uris):
+    async def _no_chains(uris, *, caller):
         return {}, "unavailable"
 
     monkeypatch.setattr(main, "_call_resolver", _call)

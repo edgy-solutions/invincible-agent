@@ -409,8 +409,7 @@ VERBS: list[dict[str, Any]] = [
             "this cost when it is done, forecast at completion, where will we land."
         ),
         "synonyms": ["EAC", "estimate at completion", "forecast at completion",
-                     "what will it cost when done", "where will we land",
-                     "variance at completion", "VAC"],
+                     "what will it cost when done", "where will we land"],
         "anti_synonyms": ["how fast are we spending", "burn rate", "how much is authorized",
                           "why are we over"],
     },
@@ -1211,6 +1210,12 @@ app = FastAPI(
     dependencies=[Depends(_transport_auth("engine-fin")), Depends(asset_inputs.capture_bearer)],
     lifespan=lifespan,
 )
+
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
 
 # Readiness waits for registration, with a deadline and a loud failure (see utils.mesh_registration).
 try:  # pragma: no cover - import path differs by runtime
@@ -3314,11 +3319,17 @@ class CdrlExportRequest(BaseModel):
 def _cdrl_source(fn: str, params: dict[str, Any], *, caller: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """One source of a CDRL: `_measure_envelope` (THE function `/measure/{fn}` serves) and the
     method identity beside it. A declared measure's envelope carries `method`; a built-in's does
-    not, so its identity is its verb's name at version `builtin`."""
+    not, so its identity is its verb's name, at the version of the module that computed it
+    (ADR-0053 §5), with that module named. Both are read from the envelope's `method_module`, the
+    answer as served, so the file cannot name a module the answer did not. A built-in that computes
+    with no module sends none, and stays at version `builtin`."""
     envelope = _measure_envelope(fn, params, caller=caller)
     if fn in DECLARED:
         return envelope, dict(envelope["method"])
-    return envelope, {"fn": fn, "name": BY_FN[fn]["verb"].split(":", 1)[-1], "version": "builtin"}
+    name = BY_FN[fn]["verb"].split(":", 1)[-1]
+    if (mm := envelope.get("method_module")) is None:
+        return envelope, {"fn": fn, "name": name, "version": "builtin"}
+    return envelope, {"fn": fn, "name": name, "version": mm["version"], "module": mm["name"]}
 
 
 def _cdrl_may_export(profile_name: str, caller: str) -> bool:

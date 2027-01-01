@@ -12,7 +12,7 @@ distinct bugs in `mem0` 0.1.x that prevented mem0 from being usable for
 us out of the box:
 
 **Bug 1 — `score_and_rank` None-comparison crash.**
-At `mem0/utils/scoring.py:102`:
+In `mem0/utils/scoring.py`:
 
 ```python
 semantic_score = result.get("score", 0.0)

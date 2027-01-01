@@ -47,7 +47,9 @@ MEDIA_TYPES = {
     "json": "application/json",
 }
 
-_METHODS_HEADER = ("fn", "measure_id", "name", "version", "module_sha256")
+#: The Methods sheet's columns. `module` is last: it names whose version `version` is when a built-in
+#: computes with a module (ADR-0053 §5), and is empty for a declared row and a built-in with none.
+_METHODS_HEADER = ("fn", "measure_id", "name", "version", "module_sha256", "module")
 
 #: What a source's envelope says about where its figures came from, carried into the CDRL envelope.
 _SOURCE_PROVENANCE = ("data_provenance", "data_source")
@@ -177,7 +179,7 @@ def _write_xlsx(run: _Run) -> tuple[list[list[Any]], Saver]:
             m = run.methods[fn]
             for j, value in enumerate(
                     (fn, m.get("measure_id", ""), m.get("name", ""), m.get("version", ""),
-                     m.get("module_sha256", "")), start=1):
+                     m.get("module_sha256", ""), m.get("module", "")), start=1):
                 put(ms, ms.cell(row=i, column=j).coordinate, value)
 
     def save(envelope: dict[str, Any], path: Path) -> None:

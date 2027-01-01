@@ -1,0 +1,46 @@
+# What engine O's action narrowing reads (agent_fleet/ontology_service/action_narrowing.py).
+#
+# The narrowing is OFF unless PREDICATE_NARROWING is set, and it is not set anywhere: it stays
+# off until #796's harness has measured it. This file only names the cases the code acts on.
+# Every value here was fitted to the repo's own finance questions and rev-d's short wordings
+# (2026-12-31). A change here changes which actions the model is offered, so it is tested like
+# code: tests/routing/test_finance_actions_are_narrowed_before_the_model.py.
+#
+# Read from PREDICATE_NARROWING_FILE, else <repo>/policy/predicate_narrowing.yaml found by
+# walking up from the module (/app/policy/ in the image). A missing or invalid file narrows
+# nothing: every question gets the full list, and one WARNING names the file.
+
+# The domains whose actions are narrowed. Every row outside them is always offered.
+domains:
+  - PROGRAM_FINANCE
+
+# Question glue. A part of the question made of nothing but these words does not count as a part
+# that matches no phrase. They never keep an action. One string of words split on spaces, so that
+# no word is read as YAML ("on" unquoted is a boolean).
+stop_words: >-
+  a an and are at be by can could did do does for from get give has have how i in is it its list
+  me much many of on or our please program project show should tell that the their there this to
+  us was we were what when where which who why will with would you
+
+# Declared neighbours: a kept action brings in its pair, both ways. Each pair is an action and the
+# one whose answer sits beside it.
+neighbours:
+  - pair: [finEacCalculation, finFlowEacVariance]
+    why: The EAC; finFlowEacVariance is EAC less BAC down the hierarchy. Added by rev-d on
+      2026-12-31, because "EAC minus BAC" matches only "eac".
+  - pair: [finEacTrend, finEacCalculation]
+    why: The EAC as reported per period; finEacCalculation computes the EAC.
+  - pair: [finEarnedValueCumulative, finPerformanceIndices]
+    why: PV, EV and AC summed; finPerformanceIndices is their ratios.
+  - pair: [finFlowEacVariance, finVarianceAtCompletion]
+    why: EAC less BAC down the hierarchy; finVarianceAtCompletion is the total.
+  - pair: [finVarianceCandidates, finVarianceDrivers]
+    why: Every variance ranked; finVarianceDrivers says what drives one.
+
+# Actions whose phrases never shorten the list by themselves: they do not count as a part's
+# match. This holds while no other action's phrase sits inside one of theirs, which a test checks
+# on the real registrations.
+never_narrows_alone:
+  - action: finCalendarPeriods
+    why: A calendar phrase is said in passing ("which period had the highest spend" is a
+      burn-rate question).

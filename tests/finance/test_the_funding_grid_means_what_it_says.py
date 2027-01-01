@@ -51,10 +51,10 @@ import pytest
 
 from agent_fleet.finance_agent import measures as m
 from agent_fleet.finance_agent.entities import period_order, periods_in
-from agent_fleet.finance_agent.seed import build_seed
+from agent_fleet.finance_agent.seed import PROGRAM_ID, build_seed
 
 STATE = build_seed()
-PROGRAM = "NP-MERIDIAN"
+PROGRAM = PROGRAM_ID
 
 
 @pytest.fixture(scope="module")

@@ -234,13 +234,20 @@ def test_there_ARE_request_models_to_have_checked():
     assert "InterviewRequest" in names, "the admission door is not among the models checked"
 
 
-def test_the_lookup_is_scoped_to_the_CALLER_S_OWN_ARTIFACT():
-    """Scoped in the MATCH itself rather than fetched-then-checked: a filter applied after
-    the read is one early return away from being skipped."""
-    i = _GW.index("_PRE_RESOLVED_CYPHER")
-    cypher = _GW[i:i + 400]
-    assert "PRODUCED_FOR" in cypher, "the lookup does not join the ownership edge"
-    assert "$user_id" in cypher, "the lookup is not parameterised by the caller"
+def test_the_lookup_is_scoped_to_the_CALLER_S_OWN_ARTIFACT(answers):
+    """The ownership edge decides, in the adapter, before any field is returned. The owner gets
+    the route; a stranger, naming the same real id, gets what an unknown id gets."""
+    from src.iagent import gateway
+
+    assert gateway._pre_resolved_from_ask("art-1", "sub-owner") == {
+        "subject_uri": "https://edgysolutions.com/mesh#Capability",
+        "subject_instance_id": "C8", "subject_instance_label": "",
+        "verb_iri": "https://edgysolutions.com/mesh#planCapabilityPath", "owner_persona": "",
+    }
+    assert gateway._pre_resolved_from_ask("art-1", "sub-stranger") == {}
+    assert gateway._pre_resolved_from_ask("art-absent", "sub-stranger") == {}
+    assert all("PRODUCED_FOR" in cypher for cypher, _, _ in answers.asked)
+    assert [who for _, _, who in answers.asked] == ["sub-owner", "sub-stranger", "sub-stranger"]
 
 
 def test_an_unknown_or_foreign_ask_yields_no_route():

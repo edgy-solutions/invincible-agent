@@ -278,10 +278,13 @@ case, principals and asset are in `tests/sandbox_e2e/asset_denial_seal.yaml`; mi
 into the scratchpad with `scripts/mint_persona_token.py`, open the BFF port-forward, then:
 
 ```bash
-.venv/Scripts/python -X utf8 tests/sandbox_e2e/_seal_asset_read_denied_at_the_gate.py     --allowed-token-file <dir>/token-<allowed>.txt --denied-token-file <dir>/token-<denied>.txt     --gateway-log-cmd "kubectl -n <ns> logs deploy/iagent-cortex-bff --since={since}s"
+.venv/Scripts/python -X utf8 tests/sandbox_e2e/_seal_asset_read_denied_at_the_gate.py     --allowed-token-file <dir>/token-<allowed>.txt --denied-token-file <dir>/token-<denied>.txt     --gateway-log-cmd "kubectl -n <ns> logs deploy/<release>-central-gateway --since={since}s"
 ```
 
-Exit 0 is sealed; 1 is a breach (a ticket was minted, or rows reached the denied subject); **exit 2 is
+The log is central-gateway's: it writes the `TICKET_ISSUED` line that the seal reads. The control leg must
+show that line for the allowed subject and the asset, or the result is `control_failed`.
+
+Exit 0 is sealed; 1 is a breach (a ticket was issued, or rows reached the denied subject); **exit 2 is
 inconclusive and is not a pass**. Port-forwards are the sibling seals'.
 
 ## Take the roll lock first, and release it only when the gates pass

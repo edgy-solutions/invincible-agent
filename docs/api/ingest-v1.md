@@ -410,8 +410,8 @@ means the caller acts as itself).
 |---|---|---|
 | **occurrence id** | One opening of an episode. | The kind's `identity_field`, which must equal the trigger's `key` (otherwise 503 `trigger_unconfigured`). For the event kinds this is `event_id`. The producer mints it. |
 | **case id** | The case this occurrence opened. | Equal to the occurrence id. |
-| **`episode_id`** | The source system's name for the fault the occurrences are of. | **The detector's own id, carried verbatim** at the fact the trigger declares as its `episode_id` (architect, 2026-11-07: "We don't mint identity for someone else's episode"). The case serves it with `episode_id_source: event`. When the event carries none, the case serves the **episode key** instead, with `episode_id_source: derived`. |
-| **episode key** | Which occurrences are one episode. | Derived from the fields the trigger declares as its `episode`: `ep-` followed by the first 32 hex of the sha256 of the JSON `[<trigger>, [<value of each field, in declared order>]]`, with sorted keys. Attach and `predecessor` key on it, whatever `episode_id` says. |
+| **`episode_id`** | The source system's name for the fault the occurrences are of. | **The detector's own id, carried verbatim** at the fact the trigger declares as its `episode_id` (architect, 2026-11-07: "We don't mint identity for someone else's episode"). The case serves it with `episode_id_source: event`. When the event carries none, the case serves the id the detector's own rule gives, with `episode_id_source: derived`: a uuid5 under `NAMESPACE_URL` over `episode\|<value>\|<value>...`, the fields the trigger declares as its `episode`, in order (openddil ADR-0056 §5). A case opened before that rule keeps the `ep-` key it was served. |
+| **episode key** | Which occurrences are one episode. | Derived from the fields the trigger declares as its `episode`: `ep-` followed by the first 32 hex of the sha256 of the JSON `[<trigger>, [<value of each field, in declared order>]]`, with sorted keys. Attach and `predecessor` key on it, whatever `episode_id` says. It is internal: no new case serves it. |
 
 At most one case is open per episode at a time.
 
@@ -430,7 +430,9 @@ naming the holder, and its occurrence is recorded on the holder's episode as wel
 
 **Errors:**
 - 422: `not_an_event_kind`, `payload_missing_identity_field`, `payload_missing_required_fields`
-  or `payload_refused_by_trigger`. The last one names the trigger's check.
+  or `payload_refused_by_trigger`. The last one names the trigger's check. It also refuses an event
+  that would open a case, carries no `episode_id`, and has an `episode` field no id can be derived
+  from: one that is not text, one that contains `|`, or a first field that is a `urn:uuid:` identity.
 - 503: `trigger_unconfigured`, `runner_unavailable` or `status_unavailable`. None of them opens a
   case, so resend the same event.
 - 502 `runner_error`.

@@ -357,7 +357,18 @@ global:
     # nothing; 0b348076's full sha is still 48ba7cd8 (the control).
     # 0b348076..e8d9aed1 changes no Dockerfile, entrypoint, package.json, lock file or workflow, and
     # changes no import.meta.env read.
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:3e8533e0c58e044ac38969594ca18f2cbbc14d1051d43646fc60d1daf09b7905"
+    # RE-PINNED FOR 0.4.107, twice (Chris, via the architect, 2026-12-31). First to the image built
+    # from cortex-ui ae822caa (#89), which keeps the thinking card's counter for the running step
+    # counting now that #1012 serves elapsed_ms on every path. Then, on Chris's yes, to the image
+    # built from cortex-ui master 25728b8f772b47bf6d24e42ba46f50d7cf5fabf5 (#92), index digest
+    # 05528f43, which #1028 (in 0.4.107) rolls with: #92 shows a lineage read's `error` as a failure.
+    # 25728b8f contains ae822caa (#91 and #92 on top), so #89 is still in. No release tag is cut at
+    # this commit, so the tag row records the full sha.
+    # Measured before pinning (2026-12-31, anonymous): the full sha resolves to this digest, an OCI
+    # index (linux/amd64, linux/arm64), and to the digest cortex-ui's master build reported;
+    # ae822caa's full sha is still 7019a72e (the control). ae822caa..25728b8f changes 20 files under
+    # src/, no Dockerfile, entrypoint, package file, lock file or workflow, and no import.meta.env read.
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "sha256:05528f4399fac60a21f07f7afa2914d4c00e095296150f459c915707f5d3828b"
     # v2.45.2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
     "docker.io/alpine/git": "sha256:16ad8e788e1d3b0c30f18da8dde5c0ace3b187445a62d8af893b003ca1e70592"
     # 17.5.0-debian-12-r2 (read 2026-11-04 by Docker-Content-Digest; index incl. linux/arm64)
@@ -393,7 +404,7 @@ global:
     "ghcr.io/edgy-solutions/dag-tools/central-gateway": "0.20.0"
     "ghcr.io/edgy-solutions/dag-tools/user-deployment": "0.20.0"
     "ghcr.io/edgy-solutions/pub-tools": "sha-1aa2cbe"
-    "ghcr.io/edgy-solutions/cortex-ui/frontend": "e8d9aed1ecef804e36dd654c687729a6813d4cd0"
+    "ghcr.io/edgy-solutions/cortex-ui/frontend": "25728b8f772b47bf6d24e42ba46f50d7cf5fabf5"
     "ghcr.io/edgy-solutions/mirror/mc": "RELEASE.2025-08-13T08-35-41Z"
   imagePullPolicy: IfNotPresent
   # -- Suffix for internal K8s service resolution (e.g., .default.svc.cluster.local)
@@ -1306,7 +1317,7 @@ domainBroker:
   # the same inbound transport-auth dependency as the fleet, and a version skew here
   # means it authenticates by different rules than the services around it. Asserted
   # equal by tests/test_lock_coherence.py.
-  meshSdkVersion: "v0.9.34"
+  meshSdkVersion: "v0.9.38"
   # CLOSED NETWORK (no route to github.com / pypi.org): point the install at a mirror.
   # The SDK is fetched from <meshSdkBaseUrl>/<meshSdkVersion>.tar.gz, so the mirror holds the
   # GitHub tag tarball under that same file name (e.g. an Artifactory generic repo holding

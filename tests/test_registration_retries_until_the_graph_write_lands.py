@@ -381,7 +381,8 @@ def test_readiness_FAILS_when_bolt_is_unreachable(client, monkeypatch):
     body = r.json()
     assert body["neo4j_reachable"] is False
     assert body["status"] == "degraded", "'ok' alongside neo4j_reachable=false is a lie"
-    assert "Unable to retrieve routing information" in (body["neo4j_error"] or "")
+    assert body["neo4j_error"].startswith("reason=error type=RuntimeError sha8=")
+    assert "routing information" not in r.text, "a reason, a type and a sha8, and no text"
 
 
 def test_readiness_PASSES_when_bolt_answers(client, monkeypatch):

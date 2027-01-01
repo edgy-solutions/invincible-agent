@@ -43,6 +43,7 @@ import pytest
 from iagent_mesh.conformance import assert_fixture_discriminates
 
 from agent_fleet.ontology_service import main as m
+from agent_fleet.utils.mesh_graph import CLASSES_WITH_A_VERB_CYPHER, RESOLVABLE_REFERENT_ROOT
 
 _REPO = Path(__file__).resolve().parents[2]
 _SRC = (_REPO / "agent_fleet" / "ontology_service" / "main.py").read_text(encoding="utf-8")
@@ -213,7 +214,7 @@ def test_the_flag_IS_the_cypher_parameter(driver):
         "referent_root by flag", offered, answerable,
         describe=lambda p: p["referent_root"],
     )
-    assert offered["referent_root"] == m._RESOLVABLE_REFERENT_ROOT, (
+    assert offered["referent_root"] == RESOLVABLE_REFERENT_ROOT, (
         f"the OFFER question sent referent_root={offered['referent_root']!r}; the UNION leg "
         f"matches on that value, so any other value walks to no referent at all"
     )
@@ -278,7 +279,7 @@ def test_the_cypher_keeps_the_construct_the_double_ASSUMES():
     answerable set would silently swallow every referent. This is a text assertion because the
     property belongs to the store, and the honest offline form of it is to pin the construct.
     """
-    cypher = m._SERVED_CLASSES_CYPHER
+    cypher = CLASSES_WITH_A_VERB_CYPHER
 
     assert "m.uri = $referent_root" in cypher, (
         "the referent UNION leg no longer selects on `m.uri = $referent_root`. The null-root "

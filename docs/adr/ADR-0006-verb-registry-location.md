@@ -387,7 +387,7 @@ Rollback adds zero read-side surface.
 #### Caveat — one current workaround the invariant requires us to remove
 
 The `/classify_predicate` body at
-`agent_fleet/ontology_service/main.py:2152-2164` has a **fabrication
+`agent_fleet/ontology_service/main.py::classify_predicate` has, at `2e146d4a`, a **fabrication
 fallback** that synthesizes minimal candidate dicts from the
 compat list when the Weaviate intersection comes back empty. Its
 comment explicitly identifies what it's working around:

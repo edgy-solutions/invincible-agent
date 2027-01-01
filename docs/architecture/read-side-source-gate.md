@@ -73,6 +73,9 @@ A piece with several sources is one of the following:
   explicit `source_url`/`doc_id` of its own, and all must pass. A figure with no source fields of its
   own stands or falls with its data module. It is never checked on its own IRI, because no document
   grant names a figure. In the BFF these are `_figure_sources` and `_all_sources_readable`.
+  A node counts as a figure only if it is labelled `Figure`, has no label of a data module, and links
+  to no figure itself. That is read each time (`src/iagent/figure_reads.py`). Any other node that a
+  data module links to as a figure must pass by its own sources, as a data module does.
 - **The same passage or value held by several sources:** it is readable through ANY one of them,
   and the answer cites the source it was read through (amendment §2; ruled 12-18). The text is in a
   document the reader holds. This is the one exception to "all", and it covers only a passage or
@@ -126,10 +129,10 @@ has landed; a fixing PR adds its own row.
 | Read (`src/iagent/gateway.py`) | Gate |
 | --- | --- |
 | `GET /graph/node/{node_id}`, `GET /node_details/{node_id}` (`get_node_details`) | this page, §1–§4: every source passes `can_read`; withheld answers as missing |
-| `GET /instances_by_property`, `GET /data_module/figures` | this page; a part through `_graph_node_sources`; figures through `_readable_figures`: the data module's own sources (`_graph_node_sources`) first, and none is shown if it has no source or any is unreadable, then each figure's `_figure_sources`, each through `_all_sources_readable`, a figure with no source or an unreadable one left out |
+| `GET /instances_by_property`, `GET /data_module/figures` | this page; a part through `_graph_node_sources`; figures through `_readable_figures`: the data module's own sources (`_graph_node_sources`) first, and none is shown if it has no source or any is unreadable, then each figure's `_figure_sources`, each through `_all_sources_readable`, a figure with no source or an unreadable one left out. The walk from a data module to its figures is `src/iagent/figure_reads.py` |
 | `_enrich_sources_with_has_figures` (the answer's sources) | `_readable_figures`, as above, with the caller's own subject; an outage sets nothing |
-| `POST /decision_subgraph` (`_filter_decision_subgraph_rows`) | the class check engine O's `_can_view_class` makes, asked of the PDP by the BFF itself, once per class per request (`_can_view_ontology_class`); a withheld class is left out as missing: its row is dropped, a kept row loses its edge to a withheld neighbour, and a chain stops at its first withheld node; an outage is 503 `authorization_unavailable`. Always on: the BFF does not read `ENABLE_AGENTIC_AUTH`. Engine O's own `_can_view_class` still does, so engine O's reads of a class stay open while the flag is off |
-| `_answer_is_newest`, `_rerun_newest_id` | the answer's own check (`_entitled_artifact_rec`, and ownership for a re-run), keyed on the same answer id |
+| `POST /decision_subgraph` (`_decision_layer`) | the class check engine O's `_can_view_class` makes, asked of the PDP by the BFF itself, once per class per request (`_can_view_ontology_class`); a withheld class is left out as missing: its row is dropped, a kept row loses its edge to a withheld neighbour, and a chain stops at its first withheld node; an outage is 503 `authorization_unavailable`, and the ids sent are asked about before the store is read, so a withheld class and an absent one both answer it. A caller with no identity gets what the check allows with no grants. Always on: the BFF does not read `ENABLE_AGENTIC_AUTH`. Engine O's own `_can_view_class` still does, so engine O's reads of a class stay open while the flag is off |
+| `_answer_is_newest`, `_rerun_newest_id` | the answer's own check (`_entitled_artifact_rec`, and ownership for a re-run), then ownership of each re-run read (`src/iagent/answer_fold.py`): one the caller does not own counts as missing, and the walk stops there |
 | `GET /cases/{id}` (`_read_action_records`), `GET /cases/{id}/action` | the case's own check (`can_view_case`; the delegate check), keyed on the same case id |
 | `_read_accepted_origin` (retry, stage, origin write) | the route's caller check; the origin never reaches the response |
 | `POST /internal/cases/{id}/summary`, `POST /internal/cases/{id}/action-record` | a service caller only; keyed on the case id; ids only |

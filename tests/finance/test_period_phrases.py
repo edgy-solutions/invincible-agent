@@ -16,6 +16,7 @@ import pytest
 
 from agent_fleet.finance_agent import measures, period_phrases as pp
 from agent_fleet.finance_agent.fiscal_calendar import _parse
+from agent_fleet.finance_agent.seed import PROGRAM_ID
 
 REPO = Path(__file__).resolve().parents[2]
 CAL = _parse(REPO / "policy" / "overlays" / "sample" / "fin_calendar" / "us_federal_fy26.yaml")
@@ -143,7 +144,7 @@ def post(monkeypatch):
     def go(params):
         with TestClient(fmain.app) as client:
             return client.post("/measure/fin_variance_drivers",
-                               json={"params": {"program_id": "NP-MERIDIAN", **params}, "user_email": "alice@example.com"})
+                               json={"params": {"program_id": PROGRAM_ID, **params}, "user_email": "alice@example.com"})
     return go
 
 
@@ -174,7 +175,7 @@ def test_8_a_verb_with_no_window_says_nothing_of_one():
     from fastapi.testclient import TestClient
     from agent_fleet.finance_agent import main as fmain
     with TestClient(fmain.app) as client:
-        r = client.post("/measure/fin_calendar_periods", json={"params": {"program_id": "NP-MERIDIAN"},
+        r = client.post("/measure/fin_calendar_periods", json={"params": {"program_id": PROGRAM_ID},
                                                               "user_email": "alice@example.com"})
     assert not any(k.startswith("window") for k in (r.json() if r.status_code == 200 else {}))
 

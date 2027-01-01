@@ -32,15 +32,15 @@ from agent_fleet.finance_agent import export as fin_export  # noqa: E402
 from agent_fleet.finance_agent import export_dates  # noqa: E402
 from agent_fleet.finance_agent import entities, page as fin_page, state_codec  # noqa: E402
 from agent_fleet.finance_agent.entities import fiscal_periods  # noqa: E402
-from agent_fleet.finance_agent.seed import build_seed  # noqa: E402
+from agent_fleet.finance_agent.seed import PROGRAM_ID, build_seed  # noqa: E402
 from tests.recipient_rail_double import install as install_rail  # noqa: E402
 from iagent.canvas_template import (  # noqa: E402
     Package, load_template, panel_dispatch, recipient_scope_for, template_ref,
 )
 
-SCOPE = "program_office.NP-MERIDIAN"
+SCOPE = "program_office." + PROGRAM_ID
 CALLER = "alice@example.com"  # engine-fin refuses a caller who cannot view the scope's program
-BINDINGS = {"program": "NP-MERIDIAN"}
+BINDINGS = {"program": PROGRAM_ID}
 SHA64 = "sha256:" + "a" * 64
 
 
@@ -434,7 +434,7 @@ def _verify_flat(tmp_path, state_dict, panels, calendar=None):
 
 
 def _narrowed_dict():
-    return state_codec.state_to_dict(state_codec.narrow(build_seed(), "NP-MERIDIAN"))
+    return state_codec.state_to_dict(state_codec.narrow(build_seed(), PROGRAM_ID))
 
 
 def test_page_verify_reproduces_all_six_panels_from_the_flat_sources(tmp_path):
@@ -469,7 +469,7 @@ def test_a_narrowed_state_round_trips_to_identical_rows_for_all_six_panels():
     from agent_fleet.finance_agent import measures
     from agent_fleet.finance_agent import main as fmain
 
-    narrowed = state_codec.narrow(build_seed(), "NP-MERIDIAN")
+    narrowed = state_codec.narrow(build_seed(), PROGRAM_ID)
     rebuilt = state_codec.state_from_dict(json.loads(json.dumps(
         state_codec.state_to_dict(narrowed), default=str)))
     for verb, _s, params in _dispatches():
@@ -584,7 +584,7 @@ def test_the_html_half_alone_parses_without_duckdb():
 
     if not (ROOT / ".pyodide-cache").is_dir():
         pytest.skip("no .pyodide-cache in this checkout")
-    html = b.build_html(SCOPE, "NP-MERIDIAN", ROOT / ".pyodide-cache", _narrowed_dict(),
+    html = b.build_html(SCOPE, PROGRAM_ID, ROOT / ".pyodide-cache", _narrowed_dict(),
                         _served_panels(),
                         template_id="program_finance", data_as_of="2026-01-01",
                         generated_on="2026-01-01", sha="0" * 40)
@@ -754,7 +754,7 @@ def test_the_package_json_carries_the_calendar_at_build_time(tmp_path, monkeypat
 
     monkeypatch.setattr(b, "embedded_runtime", lambda runtime_dir: ({}, ""))
     state, panels = _narrowed_and_served()
-    html = b.build_html("scope", "NP-MERIDIAN", tmp_path, state, panels, template_id="t",
+    html = b.build_html("scope", PROGRAM_ID, tmp_path, state, panels, template_id="t",
                         data_as_of="2026-01-01", generated_on="2026-01-01", sha="x")
     m = re.search(r'<script id="package-data" type="application/json">(.*?)</script>', html, re.S)
     assert json.loads(m.group(1))["calendar"] == list(fiscal_periods())

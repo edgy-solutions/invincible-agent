@@ -54,6 +54,10 @@ you arrive here from a failing test, find your test and the row tells you the ne
 | 5 | **a producer conformance case** | beside the engine that emits it — `tests/cost/`, `tests/finance/`, … | `test_every_projected_archetype_has_a_producer_case` (`tests/planning/test_producers_speak_their_archetype.py`) |
 | 6 | **the exemption, AMENDED** | `_EXEMPT` in `…/test_producers_speak_their_archetype.py` | the same seal as #5 |
 
+> **The frontend half** is cortex-ui's `docs/runbooks/adding-an-archetype-package.md`: the package
+> directory under `src/archetypes/<id>/`, and the edits it needs outside that directory. Do this
+> page's site 1 (`KNOWN_ARCHETYPES`) before cortex advertises the card.
+
 **And two that are not archetype-specific but bite here**: the namespace must expand on **both**
 the write and read prefix tables (`test_EVERY_BINDING_ROW_SURVIVES_THE_WRITE_PATH`,
 `test_EVERY_capability_endpoint_expands_to_a_full_iri`) — an unknown prefix passes through

@@ -41,6 +41,15 @@ _MAIN = _REPO / "agent_fleet" / "ontology_service" / "main.py"
 _TTL = _REPO / "setup" / "ontologies" / "mesh_system.ttl"
 
 _SRC = _MAIN.read_text(encoding="utf-8")
+#: The statement and the marker it matches live with the graph adapter the gate reads through.
+_GRAPH_SRC = (_REPO / "agent_fleet" / "utils" / "mesh_graph.py").read_text(encoding="utf-8")
+
+
+def _served_statement() -> str:
+    for node in ast.parse(_GRAPH_SRC).body:
+        if isinstance(node, ast.Assign) and node.targets[0].id == "CLASSES_WITH_A_VERB_CYPHER":
+            return ast.literal_eval(node.value)
+    raise AssertionError("CLASSES_WITH_A_VERB_CYPHER is gone from mesh_graph.py")
 
 
 # ── the filter's decision, as pure set logic ────────────────────────────────
@@ -180,18 +189,19 @@ def test_the_referent_marker_is_declared_and_reachable_from_neo4j():
     the store the filter queries."""
     ttl = _TTL.read_text(encoding="utf-8")
     assert "mesh:ResolvableReferent a owl:Class" in ttl
-    assert "_RESOLVABLE_REFERENT_ROOT" in _SRC
-    assert "mesh#ResolvableReferent" in _SRC
+    assert 'RESOLVABLE_REFERENT_ROOT = "http://invincible-agent/mesh#ResolvableReferent"' in _GRAPH_SRC
+    assert "$referent_root" in _served_statement()
+    assert ".classes_with_a_verb, _SCHEMA_READER" in _SRC, "the gate no longer reads through it"
 
 
 def test_the_cypher_walks_ancestors_like_find_compatible_verbs_does():
     """A filter with a shorter reach than the consumer it feeds would drop classes that DO
     route — served through an ancestor rather than directly. The walk must match."""
-    assert "subClassOf*0..5" in _SRC, "the served-class walk must mirror the compat walk"
+    assert "subClassOf*0..5" in _served_statement(), "the served-class walk must mirror the compat walk"
 
 
 def test_the_cypher_treats_domainless_verbs_as_agnostic():
     """Matching /find_compatible_verbs: a verb declaring no domains is domain-agnostic and
     serves every caller. Treating an empty list as 'serves nobody' would drop every class
     whose only verb is infrastructure."""
-    assert "coalesce(r.domains, []) = []" in _SRC
+    assert "coalesce(r.domains, []) = []" in _served_statement()

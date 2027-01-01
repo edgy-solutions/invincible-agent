@@ -17,7 +17,7 @@ collect-error on transitive imports. Same shape as Engine F's
 ``capabilities.py`` / ``chart_normalizer.py`` extraction.
 
 When the inverse forward table in
-``datahub_wrapper/main.py:_DATAHUB_TO_IDP`` changes, this table
+``datahub_wrapper/datahub_answers.py:DATAHUB_TO_IDP`` changes, this table
 must move in lockstep. The test asserts that lockstep.
 """
 
@@ -26,7 +26,7 @@ from __future__ import annotations
 from typing import Dict, Optional
 
 
-# Inverse of ``agent_fleet/datahub_wrapper/main.py:_DATAHUB_TO_IDP``.
+# Inverse of ``agent_fleet/datahub_wrapper/datahub_answers.py:DATAHUB_TO_IDP``.
 #
 # When DataHub's entity_type taxonomy or the idp ontology gains a
 # new entry, BOTH this table and the forward one must be updated

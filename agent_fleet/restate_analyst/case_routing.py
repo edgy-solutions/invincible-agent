@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
@@ -81,9 +82,9 @@ class Trigger(_Declared):
     episode: list[str] = Field(default_factory=list)
     #: the fact that carries the SOURCE SYSTEM's own id for the episode, served on the case as
     #: ``episode_id`` (architect, 2026-11-07: "We don't mint identity for someone else's
-    #: episode"). An event that carries none is served the ``episode`` key instead, marked
-    #: ``episode_id_source: derived``. It names the episode; ``episode`` still decides which
-    #: events are one.
+    #: episode"). An event that carries none is served the id CM's own rule gives those facts
+    #: (``derived_episode_id``), marked ``episode_id_source: derived``. It names the episode;
+    #: ``episode`` still decides which events are one.
     episode_id: Optional[str] = None
     #: the label of the case's ``received`` row (architect, 2026-11-08: "served by the runner
     #: from the workflow declaration"). The row is recorded before any definition is selected, so
@@ -242,11 +243,53 @@ def check_intake(trigger: Trigger, flat: Mapping[str, Any], case_key: str,
 
 
 def episode_key(trigger: Trigger, flat: Mapping[str, Any]) -> Optional[str]:
-    """The episode an event belongs to, or None when the trigger declares no episode."""
+    """The episode an event belongs to, or None when the trigger declares no episode. INTERNAL: what
+    occurrences attach on. The id a case serves is ``served_episode_id``'s."""
     if not trigger.episode:
         return None
     body = json.dumps([trigger.trigger, [flat[p] for p in trigger.episode]], sort_keys=True)
     return "ep-" + hashlib.sha256(body.encode("utf-8")).hexdigest()[:32]
+
+
+def derived_episode_id(trigger: Trigger, flat: Mapping[str, Any]) -> str:
+    """The id CM gives this fault (openddil ADR-0056 §5, ADR-0067), for an event that carries none:
+    a uuid5 under ``NAMESPACE_URL`` over ``episode|<fact>|<fact>|...``, the trigger's ``episode``
+    facts in order. The trigger's name is not in it: an episode is the fault on the thing.
+
+    A SEED THAT WOULD BE A GUESS IS REFUSED, because the id would look right and match nothing: a
+    fact that is not text (CM's rendering of it is not known), a fact holding the separator (two
+    fact lists would share one seed), and an identity as the first fact, which is era 2, whose seed
+    openddil has not published."""
+    seed = ["episode"]
+    for path in trigger.episode:
+        value = flat.get(path)
+        if not isinstance(value, str):
+            raise CaseRoutingError(
+                f"trigger {trigger.trigger!r}: no episode id can be derived, because {path!r} is "
+                f"{type(value).__name__} and the id's seed is declared for text only")
+        if "|" in value:
+            raise CaseRoutingError(
+                f"trigger {trigger.trigger!r}: no episode id can be derived, because {path!r} "
+                "contains '|', which separates the facts in the id's seed")
+        seed.append(value)
+    if seed[1:] and seed[1].startswith("urn:uuid:"):
+        raise CaseRoutingError(
+            f"trigger {trigger.trigger!r}: no episode id can be derived, because "
+            f"{trigger.episode[0]!r} is an identity. That is an era-2 episode id, and openddil has "
+            "not published its seed (ADR-0067)")
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, "|".join(seed)))
+
+
+def served_episode_id(trigger: Trigger, flat: Mapping[str, Any]
+                      ) -> tuple[Optional[str], Optional[str]]:
+    """``(episode_id, episode_id_source)`` for a case opening on this event: the source system's own
+    id when the event carries it, else the derived one, else neither (no episode is declared)."""
+    carried = flat.get(trigger.episode_id) if trigger.episode_id else None
+    if isinstance(carried, str) and carried.strip():
+        return carried, "event"
+    if not trigger.episode:
+        return None, None
+    return derived_episode_id(trigger, flat), "derived"
 
 
 def termination_facts(trigger_flat: Mapping[str, Any], envelope: Mapping[str, Any],

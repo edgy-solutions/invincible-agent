@@ -35,16 +35,12 @@ from iagent_mesh.interfaces import Initiator, MeshGraph, ServiceIdentityRefused 
 from iagent_mesh.results import MeshResult  # noqa: E402
 
 from agent_fleet.utils.mesh_graph import (  # noqa: E402
-    ANCESTORS_BATCH_CYPHER,
-    ANCESTORS_CYPHER,
-    CLASSES_WITH_A_VERB_CYPHER,
-    LABELS_FOR_CYPHER,
-    NOT_OFFERED_CYPHER,
     OPERABLE_SUBJECTS_CYPHER,
     PATH_HOP_BOUNDS,
     PATH_MAX_HOPS,
     VALID_COST_CLASSES,
     VERBS_FOR_CYPHER,
+    VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER,
     Neo4jGraph,
     build_path_cypher,
 )
@@ -75,12 +71,15 @@ class _Session:
             raise self._raises
         return list(self._rows)
 
+    def begin_transaction(self, timeout=None):
+        return self
+
 
 class _Driver:
     def __init__(self, rows=(), raises=None):
         self.session_obj = _Session(list(rows), raises)
 
-    def session(self):
+    def session(self, **_config):
         return self.session_obj
 
 
@@ -95,6 +94,7 @@ def _operations(g: Neo4jGraph):
         ("ancestors_batch", lambda i: g.ancestors_batch(i, ["idp:Table"], max_hops=5)),
         ("not_offered", lambda i: g.not_offered(i)),
         ("labels_for", lambda i: g.labels_for(i, ["idp:Table"])),
+        ("classes_named", lambda i: g.classes_named(i, ["idp:Table"])),
         ("verbs_for", lambda i: g.verbs_for(i, "idp:Table", max_hops=5)),
         ("classes_with_a_verb", lambda i: g.classes_with_a_verb(i, ["FINANCE"])),
         ("operable_subjects", lambda i: g.operable_subjects(i, "FINANCE")),
@@ -104,6 +104,8 @@ def _operations(g: Neo4jGraph):
         ("data_assets_for", lambda i: g.data_assets_for(i, "idp:Table")),
         ("registry", lambda i: g.registry(i)),
         ("is_safety_critical", lambda i: g.is_safety_critical(i, mpn="P-1", domain="SAFETY")),
+        ("shape", lambda i: g.shape(i, within="SAFETY")),
+        ("labels_of", lambda i: g.labels_of(i, within="SAFETY", uri="idp:Table")),
     ]
 
 
@@ -199,7 +201,9 @@ def test_it_satisfies_the_protocol_structurally():
 
 def test_check_offline_passes_for_every_operation():
     """The SDK's own offline conformance — ALWAYS RUN THIS, per its docstring."""
-    g = _graph(rows=[{"uri": "idp:Dataset"}])
+    g = _graph(rows=[{"uri": "idp:Dataset", "name": "idp:Table", "uris": [],
+                      "labels": ["Component"], "source": ["Component"], "verb": "SUBJECT_TO",
+                      "target": ["SustainmentNotice"]}])
     check_offline(g, operations=_operations(g))
 
 
@@ -304,6 +308,59 @@ def test_verbs_for_IS_THE_ROUTES_LEG_1():
         f"verbs_for has drifted from the route's LEG 1.\n  main.py: "
         f"{_norm(_strip_comments(legs[0]))[:200]}\n  here   : {_norm(VERBS_FOR_CYPHER)[:200]}"
     )
+
+
+def test_verbs_for_LEGS_2_AND_3_ARE_THE_ROUTES():
+    """`verbs_for` sends LEG 1 and then LEGs 2 (parameterisation) and 3 (universal referent) as
+    one statement. Comments and blank lines aside, the adapter's copy of the last two must equal
+    the route's, so the switch on and the switch off send one text. Each leg returns the row LEG 1
+    returns.
+
+    ONE DECLARED DIFFERENCE (ruled 2026-12-12): LEG 3's `hops`. The route writes its ranking
+    sentinel, `$UNREACHABLE$`; the adapter writes `null`, because the SDK's contract says a verb
+    admitted with no walk has no distance. The route maps it back where it takes the rows."""
+    src = _MAIN.read_text(encoding="utf-8", errors="replace")
+    route = _const(src, "_FIND_COMPAT_VERBS_CYPHER")
+    assert route is not None, "_FIND_COMPAT_VERBS_CYPHER is gone from main.py; re-point this arm"
+    legs = route.split("\nUNION ALL\n")
+    assert len(legs) == 3, f"the route's statement has {len(legs)} legs; this arm expects three"
+    mine = VERBS_FOR_LEGS_AFTER_COVERAGE_CYPHER.split("\nUNION ALL\n")
+    assert len(mine) == 2, f"the adapter holds {len(mine)} legs after coverage; expected two"
+    for n, (here, there, literal) in enumerate(
+        zip(mine, legs[1:], ("'referent'", "'universal'")), start=2
+    ):
+        assert f"{literal} AS compatibility" in _norm(here), f"LEG {n} is not the {literal} leg"
+        there = _strip_comments(there)
+        if n == 3:
+            assert _norm(there).count("$UNREACHABLE$ AS hops") == 1, "the route's LEG 3 moved"
+            assert _norm(here).count("null AS hops") == 1 and "UNREACHABLE" not in here
+            there = _norm(there).replace("$UNREACHABLE$ AS hops", "null AS hops")
+        else:
+            assert "null" not in here, f"LEG {n} reports a null; only LEG 3's hops is absent"
+        assert _norm(_strip_comments(here)) == _norm(there), (
+            f"verbs_for's LEG {n} has drifted from the route's.\n  main.py: "
+            f"{_norm(there)[:200]}\n  here   : {_norm(here)[:200]}"
+        )
+        assert sorted(_returned_columns(here)) == sorted(_returned_columns(VERBS_FOR_CYPHER))
+
+
+def test_verbs_for_SENDS_THE_THREE_LEGS_AS_ONE_STATEMENT_WITH_BOTH_PLACEHOLDERS_FILLED():
+    g = _graph(rows=[{"verb_iri": "x"}])
+    assert g.verbs_for(PERSON, "idp:Table", max_hops=3).outcome == "answered"
+    ((cypher, params),) = g._driver.session_obj.seen
+    assert params == {"subject_uri": "idp:Table"}
+    assert cypher.count("\nUNION ALL\n") == 2
+    for literal in ("'subject'", "'referent'", "'universal'"):
+        assert cypher.count(f"{literal} ") == 1 and literal in cypher, literal
+    # LEG ORDER IS THE ROUTE'S: the rows come back in statement order and the route's dedupe
+    # keeps the first row it sees for a verb.
+    at = [cypher.index(f"{literal} ") for literal in ("'subject'", "'referent'", "'universal'")]
+    assert at == sorted(at), f"the legs are not sent in the route's order: {at}"
+    assert "$MAXHOPS$" not in cypher and "$UNREACHABLE$" not in cypher
+    assert "*0..3]" in cypher
+    # A LEG 3 row has no distance: `null`, never a number typed or substituted into the statement.
+    leg3 = _norm(cypher.split("\nUNION ALL\n")[2])
+    assert "null AS hops, 'universal' AS compatibility" in leg3 and "1000000" not in cypher
 
 
 def test_verbs_for_BOUNDS_THE_HOPS_BEFORE_IT_TEMPLATES_THEM():
@@ -412,9 +469,7 @@ def _norm(q: str) -> str:
 @pytest.mark.parametrize(
     "here,there",
     [
-        (ANCESTORS_CYPHER, "_SUBJECT_ANCESTOR_CHAIN_CYPHER"),
         (OPERABLE_SUBJECTS_CYPHER, "_OPERABLE_SUBJECTS_CYPHER"),
-        (CLASSES_WITH_A_VERB_CYPHER, "_SERVED_CLASSES_CYPHER"),
     ],
 )
 def test_THE_DUPLICATED_CYPHER_STILL_AGREES_WITH_MAIN(here, there):
@@ -460,7 +515,7 @@ def test_THIS_MODULE_IMPORTS_NO_DRIVER():
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
     assert "neo4j" not in imported, "mesh_graph.py must not import a driver; it is injected"
-    assert imported <= {"__future__", "typing", "iagent_mesh"}, (
+    assert imported <= {"__future__", "re", "typing", "iagent_mesh"}, (
         f"mesh_graph.py grew a dependency beyond the SDK: {sorted(imported)}"
     )
 
@@ -538,20 +593,3 @@ def test_the_three_new_reads_tell_unread_from_empty(call):
     assert call(Neo4jGraph(driver=None)).outcome == "unreachable"
     assert call(_graph(raises=RuntimeError("boom"))).outcome == "failed"
     assert call(_graph(rows=[])).outcome == "empty"
-
-
-def test_THE_THREE_NEW_STATEMENTS_AGREE_WITH_THE_READS_THEY_WILL_REPLACE():
-    """No route calls the new methods yet; each still runs its own copy. Drift reds here."""
-    main_src = _MAIN.read_text(encoding="utf-8", errors="replace")
-    chain = _const(main_src, "_CLASS_CHAIN_CYPHER")
-    assert chain is not None, "_CLASS_CHAIN_CYPHER is gone from main.py; re-point or drop this arm"
-    assert _norm(ANCESTORS_BATCH_CYPHER.replace("$MAXHOPS$", "5")) == _norm(chain)
-
-    not_offered_src = (_MAIN.parent / "not_offered.py").read_text(encoding="utf-8")
-    theirs = _const(not_offered_src, "NOT_OFFERED_CYPHER")
-    assert theirs is not None, "NOT_OFFERED_CYPHER is gone from not_offered.py"
-    assert _norm(NOT_OFFERED_CYPHER) == _norm(theirs)
-
-    assert f'"{LABELS_FOR_CYPHER}"' in main_src, (
-        "the input-declared label read in main.py no longer carries this statement"
-    )

@@ -14,7 +14,7 @@ against `47502b35`. §2's safety half and §5 are `lane/saf`'s. §1's registry r
   - iagent: `ADR-0036` (seed/overlay compose), `ADR-0009` (the domain vocabulary), `ADR-0041` (the
     `OBTAINED_VIA` ladder), and `ADR-0034` (decision records).
   - iagent: the ruling of 2026-10-28 that no automated path clears `safety_critical`
-    (`tests/safety/test_no_automated_path_clears_safety_critical.py:3-4`).
+    (the docstring of `tests/safety/test_no_automated_path_clears_safety_critical.py`).
 
 ---
 
@@ -24,17 +24,17 @@ Each finding was measured on `47502b35` and changes a section below.
 
 | # | premise | what the tree says |
 | --- | --- | --- |
-| F1 | review_shape is "record / finding / indicator" | **Re-measured 2026-10-31 on `0dd53e9d`: the pin is now iagent_mesh v0.9.12** (#172; it was v0.9.10 when this was drafted). At v0.9.12, `ContentKindRegistration` (`ingest.py:249`) is `extra="forbid"` and has fourteen fields, among them `review_shape: Optional[str]` (`:394`; added 0.9.11, values `notice` and `document` per the 10-21 ruling) and `arrives_as` (`:362`). So `review_shape` is on the pin, but it does not have the values the premise names. **The question is moot either way:** `review_shape` picks the card a promotion review opens, and an event-branch kind never opens one. None of the three kinds sets it (§1 decision 2). |
-| F2 | `arrives_as: json` | **`arrives_as` is on the pin since v0.9.12** (`ingest.py:362`, added 0.9.11). It is an open vocabulary, optional on every branch, and the SDK neither infers nor enforces it on an event row. "Event" is already two things at the pin. It is a **`branch`** (`CONTENT_KIND_BRANCHES = ("document", "event")`, `ingest.py:191`). It is also an **arrival shape**: `ingest_status.KINDS` is `(pdf, cad, xml, event)`, and `event` is kept outside `FILE_KINDS` so that a file cannot be dropped as one (`ingest_status.py:128,138`). The existing event kind, `maintenance-fault-event`, uses `branch: event`. |
+| F1 | review_shape is "record / finding / indicator" | **Re-measured 2026-10-31 on `0dd53e9d`: the pin is now iagent_mesh v0.9.12** (#172; it was v0.9.10 when this was drafted). At v0.9.12, `ContentKindRegistration` (in the SDK's `ingest.py`) is `extra="forbid"` and has fourteen fields, among them `review_shape: Optional[str]` (added 0.9.11, values `notice` and `document` per the 10-21 ruling) and `arrives_as`. So `review_shape` is on the pin, but it does not have the values the premise names. **The question is moot either way:** `review_shape` picks the card a promotion review opens, and an event-branch kind never opens one. None of the three kinds sets it (§1 decision 2). |
+| F2 | `arrives_as: json` | **`arrives_as` is on the pin since v0.9.12** (in the SDK's `ingest.py`, added 0.9.11). It is an open vocabulary, optional on every branch, and the SDK neither infers nor enforces it on an event row. "Event" is already two things at the pin. It is a **`branch`** (`CONTENT_KIND_BRANCHES = ("document", "event")`, in the same file). It is also an **arrival shape**: `ingest_status.KINDS` is `(pdf, cad, xml, event)`, and `event` is kept outside `FILE_KINDS` so that a file cannot be dropped as one (`src/iagent/ingest_status.py::FILE_KINDS`). The existing event kind, `maintenance-fault-event`, uses `branch: event`. |
 | F2a | an event row carries passes and outputs, as a document row does | On `branch: event`, `passes`/`outputs` are **forbidden**, `seeds_workflow`/`identity_field` are **required**, and `refresh` is optional (SDK 0.9.7; 7f's §1 packet). Two consequences. "A kind with no pass is not a kind" applies to the document branch only. And a row with no `seeds_workflow` is refused at compose. |
-| F3 | the FRACAS consumer receives events | It is a **read-time connector**. `agent_fleet/safety_agent/failure_source.py` (`FAILURE_SOURCE_CONNECTORS`, `values.yaml:671`) is queried by `what_failed_on_this_part` (`safety_agent/main.py:224`). There is no event sink to land on. |
+| F3 | the FRACAS consumer receives events | It is a **read-time connector**. `agent_fleet/safety_agent/failure_source.py` (`FAILURE_SOURCE_CONNECTORS`, described in `values.yaml`) is queried by `what_failed_on_this_part` (in `agent_fleet/safety_agent/main.py::VERBS`). There is no event sink to land on. |
 | F4 | "define the return event" for corrective action | iagent `ADR-0054:177` says the FRACAS phase-2 flip (corrective actions writing back) "is therefore its own decision". `ADR-0056` puts it out of scope. §2 can name the event, but building it pulls Phase 2 forward. |
-| F5 | a finding "can set safety_critical by the ruled rule" | The rule is a static part-number list: `safety_critical(mpn, domain)` is `mpn in mpns(domain)`, with `DOMAIN = "SUSTAINMENT"` (`safety_critical.py:36,49`). A finding cannot add a part to it. It can only **trigger** the promotion for a part the rule already names. |
-| F6 | OpenDDIL's source class travels "through our OBTAINED_VIA ladder" | `OBTAINED_VIA` (`src/iagent/provenance.py:44-45`) is a **channel** ranking: direct, etl, warehouse, manual-export, user-drop, steward-corrected. observed / declared / derived is a different axis. Carrying it *through* the ladder is the collapse §4 forbids. See §4. |
-| F7 | domains per kind | `policy/domains.yaml` has no SAFETY, RELIABILITY or CYBER domain. Adding one requires ADR-0009 first (`domains.yaml:1-5`). Engine S is SUSTAINMENT. |
+| F5 | a finding "can set safety_critical by the ruled rule" | The rule is a static part-number list: `safety_critical(mpn, domain)` is `mpn in mpns(domain)`, with `DOMAIN = "SUSTAINMENT"` (`agent_fleet/safety_agent/safety_critical.py::DOMAIN`, `agent_fleet/safety_agent/safety_critical.py::safety_critical`). A finding cannot add a part to it. It can only **trigger** the promotion for a part the rule already names. |
+| F6 | OpenDDIL's source class travels "through our OBTAINED_VIA ladder" | `OBTAINED_VIA` (`src/iagent/provenance.py`) is a **channel** ranking: direct, etl, warehouse, manual-export, user-drop, steward-corrected. observed / declared / derived is a different axis. Carrying it *through* the ladder is the collapse §4 forbids. See §4. |
+| F7 | domains per kind | `policy/domains.yaml` has no SAFETY, RELIABILITY or CYBER domain. Adding one requires ADR-0009 first (the header of `policy/domains.yaml`). Engine S is SUSTAINMENT. |
 | F8 | "interlock-rules-as-overlay" and the "false-readiness view" | Neither term appears anywhere in this tree. They are openddil: concepts, and the ADR names them with that prefix and maps them; it does not cite them as ours. |
 | F9 | no safety finding exists to land in | Engine S has acceptance and concurrence workflows and task kinds (hazard_link_review, risk_acceptance_*). "Finding" appears only in comments. |
-| F10 | the delegate map is policy | `on_behalf_of` is admitted by `_admit_on_behalf_of` (`gateway.py:5407`) against `DELEGATE_ON_BEHALF_OF`. That map is rendered from chart values (`helm/.../configmap.yaml:448`), and no `policy/` file declares it. |
+| F10 | the delegate map is policy | `on_behalf_of` is admitted by `_admit_on_behalf_of` (`src/iagent/gateway.py::_admit_on_behalf_of`) against `DELEGATE_ON_BEHALF_OF`. That map is rendered from chart values (`helm/invincible-agent/templates/configmap.yaml`), and no `policy/` file declares it. |
 
 Side note, not a premise: `ADR-0035:94` says `snowflake` where `provenance.py` says `warehouse`.
 
@@ -45,7 +45,7 @@ Side note, not a premise: `ADR-0035:94` says `snowflake` where `provenance.py` s
 The rows are **registry seed rows** under `policy/content_kinds/`, the seed half of the content-kind
 registry, and not overlay files (ruled 2026-10-30, matching §2 and §5). 7f writes them; the platform
 owns what a kind is. They use the pinned SDK model `ContentKindRegistration` (iagent_mesh v0.9.12,
-`ingest.py:249`; master's pin since #172). The ruling names `safety_finding`; §1 applies it to all
+in its `ingest.py`; master's pin since #172). The ruling names `safety_finding`; §1 applies it to all
 three, because the three rows share one registration form.
 
 **What follows from a seed row.**
@@ -88,19 +88,19 @@ three, because the three rows share one registration form.
    `work-instruction`), and a later rename is invisible to the registry fingerprint. Workflow and
    task-kind ids keep the tree's underscore form (`maintenance_fault`, `safety_finding_review`).
    The two forms name different things, so they do not drift into each other.
-5. **The door is `POST /ingest/events`** (`gateway.py:12956`, `IngestEventRequest` at `:12922`).
+5. **The door is `POST /ingest/events`** (`src/iagent/gateway.py::ingest_event`, with `IngestEventRequest`).
    Each event carries `on_behalf_of`, admitted by `_admit_on_behalf_of`. OpenDDIL's broker
    identity must be in the delegate map (F10). That is a values change per deployment, not a
    policy row, and §3 proposes moving it onto the rail.
 6. **The episode key is not `identity_field`.** It is a trigger's `episode: list[str]`, hashed by
-   `episode_key` (`case_routing.py:81,233-238`). For all three kinds it is
+   `episode_key` (`agent_fleet/restate_analyst/case_routing.py::Trigger`, `agent_fleet/restate_analyst/case_routing.py::episode_key`). For all three kinds it is
    `[openddil_episode_id, openddil_asset_id]`, plus `fault_code` for fracas-report. These are
    OpenDDIL's own ids, carried verbatim. The asset id has the DIS form seen on the 1010 walks
    (`dis:<site>:<app>:<entity>`). OpenDDIL does **not** precompute a compound key. The single
    `identity_field` names the row, and the trigger's list names the case.
 7. **The event is the record, not a pointer to one.** `identity_field: event_id`, as for
    `maintenance-fault-event`, so a resend is the same row. Its ingest id is in the event namespace,
-   `^evt-[0-9a-f]{64}$` (`ingest_status.py:147`), and is never a document's id. §4 carries this.
+   `^evt-[0-9a-f]{64}$` (`src/iagent/ingest_status.py::EVENT_INGEST_ID_RE`), and is never a document's id. §4 carries this.
 8. **The return event is not a fourth kind here.** Whether OpenDDIL's return leg is a kind turns on
    F4's ruling. If it is a kind, it is a fourth `branch: event` row with the same shape. This
    section does not add it before that ruling.
@@ -116,7 +116,7 @@ There are no extractor-side columns. An event row has no passes, outputs or labe
 - The event is admitted, stored as a `safety:FailureRecord` row in the store a new
   `FAILURE_SOURCE_CONNECTORS` entry reads (name proposed: `openddil-events`), and is then
   answered by the existing verbs. `what_failed_on_this_part` stays read-time and unchanged.
-- The card is `KNOWLEDGE_DOCUMENT` per #94's seal (`tests/safety/test_fracas_cards_conform.py:116`).
+- The card is `KNOWLEDGE_DOCUMENT` per #94's seal (`tests/safety/test_fracas_cards_conform.py::test_the_declared_bindings_are_the_ones_the_order_names`).
 - Rejected: a sink inside the verb. `what_failed_on_this_part` is a read verb, and making it write changes its
   contract.
 
@@ -135,7 +135,7 @@ There are no extractor-side columns. An event row has no passes, outputs or labe
 **`safety-finding` → Engine S. saf's half is below.** Two constraints from this side:
 - A finding may **trigger** the `safety_critical = true` promotion. It sets it only where the rule
   already names the part (F5), and it never clears it (ruled 2026-10-28; the census at
-  `test_no_automated_path_clears_safety_critical.py:66-67` covers any new write path by its form).
+  `tests/safety/test_no_automated_path_clears_safety_critical.py::test_no_automated_path_sets_safety_critical_false_or_removes_it` covers any new write path by its form).
 - A finding has no task kind yet (F9). saf names it and its workflow.
 
 **`safety_finding` — saf's half (ruled 2026-10-28: no workflow takes a finding, so a new one is
@@ -171,9 +171,9 @@ added).**
 - **Audience.** A role-and-domain string, `safety_finding_review:SUSTAINMENT`: the safety
   steward, SUSTAINMENT. **The audience is granted to the existing `safety-engineers` group
   (ruled 2026-10-30); no new group is added.** It follows the `<audience>:<scope>` keys of `policy/task_grants.yaml`
-  (compare `hazard_link_review:SUSTAINMENT`, `:306`). It is a new grant row, so: merge, Chris runs topaz_sync, then roll.
+  (compare `hazard_link_review:SUSTAINMENT` there). It is a new grant row, so: merge, Chris runs topaz_sync, then roll.
 - **Requester.** A service raising a task with `on_behalf_of` is ruled admissible; Lane 1 confirms
-  `register_task` (`src/iagent/human_tasks.py:407`) accepts it and adds the test (a §5 prerequisite).
+  `register_task` (`src/iagent/human_tasks.py::register_task`) accepts it and adds the test (a §5 prerequisite).
 - **The state on the card.** `review_pending` while the task is open; `disposed` once closed. The
   card is `KNOWLEDGE_DOCUMENT`, as the other safety cards. The finding's `source_class`
   (observed / declared / derived) is shown from the §4 block. It is its own field beside
@@ -181,15 +181,15 @@ added).**
 - **Idempotence.** The case key is derived from the episode `(/asset_id, /hazard, /opened_at)`
   (`openddil:...ADR-0052...md`), so a repeat of one episode lands on the same case and opens no
   second task. Where that key sits on the ledger entry is Lane 1's (Q4).
-- **Refusals, named.** `unknown_hazard` and `hazard_closed` (`agent_fleet/safety_agent/measures.py:266,371`)
-  create no task. A finding with no resolvable part is `no_asset_part_join` (new).
+- **Refusals, named.** `unknown_hazard` (`agent_fleet/safety_agent/measures.py::assess_deferral_risk`)
+  and `hazard_closed` (`agent_fleet/safety_agent/measures.py::draft_risk_assessment`) create no task. A finding with no resolvable part is `no_asset_part_join` (new).
 - **`safety_critical`.** Agreed with F5: a finding may only trigger the promotion for a part the
   rule already names, written as a literal `= true` under a condition (the #128 seal), and never
   `false`. The first slice (§5) sets nothing.
 
 **`cyber-indicator` → audience `cyber_watch` and a card.**
 - Audiences are `task_grants.yaml` rows keyed `<audience>:<scope>`, with `grant_to_groups`
-  (compare `maint_tier_ack:ORG`, `:436`). `cyber_watch:<tier>` follows that form.
+  (compare `maint_tier_ack:ORG` there). `cyber_watch:<tier>` follows that form.
 - A new group means: merge, then Chris runs topaz_sync, then roll (the standing order).
 - The card is `KNOWLEDGE_DOCUMENT`, showing the indicator, its provenance (§4) and the STIX id as
   a citation. There is no new archetype.
@@ -216,9 +216,9 @@ added).**
 - **CYBER_DEFENSE is the only new domain.** The alternative is ENTERPRISE, which is rejected: its
   cells grant document reads unrelated to indicators, so every ENTERPRISE holder would see them.
 - **7f proposed maintenance / safety / cyber.** Only one of those three is an existing domain.
-  `MAINTENANCE` and `SUSTAINMENT` both exist (`policy/domain_consumption.yaml:73,105`), and
+  `MAINTENANCE` and `SUSTAINMENT` both exist (in `policy/domain_consumption.yaml`), and
   `MAINTENANCE` is `maintenance-fault-event`'s. There is no `SAFETY` domain: `safety#` is a namespace
-  under `sustainment/` (`agent_fleet/safety_agent/main.py:64`). Both FRACAS records and findings land
+  under `sustainment/` (`agent_fleet/safety_agent/main.py::SAFETY`). Both FRACAS records and findings land
   in Engine S, which reads SUSTAINMENT. So the table keeps SUSTAINMENT for both of them, and it adds no
   SAFETY domain. If a FRACAS record should instead be readable by MAINTENANCE holders, that is a
   second grant on the existing domain, not a new one.
@@ -236,7 +236,7 @@ added).**
 - **Decision.**
   - The provenance block gains `source_class: observed | declared | derived`. It is required on
     every field of the three kinds and is optional elsewhere.
-  - It is validated as its own key, next to the block's required keys (`provenance.py:58,153`).
+  - It is validated as its own key, next to the block's required keys (`src/iagent/provenance.py::_REQUIRED`, `src/iagent/provenance.py::validate_provenance`).
   - It is never inferred from `obtained_via`, and the ladder never ranks it.
   - Two values for one field with different classes are **both kept**, and neither supersedes
     the other.
@@ -259,8 +259,8 @@ state `review_pending`.
   iagent (`...ADR-0052...md:236`), so the demo hand-posts the finding, and says so.
 - **The predicate (ruled 2026-10-29, Q6).** The slice carries `service_due_unreleased` (due, no
   open work), which is what OpenDDIL can send. It computes no deferral and needs no interval:
-  `WorkOrder` (`agent_fleet/safety_agent/entities.py:110`) and `Hazard` (`:82`) carry none, and
-  `assess_deferral_risk` (`measures.py:217`) is not called.
+  `WorkOrder` (`agent_fleet/safety_agent/entities.py::WorkOrder`) and `Hazard` (`agent_fleet/safety_agent/entities.py::Hazard`) carry none, and
+  `assess_deferral_risk` (`agent_fleet/safety_agent/measures.py::assess_deferral_risk`) is not called.
 - **Where the predicate lives (ruled 2026-10-30, standing rule: config names the case).**
   `service_due_unreleased` is the **first row** of the `safety_finding` selection table, not a
   constant or a branch in slice code. The existing form is an ADR-0039 selection table
@@ -310,7 +310,7 @@ overrun is the seed-row wiring, because doc-tools cannot yet project an event ro
   `new_hazard`, create the Hazard node and raise the declared `hazard_link_review` task". Nothing
   of it exists beyond the declaration: the task kind, its verbs and reason requirement, and its
   grant (`policy/overlays/sample/task_kinds/hazard_link_review.yaml`, `policy/task_grants.yaml`);
-  `human_tasks.py:1059` only stores the verb, and `classifyWriteUp` has no code. Sized in halves:
+  `src/iagent/human_tasks.py::mark_task_resolved` only stores the verb, and `classifyWriteUp` has no code. Sized in halves:
   - **(b) raise the task, 1.5 days, in the slice.** The pattern exists: a chaining table maps a
     definition's outcome to the next definition (`policy/decisions/origin_confirm_chaining.yaml`,
     `accepted -> origin_record`). Missing: `policy/decisions/safety_finding_review_chaining.yaml`
@@ -320,17 +320,17 @@ overrun is the seed-row wiring, because doc-tools cannot yet project an event ro
     (`tests/test_a_chaining_table_is_bound_to_its_definition.py`,
     `tests/safety/test_the_chaining_domain_matches_the_declared_verbs.py`). About 1.0 for the
     two files and 0.5 for their tests and a driven chain. Depends on Lane 1: `register_task`
-    (`human_tasks.py:436`) has no `on_behalf_of`, and the service case is Lane 1's ruling-3 item.
+    (in `src/iagent/human_tasks.py`) has no `on_behalf_of`, and the service case is Lane 1's ruling-3 item.
     Those days are not counted here.
   - **(a) create the Hazard node, about 5 days, over the 2-day threshold, so deferred (ruled
     2026-10-30); not in the 9.0.** What exists: a parked, inert node shape
-    (`agent_fleet/safety_agent/graph_shape.py:39`, nothing calls it) and a writer that takes any
-    label (`Neo4jGraphWriter.write_node`, `agent_fleet/utils/mesh_writers/neo4j_graph.py:237`,
+    (`agent_fleet/safety_agent/graph_shape.py::hazard_nodes`, nothing calls it) and a writer that takes any
+    label (`Neo4jGraphWriter.write_node`, `agent_fleet/utils/mesh_writers/neo4j_graph.py`,
     SDK v0.9.6; no SDK change needed). Missing: a driver and writer in `safety_agent` (neither
     exists; the writer is wired only in `mesh_registrar/v2_substrate.py`), a write route with its
     Topaz gate and data-class declaration (ADR-0054), a hazard id allocator (none), a uniqueness
-    constraint (`setup/prime_databases.py:541` has an index on `Hazard.class`, no unique id), and
-    making Engine S read the node: it reads the in-code fixture `HAZARDS` (`measures.py:129`), so
+    constraint (`setup/prime_databases.py` has an index on `Hazard.class`, no unique id), and
+    making Engine S read the node: it reads the in-code fixture `HAZARDS` (in `agent_fleet/safety_agent/measures.py`), so
     a created node would be invisible to `unknown_hazard` and every measure. About 1.0 wiring,
     1.0 route and gate, 0.5 id and constraint, 1.5 reading it back, 1.0 tests. Depends on
     Lane 1 for the same `on_behalf_of` item.
@@ -367,9 +367,9 @@ Cited, not restated:
    1's; answered in #141.**
    **Answer (Lane 1, measured 2026-10-31 on `0dd53e9d`):** the field already exists. The case
    record the runner opens carries `episode`, which is `case_routing.episode_key(trigger, flat)`
-   (`agent_fleet/restate_analyst/workflow_runner.py:284,299`). The `CaseEpisode` virtual object
-   (`:73-74`) is keyed by it and holds the one open case per episode. A revision that moves the
-   episode is refused (`case_routing.py:370-374`). So the trigger rows in §1 decision 6 are all these
+   (in `agent_fleet/restate_analyst/workflow_runner.py`). The `CaseEpisode` virtual object
+   (there) is keyed by it and holds the one open case per episode. A revision that moves the
+   episode is refused (`agent_fleet/restate_analyst/case_routing.py::check_revision`). So the trigger rows in §1 decision 6 are all these
    kinds need. No task-payload field and no ledger column is added. One gap remains for the card,
    not for routing: neither `case_projection.py` nor `case_summary.py` surfaces `episode` today.
    Showing it is a read on the case, owned by whoever builds the slice's card (§5).
@@ -384,11 +384,11 @@ Cited, not restated:
     the seam Engine S already has. It is not stored on the finding: the finding carries
     OpenDDIL's asset id verbatim (§1 decision 6).
     - `failure_source.py` resolves records through deployment-configured `SystemOfRecordQuery`
-      connectors (`FAILURE_SOURCE_CONNECTORS`, `values.yaml:671`). Each connector is keyed by
-      a `by` field; today the fields are `part_number` and `platform` (`failure_source.py:37-38`).
+      connectors (`FAILURE_SOURCE_CONNECTORS`, described in `values.yaml`). Each connector is keyed by
+      a `by` field; today the fields are `part_number` and `platform` (`agent_fleet/safety_agent/failure_source.py::BY_PART`, `agent_fleet/safety_agent/failure_source.py::BY_PLATFORM`).
     - The asset → part → WorkOrder join is one more `by` key on the same seam. A connector answers
       by asset id, and the deployment names that connector in config, never in code (ruled 10-30).
-    - `assess_deferral_risk` takes `work_order_id` (`measures.py:217`), and today it resolves only
+    - `assess_deferral_risk` takes `work_order_id` (in `agent_fleet/safety_agent/measures.py`), and today it resolves only
       against the in-engine `WORK_ORDERS` fixture.
     - **Not built.** It is Engine S's code (saf). Lane 1 owns only this decision.
     - Until a deployment configures the asset connector, a finding whose asset resolves to no work

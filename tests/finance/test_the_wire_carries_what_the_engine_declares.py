@@ -34,7 +34,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from agent_fleet.finance_agent import measures  # noqa: E402
-from agent_fleet.finance_agent.seed import build_seed  # noqa: E402
+from agent_fleet.finance_agent.seed import PROGRAM_ID, build_seed  # noqa: E402
 
 _STATE = build_seed()
 _KW = {"fin_eac_calculation": {"method": "CPI"}}
@@ -64,12 +64,12 @@ def _envelope(fn: str) -> dict:
     from agent_fleet.finance_agent.lookups import LOOKUP_FNS
     if fn in LOOKUP_FNS:  # asset-only (ruled 2026-11-25): served from a declared dataset, as the caller
         from tests.finance.lookup_serving import post_lookup
-        r = post_lookup(fn, {"program_id": "NP-MERIDIAN"}, _CALLER)
+        r = post_lookup(fn, {"program_id": PROGRAM_ID}, _CALLER)
         assert r.status_code == 200, f"{fn}: {r.status_code} {r.text[:200]}"
         return r.json()
     with TestClient(app) as client:
         r = client.post(f"/measure/{fn}",
-                        json={"params": {"program_id": "NP-MERIDIAN", **_KW.get(fn, {})},
+                        json={"params": {"program_id": PROGRAM_ID, **_KW.get(fn, {})},
                               "user_email": _CALLER})
     assert r.status_code == 200, f"{fn}: {r.status_code} {r.text[:200]}"
     return r.json()
@@ -100,7 +100,7 @@ def test_the_measure_response_BODY_carries_every_declared_envelope_field():
         # `_KW` HERE TOO. `_envelope` above honours it and this direct call did not, so a
         # verb with a mandatory slot raised TypeError the moment it gained a VERDICT
         # entry. Two call sites in one seal disagreeing about how to invoke a verb.
-        rows = getattr(measures, fn)(_STATE, program_id="NP-MERIDIAN", **_KW.get(fn, {}))
+        rows = getattr(measures, fn)(_STATE, program_id=PROGRAM_ID, **_KW.get(fn, {}))
         expected = verdict_of(rows)
         body = _envelope(fn)
         if expected is None:
@@ -145,7 +145,7 @@ def test_the_SUMMARY_table_reaches_the_wire_WITH_TYPED_VALUES():
     """
     for fn, summary_of in measures.SUMMARY.items():
         body = _envelope(fn)
-        rows = getattr(measures, fn)(_STATE, program_id="NP-MERIDIAN", **_KW.get(fn, {}))
+        rows = getattr(measures, fn)(_STATE, program_id=PROGRAM_ID, **_KW.get(fn, {}))
         expected = summary_of(rows)
         assert expected is not None, (
             f"{fn}: the summary returned None, so `or {{}}` at main.py:651 dropped every "
@@ -589,7 +589,7 @@ def test_EVERY_table_the_ENVELOPE_BUILDER_reads_is_asserted_on_the_wire():
                 expected = _on_the_seed(expected)
             body = _envelope(fn)
             if callable(expected):
-                rows = getattr(measures, fn)(_STATE, program_id="NP-MERIDIAN", **_KW.get(fn, {}))
+                rows = getattr(measures, fn)(_STATE, program_id=PROGRAM_ID, **_KW.get(fn, {}))
                 expected = expected(rows)
                 if expected is None:
                     if table == "SUMMARY":
@@ -980,7 +980,7 @@ _MEMBER_REGISTERS: dict[str, tuple[dict[str, frozenset[str]], object]] = {
 
 
 def _rows_for(fn: str):
-    return getattr(measures, fn)(_STATE, program_id="NP-MERIDIAN", **_KW.get(fn, {}))
+    return getattr(measures, fn)(_STATE, program_id=PROGRAM_ID, **_KW.get(fn, {}))
 
 
 def _summary_register_disagreements(producers, register, rows_for) -> list[str]:
@@ -1428,7 +1428,7 @@ def test_row_level_fields_need_NO_declaration_and_that_is_why_favourable_survive
     """
     key, carried = _projector_passthrough()["MULTI_SERIES"]
     assert key == "rows", "MULTI_SERIES no longer projects `rows` -- this test's premise moved"
-    tree = measures.fin_variance_analysis(_STATE, program_id="NP-MERIDIAN")[0]
+    tree = measures.fin_variance_analysis(_STATE, program_id=PROGRAM_ID)[0]
     assert "favourable" in tree, "the tree stopped emitting a verdict"
     assert "favourable" not in carried, (
         "`favourable` is declared as a passthrough field -- it is a ROW field and needs no "
@@ -2169,7 +2169,7 @@ def test_every_field_the_COMPETING_MEASURES_contract_reads_ARRIVES():
     with TestClient(app) as client:
         payload = client.post(
             "/measure/fin_eac_comparison",
-            json={"params": {"program_id": "NP-MERIDIAN"}, "user_email": _CALLER},
+            json={"params": {"program_id": PROGRAM_ID}, "user_email": _CALLER},
         ).json()
 
     expected = declared - set(_CONTRACT_FIELDS_SUPPLIED_PER_ROW)

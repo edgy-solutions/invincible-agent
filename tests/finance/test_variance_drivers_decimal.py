@@ -60,12 +60,12 @@ import pytest
 
 from agent_fleet.finance_agent import measures as m
 from agent_fleet.finance_agent.measure_modules import variance_driver_ranking as V
-from agent_fleet.finance_agent.seed import build_seed
+from agent_fleet.finance_agent.seed import PROGRAM_ID, build_seed
 
 STATE = build_seed()
 
 _CASES = [
-    dict(program_id="NP-MERIDIAN", variance_kind=k, level=l, top_n=n)
+    dict(program_id=PROGRAM_ID, variance_kind=k, level=l, top_n=n)
     for k in ("cost", "schedule") for l in ("control_account", "work_package")
     for n in (1, 3, 100)
 ]
@@ -163,7 +163,7 @@ def test_the_share_is_computed_from_the_EXACT_figures():
     **the published float must be the faithful float OF the exact figure** — no rounding, no
     second computation, just a lossy view of the authority.
     """
-    rows = _rows(program_id="NP-MERIDIAN", variance_kind="cost",
+    rows = _rows(program_id=PROGRAM_ID, variance_kind="cost",
                  level="control_account", top_n=100)
     checked = 0
     for row in rows:
@@ -193,7 +193,7 @@ def test_the_tie_this_seed_actually_contains():
     future reader needs in order to interpret a diff here as a change in caller order rather
     than as a Decimal artefact.
     """
-    rows = _rows(program_id="NP-MERIDIAN", variance_kind="schedule",
+    rows = _rows(program_id=PROGRAM_ID, variance_kind="schedule",
                  level="control_account", top_n=100)
     magnitudes = Counter(abs(Decimal(r["contribution_exact"])) for r in rows)
     ties = {k: v for k, v in magnitudes.items() if v > 1}

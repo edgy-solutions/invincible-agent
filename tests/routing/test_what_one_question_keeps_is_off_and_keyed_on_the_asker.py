@@ -295,7 +295,7 @@ def two_steps(monkeypatch):
     async def _bound(request, **kw):
         return request, None
 
-    async def _chains(uris):
+    async def _chains(uris, *, caller):
         return {u: {PART: [PART], LOT: [LOT], "http://x/SubLot": ["http://x/SubLot", LOT]}.get(u, [u])
                 for u in uris}, "ok"
 

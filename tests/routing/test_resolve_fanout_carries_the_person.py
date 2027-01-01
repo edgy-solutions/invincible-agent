@@ -373,7 +373,7 @@ def _stub_provider_stores(monkeypatch):
     async def _filter(candidates, *, user_email, entitled_domains):
         return candidates
 
-    async def _chains(candidates):
+    async def _chains(candidates, *, caller):
         return candidates
 
     monkeypatch.setattr(eo, "execute_sparql", _rows)

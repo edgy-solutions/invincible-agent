@@ -790,9 +790,8 @@ def get_writer() -> Optional[AnswerArtifactWriter]:
                 backoff_seconds=backoff,
             )
             logger.info(
-                "AnswerArtifactWriter initialized: uri=%s max_retries=%d "
+                "AnswerArtifactWriter initialized: uri=(NEO4J_URI) max_retries=%d "
                 "backoff=%.2fs",
-                uri,
                 max_retries,
                 backoff,
             )

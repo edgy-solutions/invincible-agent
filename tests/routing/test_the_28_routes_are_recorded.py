@@ -20,6 +20,12 @@ because those are INPUTS here (the fixture's `recorded_inputs`), not things the 
 is stubbed to return the recorded choice. So a change that makes the wrong class or verb win
 among several is still not seen; what the test sees is a change in what happens after the choice.
 
+THE STUB CHOOSES ONLY FROM WHAT IT WAS OFFERED (rev-c, 12-31). It records the classes engine O put
+in the class enum, and a row whose recorded class was not offered fails. Before, it returned the
+recorded class whatever the list held, so a change that took the recorded class off the list could
+not be seen. A row the request-shape rule (#1035) changes on purpose is a declared change
+(`DECLARED_CHANGES`): its own check says what is offered instead and which rule removed what.
+
 Each row also asserts `instance_match`, whether the name matched: the route alone hides a lost
 instance wherever the model's class is already the recorded subject.
 
@@ -139,11 +145,15 @@ def _main():
 
 
 class _Tb:
-    """A TypeBuilder double: the class enum only records the values it is offered."""
+    """A TypeBuilder double: the class enum records the values it is offered, in order."""
     def __init__(self):
+        values = self.values = []
+
         class _OC:
             @staticmethod
             def add_value(uri):
+                values.append(uri)
+
                 class _V:
                     @staticmethod
                     def description(d):
@@ -259,10 +269,17 @@ def _drive(row, sup, main, monkeypatch):
     resolvers = [{"provider": ispec["provider"] or "derived", "endpoint_url": "http://stub",
                   "timeout_s": None, "domains": [ispec["provider_domain"]] if ispec["provider_domain"] else domains}]
 
+    sent = {"urls": [], "resolved": [], "asked": []}
+
     class _Baml:
         async def ClassifyDomainIntent(self, **kw):
+            # What the model would read: the classes engine O put in the enum. The choice is
+            # recorded beside it, and the row's check fails a choice that was not offered.
+            choice = pool_uris[0] if class_uri == "UNKNOWN" else class_uri
+            sent["asked"].append((choice, list(kw["baml_options"]["tb"].values)))
+
             class _R:
-                resolved_uri = pool_uris[0] if class_uri == "UNKNOWN" else class_uri
+                resolved_uri = choice
                 confidence_score = 0.9
                 reasoning = "derived: the class as the model read it"
                 instance_identifier = ident
@@ -271,7 +288,7 @@ def _drive(row, sup, main, monkeypatch):
     async def _call(resolver, term, query, **_caller):
         return _Outcome(resolver["provider"], find(term))
 
-    async def _no_chains(uris):
+    async def _no_chains(uris, *, caller):
         return {}, "unavailable"
 
     async def _docs(request):
@@ -310,7 +327,6 @@ def _drive(row, sup, main, monkeypatch):
     monkeypatch.setattr(main, "b", _Baml())
 
     verbs = d["verbs"]["value"]["verbs"]
-    sent = {"urls": [], "resolved": []}
 
     def _post(url, *a, json=None, **k):
         sent["urls"].append(url)
@@ -354,10 +370,43 @@ def _drive(row, sup, main, monkeypatch):
     return ctx, result, sent
 
 
+_MESH = "http://invincible-agent/mesh#"
+
+#: Rows the request-shape rule (#1035, fault d) changes on purpose, with the request shape the model
+#: was recorded choosing. That class is no longer offered, so what the model would choose instead is
+#: not a recorded reading and is not asserted; perf's measurement decides it. The question's declared
+#: input is mil#FaultIsolationDataModule (retrieveKnowledge's input), which recall did not return.
+DECLARED_CHANGES = {
+    "t4-retrieveKnowledge-mil-FaultIsolationDataModule-3": _MESH + "KnowledgeQuery",
+}
+
+
+def _check_declared_change(row, sent):
+    """The recorded choice is not offered, the rest of the recorded pool is, in order, and the
+    request-shape rule is what removed it."""
+    shape = DECLARED_CHANGES[row["id"]]
+    pool = _inputs(row)[2]
+    (resolved,) = sent["resolved"]
+    assert sent["asked"], "the model was never asked"
+    for choice, offered in sent["asked"]:
+        assert choice == shape and shape not in offered, (choice, offered)
+        assert offered == [u for u in pool if u != shape], offered
+    removed = [e for e in (resolved.excluded or []) if e["gate"] == "request_shape"]
+    assert [e["uri"] for e in removed] == [shape]
+    assert {e["reason"] for e in removed} == {"input_shape_not_a_subject"}
+
+
 def _check_row(row, sup, monkeypatch):
     main = _main()
     from iagent.gateway import _project_route_decision
     ctx, result, sent = _drive(row, sup, main, monkeypatch)
+    if row["id"] in DECLARED_CHANGES:
+        _check_declared_change(row, sent)
+        return
+    # The model chose from what it was offered. A recorded class that is no longer offered is a
+    # changed route, whatever happens after the choice.
+    not_offered = [(c, o) for c, o in sent["asked"] if c not in o]
+    assert not not_offered, f"the recorded class was not offered: {not_offered}"
     proj = _project_route_decision(_routing_mat(ctx.events))
     rec = row["recorded"]
     # Whether the name matched. The route alone cannot say: a lookup that loses the instance keeps the model's
@@ -383,4 +432,24 @@ def _params():
 
 @pytest.mark.parametrize("row", _params())
 def test_the_route_is_the_one_perf_recorded(row, sup, monkeypatch):
+    _check_row(row, sup, monkeypatch)
+
+
+def test_the_declared_changes_are_the_rows_whose_recorded_subject_is_a_request_shape():
+    """Every row whose recorded subject the request-shape rule removes is declared, and no other."""
+    from agent_fleet.ontology_service import request_shapes as rs
+    found = {r["id"]: r["recorded"]["subject_uri"] for r in ROWS
+             if rs.is_request_shape(r["recorded"]["subject_uri"])}
+    assert found == DECLARED_CHANGES
+
+
+@pytest.mark.parametrize("row", [pytest.param(r, id=r["id"]) for r in ROWS if r["id"] in DECLARED_CHANGES])
+def test_control_with_the_rule_off_a_declared_row_routes_as_recorded(row, sup, monkeypatch):
+    """The declared change is the request-shape rule's alone: with the rule switched off in engine O,
+    the row's recorded class is offered and the row routes as perf recorded it."""
+    main = _main()
+    monkeypatch.setattr(main, "_is_request_shape", lambda uri: False)
+    monkeypatch.setattr(main, "_without_request_shapes", lambda cs: (list(cs), []))
+    monkeypatch.setattr(main, "_as_request_shape_record", lambda e: e)
+    monkeypatch.delitem(DECLARED_CHANGES, row["id"])
     _check_row(row, sup, monkeypatch)

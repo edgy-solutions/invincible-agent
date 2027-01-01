@@ -36,12 +36,17 @@ from src.iagent import case_projection, gateway, ingest_status as ist  # noqa: E
 from src.iagent import content_kinds as _ck  # noqa: E402
 from tests._can_drop_open import can_drop_open  # noqa: E402,F401
 from tests.test_a_case_runs_from_trigger_to_terminal import (  # noqa: E402,F401
-    _Cluster, _Promise, _answer, _body, _episode, _facts, policy, registered, restate, wr,
+    R, _Cluster, _Ctx, _Promise, _answer, _body, _episode, _facts, _refused, policy, registered,
+    restate, wr,
 )
 
 pytestmark = pytest.mark.usefixtures("can_drop_open")
 
 _KIND = "episode-event"
+
+#: uuid5(NAMESPACE_URL, "episode|A-7|F12"): the id CM's rule gives the harness's fault. Typed in, so
+#: a changed seed cannot move the expectation with it.
+_A7_F12 = "7d628927-388e-5df8-91f4-953cbef0c638"
 
 
 class _Ingress:
@@ -191,7 +196,7 @@ def test_A_REFILE_AFTER_CLOSE_OPENS_A_NEW_CASE_NAMING_ITS_PREDECESSOR(world):
     assert case["episode"] == _episode(_facts("E-2"))
     served = case_projection.project_workflow_case(case, {}, [])
     assert (served["predecessor"], served["episode_id"], served["stage"]) == (
-        "E-1", case["episode"], "closed")
+        "E-1", _A7_F12, "closed")
     # nothing was attached: the first case was closed, so this occurrence is its own case
     assert _occurrences(world, _facts(), "E-1") is None
 
@@ -374,6 +379,8 @@ def test_A_CASE_AT_ITS_TERMINAL_FREES_ITS_EPISODE_WHILE_ITS_RUN_IS_STILL_WRITING
 #   "An event carries `episode_id` as a declared field owned by the detector; the case serves
 #   that. Our derived `ep-` key is used only when the event carries none, and then the case says
 #   `episode_id_source: derived`. We don't mint identity for someone else's episode."
+# Since ADR-0067 the derived id is the one CM's rule gives the same fault, not the `ep-` key. The
+# key stays internal: it is what occurrences attach on.
 
 @pytest.mark.parametrize("carried, want_source", [
     ("OD-EP-9", "event"), (None, "derived"), ("", "derived"), ("  ", "derived")],
@@ -385,7 +392,7 @@ def test_THE_CASE_SERVES_THE_SOURCE_SYSTEMS_EPISODE_ID_AND_DERIVES_ONLY_WITHOUT_
     assert world.post(facts).status_code == 200
     case = world.cluster.case("E-1")
     assert case["episode"] == _episode(facts) and case["episode"].startswith("ep-")
-    want = carried if want_source == "event" else case["episode"]
+    want = carried if want_source == "event" else _A7_F12
     assert (case["episode_id"], case["episode_id_source"]) == (want, want_source), case
     served = case_projection.project_workflow_case(case, {}, [])
     assert (served["episode_id"], served["episode_id_source"]) == (want, want_source), served
@@ -397,3 +404,154 @@ def test_A_CASE_OPENED_BEFORE_THE_STAMP_IS_SERVED_ITS_DERIVED_KEY_AND_SAYS_SO():
     assert (served["episode_id"], served["episode_id_source"]) == ("ep-abc", "derived")
     none = case_projection.project_workflow_case(dict(old, episode=None), {}, [])
     assert (none["episode_id"], none["episode_id_source"]) == (None, None)
+
+
+# ── the derived id is CM's (ADR-0067; openddil ADR-0056 section 5) ───────────────────────────
+
+@pytest.mark.parametrize("item, code, want", [
+    ("fcs-computer", "F-1234", "e0c2fb02-8724-5d04-bc2a-356a5dde0792"),
+    ("cooling_fan", "", "a2f22b2f-9eba-5d1f-941f-f6cd2907de21")], ids=["coded", "empty-code"])
+def test_THE_LAB_TRIGGER_DERIVES_THE_ID_CM_GIVES_ITS_OWN_FIXTURE_FAULTS(monkeypatch, item, code, want):
+    """The two seeds openddil-cm-service pins in src/tests/test_asset_cm.py (at cdfe5341):
+    `episode|dis:1:1:4773|fcs-computer|F-1234` and `episode|dis:1:1:4773|cooling_fan|`."""
+    from pathlib import Path
+    lab = Path(__file__).resolve().parents[1] / "policy/overlays/openddil-lab/triggers"
+    monkeypatch.setenv("CASE_TRIGGER_DIR", str(lab))
+    trigger = R.load_trigger("maintenance_fault")
+    flat = R.flatten({"asset_id": "dis:1:1:4773", "fault": {"item": item, "fault_code": code}})
+    assert R.served_episode_id(trigger, flat) == (want, "derived")
+
+
+def _also_seeds(world, policy, monkeypatch, name):
+    """From here the door's kind seeds `name`: the `fault` trigger under another name."""
+    import types
+    row = yaml.safe_load((policy / "triggers" / "fault.yaml").read_text(encoding="utf-8"))
+    (policy / "triggers" / f"{name}.yaml").write_text(
+        yaml.safe_dump(dict(row, trigger=name)), encoding="utf-8")
+    monkeypatch.setattr(_ck, "by_kind", lambda kind: types.SimpleNamespace(
+        kind=kind, branch="event", domain=None, seeds_workflow=name,
+        identity_field="event_id") if kind == _KIND else None)
+
+
+def test_TWO_TRIGGERS_ON_ONE_FAULT_SERVE_ONE_ID_AND_KEEP_TWO_HOLDERS(world, policy, monkeypatch):
+    assert world.post(_facts("E-1")).status_code == 200
+    _also_seeds(world, policy, monkeypatch, "fault_again")
+    second = world.post(_facts("E-2"))
+    assert second.status_code == 200, second.text
+    assert second.json()["workflow"] == {"case_id": "E-2", "started": True}, second.json()
+    a, b = world.cluster.case("E-1"), world.cluster.case("E-2")
+    assert (a["trigger"], b["trigger"]) == ("fault", "fault_again")
+    assert a["episode_id"] == b["episode_id"] == _A7_F12     # one fault, one id
+    assert a["episode"] != b["episode"]                      # and each trigger holds its own
+    assert world.cluster.obj(a["episode"]).state["open"] == "E-1"
+    assert world.cluster.obj(b["episode"]).state["open"] == "E-2"
+
+
+def _intake_journalled_before_the_roll(m):
+    """The run's journal as the release before this rule wrote it: no episode id in the intake."""
+    real = _Ctx.run
+
+    async def _run(self, name, fn, **opts):
+        out = await real(self, name, fn, **opts)
+        if name == "intake":
+            del out["episode_id"], out["episode_id_source"]
+        return out
+    m.setattr(_Ctx, "run", _run)
+
+
+def test_A_CASE_OPENED_BEFORE_THE_ROLL_KEEPS_ITS_ID_AND_STILL_TAKES_REPEATS_AND_REVISIONS(
+        world, monkeypatch):
+    with monkeypatch.context() as m:
+        _intake_journalled_before_the_roll(m)
+        assert world.post(_facts("E-1")).status_code == 200
+    key = _episode(_facts())
+    issued = (world.cluster.case("E-1")["episode_id"], world.cluster.case("E-1")["episode_id_source"])
+    assert issued == (key, "derived") and key.startswith("ep-"), issued
+
+    repeat = world.post(_facts("E-2"))                       # the same fault again: attaches
+    assert repeat.json()["workflow"] == {"case_id": "E-1", "started": False, "attached": True}
+    newer = world.post(_facts("E-1", note="a newer picture"))   # the same event, newer: a revision
+    assert newer.status_code == 200 and newer.json()["rev"] == 2, newer.text
+
+    case = world.cluster.case("E-1")
+    assert (case["episode_id"], case["episode_id_source"]) == issued, case
+    served = case_projection.project_workflow_case(case, {}, [])
+    assert (served["episode_id"], served["episode_id_source"]) == issued, served
+
+
+def test_A_CASE_OPENED_BEFORE_THE_ROLL_KEEPS_THE_ID_ITS_EVENT_CARRIED(world, monkeypatch):
+    with monkeypatch.context() as m:
+        _intake_journalled_before_the_roll(m)
+        assert world.post(_facts("E-1", source_episode="OD-EP-9")).status_code == 200
+    case = world.cluster.case("E-1")
+    assert (case["episode_id"], case["episode_id_source"]) == ("OD-EP-9", "event"), case
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before_the_roll", [False, True], ids=["new", "journalled-before-the-roll"])
+async def test_A_TRIGGER_WITH_NO_EPISODE_SERVES_NO_EPISODE_ID(
+        policy, registered, monkeypatch, before_the_roll):
+    if before_the_roll:
+        _intake_journalled_before_the_roll(monkeypatch)
+    c = _Cluster({("E-1~1", "approval_decide"): _answer("ok", "m@x"),
+                  ("E-1~2", "approval_decide"): _answer("ok", "s@x")})
+    await c.start("E-1", "two_step", _facts("E-1"))
+    case = c.case("E-1")
+    assert (case["episode"], case["episode_id"], case["episode_id_source"]) == (None, None, None), case
+
+
+_NO_ID = [
+    pytest.param({"fault": {"code": 12}}, "fault.code", "int", id="a-number"),
+    pytest.param({"fault": {"code": True}}, "fault.code", "bool", id="a-boolean"),
+    pytest.param({"fault": {"code": "F|12"}}, "fault.code", "separates", id="the-separator"),
+    pytest.param({"asset_id": "urn:uuid:5b0f3c1e-0000-4000-8000-000000000001"}, "asset_id",
+                 "era-2", id="an-identity"),
+]
+
+
+@pytest.mark.parametrize("change, fact, why", _NO_ID)
+def test_AN_EVENT_NO_ID_CAN_BE_DERIVED_FOR_IS_REFUSED_AT_THE_DOOR_AND_LEAVES_NOTHING(
+        world, change, fact, why):
+    facts = {**_facts("E-1"), **change}
+    out = world.post(facts)
+    assert out.status_code == 422, out.text
+    detail = out.json()["detail"]
+    assert detail["error"] == "payload_refused_by_trigger", detail
+    assert repr(fact) in detail["message"] and why in detail["message"], detail
+    assert world.rows == {} and world.ingress.urls("/run/send") == []
+    assert "open" not in world.cluster.obj(_episode(facts)).state
+
+    # control: the same event with the detector's own id needs none derived, and opens
+    out = world.post(dict(facts, source_episode="OD-EP-9"))
+    assert out.status_code == 200, out.text
+    assert world.cluster.case("E-1")["episode_id"] == "OD-EP-9"
+
+
+@pytest.mark.parametrize("change, want", [
+    ({"asset_id": "urn:asset:A-7"}, "fa6eb0d2-afe1-55cc-86c0-6eb0144207eb"),
+    ({"fault": {"code": "urn:uuid:5b0f3c1e-0000-4000-8000-000000000001"}},
+     "17cec061-071e-53b8-a02c-e88d5d83a1a2")], ids=["another-urn", "an-identity-that-is-not-first"])
+def test_ONLY_AN_IDENTITY_IN_FIRST_PLACE_IS_ERA_2(world, change, want):
+    """The edges of the refusal above: each value is one step from a refused one, and is served."""
+    out = world.post({**_facts("E-1"), **change})
+    assert out.status_code == 200, out.text
+    case = world.cluster.case("E-1")
+    assert (case["episode_id"], case["episode_id_source"]) == (want, "derived"), case
+
+
+def test_AN_EVENT_THAT_ATTACHES_NEEDS_NO_ID_OF_ITS_OWN(world):
+    numbered = {"fault": {"code": 12}}
+    assert world.post({**_facts("E-1", source_episode="OD-EP-9"), **numbered}).status_code == 200
+    out = world.post({**_facts("E-2"), **numbered})          # refused if it had to open a case
+    assert out.status_code == 200, out.text
+    assert out.json()["workflow"] == {"case_id": "E-1", "started": False, "attached": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change, fact, why", _NO_ID)
+async def test_THE_RUNNER_REFUSES_THE_SAME_EVENT_FROM_AN_OPENER_THAT_IS_NOT_THE_DOOR(
+        policy, registered, change, fact, why):
+    c = _Cluster()
+    message = await _refused(c.start("E-1", "fault", {**_facts("E-1"), **change}), 400)
+    assert repr(fact) in message and why in message, message
+    assert c.case("E-1") is None and registered == []

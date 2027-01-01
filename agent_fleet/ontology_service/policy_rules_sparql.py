@@ -15,9 +15,17 @@ from __future__ import annotations
 _OWL_ONTOLOGY = "http://www.w3.org/2002/07/owl#Ontology"
 
 
+def names_a_graph(domain: str) -> bool:
+    """False for a name with no letter or digit in it: it names no graph, and nothing is read for it."""
+    return any(c.isalnum() for c in domain or "")
+
+
 def _san(domain: str) -> str:
-    """Graph names are internal + controlled; keep only alnum/underscore (no injection surface)."""
-    return "".join(c for c in (domain or "") if c.isalnum() or c == "_") or "MAINTENANCE"
+    """Graph names are internal + controlled; keep only alnum/underscore (no injection surface). A name
+    that names no graph is refused here and never replaced by another (saf, 2026-12-25)."""
+    if not names_a_graph(domain):
+        raise ValueError("the name given names no graph")
+    return "".join(c for c in domain if c.isalnum() or c == "_")
 
 
 def _scope(domain: str) -> tuple[str, str]:

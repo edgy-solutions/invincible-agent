@@ -338,7 +338,9 @@ async def _run_case(ctx: WorkflowContext, request: dict) -> dict:
                 f"trigger {name!r} keeps a revision chain (it declares an episode), so a case "
                 "opens on the event's `provenance` as well as its facts; got none")
         prov = None if block is None else R.provenance_block(block).model_dump()
+        episode_id, episode_id_source = R.served_episode_id(trig, flat)
         return {"trigger": trig.model_dump(), "flat": flat, "episode": R.episode_key(trig, flat),
+                "episode_id": episode_id, "episode_id_source": episode_id_source,
                 "provenance": prov}
 
     intake = await ctx.run("intake", _terminal(_intake, 400))
@@ -358,13 +360,17 @@ async def _run_case(ctx: WorkflowContext, request: dict) -> dict:
             f"predecessor must be a non-blank string or absent; got {predecessor!r}",
             status_code=400)
 
-    # The episode's NAME is the source system's when the event carries it; the platform's key
-    # only when it does not, and then the case says so. Read off the journalled intake.
-    source_id = flat.get(trig.episode_id) if trig.episode_id else None
-    if isinstance(source_id, str) and source_id.strip():
-        episode_id, episode_id_source = source_id, "event"
+    # The episode's NAME is the source system's when the event carries it, else CM's rule over the
+    # same facts, and then the case says so. AN ID ALREADY ISSUED STAYS (ADR-0067): a run whose
+    # intake was journalled before this rule has no `episode_id` there, and replays the id it served.
+    if "episode_id" in intake:
+        episode_id, episode_id_source = intake["episode_id"], intake["episode_id_source"]
     else:
-        episode_id, episode_id_source = episode, ("derived" if episode else None)
+        source_id = flat.get(trig.episode_id) if trig.episode_id else None
+        if isinstance(source_id, str) and source_id.strip():
+            episode_id, episode_id_source = source_id, "event"
+        else:
+            episode_id, episode_id_source = episode, ("derived" if episode else None)
 
     case: dict = {"case_id": case_id, "trigger": name, "state": None, "terminal": None,
                   "episode": episode, "episode_id": episode_id,

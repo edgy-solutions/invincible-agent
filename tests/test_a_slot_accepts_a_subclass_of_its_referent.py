@@ -135,7 +135,7 @@ def test_engine_o_attaches_the_chain_in_one_batched_query(eo, monkeypatch):
         {"instance_id": "d", "class_uri": "http://x#NoNode"},
         {"instance_id": "e"},
     ]
-    out = asyncio.run(eo._attach_class_chains(cands))
+    out = asyncio.run(eo._attach_class_chains(cands, caller="ana@x"))
     assert len(drv.calls) == 1, "one query per response, not per candidate"
     assert sorted(drv.calls[0][1]["uris"]) == sorted([CRITICAL, COMPONENT, "http://x#NoNode"])
     assert "subClassOf*0..5" in drv.calls[0][0]
@@ -147,7 +147,7 @@ def test_engine_o_attaches_the_chain_in_one_batched_query(eo, monkeypatch):
 
 def test_a_graph_error_yields_candidates_without_a_chain(eo, monkeypatch):
     monkeypatch.setattr(eo, "_NEO4J_DRIVER", _Driver({}, fail=True))
-    out = asyncio.run(eo._attach_class_chains([{"instance_id": "a", "class_uri": CRITICAL}]))
+    out = asyncio.run(eo._attach_class_chains([{"instance_id": "a", "class_uri": CRITICAL}], caller="ana@x"))
     assert out == [{"instance_id": "a", "class_uri": CRITICAL}]
 
 

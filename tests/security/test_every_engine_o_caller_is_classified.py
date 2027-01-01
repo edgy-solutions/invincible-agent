@@ -133,6 +133,10 @@ ROWS = [
     # of the registry fan-out calls the `resolve_instance` handler directly; no HTTP call, no bearer.
     Row("6b", OS_, "_call_resolver", "/resolve_instance", "IN_PROCESS", found_by="inprocess",
         handler="resolve_instance"),
+    # ADDED by lane/74 (fault-code page, Q1 ruled 2026-12-31): engine O resolves a fault code itself.
+    # The same fan-out calls the `resolve_fault_code` handler directly for its MAINTENANCE provider.
+    Row("6c", OS_, "_call_resolver", "/resolve_fault_code", "IN_PROCESS", found_by="inprocess",
+        handler="resolve_fault_code"),
     # MOVED by lane/74 (Q2 ruled 2026-11-19): FORWARD -> IN_PROCESS (the class names what the site is).
     Row("7", OS_, "_bind_from_scope", "/enumerate_instances", "IN_PROCESS", found_by="inprocess",
         handler="enumerate_instances"),

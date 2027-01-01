@@ -1337,3 +1337,28 @@ VERBS = {
     "cost_supplier_concentration": cost_supplier_concentration,
     "package_export":              package_export,
 }
+
+#: WHICH METHOD COMPUTED A MEASURE'S FIGURES, AT ITS OWN VERSION (ADR-0053 §5): a figure that moved because
+#: the arithmetic changed must not read as a figure that moved because the data did. It is sent as
+#: `method_module`, the key engine-finance's built-ins use, so the re-run check compares both alike. It is NOT
+#: in the `method` block: that shape is shared across engines and carries no version.
+#:
+#: ONE VERSION PER MEASURE, so a change to one does not hold a re-run of the other seven. BUMP IT IN THE CHANGE
+#: THAT MOVES THE ARITHMETIC. A change to code several measures share (`pricing.py`) bumps each of them:
+#: `test_a_cost_measure_names_its_method_version.py` names the ones it reaches.
+#:
+#: `package_export` HAS NO ROW. It computes no figure of its own, and its answer already names the commit and
+#: the module hashes it was built with.
+METHOD_MODULE: dict[str, dict[str, str]] = {
+    fn: {"name": fn, "version": version}
+    for fn, version in (
+        ("cost_lot_breakdown",          "1.0.0"),
+        ("cost_unit_price_trend",       "1.0.0"),
+        ("cost_rate_comparison",        "1.0.0"),
+        ("cost_labor_composition",      "1.0.0"),
+        ("cost_price_composition",      "1.0.0"),
+        ("cost_rate_assumptions",       "1.0.0"),
+        ("cost_category_breakdown",     "1.0.0"),
+        ("cost_supplier_concentration", "1.0.0"),
+    )
+}

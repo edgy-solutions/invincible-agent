@@ -79,16 +79,20 @@ _CAUGHT_BY = {DECODING: {DECODING, "MalformedPdpAnswer", "RequestError", "HTTPEr
               "PromotionRefused": {"PromotionRefused", "RuntimeError"},
               # a subclass of HTTPException: a bare `except HTTPException` catches it, and a narrow
               # `except GraphSourceUnavailable` is its own arm
-              "GraphSourceUnavailable": {"GraphSourceUnavailable", "HTTPException"}}
+              "GraphSourceUnavailable": {"GraphSourceUnavailable", "HTTPException"},
+              # engine O's class check, so that a step which skips a graph failure can let it through
+              "_AuthorizerOutage": {"_AuthorizerOutage", "HTTPException"}}
 # The classes a translation may land on. Anything else is undecided, and undecided fails.
 TRANSLATIONS = {"HTTPException", "TerminalError", "StepFailAndRelease", "AuthorizationUnavailable",
                 "PromotionRefused", "ProgramAuthorizationUnavailable", "_AuthorizerUnavailable",
-                "GraphSourceUnavailable"}
+                "GraphSourceUnavailable", "_AuthorizerOutage"}
 # The ones that carry a status, and must name it: an unnamed TerminalError is a 500. Where a positional
 # status is the class's own signature, the position.
 _CARRIES_STATUS = {"HTTPException": 0, "TerminalError": 1, "StepFailAndRelease": None, "PromotionRefused": None,
                    # always a 503: its __init__ fixes the status
-                   "GraphSourceUnavailable": None}
+                   "GraphSourceUnavailable": None,
+                   # no __init__ of its own: the signature is HTTPException's
+                   "_AuthorizerOutage": 0}
 # What a handler may RETURN and still have answered: `_decide`'s refusal, safety's JSONResponse.
 _RETURNED_ANSWERS = {"HTTPException": 0, "JSONResponse": None}
 # A function that builds what a site raises, read by hand: name -> the class. `_picker_unavailable`
@@ -101,7 +105,7 @@ FACTORIES = {"_picker_unavailable": "HTTPException",
 # ProgramAuthorizationUnavailable is one too: safety's dispatch reaches its measures by `getattr`, which
 # no walk can follow, so `test_the_safety_dispatch_answers_503` reads the arm instead.
 ANSWERS = {"HTTPException", "TerminalError", "PromotionRefused", "ProgramAuthorizationUnavailable",
-           "GraphSourceUnavailable"}
+           "GraphSourceUnavailable", "_AuthorizerOutage"}
 # What runs a function it is handed, on the spot and inside the caller's try: a value given to one of
 # these is a call. `ctx.run` also decides what a raise means: only a TerminalError is terminal, so any
 # other class leaving it is retried rather than answered.
@@ -537,6 +541,9 @@ def _tracked() -> dict[str, str]:
 LATCHED = {
     "agent_fleet/weaviate_expert/service.py::query_knowledge.run_smolagent.search_knowledge_base_local",
     "agent_fleet/neo4j_expert/service.py::query_graph._may_read",
+    # No agent loop here: `fixed_walks.walk` reads a raise from the gate as a no, so the route
+    # latches the outage and answers an HTTP 503 once the walk is back. Both manual routes read here.
+    "agent_fleet/neo4j_expert/manual_walks.py::Reading.__init__._may_read",
 }
 # The first two omit a rail's answer from the 409's listing of options, and the door answers 503 below:
 # `cost_recipients is None` for cost's scopes, `_plan_may_export` unwrapped for plan's. A listing, never
@@ -578,6 +585,12 @@ FOLLOWED = {
     ("src/iagent/gateway.py", "_fin_export_recipients_for"): ("src/iagent/gateway.py", "recipients_fn"),
     ("agent_fleet/restate_analyst/grouped_review_workflow.py", "check_can_act"):
         ("agent_fleet/restate_analyst/grouped_review_workflow.py", "_gate_helpers", "_check_can_act"),
+    ("src/iagent/gateway.py", "_readable_figures"): ("src/iagent/figure_reads.py", "_decide"),
+    # The two gates given to the SDK's adapter, which turns a raise into a read that `failed`.
+    # `FigureReads` keeps the exception and `_rows` raises it again, so it leaves the read as it came:
+    # test_figures_are_read_through_their_data_module.py::test_an_outage_of_the_directory_is_raised_whatever_was_asked_for.
+    ("src/iagent/figure_reads.py", "_may_read"): ("src/iagent/figure_reads.py", None),
+    ("src/iagent/figure_reads.py", "_label_gate"): ("src/iagent/figure_reads.py", None),
 }
 
 SOURCES = _tracked()
@@ -620,14 +633,16 @@ def test_a_latched_row_appends_to_the_latch(key):
 
 @pytest.mark.parametrize("path", sorted({k.split("::")[0] for k in LATCHED}))
 def test_a_latching_engine_fails_after_the_loop(path):
-    """The latch is only worth what reads it: `if pdp_unavailable: raise TerminalError(... 503)`.
+    """The latch is only worth what reads it: `if pdp_unavailable: raise TerminalError(... 503)`, or
+    `HTTPException` where the latch is a route's own.
     The one other reading allowed is the exact short-circuit that stops asking once the run is lost,
     which can only withhold; anything else reading the latch is red."""
     tree = ast.parse(SOURCES[path])
     tests = [ast.unparse(n) for n in ast.walk(tree) if isinstance(n, ast.If)
              and isinstance(n.test, ast.Name) and n.test.id == "pdp_unavailable"]
     assert tests, f"{path} latches and never reads the latch"
-    terminal = [t for t in tests if "TerminalError" in t and "status_code=503" in t]
+    fails = "TerminalError" if path.endswith("/service.py") else "HTTPException"
+    terminal = [t for t in tests if f"raise {fails}(" in t and "status_code=503" in t]
     assert terminal, f"{path} reads the latch and never fails the run"
     assert [t for t in tests if t not in terminal and t != "if pdp_unavailable:\n    return False"] == []
 
@@ -676,6 +691,26 @@ def route():
     except GraphSourceUnavailable:
         pass
 """, "swallowed"),
+    "an _AuthorizerOutage a broad arm swallows": ("""
+def view():
+    try:
+        return check_answer(r)
+    except httpx.HTTPError as exc:
+        raise _AuthorizerOutage(status_code=503)
+
+def route():
+    try:
+        return view()
+    except Exception:
+        pass
+""", "swallowed"),
+    "an _AuthorizerOutage that is not a 503": ("""
+def view():
+    try:
+        return check_answer(r)
+    except httpx.HTTPError as exc:
+        raise _AuthorizerOutage(status_code=403)
+""", "not a 503"),
     "a non-503 translation": ("""
 def gate():
     try:

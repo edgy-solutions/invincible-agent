@@ -21,7 +21,7 @@ hidden), never open. Same discipline as the Slice-2 enforcement funnel.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Callable, NamedTuple, Optional
 
 try:  # same lazy-import dance as spo_step_executor / spo_interview
     from workflow_definition import WorkflowDefinition  # type: ignore[no-redef]
@@ -55,9 +55,9 @@ class WorkflowRuntimeState:
 
 
 @dataclass
-class ObservationProjection:
-    """What the observer MAY see. ``redactions`` records WHAT was hidden and WHY (for audit)
-    — never the hidden content itself."""
+class ObserverView:
+    """What the observer MAY see: the only half of an ``Observation`` to hand to the observer.
+    It says nothing about what was withheld, not even that something was."""
     workflow_id: str
     visible: bool
     classification: Optional[str] = None
@@ -65,7 +65,30 @@ class ObservationProjection:
     current_stage: Optional[str] = None
     steps: list[dict] = field(default_factory=list)
     participants: list[dict] = field(default_factory=list)
-    redactions: list[str] = field(default_factory=list)
+
+
+class AuditRecord:
+    """WHAT was withheld from the observer and WHY, never the withheld content itself.
+
+    It names steps and roles, and it can be counted, so given to an observer it tells them who
+    else is involved. For that reason it is deliberately not a dataclass, not iterable and has
+    no ``__dict__``: ``json``, ``dataclasses.asdict`` and FastAPI's encoder all raise on it, and
+    its ``repr`` shows only the workflow id. The one way to its lines is to ask for
+    ``redactions`` by name."""
+    __slots__ = ("workflow_id", "redactions")
+
+    def __init__(self, workflow_id: str) -> None:
+        self.workflow_id = workflow_id
+        self.redactions: list[str] = []
+
+    def __repr__(self) -> str:
+        return f"AuditRecord(workflow_id={self.workflow_id!r})"
+
+
+class Observation(NamedTuple):
+    """``project_observation``'s two results, for two different readers."""
+    observer_view: ObserverView
+    audit_record: AuditRecord
 
 
 def _observable_fields(definition: WorkflowDefinition) -> tuple[set, set]:
@@ -91,8 +114,9 @@ def project_observation(
     can_observe_workflow: bool = False,
     can_view_subject: Optional[Callable[[str], bool]] = None,
     can_observe_others: bool = False,
-) -> ObservationProjection:
-    """The observer's gated view of a workflow instance (Decision 4).
+) -> Observation:
+    """The observer's gated view of a workflow instance (Decision 4), and apart from it the
+    record of what was withheld. Only ``observer_view`` may be returned to the observer.
 
     ``observer_role``       — the observer's participant role, or None (self-tier signal).
     ``can_observe_workflow``— classification clearance to observe the workflow AT ALL.
@@ -103,61 +127,61 @@ def project_observation(
     is_participant = observer_role is not None
     can_view = can_view_subject or (lambda _s: False)  # fail-closed
 
+    audit = AuditRecord(runtime.workflow_id)
+
     # Tier 0 — may the observer see the workflow AT ALL? (participant OR classification-cleared)
     # Deny reveals nothing beyond the deny itself (existence-oracle).
     if not (is_participant or can_observe_workflow):
-        return ObservationProjection(
-            workflow_id=runtime.workflow_id, visible=False,
-            redactions=["workflow: not a participant and not classification-cleared"],
-        )
+        audit.redactions.append("workflow: not a participant and not classification-cleared")
+        return Observation(ObserverView(workflow_id=runtime.workflow_id, visible=False), audit)
 
     visible_keys, internal_keys = _observable_fields(definition)
-    proj = ObservationProjection(
+    view = ObserverView(
         workflow_id=runtime.workflow_id, visible=True,
         classification=getattr(definition, "classification", None),
     )
 
     # Domain-stage view — gated by the declared 'domain_stages' surface.
     if _declared_visible("domain_stages", visible_keys, internal_keys):
-        proj.domain_stages = list(getattr(definition, "domain_stages", []) or [])
-        proj.current_stage = runtime.current_stage
+        view.domain_stages = list(getattr(definition, "domain_stages", []) or [])
+        view.current_stage = runtime.current_stage
     elif runtime.current_stage is not None or getattr(definition, "domain_stages", None):
-        proj.redactions.append("domain_stages/current_stage: not on the declared observable surface")
+        audit.redactions.append("domain_stages/current_stage: not on the declared observable surface")
 
     # Per-step gating: filter 1 (declared surface) then filter 2 (3-audience tier).
     for s in runtime.steps:
         if not _declared_visible(f"{s.id}.status", visible_keys, internal_keys):
-            proj.redactions.append(f"{s.id}: not on the declared observable surface (internal)")
+            audit.redactions.append(f"{s.id}: not on the declared observable surface (internal)")
             continue
         if s.kind in _AGENT_KINDS:
             # clearance-bounded: an agent action over a subject you cannot view is redacted.
             if s.subject and not can_view(s.subject):
-                proj.redactions.append(f"{s.id}: agent action over a subject you cannot view")
+                audit.redactions.append(f"{s.id}: agent action over a subject you cannot view")
                 continue
-            proj.steps.append({"id": s.id, "kind": s.kind, "status": s.status, "subject": s.subject})
+            view.steps.append({"id": s.id, "kind": s.kind, "status": s.status, "subject": s.subject})
         elif s.kind in _HUMAN_KINDS:
             is_self = (s.actor is not None and s.actor == observer) or (
                 s.assignee_role is not None and s.assignee_role == observer_role
             )
             if is_self:
-                proj.steps.append({"id": s.id, "kind": s.kind, "status": s.status, "actor": "you"})
+                view.steps.append({"id": s.id, "kind": s.kind, "status": s.status, "actor": "you"})
             elif can_observe_others:
-                proj.steps.append({"id": s.id, "kind": s.kind, "status": s.status, "actor": s.actor})
+                view.steps.append({"id": s.id, "kind": s.kind, "status": s.status, "actor": s.actor})
             else:
                 # deny-by-default: redact ENTIRELY — do not reveal the step (or its actor) EXISTS.
-                proj.redactions.append(f"{s.id}: another party's action (restricted)")
+                audit.redactions.append(f"{s.id}: another party's action (restricted)")
                 continue
         else:
-            proj.redactions.append(f"{s.id}: unknown step kind {s.kind!r} (fail-closed)")
+            audit.redactions.append(f"{s.id}: unknown step kind {s.kind!r} (fail-closed)")
             continue
 
     # Participants: self sees its own binding; others deny-by-default.
     for role, identity in (runtime.participant_bindings or {}).items():
         if identity == observer or role == observer_role:
-            proj.participants.append({"role": role, "identity": "you"})
+            view.participants.append({"role": role, "identity": "you"})
         elif can_observe_others:
-            proj.participants.append({"role": role, "identity": identity})
+            view.participants.append({"role": role, "identity": identity})
         else:
-            proj.redactions.append(f"participant {role}: another party (restricted)")
+            audit.redactions.append(f"participant {role}: another party (restricted)")
 
-    return proj
+    return Observation(view, audit)

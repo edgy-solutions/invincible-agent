@@ -281,7 +281,7 @@ def test_the_standard_lists_every_candidate_at_the_control_account_and_states_it
 
 def test_a_program_declares_a_count_and_the_statement_changes_but_no_row(world, monkeypatch):
     standard = ev(world)
-    use_selection(monkeypatch, world.tmp / "sel", {"x.yaml": "program_id: NP-MERIDIAN\nform: count\ncount: 3\n"})
+    use_selection(monkeypatch, world.tmp / "sel", {"x.yaml": f"program_id: {PROGRAM}\nform: count\ncount: 3\n"})
     three = ev(world)
     assert three["rows"] == standard["rows"], "a count is a statement, never a cut"
     assert three["selection"]["form"] == "count" and three["selection"]["count"] == 3
@@ -627,7 +627,7 @@ def test_a_later_directory_replaces_a_program_whole_and_leaves_the_others(tmp_pa
 
 def test_nothing_declared_is_nothing_and_there_is_no_default(monkeypatch, tmp_path):
     monkeypatch.delenv(vs._ENV, raising=False)
-    assert vs.declared_selections() == {} and vs.selection_for("NP-MERIDIAN") is None
+    assert vs.declared_selections() == {} and vs.selection_for(PROGRAM) is None
     assert vs.selection_for(None) is None and vs.selection_for(["x"]) is None
     monkeypatch.setenv(vs._ENV, str(tmp_path / "empty"))
     assert vs.load_selections() == {}

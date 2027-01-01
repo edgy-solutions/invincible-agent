@@ -120,7 +120,7 @@ def _resolve(monkeypatch, candidates, asked, identifier=_ID, *, held=None,
     async def _fake_call(resolver, term, query, **_caller):
         return _Outcome(_PROVIDER, list(candidates))
 
-    async def _no_chains(uris):
+    async def _no_chains(uris, *, caller):
         return {}, "unavailable"
 
     monkeypatch.setattr(main, "_call_resolver", _fake_call)

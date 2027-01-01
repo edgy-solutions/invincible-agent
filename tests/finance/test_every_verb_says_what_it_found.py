@@ -31,10 +31,10 @@ from fastapi.testclient import TestClient
 from agent_fleet.finance_agent import lookups, measures as m
 from agent_fleet.finance_agent import main as fmain
 from agent_fleet.finance_agent.main import app
-from agent_fleet.finance_agent.seed import build_seed
+from agent_fleet.finance_agent.seed import PROGRAM_ID, build_seed
 
 STATE = build_seed()
-PARAMS = {"program_id": "NP-MERIDIAN"}
+PARAMS = {"program_id": PROGRAM_ID}
 EXTRA = {"fin_eac_calculation": {"method": "CPI"}}
 
 
@@ -106,8 +106,8 @@ def test_no_verdict_makes_a_JUDGEMENT_about_acceptability(fn):
 
 def _rows_for(fn):
     if fn == "fin_eac_calculation":
-        return m.fin_eac_calculation(STATE, program_id="NP-MERIDIAN", method="CPI")
-    return getattr(m, fn)(STATE, program_id="NP-MERIDIAN")
+        return m.fin_eac_calculation(STATE, program_id=PROGRAM_ID, method="CPI")
+    return getattr(m, fn)(STATE, program_id=PROGRAM_ID)
 
 
 def test_the_EAC_verdict_NAMES_the_method_and_does_not_fall_back_to_the_word_forecast():
@@ -167,7 +167,7 @@ def test_the_spread_verdict_reads_the_EXACT_column_and_not_the_float_edge():
     """
     from decimal import Decimal
 
-    rows = m.fin_eac_comparison(STATE, program_id="NP-MERIDIAN")
+    rows = m.fin_eac_comparison(STATE, program_id=PROGRAM_ID)
     exact = [Decimal(r["eac_exact"]) for r in rows if r.get("eac_exact") is not None]
     assert len(exact) >= 2, "fewer than two methods answered; the spread cannot discriminate"
     assert f"{float(max(exact) - min(exact)):,.0f}" in m._verdict_eac_spread(rows)
@@ -183,7 +183,7 @@ def test_the_spread_verdict_is_ABSENT_when_only_ONE_method_answered():
 def test_the_drivers_verdict_reads_the_RANKING_rather_than_re_sorting():
     """The rows arrive ranked. A second ordering here could disagree with the one the card
     draws, and a caption naming a different row than the chart's first is worse than none."""
-    rows = m.fin_variance_drivers(STATE, program_id="NP-MERIDIAN")
+    rows = m.fin_variance_drivers(STATE, program_id=PROGRAM_ID)
     assert rows[0].get("rank") == 1
     assert str(rows[0]["entity_name"]) in m.VERDICT["fin_variance_drivers"](rows)
 

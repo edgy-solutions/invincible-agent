@@ -23,8 +23,9 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from agent_fleet.finance_agent import main as engine  # noqa: E402
+from agent_fleet.finance_agent.seed import PROGRAM_ID  # noqa: E402
 
-PROGRAM = "NP-MERIDIAN"
+PROGRAM = PROGRAM_ID
 ALICE = "alice@example.test"
 DAVE = "dave@example.test"
 SVC = "svc:supervisor"

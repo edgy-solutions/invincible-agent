@@ -1,7 +1,8 @@
-"""`MeshOntology` over Jena — the two named reads, and no write half.
+"""`MeshOntology` over Jena — the named reads, and no write half.
 
-WHAT THIS IS. The SDK declares `MeshOntology` as a Protocol with exactly two operations, `ask`
-and `construct`, and `MODES = ()`. This is engine-o's implementation of it. **It is deliberately
+WHAT THIS IS. The SDK declares `MeshOntology` as a Protocol of five reads, `ask`, `construct`,
+`construct_where`, `holds_triples` and `store_answers`, and `MODES = ()`. This is engine-o's
+implementation of it. **It is deliberately
 not wired to a route**: the order that asked for it said not to, and there is a reason worth
 recording — a route would fix the transport shape before the conformance test from lane/ca has
 said whether this implementation is right, and an interface with a live caller is much harder to
@@ -72,7 +73,7 @@ a silently rewritten IRI would read a DIFFERENT subject and answer confidently a
 from __future__ import annotations
 
 from collections import deque
-from typing import Any, Callable, Deque, Optional, Tuple
+from typing import Any, Callable, Deque, Optional, Sequence, Tuple
 
 import httpx
 from iagent_mesh import Initiator, MeshResult
@@ -103,6 +104,23 @@ def _checked_iri(value: str, *, argument: str) -> str:
     return value
 
 
+def _checked_iris(values: Sequence[str], *, argument: str) -> Tuple[str, ...]:
+    if isinstance(values, str):
+        raise ValueError(f"{argument} is one string, not a sequence of IRIs")
+    return tuple(_checked_iri(v, argument=argument) for v in values)
+
+
+def _checked_graphs(graphs: Sequence[str]) -> Tuple[str, ...]:
+    named = _checked_iris(graphs, argument="graphs")
+    if not named:
+        raise ValueError("graphs is empty: a read names the graphs it reads")
+    return named
+
+
+def _values(iris: Sequence[str]) -> str:
+    return " ".join(f"<{iri}>" for iri in iris)
+
+
 class JenaMeshOntology:
     """`MeshOntology` over a Fuseki/Jena SPARQL endpoint.
 
@@ -122,10 +140,15 @@ class JenaMeshOntology:
         timeout: float = _DEFAULT_TIMEOUT,
         post: Optional[Any] = None,
         provenance_limit: int = 512,
+        service_vocabulary: Sequence[str] = (),
     ) -> None:
         self._endpoint = endpoint
         self._timeout = timeout
         self._post = post
+        # The type and predicate IRIs a service may name in `construct_where`. Empty by default,
+        # so an instance built without it gives a service no triples (saf, 2026-12-31).
+        self._service_vocabulary = frozenset(
+            _checked_iris(service_vocabulary, argument="service_vocabulary"))
         # BOUNDED ON PURPOSE. engine-o is long-lived, and an unbounded provenance list is a slow
         # leak that only shows up in a pod nobody restarted. The cap is a ring, so the property
         # "a completed read recorded something" holds forever while memory does not grow.
@@ -200,7 +223,7 @@ class JenaMeshOntology:
         )
         return result
 
-    # ── the two operations ───────────────────────────────────────────────────────────────────
+    # ── one subject: a person only ───────────────────────────────────────────────────────────
 
     def ask(
         self, initiator: Initiator, *, iri: str, graph: Optional[str] = None
@@ -330,6 +353,98 @@ class JenaMeshOntology:
             interpret=interpret,
         )
 
+    # ── a kind of subject, and whether a graph holds anything: a person or a service ─────────
+
+    def construct_where(
+        self,
+        initiator: Initiator,
+        *,
+        graphs: Sequence[str],
+        of_type: Sequence[str] = (),
+        with_predicate: Sequence[str] = (),
+    ) -> MeshResult:
+        """Every triple of each subject that has one of the types, or one of the predicates, in the
+        same graph. The store's own Turtle, as `construct` returns it.
+
+        A service may name only what this instance's `service_vocabulary` holds. One other IRI
+        refuses the whole read before the store is asked: it would be a content read with nobody
+        behind it."""
+        initiator.require_person_or_service("ontology.construct_where")
+        named = _checked_graphs(graphs)
+        types = _checked_iris(of_type, argument="of_type")
+        predicates = _checked_iris(with_predicate, argument="with_predicate")
+        if not types and not predicates:
+            raise ValueError("of_type and with_predicate are both empty: that would read every triple")
+        if any(iri not in self._service_vocabulary for iri in (*types, *predicates)):
+            initiator.require_person("ontology.construct_where of a name outside the policy vocabulary")
+
+        kinds = []
+        if types:
+            kinds.append(f"{{ VALUES ?type {{ {_values(types)} }} ?s a ?type }}")
+        if predicates:
+            kinds.append(f"{{ VALUES ?has {{ {_values(predicates)} }} ?s ?has ?any }}")
+        # The selection sits inside GRAPH with the triples, so a type in one graph never brings
+        # back the subject's triples from another.
+        query = (
+            f"CONSTRUCT {{ ?s ?p ?o }} WHERE {{ VALUES ?g {{ {_values(named)} }} "
+            f"GRAPH ?g {{ ?s ?p ?o . {' UNION '.join(kinds)} }} }}"
+        )
+
+        def interpret(body: Any) -> MeshResult:
+            from rdflib import Graph  # local, as in `construct`
+
+            parsed = Graph()
+            try:
+                parsed.parse(data=body.text, format="turtle")
+            except Exception as exc:  # rdflib raises several unrelated types for bad Turtle
+                return MeshResult.failed(
+                    f"CONSTRUCT returned Turtle that cannot be read: {type(exc).__name__}")
+            return MeshResult.answered(rows=(body.text,)) if len(parsed) else MeshResult.empty()
+
+        return self._read(
+            "construct_where",
+            initiator=initiator,
+            target=",".join((*types, *predicates)),
+            graph=",".join(named),
+            query=query,
+            accept="text/turtle",
+            interpret=interpret,
+        )
+
+    def holds_triples(self, initiator: Initiator, *, graphs: Sequence[str]) -> MeshResult:
+        """Does any of the graphs hold any triple?"""
+        initiator.require_person_or_service("ontology.holds_triples")
+        named = _checked_graphs(graphs)
+
+        def interpret(body: Any) -> MeshResult:
+            holds = _boolean(body)
+            if holds is None:
+                return MeshResult.failed("ASK returned a body that is not sparql-results+json")
+            return MeshResult.answered(rows=({"holds": True},)) if holds else MeshResult.empty()
+
+        return self._read(
+            "holds_triples",
+            initiator=initiator,
+            target="any",
+            graph=",".join(named),
+            query=f"ASK {{ VALUES ?g {{ {_values(named)} }} GRAPH ?g {{ ?s ?p ?o }} }}",
+            accept="application/sparql-results+json",
+            interpret=interpret,
+        )
+
+    # ── the store itself: no initiator, never raises ─────────────────────────────────────────
+
+    def store_answers(self) -> MeshResult:
+        """Does Jena itself answer an `ASK`? A page from something in front of it is not Jena, so
+        the answer must be a SPARQL one. No person asked, so nothing goes on the provenance trail."""
+        try:
+            said = _boolean(self._sparql("ASK {}", accept="application/sparql-results+json"))
+        except Exception as exc:  # noqa: BLE001 — whatever was raised, the store did not answer
+            return MeshResult.unreachable(f"store_answers: {type(exc.__cause__ or exc).__name__}")
+        if said is None:
+            return MeshResult.unreachable("store_answers: the answer was not sparql-results+json")
+        return MeshResult.answered(rows=({"answers": True},))
+
     # ── transport ────────────────────────────────────────────────────────────────────────────
 
     def _sparql(self, query: str, *, accept: str) -> Any:
@@ -371,6 +486,15 @@ class JenaMeshOntology:
         if not (200 <= status < 300):
             raise _Unreachable(f"endpoint answered HTTP {status}")
         return resp
+
+
+def _boolean(body: Any) -> Optional[bool]:
+    """An `ASK`'s answer, or None for a body that holds none."""
+    try:
+        said = body.json()["boolean"]
+    except (ValueError, TypeError, KeyError):
+        return None
+    return said if isinstance(said, bool) else None
 
 
 class _Unreachable(RuntimeError):

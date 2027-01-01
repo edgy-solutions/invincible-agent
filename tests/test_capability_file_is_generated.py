@@ -119,7 +119,7 @@ def test_every_row_names_a_declared_capability_and_the_verb_rows_are_the_registr
         {v: reg.capabilities[v][0] for v in reg.verbs}, "every verb row carries its declared capability"
     assert reg.undeclared == [], "an action is declared with no capability"
     assert reg.conflicting == [], "an action is declared twice with different capabilities"
-    assert sum(r["kind"] == "protocol" for r in rows) == 14
+    assert sum(r["kind"] == "protocol" for r in rows) == 15
     assert rows == sorted(rows, key=lambda r: (r["kind"], r["name"]))
 
 

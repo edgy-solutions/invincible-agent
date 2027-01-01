@@ -33,8 +33,11 @@ from __future__ import annotations
 DEFAULT_MIN_SCORE = 0.80
 
 
-def input_declared_classes(verb_rows, *, served, visible, floor):
-    """-> (classes: list[dict], trace: dict)"""
+def input_declared_classes(verb_rows, *, served, floor):
+    """-> (classes: list[dict], trace: dict)
+
+    `verb_rows` hold only classes the caller may see: the trace reaches the reply, and any row here can
+    set its verb and its score."""
     rows = [
         r for r in (verb_rows or [])
         if r.get("endpoint") and r.get("score") is not None
@@ -62,9 +65,6 @@ def input_declared_classes(verb_rows, *, served, visible, floor):
         seen.add(uri)
         if uri not in served:
             dropped.append({"uri": uri, "check": "not_served"})
-            continue
-        if not visible(uri):
-            dropped.append({"uri": uri, "check": "not_visible"})
             continue
         classes.append({
             "uri": uri,

@@ -116,9 +116,16 @@ def test_AN_UNSCOPED_CALLER_STAYS_UNSCOPED(ontology_main):
     """
     assert ontology_main.class_scan_scope_domains(None, None) == []
     assert ontology_main.class_scan_scope_domains([], None) == []
-    assert ontology_main.class_scan_scope_domains([""], None) == [], (
-        "a list of empty strings is an unscoped caller too — it must not become ['MESH']"
-    )
+
+
+@pytest.mark.parametrize("domains,domain", [([""], None), (["  ", ""], None), (None, ""),
+                                            (None, "  "), ([""], "DOCS")])
+def test_A_CALLER_THAT_SENT_ONLY_BLANK_NAMES_IS_NOT_UNSCOPED(ontology_main, domains, domain):
+    """REVERSED 2026-12-25 (saf: a blank domain never widens a read). This file used to hold that
+    a list of empty strings is an unscoped caller too. It keeps the other half of that arm: a blank
+    scope must not become ['MESH'] either."""
+    got = ontology_main.class_scan_scope_domains(domains, domain)
+    assert got == [""], f"only blank names were sent, and the scope became {got!r}"
 
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -179,7 +186,10 @@ def test_THE_MESH_APPEND_IS_NOT_THE_PREDICATE_SEARCHS_RULE(ontology_main):
     while it is. Remove it and the predicate search acquires exactly this defect, silently.
     """
     import inspect
-    src = inspect.getsource(ontology_main._predicate_hybrid_search_sync)
+    src = inspect.getsource(ontology_main._predicate_scope)
+    search = inspect.getsource(ontology_main._predicate_hybrid_search_sync)
+    assert "_predicate_scope(entitled_domains)" in search, (
+        "the predicate search no longer takes its domain filter from _predicate_scope")
     assert 'length=True' in src and '.equal(0)' in src, (
         "the predicate search's domain-agnostic escape arm is gone. The exemption recorded in "
         "this arm's docstring depended on it, so that search now needs the MESH append or an "

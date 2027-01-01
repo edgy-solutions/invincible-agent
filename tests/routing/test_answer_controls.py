@@ -64,7 +64,7 @@ class _Env:
                 return [], None
             return (None, self.err) if self.err is not None else (self.verbs, None)
 
-        def _is_newest(_id):
+        def _is_newest(_id, _user_id):
             if forbid:
                 self.violations.append("newest")
                 raise AssertionError("newest read made")
@@ -129,13 +129,6 @@ async def test_non_owner_is_byte_equal_to_setting_off_and_reads_nothing(monkeypa
 @pytest.mark.asyncio
 async def test_a_newer_rerun_withdraws_controls(monkeypatch, on):
     assert "controls" not in await _Env(monkeypatch, newest=False).body()
-
-
-@pytest.mark.asyncio
-async def test_newest_check_is_keyed_on_the_answer_id():
-    import iagent.gateway as gw
-    assert gw._NEWEST_IN_FOLD_CYPHER.count("canvas_id IS NULL") == 1
-    assert "rerun_of: $id" in gw._NEWEST_IN_FOLD_CYPHER
 
 
 # build_controls ------------------------------------------------------------------------------

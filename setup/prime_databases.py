@@ -1250,7 +1250,7 @@ def _jena_triple_count(domain: str) -> "int | None":
         host, ds_name, auth = _jena_endpoint()
         q = f"SELECT (COUNT(*) AS ?n) WHERE {{ GRAPH <http://internal/{domain}> {{ ?s ?p ?o }} }}"
         r = requests.post(
-            f"{host}/{ds_name}/query", data={"query": q}, auth=auth, proxies=proxy_int,
+            f"{host}/{ds_name}/sparql", data={"query": q}, auth=auth, proxies=proxy_int,
             verify=False, timeout=60, headers={"Accept": "application/sparql-results+json"},
         )
         r.raise_for_status()

@@ -15,10 +15,11 @@ This module does not import gateway: the delegate map arrives as a callable.
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
+from types import MappingProxyType
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from iagent_mesh import Initiator
-from iagent_mesh.interfaces import MeshResult
+from iagent_mesh.interfaces import MeshResult, RecordValue
 
 # DEPARTURE: the Protocol says `kind` is a registered ContentKindRegistration.kind; AnswerArtifact
 # is an OUTPUT, not an ingested kind, and no row registers it -- routed to
@@ -91,6 +92,29 @@ LIMIT $limit
 """
 
 
+# The caller's own artifacts, by the PRODUCED_FOR edge. Every property name is a parameter, so no
+# caller's text is ever part of the statement. Neo4j sorts a missing value first in a descending
+# order, so the artifacts without one are put last by the key before it.
+OWN_ARTIFACTS_CYPHER = """
+MATCH (a:AnswerArtifact)-[:PRODUCED_FOR]->(:Actor {actor_id: $user_id})
+WHERE all(k IN keys($equals) WHERE a[k] = $equals[k])
+  AND all(k IN $present WHERE a[k] IS NOT NULL)
+WITH DISTINCT a
+RETURN a.id AS id, [k IN $fields WHERE a[k] IS NOT NULL | [k, a[k]]] AS carried
+ORDER BY a[$newest_by] IS NULL, a[$newest_by] DESC, a.id
+LIMIT $limit
+"""
+
+
+def _names(argument: str, names: Any) -> list[str]:
+    if isinstance(names, str):
+        raise ValueError(f"{argument} is one string, not a sequence of names")
+    out = list(names)
+    if any(not isinstance(n, str) or not n.strip() for n in out):
+        raise ValueError(f"{argument} holds a blank name")
+    return out
+
+
 def _as_dict(rec: Any) -> dict:
     return rec.data() if hasattr(rec, "data") else dict(rec)
 
@@ -118,6 +142,10 @@ class GatewayArtifacts:
                 f"unsupported artifact kind {kind!r}; only {ANSWER_ARTIFACT_KIND!r} is held here"
             )
 
+    def _rows(self, statement: str, **parameters: Any) -> list[Any]:
+        with self._driver.session() as session:
+            return list(session.run(statement, **parameters))
+
     def read_row(self, artifact_id: str, user_id: str) -> Optional[Any]:
         """The raw record, UNGATED -- for the route's origin-entitlement fallback only. Not part
         of the Protocol; never return its result to a caller without a gate."""
@@ -143,11 +171,46 @@ class GatewayArtifacts:
                      authz_id: Optional[str] = None) -> MeshResult:
         self._require_kind(kind)
         who = authz_id or initiator.subject
-        with self._driver.session() as session:
-            recs = list(session.run(
-                ARTIFACTS_VISIBLE_CYPHER, user_id=initiator.subject, authz_id=who,
-                is_delegate=who in self._delegates(),
-            ))
+        recs = self._rows(
+            ARTIFACTS_VISIBLE_CYPHER, user_id=initiator.subject, authz_id=who,
+            is_delegate=who in self._delegates(),
+        )
         if not recs:
             return MeshResult(outcome="empty")
         return MeshResult(outcome="answered", rows=tuple(_as_dict(r) for r in recs))
+
+    def list_mine(
+        self,
+        initiator: Initiator,
+        *,
+        kind: str,
+        newest_by: str,
+        limit: int,
+        equals: Mapping[str, RecordValue] = MappingProxyType({}),
+        present: Sequence[str] = (),
+        fields: Sequence[str] = (),
+    ) -> MeshResult:
+        """The caller's own artifacts, newest first. Owner only: what a delegate seeded is not
+        its own, so the delegate map is not read."""
+        initiator.require_person("artifacts.list_mine")
+        _names("kind and newest_by", (kind, newest_by))
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError(f"limit is a whole number of 1 or more, got {limit!r}")
+        _names("equals", equals)
+        if any(not isinstance(v, (str, bool, int, float)) for v in equals.values()):
+            raise ValueError("equals compares with a str, a bool or a number")
+        present, fields = _names("present", present), _names("fields", fields)
+        if "id" in fields or len(set(fields)) != len(fields):
+            raise ValueError("fields names id, which is always returned, or names one twice")
+        # One kind is held here, so the caller owns none of any other.
+        if kind != ANSWER_ARTIFACT_KIND:
+            return MeshResult.empty()
+        if self._driver is None:
+            return MeshResult.unreachable("artifacts.list_mine: no Neo4j driver is configured")
+        try:
+            rows = [{"id": r["id"], **dict(r["carried"])} for r in self._rows(
+                OWN_ARTIFACTS_CYPHER, user_id=initiator.subject, equals=dict(equals),
+                present=present, newest_by=newest_by, fields=fields, limit=limit)]
+        except Exception as exc:  # noqa: BLE001 - the store's failure, whatever shape it takes
+            return MeshResult.failed(f"artifacts.list_mine: {type(exc).__name__}")
+        return MeshResult.answered(rows) if rows else MeshResult.empty()

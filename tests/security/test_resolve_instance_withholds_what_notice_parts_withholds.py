@@ -15,7 +15,7 @@ WHAT IS SEALED. The route runs the SAME verdict `read_notice_parts` runs (`notic
   * Neo4j is asked about a NOTICE only when a candidate reaches one. That is the subject of the
     "not asked" arms, and they assert it on the statement. Until 739b0c74 they asserted "no
     session at all", which meant the same thing while the visibility read was Neo4j's only
-    caller. Lane 1's class-chain read (`_CLASS_CHAIN_CYPHER`, Ruling 3) runs AFTER the filter, on
+    caller. Lane 1's class-chain read (`ancestors_batch`, Ruling 3) runs AFTER the filter, on
     the survivors' class URIs. It matches OntologyClass nodes only and never raises. It is not a
     visibility read, and these arms do not count it (gov, 2026-10-21);
   * (the wire -- the caller's identity and grant reaching the fan-out -- is sealed in
@@ -88,7 +88,7 @@ class _Driver:
     asked into one of three kinds, decided on the statement, never on the caller:
       * a NOTICE read (it carries `$notice_id`): `runs` gets the id, `notice_sessions` the session;
       * a CLASS read (every node it matches is an `OntologyClass`, the TBox; Lane 1's class-chain
-        read, `_CLASS_CHAIN_CYPHER`): recorded in `class_reads` and answered with no rows;
+        read, `ancestors_batch`): recorded in `class_reads` and answered with no rows;
       * anything else goes to `unclassified`, so an arm asserting "no notice was asked about"
         also asserts nothing it cannot name was asked.
     Parameters arrive as Neo4j's `run(query, parameters=None, **kwparameters)` takes them."""
@@ -332,10 +332,12 @@ def test_the_double_tells_a_class_read_from_a_notice_read(eo):
     sort the engine's REAL statements: the class-chain read is a class read, the visibility read
     is a notice read and opens a notice session, and a statement naming neither is unclassified."""
     from agent_fleet.ontology_service import notice_parts as np_mod
+    from agent_fleet.utils.mesh_graph import ANCESTORS_BATCH_CYPHER
+    chain = ANCESTORS_BATCH_CYPHER.replace("$MAXHOPS$", "5")
     drv = _Driver({})
     with drv.session() as s:
-        assert s.run(eo._CLASS_CHAIN_CYPHER, uris=["http://x#C"]) == []
-    assert drv.class_reads == [eo._CLASS_CHAIN_CYPHER] and _asked_about_no_notice(drv)
+        assert s.run(chain, uris=["http://x#C"]) == []
+    assert drv.class_reads == [chain] and _asked_about_no_notice(drv)
     with drv.session(default_access_mode="READ") as s:
         s.run(np_mod.NOTICE_PARTS_CYPHER, {"notice_id": "PCN-D1", "offset": 0, "limit": 1})
     assert drv.runs == ["PCN-D1"] and drv.notice_sessions == 1

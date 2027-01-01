@@ -291,10 +291,11 @@ def test_hybrid_exception_REFUSES_rather_than_returning_empty(ontology_main, mon
     with pytest.raises(ontology_main.HTTPException) as exc:
         ontology_main._predicate_hybrid_search_sync("q", [], 5)
     assert exc.value.status_code == 503
-    assert "weaviate down" in str(exc.value.detail), (
-        "the refusal must carry the underlying cause — a 503 that does not say why sends the "
+    assert str(exc.value.detail).endswith("Reason: error"), (
+        "the refusal must carry the reason — a 503 that does not say why sends the "
         "reader to the code instead of to the substrate"
     )
+    assert "weaviate down" not in str(exc.value.detail), "the store's own message goes to no caller"
 
 
 def test_an_EMPTY_result_is_still_an_empty_result(ontology_main, monkeypatch):

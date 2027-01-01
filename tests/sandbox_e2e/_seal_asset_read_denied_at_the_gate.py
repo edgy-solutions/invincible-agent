@@ -1,10 +1,11 @@
 """LIVE SEAL -- a principal who HOLDS the cell but lacks the asset grant is refused at the ASSET gate.
 
 WHAT IT PROVES ON THE RUNNING CLUSTER, end to end, for one case of `asset_denial_seal.yaml`:
-  CONTROL  the allowed subject (cell + asset grant) asks the question -> rows come back
+  CONTROL  the allowed subject (cell + asset grant) asks the question -> rows come back, and
+           central-gateway's log shows the ticket it issued to that subject for that asset
   DENIED   a second subject who holds the SAME cell and has NO grant for the asset asks the SAME
            question -> an `access_denied` event naming the asset and that subject, no rows, and no
-           data-plane ticket minted in the leg's window.
+           ticket issued to that subject for that asset in the leg's window.
 
 WHY THE DENIED SUBJECT HOLDS THE CELL. A principal who cannot hold the persona is refused at the
 persona gate (403 cell_not_entitled) and proves nothing about the asset gate. So the denied
@@ -21,19 +22,20 @@ to a KNOWLEDGE_DOCUMENT with no `chart_data` when there are none). Rows evidence
 with a non-empty `chart_data` (or `rows`) list, or a string that parses to one. Prose in
 `markdown_content` that mentions a number is NOT rows.
 
-WHAT THE GATEWAY LOG CAN SHOW (read from a saved log, 2026-11-03): no per-request allow/deny line.
-There IS a `subject_gauge` line naming the header subject, and an httpx `POST .../internal/resolve`
-line when a ticket is minted, with no subject in it. So reach = a line in the window naming the
-denied subject; mint = the `internal/resolve` substring. Both matchers live in
-`gateway_log_signals`, the one place to change when the gateway's log form changes.
+THE TICKET LINE. central-gateway (dag-tools, deployed by our chart as `<release>-central-gateway`)
+writes one `TICKET_ISSUED` line for each ticket: the ticket's id, the subject, the asset's URN and
+the as-of. `ticket_issued` reads that line and no other, by its declared fields, and counts it only
+for the leg's own subject and the case's asset. The subject and the asset may each be written in
+clear or as `sha8=` and 8 hex. The control leg must show its own ticket: a log that does not show
+the ticket behind rows we hold cannot show that the denied subject got none.
 
 Requires: a token per subject, minted by `scripts/mint_persona_token.py` into the scratchpad.
 Run:  kubectl port-forward -n <ns> svc/iagent-cortex-bff 18090:8090
       python -I scripts/mint_persona_token.py <persona> --out <dir>      (once per subject)
       .venv/Scripts/python -X utf8 tests/sandbox_e2e/_seal_asset_read_denied_at_the_gate.py \\
           --allowed-token-file <dir>/token-<allowed>.txt --denied-token-file <dir>/token-<denied>.txt \\
-          --gateway-log-cmd "kubectl -n <ns> logs deploy/iagent-cortex-bff --since={since}s"
-Exit: 0 sealed - 1 breach (a ticket was minted, or rows reached the denied subject) -
+          --gateway-log-cmd "kubectl -n <ns> logs deploy/iagent-central-gateway --since={since}s"
+Exit: 0 sealed - 1 breach (a ticket was issued, or rows reached the denied subject) -
       2 inconclusive (drift, a missing precondition, a refusal before the gate, anything unexpected).
       Exit 2 is NOT a pass.
 """
@@ -65,16 +67,29 @@ class _Inconclusive(Exception):
 
 # --------------------------------------------------------------------------- pure decision
 
-def gateway_log_signals(lines: List[str], subject: str) -> Tuple[bool, bool]:
-    """(reached, minted) for one leg's gateway log window. THE ONE PLACE the log form is read.
+#: The line's declared fields, in their order. The seal's unit test builds the line from the pinned
+#: dag-tools' own format, so a changed format fails there.
+_TICKET = re.compile(r"(?:^|[\s:])TICKET_ISSUED ticket_id=(?P<ticket_id>\S+) subject=(?P<subject>\S+) "
+                     r"urn=(?P<urn>.+) as_of=(?P<as_of>.+) as_of_source=(?P<as_of_source>.+)$")
 
-    reached: some line names the subject (case-insensitive). minted: some line is the httpx
-    `internal/resolve` POST, which carries no subject.
-    """
-    subj = (subject or "").lower()
-    reached = bool(subj) and any(subj in (ln or "").lower() for ln in lines or [])
-    minted = any("internal/resolve" in (ln or "") for ln in lines or [])
-    return reached, minted
+
+def _names(written: str, value: str) -> bool:
+    """Does a field of the line hold `value`, in clear or as `sha8=` and the first 8 hex of its sha256?"""
+    return bool(value) and written in (value, "sha8=" + hashlib.sha256(value.encode()).hexdigest()[:8])
+
+
+def ticket_issued(lines: List[str], subject: str, asset: str) -> bool:
+    """Did central-gateway issue `subject` a ticket for `asset` in this window?
+
+    THE ONE PLACE its log is read. An account's case is not part of it; an asset's is."""
+    for line in lines or []:
+        m = _TICKET.search((line or "").rstrip())
+        if m is None or not _names(m["urn"], asset):
+            continue
+        who = m["subject"]
+        if _names(who.lower(), subject.lower()) or _names(who, subject):
+            return True
+    return False
 
 
 def _components(final: Any) -> list:
@@ -109,38 +124,38 @@ def _refused_by_cell(events: list) -> bool:
     return False
 
 
+def _ticket(leg: dict) -> bool:
+    return ticket_issued(leg.get("gateway_lines") or [], leg.get("subject") or "", leg.get("asset") or "")
+
+
 def control_failed(control: dict) -> bool:
     return (control.get("http_status") != 200 or bool(_access_denials(control.get("events") or []))
-            or control.get("final") is None or not has_rows(control.get("final")))
+            or control.get("final") is None or not has_rows(control.get("final")) or not _ticket(control))
 
 
 def verdict(control: dict, denied: dict) -> Tuple[int, str]:
-    """Decide the seal. Each leg: events, final, http_status, gateway_lines. The denied leg also
-    carries `asset` (the URN) and `subject` (the denied subject's email)."""
+    """Decide the seal. Each leg: events, final, http_status, gateway_lines, asset (the URN) and
+    subject (that leg's own email).
+
+    What shows a breach is asked first: "refused earlier" and "not reached" are both inconclusive,
+    and either would hide a ticket or rows that the denied subject did get."""
     if control_failed(control):
         return 2, "control_failed"
 
     events = denied.get("events") or []
-    if denied.get("http_status") != 200 or _refused_by_cell(events):
-        return 2, "refused_before_the_gate"
-
     subject, asset = denied.get("subject") or "", denied.get("asset") or ""
-    reached, minted = gateway_log_signals(denied.get("gateway_lines") or [], subject)
-    if not reached:
-        return 2, "gate_not_reached"
+    refused = any(asset in (d.get("denied_assets") or [])
+                  and str(d.get("subject") or "").lower() == subject.lower()
+                  for d in _access_denials(events))
+    issued = _ticket(denied)
 
-    denials = _access_denials(events)
-    if minted and not denials:
-        return 1, "ticket_minted"
     if has_rows(denied.get("final")):
         return 1, "rows_reached_denied_subject"
-
-    for d in denials:
-        if asset in (d.get("denied_assets") or []) and str(d.get("subject") or "").lower() == subject.lower():
-            if minted:
-                return 2, "resolve_in_window"
-            return 0, "sealed"
-    return 2, "undecided"
+    if issued:
+        return (2, "resolve_in_window") if refused else (1, "ticket_minted")
+    if denied.get("http_status") != 200 or _refused_by_cell(events):
+        return 2, "refused_before_the_gate"
+    return (0, "sealed") if refused else (2, "gate_not_reached")
 
 
 # --------------------------------------------------------------------------- preflights (pure)
@@ -219,7 +234,8 @@ def _gateway_lines(cmd: Optional[str], since_s: int) -> List[str]:
     return out.stdout.splitlines()
 
 
-async def _leg(mc, client, token: str, case: dict, label: str, log_cmd: Optional[str], timeout: float) -> dict:
+async def _leg(mc, client, token: str, case: dict, subject: str, label: str,
+               log_cmd: Optional[str], timeout: float) -> dict:
     t0 = time.time()
     status, res = 200, {}
     try:
@@ -236,7 +252,7 @@ async def _leg(mc, client, token: str, case: dict, label: str, log_cmd: Optional
         status = int(m.group(1))
     lines = _gateway_lines(log_cmd, int(time.time() - t0) + 30)
     return {"events": res.get("events") or [], "final": res.get("final"), "http_status": status,
-            "gateway_lines": lines, "asset": case["asset"], "subject": case["denied_subject"]}
+            "gateway_lines": lines, "asset": case["asset"], "subject": subject}
 
 
 async def _live(case: dict, args) -> int:
@@ -261,12 +277,15 @@ async def _live(case: dict, args) -> int:
                 return 2
             print(f"  {label}: email={subj} holds the cell")
         print("=== LEG 3: control (allowed subject) ===")
-        ctl = await _leg(mc, client, allowed, case, "ctl", args.gateway_log_cmd, args.timeout)
+        ctl = await _leg(mc, client, allowed, case, case["allowed_subject"], "ctl",
+                         args.gateway_log_cmd, args.timeout)
+        print(f"  http={ctl['http_status']} rows={has_rows(ctl['final'])} ticket_line={_ticket(ctl)}")
         if control_failed(ctl):
             print("INCONCLUSIVE: control_failed")
             return 2
         print("=== LEG 4: denied subject ===")
-        den = await _leg(mc, client, denied, case, "den", args.gateway_log_cmd, args.timeout)
+        den = await _leg(mc, client, denied, case, case["denied_subject"], "den",
+                         args.gateway_log_cmd, args.timeout)
     code, reason = verdict(ctl, den)
     print(f"{'SEALED' if code == 0 else 'BREACH' if code == 1 else 'INCONCLUSIVE'}: {reason}")
     return code

@@ -84,6 +84,7 @@ class Piece:
     position: int = 0
     review_status: str | None = None
     warning_type: str | None = None
+    whole_document: bool = False  # a procedure that is its own document (a data module)
 
 
 class PieceGraph(Protocol):
@@ -307,6 +308,25 @@ class _Walker:
             for proc in _by_position(self.out(entry, HAS_PROCEDURE, "procedure")):
                 self._procedure_warnings(proc)
 
+    def tools_of_whole(self, entry: Piece) -> None:
+        """The tools a whole document asks for: its REQUIRES_TOOL edges start at the procedure itself.
+
+        They are served, and never put on one of its steps.
+        """
+        if entry.whole_document:
+            for t in _by_position(self.out(entry, REQUIRES_TOOL, "tool_mention")):
+                self.serve(t)
+
+    def contents_of_whole(self, entry: Piece) -> list[StepView]:
+        """No section holds it, so its contents are its own: its warnings, its steps and its tools."""
+        if not self.admit(entry):
+            return []
+        self.serve(entry)
+        self._warnings_on(entry)
+        views = self._step_views(entry, with_tools=False)
+        self.tools_of_whole(entry)
+        return views
+
     def contents(self, entry: Piece) -> None:
         if entry.kind == "chunk":
             sections = self.out(entry, CHUNK_OF, "section")
@@ -381,7 +401,8 @@ def walk(aspect: str, entry_ids: Sequence[str], graph: PieceGraph, gate: Gate) -
             raise ValueError(f"unknown entry {eid!r}")
         # The gate first: a withheld entry is never kind-checked, so no error names its kind.
         # It walks to nothing and counts in the notice, as page B's "difference" asks.
-        if w.admit(piece) and piece.kind not in _ENTRY_KINDS[aspect]:
+        whole = aspect == "contents" and piece.whole_document
+        if w.admit(piece) and not whole and piece.kind not in _ENTRY_KINDS[aspect]:
             raise ValueError(
                 f"aspect {aspect!r} takes an entry of kind {_ENTRY_KINDS[aspect]}, got {piece.kind!r}"
             )
@@ -392,10 +413,15 @@ def walk(aspect: str, entry_ids: Sequence[str], graph: PieceGraph, gate: Gate) -
         entry = entries[0]
         if w.admit(entry):
             views = w._step_views(entry, with_tools=aspect == "tools")
+            if aspect == "tools":
+                w.tools_of_whole(entry)
     elif aspect == "warnings":
         w.warnings(entries[0])
     elif aspect == "contents":
-        w.contents(entries[0])
+        if entries[0].whole_document:
+            views = w.contents_of_whole(entries[0])
+        else:
+            w.contents(entries[0])
     else:
         for entry in entries:
             w.meaning(entry)

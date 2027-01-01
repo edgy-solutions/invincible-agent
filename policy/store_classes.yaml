@@ -1,0 +1,19 @@
+# ADR-0054: one row per store. A write inherits the class of the store it names.
+# Slice 1 ships two rows only; classifying the rest is the census's output and later PRs.
+# `releasability` is RESERVED (ADR-0054 s6): a row that sets it is refused by the loader.
+version: 1
+stores:
+  - store: neo4j:OntologyClass
+    reproducibility: rebuildable
+    authority: here
+    sync: none
+    producer:
+      external: doc-tools/assets/ontology_assets.py
+    cite: ADR-0054, 2026-09-17 amendment, the worked case
+  - store: weaviate:OntologyClass
+    reproducibility: rebuildable
+    authority: here
+    sync: none
+    producer:
+      external: doc-tools/assets/ontology_assets.py
+    cite: ADR-0054, 2026-09-17 amendment, the worked case

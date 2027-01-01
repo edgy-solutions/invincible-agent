@@ -108,15 +108,22 @@ ROOTS = (("agent_fleet",), ("src", "iagent"))
 # 2026-12-18: the pin to SDK 0.9.33 widened MeshVectorsWriter with write_with_payload. The pin
 # PR (#850) records it as owed; the registrar conversion (#852) defines it and retires the debt.
 # #852 defines `has` and write_with_payload on the fleet's vectors writer: its owed list is empty.
+# 2026-12-31: the pin to SDK 0.9.38 widened MeshGraphWriter with six methods. They are owed, and each
+# conversion that calls one defines it and takes it off the list.
 # Keys are files, as paths relative to the repo root, never bare file names: the same name in
 # another engine is still counted.
 PROVIDER_ADAPTER_EXCLUSIONS: dict[str, dict[str, object]] = {
     "agent_fleet/utils/mesh_writers/neo4j_graph.py": {
-        "implements": "MeshGraphWriter", "owed": ("delete_node", "has_node")},
+        "implements": "MeshGraphWriter", "owed": (
+            "delete_links", "delete_node", "delete_node_if_unlinked", "has_node", "linked_sources",
+            "merge_links", "update_records", "write_record")},
     "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
         "implements": "MeshVectorsWriter", "owed": ()},
     "agent_fleet/utils/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
     "agent_fleet/utils/mesh_vectors.py": {"implements": "MeshVectors", "owed": ()},
+    "agent_fleet/utils/mesh_route_reads.py": {"implements": "MeshGraphRouteReads", "owed": ()},
+    "agent_fleet/utils/mesh_graph_explore.py": {"implements": "MeshGraphExplore", "owed": ()},
+    "agent_fleet/utils/mesh_catalogue.py": {"implements": "MeshCatalogue", "owed": ()},
     "agent_fleet/ontology_service/mesh_ontology.py": {"implements": "MeshOntology", "owed": ()},
 }
 
@@ -148,6 +155,19 @@ LISTED_DIRECT_CALLS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
     ("mesh_registrar", "catalogue"): {
         "agent_fleet/mesh_registrar/main.py": {
             "_emit_to_datahub": "aspect upsert: no SDK catalogue writer yet",
+        },
+    },
+    # Ruled 2026-12-31 (saf; the architect, via Chris): the lineage reads go through the SDK, and
+    # these five stay. The SDK reads the catalogue for a named person only. Three of the calls
+    # carry no person, the start-up list has none to carry, and the last waits for the platform and
+    # type filters on the SDK's search.
+    ("datahub_wrapper", "catalogue"): {
+        "agent_fleet/datahub_wrapper/main.py": {
+            "resolve_instance": "no_person_in_request",
+            "find_tools": "no_person_in_request",
+            "_discover_schema_features": "no_person_in_request",
+            "lifespan": "start-up entity-type list: no person, no SDK read",
+            "query_metadata": "platform and type filters: not in the SDK's search yet",
         },
     },
 }

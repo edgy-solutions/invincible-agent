@@ -1,0 +1,9 @@
+# Line-number cites in docs/adr from before tests/test_adr_code_cites_resolve.py.
+# ADR file, cite, count, separated by tabs. Rows are lowered or deleted, never added.
+ADR-0004-predicate-graph-routing.md	dynamic_supervisor.py:144-152	2
+ADR-0004-predicate-graph-routing.md	ontology_service/main.py:106	1
+ADR-0004-predicate-graph-routing.md	ontology_service/main.py:106-150	1
+ADR-0004-predicate-graph-routing.md	ontology_service/main.py:133	1
+ADR-0004-predicate-graph-routing.md	ontology_service/main.py:145	1
+README.md	gateway.py:1441-1456	1
+README.md	presentation_agent/main.py:474	1

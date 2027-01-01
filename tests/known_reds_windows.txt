@@ -1,0 +1,29 @@
+# Windows-only known reds. NOT read by CI: the suite advisory on Linux is given tests/known_reds.txt alone,
+# so an entry here never hides a red on the Linux runner.
+# A run on Windows joins the two lists and gives the advisory the joined file, e.g.
+#   cat tests/known_reds.txt tests/known_reds_windows.txt > <tmp>/known.txt
+#   python scripts/suite_advisory.py <pytest-log> <tmp>/known.txt --exit <rc>
+# Same format and rules as tests/known_reds.txt (one entry per line, a "# " comment on each).
+#
+# Measured 2026-12-28 by Lane 1's full suite on the Windows box, master af7d8e0f. W: Windows-only: red on the box,
+# alone as well as in the suite, and not red in the CI advisory on Linux for the same sha (Actions run 52432201053).
+# Not traced. Each entry is the exact test id, so no passing parameter is covered.
+tests/identity/test_the_asset_denial_seal_decides_correctly.py::test_each_leg_is_judged_by_its_own_subject[tickets-0-SEALED: sealed]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/identity/test_the_asset_denial_seal_decides_correctly.py::test_each_leg_is_judged_by_its_own_subject[breach-1-BREACH: rows_reached_denied_subject]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/identity/test_the_asset_denial_seal_decides_correctly.py::test_each_leg_is_judged_by_its_own_subject[another-2-INCONCLUSIVE: control_failed]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/identity/test_the_asset_denial_seal_decides_correctly.py::test_each_leg_is_judged_by_its_own_subject[unread for the control-2-INCONCLUSIVE: gateway log command exited 3]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/identity/test_the_asset_denial_seal_decides_correctly.py::test_each_leg_is_judged_by_its_own_subject[unread for the denied-2-INCONCLUSIVE: gateway log command exited 3]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/security/test_a_process_logs_no_exception_text_and_no_path.py::test_CONTROL_without_it_the_same_requests_show_the_path[uvicorn, command line]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/security/test_a_process_logs_no_exception_text_and_no_path.py::test_CONTROL_without_it_the_same_requests_show_the_path[uvicorn, h11]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/security/test_a_process_logs_no_exception_text_and_no_path.py::test_CONTROL_without_it_the_same_requests_show_the_path[uvicorn, from code]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/security/test_a_process_logs_no_exception_text_and_no_path.py::test_a_stop_that_fails_is_logged_without_its_text[uvicorn, command line]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/security/test_a_process_logs_no_exception_text_and_no_path.py::test_a_stop_that_fails_is_logged_without_its_text[uvicorn, h11]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/security/test_a_process_logs_no_exception_text_and_no_path.py::test_a_stop_that_fails_is_logged_without_its_text[uvicorn, from code]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/security/test_a_process_logs_no_exception_text_and_no_path.py::test_a_stop_that_fails_is_logged_without_its_text[hypercorn]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/security/test_a_process_logs_no_exception_text_and_no_path.py::test_CONTROL_without_it_a_failed_request_shows_its_text[uvicorn, command line]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/security/test_a_process_logs_no_exception_text_and_no_path.py::test_CONTROL_without_it_a_failed_request_shows_its_text[uvicorn, h11]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/security/test_a_process_logs_no_exception_text_and_no_path.py::test_CONTROL_without_it_a_failed_request_shows_its_text[uvicorn, from code]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/security/test_a_process_logs_no_exception_text_and_no_path.py::test_CONTROL_without_it_a_failed_request_shows_its_text[hypercorn]  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/security/test_no_line_names_where_a_store_sits.py::test_no_line_in_the_fleet_prints_a_stores_address  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/security/test_no_service_starts_at_a_debug_log_level.py::test_no_launch_file_sets_a_low_level  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)
+tests/test_notice_parts_renders_as_instances_by_property.py::test_THE_PASSTHROUGH_IS_WHAT_THE_VIEW_READS  # W: Windows-only: red on the Windows box at af7d8e0f, not red on the Linux runner; not traced (lane 01)

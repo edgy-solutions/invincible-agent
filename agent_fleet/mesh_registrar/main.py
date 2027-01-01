@@ -38,7 +38,9 @@ from contextlib import asynccontextmanager
 from typing import Any, List, Literal, Optional
 
 import httpx
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from neo4j import GraphDatabase
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
@@ -123,6 +125,27 @@ except ImportError:  # pragma: no cover
     from agent_fleet.utils.version_endpoint import mount_version as _mount_version
 _mount_version(app, "mesh-registrar")
 
+try:  # pragma: no cover - import path differs by runtime
+    from utils.process_log import ProcessLog  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover
+    from agent_fleet.utils.process_log import ProcessLog
+app.add_middleware(ProcessLog)  # last, so outermost
+
+
+# `/health` asks the graph through the SDK's `MeshGraph.store_answers`, the fleet's one probe of
+# "does Neo4j answer", with engine-o's in-image/repo-root import duality. The module imports no
+# driver: the registrar's own driver is handed to it.
+try:
+    from utils.mesh_graph import Neo4jGraph  # type: ignore[no-redef]
+except ImportError:
+    from agent_fleet.utils.mesh_graph import Neo4jGraph
+
+# A store's failure is told as a reason, the exception's type and the sha8 of its text (saf's
+# ruling, 2026-12-24).
+try:
+    from utils.failure_text import failure, read_failure  # type: ignore[no-redef]
+except ImportError:
+    from agent_fleet.utils.failure_text import failure, read_failure
 
 # Lazy-init the Neo4j driver so /health works even when Neo4j is briefly
 # unreachable. /v1/register requires it.
@@ -544,7 +567,8 @@ def _canonical_uri(uri: str) -> str:
             ).single()
         uris = (rec["uris"] if rec else []) or []
     except Exception as exc:  # noqa: BLE001 -- never fail a registration on the lookup
-        logger.warning("CURIE expansion failed for %s: %s — passing through", uri, exc)
+        logger.warning(
+            "CURIE expansion failed for %s: %s — passing through", uri, failure(exc, "NEO4J_URI"))
         return uri
     if len(uris) == 1:
         return uris[0]
@@ -729,15 +753,21 @@ except Exception:  # pragma: no cover -- telemetry never load-bearing
 
 @app.get("/health")
 def health(response: Response) -> dict:
-    """Readiness probe: DB-reachability check."""
+    """Readiness probe: DB-reachability check, through `MeshGraph.store_answers`.
+
+    The `try` is for building the driver, which raises when the password is unset or the URI is
+    bad; `store_answers` never raises, and a graph that does not answer is its `unreachable`.
+    `neo4j_error` is a reason, the exception's type and a sha8.
+    """
     db_ok = False
     db_error = None
     try:
-        driver = _get_neo4j_driver()
-        driver.verify_connectivity()
-        db_ok = True
+        probe = Neo4jGraph(driver=_get_neo4j_driver()).store_answers()
+        db_ok = probe.outcome == "answered"
+        if not db_ok:
+            db_error = read_failure(probe)
     except Exception as e:
-        db_error = str(e)[:200]
+        db_error = failure(e)
     # `/health` is the READINESS probe for this service
     # (helm/invincible-agent/templates/mesh-registrar.yaml) and `/v1/healthz` is the
     # LIVENESS probe. This endpoint already MEASURED bolt reachability and reported it in
@@ -847,7 +877,7 @@ def _vector_coverage() -> dict:
         }
     except Exception as exc:  # noqa: BLE001
         # A health endpoint must not fail because a diagnostic could not run.
-        return {"predicate_vector_coverage_error": f"{type(exc).__name__}: {exc}"[:120]}
+        return {"predicate_vector_coverage_error": failure(exc)}
 
 
 def _build_custom_properties(manifest: "RegistrationManifest") -> dict:
@@ -910,6 +940,30 @@ def _build_custom_properties(manifest: "RegistrationManifest") -> dict:
     if manifest.openapi_schema:
         custom_props["mesh_openapi_schema"] = manifest.openapi_schema
     return custom_props
+
+def _refused_fields(errors) -> list[str]:
+    """The manifest's own names for the fields a 422 refused, each once, and nothing else.
+
+    An error's `input` and `msg` can repeat what was sent, and so can its location when a body
+    names a field the manifest does not have. So a name is printed only when it is one of
+    `RegistrationManifest`'s; a body refused as a whole, or anything unlisted, is `body`.
+    """
+    names = []
+    for error in errors:
+        loc = error.get("loc") or ()
+        name = loc[1] if len(loc) > 1 and loc[1] in RegistrationManifest.model_fields else "body"
+        if name not in names:
+            names.append(name)
+    return names
+
+
+@app.exception_handler(RequestValidationError)
+async def _log_a_malformed_registration(request: Request, exc: RequestValidationError):
+    """FastAPI's own 422, unchanged, with one log line here: this is where an operator reads which
+    fields were refused."""
+    logger.warning("Refused a malformed request (422). Fields: %s", ", ".join(_refused_fields(exc.errors())))
+    return await request_validation_exception_handler(request, exc)
+
 
 @app.post("/v1/register", response_model=RegistrationResult)
 def register(manifest: RegistrationManifest) -> RegistrationResult:
@@ -1037,7 +1091,7 @@ def register(manifest: RegistrationManifest) -> RegistrationResult:
     except Exception as e:
         # Last-resort: saga itself crashed (not a step failure). Treat
         # as 503 with no compensation guaranteed.
-        logger.exception("v0.2 saga crashed for %s", tool_urn)
+        logger.error("v0.2 saga crashed for %s: %s", tool_urn, failure(e))
         raise HTTPException(
             status_code=503,
             detail={
@@ -1046,7 +1100,7 @@ def register(manifest: RegistrationManifest) -> RegistrationResult:
                 "contract_d_check": cd,
                 "reason": (
                     f"v0.2 saga crashed (not a step failure): "
-                    f"{type(e).__name__}: {str(e)[:200]}. "
+                    f"{failure(e)}. "
                     f"Substrate state is undefined; retry will converge."
                 ),
             },
@@ -1085,7 +1139,7 @@ def register(manifest: RegistrationManifest) -> RegistrationResult:
             "DataHub emit failed AFTER saga succeeded for %s: %s. "
             "Substrate is consistent; governance record will be "
             "reconciled by a future tick. Not blocking the 200.",
-            tool_urn, e,
+            tool_urn, failure(e, "DATAHUB_GMS_URL"),
         )
 
     logger.info(
@@ -1328,9 +1382,9 @@ try:
     )
 except Exception as exc:  # noqa: BLE001
     logger.warning(
-        "Restate mount skipped: %s: %s. The in-process saga path "
+        "Restate mount skipped: %s. The in-process saga path "
         "(/v1/register) remains the active write path. Install "
         "restate-sdk and set RESTATE_INGRESS_URL to enable the "
         "VirtualObject.",
-        type(exc).__name__, exc,
+        failure(exc),
     )

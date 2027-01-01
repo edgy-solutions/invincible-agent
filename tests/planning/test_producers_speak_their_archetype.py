@@ -349,7 +349,8 @@ _FIN_EXTRA_KWARGS = {"fin_eac_calculation": {"method": "CPI"}}
 
 def _call_fin(fn, state):
     """Invoke a fin producer with its mandatory slots filled."""
-    return fn(state, program_id="NP-MERIDIAN", **_FIN_EXTRA_KWARGS.get(fn.__name__, {}))
+    from agent_fleet.finance_agent.seed import PROGRAM_ID
+    return fn(state, program_id=PROGRAM_ID, **_FIN_EXTRA_KWARGS.get(fn.__name__, {}))
 
 
 def _fin_producer_bindings():

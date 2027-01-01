@@ -248,6 +248,11 @@ EXIT_LEDGER_UNREADABLE = 5
 #: nothing is pruned: a tree without the file must never revoke page grants it does not know.
 EXIT_DOCPAGE_READERS_ABSENT = 6
 
+#: GRANT_SYNC_LEDGER value that declares a deployment with no approved-grant ledger. Without the
+#: ledger the seed writes revoked grants back and prunes approvals not yet committed, so an unset
+#: ledger is refused unless the deployment says, in so many words, that it has none.
+LEDGER_DECLARED_ABSENT = "absent"
+
 _LEDGER_SELECT = ("SELECT seq, subject, asset, kind, entry, granted_by, reason "
                   "FROM access_grant_ledger ORDER BY seq")
 
@@ -392,8 +397,9 @@ def main() -> int:
     applied and pruned NOTHING. The docs-page readers (docpage_readers.yaml beside the grants
     file) are applied only after the reader grants succeed, to `document#page_reader`.
     Env: ASSET_GRANTS_FILE (default policy/asset_grants.yaml), TOPAZ_DIRECTORY_URL,
-    PROJECTOR_POSTGRES_DSN (the ledger; unset = no ledger, committed policy only).
-    Exit: 0 ok · 2 malformed grants · 3 dangling grants · 4 readback failed · 5 ledger unreadable
+    PROJECTOR_POSTGRES_DSN (the ledger; unset = REFUSED unless GRANT_SYNC_LEDGER=absent),
+    GRANT_SYNC_LEDGER (only `absent`: this deployment has no ledger; committed policy only).
+    Exit: 0 ok · 2 malformed grants · 3 dangling grants · 4 readback failed · 5 ledger unreadable, not configured, or contradicted
     · 6 docs-page readers file absent.
     Malformed/dangling → apply NOTHING (fail-closed: a broken grant file does
     not partially apply)."""
@@ -417,6 +423,24 @@ def main() -> int:
         return 2
     rows: list = []
     dsn = os.getenv("PROJECTOR_POSTGRES_DSN", "").strip()
+    declared = os.getenv("GRANT_SYNC_LEDGER", "").strip()
+    if declared and declared != LEDGER_DECLARED_ABSENT:
+        print(f"REFUSED — unknown GRANT_SYNC_LEDGER value {declared!r} (the only declaration is "
+              f"{LEDGER_DECLARED_ABSENT!r}); nothing applied, nothing pruned.", file=sys.stderr)
+        return EXIT_LEDGER_UNREADABLE
+    if dsn and declared:
+        print("REFUSED — GRANT_SYNC_LEDGER=absent but a ledger is configured "
+              "(PROJECTOR_POSTGRES_DSN is set): the two settings disagree; nothing applied, "
+              "nothing pruned.", file=sys.stderr)
+        return EXIT_LEDGER_UNREADABLE
+    if not dsn and not declared:
+        print("REFUSED — no approved-grant ledger is configured: a sync without the ledger writes "
+              "revoked grants back and prunes approvals not yet committed. Set the ledger's "
+              "connection setting (PROJECTOR_POSTGRES_DSN), or declare a ledger-less deployment "
+              "with GRANT_SYNC_LEDGER=absent; nothing applied, nothing pruned.", file=sys.stderr)
+        return EXIT_LEDGER_UNREADABLE
+    if not dsn:
+        print("ledger: declared absent (GRANT_SYNC_LEDGER=absent); committed policy only")
     if dsn:
         try:
             rows = read_ledger(dsn)
