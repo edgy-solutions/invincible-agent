@@ -113,7 +113,7 @@ making the distinction.
 |---|---|---|
 | `execute_sparql` (L446) | the internal SELECT executor, read-union scoped `{domain, domain_INSTANCES}` | the executor BEHIND `MeshOntology`, not an operation on it |
 | `_run_ask` (L3840) | does this IRI / graph exist — used before a decision-record write (L3770, L3774) | `MeshOntology.ask(...)` |
-| `_run_construct_turtle` (L3831) | CONSTRUCT a typed subgraph and return Turtle, types intact | `MeshOntology.construct(...)` |
+| `_run_construct_turtle` (gone) | CONSTRUCT a typed subgraph and return Turtle, types intact | done: `MeshOntology.construct_where(...)` |
 | `_write_graph` (was `_execute_sparql_update`, L3666) | the write half (`/write_item_state`, `/write_decision_record`) | done: the SDK's `JenaOntologyWriter` |
 | `_check_jena_populated` (L561) | is the store seeded at all — one row across any graph | startup gate |
 

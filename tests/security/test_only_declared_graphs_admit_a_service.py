@@ -256,8 +256,10 @@ def test_S2_each_service_identity_is_a_constant_made_of_literals():
             if not (isinstance(kind, ast.Constant) and kind.value == "person"):
                 services.append((path.name, where, node))
     assert [(name, where) for name, where, _ in services] == [
-        ("graph_writes.py", "<module>"), ("main.py", "<module>")]
-    for _, _, call in services:
+        ("graph_writes.py", "<module>"), ("main.py", "<module>"), ("main.py", "_verified_initiator")]
+    # The last is no identity of engine-o's: it is the caller the token check verified. What it may
+    # read its subject from is sealed in tests/test_the_person_reaches_the_migrated_route.py.
+    for _, _, call in services[:-1]:
         assert not call.args and all(isinstance(k.value, ast.Constant) for k in call.keywords)
     writer = ast.parse((_REPO / "agent_fleet" / "ontology_service" / "graph_writes.py")
                        .read_text(encoding="utf-8"))

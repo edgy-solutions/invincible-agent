@@ -131,6 +131,10 @@ class _Resp:
         return self._body
 
 
+def _ontology(eo, post):
+    return eo._JenaMeshOntology(endpoint="http://jena.test/ds/query", post=post)
+
+
 @pytest.fixture()
 def boot(mr, monkeypatch):
     """engine-o's lifespan with every store a switch. Neo4j is a stub that connects; Jena is
@@ -165,7 +169,7 @@ def boot(mr, monkeypatch):
     monkeypatch.setattr(eo, "embed_query", lambda q: [0.0, 1.0])
     monkeypatch.setattr(eo.GraphDatabase, "driver", lambda *a, **k: _Neo())
     monkeypatch.setattr(eo, "_check_jena_populated", _populated)
-    monkeypatch.setattr(eo, "_jena_ontology_post", jena_post)
+    monkeypatch.setattr(eo, "_JENA_ONTOLOGY", _ontology(eo, jena_post))
     monkeypatch.setattr(eo, "_JENA_ENDPOINT", "http://jena.test/ds/query")
     monkeypatch.setattr(mr, "engine_mint", lambda **k: None)
     monkeypatch.setattr(mr, "register_engine_to_mesh",
@@ -299,7 +303,7 @@ async def test_THE_JENA_PROBE_IS_NOT_ANSWERED_BY_THE_RDFLIB_FALLBACK(boot, mr, m
 @pytest.mark.asyncio
 async def test_A_JENA_THAT_DOES_NOT_ANSWER_THE_ASK_IS_SILENT(boot, mr, monkeypatch, resp):
     eo, world = boot
-    monkeypatch.setattr(eo, "_jena_ontology_post", lambda url, *, data, headers: resp)
+    monkeypatch.setattr(eo, "_JENA_ONTOLOGY", _ontology(eo, lambda url, *, data, headers: resp))
     await world["run"]()
     assert world["registered"] == [N, *W]
 

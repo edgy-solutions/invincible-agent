@@ -305,12 +305,16 @@ services:
           can_view, so within SUSTAINMENT it answers for any notice id it is handed.
       - method: POST
         path: /policy_rules
-        identity: none
+        identity: "the verified caller (CallerIdentity.authz_id), never a body field"
         gate: none
         exposes: gated-content
         consumers: [policy_rules_client.py]
         class: internal
-        justification: "Serves ruleset Turtle. READ. Same closure condition as /resolve_instance."
+        justification: >-
+          Serves ruleset Turtle. READ, made through MeshOntology as the verified caller. The read
+          names the rule vocabulary only, which is all a service may name. With no verified caller
+          no store is asked, and the reply is the one for a store that did not answer. Same
+          closure condition as /resolve_instance.
       - method: POST
         path: /declared_query
         identity: "the verified caller; `on_behalf_of` only under a `door: engine-o` delegate row"

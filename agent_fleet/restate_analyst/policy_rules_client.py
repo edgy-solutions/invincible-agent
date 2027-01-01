@@ -81,8 +81,8 @@ def fetch_policy_rules(graph: str, ruleset_label: str = "", *, known_disposition
     resp = requests.post(
         f"{ENGINE_O_URL}/policy_rules",
         json={"graph": graph, "ruleset_label": ruleset_label}, timeout=_HTTP_TIMEOUT,
-        # svc:engine-a — this process's own identity, named HERE. Ungoverned read
-        # (ruleset fetch), so the credential is transport only; see the identity ruling in
+        # svc:engine-a — this process's own identity, named HERE. engine-o reads
+        # the ruleset as the caller this token names; see the identity ruling in
         # docs/plans/unminted-caller-enumeration.md.
         headers=outbound_auth_headers(
             client_id="iagent-engine-a", secret_env="ENGINE_A_CLIENT_SECRET",

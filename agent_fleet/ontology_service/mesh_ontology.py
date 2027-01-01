@@ -11,8 +11,8 @@ correct than one without.
 THREE THINGS THE PROTOCOL DECIDES FOR US, each of which I would otherwise have got wrong.
 
 1. **The operations are SYNC.** `inspect.iscoroutinefunction` on both Protocol methods is False,
-   measured, not assumed. engine-o already owns `_run_ask` and `_run_construct_turtle` in
-   `main.py` and both are `async` — so the obvious "reuse what is there" is the one thing that
+   measured, not assumed. engine-o's own SPARQL helpers in `main.py` (`_run_ask`
+   is the one left) are `async` — so the obvious "reuse what is there" is the one thing that
    cannot be done. Reusing them would have meant either an event loop inside a sync method or
    changing the Protocol's shape, and the Protocol is not ours to change. What IS reused is the
    endpoint and the POST form; the async helpers stay where they are for their own callers.
@@ -298,7 +298,7 @@ class JenaMeshOntology:
         wire is the deciding argument and it decides for ca.
 
         AND THE FLEET HAD ALREADY DECIDED IT, one file over. `main.py`'s shipping `/policy_rules`
-        (`_run_construct_turtle`, main.py:4273) returns `resp.text` — the store's Turtle, verbatim,
+        (now `construct_where`, below) returns `resp.text` — the store's Turtle, verbatim,
         no re-serialization — and its comment gives this same reason in almost these words: *"it
         CONSTRUCTs the rule subgraph and returns Turtle (types intact — CONSTRUCT, not SELECT,
         because the SELECT path stringifies RDF terms and `bool("false")` is truthy)"*. That is a
