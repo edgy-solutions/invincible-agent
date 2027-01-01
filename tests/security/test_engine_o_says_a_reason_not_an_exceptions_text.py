@@ -444,7 +444,8 @@ def test_a_read_that_leaves_the_message_out_still_gives_its_type():
 
 
 @pytest.mark.parametrize("detail", [
-    f"{HOST} refused", f"nominate(C): {HOST} said no", f"C: written with model='{HOST}'; refusing"])
+    f"{HOST} refused", f"nominate(C): {HOST} said no", f"C: written with model='{HOST}'; refusing",
+    "graph.shape: refused"])
 def test_a_detail_of_another_shape_gives_no_text(detail):
     said = ft.read_failure(MeshResult.unreachable(detail))
     assert said == f"reason=unreachable type=- sha8={ft.sha8(detail)}"
