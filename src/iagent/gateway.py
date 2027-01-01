@@ -7833,6 +7833,7 @@ async def _no_store_per_user_responses(request: Request, call_next):
     response.headers["Cache-Control"] = "no-store"
     return response
 
+from agent_fleet.utils.failure_text import read_failure
 from agent_fleet.utils.process_log import ProcessLog
 app.add_middleware(ProcessLog)  # last, so outermost
 
@@ -10843,7 +10844,7 @@ async def _expected_ms(user_id: str) -> int | None:
         logger.warning("expected answer time not read (%s); sent as null", type(exc).__name__)
         return None
     if read.outcome not in ("answered", "empty"):
-        logger.warning("expected answer time not read (%s); sent as null", read.detail)
+        logger.warning("expected answer time not read (%s); sent as null", read_failure(read))
         return None
     durations = [r["duration_ms"] for r in read.rows
                  if isinstance(r["duration_ms"], (int, float))]

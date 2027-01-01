@@ -500,6 +500,15 @@ async def test_expected_is_none_when_the_read_raises(monkeypatch, caplog):
 
 
 @pytest.mark.asyncio
+async def test_expected_is_none_and_says_why_when_there_is_no_store_to_ask(monkeypatch, caplog):
+    _with_driver(monkeypatch, None)
+    with caplog.at_level("WARNING"):
+        assert await gw._expected_ms("u-1") is None
+    said = [r.getMessage() for r in caplog.records if "expected answer time" in r.getMessage()]
+    assert len(said) == 1 and "reason=unreachable " in said[0], said
+
+
+@pytest.mark.asyncio
 async def test_expected_is_none_when_the_read_hangs(monkeypatch):
     _with_driver(monkeypatch, _Store(_took("u-1", *[1000] * 9), hang=0.6))
     monkeypatch.setattr(gw, "_EXPECTED_READ_TIMEOUT_S", 0.05, raising=False)
