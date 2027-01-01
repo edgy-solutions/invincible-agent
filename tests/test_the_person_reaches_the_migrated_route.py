@@ -616,7 +616,8 @@ EXPECTED_MINTS: dict[str, str] = {
 SERVICE_MINTS: dict[str, int] = {"<module>": 1}
 
 #: The mints that take no name from a request at all: the subject is the caller the token check
-#: verified, a service as itself (saf, 2026-12-31). Keyed function -> the one route that uses it.
+#: verified, a service as itself (saf, 2026-12-31). Keyed function -> the one route that uses it. A
+#: second route needs a ruling on the kind.
 VERIFIED_MINTS: dict[str, str] = {"_verified_initiator": "policy_rules"}
 
 
