@@ -74,6 +74,8 @@ def _statements(harness):
     out["mesh_graph.CLASSES_WITH_A_VERB_CYPHER"] = mesh_graph.CLASSES_WITH_A_VERB_CYPHER.split(
         "\nUNION\n"
     )[0]
+    # The universal leg, sent for an explain-worded question only, matches the universal verb's own edge.
+    out["mesh_graph.UNIVERSAL_VERB_LEG_CYPHER"] = mesh_graph.UNIVERSAL_VERB_LEG_CYPHER
     out["mesh_graph.OPERABLE_SUBJECTS_CYPHER"] = mesh_graph.OPERABLE_SUBJECTS_CYPHER
     return out
 

@@ -3,10 +3,12 @@
 `written(result, entries, notes)` gives `summary` (Markdown) and `sources`, the two keys the
 presentation engine already renders without a model, and `notice`, which is for the reader only.
 
-THREE RULES
+FOUR RULES
   * The words are the document's. A piece's text is put in whole, with its Markdown signs escaped, so
     `5 * 3 * 2` stays a product, and nothing in a document becomes an image or a link that hides
     where it goes.
+  * A section's text keeps its lines, its indents and its code blocks, because a command or a list
+    that lost them would say something else.
   * Every piece carries its citation, `[n]`, and `[n]` is the n-th of `sources`. Both come from the
     piece's own `source`, never from its text.
   * Every warning the walk served is in the answer, whatever was asked, and comes before the step it
@@ -38,6 +40,7 @@ from .fixed_walks import Piece, StepView, WalkResult
 
 _MARKDOWN = re.compile(r"([\\`*_{}\[\]<>#|~&$!])")
 _LINE_SIGN = re.compile(r"^([-+=]|\d+(?=[.)]))(.?)")
+_FENCE = re.compile(r"\s*(`{3,}|~{3,})([^`]*)$")
 _SNIPPET = 240  # as engine W's and engine E's sources
 
 _HEADINGS = {
@@ -83,6 +86,40 @@ def plain(text: str) -> str:
     """The text on one line, shown by a Markdown renderer as it is written."""
     escaped = _MARKDOWN.sub(r"\\\1", " ".join(text.split()))
     return _LINE_SIGN.sub(lambda m: f"\\{m[0]}" if m[1] in "-+=" else f"{m[1]}\\{m[2]}", escaped)
+
+
+def whole(text: str) -> str:
+    """The text line for line, as it is written. What it fences as code is code here too, and no more."""
+    parts: list[str] = []
+    lines: list[str] = []
+    fence = ""
+
+    def end(code: bool) -> None:
+        if lines and code:
+            longest = max((len(run) for run in re.findall("`+", "\n".join(lines))), default=0)
+            ticks = "`" * max(3, longest + 1)  # longer than any inside it, so nothing inside ends it
+            parts.append("\n".join([ticks, *lines, ticks]))
+        elif lines:
+            parts.append("\n".join(lines))
+        lines.clear()
+
+    for line in text.splitlines():
+        mark = _FENCE.match(line)
+        if fence and mark and mark[1].startswith(fence) and not mark[2].strip():
+            end(code=True)
+            fence = ""
+        elif fence:
+            lines.append(line)
+        elif mark:
+            end(code=False)
+            fence = mark[1]
+        elif line.strip():
+            indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
+            lines.append("\u00a0" * indent + plain(line) + "  ")
+        else:
+            end(code=False)
+    end(code=bool(fence))
+    return "\n\n".join(parts)
 
 
 class _Writer:
@@ -150,6 +187,16 @@ class _Writer:
                  for p in self.result.pieces if p.kind in ("section", "procedure")]
         return ["\n".join(lines)] if lines else []
 
+    def texts(self) -> list[str]:
+        """What each section says, under its own title, in the walk's order."""
+        out = []
+        for p in self._kind("section"):
+            first, _, rest = p.text.partition("\n")
+            text = whole(rest if p.title and first.strip("# \t") == p.title.strip() else p.text)
+            if text:
+                out += [f"#### {plain(p.title)} {self.marked(p)}" if p.title else self.marked(p), text]
+        return out
+
     def _kind(self, kind: str) -> list[Piece]:
         return [p for p in self.result.pieces if p.kind == kind]
 
@@ -167,7 +214,7 @@ class _Writer:
             return (tools or [_NOTHING["tools"]]) + warnings
         steps = self.steps(views)
         tools = self.tools()
-        return (self.sections() + (steps or warnings)
+        return (self.sections() + self.texts() + (steps or warnings)
                 + (["**Tools**", *tools] if tools else []))
 
     def sources(self) -> list[dict[str, Any]]:

@@ -211,14 +211,19 @@ def _theirs(piece_id):
 
 
 TWIN = row(TERM, "term", 7, "another", attr_term="Warm copy")
+LONG = f"{OTHER}_".ljust(512, "x")
 REFUSALS = {
     "absent": ("meaning", ["nowhere"], {}),
     "an empty id": ("meaning", [""], {}),
     "an id with a space": ("meaning", [f"{OTHER}_a b"], {}),
     "an id with a space, withheld": ("meaning", [f"{OTHER}_a b"], {"extra": [_theirs(f"{OTHER}_a b")]}),
     "an id with a line end": ("meaning", [f"{TERM}\n"], {}),
-    "an id too long": ("meaning", ["x" * 257], {}),
-    "an id too long, withheld": ("meaning", ["x" * 257], {"extra": [_theirs("x" * 257)]}),
+    "an id too long": ("meaning", ["x" * 513], {}),
+    "an id too long, withheld": ("meaning", ["x" * 513], {"extra": [_theirs("x" * 513)]}),
+    "longer than a document's name, and absent": ("meaning", ["x" * 512], {}),
+    "longer than a document's name, and withheld": ("meaning", [LONG], {"extra": [_theirs(LONG)]}),
+    "in a document whose name is too long": ("meaning", ["x" * 300 + "_t"], {"extra": [
+        _theirs("x" * 300 + "_t") | {"doc_id": "x" * 300}]}),
     "one of two with a space": ("difference", [TERM, "x y"], {}),
     "a document id with a space": ("meaning", [TERM], {"change": {TERM: {"doc_id": "a b"}}}),
     "a document id too long": ("meaning", [TERM], {"change": {TERM: {"doc_id": "x" * 257}}}),
@@ -242,7 +247,7 @@ REFUSALS = {
 #: Refused before any entry is read, whatever the store holds, so an outage changes nothing.
 NOT_ASKABLE = {c for c in REFUSALS if c.startswith("an id ")} | {"one of two with a space"}
 BEFORE_ANY_READ = {"an empty id", "an unknown aspect", "too few", "none"} | NOT_ASKABLE
-BROKEN = {"a document id with a space", "a document id too long", "broken", "broken, in a document she may not read", "two under one id", "one of two broken"}
+BROKEN = {"in a document whose name is too long", "a document id with a space", "a document id too long", "broken", "broken, in a document she may not read", "two under one id", "one of two broken"}
 
 
 def _by_its_own_rule(document):
@@ -264,8 +269,8 @@ def test_every_refusal_is_the_same_answer(engine, capfd, case):
         assert engine.store.asked == engine.topaz.asked == []
 
 
-def test_an_id_as_long_as_the_authorizer_takes_is_served(engine):
-    longest = f"{DOC}_".ljust(256, "x")
+def test_an_id_longer_than_a_documents_name_is_served(engine):
+    longest = f"{DOC}_".ljust(512, "x")
     engine.store = Store(extra=[row(longest, "term", 7, "t", attr_term="t")])
     engine.topaz.out = _by_its_own_rule
     assert [p["id"] for p in engine.ask("meaning", longest).json()["pieces"]] == [longest]

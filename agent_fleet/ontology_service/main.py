@@ -584,6 +584,13 @@ try:
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.utils.mesh_graph import PATH_HOP_BOUNDS as _VERBS_FOR_HOP_BOUNDS
     from agent_fleet.utils.mesh_graph import Neo4jGraph
+# Whether a question is explain-type, by rule on its wording (architect, 2026-12-31). Pure.
+try:
+    from utils.explain_wording import is_explain_question as _is_explain_question  # type: ignore[no-redef]
+    from utils.explain_wording import nobody_knows as _nobody_knows  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.utils.explain_wording import is_explain_question as _is_explain_question
+    from agent_fleet.utils.explain_wording import nobody_knows as _nobody_knows
 # A failed read or call: a fixed reason to the caller, type and hash to the log, never its message.
 try:
     from utils.failure_text import (  # type: ignore[no-redef]
@@ -609,9 +616,23 @@ def _jena_ontology_post(url: str, *, data: dict, headers: dict):
         return client.post(url, data=data, headers=headers)
 
 
+try:
+    from policy_rules_sparql import OWL_ONTOLOGY, graphs_of, names_a_graph  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.ontology_service.policy_rules_sparql import OWL_ONTOLOGY, graphs_of, names_a_graph
+
+# Rule vocabulary config (v1: the one ingested ruleset). This is DATA/config, not surface — the route
+# name is domain-free; when a second policy vocabulary lands it becomes a request parameter.
+# Sorted for M2 in docs/plans/pcn-extraction-sort.md.
+_RULE_TYPES = (os.getenv("POLICY_RULE_TYPE_IRI", "http://internal/sustainment/pcn#DispositionRule"), OWL_ONTOLOGY)
+_CHANGE_CLASS_PRED = os.getenv("POLICY_CHANGE_CLASS_PRED", "http://internal/sustainment/pcn#changeClass")
+
 # One instance, reused across requests — `JenaMeshOntology` holds only a bounded provenance
-# ring (see its own docstring), so there is nothing per-request to isolate.
-_JENA_ONTOLOGY = _JenaMeshOntology(endpoint=_JENA_ENDPOINT, post=_jena_ontology_post)
+# ring (see its own docstring), so there is nothing per-request to isolate. A service may read the
+# rule vocabulary through it and no other kind of subject (saf, 2026-12-31).
+_JENA_ONTOLOGY = _JenaMeshOntology(
+    endpoint=_JENA_ENDPOINT, post=_jena_ontology_post,
+    service_vocabulary=(*_RULE_TYPES, _CHANGE_CLASS_PRED))
 
 
 def _jena_client() -> httpx.AsyncClient:
@@ -1052,13 +1073,11 @@ def _weaviate_answers() -> bool:
 
 
 def _jena_answers() -> bool:
-    """Jena ITSELF answers an ASK, over the same credentialed POST engine-o's other Jena reads use.
+    """Jena ITSELF answers, asked through `MeshOntology.store_answers`.
 
     NOT THROUGH `execute_sparql`: its rdflib fallback answers when Jena does not, so a probe
     built on it would answer every time -- a gate that can never close."""
-    resp = _jena_ontology_post(_JENA_ENDPOINT, data={"query": "ASK {}"},
-                               headers={"Accept": "application/sparql-results+json"})
-    return resp.status_code == 200 and isinstance(resp.json().get("boolean"), bool)
+    return _JENA_ONTOLOGY.store_answers().outcome == "answered"
 
 
 def _neo4j_answers() -> bool:
@@ -3796,13 +3815,6 @@ try:
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.ontology_service import graph_writes as _graph_writes
 
-try:
-    from policy_rules_sparql import build_rules_construct, build_graph_probe_ask, names_a_graph  # type: ignore[no-redef]
-except ImportError:  # pragma: no cover - import path differs by runtime
-    from agent_fleet.ontology_service.policy_rules_sparql import (
-        build_graph_probe_ask, build_rules_construct, names_a_graph,
-    )
-
 
 #: EVERY OPTION IN THE POOL MUST BE PRODUCTIVE — menu integrity, applied to grounding.
 #:
@@ -3891,6 +3903,34 @@ async def _served_class_uris(domains: list, include_referents: bool = False) -> 
               f"({read.outcome}) — NOT filtering this request")
         return frozenset()
     # `empty` is an answer (no class is served in these domains) and is cached like any other.
+    served = frozenset(str(r["uri"]) for r in read.rows if r.get("uri"))
+    _SERVED_CACHE[key] = (now + _SERVED_TTL_S, served)
+    return served
+
+
+async def _served_class_uris_for_explain(domains: list) -> frozenset:
+    """The offer question for an EXPLAIN-WORDED question: today's served classes and every class the
+    universal verb serves (architect, 2026-12-31; `CLASSES_WITH_A_VERB_FOR_EXPLAIN_CYPHER`).
+
+    CALLED ONLY AFTER `_served_class_uris(..., include_referents=True)` ANSWERED, AND UNIONED WITH
+    THAT ANSWER, so it can widen the served set and never narrow it. A lookup that does not answer
+    gives the empty set, which the union reads as "explain counts for nothing here": today's set
+    stands. Not widening is the recoverable direction, as the strict default above argues.
+    """
+    key = f"{','.join(sorted(domains or []))}|ref=1|explain=1"
+    now = time.time()
+    hit = _SERVED_CACHE.get(key)
+    if hit and hit[0] > now:
+        return hit[1]
+    if not _NEO4J_DRIVER:
+        return frozenset()
+
+    read = await asyncio.to_thread(
+        _schema_graph().classes_with_a_verb_for_explain, _SCHEMA_READER, list(domains or []))
+    if read.outcome in ("failed", "unreachable"):
+        print(f"[Engine O] productive-option gate: the explain lookup did not answer "
+              f"({read.outcome}) — today's served set stands")
+        return frozenset()
     served = frozenset(str(r["uri"]) for r in read.rows if r.get("uri"))
     _SERVED_CACHE[key] = (now + _SERVED_TTL_S, served)
     return served
@@ -4797,6 +4837,9 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
     _input_declared_trace: dict | None = None
     _admission_trace: dict | None = None
     _unadmitted: list[dict] = []
+    # What the instance providers said about each name, when the explain check below asked them.
+    # The fan-out after the gate reads it rather than asking about the same name twice.
+    _names_looked_up: dict[str, tuple] = {}
     if candidates:
         # include_referents=True IS THE GATE'S QUESTION AND IS PASSED EXPLICITLY, not defaulted.
         # "May the resolver OFFER this class?" — a declared mesh:ResolvableReferent is groundable
@@ -4818,27 +4861,90 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
             # The gate stands down on a lookup that gave nothing. The rule does not.
             candidates, _shapes_removed = _without_request_shapes(candidates)
             _gate_excluded = list(_shapes_removed)
+        # AN EXPLAIN-WORDED QUESTION COUNTS THE UNIVERSAL VERB, AND NO OTHER DOES (architect,
+        # 2026-12-31). The wording is read by rule ("what is", "explain", "what does ... mean",
+        # "describe"). Every other question takes the line above alone, so its offered list is
+        # today's. Asked only when the lookup answered: an empty lookup still means "do not filter".
+        _explain_served: frozenset = frozenset()
+        # AND THE QUESTION NAMES NO SPECIFIC INSTANCE (architect, 2026-12-31, evening, after F-3's
+        # list grew from 3 to 10 on "what is the funding status on" a program). Each name the
+        # question carries is looked up first, with the same arguments the fan-out below uses. The
+        # universal verb counts only when every one is a clean "nobody knows this"; a name that
+        # resolved, is ambiguous or is known elsewhere, or a lookup that failed, leaves today's list.
+        # A question with no names asks nobody. The first name that is not a "no" ends the check.
+        # A lookup that RAISES is not a "no" either: today's list stays, and nothing is stored for
+        # that name, so the fan-out below asks again and reports the outage as it does today. An
+        # HTTPException is the exception: an authorizer outage is a 503 at every site (ruled
+        # 2026-11-02), and this check is a site. So an explain question that names something
+        # answers 503 when Engine O's own lookup answers 5xx, even where the fan-out would not run.
+        # A real "no" from the authorizer is a 200 with `check: false`, which does not raise.
+        _names_no_instance = False
+        if _lookup_answered and _is_explain_question(request.query):
+            _names_no_instance = True
+            for _ref in request.entity_refs or ():
+                try:
+                    _looked_up = await _resolve_instance(
+                        identifier=_ref, query=request.query,
+                        asked_domains=request.domains or ([request.domain] if request.domain else []),
+                        user_email=request.user_email, entitled_domains=list(request.domains or []),
+                    )
+                except HTTPException:
+                    raise  # an authorizer outage is a 503 at every site (ruled 2026-11-02)
+                except Exception:  # noqa: BLE001 -- not a "no"; the fan-out asks again and reports it
+                    _names_no_instance = False
+                    break
+                _names_looked_up[_ref] = _looked_up
+                if not _nobody_knows(*_looked_up):
+                    _names_no_instance = False
+                    break
+        if _names_no_instance:
+            _explain_served = await _served_class_uris_for_explain(
+                request.domains or ([request.domain] if request.domain else []))
+            # The universal verb serves every class in the graph, request shapes included. The
+            # request-shape rule holds for it too (#1035), or the union below would put them back.
+            _explain_served = frozenset(u for u in _explain_served if not _is_request_shape(u))
         if _lookup_answered:
-            _productive = [c for c in candidates if c.get("uri") in _served]
+            # TODAY'S SET CHOOSES THE BRANCH; THE UNIVERSAL VERB ONLY ADDS TO WHAT IT OFFERS (rev-c,
+            # #1014). Choosing by the widened set would skip the dead-end branch below on an
+            # explain-worded question, and with it the declared inputs offered today. So every
+            # class offered today is still offered, and the universal verb's classes come after it.
+            # For any other question `_explain_served` is empty, `_widened` is `_served`, and every
+            # branch is today's.
+            #
+            # TODAY'S CLASSES COME FIRST, AS THE DECLARED INPUTS DO BELOW (rev-c, #1014 at
+            # 9b6f8b39). The step after the gate reads the FIRST class: one with no verb in the
+            # asked domains sends the question to the instance providers before the model is
+            # asked, and their answer becomes the subject. A class only the universal verb serves
+            # carries no such verb, so in recall order it could come first and decide "what is the
+            # cost of the wiring loom" where today the model decides it. The list is rebuilt on an
+            # explain-worded question even when nothing is dropped, because the order alone
+            # changes the subject; for any other question the added list is empty and the order
+            # is recall order, as today.
+            _today = [c for c in candidates if c.get("uri") in _served]
+            _widened = _served | _explain_served
+            _productive = _today + [
+                c for c in candidates
+                if c.get("uri") in _widened and c.get("uri") not in _served]
             _unproductive = len(candidates) - len(_productive)
-            if _productive and _unproductive:
-                print(f"[Engine O] productive-option gate DROPPED {_unproductive} "
-                      f"unserved class(es) from the pool "
-                      f"(domains={request.domains or request.domain!r})")
-                # STRUCTURED, not just printed. A log line cannot reach the artifact, and
-                # the artifact is where a reader asks why there was no answer.
-                _gate_excluded = [
-                    {
-                        "kind": "class",
-                        "uri": str(c.get("uri") or ""),
-                        "gate": "productive_option",
-                        "disposal": "removed",
-                        "reason": "no_verb_in_scope",
-                    }
-                    for c in candidates if c.get("uri") not in _served
-                ]
+            if _today and (_unproductive or _explain_served):
+                if _unproductive:
+                    print(f"[Engine O] productive-option gate DROPPED {_unproductive} "
+                          f"unserved class(es) from the pool "
+                          f"(domains={request.domains or request.domain!r})")
+                    # STRUCTURED, not just printed. A log line cannot reach the artifact, and
+                    # the artifact is where a reader asks why there was no answer.
+                    _gate_excluded = [
+                        {
+                            "kind": "class",
+                            "uri": str(c.get("uri") or ""),
+                            "gate": "productive_option",
+                            "disposal": "removed",
+                            "reason": "no_verb_in_scope",
+                        }
+                        for c in candidates if c.get("uri") not in _widened
+                    ]
                 candidates = _productive
-            elif not _productive:
+            elif not _today:
                 print("[Engine O] productive-option gate would have emptied the pool "
                       f"({len(candidates)} candidate(s), 0 served) — NOT filtering. "
                       "Suspect a served-set computed against the wrong domains.")
@@ -4863,9 +4969,26 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                             "disposal": "removed",
                             "reason": "input_declared_preferred",
                         }
-                        for c in candidates
+                        for c in candidates if c.get("uri") not in _widened
                     ]
-                    candidates = _injected
+                    _offered_today = {str(c.get("uri") or "") for c in _injected}
+                    candidates = _injected + [
+                        c for c in _productive if str(c.get("uri") or "") not in _offered_today]
+                elif _productive:
+                    # No verb declares an input, but the universal verb serves some recalled
+                    # classes (explain-worded questions only). Those are offered; the rest are
+                    # removed as the branch above removes them.
+                    _gate_excluded = [
+                        {
+                            "kind": "class",
+                            "uri": str(c.get("uri") or ""),
+                            "gate": "productive_option",
+                            "disposal": "removed",
+                            "reason": "no_verb_in_scope",
+                        }
+                        for c in candidates if c.get("uri") not in _widened
+                    ]
+                    candidates = _productive
                 else:
                     # THE POOL IS EMPTY WHEN NO CLASS IS SERVED AND NO VERB DECLARES AN INPUT.
                     # This covers every reason _injected is empty, verb_recall_failed
@@ -4966,7 +5089,8 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
 
     if _recall_is_non_evidence and request.entity_refs:
         for entity_ref in request.entity_refs:
-            instance_subject, instance_provenance = await _resolve_instance(
+            # The explain check above may have asked already, with these same arguments.
+            instance_subject, instance_provenance = _names_looked_up.get(entity_ref) or await _resolve_instance(
                 identifier=entity_ref, query=request.query,
                 asked_domains=request.domains or ([request.domain] if request.domain else []),
                 user_email=request.user_email, entitled_domains=list(request.domains or []),
@@ -7215,15 +7339,6 @@ async def instances_by_property(request: InstancesByPropertyRequest) -> dict:
 # (restate_analyst's loader/validator, which is the only thing that interprets rulesets).
 # Raw /policy_rules Turtle is NOT a rules API — consumers go through the loader/validator.
 # ---------------------------------------------------------------------------
-async def _run_construct_turtle(query: str) -> str:
-    if not _JENA_ENDPOINT:
-        raise HTTPException(status_code=503, detail="Jena query endpoint not configured")
-    async with _jena_client() as client:
-        resp = await client.post(_JENA_ENDPOINT, data={"query": query}, headers={"Accept": "text/turtle"})
-        resp.raise_for_status()
-        return resp.text
-
-
 async def _run_ask(query: str) -> bool:
     if not _JENA_ENDPOINT:
         raise HTTPException(status_code=503, detail="Jena query endpoint not configured")
@@ -7232,13 +7347,6 @@ async def _run_ask(query: str) -> bool:
                                  headers={"Accept": "application/sparql-results+json"})
         resp.raise_for_status()
         return bool(resp.json().get("boolean", False))
-
-
-# Rule vocabulary config (v1: the one ingested ruleset). This is DATA/config, not surface — the route
-# name is domain-free; when a second policy vocabulary lands it becomes a request parameter (the vocab
-# is already a parameter of the pure builders). Sorted for M2 in docs/plans/pcn-extraction-sort.md.
-_RULE_TYPE_IRI = os.getenv("POLICY_RULE_TYPE_IRI", "http://internal/sustainment/pcn#DispositionRule")
-_CHANGE_CLASS_PRED = os.getenv("POLICY_CHANGE_CLASS_PRED", "http://internal/sustainment/pcn#changeClass")
 
 
 class PolicyRulesRequest(BaseModel):
@@ -7288,21 +7396,50 @@ async def page_for_subject_route(request: PageForSubjectRequest) -> dict:
     return {"subject": request.subject, "pages": pages, "count": len(pages)}
 
 
+def _verified_initiator() -> Initiator | None:
+    """Who called, as the token check verified them, or None. Never a name from a request body."""
+    caller = _current_caller()
+    who = str(getattr(caller, "authz_id", None) or "").strip()
+    if not who or not getattr(caller, "verified", False):
+        return None
+    service = who.casefold().startswith(_caller_binding.NON_PERSON_PREFIXES)
+    return Initiator(subject=who, kind="service" if service else "person")
+
+
+def _rules_read(result: MeshResult) -> list:
+    """The rows, or the raise that answers 500 as an unanswered store always has on this route."""
+    try:
+        return rows_or_refuse(result, what="policy_rules")
+    except SubstrateUnavailable as refused:
+        refused.failure_reason = read_reason(result)
+        raise
+
+
 @app.post("/policy_rules")
 async def policy_rules(request: PolicyRulesRequest) -> dict:
     """Return the rule subgraph of a named graph as Turtle, plus whether the graph holds any triples.
     engine-o interprets NOTHING: the consumer (restate_analyst's loader+validator) parses the Turtle,
     loads the ruleset, and decides not_found / empty / invalid / ok. Turtle preserves RDF term types so
     boolean rule conditions survive (a SELECT would not). A name with no letter or digit in it names no
-    graph: the reply is an empty graph's, and no store is asked."""
+    graph: the reply is an empty graph's, and no store is asked. The read is made as the verified
+    caller. With no verified caller no store is asked either, and the reply is the one for a store
+    that did not answer."""
     if not names_a_graph(request.graph):
         print("[Engine O] policy_rules: not read, reason=blank_graph")
         return {"turtle": "", "graph_nonempty": False,
                 "graph": request.graph, "ruleset_label": request.ruleset_label}
-    construct = build_rules_construct(request.graph, rule_type_iri=_RULE_TYPE_IRI, change_class_pred=_CHANGE_CLASS_PRED)
-    turtle = await _run_construct_turtle(construct)
-    graph_nonempty = await _run_ask(build_graph_probe_ask(request.graph))
-    return {"turtle": turtle, "graph_nonempty": graph_nonempty,
+    if not _JENA_ENDPOINT:
+        raise HTTPException(status_code=503, detail="Jena query endpoint not configured")
+    who = _verified_initiator()
+    if who is None:
+        print("[Engine O] policy_rules: not read, reason=caller_not_verified")
+        raise SubstrateUnavailable("policy_rules: no verified caller to read as")
+    graphs = graphs_of(request.graph)
+    rules = _rules_read(await asyncio.to_thread(
+        _JENA_ONTOLOGY.construct_where, who, graphs=graphs,
+        of_type=_RULE_TYPES, with_predicate=(_CHANGE_CLASS_PRED,)))
+    held = _rules_read(await asyncio.to_thread(_JENA_ONTOLOGY.holds_triples, who, graphs=graphs))
+    return {"turtle": rules[0] if rules else "", "graph_nonempty": bool(held),
             "graph": request.graph, "ruleset_label": request.ruleset_label}
 
 

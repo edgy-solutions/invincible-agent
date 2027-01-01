@@ -615,6 +615,33 @@ EXPECTED_MINTS: dict[str, str] = {
 #: is sealed in tests/security/test_only_declared_graphs_admit_a_service.py.
 SERVICE_MINTS: dict[str, int] = {"<module>": 1}
 
+#: The mints that take no name from a request at all: the subject is the caller the token check
+#: verified, a service as itself (saf, 2026-12-31). Keyed function -> the one route that uses it. A
+#: second route needs a ruling on the kind.
+VERIFIED_MINTS: dict[str, str] = {"_verified_initiator": "policy_rules"}
+
+
+@pytest.mark.parametrize("mint", sorted(VERIFIED_MINTS))
+def test_a_VERIFIED_mint_reads_the_token_check_and_nothing_else(mint: str) -> None:
+    """It takes no argument, so no route can hand it a name. Its subject is a local assigned once,
+    from the verified caller, and its kind comes from the prefixes the mint contract reserves. One
+    route uses it."""
+    fn = _function(ENGINE_O, mint)
+    a = fn.args
+    assert not (a.posonlyargs or a.args or a.kwonlyargs or a.vararg or a.kwarg), f"{mint} takes a name"
+    made = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and ast.unparse(n.func) == "Initiator"]
+    assert [[k.arg for k in m.keywords] for m in made] == [["subject", "kind"]]
+    assigned = [(ast.unparse(n.targets[0]), ast.unparse(n.value))
+                for n in ast.walk(fn) if isinstance(n, ast.Assign)]
+    assert assigned == [
+        ("caller", "_current_caller()"),
+        ("who", "str(getattr(caller, 'authz_id', None) or '').strip()"),
+        ("service", "who.casefold().startswith(_caller_binding.NON_PERSON_PREFIXES)")]
+    assert ast.unparse(made[0].keywords[0].value) == "who"
+    users = [f.name for f in ast.walk(_tree(ENGINE_O)) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+             for n in ast.walk(f) if isinstance(n, ast.Name) and n.id == mint]
+    assert users == [VERIFIED_MINTS[mint]]
+
 
 # -- the terminal: what the identity is FOR ----------------------------------------------------
 
@@ -689,6 +716,8 @@ def test_the_ENGINE_mints_an_Initiator_only_where_this_file_seals_the_chain() ->
             minters.setdefault(enclosing.get(id(node), "<module>"), []).append(node.lineno)
     services = {name: len(minters.pop(name, [])) for name in SERVICE_MINTS}
     assert services == SERVICE_MINTS, f"the service mints changed: {services}"
+    verified = {name: len(minters.pop(name, [])) for name in VERIFIED_MINTS}
+    assert verified == dict.fromkeys(VERIFIED_MINTS, 1), f"the verified mints changed: {verified}"
     assert set(minters) == set(EXPECTED_MINTS), (
         f"the set of Initiator mints in {ENGINE_O} changed: { {k: v for k, v in minters.items()} }\n"
         f"  expected exactly: {sorted(set(EXPECTED_MINTS))}\n"

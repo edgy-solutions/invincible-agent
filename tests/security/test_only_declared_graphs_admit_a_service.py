@@ -256,8 +256,10 @@ def test_S2_each_service_identity_is_a_constant_made_of_literals():
             if not (isinstance(kind, ast.Constant) and kind.value == "person"):
                 services.append((path.name, where, node))
     assert [(name, where) for name, where, _ in services] == [
-        ("graph_writes.py", "<module>"), ("main.py", "<module>")]
-    for _, _, call in services:
+        ("graph_writes.py", "<module>"), ("main.py", "<module>"), ("main.py", "_verified_initiator")]
+    # The last is no identity of engine-o's: it is the caller the token check verified. What it may
+    # read its subject from is sealed in tests/test_the_person_reaches_the_migrated_route.py.
+    for _, _, call in services[:-1]:
         assert not call.args and all(isinstance(k.value, ast.Constant) for k in call.keywords)
     writer = ast.parse((_REPO / "agent_fleet" / "ontology_service" / "graph_writes.py")
                        .read_text(encoding="utf-8"))
@@ -284,14 +286,19 @@ def test_S2_each_service_identity_is_a_constant_made_of_literals():
 
 
 def test_S2_the_reader_and_the_graph_are_used_together_and_nowhere_else():
-    """Five functions make the schema reads. None of them is handed a request, and the identity
-    reaches no other call (a write, or a graph that was not declared)."""
+    """Six functions make the schema reads. None of them is handed a request, and the identity
+    reaches no other call (a write, or a graph that was not declared).
+
+    The sixth, `_served_class_uris_for_explain`, is the offer question for an explain-worded
+    question (architect, 2026-12-31, #1014). It reads the same admitted operation and is handed
+    only the domains."""
     def users(name):
         return Counter(where for node, where in _walk_with_function(_engine_tree())
                        if isinstance(node, ast.Name) and node.id == name
                        and isinstance(node.ctx, ast.Load))
     expected = {"_read_unoffered": 1, "_served_class_uris": 1, "_read_class_chains": 1,
-                "_get_subject_ancestor_chain": 1, "_read_class_labels": 1}
+                "_get_subject_ancestor_chain": 1, "_read_class_labels": 1,
+                "_served_class_uris_for_explain": 1}
     assert users("_SCHEMA_READER") == expected
     assert users("_schema_graph") == expected
     for name in expected:

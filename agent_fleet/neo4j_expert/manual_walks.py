@@ -15,6 +15,13 @@ So every entry is settled before anything around one is read: each costs one rea
 question, there or not, and nothing is walked unless all of them may be shown. "difference" with one
 withheld entry is refused whole, and not shown in part.
 
+PIECES THE PIECE WRITER STORED ARE READ BEHIND A SECOND SWITCH, PIECE_STORE_WALKS_ENABLED, off by default
+and nothing without the first. On, steps, warnings, contents and meaning are walked from a piece. Tools
+and difference get the one refusal, before any read: nothing stored answers them, and "none" would be
+false. Contents are a section and every section under it, in their own words. Meaning is the definition
+in the term's own document, and `notes` says that no other was looked at. Data modules are read the same
+either way.
+
 EACH WALK SAYS HOW LONG IT TOOK, in one `[Engine E WALK]` log line: the whole of it, the store's part
 and the authorizer's part. It names no person, piece or document, and a refusal does not say why.
 
@@ -29,8 +36,8 @@ THE NOTICE IS FOR THE READER and never goes into a model's input (page B §4). I
 BEFORE THE SWITCH GOES ON:
   1. `walk` reaches sub-steps. Until it does, the switch stays off whatever it is set to: a procedure
      served without its sub-steps reads exactly like one that has none.
-  2. The writer's names are ruled and checked against `piece_graph.EDGES`. No store holds a piece yet.
-     Data modules do not wait for this.
+  2. For pieces, PIECE_STORE_WALKS_ENABLED: the store holds some, and `piece_id` has an index, because
+     every read starts from one. Data modules do not wait for this.
   3. The review ledger is read here. Until then a piece that needs review is withheld (see
      `_ledger_status`).
   4. The person the walk reads for is the verified caller.
@@ -41,6 +48,11 @@ BEFORE THE SWITCH GOES ON:
      searches, by vector and by words, against the 12-29 bar (no withheld passage; the same top
      passage at limit 1; drift no more than the control pair's) before the switch.
   8. A stored review mark wins on a passage, as it does on a piece.
+  9. Steps and warnings over documentation pages stay off until the 22 caution lines are settled (saf,
+     01-01, point 5). A page's own grant opens its pieces, so nothing else keeps them off. Contents show
+     those lines where the page has them, as text, and call none of them a warning.
+  10. A stored piece that lost its edge to its parent is noticed from the parent too: what names a piece
+     as its parent is compared with what its edges lead to, and the walk stops if they differ.
 Pieces come in file order. Precedence between documents is page B's step 4 and is not applied.
 """
 from __future__ import annotations
@@ -63,7 +75,9 @@ try:
     from utils.fixed_walks import ASPECTS, ATTACHES_TO, Gate, Piece, StepView, WalkResult, walk
     from utils.markup_sources import markup_source
     from utils.module_graph import DataModuleGraph
-    from utils.piece_graph import NOT_REQUIRED, Neo4jPieceGraph, PieceReadFailed, PieceShapeError
+    from utils.piece_graph import (
+        DOCUMENT_NAME, NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceReadFailed, PieceShapeError,
+        StoredPieceGraph)
     from utils.walk_answer import written
 except ImportError:
     from agent_fleet.neo4j_expert.service import _can_read_document
@@ -73,12 +87,13 @@ except ImportError:
     from agent_fleet.utils.markup_sources import markup_source
     from agent_fleet.utils.module_graph import DataModuleGraph
     from agent_fleet.utils.piece_graph import (
-        NOT_REQUIRED, Neo4jPieceGraph, PieceReadFailed, PieceShapeError)
+        DOCUMENT_NAME, NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceReadFailed, PieceShapeError,
+        StoredPieceGraph)
     from agent_fleet.utils.walk_answer import written
 
 
-def _switched_on(asked: str | None, sub_steps: bool) -> bool:
-    return sub_steps and (asked or "").strip().lower() in ("true", "1", "yes")
+def _switched_on(asked: str | None, also: bool) -> bool:
+    return also and (asked or "").strip().lower() in ("true", "1", "yes")
 
 
 #: A view of a sub-step names its parent, so a walk that has the field is one that reaches them.
@@ -93,6 +108,16 @@ print(
     flush=True,
 )
 
+_PIECES_ASKED = os.getenv("PIECE_STORE_WALKS_ENABLED")
+PIECE_STORE_WALKS_ENABLED = _switched_on(_PIECES_ASKED, MANUAL_WALKS_ENABLED)
+print(
+    f"walks over stored pieces: {'ON' if PIECE_STORE_WALKS_ENABLED else 'OFF'} "
+    f"({'explicit config' if _PIECES_ASKED is not None else 'DEFAULT (off)'}"
+    f"{'' if MANUAL_WALKS_ENABLED else '; manual walks are off'}) "
+    f"[neo4j_expert: PIECE_STORE_WALKS_ENABLED]",
+    flush=True,
+)
+
 #: How long the database may spend on one read. Every read starts from one id.
 _READ_S = 5.0
 
@@ -100,9 +125,8 @@ CALLER_REQUIRED = "A manual walk reads on a person's behalf, and this request na
 REFUSED = "There is no such walk, or nothing in it that you may read."
 AUTHORIZER_OUT = "The authorizer did not answer, so nothing was read on your behalf."
 STORE_OUT = "The manual store did not answer with something that can be shown."
-#: The authorizer's own rule for an object id. It answers any other id with an error, not with a no.
-#: A piece's id begins with its document's, so an entry that passes has a document that passes.
-_ASKABLE = re.compile(r"\S{1,256}")
+#: An entry's id. It may be longer than a document's name may be: a deep heading path makes it so.
+_ASKABLE = re.compile(r"\S{1,512}")
 
 _FROM_MARKUP = "This is the data module's own text, read from its markup."
 _INSIDE_STEPS = "Sub-steps, and warnings written inside a step, are in that step's text and are not listed separately."
@@ -115,6 +139,13 @@ MODULE_NOTES = {
     "warnings": [_FROM_MARKUP, "A warning written inside a step is not listed separately. It is in that step's text."],
     "contents": [_FROM_MARKUP, _INSIDE_STEPS, _WHOLE_PROCEDURE, _NO_ISOLATION,
                  "Figures, parts and the other modules it refers to are not listed."],
+}
+#: The same for a stored piece. Neither says that there is nothing more.
+PIECE_NOTES = {
+    "meaning": ["This is the definition in one document. "
+                "It was not checked whether another document defines the term differently."],
+    "contents": ["This is the document's own text, in its own order. "
+                 "A warning that applies to it may be in another part of the document."],
 }
 #: Said of a walk that read warnings where nothing stored says how many there are, found any or not.
 WARNINGS_UNCHECKED = "It could not be confirmed that every warning is shown here."
@@ -134,7 +165,8 @@ class _EntriesFirst:
     """
 
     def __init__(self, *, entry_ids: list[str], ask, **reader) -> None:
-        self._pieces, self._modules = Neo4jPieceGraph(**reader), DataModuleGraph(**reader)
+        pieces = StoredPieceGraph if PIECE_STORE_WALKS_ENABLED else Neo4jPieceGraph
+        self._pieces, self._modules = pieces(**reader), DataModuleGraph(**reader)
         self._entry_ids, self._ask = entry_ids, ask
         self._entries: dict[str, Piece | None] = {}
         self.opened = self._read_warnings = False
@@ -156,8 +188,12 @@ class _EntriesFirst:
         except PieceShapeError as exc:
             print(f"[Engine E] a manual walk's entry is not a piece: {failure(exc)}")
             piece = None
-        # With no document to ask about, the id is asked about: for the outage only, and not used.
-        self._ask(piece_id if piece is None or piece.source is None else piece.source)
+        if piece is not None and piece.source and not DOCUMENT_NAME.fullmatch(piece.source):
+            print("[Engine E] a manual walk's entry is not a piece: its document cannot be asked about")
+            piece = None
+        # With no document to ask about, the id is asked about, cut to what the authorizer takes: for the
+        # outage only, and the answer is not used.
+        self._ask(piece_id[:256] if piece is None or piece.source is None else piece.source)
         return piece
 
     def _reader(self, entry_id: str) -> Neo4jPieceGraph | DataModuleGraph:
@@ -213,7 +249,8 @@ def _ledger_status(piece: Piece) -> None:
 
 
 def _reply(result: WalkResult, entries: list[Piece], warnings_unchecked: bool) -> dict:
-    notes = list(MODULE_NOTES.get(result.aspect, ())) if any(map(markup_source, result.entries)) else []
+    stored = PIECE_NOTES if PIECE_STORE_WALKS_ENABLED else {}
+    notes = list((MODULE_NOTES if any(map(markup_source, result.entries)) else stored).get(result.aspect, ()))
     if warnings_unchecked:
         notes.append(WARNINGS_UNCHECKED)
     return {
@@ -311,6 +348,8 @@ class Reading:
 
     def fits(self, aspect: str, ids: list[str], graph: _EntriesFirst) -> bool:
         """Is every entry there, hers to read, and of a kind this aspect takes? `graph` is unopened."""
+        if PIECE_STORE_WALKS_ENABLED and aspect not in STORED_ASPECTS and not all(map(markup_source, ids)):
+            return False  # said of the id's form alone, so it does not tell whether there is such a piece
         try:
             return len(walk(aspect, ids, graph, self.gate).entries) == len(ids)
         except ValueError:

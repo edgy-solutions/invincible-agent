@@ -547,7 +547,7 @@ def test_no_mode_is_emitted_and_MODES_is_EMPTY():
 
 
 def test_the_operations_are_SYNC_because_the_Protocol_is():
-    """engine-o's own `_run_ask` / `_run_construct_turtle` in `main.py` are `async`, so the
+    """engine-o's own `_run_ask` in `main.py` is `async`, so the
     obvious "reuse what is there" is the one thing that cannot be done. Asserting against the
     Protocol rather than a hardcoded expectation means this arm tracks the contract, not my memory
     of it."""

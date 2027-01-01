@@ -4,8 +4,10 @@ Architect, 2026-11-29: "It sends the whole graph schema on every step. Send only
 subject and domain need, with a stated ceiling on prompt size. A prompt over the ceiling is refused
 with a named cause, never sent." perf measured about 110,600 tokens a step.
 
-The agent loop is the real smolagents one and the model is a double. The graph is a double that
-answers only the reads it can parse, so a read that names no domain returns the other domain's part.
+The agent loop is the real smolagents one and the model is a double. The graph is read through the
+fleet's own `Neo4jGraph`, over a double that answers only the reads it can parse, so a read that names
+no domain returns the other domain's part. The texts expected here are the ones engine E's own
+statements gave before it read through the SDK.
 What the bound saves on the live graph is not measured here.
 
 Run: uv run pytest tests/test_engine_e_sends_a_bounded_prompt.py -q
@@ -21,12 +23,14 @@ from pathlib import Path
 
 import pytest
 import restate
+from iagent_mesh.interfaces import Initiator
 
 from tests.conftest import stub_modules
 
 try:
     from agent_fleet.neo4j_expert import graph_schema as gs
     from agent_fleet.utils import prompt_ceiling as pc
+    from agent_fleet.utils.mesh_graph import Neo4jGraph
 except ImportError:                 # the unfixed tree: every seal below fails rather than collecting
     gs = pc = None
 
@@ -52,7 +56,7 @@ EDGES = [
     ("cost-1", "CHARGED_TO", "part-1"),
 ]
 _NODE = r"\((\w):((?:`\w+`:?)+)\)"
-_COLUMNS = r" RETURN DISTINCT labels\(a\) AS from_labels, type\(r\) AS rel, labels\(b\) AS to_labels"
+_COLUMNS = r" RETURN DISTINCT labels\(a\) AS source, type\(r\) AS verb, labels\(b\) AS target"
 
 
 class Graph:
@@ -62,15 +66,52 @@ class Graph:
     def __call__(self, cypher, params):
         self.asked.append((cypher, params))
         assert not any(u in cypher for u in self.nodes), f"a value is in the query text: {cypher}"
-        m = re.fullmatch(r"MATCH \(n:`(\w+)`( \{uri: \$uri\})?\) RETURN DISTINCT labels\(n\) AS labels", cypher)
+        m = re.fullmatch(r"MATCH \(n:((?:`\w+`:?)+)( \{uri: \$uri\})?\) RETURN (?:DISTINCT )?labels\(n\) AS labels",
+                         cypher)
         if m:
             return [{"labels": ls} for u, ls in self.nodes.items()
-                    if m[1] in ls and (not m[2] or u == params["uri"])]
+                    if set(m[1].strip("`").split("`:`")) <= set(ls) and (not m[2] or u == params["uri"])]
         m = re.fullmatch(rf"MATCH {_NODE}-\[r\]->{_NODE}{_COLUMNS}", cypher)
         assert m, f"a read the graph does not know: {cypher}"
         a, b = (set(g.strip("`").split("`:`")) for g in (m[2], m[4]))
-        return [{"from_labels": self.nodes[x], "rel": r, "to_labels": self.nodes[y]}
+        return [{"source": self.nodes[x], "verb": r, "target": self.nodes[y]}
                 for x, r, y in self.edges if a <= set(self.nodes[x]) and b <= set(self.nodes[y])]
+
+
+class _Driver:
+    """The graph behind the engine's own driver: each session runs the engine's transaction."""
+
+    def __init__(self, answer):
+        self.answer, self.timeouts, self.reads = answer, [], []
+
+    def session(self, **_k):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+    def begin_transaction(self, timeout=None):
+        self.timeouts.append(timeout)
+        return self
+
+    def execute_read(self, fn):
+        self.timeouts.append(getattr(fn, "timeout", None))
+        return fn(self)
+
+    def run(self, cypher, parameters=None, **params):
+        self.reads.append(cypher)
+        return self.answer(cypher, {**(parameters or {}), **params})
+
+
+WHO = Initiator(subject="a@x", kind="person")
+
+
+def _ask(graph):
+    """What a schema read takes first: the fleet's reader over this graph, and the person."""
+    return Neo4jGraph(driver=_Driver(graph)), WHO
 
 
 AROUND_PROCEDURE = """\
@@ -96,14 +137,16 @@ Vendor -[BASED_AT]-> Site"""
     {"class_uri": "mil:PROCEDURE"},
     {"instance_id": "proc-1", "class_uri": "http://x#Vendor"},       # the instance is the nearer one
     {"instance_id": "gone", "class_uri": "http://x#Procedure"},
+    {"instance_id": " ", "class_uri": "http://x#Procedure"},
+    {"instance_id": 7, "class_uri": "http://x#Procedure"},
     {"instance_id": "cost-2", "class_uri": "http://x#Procedure"},    # an instance of another domain
 ], ids=repr)
 def test_a_question_with_a_subject_gets_the_part_around_it(subject):
-    assert gs.for_question(Graph(), "M", **subject) == AROUND_PROCEDURE
+    assert gs.for_question(*_ask(Graph()), "M", **subject) == AROUND_PROCEDURE
 
 
 def test_what_points_at_the_subject_is_around_it_too():
-    assert gs.for_question(Graph(), "M", "part-1").split("\n")[1:] == [
+    assert gs.for_question(*_ask(Graph()), "M", "part-1").split("\n")[1:] == [
         "Labels: Part, Procedure, Tool, Vendor", "Part -[SOLD_BY]-> Vendor", "Procedure -[NEXT]-> Procedure",
         "Procedure -[REQUIRES]-> Part, Tool", "Tool -[FITS]-> Part"]
 
@@ -113,26 +156,27 @@ def test_what_points_at_the_subject_is_around_it_too():
     {"instance_id": "cost-2"},                               # its label is the domain's, the node is not
     {"instance_id": "bad-1"}, {"class_uri": ""}, {"class_uri": "http://x#Nothing"}], ids=repr)
 def test_a_question_with_none_gets_its_domain(subject):
-    assert gs.for_question(Graph(), "M", **subject) == THE_DOMAIN
+    assert gs.for_question(*_ask(Graph()), "M", **subject) == THE_DOMAIN
 
 
 def test_the_rest_of_the_graph_does_not_grow_the_text():
     more = {f"n{i}": ["Resource", "OTHER", f"Type{i}"] for i in range(500)}
     edges = [(f"n{i}", f"REL{i}", f"n{i + 1}") for i in range(499)] + [("proc-1", "LEAVES", "n1")]
     big = Graph({**NODES, **more}, EDGES + edges)
-    assert gs.for_question(big, "M") == THE_DOMAIN
-    assert gs.for_question(big, "M", "proc-1") == AROUND_PROCEDURE
+    assert gs.for_question(*_ask(big), "M") == THE_DOMAIN
+    assert gs.for_question(*_ask(big), "M", "proc-1") == AROUND_PROCEDURE
 
 
 def test_a_node_that_has_only_the_domain_adds_nothing():
-    assert gs.for_question(Graph({"node-a": ["Resource", "M"]}, [("node-a", "R", "node-a")]), "M", "node-a") == "Labels: "
+    assert gs.for_question(
+        *_ask(Graph({"node-a": ["Resource", "M"]}, [("node-a", "R", "node-a")])), "M", "node-a") == "Labels: "
 
 
 @pytest.mark.parametrize("domain", ["", "M`) DETACH DELETE (n", "a b", "M:X", None, "1M"])
 def test_a_domain_that_is_no_label_is_not_read(domain):
     graph = Graph()
     with pytest.raises(ValueError):
-        gs.for_question(graph, domain, "proc-1", "http://x#Procedure")
+        gs.for_question(*_ask(graph), domain, "proc-1", "http://x#Procedure")
     assert graph.asked == []
 
 
@@ -140,9 +184,9 @@ def test_a_domain_that_is_no_label_is_not_read(domain):
 def test_a_label_that_is_no_label_is_not_read(label):
     graph = Graph()
     with pytest.raises(ValueError):
-        gs.read_one_hop(graph, "M", label)
+        gs.read_one_hop(*_ask(graph), "M", label)
     with pytest.raises(ValueError):
-        gs.read_one_hop(graph, label, "Procedure")
+        gs.read_one_hop(*_ask(graph), label, "Procedure")
     assert graph.asked == []
 
 
@@ -153,13 +197,13 @@ def test_a_label_that_is_no_label_is_not_read(label):
     ("Ledger", "Labels: Ledger"),                       # another domain's label: nothing is read of it
 ])
 def test_one_label_is_answered_with_one_hop_of_it(label, text):
-    assert gs.compact(gs.read_one_hop(Graph(), "M", label)) == text
+    assert gs.compact(gs.read_one_hop(*_ask(Graph()), "M", label)) == text
 
 
 def test_a_hop_of_one_label_is_not_one_of_its_nodes_other_labels():
     graph = Graph({"two-1": ["Resource", "M", "A", "B"], "one-1": ["Resource", "M", "C"]},
                   [("two-1", "R", "one-1"), ("one-1", "S", "two-1")])
-    assert gs.compact(gs.read_one_hop(graph, "M", "A")) == "Labels: A, C\nA -[R]-> C\nC -[S]-> A"
+    assert gs.compact(gs.read_one_hop(*_ask(graph), "M", "A")) == "Labels: A, C\nA -[R]-> C\nC -[S]-> A"
 
 
 # the ceiling -------------------------------------------------------------------------------------------
@@ -326,30 +370,6 @@ def _engine():
     return e
 
 
-class _Driver:
-    """The graph behind the engine's own driver: each session runs the engine's transaction."""
-
-    def __init__(self, answer):
-        self.answer, self.timeouts, self.reads = answer, [], []
-
-    def session(self):
-        return self
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_a):
-        return False
-
-    def execute_read(self, fn):
-        self.timeouts.append(getattr(fn, "timeout", None))
-        return fn(self)
-
-    def run(self, cypher, parameters=None, **params):
-        self.reads.append(cypher)
-        return self.answer(cypher, {**(parameters or {}), **params})
-
-
 @pytest.fixture
 def engine(monkeypatch):
     """`run(model, ...)` drives engine E's own handler with the real smolagents loop."""
@@ -457,6 +477,86 @@ def test_the_agent_cannot_put_text_into_that_read(engine):
         engine.run(model, resolved_instance_id="proc-1")
     assert "Invalid label" in model.sent[1]
     assert not any("DELETE" in c for c in engine.driver.reads)
+
+
+NO_PERSON = ["", "  ", None, 7, "svc:engine-a", "SVC:engine-a", " pipeline:nightly"]
+LOOK = ("get_graph_schema", {"label": "Vendor"})
+
+
+@pytest.mark.parametrize("named", NO_PERSON, ids=repr)
+def test_a_request_that_names_no_person_reads_no_schema(named):
+    with pytest.raises(gs.CallerRequired):
+        gs.person(named)
+
+
+def test_what_is_no_person_is_what_engine_o_says_it_is():
+    from agent_fleet.ontology_service.caller_binding import NON_PERSON_PREFIXES
+    assert gs._NOT_A_PERSON == NON_PERSON_PREFIXES
+
+
+@pytest.mark.parametrize("named", ["", "  ", "svc:engine-a"])
+def test_a_run_for_no_person_keeps_the_line_for_a_schema_that_was_not_read(engine, caplog, named):
+    model = _model([LOOK, ANSWER])
+    with pytest.raises(_Past):
+        engine.run(model, resolved_instance_id="proc-1", user_email=named)
+    assert engine.ctx.values["fetch-schema"] == "" and engine.driver.reads == []
+    assert ("It could not be read for this question. Call get_graph_schema(label) for the labels you need."
+            in model.sent[0])
+    assert "get_graph_schema error: CallerRequired" in model.sent[1]
+    assert [r.getMessage() for r in caplog.records if "schema" in r.getMessage()] == [
+        "the graph schema was not read: the request names no person"]
+
+
+def test_every_schema_read_is_made_as_the_person_the_request_names(engine, monkeypatch):
+    asked = []
+
+    class _Seen(Neo4jGraph):
+        def shape(self, initiator, **k):
+            asked.append(("shape", initiator, k))
+            return super().shape(initiator, **k)
+
+        def labels_of(self, initiator, **k):
+            asked.append(("labels_of", initiator, k))
+            return super().labels_of(initiator, **k)
+
+    monkeypatch.setattr(engine.e, "Neo4jGraph", _Seen)
+    with pytest.raises(_Past):
+        engine.run(_model([LOOK, ANSWER]), resolved_instance_id="proc-1", user_email="ana@x")
+    ana = Initiator(subject="ana@x", kind="person")
+    assert asked == [("shape", ana, {"within": "M"}), ("labels_of", ana, {"within": "M", "uri": "proc-1"}),
+                     ("shape", ana, {"within": "M", "touching": "Vendor"})]
+
+
+def test_a_look_at_one_label_that_fails_gives_the_kind_only(engine):
+    model = _model([LOOK, ANSWER])
+    known = engine.driver.answer
+
+    def answer(cypher, params):
+        if "Vendor" in cypher:
+            raise RuntimeError("SECRET-HOST refused the connection")
+        return known(cypher, params)
+
+    engine.driver.answer = answer
+    with pytest.raises(_Past):
+        engine.run(model, resolved_instance_id="proc-1")
+    assert "get_graph_schema error: SchemaNotRead" in model.sent[1] and "SECRET" not in model.sent[1]
+
+
+def test_a_stopped_run_looks_at_no_label(engine, monkeypatch):
+    from agent_fleet.utils import restate_run_limit as rl
+
+    def stopped(self):
+        raise RuntimeError("the run was stopped")
+
+    monkeypatch.setattr(rl.LimitedContext, "check", stopped)
+    with pytest.raises(BaseException):
+        engine.run(_model([LOOK, ANSWER]), resolved_instance_id="proc-1")
+    assert not any("Vendor" in c for c in engine.driver.reads)
+
+
+def test_engine_e_writes_no_schema_statement_of_its_own():
+    text = (_REPO / "agent_fleet/neo4j_expert/graph_schema.py").read_text(encoding="utf-8")
+    assert "MATCH" not in text and "RETURN" not in text
 
 
 def test_no_tool_returns_the_whole_graph(engine):
