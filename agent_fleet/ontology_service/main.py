@@ -1277,6 +1277,11 @@ except ImportError:  # pragma: no cover - flattened runtime has no `agent_fleet`
     import not_offered as _not_offered  # type: ignore[no-redef]
 
 try:
+    from agent_fleet.ontology_service import action_narrowing as _action_narrowing
+except ImportError:  # pragma: no cover - flattened runtime has no `agent_fleet` package
+    import action_narrowing as _action_narrowing  # type: ignore[no-redef]
+
+try:
     from agent_fleet.ontology_service import where_used as _where_used
 except ImportError:  # pragma: no cover - flattened runtime has no `agent_fleet` package
     import where_used as _where_used  # type: ignore[no-redef]
@@ -8307,6 +8312,18 @@ async def classify_predicate(request: ClassifyPredicateRequest) -> ClassifyPredi
         return ordered
 
     candidates = _pick_best_per_verb(candidates)
+
+    # Narrow one domain's actions in code before the model sees them (action_narrowing.py). OFF
+    # unless PREDICATE_NARROWING is set. It only shortens the list: the model is still asked, at
+    # one survivor as at twenty, and every guard gives the list back whole.
+    if candidates and _action_narrowing.enabled():
+        _narrowing = _action_narrowing.narrow(
+            request.query, candidates,
+            subject_resolved=bool(request.subject_uri) and request.subject_uri != "UNKNOWN")
+        logging.getLogger(__name__).info(
+            "classify_predicate: narrowing %s, %d of %d offered, ask_subject=%s",
+            _narrowing.reason, len(_narrowing.offered), len(candidates), _narrowing.ask_subject)
+        candidates = _narrowing.offered
 
     # Build TypeBuilder dynamic enum from the Weaviate candidates. Each
     # enum value's description is the verb's description string — the LLM
