@@ -46,6 +46,10 @@ BEFORE THE SWITCH GOES ON:
      searches, by vector and by words, against the 12-29 bar (no withheld passage; the same top
      passage at limit 1; drift no more than the control pair's) before the switch.
   8. A stored review mark wins on a passage, as it does on a piece.
+  9. Steps and warnings over documentation pages stay off until the 22 caution lines are settled (saf,
+     01-01, point 5). A page's own grant opens its pieces, so nothing else keeps them off.
+  10. A stored piece that lost its edge to its parent is noticed from the parent too: what names a piece
+     as its parent is compared with what its edges lead to, and the walk stops if they differ.
 Pieces come in file order. Precedence between documents is page B's step 4 and is not applied.
 """
 from __future__ import annotations

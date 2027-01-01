@@ -182,6 +182,16 @@ def test_a_page_with_a_piece_that_names_another_or_none_stops_the_walk(one):
         walk("steps", [PROC], reader(change={W_PROC: {"page_iri": PAGE}}), open_gate())
 
 
+@pytest.mark.parametrize("name", ["", " ", "a b", "x" * 257, 7], ids=repr)
+def test_a_page_whose_pieces_all_carry_the_same_bad_name_is_asked_about_by_no_name(name):
+    """They agree, so only the check on the name itself stops it. It does not fall back to the `doc_id`."""
+    asked = []
+    change = {n["piece_id"]: {"page_iri": name} for n in NODES}
+    with pytest.raises(pg.PieceShapeError, match="page"):
+        walk("steps", [PROC], reader(change=change), Gate(can_read=lambda s: asked.append(s) or True))
+    assert asked == []
+
+
 @pytest.mark.parametrize("change, status", [
     ({}, "not_required"),
     ({"review_status": "rejected"}, "rejected"),
