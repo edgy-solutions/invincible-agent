@@ -25,6 +25,7 @@ from __future__ import annotations
 import ast
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -173,6 +174,47 @@ def test_an_invalid_file_is_refused_by_name_and_narrows_nothing(finance, monkeyp
         n.load_config()
     assert str(path) in str(exc.value)
     assert n.narrow(_PLAIN, finance + OTHER, subject_resolved=True).reason == "no_config"
+
+
+_GOOD_ALONE = "never_narrows_alone:\n  - action: finCalendarPeriods\n    why: said in passing\n"
+
+
+@pytest.mark.parametrize("text", [
+    "domains: [PROGRAM_FINANCE\n",
+    "",
+    _GOOD_ALONE.replace("why: said in passing", "why: 2026-02-30"),
+], ids=["broken-yaml", "empty", "impossible-date"])
+def test_a_file_that_is_not_a_readable_mapping_is_refused_by_name_and_narrows_nothing(
+        finance, monkeypatch, tmp_path, text):
+    """rev-d (2027-01-01): the ten files above are all well-formed mappings. PyYAML raises a plain
+    ValueError on an impossible date, which must give the full list, not fail the question."""
+    path = tmp_path / n.FILE_NAME
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setenv(n.FILE_ENV, str(path))
+    with pytest.raises(n.ConfigError) as exc:
+        n.load_config()
+    assert str(path) in str(exc.value)
+    assert n.narrow(_PLAIN, finance + OTHER, subject_resolved=True).reason == "no_config"
+
+
+def test_the_files_domains_decide_which_actions_are_narrowed(finance, monkeypatch, tmp_path):
+    """Another domain in the file leaves the finance actions alone: nothing to narrow, all offered."""
+    _config_file(tmp_path, monkeypatch, lambda r: None)
+    assert n.narrow(_PLAIN, finance + OTHER, subject_resolved=True).reason == "phrase"  # control
+    _config_file(tmp_path, monkeypatch, lambda r: r.update(domains=["SOME_OTHER_DOMAIN"]))
+    got = n.narrow(_PLAIN, finance + OTHER, subject_resolved=True)
+    assert (got.reason, got.kept, got.offered) == ("nothing_to_narrow", (), finance + OTHER)
+
+
+def test_an_edit_to_the_file_is_read_without_a_restart(monkeypatch, tmp_path):
+    path = _config_file(tmp_path, monkeypatch, lambda r: None)
+    assert n.load_config().never_narrows_alone == frozenset({"finCalendarPeriods"})
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["never_narrows_alone"] = []
+    before = path.stat().st_mtime_ns
+    path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    os.utime(path, ns=(before + 10**9, before + 10**9))  # a later mtime, whatever the clock's grain
+    assert n.load_config().never_narrows_alone == frozenset()
 
 
 def test_CONTROL_an_unedited_copy_of_the_file_is_accepted(finance, monkeypatch, tmp_path):

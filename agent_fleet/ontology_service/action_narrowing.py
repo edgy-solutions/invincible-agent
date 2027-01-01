@@ -142,8 +142,10 @@ def load_config(path: str | Path | None = None) -> Config:
         raw = yaml.safe_load(p.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as exc:
         raise ConfigError(f"{p}: cannot be read ({type(exc).__name__})") from exc
-    except yaml.YAMLError as exc:
-        raise ConfigError(f"{p}: is not valid YAML") from exc
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
+        # PyYAML raises more than YAMLError: an impossible date ("2026-02-30") is a ValueError and
+        # very deep nesting a RecursionError. Each must give the full list, not fail the question.
+        raise ConfigError(f"{p}: is not valid YAML ({type(exc).__name__})") from exc
     if not isinstance(raw, dict):
         raise ConfigError(f"{p}: must be a mapping")
     if set(raw) != _TOP_KEYS:
