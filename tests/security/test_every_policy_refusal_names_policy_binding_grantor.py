@@ -407,7 +407,7 @@ RELAY = "relay"
 #: re-raises an upstream's 401/403 and must carry the upstream's `refusal` through instead.
 PENDING: dict[str, str] = {
     f"{GW}::file_triage_task::not_entitled_to_file_triage | {{}} lacks can_invoke({{}}); grant i": "capability_grants",
-    "agent_fleet/ontology_service/main.py::_require_capability::caller {} is not authorized (can_invoke) for {}": "capability_grants",
+    "agent_fleet/ontology_service/main.py::_capability_denied::caller {} is not authorized (can_invoke) for {}": "capability_grants",
     f"{RA}::_run_definition._gate::caller {{}} is not authorized (can_invoke) for cap": "capability_grants",
     f"{SPO}::execute_declared_query::caller {{}} is not authorized (can_invoke) for cap": "capability_grants",
     f"{SPO}::execute_direct_call::caller {{}} is not authorized (can_invoke) for cap": "capability_grants",
