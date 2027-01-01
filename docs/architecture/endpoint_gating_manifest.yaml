@@ -624,7 +624,8 @@ services:
           OFF by default (MANUAL_WALKS_ENABLED): a 404 that asks neither the store nor the
           authorizer. On, manual_walks.py asks can_read for every piece's document and does not
           follow ENABLE_AGENTIC_AUTH. An authorizer outage is a 503. An entry that is absent,
-          withheld or of the wrong kind gets one and the same 404. The conditions of
+          withheld or of the wrong kind gets one and the same 404. PIECE_STORE_WALKS_ENABLED, off
+          by default too, has it read the pieces doc-tools stores. The gate is the same. The conditions of
           switching it on are listed in manual_walks.py.
       - method: POST
         path: /manual_question

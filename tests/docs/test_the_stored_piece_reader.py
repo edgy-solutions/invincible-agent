@@ -1,0 +1,272 @@
+"""The reader over what doc-tools' piece writer stores (`piece_graph.StoredPieceGraph`), on a store double.
+
+THE ROWS ARE THE WRITER'S OWN. `tests/fixtures/piece_store/restore_cache.json` holds an invented
+playbook and the node rows that doc-tools' extractor, stamp and `piece_writer.node_rows` made of it, at
+the commit it names. So a property renamed there is a fixture to make again, and not a name guessed here.
+The double joins them as the writer does, by `parent_id`, and answers the reader's own statements. It is
+not Neo4j: no store and no network here.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import pathlib
+import re
+
+import pytest
+from iagent_mesh.interfaces import Initiator
+
+from agent_fleet.utils import fixed_walks as fw
+from agent_fleet.utils import piece_graph as pg
+from agent_fleet.utils.fixed_walks import Gate, walk
+
+FIXTURE = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "piece_store" / "restore_cache.json"
+NODES = json.loads(FIXTURE.read_text(encoding="utf-8"))["nodes"]
+DOC = NODES[0]["doc_id"]
+TOP = f"{DOC}_restore-the-build-cache"
+SEC = f"{TOP}__procedure"
+PROC = f"{SEC}__procedure"
+TERM = f"{TOP}__terms__term-001"
+CHECK = f"{SEC}__check-it"
+STEP, SUB = f"{PROC}__step-002", f"{PROC}__step-002-001"
+W_TOP, W_PROC, W_SUB, W_STEP, W_LAST = (
+    f"{TOP}__warning-001", *(f"{SEC}__warning-00{n}" for n in (1, 2, 3, 4)))
+ANN = Initiator(subject="user:ann", kind="person")
+STATEMENT = re.compile(
+    r"MATCH \(a:Piece\)(?:(<?)-\[:PART_OF\]-(>?)\(b\))? WHERE a\.piece_id = \$id RETURN DISTINCT labels\((a|b)\) ")
+
+
+class StoredPieces:
+    """The writer's nodes and edges. `change` alters a node, `edges` replaces the edges it would make."""
+
+    def __init__(self, change=None, extra=(), edges=None):
+        self.nodes = [{"labels": ["Piece", "OPS"], **n, **(change or {}).get(n["piece_id"], {})}
+                      for n in NODES] + [{"labels": ["Piece", "OPS"], **n} for n in extra]
+        self.edges = edges if edges is not None else [
+            (n["piece_id"], n["parent_id"]) for n in NODES if n["parent_id"] != DOC]
+        self.asked = []
+
+    def __call__(self, cypher, params):
+        self.asked.append((cypher, params))
+        m = STATEMENT.match(cypher)
+        assert m and set(params) == {"id"}, cypher
+        here = params["id"]
+        if m[3] == "a":
+            ids = [here]
+        else:
+            assert bool(m[1]) != bool(m[2]), cypher  # one hop, one direction
+            ids = [p for c, p in self.edges if c == here] if m[2] else [c for c, p in self.edges if p == here]
+        return [{"labels": n["labels"], **{f: n.get(f) for f in pg._STORED_FIELDS}}
+                for i in ids for n in self.nodes if n["piece_id"] == i]
+
+
+def reader(**kw):
+    return pg.StoredPieceGraph(read=StoredPieces(**kw), initiator=ANN)
+
+
+def open_gate(**kw):
+    return Gate(can_read=lambda s: True, **kw)
+
+
+def ids(pieces):
+    return [p.id for p in pieces]
+
+
+def text(new):
+    return {"text": new, "text_sha256": hashlib.sha256(new.encode()).hexdigest()}
+
+
+# ── the three aspects ──────────────────────────────────────────────────────────────────────────
+
+def test_steps_come_in_file_order_with_every_warning_that_bears_on_them():
+    r = walk("steps", [PROC], reader(), open_gate())
+    views = {v.step.id: ids(v.warnings) for v in r.steps}
+    assert [i for i in views if i.count("-00") == 1] == [f"{PROC}__step-00{n}" for n in (1, 2, 3)]
+    assert views[f"{PROC}__step-001"] == [W_PROC, W_LAST]
+    assert views[f"{PROC}__step-003"] == [W_STEP, W_PROC, W_LAST]
+    assert {p.id: p.warning_type for p in r.pieces if p.kind == "warning"}.items() >= {
+        W_PROC: "warning", W_LAST: "caution", W_STEP: "note"}.items()
+
+
+def test_a_sections_own_warning_reaches_its_procedures_steps():
+    nodes = {W_PROC: {"parent_id": SEC}}
+    edges = [(c, SEC if c == W_PROC else p) for c, p in StoredPieces().edges]
+    r = walk("steps", [PROC], reader(change=nodes, edges=edges), open_gate())
+    assert all(W_PROC in ids(v.warnings) for v in r.steps)
+
+
+def test_warnings_from_the_procedure_and_from_its_section():
+    """What `walk` reaches. The sub-step's own warning waits for the walk to go into sub-steps."""
+    for entry in (PROC, SEC):
+        found = set(ids(walk("warnings", [entry], reader(), open_gate()).pieces))
+        assert {W_PROC, W_STEP, W_LAST} <= found <= {W_PROC, W_STEP, W_LAST, W_SUB}
+    assert ids(walk("warnings", [TOP], reader(), open_gate()).pieces) == [W_TOP]
+
+
+def test_contents_is_the_section_and_its_own_procedure():
+    r = walk("contents", [SEC], reader(), open_gate())
+    assert [(p.id, p.title) for p in r.pieces] == [(SEC, "Procedure"), (PROC, "Procedure")]
+
+
+def test_a_sub_step_is_reached_only_through_its_own_step():
+    g = reader()
+    assert ids(g.out(PROC, fw.CONTAINS_STEP)) == [f"{PROC}__step-00{n}" for n in (1, 2, 3)]
+    assert ids(g.out(STEP, fw.CONTAINS_STEP)) == [SUB, f"{PROC}__step-002-002"]
+    assert ids(g.into(SUB, fw.CONTAINS_STEP)) == [STEP]
+    assert ids(g.into(SUB, fw.ATTACHES_TO)) == [W_SUB]
+    assert ids(reader().into(SUB, fw.CONTAINS_STEP)) == [STEP]  # and with nothing read before
+
+
+def test_each_relation_is_read_both_ways_and_only_between_its_kinds():
+    g = reader()
+    assert ids(g.out(SEC, fw.HAS_PROCEDURE)) == [PROC] and ids(g.into(PROC, fw.HAS_PROCEDURE)) == [SEC]
+    assert ids(g.out(W_SUB, fw.ATTACHES_TO)) == [SUB] and ids(g.out(W_TOP, fw.ATTACHES_TO)) == [TOP]
+    assert g.out(SEC, fw.CONTAINS_STEP) == g.out(STEP, fw.HAS_PROCEDURE) == g.into(W_TOP, fw.ATTACHES_TO) == []
+    assert g.into(CHECK, fw.HAS_PROCEDURE) == g.into(W_TOP, fw.CONTAINS_STEP) == g.out(TERM, fw.ATTACHES_TO) == []
+    assert g.out("nowhere", fw.CONTAINS_STEP) == []
+
+
+# ── what the store does not hold ───────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("relation", sorted(set(fw.RELATIONS) - set(pg._PARTS)))
+def test_a_relation_nothing_is_stored_for_is_not_an_empty_answer(relation):
+    for ask in (reader().out, reader().into):
+        with pytest.raises(pg.PieceReadFailed, match="holds nothing"):
+            ask(f"{PROC}__step-001", relation)
+
+
+@pytest.mark.parametrize("aspect, entries", [("tools", [PROC]), ("meaning", [TERM])])
+def test_an_aspect_outside_the_stored_ones_cannot_be_walked(aspect, entries):
+    assert aspect not in pg.STORED_ASPECTS
+    with pytest.raises(pg.PieceReadFailed):
+        walk(aspect, entries, reader(), open_gate())
+
+
+def test_the_relations_are_the_walks_and_an_unknown_one_is_refused():
+    assert set(pg._PARTS) < set(fw.RELATIONS) and pg.STORED_ASPECTS < set(fw.ASPECTS)
+    with pytest.raises(ValueError):
+        reader().out(PROC, pg.PART_OF)
+
+
+# ── access and review ──────────────────────────────────────────────────────────────────────────
+
+def test_the_gate_is_asked_about_the_document_and_never_the_scope():
+    asked = []
+    assert walk("steps", [PROC], reader(), Gate(can_read=lambda s: asked.append(s) or True)).steps
+    assert asked == [DOC]
+    r = walk("steps", [PROC], reader(), Gate(can_read=lambda s: s in ("ops-internal", "example-playbooks")))
+    assert r.pieces == r.steps == r.entries == ()
+
+
+@pytest.mark.parametrize("change, status", [
+    ({}, "not_required"),
+    ({"review_status": "rejected"}, "rejected"),
+    ({"review_status": "approved", "review_required": True}, "approved"),
+    ({"review_status": "unreviewed", "review_required": True}, "unreviewed"),
+    ({"review_status": None}, None),
+    ({"review_required": True}, None),
+    ({"review_required": None}, None),
+    ({"found_by": "model"}, None),
+])
+def test_the_stamped_status_is_kept_and_a_waiver_is_believed_only_of_a_fixed_rules_piece(change, status):
+    assert reader(change={STEP: change}).get(STEP).review_status == status
+
+
+def test_a_rejected_step_is_not_served_and_nothing_behind_it_is():
+    r = walk("steps", [PROC], reader(change={STEP: {"review_status": "rejected"}}), open_gate())
+    assert [i for i in ids(r.pieces) if i.startswith(STEP)] == [] and W_SUB not in ids(r.pieces)
+    assert len(r.steps) == 2
+
+
+# ── a read that cannot be trusted raises ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("change", [
+    {W_PROC: {"kind": "hazard"}},
+    {W_PROC: {"kind": None}},
+    {W_PROC: {"labels": ["OPS"]}},
+    {W_PROC: {"labels": ["CanonicalTool"]}},
+    {W_PROC: {"first_line": None}},
+    {W_PROC: {"text": "Step 2 is harmless."}},
+    {W_PROC: {"text_sha256": None}},
+    {W_PROC: {"parent_id": STEP}},
+    {W_PROC: {"revision": "1" * 40}},
+    {W_PROC: {"access_scope": "open"}},
+    {STEP: {"access_scope": None}},
+    {STEP: {"access_scope": " "}},
+    {STEP: {"revision": None}},
+    {STEP: {"parent_id": None}},
+    {STEP: {"doc_id": None}},
+    {STEP: {"doc_id": DOC[:-1]}},
+    {STEP: {"doc_id": TOP}},
+    {STEP: {"review_status": "Rejected"}},
+    {STEP: {"review_status": "proposed"}},
+    {SEC: {"kind": "term"}},
+])
+def test_a_broken_piece_stops_the_walk_and_is_not_named(change):
+    with pytest.raises(pg.PieceShapeError) as e:
+        walk("steps", [PROC], reader(change=change), open_gate())
+    assert DOC not in str(e.value) and "__" not in str(e.value) and "harmless" not in str(e.value)
+
+
+def test_a_procedure_that_lost_its_edge_to_its_section_stops_the_walk():
+    """Else the section's warnings would be missing, and the steps would read as if it had none."""
+    edges = [e for e in StoredPieces().edges if e != (PROC, SEC)]
+    with pytest.raises(pg.PieceShapeError, match="parent"):
+        walk("steps", [PROC], reader(edges=edges), open_gate())
+
+
+def test_two_pieces_under_one_id_are_refused():
+    twin = {**next(n for n in NODES if n["piece_id"] == STEP), **text("Format another volume.")}
+    with pytest.raises(pg.PieceShapeError, match="more than one"):
+        reader(extra=[twin]).get(STEP)
+    with pytest.raises(pg.PieceShapeError, match="more than one"):
+        reader(extra=[twin]).out(PROC, fw.CONTAINS_STEP)
+
+
+def test_a_document_replaced_part_way_through_is_not_mixed():
+    store = StoredPieces()
+    graph = pg.StoredPieceGraph(read=store, initiator=ANN)
+    graph.get(PROC)
+    for n in store.nodes:
+        n["revision"] = "1" * 40
+    with pytest.raises(pg.PieceShapeError, match="one ingest"):
+        graph.out(PROC, fw.CONTAINS_STEP)
+    with pytest.raises(pg.PieceShapeError, match="more than one"):
+        graph.get(PROC)
+
+
+def test_a_failed_read_is_not_an_empty_one_and_says_nothing_of_the_store():
+    def down(cypher, params):
+        raise ConnectionError(f"no route for {params['id']} at bolt://store")
+
+    with pytest.raises(pg.PieceReadFailed) as e:
+        pg.StoredPieceGraph(read=down, initiator=ANN).get(PROC)
+    assert str(e.value) == "the piece store was not read: ConnectionError"
+
+
+# ── the statements ─────────────────────────────────────────────────────────────────────────────
+
+def test_every_statement_reads_one_hop_from_one_id_and_writes_nothing():
+    for cypher in (pg.STORED_GET, pg.STORED_PARTS, pg.STORED_PARENT):
+        assert "a.piece_id = $id" in cypher and "*" not in cypher
+        assert not re.search(r"\b(CREATE|MERGE|SET|DELETE|REMOVE|CALL|LIMIT)\b", cypher)
+
+
+def test_every_field_it_reads_is_one_the_writer_writes():
+    assert set(pg._STORED_FIELDS) <= {k for n in NODES for k in n}
+
+
+def test_an_empty_id_asks_nothing_and_what_was_read_is_not_read_again():
+    store = StoredPieces()
+    graph = pg.StoredPieceGraph(read=store, initiator=ANN)
+    assert graph.get("") is None and store.asked == []
+    walk("steps", [PROC], graph, open_gate())
+    asked = [(c, p["id"]) for c, p in store.asked]
+    assert len(asked) == len(set(asked))
+
+
+@pytest.mark.parametrize("kind", ["service", "delegate"])
+def test_only_a_person_reads_pieces(kind):
+    who = Initiator(subject="svc", kind=kind, **({"on_behalf_of": "user:ann"} if kind == "delegate" else {}))
+    with pytest.raises(Exception, match="requires"):
+        pg.StoredPieceGraph(read=StoredPieces(), initiator=who)

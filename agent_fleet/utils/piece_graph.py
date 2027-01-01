@@ -5,8 +5,11 @@ Page B (`docs/architecture/manuals-and-playbooks-read-side.md` §5, step 3). Eng
 pieces, so its only caller is `fixed_walks.walk`, which asks the gate about every piece before
 anything leaves.
 
-THE STORE HOLDS NO PIECE TODAY. doc-tools extracts them and writes none
-(`doc-tools/docs/contracts/playbook-structure.md` §12). So the names below come from two places:
+TWO READERS, FOR TWO SHAPES. `StoredPieceGraph` reads what doc-tools' piece writer stores
+(`doc-tools/docs/contracts/playbook-structure.md` §14, `doc_tools/utils/piece_writer.py`): steps,
+warnings and contents, and nothing else, because nothing else is stored. `Neo4jPieceGraph` reads the
+shape proposed before there was a writer. It is kept for tools, meaning and difference, whose names
+are not ruled, and no store holds it. Its names come from two places:
 
 * property names are the row names of doc-tools' `md_structure.stamp`, except the id. The row calls
   it `piece_id`; this reads `id`, as on the nodes its plugins write. The writer has not chosen;
@@ -28,6 +31,7 @@ document's asset (page B §2); the row's `source` is the repository it came from
 """
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -167,10 +171,150 @@ class Neo4jPieceGraph:
         except Exception as exc:  # noqa: BLE001 — the store's failure, whatever shape it takes
             # `from None`: a driver's message can carry the statement's parameters.
             raise PieceReadFailed(f"the piece store was not read: {type(exc).__name__}") from None
-        return [_piece(row) for row in rows]
+        return [self._as_piece(row) for row in rows]
+
+    def _as_piece(self, row: Mapping[str, Any]) -> Piece | None:
+        return _piece(row)
 
 
-def _piece(row: Mapping[str, Any]) -> Piece | None:
+#: The one edge the piece writer stores. It runs from a piece to the piece it is part of.
+PART_OF = "PART_OF"
+#: The aspects that can be walked from what it stores. It stores no tool a step names and nothing that
+#: joins one document's term to another's, and "none" would be a false answer about either.
+STORED_ASPECTS = frozenset({"steps", "warnings", "contents"})
+
+
+@dataclass(frozen=True)
+class _Parts:
+    """A relation of the walks, as a kind of parent and a kind of part."""
+
+    parents: frozenset[str]
+    parts: frozenset[str]
+    from_parent: bool  # the relation runs from the parent to its part, or the other way
+
+
+_PARTS: dict[str, _Parts] = {
+    HAS_PROCEDURE: _Parts(frozenset({"section"}), frozenset({"procedure"}), True),
+    CONTAINS_STEP: _Parts(frozenset({"procedure", "step"}), frozenset({"step"}), True),
+    ATTACHES_TO: _Parts(frozenset({"step", "procedure", "section"}), frozenset({"warning"}), False),
+}
+#: What every piece of one document has in common. The writer refuses a document without them.
+_SHARED = ("doc_id", "revision", "access_scope")
+_STORED_FIELDS = (
+    "piece_id", "parent_id", "kind", *_SHARED, "text", "text_sha256", "heading_path", "first_line",
+    "found_by", "review_required", "review_status", "attr_term", "attr_type",
+)
+_STORED_STATUSES = frozenset({"unreviewed", "approved", "rejected"})
+
+
+def _stored_returning(node: str) -> str:
+    fields = ", ".join(f"{node}.{f} AS {f}" for f in _STORED_FIELDS)
+    return f"RETURN DISTINCT labels({node}) AS labels, {fields}"
+
+
+STORED_GET = f"MATCH (a:{PIECE_LABEL}) WHERE a.piece_id = $id {_stored_returning('a')}"
+STORED_PARTS = f"MATCH (a:{PIECE_LABEL})<-[:{PART_OF}]-(b) WHERE a.piece_id = $id {_stored_returning('b')}"
+STORED_PARENT = f"MATCH (a:{PIECE_LABEL})-[:{PART_OF}]->(b) WHERE a.piece_id = $id {_stored_returning('b')}"
+
+
+class StoredPieceGraph(Neo4jPieceGraph):
+    """`fixed_walks.PieceGraph` over what the piece writer stores. One instance per person's request.
+
+    The kinds at the two ends of a `PART_OF` edge say which relation it is. Everything around a piece is
+    read once, whatever its kind, and sorted here: so a part whose kind cannot be told stops the walk,
+    and is not left out of it. What was read is kept for the request.
+
+    A document is written in one transaction, so its pieces share a revision and an access scope. Two
+    that do not were read on either side of a new ingest, and a position in one is not that position in
+    the other. `access_scope` is checked and never decides: `can_read` on the document does (page B, U1).
+    """
+
+    def __init__(self, *, read: Read, initiator: Any) -> None:
+        super().__init__(read=read, initiator=initiator)
+        self._rows: dict[str, Mapping[str, Any]] = {}
+        self._held: dict[str, Piece] = {}
+        self._around: dict[tuple[str, str], list[Piece]] = {}
+
+    def get(self, piece_id: str) -> Piece | None:
+        if not piece_id:
+            return None
+        found = self._pieces(STORED_GET, piece_id)
+        if len(found) > 1:
+            raise PieceShapeError("one id names more than one piece")
+        return found[0] if found else None
+
+    def _neighbours(self, piece_id: str, relation: str, *, into: bool) -> list[Piece]:
+        if relation not in EDGES:
+            raise ValueError("unknown relation")
+        if relation not in _PARTS:
+            raise PieceReadFailed(f"the piece store holds nothing that says {relation}")
+        if piece_id not in self._rows and self.get(piece_id) is None:
+            return []
+        kind, parts = _KINDS[self._rows[piece_id]["kind"]], _PARTS[relation]
+        if parts.from_parent is not into:
+            return [p for p in self._parts_of(piece_id) if p.kind in parts.parts] if kind in parts.parents else []
+        if kind not in parts.parts:
+            return []
+        parent = self._parent_of(piece_id)
+        if any(p.kind not in parts.parents for p in parent):
+            raise PieceShapeError(f"a {kind} is part of something it cannot be part of")
+        return parent
+
+    def _parts_of(self, piece_id: str) -> list[Piece]:
+        pieces = self._read_around(STORED_PARTS, piece_id)
+        if any(self._rows[p.id]["parent_id"] != piece_id for p in pieces):
+            raise PieceShapeError("a piece names another parent than its edge does")
+        for p in pieces:  # the edge was just read from its other end
+            self._around.setdefault((STORED_PARENT, p.id), [self._held[piece_id]])
+        return pieces
+
+    def _parent_of(self, piece_id: str) -> list[Piece]:
+        """The one parent. A piece without the edge it names would lose its parent's warnings silently."""
+        pieces = self._read_around(STORED_PARENT, piece_id)
+        if [p.id for p in pieces] != [self._rows[piece_id]["parent_id"]]:
+            raise PieceShapeError("a piece's parent is not the one it names")
+        return pieces
+
+    def _read_around(self, cypher: str, piece_id: str) -> list[Piece]:
+        if (cypher, piece_id) not in self._around:
+            pieces = self._pieces(cypher, piece_id)
+            if len({p.id for p in pieces}) != len(pieces):
+                raise PieceShapeError("one id names more than one piece")
+            here = self._rows[piece_id]
+            if any(self._rows[p.id][f] != here[f] for p in pieces for f in _SHARED):
+                raise PieceShapeError("two pieces of one document are not from one ingest")
+            self._around[cypher, piece_id] = pieces
+        return self._around[cypher, piece_id]
+
+    def _as_piece(self, row: Mapping[str, Any]) -> Piece:
+        piece = _piece({**row, "id": row.get("piece_id")}, status=_stored_status)
+        if piece is None or piece.kind in CANONICAL_LABELS.values():
+            raise PieceShapeError(f"a {PART_OF} edge leads to something that is not a piece")
+        if any(not isinstance(row.get(f), str) or not row[f].strip() for f in ("parent_id", *_SHARED)):
+            raise PieceShapeError("a piece lacks its parent, its document, its revision or its access scope")
+        if hashlib.sha256(piece.text.encode("utf-8")).hexdigest() != row.get("text_sha256"):
+            raise PieceShapeError("a piece's text is not the text that was ingested")
+        # Read again, as a neighbour, it is the same row, or the document changed in between.
+        if dict(self._rows.setdefault(piece.id, row)) != dict(row):
+            raise PieceShapeError("one id names more than one piece")
+        self._held[piece.id] = piece
+        return piece
+
+
+def _stored_status(row: Mapping[str, Any]) -> str | None:
+    """The status the writer stamped on every piece. None, so unreviewed, where it cannot be relied on.
+
+    `not_required` is believed only of a piece a fixed rule found and nobody asked to review.
+    """
+    status = row.get("review_status")
+    if status == NOT_REQUIRED:
+        return status if row.get("review_required") is False and row.get("found_by") == "structure" else None
+    if status is not None and status not in _STORED_STATUSES:
+        raise PieceShapeError("a piece has an unknown review status")
+    return status
+
+
+def _piece(row: Mapping[str, Any], status: Callable[[Mapping[str, Any]], str | None] | None = None) -> Piece | None:
     """One row as a `Piece`; None when it is a node of some other kind of document."""
     labels = set(row.get("labels") or ())
     canonical = [kind for label, kind in CANONICAL_LABELS.items() if label in labels]
@@ -204,7 +348,7 @@ def _piece(row: Mapping[str, Any]) -> Piece | None:
         text=row.get("text") or "",
         title=_title(kind, row),
         position=line,  # file order, which puts a sub-step after its parent
-        review_status=_status(row),
+        review_status=(status or _status)(row),
         warning_type=_warning_type(row) if kind == "warning" else None,
     )
 

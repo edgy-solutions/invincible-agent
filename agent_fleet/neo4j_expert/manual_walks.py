@@ -15,6 +15,11 @@ So every entry is settled before anything around one is read: each costs one rea
 question, there or not, and nothing is walked unless all of them may be shown. "difference" with one
 withheld entry is refused whole, and not shown in part.
 
+PIECES THE PIECE WRITER STORED ARE READ BEHIND A SECOND SWITCH, PIECE_STORE_WALKS_ENABLED, off by default
+and nothing without the first. On, steps, warnings and contents are walked from a piece. Tools, meaning
+and difference get the one refusal, before any read: nothing stored answers them, and "none" would be
+false. Data modules are read the same either way.
+
 EACH WALK SAYS HOW LONG IT TOOK, in one `[Engine E WALK]` log line: the whole of it, the store's part
 and the authorizer's part. It names no person, piece or document, and a refusal does not say why.
 
@@ -29,8 +34,8 @@ THE NOTICE IS FOR THE READER and never goes into a model's input (page B §4). I
 BEFORE THE SWITCH GOES ON:
   1. `walk` reaches sub-steps. Until it does, the switch stays off whatever it is set to: a procedure
      served without its sub-steps reads exactly like one that has none.
-  2. The writer's names are ruled and checked against `piece_graph.EDGES`. No store holds a piece yet.
-     Data modules do not wait for this.
+  2. For pieces, PIECE_STORE_WALKS_ENABLED: the store holds some, and `piece_id` has an index, because
+     every read starts from one. Data modules do not wait for this.
   3. The review ledger is read here. Until then a piece that needs review is withheld (see
      `_ledger_status`).
   4. The person the walk reads for is the verified caller.
@@ -63,7 +68,8 @@ try:
     from utils.fixed_walks import ASPECTS, ATTACHES_TO, Gate, Piece, StepView, WalkResult, walk
     from utils.markup_sources import markup_source
     from utils.module_graph import DataModuleGraph
-    from utils.piece_graph import NOT_REQUIRED, Neo4jPieceGraph, PieceReadFailed, PieceShapeError
+    from utils.piece_graph import (
+        NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceReadFailed, PieceShapeError, StoredPieceGraph)
     from utils.walk_answer import written
 except ImportError:
     from agent_fleet.neo4j_expert.service import _can_read_document
@@ -73,12 +79,12 @@ except ImportError:
     from agent_fleet.utils.markup_sources import markup_source
     from agent_fleet.utils.module_graph import DataModuleGraph
     from agent_fleet.utils.piece_graph import (
-        NOT_REQUIRED, Neo4jPieceGraph, PieceReadFailed, PieceShapeError)
+        NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceReadFailed, PieceShapeError, StoredPieceGraph)
     from agent_fleet.utils.walk_answer import written
 
 
-def _switched_on(asked: str | None, sub_steps: bool) -> bool:
-    return sub_steps and (asked or "").strip().lower() in ("true", "1", "yes")
+def _switched_on(asked: str | None, also: bool) -> bool:
+    return also and (asked or "").strip().lower() in ("true", "1", "yes")
 
 
 #: A view of a sub-step names its parent, so a walk that has the field is one that reaches them.
@@ -90,6 +96,16 @@ print(
     f"({'explicit config' if _ASKED is not None else 'DEFAULT (off)'}"
     f"{'' if _SUB_STEPS else '; held off, the walk does not reach sub-steps'}) "
     f"[neo4j_expert: MANUAL_WALKS_ENABLED]",
+    flush=True,
+)
+
+_PIECES_ASKED = os.getenv("PIECE_STORE_WALKS_ENABLED")
+PIECE_STORE_WALKS_ENABLED = _switched_on(_PIECES_ASKED, MANUAL_WALKS_ENABLED)
+print(
+    f"walks over stored pieces: {'ON' if PIECE_STORE_WALKS_ENABLED else 'OFF'} "
+    f"({'explicit config' if _PIECES_ASKED is not None else 'DEFAULT (off)'}"
+    f"{'' if MANUAL_WALKS_ENABLED else '; manual walks are off'}) "
+    f"[neo4j_expert: PIECE_STORE_WALKS_ENABLED]",
     flush=True,
 )
 
@@ -134,7 +150,8 @@ class _EntriesFirst:
     """
 
     def __init__(self, *, entry_ids: list[str], ask, **reader) -> None:
-        self._pieces, self._modules = Neo4jPieceGraph(**reader), DataModuleGraph(**reader)
+        pieces = StoredPieceGraph if PIECE_STORE_WALKS_ENABLED else Neo4jPieceGraph
+        self._pieces, self._modules = pieces(**reader), DataModuleGraph(**reader)
         self._entry_ids, self._ask = entry_ids, ask
         self._entries: dict[str, Piece | None] = {}
         self.opened = self._read_warnings = False
@@ -311,6 +328,8 @@ class Reading:
 
     def fits(self, aspect: str, ids: list[str], graph: _EntriesFirst) -> bool:
         """Is every entry there, hers to read, and of a kind this aspect takes? `graph` is unopened."""
+        if PIECE_STORE_WALKS_ENABLED and aspect not in STORED_ASPECTS and not all(map(markup_source, ids)):
+            return False  # said of the id's form alone, so it does not tell whether there is such a piece
         try:
             return len(walk(aspect, ids, graph, self.gate).entries) == len(ids)
         except ValueError:
