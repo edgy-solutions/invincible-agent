@@ -20,7 +20,8 @@ knows this". A name that resolved, matched more than one thing, or is known in a
 holds names an instance. A name known only in a domain the caller does not hold is a "no", exactly
 as a name nobody knows is, so the offered list cannot tell the two apart. A lookup that timed out,
 erred, raised, was refused or found no registry is not a "no": the universal verb does not count,
-and the offered list stays today's. A question that names nothing
+and the offered list stays today's. An authorizer outage (an `HTTPException` from the lookup) is not
+caught at all: it is a 503 at every site (ruled 2026-11-02), this check included. A question that names nothing
 (`entity_refs` empty) names no instance.
 
 Pure and dependency-free, so Engine O imports it under either path and a test imports it bare.

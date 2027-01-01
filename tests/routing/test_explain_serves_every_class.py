@@ -35,6 +35,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
 _REPO = Path(__file__).resolve().parents[2]
 if str(_REPO) not in sys.path:
@@ -675,7 +676,8 @@ async def test_a_name_known_only_in_an_unheld_domain_reads_as_one_nobody_knows(r
 
 
 class _Outage(RuntimeError):
-    """What Engine O's own provider raises on a 5xx."""
+    """A raise that is not an HTTPException: a provider's transport failure or a defect. An
+    authorizer outage is an HTTPException(503), and it is re-raised (see `_authorizer` below)."""
 
 
 def _provider_down(rig, monkeypatch, *, clears_after: int | None = None):
@@ -696,7 +698,7 @@ def _provider_down(rig, monkeypatch, *, clears_after: int | None = None):
     (LOOM_EXPLAIN, ["wiring loom"]),
 ], ids=["plain", "explain"])
 async def test_a_lookup_that_raises_is_not_a_no_and_the_list_is_todays(rig, explain_reads, monkeypatch, question, asked):
-    """rev-c, #1014 at f55171ac: a raise is not a "no". The explain question asks once, the raise
+    """rev-c, #1014 at f55171ac: a raise that is not an HTTPException is not a "no". The explain question asks once, the raise
     ends the check, the universal verb is not asked, and the list is the plain question's."""
     seen = _provider_down(rig, monkeypatch)
     rig.pool = [FAILURE_RECORD, COMPONENT]
@@ -723,6 +725,66 @@ async def test_a_lookup_that_raises_stores_nothing_and_the_fan_out_still_reports
         await rig.run(question, entity_refs=["wiring loom"])
     assert seen == asked
     assert explain_reads == []
+
+
+def _authorizer(rig, monkeypatch, *, answers: str):
+    """The lookup as the authorizer leaves it. `outage` is what Engine O's own provider raises when
+    the directory answers 5xx: an HTTPException(503). `no` is the authorizer's real "no", a 200 with
+    `check: false`, which withholds every row, so the lookup reads as a name nobody knows."""
+    seen: list = []
+
+    async def _resolve_instance(identifier, **kw):
+        seen.append(identifier)
+        if answers == "outage":
+            raise HTTPException(status_code=503, detail="authorizer unavailable")
+        return None, {"instance_match": "empty"}
+    monkeypatch.setattr(rig.eo, "_resolve_instance", _resolve_instance)
+    return seen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pool", [
+    [FAILURE_RECORD, COMPONENT],
+    [FAILURE_RECORD],
+], ids=["no-fan-out", "fan-out"])
+async def test_an_authorizer_outage_in_the_name_check_is_a_503(rig, explain_reads, monkeypatch, pool):
+    """rev-c and saf, #1014 at 8223e80b: an authorizer outage is a 503 at every site (ruled
+    2026-11-02). The name check re-raises it, whether or not the fan-out would run after the gate.
+    It is asked once, and the universal verb is never asked."""
+    seen = _authorizer(rig, monkeypatch, answers="outage")
+    rig.pool = pool
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    with pytest.raises(HTTPException) as caught:
+        await rig.run(LOOM_EXPLAIN, entity_refs=["wiring loom"])
+    assert caught.value.status_code == 503
+    assert seen == ["wiring loom"]
+    assert explain_reads == []
+
+
+@pytest.mark.asyncio
+async def test_control_the_same_authorizer_saying_no_reads_as_nobody_knows(rig, explain_reads, monkeypatch):
+    """The same double with a real "no": no raise, the name reads as one nobody knows, and the list
+    is the one a name nobody knows gets."""
+    seen = _authorizer(rig, monkeypatch, answers="no")
+    rig.pool = [FAILURE_RECORD, COMPONENT]
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    resp = await rig.run(LOOM_EXPLAIN, entity_refs=["wiring loom"])
+    assert seen == ["wiring loom"]
+    assert explain_reads == [["SUSTAINMENT"]]
+    assert rig.baml.offered == [COMPONENT, FAILURE_RECORD]
+    assert resp.resolved_uri == COMPONENT
+
+
+@pytest.mark.asyncio
+async def test_control_the_plain_wording_asks_nobody_and_raises_nothing(rig, explain_reads, monkeypatch):
+    """Today's plain wording, with no fan-out: the authorizer is not asked, so its outage is not met."""
+    seen = _authorizer(rig, monkeypatch, answers="outage")
+    rig.pool = [FAILURE_RECORD, COMPONENT]
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    resp = await rig.run(LOOM_PLAIN, entity_refs=["wiring loom"])
+    assert seen == []
+    assert rig.baml.offered == [COMPONENT]
+    assert resp.resolved_uri == COMPONENT
 
 
 @pytest.mark.asyncio

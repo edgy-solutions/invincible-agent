@@ -4803,7 +4803,11 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         # resolved, is ambiguous or is known elsewhere, or a lookup that failed, leaves today's list.
         # A question with no names asks nobody. The first name that is not a "no" ends the check.
         # A lookup that RAISES is not a "no" either: today's list stays, and nothing is stored for
-        # that name, so the fan-out below asks again and reports the outage as it does today.
+        # that name, so the fan-out below asks again and reports the outage as it does today. An
+        # HTTPException is the exception: an authorizer outage is a 503 at every site (ruled
+        # 2026-11-02), and this check is a site. So an explain question that names something
+        # answers 503 when Engine O's own lookup answers 5xx, even where the fan-out would not run.
+        # A real "no" from the authorizer is a 200 with `check: false`, which does not raise.
         _names_no_instance = False
         if _lookup_answered and _is_explain_question(request.query):
             _names_no_instance = True
@@ -4814,6 +4818,8 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
                         asked_domains=request.domains or ([request.domain] if request.domain else []),
                         user_email=request.user_email, entitled_domains=list(request.domains or []),
                     )
+                except HTTPException:
+                    raise  # an authorizer outage is a 503 at every site (ruled 2026-11-02)
                 except Exception:  # noqa: BLE001 -- not a "no"; the fan-out asks again and reports it
                     _names_no_instance = False
                     break
