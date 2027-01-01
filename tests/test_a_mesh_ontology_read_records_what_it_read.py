@@ -553,7 +553,7 @@ def test_the_operations_are_SYNC_because_the_Protocol_is():
     of it."""
     from iagent_mesh.interfaces import MeshOntology
 
-    for name in ("ask", "construct"):
+    for name in ("ask", "construct", "construct_where", "holds_triples", "store_answers"):
         contract = inspect.iscoroutinefunction(getattr(MeshOntology, name))
         mine = inspect.iscoroutinefunction(getattr(JenaMeshOntology, name))
         assert mine == contract, f"{name}: Protocol async={contract}, implementation async={mine}"
@@ -571,7 +571,8 @@ def test_there_is_NO_WRITE_HALF():
     """Not an omission. The update endpoint derivation used elsewhere in this engine
     (`endpoint.replace("/sparql", "/update")`) is a NO-OP against a `.../ds/query` address, so a
     write posts `update=` to the query endpoint and the store rejects it — and the Protocol
-    declares two operations. A write added here without that derivation being fixed would look
+    declares reads only. A write added here without that derivation being fixed would look
     like a capability and behave like a 400."""
     public = {n for n in dir(JenaMeshOntology) if not n.startswith("_")}
-    assert public == {"MODES", "ask", "construct", "provenance"}, sorted(public)
+    assert public == {"MODES", "ask", "construct", "construct_where", "holds_triples",
+                      "provenance", "store_answers"}, sorted(public)

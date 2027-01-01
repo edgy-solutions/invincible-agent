@@ -71,12 +71,15 @@ class _Session:
             raise self._raises
         return list(self._rows)
 
+    def begin_transaction(self, timeout=None):
+        return self
+
 
 class _Driver:
     def __init__(self, rows=(), raises=None):
         self.session_obj = _Session(list(rows), raises)
 
-    def session(self):
+    def session(self, **_config):
         return self.session_obj
 
 
@@ -101,6 +104,8 @@ def _operations(g: Neo4jGraph):
         ("data_assets_for", lambda i: g.data_assets_for(i, "idp:Table")),
         ("registry", lambda i: g.registry(i)),
         ("is_safety_critical", lambda i: g.is_safety_critical(i, mpn="P-1", domain="SAFETY")),
+        ("shape", lambda i: g.shape(i, within="SAFETY")),
+        ("labels_of", lambda i: g.labels_of(i, within="SAFETY", uri="idp:Table")),
     ]
 
 
@@ -196,7 +201,9 @@ def test_it_satisfies_the_protocol_structurally():
 
 def test_check_offline_passes_for_every_operation():
     """The SDK's own offline conformance — ALWAYS RUN THIS, per its docstring."""
-    g = _graph(rows=[{"uri": "idp:Dataset", "name": "idp:Table", "uris": []}])
+    g = _graph(rows=[{"uri": "idp:Dataset", "name": "idp:Table", "uris": [],
+                      "labels": ["Component"], "source": ["Component"], "verb": "SUBJECT_TO",
+                      "target": ["SustainmentNotice"]}])
     check_offline(g, operations=_operations(g))
 
 
@@ -508,7 +515,7 @@ def test_THIS_MODULE_IMPORTS_NO_DRIVER():
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
     assert "neo4j" not in imported, "mesh_graph.py must not import a driver; it is injected"
-    assert imported <= {"__future__", "typing", "iagent_mesh"}, (
+    assert imported <= {"__future__", "re", "typing", "iagent_mesh"}, (
         f"mesh_graph.py grew a dependency beyond the SDK: {sorted(imported)}"
     )
 

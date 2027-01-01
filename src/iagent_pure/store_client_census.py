@@ -108,11 +108,15 @@ ROOTS = (("agent_fleet",), ("src", "iagent"))
 # 2026-12-18: the pin to SDK 0.9.33 widened MeshVectorsWriter with write_with_payload. The pin
 # PR (#850) records it as owed; the registrar conversion (#852) defines it and retires the debt.
 # #852 defines `has` and write_with_payload on the fleet's vectors writer: its owed list is empty.
+# 2026-12-31: the pin to SDK 0.9.38 widened MeshGraphWriter with six methods. They are owed, and each
+# conversion that calls one defines it and takes it off the list.
 # Keys are files, as paths relative to the repo root, never bare file names: the same name in
 # another engine is still counted.
 PROVIDER_ADAPTER_EXCLUSIONS: dict[str, dict[str, object]] = {
     "agent_fleet/utils/mesh_writers/neo4j_graph.py": {
-        "implements": "MeshGraphWriter", "owed": ("delete_node", "has_node")},
+        "implements": "MeshGraphWriter", "owed": (
+            "delete_links", "delete_node", "delete_node_if_unlinked", "has_node", "linked_sources",
+            "merge_links", "update_records", "write_record")},
     "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
         "implements": "MeshVectorsWriter", "owed": ()},
     "agent_fleet/utils/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},

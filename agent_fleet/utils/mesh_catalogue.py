@@ -98,6 +98,19 @@ def _platform_or_filters(platforms: Sequence[str]) -> list | None:
     ]}]}]
 
 
+def _filter(argument: str, names: Sequence[str]) -> list[str]:
+    """A search filter's names, trimmed. A bare str, a blank name or a repeated one is refused."""
+    if isinstance(names, str):
+        raise ValueError(f"{argument} is one string, not a sequence of names")
+    out = list(names)
+    if any(not isinstance(n, str) or not n.strip() for n in out):
+        raise ValueError(f"{argument} holds a blank name")
+    out = [n.strip() for n in out]
+    if len(set(out)) != len(out):
+        raise ValueError(f"{argument} names one twice")
+    return out
+
+
 class DataHubCatalogue:
     """`MeshCatalogue` over one DataHub."""
 
@@ -172,13 +185,24 @@ class DataHubCatalogue:
 
         return self._read("lineage_by_platform", initiator, read)
 
-    def search(self, initiator: Initiator, text: str, *, limit: int = 10) -> MeshResult:
+    def search(
+        self, initiator: Initiator, text: str, *, limit: int = 10,
+        platforms: Sequence[str] = (), types: Sequence[str] = (),
+    ) -> MeshResult:
+        """DataHub applies both filters. A type it does not know is an error there, so the read is
+        `failed` and never `empty`. Its message stays out of the detail (saf, 2026-12-31)."""
         initiator.require_person("MeshCatalogue.search")
         if not 1 <= limit <= _MAX_LIMIT:
             raise ValueError(f"limit must be from 1 to {_MAX_LIMIT}, got {limit}")
+        on, of = _filter("platforms", platforms), _filter("types", types)
+        asked: dict[str, Any] = {"query": text, "start": 0, "count": limit + 1}
+        if of:
+            asked["types"] = [t.upper() for t in of]
+        if on:
+            asked["orFilters"] = _platform_or_filters(on)
 
         def read() -> MeshResult:
-            hits = self._search({"query": text, "start": 0, "count": limit + 1})
+            hits = self._search(asked)
             return _rows([self._asset(h["entity"]) for h in hits[:limit]], len(hits) > limit)
 
         return self._read("search", initiator, read)
