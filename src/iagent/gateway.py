@@ -6539,7 +6539,8 @@ async def canvas_lineage_edges(
     DataHub access stays in Engine D (the wrapper), behind its catalog-metadata
     gate (single boundary, one gated path). We thread the caller's entitlement
     (domains + email) so that gate applies; lineage the caller isn't entitled to
-    see is never returned. Honest-empty on any failure."""
+    see is never returned. A read that failed says `error`, so it is not taken for assets that
+    are not related."""
     import httpx
     from urllib.parse import urlparse
     ent = current_user.entitlements
@@ -6569,8 +6570,8 @@ async def canvas_lineage_edges(
             r.raise_for_status()
             return r.json()
     except Exception as exc:
-        logger.warning("canvas lineage proxy → Engine D failed (honest-empty): %r", exc)
-        return {"edges": []}
+        logger.warning("canvas lineage proxy → Engine D failed: type=%s", type(exc).__name__)
+        return {"edges": [], "error": "lineage_unavailable"}
 
 
 def _allowed_or_empty(kind: str) -> list:

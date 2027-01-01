@@ -29,6 +29,10 @@ missing warning reads exactly like a shorter procedure or a safe one. So a list 
 its end marker, a module that has warning text must have the warning, and a piece that hangs on two
 modules belongs to neither. The errors name no id and no text.
 
+`hasWarningCount` ON THE MODULE is the number of warnings its parser wrote. Where it is stored, the
+warnings found must be that many. Where it is not, they are served, the module is not in `counted`, and
+the answer says that it could not be checked.
+
 THE LIST'S CELLS ARE NOT PIECES. They hold no text and belong to the module, so following them in
 one statement passes nothing the gate should have been asked about.
 """
@@ -64,7 +68,7 @@ def _one_edge(edge: str, *fields: str) -> str:
     )
 
 
-MODULE = f"{_ROOT} WHERE a.uri = $id RETURN {_returning('a', 'hasWarning')}"
+MODULE = f"{_ROOT} WHERE a.uri = $id RETURN {_returning('a', 'hasWarning', 'hasWarningCount')}"
 STEPS = (
     f"{_ROOT}-[:hasProcedureSteps]->(head) WHERE a.uri = $id "
     "MATCH way = (head)-[:rest*0..]->(cell) OPTIONAL MATCH (cell)-[:first]->(b) "
@@ -84,6 +88,9 @@ class DataModuleGraph:
         self._read = read
         self._modules: dict[str, Piece] = {}
         self._has_warning_text: dict[str, bool] = {}
+        self._warning_count: dict[str, Any] = {}
+        #: The modules whose warnings were read and are as many as the store says there are.
+        self.counted: set[str] = set()
         self._parts: dict[tuple[str, str], list[Piece]] = {}
         self._module_of: dict[str, str] = {}
 
@@ -108,6 +115,7 @@ class DataModuleGraph:
         )
         self._modules[piece_id] = module
         self._has_warning_text[piece_id] = row.get("hasWarning") is not None
+        self._warning_count[piece_id] = row.get("hasWarningCount")
         return module
 
     def out(self, piece_id: str, relation: str) -> list[Piece]:
@@ -178,6 +186,11 @@ class DataModuleGraph:
                 title=_text(row, "label"), text=text, warning_type="warning"))
         if self._has_warning_text[module.id] and not warnings:
             raise PieceShapeError("a data module has warning text and no warning")
+        count = self._warning_count[module.id]
+        if count is not None:
+            if type(count) is not int or count != len(warnings):
+                raise PieceShapeError("a data module's warnings are not as many as it says")
+            self.counted.add(module.id)
         return warnings
 
     def _tools(self, module: Piece, source: MarkupSource) -> list[Piece]:

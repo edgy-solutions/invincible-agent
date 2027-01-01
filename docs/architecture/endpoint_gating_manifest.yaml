@@ -514,7 +514,7 @@ services:
         exposes: gated-content
         consumers: [gateway.py /canvas/lineage_edges]
         class: gated
-        justification: "1-hop edges between already-answered subjects; same gate as query_metadata"
+        justification: "1-hop edges between already-answered subjects; same gate as query_metadata. A caller who is not a person gets no edges. A read that failed says error: lineage_unavailable"
       - method: POST
         path: /query_metadata
         identity: "caller_email + entitled_domains"
@@ -539,13 +539,14 @@ services:
       # ClusterIP, so the closure condition on row 1 of the law genuinely applies here.
       - method: POST
         path: /lineage_by_platform
-        identity: none
-        gate: none
+        identity: "caller_email + entitled_domains"
+        gate: "can_view (topaz dark-launched) + served_domain-in-entitled_domains (active, fail-closed)"
         exposes: gated-content
-        consumers: [doc-tools lineage assets]
-        class: internal
+        consumers: [restate_analyst/main.py]
+        class: gated
         justification: >-
-          Read-only catalogue lineage by platform. READ; changes no state. ClusterIP, no ingress
+          Read-only catalogue lineage by platform. READ; changes no state. Same gate as
+          query_metadata; a caller who is not a person is denied. ClusterIP, no ingress
           (verified against the chart's Ingress template, not assumed from the route's shape).
           Same expiring closure condition as engine-o's reads.
 
