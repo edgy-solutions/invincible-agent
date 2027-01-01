@@ -274,7 +274,7 @@ def test_document_prune_scope_revokes_what_git_dropped_and_keeps_what_it_holds()
     assert kept in client.relations
 
 
-def test_the_shipped_yaml_loads_clean_with_three_document_grants():
+def test_the_shipped_yaml_loads_clean_with_five_document_grants():
     import yaml
     raw = yaml.safe_load((Path(__file__).resolve().parent.parent / "policy"
                           / "asset_grants.yaml").read_text(encoding="utf-8"))
@@ -282,6 +282,8 @@ def test_the_shipped_yaml_loads_clean_with_three_document_grants():
     assert errors == []
     assert sorted(g.asset for g in grants if g.kind == "document") == [
         "TM-1H-130H-2-12-01",
+        "http://edgy-solutions.com/ontology/mil#dmc-ODMRAD-A-34-10-01-00A-520A-A",
+        "http://edgy-solutions.com/ontology/mil#dmc-ODMRAD-A-34-10-01-00A-720A-A",
         "http://edgy-solutions.com/ontology/mil#wpn-howtouse",
         "http://edgy-solutions.com/ontology/mil#wpn-m0004-1-1680-TNG"]
     assert sum(g.kind == "dataset" for g in grants) == 7
