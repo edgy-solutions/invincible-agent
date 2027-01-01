@@ -28,9 +28,14 @@ two engines that answer the same question differently.
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Callable, Optional, Sequence
 
-from iagent_mesh.interfaces import MESH_GRAPH_SERVICE_READS, Initiator
+from iagent_mesh.interfaces import (
+    LABEL_NAME_PATTERN,
+    MESH_GRAPH_SERVICE_READS,
+    Initiator,
+)
 from iagent_mesh.results import MeshResult
 
 #: The hop bound for `path`, which the Protocol signature does not carry — so the implementation
@@ -44,6 +49,9 @@ PATH_HOP_BOUNDS = (1, 8)
 
 #: Taken from `main.py`'s `_VALID_COST_CLASSES`, which went with `/find_path`; the declaration now.
 VALID_COST_CLASSES = ("fast", "medium", "slow")
+
+#: Seconds `shape` and `labels_of` may take, all their statements together.
+SCHEMA_TIME_LIMIT_S = 30.0
 
 #: The ancestor-walk bound, from `_get_subject_ancestor_chain(subject_uri, max_hops: int = 5)`.
 ANCESTOR_MAX_HOPS = 5
@@ -282,6 +290,17 @@ def build_path_cypher(max_hops: int) -> str:
     """
 
 
+def _label(name: Any, argument: str) -> str:
+    """A label, which Cypher cannot take as a parameter, checked before it goes into a statement."""
+    if not isinstance(name, str) or not re.fullmatch(LABEL_NAME_PATTERN, name):
+        raise ValueError(f"{argument} is not a label name: {name!r}")
+    return name
+
+
+def _label_set(labels: Sequence[str]) -> tuple[str, ...]:
+    return tuple(sorted(labels))
+
+
 class Neo4jGraph:
     """`MeshGraph` over an injected Neo4j driver."""
 
@@ -302,6 +321,7 @@ class Neo4jGraph:
         domain_registry_cypher: Optional[str] = None,
         service_reads: Sequence[str] = (),
         providers_subject_uri: str | None = None,
+        schema_time_limit_s: float = SCHEMA_TIME_LIMIT_S,
     ) -> None:
         # The schema reads THIS instance lets a service make as itself. Empty by default, so an
         # instance built without it refuses a service everywhere. Only names the SDK lists as
@@ -324,6 +344,7 @@ class Neo4jGraph:
         # signature has no place for it. Engine O relays the person's token to every provider
         # it finds, so it asks for the class its capability is registered on and no other.
         self._providers_subject_uri = providers_subject_uri
+        self._schema_time_limit_s = schema_time_limit_s
         self._closed = False
 
     # ── identity ────────────────────────────────────────────────────────────────────────────
@@ -375,6 +396,28 @@ class Neo4jGraph:
         except Exception as exc:  # noqa: BLE001 — the substrate's failure, whatever shape it takes
             return MeshResult.failed(f"{what}: {type(exc).__name__}: {exc}")
         return MeshResult.answered(rows) if rows else MeshResult.empty()
+
+    def _read_in_time(
+        self, what: str, statements: Sequence[tuple[str, dict[str, Any]]]
+    ) -> tuple[Optional[MeshResult], list[list[dict[str, Any]]]]:
+        """The rows of each statement, read in one transaction that the database stops at the
+        limit; or the result that says why there are none. The detail names the error's type and
+        never its text, which can quote the statement and its values."""
+        if self._driver is None:
+            return MeshResult.unreachable(f"{what}: no Neo4j driver is configured"), []
+        if self._closed:
+            return MeshResult.unreachable(f"{what}: this instance closed its Neo4j driver"), []
+        try:
+            with self._driver.session(default_access_mode="READ") as session:
+                with session.begin_transaction(timeout=self._schema_time_limit_s) as tx:
+                    return None, [[dict(r) for r in tx.run(cypher, **params)]
+                                  for cypher, params in statements]
+        except Exception as exc:  # noqa: BLE001 — the substrate's failure, whatever shape it takes
+            # Neo4j has two codes for this: the limit the client set, and the server's own.
+            if "TransactionTimedOut" in str(getattr(exc, "code", "")):
+                return MeshResult.unreachable(
+                    f"{what}: stopped at its limit of {self._schema_time_limit_s:g} seconds"), []
+            return MeshResult.failed(f"{what}: {type(exc).__name__}"), []
 
     # ── the store itself: no initiator, never raises (SDK 0.9.30) ───────────────────────────
 
@@ -777,3 +820,47 @@ class Neo4jGraph:
             "is_safety_critical: declared but not routed (type now, route later); "
             "ask the safety engine's rule"
         )
+
+    # ── the shape of a domain: a person only, within a time limit (SDK 0.9.38) ──────────────
+
+    def shape(
+        self, initiator: Initiator, *, within: str, touching: Optional[str] = None
+    ) -> MeshResult:
+        """The label sets and links whose nodes all carry `within`; with `touching`, only those
+        around that label. One row, or `empty` when no node carries the labels asked for."""
+        self._require_person(initiator, "graph.shape")
+        w = _label(within, "within")
+        links = "RETURN DISTINCT labels(a) AS source, type(r) AS verb, labels(b) AS target"
+        if touching is None:
+            asked = f"n:`{w}`"
+            around = [f"MATCH (a:`{w}`)-[r]->(b:`{w}`) {links}"]
+        else:
+            t = _label(touching, "touching")
+            asked = f"n:`{w}`:`{t}`"
+            around = [f"MATCH (a:`{w}`:`{t}`)-[r]->(b:`{w}`) {links}",
+                      f"MATCH (a:`{w}`)-[r]->(b:`{w}`:`{t}`) {links}"]
+        ended, read = self._read_in_time("graph.shape", [
+            (f"MATCH ({asked}) RETURN DISTINCT labels(n) AS labels", {}), *((c, {}) for c in around)])
+        if ended is not None:
+            return ended
+        nodes, *found = read
+        if not nodes:
+            return MeshResult.empty()
+        edges = {(_label_set(row["source"]), row["verb"], _label_set(row["target"]))
+                 for rows in found for row in rows}
+        sets = {_label_set(row["labels"]) for row in nodes}
+        sets |= {end for a, _verb, b in edges for end in (a, b)}
+        return MeshResult.answered([{"labels": tuple(sorted(sets)), "links": tuple(sorted(edges))}])
+
+    def labels_of(self, initiator: Initiator, *, within: str, uri: str) -> MeshResult:
+        """The label set of each node in `within` whose `uri` is the one given."""
+        self._require_person(initiator, "graph.labels_of")
+        w = _label(within, "within")
+        if not isinstance(uri, str) or not uri.strip():
+            raise ValueError("uri is blank")
+        ended, read = self._read_in_time("graph.labels_of", [
+            (f"MATCH (n:`{w}` {{uri: $uri}}) RETURN labels(n) AS labels", {"uri": uri})])
+        if ended is not None:
+            return ended
+        rows = [{"labels": _label_set(row["labels"])} for row in read[0]]
+        return MeshResult.answered(rows) if rows else MeshResult.empty()

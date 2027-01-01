@@ -108,6 +108,12 @@ class Hub:
         given = given["input"]
         found = (self.tools.get(given["filters"][0]["values"][0], []) if given.get("filters")
                  else self.assets.get(given["query"], []))
+        for clause in given.get("orFilters") or []:
+            (only,) = clause["and"]
+            assert only["field"] == "platform"
+            found = [f for f in found if any(p in f["entity"]["urn"] for p in only["values"])]
+        if given.get("types"):
+            found = [f for f in found if f["entity"]["type"] in given["types"]]
         return {"searchAcrossEntities": {"searchResults": found[:given["count"]]}}
 
 
@@ -184,6 +190,38 @@ def test_a_cut_answer_says_so(op, monkeypatch):
     conformance.check_mesh_catalogue_truncation_contract(
         op=op, call_over=lambda: held(catalogue(over), PERSON),
         call_under=lambda: held(catalogue(under), PERSON))
+
+
+def test_a_search_is_filtered_by_platform_and_by_type(hub):
+    on_trino, chart = asset("t"), asset("c")
+    on_trino["entity"]["urn"] = ds("t", "trino")
+    chart["entity"].update(urn=CHART, type="CHART")
+    hub.assets["orders"] += [on_trino, chart]
+    unknown = Hub()
+    unknown.faults["search"] = (200, {"errors": [{"message": SECRET_WORDS}], "data": None})
+
+    def search(on=hub, **filters):
+        return lambda: catalogue(on).search(PERSON, "orders", **filters)
+    conformance.check_mesh_catalogue_search_filters_contract(
+        call_all=search(), call_on_platforms=search(platforms=("trino",)),
+        on_platforms_urns={ds("t", "trino")}, call_of_types=search(types=("chart",)),
+        of_types_urns={CHART}, types=("chart",), call_unknown_type=search(unknown, types=("zq",)))
+    assert SECRET_WORDS not in search(unknown, types=("zq",))().detail
+    whole = "urn:li:dataPlatform:trino"
+    assert search(platforms=(whole,))().rows == search(platforms=("trino",))().rows
+
+
+def test_a_search_with_no_filter_sends_none(hub):
+    catalogue(hub).search(PERSON, "orders", limit=4)
+    assert hub.asked == [("search", {"input": {"query": "orders", "start": 0, "count": 5}})]
+
+
+@pytest.mark.parametrize("argument", ["platforms", "types"])
+@pytest.mark.parametrize("bad", ["trino", ("trino", " "), (None,), ("trino", "trino")])
+def test_a_malformed_search_filter_never_reaches_datahub(hub, argument, bad):
+    with pytest.raises(ValueError, match=argument):
+        catalogue(hub).search(PERSON, "orders", **{argument: bad})
+    assert hub.asked == []
 
 
 # -- a read that could not be completed is never `empty` ------------------------------------------

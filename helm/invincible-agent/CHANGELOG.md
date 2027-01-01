@@ -1,5 +1,11 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.108 — not yet cut
+
+**Opened after the 0.4.107 cut (`5ed55665`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.107 section. `Chart.yaml` stays at 0.4.107 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
+
+- **The broker installs SDK v0.9.38 (#1039).** `domainBroker.meshSdkVersion` moves from `v0.9.37` to `v0.9.38` with every engine's pin. It is one value by construction: `tests/test_lock_coherence.py` refuses a broker on another version. No other chart value changes.
+
 ## 0.4.107 — 2026-12-31
 
 **0.4.107 is 0.4.106 (`cbaa2ec9`) plus the 76 merges below, `cbaa2ec9..91377f93`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered this cut PR prepared as a draft on 2026-12-28, and ordered the cut on 2026-12-31, once #1035 had merged and master's CI was green there.

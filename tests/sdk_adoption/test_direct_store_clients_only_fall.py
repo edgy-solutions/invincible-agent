@@ -71,7 +71,9 @@ def test_the_exclusion_list_needs_a_ruling():
     and reviewed, not a quiet side effect of some other PR."""
     assert PROVIDER_ADAPTER_EXCLUSIONS == {
         "agent_fleet/utils/mesh_writers/neo4j_graph.py": {
-            "implements": "MeshGraphWriter", "owed": ("delete_node", "has_node")},
+            "implements": "MeshGraphWriter", "owed": (
+                "delete_links", "delete_node", "delete_node_if_unlinked", "has_node", "linked_sources",
+                "merge_links", "update_records", "write_record")},
         "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
             "implements": "MeshVectorsWriter", "owed": ()},
         "agent_fleet/utils/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},
@@ -122,11 +124,14 @@ def test_every_excluded_file_implements_the_interface_it_names():
     assert not wrong, f"excluded files that do not implement what they name: {wrong}"
 
 
+_ONTOLOGY = {"ask", "construct", "construct_where", "holds_triples", "store_answers"}
+
+
 def test_every_named_interface_declares_something_to_implement():
     """Control for the check above: an interface with no methods would pass any file."""
     for entry in PROVIDER_ADAPTER_EXCLUSIONS.values():
         assert _interface_methods(entry["implements"]), entry["implements"]
-    assert _interface_methods("MeshOntology") == {"ask", "construct"}
+    assert _interface_methods("MeshOntology") == _ONTOLOGY
 
 
 def test_an_interfaces_property_is_asked_of_its_adapter():
@@ -141,15 +146,16 @@ def test_an_interfaces_property_is_asked_of_its_adapter():
 
 
 def test_a_file_with_a_client_and_no_implementing_class_does_not_pass():
-    assert _missing("import requests\nrequests.post(_JENA_ENDPOINT)\n",
-                    "MeshOntology") == {"ask", "construct"}
-    assert _missing("def ask(): ...\ndef construct(): ...\n", "MeshOntology") == {
-        "ask", "construct"}
-    assert _missing("class A:\n    def ask(self): ...\n", "MeshOntology") == {"construct"}
-    assert _missing("class A:\n    def ask(self): ...\nclass B:\n    def construct(self): ...\n",
+    def methods(names, indent="    "):
+        return "".join(f"{indent}def {n}(self): ...\n" for n in sorted(names))
+
+    rest = _ONTOLOGY - {"construct"}
+    assert _missing("import requests\nrequests.post(_JENA_ENDPOINT)\n", "MeshOntology") == _ONTOLOGY
+    assert _missing(methods(_ONTOLOGY, indent=""), "MeshOntology") == _ONTOLOGY
+    assert _missing("class A:\n" + methods(rest), "MeshOntology") == {"construct"}
+    assert _missing("class A:\n" + methods(rest) + "class B:\n" + methods({"construct"}),
                     "MeshOntology") != set()
-    assert _missing("class A:\n    def ask(self): ...\n    def construct(self): ...\n",
-                    "MeshOntology") == set()
+    assert _missing("class A:\n" + methods(_ONTOLOGY), "MeshOntology") == set()
 
 
 def test_a_name_that_is_not_an_sdk_interface_is_refused():
