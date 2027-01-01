@@ -40,5 +40,6 @@ type: application
 # 0.4.104 = 8ea4abf8..b87f9ba7 (25 merges, #845 to #830, the cortex pin among them; the list, the bullets and the known issues are in CHANGELOG.md), cut 2026-12-21.
 # 0.4.105 = acceab4e..8a083a20 (12 merges, #877 to #888, the cortex pin among them; the list, the bullets and the known issues are in CHANGELOG.md), cut 2026-12-23.
 # 0.4.106 = a6a1d81f..78dc9367 (56 merges, #885 to #951, the registrar fix #956 among them; the list, the bullets and the known issues are in CHANGELOG.md), cut 2026-12-24.
-version: 0.4.106
+# 0.4.107 = cbaa2ec9..91377f93 (76 merges, #933 to #1037, #1012's stage times among them, and the cortex-ui pin to 25728b8f (#92); the list, the bullets and the known issues are in CHANGELOG.md), cut 2026-12-31.
+version: 0.4.107
 appVersion: "2026.07.02"
