@@ -75,7 +75,7 @@ OTHER = [dict(verb_iri="mesh:seedCanvas", domains=["PLANNING"], description="", 
 @pytest.fixture(autouse=True)
 def _default_env(monkeypatch):
     monkeypatch.delenv(n.FLAG_ENV, raising=False)
-    monkeypatch.delenv(n.DOMAINS_ENV, raising=False)
+    monkeypatch.delenv(n.FILE_ENV, raising=False)
 
 
 @pytest.fixture(scope="module")
@@ -111,8 +111,74 @@ def test_narrowing_is_off_unless_the_flag_is_set(monkeypatch):
         assert n.enabled() is True, on
 
 
-def test_only_program_finance_is_narrowed_by_default():
-    assert n.narrowed_domains() == frozenset({"PROGRAM_FINANCE"})
+# ---------------------------------------------------------------------------------------------
+# The four lists are read from policy/predicate_narrowing.yaml (the architect, 2027-01-01)
+# ---------------------------------------------------------------------------------------------
+SHIPPED = _REPO / "policy" / n.FILE_NAME
+
+
+def _config_file(tmp_path, monkeypatch, edit):
+    """A copy of the shipped file with `edit` applied to its mapping, named by FILE_ENV."""
+    raw = yaml.safe_load(SHIPPED.read_text(encoding="utf-8"))
+    edit(raw)
+    path = tmp_path / n.FILE_NAME
+    path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    monkeypatch.setenv(n.FILE_ENV, str(path))
+    return path
+
+
+def test_the_shipped_file_is_the_one_read_and_narrows_only_program_finance():
+    assert n._default_path() == SHIPPED.resolve()
+    cfg = n.load_config()
+    assert cfg.domains == frozenset({"PROGRAM_FINANCE"})
+    assert cfg.never_narrows_alone == frozenset({"finCalendarPeriods"})
+    assert len(cfg.neighbours) == 5 and {"on", "the", "which"} <= cfg.stop_words
+
+
+def test_the_image_carries_the_file_where_the_module_looks_for_it():
+    """In the image the module is /app/action_narrowing.py, so the walk up ends at /app/policy/."""
+    dockerfile = (_REPO / ".github" / "docker" / "Dockerfile.agent").read_text(encoding="utf-8")
+    assert f"COPY policy/{n.FILE_NAME} /app/policy/{n.FILE_NAME}" in dockerfile.splitlines()
+
+
+_PLAIN = "what is the burn rate"
+
+
+def test_a_missing_file_narrows_nothing_and_says_so_once(finance, monkeypatch, tmp_path, caplog):
+    assert n.narrow(_PLAIN, finance + OTHER, subject_resolved=True).reason == "phrase"  # control
+    monkeypatch.setenv(n.FILE_ENV, str(tmp_path / "absent.yaml"))
+    with caplog.at_level(logging.WARNING, logger=n.__name__):
+        got = n.narrow(_PLAIN, finance + OTHER, subject_resolved=True)
+    assert (got.reason, got.kept, got.offered) == ("no_config", (), finance + OTHER)
+    lines = [r.getMessage() for r in caplog.records if r.name == n.__name__]
+    assert len(lines) == 1 and "absent.yaml" in lines[0], lines
+
+
+@pytest.mark.parametrize("edit, says", [
+    (lambda r: r.update(extra=1), "expected"),
+    (lambda r: r.pop("neighbours"), "expected"),
+    (lambda r: r.update(domains=[]), "at least one domain"),
+    (lambda r: r.update(stop_words=["a", "on"]), "one string"),
+    (lambda r: r.update(stop_words="a On"), "lowercase"),
+    (lambda r: r["neighbours"][0].update(pair=["finEacCalculation"]), "pair of two"),
+    (lambda r: r["neighbours"][0].update(pair=["finEacCalculation", "finEacCalculation"]), "pair of two"),
+    (lambda r: r["neighbours"][0].pop("why"), "pair of two"),
+    (lambda r: r["never_narrows_alone"][0].pop("why"), "an action and a why"),
+    (lambda r: r.update(never_narrows_alone=["finCalendarPeriods"]), "an action and a why"),
+], ids=["unknown-key", "missing-key", "no-domain", "stop-list", "stop-case", "pair-of-one",
+        "pair-twice", "pair-no-why", "alone-no-why", "alone-bare"])
+def test_an_invalid_file_is_refused_by_name_and_narrows_nothing(finance, monkeypatch, tmp_path, edit, says):
+    path = _config_file(tmp_path, monkeypatch, edit)
+    with pytest.raises(n.ConfigError, match=says) as exc:
+        n.load_config()
+    assert str(path) in str(exc.value)
+    assert n.narrow(_PLAIN, finance + OTHER, subject_resolved=True).reason == "no_config"
+
+
+def test_CONTROL_an_unedited_copy_of_the_file_is_accepted(finance, monkeypatch, tmp_path):
+    _config_file(tmp_path, monkeypatch, lambda r: None)
+    assert n.load_config() == n.load_config(SHIPPED)
+    assert n.narrow(_PLAIN, finance + OTHER, subject_resolved=True).reason == "phrase"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -127,19 +193,18 @@ def test_VAC_belongs_to_finVarianceAtCompletion_alone(finance):
 
 def test_every_finance_action_has_a_neighbour(finance):
     """(5) and (1): with links read both ways plus the declared pairs, none stands alone."""
-    linked = n.links(finance)
+    linked = n.links(finance, n.load_config().neighbours)
     assert sorted(v for v, s in linked.items() if not s) == []
 
 
 def test_every_declared_pair_names_two_registered_actions(finance):
     names = _names(finance)
-    for pair in n.DECLARED_NEIGHBOURS:
+    for pair in n.load_config().neighbours:
         assert pair <= names, f"a declared neighbour is no longer registered: {sorted(pair - names)}"
 
 
-def test_CONTROL_the_four_declared_actions_had_no_link_of_their_own(finance, monkeypatch):
+def test_CONTROL_the_four_declared_actions_had_no_link_of_their_own(finance):
     """Without the declared pairs exactly these four are unlinked: the declaration links them."""
-    monkeypatch.setattr(n, "DECLARED_NEIGHBOURS", frozenset())
     unlinked = {v for v, s in n.links(finance).items() if not s}
     assert unlinked == {"finEacTrend", "finEarnedValueCumulative", "finFlowEacVariance",
                         "finVarianceCandidates"}
@@ -256,10 +321,11 @@ def test_no_other_actions_phrase_sits_inside_a_calendar_phrase(finance):
     """What lets the part check stand in for a whole-question calendar check: were another action's
     phrase inside a calendar phrase, longest match would keep the calendar action alone while the
     part still counted as matched."""
-    alone = {p for r in finance if n.local_name(r["verb_iri"]) in n.NEVER_NARROWS_ALONE for p in n.phrases(r)}
-    assert alone, "NEVER_NARROWS_ALONE names no registered action"
+    never = n.load_config().never_narrows_alone
+    alone = {p for r in finance if n.local_name(r["verb_iri"]) in never for p in n.phrases(r)}
+    assert alone, "never_narrows_alone names no registered action"
     inside = sorted((n.local_name(r["verb_iri"]), p, c) for r in finance
-                    if n.local_name(r["verb_iri"]) not in n.NEVER_NARROWS_ALONE
+                    if n.local_name(r["verb_iri"]) not in never
                     for p in n.phrases(r) for c in alone if f" {p} " in f" {c} ")
     assert inside == [], inside
 
@@ -326,7 +392,8 @@ def test_the_module_imports_nothing_that_could_dispatch():
             mods |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom):
             mods.add((node.module or "").split(".")[0])
-    assert mods == {"__future__", "os", "re", "dataclasses"}, mods
+    # yaml reads policy/predicate_narrowing.yaml; logging says once when it cannot.
+    assert mods == {"__future__", "os", "re", "dataclasses", "logging", "pathlib", "yaml"}, mods
 
 
 def test_narrowing_returns_a_subset_of_the_same_row_objects_in_order():
@@ -551,15 +618,18 @@ def test_CONTROL_without_the_unmatched_part_rule_two_part_questions_lose_an_acti
     assert {f"rev-d:two-{i}" for i in range(1, 6)} | {"multi_part.yaml:mp-F3"} <= lost, sorted(lost)
 
 
-def test_CONTROL_without_the_calendar_rule_a_calendar_phrase_cuts_the_right_action(finance, monkeypatch):
-    monkeypatch.setattr(n, "NEVER_NARROWS_ALONE", frozenset())
+def test_CONTROL_without_the_calendar_rule_a_calendar_phrase_cuts_the_right_action(
+        finance, monkeypatch, tmp_path):
+    _config_file(tmp_path, monkeypatch, lambda r: r.update(never_narrows_alone=[]))
     lost = _lost(finance)
     assert {f"rev-d:cal-{i}" for i in range(1, 7)} <= lost, sorted(lost)
 
 
-def test_CONTROL_without_the_eac_pair_EAC_minus_BAC_loses_finFlowEacVariance(finance, monkeypatch):
-    monkeypatch.setattr(n, "DECLARED_NEIGHBOURS",
-                        n.DECLARED_NEIGHBOURS - {frozenset({"finEacCalculation", "finFlowEacVariance"})})
+def test_CONTROL_without_the_eac_pair_EAC_minus_BAC_loses_finFlowEacVariance(
+        finance, monkeypatch, tmp_path):
+    eac = {"finEacCalculation", "finFlowEacVariance"}
+    _config_file(tmp_path, monkeypatch,
+                 lambda r: r.update(neighbours=[x for x in r["neighbours"] if set(x["pair"]) != eac]))
     lost = _lost(finance)
     assert {"rev-d:eac-1", "rev-d:eac-2"} <= lost, sorted(lost)
     assert any("finFlowEacVariance" in w and "(no name)" in w for w in lost), sorted(lost)
