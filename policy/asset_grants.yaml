@@ -81,6 +81,22 @@ grants:
       silently. No DocumentChunk carries this doc_id (measured 2026-10-08), so
       it is retained, not exercised.
   - subject: alice@example.com
+    kind: document
+    asset: "http://edgy-solutions.com/ontology/mil#dmc-ODMRAD-A-34-10-01-00A-520A-A"
+    granted_by: seed
+    reason: >-
+      Trial grant: alice reads this data module, one of the two the
+      manual-walks trial uses as its manuals (architect, 2027-01-01). Remove
+      when the trial no longer needs a granted reader.
+  - subject: alice@example.com
+    kind: document
+    asset: "http://edgy-solutions.com/ontology/mil#dmc-ODMRAD-A-34-10-01-00A-720A-A"
+    granted_by: seed
+    reason: >-
+      Trial grant: alice reads this data module, one of the two the
+      manual-walks trial uses as its manuals (architect, 2027-01-01). Remove
+      when the trial no longer needs a granted reader.
+  - subject: alice@example.com
     asset: "urn:li:dataset:(urn:li:dataPlatform:s3,ev_fixture,PROD)"
     granted_by: seed
     ratified_by: owner
