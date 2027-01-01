@@ -382,6 +382,35 @@ async def test_an_empty_lookup_and_a_pool_of_shapes_alone_says_what_was_removed(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("found", [None, DATASET], ids=["the-providers-find-nothing", "a-provider-answers"])
+async def test_a_pool_of_shapes_alone_asks_the_instance_providers_first(rig, monkeypatch, found):
+    """rev-c (#1035 at 4ded5041): a pool of one request shape plus a name in `entity_refs`. An empty
+    pool is non-evidence, so the instance providers are asked about the name BEFORE the new reply is
+    given. When they find nothing, the reply names what the rule removed. When one answers, its
+    subject stands and the reply is never given."""
+    seen: list = []
+
+    async def _resolve_instance(identifier, **kw):
+        seen.append(identifier)
+        return found, {}
+    monkeypatch.setattr(rig.eo, "_resolve_instance", _resolve_instance)
+    rig.served = frozenset()
+    rig.pool = [KNOWLEDGE_QUERY]
+    resp = await rig.eo.resolve(rig.eo.ResolveRequest(
+        query="my fuel pump is noisy", domain="DATA_ENGINEERING", domains=["DATA_ENGINEERING"],
+        user_email="bob@example.com", entity_refs=["pump 7"]))
+    assert seen == ["pump 7"]
+    assert rig.baml.offered is None
+    if found is None:
+        assert resp.resolved_uri == "UNKNOWN"
+        assert resp.reasoning == rs.request_shapes_only_msg(resp.excluded)
+        assert [e["uri"] for e in resp.excluded] == [KNOWLEDGE_QUERY]
+    else:
+        assert resp.resolved_uri == DATASET
+        assert "KnowledgeQuery" not in resp.reasoning
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("readable", [False, True])
 async def test_the_reply_names_the_shape_and_never_a_class_the_caller_may_not_read(rig, monkeypatch, readable):
     """saf (12-31): a pool of one request shape and one class the caller may not read. The reply names
