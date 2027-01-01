@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 from src.iagent import gateway
+from tests.figure_store import store_of
 
 READER = "reader@example.test"
 TOPAZ = "http://topaz.test"
@@ -57,52 +58,12 @@ class _Pdp:
         return _Resp({"check": json["object_id"] in self.readable})
 
 
-def _driver(graph, raises=None):
-    """graph: {dm uri: (dm_props | None, [fig_props])}. Answers both the enrichment's query
-    (`uris`) and the route's (`uri`), each in its own row shape."""
-
-    class _Sess:
-        def run(self, cypher, params=None, **kw):
-            if raises:
-                raise raises
-            params = params or kw
-            if "uris" in params:
-                rows = []
-                for u in params["uris"]:
-                    dm, figs = graph.get(u, (None, []))
-                    if not figs:
-                        rows.append({"uri": u, "dm_props": dm, "fig_props": None})
-                    for fp in figs:
-                        rows.append({"uri": u, "dm_props": dm, "fig_props": fp})
-                return iter(rows)
-            dm, figs = graph.get(params["uri"], (None, []))
-            if dm is None:
-                return iter([])
-            if not figs:
-                return iter([{"dm_props": dm, "fig_props": None, "uri": None, "label": None,
-                              "url": None, "rendering_origin": ""}])
-            return iter([{"dm_props": dm, "fig_props": fp, "uri": fp["uri"], "label": fp["uri"],
-                          "url": f"s3://t/{fp['uri']}", "rendering_origin": ""} for fp in figs])
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    class _Drv:
-        def session(self):
-            return _Sess()
-
-    return _Drv()
-
-
 def _dm(uri=DM, src=DM_SRC):
     return {"uri": uri, "source_url": src}
 
 
 def _fig(n, **own):
-    return {"uri": f"fig:{n}", **own}
+    return {"uri": f"fig:{n}", "hasURL": f"s3://t/{n}", **own}
 
 
 def _setup(monkeypatch, graph, pdp, raises=None, topaz=TOPAZ):
@@ -110,7 +71,7 @@ def _setup(monkeypatch, graph, pdp, raises=None, topaz=TOPAZ):
         monkeypatch.setenv("TOPAZ_DIRECTORY_URL", topaz)
     else:
         monkeypatch.delenv("TOPAZ_DIRECTORY_URL", raising=False)
-    monkeypatch.setattr(gateway, "neo4j_driver", _driver(graph, raises))
+    monkeypatch.setattr(gateway, "neo4j_driver", store_of(graph, run_raises=raises))
     monkeypatch.setattr(httpx, "post", pdp)
 
 
@@ -155,6 +116,15 @@ def test_outage_on_second_source_sets_nothing(monkeypatch):
     _setup(monkeypatch, graph, _Pdp({DM_SRC, DM2_SRC}, fail_on=DM2_SRC))
     out = _enrich([DM, DM2])
     assert all("has_figures" not in s for s in out)
+
+
+def test_an_outage_is_the_same_for_a_data_module_that_is_not_in_the_graph(monkeypatch):
+    from fastapi import HTTPException
+    _setup(monkeypatch, {}, _Pdp(fail_on=DM))
+    assert "has_figures" not in _enrich([DM])[0]
+    with pytest.raises(HTTPException) as e:
+        _route(DM)
+    assert e.value.status_code == 503
 
 
 def test_outage_when_directory_unconfigured_sets_nothing(monkeypatch):

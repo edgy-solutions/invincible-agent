@@ -585,6 +585,12 @@ FOLLOWED = {
     ("src/iagent/gateway.py", "_fin_export_recipients_for"): ("src/iagent/gateway.py", "recipients_fn"),
     ("agent_fleet/restate_analyst/grouped_review_workflow.py", "check_can_act"):
         ("agent_fleet/restate_analyst/grouped_review_workflow.py", "_gate_helpers", "_check_can_act"),
+    ("src/iagent/gateway.py", "_readable_figures"): ("src/iagent/figure_reads.py", "_decide"),
+    # The two gates given to the SDK's adapter, which turns a raise into a read that `failed`.
+    # `FigureReads` keeps the exception and `_rows` raises it again, so it leaves the read as it came:
+    # test_figures_are_read_through_their_data_module.py::test_an_outage_of_the_directory_is_raised_whatever_was_asked_for.
+    ("src/iagent/figure_reads.py", "_may_read"): ("src/iagent/figure_reads.py", None),
+    ("src/iagent/figure_reads.py", "_label_gate"): ("src/iagent/figure_reads.py", None),
 }
 
 SOURCES = _tracked()
