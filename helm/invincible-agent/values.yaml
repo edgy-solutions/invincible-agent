@@ -791,6 +791,11 @@ agentFleet:
     # Skip the slots model call when the verb has one spoken slot and the
     # subject step found the one thing the question names (OFF: unset).
     # IAGENT_ROUTING_SKIP_KNOWN_SLOT: "1"
+    # Decide the subject from the name lookup, with no subject model call, when
+    # the question names one thing, the lookup places it in one class that can
+    # be answered, and no other offered class has a verb that takes that class
+    # as a required parameter (OFF: unset).
+    # IAGENT_ROUTING_LOOKUP_BEFORE_SUBJECT: "1"
     # Start the subject's model call beside the intent call (OFF: unset). Only
     # for a model host that answers requests concurrently: on one that takes a
     # call at a time it saves nothing.

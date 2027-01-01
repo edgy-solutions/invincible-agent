@@ -147,11 +147,12 @@ def test_every_preemption_return_is_gated():
         )
 
 
-def test_there_really_are_two_sites():
+def test_there_really_are_three_sites():
     """Non-vacuity: the equality above is satisfied by 0 == 0. The premise of this whole
-    file is that the ruling named one site and there are two."""
-    assert _preemption_returns() == 2, (
-        f"expected 2 preemption returns, found {_preemption_returns()} — if a path was "
+    file is that the ruling named one site and there are two. The third is the lookup before
+    the subject call (IAGENT_ROUTING_LOOKUP_BEFORE_SUBJECT), added deliberately."""
+    assert _preemption_returns() == 3, (
+        f"expected 3 preemption returns, found {_preemption_returns()} — if a path was "
         f"added or removed, the count here is the thing to update deliberately"
     )
 
