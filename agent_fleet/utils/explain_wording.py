@@ -8,8 +8,18 @@ byte-identical to today's."
 
 THE WORDINGS ARE DATA, AND ONLY THE RULED FOUR. Each is matched as whole words, case ignored, anywhere
 in the question. "what's", "what are", "define", "meaning of" and "difference between" are not ruled
-and do not count. A question that uses a ruled wording about a figure ("what is the cost of lot 4")
-counts as explain-type: the rule reads wording, not intent, and what that costs is perf's to measure.
+and do not count.
+
+THE WORDING IS NOT ENOUGH (architect, 2026-12-31, evening, refining the ruling above after perf's
+comparison at ee24f78e): "the universal verb counts only when the question has an explain cue AND
+names no specific instance (no program, lot, dataset or other resolved thing)." F-3 ("what is the
+funding status on" a program) carried the wording, and its list grew from 3 classes to 10. So
+`names_no_instance` is the second half of the rule: it reads what the instance providers said about
+each name the question carries, and is true only when every one of them came back as a plain "nobody
+knows this". A name that resolved, matched more than one thing, or is known in another domain names
+an instance. A lookup that timed out, erred, was refused or found no registry is not a "no": the
+universal verb does not count, and the offered list stays today's. A question that names nothing
+(`entity_refs` empty) names no instance.
 
 Pure and dependency-free, so Engine O imports it under either path and a test imports it bare.
 """
@@ -32,3 +42,16 @@ def is_explain_question(text: object) -> bool:
     """True when the question carries one of the ruled explain wordings."""
     s = str(text or "")
     return any(rule.search(s) for rule in _RULES)
+
+
+#: Keys Engine O's resolver sets when a name is known only outside the asked domains. Either one
+#: means the name is a resolved thing, even though the subject is `None` here.
+KNOWN_ELSEWHERE_KEYS: tuple[str, ...] = ("instance_resolves_out_of_domain", "instance_out_of_domain_unnamed")
+
+
+def nobody_knows(subject: object, provenance: object) -> bool:
+    """True only when one name's lookup is a clean "nobody knows this": no subject, every provider
+    answered with nothing (`instance_match == "empty"`), and the name is not known in another domain."""
+    prov = provenance if isinstance(provenance, dict) else {}
+    return (subject is None and prov.get("instance_match") == "empty"
+            and not any(prov.get(k) for k in KNOWN_ELSEWHERE_KEYS))

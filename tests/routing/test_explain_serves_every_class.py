@@ -40,7 +40,9 @@ _REPO = Path(__file__).resolve().parents[2]
 if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 
-from agent_fleet.utils.explain_wording import EXPLAIN_WORDINGS, is_explain_question  # noqa: E402
+from agent_fleet.utils.explain_wording import (  # noqa: E402
+    EXPLAIN_WORDINGS, KNOWN_ELSEWHERE_KEYS, is_explain_question, nobody_knows,
+)
 from agent_fleet.utils.mesh_graph import (  # noqa: E402
     CLASSES_WITH_A_VERB_CYPHER,
     CLASSES_WITH_A_VERB_FOR_EXPLAIN_CYPHER,
@@ -510,20 +512,130 @@ async def test_a_mixed_pool_offers_todays_class_first_then_the_universal_verbs(r
     assert _removed(resp) == {OTHER: ("removed", "no_verb_in_scope")}
 
 
+@pytest.fixture
+def nobody(rig, monkeypatch):
+    """A provider that knows no name: every lookup is a clean "nobody knows this"."""
+    seen: list = []
+
+    async def _resolve_instance(identifier, **kw):
+        seen.append(identifier)
+        return None, {"instance_match": "empty"}
+    monkeypatch.setattr(rig.eo, "_resolve_instance", _resolve_instance)
+    return seen
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("pool", [
     [FAILURE_RECORD, OTHER, COMPONENT],
     [FAILURE_RECORD, COMPONENT],
 ], ids=["a-class-dropped", "none-dropped"])
-async def test_an_added_class_recalled_first_does_not_let_a_provider_decide(rig, explain_reads, phone_book, pool):
+async def test_an_added_class_recalled_first_does_not_let_a_provider_decide(rig, explain_reads, nobody, pool):
     """rev-c's rig run: at 9b6f8b39 this question never reached the model and its subject was the
-    provider's SafetyCriticalItem. The model is asked, as it is today, and the provider is not."""
+    provider's SafetyCriticalItem. Here nobody knows the loom, so the universal verb counts and its
+    class is added after today's. The model is asked, as it is today. The provider is asked once, by
+    the instance check, and its "no" decides nothing."""
     rig.pool = pool
     rig.explain_served = frozenset({FAILURE_RECORD})
     resp = await rig.run(LOOM_EXPLAIN, entity_refs=["wiring loom"])
-    assert phone_book == []
+    assert nobody == ["wiring loom"]
+    assert explain_reads == [["SUSTAINMENT"]]
     assert rig.baml.offered == [COMPONENT, FAILURE_RECORD]
     assert resp.resolved_uri == COMPONENT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pool", [
+    [FAILURE_RECORD, OTHER, COMPONENT],
+    [FAILURE_RECORD, COMPONENT],
+], ids=["a-class-dropped", "none-dropped"])
+async def test_an_explain_question_that_names_a_resolved_thing_gets_todays_list(rig, explain_reads, phone_book, pool):
+    """F-3's shape (architect, 2026-12-31, evening): the wording is explain-type, but the loom
+    resolves, so the question names a specific instance. The universal verb is never asked, and the
+    list is today's. The model still chooses the subject."""
+    rig.pool = pool
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    resp = await rig.run(LOOM_EXPLAIN, entity_refs=["wiring loom"])
+    assert phone_book == ["wiring loom"]
+    assert explain_reads == []
+    assert rig.baml.offered == [COMPONENT]
+    assert resp.resolved_uri == COMPONENT
+
+
+_NOT_A_NO = [
+    ("resolved", SCI, {"instance_match": "exact"}),
+    ("ambiguous", None, {"instance_match": "ambiguous_in_domain"}),
+    ("known-elsewhere-named", None, {"instance_match": "empty", "instance_resolves_out_of_domain": True}),
+    ("known-elsewhere-unnamed", None, {"instance_match": "empty", "instance_out_of_domain_unnamed": "not_entitled"}),
+    ("timeout", None, {"instance_match": "timeout"}),
+    ("error", None, {"instance_match": "error"}),
+    ("no-registry", None, {"instance_match": "registry_unavailable"}),
+    ("no-providers", None, {"instance_match": "no_providers"}),
+    ("session-expired", None, {"instance_match": "session_expired"}),
+    ("no-outcome", None, {}),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("subject,prov", [(s, p) for _, s, p in _NOT_A_NO], ids=[i for i, _, _ in _NOT_A_NO])
+async def test_only_a_clean_nobody_knows_lets_the_universal_verb_count(rig, explain_reads, monkeypatch, subject, prov):
+    """Anything but a clean "no" keeps today's list: a name that resolved, is ambiguous or is known in
+    another domain names an instance, and a lookup that failed has not said it names none."""
+    async def _resolve_instance(identifier, **kw):
+        return subject, dict(prov)
+    monkeypatch.setattr(rig.eo, "_resolve_instance", _resolve_instance)
+    rig.pool = [FAILURE_RECORD, COMPONENT]
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    await rig.run(LOOM_EXPLAIN, entity_refs=["wiring loom"])
+    assert explain_reads == []
+    assert rig.baml.offered == [COMPONENT]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("names,resolves,asked,widened", [
+    (["pump 7", "wiring loom"], {"wiring loom"}, ["pump 7", "wiring loom"], False),
+    (["wiring loom", "pump 7"], {"wiring loom"}, ["wiring loom"], False),
+    (["pump 7", "valve 3"], set(), ["pump 7", "valve 3"], True),
+], ids=["the-second-resolves", "the-first-resolves-and-ends-the-check", "neither-resolves"])
+async def test_every_name_must_be_a_no(rig, explain_reads, monkeypatch, names, resolves, asked, widened):
+    seen: list = []
+
+    async def _resolve_instance(identifier, **kw):
+        seen.append(identifier)
+        return (SCI, {"instance_match": "exact"}) if identifier in resolves else (None, {"instance_match": "empty"})
+    monkeypatch.setattr(rig.eo, "_resolve_instance", _resolve_instance)
+    rig.pool = [FAILURE_RECORD, COMPONENT]
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    await rig.run(LOOM_EXPLAIN, entity_refs=names)
+    assert seen == asked
+    assert rig.baml.offered == ([COMPONENT, FAILURE_RECORD] if widened else [COMPONENT])
+
+
+@pytest.mark.asyncio
+async def test_a_question_that_names_nothing_asks_no_provider(rig, explain_reads, phone_book):
+    """X-1's and X-3's shape with no name at all: nothing to look up, so the universal verb counts."""
+    rig.pool = [FAILURE_RECORD, COMPONENT]
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    await rig.run("what is a failure record?")
+    assert phone_book == []
+    assert rig.baml.offered == [COMPONENT, FAILURE_RECORD]
+
+
+@pytest.mark.parametrize("subject,prov,expected", [
+    (None, {"instance_match": "empty"}, True),
+    (None, {"instance_match": "empty", "instance_out_of_domain_demoted": [{"n_candidates": 1}]}, True),
+    *[(s, p, False) for _, s, p in _NOT_A_NO],
+    (None, None, False),
+], ids=["a-clean-no", "demoted-but-resolving-nowhere", *[i for i, _, _ in _NOT_A_NO], "no-provenance"])
+def test_nobody_knows_is_true_only_for_a_clean_no(subject, prov, expected):
+    """A weak hit demoted from another domain that resolves nowhere is still a "no": only the shadow
+    decision's keys say the name is known elsewhere."""
+    assert nobody_knows(subject, prov) is expected
+
+
+def test_the_known_elsewhere_keys_are_the_ones_engine_o_sets():
+    src = (_REPO / "agent_fleet" / "ontology_service" / "main.py").read_text(encoding="utf-8")
+    for key in KNOWN_ELSEWHERE_KEYS:
+        assert f'provenance["{key}"]' in src, key
 
 
 @pytest.mark.asyncio
@@ -541,13 +653,15 @@ async def test_control_the_plain_wording_reaches_the_model_as_today(rig, explain
 
 @pytest.mark.asyncio
 async def test_control_a_verbless_class_first_lets_the_provider_decide(rig, explain_reads, phone_book):
-    """The instrument can see the difference: when the only offered class carries no verb here (no
-    class is served today and no verb declares an input), the provider is asked and its answer is
-    the subject. The model is never asked."""
+    """The instrument can see the difference: when no class in the pool is served today and no verb
+    declares an input, the provider's answer is the subject and the model is never asked. The loom
+    resolves, so the universal verb does not count. The provider is asked ONCE: the fan-out after
+    the gate reads the instance check's answer rather than asking about the same name again."""
     rig.pool = [FAILURE_RECORD]
     rig.explain_served = frozenset({FAILURE_RECORD})
     resp = await rig.run(LOOM_EXPLAIN, entity_refs=["wiring loom"])
     assert phone_book == ["wiring loom"]
+    assert explain_reads == []
     assert rig.baml.offered is None
     assert resp.resolved_uri == SCI
 

@@ -564,8 +564,10 @@ except ImportError:  # pragma: no cover - import path differs by runtime
 # Whether a question is explain-type, by rule on its wording (architect, 2026-12-31). Pure.
 try:
     from utils.explain_wording import is_explain_question as _is_explain_question  # type: ignore[no-redef]
+    from utils.explain_wording import nobody_knows as _nobody_knows  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.utils.explain_wording import is_explain_question as _is_explain_question
+    from agent_fleet.utils.explain_wording import nobody_knows as _nobody_knows
 # A failed read or call: a fixed reason to the caller, type and hash to the log, never its message.
 try:
     from utils.failure_text import (  # type: ignore[no-redef]
@@ -4744,6 +4746,9 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
     _input_declared_trace: dict | None = None
     _admission_trace: dict | None = None
     _unadmitted: list[dict] = []
+    # What the instance providers said about each name, when the explain check below asked them.
+    # The fan-out after the gate reads it rather than asking about the same name twice.
+    _names_looked_up: dict[str, tuple] = {}
     if candidates:
         # include_referents=True IS THE GATE'S QUESTION AND IS PASSED EXPLICITLY, not defaulted.
         # "May the resolver OFFER this class?" — a declared mesh:ResolvableReferent is groundable
@@ -4770,7 +4775,25 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
         # "describe"). Every other question takes the line above alone, so its offered list is
         # today's. Asked only when the lookup answered: an empty lookup still means "do not filter".
         _explain_served: frozenset = frozenset()
+        # AND THE QUESTION NAMES NO SPECIFIC INSTANCE (architect, 2026-12-31, evening, after F-3's
+        # list grew from 3 to 10 on "what is the funding status on" a program). Each name the
+        # question carries is looked up first, with the same arguments the fan-out below uses. The
+        # universal verb counts only when every one is a clean "nobody knows this"; a name that
+        # resolved, is ambiguous or is known elsewhere, or a lookup that failed, leaves today's list.
+        # A question with no names asks nobody. The first name that is not a "no" ends the check.
+        _names_no_instance = False
         if _lookup_answered and _is_explain_question(request.query):
+            _names_no_instance = True
+            for _ref in request.entity_refs or ():
+                _names_looked_up[_ref] = await _resolve_instance(
+                    identifier=_ref, query=request.query,
+                    asked_domains=request.domains or ([request.domain] if request.domain else []),
+                    user_email=request.user_email, entitled_domains=list(request.domains or []),
+                )
+                if not _nobody_knows(*_names_looked_up[_ref]):
+                    _names_no_instance = False
+                    break
+        if _names_no_instance:
             _explain_served = await _served_class_uris_for_explain(
                 request.domains or ([request.domain] if request.domain else []))
             # The universal verb serves every class in the graph, request shapes included. The
@@ -4962,7 +4985,8 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
 
     if _recall_is_non_evidence and request.entity_refs:
         for entity_ref in request.entity_refs:
-            instance_subject, instance_provenance = await _resolve_instance(
+            # The explain check above may have asked already, with these same arguments.
+            instance_subject, instance_provenance = _names_looked_up.get(entity_ref) or await _resolve_instance(
                 identifier=entity_ref, query=request.query,
                 asked_domains=request.domains or ([request.domain] if request.domain else []),
                 user_email=request.user_email, entitled_domains=list(request.domains or []),
