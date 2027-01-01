@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import pytest
 from iagent_mesh.interfaces import Initiator
+from neo4j.exceptions import ServiceUnavailable
 
 from src.iagent import promotion, provenance
-from src.iagent.promotion_stores import Neo4jIngestGraph
+from src.iagent.promotion_stores import (IngestGraphFailed, IngestGraphUnreachable,
+                                         Neo4jIngestGraph)
+from tests.link_graph_double import LinkGraph
 
 HEX = "ab" * 32
 INGEST_ID = "sha256:" + HEX
@@ -132,76 +135,92 @@ def test_a_REPLAY_with_the_recorded_edits_applies_them_again():
 
 # -- the store ----------------------------------------------------------------------------------
 
-class Rec:
-    def __init__(self, notice=1, deleted=1):
-        self.statements, self.notice, self.deleted = [], notice, deleted
+OTHER_NOTICE = "sha256:" + "cd" * 32
 
-    def session(self):
-        return self
 
-    def __enter__(self):
-        return self
+class Rec(LinkGraph):
+    """The notice and its three parts; M-1 is also on another notice, and every part and the
+    notice's own ingest id appear once more in another domain."""
 
-    def __exit__(self, *exc):
-        return False
+    def __init__(self, notice=True, linked=("M-1", "M-2", "M-3")):
+        super().__init__()
+        self.notices = {}
+        for domain, ingest_id in (("SUSTAINMENT", INGEST_ID), ("SUSTAINMENT", OTHER_NOTICE),
+                                  ("FINANCE", INGEST_ID)):
+            if notice or ingest_id != INGEST_ID:
+                self.notices[domain, ingest_id] = self.add(
+                    "SustainmentNotice", domain, provenance_ingest_id=ingest_id)
+        for domain in ("SUSTAINMENT", "FINANCE"):
+            for mpn in ("M-1", "M-2", "M-3"):
+                part = self.add("Component", domain, mpn=mpn)
+                if notice and mpn in linked:
+                    self.link(part, "SUBJECT_TO", self.notices[domain, INGEST_ID])
+                if mpn == "M-1":
+                    self.link(part, "SUBJECT_TO", self.notices["SUSTAINMENT", OTHER_NOTICE])
 
-    def run(self, cypher, **params):
-        self.statements.append((cypher, params))
-        n = self.deleted if ("DELETE" in cypher or "MERGE" in cypher) else self.notice
-        return type("R", (), {"single": lambda _s: {"n": n}})()
+    def parts(self, domain="SUSTAINMENT", ingest_id=INGEST_ID):
+        """`{mpn: link properties}` of one notice."""
+        notice = self.notices[domain, ingest_id]
+        return {x["from"]["props"]["mpn"]: x["props"] for x in self.links if x["to"] is notice}
+
+    def rest(self):
+        """Everything no row edit of this notice may change."""
+        return (self.parts("FINANCE"), sorted(x["from"]["props"]["mpn"] for x in self.links
+                if x["to"] is self.notices["SUSTAINMENT", OTHER_NOTICE]))
 
 
 def _store(rec):
-    return Neo4jIngestGraph(driver=rec, initiator=Initiator(subject="bob", kind="person"),
-                            writer_factory=lambda **kw: object())
+    """The real writer, over the graph above."""
+    return Neo4jIngestGraph(driver=rec, initiator=Initiator(subject="bob", kind="person"))
 
 
 def _apply(rec, edits, domain="SUSTAINMENT"):
     return _store(rec).apply_row_edits(INGEST_ID, edits, domain=domain, record_id="rec-1")
 
 
-def test_the_DELETE_statement_scopes_the_notice_and_deletes_only_the_edge():
+def test_a_DELETED_edit_removes_this_notices_edge_and_nothing_else():
     rec = Rec()
-    out = _apply(rec, DELETED)
-    deletes = [(c, p) for c, p in rec.statements if "DELETE" in c]
-    assert len(deletes) == 2 and out["deleted"] == 2
-    for cypher, params in deletes:
-        assert "provenance_ingest_id = $ingest_id" in cypher
-        assert "DELETE r" in cypher and "DETACH" not in cypher and "DELETE c" not in cypher
-        assert "DELETE n" not in cypher
-        assert params["ingest_id"] == INGEST_ID
-    assert [p["mpn"] for _, p in deletes] == ["M-1", "M-2"]
+    nodes, rest = list(rec.nodes), rec.rest()
+    assert _apply(rec, DELETED) == {"deleted": 2, "corrected": 0, "added": 0, "not_applied": []}
+    assert list(rec.parts()) == ["M-3"]
+    assert rec.nodes == nodes and rec.rest() == rest
 
 
 def test_a_CORRECTED_edit_rewrites_the_edge_as_steward_corrected():
     rec = Rec()
+    rest = rec.rest()
     out = _apply(rec, [CORRECTED])
-    assert out["corrected"] == 1
-    writes = [(c, p) for c, p in rec.statements if "MERGE" in c]
-    assert len(writes) == 1
-    cypher, params = writes[0]
-    assert params["obtained_via"] == "steward-corrected"
-    assert params["extracted_value"] == "M-3" and params["corrected_by"] == "bob"
-    assert params["mpn"] == "M-3A" and params["record_id"] == "rec-1"
-    assert "r.extracted_value" in cypher and "r.corrected_by" in cypher
-    deletes = [p for c, p in rec.statements if "DELETE r" in c]
-    assert deletes and deletes[0]["mpn"] == "M-3"
+    assert out == {"deleted": 0, "corrected": 1, "added": 0, "not_applied": []}
+    assert rec.parts() == {"M-1": {}, "M-2": {}, "M-3A": {
+        "obtained_via": "steward-corrected", "corrected_by": "bob", "extracted_value": "M-3",
+        "evidence": "page 2", "record_id": "rec-1"}}
+    made, = [n for n in rec.nodes if n["props"].get("mpn") == "M-3A"]
+    assert made["labels"] == {"Component", "SUSTAINMENT"}
+    assert rec.rest() == rest
 
 
 def test_an_ADDED_edit_writes_the_edge_and_deletes_nothing():
     rec = Rec()
-    out = _apply(rec, [ADDED])
-    assert out["added"] == 1
-    assert not [c for c, _ in rec.statements if "DELETE" in c]
-    params = [p for c, p in rec.statements if "MERGE" in c][0]
-    assert params["mpn"] == "M-9" and params["disposition"] == "affected"
+    assert _apply(rec, [ADDED])["added"] == 1
+    assert rec.parts() == {"M-1": {}, "M-2": {}, "M-3": {}, "M-9": {
+        "obtained_via": "steward-corrected", "corrected_by": "bob", "evidence": "page 3",
+        "record_id": "rec-1", "disposition": "affected", "reason": "missed"}}
+
+
+def test_the_same_edits_again_change_nothing_more():
+    rec = Rec()
+    _apply(rec, DELETED + [CORRECTED, ADDED])
+    parts, nodes = rec.parts(), len(rec.nodes)
+    assert _apply(rec, DELETED + [CORRECTED, ADDED]) == {
+        "deleted": 0, "corrected": 1, "added": 1, "not_applied": []}
+    assert rec.parts() == parts and len(rec.nodes) == nodes
 
 
 def test_a_HEADER_edit_is_not_applied_and_issues_no_statement():
     rec = Rec()
     out = _apply(rec, [HEADER])
     assert out["not_applied"] == ["pcn_number"]
-    assert rec.statements == []
+    assert rec.queries == []
 
 
 @pytest.mark.parametrize("bad", ["sustainment", "A B", "X) DETACH DELETE (c", "", "1ABC"])
@@ -209,18 +228,44 @@ def test_a_bad_domain_raises_before_any_statement(bad):
     rec = Rec()
     with pytest.raises(ValueError):
         _apply(rec, DELETED, domain=bad)
-    assert rec.statements == []
+    assert rec.queries == []
 
 
 def test_no_matching_notice_raises_rather_than_succeeding_silently():
-    rec = Rec(notice=0)
-    with pytest.raises(RuntimeError):
-        _apply(rec, DELETED)
-    assert not [c for c, _ in rec.statements if "DELETE" in c]
+    rec = Rec(notice=False)
+    links, nodes = list(rec.links), list(rec.nodes)
+    with pytest.raises(RuntimeError, match="the row edits cannot be applied"):
+        _apply(rec, DELETED + [ADDED])
+    assert rec.links == links and rec.nodes == nodes and len(rec.queries) == 1
 
 
 def test_zero_matched_edges_is_a_converged_no_op():
-    assert _apply(Rec(deleted=0), DELETED)["deleted"] == 0
+    assert _apply(Rec(linked=()), DELETED)["deleted"] == 0
+
+
+@pytest.mark.parametrize("raised,kind", [
+    (ServiceUnavailable("bolt://graph.internal:7687 refused"), IngestGraphUnreachable),
+    (ValueError("row held M-77"), IngestGraphFailed)])
+def test_a_graph_that_fails_names_which_way_and_never_the_drivers_words(raised, kind):
+    """A refused promotion prints this error's type and text."""
+    rec = Rec()
+    rec.raises = raised
+    with pytest.raises(kind) as ei:
+        _apply(rec, DELETED)
+    assert type(raised).__name__ in str(ei.value) and "sha8=" in str(ei.value)
+    assert str(raised) not in str(ei.value)
+
+
+def test_an_edit_that_fails_part_way_raises_and_the_ones_after_it_are_not_made():
+    class FailsOnMerge(Rec):
+        def run(self, cypher, **params):
+            self.raises = ValueError("no") if "MERGE" in cypher else None
+            return super().run(cypher, **params)
+
+    rec = FailsOnMerge()
+    with pytest.raises(IngestGraphFailed, match="edge write"):
+        _apply(rec, [DELETED[0], ADDED, DELETED[1]])
+    assert list(rec.parts()) == ["M-2", "M-3"]
 
 
 # ── THE EDGE CARRIES THE EDIT'S OWN RUNG (architect 2026-10-23, item 2) ─────────────────────────
@@ -229,7 +274,7 @@ def test_zero_matched_edges_is_a_converged_no_op():
 # below uses a rung OTHER than steward-corrected, or the old literal would pass it.
 
 def _writes(rec):
-    return [p for c, p in rec.statements if "MERGE" in c]
+    return [p["props"] for c, p in rec.queries if "MERGE" in c]
 
 
 def test_an_ADDED_edit_lands_as_its_own_rung_not_as_steward_corrected():
@@ -254,7 +299,7 @@ def test_a_written_edit_off_the_ladder_is_refused_before_any_statement(edit, bad
     rec = Rec()
     with pytest.raises(ValueError, match="obtained_via"):
         _apply(rec, DELETED + [{**edit, "obtained_via": bad}])
-    assert rec.statements == []          # not even the deletes ahead of it in the batch
+    assert rec.queries == []          # not even the deletes ahead of it in the batch
 
 
 def test_a_written_edit_with_no_obtained_via_key_is_refused():
@@ -262,7 +307,7 @@ def test_a_written_edit_with_no_obtained_via_key_is_refused():
     edit = {k: v for k, v in ADDED.items() if k != "obtained_via"}
     with pytest.raises(ValueError, match="obtained_via"):
         _apply(rec, [edit])
-    assert rec.statements == []
+    assert rec.queries == []
 
 
 def test_a_DELETED_edit_needs_no_rung():

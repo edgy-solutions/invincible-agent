@@ -13,9 +13,11 @@ import json
 
 import pytest
 from iagent_mesh.interfaces import Initiator
+from neo4j.exceptions import ServiceUnavailable
 
 from src.iagent import promotion
-from src.iagent.promotion_stores import Neo4jIngestGraph
+from src.iagent.promotion_stores import IngestGraphUnreachable, Neo4jIngestGraph
+from tests.link_graph_double import LinkGraph
 
 HEX = "ab" * 32
 INGEST_ID = "sha256:" + HEX
@@ -235,55 +237,66 @@ def test_the_TYC_shape_26_reviewed_16_stale_10_deleted_leaves_16():
 
 # -- the store ----------------------------------------------------------------------------------
 
-class Rec:
-    def __init__(self, mpn_row=None, n=1):
-        self.statements, self.mpn_row, self.n = [], mpn_row, n
-
-    def session(self):
-        return self
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def run(self, cypher, **params):
-        self.statements.append((cypher, params))
-        row = self.mpn_row if "collect(c.mpn)" in cypher else {"n": self.n}
-        return type("R", (), {"single": lambda _s: row})()
+def _rec(*mpns, notice=True):
+    """This notice with `mpns`, and another notice that holds part A too."""
+    rec = LinkGraph()
+    rec.other = rec.add("SustainmentNotice", "SUSTAINMENT", provenance_ingest_id=EARLIER[0])
+    rec.link(rec.add("Component", "SUSTAINMENT", mpn="A"), "SUBJECT_TO", rec.other)
+    if notice:
+        mine = rec.add("SustainmentNotice", "SUSTAINMENT", provenance_ingest_id=INGEST_ID)
+        for mpn in mpns:
+            found = rec.find("Component:SUSTAINMENT", lambda p, m=mpn: p["mpn"] == m)
+            rec.link(found[0] if found else rec.add("Component", "SUSTAINMENT", mpn=mpn),
+                     "SUBJECT_TO", mine)
+    return rec
 
 
 def _store(rec):
-    return Neo4jIngestGraph(driver=rec, initiator=Initiator(subject="bob", kind="person"),
-                            writer_factory=lambda **kw: object())
+    """The real writer, over the graph above."""
+    return Neo4jIngestGraph(driver=rec, initiator=Initiator(subject="bob", kind="person"))
 
 
-def test_remove_notice_edges_scopes_by_ingest_id_and_deletes_only_the_relationship():
-    rec = Rec(n=2)
+def test_remove_notice_edges_takes_only_this_notices_edges_and_no_node():
+    rec = _rec("A", "B", "C")
+    nodes = list(rec.nodes)
     assert _store(rec).remove_notice_edges(INGEST_ID, ["A", "B"], domain="SUSTAINMENT") == 2
-    (cypher, params), = rec.statements
-    assert "n.provenance_ingest_id = $ingest_id" in cypher
-    assert "DELETE r" in cypher and "DETACH" not in cypher
-    assert "DELETE c" not in cypher and "DELETE n" not in cypher
-    assert params == {"mpns": ["A", "B"], "ingest_id": INGEST_ID}
+    assert [(x["from"]["props"]["mpn"], x["to"]["props"]["provenance_ingest_id"])
+            for x in rec.links] == [("A", EARLIER[0]), ("C", INGEST_ID)]
+    assert rec.nodes == nodes
+    assert _store(rec).remove_notice_edges(INGEST_ID, ["A", "B"], domain="SUSTAINMENT") == 0
 
 
 def test_remove_notice_edges_with_no_mpns_runs_nothing_and_a_bad_domain_raises_first():
-    rec = Rec()
+    rec = _rec("A")
     assert _store(rec).remove_notice_edges(INGEST_ID, [], domain="SUSTAINMENT") == 0
     with pytest.raises(ValueError):
         _store(rec).remove_notice_edges(INGEST_ID, ["A"], domain="x) DETACH DELETE (c")
     with pytest.raises(ValueError):
         _store(rec).notice_mpns(INGEST_ID, domain="sustainment")
-    assert rec.statements == []
+    assert rec.queries == []
 
 
 def test_notice_mpns_is_a_read_answering_none_for_no_notice_and_the_exact_values_otherwise():
-    assert _store(Rec({"notices": 0, "mpns": []})).notice_mpns(INGEST_ID, domain="SUSTAINMENT") is None
-    assert _store(Rec({"notices": 1, "mpns": []})).notice_mpns(INGEST_ID, domain="SUSTAINMENT") == []
-    rec = Rec({"notices": 1, "mpns": [" X", "Y"]})
-    assert _store(rec).notice_mpns(INGEST_ID, domain="SUSTAINMENT") == [" X", "Y"]
-    cypher, params = rec.statements[0]
-    assert "DELETE" not in cypher and "MERGE" not in cypher and "SET " not in cypher
-    assert "provenance_ingest_id = $ingest_id" in cypher and params == {"ingest_id": INGEST_ID}
+    def read(rec):
+        return _store(rec).notice_mpns(INGEST_ID, domain="SUSTAINMENT")
+
+    assert read(_rec(notice=False)) is None
+    assert read(_rec()) == []
+    rec = _rec(" X", "Y")
+    nodes, links = list(rec.nodes), list(rec.links)
+    assert read(rec) == [" X", "Y"]
+    assert (rec.nodes, rec.links) == (nodes, links)
+
+
+def test_a_part_on_two_notices_of_one_ingest_is_read_once():
+    rec = _rec("A")
+    twin = rec.add("SustainmentNotice", "SUSTAINMENT", provenance_ingest_id=INGEST_ID)
+    rec.link(rec.find("Component", lambda p: p["mpn"] == "A")[0], "SUBJECT_TO", twin)
+    assert _store(rec).notice_mpns(INGEST_ID, domain="SUSTAINMENT") == ["A"]
+
+
+def test_a_notice_that_cannot_be_read_raises_and_is_never_no_notice():
+    rec = _rec("A")
+    rec.raises = ServiceUnavailable("down")
+    with pytest.raises(IngestGraphUnreachable):
+        _store(rec).notice_mpns(INGEST_ID, domain="SUSTAINMENT")

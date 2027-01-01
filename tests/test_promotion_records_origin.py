@@ -14,7 +14,7 @@ import importlib.util
 from pathlib import Path
 
 import pytest
-from iagent_mesh.interfaces import Initiator, MeshWriteResult
+from iagent_mesh.interfaces import Initiator, MeshResult, MeshWriteResult
 from iagent_mesh.systems_of_record import Origin
 
 from src.iagent import promotion, promotion_stores
@@ -117,8 +117,6 @@ class _Session:
             row = {"n": 1 if node is not None else 0}
         elif cypher == promotion_stores._ORIGIN_RUNG_CYPHER:
             row = None if node is None else {"rung": node.get("origin_resolved_by")}
-        elif cypher == promotion_stores._NOTICE_MPNS_CYPHER.format(domain="SUSTAINMENT"):
-            row = {"notices": 0, "mpns": []}      # no notice node: nothing to reconcile
         else:  # pragma: no cover
             raise AssertionError(cypher)
         return type("R", (), {"single": lambda _self: row})()
@@ -141,6 +139,9 @@ class _Writer:
         if self.result.outcome == "written":
             self.s.nodes[id].update(payload)       # MERGE ... SET n += props
         return self.result
+
+    def linked_sources(self, initiator, **_kw):    # no notice node: nothing to reconcile
+        return MeshResult.answered([{"targets": 0, "sources": []}])
 
 
 def _home(nodes, result=None):

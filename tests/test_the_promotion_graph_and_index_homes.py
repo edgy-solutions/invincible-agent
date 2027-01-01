@@ -57,10 +57,7 @@ class _Session:
 
     def run(self, cypher, **params):
         self._d.reads.append((cypher, params))
-        if cypher == promotion_stores._DELETE_BARE_NODE_CYPHER:
-            self._d.log.append("node_delete_bare")
-        else:
-            self._d.log.append("node_read")
+        self._d.log.append("node_read")
         row = None if self._d.node_count is None else {"n": self._d.node_count}
         return type("R", (), {"single": lambda _self: row})()
 
@@ -86,6 +83,7 @@ class _Writer:
         self.delete_result = MeshWriteResult.written()
         self.has_result = MeshResult.empty()
         self.write_node_result = MeshWriteResult.written()
+        self.bare_result = MeshWriteResult.written(count=1)
 
     def write_edge(self, initiator, *, identity, payload):
         self.calls.append(("write", initiator, identity, payload))
@@ -106,6 +104,11 @@ class _Writer:
         self.calls.append(("delete", initiator, identity_filter, None))
         self.log.append("delete")
         return self.delete_result
+
+    def delete_node_if_unlinked(self, initiator, *, label, id):
+        self.calls.append(("delete_bare", initiator, label, id))
+        self.log.append("node_delete_bare")
+        return self.bare_result
 
 
 @pytest.fixture
@@ -258,19 +261,15 @@ def test_create_node_raises_naming_the_outcome_when_write_node_did_not_APPLY(hom
         graph.create_node(INGEST_ID, **CREATE_KW)
 
 
-def test_promotion_stores_contains_no_raw_MERGE_for_the_ingest_node():
-    """SEAL: node creation goes through the SDK writer's `write_node`, never a raw driver MERGE.
+def test_promotion_stores_contains_no_raw_graph_write():
+    """SEAL: every graph write goes through the SDK writer, never a raw driver MERGE or DELETE.
     A literal grep, not a parse -- the thing this guards against is exactly a stray Cypher
     string, which a parse-based check could miss as readily as the thing it is checking for."""
     src = (REPO / "src" / "iagent" / "promotion_stores.py").read_text(encoding="utf-8")
-    # `apply_row_edits` MERGEs a notice's Component and its SUBJECT_TO edge (row edits, ruled
-    # 2026-10-20); those are not the ingest node. Every OTHER MERGE line is still refused.
-    stray = [ln for ln in src.splitlines() if "MERGE" in ln
-             and "Component:{domain}" not in ln and "[r:SUBJECT_TO]" not in ln
-             and "apply_row_edits" not in ln and "MERGE or" not in ln]
+    stray = [ln for ln in src.splitlines() if re.search(r"\bMERGE\b|\bDELETE\b", ln)]
     assert not stray, (
-        "a raw MERGE reappeared in promotion_stores.py -- the ingest node must be created "
-        "through Neo4jGraphWriter.write_node (SDK v0.9.6), not a raw driver write")
+        "a raw MERGE or DELETE reappeared in promotion_stores.py -- its graph writes go through "
+        "Neo4jGraphWriter, not a raw driver write")
 
 
 # ── THE GRAPH: the rejection sweep ────────────────────────────────────────────────────────────
@@ -280,10 +279,9 @@ def test_the_sweep_COUNTS_then_DELETES_then_BARE_NODE_DELETES_then_REREADS(home)
     writer.has_result = MeshResult.answered([{"k": 1}, {"k": 2}, {"k": 3}])
     assert graph.delete_carrying(INGEST_ID) == 3
     assert log == ["has", "delete", "node_delete_bare", "node_read"]
-    assert [c[2] for c in writer.calls] == [EdgeIdentityFilter(key=INGEST_ID)] * 2
+    assert [c[2] for c in writer.calls[:2]] == [EdgeIdentityFilter(key=INGEST_ID)] * 2
     assert all(c[1] is BOB for c in writer.calls)
-    assert driver.reads[0][1] == {"ingest_id": INGEST_ID}
-    assert driver.reads[1][1] == {"ingest_id": INGEST_ID}
+    assert [params for _, params in driver.reads] == [{"ingest_id": INGEST_ID}]
 
 
 def test_an_EMPTY_count_is_zero_and_the_delete_STILL_runs(home):
@@ -292,17 +290,22 @@ def test_an_EMPTY_count_is_zero_and_the_delete_STILL_runs(home):
     assert log == ["has", "delete", "node_delete_bare", "node_read"]
 
 
-def test_the_bare_node_delete_is_BUILT_FROM_the_family_and_runs_BEFORE_the_final_reread(home):
-    graph, writer, driver, _, _ = home
-    writer.has_result = MeshResult.answered([{"k": 1}])
+def test_the_bare_node_delete_names_the_familys_label_and_the_ingest_id(home):
+    graph, writer, _, _, _ = home
     graph.delete_carrying(INGEST_ID)
-    cypher, params = driver.reads[0]
-    assert cypher == promotion_stores._DELETE_BARE_NODE_CYPHER
-    assert params == {"ingest_id": INGEST_ID}
-    label, key = INGEST_FACT_FAMILY["node_label"], INGEST_FACT_FAMILY["node_key"]
-    assert re.match(
-        rf"MATCH \(n:{label} \{{{key}: \$ingest_id\}}\)\s+WHERE NOT \(n\)--\(\)\s+DELETE n$",
-        cypher), cypher
+    assert writer.calls[-1] == ("delete_bare", BOB, INGEST_FACT_FAMILY["node_label"], INGEST_ID)
+
+
+@pytest.mark.parametrize("result,kind", [
+    (MeshWriteResult.failed("boom"), promotion_stores.IngestGraphFailed),
+    (MeshWriteResult.unreachable("down"), promotion_stores.IngestGraphUnreachable)],
+    ids=["failed", "unreachable"])
+def test_a_bare_node_delete_that_did_not_APPLY_raises(home, result, kind):
+    graph, writer, _, _, log = home
+    writer.bare_result = result
+    with pytest.raises(kind, match="bare-node delete"):
+        graph.delete_carrying(INGEST_ID)
+    assert log == ["has", "delete", "node_delete_bare"]
 
 
 @pytest.mark.parametrize("seen", [MeshResult.failed("boom"), MeshResult.unreachable("down")],
