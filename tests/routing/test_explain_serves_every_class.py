@@ -431,3 +431,42 @@ async def test_with_no_declared_input_the_universal_verbs_classes_are_offered_al
     assert rig.baml.offered == [FAILURE_RECORD]
     assert _removed(resp) == {u: ("removed", "no_verb_in_scope") for u in Q4_POOL if u != FAILURE_RECORD}
     assert "admission" not in (resp.provenance or {})
+
+
+# ── 7. the universal verb puts no request shape back (#1035, merged in) ─────────────────────────
+
+KNOWLEDGE_QUERY = MESH + "KnowledgeQuery"   # a request shape: purely retrieveKnowledge's old input
+AGENT_TASK = MESH + "AgentTask"             # kept: analyzeWithCodeAgent takes it (ruled 12-31)
+
+
+@pytest.mark.asyncio
+async def test_the_universal_verb_does_not_put_a_request_shape_back(rig, explain_reads):
+    """The universal verb serves every class in the graph, request shapes included. The request-shape
+    rule holds for its set too: the shape is removed and recorded as one, and the rest is offered."""
+    rig.pool = [KNOWLEDGE_QUERY, FAILURE_RECORD]
+    rig.explain_served = frozenset({KNOWLEDGE_QUERY, FAILURE_RECORD})
+    resp = await rig.run("what is a failure record?")
+    assert rig.baml.offered == [FAILURE_RECORD]
+    assert [(e["gate"], e["reason"]) for e in resp.excluded if e["uri"] == KNOWLEDGE_QUERY] == [
+        ("request_shape", "input_shape_not_a_subject")]
+
+
+@pytest.mark.asyncio
+async def test_control_a_kept_class_the_universal_verb_serves_is_offered(rig, explain_reads):
+    rig.pool = [AGENT_TASK, FAILURE_RECORD]
+    rig.explain_served = frozenset({AGENT_TASK, FAILURE_RECORD})
+    await rig.run("what is a failure record?")
+    assert rig.baml.offered == [AGENT_TASK, FAILURE_RECORD]
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_that_serves_request_shapes_alone_still_asks_the_universal_verb(rig, explain_reads):
+    """Whether the lookup answered is read before the request shapes are taken out (#1035). A lookup
+    that served only a request shape answered, so an explain-worded question asks the universal verb,
+    and the class it serves is offered."""
+    rig.served_for = lambda include_referents: frozenset({KNOWLEDGE_QUERY})
+    rig.pool = [FAILURE_RECORD]
+    rig.explain_served = frozenset({FAILURE_RECORD})
+    await rig.run("what is a failure record?")
+    assert explain_reads == [["SUSTAINMENT"]]
+    assert rig.baml.offered == [FAILURE_RECORD]
