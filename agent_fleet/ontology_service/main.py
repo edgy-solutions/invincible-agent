@@ -616,9 +616,23 @@ def _jena_ontology_post(url: str, *, data: dict, headers: dict):
         return client.post(url, data=data, headers=headers)
 
 
+try:
+    from policy_rules_sparql import OWL_ONTOLOGY, graphs_of, names_a_graph  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.ontology_service.policy_rules_sparql import OWL_ONTOLOGY, graphs_of, names_a_graph
+
+# Rule vocabulary config (v1: the one ingested ruleset). This is DATA/config, not surface — the route
+# name is domain-free; when a second policy vocabulary lands it becomes a request parameter.
+# Sorted for M2 in docs/plans/pcn-extraction-sort.md.
+_RULE_TYPES = (os.getenv("POLICY_RULE_TYPE_IRI", "http://internal/sustainment/pcn#DispositionRule"), OWL_ONTOLOGY)
+_CHANGE_CLASS_PRED = os.getenv("POLICY_CHANGE_CLASS_PRED", "http://internal/sustainment/pcn#changeClass")
+
 # One instance, reused across requests — `JenaMeshOntology` holds only a bounded provenance
-# ring (see its own docstring), so there is nothing per-request to isolate.
-_JENA_ONTOLOGY = _JenaMeshOntology(endpoint=_JENA_ENDPOINT, post=_jena_ontology_post)
+# ring (see its own docstring), so there is nothing per-request to isolate. A service may read the
+# rule vocabulary through it and no other kind of subject (saf, 2026-12-31).
+_JENA_ONTOLOGY = _JenaMeshOntology(
+    endpoint=_JENA_ENDPOINT, post=_jena_ontology_post,
+    service_vocabulary=(*_RULE_TYPES, _CHANGE_CLASS_PRED))
 
 
 def _jena_client() -> httpx.AsyncClient:
@@ -1059,13 +1073,11 @@ def _weaviate_answers() -> bool:
 
 
 def _jena_answers() -> bool:
-    """Jena ITSELF answers an ASK, over the same credentialed POST engine-o's other Jena reads use.
+    """Jena ITSELF answers, asked through `MeshOntology.store_answers`.
 
     NOT THROUGH `execute_sparql`: its rdflib fallback answers when Jena does not, so a probe
     built on it would answer every time -- a gate that can never close."""
-    resp = _jena_ontology_post(_JENA_ENDPOINT, data={"query": "ASK {}"},
-                               headers={"Accept": "application/sparql-results+json"})
-    return resp.status_code == 200 and isinstance(resp.json().get("boolean"), bool)
+    return _JENA_ONTOLOGY.store_answers().outcome == "answered"
 
 
 def _neo4j_answers() -> bool:
@@ -3802,13 +3814,6 @@ try:
     import graph_writes as _graph_writes  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.ontology_service import graph_writes as _graph_writes
-
-try:
-    from policy_rules_sparql import build_rules_construct, build_graph_probe_ask, names_a_graph  # type: ignore[no-redef]
-except ImportError:  # pragma: no cover - import path differs by runtime
-    from agent_fleet.ontology_service.policy_rules_sparql import (
-        build_graph_probe_ask, build_rules_construct, names_a_graph,
-    )
 
 
 #: EVERY OPTION IN THE POOL MUST BE PRODUCTIVE — menu integrity, applied to grounding.
@@ -7334,15 +7339,6 @@ async def instances_by_property(request: InstancesByPropertyRequest) -> dict:
 # (restate_analyst's loader/validator, which is the only thing that interprets rulesets).
 # Raw /policy_rules Turtle is NOT a rules API — consumers go through the loader/validator.
 # ---------------------------------------------------------------------------
-async def _run_construct_turtle(query: str) -> str:
-    if not _JENA_ENDPOINT:
-        raise HTTPException(status_code=503, detail="Jena query endpoint not configured")
-    async with _jena_client() as client:
-        resp = await client.post(_JENA_ENDPOINT, data={"query": query}, headers={"Accept": "text/turtle"})
-        resp.raise_for_status()
-        return resp.text
-
-
 async def _run_ask(query: str) -> bool:
     if not _JENA_ENDPOINT:
         raise HTTPException(status_code=503, detail="Jena query endpoint not configured")
@@ -7351,13 +7347,6 @@ async def _run_ask(query: str) -> bool:
                                  headers={"Accept": "application/sparql-results+json"})
         resp.raise_for_status()
         return bool(resp.json().get("boolean", False))
-
-
-# Rule vocabulary config (v1: the one ingested ruleset). This is DATA/config, not surface — the route
-# name is domain-free; when a second policy vocabulary lands it becomes a request parameter (the vocab
-# is already a parameter of the pure builders). Sorted for M2 in docs/plans/pcn-extraction-sort.md.
-_RULE_TYPE_IRI = os.getenv("POLICY_RULE_TYPE_IRI", "http://internal/sustainment/pcn#DispositionRule")
-_CHANGE_CLASS_PRED = os.getenv("POLICY_CHANGE_CLASS_PRED", "http://internal/sustainment/pcn#changeClass")
 
 
 class PolicyRulesRequest(BaseModel):
@@ -7407,21 +7396,50 @@ async def page_for_subject_route(request: PageForSubjectRequest) -> dict:
     return {"subject": request.subject, "pages": pages, "count": len(pages)}
 
 
+def _verified_initiator() -> Initiator | None:
+    """Who called, as the token check verified them, or None. Never a name from a request body."""
+    caller = _current_caller()
+    who = str(getattr(caller, "authz_id", None) or "").strip()
+    if not who or not getattr(caller, "verified", False):
+        return None
+    service = who.casefold().startswith(_caller_binding.NON_PERSON_PREFIXES)
+    return Initiator(subject=who, kind="service" if service else "person")
+
+
+def _rules_read(result: MeshResult) -> list:
+    """The rows, or the raise that answers 500 as an unanswered store always has on this route."""
+    try:
+        return rows_or_refuse(result, what="policy_rules")
+    except SubstrateUnavailable as refused:
+        refused.failure_reason = read_reason(result)
+        raise
+
+
 @app.post("/policy_rules")
 async def policy_rules(request: PolicyRulesRequest) -> dict:
     """Return the rule subgraph of a named graph as Turtle, plus whether the graph holds any triples.
     engine-o interprets NOTHING: the consumer (restate_analyst's loader+validator) parses the Turtle,
     loads the ruleset, and decides not_found / empty / invalid / ok. Turtle preserves RDF term types so
     boolean rule conditions survive (a SELECT would not). A name with no letter or digit in it names no
-    graph: the reply is an empty graph's, and no store is asked."""
+    graph: the reply is an empty graph's, and no store is asked. The read is made as the verified
+    caller. With no verified caller no store is asked either, and the reply is the one for a store
+    that did not answer."""
     if not names_a_graph(request.graph):
         print("[Engine O] policy_rules: not read, reason=blank_graph")
         return {"turtle": "", "graph_nonempty": False,
                 "graph": request.graph, "ruleset_label": request.ruleset_label}
-    construct = build_rules_construct(request.graph, rule_type_iri=_RULE_TYPE_IRI, change_class_pred=_CHANGE_CLASS_PRED)
-    turtle = await _run_construct_turtle(construct)
-    graph_nonempty = await _run_ask(build_graph_probe_ask(request.graph))
-    return {"turtle": turtle, "graph_nonempty": graph_nonempty,
+    if not _JENA_ENDPOINT:
+        raise HTTPException(status_code=503, detail="Jena query endpoint not configured")
+    who = _verified_initiator()
+    if who is None:
+        print("[Engine O] policy_rules: not read, reason=caller_not_verified")
+        raise SubstrateUnavailable("policy_rules: no verified caller to read as")
+    graphs = graphs_of(request.graph)
+    rules = _rules_read(await asyncio.to_thread(
+        _JENA_ONTOLOGY.construct_where, who, graphs=graphs,
+        of_type=_RULE_TYPES, with_predicate=(_CHANGE_CLASS_PRED,)))
+    held = _rules_read(await asyncio.to_thread(_JENA_ONTOLOGY.holds_triples, who, graphs=graphs))
+    return {"turtle": rules[0] if rules else "", "graph_nonempty": bool(held),
             "graph": request.graph, "ruleset_label": request.ruleset_label}
 
 
