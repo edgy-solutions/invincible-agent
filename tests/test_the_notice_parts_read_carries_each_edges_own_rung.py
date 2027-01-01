@@ -1,6 +1,6 @@
 """The weakest-rung claim of a steward-written edge must reach the read (path (a), gap a2).
 
-`promotion_stores._WRITE_EDGE_CYPHER` stamps `obtained_via='steward-corrected'` (plus corrected_by,
+`promotion_stores.apply_row_edits` stamps `obtained_via='steward-corrected'` (plus corrected_by,
 extracted_value, evidence) on the `Component -[SUBJECT_TO]-> SustainmentNotice` EDGE. The read that
 answers "what parts does this notice name" (`notice_parts.NOTICE_PARTS_CYPHER`) matches that edge
 ANONYMOUSLY and keeps only `c.mpn`; each source's `obtained_via` is then copied from the NOTICE's

@@ -1,6 +1,5 @@
-"""``Neo4jGraphWriter`` — this fleet's ``MeshGraphWriter`` over the property graph (SDK v0.9.6
-pin: ``write_node`` only, re-pinned to a sha ahead of v0.9.5 rather than the tag — see
-``pyproject.toml``'s own ``# TODO(0.9.6)`` comment; re-tag when v0.9.6 ships).
+"""``Neo4jGraphWriter`` — this fleet's ``MeshGraphWriter`` over the property graph (SDK v0.9.38).
+The methods it does not define yet are listed as owed in ``src/iagent_pure/store_client_census.py``.
 
 ── ONE CLASS, SEVERAL EDGE FAMILIES ─────────────────────────────────────────────────────────
 ``EdgeIdentity`` is four opaque strings — subject, verb, object, key. The graph spells them
@@ -61,6 +60,16 @@ payload, never ``None``. The verb and key properties are never payload: ``write_
 them as payload keys, and the row carries them as ``verb`` and ``key``. So a request that names
 one gets it back absent.
 
+── LINKS BETWEEN NODES NAMED BY PROPERTY ────────────────────────────────────────────────────
+``delete_links``, ``merge_links`` and ``linked_sources`` (SDK v0.9.38) name each end by its
+labels and properties, not by this writer's own edge family, so the configured names above play
+no part in them. Labels, the verb and the matched property names reach the query text, so each is
+checked at every call; a name that does not fit raises ``ValueError`` before the store is asked.
+Every VALUE, and every name in ``merge_links``' ``properties``, is a parameter.
+
+These three and ``delete_node_if_unlinked`` say why the store failed by the error's type and a
+hash of its message, never the message itself.
+
 ── THE ROUTE ────────────────────────────────────────────────────────────────────────────────
 ``driver.session().run(cypher, **params)``. The driver is INJECTED, never built here.
 """
@@ -70,9 +79,17 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Mapping, Optional, Sequence, Union
 
-from iagent_mesh.interfaces import EdgeIdentity, EdgeIdentityFilter, Initiator
+from iagent_mesh.interfaces import (
+    LABEL_NAME_PATTERN,
+    EdgeIdentity,
+    EdgeIdentityFilter,
+    Initiator,
+    NodeMatch,
+)
 from iagent_mesh.results import MeshResult
 from iagent_mesh.write_results import MeshWriteResult
+
+from ..failure_text import sha8
 
 __all__ = ["ENDPOINT_ABSENT", "Neo4jGraphWriter"]
 
@@ -145,6 +162,85 @@ MERGE (n:{label} {{{key}: $id}})
 SET n += $props
 RETURN count(n) AS n
 """
+
+#: ``WHERE NOT (n)--()`` names no type and no direction, so a link of any kind keeps the node.
+_DELETE_UNLINKED = """
+MATCH (n:{label} {{{key}: $id}})
+WHERE NOT (n)--()
+DELETE n
+RETURN count(*) AS n
+"""
+
+_DELETE_LINKS = """
+MATCH (s:{source})-[r:{verb}]->(t:{target})
+WHERE {where}
+DELETE r
+RETURN count(*) AS n
+"""
+
+#: No target, no rows, so nothing after the first line runs and no source is made. ``+=`` removes
+#: a property whose value is null.
+_MERGE_LINKS = """
+MATCH (t:{target}) WHERE {where}
+MERGE (s:{source} {{{key}}})
+MERGE (s)-[r:{verb}]->(t)
+SET r += $props
+RETURN count(DISTINCT t) AS n
+"""
+
+_LINKED_SOURCES = """
+MATCH (t:{target}) WHERE {where}
+OPTIONAL MATCH (s:{source})-[:{verb}]->(t)
+RETURN count(DISTINCT t) AS targets, collect(DISTINCT s.{key}) AS sources
+"""
+
+
+def _name(what: str, value: Any) -> str:
+    """``value``, once it is a name that can stand in the query text."""
+    if not isinstance(value, str) or not re.fullmatch(LABEL_NAME_PATTERN, value):
+        raise ValueError(f"{what} {value!r} is not a name this writer can put in a query")
+    return value
+
+
+def _labels(what: str, labels: Any) -> str:
+    if isinstance(labels, (str, bytes)) or not isinstance(labels, Sequence) or not labels:
+        raise ValueError(f"{what} is not a non-empty sequence of labels: {labels!r}")
+    names = [_name(what, label) for label in labels]
+    if len(set(names)) != len(names):
+        raise ValueError(f"{what} names a label twice: {names!r}")
+    return ":".join(names)
+
+
+def _values(what: str, values: Any, *, none_allowed: bool) -> dict:
+    if not isinstance(values, Mapping):
+        raise ValueError(f"{what} is {type(values).__name__}, not a mapping")  # noqa: TRY004
+    for name, value in values.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"{what} has a blank property name {name!r}")
+        if name == "watermark":
+            raise ValueError(f"{what} names 'watermark', which the writer keeps for itself")
+        if value is None and not none_allowed:
+            raise ValueError(f"{what}[{name!r}] is None; a missing value names no node")
+        if value is not None and not isinstance(value, _PRIMITIVES):
+            raise ValueError(f"{what}[{name!r}] is {type(value).__name__}, not a single value")
+    return dict(values)
+
+
+def _matching(var: str, match: Any) -> tuple[str, str, dict]:
+    """``(labels, condition, parameters)`` for one end of a link. ``var`` names the node in the
+    query, and prefixes its parameters so two ends never share one."""
+    if not isinstance(match, NodeMatch):
+        raise ValueError(f"{type(match).__name__} is not a NodeMatch")  # noqa: TRY004
+    labels = _labels("NodeMatch.labels", match.labels)
+    terms, params = [], {}
+    for op, wanted in (("=", match.equals), ("IN", match.one_of)):
+        for name, value in wanted.items():
+            param = f"{var}{len(params)}"
+            terms.append(f"{var}.{_name('NodeMatch property', name)} {op} ${param}")
+            params[param] = list(value) if op == "IN" else value
+    if not terms:
+        raise ValueError("NodeMatch names no property, so it would match every node of its labels")
+    return labels, " AND ".join(terms), params
 
 
 class Neo4jGraphWriter:
@@ -313,6 +409,76 @@ class Neo4jGraphWriter:
             return failure
         return MeshWriteResult.written()
 
+    def delete_node_if_unlinked(
+        self, initiator: Initiator, *, label: str, id: str
+    ) -> MeshWriteResult:
+        """Delete the node at ``(label, id)`` only if no link of any type or direction touches it
+        (SDK v0.9.38). The check and the delete are one statement."""
+        initiator.require_person_or_delegate("graph.delete_node_if_unlinked")
+        if not isinstance(id, str) or not id.strip():
+            raise ValueError("id is blank")
+        cypher = _DELETE_UNLINKED.format(label=_name("label", label), key=self._node_key)
+        return self._counted("delete_node_if_unlinked", cypher, {"id": id})
+
+    def delete_links(
+        self, initiator: Initiator, *, verb: str, source: NodeMatch, target: NodeMatch
+    ) -> MeshWriteResult:
+        """Delete every ``verb`` link from a ``source`` node to a ``target`` node, never a node
+        (SDK v0.9.38). ``count`` is the links deleted; 0 is a replay with nothing left to do."""
+        initiator.require_person_or_delegate("graph.delete_links")
+        s_labels, s_where, s_params = _matching("s", source)
+        t_labels, t_where, t_params = _matching("t", target)
+        cypher = _DELETE_LINKS.format(source=s_labels, verb=_name("verb", verb), target=t_labels,
+                                      where=f"{s_where} AND {t_where}")
+        return self._counted("delete_links", cypher, {**s_params, **t_params})
+
+    def merge_links(
+        self,
+        initiator: Initiator,
+        *,
+        verb: str,
+        source_labels: Sequence[str],
+        source_key: Mapping[str, Any],
+        target: NodeMatch,
+        properties: Mapping[str, Any] = {},
+    ) -> MeshWriteResult:
+        """Merge one ``verb`` link to every ``target`` node from the node ``source_key`` names,
+        making that node if there is none, and set ``properties`` on each link (SDK v0.9.38).
+        ``count`` is the targets linked; with no target nothing is made."""
+        initiator.require_person_or_delegate("graph.merge_links")
+        labels = _labels("source_labels", source_labels)
+        key = _values("source_key", source_key, none_allowed=False)
+        if not key:
+            raise ValueError("source_key is empty: it names no node")
+        props = _values("properties", properties, none_allowed=True)
+        t_labels, t_where, t_params = _matching("t", target)
+        params = {f"k{i}": value for i, value in enumerate(key.values())}
+        cypher = _MERGE_LINKS.format(
+            target=t_labels, where=t_where, source=labels, verb=_name("verb", verb),
+            key=", ".join(f"{_name('source_key', n)}: ${p}" for n, p in zip(key, params)))
+        return self._counted("merge_links", cypher, {**t_params, **params, "props": props})
+
+    def linked_sources(
+        self,
+        initiator: Initiator,
+        *,
+        verb: str,
+        source_labels: Sequence[str],
+        source_key: str,
+        target: NodeMatch,
+    ) -> MeshResult:
+        """How many nodes match ``target``, and the ``source_key`` of each source linked to one of
+        them (SDK v0.9.38). Always one row, so "no such target" is ``targets`` 0, never empty."""
+        initiator.require_person_or_delegate("graph.linked_sources")
+        t_labels, t_where, t_params = _matching("t", target)
+        cypher = _LINKED_SOURCES.format(
+            target=t_labels, where=t_where, source=_labels("source_labels", source_labels),
+            verb=_name("verb", verb), key=_name("source_key", source_key))
+        row, failure = self._one("linked_sources", MeshResult, cypher, t_params)
+        if failure is not None:
+            return failure
+        return MeshResult.answered([{"targets": row["targets"], "sources": list(row["sources"])}])
+
     # ── helpers ─────────────────────────────────────────────────────────────────────────────
 
     def _type_for(self, verb: str) -> str:
@@ -402,6 +568,24 @@ class Neo4jGraphWriter:
                 return None, MeshWriteResult.unreachable(detail)
             return None, MeshWriteResult.failed(detail)
         return record, None
+
+    def _one(self, op: str, result: Any, cypher: str, params: dict) -> tuple[Any, Any]:
+        """The one row ``cypher`` returns, or the ``result`` that says why there is none."""
+        if self._driver is None:
+            return None, result.unreachable(f"{op}: no Neo4j driver is configured")
+        try:
+            with self._driver.session() as session:
+                row = session.run(cypher, **params).single()
+        except Exception as exc:  # noqa: BLE001 — classified, never swallowed
+            detail = f"{op}: {type(exc).__name__}: sha8={sha8(str(exc))}"
+            return None, (result.unreachable if self._is_transport(exc) else result.failed)(detail)
+        if row is None:
+            return None, result.failed(f"{op}: the store returned no row for a count")
+        return row, None
+
+    def _counted(self, op: str, cypher: str, params: dict) -> MeshWriteResult:
+        row, failure = self._one(op, MeshWriteResult, cypher, params)
+        return failure if failure is not None else MeshWriteResult.written(count=row["n"])
 
     @staticmethod
     def _is_transport(exc: BaseException) -> bool:

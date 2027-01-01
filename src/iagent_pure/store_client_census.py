@@ -115,8 +115,7 @@ ROOTS = (("agent_fleet",), ("src", "iagent"))
 PROVIDER_ADAPTER_EXCLUSIONS: dict[str, dict[str, object]] = {
     "agent_fleet/utils/mesh_writers/neo4j_graph.py": {
         "implements": "MeshGraphWriter", "owed": (
-            "delete_links", "delete_node", "delete_node_if_unlinked", "has_node", "linked_sources",
-            "merge_links", "update_records", "write_record")},
+            "delete_node", "has_node", "update_records", "write_record")},
     "agent_fleet/utils/mesh_writers/weaviate_vectors.py": {
         "implements": "MeshVectorsWriter", "owed": ()},
     "agent_fleet/utils/mesh_graph.py": {"implements": "MeshGraph", "owed": ()},

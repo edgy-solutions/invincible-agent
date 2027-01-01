@@ -24,21 +24,19 @@ ingest artifact node to itself, carrying the three fact properties; its identity
 merges onto the same edge. The node-exists check is a parameterised READ, because `has_edges`
 cannot see a node that has no edges yet. The sweep is the writer's key-only delete, which by the
 family's fixed type and identity properties reaches no other family's edges.
-THE WRITER CAN NOW CREATE A NODE -- `write_node` (SDK v0.9.6, opened 2026-10-01 specifically for
-this call) -- but NOT delete one; the SDK shipped only what Lane 1 asked for, same as `has_edges`
-followed `write_edge`/`delete_edges` rather than arriving pre-emptively. `create_node` therefore
-goes through `write_node`, pinned past v0.9.5 to the sha that adds it (see this repo's root
-`pyproject.toml`, `# TODO(0.9.6)`), while the re-read with `node_exists` BEFORE calling it stays
-on THIS home: `write_node` is an upsert, and the pre-check is what keeps a retried `/ingest` from
-silently overwriting an existing node's original `submitted_by`/`ingested_at` -- `write_node`'s
-own contract has no "already existed" signal to report that from. `/ingest` calls `create_node`
-best-effort, for a new arrival (a failure is logged, never raised; promotion of a document with
-no node still answers 409 `ingest_node_absent` rather than 503). `delete_carrying` still deletes
-the bare node itself through a raw driver call after its edge sweep (no `delete_node` exists on
-the SDK writer to move this onto), but ONLY IF no relationship of ANY type remains on it
-(`_DELETE_BARE_NODE_CYPHER`) -- a node another family's edge still anchors must survive
-untouched. The re-read after that conditional delete still RAISES if the node persists: a
-rejection that left the document's node in the graph would report a sweep that did not finish.
+The writer's `write_node` is an upsert, so `create_node` re-reads with `node_exists` BEFORE calling
+it: that is what keeps a retried `/ingest` from silently overwriting an existing node's original
+`submitted_by`/`ingested_at` -- `write_node` has no "already existed" signal to report that from.
+`/ingest` calls `create_node` best-effort, for a new arrival (a failure is logged, never raised;
+promotion of a document with no node still answers 409 `ingest_node_absent` rather than 503).
+`delete_carrying` removes the bare node after its edge sweep with the writer's
+`delete_node_if_unlinked`, so ONLY IF no relationship of ANY type remains on it -- a node another
+family's edge still anchors must survive untouched. The re-read after that conditional delete
+RAISES if the node persists: a rejection that left the document's node in the graph would report a
+sweep that did not finish.
+The steward's row edits, and the read of a notice's parts, name their nodes by label and property
+and go through the writer's `linked_sources`, `delete_links` and `merge_links`. Only the two reads
+of the ingest node, `node_exists` and `origin_rung`, are raw statements here.
 
 THE INDEXES sweep `INGEST_INDEXED_COLLECTIONS`, which is EMPTY, and the emptiness is measured
 rather than assumed: no module in this repo writes a row carrying an `ingest_id` into Weaviate
@@ -56,7 +54,7 @@ import re
 from typing import Any, Callable, Optional
 
 import psycopg2
-from iagent_mesh.interfaces import EdgeIdentity, EdgeIdentityFilter, Initiator
+from iagent_mesh.interfaces import EdgeIdentity, EdgeIdentityFilter, Initiator, NodeMatch
 
 from .decision_record import canonical_json
 from .provenance import OBTAINED_VIA
@@ -290,60 +288,40 @@ _KEPT_RUNGS = {"record": "kept_record", "steward": "kept_steward"}
 
 STEWARD_ATTESTATION = "steward_attestation"
 
-#: Built FROM the family. Deletes the node ONLY IF it carries no relationship of any type --
-#: `WHERE NOT (n)--()` is untyped and undirected on purpose, so an edge from ANY other family
-#: (not just PROMOTION) still anchors the node and this never fires against it.
-_DELETE_BARE_NODE_CYPHER = (
-    f"MATCH (n:{INGEST_FACT_FAMILY['node_label']} "
-    f"{{{INGEST_FACT_FAMILY['node_key']}: $ingest_id}})\n"
-    f"WHERE NOT (n)--()\n"
-    f"DELETE n"
-)
-
 # -- ROW EDITS: the steward's corrections applied to THIS notice's SUBJECT_TO edges -------------
 # Component nodes are SHARED across notices (keyed on mpn alone): only this notice's edge is ever
-# deleted or written, never a node. The domain is a label, so it is validated before it is
-# interpolated.
+# deleted or written, never a node. The domain is a label, so it is validated before it is used.
 _DOMAIN_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
-_NOTICE_COUNT_CYPHER = (
-    "MATCH (n:SustainmentNotice:{domain}) WHERE n.provenance_ingest_id = $ingest_id\n"
-    "RETURN count(n) AS n"
-)
-_DELETE_EDGE_CYPHER = (
-    "MATCH (c:Component:{domain} {{mpn: $mpn}})-[r:SUBJECT_TO]->(n:SustainmentNotice:{domain})\n"
-    "WHERE n.provenance_ingest_id = $ingest_id\n"
-    "DELETE r\n"
-    "RETURN count(*) AS n"
-)
-_NOTICE_MPNS_CYPHER = (
-    "MATCH (n:SustainmentNotice:{domain}) WHERE n.provenance_ingest_id = $ingest_id\n"
-    "OPTIONAL MATCH (c:Component:{domain})-[:SUBJECT_TO]->(n)\n"
-    "RETURN count(DISTINCT n) AS notices, collect(c.mpn) AS mpns"
-)
-_REMOVE_EDGES_CYPHER = (
-    "MATCH (c:Component:{domain})-[r:SUBJECT_TO]->(n:SustainmentNotice:{domain})\n"
-    "WHERE n.provenance_ingest_id = $ingest_id AND c.mpn IN $mpns\n"
-    "DELETE r\n"
-    "RETURN count(*) AS n"
-)
-_WRITE_EDGE_CYPHER = (
-    "MATCH (n:SustainmentNotice:{domain}) WHERE n.provenance_ingest_id = $ingest_id\n"
-    "MERGE (c:Component:{domain} {{mpn: $mpn}})\n"
-    "MERGE (c)-[r:SUBJECT_TO]->(n)\n"
-    "SET r.obtained_via = $obtained_via, r.corrected_by = $corrected_by,\n"
-    "    r.extracted_value = $extracted_value, r.evidence = $evidence,\n"
-    "    r.record_id = $record_id, r.disposition = $disposition, r.reason = $reason"
-)
+
+class IngestGraphUnreachable(RuntimeError):
+    """The graph could not be asked."""
+
+
+class IngestGraphFailed(RuntimeError):
+    """The graph was asked and did not do it."""
+
+
+def _done(what: str, ingest_id: str, result: Any) -> Any:
+    """`result`, or an error naming what was not done. A refused promotion names the error's type,
+    so the type says which of the two it was."""
+    if result.outcome in ("written", "answered"):
+        return result
+    kind = IngestGraphUnreachable if result.outcome == "unreachable" else IngestGraphFailed
+    raise kind(f"{what} for {ingest_id}: {result.outcome}: {result.detail}")
+
+
+def _notice(ingest_id: str, domain: str) -> NodeMatch:
+    """The notices this ingest wrote."""
+    return NodeMatch(labels=("SustainmentNotice", domain),
+                     equals={"provenance_ingest_id": ingest_id})
 
 
 class Neo4jIngestGraph:
     """`promotion.IngestGraph` over the property graph. Every write is the acting person's.
 
-    Also owns NODE CREATION (`create_node`, below, now through the SDK writer's `write_node`,
-    v0.9.6) and the bare-node delete inside `delete_carrying` (still a raw driver call -- the SDK
-    ships no `delete_node`), even though neither is a `promotion.IngestGraph` protocol member:
-    this class already owns the family (`INGEST_FACT_FAMILY`), the node read
+    Also owns NODE CREATION (`create_node`, below), even though it is not a `promotion.IngestGraph`
+    protocol member: this class already owns the family (`INGEST_FACT_FAMILY`), the node read
     (`_NODE_EXISTS_CYPHER`), and is already constructed with the acting PERSON's `Initiator`
     (`require_person_or_delegate`, enforced below) -- so the node's own operations belong here,
     layered on top of the writer rather than duplicated beside it.
@@ -465,10 +443,9 @@ class Neo4jIngestGraph:
         # would otherwise leave an orphan node behind -- and every later promotion attempt on
         # ANY document would then answer 503 promotion_effect_incomplete instead of the honest
         # 409 ingest_node_absent. Delete the node ONLY IF it carries no relationship of any type;
-        # one from another family must still anchor it (`_DELETE_BARE_NODE_CYPHER`'s own
-        # comment).
-        with self._driver.session() as session:
-            session.run(_DELETE_BARE_NODE_CYPHER, ingest_id=ingest_id)
+        # one from another family must still anchor it.
+        _done("bare-node delete", ingest_id, self._writer.delete_node_if_unlinked(
+            self._initiator, label=INGEST_FACT_FAMILY["node_label"], id=ingest_id))
         if self.node_exists(ingest_id):
             raise RuntimeError(
                 f"the ingest node for {ingest_id} still exists after its {count} edge(s) were "
@@ -476,29 +453,35 @@ class Neo4jIngestGraph:
                 f"still carries an edge of another family, which this sweep must not cross")
         return count
 
+    def _notice_parts(self, ingest_id: str, domain: str) -> dict:
+        """`{"targets": notices, "sources": mpns}` for this ingest's notice."""
+        return _done("notice read", ingest_id, self._writer.linked_sources(
+            self._initiator, verb="SUBJECT_TO", source_labels=("Component", domain),
+            source_key="mpn", target=_notice(ingest_id, domain))).rows[0]
+
+    def _unlink(self, ingest_id: str, mpns: Any, domain: str) -> int:
+        """Delete THIS notice's SUBJECT_TO edge for each exact mpn, and say how many went."""
+        return _done("edge delete", ingest_id, self._writer.delete_links(
+            self._initiator, verb="SUBJECT_TO",
+            source=NodeMatch(labels=("Component", domain), one_of={"mpn": tuple(mpns)}),
+            target=_notice(ingest_id, domain))).count
+
     def notice_mpns(self, ingest_id: str, *, domain: str) -> Optional[list]:
         """READ: the exact `mpn` of every Component with a SUBJECT_TO edge to this ingest's
-        notice. None when no such notice node exists; [] for a notice with no edges."""
+        notice, each once. None when no such notice node exists; [] for a notice with no edges."""
         if not isinstance(domain, str) or not _DOMAIN_RE.match(domain):
             raise ValueError(f"domain {domain!r} does not match {_DOMAIN_RE.pattern}")
-        with self._driver.session() as session:
-            row = session.run(_NOTICE_MPNS_CYPHER.format(domain=domain),
-                              ingest_id=ingest_id).single()
-        if row is None or int(row["notices"]) < 1:
+        row = self._notice_parts(ingest_id, domain)
+        if row["targets"] < 1:
             return None
-        return [m for m in row["mpns"] if isinstance(m, str)]
+        return [m for m in row["sources"] if isinstance(m, str)]
 
     def remove_notice_edges(self, ingest_id: str, mpns: list, *, domain: str) -> int:
-        """Delete THIS notice's SUBJECT_TO edge for each exact mpn: `DELETE r` only, never a
+        """Delete THIS notice's SUBJECT_TO edge for each exact mpn: the edge only, never a
         node (Components are shared across notices). Zero matches is a converged replay."""
         if not isinstance(domain, str) or not _DOMAIN_RE.match(domain):
             raise ValueError(f"domain {domain!r} does not match {_DOMAIN_RE.pattern}")
-        if not mpns:
-            return 0
-        with self._driver.session() as session:
-            row = session.run(_REMOVE_EDGES_CYPHER.format(domain=domain),
-                              mpns=list(mpns), ingest_id=ingest_id).single()
-        return int(row["n"]) if row is not None else 0
+        return self._unlink(ingest_id, mpns, domain) if mpns else 0
 
     def apply_row_edits(self, ingest_id: str, row_edits: list, *, domain: str,
                         record_id: str) -> dict:
@@ -506,12 +489,12 @@ class Neo4jIngestGraph:
         on its own, not filtered at read). deleted: remove the part's edge. corrected: remove the
         extracted part's edge, write the corrected part's. added: write the part's edge.
         header_corrected is NOT applied (named in `not_applied`).
-        Every statement is a MERGE or a DELETE of a matched edge, so a re-run converges.
+        Every step merges or deletes a matched edge, so a re-run converges.
 
         A written edge carries the EDIT's own `obtained_via` (architect 2026-10-23: a hand-entered
         part is `steward-entered`, a corrected one `steward-corrected`, and the graph tells them
         apart by nothing else). It is never defaulted: a corrected or added edit whose
-        `obtained_via` is absent or off the ladder is refused before any statement runs."""
+        `obtained_via` is absent or off the ladder is refused before the graph is asked."""
         if not isinstance(domain, str) or not _DOMAIN_RE.match(domain):
             raise ValueError(f"domain {domain!r} does not match {_DOMAIN_RE.pattern}")
         out = {"deleted": 0, "corrected": 0, "added": 0, "not_applied": []}
@@ -526,32 +509,29 @@ class Neo4jIngestGraph:
                     f"a {e['op']} edit for {e.get('mpn')!r} carries obtained_via "
                     f"{e.get('obtained_via')!r}, not a rung of {OBTAINED_VIA}; the edge is not "
                     f"written with an invented one")
-        fmt = {"domain": domain}
-        with self._driver.session() as session:
-            row = session.run(_NOTICE_COUNT_CYPHER.format(**fmt), ingest_id=ingest_id).single()
-            if row is None or int(row["n"]) < 1:
-                raise RuntimeError(
-                    f"no SustainmentNotice:{domain} carries provenance_ingest_id {ingest_id}; "
-                    f"the row edits cannot be applied")
-            for e in applicable:
-                op = e["op"]
-                if op in ("deleted", "corrected"):
-                    r = session.run(_DELETE_EDGE_CYPHER.format(**fmt),
-                                    mpn=e["mpn"], ingest_id=ingest_id).single()
-                    if op == "deleted":
-                        out["deleted"] += int(r["n"]) if r is not None else 0
-                if op in ("corrected", "added"):
-                    target = e["corrected_value"] if op == "corrected" else e["mpn"]
-                    session.run(
-                        _WRITE_EDGE_CYPHER.format(**fmt), ingest_id=ingest_id, mpn=target,
-                        obtained_via=e["obtained_via"],
-                        corrected_by=e.get("corrected_by"),
-                        extracted_value=e.get("extracted_value"),
-                        evidence=e.get("evidence"), record_id=record_id,
-                        disposition=e.get("disposition"), reason=e.get("reason"))
-                    out[op] += 1
+        if self._notice_parts(ingest_id, domain)["targets"] < 1:
+            raise RuntimeError(
+                f"no SustainmentNotice:{domain} carries provenance_ingest_id {ingest_id}; "
+                f"the row edits cannot be applied")
+        for e in applicable:
+            op = e["op"]
+            if op in ("deleted", "corrected"):
+                gone = self._unlink(ingest_id, (e["mpn"],), domain)
+                if op == "deleted":
+                    out["deleted"] += gone
+            if op in ("corrected", "added"):
+                target = e["corrected_value"] if op == "corrected" else e["mpn"]
+                _done("edge write", ingest_id, self._writer.merge_links(
+                    self._initiator, verb="SUBJECT_TO", source_labels=("Component", domain),
+                    source_key={"mpn": target}, target=_notice(ingest_id, domain),
+                    properties={
+                        "obtained_via": e["obtained_via"],
+                        "corrected_by": e.get("corrected_by"),
+                        "extracted_value": e.get("extracted_value"),
+                        "evidence": e.get("evidence"), "record_id": record_id,
+                        "disposition": e.get("disposition"), "reason": e.get("reason")}))
+                out[op] += 1
         return out
-
 
 
 # ── THE INDEXES ───────────────────────────────────────────────────────────────────────────────

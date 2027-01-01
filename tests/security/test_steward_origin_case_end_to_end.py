@@ -44,6 +44,7 @@ from unittest import mock
 
 import pytest
 from iagent_mesh.interfaces import Initiator
+from iagent_mesh.results import MeshResult
 from iagent_mesh.write_results import MeshWriteResult
 
 from agent_fleet.ontology_service import notice_parts as np_mod
@@ -106,6 +107,9 @@ class FakeGraph:
         self.write_node_calls: list = []
 
     # -- the SDK writer surface the stores use (Neo4jGraphWriter.write_node, see module doc) --
+    def linked_sources(self, initiator, **_kw):        # no notice node: nothing to reconcile
+        return MeshResult.answered([{"targets": 0, "sources": []}])
+
     def write_node(self, initiator, *, label, id, payload=None):
         self.write_node_calls.append((initiator.subject, label, id, dict(payload or {})))
         node = self.nodes.setdefault(id, {INGEST_FACT_FAMILY["node_key"]: id})   # MERGE
@@ -163,8 +167,6 @@ class _StoreSession:
             return _Single({"n": 1 if node is not None else 0})
         if cypher is promotion_stores._ORIGIN_RUNG_CYPHER:
             return _Single(None if node is None else {"rung": node.get("origin_resolved_by")})
-        if cypher == promotion_stores._NOTICE_MPNS_CYPHER.format(domain="SUSTAINMENT"):
-            return _Single({"notices": 0, "mpns": []})     # no notice node: nothing to reconcile
         raise AssertionError(f"the store ran a statement this graph does not model: {cypher!r}")
 
 

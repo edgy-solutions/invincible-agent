@@ -17,7 +17,7 @@ callers' images ship whole: `dagster-control-plane` (Dockerfile.dagster: `COPY .
 import path works in both: `agent_fleet.safety_agent.safety_critical`. (Per-engine images flatten
 their own tree, so the engine itself imports it flat-first, like its siblings.)
 
-DOMAIN. Components are labelled `Component:{domain}` (promotion_stores `_WRITE_EDGE_CYPHER`) and
+DOMAIN. Components are labelled `Component:{domain}` (promotion_stores `apply_row_edits`) and
 carry no domain property. `DOMAIN` is the domain Engine S registers with
 (`main.py` `DOMAINS = ["SUSTAINMENT"]`); a test reads main.py by AST and fails if they differ. A part
 is safety-critical in THIS engine's domain only: the same mpn in another domain is not marked.
