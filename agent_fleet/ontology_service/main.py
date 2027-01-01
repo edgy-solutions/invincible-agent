@@ -508,6 +508,13 @@ async def _keep_documents_caller_may_read(items, iri_of, memo: dict | None = Non
     return kept
 
 
+def _capability_denied(who: str, capability: str) -> HTTPException:
+    return HTTPException(
+        status_code=403,
+        detail=f"caller {who or 'none'!r} is not authorized (can_invoke) for {capability!r}",
+    )
+
+
 def _require_capability(caller, capability: str, what: str) -> str:
     """Refuse an effect write the caller may not perform, and RECORD the caller either way.
 
@@ -521,10 +528,7 @@ def _require_capability(caller, capability: str, what: str) -> str:
     if not _can_invoke_capability(who, capability):
         logging.warning("effect write REFUSED: %s caller=%s capability=%s",
                         what, who or "none", capability)
-        raise HTTPException(
-            status_code=403,
-            detail=f"caller {who or 'none'!r} is not authorized (can_invoke) for {capability!r}",
-        )
+        raise _capability_denied(who, capability)
     logging.info("effect write allowed: %s caller=%s capability=%s", what, who or "none", capability)
     return who or "none"
 
@@ -602,12 +606,18 @@ def _jena_client() -> httpx.AsyncClient:
     waiting for the first deployment to point `externalFuseki.url` at an https endpoint, where
     it would have disabled verification silently and nothing would have gone red.
     """
+    return httpx.AsyncClient(timeout=5.0, auth=_jena_auth())
+
+
+def _jena_auth():
+    """The store's credential from the posture, or a 503 that names what the deployment did not set.
+    The reads' client and the SDK writer both take it from here."""
     if _JENA.missing:
         raise HTTPException(
             status_code=503,
             detail=f"deploy fault: Jena endpoint configured but {', '.join(_JENA.missing)} is not set",
         )
-    return httpx.AsyncClient(timeout=5.0, auth=_JENA.auth)
+    return _JENA.auth
 
 
 _LOCAL_GRAPH = None
@@ -1415,6 +1425,7 @@ async def _bound(request, *, route: str, email_field: str | None = "user_email",
 
 from iagent_mesh.transport_auth import announce as _announce_transport_auth
 from iagent_mesh.transport_auth import app_docs_kwargs as _docs_kwargs
+from iagent_mesh.transport_auth import caller_for_log as _caller_for_log
 from iagent_mesh.transport_auth import make_transport_auth_dependency as _transport_auth
 from iagent_mesh import Initiator
 from iagent_mesh import ResolveInstanceRequest as _SdkResolveInstanceRequest
@@ -3672,16 +3683,21 @@ except ImportError:  # pragma: no cover - import path differs by runtime
     )
 
 try:
-    from state_sparql import build_item_state_update as _build_state_update, build_instances_by_property_query as _build_parts_query  # type: ignore[no-redef]
-    from state_sparql import sparql_lit as _sparql_lit  # type: ignore[no-redef]
+    from state_sparql import INSTANCES_GRAPH as _INSTANCES_GRAPH, item_state_statements as _item_state_statements  # type: ignore[no-redef]
+    from state_sparql import build_instances_by_property_query as _build_parts_query, sparql_lit as _sparql_lit  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
-    from agent_fleet.ontology_service.state_sparql import build_item_state_update as _build_state_update, build_instances_by_property_query as _build_parts_query
-    from agent_fleet.ontology_service.state_sparql import sparql_lit as _sparql_lit
+    from agent_fleet.ontology_service.state_sparql import INSTANCES_GRAPH as _INSTANCES_GRAPH, item_state_statements as _item_state_statements
+    from agent_fleet.ontology_service.state_sparql import build_instances_by_property_query as _build_parts_query, sparql_lit as _sparql_lit
 
 try:
     from write_address import is_domain_name, is_internal_address, value_sha8  # type: ignore[no-redef]
 except ImportError:  # pragma: no cover - import path differs by runtime
     from agent_fleet.ontology_service.write_address import is_domain_name, is_internal_address, value_sha8
+
+try:
+    import graph_writes as _graph_writes  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.ontology_service import graph_writes as _graph_writes
 
 try:
     from policy_rules_sparql import build_rules_construct, build_graph_probe_ask, names_a_graph  # type: ignore[no-redef]
@@ -6805,7 +6821,12 @@ async def where_used_route(request: WhereUsedRequest) -> dict:
 # the write is idempotent (delete-then-insert) so the two-write convergence can
 # re-stamp safely, and the read rides the deployed read-union.
 # ---------------------------------------------------------------------------
-async def _execute_sparql_update(update: str) -> None:
+async def _write_graph(caller, capability: str, *, graph: str, iri: str, triples: list[str],
+                       predicates: list[str] | None = None) -> None:
+    """One graph write through the SDK writer: append, or with ``predicates`` replace those properties.
+
+    The writer asks for the capability itself, after the route's own check and not told its answer, and
+    a no there is the route's own denial. It records the write in one line before it writes."""
     if not _JENA_UPDATE_ENDPOINT:
         # NAMED. "not configured" sends the reader to the code; the variable sends them to the
         # chart, which is where the fix is. Since 2026-09-14 this endpoint is never derived from
@@ -6817,9 +6838,39 @@ async def _execute_sparql_update(update: str) -> None:
                 "write endpoint from the query endpoint"
             ),
         )
-    async with _jena_client() as client:
-        resp = await client.post(_JENA_UPDATE_ENDPOINT, data={"update": update})
-        resp.raise_for_status()
+    auth = _jena_auth()
+    address = _graph_writes.writer_address(_JENA_UPDATE_ENDPOINT)
+    if address is None:
+        raise HTTPException(
+            status_code=503,
+            detail="deploy fault: JENA_UPDATE_ENDPOINT must have the form <base>/<dataset>/update",
+        )
+    who = getattr(caller, "authz_id", None) or ""
+
+    def stopped(reason: str) -> None:
+        logging.warning("graph write stopped: reason=%s capability=%s caller=%s",
+                        reason, capability, _caller_for_log(caller))
+
+    try:
+        await asyncio.to_thread(
+            _graph_writes.write, address, auth, caller=_caller_for_log(caller), capability=capability,
+            granted=lambda: _can_invoke_capability(who, capability),
+            graph=graph, iri=iri, triples=triples, predicates=predicates)
+    except _graph_writes.NotGranted:
+        stopped("not_granted")
+        raise _capability_denied(who, capability) from None
+    except HTTPException:  # `_can_invoke_capability`'s own 503
+        stopped("authorizer_unavailable")
+        raise
+    except _graph_writes.NotRecorded:
+        stopped("not_recorded")
+        raise HTTPException(status_code=503, detail={
+            "error": "write_not_recorded",
+            "message": "the write could not be recorded, so nothing was written",
+        }) from None
+    except _graph_writes.WriteFailed as exc:  # stays the 500 it was
+        stopped(f"{failure_reason(exc)} status={exc.status_code}")
+        raise
 
 
 def _malformed_write_field(field: str, value: str, detail: str) -> HTTPException:
@@ -6863,9 +6914,10 @@ async def write_item_state(
     # Only the provenance fields the caller actually SENT are stamped (absent = unchanged).
     _prov = {k: getattr(request, k) for k in request.model_fields_set
              if k in ("obtained_via", "corrected_by", "extracted_value", "corrected_value", "evidence")}
-    update = _build_state_update(s, request.disposition_state, request.disposition_ref,
-                                 request.proposed_by_ruleset, _prov or None)
-    await _execute_sparql_update(update)
+    predicates, triples = _item_state_statements(s, request.disposition_state, request.disposition_ref,
+                                                 request.proposed_by_ruleset, _prov or None)
+    await _write_graph(caller, CAP_WRITE_ITEM_STATE, graph=_INSTANCES_GRAPH, iri=s, triples=triples,
+                       predicates=predicates)
     return {"ok": True, "subject_iri": s, "disposition_state": request.disposition_state}
 
 
@@ -6964,7 +7016,7 @@ async def write_decision_record(
     def lit(v):
         return f'"{_sparql_lit(str(v))}"'
 
-    triples = "\n".join([
+    triples = [
         f"<{subject}> a <{_DECISION_NS}DecisionRecord> .",
         f"<{subject}> <{_DECISION_NS}canonical> {lit(request.canonical)} .",
         f"<{subject}> <{_DECISION_NS}formatFingerprint> {lit(request.format_fingerprint)} .",
@@ -6976,8 +7028,8 @@ async def write_decision_record(
         f"<{subject}> <{_DECISION_NS}rulesetRef> {lit(request.ruleset_ref)} .",
         f"<{subject}> <{_DECISION_NS}trustTableRef> {lit(request.trust_table_ref)} .",
         f"<{subject}> <{_DECISION_NS}emittedAtMs> {lit(request.emitted_at_ms)} .",
-    ])
-    await _execute_sparql_update(f"INSERT DATA {{ GRAPH <{graph}> {{\n{triples}\n}} }}")
+    ]
+    await _write_graph(caller, CAP_WRITE_DECISION_RECORD, graph=graph, iri=subject, triples=triples)
     return {"ok": True, "record_id": rid, "status": "appended", "graph": graph}
 
 

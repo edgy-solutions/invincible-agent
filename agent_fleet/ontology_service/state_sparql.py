@@ -8,7 +8,7 @@ milliseconds. Any new SPARQL template (the driver will mint more) belongs here, 
 from __future__ import annotations
 
 _PCN_NS = "http://internal/sustainment/pcn#"
-_INSTANCES_GRAPH = "http://internal/SUSTAINMENT_INSTANCES"
+INSTANCES_GRAPH = "http://internal/SUSTAINMENT_INSTANCES"
 
 
 def sparql_lit(v: str) -> str:
@@ -18,7 +18,7 @@ def sparql_lit(v: str) -> str:
 
 # Steward-correction provenance (optional, stored BESIDE the item's identity -- never as a re-key).
 # payload key -> predicate local name. Absent means unchanged: a caller that sends none of these
-# gets byte-identical SPARQL to before this existed.
+# gets the same statements as before this existed.
 PROVENANCE_PREDICATES = {
     "obtained_via": "obtainedVia",
     "corrected_by": "correctedBy",
@@ -28,35 +28,31 @@ PROVENANCE_PREDICATES = {
 }
 
 
-def build_item_state_update(
+def item_state_statements(
     subject_iri: str, disposition_state: str, disposition_ref: str, proposed_by_ruleset: str = "",
     provenance: "dict | None" = None,
-) -> str:
-    """Idempotent state stamp: delete any prior disposition triples for the subject, then insert.
-    Re-stamping is a no-op-equivalent, which the two-write convergence relies on. Values escaped.
+) -> tuple[list[str], list[str]]:
+    """`(predicates, triples)` of the idempotent state stamp: the properties whose prior values are
+    dropped, and the statements put in their place. Re-stamping is a no-op-equivalent, which the
+    two-write convergence relies on. Values escaped.
 
     ``provenance`` (optional): steward-correction facts stamped on the SAME node, beside the
-    disposition. Only keys in PROVENANCE_PREDICATES are honoured; a None value is skipped (an added
-    row has no extracted value). The subject IRI is never altered by it."""
-    g, ns, s = _INSTANCES_GRAPH, _PCN_NS, subject_iri
-    ins = [
+    disposition. Only keys in PROVENANCE_PREDICATES are honoured; a None value drops the prior one and
+    adds none (an added row has no extracted value). The subject IRI is never altered by it."""
+    ns, s = _PCN_NS, subject_iri
+    predicates = [f"{ns}dispositionState", f"{ns}dispositionRef", f"{ns}proposedByRuleset"]
+    triples = [
         f'<{s}> <{ns}dispositionState> "{sparql_lit(disposition_state)}" .',
         f'<{s}> <{ns}dispositionRef> "{sparql_lit(disposition_ref)}" .',
     ]
     if proposed_by_ruleset:
-        ins.append(f'<{s}> <{ns}proposedByRuleset> "{sparql_lit(proposed_by_ruleset)}" .')
-    dels = [
-        f'DELETE WHERE {{ GRAPH <{g}> {{ <{s}> <{ns}dispositionState> ?a }} }} ;\n'
-        f'DELETE WHERE {{ GRAPH <{g}> {{ <{s}> <{ns}dispositionRef> ?b }} }} ;\n'
-        f'DELETE WHERE {{ GRAPH <{g}> {{ <{s}> <{ns}proposedByRuleset> ?c }} }} ;\n'
-    ]
+        triples.append(f'<{s}> <{ns}proposedByRuleset> "{sparql_lit(proposed_by_ruleset)}" .')
     for key, pred in PROVENANCE_PREDICATES.items():
         if provenance and key in provenance:
-            dels.append(f'DELETE WHERE {{ GRAPH <{g}> {{ <{s}> <{ns}{pred}> ?p_{pred} }} }} ;\n')
+            predicates.append(f"{ns}{pred}")
             if provenance[key] is not None:
-                ins.append(f'<{s}> <{ns}{pred}> "{sparql_lit(provenance[key])}" .')
-    ins_block = " ".join(ins)
-    return "".join(dels) + f'INSERT DATA {{ GRAPH <{g}> {{ {ins_block} }} }}'
+                triples.append(f'<{s}> <{ns}{pred}> "{sparql_lit(provenance[key])}" .')
+    return predicates, triples
 
 
 def build_instances_by_property_query(disposition_state: str) -> str:
