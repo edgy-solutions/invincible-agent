@@ -22,10 +22,29 @@ for p in (str(_EO), str(_REPO)):
 
 from rdflib.plugins.sparql.parser import parseUpdate  # noqa: E402
 from agent_fleet.ontology_service.state_sparql import (  # noqa: E402
-    build_item_state_update, build_instances_by_property_query,
+    INSTANCES_GRAPH, build_instances_by_property_query, item_state_statements,
 )
+from iagent_mesh.interfaces import Initiator  # noqa: E402
+from iagent_mesh.writers import jena  # noqa: E402
 
 _S = "http://internal/components/NSR01L30NXT5G"
+
+
+def build_item_state_update(*args) -> str:
+    """The update the SDK writer sends for these statements."""
+    sent = []
+
+    class _Writer(jena.JenaOntologyWriter):
+        def _post_update(self, sparql):
+            sent.append(sparql)
+            return jena.MeshWriteResult.written()
+
+    predicates, triples = item_state_statements(*args)
+    _Writer(base_url="http://store", dataset="ds").replace_properties(
+        Initiator(subject="t", kind="person"), graph=INSTANCES_GRAPH, iri=args[0],
+        predicates=predicates, triples=triples).require()
+    (update,) = sent
+    return update
 
 
 def test_update_parses():

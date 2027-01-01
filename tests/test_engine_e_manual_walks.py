@@ -124,8 +124,26 @@ def test_nothing_offers_it_to_a_model_or_the_router():
              if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "register_engine_to_mesh"]
     assert calls
     others = [p.read_text(encoding="utf-8") for p in ENGINE.glob("*.py")
-              if p.name not in ("main.py", "manual_walks.py", "manual_question.py")]
+              if p.name not in ("main.py", "manual_walks.py", "manual_question.py", "manual_routing.py")]
     assert not [t for t in calls + others if "manual_walk" in t or "manual_question" in t]
+
+
+def test_the_routing_module_is_a_route_and_no_more():
+    """manual_routing.py (lane 74, the architect's order of 12-31) sends a person's question to
+    /manual_question's order when its switch is on. It may name the walks; it registers nothing,
+    offers no tool and is no Restate service. Its one model call is Engine E's slot filler, given
+    the question and the six aspect names (tests/test_engine_e_manual_routing.py)."""
+    text = (ENGINE / "manual_routing.py").read_text(encoding="utf-8")
+    for forbidden in ("register_engine_to_mesh", "restate.Service", "@tool", "Tool(", "tools=["):
+        assert forbidden not in text, forbidden
+
+
+@pytest.mark.parametrize("aspect, entry, said", [
+    ("steps", PROC, True), ("tools", PROC, True), ("warnings", SEC, True), ("contents", SEC, None), ("meaning", TERM, False)])
+def test_no_number_is_read_for_a_piece_so_an_answer_with_warnings_says_so(engine, aspect, entry, said):
+    reply = engine.ask(aspect, entry).json()
+    said = any(p["kind"] == "warning" for p in reply["pieces"]) if said is None else said
+    assert reply["notes"] == ([mw.WARNINGS_UNCHECKED] if said else [])
 
 
 # ── the gate ───────────────────────────────────────────────────────────────────────────────────

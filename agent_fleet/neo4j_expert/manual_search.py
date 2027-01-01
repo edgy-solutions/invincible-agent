@@ -23,6 +23,10 @@ tests/test_engine_e_manual_search_via_mesh.py:
      fixed sentence and the error's type. OFF, the value goes to the store's client as it is.
   9. An empty list as a filter value finds nothing, and no search runs: "one of these" with no values.
      OFF, the store's client refuses an empty list, so the search is an error.
+
+`ranking` is the engine's own query on both settings of the flag, for the passages shown to a person as
+they are: it names the chunks a search leaves out, by their store ids, which the fleet's reader does
+not take.
 """
 from __future__ import annotations
 
@@ -68,25 +72,69 @@ class ManualSearchFailed(RuntimeError):
 
 
 def _direct(client, collection_name: str, domain_label: str, query: str, metadata_filters) -> list:
-    """The engine's own query, moved here unchanged from the tool's body."""
+    """The engine's own query."""
+    return _nearest(client, collection_name, domain_label, query, metadata_filters)[0]
+
+
+def _nearest(client, collection_name: str, domain_label: str, query: str, metadata_filters, *,
+             limit: int = LIMIT, without=(), embed=None) -> tuple[list, bool]:
+    """The chunks found, and whether they were found by words. `without` names the chunks left out, by
+    their ids in the store."""
     collection = client.collections.get(collection_name)
     # Strict domain segregation, AND-ed with whatever the caller filters on.
     final_filter = wvc.query.Filter.by_property("domain").equal(domain_label)
     if metadata_filters and isinstance(metadata_filters, dict):
         final_filter = wvc.query.Filter.all_of([final_filter] + [
             wvc.query.Filter.by_property(key).equal(value) for key, value in metadata_filters.items()])
+    if without:
+        # One by one, and by id: any property of a chunk is matched by its words, so a filter on one
+        # could leave out more than it names.
+        final_filter = wvc.query.Filter.all_of(
+            [final_filter] + [wvc.query.Filter.by_id().not_equal(i) for i in without])
     asked = wvc.query.MetadataQuery(score=True, certainty=True, distance=True)
     # The vector comes from embed_query (the gateway's /embeddings), not from the store's own
     # near_text vectorizer, which points at a host the cluster cannot reach.
+    by_words = False
     try:
         response = collection.query.near_vector(
-            near_vector=embed_query(query), limit=LIMIT, filters=final_filter, return_metadata=asked)
+            near_vector=(embed or embed_query)(query), limit=limit, filters=final_filter, return_metadata=asked)
     except Exception as embed_err:
         print("embed_query failed in Engine E; BM25 fallback: "
               f"{failure(embed_err, 'LLM_BASE_URL', 'WEAVIATE_HTTP_HOST')}")
+        by_words = True
         response = collection.query.bm25(
-            query=query, limit=LIMIT, filters=final_filter, return_metadata=asked)
-    return list(response.objects)
+            query=query, limit=limit, filters=final_filter, return_metadata=asked)
+    return list(response.objects), by_words
+
+
+def ranking(client, *, collection_name: str, domain_label: str, query: str):
+    """`rank(limit, without)`: this question's nearest chunks, UNGATED, with `without` left out by the store.
+
+    The question is embedded once however often it ranks, and a failure to embed it is kept too.
+    A chunk found by words comes without its score, which is not a similarity.
+    """
+    kept: list = []
+
+    def embed(text: str):
+        if not kept:
+            try:
+                kept.append(embed_query(text))
+            except Exception as lost:  # noqa: BLE001 - `_nearest` searches by words, each time
+                kept.append(lost)
+        if isinstance(kept[0], Exception):
+            raise kept[0]
+        return kept[0]
+
+    def rank(limit: int, without=()) -> list:
+        if not any(c.isalnum() for c in domain_label):  # as `_via_mesh`: a name no chunk has
+            return []
+        hits, by_words = _nearest(client, collection_name, domain_label, query, None,
+                                  limit=limit, without=without, embed=embed)
+        if by_words:
+            return [SimpleNamespace(properties=h.properties, uuid=h.uuid, metadata=None) for h in hits]
+        return hits
+
+    return rank
 
 
 def _hit(row: dict[str, Any]) -> SimpleNamespace:

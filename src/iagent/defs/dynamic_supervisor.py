@@ -7,6 +7,7 @@ it into Persona-specific sub-tasks, fans those out concurrently to Engine E
 """
 
 import os
+import hashlib
 import json
 import re
 import requests
@@ -346,6 +347,17 @@ CLASSIFY_PREDICATE_TIMEOUT_S = 60
 #: The reasoning prefix `_resolve_subject` writes when /resolve could not be reached. The
 #: generalist fallback reads it to tell "unreachable" from "Engine O answered UNKNOWN".
 _RESOLVE_UNREACHABLE_PREFIX = "/resolve unreachable: "
+
+#: The one reply for a routing outage. An unreachable /resolve gives it too, under its own reason
+#: (saf on #1025, 12-31): the lookup was attempted and failed, so no abstain sentence is true.
+#: NOT NAMED `_ROUTING_…`: every `_ROUTING_` string here is read as a route status (rev-c on #1025).
+_OUTAGE_SUMMARY = (
+    "Routing service is unavailable. The mesh cannot route "
+    "this request right now. Please retry shortly; if the "
+    "error persists, the operator should check Engine O, "
+    "the Weaviate Predicate collection, and the LLM "
+    "endpoint backing ClassifyPredicate."
+)
 
 
 @contextmanager
@@ -2360,6 +2372,15 @@ from iagent_pure.predicate_routing import (
 from iagent_pure.primary_selection import pick_primary
 from iagent_pure.engine_abstain import route_status_for
 from iagent_pure.unplaced_phrases import unplaced_phrases
+from iagent_pure.router_sentence import (
+    ROUTER_ABSTAINS,
+    ROUTER_LEADS,
+    abstain_message,
+    candidate_labels,
+    first_sentence,
+    lead_generalist,
+    subject_label,
+)
 from iagent_pure.answer_account import (
     UNREACHABLE as _ACCT_UNREACHABLE,
     abstain_entry,
@@ -3274,22 +3295,17 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
             "disposition": "infra_error",
             "expert_response": {
                 "status": "INFRA_ERROR",
-                "summary": (
-                    "Routing service is unavailable. The mesh cannot route "
-                    "this request right now. Please retry shortly; if the "
-                    "error persists, the operator should check Engine O, "
-                    "the Weaviate Predicate collection, and the LLM "
-                    "endpoint backing ClassifyPredicate."
-                ),
+                "summary": _OUTAGE_SUMMARY,
             },
         }
 
     if status == _ROUTING_NO_MATCH:
         # ── AN ABSTAIN IS NOT A COVERAGE GAP ────────────────────────────────────────────────
         #
-        # ADR-0008 sends a registry COVERAGE GAP to the generalist, and that is right for
-        # `subject_unknown`, `no_compatible_verbs` and `domain_scope_excluded` — in each of
-        # those nothing in the registry could have served the question.
+        # ADR-0008 sent every registry COVERAGE GAP to the generalist. Since fault i, part b
+        # (ruled 2026-12-28, ADR-0008 amendment), only `no_compatible_verbs` still goes there;
+        # `subject_unknown`, `instance_not_found` and `domain_scope_excluded` abstain with the
+        # router's own sentence — see the block after this one.
         #
         # `no_verb_classified` IS A DIFFERENT FACT. Candidates existed, the classifier read
         # them, and it declined to guess. Sending that to a generalist turns the system's most
@@ -3355,12 +3371,119 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
                 },
             }
 
+        # ── THE ROUTER SAYS WHY, WITHOUT A MODEL (fault i, part b, ruled 2026-12-28) ────────
+        #
+        # Rows X-2, X-5, X-6, K-2 and K-5 each reached the generalist on one of these reasons,
+        # and each reply explained the miss as a missing DATA_ENGINEERING entitlement: the
+        # generalist searched the one thing it could, the catalog, and its refusal — true, but
+        # for a read nobody asked for — became the answer. The router held the real reason.
+        #
+        # THREE REASONS ABSTAIN. With no grounded subject, a named thing no resolver can find,
+        # or every answering verb outside the caller's access, the generalist has nothing to
+        # stand on. The reply is the router's sentence and its candidates, like
+        # `no_verb_classified` above. `domain_scope_excluded` names no candidates: any of
+        # them would point at what lies outside the person's access (the 12-19 rule).
+        #
+        # ONE REASON KEEPS THE GENERALIST. On `no_compatible_verbs` the subject is known, so
+        # a best effort can help — but the reply LEADS with the router's sentence, and a
+        # generalist whose only reads were refused catalog searches is replaced by a note.
+        _tel = telemetry or {}
+        # AN UNREACHABLE RESOLVER IS AN OUTAGE, NOT A QUESTION NOBODY UNDERSTOOD (rev-c on
+        # #1025). `_resolve_subject` reports it as UNKNOWN with `_RESOLVE_UNREACHABLE_PREFIX`,
+        # which reads as `subject_unknown`; telling the person "I could not tell what this
+        # question is about" would mask the outage, so it surfaces as `infra_error`, the same
+        # rule as the routing outage above.
+        if (
+            _fb_reason == "subject_unknown"
+            and str(_tel.get("subject_uri") or "") == "UNKNOWN"
+            and str(_tel.get("subject_reasoning") or "").startswith(_RESOLVE_UNREACHABLE_PREFIX)
+        ):
+            _log_no_verb_decision(
+                context, disposition="infra_error", no_verb_reason="resolve_unreachable",
+                telemetry=telemetry,
+            )
+            # The question goes in as sha8 and length, as on the abstain line (saf, 12-31).
+            _typed = str(sub_query or "")
+            context.log.error(
+                "Aborting subtask: Engine O /resolve could not be reached, so the subject "
+                "never grounded (query sha8=%s len=%d). This is an outage, not subject_unknown.",
+                hashlib.sha256(_typed.encode("utf-8", "backslashreplace")).hexdigest()[:8],
+                len(_typed),
+            )
+            return {
+                "persona": config.user_persona,
+                "user_persona": config.user_persona,
+                "answerer_persona": None,
+                "sub_query": sub_query,
+                "route_status": "infra_error",
+                "disposition": "infra_error",
+                "expert_response": {
+                    "status": "INFRA_ERROR",
+                    "summary": _OUTAGE_SUMMARY,
+                },
+            }
+        if _fb_reason in ROUTER_ABSTAINS:
+            _log_no_verb_decision(
+                context, disposition="abstain", no_verb_reason=str(_fb_reason),
+                telemetry=telemetry,
+            )
+            # ENGINE O'S OWN `domain_scope_excluded` KEEPS ENGINE O'S MESSAGE (rev-c on #1025).
+            # Engine O sets it after checking what the person holds, and names the domain they
+            # hold but have not made active (the 2026-11-16 ruling), so "Nothing within your
+            # access answers this." would be untrue for them. The router's sentence is used
+            # only where the router itself found the verbs out of scope (a grounded subject).
+            _engine_o_message = str(_tel.get("subject_reasoning") or "").strip()
+            if (
+                _fb_reason == "domain_scope_excluded"
+                and str(_tel.get("subject_uri") or "") == "UNKNOWN"
+                and _engine_o_message
+            ):
+                _sentence = _engine_o_message
+            else:
+                _sentence = first_sentence(
+                    str(_fb_reason),
+                    identifier=str(_tel.get("subject_extracted_identifier") or ""),
+                )
+            _names = (
+                [] if _fb_reason == "domain_scope_excluded"
+                else candidate_labels(_tel.get("subject_candidates"))
+            )
+            # What the person typed reaches this line as its sha8 and length only (saf, 12-31:
+            # a new line copies the rule, not its neighbour). The reason and the candidates are
+            # catalog labels the person may see, so they stay as built.
+            _typed = str(sub_query or "")
+            context.log.info(
+                "routing_abstain_rendered sub_query sha8=%s len=%d reason=%s candidates=%s — "
+                "the router's sentence, NOT the generalist",
+                hashlib.sha256(_typed.encode("utf-8", "backslashreplace")).hexdigest()[:8],
+                len(_typed), _fb_reason, _names,
+            )
+            return {
+                "persona": config.user_persona,
+                "user_persona": config.user_persona,
+                "answerer_persona": config.user_persona,
+                "predicate_verb_iri": None,
+                "fallback_reason": _fb_reason,
+                "fallback_score": None,
+                "sub_query": sub_query,
+                "route_status": "abstained",
+                "disposition": ABSTAIN,
+                "expert_response": {
+                    "status": _fb_reason,
+                    "reason": _fb_reason,
+                    "message": abstain_message(_sentence, _names),
+                    "candidates": _names,
+                    "data": "",
+                    "sources": [],
+                },
+            }
+
         # Per ADR-0008: registry coverage gap → generalist fallback.
         _log_no_verb_decision(
             context, disposition="fallback", no_verb_reason="no_predicate_matched",
             telemetry=telemetry,
         )
-        return {**_call_engine_a_fallback(
+        _out = _call_engine_a_fallback(
             context,
             sub_query=sub_query,
             config=config,
@@ -3368,7 +3491,26 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
             fallback_score=None,
             rejected_predicate=None,
             telemetry=telemetry,
-        ), "disposition": "fallback"}
+        )
+        if _fb_reason in ROUTER_LEADS:
+            _er = _out.get("expert_response")
+            if isinstance(_er, dict):
+                _sentence = first_sentence(
+                    str(_fb_reason),
+                    subject=subject_label(
+                        str(_tel.get("subject_uri") or ""), _tel.get("subject_candidates"),
+                    ),
+                )
+                _out["expert_response"] = {
+                    **_er,
+                    "summary": lead_generalist(
+                        _sentence, _er.get("summary") or "",
+                        refused_reads=_er.get("refused_reads"),
+                        sources=_er.get("sources"),
+                        tools_called=_er.get("tools_called"),
+                    ),
+                }
+        return {**_out, "disposition": "fallback"}
 
     # status == _ROUTING_MATCHED — apply the threshold against the LLM's
     # confidence (replaces the BM25 + yellow-zone gate machinery).
@@ -3945,6 +4087,15 @@ def execute_subtask(context, config: SupervisorQueryConfig, task_def: Dict[str, 
         # No routing domain is no key: the legacy hint is never a literal. Set here, not
         # spread into the literal, so the payload's keys stay one-to-one with its values.
         payload["domain"] = routing_domain
+    if _run_has_a_person(config):
+        # A PERSON'S QUESTION, said positively (architect, 2026-12-31): only a body that says so
+        # may take engine E's manual route. It is set only for a run launched for a person, the
+        # same `config` whose `user_email` this body dispatches; a run with no person (a blank
+        # `user_email`, or an `svc:` identity) never says it and reaches the agent loop as today
+        # (rev-c, #1031 at cf9bc961). A workflow step's dispatch (`dispatch_spo_step`,
+        # `execute_direct_call`) never sets it either. Engine E reads it as
+        # `manual_routing.QUESTION_SOURCE == manual_routing.PERSON`.
+        payload["question_source"] = "person"
 
     context.log.info(
         f"Routing subtask via predicate {predicate.get('verb_iri')!r} "

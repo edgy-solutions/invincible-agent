@@ -6,7 +6,8 @@ instance refuses a service everywhere. What is held here:
   S1  every construction that passes `service_reads` is in DECLARED, and the constructions are
       found in the source rather than listed from memory; each is made in a function that takes
       no arguments, so no call can vary the identity or the reads;
-  S2  engine O's service identity is one module-level constant, never built from a request;
+  S2  engine O's service identity is a module-level constant, never built from a request: one for the
+      schema reads, and one in graph_writes.py for the two writes, which reaches no read;
   S3  the reads it makes match class nodes only, so an instance's IRI cannot come back;
   S4  an outage of the not-offered read still offers every action, and a REFUSAL is not an outage;
   plus: no write accepts that identity, and a caller with no name still sees only the classes the
@@ -244,7 +245,7 @@ def _engine_tree() -> ast.Module:
     return ast.parse((_REPO / _ENGINE_O).read_text(encoding="utf-8"))
 
 
-def test_S2_the_service_identity_is_one_constant_made_of_literals():
+def test_S2_each_service_identity_is_a_constant_made_of_literals():
     services = []
     for path in sorted((_REPO / "agent_fleet" / "ontology_service").glob("*.py")):
         for node, where in _walk_with_function(ast.parse(path.read_text(encoding="utf-8"))):
@@ -254,9 +255,16 @@ def test_S2_the_service_identity_is_one_constant_made_of_literals():
             kind = next((k.value for k in node.keywords if k.arg == "kind"), None)
             if not (isinstance(kind, ast.Constant) and kind.value == "person"):
                 services.append((path.name, where, node))
-    assert [(name, where) for name, where, _ in services] == [("main.py", "<module>")]
-    call = services[0][2]
-    assert not call.args and all(isinstance(k.value, ast.Constant) for k in call.keywords)
+    assert [(name, where) for name, where, _ in services] == [
+        ("graph_writes.py", "<module>"), ("main.py", "<module>")]
+    for _, _, call in services:
+        assert not call.args and all(isinstance(k.value, ast.Constant) for k in call.keywords)
+    writer = ast.parse((_REPO / "agent_fleet" / "ontology_service" / "graph_writes.py")
+                       .read_text(encoding="utf-8"))
+    names = [(where, type(node.ctx)) for node, where in _walk_with_function(writer)
+             if isinstance(node, ast.Name) and node.id == "_WRITER"]
+    assert names == [("<module>", ast.Store), ("write", ast.Load), ("write", ast.Load)]
+    assert "_WRITER" not in (_REPO / _ENGINE_O).read_text(encoding="utf-8")
     assert (m._SCHEMA_READER.subject, m._SCHEMA_READER.kind) == ("svc:engine-o", "service")
 
     # No other way of making one, or of turning one into another. The one copy is a request's.

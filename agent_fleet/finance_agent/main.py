@@ -409,8 +409,7 @@ VERBS: list[dict[str, Any]] = [
             "this cost when it is done, forecast at completion, where will we land."
         ),
         "synonyms": ["EAC", "estimate at completion", "forecast at completion",
-                     "what will it cost when done", "where will we land",
-                     "variance at completion", "VAC"],
+                     "what will it cost when done", "where will we land"],
         "anti_synonyms": ["how fast are we spending", "burn rate", "how much is authorized",
                           "why are we over"],
     },

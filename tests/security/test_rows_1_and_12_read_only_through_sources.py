@@ -19,6 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.iagent import gateway
+from tests.figure_store import store_of
 
 SENTINEL = "SENTINEL-rows-1-12-5c2e08"
 READER = "reader@example.test"
@@ -75,30 +76,18 @@ class _Pdp:
 
 
 def _driver(rows=(), raises=None):
-    class _Sess:
-        def run(self, cypher, *a, **params):
-            if raises:
-                raise raises
-            return iter(rows)
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    class _Drv:
-        def session(self):
-            return _Sess()
-
-    return _Drv()
+    """The store from `_row`s: one data module and its figures."""
+    if not rows:
+        return store_of({}, run_raises=raises)
+    [uri] = {row["module"]["uri"] for row in rows}
+    return store_of({uri: (rows[0]["module"], [r["figure"] for r in rows if r["figure"]])},
+                    run_raises=raises)
 
 
 def _row(fig_uri, fig_props=None, dm_props=None):
-    fp = {"note": SENTINEL, **(fig_props or {})} if fig_uri else None
-    return {"dm_props": {"uri": DM_URI} if dm_props is None else dm_props, "fig_props": fp,
-            "uri": fig_uri, "label": f"label-{fig_uri}", "url": f"s3://test/{fig_uri}.bmp",
-            "rendering_origin": "pipeline"}
+    figure = {"uri": fig_uri, "label": f"label-{fig_uri}", "hasURL": f"s3://test/{fig_uri}.bmp",
+              "renderingOrigin": "pipeline", "note": SENTINEL, **(fig_props or {})}
+    return {"module": {"uri": DM_URI, **(dm_props or {})}, "figure": figure if fig_uri else None}
 
 
 def _body(*figs):
@@ -178,13 +167,13 @@ def _parts(monkeypatch, parts, pdp=None, error=None):
     return pdp
 
 
-def _get_figs(client):
-    return client.get("/data_module/figures", params={"uri": DM_URI})
+def _get_figs(client, uri=DM_URI):
+    return client.get("/data_module/figures", params={"uri": uri})
 
 
 def _missing(client, monkeypatch):
     """The route's own answer for a data module that is not in the graph at all."""
-    monkeypatch.setattr(gateway, "neo4j_driver", _driver([]))
+    _figs(monkeypatch, [])
     r = _get_figs(client)
     assert r.status_code == 200 and r.json() == {"uri": DM_URI, "figures": []}
     return r.status_code, r.json()
@@ -233,24 +222,32 @@ def test_an_unreadable_data_module_answers_as_a_missing_one(client, monkeypatch)
     assert pdp.asked == [DM_URI]
 
 
+@pytest.mark.parametrize("uri", ["Unknown Document", " "])
+def test_a_data_module_with_no_source_is_withheld_without_asking(client, monkeypatch, uri):
+    """A data module is found by its uri, so it lacks a source only when that uri is none."""
+    pdp = _figs(monkeypatch, [_row(FIG_A, dm_props={"uri": uri, "doc_id": ""})],
+                _Pdp(readable={DM_URI, FIG_A, uri}))
+    r = _get_figs(client, uri)
+    assert (r.status_code, r.json()) == (200, {"uri": uri, "figures": []})
+    assert pdp.asked == []
+
+
 @pytest.mark.parametrize("dm_props", [{}, {"source_url": " ", "doc_id": "", "uri": " "},
                                       {"source_url": 7, "doc_id": None}])
-def test_a_data_module_with_no_source_is_withheld_without_asking(client, monkeypatch, dm_props):
-    missing = _missing(client, monkeypatch)
-    pdp = _figs(monkeypatch, [_row(FIG_A, dm_props=dm_props)], _Pdp(readable={DM_URI, FIG_A}))
-    r = _get_figs(client)
-    assert (r.status_code, r.json()) == missing
+def test_the_decider_withholds_a_data_module_with_no_source_without_asking(monkeypatch, dm_props):
+    pdp = _figs(monkeypatch, [], _Pdp(readable={DM_URI, FIG_A}))
+    assert gateway._readable_figures(READER, dm_props, [{"uri": FIG_A}], {}) is None
     assert pdp.asked == []
 
 
 def test_a_readable_figure_source_does_not_open_a_data_module_with_none(client, monkeypatch):
     """A figure's own source adds to its data module's; it never stands in for a data module that
     has no source of its own."""
-    missing = _missing(client, monkeypatch)
-    rows = [_row(FIG_A, {"source_url": SRC_B}, dm_props={"note": SENTINEL})]
+    uri = "Unknown Document"
+    rows = [_row(FIG_A, {"source_url": SRC_B}, dm_props={"uri": uri, "note": SENTINEL})]
     pdp = _figs(monkeypatch, rows, _Pdp(readable={SRC_B}))
-    r = _get_figs(client)
-    assert (r.status_code, r.json()) == missing
+    r = _get_figs(client, uri)
+    assert (r.status_code, r.json()) == (200, {"uri": uri, "figures": []})
     assert pdp.asked == []
 
 

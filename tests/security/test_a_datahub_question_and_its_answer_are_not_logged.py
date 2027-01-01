@@ -361,11 +361,13 @@ def test_lineage_says_why_and_not_whose(datahub, monkeypatch, capfd, caplog):
     nobody_home(monkeypatch)
     monkeypatch.setattr(wrapper, "ENABLE_AGENTIC_AUTH", False)
     reply, logged = call(capfd, caplog, "/lineage_edges", body)
-    assert reply.json() == {"edges": []}
-    assert re.search(rf"failed for sha8={sha8(ASSET)}: {SAID} setting=DATAHUB_GMS_URL", logged), logged
-    assert f"(caller=sha8={sha8(ACCOUNT)})" in logged
+    assert reply.json() == {"edges": [], "error": "lineage_unavailable"}
+    assert re.search(rf"failed for 2 subjects: {SAID} setting=DATAHUB_GMS_URL", logged), logged
     clean(logged)
 
+    async def refused(*_a, **_k):
+        return False, "in_code_entitled_domains"
+    monkeypatch.setattr(wrapper, "_domain_view_gate", refused)
     reply, logged = call(capfd, caplog, "/lineage_edges", {**body, "entitled_domains": []})
     assert f"LINEAGE_EDGES DENIED: caller=sha8={sha8(ACCOUNT)} entitled=[]" in logged
     clean(logged)
@@ -445,7 +447,8 @@ def test_a_startup_that_fails_says_which_setting(datahub, monkeypatch, capfd, ca
 
 #: What a line may print besides a constant. A helper's result is a reason, a type, a hash or a type
 #: DataHub lists; a `len` is a number.
-HELPERS = {"_answered", "_errors_said", "_type_said", "account", "failure", "len", "sha8"}
+HELPERS = {"_answered", "_errors_said", "_type_said", "account", "failure", "len", "read_failure",
+           "sha8"}
 #: The rest, each with why it holds nothing that was asked or answered.
 PLAIN = {
     "'ENFORCING' if ENABLE_AGENTIC_AUTH else 'DISABLED'": "one of two words",

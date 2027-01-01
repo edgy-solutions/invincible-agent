@@ -30,12 +30,12 @@ main = pytest.importorskip("agent_fleet.datahub_wrapper.main")
 
 
 def _call(monkeypatch, entitled_domains):
-    async def _fake_scroll(client, urn, platforms):
+    def _fake_scroll(self, urn, platforms):
         # Allow path must reach HERE; return an empty walk so no cluster is
         # touched. The gate decision is what's under test, not the answer.
         return [], False
 
-    monkeypatch.setattr(main, "_scroll_lineage_upstream", _fake_scroll)
+    monkeypatch.setattr(main.DataHubCatalogue, "_scroll_upstream", _fake_scroll)
     monkeypatch.setattr(main, "ENABLE_AGENTIC_AUTH", False)  # the sealed branch
     monkeypatch.setattr(main, "_ENGINE_D_SERVED_DOMAIN", "DATA_ENGINEERING")
 

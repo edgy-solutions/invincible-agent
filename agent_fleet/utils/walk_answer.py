@@ -73,6 +73,7 @@ _PASSAGES_NOTES = (
 )
 _NOTHING_FOUND = "Nothing was found for this question. It can be asked again as one of these, about something by name:"
 _WARNING_NAMES = {"caution": "Caution", "note": "Note", "proposed": "Proposed warning"}
+_NOT_REVIEWED = "(not reviewed) "
 _NO_TEXT = "(This step has no text in the source.)"
 _ABOUT = "**About this answer**"
 _EVERY_STEP = "Before you start, for every step:"
@@ -99,7 +100,7 @@ class _Writer:
     def marked(self, piece: Piece) -> str:
         """The piece's marks, then its citation."""
         marks = [m for m in self.result.marks.get(piece.id, ()) if m == "unreviewed"]
-        return ("(not reviewed) " if marks else "") + self.cite(piece)
+        return (_NOT_REVIEWED if marks else "") + self.cite(piece)
 
     def warning(self, w: Piece) -> str:
         proposed = "proposed" in self.result.marks.get(w.id, ())
@@ -234,7 +235,7 @@ def choice_written(message: str, labels: Sequence[str]) -> dict[str, Any]:
 
 
 def passages_written(passages: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """`passages` are `{text, label, uri, relevance, open_url}`. Each is put in whole, line for line."""
+    """`passages` are `{text, label, uri, relevance, open_url, unreviewed}`. Each is put in whole, line for line."""
     sources: list[dict[str, Any]] = []
     parts = [_PASSAGES]
     for p in passages:
@@ -245,7 +246,8 @@ def passages_written(passages: Sequence[dict[str, Any]]) -> dict[str, Any]:
                             "snippet": _snippet(p["text"]), "relevance": p["relevance"],
                             "open_url": p["open_url"]})
         lines = [plain(line) for line in p["text"].splitlines() if line.strip()]
-        parts.append("\n".join(f"> {line}  " for line in lines) + f"\n>\n> [{at + 1}]")
+        parts.append("\n".join(f"> {line}  " for line in lines)
+                     + f"\n>\n> {_NOT_REVIEWED if p['unreviewed'] else ''}[{at + 1}]")
     parts += [_ABOUT, "\n".join(f"- {n}" for n in _PASSAGES_NOTES), *_listed(sources, lambda s: "")]
     return {"summary": "\n\n".join(parts), "sources": sources, "notice": []}
 

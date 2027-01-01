@@ -264,3 +264,86 @@ in that commit for the exact code shape.
   assumes domain scope rarely makes a confident match fall below
   threshold; if domain-shaped queries reliably bottom out, the
   threshold-versus-scope interaction needs a new look.
+
+## Amendment 2026-12-28 — the router answers three of the coverage gaps itself (draft)
+
+**Status of this amendment:** draft. The architect ruled the behaviour on 2026-12-28 (fault i,
+part b). This text records it, and saf reads the four sentences below before the code merges.
+
+**What changed in practice.** The table under "When the fallback fires" has one row for
+`found=false`: "Query is outside registry coverage; Engine A is the only honest answer." Since
+then the router has learned to say *why* it found nothing, in a closed vocabulary:
+`subject_unknown`, `instance_not_found`, `no_compatible_verbs` and `domain_scope_excluded`.
+Every one of them still went to Engine A as `no_predicate_matched`. In the thirty-run binning,
+five rows (X-2, X-5, X-6, K-2, K-5) ended there. Each reply explained the miss as a missing
+DATA_ENGINEERING entitlement, including the replies to a docs question and a fault-code
+question. Engine A's only general tool is the catalog search. Engine D refused it, correctly,
+and the model reported that refusal as the answer. The refusal was true, but it belonged to a
+read the person never asked for. The router's real reason had already been dropped.
+
+**1. Three reasons abstain; the generalist is not called.**
+
+| router reason | what happens | why |
+|---|---|---|
+| `subject_unknown` | abstain | No subject grounded. The generalist has nothing to stand on, and the catalog search is what fills the gap. |
+| `instance_not_found` | abstain | The name lookup was made and came back empty. A timeout or an error never gives this reason, so the lookup ran and nothing after it did. |
+| `domain_scope_excluded` | abstain | Every verb that answers this subject is outside the caller's access. A generalist search would be a way around that scope. When Engine O reports it (a named item in a domain the person holds but has not made active), Engine O's own message is the reply, because it names that domain under the 2026-11-16 ruling. The router's sentence is used only where the router found the verbs out of scope itself. |
+| `no_compatible_verbs` | generalist, behind the router's sentence | The subject is known, so a best effort can help. |
+
+The abstain has the same shape as the `no_verb_classified` abstain: `route_status="abstained"`,
+`disposition="abstain"`, and an `expert_response` carrying `status`, `reason`, `message` and
+`candidates`. The router's candidates travel as data. `domain_scope_excluded` names none,
+because any candidate would point at what lies outside the person's access (the 12-19 rule:
+withheld without notice). The `low_confidence` row and the bare `no_predicate_matched` gap are
+unchanged.
+
+**An unreachable resolver is an outage, not `subject_unknown`.** When `/resolve` cannot be
+reached, the subject comes back UNKNOWN with the reasoning prefix `/resolve unreachable: `, which
+reads as `subject_unknown`. That case returns `infra_error`, as a routing outage does, and the
+person is told the service could not be reached. It is never told that nobody could tell what
+the question was about.
+
+**Engine F shows the abstain as written.** The card for these three statuses has no
+`output_uri`. Engine F shows its `message` as written (path `router-abstain`) and calls no model,
+so the sentences saf read are the sentences shown.
+
+**2. The router writes the first sentence, without a model.** These come from
+`iagent_pure.router_sentence`:
+
+| reason | first sentence |
+|---|---|
+| `subject_unknown` | "I could not tell what this question is about, so nothing was looked up." |
+| `instance_not_found` | "I read '⟨identifier⟩' as the name of one thing, and nothing here can find a thing by that name. Nothing else was run." |
+| `no_compatible_verbs` | "I took this as a question about ⟨subject label⟩, and nothing here answers questions of that kind yet." An ungrounded subject (`UNKNOWN`) reads "this subject". |
+| `domain_scope_excluded` | "Nothing within your access answers this." |
+
+When the router has candidates, the abstain adds "The closest things I know of: A, B. Naming one
+may route." On `no_compatible_verbs`, the sentence leads and the generalist's text follows it.
+
+**3. An entitlement reason appears only when the refused read is the one the question routed
+to.** A refusal from a search the generalist chose for itself is never the headline. Engine A
+records each catalog search that Engine D refused (Engine D's `access_denied:` safety warning)
+as `refused_reads` on its response, one entry per refused call, and every tool it called as
+`tools_called`, read from the agent's memory after the run. The text the model sees is
+unchanged. The generalist's text is replaced by a note that names no domain ("A catalog search
+tried along the way was outside your access; it is not what this question asked for.") only when
+every tool it called was a refused catalog search and no source was collected. A tool that
+collects no source, such as Superset, still ran, so its result is kept. When `tools_called` is
+absent, what ran is unknown, and the text is kept.
+
+**4. The reason travels to the generalist as it was written.** This is fault i, part a, a
+separate PR. The fallback payload gains `router_reason` and `router_message` beside
+`fallback_reason`. `fallback_reason` stays this ADR's category, so the preamble and
+`predicate_fallback_total` are unchanged.
+
+**Consequences.**
+- On these three reasons, a miss no longer gets a best effort. That is the cost, and it is
+  deliberate: the best effort was a catalog search that could only come back refused or
+  unrelated.
+- `predicate_fallback_total` drops by the share of those three reasons. Read the drop as the
+  amendment, not as better coverage.
+- The `subtask_slots_decision` record carries `disposition=abstain` with the router's reason, so
+  the count is not lost.
+- The gateway's routing card still labels every non-specialist route "Engine A (generalist
+  fallback)", including an abstain. That was already true of `no_verb_classified`, and it is a
+  follow-on, not part of this amendment.

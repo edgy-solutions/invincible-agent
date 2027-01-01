@@ -43,8 +43,8 @@ from agent_fleet.restate_analyst.entity_type_mapping import (
 
 
 # ---------------------------------------------------------------------------
-# Canonical source extraction — read ``_DATAHUB_TO_IDP`` from
-# ``datahub_wrapper/main.py`` via AST so the test catches drift even when
+# Canonical source extraction — read ``DATAHUB_TO_IDP`` from
+# ``datahub_wrapper/datahub_answers.py`` via AST so the test catches drift even when
 # the wrapper's heavy import chain (httpx, fastapi, etc.) isn't available
 # in the test env. The architect's drift-catching property: when someone
 # adds a new entry to the canonical forward table without adding the
@@ -54,15 +54,15 @@ from agent_fleet.restate_analyst.entity_type_mapping import (
 
 
 def _read_canonical_datahub_to_idp() -> dict[str, str]:
-    """Parse ``datahub_wrapper/main.py`` and extract the literal value
-    of the ``_DATAHUB_TO_IDP`` constant. Uses ``ast.literal_eval`` so
+    """Parse ``datahub_wrapper/datahub_answers.py`` and extract the literal value
+    of the ``DATAHUB_TO_IDP`` constant. Uses ``ast.literal_eval`` so
     no module imports run (no heavy-deps drag). Skips the test if the
     canonical source isn't readable / parseable in this env."""
     path = (
         Path(__file__).resolve().parents[2]
         / "agent_fleet"
         / "datahub_wrapper"
-        / "main.py"
+        / "datahub_answers.py"
     )
     if not path.is_file():
         pytest.skip(f"Canonical source not found at {path}")
@@ -75,46 +75,46 @@ def _read_canonical_datahub_to_idp() -> dict[str, str]:
             target = node.target
             if (
                 isinstance(target, ast.Name)
-                and target.id == "_DATAHUB_TO_IDP"
+                and target.id == "DATAHUB_TO_IDP"
                 and node.value is not None
             ):
                 try:
                     return ast.literal_eval(node.value)
                 except (ValueError, SyntaxError):
                     pytest.skip(
-                        f"_DATAHUB_TO_IDP in {path} isn't a literal — "
+                        f"DATAHUB_TO_IDP in {path} isn't a literal — "
                         f"test needs a literal value to ast.literal_eval"
                     )
         if isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == "_DATAHUB_TO_IDP":
+                if isinstance(target, ast.Name) and target.id == "DATAHUB_TO_IDP":
                     try:
                         return ast.literal_eval(node.value)
                     except (ValueError, SyntaxError):
                         pytest.skip(
-                            f"_DATAHUB_TO_IDP in {path} isn't a literal — "
+                            f"DATAHUB_TO_IDP in {path} isn't a literal — "
                             f"test needs a literal value to ast.literal_eval"
                         )
-    pytest.skip(f"_DATAHUB_TO_IDP not found in {path}")
+    pytest.fail(f"DATAHUB_TO_IDP not found in {path}: it moved, so point this at its new home")
     return {}  # unreachable, satisfies type-check
 
 
 # ---------------------------------------------------------------------------
 # Mapping table integrity — every entry MUST match the inverse of the
-# datahub_wrapper's _DATAHUB_TO_IDP table. The two tables must move in
+# datahub_wrapper's DATAHUB_TO_IDP table. The two tables must move in
 # lockstep; when either drifts, this test fires.
 # ---------------------------------------------------------------------------
 
 
 # Hardcoded source of truth — duplicated from
-# ``agent_fleet/datahub_wrapper/main.py:_DATAHUB_TO_IDP``. When that
+# ``agent_fleet/datahub_wrapper/datahub_answers.py:DATAHUB_TO_IDP``. When that
 # table changes (new DataHub entity_type added, ontology class renamed),
 # update this constant AND the corresponding entry in Engine A's
 # ``_IDP_CLASS_TO_DATAHUB_ENTITY_TYPE``. The lockstep is enforced by
 # the assertions below.
 def test_engine_a_table_inverts_datahub_to_idp():
     """Engine A's ``IDP_CLASS_TO_DATAHUB_ENTITY_TYPE`` must be the
-    inverse of datahub_wrapper's ``_DATAHUB_TO_IDP`` for every idp:*
+    inverse of datahub_wrapper's ``DATAHUB_TO_IDP`` for every idp:*
     class that has a deterministic DataHub partner. CHART folds into
     Dashboard (since CHART → idp#Dashboard in the forward table); the
     inverse picks one canonical entity_type per class, so the inverse
@@ -136,7 +136,7 @@ def test_engine_a_table_inverts_datahub_to_idp():
     forward_classes = set(canonical_forward.values())
     for cls in forward_classes:
         assert cls in inv, (
-            f"idp:* class {cls!r} is in datahub_wrapper's _DATAHUB_TO_IDP "
+            f"idp:* class {cls!r} is in datahub_wrapper's DATAHUB_TO_IDP "
             f"(canonical forward table) but missing from Engine A's "
             f"IDP_CLASS_TO_DATAHUB_ENTITY_TYPE inverse. The smolagent's "
             f"recommended entity_type for this class will be None, and "

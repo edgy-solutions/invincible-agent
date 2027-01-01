@@ -6,7 +6,7 @@ neither a verb nor any record of why. Each exit now emits one materialization wi
 `verb_iri == ""`, a `disposition` and a `no_verb_reason`. The gateway reader carries the reason
 and never lets a no-verb record overwrite a routed one.
 
-a1-a4 drive the four exits; a5 is the control (routed path: same gate, different decision).
+a1-a4 drive the four exits (a3b: a router reason that now abstains, fault i part b); a5 is the control (routed path: same gate, different decision).
 b1-b3 drive the gateway reader's real branch body. c1 loads the sandbox approval workflows
 through the real loader.
 """
@@ -138,14 +138,27 @@ def test_a2_abstain_records_no_verb(drive):
 
 
 def test_a3_no_predicate_matched_records_no_verb(drive):
-    ctx, _ = drive(ds._ROUTING_NO_MATCH, None, dict(_TEL, fallback_reason="subject_unknown"))
+    # `no_compatible_verbs` is the one router reason that still reaches the generalist (fault i,
+    # part b, ruled 2026-12-28). It used to be `subject_unknown`, which now abstains (a3b).
+    ctx, _ = drive(ds._ROUTING_NO_MATCH, None, dict(_TEL, fallback_reason="no_compatible_verbs"))
     md = _one(ctx)
     assert md["verb_iri"] == ""
     assert md["disposition"] == "fallback"
     assert md["no_verb_reason"] == "no_predicate_matched"
-    assert md["fallback_detail"] == "subject_unknown"
+    assert md["fallback_detail"] == "no_compatible_verbs"
     assert md["rejected_verb_iri"] == ""
     assert len(drive.fallbacks) == 1  # the fallback itself is still called
+
+
+def test_a3b_a_router_abstain_records_no_verb_and_its_reason(drive):
+    ctx, _ = drive(ds._ROUTING_NO_MATCH, None, dict(_TEL, fallback_reason="subject_unknown"))
+    md = _one(ctx)
+    assert md["verb_iri"] == ""
+    assert md["disposition"] == "abstain"
+    assert md["no_verb_reason"] == "subject_unknown"
+    assert md["fallback_detail"] == "subject_unknown"
+    assert md["rejected_verb_iri"] == ""
+    assert drive.fallbacks == []  # the router answered; the generalist was not asked
 
 
 def test_a4_low_confidence_records_no_verb_and_the_rejected_one(drive):
