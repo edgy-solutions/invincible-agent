@@ -326,6 +326,25 @@ import httpx
 #: (ruled 2026-11-19, Q2: "Engine O answers its own provider in-process").
 _SELF_RESOLVE_PROVIDER = "engine_o_sustainment"
 
+# A FAULT CODE, RESOLVED IN THE MAINTENANCE GRAPH (ruled 2026-12-31: Option A, every module that
+# states the code, behind #1031's switch). The matching is `fault_code_provider.py`; the route is
+# `/resolve_fault_code`. With the switch off, nothing is registered and the route answers nothing.
+try:
+    import fault_code_provider as _fc  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import path differs by runtime
+    from agent_fleet.ontology_service import fault_code_provider as _fc
+# A LITERAL, not _fc.PROVIDER: scripts/offered_palette.py reads this registration statically and
+# cannot import the provider module; a test pins the two equal.
+_FAULT_CODE_PROVIDER = "engine_o_maintenance_fault_code"
+_FAULT_CODES_ASKED = os.getenv(_fc.SWITCH)
+FAULT_CODES_RESOLVED = _fc.switched_on(_FAULT_CODES_ASKED)
+print(
+    f"fault codes resolved: {'ON' if FAULT_CODES_RESOLVED else 'OFF'} "
+    f"({'explicit config' if _FAULT_CODES_ASKED is not None else 'DEFAULT (off)'}) "
+    f"[ontology_service: {_fc.SWITCH}]",
+    flush=True,
+)
+
 # ─── ADR-0025 ontology-IRI visibility gate ──────────────────────────────────
 # Filters the OntologyClass candidate pool through Topaz can_view BEFORE BAML
 # classifies (select-from-authorized-set). Single-decider: Topaz decides via the
@@ -1120,6 +1139,45 @@ async def lifespan(app: FastAPI):
         )
     except Exception as e:  # noqa: BLE001
         print(f"[ontology-service] pcn mesh:resolveInstance registration failed: {failure(e)}")
+
+    # THE MAINTENANCE FAULT-CODE PROVIDER, only with the switch on (Q3): off registers nothing, so
+    # the live store gains no edge until a roll with the switch on. Gated on Jena like the one above.
+    if FAULT_CODES_RESOLVED:
+        try:
+            _fc_endpoint = os.getenv(
+                "ONTOLOGY_SVC_SELF_URL", "http://iagent-engine-o:8084"
+            ).rstrip("/") + "/resolve_fault_code"
+
+            def _register_resolve_fault_code():
+                mr.register_engine_to_mesh(
+                    mint=mr.engine_mint(client_id="iagent-engine-o", secret_env="ENGINE_O_CLIENT_SECRET"),
+                    name="engine_o_maintenance_resolve_fault_code",
+                    description=(
+                        "Resolves a fault code to the data modules in the MAINTENANCE graph that state "
+                        "it, by exact match on the code with whitespace runs collapsed. Returns only "
+                        "modules the caller may read. An empty list is a first-class answer."
+                    ),
+                    verb="mesh:resolveInstance",
+                    capability="entity-resolution",
+                    input_uri="http://invincible-agent/mesh#InstanceIdentifier",
+                    output_uri="http://invincible-agent/mesh#InstanceResolution",
+                    endpoint_url=_fc_endpoint,
+                    owner_persona="OPS_OPERATOR",
+                    domains=["MAINTENANCE"],  # == _fc.DOMAIN; a literal for the static reader
+                    cost_class="fast",
+                    requires_human_approval=False,
+                    provider=_FAULT_CODE_PROVIDER,
+                    timeout_s=5.0,
+                )
+                print(f"[ontology-service] registered MAINTENANCE fault-code provider -> {_fc_endpoint}")
+
+            mr.when_stores_answer(
+                "engine_o_maintenance_resolve_fault_code:stores",
+                {"jena": _jena_answers} if _JENA_ENDPOINT else {},
+                _register_resolve_fault_code,
+            )
+        except Exception as e:  # noqa: BLE001
+            print(f"[ontology-service] fault-code mesh:resolveInstance registration failed: {failure(e)}")
 
     # THE SUSTAINMENT READ "which parts does <notice> affect" (notice_parts.py). Registered on the
     # PARENT class so PCN and PDN both reach it by subClassOf, the same as proposeDisposition — the
@@ -3018,14 +3076,21 @@ async def _call_resolver(
     if relay_mode == "expired":
         return _outcome("session_expired")
 
-    if provider == _SELF_RESOLVE_PROVIDER:
-        # ENGINE O ANSWERS ITS OWN PROVIDER IN-PROCESS: the handler binds from the SAME request's
-        # verified caller, so no bearer is needed and none leaves the process.
+    if provider in (_SELF_RESOLVE_PROVIDER, _FAULT_CODE_PROVIDER):
+        # ENGINE O ANSWERS ITS OWN PROVIDERS IN-PROCESS: the handler binds from the SAME request's
+        # verified caller, so no bearer is needed and none leaves the process. Each handler is
+        # CALLED BY NAME (not looked up from a table) so the caller censuses can follow it.
         try:
-            result = await resolve_instance(ResolveInstanceRequest(
-                identifier=identifier, query=query, user_email=user_email,
-                entitled_domains=tuple(entitled_domains or ()),
-            ))
+            if provider == _FAULT_CODE_PROVIDER:
+                result = await resolve_fault_code(ResolveInstanceRequest(
+                    identifier=identifier, query=query, user_email=user_email,
+                    entitled_domains=tuple(entitled_domains or ()),
+                ))
+            else:
+                result = await resolve_instance(ResolveInstanceRequest(
+                    identifier=identifier, query=query, user_email=user_email,
+                    entitled_domains=tuple(entitled_domains or ()),
+                ))
         except HTTPException as exc:
             # AN OUTAGE IS NOT A PROVIDER'S MISS. A 5xx here is engine O's own store or PDP
             # failing; folding it into "error" would resolve from the other providers and serve
@@ -6757,6 +6822,33 @@ async def resolve_instance(request: ResolveInstanceRequest) -> dict:
         raise HTTPException(
             status_code=503, detail=f"pcn instance visibility check failed: {failure_reason(exc)}") from exc
     return {"candidates": await _attach_class_chains(candidates, caller=request.user_email)}
+
+
+@app.post("/resolve_fault_code")
+async def resolve_fault_code(request: ResolveInstanceRequest) -> dict:
+    """The data modules that state a fault code, among those the caller may read (matcher:
+    `fault_code_provider.py`). The switch off answers no candidates and reads nothing.
+
+    THE GATE IS PER DOCUMENT AND ALWAYS ON, like #1031's title count: each module is asked
+    `can_read` as a `document` for the VERIFIED caller, and a blank caller reads none. A module
+    withheld is left out, so one the person may not read and a code nobody states are the same
+    empty list, and the gate answers today's `instance_not_found` for both. A directory outage is
+    the 503 `_directory_check` raises, which the fan-out lets through as the outage it is."""
+    if not FAULT_CODES_RESOLVED:
+        return {"candidates": []}
+    if _caller_session_expired():
+        return _session_expired_response()
+    request, _ = await _bound(request, route="resolve_fault_code", delegate_field="on_behalf_of")
+    query = _fc.fault_code_query(request.identifier)
+    if query is None:
+        return {"candidates": []}
+    try:
+        rows = await execute_sparql(query, domain=_fc.DOMAIN)
+    except SubstrateUnavailable as exc:  # execute_sparql's only outage; a defect answers 500
+        _failure_log.error("[Engine O] fault-code query failed: %s", failure(exc, "JENA_SPARQL_ENDPOINT"))
+        raise HTTPException(status_code=502, detail=f"fault-code query failed: {failure_reason(exc)}") from exc
+    modules = _fc.modules_stating(rows)
+    return {"candidates": await _keep_documents_caller_may_read(modules, lambda m: m["instance_id"])}
 
 
 class NoticePartsRequest(BaseModel):

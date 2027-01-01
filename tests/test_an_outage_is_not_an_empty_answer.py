@@ -195,8 +195,22 @@ def test_ALL_ELEVEN_execute_sparql_CALL_SITES_are_unserviceable_by_the_fallback(
     and the route answers 503, never an unfiltered list (sealed in
     `tests/security/test_resolve_instance_withholds_what_notice_parts_withholds.py::
     test_a_link_query_failure_answers_503`). Eleven of eleven.
+
+    RE-DERIVED AT TWELVE on 2027-01-01. The twelfth is `/resolve_fault_code`'s lookup. Its query is
+    built by `fault_code_provider.fault_code_query`, which spells no `GRAPH`, `SERVICE` or `FROM` and
+    refuses a key that names a graph (asserted below from the built query itself), so it joins the
+    SCOPED class. The route turns `SubstrateUnavailable` into a 502, never an empty list (sealed in
+    `tests/routing/test_a_fault_code_resolves_to_the_modules_that_state_it.py`). Twelve of twelve.
     """
     from agent_fleet.ontology_service.doc_pages import build_all_pages_query
+    from agent_fleet.ontology_service.fault_code_provider import fault_code_query
+
+    built = fault_code_query("ONLY-A").upper()
+    assert "SELECT" in built, "POSITIVE CONTROL: the fault-code query was built"
+    assert not re.search(r"\b(GRAPH|SERVICE|FROM)\b", built), (
+        "the twelfth call site's query now spells GRAPH/SERVICE/FROM, so it has left the scoped "
+        "class; re-derive the partition"
+    )
 
     assert "GRAPH" not in build_all_pages_query().upper(), (
         "the ninth call site's query now spells GRAPH, so it has left the scoped class; "
@@ -224,8 +238,8 @@ def test_ALL_ELEVEN_execute_sparql_CALL_SITES_are_unserviceable_by_the_fallback(
         "the eleventh call site's query now spells GRAPH/SERVICE/FROM, so it has left the scoped "
         "class; re-derive the partition"
     )
-    assert len(sites) == 11, (
-        "the call-site count moved to " + str(len(sites)) + "; this partition was derived at 11 "
+    assert len(sites) == 12, (
+        "the call-site count moved to " + str(len(sites)) + "; this partition was derived at 12 "
         "and a new caller has not been classified. Re-derive it rather than adjusting the number."
     )
 
