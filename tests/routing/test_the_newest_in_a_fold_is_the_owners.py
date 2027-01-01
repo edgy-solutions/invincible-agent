@@ -26,6 +26,7 @@ for _p in (str(_REPO / "src"), str(_REPO)):
 import iagent.answer_fold as fold  # noqa: E402
 import iagent.gateway as gw  # noqa: E402
 from iagent.artifact_reads import ARTIFACT_BY_ID_CYPHER  # noqa: E402
+from tests.figure_store import MODULE, FigureStore, node  # noqa: E402
 from tests.test_mesh_route_reads_conforms import _Store  # noqa: E402
 
 ME, OTHER = "u1", "someone-else"
@@ -236,22 +237,62 @@ def _uses(source: str) -> tuple[int, list[int]]:
 
 
 def _gates_of_the_fold(monkeypatch, store):
-    """The gates `answer_fold` passes, asked about an answer: `gate(who, id) -> bool`."""
+    """The gates `answer_fold` passes, asked about the answer "a": `gate(who) -> bool`."""
     passed = {}
     monkeypatch.setattr(fold, "Neo4jRouteReads", lambda **kw: passed.update(kw))
 
-    def gates(answer_id):
-        fold._reads(store, answer_id)
-        [(label, entity)] = passed["entities"].items()
-        return {
-            "label_gate": lambda who: bool(passed["label_gate"](who, [label])),
-            "gates": lambda who: bool(entity.may_read(who, [answer_id])),
-        }
-    return gates
+    fold._reads(store, "a")
+    [(label, entity)] = passed["entities"].items()
+    return {
+        "label_gate": lambda who: bool(passed["label_gate"](who, [label])),
+        "gates": lambda who: bool(entity.may_read(who, ["a"])),
+    }
 
 
-#: Every module that constructs an adapter, with the number of constructions and its gates.
-SITES = {"src/iagent/answer_fold.py": (1, _gates_of_the_fold)}
+class _Documents(FigureStore):
+    """The data module "a", whose one source is its own uri. Only its owner may read that document."""
+
+    def __init__(self, *, down_after=None):
+        super().__init__({"a": node("a", MODULE)}, [])
+        self.down_after, self.asked = down_after, []
+
+    def can_read(self, subject, source):
+        if self.down_after is not None and len(self.asked) >= self.down_after:
+            raise ConnectionError("the directory is down")
+        self.asked.append((subject, source))
+        return subject == ME
+
+
+def _gates_of_the_figures(monkeypatch, store):
+    """The gates the gateway's figure reads pass, asked about the data module "a"."""
+    passed = {}
+    monkeypatch.setattr(sys.modules[gw.FigureReads.__module__], "Neo4jRouteReads",
+                        lambda **kw: passed.update(kw))
+    monkeypatch.setattr(gw, "neo4j_driver", store)
+    monkeypatch.setattr(gw, "_can_read_graph_source", store.can_read)
+
+    def ask(who, gate):
+        reads = gw._figure_reads(who.subject)
+        assert reads.starts(["a"]) == ["a"]
+        reads._reads()
+        return gate(who)
+
+    def every_label(who):
+        answers = {tuple(e.may_read(who, ["a"])) for e in passed["entities"].values()}
+        assert len(answers) == 1, "two labels of one node are gated differently"
+        return bool(answers.pop())
+    return {
+        "label_gate": lambda who: ask(who, lambda w: bool(passed["label_gate"](w, list(passed["entities"])))),
+        "gates": lambda who: ask(who, every_label),
+    }
+
+
+#: Every module that constructs an adapter: the number of constructions, its gates, and a store in
+#: which `ME` passes for "a" and `OTHER` does not.
+SITES = {
+    "src/iagent/answer_fold.py": (1, _gates_of_the_fold, lambda **kw: _Answers(MINE, **kw)),
+    "src/iagent/figure_reads.py": (1, _gates_of_the_figures, _Documents),
+}
 
 
 def _faults(gate, make_store) -> list[str]:
@@ -265,7 +306,7 @@ def _faults(gate, make_store) -> list[str]:
     store = make_store()
     gate(store)(who[OTHER])
     if (OTHER, "a") not in store.asked:
-        out.append("does not ask about this person and this answer")
+        out.append("does not ask about this person and this node")
     try:
         gate(make_store(down_after=0))(who[ME])
         out.append("answers while the authority is down")
@@ -288,7 +329,7 @@ def test_every_construction_of_an_adapter_is_a_known_site():
             count, lines = _uses(source)
             found.update({f: count} if count else {})
             odd.update({f: lines} if lines else {})
-    assert found == {f: n for f, (n, _) in SITES.items()}, "give a new site its gates in SITES"
+    assert found == {f: n for f, (n, *_) in SITES.items()}, "give a new site its gates in SITES"
     assert odd == {}, "construct the adapter by its own name, where this test can see it"
 
 
@@ -309,9 +350,8 @@ def test_the_census_sees_each_way_to_construct_one(source, expected):
 @pytest.mark.parametrize("which", ["label_gate", "gates"])
 @pytest.mark.parametrize("site", SITES)
 def test_the_gates_of_every_site_ask_the_authority(site, which, monkeypatch):
-    def gate(store):
-        return SITES[site][1](monkeypatch, store)("a")[which]
-    assert _faults(gate, lambda **kw: _Answers(MINE, **kw)) == []
+    _, gates, make_store = SITES[site]
+    assert _faults(lambda store: gates(monkeypatch, store)[which], make_store) == []
 
 
 @pytest.mark.parametrize("planted, says", [
