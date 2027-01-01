@@ -27,13 +27,16 @@ it belongs to or that step's warning. So a sub-step is reached by asking its own
 `fixed_walks` does that, no sub-step is shown, and `manual_walks.py` stays off whatever it is set to.
 
 `source` ON A `Piece` IS THE ROW'S `doc_id`, NOT ITS `source`. The gate asks `can_read` about the
-document's asset (page B §2); the row's `source` is the repository it came from.
+document's asset (page B §2); the row's `source` is the repository it came from. A stored piece of a
+documentation page names that page in `page_iri`, which is the name its readers were granted, so there
+`source` is the `page_iri`. It comes from the stored piece and never from a request.
 """
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .fixed_walks import (
@@ -199,7 +202,11 @@ _PARTS: dict[str, _Parts] = {
     ATTACHES_TO: _Parts(frozenset({"step", "procedure", "section"}), frozenset({"warning"}), False),
 }
 #: What every piece of one document has in common. The writer refuses a document without them.
-_SHARED = ("doc_id", "revision", "access_scope")
+_ALWAYS = ("doc_id", "revision", "access_scope")
+#: `page_iri` is on every piece of a documentation page and on no piece of anything else.
+_SHARED = (*_ALWAYS, "page_iri")
+#: What the authorizer takes as a document's name. It answers any other with an error, not with a no.
+DOCUMENT_NAME = re.compile(r"\S{1,256}")
 _STORED_FIELDS = (
     "piece_id", "parent_id", "kind", *_SHARED, "text", "text_sha256", "heading_path", "first_line",
     "found_by", "review_required", "review_status", "attr_term", "attr_type",
@@ -290,10 +297,15 @@ class StoredPieceGraph(Neo4jPieceGraph):
         piece = _piece({**row, "id": row.get("piece_id")}, status=_stored_status)
         if piece is None or piece.kind in CANONICAL_LABELS.values():
             raise PieceShapeError(f"a {PART_OF} edge leads to something that is not a piece")
-        if any(not isinstance(row.get(f), str) or not row[f].strip() for f in ("parent_id", *_SHARED)):
+        if any(not isinstance(row.get(f), str) or not row[f].strip() for f in ("parent_id", *_ALWAYS)):
             raise PieceShapeError("a piece lacks its parent, its document, its revision or its access scope")
         if hashlib.sha256(piece.text.encode("utf-8")).hexdigest() != row.get("text_sha256"):
             raise PieceShapeError("a piece's text is not the text that was ingested")
+        page = row.get("page_iri")
+        if page is not None:
+            if not isinstance(page, str) or not DOCUMENT_NAME.fullmatch(page):
+                raise PieceShapeError("a piece's page is not a name that can be asked about")
+            piece = replace(piece, source=page)
         # Read again, as a neighbour, it is the same row, or the document changed in between.
         if dict(self._rows.setdefault(piece.id, row)) != dict(row):
             raise PieceShapeError("one id names more than one piece")

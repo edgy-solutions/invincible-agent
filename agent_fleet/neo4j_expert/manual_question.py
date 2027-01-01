@@ -218,7 +218,7 @@ def _source(hit) -> str | None:
     """The document a hit is gated on: the same one, in the same order, as `search_manual_text` asks about."""
     p = hit.properties
     source = p.get("source_url") or p.get("uri") or p.get("doc_id")
-    return source if isinstance(source, str) and source != "Unknown Document" and walks.askable([source]) else None
+    return source if isinstance(source, str) and source != "Unknown Document" and walks.DOCUMENT_NAME.fullmatch(source) else None
 
 
 def _passage(hit, collection: str) -> dict[str, Any]:

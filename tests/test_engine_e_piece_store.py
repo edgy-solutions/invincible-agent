@@ -14,7 +14,7 @@ import sys
 import pytest
 
 from tests.docs.test_the_stored_piece_reader import (
-    DOC, PROC, SEC, STEP, SUB, TERM, TOP, W_PROC, W_TOP, StoredPieces)
+    DOC, PAGE, PROC, SEC, STEP, SUB, TERM, TOP, W_PROC, W_TOP, StoredPieces, on_a_page)
 from tests.test_engine_e_manual_walks import ANN, engine, main, mw  # noqa: F401  (`engine` is a fixture)
 
 import agent_fleet.neo4j_expert.manual_question as mq  # noqa: E402
@@ -77,6 +77,17 @@ def test_each_is_served_to_a_reader_and_refused_to_anyone_else(stored, aspect, e
     assert said(stored.ask(aspect, entry, who="bob@example.test")) == REFUSED
     stored.topaz.may = {"ops-internal", "example-playbooks"}  # the scope and the repository admit nobody
     assert said(stored.ask(aspect, entry)) == REFUSED
+
+
+def test_a_page_is_read_by_who_may_read_the_page_and_by_nobody_else(stored):
+    """Nobody is granted a page by its `doc_id`, so a page stored without its name is shown to no one."""
+    stored.topaz.may = {PAGE}
+    assert said(stored.ask("steps", PROC)) == REFUSED
+    stored.store = StoredPieces(change=on_a_page())
+    r = stored.ask("steps", PROC)
+    assert r.status_code == 200 and {p["source"] for p in r.json()["pieces"]} == {PAGE}
+    stored.topaz.may = {DOC}
+    assert said(stored.ask("steps", PROC)) == REFUSED
 
 
 @pytest.mark.parametrize("aspect, ids", [

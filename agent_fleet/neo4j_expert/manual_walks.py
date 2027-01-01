@@ -69,7 +69,8 @@ try:
     from utils.markup_sources import markup_source
     from utils.module_graph import DataModuleGraph
     from utils.piece_graph import (
-        NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceReadFailed, PieceShapeError, StoredPieceGraph)
+        DOCUMENT_NAME, NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceReadFailed, PieceShapeError,
+        StoredPieceGraph)
     from utils.walk_answer import written
 except ImportError:
     from agent_fleet.neo4j_expert.service import _can_read_document
@@ -79,7 +80,8 @@ except ImportError:
     from agent_fleet.utils.markup_sources import markup_source
     from agent_fleet.utils.module_graph import DataModuleGraph
     from agent_fleet.utils.piece_graph import (
-        NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceReadFailed, PieceShapeError, StoredPieceGraph)
+        DOCUMENT_NAME, NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceReadFailed, PieceShapeError,
+        StoredPieceGraph)
     from agent_fleet.utils.walk_answer import written
 
 
@@ -116,9 +118,8 @@ CALLER_REQUIRED = "A manual walk reads on a person's behalf, and this request na
 REFUSED = "There is no such walk, or nothing in it that you may read."
 AUTHORIZER_OUT = "The authorizer did not answer, so nothing was read on your behalf."
 STORE_OUT = "The manual store did not answer with something that can be shown."
-#: The authorizer's own rule for an object id. It answers any other id with an error, not with a no.
-#: A piece's id begins with its document's, so an entry that passes has a document that passes.
-_ASKABLE = re.compile(r"\S{1,256}")
+#: An entry's id. It may be longer than a document's name may be: a deep heading path makes it so.
+_ASKABLE = re.compile(r"\S{1,512}")
 
 _FROM_MARKUP = "This is the data module's own text, read from its markup."
 _INSIDE_STEPS = "Sub-steps, and warnings written inside a step, are in that step's text and are not listed separately."
@@ -173,8 +174,12 @@ class _EntriesFirst:
         except PieceShapeError as exc:
             print(f"[Engine E] a manual walk's entry is not a piece: {failure(exc)}")
             piece = None
-        # With no document to ask about, the id is asked about: for the outage only, and not used.
-        self._ask(piece_id if piece is None or piece.source is None else piece.source)
+        if piece is not None and piece.source and not DOCUMENT_NAME.fullmatch(piece.source):
+            print("[Engine E] a manual walk's entry is not a piece: its document cannot be asked about")
+            piece = None
+        # With no document to ask about, the id is asked about, cut to what the authorizer takes: for the
+        # outage only, and the answer is not used.
+        self._ask(piece_id[:256] if piece is None or piece.source is None else piece.source)
         return piece
 
     def _reader(self, entry_id: str) -> Neo4jPieceGraph | DataModuleGraph:

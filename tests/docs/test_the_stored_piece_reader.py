@@ -72,6 +72,14 @@ def ids(pieces):
     return [p.id for p in pieces]
 
 
+PAGE = "https://docs.example.test/restore-cache"
+
+
+def on_a_page(but=None):
+    """The same document as a documentation page's: every piece names the page, but for those in `but`."""
+    return {n["piece_id"]: {"page_iri": (but or {}).get(n["piece_id"], PAGE)} for n in NODES}
+
+
 def text(new):
     return {"text": new, "text_sha256": hashlib.sha256(new.encode()).hexdigest()}
 
@@ -156,6 +164,22 @@ def test_the_gate_is_asked_about_the_document_and_never_the_scope():
     assert asked == [DOC]
     r = walk("steps", [PROC], reader(), Gate(can_read=lambda s: s in ("ops-internal", "example-playbooks")))
     assert r.pieces == r.steps == r.entries == ()
+
+
+def test_a_page_is_asked_about_by_its_own_name_which_every_piece_of_it_carries():
+    asked = []
+    r = walk("steps", [PROC], reader(change=on_a_page()), Gate(can_read=lambda s: asked.append(s) or True))
+    assert asked == [PAGE] and {p.source for p in r.pieces} == {PAGE}
+    assert walk("steps", [PROC], reader(change=on_a_page()), Gate(can_read=lambda s: s == DOC)).pieces == ()
+
+
+@pytest.mark.parametrize("one", [None, "", " ", "a b", "x" * 257, 7, f"{PAGE}-2"], ids=repr)
+def test_a_page_with_a_piece_that_names_another_or_none_stops_the_walk(one):
+    with pytest.raises(pg.PieceShapeError) as e:
+        walk("steps", [PROC], reader(change=on_a_page({W_PROC: one})), open_gate())
+    assert PAGE not in str(e.value)
+    with pytest.raises(pg.PieceShapeError):  # and one that names a page in a document that is not one
+        walk("steps", [PROC], reader(change={W_PROC: {"page_iri": PAGE}}), open_gate())
 
 
 @pytest.mark.parametrize("change, status", [
@@ -253,7 +277,8 @@ def test_every_statement_reads_one_hop_from_one_id_and_writes_nothing():
 
 
 def test_every_field_it_reads_is_one_the_writer_writes():
-    assert set(pg._STORED_FIELDS) <= {k for n in NODES for k in n}
+    """`page_iri` is ruled and not written yet. When the fixture has it, this says so."""
+    assert set(pg._STORED_FIELDS) - {k for n in NODES for k in n} == {"page_iri"}
 
 
 def test_an_empty_id_asks_nothing_and_what_was_read_is_not_read_again():
