@@ -231,9 +231,9 @@ def test_no_model_is_within_reach():
 
 # ── a section's text ───────────────────────────────────────────────────────────────────────────
 
-def section(text, title="Setup"):
+def section(text, title="Setup", marks=None):
     piece = Piece(id="s", kind="section", source="d", title=title, text=text)
-    return wa.written(WalkResult("contents", ("s",), (piece,), (), ()))["summary"]
+    return wa.written(result("contents", [piece], marks=marks))["summary"]
 
 
 def test_a_sections_lines_indents_and_code_are_kept():
@@ -262,3 +262,21 @@ def test_nothing_in_a_sections_text_becomes_a_picture_a_link_or_markup(text):
 def test_a_section_with_only_its_heading_is_named_once_and_one_with_no_title_is_still_shown():
     assert "####" not in section("## Setup")
     assert shown(section("Before the first heading.", title="")).count("Before the first heading.") == 2
+
+
+def test_a_first_line_that_is_not_the_title_is_kept():
+    assert "Setup [1] Intro line." in shown(section("Intro line.\n\nThen more."))
+
+
+def test_a_section_nobody_reviewed_says_so_over_its_text_too():
+    words = section("## Setup\n\nRun it.", marks={"s": ("unreviewed",)})
+    assert shown(words).count("(not reviewed)") == 2  # in the list, and over its own text
+    over = next(line for line in words.splitlines() if line.startswith("####"))
+    assert "(not reviewed)" in shown(over)
+
+
+@pytest.mark.parametrize("long, short", [("````", "```"), ("~~~~", "~~~")])
+def test_a_shorter_fence_inside_a_longer_one_does_not_end_it(long, short):
+    inside = f"{short}\nrun it\n{short}\nstill code\n"
+    tokens = MarkdownIt().parse(section(f"{long}\n{inside}{long}\nProse."))
+    assert [t.content for t in tokens if t.type == "fence"] == [inside]

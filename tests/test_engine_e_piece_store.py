@@ -171,3 +171,9 @@ def test_a_question_is_answered_from_the_aspects_that_are_stored(stored, monkeyp
     reply = ask("tools", "steps")
     assert reply["outcome"] == "answered" and reply["walk"]["aspect"] == "steps"
     assert ask("tools")["outcome"] == "nothing"
+
+
+def test_the_notes_say_what_was_not_looked_at():
+    """Their wording, because the tests above compare with the constant."""
+    assert "It was not checked" in mw.PIECE_NOTES["meaning"][0]
+    assert "may be in another part of the document" in mw.PIECE_NOTES["contents"][0]
