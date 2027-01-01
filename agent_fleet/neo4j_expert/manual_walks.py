@@ -41,7 +41,8 @@ BEFORE THE SWITCH GOES ON:
   1. `walk` reaches sub-steps. Until it does, the switch stays off whatever it is set to: a procedure
      served without its sub-steps reads exactly like one that has none.
   2. For pieces, PIECE_STORE_WALKS_ENABLED: the store holds some, and `piece_id` has an index, because
-     every read starts from one. `doc_id` has one too: 10 reads by it. Data modules do not wait for this.
+     every read starts from one. `doc_id` and `parent_id` have one each too: 10 reads by both. Data modules
+     do not wait for this.
   3. The review ledger is read here. Until then a piece that needs review is withheld (see
      `_ledger_status`).
   4. The person the walk reads for is the verified caller.
@@ -56,9 +57,9 @@ BEFORE THE SWITCH GOES ON:
      01-01, point 5). HELD HERE, by `HELD_ON_PAGES`, whatever the switches say: a page's own grant opens
      its pieces, so nothing else keeps them off. Contents show those lines where the page has them, as
      text, and call none of them a warning.
-  10. A stored piece that lost its edge to its parent is noticed from the parent too. HELD in
-     `StoredPieceGraph`: the document is asked for one before its first walk, and the walk stops, with
-     `LINK_LOST`.
+  10. A stored piece that lost its edge to its parent is noticed from the parent too, by the parent it
+     names and whatever document it says it is of. HELD in `StoredPieceGraph`: the document is asked for
+     one before its first walk, and the walk stops, with `LINK_LOST`.
 Pieces come in file order. Precedence between documents is page B's step 4 and is not applied.
 """
 from __future__ import annotations

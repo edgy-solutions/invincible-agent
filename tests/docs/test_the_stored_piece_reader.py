@@ -47,12 +47,14 @@ class StoredPieces:
         self.asked = []
 
     def lost(self, doc_id):
-        """What `STORED_LOST` asks: a piece of the document with no edge to the parent it names."""
-        there = {n["piece_id"] for n in self.nodes if "Piece" in n["labels"]}
-        return [{"lost": True} for n in self.nodes
-                if n["doc_id"] == doc_id and "Piece" in n["labels"]
-                and not (n["kind"] == "section" and n["parent_id"] == doc_id)
-                and not (n["parent_id"] in there and (n["piece_id"], n["parent_id"]) in self.edges)][:1]
+        """What `STORED_LOST` asks: a piece of the document with no edge to a parent in it that it names,
+        or a piece of no document or another that names a parent in this one."""
+        pieces = [n for n in self.nodes if "Piece" in n["labels"]]
+        here = {n["piece_id"] for n in pieces if n["doc_id"] == doc_id}
+        return [{"lost": True} for n in pieces
+                if (n["parent_id"] in here if n["doc_id"] != doc_id else
+                    not (n["kind"] == "section" and n["parent_id"] == doc_id)
+                    and not (n["parent_id"] in here and (n["piece_id"], n["parent_id"]) in self.edges))][:1]
 
     def __call__(self, cypher, params):
         self.asked.append((cypher, params))
@@ -323,8 +325,28 @@ def test_the_document_is_asked_once_and_before_anything_around_a_piece():
     assert store.asked[1][1] == {"id": DOC}
 
 
+@pytest.mark.parametrize("doc", ["other", None])
+@pytest.mark.parametrize("edge", [True, False], ids=["edge kept", "edge lost"])
+@pytest.mark.parametrize("part", [CHECK, W_PROC, STEP, SUB], ids=lambda i: i.removeprefix(DOC))
+def test_a_part_that_says_it_is_of_another_document_or_of_none_is_lost(part, edge, doc):
+    """With its edge gone too, nothing but the parent it names says that it belongs here."""
+    edges = [e for e in StoredPieces().edges if edge or e[0] != part]
+    for aspect, entry in (("contents", TOP), ("steps", PROC), ("warnings", SEC)):
+        with pytest.raises(pg.PieceLinkLost):
+            walk(aspect, [entry], reader(change={part: {"doc_id": doc}}, edges=edges), open_gate())
+
+
+def test_a_part_whose_parent_is_another_documents_is_lost():
+    other = {**next(n for n in NODES if n["piece_id"] == SEC), "doc_id": "other", "piece_id": "other_a"}
+    edges = [e for e in StoredPieces().edges if e[0] != CHECK] + [(CHECK, "other_a")]
+    graph = reader(change={CHECK: {"parent_id": "other_a"}}, extra=[{**other, "parent_id": "other"}], edges=edges)
+    with pytest.raises(pg.PieceLinkLost):
+        walk("contents", [TOP], graph, open_gate())
+
+
 def test_another_documents_lost_part_does_not_stop_this_one():
-    other = {**next(n for n in NODES if n["piece_id"] == CHECK), "doc_id": "other", "piece_id": "other_a"}
+    other = {**next(n for n in NODES if n["piece_id"] == CHECK),
+             "doc_id": "other", "piece_id": "other_a", "parent_id": "other_gone"}
     assert walk("contents", [TOP], reader(extra=[other]), open_gate()).pieces
 
 
@@ -370,7 +392,11 @@ def test_the_question_about_lost_parts_is_this_one():
     assert pg.STORED_LOST == (
         "MATCH (a:Piece) WHERE a.doc_id = $id "
         "AND NOT (coalesce(a.kind, '') = 'section' AND coalesce(a.parent_id, '') = a.doc_id) "
-        "AND NOT EXISTS { MATCH (a)-[:PART_OF]->(b:Piece) WHERE b.piece_id = a.parent_id } "
+        "AND NOT EXISTS { MATCH (a)-[:PART_OF]->(b:Piece) "
+        "WHERE b.piece_id = a.parent_id AND b.doc_id = $id } "
+        "RETURN true AS lost LIMIT 1 "
+        "UNION MATCH (b:Piece) WHERE b.doc_id = $id "
+        "MATCH (a:Piece) WHERE a.parent_id = b.piece_id AND coalesce(a.doc_id, '') <> $id "
         "RETURN true AS lost LIMIT 1")
 
 

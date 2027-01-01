@@ -235,12 +235,19 @@ def _stored_returning(node: str) -> str:
 STORED_GET = f"MATCH (a:{PIECE_LABEL}) WHERE a.piece_id = $id {_stored_returning('a')}"
 STORED_PARTS = f"MATCH (a:{PIECE_LABEL})<-[:{PART_OF}]-(b) WHERE a.piece_id = $id {_stored_returning('b')}"
 STORED_PARENT = f"MATCH (a:{PIECE_LABEL})-[:{PART_OF}]->(b) WHERE a.piece_id = $id {_stored_returning('b')}"
-#: Is there a piece of this document with no edge to the parent it names? Only a section at the top has
-#: none to have. `coalesce`: a comparison with nothing is neither true nor false, and would pass over it.
+#: Is a part of this document lost? One is, if a piece of the document has no edge to the parent it names, or
+#: that parent is another document's. Only a section at the top has no edge to have. And one is, if a piece
+#: names a parent in this document and is not itself this document's: looked for by `parent_id`, because its
+#: own `doc_id` is the thing that is wrong (saf, 2027-01-01). `coalesce`: a comparison with nothing is
+#: neither true nor false, and would pass over it.
 STORED_LOST = (
     f"MATCH (a:{PIECE_LABEL}) WHERE a.doc_id = $id "
     "AND NOT (coalesce(a.kind, '') = 'section' AND coalesce(a.parent_id, '') = a.doc_id) "
-    f"AND NOT EXISTS {{ MATCH (a)-[:{PART_OF}]->(b:{PIECE_LABEL}) WHERE b.piece_id = a.parent_id }} "
+    f"AND NOT EXISTS {{ MATCH (a)-[:{PART_OF}]->(b:{PIECE_LABEL}) "
+    "WHERE b.piece_id = a.parent_id AND b.doc_id = $id } "
+    "RETURN true AS lost LIMIT 1 "
+    f"UNION MATCH (b:{PIECE_LABEL}) WHERE b.doc_id = $id "
+    f"MATCH (a:{PIECE_LABEL}) WHERE a.parent_id = b.piece_id AND coalesce(a.doc_id, '') <> $id "
     "RETURN true AS lost LIMIT 1")
 
 
@@ -257,7 +264,8 @@ class StoredPieceGraph(Neo4jPieceGraph):
 
     A PART THAT LOST ITS EDGE IS LOOKED FOR FIRST (saf, 2027-01-01). Seen from its parent it is not there,
     and the answer would leave it out and read as whole. So before anything around a piece is read, the
-    document is asked once whether every piece still has its edge, and the walk stops if one does not.
+    document is asked once whether every piece still has its edge, and the walk stops if one does not. So
+    does a piece that names a parent here and carries another document's `doc_id`, or none.
     """
 
     def __init__(self, *, read: Read, initiator: Any) -> None:
@@ -265,7 +273,7 @@ class StoredPieceGraph(Neo4jPieceGraph):
         self._rows: dict[str, Mapping[str, Any]] = {}
         self._held: dict[str, Piece] = {}
         self._around: dict[tuple[str, str], list[Piece]] = {}
-        self._linked: set[str] = set()  # the documents whose every piece has its edge
+        self._linked: set[str] = set()  # the documents with no lost part
 
     def on_a_page(self, piece_id: str) -> bool:
         """Is this piece, which was read, one of a documentation page?"""
@@ -339,7 +347,7 @@ class StoredPieceGraph(Neo4jPieceGraph):
     def _all_linked(self, doc_id: str) -> None:
         if doc_id not in self._linked:
             if self._asked(STORED_LOST, doc_id):
-                raise PieceLinkLost("a piece of the document has no edge to the parent it names")
+                raise PieceLinkLost("a piece is not linked, in one document, to the parent it names")
             self._linked.add(doc_id)
 
     def _as_piece(self, row: Mapping[str, Any]) -> Piece:

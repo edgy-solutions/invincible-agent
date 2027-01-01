@@ -140,6 +140,27 @@ def test_a_document_with_a_lost_part_is_a_503_that_says_so(stored, capfd, aspect
     assert mw.LINK_LOST != mw.STORE_OUT and "lost its link" in mw.LINK_LOST and "Nothing is shown" in mw.LINK_LOST
 
 
+def test_a_lost_part_that_says_it_is_of_another_document_is_said_too(stored):
+    """Its edge is gone and its own `doc_id` is wrong: only the parent it names says it belongs here."""
+    stored.store = StoredPieces(change={W_PROC: {"doc_id": "other"}}, edges=lost(W_PROC).edges)
+    assert said(stored.ask("steps", PROC)) == (503, {"detail": mw.LINK_LOST})
+
+
+@pytest.mark.parametrize("aspect, entry", [("contents", TOP), ("steps", PROC), ("warnings", SEC)])
+def test_when_only_the_question_about_lost_parts_fails_nothing_is_served(stored, capfd, aspect, entry):
+    """A question that was not answered is not one answered "none"."""
+    whole = stored.store
+
+    def all_but_that(cypher, params):
+        if cypher == pg.STORED_LOST:
+            raise ConnectionError("no route")
+        return whole(cypher, params)
+
+    stored.store = all_but_that
+    assert said(stored.ask(aspect, entry)) == (503, {"detail": mw.STORE_OUT})
+    assert '"outcome": "store_out"' in "".join(capfd.readouterr())
+
+
 def test_only_who_may_read_the_document_is_told_it_lost_a_part(stored):
     stored.store = lost(CHECK)
     assert said(stored.ask("contents", TOP, who="bob@example.test")) == REFUSED
@@ -173,7 +194,9 @@ def test_long_contents_are_cut_and_every_section_can_still_be_read(stored, monke
     assert [p["id"] for p in reply["pieces"]] == [p["id"] for p in full["pieces"]]
     assert [p["id"] for p in reply["pieces"] if p["text"]] == [TOP]
     assert "Use this when the cache volume fails" in r.text
-    assert all(n in reply["notes"] for n in mw.PIECE_NOTES["contents"])
+    assert mw.PIECE_NOTES["contents"] and reply["notes"] == full["notes"]
+    for note in mw.PIECE_NOTES["contents"]:  # in what is read, and not only beside it
+        assert note in reply["notes"] and note in shown(reply["answer"]["summary"])
     ours = {p["id"]: p for p in full["pieces"]}
     monkeypatch.setattr(mw, "CONTENTS_LIMIT", 1)
     assert SEC in [s["value"] for s in reply["cut"]["sections"]]
