@@ -1,8 +1,8 @@
 # invincible-agent helm chart — changelog
 
-## 0.4.107 — 2026-12-28
+## 0.4.107 — 2026-12-31
 
-**0.4.107 is 0.4.106 (`cbaa2ec9`) plus the 75 merges below, `cbaa2ec9..9ba4c0f2`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered this cut PR prepared as a draft on 2026-12-28; it is cut only on Chris's word, and the date above moves to that day.
+**0.4.107 is 0.4.106 (`cbaa2ec9`) plus the 75 merges below, `cbaa2ec9..9ba4c0f2`, in the order they landed.** Each merged at a head that carried its reviewer's approval or carry. The architect, via Chris, ordered this cut PR prepared as a draft on 2026-12-28, and ordered the cut on 2026-12-31, once #1035 had merged and master's CI was green there.
 
 | order | PR | merge | lane | what |
 | --- | --- | --- | --- | --- |
