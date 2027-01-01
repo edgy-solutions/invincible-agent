@@ -23,8 +23,8 @@ errors name no id, no title and no store text, because the piece may be one the 
 
 EVERY EDGE IS ONE HOP. The walk never goes on from a piece the gate withheld. A chain followed inside
 one statement would pass through such a piece unasked, and serve a sub-step without the withheld step
-it belongs to or that step's warning. So a sub-step is reached by asking its own step. Until
-`fixed_walks` does that, no sub-step is shown, and `manual_walks.py` stays off whatever it is set to.
+it belongs to or that step's warning. So a sub-step is reached by asking its own step, which is what
+`fixed_walks` does (#938): one hop at a time, through an admitted parent only.
 
 `source` ON A `Piece` IS THE ROW'S `doc_id`, NOT ITS `source`. The gate asks `can_read` about the
 document's asset (page B §2); the row's `source` is the repository it came from. A stored piece of a

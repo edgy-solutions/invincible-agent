@@ -32,8 +32,9 @@ text, its citations and the notice in words. No model formats it.
 THE NOTICE IS FOR THE READER and never goes into a model's input (page B §4). It is its own key.
 
 BEFORE THE SWITCH GOES ON:
-  1. `walk` reaches sub-steps. Until it does, the switch stays off whatever it is set to: a procedure
-     served without its sub-steps reads exactly like one that has none.
+  1. `walk` reaches sub-steps. MET by #938: `StepView` names a sub-step's parent, and `_SUB_STEPS`
+     below reads that field. On a walk without it the switch would stay off whatever it is set to,
+     because a procedure served without its sub-steps reads exactly like one that has none.
   2. For pieces, PIECE_STORE_WALKS_ENABLED: the store holds some, and `piece_id` has an index, because
      every read starts from one. Data modules do not wait for this.
   3. The review ledger is read here. Until then a piece that needs review is withheld (see

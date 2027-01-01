@@ -104,7 +104,7 @@ def test_a_sections_own_warning_reaches_its_procedures_steps():
 
 
 def test_warnings_from_the_procedure_and_from_its_section():
-    """What `walk` reaches. The sub-step's own warning waits for the walk to go into sub-steps."""
+    """What `walk` reaches. The sub-step's own warning may be there: the walk reaches sub-steps."""
     for entry in (PROC, SEC):
         found = set(ids(walk("warnings", [entry], reader(), open_gate()).pieces))
         assert {W_PROC, W_STEP, W_LAST} <= found <= {W_PROC, W_STEP, W_LAST, W_SUB}
