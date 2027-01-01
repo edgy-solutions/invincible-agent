@@ -35,6 +35,7 @@ from tests.perf.test_a_stalled_durable_answer_ends_with_a_card import (  # noqa:
 )
 
 import iagent.gateway as gw  # noqa: E402
+from tests.sdk_adoption.test_the_reads_of_sdk_0_9_38_keep_its_contract import Artifacts  # noqa: E402
 from src.iagent.durable_answers import DurableAnswers  # noqa: E402
 
 EXPECTED = 42_000
@@ -370,31 +371,25 @@ async def test_the_expected_time_read_spends_none_of_the_limit(routed, clock, mo
 
 # -- 9-10: the expected time -------------------------------------------------------------------
 
-class _Session:
-    def __init__(self, driver):
-        self._d = driver
+class _Store(Artifacts):
+    """The double of the one statement `list_mine` sends, which applies its parameters to
+    `(owner, properties)`. `hang` holds the read up."""
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
+    def __init__(self, held=(), error=None, hang=0.0):
+        super().__init__(held, raises=error)
+        self.hang = hang
 
     def run(self, cypher, **params):
-        self._d.calls.append((cypher, params))
-        if self._d.error:
-            raise self._d.error
-        if self._d.hang:
-            time.sleep(self._d.hang)
-        return [{"duration_ms": d} for d in self._d.rows]
+        if self.hang:
+            time.sleep(self.hang)
+        return super().run(cypher, **params)
 
 
-class _Driver:
-    def __init__(self, rows=(), error=None, hang=0.0):
-        self.rows, self.error, self.hang, self.calls = list(rows), error, hang, []
-
-    def session(self):
-        return _Session(self)
+def _took(owner, *durations, status="complete", month=11):
+    """One answer of `owner`'s for each duration, oldest first."""
+    return [(owner, {"id": f"{owner}-{status}-{month}-{i:02}", "status": status, "duration_ms": d,
+                     "valid_as_of": f"2026-{month}-{i:02}"})
+            for i, d in enumerate(durations, 1)]
 
 
 def _with_driver(monkeypatch, driver):
@@ -405,90 +400,55 @@ def _with_driver(monkeypatch, driver):
 
 @pytest.mark.asyncio
 async def test_expected_is_none_when_too_few_answers_are_recorded(monkeypatch):
-    _with_driver(monkeypatch, _Driver(rows=[1000, 2000, 3000, 4000]))
+    _with_driver(monkeypatch, _Store(_took("u-1", 1000, 2000, 3000, 4000)))
     assert await gw._expected_ms("u-1") is None
 
 
 @pytest.mark.asyncio
 async def test_expected_is_the_90th_percentile_of_the_callers_recorded_durations(monkeypatch):
-    d = _Driver(rows=[9000, 1000, 5000, 3000, 7000, 100_000])
+    d = _Store(_took("u-1", 9000, 1000, 5000, 3000, 7000, 100_000))
     _with_driver(monkeypatch, d)
     # sorted 1000 3000 5000 7000 9000 100000: rank 0.9 * 5 = 4.5, so 9000 + 0.5 * 91000. The
     # rejected median is 6000 and the maximum 100000, so this value tells them apart.
     assert await gw._expected_ms("u-1") == 54500
-    (cypher, params), = d.calls
-    assert params == {"user_id": "u-1", "limit": 50}
-    assert cypher == gw.artifact_reads.RECENT_DURATIONS_CYPHER
-
-
-# The clauses that scope the read, exactly as the query must say them (gov, #595: S1-S3).
-_MINE = "MATCH (a:AnswerArtifact)-[:PRODUCED_FOR]->(:Actor {actor_id: $user_id})"
-_COMPLETE = "a.status = 'complete'"
-_TIMED = "a.duration_ms IS NOT NULL"
-_NEWEST = "ORDER BY a.valid_as_of DESC"
-_LIMIT = "LIMIT $limit"
-
-
-def test_the_read_is_scoped_to_the_callers_complete_answers_newest_first():
-    lines = [ln.strip() for ln in gw.artifact_reads.RECENT_DURATIONS_CYPHER.strip().splitlines()]
-    assert lines == [_MINE, f"WHERE {_COMPLETE} AND {_TIMED}", "RETURN a.duration_ms AS duration_ms",
-                     _NEWEST, _LIMIT], lines
-
-
-class _Store(_Driver):
-    """A store that ANSWERS the query it is sent: each scoping clause is applied only if the
-    query carries it verbatim, so a query that drops or changes one reads other rows. (It keys
-    on the clauses' text: an equivalent query worded differently reads as the clause dropped.)"""
-
-    def __init__(self, answers):
-        super().__init__()
-        self.answers = answers      # (actor_id, status, valid_as_of, duration_ms), oldest first
-
-    def session(self):
-        store = self
-
-        class _S(_Session):
-            def run(self, cypher, **params):
-                store.calls.append((cypher, params))
-                rows = list(store.answers)
-                if _MINE in cypher:
-                    rows = [r for r in rows if r[0] == params["user_id"]]
-                if _COMPLETE in cypher:
-                    rows = [r for r in rows if r[1] == "complete"]
-                if _TIMED in cypher:
-                    rows = [r for r in rows if r[3] is not None]
-                if _NEWEST in cypher:
-                    rows.sort(key=lambda r: r[2], reverse=True)
-                elif "ORDER BY a.valid_as_of" in cypher:
-                    rows.sort(key=lambda r: r[2])
-                if _LIMIT in cypher:
-                    rows = rows[:params["limit"]]
-                return [{"duration_ms": r[3]} for r in rows]
-
-        return _S(self)
-
-
-def _answers():
-    """The caller's ten complete answers: the five oldest took 100 s, the five newest 2-6 s.
-    Every other answer here (another person's, a failed one) took 500 s."""
-    mine = [("u-me", "complete", f"2026-11-0{i}", 100_000) for i in range(1, 6)]
-    mine += [("u-me", "complete", f"2026-11-1{i}", 1000 * (i + 1)) for i in range(1, 6)]
-    theirs = [("u-other", "complete", f"2026-11-2{i}", 500_000) for i in range(5)]
-    failed = [("u-me", "failed", f"2026-11-2{i}", 500_000) for i in range(5, 10)]
-    return mine + theirs + failed
+    asked, = d.asked
+    assert asked == {"user_id": "u-1", "limit": 50, "equals": {"status": "complete"},
+                     "present": ["duration_ms"], "fields": ["duration_ms"],
+                     "newest_by": "valid_as_of"}
 
 
 @pytest.mark.asyncio
 async def test_expected_reads_the_callers_newest_complete_answers_only(monkeypatch):
-    """S1 (another's answers), S2 (the oldest first) and S3 (any status) each give a different
-    figure on this store: 500 000, 100 000, 500 000. The caller's newest five give 5600."""
-    store = _Store(_answers())
-    _with_driver(monkeypatch, store)
+    """The caller's five oldest took 100 s and the five newest 2-6 s; every other answer here
+    (another person's, a failed one) is newer still and took 500 s, and an answer with no
+    duration is the newest of all. Each rule dropped gives a different figure than 5600."""
+    _with_driver(monkeypatch, _Store(
+        _took("u-me", *[100_000] * 5, 2000, 3000, 4000, 5000, 6000)
+        + _took("u-other", *[500_000] * 5, month=12)
+        + _took("u-me", *[500_000] * 5, status="failed", month=12)
+        + [("u-me", {"id": "untimed", "status": "complete", "valid_as_of": "2026-12-30"})]))
     monkeypatch.setenv("IAGENT_EXPECTED_SAMPLE", "5")
     monkeypatch.setenv("IAGENT_EXPECTED_MIN", "5")
     # newest five: 2000 3000 4000 5000 6000; rank 0.9 * 4 = 3.6: 5000 + 0.6 * 1000
     assert await gw._expected_ms("u-me") == 5600
-    assert store.calls[0][1] == {"user_id": "u-me", "limit": 5}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authz_id, asks", [
+    (ALICE, True), ("svc:zq", False), ("declared-delegate", False)])
+async def test_a_service_is_not_asked_for_under_a_persons_name(
+    routed, clock, monkeypatch, authz_id, asks
+):
+    """`list_mine` answers a person only, so the stream asks for a person only."""
+    monkeypatch.setattr(gw, "_delegate_principals", lambda: {"declared-delegate": frozenset()})
+    store = _Store(_took("u-the-caller", *[4000] * 9))
+    _with_driver(monkeypatch, store)
+    _durable(monkeypatch, _moving, clock=clock)
+    agen = gw._generate_dagster_stream_inner(
+        _req(), trace_id="t-own", user_email=authz_id, caller_token=TOKEN, user_id="u-the-caller")
+    timing = _of(_parse("".join([ev async for ev in agen])), "answer_timing")[0]
+    assert timing["expected_ms"] == (4000 if asks else None)
+    assert len(store.asked) == (1 if asks else 0)
 
 
 @pytest.mark.asyncio
@@ -513,33 +473,35 @@ async def test_the_stream_reads_the_expected_time_for_its_own_caller(
 
 @pytest.mark.asyncio
 async def test_the_sample_and_minimum_follow_their_settings(monkeypatch):
-    d = _Driver(rows=[1000, 2000, 3000])
+    d = _Store(_took("u-2", 1000, 2000, 3000))
     _with_driver(monkeypatch, d)
     monkeypatch.setenv("IAGENT_EXPECTED_SAMPLE", "3")
     monkeypatch.setenv("IAGENT_EXPECTED_MIN", "3")
     assert await gw._expected_ms("u-2") == 2800  # rank 0.9 * 2 = 1.8: 2000 + 0.8 * 1000
-    assert d.calls[0][1] == {"user_id": "u-2", "limit": 3}
+    assert d.asked[0]["limit"] == 3
 
 
 @pytest.mark.asyncio
 async def test_a_single_recorded_answer_is_its_own_percentile(monkeypatch):
     """With the minimum set to one, one recorded answer is the figure (`quantiles` needs two)."""
-    _with_driver(monkeypatch, _Driver(rows=[4000]))
+    _with_driver(monkeypatch, _Store(_took("u-3", 4000)))
     monkeypatch.setenv("IAGENT_EXPECTED_MIN", "1")
     assert await gw._expected_ms("u-3") == 4000
 
 
 @pytest.mark.asyncio
 async def test_expected_is_none_when_the_read_raises(monkeypatch, caplog):
-    _with_driver(monkeypatch, _Driver(error=RuntimeError("store down")))
+    _with_driver(monkeypatch, _Store(error=RuntimeError("store down at a-host")))
     with caplog.at_level("WARNING"):
         assert await gw._expected_ms("u-1") is None
-    assert any("RuntimeError" in r.getMessage() for r in caplog.records), caplog.records
+    said = [r.getMessage() for r in caplog.records]
+    assert any("RuntimeError" in m for m in said), said
+    assert not any("a-host" in m for m in said), said
 
 
 @pytest.mark.asyncio
 async def test_expected_is_none_when_the_read_hangs(monkeypatch):
-    _with_driver(monkeypatch, _Driver(rows=[1000] * 9, hang=0.6))
+    _with_driver(monkeypatch, _Store(_took("u-1", *[1000] * 9), hang=0.6))
     monkeypatch.setattr(gw, "_EXPECTED_READ_TIMEOUT_S", 0.05, raising=False)
     assert await gw._expected_ms("u-1") is None
 
