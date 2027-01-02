@@ -284,8 +284,7 @@ async def routed(payload: dict, fill: Fill | None = None, read: Read | None = No
 #: not one of them is replaced by `FAILED`, so no exception's text can reach the reply, whatever
 #: raised it. The Engine E reply seal counts replies built from an exception; this one is built from
 #: this list instead, and the arm that plants a detail outside it is what shows that.
-SAYABLE = frozenset({walks.CALLER_REQUIRED, walks.REFUSED, walks.AUTHORIZER_OUT, walks.STORE_OUT,
-                     mq.SEARCH_OUT, "Not Found"})
+SAYABLE = frozenset({walks.CALLER_REQUIRED, *walks.OUTCOMES, mq.SEARCH_OUT, "Not Found"})
 FAILED = "The manual route did not answer."
 
 
