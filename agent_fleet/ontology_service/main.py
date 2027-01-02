@@ -4738,16 +4738,17 @@ def _the_one_name(entity_refs) -> str | None:
     return names[0] if len({n.casefold() for n in names}) == 1 else None
 
 
-async def _classes_that_take(class_uri: str, person: str) -> frozenset | None:
+async def _classes_that_take(class_uri: str, user_email: str) -> frozenset | None:
     """The classes with a verb that takes `class_uri`, or a class above it, as a REQUIRED
-    parameter: the `input_uri` of each `referent` row of `verbs_for`, read as the person. None when
-    the read did not answer, which the caller reads as "ask the model"."""
-    if not _NEO4J_DRIVER or not person:
+    parameter: the `input_uri` of each `referent` row of `verbs_for`, read as the person `user_email`
+    names, whom `/resolve` has bound (hops 31-32 of tests/test_the_person_reaches_the_migrated_route.py).
+    None when the read did not answer, which the caller reads as "ask the model"."""
+    if not _NEO4J_DRIVER or not (user_email or "").strip():
         return None
     try:
         answer = await asyncio.to_thread(
             Neo4jGraph(driver=_NEO4J_DRIVER).verbs_for,
-            Initiator(subject=person, kind="person"), class_uri, max_hops=_TAKER_HOPS)
+            Initiator(subject=user_email, kind="person"), class_uri, max_hops=_TAKER_HOPS)
     except Exception as exc:  # noqa: BLE001 -- not an answer: the model is asked
         print(f"[Engine O] lookup before the subject call: verbs read raised ({type(exc).__name__})")
         return None
@@ -4782,7 +4783,7 @@ async def _subject_by_lookup_first(request: ResolveRequest, candidates: list[dic
     answerable = await _served_class_uris(domains, include_referents=False)
     if subject not in answerable:  # an empty set is a read that did not answer
         return None
-    takers = await _classes_that_take(subject, (request.user_email or "").strip())
+    takers = await _classes_that_take(subject, user_email=request.user_email)
     if takers is None:
         return None
     offered_takers = sorted(takers & {str(c.get("uri") or "") for c in candidates} - {subject})

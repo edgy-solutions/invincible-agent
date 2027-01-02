@@ -178,6 +178,13 @@ HOPS: list[tuple[str, str, str, str, tuple[str, ...]]] = [
      ENGINE_O, "search_predicates", "to_thread", ("request." + FIELD,)),
     ("30 · into the Initiator that question mints",
      ENGINE_O, "_require_predicate_collection_sync", "Initiator", (FIELD,)),
+    # Hops 31-32: /resolve's lookup before the subject call (IAGENT_ROUTING_LOOKUP_BEFORE_SUBJECT,
+    # #1047) asks which offered classes take the looked-up class, through `Neo4jGraph.verbs_for`,
+    # as the person `/resolve` bound. Hop 32's parameter is REQUIRED (see REQUIRED_IDENTITY).
+    ("31 · into the verbs read the lookup before the subject call makes",
+     ENGINE_O, "_subject_by_lookup_first", "_classes_that_take", ("request." + FIELD,)),
+    ("32 · into the Initiator that read mints",
+     ENGINE_O, "_classes_that_take", "Initiator", (FIELD,)),
 ]
 
 #: Hops whose identity parameter has NO default, so omission is a TypeError at the call, which is
@@ -188,6 +195,7 @@ REQUIRED_IDENTITY: set[str] = {
     "26 · onto the wire to engine-fin /measure/{fn} and /drill_rows/download",
     "28 · into the Initiator the provider lookup mints",
     "30 · into the Initiator that question mints",
+    "32 · into the Initiator that read mints",
 }
 
 #: Sites that READ the identity without naming it under :data:`FIELD` -- ``getattr`` with a
@@ -608,6 +616,7 @@ EXPECTED_MINTS: dict[str, str] = {
     "_compat_rows_via_mesh_sync": "on_behalf_of",
     "_discover_enumerate_providers": FIELD,
     "_require_predicate_collection_sync": FIELD,
+    "_classes_that_take": FIELD,
 }
 
 #: The one mint OUTSIDE the chain, and no person belongs on it: engine-o reading its own schema as

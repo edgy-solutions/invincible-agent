@@ -275,6 +275,19 @@ def test_on_the_preemption_check_at_the_return_gives_way_to_the_model(ask, monke
     assert got.provenance.get("preemption_path") != "entity_ref_pre_call"
 
 
+@pytest.mark.parametrize("value, expected", [(None, PART), ("1", LOT)])
+def test_an_answer_the_switch_changes_the_model_hearing_no_identifier(ask, monkeypatch, value,
+                                                                      expected):
+    """Not only a saved call (rev-c, #1047). Today step 4 looks the name up only when the model
+    hears an identifier; hearing none, the model's class stands. On, the name comes from intent,
+    so the lookup's class wins."""
+    if value is not None:
+        monkeypatch.setenv(FLAG, value)
+    got, model, looked_up = ask(heard=None, takers=MeshResult.answered([_row("http://x/NotOffered")]))
+    assert got.resolved_uri == expected
+    assert (model.subject_calls, looked_up) == ((1, []) if value is None else (0, ["lot 4"]))
+
+
 def test_on_the_same_name_twice_is_one_name(ask, monkeypatch):
     """Intent may hear one name twice; `_remember_named_thing` counts it once too."""
     monkeypatch.setenv(FLAG, "1")
