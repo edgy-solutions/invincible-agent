@@ -1,5 +1,11 @@
 # invincible-agent helm chart — changelog
 
+## 0.4.109 — not yet cut
+
+**Opened after the 0.4.108 cut (`52a494b4`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.108 section. `Chart.yaml` stays at 0.4.108 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
+
+- **A new routing switch, off: `IAGENT_ROUTING_MODEL_CLASS_FOR_ITS_VERB` (Lane 74, #1051).** It is declared commented out in `values.yaml`, and no values file sets it. When on, and only when engine O's name lookup replaced the subject model call's class, the supervisor makes the model's class the subject if the chosen verb is registered on it and takes the named thing in a slot; otherwise the lookup's class stands. A verb registered on a parent of the lookup's class keeps the lookup's class, so a named table or dashboard is not moved to Dataset. It changes answers: on perf's saved thirty, C-2, F-2 and F-3 move to the model's class and F-4 does not. The verb, its endpoint and the named thing are unchanged.
+
 ## 0.4.108 — 2027-01-01
 
 **0.4.108 is 0.4.107 (`5ed55665`) plus the 14 merges below, `5ed55665..21bc6f6c`, in the order they landed.** The architect, via Chris, ordered it on 2027-01-01: drafted from current master, and cut once the seals pass, master's CI is green and this list matches the merges. It is the release for the manual-walks trial, and carries the four PRs the trial needs: #938, #1036, #1038 and #1042.

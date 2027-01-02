@@ -195,15 +195,43 @@ class SupervisorQueryConfig(Config):
 PLANNING_OFF_FLAG = "IAGENT_ROUTING_SKIP_PLAN"
 
 
-def _planning_off() -> bool:
+def _routing_switch_on(flag: str) -> bool:
     """1, true, yes or on. Unset or empty is off; anything else but a plain "off" warns and is
     off. The same reading as the other `IAGENT_ROUTING_*` switches, read per run."""
-    raw = (os.getenv(PLANNING_OFF_FLAG) or "").strip().lower()
+    raw = (os.getenv(flag) or "").strip().lower()
     if raw in ("1", "true", "yes", "on"):
         return True
     if raw not in ("", "0", "false", "no", "off"):
-        logger.warning("%s=%r is not 1/true/yes/on; it is OFF", PLANNING_OFF_FLAG, raw)
+        logger.warning("%s=%r is not 1/true/yes/on; it is OFF", flag, raw)
     return False
+
+
+def _planning_off() -> bool:
+    return _routing_switch_on(PLANNING_OFF_FLAG)
+
+
+#: THE MODEL'S CLASS WINS OVER THE LOOKUP'S WHEN THE CHOSEN VERB IS REGISTERED ON IT. Ruled
+#: (the architect, via Chris, 2027-01-01): "the model's class wins over the lookup only when the
+#: chosen verb is registered on that class. F-4 must come out unchanged." Unset is off, which is
+#: today's behaviour: when engine O's lookup places the question's one name in a class L, L is
+#: the subject, whatever class M the subject model call chose.
+#:
+#: With it on, and only when /resolve's answer replaced the model's class M with L: after the
+#: verb V is chosen (with L as the subject, as today), the subject becomes M if V's record in
+#: the compatibility walk is registered on M (`input_uri == M`) AND reaches L through a slot
+#: (`compatibility == "referent"`). Otherwise L stands.
+#:
+#: WHY ONLY A SLOT. A "subject" record means V already accepts L, because V is registered on a
+#: parent class of L. A "universal" record accepts any subject. Either way the move gains nothing
+#: in routing and loses the specific class. rev-c showed the loss on #1051: a named Dashboard,
+#: with the model saying Dataset, moved to Dataset, and Engine A lost its `DASHBOARD` search hint.
+#:
+#: The verb and its endpoint are unchanged, and so is the named thing: it is what V's L-typed
+#: slot takes, and `/resolve` already kept it for `/fill_slots` (`IAGENT_ROUTING_SKIP_KNOWN_SLOT`).
+#: The SUBJECT is not only a routing value, though. `/fill_slots` pools by it (the docs pages
+#: first for `mesh:DocPage`), Engine A reads it as `resolved_subject_uri` and Engine E reads it too,
+#: so a slot's value, or an engine's starting point, can differ when the subject moves.
+GIVE_WAY_FLAG = "IAGENT_ROUTING_MODEL_CLASS_FOR_ITS_VERB"
 
 
 def _one_task_plan(user_query: str) -> Dict[str, Any]:
@@ -488,6 +516,11 @@ def _resolve_subject(
     pathway was the bug this thread closes (see deploy checklist §4 and
     state doc 2026-06-16 Tier-3 fix entry).
 
+    The element before it, ``model_class``, is the class the subject model call chose
+    (``provenance.llm_guess``), or ``""`` when no model call's class is recorded. It differs from
+    the first element only when the lookup replaced it. Read by the give-way after the verb is
+    chosen (``GIVE_WAY_FLAG``), and by nothing else.
+
     The LAST element, ``instance_read``, is what the resolver READ and how the match ended:
     ``{"identifier", "match", "detail"}`` from ``provenance.instance_identifier`` (the text
     the model took as a name, NOT the resolved id), ``provenance.instance_match``
@@ -568,7 +601,7 @@ def _resolve_subject(
         # instance resolved). Keeps arity uniform with the success path —
         # the caller unpacks all of it at once.
         return (
-            "UNKNOWN", 0.0, f"{_RESOLVE_UNREACHABLE_PREFIX}{exc}", "", [], None, "", [],
+            "UNKNOWN", 0.0, f"{_RESOLVE_UNREACHABLE_PREFIX}{exc}", "", [], None, "", [], "",
             {"identifier": "", "match": "", "detail": ""},
         )
 
@@ -609,6 +642,8 @@ def _resolve_subject(
         # its only answerable class looks exactly like a thin pool. Merged with the
         # supervisor's own verb-level records so both layers render as one list.
         list(data.get("excluded") or []),
+        # The subject model call's own class, which the lookup may have replaced.
+        str(provenance.get("llm_guess") or ""),
         # What the resolver READ as a name and how the match ended. Passed as engine O gave
         # it; absent is "" (never "empty", which means asked and found nothing).
         {
@@ -996,7 +1031,7 @@ def _classify_route(
     (
         subject_uri, subject_conf, subject_reason, subject_instance_id,
         subject_candidates, subject_abstention_reason, subject_instance_label,
-        subject_excluded, instance_read,
+        subject_excluded, model_class, instance_read,
     ) = _resolve_subject(
         context,
         user_query,
@@ -1488,8 +1523,40 @@ def _classify_route(
             predicate = None
             verb_iri = "UNKNOWN"
 
+    # THE GIVE-WAY (switch, off). The verb was chosen with the lookup's class L as the subject;
+    # only now is it known which class that verb is registered on. If it is the class M the
+    # subject model call chose, and the chosen record reaches L through a slot ("referent"), M is
+    # the subject. A "subject" or "universal" record already accepts L, so L stands (rev-c, #1051:
+    # a Dashboard does not move to Dataset). perf's check on the saved thirty (2027-01-02):
+    # C-2 moves to Cost Category and is fixed; F-2 and F-3 move and stay accepted; F-4's verb is
+    # registered on Program, the lookup's class, so F-4 is unchanged.
+    subject_gave_way_from = ""
+    if (
+        predicate is not None
+        and verb_iri != "UNKNOWN"
+        and model_class
+        and subject_uri not in ("", "UNKNOWN")
+        and model_class != subject_uri
+        and _routing_switch_on(GIVE_WAY_FLAG)
+    ):
+        chosen = next(
+            (cv for cv in compatible_verbs or [] if cv.get("verb_iri") == verb_iri), None)
+        if (
+            chosen is not None
+            and chosen.get("input_uri") == model_class
+            and chosen.get("compatibility") == "referent"
+        ):
+            context.log.info(
+                "subject_gave_way verb_iri=%s from=%s to=%s — the chosen verb is registered "
+                "on the subject model call's class and takes the named thing in a slot",
+                verb_iri, subject_uri, model_class,
+            )
+            subject_gave_way_from, subject_uri = subject_uri, model_class
+
     telemetry = {
         "subject_uri": subject_uri,
+        # The lookup's class when the give-way replaced it; "" when it did not run or L stood.
+        "subject_gave_way_from": subject_gave_way_from,
         "subject_confidence": subject_conf,
         "subject_reasoning": subject_reason,
         # Resolver candidate pool with scores (decision-path Part 0).
