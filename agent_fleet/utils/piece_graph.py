@@ -29,7 +29,8 @@ it belongs to or that step's warning. So a sub-step is reached by asking its own
 `source` ON A `Piece` IS THE ROW'S `doc_id`, NOT ITS `source`. The gate asks `can_read` about the
 document's asset (page B §2); the row's `source` is the repository it came from. A stored piece of a
 documentation page names that page in `page_iri`, which is the name its readers were granted, so there
-`source` is the `page_iri`. It comes from the stored piece and never from a request.
+`source` is the `page_iri`. It comes from the stored piece and never from a request: a request may name a
+page to look for (`StoredPieceGraph.page`), and what is asked about is the name on the pieces found.
 """
 from __future__ import annotations
 
@@ -177,9 +178,9 @@ class Neo4jPieceGraph:
     def _pieces(self, cypher: str, piece_id: str) -> list[Piece | None]:
         return [self._as_piece(row) for row in self._asked(cypher, piece_id)]
 
-    def _asked(self, cypher: str, key: str) -> list[Mapping[str, Any]]:
+    def _asked(self, cypher: str, key: str, **more: str) -> list[Mapping[str, Any]]:
         try:
-            return list(self._read(cypher, {"id": key}))
+            return list(self._read(cypher, {"id": key, **more}))
         except Exception as exc:  # noqa: BLE001 — the store's failure, whatever shape it takes
             # `from None`: a driver's message can carry the statement's parameters.
             raise PieceReadFailed(f"the piece store was not read: {type(exc).__name__}") from None
@@ -250,6 +251,14 @@ STORED_LOST = (
     f"MATCH (a:{PIECE_LABEL}) WHERE a.parent_id = b.piece_id AND coalesce(a.doc_id, '') <> $id "
     "RETURN true AS lost LIMIT 1")
 
+#: What a question about one documentation page may start from: its sections at the top, and the terms it
+#: defines that the question holds as text. Whole words are checked in code. It is found by the page's name
+#: as the pieces carry it, so `page_iri` needs an index.
+STORED_PAGE = (
+    f"MATCH (a:{PIECE_LABEL}) WHERE a.page_iri = $id AND ((a.kind = 'section' AND a.parent_id = a.doc_id) "
+    "OR (a.kind = 'term' AND a.attr_term IS NOT NULL AND $question CONTAINS toLower(a.attr_term))) "
+    f"{_stored_returning('a')}")
+
 
 class StoredPieceGraph(Neo4jPieceGraph):
     """`fixed_walks.PieceGraph` over what the piece writer stores. One instance per person's request.
@@ -286,6 +295,18 @@ class StoredPieceGraph(Neo4jPieceGraph):
         if len(found) > 1:
             raise PieceShapeError("one id names more than one piece")
         return found[0] if found else None
+
+    def page(self, page_iri: str, question: str) -> list[Piece]:
+        """What `STORED_PAGE` finds, in file order: all of one document and one ingest, or a failure."""
+        found = [self._as_piece(row) for row in
+                 self._asked(STORED_PAGE, page_iri, question=question.lower())]
+        if len({p.id for p in found}) != len(found):
+            raise PieceShapeError("one id names more than one piece")
+        if any(self._rows[p.id]["page_iri"] != page_iri for p in found):
+            raise PieceShapeError("a piece is not of the page it was found by")
+        if len({tuple(self._rows[p.id][f] for f in _SHARED) for p in found}) > 1:
+            raise PieceShapeError("one page is two documents, or two ingests of one")
+        return sorted(found, key=lambda p: p.position)
 
     def _neighbours(self, piece_id: str, relation: str, *, into: bool) -> list[Piece]:
         if relation not in EDGES:

@@ -56,8 +56,18 @@ class StoredPieces:
                     not (n["kind"] == "section" and n["parent_id"] == doc_id)
                     and not (n["parent_id"] in here and (n["piece_id"], n["parent_id"]) in self.edges))][:1]
 
+    def page(self, page_iri, question):
+        """What `STORED_PAGE` asks: the page's sections at the top, and its terms the question holds as text."""
+        return [n for n in self.nodes if "Piece" in n["labels"] and n.get("page_iri") == page_iri and (
+            (n["kind"] == "section" and n["parent_id"] == n["doc_id"])
+            or (n["kind"] == "term" and n.get("attr_term") is not None and n["attr_term"].lower() in question))]
+
     def __call__(self, cypher, params):
         self.asked.append((cypher, params))
+        if cypher == pg.STORED_PAGE:
+            assert set(params) == {"id", "question"}
+            return [{"labels": n["labels"], **{f: n.get(f) for f in pg._STORED_FIELDS}}
+                    for n in reversed(self.page(params["id"], params["question"]))]
         if cypher == pg.STORED_LOST:
             assert set(params) == {"id"}
             return self.lost(params["id"])
@@ -419,3 +429,50 @@ def test_only_a_person_reads_pieces(kind):
     who = Initiator(subject="svc", kind=kind, **({"on_behalf_of": "user:ann"} if kind == "delegate" else {}))
     with pytest.raises(Exception, match="requires"):
         pg.StoredPieceGraph(read=StoredPieces(), initiator=who)
+
+
+# ── where a question about a page may start ───────────────────────────────────────────────────
+
+def test_a_page_gives_its_top_section_and_the_terms_the_question_holds_in_file_order():
+    r = reader(change=on_a_page())
+    assert ids(r.page(PAGE, "what is a WARM COPY?")) == [TOP, TERM]
+    assert ids(r.page(PAGE, "what is this?")) == [TOP]
+    assert {p.source for p in r.page(PAGE, "warm copy")} == {PAGE}
+    assert r.page("https://docs.example.test/another", "warm copy") == []
+
+
+def test_a_document_with_no_page_is_never_found_by_one():
+    assert reader().page(PAGE, "warm copy") == [] == reader().page(DOC, "warm copy")
+
+
+def _second(**more):
+    top = next(n for n in NODES if n["piece_id"] == TOP)
+    return {**top, "piece_id": "other_top", "parent_id": "other", "doc_id": "other", "page_iri": PAGE, **more}
+
+
+@pytest.mark.parametrize("kw", [
+    {"extra": [_second()]},                                                   # two documents, one page
+    {"extra": [_second(piece_id=f"{DOC}_b", parent_id=DOC, doc_id=DOC, revision="older")]},
+    {"extra": [_second(piece_id=TOP, parent_id=DOC, doc_id=DOC)]},            # one id twice
+], ids=["two-documents", "two-ingests", "one-id-twice"])
+def test_a_page_that_is_not_one_document_of_one_ingest_raises(kw):
+    with pytest.raises(pg.PieceShapeError):
+        reader(change=on_a_page(), **kw).page(PAGE, "warm copy")
+
+
+def test_a_piece_of_another_page_is_not_taken_for_this_ones():
+    rows = StoredPieces(change=on_a_page())
+    r = pg.StoredPieceGraph(read=lambda c, p: rows(c, {**p, "id": PAGE}), initiator=ANN)
+    with pytest.raises(pg.PieceShapeError, match="not of the page"):
+        r.page("https://docs.example.test/another", "warm copy")
+
+
+def test_the_page_statement_follows_no_edge_and_binds_what_it_is_given():
+    """The store here is a double, so the words of the statement are held: they have been run on no Neo4j."""
+    assert pg.STORED_PAGE.startswith(
+        "MATCH (a:Piece) WHERE a.page_iri = $id AND ((a.kind = 'section' AND a.parent_id = a.doc_id) "
+        "OR (a.kind = 'term' AND a.attr_term IS NOT NULL AND $question CONTAINS toLower(a.attr_term))) RETURN ")
+    assert "]-" not in pg.STORED_PAGE
+    store = StoredPieces(change=on_a_page())
+    pg.StoredPieceGraph(read=store, initiator=ANN).page(PAGE, "Warm Copy' OR 1=1")
+    assert store.asked == [(pg.STORED_PAGE, {"id": PAGE, "question": "warm copy' or 1=1"})]

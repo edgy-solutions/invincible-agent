@@ -42,8 +42,8 @@ BEFORE THE SWITCH GOES ON:
      below reads that field. On a walk without it the switch would stay off whatever it is set to,
      because a procedure served without its sub-steps reads exactly like one that has none.
   2. For pieces, PIECE_STORE_WALKS_ENABLED: the store holds some, and `piece_id` has an index, because
-     every read starts from one. `doc_id` and `parent_id` have one each too: 10 reads by both. Data modules
-     do not wait for this.
+     every read starts from one. `doc_id` and `parent_id` have one each too: 10 reads by both. So has
+     `page_iri`, which a question about a documentation page is read by. Data modules do not wait for this.
   3. The review ledger is read here. Until then a piece that needs review is withheld (see
      `_ledger_status`).
   4. The person the walk reads for is the verified caller.
@@ -393,6 +393,25 @@ class Reading:
     def entries(self, ids: list[str]) -> _EntriesFirst:
         return _EntriesFirst(entry_ids=ids, ask=self.may_read, read=self._read,
                              initiator=Initiator(subject=self.caller, kind="person"))
+
+    def page(self, page_iri: str, question: str) -> list[Piece]:
+        """What a question about this documentation page may start from, if she may read the page.
+
+        One read and one authorizer question, whether the page is there or not. A page whose pieces cannot
+        be relied on is a missing one, as a broken entry is. The name asked about is the one the pieces
+        carry. With none found, the name looked for is asked about for the outage only, and the answer is
+        not used.
+        """
+        if not PIECE_STORE_WALKS_ENABLED or not DOCUMENT_NAME.fullmatch(page_iri):
+            return []
+        graph = StoredPieceGraph(read=self._read, initiator=Initiator(subject=self.caller, kind="person"))
+        try:
+            found = graph.page(page_iri, question)
+        except PieceShapeError as exc:
+            print(f"[Engine E] a documentation page's pieces cannot be relied on: {failure(exc)}")
+            found = []
+        readable = self.may_read(found[0].source if found else page_iri)
+        return found if readable else []
 
     def fits(self, aspect: str, ids: list[str], graph: _EntriesFirst) -> bool:
         """Is every entry there, hers to read, and of a kind this aspect takes? `graph` is unopened."""
