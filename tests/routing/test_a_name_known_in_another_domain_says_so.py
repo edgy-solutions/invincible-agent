@@ -237,8 +237,14 @@ def test_the_supervisor_keeps_no_out_of_domain_provenance_key():
     # because they are the same for a name known only elsewhere and a name nobody knows
     # (the test below). ONE EXCEPTION: a demoted provider that times out or errors ends the
     # match as `timeout`/`error`. That says the provider failed, not that the name exists.
+    #
+    # `llm_guess` is the class the subject model call chose (#1051's give-way reads it). It may be
+    # kept because engine O writes it from the model's answer, or as None, whatever the lookup
+    # found (saf, 2027-01-02): the same for a name known only elsewhere and a name nobody knows.
+    # `test_llm_guess_is_written_from_the_models_answer_only` pins where it is written.
     assert keys == {"instance_id", "abstention_reason", "instance_label",
-                    "instance_identifier", "instance_match", "instance_detail"}, keys
+                    "instance_identifier", "instance_match", "instance_detail",
+                    "llm_guess"}, keys
     assert "instance_out_of_domain" not in block
 
 
@@ -248,12 +254,32 @@ def test_the_kept_match_is_the_same_whether_a_name_is_known_elsewhere_or_nowhere
         subject, prov = _resolve(monkeypatch, candidates, _ASKED, held=_Held({"SOMETHING_ELSE"}))
         assert subject is None
         (d,) = prov["instance_out_of_domain_demoted"]  # listed whether or not it knew the name
-        return d["n_candidates"], (prov.get("instance_match"), prov.get("instance_detail"))
+        return d["n_candidates"], (prov.get("instance_match"), prov.get("instance_detail"),
+                                   prov.get("llm_guess"))
 
     exact, fuzzy, nobody = ended(_DROPPER_SEES), ended(_OTHERS_SEE), ended([])
     assert (exact[0], fuzzy[0], nobody[0]) == (
         len(_DROPPER_SEES), len(_OTHERS_SEE), 0), "CONTROL INVALID"
     assert exact[1] == fuzzy[1] == nobody[1]
+
+
+def test_llm_guess_is_written_from_the_models_answer_only():
+    """`_resolve_instance` does not write `llm_guess`, so the test above sees None in all three
+    cases. `resolve()` writes it after that call returns. Every write is the constant None or the
+    subject model's own answer (`str(result.resolved_uri)`), so nothing the lookup found can reach
+    it. Three sites today; a new one must take one of the two forms."""
+    import ast
+
+    tree = ast.parse((_REPO / "agent_fleet" / "ontology_service" / "main.py").read_text(encoding="utf-8"))
+    (resolve,) = [n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "resolve"]
+    writes = [n.value for n in ast.walk(resolve) if isinstance(n, ast.Assign)
+              for t in n.targets if isinstance(t, ast.Subscript)
+              and isinstance(t.slice, ast.Constant) and t.slice.value == "llm_guess"]
+    assert len(writes) == 3, f"CONTROL: {len(writes)} writes of llm_guess found in resolve()"
+    assert sorted(ast.unparse(v) for v in writes) == ["None", "None", "str(result.resolved_uri)"]
+    helper = [n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)
+              and n.name == "_resolve_instance"]
+    assert helper and "llm_guess" not in ast.unparse(helper[0])
 
 
 def test_the_known_exception_a_demoted_providers_timeout_is_said(monkeypatch):

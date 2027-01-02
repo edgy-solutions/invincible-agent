@@ -218,9 +218,19 @@ def _planning_off() -> bool:
 #:
 #: With it on, and only when /resolve's answer replaced the model's class M with L: after the
 #: verb V is chosen (with L as the subject, as today), the subject becomes M if V's record in
-#: the compatibility walk is registered on M (`input_uri == M`). Otherwise L stands. The verb,
-#: its endpoint and its slots are unchanged, and so is the named thing: it is what V's L-typed
+#: the compatibility walk is registered on M (`input_uri == M`) AND reaches L through a slot
+#: (`compatibility == "referent"`). Otherwise L stands.
+#:
+#: WHY ONLY A SLOT. A "subject" record means V already accepts L, because V is registered on a
+#: parent class of L. A "universal" record accepts any subject. Either way the move gains nothing
+#: in routing and loses the specific class. rev-c showed the loss on #1051: a named Dashboard,
+#: with the model saying Dataset, moved to Dataset, and Engine A lost its `DASHBOARD` search hint.
+#:
+#: The verb and its endpoint are unchanged, and so is the named thing: it is what V's L-typed
 #: slot takes, and `/resolve` already kept it for `/fill_slots` (`IAGENT_ROUTING_SKIP_KNOWN_SLOT`).
+#: The SUBJECT is not only a routing value, though. `/fill_slots` pools by it (the docs pages
+#: first for `mesh:DocPage`), Engine A reads it as `resolved_subject_uri` and Engine E reads it too,
+#: so a slot's value, or an engine's starting point, can differ when the subject moves.
 GIVE_WAY_FLAG = "IAGENT_ROUTING_MODEL_CLASS_FOR_ITS_VERB"
 
 
@@ -1515,7 +1525,9 @@ def _classify_route(
 
     # THE GIVE-WAY (switch, off). The verb was chosen with the lookup's class L as the subject;
     # only now is it known which class that verb is registered on. If it is the class M the
-    # subject model call chose, M is the subject. perf's check on the saved thirty (2027-01-02):
+    # subject model call chose, and the chosen record reaches L through a slot ("referent"), M is
+    # the subject. A "subject" or "universal" record already accepts L, so L stands (rev-c, #1051:
+    # a Dashboard does not move to Dataset). perf's check on the saved thirty (2027-01-02):
     # C-2 moves to Cost Category and is fixed; F-2 and F-3 move and stay accepted; F-4's verb is
     # registered on Program, the lookup's class, so F-4 is unchanged.
     subject_gave_way_from = ""
@@ -1529,10 +1541,14 @@ def _classify_route(
     ):
         chosen = next(
             (cv for cv in compatible_verbs or [] if cv.get("verb_iri") == verb_iri), None)
-        if chosen is not None and chosen.get("input_uri") == model_class:
+        if (
+            chosen is not None
+            and chosen.get("input_uri") == model_class
+            and chosen.get("compatibility") == "referent"
+        ):
             context.log.info(
                 "subject_gave_way verb_iri=%s from=%s to=%s — the chosen verb is registered "
-                "on the subject model call's class",
+                "on the subject model call's class and takes the named thing in a slot",
                 verb_iri, subject_uri, model_class,
             )
             subject_gave_way_from, subject_uri = subject_uri, model_class

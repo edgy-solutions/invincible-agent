@@ -7,7 +7,9 @@ slot change into PR 3 is accepted." The switch is `IAGENT_ROUTING_MODEL_CLASS_FO
 When engine O's lookup places the question's one name in a class L, `/resolve` answers L and
 records the subject model call's class M as `provenance.llm_guess`. The verb V is then chosen with
 L as the subject. With the switch on, the subject becomes M when V's record in the compatibility
-walk is registered on M; otherwise L stands. The rows are perf's saved thirty, by shape:
+walk is registered on M and reaches L through a slot (`compatibility == "referent"`); otherwise L
+stands. A "subject" or "universal" record already accepts L, so a named Dashboard does not move to
+Dataset (rev-c on #1051). The rows are perf's saved thirty, by shape:
 
 * C-2: L Production Lot, M Cost Category, V registered on Cost Category -> M (fixed);
 * F-2: L Program, M PMB, V registered on PMB -> M (still accepted);
@@ -86,7 +88,7 @@ def _row(verb, input_uri, compatibility):
             "endpoint_url": "http://engine-cost.example.svc/x", "owner_persona": "PRODUCTION_COST"}
 
 
-def _route(monkeypatch, *, lookup, model, verb, rows, instance="urn:lot:4"):
+def _route(monkeypatch, *, lookup, model, verb, rows, instance="urn:lot:4", prov_extra=None):
     """The real `_classify_route`: /resolve answers `lookup`, recording `model` as the model's
     class ("" = no model class recorded); the walk returns `rows`; the classifier picks `verb`."""
     def post(url, json=None, **kw):
@@ -95,6 +97,7 @@ def _route(monkeypatch, *, lookup, model, verb, rows, instance="urn:lot:4"):
                     "instance_identifier": "lot 4", "instance_match": "exact"}
             if model is not None:
                 prov["llm_guess"] = model
+            prov.update(prov_extra or {})
             return _Resp({"resolved_uri": lookup, "confidence_score": 0.9, "reasoning": "r",
                           "provenance": prov})
         assert url.endswith("/classify_predicate"), url
@@ -178,6 +181,13 @@ OTHERS = {
                                   rows=[_row(_V, CATEGORY, "subject")]),
     # no verb was chosen
     "no_verb": dict(lookup=LOT, model=CATEGORY, verb="UNKNOWN", rows=[_row(_V, CATEGORY, "referent")]),
+    # the verb is registered on the model's class, but that record already accepts L
+    "a_subject_record_on_the_models_class": dict(lookup=LOT, model=CATEGORY, verb=_V,
+                                                 rows=[_row(_V, CATEGORY, "subject")]),
+    "a_universal_record_on_the_models_class": dict(lookup=LOT, model=CATEGORY, verb=_V,
+                                                   rows=[_row(_V, CATEGORY, "universal")]),
+    "a_record_with_no_compatibility": dict(lookup=LOT, model=CATEGORY, verb=_V,
+                                           rows=[_row(_V, CATEGORY, None)]),
 }
 
 
@@ -188,6 +198,65 @@ def test_on_every_other_case_leaves_the_subject(monkeypatch, case):
     _, _, tel, _ = _route(monkeypatch, **row)
     assert tel["subject_uri"] == row["lookup"], case
     assert tel["subject_gave_way_from"] == "", case
+
+
+# -- on: a named table or dashboard keeps its class (rev-c on #1051) --------------------------------
+
+_IDP = "http://invincible-agent/idp#"
+
+
+@pytest.mark.parametrize("named, hint", [("Dashboard", "DASHBOARD"), ("Table", "DATASET")])
+def test_on_a_named_table_or_dashboard_keeps_its_class_and_engine_as_hint(monkeypatch, named, hint):
+    """The catalog verbs are registered on Dataset, a parent of Table and Dashboard, so their
+    records for a named Table or Dashboard are "subject" records. The model may say Dataset. With
+    the switch on, the subject stays the lookup's class, and Engine A's search hint, which it builds
+    from that class, is the one it gets with the switch off."""
+    from agent_fleet.restate_analyst.entity_type_mapping import recommended_entity_type
+
+    verb = "mesh:whoOwnsThis"
+    case = dict(lookup=_IDP + named, model=_IDP + "Dataset", verb=verb,
+                rows=[_row(verb, _IDP + "Dataset", "subject")], instance="urn:li:dataset:x")
+    _, off_pred, off_tel, _ = _route(monkeypatch, **case)
+    monkeypatch.setenv(FLAG, "1")
+    _, on_pred, on_tel, _ = _route(monkeypatch, **case)
+    assert on_pred == off_pred
+    assert on_tel["subject_uri"] == off_tel["subject_uri"] == _IDP + named
+    assert on_tel["subject_gave_way_from"] == ""
+    assert recommended_entity_type(on_tel["subject_uri"]) == hint
+    assert recommended_entity_type(_IDP + "Dataset") is None, "CONTROL: the parent has no hint"
+
+
+def test_on_a_verb_on_both_classes_is_decided_by_its_chosen_record(monkeypatch):
+    """One verb, two records: on L as the subject (first, the one chosen) and on M through a slot.
+    The chosen record decides, so L stands. (Engine O's dedupe keeps the subject record of a verb
+    reached both ways at one endpoint; this pins the supervisor's own rule, whatever it is sent.)"""
+    monkeypatch.setenv(FLAG, "1")
+    rows = [_row(_V, LOT, "subject"), _row(_V, CATEGORY, "referent")]
+    _, _, tel, _ = _route(monkeypatch, lookup=LOT, model=CATEGORY, verb=_V, rows=rows)
+    assert (tel["subject_uri"], tel["subject_gave_way_from"]) == (LOT, "")
+    # CONTROL: with the slot record first, the same verb moves.
+    _, _, tel, _ = _route(monkeypatch, lookup=LOT, model=CATEGORY, verb=_V, rows=rows[::-1])
+    assert (tel["subject_uri"], tel["subject_gave_way_from"]) == (CATEGORY, LOT)
+
+
+# -- on: a name the lookup did not place in the asker's domains moves nothing (saf on #1051) --------
+
+@pytest.mark.parametrize("reason", ["domain_scope_excluded", "instance_not_found"])
+def test_on_a_name_known_only_elsewhere_or_nowhere_routes_as_with_the_switch_off(monkeypatch, reason):
+    """The give-way acts only when the lookup replaced the model's class in the asker's own domains.
+    A name known only in another domain, or by nobody, ends as `resolved_uri` UNKNOWN with engine O's
+    reason, and the model's class is still recorded. The subject and the route are the same with
+    the switch on and off."""
+    case = dict(lookup="UNKNOWN", model=CATEGORY, verb=_V, rows=[_row(_V, CATEGORY, "referent")],
+                instance="", prov_extra={"abstention_reason": reason})
+    off = _route(monkeypatch, **case)[:3]
+    monkeypatch.setenv(FLAG, "1")
+    on = _route(monkeypatch, **case)[:3]
+    assert on == off
+    status, predicate, tel = on
+    assert (status, predicate) == (ds._ROUTING_NO_MATCH, None)
+    assert tel["fallback_reason"] == reason
+    assert tel.get("subject_gave_way_from", "") == ""
 
 
 def test_on_the_dispatch_is_the_same_verb_at_the_same_place_with_the_same_named_thing(monkeypatch):

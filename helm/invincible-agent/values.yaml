@@ -805,8 +805,9 @@ agentFleet:
     # planning). While on, the HUD shows no concepts or persona for the plan step.
     # IAGENT_ROUTING_SKIP_PLAN: "1"
     # The model's class wins over the name lookup's class when the chosen verb
-    # is registered on the model's class; otherwise the lookup's class stands,
-    # as today (OFF: unset). The supervisor decides it after the verb is chosen.
+    # is registered on the model's class and takes the named thing in a slot;
+    # otherwise the lookup's class stands, as today (OFF: unset). The supervisor
+    # decides it after the verb is chosen.
     # IAGENT_ROUTING_MODEL_CLASS_FOR_ITS_VERB: "1"
 
     # --- Embedding gateway (agent_fleet/utils/embed.py) ---
