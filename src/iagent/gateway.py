@@ -66,7 +66,7 @@ from .trace_spans import (
     observed_trace, MAPPING, build_trace_values, current_span_id, request_trace_id,
     request_trace_context, trace_id_for, format_traceparent, parse_traceparent, annotate_span,
 )
-from iagent_mesh import Initiator, Refusal as _Refusal
+from iagent_mesh import Initiator, MeshResult, Refusal as _Refusal
 from iagent_mesh.review_coverage import ReviewShapeRow
 from iagent_mesh.provenance import EvidenceRef  # the SDK model; the one EvidenceRef (ruling 2026-10-31)
 from pydantic import ValidationError as _PydanticValidationError
@@ -7833,6 +7833,7 @@ async def _no_store_per_user_responses(request: Request, call_next):
     response.headers["Cache-Control"] = "no-store"
     return response
 
+from agent_fleet.utils.failure_text import read_failure
 from agent_fleet.utils.process_log import ProcessLog
 app.add_middleware(ProcessLog)  # last, so outermost
 
@@ -10824,22 +10825,29 @@ def _expected_min() -> int:
 
 
 async def _expected_ms(user_id: str) -> int | None:
-    """The 90th percentile duration of the caller's recent complete answers, or None. Linear
-    between the two nearest ranks (`statistics.quantiles`, inclusive)."""
+    """The 90th percentile duration of this person's recent complete answers, or None. Linear
+    between the two nearest ranks (`statistics.quantiles`, inclusive). Read through the SDK's
+    `MeshArtifacts.list_mine`, which answers a person only: the caller of this function asks for
+    no one else. `duration_ms` is stamped only on a complete answer."""
     sample, minimum = _expected_sample(), _expected_min()
 
-    def _read() -> list:
-        with neo4j_driver.session() as session:
-            return [r["duration_ms"] for r in session.run(
-                artifact_reads.RECENT_DURATIONS_CYPHER, user_id=user_id, limit=sample)]
+    def _read() -> MeshResult:
+        return artifact_reads.GatewayArtifacts(neo4j_driver, dict).list_mine(
+            Initiator(subject=user_id, kind="person"), kind=artifact_reads.ANSWER_ARTIFACT_KIND,
+            newest_by="valid_as_of", limit=sample, equals={"status": "complete"},
+            present=("duration_ms",), fields=("duration_ms",))
 
     try:
-        durations = await asyncio.wait_for(
+        read = await asyncio.wait_for(
             asyncio.to_thread(_read), timeout=_EXPECTED_READ_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001
         logger.warning("expected answer time not read (%s); sent as null", type(exc).__name__)
         return None
-    durations = [d for d in durations if isinstance(d, (int, float))]
+    if read.outcome not in ("answered", "empty"):
+        logger.warning("expected answer time not read (%s); sent as null", read_failure(read))
+        return None
+    durations = [r["duration_ms"] for r in read.rows
+                 if isinstance(r["duration_ms"], (int, float))]
     if len(durations) < minimum:
         return None
     if len(durations) == 1:
@@ -12186,7 +12194,8 @@ async def _generate_dagster_stream_inner(
     _used_s = 0.0
     _uncounted_before = False   # the last tick did not count: the deadline moves when one does
     _waiting_open = True        # the "waiting" stage, open from the launch to the first step
-    _expected = await _expected_ms(user_id)
+    # A person's own figure. A service is not asked for under a person's name: it gets null.
+    _expected = None if _is_service_caller(user_email) else await _expected_ms(user_id)
     _t_last = _stall_clock()    # after the read: its time (up to its timeout) is not a tick's
 
     def _answer_timing() -> str:
