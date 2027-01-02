@@ -4,7 +4,7 @@
 
 **Opened after the 0.4.108 cut (`52a494b4`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.108 section. `Chart.yaml` stays at 0.4.108 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
 
-- **A new routing switch, off: `IAGENT_ROUTING_MODEL_CLASS_FOR_ITS_VERB` (Lane 74, #PRNUM).** It is declared commented out in `values.yaml`, and no values file sets it. When on, and only when engine O's name lookup replaced the subject model call's class, the supervisor makes the model's class the subject if the chosen verb is registered on it; otherwise the lookup's class stands. It changes answers: on perf's saved thirty, C-2, F-2 and F-3 move to the model's class and F-4 does not. The verb, its endpoint and the named thing are unchanged.
+- **A new routing switch, off: `IAGENT_ROUTING_MODEL_CLASS_FOR_ITS_VERB` (Lane 74, #1051).** It is declared commented out in `values.yaml`, and no values file sets it. When on, and only when engine O's name lookup replaced the subject model call's class, the supervisor makes the model's class the subject if the chosen verb is registered on it; otherwise the lookup's class stands. It changes answers: on perf's saved thirty, C-2, F-2 and F-3 move to the model's class and F-4 does not. The verb, its endpoint and the named thing are unchanged.
 
 ## 0.4.108 — 2027-01-01
 
