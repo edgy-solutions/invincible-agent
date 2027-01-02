@@ -1,11 +1,54 @@
 # invincible-agent helm chart — changelog
 
-## 0.4.108 — not yet cut
+## 0.4.108 — 2027-01-01
 
-**Opened after the 0.4.107 cut (`5ed55665`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.107 section. `Chart.yaml` stays at 0.4.107 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
+**0.4.108 is 0.4.107 (`5ed55665`) plus the 14 merges below, `5ed55665..21bc6f6c`, in the order they landed.** The architect, via Chris, ordered it on 2027-01-01: drafted from current master, and cut once the seals pass, master's CI is green and this list matches the merges. It is the release for the manual-walks trial, and carries the four PRs the trial needs: #938, #1036, #1038 and #1042.
+
+| order | PR | merge | lane | what |
+| --- | --- | --- | --- | --- |
+| 1 | #1042 | `b635f2c4` | Lane 74 | Engine O resolves a fault code to the MAINTENANCE modules that state it (switch off) |
+| 2 | #1039 | `54a0e761` | sdk-linux | Pin iagent-mesh 0.9.38, and define the reads it requires |
+| 3 | #1036 | `8025be16` | build-linux | Engine E reads the pieces doc-tools stores, behind their own switch (switch off) |
+| 4 | #1038 | `fc404bac` | saf | The trial caller's grants for the two data modules the manual-walks trial reads (access change) |
+| 5 | #1014 | `13c22c64` | Lane 74 | The served-class query reads the universal referent, so explain serves a class (behaviour change) |
+| 6 | #1043 | `6cdbbb85` | build-linux | Engine E: contents and meaning over stored pieces (switch off) |
+| 7 | #1040 | `230e3467` | sdk-linux | Engine O's policy rules are read through MeshOntology (changes a reply; roll condition below) |
+| 8 | #1041 | `549b512b` | sdk-linux | Engine E reads the graph's schema through the SDK, as the person asking (changes a reply) |
+| 9 | #1044 | `0c8f02bb` | sdk-linux | Promotion: the steward's row edits go through the SDK graph writer (changes a reply) |
+| 10 | #938 | `df42c4d4` | Lane 74 | The fixed walks reach sub-steps one hop at a time through their admitted parent (switch off) |
+| 11 | #1045 | `fd2c4f45` | build-linux | Engine E: stored pieces stop on a lost link, hold pages' steps and warnings, and cut long contents (switch off) |
+| 12 | #1046 | `348ba915` | sdk-linux | A person's recent answer times are read through the SDK (changes one reply) |
+| 13 | #1048 | `3ba594fb` | sdk-linux | Archive and unarchive an answer through the SDK (changes one reply; not run on a real Neo4j) |
+| 14 | #1047 | `21bc6f6c` | Lane 74 | The class lookup may decide the subject before the model (switch off) |
+
+**Cortex:** unchanged from 0.4.107: cortex-ui master at `25728b8f` (#92), index `05528f43`.
+
+**Every new switch ships off, and no values file sets any of them.** New in this release: `PIECE_STORE_WALKS_ENABLED` on engine E (#1036, #1043, #1045), which does nothing without `MANUAL_WALKS_ENABLED`, and `IAGENT_ROUTING_LOOKUP_BEFORE_SUBJECT` on engine O (#1047), declared commented out in `values.yaml`. Already in 0.4.107 and still off: `MANUAL_WALKS_ENABLED`, `MANUAL_QUESTIONS_ROUTED`, `MANUAL_SEARCH_VIA_MESH` and `PREDICATE_NARROWING`. Two of those change meaning in this release: #938 lifts the code's own hold on `/manual_walk`, so turning `MANUAL_WALKS_ENABLED` on now opens the route, and #1042 makes engine O read `MANUAL_QUESTIONS_ROUTED`, registering its fault-code resolver only when it is on. `MANUAL_CONTENTS_LIMIT_CHARS` (#1045) is a limit, not a switch; unset, a contents answer over 20,000 characters is cut, and says so. Turning any switch on is its own decision.
+
+**Before the roll:** the rendered diff against the live release goes to Chris, and the roll waits on his yes. 0.4.108 changes no chart template. Of the 14 merges, only #1039 (the broker's `meshSdkVersion`) and #1047 (a commented-out entry in `values.yaml`) touch `helm/`, with this file. #1038's grant rows take effect through the grant sync, which Chris runs. **#1040 rolls only when engine O's token check is confirmed on.** Both of these must be seen on the release it goes to, before the roll; otherwise policy rules stop loading:
+1. Engine O's pod has `MESH_JWT_JWKS_URL`, `MESH_JWT_ACCEPTED_ISSUERS` and `MESH_JWT_ACCEPTED_AUDIENCES`, none of them empty. The chart fills the two lists from `acceptedIssuers` and `acceptedAudiences`, whose defaults are empty.
+2. Engine O's log has a line `caller: svc:engine-a (verified) ... path=/policy_rules`. The image that runs today prints it too, so it can be read before the roll. Any other word in the brackets, or no such line, means do not roll. `REQUIRE_TRANSPORT_AUTH` is not the check: it decides whether an unverified caller is refused, not whether a token can be verified.
+
+**After the roll:** the six-leg check; the legs should show mesh SDK 0.9.38. Engine O's log shows the same `(verified)` line for `/policy_rules`, and engine A has a loaded ruleset (#1040).
+
+**Upgrade notes:** every pod restarts on the chart bump. `iagent-mesh` moves from v0.9.37 to v0.9.38 across the fleet, the broker's `meshSdkVersion` with it (#1039). Engine O now checks `POLICY_RULE_TYPE_IRI` and `POLICY_CHANGE_CLASS_PRED` when it starts, so a blank or malformed one stops it at start (#1040); the chart sets neither.
+
+**Not in 0.4.108:** #1020 (the central gateway mounts the delegates file for dag-tools #260), a chart change that waits on Chris's word.
 
 - **The broker installs SDK v0.9.38 (#1039).** `domainBroker.meshSdkVersion` moves from `v0.9.37` to `v0.9.38` with every engine's pin. It is one value by construction: `tests/test_lock_coherence.py` refuses a broker on another version. No other chart value changes.
 - **A new routing switch, off: `IAGENT_ROUTING_LOOKUP_BEFORE_SUBJECT` (Lane 74, #1047).** It is declared commented out in `values.yaml`, and no values file sets it. When on, engine O decides the subject from the name lookup, with no subject model call, when the question names one thing, the lookup places it in one class that can be answered, and no other offered class has a verb that takes that class as a required parameter. Turning it on is its own decision.
+
+- **The manual-walks trial** (Lane 74, build-linux and saf; #938, #1036, #1038, #1042, #1043, #1045). All behind switches that stay off. The fixed walks reach sub-steps one hop at a time, only through steps the caller may read (#938). Engine E can read the pieces doc-tools stores, asking `can_read` about the piece's own document (#1036), with contents and meaning over them (#1043). A walk over stored pieces stops on a lost link, steps and warnings over documentation pages are held off in code, and a long contents answer is cut and says so (#1045). Engine O resolves a fault code to the MAINTENANCE modules that state it, behind `MANUAL_QUESTIONS_ROUTED` (#1042). #1038 adds the trial caller's two document grants to `policy/asset_grants.yaml` (access change).
+
+- **Engine O's policy rules are read through `MeshOntology`** (sdk-linux, #1040). CHANGES A REPLY. `/policy_rules` reads as the caller the token check verified, never as a name from the request. A caller the check did not verify gets a 500 and no store is asked; unreadable Turtle from the store is a 500; a graph with no rules answers `"turtle": ""`. **Roll only under the condition above.**
+
+- **Explain serves a class** (Lane 74, #1014). BEHAVIOUR CHANGE. The universal verb counts only on an explain question that names no resolved thing. An explain question that names something answers 503 when engine O's own lookup answers 5xx.
+
+- **Engine E reads the graph's schema through the SDK, as the person asking** (sdk-linux, #1041). CHANGES A REPLY. A request that names no person, or names a service, reads no schema; `get_graph_schema` answers `CallerRequired`, or `SchemaNotRead` when the store fails. A short Neo4j outage is no longer retried.
+
+- **Promotion's row edits go through the SDK graph writer** (sdk-linux, #1044). CHANGES A REPLY. When one of the four converted steps fails, its 503 keeps its status and error name, and its text names `IngestGraphUnreachable` or `IngestGraphFailed`.
+
+- **The gateway's answer reads and writes go through the SDK** (sdk-linux, #1046, #1048). Each changes one reply, for a service caller only: recent answer times give a service `expected_ms: null` (#1046), and archive or unarchive gives a service that owns an answer a 404 (#1048). Replies to a person are unchanged. **#1048's archive write has not run on a real Neo4j, and it has no switch:** every run used the store double, and it is live once rolled. The gateway's direct graph calls go from 16 to 14.
 
 ## 0.4.107 — 2026-12-31
 
