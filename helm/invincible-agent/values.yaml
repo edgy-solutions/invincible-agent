@@ -804,6 +804,10 @@ agentFleet:
     # one task, the person's whole question unreworded (OFF: unset = today's
     # planning). While on, the HUD shows no concepts or persona for the plan step.
     # IAGENT_ROUTING_SKIP_PLAN: "1"
+    # The model's class wins over the name lookup's class when the chosen verb
+    # is registered on the model's class; otherwise the lookup's class stands,
+    # as today (OFF: unset). The supervisor decides it after the verb is chosen.
+    # IAGENT_ROUTING_MODEL_CLASS_FOR_ITS_VERB: "1"
 
     # --- Embedding gateway (agent_fleet/utils/embed.py) ---
     # All Weaviate vector writes + reads in iagent code go through this
