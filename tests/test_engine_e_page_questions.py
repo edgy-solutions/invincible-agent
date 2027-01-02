@@ -146,6 +146,22 @@ def test_with_the_pieces_switched_off_the_reader_looks_for_no_page(page, monkeyp
     assert page.store.asked == page.topaz.asked == []
 
 
+@pytest.mark.parametrize("store", [StoredPieces(), StoredPieces(change={**on_a_page(), TOP: {
+    "page_iri": PAGE, "text": "changed"}})], ids=["absent", "broken"])
+def test_with_nothing_found_a_fixed_name_is_asked_about_and_a_yes_to_it_serves_nothing(page, store):
+    page.store, page.topaz.may = store, {pg.NO_PAGE, PAGE}
+    assert manual(page.explain())["outcome"] == "nothing"
+    assert [a["object_id"] for a in page.topaz.asked] == [pg.NO_PAGE]
+
+
+def test_the_fixed_name_is_no_pages_name(page):
+    """A stored page that claims it is a broken one, so a grant on it opens nothing."""
+    page.store = StoredPieces(change=on_a_page({n["piece_id"]: pg.NO_PAGE for n in NODES}))
+    page.topaz.may = {pg.NO_PAGE}
+    assert manual(page.explain(resolved_instance_id=pg.NO_PAGE))["outcome"] == "nothing"
+    assert mw.DOCUMENT_NAME.fullmatch(pg.NO_PAGE)  # or the authorizer would answer with an error, not a no
+
+
 def test_the_log_does_not_say_which_page(page, capsys):
     page.explain("What is a warm copy?")
     page.topaz.may = set()

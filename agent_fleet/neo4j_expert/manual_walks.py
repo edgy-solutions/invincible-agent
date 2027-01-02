@@ -61,6 +61,9 @@ BEFORE THE SWITCH GOES ON:
   10. A stored piece that lost its edge to its parent is noticed from the parent too, by the parent it
      names and whatever document it says it is of. HELD in `StoredPieceGraph`: the document is asked for
      one before its first walk, and the walk stops, with `LINK_LOST`.
+  11. A question about the steps or the warnings of a documentation page gets the one refusal while they
+     are held off (9), chosen from the question alone and before any read, and no list of other ways to ask
+     offers them for a page (saf, 2027-01-02).
 Pieces come in file order. Precedence between documents is page B's step 4 and is not applied.
 """
 from __future__ import annotations
@@ -84,7 +87,7 @@ try:
     from utils.markup_sources import markup_source
     from utils.module_graph import DataModuleGraph
     from utils.piece_graph import (
-        DOCUMENT_NAME, NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceLinkLost, PieceReadFailed,
+        DOCUMENT_NAME, NO_PAGE, NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceLinkLost, PieceReadFailed,
         PieceShapeError, StoredPieceGraph)
     from utils.walk_answer import headings, left_out, written
 except ImportError:
@@ -95,7 +98,7 @@ except ImportError:
     from agent_fleet.utils.markup_sources import markup_source
     from agent_fleet.utils.module_graph import DataModuleGraph
     from agent_fleet.utils.piece_graph import (
-        DOCUMENT_NAME, NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceLinkLost, PieceReadFailed,
+        DOCUMENT_NAME, NO_PAGE, NOT_REQUIRED, STORED_ASPECTS, Neo4jPieceGraph, PieceLinkLost, PieceReadFailed,
         PieceShapeError, StoredPieceGraph)
     from agent_fleet.utils.walk_answer import headings, left_out, written
 
@@ -399,8 +402,8 @@ class Reading:
 
         One read and one authorizer question, whether the page is there or not. A page whose pieces cannot
         be relied on is a missing one, as a broken entry is. The name asked about is the one the pieces
-        carry. With none found, the name looked for is asked about for the outage only, and the answer is
-        not used.
+        carry. With none found it is `NO_PAGE`, never the request's: asked for the outage only, and the
+        answer is not used (saf, 2027-01-02).
         """
         if not PIECE_STORE_WALKS_ENABLED or not DOCUMENT_NAME.fullmatch(page_iri):
             return []
@@ -410,7 +413,7 @@ class Reading:
         except PieceShapeError as exc:
             print(f"[Engine E] a documentation page's pieces cannot be relied on: {failure(exc)}")
             found = []
-        readable = self.may_read(found[0].source if found else page_iri)
+        readable = self.may_read(found[0].source if found else NO_PAGE)
         return found if readable else []
 
     def fits(self, aspect: str, ids: list[str], graph: _EntriesFirst) -> bool:

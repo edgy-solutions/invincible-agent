@@ -30,7 +30,8 @@ it belongs to or that step's warning. So a sub-step is reached by asking its own
 document's asset (page B §2); the row's `source` is the repository it came from. A stored piece of a
 documentation page names that page in `page_iri`, which is the name its readers were granted, so there
 `source` is the `page_iri`. It comes from the stored piece and never from a request: a request may name a
-page to look for (`StoredPieceGraph.page`), and what is asked about is the name on the pieces found.
+page to look for (`StoredPieceGraph.page`), and what is asked about is the name on the pieces found, or
+`NO_PAGE` when there are none.
 """
 from __future__ import annotations
 
@@ -221,6 +222,9 @@ _ALWAYS = ("doc_id", "revision", "access_scope")
 _SHARED = (*_ALWAYS, "page_iri")
 #: What the authorizer takes as a document's name. It answers any other with an error, not with a no.
 DOCUMENT_NAME = re.compile(r"\S{1,256}")
+#: What the authorizer is asked about when a page's question found no piece. It is no page's name: a stored
+#: piece that claims it cannot be relied on.
+NO_PAGE = "no-page-was-found"
 _STORED_FIELDS = (
     "piece_id", "parent_id", "kind", *_SHARED, "text", "text_sha256", "heading_path", "first_line",
     "found_by", "review_required", "review_status", "attr_term", "attr_type",
@@ -381,7 +385,7 @@ class StoredPieceGraph(Neo4jPieceGraph):
             raise PieceShapeError("a piece's text is not the text that was ingested")
         page = row.get("page_iri")
         if page is not None:
-            if not isinstance(page, str) or not DOCUMENT_NAME.fullmatch(page):
+            if not isinstance(page, str) or not DOCUMENT_NAME.fullmatch(page) or page == NO_PAGE:
                 raise PieceShapeError("a piece's page is not a name that can be asked about")
             piece = replace(piece, source=page)
         # Read again, as a neighbour, it is the same row, or the document changed in between.
