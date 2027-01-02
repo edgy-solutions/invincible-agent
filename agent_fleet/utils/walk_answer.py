@@ -17,6 +17,11 @@ FOUR RULES
 WHAT IT SAYS WHEN THERE IS NOTHING is the same sentence whether nothing is stored or something was
 withheld.
 
+CONTENTS LONGER THAN THE LIMIT ARE CUT (architect, 2027-01-01), and the answer says so before anything
+else. `left_out` names the sections whose text goes. The section that was asked for keeps its own text
+whole, however long it is, so no section is ever cut inside and each can be read by asking for it. Every
+heading stays. Nothing else is ever cut: a step, a warning or a definition left out could not be asked for.
+
 `notice` IS NOT IN `summary`, because a summary can reach a model's input and the notice must not
 (page B §4). WHOEVER SHOWS `summary` SHOWS `notice` BESIDE IT.
 
@@ -80,6 +85,9 @@ _NOT_REVIEWED = "(not reviewed) "
 _NO_TEXT = "(This step has no text in the source.)"
 _ABOUT = "**About this answer**"
 _EVERY_STEP = "Before you start, for every step:"
+_CUT = "**This answer was cut,** because all of its text together is too long to show at once."
+_CUT_LEFT = ("The text of the other sections is left out, and it may hold a warning. "
+             "To read one of them, ask for the contents of that section.")
 
 
 def plain(text: str) -> str:
@@ -123,8 +131,10 @@ def whole(text: str) -> str:
 
 
 class _Writer:
-    def __init__(self, result: WalkResult, entries: Sequence[Piece]) -> None:
+    def __init__(self, result: WalkResult, entries: Sequence[Piece], cut: Sequence[Piece] = ()) -> None:
         self.result = result
+        self.cut = {p.id for p in cut}
+        self.headings = headings(result) if cut else {}
         self.titles = {p.id: p.title for p in (*result.pieces, *entries) if p.whole_document and p.title}
         self.cited: dict[str, Piece] = {}  # document -> the first piece cited from it
 
@@ -183,17 +193,24 @@ class _Writer:
         return out
 
     def sections(self) -> list[str]:
-        lines = [f"- {'' if p.whole_document else p.kind.capitalize() + ': '}{plain(p.title or p.text)} {self.marked(p)}"
+        lines = [f"- {'' if p.whole_document else p.kind.capitalize() + ': '}"
+                 f"{plain(self.headings.get(p.id) or p.title or p.text)} {self.marked(p)}"
                  for p in self.result.pieces if p.kind in ("section", "procedure")]
-        return ["\n".join(lines)] if lines else []
+        return [*self.cut_said(), "\n".join(lines)] if lines else []
+
+    def cut_said(self) -> list[str]:
+        if not self.cut:
+            return []
+        shown = [self.headings[p.id] for p in self._kind("section") if p.id not in self.cut and says(p)]
+        what = f", with the text of {' and '.join(f'“{plain(n)}”' for n in shown)} only" if shown else ""
+        return [f"{_CUT} The section headings are listed here{what}. {_CUT_LEFT}"]
 
     def texts(self) -> list[str]:
         """What each section says, under its own title, in the walk's order."""
         out = []
         for p in self._kind("section"):
-            first, _, rest = p.text.partition("\n")
-            text = whole(rest if p.title and first.strip("# \t") == p.title.strip() else p.text)
-            if text:
+            text = whole(says(p))
+            if text and p.id not in self.cut:
                 out += [f"#### {plain(p.title)} {self.marked(p)}" if p.title else self.marked(p), text]
         return out
 
@@ -225,6 +242,26 @@ class _Writer:
         ]
 
 
+def says(section: Piece) -> str:
+    """A section's text without its heading, or nothing where it has only that."""
+    first, _, rest = section.text.partition("\n")
+    text = rest if section.title and first.strip("# \t") == section.title.strip() else section.text
+    return text if text.strip() else ""
+
+
+def headings(result: WalkResult) -> dict[str, str]:
+    """Each section's heading by the section's id, with the id after it where another has the same one."""
+    names = {p.id: " ".join((p.title or p.text[:80]).split()) for p in result.pieces if p.kind == "section"}
+    return {i: n if n and list(names.values()).count(n) == 1 else f"{n} ({_tail(i)})".strip() for i, n in names.items()}
+
+
+def left_out(result: WalkResult, answer: dict[str, Any], limit: int) -> list[Piece]:
+    """The sections whose text this answer must leave out to keep to `limit`, in characters."""
+    if result.aspect != "contents" or len(answer["summary"]) <= limit:
+        return []
+    return [p for p in [p for p in result.pieces if p.kind == "section"][1:] if says(p)]
+
+
 def _tail(uri: str) -> str:
     return re.split(r"[#/]", uri)[-1] or uri
 
@@ -245,9 +282,11 @@ def _notice(result: WalkResult) -> list[str]:
     return said
 
 
-def written(result: WalkResult, entries: Sequence[Piece] = (), notes: Sequence[str] = ()) -> dict[str, Any]:
-    """The answer to one walk. `entries` are the pieces it started from, which the gate admitted."""
-    w = _Writer(result, entries)
+def written(result: WalkResult, entries: Sequence[Piece] = (), notes: Sequence[str] = (),
+            cut: Sequence[Piece] = ()) -> dict[str, Any]:
+    """The answer to one walk. `entries` are the pieces it started from, which the gate admitted, and
+    `cut` the sections whose text it leaves out."""
+    w = _Writer(result, entries, cut)
     named = [plain(e.title) for e in entries if e.title]
     heading = _HEADINGS[result.aspect]
     parts = [f"### {heading}: {' / '.join(dict.fromkeys(named))}" if named else f"### {heading}"]

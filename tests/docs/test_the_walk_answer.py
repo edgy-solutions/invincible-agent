@@ -275,6 +275,59 @@ def test_a_section_nobody_reviewed_says_so_over_its_text_too():
     assert "(not reviewed)" in shown(over)
 
 
+# ── contents longer than the limit ─────────────────────────────────────────────────────────────
+
+def part(n, text, title, kind="section"):
+    return Piece(id=f"d_{n}", kind=kind, source="d", title=title, text=text)
+
+
+PARTS = [part("a", "## Setup\n\nFirst this.", "Setup"), part("p", "Run it.", "Setup", kind="procedure"),
+         part("b", "## Check\n\nThen that.", "Check"), part("c", "## Empty", "Empty"),
+         part("d", "## Check\n\nAnd again.", "Check")]
+
+
+def cut(pieces=PARTS, limit=1, aspect="contents", **kw):
+    r = result(aspect, pieces, **kw)
+    gone = wa.left_out(r, wa.written(r), limit)
+    return [p.id for p in gone], wa.written(r, cut=gone)["summary"]
+
+
+def test_a_cut_answer_says_so_first_and_keeps_every_heading_and_the_first_sections_text():
+    gone, summary = cut()
+    words = shown(summary)
+    assert gone == ["d_b", "d_d"]  # not the one that has only its heading
+    assert words.startswith("Contents This answer was cut, because all of its text together is too long to show at once. "
+                            "The section headings are listed here, with the text of “Setup” only. "
+                            "The text of the other sections is left out, and it may hold a warning. "
+                            "To read one of them, ask for the contents of that section.")
+    for heading in ("Section: Setup", "Procedure: Setup", "Section: Check (d_b)", "Section: Empty", "Section: Check (d_d)"):
+        assert heading in words
+    assert "First this." in words and "Then that." not in words and "And again." not in words
+    assert summary.count("####") == 1
+
+
+def test_the_limit_is_the_longest_answer_that_is_not_cut():
+    full = wa.written(result("contents", PARTS))["summary"]
+    assert cut(limit=len(full)) == ([], full) and "was cut" not in full
+    assert cut(limit=len(full) - 1)[0] == ["d_b", "d_d"]
+
+
+def test_a_first_section_with_no_text_is_not_said_to_be_shown():
+    words = shown(cut([part("a", "## Setup", "Setup"), *PARTS[2:]])[1])
+    assert "The section headings are listed here. The text of the other" in words and "“" not in words
+
+
+@pytest.mark.parametrize("pieces", [[PARTS[0]], [PARTS[0], PARTS[1]], [PARTS[0], PARTS[3]]])
+def test_one_sections_own_text_is_never_cut(pieces):
+    gone, summary = cut(pieces)
+    assert gone == [] and "First this." in summary and "was cut" not in summary
+
+
+@pytest.mark.parametrize("aspect", sorted(set(wa.ASKS) - {"contents"}))
+def test_nothing_but_contents_is_cut(aspect):
+    assert cut(aspect=aspect)[0] == []
+
+
 @pytest.mark.parametrize("long, short", [("````", "```"), ("~~~~", "~~~")])
 def test_a_shorter_fence_inside_a_longer_one_does_not_end_it(long, short):
     inside = f"{short}\nrun it\n{short}\nstill code\n"
