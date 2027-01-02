@@ -627,7 +627,12 @@ services:
         exposes: gated-content
         consumers: [supervisor specialist dispatch]
         class: delegates
-        justification: "verbatim proxy; per-node can_read gate lives one hop down in service.py fetch_content (ENABLE_AGENTIC_AUTH)"
+        justification: >-
+          verbatim proxy; per-node can_read gate lives one hop down in service.py fetch_content
+          (ENABLE_AGENTIC_AUTH). With MANUAL_QUESTIONS_ROUTED on, off by default, a person's manual question
+          is answered by manual_routing.py and /manual_question's own gate instead: can_read for every
+          candidate, whatever ENABLE_AGENTIC_AUTH says. A question about a documentation page asks it of the
+          page's name as the stored pieces carry it
       - method: POST
         path: /manual_walk
         identity: "the person the request names (user_email); a blank is a 400"

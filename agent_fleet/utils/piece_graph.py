@@ -29,7 +29,9 @@ it belongs to or that step's warning. So a sub-step is reached by asking its own
 `source` ON A `Piece` IS THE ROW'S `doc_id`, NOT ITS `source`. The gate asks `can_read` about the
 document's asset (page B §2); the row's `source` is the repository it came from. A stored piece of a
 documentation page names that page in `page_iri`, which is the name its readers were granted, so there
-`source` is the `page_iri`. It comes from the stored piece and never from a request.
+`source` is the `page_iri`. It comes from the stored piece and never from a request: a request may name a
+page to look for (`StoredPieceGraph.page`), and what is asked about is the name on the pieces found, or
+`NO_PAGE` when there are none.
 """
 from __future__ import annotations
 
@@ -177,9 +179,9 @@ class Neo4jPieceGraph:
     def _pieces(self, cypher: str, piece_id: str) -> list[Piece | None]:
         return [self._as_piece(row) for row in self._asked(cypher, piece_id)]
 
-    def _asked(self, cypher: str, key: str) -> list[Mapping[str, Any]]:
+    def _asked(self, cypher: str, key: str, **more: str) -> list[Mapping[str, Any]]:
         try:
-            return list(self._read(cypher, {"id": key}))
+            return list(self._read(cypher, {"id": key, **more}))
         except Exception as exc:  # noqa: BLE001 — the store's failure, whatever shape it takes
             # `from None`: a driver's message can carry the statement's parameters.
             raise PieceReadFailed(f"the piece store was not read: {type(exc).__name__}") from None
@@ -220,6 +222,9 @@ _ALWAYS = ("doc_id", "revision", "access_scope")
 _SHARED = (*_ALWAYS, "page_iri")
 #: What the authorizer takes as a document's name. It answers any other with an error, not with a no.
 DOCUMENT_NAME = re.compile(r"\S{1,256}")
+#: What the authorizer is asked about when a page's question found no piece. It is no page's name: a stored
+#: piece that claims it cannot be relied on.
+NO_PAGE = "no-page-was-found"
 _STORED_FIELDS = (
     "piece_id", "parent_id", "kind", *_SHARED, "text", "text_sha256", "heading_path", "first_line",
     "found_by", "review_required", "review_status", "attr_term", "attr_type",
@@ -249,6 +254,14 @@ STORED_LOST = (
     f"UNION MATCH (b:{PIECE_LABEL}) WHERE b.doc_id = $id "
     f"MATCH (a:{PIECE_LABEL}) WHERE a.parent_id = b.piece_id AND coalesce(a.doc_id, '') <> $id "
     "RETURN true AS lost LIMIT 1")
+
+#: What a question about one documentation page may start from: its sections at the top, and the terms it
+#: defines that the question holds as text. Whole words are checked in code. It is found by the page's name
+#: as the pieces carry it, so `page_iri` needs an index.
+STORED_PAGE = (
+    f"MATCH (a:{PIECE_LABEL}) WHERE a.page_iri = $id AND ((a.kind = 'section' AND a.parent_id = a.doc_id) "
+    "OR (a.kind = 'term' AND a.attr_term IS NOT NULL AND $question CONTAINS toLower(a.attr_term))) "
+    f"{_stored_returning('a')}")
 
 
 class StoredPieceGraph(Neo4jPieceGraph):
@@ -286,6 +299,18 @@ class StoredPieceGraph(Neo4jPieceGraph):
         if len(found) > 1:
             raise PieceShapeError("one id names more than one piece")
         return found[0] if found else None
+
+    def page(self, page_iri: str, question: str) -> list[Piece]:
+        """What `STORED_PAGE` finds, in file order: all of one document and one ingest, or a failure."""
+        found = [self._as_piece(row) for row in
+                 self._asked(STORED_PAGE, page_iri, question=question.lower())]
+        if len({p.id for p in found}) != len(found):
+            raise PieceShapeError("one id names more than one piece")
+        if any(self._rows[p.id]["page_iri"] != page_iri for p in found):
+            raise PieceShapeError("a piece is not of the page it was found by")
+        if len({tuple(self._rows[p.id][f] for f in _SHARED) for p in found}) > 1:
+            raise PieceShapeError("one page is two documents, or two ingests of one")
+        return sorted(found, key=lambda p: p.position)
 
     def _neighbours(self, piece_id: str, relation: str, *, into: bool) -> list[Piece]:
         if relation not in EDGES:
@@ -360,7 +385,7 @@ class StoredPieceGraph(Neo4jPieceGraph):
             raise PieceShapeError("a piece's text is not the text that was ingested")
         page = row.get("page_iri")
         if page is not None:
-            if not isinstance(page, str) or not DOCUMENT_NAME.fullmatch(page):
+            if not isinstance(page, str) or not DOCUMENT_NAME.fullmatch(page) or page == NO_PAGE:
                 raise PieceShapeError("a piece's page is not a name that can be asked about")
             piece = replace(piece, source=page)
         # Read again, as a neighbour, it is the same row, or the document changed in between.

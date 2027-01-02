@@ -11,6 +11,12 @@ supervisor's specialist dispatch of a person's question sets both. A workflow st
 (`spo_step_executor`) names the verb too but never says it is a person's, so it reaches the agent
 loop: no marker is no route. The analyst's discovery tool sets neither.
 
+A QUESTION ABOUT A DOCUMENTATION PAGE is one whose body says the subject was resolved to a page: the class
+`mesh:DocPage` and the page's IRI. It is answered from the page's stored pieces, so it is one only while
+PIECE_STORE_WALKS_ENABLED is on too. `explain` is routed for such a question and for nothing else. NOTHING
+SENDS ENGINE E AN `explain` TODAY: the docs engine registers that verb at its own address, and the one
+registration for both engines is a later change.
+
 THE ASPECT, in three legs (architect, 2026-12-28 and 2026-12-31). The leg that decided is logged.
   1. `rule`   the question cues exactly one aspect (`utils/manual_aspects.py`). No model is asked.
   2. `ask`    it cues more than one: all of them go to the route, which asks which (ruled: a question
@@ -19,6 +25,9 @@ THE ASPECT, in three legs (architect, 2026-12-28 and 2026-12-31). The leg that d
               A reply that is not one of the six, or no reply, is `ask`: all six go to the route,
               which offers the ones the subject can take.
 The model never sees the manual, and its reply only narrows what the route is offered.
+Over a documentation page, a question that cues none and is explain-type by the ruled wordings
+(`utils/explain_wording.py`) is a fourth leg, `explain`: meaning and contents are offered, and no model is
+asked. A question that names a term the page defines then fits both, and the person is asked which.
 
 THE SUBJECT, BY TITLE ONLY (ruled 2026-12-31: doc-tools owes the part-number and fault-code fields).
 A data module is a candidate when its whole title is in the question, as whole words. A one-word
@@ -33,6 +42,11 @@ WHAT A TITLE IS TODAY. The title read is the node's `label`, the field the walk'
 module's title. doc-tools writes a data module's label as its DMC code and stores no title
 (techName) at all, so today only a question that types a module's code finds it. When doc-tools
 writes the title, TITLES reads it; until then this leg names a subject rarely, and the route asks.
+
+THE SUBJECTS OF A PAGE QUESTION come from that page alone, and no title is read: its sections at the top,
+and the terms it defines that the question holds as whole words. `can_read` is asked about the page under
+the name its stored pieces carry. A page that is not there, one she may not read and one whose pieces
+cannot be relied on give no subjects, at the same cost. More than `_MOST` is none, as with titles.
 
 A store that did not answer is a 503 here too. It is never "nothing was found".
 """
@@ -53,6 +67,7 @@ try:
     import manual_question as mq
     import manual_walks as walks
     from tools import get_neo4j_driver, read_rows
+    from utils.explain_wording import is_explain_question
     from utils.failure_text import failure
     from utils.fixed_walks import ASPECTS
     from utils.manual_aspects import CUES
@@ -61,6 +76,7 @@ except ImportError:
     from agent_fleet.neo4j_expert import manual_question as mq
     from agent_fleet.neo4j_expert import manual_walks as walks
     from agent_fleet.neo4j_expert.tools import get_neo4j_driver, read_rows
+    from agent_fleet.utils.explain_wording import is_explain_question
     from agent_fleet.utils.failure_text import failure
     from agent_fleet.utils.fixed_walks import ASPECTS
     from agent_fleet.utils.manual_aspects import CUES
@@ -86,6 +102,13 @@ ROUTED_VERBS = frozenset({
     "mesh:queryKnowledgeGraph",
     "http://invincible-agent/mesh#queryKnowledgeGraph",
 })
+
+#: The verb for "explain this page", in the same two forms. Routed for a question about a page only.
+EXPLAIN_VERBS = frozenset({"mesh:explain", "http://invincible-agent/mesh#explain"})
+#: The class engine O resolves a page to (`ontology_service/doc_pages.py`).
+PAGE_CLASS = "http://invincible-agent/mesh#DocPage"
+#: What an explain-type question about a page may be answered by.
+EXPLAINED = ("meaning", "contents")
 
 #: The body's own word that it carries a person's question. Only the supervisor's specialist
 #: dispatch says it (`dynamic_supervisor.execute_subtask`); a workflow step never does.
@@ -119,10 +142,20 @@ Readable = Callable[[list[str]], Sequence[str]]
 
 def routes(payload: dict) -> bool:
     """Is this body a person's manual question, with both switches on?"""
+    verb = payload.get("routed_verb_iri")
     return (MANUAL_QUESTIONS_ROUTED and walks.MANUAL_WALKS_ENABLED
-            and payload.get("routed_verb_iri") in ROUTED_VERBS
+            and (verb in ROUTED_VERBS or (verb in EXPLAIN_VERBS and page_of(payload) is not None))
             and payload.get(QUESTION_SOURCE) == PERSON
             and bool(str(payload.get("user_query") or "").strip()))
+
+
+def page_of(payload: dict) -> str | None:
+    """The documentation page this question is about, while stored pieces are read. Else None."""
+    page = payload.get("resolved_instance_id")
+    if (walks.PIECE_STORE_WALKS_ENABLED and payload.get("resolved_subject_uri") == PAGE_CLASS
+            and isinstance(page, str) and page.strip()):
+        return page.strip()
+    return None
 
 
 def _words(text: str) -> list[str]:
@@ -165,13 +198,16 @@ async def _fill(question: str, verb: str, spec: str, today: str) -> Any:
                                  **({"baml_options": options} if options else {}))
 
 
-async def aspects_for(question: str, verb: str, fill: Fill | None = None) -> tuple[list[str], str]:
-    """The aspects to offer the route, and the leg that chose them: rule, ask or model."""
+async def aspects_for(question: str, verb: str, fill: Fill | None = None, *,
+                      page: bool = False) -> tuple[list[str], str]:
+    """The aspects to offer the route, and the leg that chose them: rule, ask, explain (a page only) or model."""
     found = cued(question)
     if len(found) == 1:
         return found, "rule"
     if found:
         return found, "ask"
+    if page and is_explain_question(question):
+        return list(EXPLAINED), "explain"
     try:
         named = _filled_aspect(await (fill or _fill)(question, verb, ASPECT_SPEC, date.today().isoformat()))
     except Exception as exc:  # noqa: BLE001 - no reply is no aspect, and the person is asked
@@ -255,15 +291,28 @@ def subjects_by_title(question: str, read: Read | None = None, *, caller: str = 
     return [u for u, n in found.items() if n > 1 or len(found) == 1]
 
 
+def subjects_on_page(page: str, question: str, *, caller: str) -> list[str]:
+    """Where a question about this page may start: its sections at the top, and the terms it names."""
+    if not caller:
+        return []
+    with walks.Reading(caller, walks._Times()) as reading, walks.outages(reading):
+        pieces = reading.page(page, question)
+    words = _words(question)
+    found = [p.id for p in pieces if p.kind != "term_mention" or _inside(_words(p.title), words)]
+    return found if len(found) <= _MOST else []
+
+
 async def routed(payload: dict, fill: Fill | None = None, read: Read | None = None,
                  readable: Readable | None = None) -> dict:
     """The route's reply to the question in this body, in the shape the supervisor reads."""
     question = str(payload.get("user_query") or "")[:2000]
     verb = str(payload.get("routed_verb_iri") or "")
     caller = str(payload.get("user_email") or "")
-    aspects, leg = await aspects_for(question, verb, fill)
+    page = page_of(payload)
+    aspects, leg = await aspects_for(question, verb, fill, page=page is not None)
     subjects = await asyncio.to_thread(
-        lambda: subjects_by_title(question, read, caller=caller, readable=readable))
+        lambda: subjects_by_title(question, read, caller=caller, readable=readable) if page is None
+        else subjects_on_page(page, question, caller=caller.strip()))
     print(f"[Engine E MANUAL ROUTE] leg={leg} aspects={len(aspects)} subjects={len(subjects)}", flush=True)
     request = mq.ManualQuestionRequest(
         question=question, domain=str(payload.get("domain") or "MAINTENANCE"),
