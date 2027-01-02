@@ -59,6 +59,9 @@ from dataclasses import dataclass, field
 from threading import RLock
 from typing import Any, Dict, List, Optional
 
+from iagent_mesh import Initiator
+from iagent_mesh.write_results import MeshWriteResult
+
 logger = logging.getLogger(__name__)
 
 
@@ -812,57 +815,46 @@ def get_writer() -> Optional[AnswerArtifactWriter]:
 # DELETE, no DETACH. `archive_history` (a list of JSON strings) stays on the node.
 #
 # CHANGE DETECTION: the projector polls `a.watermark > last_applied` (apply_loop._poll_neo4j),
-# so an archive bumps the global WatermarkSequence and sets `a.watermark` (and `a.updated_at`),
-# exactly as _tx_merge does; without that the row would never re-project.
-_ARCHIVE_STATE_CYPHER = """
-MATCH (a:AnswerArtifact {id: $id})
-RETURN a.archived_at AS archived_at
-"""
-
-_ARCHIVE_SET_CYPHER = """
-MERGE (s:WatermarkSequence {key: 'answer_artifact'})
-ON CREATE SET s.value = 0
-SET s.value = s.value + 1
-WITH s
-MATCH (a:AnswerArtifact {id: $id})
-SET a.archived_at = $archived_at,
-    a.archived_by = $archived_by,
-    a.archive_reason = $archive_reason,
-    a.archive_history = coalesce(a.archive_history, []) + [$entry],
-    a.updated_at = $now_ms,
-    a.watermark = s.value
-RETURN a.watermark AS watermark
-"""
+# so an archive moves the same `answer_artifact` counter as _tx_merge does, through the SDK writer's
+# `update_records`; without that the row would never re-project.
+#
+# The writer also keeps links, and is built for one kind of link. An answer's own links are not
+# written through it, so the last three names below are not used.
+ANSWER_RECORDS = {
+    "node_label": "AnswerArtifact",
+    "node_key": "id",
+    "relationship_type": "ANSWER_LINK",
+    "verb_property": "verb",
+    "key_property": "key",
+}
 
 
 def set_archive_state(
-    driver: Any, artifact_id: str, *, archive: bool, by: str, reason: Optional[str]
-) -> bool:
-    """Archive (`archive=True`) or unarchive. Returns True when state changed, False for an
-    idempotent repeat (nothing written, no history appended) or an absent id."""
+    writer: Any, initiator: Initiator, artifact_id: str, *, archive: bool, reason: Optional[str]
+) -> MeshWriteResult:
+    """Archive (`archive=True`) or unarchive, as the person who asked. `count` is 1 when the state
+    changed, and 0 for an idempotent repeat (nothing written, no history appended) or an absent
+    id."""
     import json
 
     now_ms = int(time.time() * 1000)
+    by = initiator.subject
     entry = json.dumps(
         {"action": "archive" if archive else "unarchive", "by": by, "at": now_ms, "reason": reason}
     )
-
-    def _tx(tx: Any) -> bool:
-        rec = tx.run(_ARCHIVE_STATE_CYPHER, id=artifact_id).single()
-        if rec is None:
-            return False
-        if (rec["archived_at"] is not None) == archive:
-            return False
-        tx.run(
-            _ARCHIVE_SET_CYPHER,
-            id=artifact_id,
-            archived_at=now_ms if archive else None,
-            archived_by=by if archive else None,
-            archive_reason=reason if archive else None,
-            entry=entry,
-            now_ms=now_ms,
-        )
-        return True
-
-    with driver.session() as session:
-        return session.execute_write(_tx)
+    as_it_was = {"only_if_absent": ("archived_at",)} if archive else {
+        "only_if_present": ("archived_at",)}
+    return writer.update_records(
+        initiator,
+        label=ANSWER_RECORDS["node_label"],
+        equals={"id": artifact_id},
+        set={
+            "archived_at": now_ms if archive else None,
+            "archived_by": by if archive else None,
+            "archive_reason": reason if archive else None,
+            "updated_at": now_ms,
+        },
+        append={"archive_history": entry},
+        sequence="answer_artifact",
+        **as_it_was,
+    )

@@ -1,4 +1,4 @@
-"""`Neo4jGraphWriter`'s four SDK v0.9.38 methods over links, held to the SDK's own contracts.
+"""`Neo4jGraphWriter`'s SDK v0.9.38 methods over links and records, held to the SDK's own contracts.
 
 The store is `tests/link_graph_double.py`. The contracts also write records and ask whether a node
 exists, which this writer does not offer yet, so the fixture below does those two on the double.
@@ -13,6 +13,7 @@ from iagent_mesh.conformance import (
     check_graph_writer_delete_node_if_unlinked_contract,
     check_graph_writer_linked_sources_contract,
     check_graph_writer_merge_links_contract,
+    check_graph_writer_update_records_contract,
 )
 from iagent_mesh.interfaces import Initiator, NodeMatch
 from iagent_mesh.results import MeshResult
@@ -43,7 +44,9 @@ class _WithRecords(Neo4jGraphWriter):
             target = self._node(link.target_label, **link.target_key)
             target["props"].update(link.target_properties)
             self._driver.link(node, link.verb, target, **link.properties)
-        return MeshWriteResult.written(watermark=1)
+        counter = self._node("WatermarkSequence", key=sequence)["props"]
+        counter["value"] = node["props"]["watermark"] = counter.get("value", 0) + 1
+        return MeshWriteResult.written(watermark=counter["value"])
 
     def has_node(self, initiator, *, label, id):
         got = self._driver.find(label, lambda p: p.get("id") == id)
@@ -87,7 +90,30 @@ def test_linked_sources_keeps_the_sdk_contract(writer):
     check_graph_writer_linked_sources_contract(writer=writer)
 
 
+def test_update_records_keeps_the_sdk_contract(writer, graph):
+    def read_node(label, id):
+        return next((n["props"] for n in graph.find(label, lambda p: p.get("id") == id)), None)
+
+    check_graph_writer_update_records_contract(writer=writer, read_node=read_node)
+
+
+def test_an_update_that_matches_nothing_makes_no_counter(writer, graph):
+    graph.add("Thing", id="a")
+    assert writer.update_records(_PERSON, **{**_CALLS["update_records"], "equals": {"id": "b"}}).count == 0
+    assert graph.find("WatermarkSequence", lambda p: True) == []
+
+
+def test_an_update_finds_the_record_by_the_writers_own_key_and_never_changes_it(graph):
+    writer = Neo4jGraphWriter(driver=graph, **{**_FAMILY, "node_key": "uri"})
+    graph.add("Thing", uri="x")
+    assert writer.update_records(_PERSON, **_CALLS["update_records"]).count == 1
+    with pytest.raises(ValueError, match="uri"):
+        writer.update_records(_PERSON, **{**_CALLS["update_records"], "set": {"uri": "y"}})
+
+
 _CALLS = {
+    "update_records": dict(label="Thing", equals={"id": "x"}, set={"state": "s"},
+                           append={"history": "e"}, only_if_absent=("gone_at",), sequence="seq"),
     "delete_node_if_unlinked": dict(label="Thing", id="x"),
     "delete_links": dict(verb="SUBJECT_TO", source=_PART, target=_NOTICE),
     "merge_links": dict(verb="SUBJECT_TO", source_labels=("Component",), source_key={"mpn": "A"},
@@ -115,6 +141,11 @@ _HOSTILE = "x}) DETACH DELETE n //"
 
 
 @pytest.mark.parametrize("method,change", [
+    ("update_records", {"label": _HOSTILE}),
+    ("update_records", {"equals": {_HOSTILE: "A"}}),
+    ("update_records", {"append": {_HOSTILE: "A"}}),
+    ("update_records", {"only_if_absent": (_HOSTILE,)}),
+    ("update_records", {"only_if_present": (_HOSTILE,)}),
     ("delete_node_if_unlinked", {"label": _HOSTILE}),
     ("delete_links", {"verb": _HOSTILE}),
     ("delete_links", {"source": NodeMatch(labels=("Component",), equals={_HOSTILE: "A"})}),
@@ -141,5 +172,9 @@ def test_every_value_and_every_link_property_name_is_a_parameter(graph, writer):
         target=notice).rows[0]["sources"] == [_HOSTILE]
     assert writer.delete_links(_PERSON, verb="SUBJECT_TO", source=part, target=notice).count == 1
     assert writer.delete_node_if_unlinked(_PERSON, label="Thing", id=_HOSTILE).count == 0
-    assert len(graph.queries) == 4
+    graph.add("Thing", id=_HOSTILE)
+    assert writer.update_records(
+        _PERSON, label="Thing", equals={"id": _HOSTILE}, set={_HOSTILE: _HOSTILE},
+        append={"history": _HOSTILE}, sequence=_HOSTILE).count == 1
+    assert len(graph.queries) == 5
     assert not [text for text, _ in graph.queries if "DETACH" in text]
