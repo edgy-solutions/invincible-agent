@@ -5,6 +5,7 @@
 **Opened after the 0.4.107 cut (`5ed55665`).** Any PR that changes `helm/**` puts its bullet in this section, never in the dated 0.4.107 section. `Chart.yaml` stays at 0.4.107 until the cut, and the chart seal reads this heading as the bump that is owed (`pending`).
 
 - **The broker installs SDK v0.9.38 (#1039).** `domainBroker.meshSdkVersion` moves from `v0.9.37` to `v0.9.38` with every engine's pin. It is one value by construction: `tests/test_lock_coherence.py` refuses a broker on another version. No other chart value changes.
+- **A new routing switch, off: `IAGENT_ROUTING_LOOKUP_BEFORE_SUBJECT` (Lane 74, #1047).** It is declared commented out in `values.yaml`, and no values file sets it. When on, engine O decides the subject from the name lookup, with no subject model call, when the question names one thing, the lookup places it in one class that can be answered, and no other offered class has a verb that takes that class as a required parameter. Turning it on is its own decision.
 
 ## 0.4.107 — 2026-12-31
 

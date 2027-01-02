@@ -4716,6 +4716,89 @@ async def _early_subject_reply(request: ResolveRequest, call: dict):
     return result
 
 
+# ── THE CLASS LOOKUP BEFORE THE SUBJECT CALL (architect, via Chris, 2027-01-01) ────────────
+#
+# OFF unless IAGENT_ROUTING_LOOKUP_BEFORE_SUBJECT is on. When the question names ONE thing and the
+# name lookup places it, unanimously, in a class that can be answered, that class is the subject and
+# the subject's model call is not made. perf's avoidable-calls page counted nine such calls.
+#
+# THE GUARD IS perf's C-2. "Where did the money go on lot 6, which buckets took the most?" names a
+# lot, and the subject is Cost Category, whose verb takes the lot as its required `lot` parameter.
+# So the lookup decides only when no OTHER class offered to the model has a verb that takes the
+# named thing's class (or a class above it) as a REQUIRED parameter: the `referent` rows of
+# `verbs_for`, which the registrar writes from each verb's required referent slots. Where such a
+# class is offered, the thing may be a parameter and not the subject, and the model is asked as
+# today. A `universal` row is not a taker: it takes every class, so it would block every question.
+#
+# EVERY FAILED READ ASKS THE MODEL. A lookup that raises or places nothing, a served-class read or
+# a verbs read that does not answer, or no person to read as: today's path runs. An authorizer
+# outage is still a 503, as at every site (ruled 2026-11-02).
+_LOOKUP_BEFORE_SUBJECT = "IAGENT_ROUTING_LOOKUP_BEFORE_SUBJECT"
+_TAKER_HOPS = 5  # the hops `/find_compatible_verbs` walks by default
+
+
+def _the_one_name(entity_refs) -> str | None:
+    """The one name intent heard, or None when it heard none or more than one."""
+    names = [str(n).strip() for n in entity_refs or () if str(n).strip()]
+    return names[0] if len({n.casefold() for n in names}) == 1 else None
+
+
+async def _classes_that_take(class_uri: str, user_email: str) -> frozenset | None:
+    """The classes with a verb that takes `class_uri`, or a class above it, as a REQUIRED
+    parameter: the `input_uri` of each `referent` row of `verbs_for`, read as the person `user_email`
+    names, whom `/resolve` has bound (hops 31-32 of tests/test_the_person_reaches_the_migrated_route.py).
+    None when the read did not answer, which the caller reads as "ask the model"."""
+    if not _NEO4J_DRIVER or not (user_email or "").strip():
+        return None
+    try:
+        answer = await asyncio.to_thread(
+            Neo4jGraph(driver=_NEO4J_DRIVER).verbs_for,
+            Initiator(subject=user_email, kind="person"), class_uri, max_hops=_TAKER_HOPS)
+    except Exception as exc:  # noqa: BLE001 -- not an answer: the model is asked
+        print(f"[Engine O] lookup before the subject call: verbs read raised ({type(exc).__name__})")
+        return None
+    if answer.outcome not in ("answered", "empty"):
+        print(f"[Engine O] lookup before the subject call: verbs read did not answer ({answer.outcome})")
+        return None
+    return frozenset(str(r.get("input_uri")) for r in answer.rows or ()
+                     if r.get("compatibility") == "referent" and r.get("input_uri"))
+
+
+async def _subject_by_lookup_first(request: ResolveRequest, candidates: list[dict],
+                                   looked_up: dict) -> tuple[str, dict, str] | None:
+    """(subject, provenance, name) when the lookup decides the subject with no model call; None:
+    ask the model. See the block above."""
+    if not _short_reuse.flag_on(_LOOKUP_BEFORE_SUBJECT):
+        return None
+    name = _the_one_name(request.entity_refs)
+    if name is None:
+        return None
+    domains = request.domains or ([request.domain] if request.domain else [])
+    try:
+        subject, provenance = looked_up.get(name) or await _resolve_instance(
+            identifier=name, query=request.query, asked_domains=domains,
+            user_email=request.user_email, entitled_domains=list(request.domains or []))
+    except HTTPException:
+        raise  # an authorizer outage is a 503 at every site (ruled 2026-11-02)
+    except Exception as exc:  # noqa: BLE001 -- not an answer: the model is asked, and its step 4 reports it
+        print(f"[Engine O] lookup before the subject call: the lookup raised ({type(exc).__name__})")
+        return None
+    if not subject:
+        return None
+    answerable = await _served_class_uris(domains, include_referents=False)
+    if subject not in answerable:  # an empty set is a read that did not answer
+        return None
+    takers = await _classes_that_take(subject, user_email=request.user_email)
+    if takers is None:
+        return None
+    offered_takers = sorted(takers & {str(c.get("uri") or "") for c in candidates} - {subject})
+    if offered_takers:
+        print(f"[Engine O] lookup before the subject call: name sha8={sha8(name)} is in {subject}, "
+              f"which {offered_takers} take as a parameter; asking the model")
+        return None
+    return subject, dict(provenance), name
+
+
 @app.post("/resolve", response_model=SemanticResolutionResponse)
 async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
     """Resolve a natural-language query to a canonical ontology URI using Late Binding.
@@ -5188,6 +5271,43 @@ async def resolve(request: ResolveRequest) -> SemanticResolutionResponse:
             resolved_uri="UNKNOWN",
             confidence_score=0.0,
             reasoning=f"No ontology classes found in Weaviate OR the RDF graph for domain {request.domain}.",
+            mode=retrieval_mode,
+        )
+
+    # Step 1.8: THE CLASS LOOKUP BEFORE THE SUBJECT CALL, off unless set (see
+    # `_subject_by_lookup_first`). Not when step 1.6 already asked the providers about these names.
+    _first = None if _recall_is_non_evidence else await _subject_by_lookup_first(
+        request, candidates, _names_looked_up)
+    # The same check every preemption return makes (test_post_preemption_productivity). The
+    # helper already required the subject to be answerable, so this is a second read of the
+    # same set; if it disagrees, the subject call is made as before. This path never refuses.
+    if _first is not None and await _preempted_subject_is_unanswerable(
+        _first[0], request.domains or ([request.domain] if request.domain else [])
+    ):
+        _first = None
+    if _first is not None:
+        instance_subject, instance_provenance, entity_ref = _first
+        instance_provenance["instance_identifier"] = entity_ref
+        instance_provenance["llm_guess"] = None
+        instance_provenance["preemption_path"] = "entity_ref_pre_call"
+        if _input_declared_trace is not None:
+            instance_provenance["input_declared"] = _input_declared_trace
+        print(f"[Engine O] lookup before the subject call: name sha8={sha8(entity_ref)} decided "
+              f"{instance_subject}; no subject model call")
+        _remember_named_thing(request, entity_ref, instance_subject)
+        return SemanticResolutionResponse(
+            resolved_uri=instance_subject,
+            confidence_score=0.9,
+            reasoning=(
+                f"Routed via mesh:resolveInstance before the subject call "
+                f"(entity_ref={entity_ref!r} resolved by "
+                f"{instance_provenance.get('instance_provider')}, "
+                f"match={instance_provenance.get('instance_match')}; no offered class takes it "
+                f"as a parameter, so no model call was made)."
+            ),
+            provenance=instance_provenance,
+            candidates=candidates,
+            excluded=_gate_excluded,
             mode=retrieval_mode,
         )
 
