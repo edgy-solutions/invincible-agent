@@ -115,7 +115,7 @@ def tails(pieces):
 
 def test_steps_come_in_file_order_with_their_warnings():
     r = walk("steps", [PROC], reader(), open_gate())
-    # `walk` asks for a procedure's steps only. It does not yet ask each step for its sub-steps.
+    # The top-level steps, in file order. Each sub-step follows its parent (#938).
     assert [t for t in tails(v.step for v in r.steps) if t.count("-") == 1] == [
         "step-001", "step-002", "step-003"]
     by = {v.step.id.rsplit("__", 1)[-1]: tails(v.warnings) for v in r.steps}
